@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { expectNoSeriousA11yBothThemes } from "./axe-helper";
 
 function requiredEnvironment(name: string): string {
 	const value = process.env[name]?.trim();
@@ -18,11 +18,7 @@ function captureBrowserErrors(page: Page): string[] {
 	return errors;
 }
 
-async function expectNoSeriousA11y(page: Page): Promise<void> {
-	const result = await new AxeBuilder({ page }).analyze();
-	const serious = result.violations.filter((v) => ["critical", "serious"].includes(v.impact ?? ""));
-	expect(serious).toEqual([]);
-}
+const expectNoSeriousA11y = expectNoSeriousA11yBothThemes;
 
 test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatmap / ETF), Instrument Hub v2", () => {
 	test("P1 Today v2: continuous canvas, dual 24px readouts, directional bars, +390 vs +1,390 reconciliation, responsive rail, and SPA macro jump", async ({
@@ -208,6 +204,7 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 		await page.keyboard.press("Escape");
 		await expect(split).toHaveCount(0);
 
+		await expectNoSeriousA11y(page);
 		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
 	});
 

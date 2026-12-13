@@ -208,12 +208,24 @@ class TestCanonicalSpecPayloadForRecord:
         record = _seed_record()
         payload = canonical_spec_payload_for_record(record)
         assert set(payload.keys()) == {
+            "asset_class",
+            "benchmark",
+            "constraints",
+            "execution",
             "parameter_schema",
-            "pipeline",
-            "schema_version",
-            "strategy_family_id",
+            "params",
+            "required_datasets",
+            "scorer",
+            "selector",
+            "signal_expressions",
+            "signal_weights",
+            "strategy_id",
             "strategy_kind",
+            "template",
+            "universe",
         }
+        assert "name" not in payload
+        assert "tags" not in payload
 
     def test_two_distinct_seeds_produce_diff(self) -> None:
         """两个不同 seed 的 canonical payload 必有差异（diff 端到端 sanity）."""

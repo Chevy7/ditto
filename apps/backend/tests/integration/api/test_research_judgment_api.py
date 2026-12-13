@@ -22,13 +22,9 @@ from ditto_apps.registry.research_judgment import (
     AnalysisResearchJudgmentStoreAdapter,
 )
 from ditto_platform.foundation import SQLiteClient, SQLitePool
-from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.models import StrategySpecRecord
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
-)
-from ditto_strategy.storage.sqlite.strategy_governance_store import (
-    SQLiteStrategyGovernanceStore,
 )
 from ditto_strategy.storage.sqlite.strategy_spec_store import (
     SQLiteStrategySpecReader,
@@ -43,28 +39,26 @@ _PUBLISHED_VERSION = 1
 
 def _seed_published_strategy_version(pool: SQLitePool) -> None:
     """Seed one real published strategy version behind the reader port."""
-    governance_store = SQLiteStrategyGovernanceStore(pool)
-    governance_store.init_schema()
-    SQLiteStrategySpecWriter(pool).init_schema()
-    if governance_store.get_version(_STRATEGY_ID, _PUBLISHED_VERSION) is not None:
+    writer = SQLiteStrategySpecWriter(pool)
+    writer.init_schema()
+    reader = SQLiteStrategySpecReader(pool)
+    catalog = StrategyCatalogService(reader=reader, writer=writer)
+    if catalog.get_spec(_STRATEGY_ID, _PUBLISHED_VERSION) is not None:
         return  # already seeded by an earlier app instance over the same file
-    governance = GovernanceService(governance_store)
-    governance.create_draft(
-        strategy_id=_STRATEGY_ID,
-        version=_PUBLISHED_VERSION,
-        spec_record=StrategySpecRecord(
+    catalog.save_spec(
+        StrategySpecRecord(
             strategy_id=_STRATEGY_ID,
             name="ETF 轮动-判断验证入口",
             spec_json={"strategy_id": _STRATEGY_ID, "params": {"slow_period": 20}},
+            version=_PUBLISHED_VERSION,
+            created_at="2026-11-09T00:00:00Z",
         ),
-        created_at="2026-11-09T00:00:00Z",
+        state="draft",
     )
-    governance.publish_and_activate(
+    catalog.activate_version(
         strategy_id=_STRATEGY_ID,
         version=_PUBLISHED_VERSION,
-        actor="seed",
-        reason="test: judgment verification entry",
-        decided_at="2026-11-09T00:00:00Z",
+        updated_at="2026-11-09T00:00:00Z",
     )
 
 
@@ -74,15 +68,11 @@ def _app(path: Path) -> tuple[FastAPI, SQLitePool]:
     store = SQLiteResearchJudgmentStore(client)
     store.init_schema()
     _seed_published_strategy_version(pool)
-    governance_store = SQLiteStrategyGovernanceStore(pool)
     strategy_query = StrategyQueryFacade(
         catalog_service=StrategyCatalogService(
             reader=SQLiteStrategySpecReader(pool),
             writer=SQLiteStrategySpecWriter(pool),
-            active_pointer_reader=governance_store,
-            version_state_reader=governance_store,
         ),
-        version_state_reader=governance_store,
     )
     recording_minutes = iter(range(5, 60))
 

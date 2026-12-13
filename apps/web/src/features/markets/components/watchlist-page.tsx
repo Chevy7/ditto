@@ -717,7 +717,7 @@ function WatchlistQuoteCell({
 	if (!item || item.close == null || item.missing_reason === "NO_HISTORY") {
 		return (
 			<span data-quote-state="unavailable" className={QUOTE_CELL_WIDTH_CLASS}>
-				<span className="text-xs text-(--color-foreground-muted)">行情不可得</span>
+				<span className="text-xs text-(--color-foreground-tertiary)">行情不可得</span>
 			</span>
 		);
 	}

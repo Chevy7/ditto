@@ -988,7 +988,7 @@ export function ScreenerV2Page({
 					aria-modal="true"
 					aria-label="记入次日计划"
 					data-testid="screener-next-day-plan-modal"
-					className="fixed inset-0 z-50 flex items-center justify-center bg-(--surface-overlay)/80 p-4 backdrop-blur-xs"
+					className="fixed inset-0 z-50 flex items-center justify-center bg-(--surface-overlay)/80 p-4"
 				>
 					<div className="w-full max-w-lg rounded-(--radius-md) border border-(--color-border-primary) bg-(--color-surface-2) p-4 shadow-lg">
 						<div className="flex items-center justify-between border-b border-(--color-border-subtle) pb-2">

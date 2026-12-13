@@ -17,7 +17,7 @@ from ditto_application.processes.risk.persistence import (
     RiskEventRecord,
     RiskPersistenceConflict,
 )
-from ditto_application.queries.daily_decision_v3 import (
+from ditto_application.processes.risk.projection_types import (
     DailyDecisionV3Projection,
     DailyDecisionV3ProjectionReader,
     FactorRiskSection,

@@ -1,10 +1,10 @@
-"""Typed StrategySpec v2 candidate parameter binding."""
+"""Typed StrategySpec candidate parameter binding."""
 
 from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import StrEnum
@@ -17,10 +17,8 @@ from ditto_strategy.alpha._parameter_paths import (
     escape_parameter_path_segment,
     legacy_parameter_path,
 )
-from ditto_strategy.alpha.node_registry import NodeRegistry
-from ditto_strategy.alpha.nodes import NodeInstance, PipelineSpec
 from ditto_strategy.alpha.spec_codec import canonical_spec_hash
-from ditto_strategy.alpha.specs import ParamConstraint, StrategySpecV2
+from ditto_strategy.alpha.specs import ParamConstraint, StrategySpec
 from ditto_strategy.errors import StrategySpecError
 
 __all__ = [
@@ -39,7 +37,7 @@ __all__ = [
 
 type ParameterValue = bool | int | float | str
 
-_MIN_PARAMETER_PATH_SEGMENTS = 5
+_LEGACY_PARAM_PREFIX = "/pipeline/nodes/legacy_factor_set/config/params/"
 
 
 class ParameterValueType(StrEnum):
@@ -193,126 +191,38 @@ def _unescape_parameter_path_segment(value: str, *, path: str) -> str:
     return "".join(result)
 
 
-def _parse_parameter_path(path: str) -> tuple[str, tuple[str, ...]]:
-    path = _require_nonempty_path(
-        path,
-        message="parameter schema names must be complete canonical paths",
+def _resolve_param_name_and_path(name: str) -> tuple[str, str]:
+    """Resolve either a bare parameter name or canonical legacy path."""
+    name = _require_nonempty_path(
+        name,
+        message="parameter schema names must be non-empty",
         location="parameter_schema.path",
     )
-    if not path.startswith("/"):
+    if not name.startswith("/"):
+        return name, legacy_parameter_path(name)
+    if not name.startswith(_LEGACY_PARAM_PREFIX):
         _spec_invalid(
-            "parameter schema names must be complete canonical paths",
+            "parameter path must target a strategy param leaf",
             reason="invalid_parameter_path",
-            path=path,
+            path=name,
         )
-    raw_segments = path.split("/")[1:]
-    if len(raw_segments) < _MIN_PARAMETER_PATH_SEGMENTS:
+    raw_leaf = name[len(_LEGACY_PARAM_PREFIX) :]
+    if not raw_leaf or "/" in raw_leaf:
         _spec_invalid(
-            "parameter path is incomplete",
+            "parameter path must target a single strategy param leaf",
             reason="invalid_parameter_path",
-            path=path,
+            path=name,
         )
-    segments = tuple(
-        _unescape_parameter_path_segment(segment, path=path) for segment in raw_segments
-    )
-    if (
-        segments[:2] != ("pipeline", "nodes")
-        or segments[3] != "config"
-        or not segments[2]
-        or any(not segment for segment in segments[4:])
-    ):
-        _spec_invalid(
-            "parameter path must target one node config leaf",
-            reason="invalid_parameter_path",
-            path=path,
-        )
-    canonical = "/" + "/".join(
-        escape_parameter_path_segment(segment) for segment in segments
-    )
-    if canonical != path:
+    param_name = _unescape_parameter_path_segment(raw_leaf, path=name)
+    canonical = legacy_parameter_path(param_name)
+    if canonical != name:
         _spec_invalid(
             "parameter path must use canonical RFC 6901 escaping",
             reason="invalid_parameter_path",
-            path=path,
+            path=name,
             canonical_path=canonical,
         )
-    return segments[2], segments[4:]
-
-
-def _require_path_mapping(
-    value: object,
-    *,
-    path: str,
-    segment: str,
-) -> Mapping[str, object]:
-    if not isinstance(value, Mapping):
-        _spec_invalid(
-            "parameter path target does not exist",
-            reason="parameter_target_missing",
-            path=path,
-            missing_segment=segment,
-        )
-    return cast(Mapping[str, object], value)
-
-
-def _read_mapping_leaf(
-    mapping: Mapping[str, object],
-    segments: tuple[str, ...],
-    *,
-    path: str,
-) -> object:
-    current: object = mapping
-    for segment in segments:
-        current_mapping = _require_path_mapping(
-            current,
-            path=path,
-            segment=segment,
-        )
-        if segment not in current_mapping:
-            _spec_invalid(
-                "parameter path target does not exist",
-                reason="parameter_target_missing",
-                path=path,
-                missing_segment=segment,
-            )
-        current = current_mapping[segment]
-    return current
-
-
-def _replace_mapping_leaf(
-    mapping: Mapping[str, object],
-    segments: tuple[str, ...],
-    value: ParameterValue,
-    *,
-    path: str,
-) -> dict[str, object]:
-    segment = segments[0]
-    if segment not in mapping:
-        _spec_invalid(
-            "parameter path target does not exist",
-            reason="parameter_target_missing",
-            path=path,
-            missing_segment=segment,
-        )
-    result = dict(mapping)
-    if len(segments) == 1:
-        result[segment] = value
-        return result
-    child = mapping[segment]
-    if not isinstance(child, Mapping):
-        _spec_invalid(
-            "parameter path crosses a non-object config value",
-            reason="parameter_target_missing",
-            path=path,
-            missing_segment=segments[1],
-        )
-    result[segment] = _replace_mapping_leaf(
-        cast("Mapping[str, object]", child),
-        segments[1:],
-        value,
-        path=path,
-    )
-    return result
+    return param_name, canonical
 
 
 def _value_type(constraint: ParamConstraint) -> ParameterValueType:
@@ -416,14 +326,11 @@ def _is_decimal_step_aligned(
 
 @dataclass(frozen=True)
 class ParameterDefinition:
-    """One resolved schema entry bound to an exact node implementation."""
+    """One resolved schema entry bound to a StrategySpec param key."""
 
     path: str
+    param_name: str
     value_type: ParameterValueType
-    node_id: str
-    node_type: str
-    node_version: str
-    config_path: tuple[str, ...]
     min_value: float | None = None
     max_value: float | None = None
     step: float | None = None
@@ -510,24 +417,18 @@ class ParameterDefinition:
 
 @dataclass(frozen=True)
 class ParameterSchema:
-    """A validated, exact-path parameter schema for one StrategySpec v2."""
+    """A validated parameter schema for one StrategySpec."""
 
     definitions: tuple[ParameterDefinition, ...]
 
     @classmethod
-    def from_spec(
-        cls,
-        spec: StrategySpecV2,
-        *,
-        registry: NodeRegistry,
-    ) -> ParameterSchema:
-        """Resolve schema paths against exact nodes, versions, and config leaves."""
-        spec = _require_strategy_spec_v2(spec)
-        nodes_by_id = {node.node_id: node for node in spec.pipeline.nodes}
+    def from_spec(cls, spec: StrategySpec) -> ParameterSchema:
+        """Resolve schema constraints against StrategySpec.params."""
+        spec = _require_strategy_spec(spec)
         definitions: list[ParameterDefinition] = []
         seen_paths: set[str] = set()
-        for constraint in spec.parameter_schema:
-            path = constraint.name
+        for constraint in spec.param_constraints:
+            param_name, path = _resolve_param_name_and_path(constraint.name)
             if path in seen_paths:
                 _spec_invalid(
                     "parameter schema paths must be unique",
@@ -535,48 +436,19 @@ class ParameterSchema:
                     path=path,
                 )
             seen_paths.add(path)
-            node_id, config_path = _parse_parameter_path(path)
-            node = nodes_by_id.get(node_id)
-            if node is None:
+            if param_name not in spec.params:
                 _spec_invalid(
-                    "parameter path references an unknown node",
+                    "parameter path target does not exist",
                     reason="parameter_target_missing",
                     path=path,
-                    node_id=node_id,
+                    missing_segment=param_name,
                 )
-            try:
-                descriptor = registry.lookup(node.ref)
-            except StrategySpecError as exc:
-                _spec_invalid(
-                    "parameter path references an unknown node version",
-                    reason="unknown_parameter_node_version",
-                    path=path,
-                    node_id=node_id,
-                    node_type=node.ref.node_type,
-                    node_version=node.ref.version,
-                    registry_reason=exc.details.get("reason", ""),
-                )
-            if config_path[0] not in descriptor.config_schema:
-                _spec_invalid(
-                    "parameter path references an unknown node config field",
-                    reason="parameter_target_missing",
-                    path=path,
-                    node_id=node_id,
-                    missing_segment=config_path[0],
-                )
-            current_value = _read_mapping_leaf(
-                node.config,
-                config_path,
-                path=path,
-            )
+            current_value = spec.params[param_name]
             value_type = _validate_constraint_shape(constraint)
             definition = ParameterDefinition(
                 path=path,
+                param_name=param_name,
                 value_type=value_type,
-                node_id=node_id,
-                node_type=node.ref.node_type,
-                node_version=node.ref.version,
-                config_path=config_path,
                 min_value=constraint.min_value,
                 max_value=constraint.max_value,
                 step=constraint.step,
@@ -598,18 +470,18 @@ class ParameterSchema:
 class ParameterBindingResult:
     """Canonical identity and effective values for one bound candidate."""
 
-    base_spec: StrategySpecV2
-    resolved_spec: StrategySpecV2
+    base_spec: StrategySpec
+    resolved_spec: StrategySpec
     base_spec_hash: str
     resolved_spec_hash: str
     parameter_hash: str
     effective_parameters: tuple[EffectiveParameter, ...]
 
 
-def _require_strategy_spec_v2(value: object) -> StrategySpecV2:
-    if not isinstance(value, StrategySpecV2):
+def _require_strategy_spec(value: object) -> StrategySpec:
+    if not isinstance(value, StrategySpec):
         _spec_invalid(
-            "parameter schema requires StrategySpecV2",
+            "parameter schema requires StrategySpec",
             reason="invalid_parameter_spec",
             path="spec",
             actual_type=type(value).__name__,
@@ -704,20 +576,17 @@ def canonical_parameter_hash(values: Sequence[EffectiveParameter]) -> str:
 
 
 class ParameterBinder:
-    """Apply typed candidates to a new immutable resolved StrategySpec v2."""
-
-    def __init__(self, *, registry: NodeRegistry) -> None:
-        self._registry = registry
+    """Apply typed candidates to a new immutable resolved StrategySpec."""
 
     def bind(
         self,
-        spec: StrategySpecV2,
+        spec: StrategySpec,
         *,
         candidate_parameters: tuple[CandidateParameter, ...],
     ) -> ParameterBindingResult:
         """Validate and apply exact-path candidates without mutating ``spec``."""
         candidate_parameters = _require_candidate_parameters(candidate_parameters)
-        schema = ParameterSchema.from_spec(spec, registry=self._registry)
+        schema = ParameterSchema.from_spec(spec)
         values_by_path: dict[str, ParameterValue] = {}
         for candidate in candidate_parameters:
             if candidate.path in values_by_path:
@@ -737,37 +606,16 @@ class ParameterBinder:
                 candidate.value,
             )
 
-        nodes_by_id: dict[str, NodeInstance] = {
-            node.node_id: node for node in spec.pipeline.nodes
-        }
+        resolved_params = dict(spec.params)
         for definition in schema.definitions:
-            if definition.path not in values_by_path:
-                continue
-            node = nodes_by_id[definition.node_id]
-            nodes_by_id[definition.node_id] = replace(
-                node,
-                config=_replace_mapping_leaf(
-                    node.config,
-                    definition.config_path,
-                    values_by_path[definition.path],
-                    path=definition.path,
-                ),
-            )
-        resolved_pipeline = PipelineSpec(
-            nodes=tuple(nodes_by_id[node.node_id] for node in spec.pipeline.nodes),
-            sequence=spec.pipeline.sequence,
-        )
-        resolved_spec = replace(spec, pipeline=resolved_pipeline)
-        resolved_nodes = {node.node_id: node for node in resolved_spec.pipeline.nodes}
+            if definition.path in values_by_path:
+                resolved_params[definition.param_name] = values_by_path[definition.path]
+        resolved_spec = replace(spec, params=resolved_params)
         effective_parameters = tuple(
             EffectiveParameter(
                 path=definition.path,
                 value=definition.validate_value(
-                    _read_mapping_leaf(
-                        resolved_nodes[definition.node_id].config,
-                        definition.config_path,
-                        path=definition.path,
-                    ),
+                    resolved_spec.params[definition.param_name],
                 ),
             )
             for definition in schema.definitions

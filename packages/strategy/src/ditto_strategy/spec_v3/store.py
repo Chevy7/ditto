@@ -510,6 +510,9 @@ class EodSignalV3StorePort(Protocol):
         ...
 
 
+_SQLITE_MAX_INT64 = (1 << 63) - 1
+
+
 class SQLiteStrategySpecV3Store:
     """SQLite store for 5-block StrategySpecV3 versions and 3-state governance."""
 
@@ -749,6 +752,8 @@ class SQLiteStrategySpecV3Store:
                 (strategy_id,),
             )
         else:
+            if version < 1 or version > _SQLITE_MAX_INT64:
+                return None
             row = self._client.fetchone(
                 """
                 SELECT payload_json FROM strategy_specs_v3

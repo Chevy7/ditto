@@ -34,14 +34,12 @@ from ditto_execution.planner import PlanContext, SimpleExecutionPlanner
 from ditto_execution.reality import AShareFeeModel
 from ditto_kernel.identity import InstrumentId
 from ditto_risk.pre_trade import CompositePreTradeCheck
-from ditto_strategy.alpha.node_registry import default_node_registry
 from ditto_strategy.alpha.parameters import (
     CandidateParameter,
     ParameterBinder,
     canonical_parameter_hash,
 )
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.spec_codec import adapt_legacy_strategy_spec
 from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.models import StrategyArtifactRecord, StrategySpecRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
@@ -82,8 +80,8 @@ def _make_published_strategy_runtime(
     version: int,
     spec_hash: str | None = None,
 ) -> PublishedStrategyRuntime:
-    binding = ParameterBinder(registry=default_node_registry()).bind(
-        adapt_legacy_strategy_spec(spec),
+    binding = ParameterBinder().bind(
+        spec,
         candidate_parameters=(),
     )
     return PublishedStrategyRuntime(

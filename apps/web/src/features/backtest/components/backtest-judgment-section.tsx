@@ -18,7 +18,7 @@ const JUDGMENTS_KEY = ["research-judgments"] as const;
 const JUDGMENTS_LIMIT = 20;
 
 const FIELD_CLASS =
-	"w-full rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-app) px-3 text-xs outline-none focus:border-(--color-border-strong)";
+	"w-full rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-app) px-3 text-xs focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2";
 const TEXTAREA_CLASS = `${FIELD_CLASS} resize-none py-2`;
 
 type Props = {

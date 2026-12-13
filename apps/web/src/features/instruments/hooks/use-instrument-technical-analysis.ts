@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useQueryClockStore } from "@/features/shell";
 import { type InstrumentIdentity, parseInstrumentId } from "../api/instrument-workspace";
 import {
 	queryTechnicalAnalysis,
@@ -6,39 +7,6 @@ import {
 	type TechnicalAnalysisSpecRequest,
 } from "../api/technical-analysis";
 import { instrumentKeys, useInstrumentDetail } from "./use-instrument-workspace";
-
-export interface InstrumentTechnicalSelectionCandidate {
-	readonly factor_contributions: readonly {
-		readonly contribution: number;
-		readonly factor_name: string;
-	}[];
-	readonly instrument_id: number;
-	readonly instrument_name: string;
-	readonly rank: number;
-	readonly score: number;
-}
-
-export interface InstrumentTechnicalSelectionExclusion {
-	readonly detail: string;
-	readonly instrument_id: number;
-	readonly instrument_name: string;
-	readonly reason_code: string;
-	readonly stage: string;
-}
-
-export interface InstrumentTechnicalSelectionRun {
-	readonly as_of: string;
-	readonly candidates: readonly InstrumentTechnicalSelectionCandidate[];
-	readonly exclusions: readonly InstrumentTechnicalSelectionExclusion[];
-	readonly knowledge_cutoff: string;
-	readonly publication_cutoff: string;
-	readonly run_id: string;
-}
-
-export interface InstrumentTechnicalDependencies {
-	readonly getSelectionRun: (runId: string) => Promise<InstrumentTechnicalSelectionRun>;
-	readonly selectionRunKey: (runId: string) => readonly unknown[];
-}
 
 const V1_SPEC = {
 	algorithm_version: "technical-analysis.v1",
@@ -59,23 +27,26 @@ const V1_SPEC = {
 	volume_window: 20,
 } as const satisfies TechnicalAnalysisSpecRequest;
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 function instrumentCode(identity: InstrumentIdentity): string {
 	const exchangeSuffix = { BSE: "BJ", SSE: "SH", SZSE: "SZ" }[identity.exchange] ?? identity.exchange;
 	return `${identity.ticker}.${exchangeSuffix}`;
 }
 
-export function useInstrumentTechnicalAnalysis(
-	id: string,
-	selectionRunId: string | undefined,
-	dependencies: InstrumentTechnicalDependencies,
-) {
+export function useInstrumentTechnicalAnalysis(id: string, observeDate: string | undefined) {
 	const identity = useInstrumentDetail(id);
-	const selection = useQuery({
-		queryKey: dependencies.selectionRunKey(selectionRunId ?? "none"),
-		queryFn: () => dependencies.getSelectionRun(selectionRunId ?? ""),
-		enabled: Boolean(selectionRunId),
-		staleTime: Number.POSITIVE_INFINITY,
-	});
+	const clockMode = useQueryClockStore((state) => state.mode);
+	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
+	const clockPhase = useQueryClockStore((state) => state.phase);
+	const livePhase = useQueryClockStore((state) => state.livePhase);
+
+	const explicitDate = observeDate && ISO_DATE_RE.test(observeDate) ? observeDate : null;
+	const effectiveDate = explicitDate ?? (clockAsOfDate && ISO_DATE_RE.test(clockAsOfDate) ? clockAsOfDate : null);
+	const effectivePhase = explicitDate ? "POST_CLOSE" : clockMode === "historical" ? clockPhase : livePhase;
+	const cutoffIso = effectiveDate
+		? `${effectiveDate}T${effectivePhase === "PRE_OPEN" ? "09:00:00" : "15:00:00"}+08:00`
+		: null;
 
 	let instrumentId: number | null = null;
 	try {
@@ -83,35 +54,33 @@ export function useInstrumentTechnicalAnalysis(
 	} catch {
 		instrumentId = null;
 	}
-	const candidate = selection.data?.candidates.find((item) => item.instrument_id === instrumentId) ?? null;
-	const exclusion = selection.data?.exclusions.find((item) => item.instrument_id === instrumentId) ?? null;
 	const body: TechnicalAnalysisQueryBody | null =
-		identity.data && selection.data && instrumentId !== null && (candidate || exclusion)
+		identity.data && cutoffIso !== null && instrumentId !== null
 			? {
-					as_of: selection.data.as_of,
+					as_of: cutoffIso,
 					instrument_code: instrumentCode(identity.data),
 					instrument_id: instrumentId,
-					instrument_name: candidate?.instrument_name ?? exclusion?.instrument_name ?? identity.data.name,
-					knowledge_cutoff: selection.data.knowledge_cutoff,
+					instrument_name: identity.data.name,
+					knowledge_cutoff: cutoffIso,
 					portfolio_snapshot_id: null,
-					publication_cutoff: selection.data.publication_cutoff,
+					publication_cutoff: cutoffIso,
 					research_case_id: null,
-					selection_run_id: selection.data.run_id,
-					// 空快照集由服务端解析 observed 快照集。
+					selection_run_id: null,
+					// 空快照集由服务端解析 observed Lake v2 快照集。
 					source_snapshot_ids: [],
 					spec: V1_SPEC,
 				}
 			: null;
 
 	const analysis = useQuery({
-		queryKey: [...instrumentKeys.all, id, "technical-analysis", selectionRunId ?? "none", body],
+		queryKey: [...instrumentKeys.all, id, "technical-analysis", effectiveDate ?? "none", effectivePhase, body],
 		queryFn: () => {
-			if (!body) throw new Error("technical analysis requires an exact SelectionRun context");
+			if (!body) throw new Error("technical analysis requires an explicit observation date context");
 			return queryTechnicalAnalysis(body);
 		},
 		enabled: body !== null,
 		staleTime: Number.POSITIVE_INFINITY,
 	});
 
-	return { analysis, candidate, exclusion, identity, selection };
+	return { analysis, effectiveDate, effectivePhase, identity };
 }

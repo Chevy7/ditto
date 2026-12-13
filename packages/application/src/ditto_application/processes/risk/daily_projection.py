@@ -19,8 +19,7 @@ from ditto_application.processes.risk.persistence import (
     DailyRiskProjectionRecord,
     RiskPersistencePort,
 )
-from ditto_application.processes.risk.reconciliation import ReconciliationReport
-from ditto_application.queries.daily_decision_v3 import (
+from ditto_application.processes.risk.projection_types import (
     DailyDecisionV3Projection,
     FactorRiskSection,
     PortfolioConstructionSection,
@@ -29,6 +28,7 @@ from ditto_application.queries.daily_decision_v3 import (
     StressTestSection,
     TailRiskSection,
 )
+from ditto_application.processes.risk.reconciliation import ReconciliationReport
 
 __all__ = [
     "DailyRiskProjectionInput",

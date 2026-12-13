@@ -169,7 +169,7 @@ export function CommandPalette({
 						onChange={(event) => handleQueryInput(event.target.value)}
 						onKeyDown={handleKeyDown}
 						placeholder={placeholder}
-						className="w-full bg-transparent text-sm text-(--color-foreground) outline-none placeholder:text-(--color-foreground-tertiary)"
+						className="w-full rounded-(--radius-xs) bg-transparent text-sm text-(--color-foreground) placeholder:text-(--color-foreground-tertiary) focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2"
 					/>
 					<kbd className="rounded border border-(--color-border) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-xs text-(--color-foreground-tertiary)">
 						Esc

@@ -9,7 +9,6 @@ from typing import Any, cast
 
 import httpx
 import pytest
-from ditto_apps.models.trade import DailyDecisionV2Response
 from ditto_apps.openapi_contract import (
     create_openapi_app,
     iter_api_routes,
@@ -152,10 +151,3 @@ async def test_runtime_rejects_wrong_contract_version_with_v1_error_envelope() -
     assert payload["error"] == "VALIDATION_ERROR"
     assert payload["detail"] == "Invalid request parameters"
     assert payload["request_id"] == response.headers["X-Request-ID"]
-
-
-def test_daily_decision_v2_openapi_example_validates_against_provider_model() -> None:
-    """Checked-in examples must remain executable provider-owned payloads."""
-    model_schema = DailyDecisionV2Response.model_json_schema()
-
-    DailyDecisionV2Response.model_validate(model_schema["example"])

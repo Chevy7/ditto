@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { expectNoSeriousA11yBothThemes } from "./axe-helper";
 
 function requiredEnvironment(name: string): string {
 	const value = process.env[name]?.trim();
@@ -129,6 +130,7 @@ test.describe.serial("Workstation v2 (Batch 1A-2) shell, Graphite G, QueryClock,
 		await page.getByTestId("query-clock-banner-return-live").click();
 		await expect(banner).toHaveCount(0);
 
+		await expectNoSeriousA11yBothThemes(page);
 		expect(browserErrors).toEqual([]);
 	});
 
@@ -158,6 +160,7 @@ test.describe.serial("Workstation v2 (Batch 1A-2) shell, Graphite G, QueryClock,
 		await page.getByTestId("system-action-backup").click();
 		await expect(page.getByTestId("system-action-receipt")).toContainText("SQLite 热备完成");
 
+		await expectNoSeriousA11yBothThemes(page);
 		expect(browserErrors).toEqual([]);
 	});
 });

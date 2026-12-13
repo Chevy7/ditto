@@ -1,12 +1,10 @@
 import type { components, operations } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
-import type { StrategyGovernanceEvent } from "@/types/strategy";
 
 export type StrategyResponse = components["schemas"]["StrategyResponse"];
 export type StrategyVersionResponse = components["schemas"]["StrategyVersionResponse"];
 export type StrategyVersionDetailResponse = components["schemas"]["StrategyVersionDetailResponse"];
 export type StrategyVersionDiffResponse = components["schemas"]["StrategyVersionDiffResponse"];
-export type StrategyGovernanceEventResponse = components["schemas"]["StrategyGovernanceEventResponse"];
 
 export type FetchStrategiesParams = {
 	readonly limit?: number;
@@ -63,30 +61,4 @@ export function fetchActive(strategyId: string): Promise<StrategyActiveResponse>
 	return apiClient.get("/api/v1/strategies/{strategy_id}/active", {
 		params: { path: { strategy_id: strategyId } },
 	});
-}
-
-export function fetchStrategyEvents(
-	strategyId: string,
-	afterEventId: string | null,
-	limit: number,
-): Promise<StrategyGovernanceEventResponse[]> {
-	return apiClient.get("/api/v1/strategies/{strategy_id}/events", {
-		params: {
-			path: { strategy_id: strategyId },
-			query: { ...(afterEventId ? { after_event_id: afterEventId } : {}), limit },
-		},
-	});
-}
-
-export function mapStrategyGovernanceEvent(dto: StrategyGovernanceEventResponse): StrategyGovernanceEvent {
-	return {
-		eventId: dto.event_id,
-		strategyId: dto.strategy_id,
-		targetVersion: dto.target_version,
-		eventType: dto.event_type,
-		kind: dto.decision_or_activation_kind,
-		actor: dto.actor,
-		reason: dto.reason,
-		occurredAt: dto.occurred_at,
-	};
 }

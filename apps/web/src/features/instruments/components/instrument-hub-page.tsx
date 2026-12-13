@@ -24,8 +24,8 @@ export interface InstrumentHubSearch {
 
 export interface InstrumentTechnicalSlotProps {
 	readonly id: string;
+	readonly observeDate?: string | undefined;
 	readonly onSnapshotIdentity?: (snapshotId: string | null) => void;
-	readonly selectionRunId: string | undefined;
 }
 
 function normalizeTab(raw: InstrumentHubSearch["tab"]): InstrumentHubTab {
@@ -133,12 +133,12 @@ export function InstrumentHubPage({
 									{renderTechnical ? (
 										renderTechnical({
 											id: instrumentId,
+											observeDate: search.observeDate,
 											onSnapshotIdentity: setTechnicalSnapshotId,
-											selectionRunId: search.selectionRunId,
 										})
 									) : (
 										<p className="p-6 text-sm text-(--color-foreground-tertiary)">
-											技术证据需要由 app workflow 注入精确 SelectionRun 与 Data Product evidence。
+											技术证据需要由 app workflow 注入精确观察日与 Data Layer v2 evidence。
 										</p>
 									)}
 								</div>

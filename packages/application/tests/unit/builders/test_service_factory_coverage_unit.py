@@ -54,10 +54,8 @@ from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_portfolio.accounting import Account, CashBook, Position
 from ditto_portfolio.accounting.dividends import DividendBook
-from ditto_strategy.alpha.node_registry import default_node_registry
 from ditto_strategy.alpha.parameters import ParameterBinder
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.spec_codec import adapt_legacy_strategy_spec
 from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.models import (
     ArtifactKind,
@@ -99,8 +97,8 @@ def _make_runtime(
         params={"top_k": 2},
         tags=("coverage",),
     )
-    binding = ParameterBinder(registry=default_node_registry()).bind(
-        adapt_legacy_strategy_spec(spec),
+    binding = ParameterBinder().bind(
+        spec,
         candidate_parameters=(),
     )
     return PublishedStrategyRuntime(

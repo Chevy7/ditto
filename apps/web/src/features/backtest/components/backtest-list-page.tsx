@@ -333,7 +333,7 @@ export function BacktestListPage({
 								value={search}
 								onChange={(event) => setSearch(event.currentTarget.value)}
 								placeholder="run / strategy / status"
-								className="h-8 w-full rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-app) px-3 text-xs outline-none focus:border-(--color-border-strong)"
+								className="h-8 w-full rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-app) px-3 text-xs focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2"
 							/>
 						</label>
 						<select

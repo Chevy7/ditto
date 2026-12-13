@@ -781,7 +781,7 @@ function LedgerPanel({
 									</div>
 								)}
 							</div>
-							<p className="mt-2 break-all font-data text-[9px] text-(--color-foreground-tertiary)">
+							<p className="mt-2 break-all font-data text-xs text-(--color-foreground-tertiary)">
 								<IdentityText value={event.event_hash} />
 							</p>
 						</article>

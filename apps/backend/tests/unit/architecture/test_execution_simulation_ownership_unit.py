@@ -56,5 +56,5 @@ def test_execution_legacy_sqlite_storage_guard_reports_modules() -> None:
     assert errors == [
         f"{rel_path}: "
         "execution sqlite legacy storage is not a permanent extension point; "
-        "use ditto_execution.storage.sqlite.trade",
+        "use ditto_execution.storage.sqlite.account_journal",
     ]

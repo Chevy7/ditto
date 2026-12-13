@@ -40,10 +40,12 @@ from ditto_features.services import DerivedQueryService
 from ditto_risk.pre_trade import CompositePreTradeCheck
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.specs import StrategySpec
-from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.models import StrategySpecRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
+)
+from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+    StrategyCatalogService,
 )
 from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore as DataStrategyRunLifecycleStore,
@@ -143,20 +145,14 @@ class TestAppBuilderFactory:
             spec_json=asdict(spec),
             version=2,
             tags=spec.tags,
-        )
-        governance = container.get(GovernanceService)
-        governance.create_draft(
-            strategy_id="momentum-etf",
-            version=2,
-            spec_record=record,
             created_at="2026-01-01T00:00:00Z",
         )
-        governance.publish_and_activate(
+        catalog_service = container.get(StrategyCatalogService)
+        catalog_service.save_spec(record, state="draft")
+        catalog_service.activate_version(
             strategy_id="momentum-etf",
             version=2,
-            actor="test",
-            reason="test setup",
-            decided_at="2026-01-01T00:00:01Z",
+            updated_at="2026-01-01T00:00:01Z",
         )
 
         factory = container.get(StrategyServiceFactory)
@@ -286,20 +282,14 @@ class TestAppBuilderFactory:
             spec_json=asdict(spec),
             version=2,
             tags=spec.tags,
-        )
-        governance = container.get(GovernanceService)
-        governance.create_draft(
-            strategy_id="momentum-etf",
-            version=2,
-            spec_record=record,
             created_at="2026-01-01T00:00:00Z",
         )
-        governance.publish_and_activate(
+        catalog_service = container.get(StrategyCatalogService)
+        catalog_service.save_spec(record, state="draft")
+        catalog_service.activate_version(
             strategy_id="momentum-etf",
             version=2,
-            actor="test",
-            reason="test setup",
-            decided_at="2026-01-01T00:00:01Z",
+            updated_at="2026-01-01T00:00:01Z",
         )
 
         from packages.application.tests.unit.process.strategy import (

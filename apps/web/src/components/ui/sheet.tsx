@@ -54,7 +54,7 @@ function SheetClose({
 				"absolute top-4 right-4 flex h-8 w-8 items-center justify-center rounded-(--radius-md)",
 				"text-(--color-foreground-tertiary) transition-colors",
 				"hover:bg-(--color-interaction-hover-subtle-bg) hover:text-(--color-foreground)",
-				"focus:outline-none focus:ring-2 focus:ring-(--color-focus-ring)",
+				"focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2",
 				className,
 			)}
 			{...props}

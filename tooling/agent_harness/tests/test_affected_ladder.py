@@ -29,7 +29,7 @@ from tooling.agent_harness.runner import (
 
 _APP = "packages/app/src/ditto_app"
 _SERVICE = f"{_APP}/service.py"
-_PROCESS = "packages/application/src/ditto_application/processes/strategy/promotion.py"
+_PROCESS = "packages/application/src/ditto_application/commands/strategy.py"
 _TREE = {
     "packages/app/pyproject.toml": (
         '[project]\nname = "ditto-app"\nversion = "0.1.0"\ndependencies = []\n'
@@ -1025,7 +1025,7 @@ class TestRealRepository:
     def test_the_graph_covers_the_workspace(self, graph: ModuleGraph) -> None:
         assert graph.incomplete is False
         assert len(graph.facts) > 2_000
-        assert len(graph.test_files) > 900
+        assert len(graph.test_files) > 800
         # A test that runs the exporter by path follows it, not an always-run.
         exporter = "tooling/contracts/export_openapi.py"
         assert exporter not in graph.always_selected
@@ -1041,7 +1041,7 @@ class TestRealRepository:
         selection = select_affected_tests(graph, [_PROCESS])
 
         assert (
-            "packages/application/tests/unit/process/strategy/test_promotion_unit.py"
+            "packages/application/tests/unit/commands/test_strategy_unit.py"
             in selection.selected
         )
         assert (

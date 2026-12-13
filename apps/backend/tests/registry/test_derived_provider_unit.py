@@ -117,7 +117,7 @@ def _make_full_container():
     """构建包含 Data + App 层 Provider 的完整容器。"""
     from ditto_application.providers import get_app_providers
     from ditto_execution.di import ExecutionStorageProvider
-    from ditto_strategy.di import StrategyDomainProvider, StrategyStorageProvider
+    from ditto_strategy.di import StrategyStorageProvider
 
     return make_container(
         ConfigProvider(),
@@ -131,7 +131,6 @@ def _make_full_container():
         AnalysisStorageProvider(),
         ExecutionStorageProvider(),
         NotificationProvider(),
-        StrategyDomainProvider(),
         StrategyStorageProvider(),
         *get_app_providers(),
     )

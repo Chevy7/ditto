@@ -18,24 +18,18 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
-from ditto_strategy.storage.sqlite.strategy_governance_store import (
-    SQLiteStrategyGovernanceStore,
-)
 
 from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.service_factory import BacktestRuntimeBuilder
 from ditto_application.lake_market import LakeMarketReader
-from ditto_application.queries.authoring_preview import AuthoringPreviewFacade
 from ditto_application.queries.backtest import (
     BacktestHistoricalCoverageQuery,
     BacktestQueryEvidence,
     BacktestQueryFacade,
 )
 from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
-from ditto_application.queries.comparison import ComparisonQueryFacade
 from ditto_application.queries.lineage import LineageQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
-from ditto_application.queries.portfolio_actual import PortfolioActualQueryFacade
 from ditto_application.queries.research_catalog import (
     ResearchCatalogQueryFacade,
     default_research_catalog_facade,
@@ -86,23 +80,9 @@ class AppStrategyQueryProvider(Provider):
     def strategy_query_facade(
         self,
         catalog_service: StrategyCatalogReader,
-        strategy_governance_store: SQLiteStrategyGovernanceStore,
     ) -> StrategyQueryFacade:
-        """策略只读查询 facade — status/version/active 由 governance 投影."""
-        return StrategyQueryFacade(
-            catalog_service=catalog_service,
-            version_state_reader=strategy_governance_store,
-            governance_version_reader=strategy_governance_store,
-            governance_event_reader=strategy_governance_store,
-        )
-
-    @provide
-    def authoring_preview_facade(
-        self,
-        catalog_service: StrategyCatalogReader,
-    ) -> AuthoringPreviewFacade:
-        """Compose detached authoring previews over the exact strategy catalog."""
-        return AuthoringPreviewFacade(catalog=catalog_service)
+        """策略只读查询 facade."""
+        return StrategyQueryFacade(catalog_service=catalog_service)
 
     @provide
     def research_catalog_query_facade(self) -> ResearchCatalogQueryFacade:
@@ -157,18 +137,4 @@ class AppStrategyQueryProvider(Provider):
             data_lineage_reader=data_lineage_reader,
             data_catalog_reader=data_catalog_reader,
             lake_market=lake_market,
-        )
-
-    @provide
-    def comparison_query_facade(
-        self,
-        backtest_facade: BacktestQueryFacade,
-        actual_facade: PortfolioActualQueryFacade,
-        market_facade: MarketQueryFacade,
-    ) -> ComparisonQueryFacade:
-        """回测 vs 实际对比查询 facade."""
-        return ComparisonQueryFacade(
-            backtest_facade=backtest_facade,
-            actual_facade=actual_facade,
-            market_facade=market_facade,
         )

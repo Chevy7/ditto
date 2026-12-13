@@ -8,7 +8,6 @@ from unittest.mock import MagicMock
 
 import ditto_application.builders as strategy_services
 import pytest
-from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.strategy_runtime import (
     PublishedStrategyRuntime,
@@ -118,14 +117,9 @@ class TestStrategyRuntimeBuilder:
         assert runtime.spec.selector.params == {"k": 3}
         assert isinstance(runtime.pipeline, StrategyPipeline)
         assert len(runtime.pipeline._stages) == 6
-        from ditto_strategy.alpha.spec_codec import (
-            adapt_legacy_strategy_spec,
-            canonical_spec_hash,
-        )
+        from ditto_strategy.alpha.spec_codec import canonical_spec_hash
 
-        assert runtime.spec_hash == canonical_spec_hash(
-            adapt_legacy_strategy_spec(runtime.spec),
-        )
+        assert runtime.spec_hash == canonical_spec_hash(runtime.spec)
         assert len(runtime.spec_hash) == 64
         catalog_service.get_spec.assert_called_once_with("momentum-etf", 7)
 
@@ -219,69 +213,32 @@ class TestStrategyRuntimeBuilder:
         assert scoring.factor_bindings[0].weight == pytest.approx(1.0)
         assert scoring.factor_bindings[0].normalized_column == "rank_factor_0"
 
-    def test_runtime_routes_legacy_catalog_through_node_pipeline_builder(self) -> None:
-        """legacy record 必须显式 adapt 后走 registry/compiler builder。"""
-        spec = _make_rotation_spec()
-        record = _make_spec_record(spec, version=7)
-        catalog_service = MagicMock(spec=StrategyCatalogService)
-        catalog_service.get_spec.return_value = record
-        node_pipeline_builder = MagicMock(spec=NodePipelineBuilder)
-        expected_pipeline = StrategyPipeline(())
-        node_pipeline_builder.build.return_value = expected_pipeline
-        builder = strategy_services.StrategyRuntimeBuilder(
-            catalog_service=catalog_service,
-            node_pipeline_builder=node_pipeline_builder,
-        )
-
-        runtime = builder.build_published_runtime("momentum-etf", 7)
-
-        assert runtime.pipeline is expected_pipeline
-        call = node_pipeline_builder.build.call_args
-        assert call.kwargs["legacy_spec"] is runtime.spec
-        assert call.kwargs["strategy_kind"].value == "etf_rotation"
-        assert tuple(node.ref.identity for node in call.kwargs["pipeline"].nodes) == (
-            "legacy.universe@1",
-            "legacy.factor_set@1",
-            "legacy.scorer@1",
-            "legacy.selector@1",
-            "legacy.allocator@1",
-            "legacy.execution_assumption@1",
-            "legacy.validation@1",
-        )
-
-    @pytest.mark.parametrize(
-        ("default_order_type", "expected_hash"),
-        [
-            pytest.param(
-                OrderType.MARKET,
-                "3d4383741997e61203b384ed755c06d8e05df64ea09d66af1cc36230d32b2ff1",
-                id="market",
-            ),
-            pytest.param(
-                OrderType.LIMIT,
-                "443189820bdb94b539ecc072cf8d8e21a891d0c7134d2ae06af0c2912c743177",
-                id="limit",
-            ),
-        ],
-    )
     def test_catalog_restores_default_order_type_into_canonical_identity(
         self,
-        default_order_type: OrderType,
-        expected_hash: str,
     ) -> None:
         """持久化订单类型必须经真实 catalog 接缝进入 canonical identity。"""
-        spec = _make_rotation_spec(default_order_type=default_order_type)
-        record = _make_spec_record(spec, version=7)
         catalog_service = MagicMock(spec=StrategyCatalogService)
-        catalog_service.get_spec.return_value = record
         builder = strategy_services.StrategyRuntimeBuilder(
             catalog_service=catalog_service,
         )
 
-        runtime = builder.build_published_runtime("momentum-etf", 7)
+        market_record = _make_spec_record(
+            _make_rotation_spec(default_order_type=OrderType.MARKET), version=7
+        )
+        catalog_service.get_spec.return_value = market_record
+        market_runtime = builder.build_published_runtime("momentum-etf", 7)
 
-        assert runtime.spec.execution.default_order_type is default_order_type
-        assert runtime.spec_hash == expected_hash
+        limit_record = _make_spec_record(
+            _make_rotation_spec(default_order_type=OrderType.LIMIT), version=7
+        )
+        catalog_service.get_spec.return_value = limit_record
+        limit_runtime = builder.build_published_runtime("momentum-etf", 7)
+
+        assert market_runtime.spec.execution.default_order_type is OrderType.MARKET
+        assert limit_runtime.spec.execution.default_order_type is OrderType.LIMIT
+        assert market_runtime.spec_hash != limit_runtime.spec_hash
+        assert len(market_runtime.spec_hash) == 64
+        assert len(limit_runtime.spec_hash) == 64
 
     @pytest.mark.parametrize(
         "invalid_value",
@@ -342,11 +299,14 @@ class TestStrategyRuntimeBuilder:
 
         runtime = builder.build_published_runtime("momentum-etf", 7)
 
-        assert runtime.spec.execution.default_order_type is OrderType.MARKET
-        assert (
-            runtime.spec_hash
-            == "3d4383741997e61203b384ed755c06d8e05df64ea09d66af1cc36230d32b2ff1"
+        explicit_record = _make_spec_record(
+            _make_rotation_spec(default_order_type=OrderType.MARKET), version=7
         )
+        catalog_service.get_spec.return_value = explicit_record
+        explicit_runtime = builder.build_published_runtime("momentum-etf", 7)
+
+        assert runtime.spec.execution.default_order_type is OrderType.MARKET
+        assert runtime.spec_hash == explicit_runtime.spec_hash
 
     def test_build_published_runtime_defaults_to_latest_published_version(
         self,

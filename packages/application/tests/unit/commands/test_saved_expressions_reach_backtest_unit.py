@@ -25,13 +25,9 @@ from ditto_application.processes.execution.strategy_types import RunLifecycleSer
 from ditto_platform.foundation import SQLitePool
 from ditto_strategy.alpha.specs import ScorerSpec, SelectorSpec, StrategySpec
 from ditto_strategy.errors import StrategySpecError
-from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.models import StrategySpecRecord
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
-)
-from ditto_strategy.storage.sqlite.strategy_governance_store import (
-    SQLiteStrategyGovernanceStore,
 )
 from ditto_strategy.storage.sqlite.strategy_spec_store import (
     SQLiteStrategySpecReader,
@@ -39,18 +35,14 @@ from ditto_strategy.storage.sqlite.strategy_spec_store import (
 )
 
 
-def _services(tmp_path: Path) -> tuple[GovernanceService, StrategyCatalogService]:
+def _catalog(tmp_path: Path) -> StrategyCatalogService:
     pool = SQLitePool(str(tmp_path / "strategy.db"))
-    SQLiteStrategySpecWriter(pool).init_schema()
-    governance_store = SQLiteStrategyGovernanceStore(pool)
-    governance_store.init_schema()
-    catalog = StrategyCatalogService(
+    writer = SQLiteStrategySpecWriter(pool)
+    writer.init_schema()
+    return StrategyCatalogService(
         reader=SQLiteStrategySpecReader(pool),
-        writer=SQLiteStrategySpecWriter(pool),
-        active_pointer_reader=governance_store,
-        version_state_reader=governance_store,
+        writer=writer,
     )
-    return GovernanceService(governance_store), catalog
 
 
 def _spec_json(strategy_id: str) -> dict[str, object]:
@@ -100,8 +92,8 @@ def _backtest_handler(record: StrategySpecRecord, bridge: _RecordingBridge):
 def test_saved_version_expressions_are_what_the_backtest_compiles(
     tmp_path: Path,
 ) -> None:
-    governance, catalog = _services(tmp_path)
-    create = CreateStrategyHandler(governance)
+    catalog = _catalog(tmp_path)
+    create = CreateStrategyHandler(catalog)
 
     saved = create.handle(
         CreateStrategyCommand(
@@ -138,8 +130,8 @@ def test_saved_version_expressions_are_what_the_backtest_compiles(
 def test_create_duplicate_strategy_raises_structured_conflict_code(
     tmp_path: Path,
 ) -> None:
-    governance, _catalog = _services(tmp_path)
-    create = CreateStrategyHandler(governance)
+    catalog = _catalog(tmp_path)
+    create = CreateStrategyHandler(catalog)
     spec_json = _spec_json("dup-strategy")
 
     create.handle(
@@ -165,8 +157,8 @@ def test_create_duplicate_strategy_raises_structured_conflict_code(
 
 
 def test_create_rejects_unsafe_production_formula_fail_closed(tmp_path: Path) -> None:
-    governance, _catalog = _services(tmp_path)
-    create = CreateStrategyHandler(governance)
+    catalog = _catalog(tmp_path)
+    create = CreateStrategyHandler(catalog)
 
     unsafe = _spec_json("unsafe-formula")
     unsafe["signal_expressions"] = ["cs_rank(ts_mean(close, 5))"]

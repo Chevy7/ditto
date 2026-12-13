@@ -30,6 +30,7 @@ from ditto_strategy.alpha.builtins.filtering import (
     FilterCondition,
     FilteringStage,
     RiskLockFilter,
+    TrailingStopStage,
     TrendFilterStage,
 )
 from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
@@ -47,6 +48,7 @@ __all__ = [
     "ScoringStage",
     "SelectionStage",
     "SignalStage",
+    "TrailingStopStage",
     "TrendFilterStage",
     "UniverseStage",
 ]

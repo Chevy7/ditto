@@ -1223,9 +1223,8 @@ class TestSuspendedE2E:
             EngineMode,
             EngineOptions,
         )
-        from ditto_strategy.alpha.templates.etf_rotation import (
-            ETFRotationConfig,
-            build_etf_rotation_pipeline,
+        from packages.backtest.tests.integration._helpers import (
+            build_test_etf_rotation_stages,
         )
 
         suspended_data: dict[int, pl.DataFrame] = {}
@@ -1275,11 +1274,7 @@ class TestSuspendedE2E:
             strategy_id="test-suspended",
             strategy_run_id="run-suspended",
         )
-        pipeline = StrategyPipeline(
-            build_etf_rotation_pipeline(
-                ETFRotationConfig(top_k=3, cash_target=0.0),
-            )
-        )
+        pipeline = StrategyPipeline(build_test_etf_rotation_stages(top_k=3))
         fee_model = SimpleFeeModel()
         account = Account(
             cash=CashBook(
@@ -1352,9 +1347,8 @@ class TestExitOrderRules:
         )
         from ditto_execution.rules import InMemoryRuleProvider
         from ditto_portfolio.accounting import Position
-        from ditto_strategy.alpha.templates.etf_rotation import (
-            ETFRotationConfig,
-            build_etf_rotation_pipeline,
+        from packages.backtest.tests.integration._helpers import (
+            build_test_etf_rotation_stages,
         )
 
         data = generate_3day_data()
@@ -1418,11 +1412,7 @@ class TestExitOrderRules:
         )
 
         # top_k=2 — 只选前 2 名, 排除表现最差的 ETF-003
-        pipeline = StrategyPipeline(
-            build_etf_rotation_pipeline(
-                ETFRotationConfig(top_k=2, cash_target=0.0),
-            )
-        )
+        pipeline = StrategyPipeline(build_test_etf_rotation_stages(top_k=2))
         fee_model = SimpleFeeModel()
         brokerage = BacktestBrokerage(
             account=account,
@@ -1506,9 +1496,8 @@ class TestRuleRefsPreserved:
             EngineOptions,
         )
         from ditto_execution.rules import InMemoryRuleProvider
-        from ditto_strategy.alpha.templates.etf_rotation import (
-            ETFRotationConfig,
-            build_etf_rotation_pipeline,
+        from packages.backtest.tests.integration._helpers import (
+            build_test_etf_rotation_stages,
         )
 
         data = generate_3day_data()
@@ -1568,11 +1557,7 @@ class TestRuleRefsPreserved:
             fee_schedules=fee_schedules,
         )
 
-        pipeline = StrategyPipeline(
-            build_etf_rotation_pipeline(
-                ETFRotationConfig(top_k=3, cash_target=0.0),
-            )
-        )
+        pipeline = StrategyPipeline(build_test_etf_rotation_stages(top_k=3))
         fee_model = SimpleFeeModel()
         account = Account(
             cash=CashBook(

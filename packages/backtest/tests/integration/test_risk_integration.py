@@ -44,16 +44,13 @@ from ditto_risk.pre_trade import (
     LotSizeCheck,
 )
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.templates.etf_rotation import (
-    ETFRotationConfig,
-    build_etf_rotation_pipeline,
-)
 from packages.backtest.tests.integration._helpers import (
     INITIAL_CASH,
     TRADE_DATES_3,
     TRADE_DATES_5,
     _make_market_df,
     build_test_data_feed,
+    build_test_etf_rotation_stages,
     write_parquet_data,
 )
 
@@ -145,7 +142,7 @@ def _make_anomaly_data() -> dict[int, pl.DataFrame]:
 def _build_engine_with_risk_and_audit(
     tmp_path: Path,
     data: dict[int, pl.DataFrame],
-    pipeline_config: ETFRotationConfig | None = None,
+    top_k: int = 3,
     post_trade_rules: tuple | None = None,
     start_date: str = "2026-01-05",
     end_date: str = "2026-01-07",
@@ -181,8 +178,7 @@ def _build_engine_with_risk_and_audit(
         engine_version=engine_version,
     )
 
-    pipeline_config = pipeline_config or ETFRotationConfig(top_k=3, cash_target=0.0)
-    pipeline = StrategyPipeline(build_etf_rotation_pipeline(pipeline_config))
+    pipeline = StrategyPipeline(build_test_etf_rotation_stages(top_k=top_k))
 
     account = Account(
         cash=CashBook(
@@ -311,11 +307,10 @@ class TestPostTradeRiskLockIntegration:
         """
         data = _make_concentration_data()
         post_trade_rules = (ConcentrationLimitRule(max_weight=0.20),)
-        pipeline_config = ETFRotationConfig(top_k=1, cash_target=0.0)
         engine, audit_collector = _build_engine_with_risk_and_audit(
             tmp_path,
             data,
-            pipeline_config=pipeline_config,
+            top_k=1,
             post_trade_rules=post_trade_rules,
             start_date="2026-01-05",
             end_date="2026-01-09",

@@ -17,7 +17,6 @@ from typing import cast
 
 import orjson
 from ditto_kernel.strategy import RunStatus
-from ditto_strategy.alpha.node_registry import default_node_registry
 from ditto_strategy.alpha.parameters import (
     CandidateParameter,
     EffectiveParameter,
@@ -25,7 +24,6 @@ from ditto_strategy.alpha.parameters import (
     ParameterValue,
     legacy_parameter_path,
 )
-from ditto_strategy.alpha.spec_codec import adapt_legacy_strategy_spec
 from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.errors import StrategySpecError
 from ditto_strategy.models import StrategySpecRecord
@@ -59,8 +57,8 @@ from ditto_application.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
 )
-from ditto_application.strategy_spec_deserialization import deserialize_strategy_spec
-from ditto_application.strategy_spec_legacy_deserialization import (
+from ditto_application.strategy_spec_deserialization import (
+    deserialize_strategy_spec,
     ordinary_rebalance_frequency,
 )
 
@@ -226,8 +224,8 @@ class BacktestRunHandler:
         candidate_parameters = parse_candidate_parameters(command.parameter_overrides)
         try:
             legacy_spec = deserialize_strategy_spec(spec_record)
-            binding = ParameterBinder(registry=default_node_registry()).bind(
-                adapt_legacy_strategy_spec(legacy_spec),
+            binding = ParameterBinder().bind(
+                legacy_spec,
                 candidate_parameters=candidate_parameters,
             )
             frequency = ordinary_rebalance_frequency(

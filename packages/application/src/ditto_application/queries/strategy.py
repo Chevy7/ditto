@@ -1,26 +1,16 @@
-"""Strategy query facade — 封装 StrategyCatalogReader 只读查询."""
+"""Strategy query facade — 封装 StrategyCatalogService 只读查询."""
 
 from __future__ import annotations
 
 from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.errors import StrategySpecError
-from ditto_strategy.governance.models import (
-    StrategyVersion,
-    StrategyVersionState,
-)
-from ditto_strategy.governance.protocols import (
-    InvalidStrategyGovernanceEventCursor,
-    StrategyGovernanceEventIntegrityError,
-    StrategyGovernanceEventReader,
-    StrategyGovernanceEventStrategyNotFound,
-    StrategyGovernanceVersionReader,
-    StrategyVersionStateReader,
-)
 from ditto_strategy.models import StrategySpecRecord
+from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+    StrategyCatalogService,
+)
 
 from ditto_application.contracts import (
     StrategyActiveInfo,
-    StrategyGovernanceEventInfo,
     StrategySpecInfo,
     StrategySpecValidationInfo,
     StrategyVersionDetailInfo,
@@ -39,25 +29,13 @@ __all__ = ["StrategyQueryFacade"]
 
 
 class StrategyQueryFacade:
-    """
-    策略只读查询 facade.
-
-    封装 StrategyCatalogReader，对外只暴露 App DTO。``StrategySpecInfo.status``
-    由 governance version state 投影（active/draft/review/published/...）；
-    未注入 state reader 时标记 ``unknown``（governance 是唯一状态源）。
-    """
+    """策略只读查询 facade，基于轻量 StrategyCatalogService 投影 App DTO."""
 
     def __init__(
         self,
         catalog_service: StrategyCatalogReader,
-        version_state_reader: StrategyVersionStateReader | None = None,
-        governance_version_reader: StrategyGovernanceVersionReader | None = None,
-        governance_event_reader: StrategyGovernanceEventReader | None = None,
     ) -> None:
         self._service = catalog_service
-        self._version_state_reader = version_state_reader
-        self._governance_version_reader = governance_version_reader
-        self._governance_event_reader = governance_event_reader
 
     def list_specs(self) -> list[StrategySpecInfo]:
         """列出所有策略（最新版本）."""
@@ -71,12 +49,7 @@ class StrategyQueryFacade:
         return self._to_info(record) if record is not None else None
 
     def get_active_published(self, strategy_id: str) -> StrategySpecInfo | None:
-        """
-        获取 governance active pointer 指向的 published payload.
-
-        生产读取（R1/EOD）的唯一入口：无 active pointer 返回 None，
-        由调用方走 NO_ACTIVE_STRATEGY fail-closed。
-        """
+        """获取 active pointer 指向的 published payload，无则返回 None."""
         record = self._service.get_active_published(strategy_id)
         return to_spec_info(record, status="active") if record is not None else None
 
@@ -85,13 +58,11 @@ class StrategyQueryFacade:
         strategy_id: str,
         version: int,
     ) -> StrategyVersionDetailInfo | None:
-        """Join one immutable canonical payload with its governance state."""
+        """Return one immutable canonical payload and its catalog state."""
         record = self._service.get_spec(strategy_id, version)
-        if record is None or self._version_state_reader is None:
+        if record is None:
             return None
-        state = self._version_state_reader.get_state(strategy_id, version)
-        if state is None:
-            return None
+        state = self._resolve_status(record)
         try:
             canonical_spec = canonical_spec_payload_for_record(record)
             canonical_hash = canonical_spec_hash_for_record(record)
@@ -104,7 +75,7 @@ class StrategyQueryFacade:
                     "version": version,
                 },
             ) from exc
-        if canonical_hash != record.spec_hash:
+        if record.spec_hash and canonical_hash != record.spec_hash:
             raise AppQueryError(
                 f"Immutable strategy version hash mismatch: {strategy_id} v{version}",
                 details={
@@ -113,97 +84,37 @@ class StrategyQueryFacade:
                     "version": version,
                 },
             )
+        review_outcome = "approved" if state == "published" else "pending"
         return StrategyVersionDetailInfo(
             strategy_id=record.strategy_id,
             version=record.version,
             canonical_spec=canonical_spec,
-            spec_hash=record.spec_hash,
+            spec_hash=record.spec_hash or canonical_hash,
             parent_version=record.parent_version,
-            state=str(state.state),
-            review_outcome=str(state.review_outcome),
+            state=state,
+            review_outcome=review_outcome,
             created_at=record.created_at,
         )
 
-    def list_governance_events(
-        self,
-        strategy_id: str,
-        *,
-        after_event_id: str | None,
-        limit: int,
-    ) -> list[StrategyGovernanceEventInfo]:
-        """Project the stable merged governance stream through application DTOs."""
-        if self._governance_event_reader is None:
-            raise AppQueryError(
-                "strategy governance event reader is not configured",
-                details={"code": "STRATEGY_GOVERNANCE_READER_UNAVAILABLE"},
-            )
-        try:
-            events = self._governance_event_reader.list_governance_events(
-                strategy_id,
-                after_event_id=after_event_id,
-                limit=limit,
-            )
-        except InvalidStrategyGovernanceEventCursor as exc:
-            raise AppQueryError(
-                str(exc),
-                details={"code": "INVALID_EVENT_CURSOR"},
-            ) from exc
-        except StrategyGovernanceEventStrategyNotFound as exc:
-            raise AppQueryError(
-                str(exc),
-                details={"code": "STRATEGY_NOT_FOUND"},
-            ) from exc
-        except StrategyGovernanceEventIntegrityError as exc:
-            raise AppQueryError(
-                str(exc),
-                details={"code": "STRATEGY_GOVERNANCE_EVENT_INTEGRITY_ERROR"},
-            ) from exc
-        return [
-            StrategyGovernanceEventInfo(
-                event_id=event.event_id,
-                strategy_id=event.strategy_id,
-                event_type=event.event_type,
-                target_version=event.target_version,
-                decision_or_activation_kind=event.decision_or_activation_kind,
-                actor=event.actor,
-                reason=event.reason,
-                occurred_at=event.occurred_at,
-            )
-            for event in events
-        ]
-
     def list_versions(self, strategy_id: str) -> list[StrategyVersionInfo]:
-        """
-        列出策略的所有 governance 版本（newest first）.
-
-        投影 governance version + lifecycle state，不拉取 payload bytes。
-        未注入 governance reader 时返回空列表（降级，不伪造状态）。
-        """
-        if (
-            self._governance_version_reader is None
-            or self._version_state_reader is None
-        ):
-            return []
-        versions = self._governance_version_reader.list_versions(strategy_id)
-        return self._project_version_infos(versions, self._version_state_reader)
-
-    def list_reviews(self) -> list[StrategyVersionInfo]:
-        """
-        列出跨 strategy 所有 state=REVIEW 的版本（review queue，newest first）.
-
-        REVIEW 状态同时覆盖「待审查」（review_outcome=PENDING）与「已批准待发布」
-        （review_outcome=APPROVED，publish 前不离开 REVIEW）。未注入 governance
-        reader 时返回空列表（降级，不伪造状态）。
-        """
-        if (
-            self._governance_version_reader is None
-            or self._version_state_reader is None
-        ):
-            return []
-        versions = self._governance_version_reader.list_versions_by_state(
-            StrategyVersionState.REVIEW
-        )
-        return self._project_version_infos(versions, self._version_state_reader)
+        """列出策略的所有版本（newest first）."""
+        records = self._service.list_versions(strategy_id)
+        infos: list[StrategyVersionInfo] = []
+        for record in records:
+            state = self._resolve_status(record)
+            review_outcome = "approved" if state == "published" else "pending"
+            infos.append(
+                StrategyVersionInfo(
+                    strategy_id=record.strategy_id,
+                    version=record.version,
+                    parent_version=record.parent_version,
+                    spec_hash=record.spec_hash,
+                    state=state,
+                    review_outcome=review_outcome,
+                    created_at=record.created_at,
+                )
+            )
+        return infos
 
     def validate_spec(
         self,
@@ -211,18 +122,8 @@ class StrategyQueryFacade:
         version: int,
         spec_json: dict[str, object],
     ) -> StrategySpecValidationInfo | None:
-        """
-        校验 candidate ``spec_json``，返回 hash + 合法性 + 变更检测.
-
-        candidate 非法是 pre-save 校验的正常路径，返回 ``valid=False`` + errors，
-        不抛错；仅当 governance reader 未注入或 version 不存在时返回 None（route
-        映射 404）。canonical hash 与 governance version 的 spec_hash 同源，故
-        ``changed`` 判定可信。
-        """
-        if self._governance_version_reader is None:
-            return None
-        versions = self._governance_version_reader.list_versions(strategy_id)
-        base = self._find_version(versions, version)
+        """校验 candidate ``spec_json``，返回 hash + 合法性 + 变更检测."""
+        base = self._service.get_spec(strategy_id, version)
         if base is None:
             return None
         base_hash = base.spec_hash
@@ -258,15 +159,7 @@ class StrategyQueryFacade:
         strategy_id: str,
         version: int,
     ) -> StrategyVersionDiffInfo | None:
-        """
-        计算 version ``version`` 相对 parent_version 的 canonical spec 字段级 diff.
-
-        一次 ``catalog.list_versions`` 取回该策略全部版本 record（含 spec_json/
-        spec_hash/parent_version），按键定位 target/parent，避免逐版本 ``get_spec``
-        往返。基于 ``canonical_spec_payload_for_record`` 做递归 diff，与 canonical
-        hash 同源。target/parent 同 spec_hash 时短路返回空 diff；首版本（无 parent）
-        返回空 diff；version 不存在返回 None（route 映射 404）。
-        """
+        """计算指定版本相对父版本的 canonical spec 字段级 diff."""
         records = self._service.list_versions(strategy_id)
         target = self._find_record(records, version)
         if target is None:
@@ -311,70 +204,31 @@ class StrategyQueryFacade:
         )
 
     @staticmethod
-    def _find_version(
-        versions: tuple[StrategyVersion, ...],
-        version: int,
-    ) -> StrategyVersion | None:
-        """从 governance versions 中按 version 号查找单个版本."""
-        for item in versions:
-            if item.version == version:
-                return item
-        return None
-
-    @staticmethod
     def _find_record(
         records: list[StrategySpecRecord],
         version: int,
     ) -> StrategySpecRecord | None:
-        """从 catalog records 中按 version 号查找单个版本 record."""
         for record in records:
             if record.version == version:
                 return record
         return None
 
-    @staticmethod
-    def _project_version_infos(
-        versions: tuple[StrategyVersion, ...],
-        state_reader: StrategyVersionStateReader,
-    ) -> list[StrategyVersionInfo]:
-        """Project governance versions + lifecycle state into StrategyVersionInfo."""
-        infos: list[StrategyVersionInfo] = []
-        for version in versions:
-            state = state_reader.get_state(version.strategy_id, version.version)
-            if state is None:
-                continue
-            infos.append(
-                StrategyVersionInfo(
-                    strategy_id=version.strategy_id,
-                    version=version.version,
-                    parent_version=version.parent_version,
-                    spec_hash=version.spec_hash,
-                    state=str(state.state),
-                    review_outcome=str(state.review_outcome),
-                    created_at=version.created_at,
-                )
-            )
-        return infos
-
     def get_active(self, strategy_id: str) -> StrategyActiveInfo | None:
-        """
-        返回 active pointer + published payload；无 pointer/payload 返回 None.
-
-        与 ``get_active_published`` 互补：后者只返回 payload，本方法额外暴露
-        ``pointer_revision`` 供 governance UI 的乐观锁（reactivate）。
-        """
-        if self._governance_version_reader is None:
-            return None
-        pointer = self._governance_version_reader.get_active_pointer(strategy_id)
-        if pointer is None:
-            return None
+        """返回 active pointer + published payload；无 pointer/payload 返回 None."""
         record = self._service.get_active_published(strategy_id)
         if record is None:
             return None
+        pointer_revision = 1
+        active_version = record.version
+        if isinstance(self._service, StrategyCatalogService):
+            pointer = self._service.get_active_pointer(strategy_id)
+            if pointer is not None:
+                active_version = pointer.active_version
+                pointer_revision = pointer.pointer_revision
         return StrategyActiveInfo(
-            strategy_id=pointer.strategy_id,
-            active_version=pointer.active_version,
-            pointer_revision=pointer.pointer_revision,
+            strategy_id=strategy_id,
+            active_version=active_version,
+            pointer_revision=pointer_revision,
             spec=to_spec_info(record, status="active"),
         )
 
@@ -382,9 +236,13 @@ class StrategyQueryFacade:
         return to_spec_info(record, status=self._resolve_status(record))
 
     def _resolve_status(self, record: StrategySpecRecord) -> str:
-        if self._version_state_reader is None:
-            return "unknown"
-        state = self._version_state_reader.get_state(record.strategy_id, record.version)
-        if state is None:
-            return "unknown"
-        return str(state.state)
+        if isinstance(self._service, StrategyCatalogService):
+            state = self._service.get_version_state(record.strategy_id, record.version)
+            if state is not None:
+                return state
+        get_state = getattr(self._service, "get_version_state", None)
+        if callable(get_state):
+            state = get_state(record.strategy_id, record.version)
+            if isinstance(state, str):
+                return state
+        return "draft"

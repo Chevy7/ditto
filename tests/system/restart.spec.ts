@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectNoSeriousA11yBothThemes } from "./axe-helper";
 import { isEmptyMarketDiagnostic } from "./empty-market";
 
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
@@ -18,8 +19,9 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 		api_contract_version: "v1",
 	});
 
+	const shanghaiToday = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 	const manual = await request.get(
-		`${apiOrigin}/api/v1/manual/accounts/system-manual/ledger?as_of=2026-09-04`,
+		`${apiOrigin}/api/v1/manual/accounts/system-manual/ledger?as_of=${shanghaiToday}`,
 		{ headers: contractHeaders },
 	);
 	expect(manual.status()).toBe(200);
@@ -69,5 +71,6 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 	expect((await todayResponse).status()).toBe(200);
 	await expect(page.getByTestId("today-canvas")).toBeVisible();
 	await expect(page.getByText("今日工作台")).toBeVisible();
+	await expectNoSeriousA11yBothThemes(page);
 	expect(browserErrors).toEqual([]);
 });

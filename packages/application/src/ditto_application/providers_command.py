@@ -23,14 +23,7 @@ from ditto_data.quality.protocols import (
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.state.control_store import StateControlStore
-from ditto_execution.contracts import (
-    AccountDataPort,
-    FillDataPort,
-    IntentDataPort,
-    PositionDataPort,
-)
 from ditto_kernel.query_clock import QueryClock
-from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -43,7 +36,6 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
 )
 
 from ditto_application.builders.service_factory import BacktestRuntimeBuilder
-from ditto_application.commands.account import ImportAccountBaselineHandler
 from ditto_application.commands.backtest import (
     BacktestRunHandler,
     CancelRunHandler,
@@ -57,36 +49,13 @@ from ditto_application.commands.strategy import (
     PublishStrategyHandler,
     UpdateStrategyHandler,
 )
-from ditto_application.commands.strategy_governance import (
-    ApproveReviewHandler,
-    DeprecateStrategyHandler,
-    PublishStrategyVersionHandler,
-    ReactivateStrategyHandler,
-    RejectReviewHandler,
-    SubmitReviewHandler,
-)
-from ditto_application.commands.trade import (
-    ProjectedFillAppendAdapter,
-    ProjectedFillCorrectionAdapter,
-    RecordFillHandler,
-    ReplaceFillHandler,
-    UpdateIntentStatusHandler,
-    VoidFillHandler,
-)
 from ditto_application.commands.universe import (
     CreateCustomUniverseHandler,
     DeleteCustomUniverseHandler,
     UpdateCustomUniverseHandler,
 )
-from ditto_application.opening_baseline import OpeningBaselinePort
 from ditto_application.processes.execution.factor_bridge import FactorBridge
-from ditto_application.processes.execution.manual_tracker import ManualTracker
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
-from ditto_application.processes.strategy.promotion import (
-    StrategyPromotionProcess,
-)
-from ditto_application.queries.account import AccountBaselineQuery
-from ditto_application.queries.opening_baseline import OpeningBaselineResolver
 
 __all__ = ["AppCommandProvider"]
 
@@ -213,30 +182,6 @@ class AppCommandProvider(Provider):
     scope = Scope.APP
 
     @provide
-    def opening_baseline_resolver(
-        self,
-        account_query: AccountBaselineQuery,
-        artifact_service: StrategyArtifactService,
-    ) -> OpeningBaselinePort:
-        """Resolve one manual intent to its exact account opening aggregate."""
-        return OpeningBaselineResolver(
-            account_query=account_query,
-            package_reader=artifact_service,
-        )
-
-    @provide
-    def import_account_baseline_handler(
-        self,
-        account_port: AccountDataPort,
-        position_port: PositionDataPort,
-    ) -> ImportAccountBaselineHandler:
-        """账户与持仓期初基线导入 Handler."""
-        return ImportAccountBaselineHandler(
-            account_port=account_port,
-            position_port=position_port,
-        )
-
-    @provide
     def check_data_quality_handler(
         self,
         dq_engine: QualityEngine,
@@ -315,178 +260,26 @@ class AppCommandProvider(Provider):
     @provide
     def create_strategy_handler(
         self,
-        governance_service: GovernanceService,
+        catalog_service: StrategyCatalogService,
     ) -> CreateStrategyHandler:
-        """策略创建 Handler（governance-backed append-only）."""
-        return CreateStrategyHandler(governance=governance_service)
+        """策略创建 Handler（append-only catalog）."""
+        return CreateStrategyHandler(catalog_service=catalog_service)
 
     @provide
     def update_strategy_handler(
         self,
         catalog_service: StrategyCatalogService,
-        governance_service: GovernanceService,
     ) -> UpdateStrategyHandler:
-        """策略更新 Handler（catalog 读 existing + governance 写 draft）."""
-        return UpdateStrategyHandler(
-            catalog_service=catalog_service,
-            governance=governance_service,
-        )
+        """策略更新 Handler（基于 existing 派生新版本）."""
+        return UpdateStrategyHandler(catalog_service=catalog_service)
 
     @provide
     def publish_strategy_handler(
         self,
-        governance_service: GovernanceService,
+        catalog_service: StrategyCatalogService,
     ) -> PublishStrategyHandler:
-        """策略发布 Handler（governance publish_and_activate）."""
-        return PublishStrategyHandler(governance=governance_service)
-
-    @provide
-    def submit_review_handler(
-        self,
-        governance_service: GovernanceService,
-    ) -> SubmitReviewHandler:
-        """策略版本提交审查 Handler（governance submit_review）."""
-        return SubmitReviewHandler(governance=governance_service)
-
-    @provide
-    def approve_review_handler(
-        self,
-        governance_service: GovernanceService,
-    ) -> ApproveReviewHandler:
-        """策略版本审批 Handler（governance approve）."""
-        return ApproveReviewHandler(governance=governance_service)
-
-    @provide
-    def reject_review_handler(
-        self,
-        governance_service: GovernanceService,
-    ) -> RejectReviewHandler:
-        """策略版本驳回 Handler（governance reject）."""
-        return RejectReviewHandler(governance=governance_service)
-
-    @provide
-    def deprecate_strategy_handler(
-        self,
-        governance_service: GovernanceService,
-    ) -> DeprecateStrategyHandler:
-        """策略版本弃用 Handler（governance deprecate）."""
-        return DeprecateStrategyHandler(governance=governance_service)
-
-    @provide
-    def reactivate_strategy_handler(
-        self,
-        governance_service: GovernanceService,
-    ) -> ReactivateStrategyHandler:
-        """策略版本重新激活 Handler（governance activate + expected pointer CAS）."""
-        return ReactivateStrategyHandler(governance=governance_service)
-
-    @provide
-    def publish_strategy_version_handler(
-        self,
-        process: StrategyPromotionProcess,
-    ) -> PublishStrategyVersionHandler:
-        """Promote one reviewed version bound to its immutable spec hash."""
-        return PublishStrategyVersionHandler(process=process)
-
-    @provide
-    def record_fill_handler(
-        self,
-        intent_port: IntentDataPort,
-        fill_port: FillDataPort,
-        position_port: PositionDataPort,
-        manual_tracker: ManualTracker,
-        opening_baseline_resolver: OpeningBaselinePort,
-        projected_fill_adapter: ProjectedFillAppendAdapter,
-    ) -> RecordFillHandler:
-        """成交录入 Handler."""
-        return RecordFillHandler(
-            intent_port=intent_port,
-            fill_port=fill_port,
-            position_port=position_port,
-            manual_tracker=manual_tracker,
-            opening_baseline_resolver=opening_baseline_resolver,
-            projected_fill_adapter=projected_fill_adapter,
-        )
-
-    @provide
-    def projected_fill_append_adapter(
-        self,
-        intent_port: IntentDataPort,
-        fill_port: FillDataPort,
-        position_port: PositionDataPort,
-        manual_tracker: ManualTracker,
-        opening_baseline_resolver: OpeningBaselinePort,
-    ) -> ProjectedFillAppendAdapter:
-        """Broker/manual fill append adapter with atomic derived projections."""
-        return ProjectedFillAppendAdapter(
-            intent_port=intent_port,
-            fill_port=fill_port,
-            position_port=position_port,
-            manual_tracker=manual_tracker,
-            opening_baseline_resolver=opening_baseline_resolver,
-        )
-
-    @provide
-    def void_fill_handler(
-        self,
-        intent_port: IntentDataPort,
-        fill_port: FillDataPort,
-        position_port: PositionDataPort,
-        manual_tracker: ManualTracker,
-        opening_baseline_resolver: OpeningBaselinePort,
-    ) -> VoidFillHandler:
-        """Append-only 成交作废 Handler。"""
-        return VoidFillHandler(
-            intent_port=intent_port,
-            fill_port=fill_port,
-            position_port=position_port,
-            manual_tracker=manual_tracker,
-            opening_baseline_resolver=opening_baseline_resolver,
-        )
-
-    @provide
-    def replace_fill_handler(
-        self,
-        intent_port: IntentDataPort,
-        fill_port: FillDataPort,
-        position_port: PositionDataPort,
-        manual_tracker: ManualTracker,
-        opening_baseline_resolver: OpeningBaselinePort,
-    ) -> ReplaceFillHandler:
-        """Append-only 成交替换 Handler。"""
-        return ReplaceFillHandler(
-            intent_port=intent_port,
-            fill_port=fill_port,
-            position_port=position_port,
-            manual_tracker=manual_tracker,
-            opening_baseline_resolver=opening_baseline_resolver,
-        )
-
-    @provide
-    def projected_fill_correction_adapter(
-        self,
-        intent_port: IntentDataPort,
-        fill_port: FillDataPort,
-        position_port: PositionDataPort,
-        manual_tracker: ManualTracker,
-        opening_baseline_resolver: OpeningBaselinePort,
-    ) -> ProjectedFillCorrectionAdapter:
-        """为 reconciliation 提供原子 ledger + projection 修正适配器。"""
-        return ProjectedFillCorrectionAdapter(
-            intent_port=intent_port,
-            fill_port=fill_port,
-            position_port=position_port,
-            manual_tracker=manual_tracker,
-            opening_baseline_resolver=opening_baseline_resolver,
-        )
-
-    @provide
-    def update_intent_status_handler(
-        self,
-        intent_port: IntentDataPort,
-    ) -> UpdateIntentStatusHandler:
-        """交易意图状态更新 Handler."""
-        return UpdateIntentStatusHandler(intent_port=intent_port)
+        """策略激活 Handler（标记 published 并更新 active pointer）."""
+        return PublishStrategyHandler(catalog_service=catalog_service)
 
     @provide
     def backtest_run_handler(

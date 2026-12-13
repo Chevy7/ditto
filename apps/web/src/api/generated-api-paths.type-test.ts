@@ -4,7 +4,7 @@ import type { paths } from "@/api/generated/schema";
 type Assert<T extends true> = T;
 
 type RequiredLiveApiPath =
-	| "/api/v1/manual/daily-decision/v3"
+	| "/api/v1/portfolio/review/cockpit"
 	| "/api/v1/today/summary"
 	| "/api/v1/markets/industry-heatmap"
 	| "/api/v1/research/factors/evaluate"

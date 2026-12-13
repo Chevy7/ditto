@@ -22,7 +22,7 @@ export function SidebarToggle({ className }: SidebarToggleProps) {
 			className={cn(
 				"flex items-center justify-center",
 				"w-full h-8 shrink-0",
-				"text-(--color-foreground-muted)",
+				"text-(--color-foreground-tertiary)",
 				"hover:bg-(--color-interaction-hover-subtle-bg)",
 				"hover:text-(--color-foreground-secondary)",
 				"transition-colors duration-150",

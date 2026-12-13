@@ -6,11 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ditto_application.processes.execution.backtest_audit import BacktestReportRecovery
-from ditto_application.processes.execution.manual_sizing import (
-    AShareTradeDateResolver,
-    ManualSizingContextBuilder,
-)
-from ditto_application.processes.execution.signal_package import SignalPackagePublisher
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
 from ditto_application.processes.materialization.orchestrator import (
@@ -49,9 +44,6 @@ class StrategyBundle:
     run_service: RunLifecycleService | None = None
     run_writer: StrategyRunStatusWriter | None = None
     recover_report: BacktestReportRecovery | None = None
-    signal_package_publisher: SignalPackagePublisher | None = None
-    sizing_context_builder: ManualSizingContextBuilder | None = None
-    trade_date_resolver: AShareTradeDateResolver | None = None
     seed_bootstrap: SeedStrategyBootstrap | None = None
     backtest_attempts: BacktestAttemptStore | None = None
     workbench_lock_root: Path | None = None

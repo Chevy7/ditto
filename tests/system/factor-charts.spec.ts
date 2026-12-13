@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { expectNoSeriousA11yBothThemes } from "./axe-helper";
 
 function requiredEnvironment(name: string): string {
 	const value = process.env[name]?.trim();
@@ -24,13 +24,7 @@ function captureBrowserErrors(page: Page): string[] {
 	return errors;
 }
 
-async function expectNoSeriousAccessibilityViolations(page: Page): Promise<void> {
-	const accessibility = await new AxeBuilder({ page }).analyze();
-	const serious = accessibility.violations.filter((violation) =>
-		["critical", "serious"].includes(violation.impact ?? ""),
-	);
-	expect(serious).toEqual([]);
-}
+const expectNoSeriousAccessibilityViolations = expectNoSeriousA11yBothThemes;
 
 test.describe.serial("Factor Lab v2 live evaluation stack & retired /research/factors/$id guard", () => {
 	test("retired /research/factors/$id route returns Not Found cleanly", async ({ page }) => {

@@ -2,16 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
-from typing import Annotated, Literal
-
 from ditto_platform.foundation.json_types import JsonValue
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-
-type NonBlankStr = Annotated[
-    str,
-    StringConstraints(strip_whitespace=True, min_length=1),
-]
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class CreateStrategyRequest(BaseModel):
@@ -50,42 +42,8 @@ class StrategyResponse(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
 
 
-# ---------------------------------------------------------------------------
-# Strategy governance (R3) — review/publish/reactivate control plane
-# ---------------------------------------------------------------------------
-
-
-class GovernanceDecisionRequest(BaseModel):
-    """Shared actor + reason body for one governance state-machine decision."""
-
-    actor: str = Field(description="决策执行者")
-    reason: str = Field(description="决策原因")
-
-    model_config = ConfigDict(strict=True, extra="ignore")
-
-
-class SubmitReviewRequest(GovernanceDecisionRequest):
-    """Evidence-bound request to move one immutable draft into review."""
-
-    bundle_hash: str = Field(min_length=1, description="持久化 review packet hash")
-
-
-class ReactivateStrategyRequest(GovernanceDecisionRequest):
-    """Reactivate one published version with an optimistic pointer CAS guard."""
-
-    reason: NonBlankStr = Field(description="重新激活原因")
-    confirmation: str = Field(
-        min_length=1,
-        description="与目标版本及 pointer revision 精确绑定的确认语句",
-    )
-    impact_summary: NonBlankStr = Field(description="当前版本切换到目标版本的影响摘要")
-    expected_pointer_revision: int = Field(
-        ge=0, description="最后读到的 active pointer revision (optimistic CAS)"
-    )
-
-
 class StrategyVersionResponse(BaseModel):
-    """One immutable governance version (list-versions view, no payload bytes)."""
+    """One immutable strategy version (list-versions view, no payload bytes)."""
 
     strategy_id: str
     version: int
@@ -100,7 +58,7 @@ class StrategyVersionResponse(BaseModel):
 
 
 class StrategyVersionDetailResponse(BaseModel):
-    """One immutable canonical strategy payload and governance state."""
+    """One immutable canonical strategy payload and catalog state."""
 
     strategy_id: str
     version: int
@@ -112,42 +70,6 @@ class StrategyVersionDetailResponse(BaseModel):
     created_at: str
 
     model_config = ConfigDict(strict=True, extra="forbid")
-
-
-class StrategyGovernanceEventResponse(BaseModel):
-    """Exact append-only decision or activation event projection."""
-
-    event_id: str
-    strategy_id: str
-    event_type: str
-    target_version: int
-    decision_or_activation_kind: str
-    actor: str
-    reason: str
-    occurred_at: str
-
-    model_config = ConfigDict(strict=True, extra="forbid")
-
-
-class StrategyVersionStateResponse(BaseModel):
-    """Lifecycle projection returned after one governance state-machine decision."""
-
-    strategy_id: str
-    version: int
-    state: str
-    review_outcome: str
-
-    model_config = ConfigDict(strict=True, extra="ignore")
-
-
-class StrategyActivePointerResponse(BaseModel):
-    """Active pointer returned after a reactivate decision."""
-
-    strategy_id: str
-    active_version: int
-    pointer_revision: int
-
-    model_config = ConfigDict(strict=True, extra="ignore")
 
 
 class StrategyActiveResponse(BaseModel):
@@ -162,41 +84,11 @@ class StrategyActiveResponse(BaseModel):
 
 
 class StrategySpecValidateRequest(BaseModel):
-    """Pre-save candidate spec validation request (Strategy Studio 编辑校验)."""
+    """Pre-save candidate spec validation request."""
 
     spec_json: dict[str, JsonValue] = Field(description="candidate 策略定义 JSON")
 
     model_config = ConfigDict(strict=True, extra="ignore")
-
-
-# ---------------------------------------------------------------------------
-# Research template catalog (template-first strategy authoring)
-# ---------------------------------------------------------------------------
-
-
-class StrategyTemplateParamConstraintResponse(BaseModel):
-    """One template parameter constraint for business-form validation."""
-
-    name: str
-    dtype: str
-    min_value: float | None = None
-    max_value: float | None = None
-    step: float | None = None
-    allowed_values: list[str] = []
-
-
-class StrategyTemplateCatalogEntryResponse(BaseModel):
-    """One committed research template with runnable defaults."""
-
-    template_id: str
-    display_name: str
-    asset_class: str
-    description: str
-    universe: str
-    benchmark: str
-    default_frequency: str
-    required_datasets: list[str]
-    param_constraints: list[StrategyTemplateParamConstraintResponse]
 
 
 class StrategySpecValidationResponse(BaseModel):
@@ -211,71 +103,6 @@ class StrategySpecValidationResponse(BaseModel):
     errors: list[str] = []
 
     model_config = ConfigDict(strict=True, extra="ignore")
-
-
-class StrategyAuthorExpressionRequest(BaseModel):
-    """One detached DSL expression included in an Author workbench preview."""
-
-    derived_id: NonBlankStr
-    version: int = Field(ge=1)
-    expression: NonBlankStr
-
-    model_config = ConfigDict(strict=True, extra="forbid")
-
-
-class StrategyAuthorPreviewRequest(BaseModel):
-    """Detached candidate sent through every safe Author preview stage."""
-
-    spec_json: dict[str, JsonValue]
-    expressions: list[StrategyAuthorExpressionRequest] = Field(
-        default_factory=list,
-        max_length=64,
-    )
-
-    model_config = ConfigDict(strict=True, extra="forbid")
-
-
-class StrategyAuthorOperationResponse(BaseModel):
-    """One content-addressed, non-publishable Author preview result."""
-
-    kind: Literal["draft", "compile", "validate", "diff"]
-    subject_id: str
-    subject_version: str
-    valid: bool
-    changed: bool
-    publishable: Literal[False] = False
-    payload_hash: str
-    payload: dict[str, JsonValue]
-    lineage: list[str]
-
-    model_config = ConfigDict(strict=True, extra="forbid")
-
-
-class StrategyAuthorTestResponse(BaseModel):
-    """One deterministic host assertion over the four preview stages."""
-
-    name: str
-    passed: bool
-    detail: str
-
-    model_config = ConfigDict(strict=True, extra="forbid")
-
-
-class StrategyAuthorPreviewResponse(BaseModel):
-    """Aggregate Strategy Studio workbench response with no mutation authority."""
-
-    strategy_id: str
-    base_version: int
-    valid: bool
-    publishable: Literal[False] = False
-    canonical_hash: str | None
-    draft: StrategyAuthorOperationResponse
-    compile: list[StrategyAuthorOperationResponse]
-    validation: StrategyAuthorOperationResponse
-    diff: StrategyAuthorOperationResponse
-    tests: list[StrategyAuthorTestResponse]
-
-    model_config = ConfigDict(strict=True, extra="forbid")
 
 
 class SpecChangeResponse(BaseModel):
@@ -303,72 +130,15 @@ class StrategyVersionDiffResponse(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
 
 
-class StrategyPaperAuthorizeBody(BaseModel):
-    """Separate explicit operator authorization for one published version."""
-
-    model_config = ConfigDict(frozen=True)
-
-    actor: str = Field(min_length=1)
-    reason: str = Field(min_length=1)
-    account_id: str = Field(min_length=1)
-    session_id: str = Field(min_length=1)
-    intended_trade_date: date
-
-
-class StrategyPaperAuthorizeResponse(BaseModel):
-    """Durable authorization receipt identity for retry and handoff."""
-
-    model_config = ConfigDict(frozen=True)
-
-    strategy_id: str
-    version: int
-    authorization_id: str
-
-
-class StrategyPaperHandoffBody(BaseModel):
-    """Explicit PAPER account, session and authorization identity."""
-
-    model_config = ConfigDict(frozen=True)
-
-    authorization_id: str = Field(min_length=1)
-    account_id: str = Field(min_length=1)
-    session_id: str = Field(min_length=1)
-    intended_trade_date: date
-
-
 __all__ = [
     "CreateStrategyRequest",
-    "GovernanceDecisionRequest",
-    "ReactivateStrategyRequest",
     "SpecChangeResponse",
-    "StrategyActivePointerResponse",
     "StrategyActiveResponse",
-    "StrategyAuthorExpressionRequest",
-    "StrategyAuthorOperationResponse",
-    "StrategyAuthorPreviewRequest",
-    "StrategyAuthorPreviewResponse",
-    "StrategyAuthorTestResponse",
-    "StrategyGovernanceEventResponse",
-    "StrategyPaperAuthorizeBody",
-    "StrategyPaperAuthorizeResponse",
-    "StrategyPaperHandoffBody",
     "StrategyResponse",
     "StrategySpecValidateRequest",
     "StrategySpecValidationResponse",
     "StrategyVersionDetailResponse",
     "StrategyVersionDiffResponse",
     "StrategyVersionResponse",
-    "StrategyVersionStateResponse",
-    "SubmitReviewRequest",
     "UpdateStrategyRequest",
 ]
-
-
-class PublishStrategyVersionRequest(BaseModel):
-    """Body for one evidence-gated strategy version publish."""
-
-    model_config = ConfigDict(frozen=True)
-
-    bundle_hash: str
-    actor: str
-    reason: str

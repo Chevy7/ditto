@@ -148,6 +148,17 @@ jobs:
       - name: macOS loopback API smoke
         if: ${{ needs.repository-policy.outputs.full != 'true' && github.event_name != 'push' }}
         run: task platform-api-smoke
+      - name: Cache Playwright WebKit browser (macOS)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-webkit-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            playwright-webkit-${{ runner.os }}-
+      - name: Prepare Playwright WebKit browser (macOS)
+        run: node node_modules/@playwright/test/cli.js install webkit
+      - name: macOS WebKit smoke
+        run: uv run --no-sync python -m tooling.dev.system_tests --project webkit --lane today-markets-v2 --workers 1
   system-e2e:
     needs:
       - repository-policy

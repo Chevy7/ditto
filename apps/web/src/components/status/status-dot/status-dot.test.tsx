@@ -53,10 +53,10 @@ describe("StatusDot", () => {
 
 	// ── Pulse animation ──
 
-	it("applies pulse animation when variant=live and pulse=true", () => {
+	it("renders statically without forbidden infinite pulse animation even when pulse=true", () => {
 		const { container } = render(<StatusDot variant="live" pulse />);
 		const dot = container.firstElementChild as HTMLElement;
-		expect(dot.classList.contains("animate-[dot-pulse_3s_ease-in-out_infinite]")).toBe(true);
+		expect(dot.className).not.toContain("animate-");
 	});
 
 	it("does not apply pulse animation when variant=live and pulse=false", () => {

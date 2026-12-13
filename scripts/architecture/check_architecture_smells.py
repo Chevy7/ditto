@@ -264,8 +264,8 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
                 "ditto_features.technical_analysis.contracts",
                 "ditto_features.technical_analysis.service",
                 "ditto_portfolio.portfolio_comparison",
-                "ditto_strategy.selection.contracts",
-                "ditto_strategy.selection.pipeline",
+                "ditto_strategy.spec_v3.models",
+                "ditto_strategy.spec_v3.screener",
             }
         ),
         owner="apps OPS-09 performance probe composition",
@@ -321,15 +321,14 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
             {
                 "ditto_strategy.storage.sqlite.services.strategy_catalog_service",
                 "ditto_strategy.storage.sqlite.services.strategy_run_service",
-                "ditto_strategy.governance.service",
                 "ditto_strategy.models",
             }
         ),
         owner="apps strategy registry context",
         reason=(
-            "Strategy registry context owns concrete strategy storage and "
-            "governance wiring (seed draft/publish via GovernanceService plus "
-            "StrategySpecRecord construction) for application execution facades."
+            "Strategy registry context owns concrete strategy storage wiring "
+            "(StrategyCatalogService plus StrategySpecRecord construction) "
+            "for application execution facades."
         ),
     ),
     CompositionImportAllowance(
@@ -430,45 +429,6 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
             "The exact-approval replay runtime creates its isolated Paper account "
             "against the canonical execution journal before delegating every day "
             "to the shared Q4 production Paper path."
-        ),
-    ),
-    CompositionImportAllowance(
-        path=(
-            "apps/backend/src/ditto_apps/registry/live/"
-            "q5_live_portfolio_acceptance_runtime.py"
-        ),
-        allowed_modules=frozenset(
-            {
-                "ditto_backtest.data_feed",
-                "ditto_execution.paper.session",
-                "ditto_portfolio.account_projection",
-                "ditto_strategy.storage.sqlite.services.strategy_run_service",
-            }
-        ),
-        owner="apps Q5 live portfolio acceptance composition",
-        reason=(
-            "The exact-approval acceptance runtime binds Lake v2 market frames "
-            "to the published strategy, canonical Paper and Manual projections, "
-            "EOD lifecycle, and read-only comparison evidence; the approved "
-            "valuation is preflighted through Application before writes; ordinary "
-            "API and CLI paths remain behind Application contracts."
-        ),
-    ),
-    CompositionImportAllowance(
-        path=(
-            "apps/backend/src/ditto_apps/registry/live/q5_live_portfolio_proposal.py"
-        ),
-        allowed_modules=frozenset(
-            {
-                "ditto_backtest.data_feed",
-                "ditto_data.services.metadata_service",
-            }
-        ),
-        owner="apps Q5 live portfolio proposal composition",
-        reason=(
-            "The read-only proposal boundary resolves the published universe "
-            "through canonical metadata and evaluates its exact provider slice "
-            "before freezing the operator approval request."
         ),
     ),
     CompositionImportAllowance(
@@ -756,7 +716,7 @@ def check_execution_sqlite_legacy_not_extension_point(rel_path: str) -> list[str
         return []
     return [
         f"{rel_path}: execution sqlite legacy storage is not a permanent "
-        + "extension point; use ditto_execution.storage.sqlite.trade"
+        + "extension point; use ditto_execution.storage.sqlite.account_journal"
     ]
 
 

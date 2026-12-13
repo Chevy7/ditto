@@ -91,7 +91,7 @@ function SegmentedControl<T extends string>({
 					</button>
 				))}
 			</div>
-			{note && <span className="text-xs text-(--color-foreground-muted)">{note}</span>}
+			{note && <span className="text-xs text-(--color-foreground-tertiary)">{note}</span>}
 		</div>
 	);
 }
@@ -468,11 +468,11 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 						<span className="font-data text-(--color-foreground-secondary)">
 							{drill.direction === "buy" ? "买入" : "卖出"} · {drill.date}
 						</span>
-						<span className="font-data text-(--color-foreground-tertiary)">
+						<span className="font-data text-(--color-foreground-secondary)">
 							run <IdentityText value={drill.runId} />
 						</span>
-						<span className="font-data text-(--color-foreground-tertiary)">as_of {drill.asOf || "—"}</span>
-						<span className="text-(--color-foreground-muted)">决策线为源 run as_of；K 线按当前图表来源截止</span>
+						<span className="font-data text-(--color-foreground-secondary)">as_of {drill.asOf || "—"}</span>
+						<span className="text-(--color-foreground-secondary)">决策线为源 run as_of；K 线按当前图表来源截止</span>
 						{/* 定位标的与日期后可返回源运行：跨域跳转合同的回程入口。
 						    runId 缺失（旧链接未携带来源）时不虚构返回目标。 */}
 						{drill.runId.trim() ? (
@@ -494,7 +494,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 					>
 						<span className="font-medium text-(--color-foreground)">观察日锚定</span>
 						<span className="font-data text-(--color-foreground-secondary)">{anchoredEndDate}</span>
-						<span className="text-(--color-foreground-muted)">
+						<span className="text-(--color-foreground-tertiary)">
 							来自观察面（自选/筛选）的同一交易日；
 							{endDate === anchoredEndDate ? "K 线截至该日" : "截至日期已手动覆盖"} ·{" "}
 							{chartAsOf ? "使用所选信息截止" : "知识截止为服务端当前时钟"}
@@ -580,11 +580,11 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							净值
 						</label>
 					)}
-					{period !== "daily" && <span className="text-xs text-(--color-foreground-muted)">指标叠加仅日线周期</span>}
+					{period !== "daily" && <span className="text-xs text-(--color-foreground-tertiary)">指标叠加仅日线周期</span>}
 					{navUnavailable && (
 						<span
 							data-state="nav-unavailable"
-							className="text-xs text-(--color-foreground-muted)"
+							className="text-xs text-(--color-foreground-tertiary)"
 							title={navUnavailableTitle}
 						>
 							净值数据不可得
@@ -594,7 +594,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 					{overlayShown && (
 						// 导出范围说明（P4 裁决）：叠加线/净值线只在图上，不入 CSV——
 						// 不是"线没画出来"或来源缺失；线本身的身份见图例与覆盖说明。
-						<span className="text-xs text-(--color-foreground-muted)">
+						<span className="text-xs text-(--color-foreground-tertiary)">
 							CSV 导出仅含 K 线；叠加线（MA/轨道/净值）不入导出，身份见图例
 						</span>
 					)}
@@ -699,7 +699,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							// 长缺口（数百日）收敛为摘要行：默认折叠，主图优先；
 							// 展开后仍是完整逐日清单，不删证据
 							<details
-								className="text-xs text-(--color-foreground-muted)"
+								className="text-xs text-(--color-foreground-tertiary)"
 								data-testid={`chart-gaps-${id}`}
 								data-state="bars-partial"
 							>

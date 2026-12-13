@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectNoSeriousA11yBothThemes } from "./axe-helper";
 
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
 
@@ -47,4 +48,5 @@ test("production Web fails closed while the real API is offline", async ({
 		url: `${apiOrigin}/api/v1/status`,
 		error: "net::ERR_CONNECTION_REFUSED",
 	}]);
+	await expectNoSeriousA11yBothThemes(page);
 });

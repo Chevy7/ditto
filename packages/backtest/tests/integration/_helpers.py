@@ -8,6 +8,58 @@ import polars as pl
 from ditto_backtest.data_feed import ProviderBackedDataFeed
 from ditto_data.provider import BarQuery, InstrumentQuery
 from ditto_kernel.identity import InstrumentId
+from ditto_strategy.alpha.builtins.filtering import (
+    RiskLockFilter,
+    TrailingStopStage,
+    TrendFilterStage,
+)
+from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
+from ditto_strategy.alpha.builtins.selection import SelectionStage
+from ditto_strategy.alpha.builtins.signal import SignalStage
+from ditto_strategy.alpha.protocols import DecisionStage
+
+
+def build_test_etf_rotation_stages(
+    *,
+    top_k: int = 10,
+    signal_column: str = "signal_value",
+    scoring_method: ScoringMethod = ScoringMethod.RANK,
+    scoring_ascending: bool = False,
+) -> list[DecisionStage]:
+    """Assemble builtin ETF rotation stages for backtest integration tests."""
+    return [
+        SignalStage(source_column=signal_column),
+        ScoringStage(method=scoring_method, ascending=scoring_ascending),
+        RiskLockFilter(),
+        SelectionStage(top_k=top_k),
+    ]
+
+
+def build_test_etf_trend_swing_stages(
+    *,
+    max_positions: int = 10,
+    trend_threshold: float = 0.0,
+    trailing_stop_pct: float = 0.08,
+    signal_column: str = "signal_value",
+    scoring_method: ScoringMethod = ScoringMethod.RANK,
+    scoring_ascending: bool = True,
+) -> list[DecisionStage]:
+    """Assemble builtin ETF trend-swing stages for backtest integration tests."""
+    stages: list[DecisionStage] = [
+        SignalStage(source_column=signal_column),
+        TrendFilterStage(
+            threshold=trend_threshold,
+            direction="long",
+            signal_column=signal_column,
+        ),
+        ScoringStage(method=scoring_method, ascending=scoring_ascending),
+        RiskLockFilter(),
+        SelectionStage(top_k=max_positions),
+    ]
+    if trailing_stop_pct > 0:
+        stages.append(TrailingStopStage(trailing_stop_pct=trailing_stop_pct))
+    return stages
+
 
 # ---------------------------------------------------------------------------
 # TestParquetProvider — 测试专用 DataProvider 实现

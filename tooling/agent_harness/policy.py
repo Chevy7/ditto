@@ -1217,7 +1217,6 @@ _HIGH_RISK_APPLICATION_PREFIXES = (
 _HIGH_RISK_APPLICATION_PATHS = frozenset(
     f"packages/application/src/ditto_application/commands/{name}.py"
     for name in (
-        "account",
         "account_ledger",
         "backtest",
         "candidate_selection",
@@ -1226,8 +1225,6 @@ _HIGH_RISK_APPLICATION_PATHS = frozenset(
         "paper_account",
         "paper_session",
         "strategy",
-        "strategy_governance",
-        "trade",
         "universe",
     )
 )
@@ -1237,13 +1234,11 @@ _HIGH_RISK_BACKEND_PREFIXES = (
     "apps/backend/src/ditto_apps/api/routes/paper",
     "apps/backend/src/ditto_apps/api/routes/portfolio_",
     "apps/backend/src/ditto_apps/api/routes/strategy",
-    "apps/backend/src/ditto_apps/api/routes/trade",
     "apps/backend/src/ditto_apps/models/account_ledger",
     "apps/backend/src/ditto_apps/models/backtest",
     "apps/backend/src/ditto_apps/models/paper",
     "apps/backend/src/ditto_apps/models/portfolio_",
     "apps/backend/src/ditto_apps/models/strategy",
-    "apps/backend/src/ditto_apps/models/trade",
 )
 _HIGH_RISK_BACKEND_PATHS = frozenset(
     {

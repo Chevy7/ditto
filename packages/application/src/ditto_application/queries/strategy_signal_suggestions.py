@@ -7,7 +7,7 @@ from datetime import date
 from typing import Literal, cast
 
 from ditto_execution.paper.session import PaperSessionStorePort
-from ditto_strategy.governance.protocols import StrategyVersionStateReader
+from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
@@ -18,9 +18,23 @@ from ditto_application.signal_package_contract import (
     canonical_signal_package_metadata,
     verify_signal_package_metadata,
 )
-from ditto_application.strategy_paper_contracts import (
-    bound_strategy_paper_version,
-)
+
+_STRATEGY_PAPER_PREFIX = "strategy:"
+
+
+def _bound_strategy_paper_version(session_strategy_id: str) -> tuple[str, int] | None:
+    """Parse ``strategy:{strategy_id}:v{version}`` into ``(strategy_id, version)``."""
+    if not session_strategy_id.startswith(_STRATEGY_PAPER_PREFIX):
+        return None
+    rest = session_strategy_id.removeprefix(_STRATEGY_PAPER_PREFIX)
+    strategy_id, sep, ver_part = rest.rpartition(":v")
+    if not sep or not strategy_id or not ver_part.isdigit():
+        return None
+    version = int(ver_part)
+    if version < 1:
+        return None
+    return strategy_id, version
+
 
 __all__ = [
     "StrategySignalSuggestion",
@@ -82,11 +96,11 @@ class StrategySignalSuggestionQuery:
         self,
         *,
         sessions: PaperSessionStorePort,
-        governance: StrategyVersionStateReader,
+        catalog: StrategyCatalogReader,
         artifacts: StrategyArtifactService,
     ) -> None:
         self._sessions = sessions
-        self._governance = governance
+        self._catalog = catalog
         self._artifacts = artifacts
 
     def for_session(
@@ -108,7 +122,7 @@ class StrategySignalSuggestionQuery:
                 code="SIGNAL_DATE_INVALID",
                 signal_date=signal_date,
             ) from exc
-        bound = bound_strategy_paper_version(session.strategy_id)
+        bound = _bound_strategy_paper_version(session.strategy_id)
         if bound is None:
             raise AppConflictError(
                 "paper session is not bound to a strategy version",
@@ -116,9 +130,7 @@ class StrategySignalSuggestionQuery:
                 strategy_id=session.strategy_id,
             )
         strategy_id, version = bound
-        # 存在性即可：会话交接时已过 published 门（strategy_paper_handoff），
-        # 事后降级不撤销已绑定会话的回放；这里不做第二次发布裁决。
-        if self._governance.get_state(strategy_id, version) is None:
+        if self._catalog.get_spec(strategy_id, version) is None:
             raise AppQueryError(
                 f"strategy version not found: {strategy_id} v{version}",
                 code="STRATEGY_VERSION_NOT_FOUND",

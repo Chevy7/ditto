@@ -143,17 +143,24 @@ class TestStrategyStep:
 
 
 def test_empty_eligible_pool_produces_cash_target_without_losing_valuation_bars():
-    from ditto_strategy.alpha.templates.etf_rotation import (
-        ETFRotationConfig,
-        build_etf_rotation_pipeline,
-    )
+    from ditto_strategy.alpha.builtins.filtering import RiskLockFilter
+    from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
+    from ditto_strategy.alpha.builtins.selection import SelectionStage
+    from ditto_strategy.alpha.builtins.signal import SignalStage
 
     slice_ = replace(_make_slice(), eligible_ids=frozenset())
     ctx = _make_ctx()
     ctx.slice_ = slice_
     ctx.account_view = _make_account_view()
     step = StrategyStep(
-        pipeline=StrategyPipeline(build_etf_rotation_pipeline(ETFRotationConfig())),
+        pipeline=StrategyPipeline(
+            [
+                SignalStage(source_column="signal_value"),
+                ScoringStage(method=ScoringMethod.RANK, ascending=False),
+                RiskLockFilter(),
+                SelectionStage(top_k=10),
+            ]
+        ),
         strategy_context=StrategyContext(),
         strategy_id="late",
         strategy_run_id="late-run",

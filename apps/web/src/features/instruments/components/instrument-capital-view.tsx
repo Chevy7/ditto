@@ -199,12 +199,12 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 				</div>
 
 				{notApplicable && (
-					<p className="p-3 text-xs text-(--color-foreground-muted)" data-testid="capital-not-applicable">
+					<p className="p-3 text-xs text-(--color-foreground-tertiary)" data-testid="capital-not-applicable">
 						资金画像适用于沪深个股。
 					</p>
 				)}
 				{!notApplicable && !includeExperimental && (
-					<p className="p-3 text-xs text-(--color-foreground-muted)" data-testid="capital-experimental-required">
+					<p className="p-3 text-xs text-(--color-foreground-tertiary)" data-testid="capital-experimental-required">
 						勾选「含 experimental 数据」后展示资金画像。
 					</p>
 				)}
@@ -212,7 +212,7 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 					<p className="p-3 text-xs text-(--color-foreground-tertiary)">读取资金画像中</p>
 				)}
 				{query.isError && (
-					<p className="p-3 text-xs text-(--color-foreground-muted)" data-testid="capital-profile-error">
+					<p className="p-3 text-xs text-(--color-foreground-tertiary)" data-testid="capital-profile-error">
 						资金画像不可用：{String(query.error)}
 					</p>
 				)}

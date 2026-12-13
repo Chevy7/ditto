@@ -14,7 +14,6 @@ from ditto_data.quality import QualityEngine
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
-from ditto_execution.contracts import FillDataPort, IntentDataPort, PositionDataPort
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.services import (
     ArtifactPersistenceService,
@@ -22,7 +21,6 @@ from ditto_features.services import (
     DerivedCatalogService,
 )
 from ditto_platform.services import AlertManager
-from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -37,16 +35,7 @@ from ditto_application.processes.execution.backtest_audit import (
     recover_backtest_report,
 )
 from ditto_application.processes.execution.factor_bridge import FactorBridge
-from ditto_application.processes.execution.manual_sizing import (
-    AShareTradeDateResolver,
-    ManualSizingContextBuilder,
-    ManualSizingService,
-)
-from ditto_application.processes.execution.manual_tracker import ManualTracker
-from ditto_application.processes.execution.position_reader import StoredPositionReader
 from ditto_application.processes.execution.replay_process import ReplayProcess
-from ditto_application.processes.execution.signal_package import SignalPackagePublisher
-from ditto_application.processes.execution.signal_snapshot import SignalSnapshotProcess
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
@@ -60,14 +49,11 @@ from ditto_application.processes.quality import (
     QualityPatrolService,
 )
 from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
-from ditto_application.processes.strategy.promotion import StrategyPromotionProcess
-from ditto_application.providers_builder import get_trading_calendar_range
-from ditto_application.queries.account import AccountBaselineQuery
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.run import RunReadModel
-from ditto_application.settings import ResearchExecutionSettings, TradingSettings
+from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = ["AppProcessProvider"]
 
@@ -207,92 +193,6 @@ class AppProcessProvider(Provider):
         return QualityCompletenessService(market=market_facade)
 
     @provide
-    def manual_tracker(
-        self,
-        metadata_service: MetadataService,
-        trading_settings: TradingSettings,
-    ) -> ManualTracker:
-        """人工持仓追踪器."""
-        start_date, end_date = get_trading_calendar_range(trading_settings)
-        trading_days = metadata_service.list_trading_days(start_date, end_date)
-        return ManualTracker(trading_calendar=tuple(trading_days))
-
-    @provide
-    def stored_position_reader(
-        self,
-        position_port: PositionDataPort,
-    ) -> StoredPositionReader:
-        """Stored position adapter for signal package generation."""
-        return StoredPositionReader(position_port=position_port)
-
-    @provide
-    def signal_snapshot_process(
-        self,
-        position_reader: StoredPositionReader,
-        sizing_service: ManualSizingService,
-    ) -> SignalSnapshotProcess:
-        """Signal snapshot process using stored manual positions."""
-        return SignalSnapshotProcess(
-            position_reader=position_reader,
-            sizing_service=sizing_service,
-        )
-
-    @provide
-    def manual_sizing_service(self) -> ManualSizingService:
-        """A 股人工交易建议数量服务。"""
-        return ManualSizingService()
-
-    @provide
-    def manual_sizing_context_builder(
-        self,
-        account_query: AccountBaselineQuery,
-        market_query: MarketQueryFacade,
-        lake_market: LakeMarketReader,
-    ) -> ManualSizingContextBuilder:
-        """显式账户基线与 D 日收盘价的 sizing context builder。"""
-        return ManualSizingContextBuilder(
-            account_query=account_query,
-            market_query=market_query,
-            lake_market=lake_market,
-        )
-
-    @provide
-    def a_share_trade_date_resolver(
-        self,
-        metadata_service: MetadataService,
-        trading_settings: TradingSettings,
-        lake_market: LakeMarketReader,
-    ) -> AShareTradeDateResolver:
-        """基于正式 A 股交易日历解析建议交易日。"""
-        start_date, end_date = get_trading_calendar_range(trading_settings)
-        return AShareTradeDateResolver(
-            trading_days=tuple(
-                metadata_service.list_trading_days(start_date, end_date)
-            ),
-            lake_market=lake_market,
-        )
-
-    @provide
-    def signal_package_publisher(
-        self,
-        snapshot_process: SignalSnapshotProcess,
-        intent_port: IntentDataPort,
-        fill_port: FillDataPort,
-        date_resolver: AShareTradeDateResolver,
-        artifact_service: StrategyArtifactService,
-        lake_market: LakeMarketReader,
-    ) -> SignalPackagePublisher:
-        """Signal package publisher backed by execution intent storage."""
-        return SignalPackagePublisher(
-            snapshot_process=snapshot_process,
-            intent_port=intent_port,
-            fill_port=fill_port,
-            date_resolver=date_resolver,
-            artifact_service=artifact_service,
-            lake_market=lake_market,
-        )
-
-    @provide
     def backtest_report_recovery(
         self,
         evidence_layout: ArtifactFileLayout,
@@ -317,14 +217,6 @@ class AppProcessProvider(Provider):
             run_model=run_model,
             evidence_layout=evidence_layout,
         )
-
-    @provide
-    def strategy_promotion_process(
-        self,
-        governance_service: GovernanceService,
-    ) -> StrategyPromotionProcess:
-        """策略 promotion 流程（spec-hash 校验 + publish + activate）."""
-        return StrategyPromotionProcess(governance_service)
 
     @provide
     def factor_bridge(self) -> FactorBridge:

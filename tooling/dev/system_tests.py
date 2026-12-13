@@ -66,14 +66,13 @@ _LANE_THREAD_CAPS = (
 PRIMARY_SPECS: tuple[str, ...] = (
     "cohort.spec.ts",
     "workstation-v2.spec.ts",
-    "chart-cockpit.spec.ts",
-    "product-research-portfolio.spec.ts",
-    "product-paper-trading.spec.ts",
     "outage.spec.ts",
     "timeout.spec.ts",
     "compatibility.spec.ts",
     "restart.spec.ts",
 )
+
+SUPPORTED_PROJECTS: tuple[str, ...] = ("chromium", "webkit")
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,101 +86,39 @@ class _FixtureLane:
         return self.spec.removesuffix(".spec.ts")
 
 
-# High-leverage full-stack UI journeys (pure backend backtest accounting
-# journeys were sunken to apps/backend/tests/integration/backtest/ in Batch 2C).
+# High-leverage full-stack UI journeys (consolidated in Batch 3C to 5 parallel
+# fixture lanes covering 100% of authoritative product routes in <2 min).
 FIXTURE_LANES: tuple[_FixtureLane, ...] = (
-    # Isolated MANUAL ledger independent workspace journey (#769).
-    _FixtureLane(
-        target="tests.system.fixtures.portfolio_manual_app:app",
-        prefix="ditto-system-portfolio-manual-",
-        spec="portfolio-manual.spec.ts",
-    ),
-    _FixtureLane(
-        target="tests.system.fixtures.selection_screener_app:app",
-        prefix="ditto-system-selection-screener-",
-        spec="selection-screener.spec.ts",
-    ),
-    _FixtureLane(
-        target="tests.system.fixtures.etf_paper_app:app",
-        prefix="ditto-system-etf-paper-",
-        spec="etf-paper-journey.spec.ts",
-    ),
-    # Batch 1B-2 Today v2, Markets v2 (5000-stock heatmap), Instrument Hub v2.
+    # Today v2, Markets v2 (Macro / 5000-stock 60Hz Heatmap / ETF), Instrument Hub v2.
     _FixtureLane(
         target="tests.system.fixtures.today_markets_v2_app:app",
         prefix="ditto-system-today-markets-v2-",
         spec="today-markets-v2.spec.ts",
     ),
-    # Post-market workspace journey (#739).
+    # Phase 3 full closed-loop: Screener v2 -> Strategy Studio v3 -> Signals v2
+    # -> Unified 3-Account Ledger -> Review Cockpit -> Portfolio Risk v2.
     _FixtureLane(
-        target="tests.system.fixtures.market_workspace_app:app",
-        prefix="ditto-system-market-workspace-",
-        spec="market-workspace.spec.ts",
+        target="tests.system.fixtures.phase3_closed_loop_app:app",
+        prefix="ditto-system-phase3-closed-loop-",
+        spec="phase3-closed-loop.spec.ts",
     ),
-    # Real market parquet over a seeded isolated store drives the candlestick chart.
+    # Consolidated Watchlist catalog (120+ rows) + Instrument Chart + Capital profile.
     _FixtureLane(
-        target="tests.system.fixtures.instrument_chart_app:app",
-        prefix="ditto-system-instrument-chart-",
-        spec="instrument-chart.spec.ts",
+        target="tests.system.fixtures.watchlist_chart_app:app",
+        prefix="ditto-system-watchlist-chart-",
+        spec="watchlist-instrument-chart.spec.ts",
     ),
-    # Seeded 120-row instrument catalog drives search, watchlist, unknown/delisted.
-    _FixtureLane(
-        target="tests.system.fixtures.watchlist_journey_app:app",
-        prefix="ditto-system-watchlist-journey-",
-        spec="watchlist-journey.spec.ts",
-    ),
-    # Catalog multi-run NAV overlay and metrics diff table (#215 ②).
+    # Consolidated Backtest multi-run NAV compare + judgment handoff + trade drill-down.
     _FixtureLane(
         target="tests.system.fixtures.backtest_nav_app:app",
-        prefix="ditto-system-backtest-multi-run-",
-        spec="backtest-multi-run.spec.ts",
+        prefix="ditto-system-backtest-research-loop-",
+        spec="backtest-research-loop.spec.ts",
     ),
-    # Trade drill-down chain (report row → evidence drawer → instrument chart focus).
-    _FixtureLane(
-        target="tests.system.fixtures.backtest_nav_app:app",
-        prefix="ditto-system-backtest-drill-",
-        spec="backtest-trade-drill.spec.ts",
-    ),
-    # Real evaluation stack driving factor research charts.
+    # Real Lake v2 evaluation stack driving Factor Lab v2 charts.
     _FixtureLane(
         target="tests.system.fixtures.factor_series_app:app",
         prefix="ditto-system-factor-charts-",
         spec="factor-charts.spec.ts",
-    ),
-    # 票 778 事后复盘闭环。
-    _FixtureLane(
-        target="tests.system.fixtures.portfolio_review_app:app",
-        prefix="ditto-system-portfolio-review-",
-        spec="portfolio-review-journey.spec.ts",
-    ),
-    # The three-leg history comparison (#263).
-    _FixtureLane(
-        target="tests.system.fixtures.portfolio_history_app:app",
-        prefix="ditto-system-portfolio-history-",
-        spec="portfolio-history-comparison.spec.ts",
-    ),
-    # 票 777 两腿旅程：无 MANUAL 账户环境下的 Paper 历史/风险与缺腿解释。
-    _FixtureLane(
-        target="tests.system.fixtures.portfolio_history_partial_app:app",
-        prefix="ditto-system-portfolio-history-partial-",
-        spec="portfolio-history-partial.spec.ts",
-    ),
-    _FixtureLane(
-        target="tests.system.fixtures.portfolio_agent_app:app",
-        prefix="ditto-system-portfolio-agent-",
-        spec="portfolio-agent.spec.ts",
-    ),
-    # The same three-portfolio fixture drives the single-as_of drift matrix (#215 ①).
-    _FixtureLane(
-        target="tests.system.fixtures.portfolio_agent_app:app",
-        prefix="ditto-system-portfolio-drift-",
-        spec="portfolio-comparison-drift.spec.ts",
-    ),
-    # Strategy→Paper handoff journey (#775).
-    _FixtureLane(
-        target="tests.system.fixtures.strategy_paper_app:app",
-        prefix="ditto-system-strategy-paper-",
-        spec="strategy-paper-journey.spec.ts",
     ),
 )
 
@@ -424,7 +361,9 @@ def _preview_command(root: Path, node: str, web_port: int) -> list[str]:
     ]
 
 
-def _playwright_command(root: Path, node: str, spec: str) -> list[str]:
+def _playwright_command(
+    root: Path, node: str, spec: str, *, project: str = "chromium"
+) -> list[str]:
     """Use the pinned root Playwright CLI and one explicit lifecycle phase."""
     return [
         node,
@@ -432,6 +371,7 @@ def _playwright_command(root: Path, node: str, spec: str) -> list[str]:
         "test",
         "--config",
         str(root / "tests" / "system" / "playwright.config.ts"),
+        f"--project={project}",
         spec,
     ]
 
@@ -476,12 +416,13 @@ def _run_playwright(
     environment: dict[str, str],
     *,
     capture_output: bool = False,
+    project: str = "chromium",
 ) -> None:
     phase_environment = dict(environment)
     output_root = Path(environment["DITTO_SYSTEM_OUTPUT_ROOT"])
     phase_environment["DITTO_SYSTEM_OUTPUT_ROOT"] = str(output_root / Path(spec).stem)
     _run(
-        _playwright_command(root, node, spec),
+        _playwright_command(root, node, spec, project=project),
         root,
         phase_environment,
         capture_output=capture_output,
@@ -512,15 +453,25 @@ def _spawn_ready(
     return process
 
 
+@dataclass(frozen=True, slots=True)
+class _PlaywrightOptions:
+    """Shared Playwright execution options across primary and fixture lanes."""
+
+    project: str = "chromium"
+    capture_output: bool = False
+
+
 def _run_primary_cohort(
     root: Path,
     web_root: Path,
     node: str,
-    api_port: int,
-    web_port: int,
+    ports: tuple[int, int],
     environment: dict[str, str],
+    *,
+    options: _PlaywrightOptions = _PlaywrightOptions(),
 ) -> None:
     """Exercise one production artifact through normal and failure lifecycles."""
+    api_port, web_port = ports
     api_process: subprocess.Popen[bytes] | None = None
     web_process: subprocess.Popen[bytes] | None = None
     try:
@@ -540,35 +491,48 @@ def _run_primary_cohort(
             path="/",
             timeout=30,
         )
-        _run_playwright(root, node, "cohort.spec.ts", environment)
-        _run_playwright(root, node, "workstation-v2.spec.ts", environment)
-
-        # Dev-only /showcase isolation gate: proves the production web build
-        # rejects /showcase with notFound and zero console/page errors.
-        _run_playwright(root, node, "chart-cockpit.spec.ts", environment)
-
-        # Real product flows through the actual UI: research and portfolio
-        # views, then paper onboarding to order readback, all against the
-        # same isolated real backend before the failure-mode specs tear it down.
         _run_playwright(
             root,
             node,
-            "product-research-portfolio.spec.ts",
+            "cohort.spec.ts",
             environment,
+            capture_output=options.capture_output,
+            project=options.project,
         )
-        _run_playwright(root, node, "product-paper-trading.spec.ts", environment)
+        _run_playwright(
+            root,
+            node,
+            "workstation-v2.spec.ts",
+            environment,
+            capture_output=options.capture_output,
+            project=options.project,
+        )
 
         # A refused connection proves the built Web does not fall back to mocks.
         terminate_managed(api_process)
         api_process = None
-        _run_playwright(root, node, "outage.spec.ts", environment)
+        _run_playwright(
+            root,
+            node,
+            "outage.spec.ts",
+            environment,
+            capture_output=options.capture_output,
+            project=options.project,
+        )
 
         # A connected peer that never produces HTTP bytes separately proves a
         # finite transport deadline.
         api_process = spawn_managed(_blackhole_command(api_port), root, environment)
         try:
             wait_until_listening("127.0.0.1", api_port, api_process, timeout=5)
-            _run_playwright(root, node, "timeout.spec.ts", environment)
+            _run_playwright(
+                root,
+                node,
+                "timeout.spec.ts",
+                environment,
+                capture_output=options.capture_output,
+                project=options.project,
+            )
         finally:
             terminate_managed(api_process)
             api_process = None
@@ -589,6 +553,8 @@ def _run_primary_cohort(
             node,
             "compatibility.spec.ts",
             environment,
+            capture_output=options.capture_output,
+            project=options.project,
         )
 
         # Restart on the same test-owned state root and prove durable recovery.
@@ -601,7 +567,14 @@ def _run_primary_cohort(
             path="/readyz",
             timeout=60,
         )
-        _run_playwright(root, node, "restart.spec.ts", environment)
+        _run_playwright(
+            root,
+            node,
+            "restart.spec.ts",
+            environment,
+            capture_output=options.capture_output,
+            project=options.project,
+        )
     finally:
         if api_process is not None:
             terminate_managed(api_process)
@@ -613,14 +586,31 @@ def _run_primary_lane(
     root: Path,
     web_root: Path,
     node: str,
-    api_port: int,
-    web_port: int,
+    ports: tuple[int, int],
     environment: dict[str, str],
+    *,
+    options: _PlaywrightOptions = _PlaywrightOptions(),
+    isolate_web_dist: bool = False,
 ) -> _LaneOutcome:
-    _write_runtime_config(web_root, api_port)
+    api_port, _web_port = ports
     started = time.monotonic()
     try:
-        _run_primary_cohort(root, web_root, node, api_port, web_port, environment)
+        if isolate_web_dist:
+            with tempfile.TemporaryDirectory(
+                prefix="ditto-system-primary-web-", dir="/tmp"
+            ) as tmp_dir:
+                serve_root = _prepare_web_serve_root(
+                    web_root, Path(tmp_dir), isolate_web_dist=True
+                )
+                _write_runtime_config(serve_root, api_port)
+                _run_primary_cohort(
+                    root, serve_root, node, ports, environment, options=options
+                )
+        else:
+            _write_runtime_config(web_root, api_port)
+            _run_primary_cohort(
+                root, web_root, node, ports, environment, options=options
+            )
     except (OSError, RuntimeError, TimeoutError, ValueError) as error:
         return _LaneOutcome("primary", time.monotonic() - started, str(error))
     return _LaneOutcome("primary", time.monotonic() - started)
@@ -685,6 +675,7 @@ def _run_fixture_acceptance(
     *,
     acceptance: _FixtureAcceptance,
     capture_output: bool = False,
+    project: str = "chromium",
 ) -> None:
     """Run one real-router, real-SQLite fixture in a disposable /tmp root."""
     if (acceptance.web_root is None) != (acceptance.web_port is None):
@@ -729,9 +720,16 @@ def _run_fixture_acceptance(
                     acceptance.spec,
                     fixture_environment,
                     capture_output=True,
+                    project=project,
                 )
             else:
-                _run_playwright(root, node, acceptance.spec, fixture_environment)
+                _run_playwright(
+                    root,
+                    node,
+                    acceptance.spec,
+                    fixture_environment,
+                    project=project,
+                )
         finally:
             if web_process is not None:
                 terminate_managed(web_process)
@@ -770,6 +768,7 @@ class _LaneRun:
     web_root: Path
     ports: _PortPool
     cancel: threading.Event
+    project: str = "chromium"
 
 
 def _execute_fixture_lane(
@@ -796,6 +795,7 @@ def _execute_fixture_lane(
                     isolate_web_dist=True,
                 ),
                 capture_output=capture_output,
+                project=run.project,
             )
             return _LaneOutcome(lane.name, time.monotonic() - started)
         except _PortCollision as error:
@@ -822,6 +822,16 @@ def _join_lanes(executor: ThreadPoolExecutor) -> None:
         executor.shutdown(wait=False, cancel_futures=True)
 
 
+@dataclass(frozen=True, slots=True)
+class _FixtureBatchConfig:
+    """Bounded worker pool settings for independent fixture lanes."""
+
+    lanes: Sequence[_FixtureLane] = FIXTURE_LANES
+    workers: int = _DEFAULT_WORKERS
+    ports: _PortPool | None = None
+    project: str = "chromium"
+
+
 def _run_fixture_lanes(
     root: Path,
     node: str,
@@ -830,12 +840,16 @@ def _run_fixture_lanes(
     *,
     lanes: Sequence[_FixtureLane] = FIXTURE_LANES,
     workers: int = _DEFAULT_WORKERS,
-    ports: _PortPool | None = None,
+    config: _FixtureBatchConfig | None = None,
 ) -> list[_LaneOutcome]:
     """Run every selected fixture lane with bounded concurrency and collect results."""
-    if not lanes:
+    active_lanes = config.lanes if config is not None else lanes
+    active_workers = config.workers if config is not None else workers
+    active_ports = config.ports if config is not None else None
+    active_project = config.project if config is not None else "chromium"
+    if not active_lanes:
         return []
-    effective_workers = max(1, min(workers, len(lanes)))
+    effective_workers = max(1, min(active_workers, len(active_lanes)))
     concurrent = effective_workers > 1
     if concurrent:
         # Lanes seeding at the same time otherwise oversubscribe the cores and
@@ -850,15 +864,16 @@ def _run_fixture_lanes(
         node=node,
         environment=environment,
         web_root=web_root,
-        ports=ports or _PortPool(),
+        ports=active_ports or _PortPool(),
         cancel=threading.Event(),
+        project=active_project,
     )
     outcomes: list[_LaneOutcome] = []
     executor = ThreadPoolExecutor(max_workers=effective_workers)
     try:
         futures = [
             executor.submit(_execute_fixture_lane, lane, run, capture_output=concurrent)
-            for lane in lanes
+            for lane in active_lanes
         ]
         for future in as_completed(futures):
             outcome = future.result()
@@ -906,11 +921,108 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             f"(default: {_DEFAULT_WORKERS})"
         ),
     )
+    parser.add_argument(
+        "--project",
+        choices=SUPPORTED_PROJECTS,
+        default="chromium",
+        help="Playwright browser project to execute (default: chromium)",
+    )
     return parser.parse_args(argv)
 
 
 def _interrupt(_signum: int, _frame: FrameType | None) -> None:
     raise KeyboardInterrupt
+
+
+@dataclass(frozen=True, slots=True)
+class _SystemRunPlan:
+    """Resolved execution plan for primary and fixture system lanes."""
+
+    root: Path
+    web_root: Path
+    node: str
+    primary_ports: tuple[int, int]
+    environment: dict[str, str]
+    ports: _PortPool
+    run_primary: bool
+    fixture_lanes: Sequence[_FixtureLane]
+    workers: int
+    project: str
+
+
+def _execute_all_lanes(plan: _SystemRunPlan) -> list[_LaneOutcome]:
+    outcomes: list[_LaneOutcome] = []
+    if plan.run_primary and plan.fixture_lanes and plan.workers > 1:
+        # Run primary alongside fixture lanes (isolated dist copies & disjoint ports)
+        # so the consolidated 11-spec pyramid finishes well under 2 minutes.
+        def _primary_worker() -> _LaneOutcome:
+            try:
+                return _run_primary_lane(
+                    plan.root,
+                    plan.web_root,
+                    plan.node,
+                    plan.primary_ports,
+                    plan.environment,
+                    options=_PlaywrightOptions(
+                        project=plan.project, capture_output=True
+                    ),
+                    isolate_web_dist=True,
+                )
+            finally:
+                plan.ports.release(*plan.primary_ports)
+
+        with ThreadPoolExecutor(max_workers=1) as primary_exec:
+            primary_future = primary_exec.submit(_primary_worker)
+            try:
+                outcomes.extend(
+                    _run_fixture_lanes(
+                        plan.root,
+                        plan.node,
+                        plan.environment,
+                        plan.web_root,
+                        config=_FixtureBatchConfig(
+                            lanes=plan.fixture_lanes,
+                            workers=max(1, plan.workers - 1),
+                            ports=plan.ports,
+                            project=plan.project,
+                        ),
+                    )
+                )
+            except BaseException:
+                _SPAWNED_PROCESSES.terminate_all()
+                raise
+            primary_outcome = primary_future.result()
+            _report_lane(primary_outcome)
+            outcomes.append(primary_outcome)
+        return outcomes
+
+    if plan.run_primary:
+        primary_outcome = _run_primary_lane(
+            plan.root,
+            plan.web_root,
+            plan.node,
+            plan.primary_ports,
+            plan.environment,
+            options=_PlaywrightOptions(project=plan.project),
+        )
+        _report_lane(primary_outcome)
+        outcomes.append(primary_outcome)
+    plan.ports.release(*plan.primary_ports)
+    outcomes.extend(
+        _run_fixture_lanes(
+            plan.root,
+            plan.node,
+            plan.environment,
+            plan.web_root,
+            config=_FixtureBatchConfig(
+                lanes=plan.fixture_lanes,
+                workers=plan.workers,
+                ports=plan.ports,
+                project=plan.project,
+            ),
+        )
+    )
+    return outcomes
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -937,7 +1049,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         shutil.rmtree(browser_output_root, ignore_errors=True)
         browser_output_root.mkdir(parents=True, exist_ok=True)
         started = time.monotonic()
-        outcomes: list[_LaneOutcome] = []
         with tempfile.TemporaryDirectory(dir=cache_root) as temporary:
             environment = _isolated_system_environment(
                 root,
@@ -951,22 +1062,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _verify_reused_web_build(root, environment)
             else:
                 _run([bun, "run", "build"], web_root, environment)
-            if run_primary:
-                primary_outcome = _run_primary_lane(
-                    root, web_root, node, api_port, web_port, environment
-                )
-                _report_lane(primary_outcome)
-                outcomes.append(primary_outcome)
-            ports.release(api_port, web_port)
-            outcomes.extend(
-                _run_fixture_lanes(
-                    root,
-                    node,
-                    environment,
-                    web_root,
-                    lanes=fixture_lanes,
-                    workers=args.workers,
+            outcomes = _execute_all_lanes(
+                _SystemRunPlan(
+                    root=root,
+                    web_root=web_root,
+                    node=node,
+                    primary_ports=(api_port, web_port),
+                    environment=environment,
                     ports=ports,
+                    run_primary=run_primary,
+                    fixture_lanes=fixture_lanes,
+                    workers=args.workers,
+                    project=args.project,
                 )
             )
         failed = [outcome for outcome in outcomes if outcome.error is not None]

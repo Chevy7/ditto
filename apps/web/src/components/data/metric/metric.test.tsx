@@ -135,10 +135,10 @@ describe("Metric", () => {
 		expect(trend.className).toContain("text-(--color-market-down)");
 	});
 
-	it("renders trend='flat' with dash and muted color", () => {
+	it("renders trend='flat' with dash and AA-compliant tertiary color", () => {
 		render(<Metric label="Chg" value={0} trend="flat" />);
 		const trend = screen.getByText("— 0");
-		expect(trend.className).toContain("text-(--color-foreground-muted)");
+		expect(trend.className).toContain("text-(--color-foreground-tertiary)");
 	});
 
 	it("does not render trend indicator when trend is undefined", () => {

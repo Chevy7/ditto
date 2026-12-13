@@ -296,7 +296,10 @@ def test_real_usage_edges_keep_the_recorded_families(
     assert {"packages/features", "packages/analysis", "packages/strategy"} <= (
         usage.used_by_tests.get("packages/data", frozenset())
     )
-    assert "apps/backend" in usage.used_by_tests.get(
+    assert "packages/strategy" in usage.used_by_tests.get(
+        "packages/application", frozenset()
+    )
+    assert "apps/backend" not in usage.used_by_tests.get(
         "packages/application", frozenset()
     )
     # kernel 异常测试引用 8 个上层包（#338 已确认的测试漏边例子）。

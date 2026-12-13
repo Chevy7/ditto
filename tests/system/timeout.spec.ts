@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectNoSeriousA11yBothThemes } from "./axe-helper";
 
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
 
@@ -33,4 +34,5 @@ test("production Web fails closed when a real TCP peer never responds", async ({
 		}),
 	);
 	expect(reportedErrors).toEqual([]);
+	await expectNoSeriousA11yBothThemes(page);
 });

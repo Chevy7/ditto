@@ -70,7 +70,19 @@ def test_system_commands_use_only_frozen_workspace_binaries(tmp_path: Path) -> N
         "test",
         "--config",
         str(tmp_path / "tests" / "system" / "playwright.config.ts"),
+        "--project=chromium",
         "cohort.spec.ts",
+    ]
+    assert _playwright_command(
+        tmp_path, bun, "today-markets-v2.spec.ts", project="webkit"
+    ) == [
+        bun,
+        str(tmp_path / "node_modules" / "@playwright" / "test" / "cli.js"),
+        "test",
+        "--config",
+        str(tmp_path / "tests" / "system" / "playwright.config.ts"),
+        "--project=webkit",
+        "today-markets-v2.spec.ts",
     ]
     assert _fixture_api_command("tests.system.fixtures.backtest_nav_app:app", 18131)[
         2:
@@ -123,7 +135,7 @@ def test_fixture_acceptance_serves_the_production_web(
     monkeypatch.setattr(
         system_tests,
         "_run_playwright",
-        lambda _root, _bun, spec, _environment: played.append(spec),
+        lambda _root, _bun, spec, _environment, **_kw: played.append(spec),
     )
     monkeypatch.setattr(system_tests, "terminate_managed", terminated.append)
 
@@ -344,10 +356,17 @@ def test_resolve_lanes_supports_primary_single_repeatable_and_rejects_unknown() 
     assert lanes == []
 
     run_primary, lanes = system_tests._resolve_lanes(
-        ["backtest-multi-run.spec.ts", "portfolio-agent", "backtest-multi-run"]
+        [
+            "backtest-research-loop.spec.ts",
+            "phase3-closed-loop",
+            "backtest-research-loop",
+        ]
     )
     assert run_primary is False
-    assert [lane.name for lane in lanes] == ["backtest-multi-run", "portfolio-agent"]
+    assert [lane.name for lane in lanes] == [
+        "backtest-research-loop",
+        "phase3-closed-loop",
+    ]
 
     with pytest.raises(ValueError, match="unknown system lane"):
         system_tests._resolve_lanes(["does-not-exist"])
@@ -396,8 +415,9 @@ def test_isolated_fixture_acceptance_copies_dist_and_updates_lane_origins(
         environment: dict[str, str],
         *,
         capture_output: bool = False,
+        project: str = "chromium",
     ) -> None:
-        del capture_output
+        del capture_output, project
         seen_envs.append(dict(environment))
 
     monkeypatch.setattr(system_tests, "_spawn_ready", fake_spawn)
@@ -464,7 +484,9 @@ def test_run_fixture_lanes_runs_all_lanes_concurrently_and_collects_all_failures
         *,
         acceptance: _FixtureAcceptance,
         capture_output: bool = False,
+        project: str = "chromium",
     ) -> None:
+        del project
         assert capture_output is True
         assert acceptance.isolate_web_dist is True
         # Concurrent lanes share the cores; a value set by the caller wins.
@@ -526,7 +548,9 @@ def test_interrupt_stops_lanes_in_flight_and_never_starts_queued_ones(
         *,
         acceptance: _FixtureAcceptance,
         capture_output: bool = False,
+        project: str = "chromium",
     ) -> None:
+        del project
         server = cast(subprocess.Popen[bytes], _Server())
         system_tests._SPAWNED_PROCESSES.add(server)
         spawned.append(server)

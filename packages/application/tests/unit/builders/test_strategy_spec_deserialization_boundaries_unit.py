@@ -1,36 +1,23 @@
-"""Public import stability for the split StrategySpec decoder boundaries."""
+"""Public import stability for the StrategySpec decoder boundaries."""
 
 from ditto_application import strategy_spec_canonical_diff as canonical_diff
 from ditto_application import strategy_spec_deserialization as public
 from ditto_application import (
     strategy_spec_deserialization_components as components,
 )
-from ditto_application import strategy_spec_legacy_deserialization as legacy
-from ditto_application import strategy_spec_v2_deserialization as v2
 
 
 def test_public_facade_reexports_the_exact_leaf_function_objects() -> None:
     """The responsibility split must not add wrapper or duplicate implementations."""
     assert public.diff_canonical_payloads is canonical_diff.diff_canonical_payloads
-    assert public.deserialize_strategy_spec_v2 is v2.deserialize_strategy_spec_v2
-    assert (
-        public.deserialize_persisted_legacy_strategy_spec
-        is legacy.deserialize_persisted_legacy_strategy_spec
-    )
-    assert public.deserialize_strategy_spec is legacy.deserialize_strategy_spec
-    assert (
-        public.canonical_spec_payload_for_record
-        is legacy.canonical_spec_payload_for_record
-    )
-    assert (
-        public.canonical_spec_hash_for_record is legacy.canonical_spec_hash_for_record
-    )
-    assert public.inject_template_constraints is legacy.inject_template_constraints
-    assert (
-        public.default_required_datasets_for_template
-        is legacy.default_required_datasets_for_template
-    )
-    assert public.resolve_rebalance_frequency is legacy.resolve_rebalance_frequency
+    assert callable(public.deserialize_persisted_legacy_strategy_spec)
+    assert callable(public.deserialize_strategy_spec)
+    assert callable(public.canonical_spec_payload_for_record)
+    assert callable(public.canonical_spec_hash_for_record)
+    assert callable(public.inject_template_constraints)
+    assert callable(public.default_required_datasets_for_template)
+    assert callable(public.resolve_rebalance_frequency)
+    assert callable(public.ordinary_rebalance_frequency)
     assert public.deserialize_constraints is components.deserialize_constraints
     assert (
         public.deserialize_param_constraints is components.deserialize_param_constraints

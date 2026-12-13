@@ -387,7 +387,7 @@ export function SystemPage() {
 								</section>
 
 								{/* 第 2 层：4 波次调度时间轴 */}
-								<Panel data-testid="system-waves-timeline">
+								<Panel data-testid="system-waves-timeline" className="shrink-0">
 									<PanelHeader
 										title="4 波次调度时间轴"
 										subtitle="按上海时区解耦调度（Wave 4 盘前 · Wave 1 盘后行情 · Wave 2 资金情绪 · Wave 3 财务宏观）"
@@ -428,7 +428,7 @@ export function SystemPage() {
 								</Panel>
 
 								{/* 第 3 层：黄金湖表水位矩阵 + 真·定点重拉 */}
-								<Panel data-info-level="l1" data-info-unit="lake-watermarks">
+								<Panel data-info-level="l1" data-info-unit="lake-watermarks" className="shrink-0">
 									<PanelHeader
 										title="Tier 1 黄金湖表水位矩阵"
 										subtitle="每张物理 Parquet 表的最新业务日、行数、代次与真实定点重拉入口"
@@ -561,7 +561,7 @@ export function SystemPage() {
 								</Panel>
 
 								{/* 第 4 层：dq_anomalies 隔离表 */}
-								<Panel data-info-level="l2" data-info-unit="dq-anomalies">
+								<Panel data-info-level="l2" data-info-unit="dq-anomalies" className="shrink-0">
 									<PanelHeader
 										title="dq_anomalies 质量隔离表"
 										subtitle="L1 拒写 / L2 行隔离 / L3 降级披露（绝不静默丢弃或用假数据填充）"
@@ -645,7 +645,7 @@ export function SystemPage() {
 								</Panel>
 
 								{/* 第 5 层：historical_drift_log 面板 */}
-								<Panel data-testid="system-drift-panel">
+								<Panel data-testid="system-drift-panel" className="shrink-0">
 									<PanelHeader
 										title="historical_drift_log 历史漂移审计"
 										subtitle="记录上游对历史分区静默改写或修订的精确行数差异"

@@ -16,7 +16,6 @@ from ditto_application.strategy_spec_deserialization import (
     deserialize_scorer,
     deserialize_selector,
     deserialize_strategy_spec,
-    deserialize_strategy_spec_v2,
     inject_template_constraints,
 )
 
@@ -36,6 +35,5 @@ __all__ = [
     "deserialize_scorer",
     "deserialize_selector",
     "deserialize_strategy_spec",
-    "deserialize_strategy_spec_v2",
     "inject_template_constraints",
 ]

@@ -35,10 +35,10 @@ describe("AlertRow", () => {
 		},
 	);
 
-	it("applies pulse to critical severity dot", () => {
+	it("renders critical severity dot statically without forbidden infinite pulse animation", () => {
 		render(<AlertRow severity="critical" title="Test" />);
 		const dot = document.querySelector("[data-slot='status-dot']") as HTMLElement;
-		expect(dot.className).toContain("animate-");
+		expect(dot.className).not.toContain("animate-");
 	});
 
 	it("does not apply pulse to warning severity dot", () => {

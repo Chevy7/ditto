@@ -12,7 +12,7 @@ from ditto_application.processes.execution.eod_coordinator import (
     EodCoordinatorOptions,
     EodStrategyRequest,
 )
-from ditto_application.processes.execution.signal_package import SignalPackage
+from ditto_application.processes.execution.signal_package_models import SignalPackage
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
 from ditto_strategy.runs.models import StrategyRunRecord
 

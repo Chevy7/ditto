@@ -13,25 +13,44 @@ from ditto_execution.audit.models import (
     RepairExecutionPayload,
     TradeFillPayload,
 )
-from ditto_execution.models import (
-    AccountSnapshotRecord,
-    BrokerEventRecord,
-    PositionRecord,
-)
+from ditto_execution.models import BrokerEventRecord
 from ditto_execution.orders.event import OrderEvent
 from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.sqlite_journal import SqliteOrderEventJournal
 from ditto_execution.orders.status import OrderStatus
 from ditto_execution.orders.trigger import OrderTrigger
-from ditto_execution.storage.sqlite.trade import (
-    ACCOUNT_SNAPSHOTS_DDL,
+from ditto_execution.storage.sqlite.broker_events import (
     BROKER_EVENTS_DDL,
-    POSITIONS_DDL,
-    AccountSnapshotWriter,
     BrokerEventWriter,
-    PositionWriter,
 )
 from ditto_platform.foundation import SQLiteClient, SQLitePool
+
+_LEGACY_POSITIONS_DDL = """
+CREATE TABLE IF NOT EXISTS actual_positions (
+    snapshot_id TEXT PRIMARY KEY,
+    strategy_id TEXT NOT NULL,
+    run_id TEXT NOT NULL DEFAULT '',
+    snapshot_date TEXT NOT NULL,
+    instrument_id INTEGER NOT NULL,
+    quantity INTEGER NOT NULL,
+    avg_cost REAL NOT NULL,
+    market_value REAL NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+_LEGACY_ACCOUNT_SNAPSHOTS_DDL = """
+CREATE TABLE IF NOT EXISTS account_snapshots (
+    snapshot_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    strategy_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    snapshot_date TEXT NOT NULL,
+    cash REAL NOT NULL,
+    nav REAL NOT NULL,
+    source TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
 
 
 @pytest.fixture
@@ -98,46 +117,6 @@ def _repair(order_id: str = "ord-001") -> RepairExecutionPayload:
         message="imported broker fill fill-001",
         effect_count=1,
         correlation_id="rec-001:0",
-    )
-
-
-def _position(
-    *,
-    snapshot_id: str = "pos-001",
-    run_id: str = "run-001",
-    quantity: int = 1000,
-) -> PositionRecord:
-    return PositionRecord(
-        snapshot_id=snapshot_id,
-        run_id=run_id,
-        strategy_id="STRAT-A",
-        snapshot_date="2026-06-01",
-        instrument_id=510300,
-        quantity=quantity,
-        available_quantity=0,
-        average_cost=4.123,
-        market_value=4123.0,
-        unrealized_pnl=0.0,
-        realized_pnl=0.0,
-        total_fees=5.0,
-        created_at="2026-06-01T15:00:00+00:00",
-    )
-
-
-def _account_snapshot() -> AccountSnapshotRecord:
-    return AccountSnapshotRecord(
-        snapshot_id="acct-snap-001",
-        run_id="run-001",
-        strategy_id="STRAT-A",
-        account_id="acct-001",
-        snapshot_date="2026-06-01",
-        cash_available=95_872.0,
-        cash_settled=95_872.0,
-        cash_frozen=0.0,
-        total_value=99_995.0,
-        nav=99_995.0,
-        exposure=4_123.0,
-        created_at="2026-06-01T15:01:00+00:00",
     )
 
 
@@ -258,13 +237,67 @@ class TestAuditTimelineLinks:
         audit_service.save_trade_fill_log("run-001", (_fill(),))
 
         client = SQLiteClient(audit_service._pool)
-        client.executescript(POSITIONS_DDL + ACCOUNT_SNAPSHOTS_DDL + BROKER_EVENTS_DDL)
-        client.commit()
-        PositionWriter(client).save(_position())
-        PositionWriter(client).save(
-            _position(snapshot_id="pos-002", run_id="run-002", quantity=2000)
+        client.executescript(
+            _LEGACY_POSITIONS_DDL + _LEGACY_ACCOUNT_SNAPSHOTS_DDL + BROKER_EVENTS_DDL
         )
-        AccountSnapshotWriter(client).save(_account_snapshot())
+        client.execute(
+            """
+            INSERT INTO actual_positions
+                (snapshot_id, strategy_id, run_id, snapshot_date, instrument_id,
+                 quantity, avg_cost, market_value, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "pos-001",
+                "STRAT-A",
+                "run-001",
+                "2026-06-01",
+                510300,
+                1000,
+                4.12,
+                4120.0,
+                "2026-06-01T15:00:00+00:00",
+            ),
+        )
+        client.execute(
+            """
+            INSERT INTO actual_positions
+                (snapshot_id, strategy_id, run_id, snapshot_date, instrument_id,
+                 quantity, avg_cost, market_value, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "pos-002",
+                "STRAT-A",
+                "run-002",
+                "2026-06-01",
+                510300,
+                2000,
+                4.12,
+                8240.0,
+                "2026-06-01T15:00:00+00:00",
+            ),
+        )
+        client.execute(
+            """
+            INSERT INTO account_snapshots
+                (snapshot_id, account_id, strategy_id, run_id, snapshot_date,
+                 cash, nav, source, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "acct-snap-001",
+                "acct-001",
+                "STRAT-A",
+                "run-001",
+                "2026-06-01",
+                95_875.0,
+                99_995.0,
+                "manual",
+                "2026-06-01T15:00:00+00:00",
+            ),
+        )
+        client.commit()
         BrokerEventWriter(client).save(_broker_event())
         BrokerEventWriter(client).save(
             _broker_event(
