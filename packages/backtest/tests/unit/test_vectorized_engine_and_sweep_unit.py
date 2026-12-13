@@ -35,9 +35,11 @@ def _make_panel(
     # Give instrument 0..1 slight positive drift
     rets[:, 0] += 0.003
     rets[:, 1] += 0.002
-    close = 10.0 * np.cumprod(1.0 + rets, axis=0)
-    open_p = close * (1.0 + rng.normal(0.0, 0.002, size=(t_len, n_len)))
-    vwap = 0.5 * (open_p + close)
+    close = np.asarray(10.0 * np.cumprod(1.0 + rets, axis=0), dtype=np.float64)
+    open_p = np.asarray(
+        close * (1.0 + rng.normal(0.0, 0.002, size=(t_len, n_len))), dtype=np.float64
+    )
+    vwap = np.asarray(0.5 * (open_p + close), dtype=np.float64)
     false_b = np.zeros((t_len, n_len), dtype=np.bool_)
     adv = np.full((t_len, n_len), 50_000_000.0, dtype=np.float64)
     vol = np.full((t_len, n_len), 0.02, dtype=np.float64)

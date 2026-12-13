@@ -327,20 +327,29 @@ def _build_panel_and_bars(
 
     rets = rng.uniform(-0.04, 0.04, size=(t_len, n_len))
     raw_close = rng.uniform(8.0, 60.0, size=(1, n_len)) * np.cumprod(1.0 + rets, axis=0)
-    close = np.round(np.maximum(raw_close, 2.0), 2)
+    close = np.asarray(np.round(np.maximum(raw_close, 2.0), 2), dtype=np.float64)
     if flat_intraday:
         open_p = close.copy()
         vwap = close.copy()
     else:
-        open_p = np.round(
-            np.maximum(close * rng.uniform(0.97, 1.03, size=(t_len, n_len)), 2.0), 2
-        )
-        vwap = np.round(
-            np.maximum(
-                0.5 * (open_p + close) * rng.uniform(0.99, 1.01, size=(t_len, n_len)),
-                2.0,
+        open_p = np.asarray(
+            np.round(
+                np.maximum(close * rng.uniform(0.97, 1.03, size=(t_len, n_len)), 2.0),
+                2,
             ),
-            2,
+            dtype=np.float64,
+        )
+        vwap = np.asarray(
+            np.round(
+                np.maximum(
+                    0.5
+                    * (open_p + close)
+                    * rng.uniform(0.99, 1.01, size=(t_len, n_len)),
+                    2.0,
+                ),
+                2,
+            ),
+            dtype=np.float64,
         )
     high = np.maximum(np.maximum(open_p, close), vwap)
     low = np.minimum(np.minimum(open_p, close), vwap)

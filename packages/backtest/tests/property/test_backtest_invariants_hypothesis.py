@@ -63,17 +63,24 @@ def _random_panel(
     dates = _weekdays(t_len)
     inst_ids = tuple(range(1, n_len + 1))
     rets = rng.uniform(-0.04, 0.04, size=(t_len, n_len))
-    close = np.round(
-        np.maximum(
-            rng.uniform(8.0, 50.0, size=(1, n_len)) * np.cumprod(1.0 + rets, axis=0),
-            2.0,
+    close = np.asarray(
+        np.round(
+            np.maximum(
+                rng.uniform(8.0, 50.0, size=(1, n_len))
+                * np.cumprod(1.0 + rets, axis=0),
+                2.0,
+            ),
+            2,
         ),
-        2,
+        dtype=np.float64,
     )
-    open_p = np.round(
-        np.maximum(close * rng.uniform(0.98, 1.02, size=(t_len, n_len)), 2.0), 2
+    open_p = np.asarray(
+        np.round(
+            np.maximum(close * rng.uniform(0.98, 1.02, size=(t_len, n_len)), 2.0), 2
+        ),
+        dtype=np.float64,
     )
-    vwap = np.round(0.5 * (open_p + close), 2)
+    vwap = np.asarray(np.round(0.5 * (open_p + close), 2), dtype=np.float64)
     false_b = np.zeros((t_len, n_len), dtype=np.bool_)
     panel = VectorizedMarketPanel(
         dates=dates,
