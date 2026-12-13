@@ -52,9 +52,41 @@ __all__ = [
 ]
 
 _MAX_ATTACHMENT_REFS: Final[int] = 3
+_DRIVE_PREFIX_LEN: Final[int] = 2
 _ALLOWED_ATTACHMENT_EXTS: Final[frozenset[str]] = frozenset(
     {"png", "jpg", "jpeg", "webp", "md"}
 )
+_LEGACY_EXTERNAL_REF_EXTS: Final[frozenset[str]] = frozenset({"pdf", "csv", "txt"})
+
+
+def _classify_attachment_ref(ref: str) -> bool:
+    """Validate one ref and return True when it requires local snapshot store checks."""
+    has_drive_prefix = (
+        len(ref) >= _DRIVE_PREFIX_LEN and ref[0].isalpha() and ref[1] == ":"
+    )
+    if (
+        not ref
+        or ref != ref.strip()
+        or "\\" in ref
+        or "\x00" in ref
+        or ref.startswith(("/", "~"))
+        or has_drive_prefix
+    ):
+        raise AppCommandError(f"invalid attachment reference: {ref!r}")
+    pure = PurePosixPath(ref)
+    if pure.is_absolute() or any(part in {"", ".", ".."} for part in pure.parts):
+        raise AppCommandError(f"unsafe attachment path: {ref!r}")
+    ext = pure.suffix.lower().lstrip(".")
+    if "/" not in ref:
+        if "." not in ref:
+            if any(ch.isspace() for ch in ref):
+                raise AppCommandError(f"invalid attachment reference: {ref!r}")
+            return False
+        if ext in _LEGACY_EXTERNAL_REF_EXTS:
+            return False
+    if ext not in _ALLOWED_ATTACHMENT_EXTS:
+        raise AppCommandError(f"unsupported attachment extension: {ext!r}")
+    return True
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -492,25 +524,16 @@ class ManualAccountCommandHandler:
     def _validate_attachment_refs(self, refs: tuple[str, ...]) -> None:
         if not refs:
             return
-        if self._attachment_store is not None:
-            try:
-                self._attachment_store.validate_refs(refs)
-            except ValueError as exc:
-                raise AppCommandError(str(exc)) from exc
-            return
         if len(refs) > _MAX_ATTACHMENT_REFS:
             raise AppCommandError(
                 f"at most {_MAX_ATTACHMENT_REFS} snapshots are allowed per trade"
             )
-        for ref in refs:
-            if not ref or ref != ref.strip() or "\\" in ref or "\x00" in ref:
-                raise AppCommandError(f"invalid attachment reference: {ref!r}")
-            pure = PurePosixPath(ref)
-            if pure.is_absolute() or ".." in pure.parts or "." in pure.parts:
-                raise AppCommandError(f"unsafe attachment path: {ref!r}")
-            ext = pure.suffix.lower().lstrip(".")
-            if ext not in _ALLOWED_ATTACHMENT_EXTS:
-                raise AppCommandError(f"unsupported attachment extension: {ext!r}")
+        local_snapshot_refs = [ref for ref in refs if _classify_attachment_ref(ref)]
+        if local_snapshot_refs and self._attachment_store is not None:
+            try:
+                self._attachment_store.validate_refs(local_snapshot_refs)
+            except ValueError as exc:
+                raise AppCommandError(str(exc)) from exc
 
     def _append(
         self,

@@ -399,6 +399,7 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
         ["../../etc/passwd"],
         ["/etc/shadow"],
         ["evil.exe"],
+        ["2026/03/evil.pdf"],
         [att_ref, att_ref, att_ref, att_ref],
     ):
         r_bad_ev = client.post(
