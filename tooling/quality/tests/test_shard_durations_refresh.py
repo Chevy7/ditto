@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,38 @@ def _make_artifact_zip(files: dict[str, str]) -> bytes:
         for name, content in files.items():
             archive.writestr(name, content)
     return buffer.getvalue()
+
+
+def _make_shard_zip(
+    *,
+    index: int,
+    count: int,
+    commit: str = "c" * 40,
+    status: str = "passed",
+    junit_files: dict[str, str] | None = None,
+) -> bytes:
+    manifest = json.dumps(
+        {
+            "commit": commit,
+            "index": index,
+            "count": count,
+            "status": status,
+        }
+    )
+    default_junit = (
+        '<testsuites><testsuite tests="1" errors="0" failures="0">'
+        '<testcase classname="pkg.tests.test_demo" name="test_ok" time="1.5"/>'
+        "</testsuite></testsuites>"
+    )
+    files = {
+        f"shard-{index}.json": manifest,
+        **(
+            junit_files
+            if junit_files is not None
+            else {f"junit-{index}-False.xml": default_junit}
+        ),
+    }
+    return _make_artifact_zip(files)
 
 
 def test_compute_drift_report_detects_missing_dead_and_duration_drift() -> None:
@@ -50,7 +83,8 @@ def test_compute_drift_report_detects_missing_dead_and_duration_drift() -> None:
     assert report.total_relative_drift == pytest.approx(0.5033, abs=1e-4)
     assert report.drift_exceeded is True
     assert any("total duration drifted" in reason for reason in report.drift_reasons)
-    assert report.top_drifted_files[0]["file"] == "packages/a/tests/test_slow.py"
+    assert isinstance(report.top_drifted_files[0], refresh.FileDurationDrift)
+    assert report.top_drifted_files[0].file == "packages/a/tests/test_slow.py"
 
 
 def test_compute_drift_report_stays_quiet_within_thresholds() -> None:
@@ -88,37 +122,150 @@ def test_compute_drift_report_triggers_on_added_or_removed_count_threshold() -> 
     assert any("new test files" in reason for reason in report.drift_reasons)
 
 
-def test_extract_junit_from_zip_ignores_non_junit_and_blocks_zip_slip(
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"drift_threshold": 0.0},
+        {"drift_threshold": -0.1},
+        {"drift_threshold": math.nan},
+        {"drift_threshold": math.inf},
+        {"count_threshold": 0},
+        {"count_threshold": -5},
+        {"min_file_seconds": 0.0},
+        {"min_file_seconds": math.nan},
+    ],
+)
+def test_compute_drift_report_rejects_invalid_numeric_bounds(
+    kwargs: dict[str, Any],
+) -> None:
+    with pytest.raises(refresh.ShardRefreshError):
+        refresh.compute_drift_report(
+            {"packages/a/tests/test_one.py": 1.0},
+            {"packages/a/tests/test_one.py": 1.5},
+            **kwargs,
+        )
+
+
+def test_compute_drift_report_rejects_non_finite_or_negative_durations() -> None:
+    with pytest.raises(refresh.ShardRefreshError, match="invalid duration"):
+        refresh.compute_drift_report(
+            {"packages/a/tests/test_one.py": math.nan},
+            {"packages/a/tests/test_one.py": 1.0},
+        )
+    with pytest.raises(refresh.ShardRefreshError, match="invalid duration"):
+        refresh.compute_drift_report(
+            {"packages/a/tests/test_one.py": 1.0},
+            {"packages/a/tests/test_one.py": -0.5},
+        )
+
+
+def test_extract_junit_blocks_zip_slip_and_disambiguates_duplicate_names(
     tmp_path: Path,
 ) -> None:
     payload = _make_artifact_zip(
         {
-            "junit-0-False.xml": "<testsuites/>",
-            "nested/junit-0-True.xml": "<testsuites/>",
+            "junit-0-False.xml": "<testsuites id='root'/>",
+            "nested/junit-0-True.xml": "<testsuites id='true'/>",
+            "nested/junit-0-False.xml": "<testsuites id='dup'/>",
             "../../evil.xml": "<evil/>",
             "shard-0.json": "{}",
         }
     )
     extracted = refresh.extract_junit_files(payload, tmp_path, shard_index=0)
-    names = sorted(path.name for path in extracted)
-    assert names == ["shard0-junit-0-False.xml", "shard0-junit-0-True.xml"]
+    names = [path.name for path in extracted]
+    assert names == [
+        "shard0-dup1-junit-0-False.xml",
+        "shard0-junit-0-False.xml",
+        "shard0-junit-0-True.xml",
+    ]
+    assert len(set(extracted)) == 3
+    assert (tmp_path / "shard0-junit-0-False.xml").read_text(encoding="utf-8") == (
+        "<testsuites id='root'/>"
+    )
+    assert (tmp_path / "shard0-dup1-junit-0-False.xml").read_text(
+        encoding="utf-8"
+    ) == "<testsuites id='dup'/>"
     assert not (tmp_path.parent / "evil.xml").exists()
 
 
-def test_collect_junit_from_github_prefers_main_run_and_falls_back_to_merged_pr(
+def test_extract_junit_enforces_streaming_member_and_archive_size_caps(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    junit_xml = (
-        '<testsuites><testsuite tests="1" errors="0" failures="0">'
-        '<testcase classname="pkg.tests.test_demo" name="test_ok" time="1.5"/>'
-        "</testsuite></testsuites>"
+    # 1. Streaming loop rejects actual read bytes exceeding _MAX_MEMBER_BYTES
+    # even when ZipInfo.file_size claims a tiny header size.
+    tiny_payload = _make_artifact_zip({"junit-0-False.xml": "<ok/>"})
+    monkeypatch.setattr(refresh, "_MAX_MEMBER_BYTES", 512)
+    monkeypatch.setattr(refresh, "_ZIP_CHUNK_BYTES", 128)
+    monkeypatch.setattr(
+        zipfile.ZipFile,
+        "open",
+        lambda _self, _info, _mode="r": io.BytesIO(b"x" * 2048),
     )
-    zip0 = _make_artifact_zip({"junit-0-False.xml": junit_xml})
-    zip1 = _make_artifact_zip({"junit-1-False.xml": junit_xml})
+    with pytest.raises(refresh.ShardRefreshError, match="member exceeds size cap"):
+        refresh.extract_junit_files(tiny_payload, tmp_path, shard_index=0)
 
-    # Main run 100 skipped backend-shards (MAIN_EVIDENCE hit); merged PR head abc
-    # has successful ci.yml run 200 with complete 2-shard artifacts.
+
+def test_extract_junit_enforces_cumulative_archive_size_cap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = _make_artifact_zip(
+        {
+            "junit-0-False.xml": "a" * 300,
+            "junit-0-True.xml": "b" * 300,
+            "nested/junit-0-False.xml": "c" * 300,
+        }
+    )
+    monkeypatch.setattr(refresh, "_MAX_MEMBER_BYTES", 512)
+    monkeypatch.setattr(refresh, "_MAX_ARCHIVE_BYTES", 700)
+    with pytest.raises(refresh.ShardRefreshError, match="archive exceeds size cap"):
+        refresh.extract_junit_files(payload, tmp_path, shard_index=0)
+
+
+def test_complete_shard_artifacts_rejects_extra_shards_and_picks_newest_rerun(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A pre-3D 10-shard run exposes shards 0..9 when 6 shards are expected -> reject!
+    monkeypatch.setattr(
+        refresh,
+        "_gh_json",
+        lambda _ep: {
+            "artifacts": [
+                {"id": 100 + i, "name": f"backend-shard-{i}-777", "expired": False}
+                for i in range(10)
+            ]
+        },
+    )
+    assert refresh._complete_shard_artifacts("o/r", 777, 6) is None
+
+    # GitHub returns artifacts newest-first; rerun attempt uploaded higher IDs first
+    # and older failed attempt has lower IDs later in the list -> keep max(id)!
+    monkeypatch.setattr(
+        refresh,
+        "_gh_json",
+        lambda _ep: {
+            "artifacts": [
+                {"id": 502, "name": "backend-shard-1-888", "expired": False},
+                {"id": 501, "name": "backend-shard-0-888", "expired": False},
+                {"id": 402, "name": "backend-shard-1-888", "expired": False},
+                {"id": 401, "name": "backend-shard-0-888", "expired": False},
+            ]
+        },
+    )
+    assert refresh._complete_shard_artifacts("o/r", 888, 2) == {0: 501, 1: 502}
+
+    with pytest.raises(refresh.ShardRefreshError, match="shard_count"):
+        refresh._complete_shard_artifacts("o/r", 888, 0)
+
+
+def test_collect_junit_prefers_fresher_merged_pr_over_stale_main_and_blocks_forks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    zip0 = _make_shard_zip(index=0, count=2, commit="a" * 40)
+    zip1 = _make_shard_zip(index=1, count=2, commit="a" * 40)
+
     main_runs_ep = (
         "repos/o/r/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=30"
     )
@@ -132,11 +279,46 @@ def test_collect_junit_from_github_prefers_main_run_and_falls_back_to_merged_pr(
     responses: dict[str, Any] = {
         main_runs_ep: {
             "workflow_runs": [
-                {"id": 100, "head_sha": "m" * 40, "event": "push"},
+                # Fork PR run whose head branch is "main": must be ignored.
+                {
+                    "id": 999,
+                    "head_sha": "f" * 40,
+                    "event": "pull_request",
+                    "head_branch": "main",
+                    "head_repository": {"full_name": "fork/r"},
+                    "conclusion": "success",
+                    "created_at": "2026-12-13T12:00:00Z",
+                },
+                # Stale full main run from 10 days ago (listed out of order).
+                {
+                    "id": 50,
+                    "head_sha": "s" * 40,
+                    "event": "push",
+                    "head_branch": "main",
+                    "head_repository": {"full_name": "o/r"},
+                    "conclusion": "success",
+                    "created_at": "2026-12-03T10:00:00Z",
+                },
+                # Newest main push hit MAIN_EVIDENCE fast path (no shard artifacts).
+                {
+                    "id": 100,
+                    "head_sha": "m" * 40,
+                    "event": "push",
+                    "head_branch": "main",
+                    "head_repository": {"full_name": "o/r"},
+                    "conclusion": "success",
+                    "created_at": "2026-12-13T10:05:00Z",
+                },
             ]
         },
         "repos/o/r/actions/runs/100/artifacts?per_page=100": {
             "artifacts": [{"id": 1, "name": "tested-commit-100", "expired": False}]
+        },
+        "repos/o/r/actions/runs/50/artifacts?per_page=100": {
+            "artifacts": [
+                {"id": 51, "name": "backend-shard-0-50", "expired": False},
+                {"id": 52, "name": "backend-shard-1-50", "expired": False},
+            ]
         },
         pulls_ep: [
             {
@@ -148,7 +330,13 @@ def test_collect_junit_from_github_prefers_main_run_and_falls_back_to_merged_pr(
         ],
         pr_runs_ep: {
             "workflow_runs": [
-                {"id": 200, "head_sha": "a" * 40, "event": "pull_request"},
+                {
+                    "id": 200,
+                    "head_sha": "a" * 40,
+                    "event": "pull_request",
+                    "conclusion": "success",
+                    "created_at": "2026-12-13T09:50:00Z",
+                },
             ]
         },
         "repos/o/r/actions/runs/200/artifacts?per_page=100": {
@@ -175,6 +363,87 @@ def test_collect_junit_from_github_prefers_main_run_and_falls_back_to_merged_pr(
     assert source.run_id == 200
     assert source.origin == "merged-pr#99"
     assert len(source.junit_files) == 2
+
+
+def test_collect_junit_from_github_explicit_run_id_enforces_success_and_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Failed explicit run must be rejected even if all shard artifacts exist.
+    monkeypatch.setattr(
+        refresh,
+        "_gh_json",
+        lambda _ep: {
+            "head_sha": "b" * 40,
+            "status": "completed",
+            "conclusion": "failure",
+        },
+    )
+    with pytest.raises(refresh.ShardRefreshError, match="not a completed successful"):
+        refresh.collect_junit_from_github(
+            repo="o/r",
+            shard_count=6,
+            dest_dir=tmp_path,
+            run_id=555,
+        )
+
+    # Incomplete shard set on successful explicit run must fail closed.
+    monkeypatch.setattr(
+        refresh,
+        "_gh_json",
+        lambda endpoint: (
+            {
+                "head_sha": "b" * 40,
+                "status": "completed",
+                "conclusion": "success",
+            }
+            if endpoint.endswith("/runs/555")
+            else {"artifacts": [{"id": 1, "name": "backend-shard-0-555"}]}
+        ),
+    )
+    with pytest.raises(refresh.ShardRefreshError, match="exact 6-shard"):
+        refresh.collect_junit_from_github(
+            repo="o/r",
+            shard_count=6,
+            dest_dir=tmp_path,
+            run_id=555,
+        )
+
+    # Shard zip containing failed shard-0.json must fail closed during download.
+    bad_zip = _make_shard_zip(index=0, count=1, status="failed")
+    monkeypatch.setattr(
+        refresh,
+        "_gh_json",
+        lambda endpoint: (
+            {
+                "head_sha": "b" * 40,
+                "status": "completed",
+                "conclusion": "success",
+            }
+            if endpoint.endswith("/runs/556")
+            else {
+                "artifacts": [
+                    {"id": 91, "name": "backend-shard-0-556", "expired": False}
+                ]
+            }
+        ),
+    )
+    monkeypatch.setattr(refresh, "_gh_bytes", lambda _ep: bad_zip)
+    with pytest.raises(refresh.ShardRefreshError, match="manifest failed validation"):
+        refresh.collect_junit_from_github(
+            repo="o/r",
+            shard_count=1,
+            dest_dir=tmp_path,
+            run_id=556,
+        )
+
+    with pytest.raises(refresh.ShardRefreshError, match="run_id"):
+        refresh.collect_junit_from_github(
+            repo="o/r",
+            shard_count=6,
+            dest_dir=tmp_path,
+            run_id=0,
+        )
 
 
 def test_run_refresh_offline_produces_candidate_manifest_patch_and_summary(
@@ -234,16 +503,35 @@ def test_run_refresh_offline_produces_candidate_manifest_patch_and_summary(
     assert "PR Recommendation" in summary_text
 
 
-def test_run_refresh_handles_no_source_run_cleanly(
+def test_run_refresh_stages_atomically_and_clears_stale_outputs_on_no_source_run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(refresh, "collect_junit_from_github", lambda **_kwargs: None)
     out_dir = tmp_path / "out"
+    manifest = tmp_path / "shard_durations.json"
+    manifest.write_text('{"packages/a/test_x.py": 1.0}\n', encoding="utf-8")
+
+    # Failure during refresh_durations must leave output_dir untouched.
+    with pytest.raises(Exception, match="no junit evidence"):
+        refresh.run_refresh(
+            refresh.RefreshConfig(
+                repo_root=tmp_path,
+                manifest_path=manifest,
+                output_dir=out_dir,
+                junit_globs=(str(tmp_path / "missing-*.xml"),),
+            )
+        )
+    assert not (out_dir / "shard_durations.json").exists()
+
+    # Reused output_dir with stale candidate/patch gets cleaned on no_source_run.
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "shard_durations.json").write_text('{"stale": 1.0}\n', encoding="utf-8")
+    (out_dir / "shard-durations.patch").write_text("stale patch\n", encoding="utf-8")
+    monkeypatch.setattr(refresh, "collect_junit_from_github", lambda **_kwargs: None)
     result = refresh.run_refresh(
         refresh.RefreshConfig(
             repo_root=tmp_path,
-            manifest_path=tmp_path / "shard_durations.json",
+            manifest_path=manifest,
             output_dir=out_dir,
             from_github=True,
             repo="o/r",
@@ -252,29 +540,9 @@ def test_run_refresh_handles_no_source_run_cleanly(
     )
     assert result.status == "no_source_run"
     assert result.report is None
+    assert not (out_dir / "shard_durations.json").exists()
+    assert not (out_dir / "shard-durations.patch").exists()
     assert "no_source_run" in (out_dir / "drift-summary.md").read_text(encoding="utf-8")
-
-
-def test_collect_junit_from_github_explicit_run_id_fails_closed_if_incomplete(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        refresh,
-        "_gh_json",
-        lambda endpoint: (
-            {"head_sha": "b" * 40}
-            if endpoint.endswith("/runs/555")
-            else {"artifacts": [{"id": 1, "name": "backend-shard-0-555"}]}
-        ),
-    )
-    with pytest.raises(refresh.ShardRefreshError, match="does not expose all 6"):
-        refresh.collect_junit_from_github(
-            repo="o/r",
-            shard_count=6,
-            dest_dir=tmp_path,
-            run_id=555,
-        )
 
 
 def test_shard_durations_refresh_workflow_respects_policy_invariants() -> None:
@@ -303,3 +571,5 @@ def test_shard_durations_refresh_workflow_respects_policy_invariants() -> None:
         assert "write" not in job["permissions"].values()
         for step in job.get("steps", []):
             assert "${{ inputs." not in str(step.get("run", ""))
+            if "upload-artifact@" in str(step.get("uses", "")):
+                assert "always()" not in str(step.get("if", ""))

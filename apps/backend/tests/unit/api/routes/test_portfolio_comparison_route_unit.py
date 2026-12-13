@@ -54,7 +54,7 @@ from ditto_portfolio.portfolio_comparison import (
     PortfolioValuationInput,
 )
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from packages.application.tests._fixtures.valuation_reader_fixture import (
+from packages.application.tests.fixtures.valuation_reader_fixture import (
     valuation_service,
 )
 

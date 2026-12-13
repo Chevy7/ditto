@@ -77,7 +77,7 @@ def _version_tuple(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
-def _uv_requirement_satisfied(found: str, requirement: str) -> bool:
+def uv_requirement_satisfied(found: str, requirement: str) -> bool:
     """Evaluate a comma-separated uv requirement with ==, >=, and < clauses."""
     for raw_clause in requirement.split(","):
         clause = raw_clause.strip()
@@ -92,6 +92,9 @@ def _uv_requirement_satisfied(found: str, requirement: str) -> bool:
         if not satisfied:
             return False
     return True
+
+
+_uv_requirement_satisfied = uv_requirement_satisfied
 
 
 def _require_exact_version(versions: dict[str, str], name: str, expected: str) -> None:

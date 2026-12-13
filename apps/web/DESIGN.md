@@ -197,12 +197,31 @@ The legacy `56px` left icon rail is retired (`--shell-rail-width: 0px`). Worksta
   - **Portfolio (4)**: `/portfolio/signals`, `/portfolio/accounts`, `/portfolio/review`, `/portfolio/risk`
   - **System (2)**: `/system`, `/system/settings`
 
-## Typography, Density & Motion
+## Typography
 
 - **4-Role Font System**: `Inter` + CJK (`Noto Sans SC Variable`, `Source Han Sans SC`, `PingFang SC`) for UI prose; `Geist Sans` for headings; `JetBrains Mono` with `tabular-nums slashed-zero` right-aligned for every price, return, weight, and monetary figure; `Geist Mono` for DSL formulas and code.
 - **Strict `rem` Scale**: Chinese body copy `13–14px` (`--font-size-13` / `--font-size-14`), table figures `12–13px`, primary Today / Review capital figures `24px` (`--font-size-24`). Negative tracking (`tracking-tight`) and arbitrary `text-[10px/13px/24px]` utilities are forbidden.
-- **Three Density Presets** (`data-density`): `dense` (`34px` row / `8px` pad), `compact` (`36px` row / `12px` pad, default), `comfortable` (`42px` row / `16px` pad).
+
+### Interaction States
+
+- **Keyboard Focus & Selection**: Solid `2px` `--brand-accent` (`--focus-ring-shadow`, ≥ 3:1 non-text contrast; semi-transparent focus halos are forbidden). Selected rows combine `2%` mineral-blue tint with a `2px` left rail so up/down market numbers keep ≥ 4.6:1 contrast.
+- **Three Density Presets** (`data-density`): `dense` (`34px` row / `8px` pad), `compact` (`36px` row / `12px` pad, default), `comfortable` (`42px` row / `16px` pad). Density adjustments must never clip signs, units, or risk explanations.
 - **Motion Discipline**: Only `150–200ms` state-change feedback; zero rolling counters, zero breathing borders, full `prefers-reduced-motion` compliance.
+- **State Hierarchy**: `stale`, `warning`, and `critical` are distinct semantic tiers (see [Interaction State Spec](design/specs/04_interaction_state_spec.md)). Operational freshness/warning text must keep ≥ 4.5:1 contrast (`--text-secondary` or stronger).
+
+### Data Freshness
+
+Freshness follows the source's publication cadence, the trading calendar, `QueryClock` (`as_of_date` + `PRE_OPEN`/`POST_CLOSE`), and the supported task. There is no universal seconds/minutes expiry rule for daily prices, financial statements, and macro releases.
+
+| Meaning | Product expression |
+|---------|--------------------|
+| Backend connectivity | Actual connection/request state; unknown latency remains unknown |
+| Market data coverage | Latest complete trading date, 4-wave watermark status, and affected instruments/fields |
+| Publication timing | Observation period and latest publication date where relevant |
+| Task availability | Eligible, partial, stale, or blocked for the requested use, with a reason and next action |
+| Running work | Actual saved task/run state, independently of market freshness |
+
+Show historical `QueryClock` as-of dates separately from service connectivity (with an explicit amber time-travel banner when browsing a past session). A closed market is not an empty dataset; a frozen historical result does not become stale merely because newer prices exist. A failed request must leave loading and expose its effect and recovery action. Essential numbers, dates, and reasons retain readable contrast; fading or color alone cannot communicate validity.
 
 ## Visualization, Table Stack & Engineering Boundaries
 

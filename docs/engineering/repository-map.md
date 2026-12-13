@@ -82,7 +82,7 @@
 ## 已退役记录
 
 - **`setuptools` / `wheel` 构建后端（2026-12，local-177 Batch 3D）**：全部 12 个 Python workspace 包统一迁至 Astral 原生 `uv_build>=0.12.7,<0.13` 与 `requires-python = ">=3.13,<3.14"`，Docker 阶段 2 非编辑轮包构建实现零外部 PEP 517 引导与纯离线构建。
-- **`scripts/acceptance/` 与 `scripts/evidence/`（2026-12，local-177 Batch 3D）**：删除 7 个零引用验收脚本与 12 个无引用历史旧层脚本；仍被活测试消费的 6 个测试夹具迁入 `packages/application/tests/_fixtures/` 与 `apps/backend/tests/fixtures/`，同步移除 `pyproject.toml` 与 `ty.shadow.toml` 中的过时排除项。
+- **`scripts/acceptance/` 与 `scripts/evidence/`（2026-12，local-177 Batch 3D）**：删除 7 个零引用验收脚本与 12 个无引用历史旧层脚本；仍被活测试消费的 6 个测试夹具迁入 `packages/application/tests/fixtures/` 与 `apps/backend/tests/fixtures/`，同步移除 `pyproject.toml` 与 `ty.shadow.toml` 中的过时排除项。
 - **`packages/agent` 与旧并行策略/手工/原型栈（2026-12，ADR 0021 Phase 1–3）**：移除 `packages/agent`、`apps/web/prototype/`、Page-Contract JSON 剧院、`turbo.json`、`ag-grid`/`@radix-ui/react-dialog`/`recharts`、旧 6 套策略抽象与平行 `trade_intents`/`execution_fills` 栈。
 - **Claude Code 宿主（2026-09）**：`.claude/`、根与全部包级 `CLAUDE.md` wrapper 与镜像校验移除；宿主集合收敛为 Codex + ZCode，`.agents/skills` 成为唯一技能源。
 - **Pixi（2026-09，#97 决议统一 uv）**：工具链已全面统一为 `uv` + `bun` + `Taskfile.yml`。

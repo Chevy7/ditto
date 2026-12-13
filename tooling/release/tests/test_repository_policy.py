@@ -1685,9 +1685,27 @@ def test_workspace_packages_use_uv_build_and_preserve_package_data(
     """All 12 workspace packages use uv_build, unified Python, and ship data files."""
     import zipfile
 
+    from tooling.dev.toolchain import uv_requirement_satisfied
+
     root_manifest = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     members = root_manifest["tool"]["uv"]["workspace"]["members"]
     assert len(members) == 12
+
+    dockerfile_text = (ROOT / "deploy" / "docker" / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    uv_image_match = re.search(
+        r"^FROM\s+ghcr\.io/astral-sh/uv:(?P<version>\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}\s+AS\s+uv\s*$",
+        dockerfile_text,
+        re.MULTILINE,
+    )
+    assert uv_image_match is not None, "Dockerfile must pin ghcr.io/astral-sh/uv"
+    docker_uv_version = uv_image_match.group("version")
+    root_uv_req = root_manifest["tool"]["uv"]["required-version"]
+    assert uv_requirement_satisfied(docker_uv_version, root_uv_req), (
+        f"Dockerfile uv:{docker_uv_version} violates root required-version "
+        f"{root_uv_req}"
+    )
 
     for member in members:
         manifest_path = ROOT / member / "pyproject.toml"
@@ -1696,7 +1714,13 @@ def test_workspace_packages_use_uv_build_and_preserve_package_data(
         assert project["requires-python"] == ">=3.13,<3.14", member
         build_system = manifest["build-system"]
         assert build_system["build-backend"] == "uv_build", member
-        assert build_system["requires"] == ["uv_build>=0.12.7,<0.13"], member
+        requires = build_system["requires"]
+        assert requires == ["uv_build>=0.12.7,<0.13"], member
+        uv_build_spec = requires[0].removeprefix("uv_build")
+        assert uv_requirement_satisfied(docker_uv_version, uv_build_spec), (
+            f"Dockerfile uv:{docker_uv_version} violates {member} uv_build "
+            f"spec {uv_build_spec}"
+        )
         assert "setuptools" not in manifest.get("tool", {}), member
 
     uv_bin = shutil.which("uv")

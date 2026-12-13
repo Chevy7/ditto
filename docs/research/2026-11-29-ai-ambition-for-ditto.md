@@ -41,7 +41,7 @@ Rieseberg 在 2026 年 10 月 13 日的个人文章中提出这个框架。他�
 
 建议用半天以内比较两种任务写法。选一例证据完整的准点样本、一例迟到后恢复和一例证据缺失或错版。缺少适合的归档样本时，明确标注隔离样本。维护者先从原件定出预期结论，留到复核时使用。用同一模型、同一批输入、候选、权限和口径各开一次独立会话，一次沿用逐项复核的指令，一次用上面的结果委托。记录完成相同判断的总用时、人工查找和追问次数，以及结论和证据是否对得上。 [测试指南](../engineering/testing.md#按风险验证) · [收盘回执 API 实现](../../apps/backend/src/ditto_apps/api/routes/ingestion.py)
 
-用原件核事件、时点和版本，用现有 `close_five_day_readiness.py` 对验收人已核过的台账复算连续日，维护者再在现有页面走一次正常判断或失败恢复。任一错误放行、把恢复记成原截止按时，或漏掉可定位的阻断，本轮均判失败。结论持续一致并能节省查找或追问，才在下一次 `local-107` 实际验收复用提示。到预算仍无增益就结束试点。试点产出是对任务委托方式的观察，正式自然运行和本人签收仍各自取证。 [只读核算脚本](../../scripts/evidence/close_five_day_readiness.py) · [核算回归](../../apps/backend/tests/unit/scripts/test_close_five_day_readiness.py) · [产品验收](../../apps/web/PRODUCT.md#产品验收与放行)
+用原件核事件、时点和版本，用现有 `close_five_day_readiness.py` 对验收人已核过的台账复算连续日，维护者再在现有页面走一次正常判断或失败恢复。任一错误放行、把恢复记成原截止按时，或漏掉可定位的阻断，本轮均判失败。结论持续一致并能节省查找或追问，才在下一次 `local-107` 实际验收复用提示。到预算仍无增益就结束试点。试点产出是对任务委托方式的观察，正式自然运行和本人签收仍各自取证。 [只读核算脚本](../../apps/backend/tests/fixtures/close_five_day_readiness.py) · [核算回归](../../apps/backend/tests/unit/scripts/test_close_five_day_readiness.py) · [产品验收](../../apps/web/PRODUCT.md#产品验收与放行)
 
 ## 用同样方法推进研究与日用闭环
 
