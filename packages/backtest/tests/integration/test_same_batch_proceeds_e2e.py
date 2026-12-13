@@ -38,13 +38,10 @@ from ditto_risk.pre_trade import BuyingPowerCheck, CompositePreTradeCheck, LotSi
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
-from ditto_strategy.alpha.templates.etf_rotation import (
-    ETFRotationConfig,
-    build_etf_rotation_pipeline,
-)
 from packages.backtest.tests.integration._helpers import (
     INITIAL_CASH,
     build_test_data_feed,
+    build_test_etf_rotation_stages,
     write_parquet_data,
 )
 
@@ -198,9 +195,7 @@ _ROTATION_CLOSES = {
 
 
 def _rotation_pipeline() -> StrategyPipeline:
-    return StrategyPipeline(
-        build_etf_rotation_pipeline(ETFRotationConfig(top_k=1, cash_target=0.0))
-    )
+    return StrategyPipeline(build_test_etf_rotation_stages(top_k=1))
 
 
 def _rotation_data() -> dict[int, pl.DataFrame]:

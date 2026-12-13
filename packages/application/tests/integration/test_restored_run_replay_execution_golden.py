@@ -52,7 +52,6 @@ from ditto_strategy.alpha.parameters import (
 )
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.selection_evidence import SelectionEvidenceSink
-from ditto_strategy.alpha.spec_codec import adapt_legacy_strategy_spec
 from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.models import (
     ArtifactKind,
@@ -455,8 +454,7 @@ class _RuntimeBuilderStub:
         evidence_sink: SelectionEvidenceSink | None = None,
     ) -> PublishedStrategyRuntime:
         _ = (strategy_id, version, candidate_parameters, evidence_sink)
-        # 与生产 build_typed_legacy_runtime 同源：legacy spec 显式迁移为 V2 值对象。
-        v2_spec = adapt_legacy_strategy_spec(self._spec)
+        v2_spec = self._spec
         return PublishedStrategyRuntime(
             record=StrategySpecRecord(
                 strategy_id=self._spec.strategy_id,

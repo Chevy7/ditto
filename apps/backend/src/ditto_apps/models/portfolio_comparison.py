@@ -16,16 +16,6 @@ from ditto_apps.models.account_ledger import (
 )
 
 __all__ = [
-    "ETFAllocationBody",
-    "ETFAllocationReviewBody",
-    "ETFAllocationReviewQueryParams",
-    "ETFAllocationReviewResponse",
-    "ETFAllocationVersionResponse",
-    "ETFPaperAuthorizeBody",
-    "ETFPaperAuthorizeResponse",
-    "ETFPaperExecutionBody",
-    "ETFPaperExecutionResponse",
-    "ETFPaperHandoffBody",
     "HistoryComparisonBenchmarkPointResponse",
     "HistoryComparisonBenchmarkResponse",
     "HistoryComparisonBenchmarkRunResponse",
@@ -47,129 +37,6 @@ __all__ = [
 _REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 _RESPONSE_CONFIG = ConfigDict(strict=True, frozen=True, from_attributes=True)
 _QUERY_CONFIG = ConfigDict(extra="forbid")
-
-
-class ETFAllocationBody(BaseModel):
-    """One explicit ETF research allocation revision."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    parent_version_id: str | None = None
-    asof: date
-    knowledge_cutoff: datetime
-    source_snapshot_id: str = Field(min_length=1)
-    instrument_ids: tuple[int, ...] = Field(min_length=1)
-    mode: Literal["equal", "manual"]
-    cash_weight: Decimal
-    max_position_weight: Decimal
-    manual_weights: dict[int, Decimal] = Field(default_factory=dict)
-    reason: str = Field(min_length=1)
-
-
-class ETFAllocationVersionResponse(BaseModel):
-    """Immutable saved target with explicit Paper review status."""
-
-    model_config = _RESPONSE_CONFIG
-
-    version_id: str
-    allocation_id: str
-    parent_version_id: str | None
-    asof: str
-    knowledge_cutoff: str
-    source_snapshot_id: str
-    mode: str
-    weights: dict[int, str]
-    cash_weight: str
-    max_position_weight: str
-    tracking_exposure: dict[str, str]
-    reason: str
-    rule_version: str
-    paper_status: str
-    review_status: str
-    created_at: str
-
-
-class ETFAllocationReviewBody(BaseModel):
-    """Human decision bound to a saved ETF target and retry key."""
-
-    action: Literal["submit", "approve", "reject"]
-    actor: str = Field(min_length=1)
-    reason: str = Field(min_length=1)
-
-
-class ETFPaperAuthorizeBody(BaseModel):
-    """Separate explicit operator authorization for a reviewed target."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    actor: str = Field(min_length=1)
-    reason: str = Field(min_length=1)
-    account_id: str = Field(min_length=1)
-    session_id: str = Field(min_length=1)
-    intended_trade_date: date
-
-
-class ETFPaperAuthorizeResponse(BaseModel):
-    """Durable authorization receipt identity for retry and handoff."""
-
-    model_config = _RESPONSE_CONFIG
-
-    version_id: str
-    authorization_id: str
-
-
-class ETFPaperHandoffBody(BaseModel):
-    """Explicit PAPER account, session and current evidence identity."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    authorization_id: str = Field(min_length=1)
-    account_id: str = Field(min_length=1)
-    session_id: str = Field(min_length=1)
-    signal_date: date
-    decision_date: date
-    intended_trade_date: date
-    knowledge_cutoff: datetime
-    data_version_id: str = Field(
-        pattern=r"^(?:[0-9a-f]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$"
-    )
-
-
-class ETFPaperExecutionBody(BaseModel):
-    """Exact after-close evidence identities for one approved Paper session."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    authorization_id: str = Field(min_length=1)
-    account_id: str = Field(min_length=1)
-    session_id: str = Field(min_length=1)
-    signal_date: date
-    intended_trade_date: date
-    execution_cutoff: datetime
-    data_version_id: str = Field(
-        pattern=r"^(?:[0-9a-f]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$"
-    )
-
-
-class ETFPaperExecutionOutcomeResponse(BaseModel):
-    """One package intent's Paper execution or no-rebalance result."""
-
-    model_config = _RESPONSE_CONFIG
-
-    intent_id: str
-    instrument_id: int
-    status: str
-    reason: str | None
-    execution_id: str | None
-    ledger_event_id: str | None
-
-
-class ETFPaperExecutionResponse(BaseModel):
-    """Recoverable results for every finalized ETF Signal Package intent."""
-
-    model_config = _RESPONSE_CONFIG
-
-    outcomes: tuple[ETFPaperExecutionOutcomeResponse, ...]
 
 
 class NormalizedPortfolioPositionResponse(BaseModel):
@@ -273,44 +140,6 @@ class PortfolioComparisonResponse(BaseModel):
     model_vs_paper: PortfolioDriftResponse
     model_vs_manual: PortfolioDriftResponse
     paper_vs_manual: PortfolioDriftResponse
-
-
-class ETFAllocationReviewQueryParams(BaseModel):
-    """Exact ledger and valuation evidence for a saved ETF target."""
-
-    model_config = _QUERY_CONFIG
-
-    account_kind: Literal["paper", "manual"]
-    account_id: str = Field(min_length=1)
-    as_of: date
-    knowledge_cutoff: datetime
-    data_version_ids: tuple[str, ...] = Field(min_length=1)
-
-
-class ETFAllocationReviewResponse(BaseModel):
-    """One PIT-bound target versus actual account observation."""
-
-    model_config = _RESPONSE_CONFIG
-
-    data_limitations: tuple[str, ...]
-
-    data_version_ids: tuple[str, ...]
-
-    allocation_id: str
-    version_id: str
-    account_kind: Literal["paper", "manual"]
-    account_id: str
-    as_of: str
-    knowledge_cutoff: str
-    valuation_snapshot_id: str
-    source_snapshot_ids: tuple[str, ...]
-    ledger_hash: str
-    target: NormalizedPortfolioResponse
-    actual: NormalizedPortfolioResponse
-    drift: PortfolioDriftResponse
-    target_exposure: dict[str, str]
-    actual_exposure: dict[str, str]
-    unknown_exposure_instrument_ids: tuple[int, ...]
 
 
 class PortfolioComparisonQueryParams(BaseModel):

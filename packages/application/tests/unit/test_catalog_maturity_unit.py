@@ -7,7 +7,7 @@ from ditto_application.catalog_maturity import (
     strategy_runtime_dataset_ids,
 )
 from ditto_application.exceptions import AppBuilderError
-from ditto_application.strategy_spec_legacy_deserialization import (
+from ditto_application.strategy_spec_deserialization import (
     default_required_datasets_for_template,
 )
 from ditto_strategy.alpha.seeds import SEED_STRATEGY_SPECS

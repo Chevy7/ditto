@@ -2,39 +2,25 @@
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 import pytest
 from ditto_application.exceptions import AppConflictError, AppQueryError
-from ditto_application.processes.execution.manual_sizing import (
-    AShareTradeDateResolver,
-    ManualSizingContext,
-    ManualSizingService,
-)
-from ditto_application.processes.execution.signal_package import SignalPackagePublisher
-from ditto_application.processes.execution.signal_package_models import (
-    SignalPackagePublishRequest,
-)
-from ditto_application.processes.execution.signal_snapshot import SignalSnapshotProcess
 from ditto_application.queries.strategy_signal_suggestions import (
     StrategySignalSuggestionQuery,
 )
-from ditto_execution.models import FillAdjustmentRecord, FillRecord, SignalRecord
+from ditto_application.signal_package_contract import compute_signal_package_checksum
 from ditto_execution.paper.session import (
     InMemoryPaperSessionStore,
     PaperSession,
     PaperSessionStatus,
 )
-from ditto_kernel.identity import InstrumentId
-from ditto_strategy.alpha.models import TargetPortfolio
-from ditto_strategy.governance.models import (
-    ReviewOutcome,
-    StrategyVersionState,
-    StrategyVersionStateRecord,
+from ditto_strategy.models import (
+    ArtifactKind,
+    StrategyArtifactRecord,
+    StrategySpecRecord,
 )
-from ditto_strategy.models import StrategyArtifactRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -46,24 +32,34 @@ SESSION_ID = "strategy-paper-one"
 NAMESPACED = f"strategy:{STRATEGY_ID}:v{VERSION}"
 
 
-class _Governance:
-    """窄 get_state fake：仅回显已登记的 (strategy, version)。"""
+class _CatalogReader:
+    """Narrow StrategyCatalogReader fake returning registered (strategy, version)."""
 
     def __init__(self, known: set[tuple[str, int]]) -> None:
         self._known = known
 
-    def get_state(
-        self, strategy_id: str, version: int
-    ) -> StrategyVersionStateRecord | None:
-        if (strategy_id, version) not in self._known:
+    def get_spec(
+        self, strategy_id: str, version: int | None = None
+    ) -> StrategySpecRecord | None:
+        if version is None or (strategy_id, version) not in self._known:
             return None
-        return StrategyVersionStateRecord(
+        return StrategySpecRecord(
             strategy_id=strategy_id,
+            name=strategy_id,
+            spec_json={},
             version=version,
-            state=StrategyVersionState.PUBLISHED,
-            state_revision=1,
-            review_outcome=ReviewOutcome.APPROVED,
         )
+
+    def get_active_published(self, strategy_id: str) -> StrategySpecRecord | None:
+        del strategy_id
+        return None
+
+    def list_specs(self) -> list[StrategySpecRecord]:
+        return []
+
+    def list_versions(self, strategy_id: str) -> list[StrategySpecRecord]:
+        del strategy_id
+        return []
 
 
 @dataclass
@@ -100,6 +96,29 @@ class _ArtifactStore:
                 return True
         return False
 
+    def transition_with_receipt(
+        self,
+        artifact_id: str,
+        status: str,
+        expected_current: str,
+        receipt: StrategyArtifactRecord,
+    ) -> bool:
+        if not self.update_status(
+            artifact_id, status, expected_current=(expected_current,)
+        ):
+            return False
+        return self.save(receipt)
+
+    def claim_replacement(
+        self,
+        candidate_artifact_id: str,
+        replaced_artifact_id: str,
+    ) -> bool:
+        del replaced_artifact_id
+        return self.update_status(
+            candidate_artifact_id, "replacing", expected_current=("staged",)
+        )
+
     def activate_candidate(
         self,
         candidate_artifact_id: str,
@@ -114,129 +133,16 @@ class _ArtifactStore:
             candidate_artifact_id, "active", expected_current=("staged", "replacing")
         )
 
-    def transition_with_receipt(
-        self,
-        artifact_id: str,
-        status: str,
-        expected_current: str,
-        receipt: StrategyArtifactRecord,
-    ) -> bool:
-        raise AssertionError("receipt transitions are not exercised here")
-
-    def claim_replacement(
-        self,
-        candidate_artifact_id: str,
-        replaced_artifact_id: str,
-    ) -> bool:
-        raise AssertionError("replacement claiming is not exercised here")
-
-
-@dataclass
-class _IdlePositionReader:
-    """sized 路径不读取持仓；占位以满足构造契约。"""
-
-    def get_current_positions(self, strategy_id: str) -> dict[int, float]:
-        raise AssertionError("sized publication must not read manual positions")
-
-
-@dataclass
-class _IntentPort:
-    saved: list[SignalRecord] = field(default_factory=list)
-
-    def save_intent(self, record: SignalRecord) -> None:
-        self.saved.append(record)
-
-    def get_intent(self, intent_id: str) -> SignalRecord | None:
-        return next((row for row in self.saved if row.intent_id == intent_id), None)
-
-    def list_intents(
-        self,
-        strategy_id: str,
-        signal_date: str | None = None,
-        status: str | None = None,
-    ) -> list[SignalRecord]:
-        return [
-            row
-            for row in self.saved
-            if row.strategy_id == strategy_id
-            and (signal_date is None or row.signal_date == signal_date)
-            and (status is None or row.status == status)
-        ]
-
-    def update_intent_status(
-        self, intent_id: str, status: str, *, expected_current: tuple[str, ...]
-    ) -> bool:
-        for index, row in enumerate(self.saved):
-            if row.intent_id == intent_id and row.status in expected_current:
-                self.saved[index] = replace(row, status=status)
-                return True
-        return False
-
-
-@dataclass
-class _FillPort:
-    """回放语义不触达成交账本；占位以满足 FillDataPort 构造契约。"""
-
-    def ledger_transaction(self) -> AbstractContextManager[None]:
-        raise AssertionError("fill ledger writes are not exercised here")
-
-    def save_fill(self, record: FillRecord) -> bool:
-        raise AssertionError("fill ledger writes are not exercised here")
-
-    def get_fill(self, fill_id: str) -> FillRecord | None:
-        raise AssertionError("fill lookups are not exercised here")
-
-    def list_fills(
-        self,
-        strategy_id: str,
-        trade_date: str | None = None,
-        intent_id: str | None = None,
-        end_date: str | None = None,
-    ) -> list[FillRecord]:
-        return []
-
-    def list_effective_fills(
-        self,
-        strategy_id: str,
-        trade_date: str | None = None,
-        intent_id: str | None = None,
-        end_date: str | None = None,
-    ) -> list[FillRecord]:
-        return []
-
-    def get_fill_adjustment(
-        self,
-        adjustment_id: str,
-    ) -> FillAdjustmentRecord | None:
-        raise AssertionError("fill adjustments are not exercised here")
-
-    def list_fill_adjustments(
-        self,
-        strategy_id: str,
-        *,
-        fill_id: str | None = None,
-        intent_id: str | None = None,
-    ) -> list[FillAdjustmentRecord]:
-        raise AssertionError("fill adjustments are not exercised here")
-
-    def apply_fill_adjustment(
-        self,
-        record: FillAdjustmentRecord,
-        *,
-        replacement_fill: FillRecord | None = None,
-    ) -> bool:
-        raise AssertionError("fill adjustments are not exercised here")
-
 
 def _session_store(strategy_id: str = NAMESPACED) -> InMemoryPaperSessionStore:
     store = InMemoryPaperSessionStore()
-    now = datetime(2026, 1, 30, 15, 30, tzinfo=UTC)
+    now = datetime(2026, 1, 30, 9, 0, tzinfo=UTC)
     store.create_session(
         PaperSession(
             session_id=SESSION_ID,
             account_id="paper-a",
             strategy_id=strategy_id,
-            trade_date="2026-02-02",
+            trade_date=SIGNAL_DATE,
             status=PaperSessionStatus.RUNNING,
             revision=1,
             created_at=now,
@@ -255,68 +161,108 @@ def _query(
 ) -> StrategySignalSuggestionQuery:
     return StrategySignalSuggestionQuery(
         sessions=store,
-        governance=_Governance(
+        catalog=_CatalogReader(
             known if known is not None else {(STRATEGY_ID, VERSION)}
         ),
         artifacts=artifacts,
     )
 
 
-def _publish_package(
-    artifacts: StrategyArtifactService, *, current_quantities: dict[int, int]
+def _seed_package(
+    artifacts_store: _ArtifactStore,
+    *,
+    intents: list[dict[str, object]],
 ) -> None:
-    # sized intents 的当前权重来自 sizing context（数量×参考价/NAV），
-    # 与 EOD 生产链同源；这里按 10 元 × 100,000 NAV 折算权重。
-    publisher = SignalPackagePublisher(
-        snapshot_process=SignalSnapshotProcess(
-            position_reader=_IdlePositionReader(),
-            sizing_service=ManualSizingService(),
-        ),
-        intent_port=_IntentPort(),
-        fill_port=_FillPort(),
-        date_resolver=AShareTradeDateResolver(trading_days=(SIGNAL_DATE, "2026-02-02")),
-        artifact_service=artifacts,
-    )
-    contexts = {
-        instrument_id: ManualSizingContext(
-            nav=100_000.0,
-            current_quantity=quantity,
-            available_quantity=quantity,
-            cash_available=50_000.0,
-            reference_price=10.0,
-        )
-        for instrument_id, quantity in current_quantities.items()
+    batch_key = f"eod-{SIGNAL_DATE}-{STRATEGY_ID}-{VERSION}"
+    business_payload: dict[str, object] = {
+        "strategy_id": STRATEGY_ID,
+        "strategy_version": str(VERSION),
+        "signal_date": SIGNAL_DATE,
+        "intents": intents,
     }
-    package = publisher.publish(
-        SignalPackagePublishRequest(
-            target=TargetPortfolio(
-                trade_date=SIGNAL_DATE,
-                strategy_id=STRATEGY_ID,
-                run_id=f"eod-{SIGNAL_DATE}-{STRATEGY_ID}-{VERSION}",
-                positions={InstrumentId(1): 0.3, InstrumentId(2): 0.2},
-                cash_target=0.5,
+    checksum = compute_signal_package_checksum(business_payload)
+    revision = checksum.removeprefix("sha256:")[:12]
+    persisted_intents = [
+        {
+            **intent,
+            "intent_id": (
+                f"sig-{batch_key}-{SIGNAL_DATE}-{revision}"
+                f"-{intent['instrument_id']}-{intent['direction']}"
             ),
-            strategy_version=str(VERSION),
-            account_id="paper-a",
-            sleeve_id=f"manual-paper-a-{STRATEGY_ID}",
-            sizing_contexts=contexts,
-            decision_date=SIGNAL_DATE,
-            intended_trade_date="2026-02-02",
-            required_datasets=("stock_daily",),
-            required_dataset_states=(),
+        }
+        for intent in intents
+    ]
+    metadata: dict[str, object] = {
+        "schema_version": "1.0",
+        "batch_key": batch_key,
+        "strategy_id": STRATEGY_ID,
+        "strategy_version": str(VERSION),
+        "signal_date": SIGNAL_DATE,
+        "outcome": "completed" if intents else "no_rebalance",
+        "no_rebalance": not intents,
+        "intents": persisted_intents,
+        "business_payload": business_payload,
+        "checksum": checksum,
+    }
+    artifacts_store.save(
+        StrategyArtifactRecord(
+            artifact_id=f"pkg-{batch_key}",
+            run_id=batch_key,
+            strategy_id=STRATEGY_ID,
+            artifact_type=ArtifactKind.SIGNAL_PACKAGE,
+            file_path=f"artifact://{batch_key}",
+            metadata=metadata,
+            status="active",
         )
     )
-    publisher.finalize(package)
+
+
+def _rebalance_intents() -> list[dict[str, object]]:
+    return [
+        {
+            "instrument_id": 2,
+            "direction": "buy",
+            "target_weight": 0.2,
+            "current_weight": 0.0,
+            "delta_weight": 0.2,
+            "rounded_quantity": 2000,
+            "lot_size": 100,
+            "reference_price": 10.0,
+            "cash_impact": -20_000.0,
+            "sizing_readiness": "ready",
+        },
+        {
+            "instrument_id": 1,
+            "direction": "sell",
+            "target_weight": 0.3,
+            "current_weight": 0.4,
+            "delta_weight": -0.1,
+            "rounded_quantity": 1000,
+            "lot_size": 100,
+            "reference_price": 10.0,
+            "cash_impact": 10_000.0,
+            "sizing_readiness": "ready",
+        },
+        {
+            "instrument_id": 3,
+            "direction": "sell",
+            "target_weight": 0.0,
+            "current_weight": 0.2,
+            "delta_weight": -0.2,
+            "rounded_quantity": 2000,
+            "lot_size": 100,
+            "reference_price": 10.0,
+            "cash_impact": 20_000.0,
+            "sizing_readiness": "ready",
+        },
+    ]
 
 
 def test_replays_package_as_sell_first_suggestions() -> None:
     artifacts_store = _ArtifactStore()
     artifacts = StrategyArtifactService(artifacts_store, artifacts_store)
-    # 权重持仓 {1: 0.4, 3: 0.2} 对目标 {1: 0.3, 2: 0.2}：
-    # 1 减仓卖出、3 清仓卖出、2 新建买入。
-    _publish_package(artifacts, current_quantities={1: 4_000, 2: 0, 3: 2_000})
-    store = _session_store()
-    result = _query(store, artifacts).for_session(
+    _seed_package(artifacts_store, intents=_rebalance_intents())
+    result = _query(_session_store(), artifacts).for_session(
         session_id=SESSION_ID, signal_date=SIGNAL_DATE
     )
     assert result.reason == "ok"
@@ -343,8 +289,7 @@ def test_replays_package_as_sell_first_suggestions() -> None:
 def test_no_rebalance_package_reports_honest_reason() -> None:
     artifacts_store = _ArtifactStore()
     artifacts = StrategyArtifactService(artifacts_store, artifacts_store)
-    # 当前持仓与目标一致 → 无意图 → no_rebalance 空态（包证据仍呈现）。
-    _publish_package(artifacts, current_quantities={1: 3_000, 2: 2_000})
+    _seed_package(artifacts_store, intents=[])
     result = _query(_session_store(), artifacts).for_session(
         session_id=SESSION_ID, signal_date=SIGNAL_DATE
     )
@@ -356,7 +301,7 @@ def test_no_rebalance_package_reports_honest_reason() -> None:
 def test_absent_package_is_an_honest_empty_state() -> None:
     artifacts_store = _ArtifactStore()
     artifacts = StrategyArtifactService(artifacts_store, artifacts_store)
-    _publish_package(artifacts, current_quantities={1: 4_000, 2: 0, 3: 2_000})
+    _seed_package(artifacts_store, intents=_rebalance_intents())
     result = _query(_session_store(), artifacts).for_session(
         session_id=SESSION_ID, signal_date="2026-02-27"
     )
@@ -368,7 +313,7 @@ def test_absent_package_is_an_honest_empty_state() -> None:
 def test_tampered_package_fails_closed_to_integrity_reason() -> None:
     artifacts_store = _ArtifactStore()
     artifacts = StrategyArtifactService(artifacts_store, artifacts_store)
-    _publish_package(artifacts, current_quantities={1: 4_000, 2: 0, 3: 2_000})
+    _seed_package(artifacts_store, intents=_rebalance_intents())
     tampered = replace(
         artifacts_store.rows[0],
         metadata={**artifacts_store.rows[0].metadata, "outcome": "no_rebalance"},
@@ -384,7 +329,7 @@ def test_tampered_package_fails_closed_to_integrity_reason() -> None:
 def test_two_active_packages_are_ambiguous_not_fabricated() -> None:
     artifacts_store = _ArtifactStore()
     artifacts = StrategyArtifactService(artifacts_store, artifacts_store)
-    _publish_package(artifacts, current_quantities={1: 4_000, 2: 0, 3: 2_000})
+    _seed_package(artifacts_store, intents=_rebalance_intents())
     original = artifacts_store.rows[0]
     artifacts_store.rows.append(
         replace(original, artifact_id=f"{original.artifact_id}-twin")
@@ -399,7 +344,7 @@ def test_two_active_packages_are_ambiguous_not_fabricated() -> None:
 def test_superseded_package_is_not_replayed() -> None:
     artifacts_store = _ArtifactStore()
     artifacts = StrategyArtifactService(artifacts_store, artifacts_store)
-    _publish_package(artifacts, current_quantities={1: 4_000, 2: 0, 3: 2_000})
+    _seed_package(artifacts_store, intents=_rebalance_intents())
     artifacts_store.rows[0] = replace(artifacts_store.rows[0], status="superseded")
     result = _query(_session_store(), artifacts).for_session(
         session_id=SESSION_ID, signal_date=SIGNAL_DATE
@@ -431,7 +376,6 @@ def test_colon_strategy_id_round_trips() -> None:
     artifacts_store = _ArtifactStore()
     artifacts = StrategyArtifactService(artifacts_store, artifacts_store)
     store = _session_store("strategy:alpha:v2:v3")
-    # rsplit 取最后一段为版本：解析为 ("alpha:v2", 3)；版本登记后正常诚实空态。
     result = _query(store, artifacts, known={("alpha:v2", 3)}).for_session(
         session_id=SESSION_ID, signal_date=SIGNAL_DATE
     )

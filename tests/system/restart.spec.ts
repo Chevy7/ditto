@@ -1,14 +1,16 @@
 import { expect, test } from "@playwright/test";
+import { expectNoSeriousA11yBothThemes } from "./axe-helper";
 import { isEmptyMarketDiagnostic } from "./empty-market";
+import { captureBrowserErrors, requiredEnvironment } from "./test-helpers";
 
-const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
+const apiOrigin = requiredEnvironment("DITTO_SYSTEM_API_ORIGIN");
 const contractHeaders = { "X-Ditto-API-Contract-Version": "v1" } as const;
+const LEDGER_CHECK_AS_OF = "2099-12-31";
 
 test("a clean API restart recovers the isolated manual and paper state", async ({
 	page,
 	request,
 }) => {
-	if (!apiOrigin) throw new Error("DITTO_SYSTEM_API_ORIGIN is required");
 	const status = await request.get(`${apiOrigin}/api/v1/status`, {
 		headers: contractHeaders,
 	});
@@ -19,7 +21,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 	});
 
 	const manual = await request.get(
-		`${apiOrigin}/api/v1/manual/accounts/system-manual/ledger?as_of=2026-09-04`,
+		`${apiOrigin}/api/v1/manual/accounts/system-manual/ledger?as_of=${LEDGER_CHECK_AS_OF}`,
 		{ headers: contractHeaders },
 	);
 	expect(manual.status()).toBe(200);
@@ -56,12 +58,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 		},
 	});
 
-	const browserErrors: string[] = [];
-	page.on("pageerror", (error) => browserErrors.push(error.message));
-	page.on("console", (message) => {
-		if (message.type() === "error" && !isEmptyMarketDiagnostic(message))
-			browserErrors.push(message.text());
-	});
+	const browserErrors = captureBrowserErrors(page, isEmptyMarketDiagnostic);
 	const todayResponse = page.waitForResponse((response) =>
 		response.url().includes("/api/v1/today/summary"),
 	);
@@ -69,5 +66,6 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 	expect((await todayResponse).status()).toBe(200);
 	await expect(page.getByTestId("today-canvas")).toBeVisible();
 	await expect(page.getByText("今日工作台")).toBeVisible();
+	await expectNoSeriousA11yBothThemes(page);
 	expect(browserErrors).toEqual([]);
 });

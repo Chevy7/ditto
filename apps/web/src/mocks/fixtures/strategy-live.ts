@@ -18,9 +18,8 @@ import type {
 	StrategyVersionResponse,
 } from "@/features/strategy/api/strategies";
 
-type StrategyActivePointerResponse = components["schemas"]["StrategyActivePointerResponse"];
+type StrategyActiveResponse = components["schemas"]["StrategyActiveResponse"];
 type StrategySpecValidationResponse = components["schemas"]["StrategySpecValidationResponse"];
-type StrategyVersionStateResponse = components["schemas"]["StrategyVersionStateResponse"];
 
 const seedSpecJson = {
 	strategy_id: "seed_etf_industry_rotation",
@@ -278,15 +277,9 @@ export const mockSpecDiffDto: StrategyVersionDiffResponse = {
 	],
 };
 
-export const mockActivePointerDto: StrategyActivePointerResponse = {
+export const mockActivePointerDto: StrategyActiveResponse = {
 	strategy_id: "seed_etf_industry_rotation",
 	active_version: 3,
 	pointer_revision: 1,
-};
-
-export const mockVersionStateDto: StrategyVersionStateResponse = {
-	strategy_id: "seed_etf_industry_rotation",
-	version: 3,
-	state: "review",
-	review_outcome: "pending",
+	spec: mockStrategyDetailDto,
 };

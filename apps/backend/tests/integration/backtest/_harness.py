@@ -52,7 +52,6 @@ from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_data.state.universe_store import UniverseReader, UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
-from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
@@ -267,11 +266,14 @@ class BacktestAsgiEnv:
             catalog = container.get(StrategyCatalogService)
             original = catalog.get_spec("seed_etf_industry_rotation", 1)
             assert original is not None
-            container.get(GovernanceService).create_draft(
-                strategy_id=original.strategy_id,
-                version=2,
-                spec_record=replace(original, version=2, parent_version=1),
-                created_at="2026-11-09T00:00:00Z",
+            catalog.save_spec(
+                replace(
+                    original,
+                    version=2,
+                    parent_version=1,
+                    created_at="2026-11-09T00:00:00Z",
+                ),
+                state="draft",
             )
         finally:
             container.close()
@@ -373,13 +375,13 @@ class BacktestAsgiEnv:
     ) -> None:
         container = make_app_container()
         try:
-            governance = container.get(GovernanceService)
-            CreateStrategyHandler(governance).handle(
+            catalog = container.get(StrategyCatalogService)
+            CreateStrategyHandler(catalog).handle(
                 CreateStrategyCommand(
                     strategy_id=strategy_id, name=name, spec_json=spec_json
                 )
             )
-            PublishStrategyHandler(governance).handle(
+            PublishStrategyHandler(catalog).handle(
                 PublishStrategyCommand(strategy_id=strategy_id, version=1)
             )
         finally:

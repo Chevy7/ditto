@@ -23,14 +23,6 @@ import {
 	recoverPaperSession,
 } from "../api/paper-accounts";
 import { tradingKeys } from "../api/query-keys";
-import {
-	authorizeStrategyPaper,
-	fetchStrategyHandoffOptions,
-	fetchStrategyVersionOptions,
-	handoffStrategyPaper,
-	type StrategyVersionOption,
-	strategyVersionEligible,
-} from "../api/strategy-paper";
 import { AccountHistoryPanel } from "./account-history-panel";
 import { AccountIdentityStrip } from "./account-identity-strip";
 import { type PaperRefusalEvidence, SessionTriagePanel } from "./session-triage-panel";
@@ -72,25 +64,6 @@ function refusalMessage(error: unknown): string {
 	return errorMessage(error);
 }
 
-const VERSION_STATE_LABEL: Record<string, string> = {
-	draft: "草稿",
-	review: "审查中",
-	published: "已发布",
-	deprecated: "已弃用",
-};
-
-const REVIEW_OUTCOME_LABEL: Record<string, string> = {
-	pending: "待审查",
-	approved: "审查通过",
-	rejected: "审查驳回",
-};
-
-function versionBadge(version: StrategyVersionOption): string {
-	const state = VERSION_STATE_LABEL[version.state] ?? version.state;
-	const outcome = REVIEW_OUTCOME_LABEL[version.reviewOutcome] ?? version.reviewOutcome;
-	return `${state} · ${outcome}`;
-}
-
 function formatMoney(value: string | number): string {
 	const parsed = Number(value);
 	if (!Number.isFinite(parsed)) return String(value);
@@ -101,293 +74,6 @@ type OnboardingProps = {
 	readonly asOf: string;
 	readonly onWorkspaceSelected?: ((accountId: string, sessionId: string) => void) | undefined;
 };
-
-type StrategyPaperRetry = {
-	readonly scope: string;
-	readonly sessionId: string;
-	readonly key: string;
-	authorizationId?: string;
-	handoffKey?: string;
-};
-
-type StrategyPaperResult = {
-	readonly authorizationId: string;
-	readonly accountId: string;
-	readonly sessionId: string;
-	readonly sessionStrategyId: string;
-	readonly replayed: boolean;
-};
-
-function StrategyHandoffOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
-	const [strategyId, setStrategyId] = useState("");
-	const [version, setVersion] = useState<number | null>(null);
-	const [accountId, setAccountId] = useState("");
-	const [tradeDate, setTradeDate] = useState(asOf);
-	const [actor, setActor] = useState("");
-	const [reason, setReason] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
-	const [result, setResult] = useState<StrategyPaperResult | null>(null);
-	const retry = useRef<StrategyPaperRetry | null>(null);
-	const strategies = useQuery({
-		queryKey: ["strategy-paper-options"],
-		queryFn: fetchStrategyHandoffOptions,
-	});
-	const versions = useQuery({
-		queryKey: ["strategy-paper-versions", strategyId],
-		queryFn: () => fetchStrategyVersionOptions(strategyId),
-		enabled: Boolean(strategyId),
-	});
-	const paperAccounts = useQuery({
-		queryKey: tradingKeys.paperAccounts(),
-		queryFn: fetchPaperAccounts,
-	});
-	const selectedVersion = versions.data?.find((item) => item.version === version) ?? null;
-	const eligible = selectedVersion !== null && strategyVersionEligible(selectedVersion);
-	// 重试身份域与服务端授权 claim 域一致：(策略, 版本, 账户, 交易日)——不含授权人/
-	// 理由（票 775 对抗轴 F2：授权成功后改动这两项曾把已建会话变得不可达）。
-	const scope = JSON.stringify([strategyId, version, accountId, tradeDate]);
-	const authorizationId = retry.current?.scope === scope ? retry.current.authorizationId : undefined;
-
-	async function authorize(): Promise<void> {
-		if (!strategyId || version === null || !accountId || !actor.trim() || !reason.trim() || !tradeDate) return;
-		setBusy(true);
-		setMessage(null);
-		try {
-			if (retry.current?.scope !== scope) {
-				retry.current = {
-					scope,
-					sessionId: `strategy-session-${crypto.randomUUID()}`,
-					key: crypto.randomUUID(),
-				};
-			}
-			const id = await authorizeStrategyPaper(strategyId, version, retry.current.key, {
-				actor: actor.trim(),
-				reason: reason.trim(),
-				account_id: accountId,
-				session_id: retry.current.sessionId,
-				intended_trade_date: tradeDate,
-			});
-			retry.current.authorizationId = id;
-			setMessage({ kind: "info", text: `已授权，授权工件 ${id}` });
-		} catch (error) {
-			setMessage({ kind: "error", text: refusalMessage(error) });
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	async function handoff(): Promise<void> {
-		const pending = retry.current;
-		if (!pending?.authorizationId || pending.scope !== scope) {
-			setMessage({ kind: "error", text: "请先完成当前版本的 Paper 授权" });
-			return;
-		}
-		setBusy(true);
-		setMessage(null);
-		try {
-			pending.handoffKey ??= crypto.randomUUID();
-			const session = await handoffStrategyPaper(strategyId, version ?? 0, pending.handoffKey, {
-				authorization_id: pending.authorizationId,
-				account_id: accountId,
-				session_id: pending.sessionId,
-				intended_trade_date: tradeDate,
-			});
-			const sessionStrategyId = `strategy:${strategyId}:v${version}`;
-			setResult({
-				authorizationId: pending.authorizationId,
-				accountId: session.accountId,
-				sessionId: session.sessionId,
-				sessionStrategyId,
-				replayed: session.status === "replayed",
-			});
-			setMessage({
-				kind: "info",
-				text: session.status === "replayed" ? "Paper 会话已重放（未重复创建）" : "策略 Paper 会话已创建并启动",
-			});
-		} catch (error) {
-			setMessage({ kind: "error", text: refusalMessage(error) });
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	const accountOptions = paperAccounts.data ?? [];
-	const canAuthorize =
-		Boolean(strategyId && version !== null && eligible && accountId && actor.trim() && reason.trim() && tradeDate) &&
-		!busy &&
-		!result;
-
-	return (
-		<section className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5">
-			<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--color-foreground-tertiary)">
-				STRATEGY HANDOFF
-			</p>
-			<h2 className="mt-2 text-lg font-semibold text-(--color-foreground)">策略交接会话</h2>
-			<p className="mt-2 max-w-2xl text-sm leading-6 text-(--color-foreground-secondary)">
-				只有已发布（published 且审查通过）的不可变策略版本可以交接。研究审查与回测成功不构成授权；
-				需要独立的授权人与理由，并按意图交易日创建受管会话。
-			</p>
-			{strategies.isError && (
-				<button
-					type="button"
-					className="mt-3 text-xs text-(--color-risk-critical-fg)"
-					onClick={() => void strategies.refetch()}
-				>
-					策略列表读取失败，重试
-				</button>
-			)}
-			<div className="mt-4 grid gap-3 sm:grid-cols-2">
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					策略
-					<select
-						aria-label="交接策略"
-						className={INPUT_CLASS}
-						value={strategyId}
-						onChange={(event) => {
-							setStrategyId(event.target.value);
-							setVersion(null);
-							setResult(null);
-						}}
-					>
-						<option value="">选择策略</option>
-						{(strategies.data ?? []).map((strategy) => (
-							<option key={strategy.strategyId} value={strategy.strategyId}>
-								{strategy.strategyId} · {strategy.name}
-							</option>
-						))}
-					</select>
-				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					版本（状态 · 审查结果）
-					<select
-						aria-label="交接版本"
-						className={INPUT_CLASS}
-						value={version === null ? "" : String(version)}
-						disabled={!strategyId}
-						onChange={(event) => {
-							setVersion(event.target.value === "" ? null : Number(event.target.value));
-							setResult(null);
-						}}
-					>
-						<option value="">选择版本</option>
-						{(versions.data ?? []).map((item) => (
-							<option key={item.version} value={item.version} disabled={!strategyVersionEligible(item)}>
-								v{item.version} · {versionBadge(item)}
-								{strategyVersionEligible(item) ? "" : " · 未发布不可交接"}
-							</option>
-						))}
-					</select>
-				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					Paper 账户（须已存在）
-					<select
-						aria-label="交接 Paper 账户"
-						className={INPUT_CLASS}
-						value={accountId}
-						onChange={(event) => setAccountId(event.target.value)}
-					>
-						<option value="">选择账户</option>
-						{accountOptions.map((account) => (
-							<option key={account.account_id} value={account.account_id}>
-								{account.account_id} · {account.account_name}
-							</option>
-						))}
-					</select>
-				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					意图交易日
-					<input
-						aria-label="交接意图交易日"
-						type="date"
-						className={INPUT_CLASS}
-						value={tradeDate}
-						onChange={(event) => setTradeDate(event.currentTarget.value)}
-					/>
-				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					授权人
-					<input
-						aria-label="策略 Paper 授权人"
-						className={INPUT_CLASS}
-						value={actor}
-						disabled={Boolean(authorizationId)}
-						onChange={(event) => setActor(event.currentTarget.value)}
-					/>
-				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					授权理由
-					<input
-						aria-label="策略 Paper 授权理由"
-						className={INPUT_CLASS}
-						value={reason}
-						disabled={Boolean(authorizationId)}
-						onChange={(event) => setReason(event.currentTarget.value)}
-					/>
-				</label>
-			</div>
-			{authorizationId && (
-				<p className="mt-3 text-xs leading-5 text-(--color-foreground-tertiary)">
-					授权工件已创建，授权人与理由已随工件固化不可更改；如需更换请改变策略/版本/账户/交易日。
-				</p>
-			)}
-			{versions.data && versions.data.length > 0 && !versions.data.some(strategyVersionEligible) && (
-				<p className="mt-3 text-xs leading-5 text-(--color-risk-warning-fg)">
-					该策略没有可交接的已发布版本：draft/review/deprecated 或审查未通过的版本均不能进入 Paper。
-				</p>
-			)}
-			{selectedVersion && !eligible && (
-				<p className="mt-3 text-xs leading-5 text-(--color-risk-warning-fg)">
-					所选版本 v{selectedVersion.version}（{versionBadge(selectedVersion)}）未发布，不能交接； 请在策略治理面完成
-					submit→approve→publish 后再试。
-				</p>
-			)}
-			<div className="mt-5 flex flex-wrap items-center gap-3">
-				<Button type="button" variant="outline" disabled={!canAuthorize} onClick={() => void authorize()}>
-					{busy ? "授权中…" : "授权此版本进入 Paper"}
-				</Button>
-				<Button type="button" disabled={busy || !authorizationId || Boolean(result)} onClick={() => void handoff()}>
-					{busy ? "交接中…" : "创建策略 Paper 会话"}
-				</Button>
-				{message && (
-					<span
-						role={message.kind === "error" ? "alert" : "status"}
-						className={
-							message.kind === "error"
-								? "text-xs text-(--color-risk-critical-fg)"
-								: "text-xs text-(--color-foreground-secondary)"
-						}
-					>
-						{message.text}
-					</span>
-				)}
-			</div>
-			{result && (
-				<div className="mt-4 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-3 text-xs leading-6 text-(--color-foreground-secondary)">
-					<p>
-						授权工件：<span className="break-all font-data">{result.authorizationId}</span>
-					</p>
-					<p>
-						会话身份：<span className="break-all font-data">{result.sessionStrategyId}</span>
-					</p>
-					<p>
-						账户 / 会话：<span className="font-data">{result.accountId}</span> /{" "}
-						<span className="font-data">{result.sessionId}</span>
-						{result.replayed ? "（幂等重放）" : ""}
-					</p>
-					<Button
-						className="mt-2"
-						type="button"
-						size="sm"
-						onClick={() => onWorkspaceSelected?.(result.accountId, result.sessionId)}
-					>
-						进入 Paper 工作台
-					</Button>
-				</div>
-			)}
-		</section>
-	);
-}
 
 function ManualOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
 	const [accountId, setAccountId] = useState("");
@@ -637,41 +323,13 @@ function SessionResumeCard({
 }
 
 function PaperOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
-	const [mode, setMode] = useState<"manual" | "strategy">("manual");
 	return (
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="paper" />
 			<div className="mx-auto max-w-6xl p-6">
 				<SessionResumeCard onWorkspaceSelected={onWorkspaceSelected} />
-				<div
-					role="tablist"
-					aria-label="Paper 会话模式"
-					className="mt-5 inline-flex gap-1 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-strip) p-1"
-				>
-					{(
-						[
-							["manual", "人工条件模拟会话"],
-							["strategy", "策略交接会话"],
-						] as const
-					).map(([value, label]) => (
-						<button
-							key={value}
-							type="button"
-							role="tab"
-							aria-selected={mode === value}
-							className={`rounded-(--radius-sm) px-3 py-1.5 text-xs font-medium ${mode === value ? "bg-(--color-surface-panel-base) text-(--color-foreground)" : "text-(--color-foreground-secondary)"}`}
-							onClick={() => setMode(value)}
-						>
-							{label}
-						</button>
-					))}
-				</div>
 				<div className="mt-5">
-					{mode === "manual" ? (
-						<ManualOnboarding asOf={asOf} onWorkspaceSelected={onWorkspaceSelected} />
-					) : (
-						<StrategyHandoffOnboarding asOf={asOf} onWorkspaceSelected={onWorkspaceSelected} />
-					)}
+					<ManualOnboarding asOf={asOf} onWorkspaceSelected={onWorkspaceSelected} />
 				</div>
 			</div>
 		</div>
@@ -1718,7 +1376,7 @@ export function PaperAccountWorkspace({
 								<Metric label="可用现金" value={formatMoney(ledger.snapshot.cash.available)} />
 								<Metric label="累计成本" value={formatMoney(ledger.snapshot.total_fees)} />
 							</div>
-							<p className="mt-3 break-all font-data text-[9px] text-(--color-foreground-tertiary)">
+							<p className="mt-3 break-all font-data text-xs text-(--color-foreground-tertiary)">
 								<IdentityText value={ledger.snapshot.ledger_hash} />
 							</p>
 						</section>

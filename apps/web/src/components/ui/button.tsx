@@ -5,7 +5,7 @@ import type * as React from "react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-	"group/button inline-flex shrink-0 items-center justify-center rounded-(--radius-btn) border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-(--color-focus-border) focus-visible:ring-3 focus-visible:ring-(--color-focus-ring) active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-(--color-risk-critical-fg) aria-invalid:ring-3 aria-invalid:ring-(--color-risk-critical-bg) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+	"group/button inline-flex shrink-0 items-center justify-center rounded-(--radius-btn) border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all select-none focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-(--color-risk-critical-fg) aria-invalid:ring-3 aria-invalid:ring-(--color-risk-critical-bg) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
 	{
 		variants: {
 			variant: {
@@ -17,7 +17,7 @@ const buttonVariants = cva(
 				ghost:
 					"text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg) hover:text-(--color-foreground) aria-expanded:bg-(--color-interaction-active-bg) aria-expanded:text-(--color-foreground)",
 				destructive:
-					"bg-(--color-risk-critical-bg) text-(--color-risk-critical-fg) hover:border-(--color-risk-critical-fg) hover:bg-(--color-risk-critical-bg) focus-visible:border-(--color-risk-critical-fg) focus-visible:ring-(--color-risk-critical-bg)",
+					"bg-(--color-risk-critical-bg) text-(--color-risk-critical-fg) hover:border-(--color-risk-critical-fg) hover:bg-(--color-risk-critical-bg) focus-visible:outline-(--color-risk-critical-fg)",
 				link: "text-(--color-accent) underline-offset-4 hover:underline",
 			},
 			size: {

@@ -42,11 +42,11 @@ from ditto_risk.pre_trade import (
     CompositePreTradeCheck,
     LotSizeCheck,
 )
+from ditto_strategy.alpha.builtins.filtering import RiskLockFilter
+from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
+from ditto_strategy.alpha.builtins.selection import SelectionStage
+from ditto_strategy.alpha.builtins.signal import SignalStage
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.templates.etf_rotation import (
-    ETFRotationConfig,
-    build_etf_rotation_pipeline,
-)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -220,9 +220,12 @@ def _build_engine(
         model=BrokerageModel(fee_model=fee_model),
     )
     pipeline = StrategyPipeline(
-        build_etf_rotation_pipeline(
-            ETFRotationConfig(top_k=3, cash_target=0.0),
-        ),
+        [
+            SignalStage(source_column="signal_value"),
+            ScoringStage(method=ScoringMethod.RANK, ascending=False),
+            RiskLockFilter(),
+            SelectionStage(top_k=3),
+        ],
     )
     config = EngineConfig(
         start_date=start_date,

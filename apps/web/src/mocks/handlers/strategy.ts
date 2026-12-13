@@ -7,7 +7,6 @@ import {
 	mockStrategyList,
 	mockStrategyVersionDetail,
 	mockStrategyVersionList,
-	mockVersionStateDto,
 } from "../fixtures/strategy-live";
 
 /**
@@ -181,48 +180,6 @@ export const strategyHandlers: RequestHandler[] = [
 			},
 		}),
 	),
-	// 注册在 /:id 之前：路径参数模式会捕获 "templates" 字面段。
-	http.get("/api/v1/strategies/templates", () =>
-		HttpResponse.json({
-			data: [
-				{
-					template_id: "stock_selection",
-					display_name: "股票多因子选股",
-					asset_class: "stock",
-					description: "按因子权重合成分数选股并定期调仓。",
-					universe: "csi_a_share",
-					benchmark: "000300.SH",
-					default_frequency: "M",
-					required_datasets: ["stock_daily", "adj_factor", "balance_sheet", "income_statement"],
-					param_constraints: [
-						{ name: "top_k", dtype: "int", min_value: 1, max_value: 50, step: 1, allowed_values: [] },
-					],
-				},
-				{
-					template_id: "etf_rotation",
-					display_name: "ETF 轮动",
-					asset_class: "etf",
-					description: "按动量合成分数在 ETF 池内轮动持有前几名。",
-					universe: "csi_etf_broad",
-					benchmark: "000300.SH",
-					default_frequency: "M",
-					required_datasets: ["etf_daily"],
-					param_constraints: [],
-				},
-				{
-					template_id: "etf_trend_swing",
-					display_name: "ETF 趋势",
-					asset_class: "etf",
-					description: "按趋势信号进出 ETF 并以移动止损保护利润。",
-					universe: "csi_etf_broad",
-					benchmark: "000300.SH",
-					default_frequency: "W",
-					required_datasets: ["etf_daily"],
-					param_constraints: [],
-				},
-			],
-		}),
-	),
 	http.get("/api/v1/strategies", () =>
 		HttpResponse.json({
 			data: mockStrategyList,
@@ -258,127 +215,8 @@ export const strategyHandlers: RequestHandler[] = [
 		HttpResponse.json({ data: { ...mockStrategyVersionDetail, version: Number(params["version"]) } }),
 	),
 	http.get("/api/v1/strategies/:id/active", () => HttpResponse.json({ data: mockActivePointerDto })),
-	http.get("/api/v1/strategies/:id/events", ({ params, request }) => {
-		const afterEventId = new URL(request.url).searchParams.get("after_event_id");
-		if (afterEventId) return HttpResponse.json({ data: [] });
-		return HttpResponse.json({
-			data: [
-				{
-					event_id: "strategy-event-2",
-					strategy_id: String(params["id"]),
-					target_version: 3,
-					event_type: "strategy.activated",
-					decision_or_activation_kind: "publish",
-					actor: "publisher",
-					reason: "review packet accepted",
-					occurred_at: "2026-07-30T02:00:00Z",
-				},
-				{
-					event_id: "strategy-event-1",
-					strategy_id: String(params["id"]),
-					target_version: 3,
-					event_type: "strategy.review_decided",
-					decision_or_activation_kind: "approve",
-					actor: "reviewer",
-					reason: "hard gates clear",
-					occurred_at: "2026-07-30T01:00:00Z",
-				},
-			],
-		});
-	}),
 	http.get("/api/v1/strategies/:id/versions/:version/diff", () => HttpResponse.json({ data: mockSpecDiffDto })),
 	http.post("/api/v1/strategies/:id/versions/:version/validate", () =>
 		HttpResponse.json({ data: mockSpecValidationDto }),
 	),
-	http.post("/api/v1/strategies/:id/versions/:version/author-preview", async ({ params, request }) => {
-		const body = (await request.json()) as {
-			readonly expressions?: readonly { readonly derived_id: string; readonly version: number }[];
-		};
-		const operation = (kind: "draft" | "compile" | "validate" | "diff", subjectId: string, version: string) => ({
-			kind,
-			subject_id: subjectId,
-			subject_version: version,
-			valid: true,
-			changed: kind === "diff",
-			publishable: false as const,
-			payload_hash: `mock-${kind}-${subjectId}`,
-			payload: { operation: kind, publishable: false },
-			lineage: [`author-preview:${kind}:${subjectId}`],
-		});
-		const strategyId = String(params["id"]);
-		const version = String(params["version"]);
-		return HttpResponse.json({
-			data: {
-				strategy_id: strategyId,
-				base_version: Number(version),
-				valid: true,
-				publishable: false as const,
-				canonical_hash: "h-author-candidate",
-				draft: operation("draft", strategyId, "draft"),
-				compile: (body.expressions ?? []).map((expression) =>
-					operation("compile", expression.derived_id, String(expression.version)),
-				),
-				validation: operation("validate", strategyId, version),
-				diff: operation("diff", strategyId, version),
-				tests: [
-					{ name: "canonical_hash_consistent", passed: true, detail: "one detached candidate" },
-					{ name: "preview_non_publishable", passed: true, detail: "no mutation authority" },
-				],
-			},
-		});
-	}),
-
-	// === T20 治理 mutations（mock 回固定状态；reactivate 回 active pointer）===
-	http.post("/api/v1/strategies/:id/versions/:version/submit-review", () =>
-		HttpResponse.json({ data: mockVersionStateDto }),
-	),
-	http.post("/api/v1/strategies/:id/versions/:version/approve", () => HttpResponse.json({ data: mockVersionStateDto })),
-	http.post("/api/v1/strategies/:id/versions/:version/reject", () => HttpResponse.json({ data: mockVersionStateDto })),
-	http.post("/api/v1/strategies/:id/versions/:version/deprecate", () =>
-		HttpResponse.json({ data: mockVersionStateDto }),
-	),
-	http.post("/api/v1/strategies/:id/versions/:version/reactivate", () =>
-		HttpResponse.json({ data: mockActivePointerDto }),
-	),
-	http.post("/api/v1/strategies/:id/versions/:version/publish", () =>
-		HttpResponse.json({ data: mockActivePointerDto }),
-	),
-
-	// === 策略版本 Paper 交接（票 775；授权工件与会话身份按请求回执）===
-	http.post("/api/v1/strategies/:id/versions/:version/paper-authorizations", async ({ params, request }) => {
-		const body = (await request.json()) as { actor: string; account_id: string; session_id: string };
-		return HttpResponse.json(
-			{
-				data: {
-					strategy_id: String(params["id"]),
-					version: Number(params["version"]),
-					authorization_id: `strategy:${String(params["id"])}:v${String(params["version"])}:paper:${body.actor}-hash`,
-				},
-			},
-			{ status: 201 },
-		);
-	}),
-	http.post("/api/v1/strategies/:id/versions/:version/paper-handoffs", async ({ params, request }) => {
-		const body = (await request.json()) as { account_id: string; session_id: string; intended_trade_date: string };
-		return HttpResponse.json(
-			{
-				data: {
-					status: "created",
-					action: "start",
-					session: {
-						session_id: body.session_id,
-						account_id: body.account_id,
-						strategy_id: `strategy:${String(params["id"])}:v${String(params["version"])}`,
-						trade_date: body.intended_trade_date,
-						status: "running",
-						revision: 1,
-						created_at: "2026-09-02T09:00:00+08:00",
-						updated_at: "2026-09-02T09:00:00+08:00",
-						pause_reason: null,
-					},
-				},
-			},
-			{ status: 201 },
-		);
-	}),
 ];

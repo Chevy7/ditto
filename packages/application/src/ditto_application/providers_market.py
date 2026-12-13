@@ -43,6 +43,7 @@ from ditto_application.queries.factor_evaluation_runs import (
 )
 from ditto_application.queries.fundamental import FundamentalQueryFacade
 from ditto_application.queries.fx import FXQueryFacade
+from ditto_application.queries.historical_universe import HistoricalUniverseQuery
 from ditto_application.queries.ingestion_status import IngestionStatusQueryFacade
 from ditto_application.queries.macro import MacroQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
@@ -58,7 +59,6 @@ from ditto_application.queries.market_context_source import (
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.research import ResearchDatasetQuery
-from ditto_application.queries.selection_runs import SelectionRunQueryService
 from ditto_application.queries.source import SourceDataPort, SourceQueryFacade
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
@@ -115,13 +115,11 @@ class AppMarketQueryProvider(Provider):
         self,
         lake_market: LakeMarketReader,
         query: TechnicalAnalysisQueryPort,
-        selection_runs: SelectionRunQueryService,
     ) -> TechnicalAnalysisFacade:
         """Resolve Lake v2 QueryClock provenance before technical evaluation."""
         return TechnicalAnalysisFacade(
             lake_market=lake_market,
             query=query,
-            selection_runs=selection_runs,
         )
 
     @provide
@@ -356,6 +354,14 @@ class AppMarketQueryProvider(Provider):
     ) -> UniverseQueryFacade:
         """Universe 只读查询 facade — 封装 MetadataService universe 方法."""
         return UniverseQueryFacade(metadata_service=metadata_service)
+
+    @provide
+    def historical_universe_query(
+        self,
+        lake_market: LakeMarketReader,
+    ) -> HistoricalUniverseQuery:
+        """Resolve qualified historical scopes from Lake v2 QueryClock evidence."""
+        return HistoricalUniverseQuery(lake_market)
 
     @provide
     def ingestion_status_query_facade(

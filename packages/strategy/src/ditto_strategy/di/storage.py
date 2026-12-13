@@ -6,28 +6,11 @@ from dishka import Provider, Scope, provide
 from ditto_platform.foundation import SQLitePool
 
 from ditto_strategy.contracts import StrategyCatalogReader
-from ditto_strategy.governance.service import GovernanceService
-from ditto_strategy.industry_rotation.store import (
-    IndustryRotationReader,
-    IndustryRotationWriter,
-)
-from ditto_strategy.selection.policy_store import (
-    SelectionPolicyReader,
-    SelectionPolicyWriter,
-)
-from ditto_strategy.selection.store import SelectionRunReader, SelectionRunWriter
 from ditto_strategy.spec_v3.store import (
     SQLiteEodSignalV3Store,
     SQLiteScreenerV2Store,
     SQLiteStrategySpecV3Store,
 )
-from ditto_strategy.storage.sqlite.industry_rotation_store import (
-    SQLiteIndustryRotationStore,
-)
-from ditto_strategy.storage.sqlite.selection_policy_store import (
-    SQLiteSelectionPolicyStore,
-)
-from ditto_strategy.storage.sqlite.selection_run_store import SQLiteSelectionRunStore
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -43,9 +26,6 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactReader,
     SQLiteStrategyArtifactWriter,
-)
-from ditto_strategy.storage.sqlite.strategy_governance_store import (
-    SQLiteStrategyGovernanceStore,
 )
 from ditto_strategy.storage.sqlite.strategy_run_store import (
     SQLiteStrategyRunCheckpointReader,
@@ -79,26 +59,10 @@ class StrategyStorageProvider(Provider):
         self,
         sqlite_pool: SQLitePool,
     ) -> SQLiteStrategySpecWriter:
-        """提供策略规格写入器."""
-        return SQLiteStrategySpecWriter(sqlite_pool)
-
-    @provide
-    def strategy_governance_store(
-        self,
-        sqlite_pool: SQLitePool,
-    ) -> SQLiteStrategyGovernanceStore:
-        """提供策略治理 append-only 存储（含 schema 初始化）."""
-        store = SQLiteStrategyGovernanceStore(sqlite_pool)
-        store.init_schema()
-        return store
-
-    @provide
-    def governance_service(
-        self,
-        store: SQLiteStrategyGovernanceStore,
-    ) -> GovernanceService:
-        """提供策略治理编排服务."""
-        return GovernanceService(store)
+        """提供策略规格写入器（含 schema 初始化）."""
+        writer = SQLiteStrategySpecWriter(sqlite_pool)
+        writer.init_schema()
+        return writer
 
     @provide
     def strategy_artifact_reader(
@@ -155,96 +119,15 @@ class StrategyStorageProvider(Provider):
         return writer
 
     @provide
-    def selection_run_store(
-        self,
-        sqlite_pool: SQLitePool,
-    ) -> SQLiteSelectionRunStore:
-        """提供 immutable SelectionRun 持久化存储."""
-        store = SQLiteSelectionRunStore(sqlite_pool)
-        store.init_schema()
-        return store
-
-    @provide
-    def selection_policy_store(
-        self,
-        sqlite_pool: SQLitePool,
-    ) -> SQLiteSelectionPolicyStore:
-        """提供 immutable SelectionSpec 条件快照存储."""
-        store = SQLiteSelectionPolicyStore(sqlite_pool)
-        store.init_schema()
-        return store
-
-    @provide
-    def selection_policy_reader(
-        self,
-        selection_policy_store: SQLiteSelectionPolicyStore,
-    ) -> SelectionPolicyReader:
-        """将 SQLite store 注册为 SelectionPolicyReader port."""
-        return selection_policy_store
-
-    @provide
-    def selection_policy_writer(
-        self,
-        selection_policy_store: SQLiteSelectionPolicyStore,
-    ) -> SelectionPolicyWriter:
-        """将 SQLite store 注册为 SelectionPolicyWriter port."""
-        return selection_policy_store
-
-    @provide
-    def industry_rotation_store(
-        self,
-        sqlite_pool: SQLitePool,
-    ) -> SQLiteIndustryRotationStore:
-        """Provide append-only industry-rotation evidence persistence."""
-        store = SQLiteIndustryRotationStore(sqlite_pool)
-        store.init_schema()
-        return store
-
-    @provide
-    def industry_rotation_reader(
-        self,
-        industry_rotation_store: SQLiteIndustryRotationStore,
-    ) -> IndustryRotationReader:
-        """Bind the SQLite store to the exact rotation read port."""
-        return industry_rotation_store
-
-    @provide
-    def industry_rotation_writer(
-        self,
-        industry_rotation_store: SQLiteIndustryRotationStore,
-    ) -> IndustryRotationWriter:
-        """Bind the SQLite store to the append-only rotation write port."""
-        return industry_rotation_store
-
-    @provide
-    def selection_run_reader(
-        self,
-        selection_run_store: SQLiteSelectionRunStore,
-    ) -> SelectionRunReader:
-        """将 SQLite store 注册为 SelectionRunReader port."""
-        return selection_run_store
-
-    @provide
-    def selection_run_writer(
-        self,
-        selection_run_store: SQLiteSelectionRunStore,
-    ) -> SelectionRunWriter:
-        """将 SQLite store 注册为 SelectionRunWriter port."""
-        return selection_run_store
-
-    @provide
     def strategy_catalog_service(
         self,
         strategy_spec_reader: SQLiteStrategySpecReader,
         strategy_spec_writer: SQLiteStrategySpecWriter,
-        strategy_governance_store: SQLiteStrategyGovernanceStore,
     ) -> StrategyCatalogService:
-        """提供策略目录服务（注入 governance active pointer + version state reader）."""
+        """提供策略目录服务（含轻量状态与 active pointer）."""
         return StrategyCatalogService(
             reader=strategy_spec_reader,
             writer=strategy_spec_writer,
-            active_pointer_reader=strategy_governance_store,
-            version_state_reader=strategy_governance_store,
         )
 
     @provide

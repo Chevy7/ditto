@@ -6,17 +6,11 @@ Facade 委托到 deserialization + template_builders 子模块.
 
 from __future__ import annotations
 
-from ditto_strategy.alpha.node_registry import NodeRegistry, default_node_registry
-from ditto_strategy.alpha.parameters import (
-    CandidateParameter,
-)
+from ditto_strategy.alpha.parameters import CandidateParameter
 from ditto_strategy.alpha.selection_evidence import SelectionEvidenceSink
 from ditto_strategy.contracts import StrategyCatalogReader
 
-from ditto_application.builders._typed_runtime import (
-    build_typed_legacy_runtime,
-)
-from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
+from ditto_application.builders._typed_runtime import build_typed_legacy_runtime
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.strategy_runtime import (
     PublishedStrategyRuntime,
@@ -34,15 +28,8 @@ class StrategyRuntimeBuilder:
         self,
         *,
         catalog_service: StrategyCatalogReader,
-        node_registry: NodeRegistry | None = None,
-        node_pipeline_builder: NodePipelineBuilder | None = None,
     ) -> None:
         self._catalog_service = catalog_service
-        registry = node_registry or default_node_registry()
-        self._node_registry = registry
-        self._node_pipeline_builder = node_pipeline_builder or NodePipelineBuilder(
-            registry=registry,
-        )
 
     def build_published_runtime(
         self,
@@ -68,8 +55,6 @@ class StrategyRuntimeBuilder:
         resolved = build_typed_legacy_runtime(
             record=record,
             candidate_parameters=candidate_parameters,
-            registry=self._node_registry,
-            node_pipeline_builder=self._node_pipeline_builder,
             evidence_sink=evidence_sink,
         )
         return PublishedStrategyRuntime(

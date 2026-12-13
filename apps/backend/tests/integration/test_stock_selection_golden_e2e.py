@@ -49,11 +49,11 @@ from ditto_risk.pre_trade import (
     CompositePreTradeCheck,
     LotSizeCheck,
 )
+from ditto_strategy.alpha.builtins.filtering import RiskLockFilter, TrendFilterStage
+from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
+from ditto_strategy.alpha.builtins.selection import SelectionStage
+from ditto_strategy.alpha.builtins.signal import SignalStage
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.templates.stock_selection_trend import (
-    StockSelectionTrendConfig,
-    build_stock_selection_trend_pipeline,
-)
 
 INITIAL_CASH = 1_000_000.0
 STRATEGY_ID = "stock-selection-golden"
@@ -215,13 +215,17 @@ def _build_engine(
         strategy_id=STRATEGY_ID,
         run_id=STRATEGY_ID,
     )
-    config = StockSelectionTrendConfig(
-        signal_factors=("signal_value",),
-        signal_weights=(1.0,),
-        top_k=3,
-        trend_threshold=0.0,
+    pipeline = StrategyPipeline(
+        [
+            SignalStage(source_column="signal_value"),
+            TrendFilterStage(
+                threshold=0.0, direction="long", signal_column="signal_value"
+            ),
+            ScoringStage(method=ScoringMethod.RANK, ascending=False),
+            RiskLockFilter(),
+            SelectionStage(top_k=3),
+        ]
     )
-    pipeline = StrategyPipeline(build_stock_selection_trend_pipeline(config))
 
     account = Account(
         cash=CashBook(available=INITIAL_CASH, settled=INITIAL_CASH, frozen=0.0),

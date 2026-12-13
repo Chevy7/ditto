@@ -48,18 +48,16 @@ function MarketCard({
 		<>
 			{/* Top row: name + regime */}
 			<div className="flex items-center justify-between">
-				<span className="text-sm font-medium text-(--color-foreground-primary)">{name}</span>
+				<span className="text-sm font-medium text-(--color-foreground)">{name}</span>
 				<StatusBadge label={REGIME_LABEL_MAP[regime]} variant={REGIME_VARIANT_MAP[regime]} size="sm" />
 			</div>
 
 			{/* Index + change */}
 			<div className="flex items-baseline gap-1.5">
-				<span className="font-data text-[24px] font-semibold tabular-nums text-(--color-foreground-primary)">
-					{index}
-				</span>
+				<span className="font-data text-2xl font-semibold tabular-nums text-(--color-foreground)">{index}</span>
 				<span
 					className={cn(
-						"font-data text-[13px] font-semibold tabular-nums",
+						"font-data text-base font-semibold tabular-nums",
 						change > 0 && "text-(--color-market-up)",
 						change < 0 && "text-(--color-market-down)",
 						change === 0 && "text-(--color-foreground-tertiary)",

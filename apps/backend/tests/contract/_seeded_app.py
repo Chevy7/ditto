@@ -372,7 +372,6 @@ def open_seeded_contract_env(root: Path) -> Iterator[SeededContractEnv]:
                 "/api/v1/research/judgments",
                 "/api/v1/portfolio/reviews",
                 "/api/v1/market/next-day-plans",
-                "/api/v1/selections/runs?spec_id=warmup",
                 "/api/v1/strategies/v3/specs",
                 "/api/v1/markets/screener/watched",
                 "/api/v1/portfolio/signals/today?signal_date=2024-01-15",

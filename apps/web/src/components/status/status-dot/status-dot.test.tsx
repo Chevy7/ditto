@@ -51,28 +51,10 @@ describe("StatusDot", () => {
 		expect(className).toContain(`bg-(--color-status-led-${variant})`);
 	});
 
-	// ── Pulse animation ──
+	// ── Static rendering (no infinite pulse animation) ──
 
-	it("applies pulse animation when variant=live and pulse=true", () => {
-		const { container } = render(<StatusDot variant="live" pulse />);
-		const dot = container.firstElementChild as HTMLElement;
-		expect(dot.classList.contains("animate-[dot-pulse_3s_ease-in-out_infinite]")).toBe(true);
-	});
-
-	it("does not apply pulse animation when variant=live and pulse=false", () => {
-		const { container } = render(<StatusDot variant="live" pulse={false} />);
-		const dot = container.firstElementChild as HTMLElement;
-		expect(dot.className).not.toContain("animate-");
-	});
-
-	it("does not apply pulse animation for non-live variant with pulse=true", () => {
-		const { container } = render(<StatusDot variant="healthy" pulse />);
-		const dot = container.firstElementChild as HTMLElement;
-		expect(dot.className).not.toContain("animate-");
-	});
-
-	it("does not apply pulse animation for non-live variant with pulse not set", () => {
-		const { container } = render(<StatusDot variant="error" />);
+	it.each(VARIANTS)("renders variant=%s statically without forbidden infinite animation classes", (variant) => {
+		const { container } = render(<StatusDot variant={variant} />);
 		const dot = container.firstElementChild as HTMLElement;
 		expect(dot.className).not.toContain("animate-");
 	});

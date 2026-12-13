@@ -32,7 +32,6 @@ from ditto_data.services.metadata_service import MetadataService
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_platform.foundation import ConfigInitCoordinator, InitScope
-from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
@@ -170,11 +169,14 @@ def _seed_lake_backtest_inputs() -> str:
         catalog = container.get(StrategyCatalogService)
         original = catalog.get_spec("seed_etf_industry_rotation", 1)
         assert original is not None
-        container.get(GovernanceService).create_draft(
-            strategy_id=original.strategy_id,
-            version=2,
-            spec_record=replace(original, version=2, parent_version=1),
-            created_at="2026-11-09T00:00:00Z",
+        catalog.save_spec(
+            replace(
+                original,
+                version=2,
+                parent_version=1,
+                created_at="2026-11-09T00:00:00Z",
+            ),
+            state="draft",
         )
         return container.get(LakeMarketReader).version_id("etf_daily")
 

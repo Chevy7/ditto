@@ -8,13 +8,27 @@ from __future__ import annotations
 
 import polars as pl
 import pytest
+from ditto_application.builders._typed_runtime import build_typed_legacy_runtime
 from ditto_application.builders.template_builders import (
+    build_alpha_stages,
     build_portfolio_stages,
-    build_stock_selection_trend_config,
 )
+from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.rebalancing import AllocationStage, MeanVarianceAllocator
+from ditto_strategy.alpha.builtins.filtering import (
+    RiskLockFilter,
+    TrailingStopStage,
+    TrendFilterStage,
+)
+from ditto_strategy.alpha.builtins.regime_allocation import RegimeAwareAllocationStage
+from ditto_strategy.alpha.builtins.regime_scoring import RegimeScoringStep
+from ditto_strategy.alpha.builtins.scoring import ScoringStage
+from ditto_strategy.alpha.builtins.selection import SelectionStage
+from ditto_strategy.alpha.builtins.signal import SignalStage
 from ditto_strategy.alpha.context import StrategyContext
+from ditto_strategy.alpha.pipeline import StrategyInputBundle
 from ditto_strategy.alpha.specs import ConstraintSpec, StrategySpec
+from ditto_strategy.models import StrategySpecRecord
 
 
 def _make_spec(
@@ -36,40 +50,22 @@ def _make_spec(
     )
 
 
-class TestBuildStockSelectionTrendConfigPreprocess:
-    """F1-#1 params.preprocess → StockSelectionTrendConfig 反序列化."""
+class TestBuildAlphaStagesDirectBuiltins:
+    """Direct builtin stage assembly without legacy template wrappers."""
 
-    def test_default_no_preprocess(self) -> None:
-        """无 params 时,预处理开关全部关闭(向后兼容)."""
-        config = build_stock_selection_trend_config(_make_spec())
-        assert config.winsorize_sigma is None
-        assert config.zscore is False
-        assert config.neutralize_by is None
-
-    def test_preprocess_fields_from_params(self) -> None:
-        """params 完整预处理字段正确映射到 config."""
-        config = build_stock_selection_trend_config(
-            _make_spec(
-                winsorize_sigma=3.0,
-                zscore=True,
-                neutralize_by="industry",
-            ),
-        )
-        assert config.winsorize_sigma == 3.0
-        assert config.zscore is True
-        assert config.neutralize_by == "industry"
-
-    def test_partial_preprocess_only_zscore(self) -> None:
-        """仅 zscore 开启时,其余保持默认."""
-        config = build_stock_selection_trend_config(_make_spec(zscore=True))
-        assert config.winsorize_sigma is None
-        assert config.zscore is True
-        assert config.neutralize_by is None
-
-    def test_winsorize_sigma_none_when_absent(self) -> None:
-        """params 不含 winsorize_sigma 时,config 为 None(非 0)."""
-        config = build_stock_selection_trend_config(_make_spec(zscore=True))
-        assert config.winsorize_sigma is None
+    def test_stock_selection_assembles_canonical_builtin_stages(self) -> None:
+        stages = build_alpha_stages(_make_spec(top_k=5, trend_threshold=0.05))
+        assert [type(stage) for stage in stages] == [
+            SignalStage,
+            TrendFilterStage,
+            ScoringStage,
+            RiskLockFilter,
+            SelectionStage,
+        ]
+        assert isinstance(stages[1], TrendFilterStage)
+        assert stages[1].threshold == pytest.approx(0.05)
+        assert isinstance(stages[4], SelectionStage)
+        assert stages[4].top_k == 5
 
 
 class TestBuildPortfolioStagesLaunchConstraints:
@@ -176,6 +172,98 @@ class TestBuildPortfolioStagesLaunchConstraints:
         assert weights[1] == pytest.approx(0.30)
         assert weights[2] == pytest.approx(0.70)
         assert "max_turnover" in " ".join(result["reason_codes"][0])
+
+    def test_stock_sector_rotation_allocates_and_honors_max_weight_and_cash_target(
+        self,
+    ) -> None:
+        record = StrategySpecRecord(
+            strategy_id="s_ssr",
+            name="SSR",
+            version=1,
+            spec_json={
+                "strategy_id": "s_ssr",
+                "name": "SSR",
+                "template": "stock_sector_rotation",
+                "universe": "csi300",
+                "asset_class": "stock",
+                "required_datasets": ["stock_daily", "adj_factor"],
+                "params": {"max_weight": 0.35, "cash_target": 0.20},
+            },
+        )
+        runtime = build_typed_legacy_runtime(record=record, candidate_parameters=())
+        stage_types = [type(s) for s in runtime.pipeline.stages]
+        assert AllocationStage in stage_types
+
+        frame = pl.DataFrame(
+            {
+                "instrument_id": [1, 2],
+                "signal_value": [0.9, 0.7],
+            }
+        )
+        portfolio = runtime.pipeline.run(
+            StrategyContext(),
+            StrategyInputBundle(
+                trade_date="2026-06-05",
+                strategy_id="s_ssr",
+                run_id="run-ssr",
+                instruments=frame,
+                market_data=pl.DataFrame(),
+            ),
+        )
+        assert portfolio.positions[InstrumentId(1)] == pytest.approx(0.35)
+        assert portfolio.positions[InstrumentId(2)] == pytest.approx(0.35)
+
+    def test_etf_trend_swing_runs_trailing_stop_after_allocation(self) -> None:
+        record = StrategySpecRecord(
+            strategy_id="s_swing",
+            name="Swing",
+            version=1,
+            spec_json={
+                "strategy_id": "s_swing",
+                "name": "Swing",
+                "template": "etf_trend_swing",
+                "universe": "etf_core",
+                "asset_class": "etf",
+                "required_datasets": ["etf_daily"],
+                "params": {"trailing_stop_pct": 0.10, "trend_threshold": 0.0},
+            },
+        )
+        runtime = build_typed_legacy_runtime(record=record, candidate_parameters=())
+        stage_types = [type(s) for s in runtime.pipeline.stages]
+        assert stage_types.index(AllocationStage) < stage_types.index(TrailingStopStage)
+
+        frame = pl.DataFrame(
+            {
+                "instrument_id": [1, 2],
+                "signal_value": [0.8, 0.5],
+                "close": [80.0, 20.0],
+            }
+        )
+        portfolio = runtime.pipeline.run(
+            StrategyContext(positions={InstrumentId(1): 100.0}),
+            StrategyInputBundle(
+                trade_date="2026-06-05",
+                strategy_id="s_swing",
+                run_id="run-swing",
+                instruments=frame,
+                market_data=pl.DataFrame(),
+            ),
+        )
+        assert portfolio.positions.get(InstrumentId(1), 0.0) == pytest.approx(0.0)
+        assert portfolio.positions[InstrumentId(2)] > 0.0
+
+    def test_regime_stages_execute_after_allocation_stage(self) -> None:
+        spec = _make_spec(
+            template="etf_rotation",
+            asset_class="etf",
+            regime_config={"neutral_position": 0.6},
+        )
+        stages = [*build_alpha_stages(spec), *build_portfolio_stages(spec)]
+        stage_types = [type(s) for s in stages]
+        assert stage_types.index(AllocationStage) < stage_types.index(RegimeScoringStep)
+        assert stage_types.index(RegimeScoringStep) < stage_types.index(
+            RegimeAwareAllocationStage
+        )
 
 
 def _run_portfolio_stages(spec: StrategySpec, frame: pl.DataFrame) -> pl.DataFrame:

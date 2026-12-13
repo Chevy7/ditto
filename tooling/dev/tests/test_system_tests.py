@@ -70,7 +70,19 @@ def test_system_commands_use_only_frozen_workspace_binaries(tmp_path: Path) -> N
         "test",
         "--config",
         str(tmp_path / "tests" / "system" / "playwright.config.ts"),
+        "--project=chromium",
         "cohort.spec.ts",
+    ]
+    assert _playwright_command(
+        tmp_path, bun, "today-markets-v2.spec.ts", project="webkit"
+    ) == [
+        bun,
+        str(tmp_path / "node_modules" / "@playwright" / "test" / "cli.js"),
+        "test",
+        "--config",
+        str(tmp_path / "tests" / "system" / "playwright.config.ts"),
+        "--project=webkit",
+        "today-markets-v2.spec.ts",
     ]
     assert _fixture_api_command("tests.system.fixtures.backtest_nav_app:app", 18131)[
         2:
@@ -123,7 +135,7 @@ def test_fixture_acceptance_serves_the_production_web(
     monkeypatch.setattr(
         system_tests,
         "_run_playwright",
-        lambda _root, _bun, spec, _environment: played.append(spec),
+        lambda _root, _bun, spec, _environment, **_kw: played.append(spec),
     )
     monkeypatch.setattr(system_tests, "terminate_managed", terminated.append)
 
@@ -344,10 +356,17 @@ def test_resolve_lanes_supports_primary_single_repeatable_and_rejects_unknown() 
     assert lanes == []
 
     run_primary, lanes = system_tests._resolve_lanes(
-        ["backtest-multi-run.spec.ts", "portfolio-agent", "backtest-multi-run"]
+        [
+            "backtest-research-loop.spec.ts",
+            "phase3-closed-loop",
+            "backtest-research-loop",
+        ]
     )
     assert run_primary is False
-    assert [lane.name for lane in lanes] == ["backtest-multi-run", "portfolio-agent"]
+    assert [lane.name for lane in lanes] == [
+        "backtest-research-loop",
+        "phase3-closed-loop",
+    ]
 
     with pytest.raises(ValueError, match="unknown system lane"):
         system_tests._resolve_lanes(["does-not-exist"])
@@ -396,8 +415,9 @@ def test_isolated_fixture_acceptance_copies_dist_and_updates_lane_origins(
         environment: dict[str, str],
         *,
         capture_output: bool = False,
+        project: str = "chromium",
     ) -> None:
-        del capture_output
+        del capture_output, project
         seen_envs.append(dict(environment))
 
     monkeypatch.setattr(system_tests, "_spawn_ready", fake_spawn)
@@ -464,7 +484,9 @@ def test_run_fixture_lanes_runs_all_lanes_concurrently_and_collects_all_failures
         *,
         acceptance: _FixtureAcceptance,
         capture_output: bool = False,
+        project: str = "chromium",
     ) -> None:
+        del project
         assert capture_output is True
         assert acceptance.isolate_web_dist is True
         # Concurrent lanes share the cores; a value set by the caller wins.
@@ -526,7 +548,9 @@ def test_interrupt_stops_lanes_in_flight_and_never_starts_queued_ones(
         *,
         acceptance: _FixtureAcceptance,
         capture_output: bool = False,
+        project: str = "chromium",
     ) -> None:
+        del project
         server = cast(subprocess.Popen[bytes], _Server())
         system_tests._SPAWNED_PROCESSES.add(server)
         spawned.append(server)
@@ -744,3 +768,129 @@ def test_interrupt_stops_a_captured_command_running_in_a_lane(
     assert not runner.is_alive()
     assert isinstance(outcome.get("error"), RuntimeError)
     assert spawned[0].poll() is not None
+
+
+def test_execute_all_lanes_interrupt_cancels_primary_and_uses_join_lanes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = threading.Event()
+    observed_cancel: list[threading.Event] = []
+    terminated = {"count": 0}
+    joined = {"count": 0}
+
+    def fake_primary(
+        _root: Path,
+        _web_root: Path,
+        _node: str,
+        _ports: tuple[int, int],
+        _env: dict[str, str],
+        *,
+        options: system_tests._PlaywrightOptions = system_tests._PlaywrightOptions(),
+        isolate_web_dist: bool = False,
+    ) -> system_tests._LaneOutcome:
+        del isolate_web_dist
+        assert options.cancel is not None
+        observed_cancel.append(options.cancel)
+        started.set()
+        options.cancel.wait(timeout=5)
+        return system_tests._LaneOutcome("primary", 0.0, "lane cancelled")
+
+    def interrupting_fixtures(*_args: Any, **_kwargs: Any) -> list[Any]:
+        assert started.wait(timeout=5)
+        raise KeyboardInterrupt
+
+    real_join = system_tests._join_lanes
+
+    def recording_join(executor: Any) -> None:
+        joined["count"] += 1
+        real_join(executor)
+
+    class _Tracker:
+        def terminate_all(self) -> None:
+            terminated["count"] += 1
+
+    monkeypatch.setattr(system_tests, "_run_primary_lane", fake_primary)
+    monkeypatch.setattr(system_tests, "_run_fixture_lanes", interrupting_fixtures)
+    monkeypatch.setattr(system_tests, "_join_lanes", recording_join)
+    monkeypatch.setattr(system_tests, "_SPAWNED_PROCESSES", _Tracker())
+
+    plan = system_tests._SystemRunPlan(
+        root=tmp_path,
+        web_root=tmp_path,
+        node="node",
+        primary_ports=(19001, 19002),
+        environment={},
+        ports=system_tests._PortPool(),
+        run_primary=True,
+        fixture_lanes=system_tests.FIXTURE_LANES[:1],
+        workers=2,
+        project="chromium",
+    )
+    with pytest.raises(KeyboardInterrupt):
+        system_tests._execute_all_lanes(plan)
+
+    assert len(observed_cancel) == 1
+    assert observed_cancel[0].is_set()
+    assert terminated["count"] == 1
+    assert joined["count"] == 1
+
+
+def test_primary_cohort_registers_blackhole_child_and_honors_cancel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    added: list[object] = []
+    ran_specs: list[str] = []
+    blackhole_proc = object()
+
+    class _Tracker:
+        def add(self, proc: object) -> None:
+            added.append(proc)
+
+    cancel = threading.Event()
+
+    def fake_spawn_ready(*_args: Any, **_kwargs: Any) -> object:
+        return object()
+
+    def fake_spawn_managed(*_args: Any, **_kwargs: Any) -> object:
+        return blackhole_proc
+
+    def fake_playwright(
+        _root: Path,
+        _node: str,
+        spec: str,
+        _env: dict[str, str],
+        *,
+        capture_output: bool = False,
+        project: str = "chromium",
+    ) -> None:
+        del capture_output, project
+        ran_specs.append(spec)
+        if spec == "timeout.spec.ts":
+            cancel.set()
+
+    monkeypatch.setattr(system_tests, "_SPAWNED_PROCESSES", _Tracker())
+    monkeypatch.setattr(system_tests, "_spawn_ready", fake_spawn_ready)
+    monkeypatch.setattr(system_tests, "spawn_managed", fake_spawn_managed)
+    monkeypatch.setattr(system_tests, "wait_until_listening", lambda *_a, **_k: None)
+    monkeypatch.setattr(system_tests, "terminate_managed", lambda *_a, **_k: None)
+    monkeypatch.setattr(system_tests, "_run_playwright", fake_playwright)
+
+    with pytest.raises(RuntimeError, match="lane cancelled"):
+        system_tests._run_primary_cohort(
+            tmp_path,
+            tmp_path,
+            "node",
+            (19101, 19102),
+            {},
+            options=system_tests._PlaywrightOptions(cancel=cancel),
+        )
+
+    assert blackhole_proc in added
+    assert ran_specs == [
+        "cohort.spec.ts",
+        "workstation-v2.spec.ts",
+        "outage.spec.ts",
+        "timeout.spec.ts",
+    ]

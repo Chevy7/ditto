@@ -30,7 +30,6 @@ from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLitePool
 from ditto_strategy.alpha.parameters import canonical_parameter_hash
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.spec_codec import adapt_legacy_strategy_spec
 from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.models import ArtifactKind, StrategySpecRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
@@ -82,7 +81,7 @@ class _RuntimeBuilderStub:
         evidence_sink=None,
     ) -> PublishedStrategyRuntime:
         _ = (strategy_id, version, candidate_parameters, evidence_sink)
-        v2_spec = adapt_legacy_strategy_spec(self._spec)
+        v2_spec = self._spec
         return PublishedStrategyRuntime(
             record=StrategySpecRecord(
                 strategy_id=self._spec.strategy_id,

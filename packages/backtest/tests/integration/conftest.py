@@ -75,31 +75,28 @@ def three_day_engine_config() -> Any:
 def etf_rotation_pipeline() -> Any:
     """etf_rotation 策略 Pipeline — top_k=3, equal_weight。"""
     from ditto_strategy.alpha.pipeline import StrategyPipeline
-    from ditto_strategy.alpha.templates.etf_rotation import (
-        ETFRotationConfig,
-        build_etf_rotation_pipeline,
+    from packages.backtest.tests.integration._helpers import (
+        build_test_etf_rotation_stages,
     )
 
-    config = ETFRotationConfig(top_k=3, cash_target=0.0)
-    return StrategyPipeline(build_etf_rotation_pipeline(config))
+    return StrategyPipeline(build_test_etf_rotation_stages(top_k=3))
 
 
 @pytest.fixture
 def etf_trend_swing_pipeline() -> Any:
     """etf_trend_swing 策略 Pipeline — top_k=3, equal_weight, trailing_stop=8%。"""
     from ditto_strategy.alpha.pipeline import StrategyPipeline
-    from ditto_strategy.alpha.templates.etf_trend_swing import (
-        ETFTrendSwingConfig,
-        build_etf_trend_swing_pipeline,
+    from packages.backtest.tests.integration._helpers import (
+        build_test_etf_trend_swing_stages,
     )
 
-    config = ETFTrendSwingConfig(
-        max_positions=3,
-        cash_target=0.0,
-        trailing_stop_pct=0.08,
-        signal_column="signal_value",
+    return StrategyPipeline(
+        build_test_etf_trend_swing_stages(
+            max_positions=3,
+            trailing_stop_pct=0.08,
+            signal_column="signal_value",
+        )
     )
-    return StrategyPipeline(build_etf_trend_swing_pipeline(config))
 
 
 @pytest.fixture

@@ -10,7 +10,7 @@ from ditto_strategy.alpha.builtins.selection import SelectionStage
 from ditto_strategy.alpha.builtins.signal import SignalStage
 from ditto_strategy.alpha.parameters import EffectiveParameter
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.specs import StrategySpec, StrategySpecV2
+from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.models import StrategySpecRecord
 
 from ditto_application.processes.execution.factor_bridge import CompiledExpressions
@@ -22,8 +22,8 @@ class PublishedStrategyRuntime:
 
     record: StrategySpecRecord
     spec: StrategySpec
-    base_spec: StrategySpecV2
-    resolved_spec: StrategySpecV2
+    base_spec: StrategySpec
+    resolved_spec: StrategySpec
     pipeline: StrategyPipeline
     base_spec_hash: str
     spec_hash: str

@@ -18,10 +18,7 @@ function AlertRow({ severity, title, time, onClick, className, ...props }: Alert
 	const dotVariant = SEVERITY_DOT_MAP[severity];
 	const content = (
 		<>
-			<StatusDot
-				variant={dotVariant}
-				className={severity === "critical" ? "animate-[dot-critical-pulse_2s_ease-in-out_infinite]" : undefined}
-			/>
+			<StatusDot variant={dotVariant} />
 
 			<span className="min-w-0 flex-1 truncate text-[var(--font-size-12)] text-(--color-foreground-primary)">
 				{title}

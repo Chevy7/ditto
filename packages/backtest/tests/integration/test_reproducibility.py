@@ -61,14 +61,11 @@ from ditto_risk.pre_trade import (
     LotSizeCheck,
 )
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.templates.etf_rotation import (
-    ETFRotationConfig,
-    build_etf_rotation_pipeline,
-)
 from packages.backtest.tests.integration._helpers import (
     INITIAL_CASH,
     INSTRUMENT_IDS,
     build_test_data_feed,
+    build_test_etf_rotation_stages,
     generate_3day_data,
     write_parquet_data,
 )
@@ -431,8 +428,7 @@ def three_day_config() -> EngineConfig:
 @pytest.fixture
 def etf_pipeline() -> Any:
     """etf_rotation 策略 Pipeline。"""
-    config = ETFRotationConfig(top_k=3, cash_target=0.0)
-    return StrategyPipeline(build_etf_rotation_pipeline(config))
+    return StrategyPipeline(build_test_etf_rotation_stages(top_k=3))
 
 
 @pytest.fixture

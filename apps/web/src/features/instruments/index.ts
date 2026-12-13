@@ -28,5 +28,4 @@ export {
 } from "./components/instrument-hub-page";
 export { InstrumentTechnicalView } from "./components/instrument-technical-view";
 export { useInstrumentChart, useInstrumentDetail } from "./hooks";
-export type { InstrumentTechnicalDependencies } from "./hooks/use-instrument-technical-analysis";
 export { toCockpitBars, tradeDateToUnix } from "./lib/chart-mapping";

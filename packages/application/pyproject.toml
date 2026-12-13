@@ -14,7 +14,6 @@ dependencies = [
     "ditto-backtest",
     "ditto-platform",
     "dishka",
-    "loguru",
     "numpy",
     "orjson",
     "polars",

@@ -137,7 +137,7 @@ from ditto_application.published_history import (
     BacktestPublicationRequest,
     BacktestWindowSuggestion,
 )
-from ditto_application.strategy_spec_legacy_deserialization import (
+from ditto_application.strategy_spec_deserialization import (
     ordinary_rebalance_frequency,
 )
 

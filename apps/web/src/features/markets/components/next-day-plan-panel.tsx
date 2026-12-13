@@ -20,7 +20,7 @@ const PLANS_KEY = ["next-day-plans"] as const;
 
 // 与正式表单同一字段样式词汇（视觉门 票 748：裸原生控件默认宽度/无边界不可辨）。
 const FIELD_CLASS =
-	"w-full rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-app) px-3 text-xs outline-none focus:border-(--color-border-strong)";
+	"w-full rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-app) px-3 text-xs focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2";
 const TEXTAREA_CLASS = `${FIELD_CLASS} resize-none py-2`;
 
 // 与服务端 DTO 同一格式合同（CreateNextDayPlanBody.source_judgment_id）：

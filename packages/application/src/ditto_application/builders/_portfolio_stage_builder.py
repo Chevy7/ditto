@@ -21,10 +21,14 @@ from ditto_portfolio.rebalancing import (
     ScoreWeightAllocator,
     TradabilityConstraint,
 )
+from ditto_strategy.alpha.builtins.filtering import TrailingStopStage
+from ditto_strategy.alpha.builtins.regime_allocation import RegimeAwareAllocationStage
+from ditto_strategy.alpha.builtins.regime_scoring import RegimeScoringStep
 from ditto_strategy.alpha.protocols import DecisionStage
 from ditto_strategy.alpha.specs import ConstraintSpec, StrategySpec
 
 from ditto_application.builders._spec_deserializer import (
+    deserialize_regime_config,
     read_bool,
     read_float,
     read_int,
@@ -32,6 +36,7 @@ from ditto_application.builders._spec_deserializer import (
     read_optional_int,
     read_optional_str,
 )
+from ditto_application.builders.deserialization import _DEFAULT_TRAILING_STOP_PCT
 from ditto_application.exceptions import AppBuilderError
 
 __all__ = ["build_portfolio_stages"]
@@ -46,24 +51,36 @@ def build_portfolio_stages(spec: StrategySpec) -> list[DecisionStage]:
         field_name="params.max_weight",
     )
 
-    if spec.template != "stock_sector_rotation":
-        method = read_optional_str(params.get("allocation_method")) or "equal_weight"
-        cash_target = read_float(
-            params.get("cash_target", 0.0),
-            field_name="params.cash_target",
+    method = read_optional_str(params.get("allocation_method")) or "equal_weight"
+    cash_target = read_float(
+        params.get("cash_target", 0.0),
+        field_name="params.cash_target",
+    )
+    if method == "score_weight":
+        allocator = ScoreWeightAllocator(cash_target=cash_target)
+    elif method == "inverse_vol":
+        allocator = InverseVolAllocator(cash_target=cash_target)
+    elif method == "mean_variance":
+        allocator = MeanVarianceAllocator(
+            cash_target=cash_target,
+            max_weight=max_weight or 1.0,
         )
-        if method == "score_weight":
-            allocator = ScoreWeightAllocator(cash_target=cash_target)
-        elif method == "inverse_vol":
-            allocator = InverseVolAllocator(cash_target=cash_target)
-        elif method == "mean_variance":
-            allocator = MeanVarianceAllocator(
-                cash_target=cash_target,
-                max_weight=max_weight or 1.0,
-            )
-        else:
-            allocator = EqualWeightAllocator(cash_target=cash_target)
-        stages.append(AllocationStage(allocator=allocator))
+    else:
+        allocator = EqualWeightAllocator(cash_target=cash_target)
+    stages.append(AllocationStage(allocator=allocator))
+
+    regime_config = deserialize_regime_config(params.get("regime_config"))
+    if regime_config is not None:
+        stages.append(RegimeScoringStep(regime_config))
+        stages.append(RegimeAwareAllocationStage())
+
+    if spec.template == "etf_trend_swing":
+        trailing_stop_pct = read_float(
+            params.get("trailing_stop_pct", _DEFAULT_TRAILING_STOP_PCT),
+            field_name="params.trailing_stop_pct",
+        )
+        if trailing_stop_pct > 0:
+            stages.append(TrailingStopStage(trailing_stop_pct=trailing_stop_pct))
 
     constraint_list: list[Constraint] = []
     if max_weight is not None:

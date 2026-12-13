@@ -1,36 +1,21 @@
-"""策略 Spec CRUD 命令 DTO + Handler — 创建/更新/发布策略（governance-backed）."""
+"""策略 Spec CRUD 命令 DTO + Handler — 创建/更新/激活策略（轻量 catalog）."""
 
 from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import cast
 
-from ditto_strategy.governance.models import StrategyDecision, StrategyDecisionEvent
-from ditto_strategy.governance.protocols import StrategyGovernanceEventIntegrityError
-from ditto_strategy.governance.service import (
-    GovernanceService,
-    StrategyGovernanceError,
-)
-from ditto_strategy.models import StrategySpecRecord
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
-    StrategyCatalogService,
-)
-from ditto_strategy.storage.sqlite.strategy_governance_store import (
-    StrategyGovernanceCasConflict,
-)
+from ditto_strategy.contracts import StrategyCatalogRepository
+from ditto_strategy.errors import CorruptMutationReceiptError
+from ditto_strategy.models import StrategyMutationReceipt, StrategySpecRecord
 
-from ditto_application.commands.strategy_governance_clock import (
-    utc_now_iso as _utc_now_iso,
-)
 from ditto_application.contracts import StrategySpecInfo, to_spec_info
 from ditto_application.exceptions import AppCommandError
 from ditto_application.mutation_idempotency import (
     MutationIdempotency,
-    canonical_resource_id,
-    find_mutation_receipt_in_reasons,
     mutation_event_id,
-    mutation_receipt_reason,
 )
 from ditto_application.strategy_spec_deserialization import (
     canonical_spec_hash_for_record,
@@ -45,7 +30,10 @@ __all__ = [
     "UpdateStrategyHandler",
 ]
 
-_COMMAND_ACTOR = "command"
+
+def _utc_now_iso() -> str:
+    """Return a timezone-aware UTC ISO-8601 timestamp."""
+    return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 @dataclass(frozen=True)
@@ -57,8 +45,6 @@ class CreateStrategyCommand:
     spec_json: dict[str, object]
     tags: tuple[str, ...] = ()
     idempotency: MutationIdempotency | None = None
-    actor: str = _COMMAND_ACTOR
-    reason: str = "create strategy draft"
 
 
 @dataclass(frozen=True)
@@ -71,13 +57,11 @@ class UpdateStrategyCommand:
     version: int | None = None
     tags: tuple[str, ...] = ()
     idempotency: MutationIdempotency | None = None
-    actor: str = _COMMAND_ACTOR
-    reason: str = "update strategy draft"
 
 
 @dataclass(frozen=True)
 class PublishStrategyCommand:
-    """发布策略命令."""
+    """发布/激活策略命令."""
 
     strategy_id: str
     version: int
@@ -138,103 +122,57 @@ def _spec_info_from_receipt(value: dict[str, object]) -> StrategySpecInfo:
 
 
 def _replay_spec(
-    governance: GovernanceService,
+    catalog: StrategyCatalogRepository,
     identity: MutationIdempotency | None,
     *,
     strategy_id: str,
 ) -> StrategySpecInfo | None:
     if identity is None:
         return None
-    event = governance.get_decision_event(mutation_event_id(identity))
-    if event is None:
+    try:
+        stored = catalog.get_mutation_receipt(mutation_event_id(identity))
+    except CorruptMutationReceiptError as exc:
+        raise AppCommandError(
+            "durable strategy receipt is invalid",
+            details={
+                "code": "IDEMPOTENCY_RECEIPT_INVALID",
+                "reason": "idempotency_receipt_invalid",
+            },
+        ) from exc
+    if stored is None:
         return None
-    expected_decision = {
-        "strategies_create_strategy": StrategyDecision.AUDIT_CREATE_DRAFT,
-        "strategies_update_strategy": StrategyDecision.AUDIT_UPDATE_DRAFT,
-    }.get(identity.operation_id)
     if (
-        expected_decision is None
-        or event.event_id != mutation_event_id(identity)
-        or identity.resource_id
-        != canonical_resource_id("strategy", {"strategy_id": strategy_id})
-        or event.strategy_id != strategy_id
-        or event.decision is not expected_decision
-        or not event.actor
-        or not event.decided_at
+        stored.operation_id != identity.operation_id
+        or stored.strategy_id != strategy_id
     ):
         raise AppCommandError(
-            "durable strategy receipt is invalid",
+            "Idempotency-Key reused for a different strategy operation",
             details={
-                "code": "IDEMPOTENCY_RECEIPT_INVALID",
-                "reason": "idempotency_receipt_invalid",
+                "code": "IDEMPOTENCY_KEY_REUSED",
+                "reason": "idempotency_key_reused",
             },
         )
-    receipt = find_mutation_receipt_in_reasons((event.reason,), identity)
-    if receipt is None:
+    if stored.request_hash != identity.request_hash:
         raise AppCommandError(
-            "durable strategy receipt is invalid",
+            "Idempotency-Key reused with a different request payload",
             details={
-                "code": "IDEMPOTENCY_RECEIPT_INVALID",
-                "reason": "idempotency_receipt_invalid",
+                "code": "IDEMPOTENCY_KEY_REUSED",
+                "reason": "idempotency_key_reused",
             },
         )
-    result = _spec_info_from_receipt(dict(receipt))
-    version = governance.get_version(strategy_id, event.version)
-    durable_record = governance.get_spec_record(strategy_id, event.version)
-    reconstructed = StrategySpecRecord(
-        strategy_id=result.strategy_id,
-        name=result.name,
-        spec_json=result.spec_json,
-        version=result.version,
-        parent_version=None if version is None else version.parent_version,
-        created_at=result.created_at,
-        tags=result.tags,
-    )
-    reconstructed = replace(
-        reconstructed,
-        spec_hash=canonical_spec_hash_for_record(reconstructed),
-    )
-    if (
-        result.strategy_id != strategy_id
-        or result.version != event.version
-        or result.version <= 0
-        or result.status != "draft"
-        or version is None
-        or version.strategy_id != strategy_id
-        or version.version != result.version
-        or version.created_at != result.created_at
-        or event.decided_at != result.created_at
-        or version.spec_hash != reconstructed.spec_hash
-        or durable_record != reconstructed
-        or (
-            event.decision is StrategyDecision.AUDIT_CREATE_DRAFT
-            and (result.version != 1 or version.parent_version is not None)
-        )
-        or (
-            event.decision is StrategyDecision.AUDIT_UPDATE_DRAFT
-            and (result.version <= 1 or version.parent_version is None)
-        )
-    ):
-        raise AppCommandError(
-            "durable strategy receipt is invalid",
-            details={
-                "code": "IDEMPOTENCY_RECEIPT_INVALID",
-                "reason": "idempotency_receipt_invalid",
-            },
-        )
-    return result
+    return _spec_info_from_receipt(stored.receipt)
 
 
 class CreateStrategyHandler:
-    """创建策略 Spec — 经 governance 写 draft 版本（append-only）."""
+    """创建策略 Spec — 写入 draft 版本（append-only）."""
 
-    def __init__(self, governance: GovernanceService) -> None:
-        self._governance = governance
+    def __init__(self, catalog_service: StrategyCatalogRepository) -> None:
+        self._catalog = catalog_service
 
     def handle(self, command: CreateStrategyCommand) -> StrategySpecInfo:
         """处理创建策略命令（重复 strategy_id 抛 conflict）."""
         replay = _replay_spec(
-            self._governance,
+            self._catalog,
             command.idempotency,
             strategy_id=command.strategy_id,
         )
@@ -251,58 +189,22 @@ class CreateStrategyHandler:
         )
         record = replace(record, spec_hash=canonical_spec_hash_for_record(record))
         result = to_spec_info(record, status="draft")
-        audit_event = None
+        receipt: StrategyMutationReceipt | None = None
         if command.idempotency is not None:
-            audit_event = StrategyDecisionEvent(
+            receipt = StrategyMutationReceipt(
                 event_id=mutation_event_id(command.idempotency),
                 strategy_id=command.strategy_id,
+                operation_id=command.idempotency.operation_id,
+                request_hash=command.idempotency.request_hash,
                 version=1,
-                decision=StrategyDecision.AUDIT_CREATE_DRAFT,
-                actor=command.actor,
-                reason=mutation_receipt_reason(
-                    command.idempotency,
-                    response=_spec_info_receipt(result),
-                    human_reason=command.reason,
-                ),
-                decided_at=now,
+                receipt=_spec_info_receipt(result),
+                created_at=now,
             )
         try:
-            self._governance.create_draft(
-                strategy_id=command.strategy_id,
-                version=1,
-                spec_record=record,
-                created_at=now,
-                audit_event=audit_event,
-            )
-        except StrategyGovernanceCasConflict as exc:
-            replay = _replay_spec(
-                self._governance,
-                command.idempotency,
-                strategy_id=command.strategy_id,
-            )
-            if replay is not None:
-                return replay
-            raise AppCommandError(
-                f"Strategy revision conflict for {command.strategy_id}: {exc}",
-                details={
-                    "code": "STRATEGY_REVISION_CONFLICT",
-                    "strategy_id": command.strategy_id,
-                    "version": 1,
-                },
-            ) from exc
-        except StrategyGovernanceEventIntegrityError as exc:
-            raise AppCommandError(
-                "Strategy governance event integrity error for "
-                + f"{command.strategy_id}: {exc}",
-                details={
-                    "code": "STRATEGY_GOVERNANCE_EVENT_INTEGRITY_ERROR",
-                    "strategy_id": command.strategy_id,
-                    "version": 1,
-                },
-            ) from exc
+            self._catalog.save_spec(record, state="draft", receipt=receipt)
         except sqlite3.IntegrityError as exc:
             replay = _replay_spec(
-                self._governance,
+                self._catalog,
                 command.idempotency,
                 strategy_id=command.strategy_id,
             )
@@ -321,20 +223,15 @@ class CreateStrategyHandler:
 
 
 class UpdateStrategyHandler:
-    """更新策略 Spec — append-only 派生新 governance draft 版本."""
+    """更新策略 Spec — append-only 派生新 draft 版本."""
 
-    def __init__(
-        self,
-        catalog_service: StrategyCatalogService,
-        governance: GovernanceService,
-    ) -> None:
+    def __init__(self, catalog_service: StrategyCatalogRepository) -> None:
         self._catalog = catalog_service
-        self._governance = governance
 
     def handle(self, command: UpdateStrategyCommand) -> StrategySpecInfo:
         """处理更新策略命令（基于 existing 版本派生 new version）."""
         replay = _replay_spec(
-            self._governance,
+            self._catalog,
             command.idempotency,
             strategy_id=command.strategy_id,
         )
@@ -345,17 +242,24 @@ class UpdateStrategyHandler:
             msg = f"Strategy not found: {command.strategy_id}"
             raise AppCommandError(msg)
 
-        # version=None 时自动使用当前版本（跳过乐观锁）
         effective_version = (
             command.version if command.version is not None else existing.version
         )
-
         if existing.version != effective_version:
             msg = (
                 f"Version conflict for strategy {command.strategy_id}: "
                 f"expected {existing.version}, got {effective_version}"
             )
-            raise AppCommandError(msg)
+            raise AppCommandError(
+                msg,
+                details={
+                    "code": "STRATEGY_REVISION_CONFLICT",
+                    "reason": "strategy_revision_conflict",
+                    "strategy_id": command.strategy_id,
+                    "expected_version": existing.version,
+                    "actual_version": effective_version,
+                },
+            )
 
         now = _utc_now_iso()
         new_version = existing.version + 1
@@ -370,59 +274,22 @@ class UpdateStrategyHandler:
         )
         record = replace(record, spec_hash=canonical_spec_hash_for_record(record))
         result = to_spec_info(record, status="draft")
-        audit_event = None
+        receipt: StrategyMutationReceipt | None = None
         if command.idempotency is not None:
-            audit_event = StrategyDecisionEvent(
+            receipt = StrategyMutationReceipt(
                 event_id=mutation_event_id(command.idempotency),
                 strategy_id=command.strategy_id,
+                operation_id=command.idempotency.operation_id,
+                request_hash=command.idempotency.request_hash,
                 version=new_version,
-                decision=StrategyDecision.AUDIT_UPDATE_DRAFT,
-                actor=command.actor,
-                reason=mutation_receipt_reason(
-                    command.idempotency,
-                    response=_spec_info_receipt(result),
-                    human_reason=command.reason,
-                ),
-                decided_at=now,
+                receipt=_spec_info_receipt(result),
+                created_at=now,
             )
         try:
-            self._governance.create_draft(
-                strategy_id=command.strategy_id,
-                version=new_version,
-                spec_record=record,
-                created_at=now,
-                audit_event=audit_event,
-            )
-        except StrategyGovernanceCasConflict as exc:
-            replay = _replay_spec(
-                self._governance,
-                command.idempotency,
-                strategy_id=command.strategy_id,
-            )
-            if replay is not None:
-                return replay
-            raise AppCommandError(
-                f"Strategy revision conflict for {command.strategy_id} "
-                + f"v{new_version}: {exc}",
-                details={
-                    "code": "STRATEGY_REVISION_CONFLICT",
-                    "strategy_id": command.strategy_id,
-                    "version": new_version,
-                },
-            ) from exc
-        except StrategyGovernanceEventIntegrityError as exc:
-            raise AppCommandError(
-                "Strategy governance event integrity error for "
-                + f"{command.strategy_id} v{new_version}: {exc}",
-                details={
-                    "code": "STRATEGY_GOVERNANCE_EVENT_INTEGRITY_ERROR",
-                    "strategy_id": command.strategy_id,
-                    "version": new_version,
-                },
-            ) from exc
+            self._catalog.save_spec(record, state="draft", receipt=receipt)
         except sqlite3.IntegrityError as exc:
             replay = _replay_spec(
-                self._governance,
+                self._catalog,
                 command.idempotency,
                 strategy_id=command.strategy_id,
             )
@@ -444,44 +311,19 @@ class UpdateStrategyHandler:
 
 
 class PublishStrategyHandler:
-    """发布策略 Spec — 经 governance publish_and_activate（幂等）."""
+    """发布/激活策略 Spec — 标记版本为 published 并更新 active pointer（幂等）."""
 
-    def __init__(self, governance: GovernanceService) -> None:
-        self._governance = governance
+    def __init__(self, catalog_service: StrategyCatalogRepository) -> None:
+        self._catalog = catalog_service
 
     def handle(self, command: PublishStrategyCommand) -> bool:
-        """处理发布策略命令（version 不存在或已 deprecated 抛 conflict）."""
+        """处理发布策略命令（version 不存在或已归档抛 AppCommandError）."""
         try:
-            self._governance.publish_and_activate(
+            self._catalog.activate_version(
                 strategy_id=command.strategy_id,
                 version=command.version,
-                actor=_COMMAND_ACTOR,
-                reason="strategy publish command",
-                decided_at=_utc_now_iso(),
+                updated_at=_utc_now_iso(),
             )
-        except StrategyGovernanceCasConflict as exc:
-            raise AppCommandError(
-                f"Strategy revision conflict for {command.strategy_id} "
-                + f"v{command.version}: {exc}",
-                details={
-                    "code": "STRATEGY_REVISION_CONFLICT",
-                    "strategy_id": command.strategy_id,
-                    "version": command.version,
-                },
-            ) from exc
-        except StrategyGovernanceEventIntegrityError as exc:
-            raise AppCommandError(
-                "Strategy governance event integrity error for "
-                + f"{command.strategy_id} v{command.version}: {exc}",
-                details={
-                    "code": "STRATEGY_GOVERNANCE_EVENT_INTEGRITY_ERROR",
-                    "strategy_id": command.strategy_id,
-                    "version": command.version,
-                },
-            ) from exc
-        except StrategyGovernanceError as exc:
-            msg = (
-                f"Strategy version not found: {command.strategy_id} v{command.version}"
-            )
-            raise AppCommandError(msg) from exc
+        except (LookupError, ValueError) as exc:
+            raise AppCommandError(str(exc)) from exc
         return True

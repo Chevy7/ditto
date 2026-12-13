@@ -5,7 +5,7 @@ type TrendDirection = "up" | "down" | "flat";
 const TREND_CONFIG: Record<TrendDirection, { symbol: string; colorClass: string }> = {
 	up: { symbol: "▲", colorClass: "text-(--color-market-up)" },
 	down: { symbol: "▼", colorClass: "text-(--color-market-down)" },
-	flat: { symbol: "—", colorClass: "text-(--color-foreground-muted)" },
+	flat: { symbol: "—", colorClass: "text-(--color-foreground-tertiary)" },
 };
 
 export type { TrendDirection };

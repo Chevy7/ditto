@@ -36,11 +36,14 @@ def test_strategy_bundle_does_not_expose_storage_implementation_types() -> None:
     assert not any(".storage.sqlite." in value for value in field_types)
 
 
-def test_strategy_bundle_exposes_signal_package_publisher() -> None:
+def test_strategy_bundle_excludes_removed_legacy_manual_fields() -> None:
     field_names = {field.name for field in fields(StrategyBundle)}
 
-    assert {
-        "signal_package_publisher",
-        "sizing_context_builder",
-        "trade_date_resolver",
-    }.issubset(field_names)
+    assert (
+        not {
+            "signal_package_publisher",
+            "sizing_context_builder",
+            "trade_date_resolver",
+        }
+        & field_names
+    )

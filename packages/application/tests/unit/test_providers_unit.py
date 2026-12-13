@@ -13,21 +13,13 @@ from ditto_application.builders import (
     StrategyRuntimeBuilder,
     StrategyServiceFactory,
 )
-from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
-from ditto_application.commands.account import ImportAccountBaselineHandler
 from ditto_application.commands.quality_check import CheckDataQualityHandler
-from ditto_application.commands.trade import ProjectedFillCorrectionAdapter
-from ditto_application.processes.execution.manual_sizing import (
-    AShareTradeDateResolver,
-    ManualSizingContextBuilder,
-)
 from ditto_application.processes.execution.prepare_strategy_inputs import (
     PrepareStrategyInputs,
 )
 from ditto_application.processes.execution.replay_process import (
     ReplayProcess,
 )
-from ditto_application.processes.execution.signal_package import SignalPackagePublisher
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
@@ -38,17 +30,12 @@ from ditto_application.processes.quality import (
     QualityCompletenessService,
     QualityPatrolService,
 )
-from ditto_application.processes.selection.facade import SelectionWorkspaceFacade
-from ditto_application.processes.selection.run_industry_and_security_selection import (
-    RunIndustryAndSecuritySelection,
-)
 from ditto_application.providers import (
     AppAccountLedgerProvider,
     AppBuilderFactory,
     AppCommandProvider,
     AppPaperProvider,
     AppProcessProvider,
-    AppSelectionProvider,
     get_app_providers,
 )
 from ditto_application.providers_market import AppMarketQueryProvider
@@ -56,10 +43,8 @@ from ditto_application.providers_portfolio import AppPortfolioQueryProvider
 from ditto_application.providers_strategy import AppStrategyQueryProvider
 from ditto_application.queries.catalog import CatalogQueryFacade
 from ditto_application.queries.derived import DerivedQueryFacade
-from ditto_application.queries.industry_rotations import IndustryRotationQueryService
 from ditto_application.queries.ingestion_status import IngestionStatusQueryFacade
 from ditto_application.queries.lineage import LineageQueryFacade
-from ditto_application.queries.selection_runs import SelectionRunQueryService
 from ditto_application.queries.source import SourceDataPort
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
 from ditto_application.validation_contracts import ValidationToolsPort
@@ -90,7 +75,6 @@ from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources
 from ditto_platform.foundation import DataCache, Environment
 from ditto_platform.services.notification import AlertManager
-from ditto_strategy.alpha.node_registry import NodeRegistry
 
 _secondary_mock = MagicMock(spec=SecondaryBarsSourceProtocol)
 
@@ -298,15 +282,14 @@ class _SnapshotReaderStub:
 class TestAppProviderStructure:
     """验证 App 层 Provider 结构."""
 
-    def test_get_app_providers_returns_ten_providers(self) -> None:
-        """get_app_providers() 应返回 10 个职责内聚的 Provider 实例."""
+    def test_get_app_providers_returns_nine_providers(self) -> None:
+        """get_app_providers() 应返回 9 个职责内聚的 Provider 实例."""
         providers = get_app_providers()
-        assert len(providers) == 10
+        assert len(providers) == 9
         assert any(
             isinstance(provider, AppAccountLedgerProvider) for provider in providers
         )
         assert any(isinstance(provider, AppPaperProvider) for provider in providers)
-        assert any(isinstance(provider, AppSelectionProvider) for provider in providers)
         names = [type(p).__name__ for p in providers]
         assert "AppAccountLedgerProvider" in names
         assert "AppPaperProvider" in names
@@ -316,7 +299,6 @@ class TestAppProviderStructure:
         assert "AppStrategyQueryProvider" in names
         assert "AppPortfolioQueryProvider" in names
         assert "AppProcessProvider" in names
-        assert "AppSelectionProvider" in names
         assert "AppBuilderFactory" in names
 
     def test_app_market_query_provider_methods(self) -> None:
@@ -353,23 +335,19 @@ class TestAppProviderStructure:
             "run_read_model",
             "strategy_query_facade",
             "lineage_query_facade",
-            "comparison_query_facade",
         }
         assert expected.issubset(method_names)
 
     def test_app_portfolio_query_provider_methods(self) -> None:
-        """AppPortfolioQueryProvider 应包含组合/交易查询的 provide 方法."""
+        """AppPortfolioQueryProvider 应包含组合/账本对比查询的 provide 方法."""
         provider = AppPortfolioQueryProvider()
         method_names = {name for name in dir(provider) if not name.startswith("_")}
         expected = {
-            "daily_decision_query_facade",
             "portfolio_comparison_query",
             "portfolio_comparison_source",
             "portfolio_scenario_preview_query",
-            "trade_query_facade",
-            "portfolio_actual_query_facade",
-            "signal_query_facade",
-            "signal_deviation_query_facade",
+            "history_comparison_query",
+            "strategy_signal_suggestion_query",
         }
         assert expected.issubset(method_names)
 
@@ -379,47 +357,12 @@ class TestAppProviderStructure:
         method_names = {name for name in dir(provider) if not name.startswith("_")}
         expected = {
             "check_data_quality_handler",
+            "create_strategy_handler",
+            "update_strategy_handler",
+            "publish_strategy_handler",
+            "backtest_run_handler",
         }
         assert expected.issubset(method_names)
-
-    def test_account_baseline_handler_receives_both_aggregate_ports(self) -> None:
-        """Provider wiring must preserve complete replacement audit evidence."""
-        provider = AppCommandProvider()
-        account_port = MagicMock()
-        position_port = MagicMock()
-
-        handler = provider.import_account_baseline_handler(
-            account_port=account_port,
-            position_port=position_port,
-        )
-
-        assert isinstance(handler, ImportAccountBaselineHandler)
-        assert handler._account_port is account_port
-        assert handler._position_port is position_port
-
-    def test_projected_fill_correction_adapter_wires_all_atomic_ports(self) -> None:
-        """Reconciliation provider must not expose a raw fill-only correction."""
-        provider = AppCommandProvider()
-        intent_port = MagicMock()
-        fill_port = MagicMock()
-        position_port = MagicMock()
-        tracker = MagicMock()
-        opening_baseline_resolver = MagicMock()
-
-        adapter = provider.projected_fill_correction_adapter(
-            intent_port=intent_port,
-            fill_port=fill_port,
-            position_port=position_port,
-            manual_tracker=tracker,
-            opening_baseline_resolver=opening_baseline_resolver,
-        )
-
-        assert isinstance(adapter, ProjectedFillCorrectionAdapter)
-        assert adapter._intent is intent_port
-        assert adapter._fill is fill_port
-        assert adapter._position is position_port
-        assert adapter._tracker is tracker
-        assert adapter._opening_baseline is opening_baseline_resolver
 
     def test_app_process_provider_methods(self) -> None:
         """AppProcessProvider 应包含 provide 方法."""
@@ -432,8 +375,6 @@ class TestAppProviderStructure:
             "quality_batch_coordinator",
             "quality_completeness_service",
             "quality_patrol_service",
-            "manual_sizing_context_builder",
-            "a_share_trade_date_resolver",
         }
         assert expected.issubset(method_names)
 
@@ -480,23 +421,6 @@ class TestAppProviderStructure:
         assert isinstance(service, QualityCompletenessService)
         assert service._market is market
 
-    def test_signal_package_provider_reuses_sizing_snapshot_and_runtime_ports(
-        self,
-    ) -> None:
-        """Publisher 必须复用带 sizing 的 snapshot，并注入 fill/date/lake 事实源。"""
-        provider_source = AppProcessProvider.__dict__["signal_package_publisher"]
-        signature = inspect.signature(provider_source.origin)
-
-        assert list(signature.parameters) == [
-            "self",
-            "snapshot_process",
-            "intent_port",
-            "fill_port",
-            "date_resolver",
-            "artifact_service",
-            "lake_market",
-        ]
-
     def test_materialization_orchestrator_provider_accepts_runtime_ports(self) -> None:
         """Materialization orchestrator provider should consume assembled ports."""
         provider_source = AppProcessProvider.__dict__[
@@ -514,12 +438,10 @@ class TestAppProviderStructure:
         assert hints["return"] is DerivedMaterializationOrchestrator
 
     def test_app_builder_factory_methods(self) -> None:
-        """AppBuilderFactory 应包含 runtime 与 node compiler provide 方法."""
+        """AppBuilderFactory 应包含 runtime 与 service factory provide 方法."""
         provider = AppBuilderFactory()
         method_names = {name for name in dir(provider) if not name.startswith("_")}
         expected = {
-            "node_registry",
-            "node_pipeline_builder",
             "strategy_runtime_builder",
             "backtest_runtime_builder",
             "prepare_strategy_inputs",
@@ -633,42 +555,9 @@ class TestAppProviderIntegration:
             app_container.get(QualityCompletenessService),
             QualityCompletenessService,
         )
-        assert isinstance(
-            app_container.get(ManualSizingContextBuilder),
-            ManualSizingContextBuilder,
-        )
-        assert isinstance(
-            app_container.get(AShareTradeDateResolver),
-            AShareTradeDateResolver,
-        )
-        assert isinstance(
-            app_container.get(SignalPackagePublisher),
-            SignalPackagePublisher,
-        )
-        assert isinstance(
-            app_container.get(RunIndustryAndSecuritySelection),
-            RunIndustryAndSecuritySelection,
-        )
-        assert isinstance(
-            app_container.get(SelectionWorkspaceFacade),
-            SelectionWorkspaceFacade,
-        )
-        assert isinstance(
-            app_container.get(SelectionRunQueryService),
-            SelectionRunQueryService,
-        )
-        assert isinstance(
-            app_container.get(IndustryRotationQueryService),
-            IndustryRotationQueryService,
-        )
 
     def test_builder_services_resolved(self, app_container) -> None:
         """AppBuilderFactory 的服务应可从容器解析."""
-        assert isinstance(app_container.get(NodeRegistry), NodeRegistry)
-        assert isinstance(
-            app_container.get(NodePipelineBuilder),
-            NodePipelineBuilder,
-        )
         assert isinstance(
             app_container.get(StrategyRuntimeBuilder),
             StrategyRuntimeBuilder,
@@ -693,15 +582,6 @@ class TestAppProviderIntegration:
             app_container.get(CheckDataQualityHandler),
             CheckDataQualityHandler,
         )
-
-    def test_manual_tracker_receives_trading_calendar(self, app_container) -> None:
-        """ManualTracker 应从 MetadataService 加载交易日历（非空 tuple）."""
-        from ditto_application.processes.execution.manual_tracker import ManualTracker
-
-        tracker = app_container.get(ManualTracker)
-        assert isinstance(tracker, ManualTracker)
-        assert isinstance(tracker._calendar, tuple)
-        assert len(tracker._calendar) > 0
 
 
 # ---------------------------------------------------------------------------

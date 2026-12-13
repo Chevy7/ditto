@@ -19,5 +19,8 @@ export default defineConfig({
 		screenshot: "only-on-failure",
 		video: "retain-on-failure",
 	},
-	projects: [{ name: "chromium", use: { browserName: "chromium" } }],
+	projects: [
+		{ name: "chromium", use: { browserName: "chromium" } },
+		{ name: "webkit", use: { browserName: "webkit" } },
+	],
 });

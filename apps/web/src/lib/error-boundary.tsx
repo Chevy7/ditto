@@ -56,7 +56,7 @@ function ErrorState({ title = "加载失败", description, onRetry, className }:
 						"mt-1 rounded-md px-3 py-1.5 text-[--text-sm] font-medium",
 						"bg-(--color-led-error)/10 text-(--color-led-error)",
 						"transition-colors hover:bg-(--color-led-error)/20",
-						"focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-led-error)/40",
+						"focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2",
 					)}
 				>
 					重试

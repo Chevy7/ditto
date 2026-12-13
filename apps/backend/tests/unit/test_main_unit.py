@@ -154,13 +154,15 @@ class TestOpenAPIMaturity:
     """OpenAPI should expose capability maturity honestly."""
 
     def test_strategy_publish_surface_is_evidence_gated(self):
-        """OpenAPI excludes the seed/system fast-path and keeps governed publish."""
+        """OpenAPI removes legacy publish routes and exposes Strategy v3 activate."""
         app.openapi_schema = None
 
         paths = app.openapi()["paths"]
 
         assert "/api/v1/strategies/{strategy_id}/publish" not in paths
-        assert "/api/v1/strategies/{strategy_id}/versions/{version}/publish" in paths
+        legacy_publish = "/api/v1/strategies/{strategy_id}/versions/{version}/publish"
+        assert legacy_publish not in paths
+        assert "/api/v1/strategies/v3/specs/{strategy_id}/activate" in paths
 
     def test_openapi_operations_include_maturity_extension(self):
         """Every documented operation carries x-ditto-maturity."""
@@ -187,7 +189,7 @@ class TestOpenAPIMaturity:
             schema["paths"]["/api/v1/market/bars"]["post"]["x-ditto-maturity"]
             == "initial-focus"
         )
-        manual_operation = schema["paths"]["/api/v1/manual/daily-decision/v2"]["get"]
+        manual_operation = schema["paths"]["/api/v1/manual/accounts"]["post"]
         assert manual_operation["x-ditto-maturity"] == "initial-focus"
         assert "Capability maturity: `initial-focus`" in manual_operation["description"]
         manual_tag = next(tag for tag in schema["tags"] if tag["name"] == "manual")

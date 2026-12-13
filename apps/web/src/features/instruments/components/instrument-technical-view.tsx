@@ -6,10 +6,7 @@ import { IdentityText } from "@/components/ui/identity-text";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import type { TechnicalAnalysisDirection, TechnicalAnalysisIndicator } from "../api/technical-analysis";
-import {
-	type InstrumentTechnicalDependencies,
-	useInstrumentTechnicalAnalysis,
-} from "../hooks/use-instrument-technical-analysis";
+import { useInstrumentTechnicalAnalysis } from "../hooks/use-instrument-technical-analysis";
 
 type Direction = TechnicalAnalysisDirection;
 type Reading = TechnicalAnalysisIndicator;
@@ -54,54 +51,39 @@ function ReadingValue({ reading }: { readonly reading: Reading }) {
 }
 
 export function InstrumentTechnicalView({
-	dependencies,
 	id,
+	observeDate,
 	onSnapshotIdentity,
-	selectionRunId,
 }: {
-	readonly dependencies: InstrumentTechnicalDependencies;
 	readonly id: string;
+	readonly observeDate?: string | undefined;
 	readonly onSnapshotIdentity?: (snapshotId: string | null) => void;
-	readonly selectionRunId: string | undefined;
 }) {
-	const { analysis, candidate, exclusion, identity, selection } = useInstrumentTechnicalAnalysis(
-		id,
-		selectionRunId,
-		dependencies,
-	);
+	const { analysis, effectiveDate, effectivePhase, identity } = useInstrumentTechnicalAnalysis(id, observeDate);
 
 	useEffect(() => {
 		onSnapshotIdentity?.(analysis.data?.snapshot_id ?? null);
 	}, [analysis.data?.snapshot_id, onSnapshotIdentity]);
 
-	if (!selectionRunId) {
+	if (!effectiveDate) {
 		return (
 			<div className="grid min-h-80 place-items-center p-8">
 				<div className="max-w-lg border-l-2 border-(--color-risk-warning-fg) pl-5">
 					<p className="text-sm font-semibold text-(--color-foreground)">需要精确证据上下文</p>
 					<p className="mt-2 text-xs leading-5 text-(--color-foreground-tertiary)">
-						请从 Selection Workspace 的已保存候选进入。技术分析不会猜测 knowledge cutoff、publication cutoff 或 source
-						snapshot。
+						请从选股器观察日进入或设置全局 QueryClock 截止日。技术分析不会猜测 knowledge cutoff、publication cutoff 或
+						source snapshot。
 					</p>
 				</div>
 			</div>
 		);
 	}
 
-	if (selection.isLoading || identity.isLoading || analysis.isLoading) {
+	if (identity.isLoading || analysis.isLoading) {
 		return <LoadingSkeleton variant="panel" rows={8} />;
 	}
-	if (selection.isError || identity.isError || analysis.isError) {
-		return (
-			<ErrorState onRetry={() => void Promise.all([selection.refetch(), identity.refetch(), analysis.refetch()])} />
-		);
-	}
-	if (!selection.data || (!candidate && !exclusion)) {
-		return (
-			<div className="grid min-h-80 place-items-center p-8 text-sm text-(--color-risk-warning-fg)">
-				该 SelectionRun 不包含当前标的，技术证据已阻塞。
-			</div>
-		);
+	if (identity.isError || analysis.isError) {
+		return <ErrorState onRetry={() => void Promise.all([identity.refetch(), analysis.refetch()])} />;
 	}
 	if (!analysis.data) return null;
 
@@ -288,38 +270,12 @@ export function InstrumentTechnicalView({
 
 				<aside className="min-w-0 space-y-3" data-info-level="l2" data-info-unit="technical-inspector">
 					<Panel>
-						<PanelHeader title="Selection Inspector" actions={<IdentityText value={selection.data.run_id} />} />
-						<PanelBody className="space-y-4 p-4">
-							{candidate ? (
-								<>
-									<div className="grid grid-cols-2 gap-3">
-										<Metric label="Rank">#{candidate.rank}</Metric>
-										<Metric label="Score">{candidate.score.toFixed(4)}</Metric>
-									</div>
-									<div>
-										<p className="mb-2 text-xs uppercase tracking-[0.14em] text-(--color-foreground-tertiary)">
-											Factor contribution
-										</p>
-										<div className="space-y-2">
-											{candidate.factor_contributions.map((factor) => (
-												<div
-													key={factor.factor_name}
-													className="flex items-center justify-between border-b border-(--color-border-subtle) pb-2 text-xs"
-												>
-													<span>{factor.factor_name}</span>
-													<span className="font-mono">{factor.contribution.toFixed(4)}</span>
-												</div>
-											))}
-										</div>
-									</div>
-								</>
-							) : (
-								<div className="border-l-2 border-(--color-risk-warning-fg) pl-3 text-xs">
-									<p className="font-mono text-(--color-risk-warning-fg)">{exclusion?.reason_code}</p>
-									<p className="mt-1 text-(--color-foreground-tertiary)">{exclusion?.detail}</p>
-									<p className="mt-1 uppercase text-(--color-foreground-tertiary)">{exclusion?.stage}</p>
-								</div>
-							)}
+						<PanelHeader title="PIT 观察上下文" subtitle={effectivePhase} />
+						<PanelBody className="space-y-2 p-4">
+							<div className="grid grid-cols-2 gap-3">
+								<Metric label="Observe Date">{effectiveDate}</Metric>
+								<Metric label="Phase">{effectivePhase}</Metric>
+							</div>
 						</PanelBody>
 					</Panel>
 

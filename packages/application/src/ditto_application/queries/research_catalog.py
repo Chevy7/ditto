@@ -1,9 +1,9 @@
 """
-Research catalog query facade — builtin node + factor registry projection.
+Research catalog query facade — builtin factor registry projection.
 
-Projects the immutable strategy node registry and ``ALL_FACTOR_SPECS`` + live
-Lake v2 schema availability into application-owned read models so API routes
-never import capability packages directly.
+Projects ``ALL_FACTOR_SPECS`` + live Lake v2 schema availability into
+application-owned read models so API routes never import capability
+packages directly.
 """
 
 from __future__ import annotations
@@ -23,38 +23,16 @@ from ditto_features.factors.factor_registry import (
     FACTOR_GROUPS,
 )
 from ditto_features.factors.spec import FactorSpec
-from ditto_strategy.alpha.node_registry import (
-    NodeDescriptor,
-    NodeRegistry,
-    default_node_registry,
-)
 
 __all__ = [
     "BuiltinFactorCatalog",
     "FactorDescriptorInfo",
-    "NodeDescriptorInfo",
     "ResearchCatalogQueryFacade",
     "builtin_factor_catalog",
     "default_research_catalog_facade",
 ]
 
 _CATALOG_VERSION = "lake-v2-catalog"
-
-
-@dataclass(frozen=True, slots=True)
-class NodeDescriptorInfo:
-    """Application projection of one immutable node descriptor."""
-
-    node_type: str
-    version: str
-    category: str
-    display_name: str
-    implementation_key: str
-    config_schema: Mapping[str, str]
-    default_config: Mapping[str, object]
-    required_datasets: tuple[str, ...]
-    capability_tags: tuple[str, ...]
-    deterministic: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,41 +133,15 @@ def builtin_factor_catalog() -> BuiltinFactorCatalog:
     return _DEFAULT_FACTOR_CATALOG
 
 
-def _to_node_info(descriptor: NodeDescriptor) -> NodeDescriptorInfo:
-    """Project a capability descriptor into an application read model."""
-    return NodeDescriptorInfo(
-        node_type=descriptor.node_type,
-        version=descriptor.version,
-        category=descriptor.category.value,
-        display_name=descriptor.display_name,
-        implementation_key=descriptor.implementation_key,
-        config_schema={
-            key: str(value) for key, value in descriptor.config_schema.items()
-        },
-        default_config=dict(descriptor.default_config),
-        required_datasets=descriptor.required_datasets,
-        capability_tags=descriptor.capability_tags,
-        deterministic=descriptor.deterministic,
-    )
-
-
 class ResearchCatalogQueryFacade:
-    """Project the builtin node + factor registries into read models."""
+    """Project the builtin factor registry into application read models."""
 
     def __init__(
         self,
-        node_registry: NodeRegistry,
         factor_catalog: BuiltinFactorCatalog | None = None,
     ) -> None:
-        self._node_registry = node_registry
         self._factor_catalog = (
             factor_catalog if factor_catalog is not None else _DEFAULT_FACTOR_CATALOG
-        )
-
-    def list_node_descriptors(self) -> tuple[NodeDescriptorInfo, ...]:
-        """Project every builtin node descriptor in registry order."""
-        return tuple(
-            _to_node_info(descriptor) for descriptor in self._node_registry.descriptors
         )
 
     def list_factors(self) -> tuple[FactorDescriptorInfo, ...]:
@@ -203,19 +155,11 @@ class ResearchCatalogQueryFacade:
         )
 
     @property
-    def node_manifest_hash(self) -> str:
-        """Stable manifest hash of the builtin node registry."""
-        return self._node_registry.manifest_hash
-
-    @property
     def factor_catalog_version(self) -> str:
         """Stable version label of the builtin factor catalog."""
         return self._factor_catalog.version
 
 
 def default_research_catalog_facade() -> ResearchCatalogQueryFacade:
-    """Build the default facade over the builtin registries."""
-    return ResearchCatalogQueryFacade(
-        node_registry=default_node_registry(),
-        factor_catalog=_DEFAULT_FACTOR_CATALOG,
-    )
+    """Build the default facade over the builtin factor registry."""
+    return ResearchCatalogQueryFacade(factor_catalog=_DEFAULT_FACTOR_CATALOG)

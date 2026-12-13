@@ -1,17 +1,12 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import AxeBuilder from "@axe-core/playwright";
 import { type APIResponse, expect, type Page, test } from "@playwright/test";
+import { expectNoSeriousA11yBothThemes } from "./axe-helper";
 import {
 	expectEmptyMarketResponse,
 	isEmptyMarketDiagnostic,
 } from "./empty-market";
-
-function requiredEnvironment(name: string): string {
-	const value = process.env[name]?.trim();
-	if (!value) throw new Error(`${name} is required`);
-	return value;
-}
+import { captureBrowserErrors as baseCaptureBrowserErrors, requiredEnvironment } from "./test-helpers";
 
 const apiOrigin = requiredEnvironment("DITTO_SYSTEM_API_ORIGIN");
 const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
@@ -60,24 +55,11 @@ function arrayField(source: Record<string, unknown>, name: string): unknown[] {
 }
 
 function captureBrowserErrors(page: Page): string[] {
-	const errors: string[] = [];
-	page.on("pageerror", (error) => errors.push(error.message));
-	page.on("console", (message) => {
-		if (message.type() !== "error") return;
-		if (!isEmptyMarketDiagnostic(message)) errors.push(message.text());
-	});
-	return errors;
+	return baseCaptureBrowserErrors(page, isEmptyMarketDiagnostic);
 }
 
-async function expectNoSeriousAccessibilityViolations(
-	page: Page,
-): Promise<void> {
-	const accessibility = await new AxeBuilder({ page }).analyze();
-	const serious = accessibility.violations.filter((violation) =>
-		["critical", "serious"].includes(violation.impact ?? ""),
-	);
-	expect(serious).toEqual([]);
-}
+const expectNoSeriousAccessibilityViolations = expectNoSeriousA11yBothThemes;
+const LEDGER_CHECK_AS_OF = "2099-12-31";
 
 test.describe
 	.serial("one production cohort over real HTTP", () => {
@@ -166,34 +148,54 @@ test.describe
 			expect(pageErrors).toEqual([]);
 		});
 
-		test("Today v2 fails closed on empty lake and risk work surface persists scope across reload", async ({ page }) => {
+		test("Today v2 fails closed on empty lake, blocks dev /showcase, and resolves /research & /portfolio redirects", async ({ page }) => {
 			const browserErrors = captureBrowserErrors(page);
 			await page.goto("/", { waitUntil: "networkidle" });
 			await expect(page.getByTestId("today-canvas")).toBeVisible();
 			await expect(page.getByTestId("today-data-unavailable")).toBeVisible();
 			await expect(page.getByTestId("today-macro-pulse-strip")).toHaveAttribute("href", "/markets?view=macro");
 
-			const scope = "strategy_id=seed_etf_industry_rotation&trade_date=2026-11-27";
-			await page.goto(`/portfolio/risk?${scope}`, { waitUntil: "networkidle" });
-			await expect(page).toHaveURL(`${webOrigin}/portfolio/risk?${scope}`);
-			await expect(page.getByRole("status", { name: "系统状态" })).toContainText("API 最近检查通过");
-			await expect(page.getByText("尚未对账", { exact: true })).toBeVisible();
-			await page.reload({ waitUntil: "networkidle" });
-			await expect(page).toHaveURL(`${webOrigin}/portfolio/risk?${scope}`);
-			await expect(page.getByText("尚未对账", { exact: true })).toBeVisible();
+			// Dev-only /showcase isolation on production build
+			await page.goto(`${webOrigin}/showcase`);
+			await expect(page.getByText("Not Found")).toBeVisible();
+			await expect(page.getByText("Phase 1 共享组件展示")).toHaveCount(0);
+
+			// /research/ redirects to /research/factors and answers live control-plane queries
+			const researchStatuses = new Map<string, number>();
+			page.on("response", (response) => {
+				for (const path of [
+					"/api/v1/research/factors/schema-dictionary",
+					"/api/v1/research/factors/presets",
+				] as const) {
+					if (response.url() === `${apiOrigin}${path}`) {
+						researchStatuses.set(path, response.status());
+					}
+				}
+			});
+			await page.goto("/research/", { waitUntil: "networkidle" });
+			await expect(page).toHaveURL(/\/research\/factors/u);
+			await expect(page.getByTestId("factor-lab-page")).toBeVisible();
+			expect(researchStatuses.get("/api/v1/research/factors/schema-dictionary")).toBe(200);
+			expect(researchStatuses.get("/api/v1/research/factors/presets")).toBe(200);
+
+			// /portfolio/ redirects to unified /portfolio/accounts
+			await page.goto("/portfolio/", { waitUntil: "networkidle" });
+			await expect(page).toHaveURL(/\/portfolio\/accounts/u);
+			await expect(page.getByTestId("unified-accounts-page")).toBeVisible();
+
+			// /portfolio/risk renders Portfolio Risk v2 cleanly even with empty accounts
+			await page.goto("/portfolio/risk", { waitUntil: "networkidle" });
+			await expect(page.getByTestId("portfolio-risk-v2-page")).toBeVisible();
+			await expectNoSeriousAccessibilityViolations(page);
 			expect(browserErrors).toEqual([]);
 		});
 
 		for (const route of [
-			"/",
-			"/markets/",
-			"/portfolio/",
-			"/portfolio/manual",
-			"/research/",
+			"/portfolio/accounts?tab=manual",
 			"/research/factors",
 			"/research/backtests",
 		]) {
-			test(`has no serious accessibility violations on ${route}`, async ({
+			test(`has no serious Dark+Light accessibility violations on ${route}`, async ({
 				page,
 			}) => {
 				const browserErrors = captureBrowserErrors(page);
@@ -323,7 +325,7 @@ test.describe
 
 			const browserErrors = captureBrowserErrors(page);
 			await page.goto(
-				"/portfolio/manual?account_id=system-manual&as_of=2026-09-04",
+				"/portfolio/accounts?tab=manual&account_id=system-manual",
 				{
 					waitUntil: "networkidle",
 				},
@@ -410,7 +412,7 @@ test.describe
 
 			const ledger = await expectJson(
 				await request.get(
-					`${apiOrigin}/api/v1/manual/accounts/system-manual/ledger?as_of=2026-09-04`,
+					`${apiOrigin}/api/v1/manual/accounts/system-manual/ledger?as_of=${LEDGER_CHECK_AS_OF}`,
 					{ headers: contractHeaders },
 				),
 				200,
@@ -475,10 +477,10 @@ test.describe
 
 			const browserErrors = captureBrowserErrors(page);
 			await page.goto(
-				"/portfolio/paper?account_id=system-paper&session_id=system-paper-session&as_of=2026-09-04",
+				"/portfolio/accounts?tab=paper&account_id=system-paper&session_id=system-paper-session",
 				{ waitUntil: "networkidle" },
 			);
-			await expect(page.getByText("PAPER 模拟账户")).toBeVisible();
+			await expect(page.getByText("PAPER 模拟账户", { exact: true })).toBeVisible();
 			const browserOrder = page.waitForResponse(
 				(response) =>
 					response.request().method() === "POST" &&
@@ -579,10 +581,10 @@ test.describe
 			});
 
 			await page.goto(
-				"/portfolio/paper?account_id=system-paper&session_id=system-paper-session&as_of=2026-09-04",
+				"/portfolio/accounts?tab=paper&account_id=system-paper&session_id=system-paper-session",
 				{ waitUntil: "networkidle" },
 			);
-			await expect(page.getByText("PAPER 模拟账户")).toBeVisible();
+			await expect(page.getByText("PAPER 模拟账户", { exact: true })).toBeVisible();
 			await expect(
 				page.getByText("system-paper", { exact: true }),
 			).toBeVisible();

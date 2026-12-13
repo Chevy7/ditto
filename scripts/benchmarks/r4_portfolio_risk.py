@@ -10,22 +10,20 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 import orjson
-from ditto_application.processes.risk.reconciliation import (
-    PlannedOrder,
-    ReconciliationFill,
-    ReconciliationInput,
-    reconcile_eod,
-)
-from ditto_application.queries.daily_decision import DailyDecisionV2Report
-from ditto_application.queries.daily_decision_v3 import (
+from ditto_application.processes.risk.projection_types import (
     DailyDecisionV3Projection,
-    DailyDecisionV3QueryFacade,
     FactorRiskSection,
     PortfolioConstructionSection,
     ProvenanceSection,
     ReconciliationSection,
     StressTestSection,
     TailRiskSection,
+)
+from ditto_application.processes.risk.reconciliation import (
+    PlannedOrder,
+    ReconciliationFill,
+    ReconciliationInput,
+    reconcile_eod,
 )
 from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.model import Order
@@ -197,57 +195,34 @@ def run_eod_risk_reconciliation_benchmark(
 
 
 def run_v3_query_benchmark(*, iterations: int = 100) -> SloMeasurement:
-    """Measure typed V3 composition over in-memory read providers."""
-    v2 = DailyDecisionV2Report(
-        identity={"strategy_id": "benchmark"},
-        readiness={"status": "ready"},
-        data={},
-        run_package={},
-        account_positions={},
-        actions=(),
-        execution_review={},
-    )
-    projection = DailyDecisionV3Projection(
-        portfolio_construction=PortfolioConstructionSection(
-            status="optimal",
-            policy_digest="benchmark-policy",
-            solver="OSQP",
-            solver_version="1.1.3",
-            solver_status="optimal",
-            duration_ms=1.0,
-        ),
-        tail_risk=TailRiskSection(0.04, 0.03, 0.02, 0.025, 42),
-        factor_risk=FactorRiskSection("unavailable", None, {}, {}, None),
-        stress_tests=StressTestSection("r4-v1", {"benchmark": 0.1}),
-        reconciliation=ReconciliationSection("reconciled", (), None),
-        provenance=ProvenanceSection(
-            "2026-08-10T09:30:00+08:00",
-            "2026-08-10T09:29:00+08:00",
-            "2026-08-10T09:29:00+08:00",
-            ("benchmark-snapshot",),
-            "2026-08-10T09:31:00+08:00",
-        ),
-    )
-
-    class _V2Facade:
-        def get_report_v2(self, **kwargs: object) -> DailyDecisionV2Report:
-            return v2
-
-    class _ProjectionReader:
-        def get_latest(self, **kwargs: object) -> DailyDecisionV3Projection:
-            return projection
-
-    facade = DailyDecisionV3QueryFacade(
-        v2_facade=_V2Facade(),
-        projection_reader=_ProjectionReader(),
-    )
+    """Measure typed R4 risk projection construction over in-memory evidence."""
     samples: list[float] = []
     for _ in range(iterations):
         started = time.perf_counter()
-        report = facade.get_report_v3(strategy_id="benchmark")
+        projection = DailyDecisionV3Projection(
+            portfolio_construction=PortfolioConstructionSection(
+                status="optimal",
+                policy_digest="benchmark-policy",
+                solver="OSQP",
+                solver_version="1.1.3",
+                solver_status="optimal",
+                duration_ms=1.0,
+            ),
+            tail_risk=TailRiskSection(0.04, 0.03, 0.02, 0.025, 42),
+            factor_risk=FactorRiskSection("unavailable", None, {}, {}, None),
+            stress_tests=StressTestSection("r4-v1", {"benchmark": 0.1}),
+            reconciliation=ReconciliationSection("reconciled", (), None),
+            provenance=ProvenanceSection(
+                "2026-08-10T09:30:00+08:00",
+                "2026-08-10T09:29:00+08:00",
+                "2026-08-10T09:29:00+08:00",
+                ("benchmark-snapshot",),
+                "2026-08-10T09:31:00+08:00",
+            ),
+        )
         samples.append(time.perf_counter() - started)
-        if report.readiness != "ready":
-            raise RuntimeError("V3 query benchmark failed")
+        if projection.reconciliation.status != "reconciled":
+            raise RuntimeError("V3 projection benchmark failed")
     p95 = _p95(samples)
     return SloMeasurement(
         workload="daily_decision_v3_query",

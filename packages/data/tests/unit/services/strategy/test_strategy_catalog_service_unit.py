@@ -91,7 +91,7 @@ class TestStrategyCatalogService:
 
         service.save_spec(spec)
 
-        writer.save.assert_called_once_with(spec)
+        writer.save.assert_called_once_with(spec, state="draft", receipt=None)
 
     def test_get_spec_delegates_to_reader(self, mocker: MockerFixture) -> None:
         """get_spec() 委托给 reader.get_spec()."""
@@ -168,86 +168,60 @@ class TestStrategyCatalogService:
         assert result == versions
         reader.list_versions.assert_called_once_with("s1")
 
-    def test_get_active_published_resolves_pointer_to_payload(
+    def test_get_active_published_resolves_atomic_snapshot_to_payload(
         self, mocker: MockerFixture
     ) -> None:
-        """get_active_published resolves governance pointer to spec payload."""
+        """get_active_published resolves atomic active snapshot to spec payload."""
         spec = _make_spec(version=2)
         reader = mocker.Mock()
-        reader.get_spec = mocker.Mock(return_value=spec)
-        active_reader = mocker.Mock()
-        active_reader.get_active_pointer = mocker.Mock(
-            return_value=mocker.Mock(active_version=2)
-        )
+        reader.get_active_snapshot = mocker.Mock(return_value=mocker.Mock(record=spec))
         service = StrategyCatalogService(
             reader=reader,
             writer=mocker.Mock(),
-            active_pointer_reader=active_reader,
         )
 
         result = service.get_active_published("strat.momentum_20d")
 
         assert result is spec
-        active_reader.get_active_pointer.assert_called_once_with("strat.momentum_20d")
-        reader.get_spec.assert_called_once_with("strat.momentum_20d", 2)
-
-    def test_get_active_published_returns_none_without_reader(
-        self, mocker: MockerFixture
-    ) -> None:
-        """get_active_published returns None when no active pointer reader wired."""
-        service = StrategyCatalogService(reader=mocker.Mock(), writer=mocker.Mock())
-
-        assert service.get_active_published("strat.x") is None
+        reader.get_active_snapshot.assert_called_once_with("strat.momentum_20d")
 
     def test_get_active_published_returns_none_when_no_pointer(
         self, mocker: MockerFixture
     ) -> None:
-        """get_active_published returns None when no active pointer exists."""
-        active_reader = mocker.Mock()
-        active_reader.get_active_pointer = mocker.Mock(return_value=None)
+        """get_active_published returns None when no active snapshot exists."""
+        reader = mocker.Mock()
+        reader.get_active_snapshot = mocker.Mock(return_value=None)
         service = StrategyCatalogService(
-            reader=mocker.Mock(),
+            reader=reader,
             writer=mocker.Mock(),
-            active_pointer_reader=active_reader,
         )
 
         assert service.get_active_published("strat.x") is None
+        reader.get_active_snapshot.assert_called_once_with("strat.x")
 
     def test_get_version_state_returns_state_string(
         self, mocker: MockerFixture
     ) -> None:
-        """get_version_state returns governance lifecycle state as string."""
-        state_record = mocker.Mock()
-        state_record.state = "published"
-        version_state_reader = mocker.Mock()
-        version_state_reader.get_state = mocker.Mock(return_value=state_record)
+        """get_version_state returns catalog lifecycle state as string."""
+        reader = mocker.Mock()
+        reader.get_version_state = mocker.Mock(return_value="published")
         service = StrategyCatalogService(
-            reader=mocker.Mock(),
+            reader=reader,
             writer=mocker.Mock(),
-            version_state_reader=version_state_reader,
         )
 
         assert service.get_version_state("strat.x", 2) == "published"
-        version_state_reader.get_state.assert_called_once_with("strat.x", 2)
-
-    def test_get_version_state_returns_none_without_reader(
-        self, mocker: MockerFixture
-    ) -> None:
-        """get_version_state returns None when no version state reader wired."""
-        service = StrategyCatalogService(reader=mocker.Mock(), writer=mocker.Mock())
-
-        assert service.get_version_state("strat.x", 2) is None
+        reader.get_version_state.assert_called_once_with("strat.x", 2)
 
     def test_get_version_state_returns_none_when_no_state(
         self, mocker: MockerFixture
     ) -> None:
-        """get_version_state returns None when version has no governance state."""
-        version_state_reader = mocker.Mock()
-        version_state_reader.get_state = mocker.Mock(return_value=None)
+        """get_version_state returns None when version has no stored state."""
+        reader = mocker.Mock()
+        reader.get_version_state = mocker.Mock(return_value=None)
         service = StrategyCatalogService(
-            reader=mocker.Mock(),
+            reader=reader,
             writer=mocker.Mock(),
-            version_state_reader=version_state_reader,
         )
 
         assert service.get_version_state("strat.x", 2) is None

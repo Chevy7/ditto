@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
+import polars as pl
 from ditto_application.queries.ingestion_status import (
     DatasetStatus,
     summarize_status_by_maturity,
@@ -26,15 +27,12 @@ from ditto_portfolio.portfolio_comparison import (
     PortfolioHoldingInput,
     PortfolioValuationInput,
 )
-from ditto_strategy.selection.contracts import (
-    SelectionFactorValue,
-    SelectionFactorWeight,
-    SelectionInputBundle,
-    SelectionInstrumentInput,
-    SelectionLimitState,
-    StockSelectionSpec,
+from ditto_strategy.spec_v3.models import (
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    UniverseMaskBlock,
 )
-from ditto_strategy.selection.pipeline import SelectionPipeline
+from ditto_strategy.spec_v3.screener import ScreenerBlockRunner, ScreenerSpec
 
 from ditto_apps.operations.workstation_performance import PerformanceCase
 
@@ -42,7 +40,8 @@ from ditto_apps.operations.workstation_performance import PerformanceCase
 def default_workstation_performance_cases() -> tuple[PerformanceCase, ...]:
     """Build the four deterministic operations named by OPS-09."""
     statuses = _read_model_statuses()
-    selection_input = _selection_input()
+    screener_spec, screener_panel = _screener_input()
+    screener_as_of = datetime(2026, 8, 31, 7, tzinfo=UTC)
     technical_input = _technical_input()
     comparison_query, comparison_request = _comparison_operation()
     return (
@@ -53,7 +52,13 @@ def default_workstation_performance_cases() -> tuple[PerformanceCase, ...]:
         ),
         PerformanceCase(
             "selection",
-            lambda: SelectionPipeline().run(selection_input),
+            lambda: ScreenerBlockRunner().run_on_panel(
+                spec=screener_spec,
+                scored_panel=screener_panel,
+                trade_date=date(2026, 8, 31),
+                as_of_phase="POST_CLOSE",
+                created_at=screener_as_of,
+            ),
             threshold_ms=1_000.0,
         ),
         PerformanceCase(
@@ -85,48 +90,41 @@ def _read_model_statuses() -> list[DatasetStatus]:
     ]
 
 
-def _selection_input() -> SelectionInputBundle:
-    as_of = datetime(2026, 8, 31, 7, tzinfo=UTC)
-    weights = (
-        SelectionFactorWeight(name="quality", weight=0.4),
-        SelectionFactorWeight(name="momentum", weight=0.6),
-    )
-    instruments = tuple(
-        SelectionInstrumentInput(
-            instrument_id=InstrumentId(600000 + index),
-            instrument_name=f"Instrument {index}",
-            industry_id=f"80{index % 31:04d}",
-            factor_values=(
-                SelectionFactorValue(name="quality", value=(index % 17) / 17),
-                SelectionFactorValue(name="momentum", value=(index % 29) / 29),
-            ),
-            average_turnover=100_000_000.0 + index,
-            is_st=False,
-            is_suspended=False,
-            listing_days=500,
-            limit_state=SelectionLimitState.NORMAL,
-            tracking_error=None,
-        )
-        for index in range(500)
-    )
-    return SelectionInputBundle(
-        as_of=as_of,
-        knowledge_cutoff=as_of,
-        publication_cutoff=as_of,
-        universe_snapshot_id="universe:sha256:performance",
-        industry_rotation_snapshot_id="industry:sha256:performance",
-        source_snapshot_ids=("market:sha256:performance",),
-        spec=StockSelectionSpec(
-            spec_id="performance-stock",
-            spec_version="1",
-            top_k=25,
-            min_average_turnover=20_000_000.0,
+def _screener_input() -> tuple[ScreenerSpec, pl.DataFrame]:
+    spec = ScreenerSpec(
+        screener_id="performance-stock",
+        name="Performance Stock Screener",
+        universe=UniverseMaskBlock(
+            asset_class="stock",
             min_listing_days=120,
-            factor_weights=weights,
+            min_adv_20d=20_000_000.0,
         ),
-        seed=17,
-        instruments=instruments,
+        alpha=AlphaRankingBlock(
+            factors=(
+                AlphaFactorTerm(name="quality", expression="rank(roe)", weight=0.4),
+                AlphaFactorTerm(
+                    name="momentum", expression="rank(ret_20d)", weight=0.6
+                ),
+            ),
+            top_k=25,
+        ),
     )
+    trade_day = date(2026, 8, 31)
+    panel = pl.DataFrame(
+        {
+            "trade_date": [trade_day] * 500,
+            "instrument_id": [600000 + index for index in range(500)],
+            "ts_code": [f"{600000 + index:06d}.SH" for index in range(500)],
+            "name": [f"Instrument {index}" for index in range(500)],
+            "score": [
+                0.4 * ((index % 17) / 17) + 0.6 * ((index % 29) / 29)
+                for index in range(500)
+            ],
+            "close": [10.0 + (index % 50) * 0.5 for index in range(500)],
+            "__tradable_mask__": [True] * 500,
+        }
+    )
+    return spec, panel
 
 
 def _technical_input() -> TechnicalAnalysisInput:

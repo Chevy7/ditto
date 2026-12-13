@@ -14,7 +14,13 @@ from ditto_strategy.alpha.selection_evidence import (
     SelectionEvidenceSink,
 )
 
-__all__ = ["FilterCondition", "FilteringStage", "RiskLockFilter", "TrendFilterStage"]
+__all__ = [
+    "FilterCondition",
+    "FilteringStage",
+    "RiskLockFilter",
+    "TrailingStopStage",
+    "TrendFilterStage",
+]
 
 
 @dataclass(frozen=True)
@@ -158,6 +164,67 @@ class TrendFilterStage:
             reason_code=ExclusionReason.TREND_THRESHOLD,
             message=None,
             evidence_sink=self.evidence_sink,
+        )
+
+
+@dataclass(frozen=True)
+class TrailingStopStage:
+    """
+    追踪止损 -- 持仓跌破止损线时权重归零.
+
+    止损线 = 持仓成本 * (1 - trailing_stop_pct)
+    """
+
+    trailing_stop_pct: float
+    price_column: str = "close"
+
+    def process(
+        self,
+        frame: pl.DataFrame,
+        context: StrategyContext,
+    ) -> pl.DataFrame:
+        """检查持仓是否触发止损，触发则权重归零并标记原因。"""
+        if not context.positions or self.price_column not in frame.columns:
+            return frame
+
+        stop_frame = pl.DataFrame(
+            {
+                "instrument_id": list(context.positions.keys()),
+                "stop_price": [
+                    cost * (1 - self.trailing_stop_pct)
+                    for cost in context.positions.values()
+                ],
+            },
+        )
+        triggered = (
+            frame.select("instrument_id", self.price_column)
+            .join(stop_frame, on="instrument_id", how="inner")
+            .filter(pl.col(self.price_column) < pl.col("stop_price"))
+        )
+        if triggered.is_empty():
+            return frame
+
+        triggered_ids = triggered["instrument_id"].to_list()
+        result = frame.with_columns(
+            pl.when(pl.col("instrument_id").is_in(triggered_ids))
+            .then(pl.lit(0.0))
+            .otherwise(pl.col("weight").fill_null(0.0))
+            .alias("weight"),
+        )
+        if "reason_codes" not in result.columns:
+            result = result.with_columns(
+                pl.lit(None).cast(pl.List(pl.Utf8)).alias("reason_codes"),
+            )
+        return result.with_columns(
+            pl.when(pl.col("instrument_id").is_in(triggered_ids))
+            .then(
+                pl.coalesce(
+                    pl.col("reason_codes"),
+                    pl.lit([]).cast(pl.List(pl.Utf8)),
+                ).list.concat(pl.lit(["trailing_stop"])),
+            )
+            .otherwise(pl.col("reason_codes"))
+            .alias("reason_codes"),
         )
 
 

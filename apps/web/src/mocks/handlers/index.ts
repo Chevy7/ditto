@@ -10,7 +10,6 @@ import { ordersHandlers } from "./orders";
 import { portfolioHandlers } from "./portfolio";
 import { researchHandlers } from "./research";
 import { riskHandlers } from "./risk";
-import { selectionHandlers } from "./selection";
 import { strategyHandlers } from "./strategy";
 import { systemHandlers } from "./system";
 import { technicalAnalysisHandlers } from "./technical-analysis";
@@ -30,7 +29,6 @@ export const handlers: RequestHandler[] = [
 	...aiHandlers,
 	...ordersHandlers,
 	...riskHandlers,
-	...selectionHandlers,
 	...technicalAnalysisHandlers,
 	failClosedApiHandler,
 ];

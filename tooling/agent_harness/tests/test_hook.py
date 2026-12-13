@@ -441,7 +441,7 @@ class DiffClassificationTests(unittest.TestCase):
         self,
     ) -> None:
         fixtures = {
-            "packages/application/src/ditto_application/commands/trade.py": (
+            "packages/application/src/ditto_application/commands/account_ledger.py": (
                 "high-risk",
                 ("packages/application/tests", "task pit"),
             ),
@@ -453,7 +453,7 @@ class DiffClassificationTests(unittest.TestCase):
                 "high-risk",
                 ("apps/backend/tests", "task pit"),
             ),
-            "apps/backend/src/ditto_apps/api/routes/trade_command_routes.py": (
+            "apps/backend/src/ditto_apps/api/routes/account_ledger.py": (
                 "contract-high-risk",
                 ("check", "test-system", "task pit"),
             ),

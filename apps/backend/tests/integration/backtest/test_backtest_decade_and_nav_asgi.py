@@ -64,12 +64,11 @@ from ditto_risk.pre_trade import (
     CompositePreTradeCheck,
     LotSizeCheck,
 )
+from ditto_strategy.alpha.builtins.filtering import RiskLockFilter
+from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
+from ditto_strategy.alpha.builtins.selection import SelectionStage
+from ditto_strategy.alpha.builtins.signal import SignalStage
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.templates.etf_rotation import (
-    ETFRotationConfig,
-    build_etf_rotation_pipeline,
-)
-from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -634,7 +633,12 @@ def _run_nav_engine_for_run(
     engine = EngineLoop(
         config=cfg,
         pipeline=StrategyPipeline(
-            build_etf_rotation_pipeline(ETFRotationConfig(top_k=2, cash_target=0.0))
+            [
+                SignalStage(source_column="signal_value"),
+                ScoringStage(method=ScoringMethod.RANK, ascending=False),
+                RiskLockFilter(),
+                SelectionStage(top_k=2),
+            ]
         ),
         planner=SimpleExecutionPlanner(),
         brokerage=BacktestBrokerage(
@@ -884,11 +888,14 @@ def _seed_nav_benchmark_runs(
         catalog = container.get(StrategyCatalogService)
         orig_trend = catalog.get_spec("seed_etf_trend_swing", 1)
         assert orig_trend is not None
-        container.get(GovernanceService).create_draft(
-            strategy_id=orig_trend.strategy_id,
-            version=2,
-            spec_record=replace(orig_trend, version=2, parent_version=1),
-            created_at="2026-11-09T00:00:00Z",
+        catalog.save_spec(
+            replace(
+                orig_trend,
+                version=2,
+                parent_version=1,
+                created_at="2026-11-09T00:00:00Z",
+            ),
+            state="draft",
         )
         run_svc = container.get(StrategyRunLifecycleStore)
         audit_svc = container.get(ExecutionAuditService)

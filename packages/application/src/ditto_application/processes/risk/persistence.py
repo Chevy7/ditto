@@ -8,7 +8,7 @@ from typing import Protocol
 
 from ditto_risk.continuous_gate import RiskStateSnapshot
 
-from ditto_application.queries.daily_decision_v3 import DailyDecisionV3Projection
+from ditto_application.processes.risk.projection_types import DailyDecisionV3Projection
 
 __all__ = [
     "DailyRiskProjectionRecord",

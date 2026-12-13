@@ -20,26 +20,26 @@ const copy = {
 export function InstrumentPageOverlays({
 	active,
 	instrumentId,
+	observeDate,
 	onAddWatchlist,
 	onClose,
-	selectionRunId,
 	technicalSnapshotId,
 }: {
 	readonly active: InstrumentOverlayId | null;
 	readonly instrumentId: string;
+	readonly observeDate?: string | undefined;
 	readonly onAddWatchlist: () => void;
 	readonly onClose: () => void;
-	readonly selectionRunId?: string | undefined;
 	readonly technicalSnapshotId?: string | null;
 }) {
 	if (!active) return null;
 	const details = copy[active];
 	const researchParams = new URLSearchParams({
 		instrumentId,
-		...(selectionRunId ? { selectionRunId } : {}),
+		...(observeDate ? { observeDate } : {}),
 		...(technicalSnapshotId ? { technicalSnapshotId } : {}),
 	});
-	const canOpenResearch = Boolean(selectionRunId && technicalSnapshotId);
+	const canOpenResearch = Boolean(technicalSnapshotId);
 	const actions =
 		active === "add-watchlist" ? (
 			<Button type="button" onClick={onAddWatchlist}>
@@ -47,7 +47,7 @@ export function InstrumentPageOverlays({
 			</Button>
 		) : canOpenResearch ? (
 			<a
-				className="rounded-(--radius-sm) bg-(--brand-accent) px-3 py-2 text-xs font-medium text-(--brand-accent-fg)"
+				className="rounded-(--radius-sm) bg-(--brand-accent) px-3 py-2 text-xs font-medium text-(--brand-accent-fg) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--border-focus)"
 				href={`/research/factors?${researchParams.toString()}`}
 			>
 				打开因子实验室
@@ -59,7 +59,7 @@ export function InstrumentPageOverlays({
 			<OverlayFactList
 				facts={[
 					["Instrument ID", instrumentId || "未报告"],
-					["SelectionRun identity", selectionRunId ?? "未报告"],
+					["Observation Date", observeDate ?? "QueryClock 锚定"],
 					["Bar granularity", "daily"],
 					["Snapshot identity", technicalSnapshotId ?? "未报告"],
 					["写入范围", active === "add-watchlist" ? "localStorage" : "无"],
@@ -67,7 +67,7 @@ export function InstrumentPageOverlays({
 			/>
 			{active === "send-research" && !canOpenResearch && (
 				<p className="rounded-(--radius-md) border border-(--color-risk-warning)/40 bg-(--color-risk-warning)/5 p-3 text-xs leading-5 text-(--color-risk-warning-fg)">
-					缺少 exact SelectionRun 或技术证据快照，发送研究入口保持阻断。请从选股器进入并等待技术证据加载完成。
+					缺少技术证据快照，发送研究入口保持阻断。请切换至「技术证据」标签页等待快照加载完成。
 				</p>
 			)}
 		</PageActionOverlay>

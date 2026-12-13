@@ -38,6 +38,9 @@ from ditto_application.processes.execution.backtest_audit import (
 from ditto_application.processes.execution.strategy_input import (
     write_backtest_artifacts,
 )
+from ditto_application.strategy_spec_deserialization import (
+    canonical_spec_hash_for_record,
+)
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
@@ -73,12 +76,21 @@ from ditto_risk.pre_trade import (
     CompositePreTradeCheck,
     LotSizeCheck,
 )
+from ditto_strategy.alpha.builtins.filtering import RiskLockFilter
+from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
+from ditto_strategy.alpha.builtins.selection import SelectionStage
+from ditto_strategy.alpha.builtins.signal import SignalStage
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.templates.etf_rotation import (
-    ETFRotationConfig,
-    build_etf_rotation_pipeline,
+from ditto_strategy.spec_v3.models import (
+    AllocationRebalanceBlock,
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    ExecutionAssumptionsBlock,
+    RegimeExitBlock,
+    StrategySpecV3,
+    UniverseMaskBlock,
 )
-from ditto_strategy.governance.service import GovernanceService
+from ditto_strategy.spec_v3.store import SQLiteStrategySpecV3Store
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -265,7 +277,12 @@ def _run_engine(run_id: str, provider: _SeededStoreProvider) -> BacktestReport:
     engine = EngineLoop(
         config=config,
         pipeline=StrategyPipeline(
-            build_etf_rotation_pipeline(ETFRotationConfig(top_k=2, cash_target=0.0)),
+            [
+                SignalStage(source_column="signal_value"),
+                ScoringStage(method=ScoringMethod.RANK, ascending=False),
+                RiskLockFilter(),
+                SelectionStage(top_k=2),
+            ],
         ),
         planner=SimpleExecutionPlanner(),
         brokerage=BacktestBrokerage(
@@ -472,11 +489,14 @@ def _seed() -> None:
         catalog = container.get(StrategyCatalogService)
         original = catalog.get_spec("seed_etf_trend_swing", 1)
         assert original is not None
-        container.get(GovernanceService).create_draft(
-            strategy_id=original.strategy_id,
-            version=2,
-            spec_record=replace(original, version=2, parent_version=1),
-            created_at="2026-11-09T00:00:00Z",
+        catalog.save_spec(
+            replace(
+                original,
+                version=2,
+                parent_version=1,
+                created_at="2026-11-09T00:00:00Z",
+            ),
+            state="draft",
         )
         # #748 判断「进入验证」目标：run 标注的 sys-fx-etf-rotation@1 真实可达。
         # 从既有 seed spec 克隆为独立内容（strategy_id/name/params 进入 spec_json，
@@ -491,20 +511,60 @@ def _seed() -> None:
             strategy_id="sys-fx-etf-rotation",
             name="ETF 轮动-判断验证入口",
             spec_json=rotation_spec,
-        )
-        governance = container.get(GovernanceService)
-        governance.create_draft(
-            strategy_id="sys-fx-etf-rotation",
-            version=1,
-            spec_record=rotation_record,
             created_at="2026-11-09T00:00:00Z",
         )
-        governance.publish_and_activate(
+        rotation_record = replace(
+            rotation_record,
+            spec_hash=canonical_spec_hash_for_record(rotation_record),
+        )
+        catalog.save_spec(rotation_record, state="draft")
+        catalog.activate_version(
             strategy_id="sys-fx-etf-rotation",
             version=1,
-            actor="seed",
-            reason="fixture: judgment verification entry",
-            decided_at="2026-11-09T00:00:00Z",
+            updated_at="2026-11-09T00:00:00Z",
+        )
+        v3_store = container.get(SQLiteStrategySpecV3Store)
+        v3_now = datetime(2026, 11, 9, 0, 0, tzinfo=UTC)
+        v3_store.save(
+            StrategySpecV3(
+                strategy_id="sys-fx-etf-rotation",
+                version=1,
+                name="ETF 轮动-判断验证入口",
+                description=(
+                    "Seeded v3 mirror for ResearchJudgment -> Strategy Studio v3."
+                ),
+                universe=UniverseMaskBlock(
+                    asset_class="etf",
+                    exclude_st=False,
+                    exclude_suspended=True,
+                    min_listing_days=0,
+                    exclude_one_word_limit=False,
+                    min_adv_20d=0.0,
+                ),
+                alpha=AlphaRankingBlock(
+                    factors=(
+                        AlphaFactorTerm(
+                            name="mom_20d",
+                            expression="ts_slope(etf.close, 20)",
+                            weight=1.0,
+                            direction="desc",
+                        ),
+                    ),
+                    holding_period=5,
+                    top_k=2,
+                ),
+                regime=RegimeExitBlock(),
+                allocation=AllocationRebalanceBlock(
+                    allocation_method="equal_weight",
+                    rebalance_freq="weekly",
+                    enter_rank=2,
+                    exit_rank=3,
+                ),
+                execution=ExecutionAssumptionsBlock(),
+                state="active",
+                created_at=v3_now,
+                updated_at=v3_now,
+            )
         )
         run_service = container.get(StrategyRunLifecycleStore)
         audit_service = container.get(ExecutionAuditService)

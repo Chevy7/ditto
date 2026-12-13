@@ -10,6 +10,7 @@ from typing import Literal, Protocol, cast
 
 import orjson
 from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_strategy.spec_v3.lifecycle import (
     StrategyLifecycleError,
@@ -749,6 +750,8 @@ class SQLiteStrategySpecV3Store:
                 (strategy_id,),
             )
         else:
+            if version < 1 or not is_sqlite_int64(version):
+                return None
             row = self._client.fetchone(
                 """
                 SELECT payload_json FROM strategy_specs_v3

@@ -15,7 +15,7 @@ from ditto_application.processes.execution.eod_failure import (
 from ditto_application.processes.execution.eod_failure import (
     failure_outcome as _failure_outcome,
 )
-from ditto_application.processes.execution.signal_package import SignalPackage
+from ditto_application.processes.execution.signal_package_models import SignalPackage
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
 
 __all__ = [

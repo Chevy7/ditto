@@ -9,7 +9,6 @@ App 层 DI Provider — 应用编排服务注册。
 - AppMarketQueryProvider: 市场数据查询服务（providers_market 模块）
 - AppStrategyQueryProvider: 策略/回测查询服务（providers_strategy 模块）
 - AppPortfolioQueryProvider: 组合/交易查询服务（providers_portfolio 模块）
-- AppSelectionProvider: 行业轮动与个股/ETF 选择工作台（providers_selection 模块）
 - AppProcessProvider: 编排/物化/质量服务（providers_process 模块）
 - AppBuilderFactory: 策略运行时装配服务（providers_builder 模块）
 """
@@ -29,7 +28,6 @@ from ditto_application.providers_market import AppMarketQueryProvider
 from ditto_application.providers_paper import AppPaperProvider
 from ditto_application.providers_portfolio import AppPortfolioQueryProvider
 from ditto_application.providers_process import AppProcessProvider
-from ditto_application.providers_selection import AppSelectionProvider
 from ditto_application.providers_strategy import AppStrategyQueryProvider
 
 __all__ = [
@@ -41,7 +39,6 @@ __all__ = [
     "AppPaperProvider",
     "AppPortfolioQueryProvider",
     "AppProcessProvider",
-    "AppSelectionProvider",
     "AppStrategyQueryProvider",
     "get_app_providers",
     "get_trading_calendar_range",
@@ -58,7 +55,6 @@ def get_app_providers() -> list[Provider]:
         AppMarketQueryProvider(),
         AppStrategyQueryProvider(),
         AppPortfolioQueryProvider(),
-        AppSelectionProvider(),
         AppProcessProvider(),
         AppBuilderFactory(),
     ]

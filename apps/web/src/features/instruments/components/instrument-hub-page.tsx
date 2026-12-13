@@ -15,7 +15,6 @@ import { type InstrumentOverlayId, InstrumentPageOverlays, instrumentActions } f
 export type InstrumentHubTab = "chart" | "fundamentals" | "capital" | "technical";
 
 export interface InstrumentHubSearch {
-	readonly selectionRunId?: string | undefined;
 	readonly tab?: InstrumentHubTab | "overview";
 	readonly drill?: InstrumentDrillContext | undefined;
 	/** 观察日锚点（自选/筛选带入）：合法 YYYY-MM-DD 时图表截至日期锚定该日。 */
@@ -24,8 +23,8 @@ export interface InstrumentHubSearch {
 
 export interface InstrumentTechnicalSlotProps {
 	readonly id: string;
+	readonly observeDate?: string | undefined;
 	readonly onSnapshotIdentity?: (snapshotId: string | null) => void;
-	readonly selectionRunId: string | undefined;
 }
 
 function normalizeTab(raw: InstrumentHubSearch["tab"]): InstrumentHubTab {
@@ -133,12 +132,12 @@ export function InstrumentHubPage({
 									{renderTechnical ? (
 										renderTechnical({
 											id: instrumentId,
+											observeDate: search.observeDate,
 											onSnapshotIdentity: setTechnicalSnapshotId,
-											selectionRunId: search.selectionRunId,
 										})
 									) : (
 										<p className="p-6 text-sm text-(--color-foreground-tertiary)">
-											技术证据需要由 app workflow 注入精确 SelectionRun 与 Data Product evidence。
+											技术证据需要由 app workflow 注入精确观察日与 Data Layer v2 evidence。
 										</p>
 									)}
 								</div>
@@ -159,9 +158,9 @@ export function InstrumentHubPage({
 			<InstrumentPageOverlays
 				active={activeOverlay}
 				instrumentId={instrumentId}
+				observeDate={search.observeDate}
 				onAddWatchlist={addWatchlist}
 				onClose={() => setActiveOverlay(null)}
-				selectionRunId={search.selectionRunId}
 				technicalSnapshotId={technicalSnapshotId}
 			/>
 		</>
