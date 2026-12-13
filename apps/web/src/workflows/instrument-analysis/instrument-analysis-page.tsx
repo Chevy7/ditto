@@ -3,14 +3,9 @@ import {
 	type InstrumentHubSearch,
 	type InstrumentHubTab,
 	InstrumentHubPage as InstrumentHubView,
-	InstrumentTechnicalView as InstrumentTechnicalEvidenceView,
 	type InstrumentTechnicalSlotProps,
+	InstrumentTechnicalView,
 } from "@/features/instruments";
-
-/** Render PIT technical evidence resolved server-side from explicit observeDate / QueryClock. */
-export function InstrumentTechnicalView(props: InstrumentTechnicalSlotProps): ReactElement {
-	return <InstrumentTechnicalEvidenceView {...props} />;
-}
 
 function renderTechnical(props: InstrumentTechnicalSlotProps): ReactElement {
 	return <InstrumentTechnicalView {...props} />;

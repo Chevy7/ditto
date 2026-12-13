@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useQueryClockStore } from "@/features/shell";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { type InstrumentIdentity, parseInstrumentId } from "../api/instrument-workspace";
 import {
 	queryTechnicalAnalysis,
@@ -27,8 +28,6 @@ const V1_SPEC = {
 	volume_window: 20,
 } as const satisfies TechnicalAnalysisSpecRequest;
 
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 function instrumentCode(identity: InstrumentIdentity): string {
 	const exchangeSuffix = { BSE: "BJ", SSE: "SH", SZSE: "SZ" }[identity.exchange] ?? identity.exchange;
 	return `${identity.ticker}.${exchangeSuffix}`;
@@ -39,11 +38,28 @@ export function useInstrumentTechnicalAnalysis(id: string, observeDate: string |
 	const clockMode = useQueryClockStore((state) => state.mode);
 	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 	const clockPhase = useQueryClockStore((state) => state.phase);
+	const liveDate = useQueryClockStore((state) => state.liveDate);
 	const livePhase = useQueryClockStore((state) => state.livePhase);
 
-	const explicitDate = observeDate && ISO_DATE_RE.test(observeDate) ? observeDate : null;
-	const effectiveDate = explicitDate ?? (clockAsOfDate && ISO_DATE_RE.test(clockAsOfDate) ? clockAsOfDate : null);
-	const effectivePhase = explicitDate ? "POST_CLOSE" : clockMode === "historical" ? clockPhase : livePhase;
+	const explicitDate = observeDate && isValidIsoCalendarDate(observeDate) ? observeDate : null;
+	const validHistoricalDate =
+		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate) ? clockAsOfDate : null;
+	const validLiveDate = liveDate && isValidIsoCalendarDate(liveDate) ? liveDate : null;
+
+	let effectiveDate: string | null = null;
+	let effectivePhase: "PRE_OPEN" | "POST_CLOSE" = "POST_CLOSE";
+	if (validHistoricalDate !== null) {
+		// Active historical QueryClock is a hard PIT upper bound; never allow URL observeDate
+		// to exceed clockAsOfDate or leak same-day POST_CLOSE under PRE_OPEN.
+		effectiveDate = explicitDate !== null && explicitDate <= validHistoricalDate ? explicitDate : validHistoricalDate;
+		effectivePhase = effectiveDate === validHistoricalDate ? clockPhase : "POST_CLOSE";
+	} else if (validLiveDate !== null) {
+		effectiveDate = explicitDate !== null && explicitDate <= validLiveDate ? explicitDate : validLiveDate;
+		effectivePhase = effectiveDate === validLiveDate ? livePhase : "POST_CLOSE";
+	} else if (explicitDate !== null) {
+		effectiveDate = explicitDate;
+		effectivePhase = "POST_CLOSE";
+	}
 	const cutoffIso = effectiveDate
 		? `${effectiveDate}T${effectivePhase === "PRE_OPEN" ? "09:00:00" : "15:00:00"}+08:00`
 		: null;

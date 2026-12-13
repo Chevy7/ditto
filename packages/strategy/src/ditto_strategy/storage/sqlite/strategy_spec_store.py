@@ -8,30 +8,33 @@ SQLitePool for direct SQL access. Uses orjson for serializing spec_json
 strategy_spec is append-only (duplicate (strategy_id, version) raises
 IntegrityError). Lightweight catalog state (draft/published/archived) and
 active_version pointers live in companion tables without multi-role governance.
+Readers are strictly read-only: no DDL or implicit commits ever run on reads.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 import orjson
 from ditto_platform.foundation import SQLitePool, logger, traced
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
-from ditto_strategy.models import StrategySpecRecord
+from ditto_strategy.errors import CorruptMutationReceiptError
+from ditto_strategy.models import (
+    StrategyActivePointerRecord,
+    StrategyActiveSnapshot,
+    StrategyCatalogState,
+    StrategyMutationReceipt,
+    StrategySpecRecord,
+)
 
 __all__ = [
     "SQLiteStrategySpecReader",
     "SQLiteStrategySpecWriter",
-    "StrategyActivePointerRecord",
-    "StrategyMutationReceipt",
     "get_spec_payload",
     "insert_spec_payload",
 ]
-
-type StrategyCatalogState = Literal["draft", "published", "archived"]
 
 # ---------------------------------------------------------------------------
 # SQL constants
@@ -99,6 +102,34 @@ _SCHEMA_SCRIPT = (
     + _CREATE_RECEIPT_TABLE
 )
 
+_MIGRATE_ACTIVE_POINTER_SCRIPT = """
+CREATE TABLE _strategy_active_pointer_v3c (
+    strategy_id      TEXT PRIMARY KEY,
+    active_version   INT  NOT NULL,
+    pointer_revision INT  NOT NULL DEFAULT 1,
+    updated_at       TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO _strategy_active_pointer_v3c (
+    strategy_id, active_version, pointer_revision, updated_at
+)
+SELECT strategy_id, active_version, pointer_revision, ''
+FROM strategy_active_pointer;
+DROP TABLE strategy_active_pointer;
+ALTER TABLE _strategy_active_pointer_v3c RENAME TO strategy_active_pointer;
+"""
+
+_BACKFILL_LEGACY_VERSION_STATE_SQL = """
+INSERT OR IGNORE INTO strategy_spec_state (strategy_id, version, state)
+SELECT strategy_id,
+       version,
+       CASE
+           WHEN state = 'published' THEN 'published'
+           WHEN state IN ('archived', 'deprecated') THEN 'archived'
+           ELSE 'draft'
+       END
+FROM strategy_version_state
+"""
+
 _INSERT_SQL = """
 INSERT INTO strategy_spec (
     strategy_id, version, name, spec_json, spec_hash, parent_version,
@@ -117,6 +148,11 @@ SELECT state FROM strategy_spec_state
 WHERE strategy_id = ? AND version = ?
 """
 
+_GET_LEGACY_STATE_SQL = """
+SELECT state FROM strategy_version_state
+WHERE strategy_id = ? AND version = ?
+"""
+
 _UPSERT_ACTIVE_POINTER_SQL = """
 INSERT INTO strategy_active_pointer (
     strategy_id, active_version, pointer_revision, updated_at
@@ -131,6 +167,50 @@ _GET_ACTIVE_POINTER_SQL = """
 SELECT strategy_id, active_version, pointer_revision, updated_at
 FROM strategy_active_pointer
 WHERE strategy_id = ?
+"""
+
+_GET_ACTIVE_POINTER_LEGACY_SQL = """
+SELECT strategy_id, active_version, pointer_revision, '' AS updated_at
+FROM strategy_active_pointer
+WHERE strategy_id = ?
+"""
+
+_GET_ACTIVE_SNAPSHOT_SQL = """
+SELECT p.strategy_id AS ptr_strategy_id,
+       p.active_version AS ptr_active_version,
+       p.pointer_revision AS ptr_pointer_revision,
+       p.updated_at AS ptr_updated_at,
+       s.strategy_id,
+       s.version,
+       s.name,
+       s.spec_json,
+       s.spec_hash,
+       s.parent_version,
+       s.tags,
+       s.created_at
+FROM strategy_active_pointer p
+INNER JOIN strategy_spec s
+    ON s.strategy_id = p.strategy_id AND s.version = p.active_version
+WHERE p.strategy_id = ?
+"""
+
+_GET_ACTIVE_SNAPSHOT_LEGACY_SQL = """
+SELECT p.strategy_id AS ptr_strategy_id,
+       p.active_version AS ptr_active_version,
+       p.pointer_revision AS ptr_pointer_revision,
+       '' AS ptr_updated_at,
+       s.strategy_id,
+       s.version,
+       s.name,
+       s.spec_json,
+       s.spec_hash,
+       s.parent_version,
+       s.tags,
+       s.created_at
+FROM strategy_active_pointer p
+INNER JOIN strategy_spec s
+    ON s.strategy_id = p.strategy_id AND s.version = p.active_version
+WHERE p.strategy_id = ?
 """
 
 _INSERT_RECEIPT_SQL = """
@@ -183,36 +263,37 @@ ORDER BY version DESC
 """
 
 
-@dataclass(frozen=True, slots=True)
-class StrategyActivePointerRecord:
-    """Lightweight active pointer for one strategy_id."""
-
-    strategy_id: str
-    active_version: int
-    pointer_revision: int
-    updated_at: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class StrategyMutationReceipt:
-    """Durable idempotency receipt bound to one strategy mutation."""
-
-    event_id: str
-    strategy_id: str
-    operation_id: str
-    request_hash: str
-    version: int
-    receipt: dict[str, object]
-    created_at: str
-
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 
+def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    """Read-only inspection of SQLite table columns (empty if table absent)."""
+    rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+    return {str(row["name"]) for row in rows}
+
+
+def _is_missing_table_error(exc: sqlite3.OperationalError) -> bool:
+    return "no such table" in str(exc).lower()
+
+
+def _normalize_legacy_state(raw_state: str) -> StrategyCatalogState:
+    if raw_state == "published":
+        return "published"
+    if raw_state in {"archived", "deprecated"}:
+        return "archived"
+    return "draft"
+
+
 def _ensure_tables(conn: sqlite3.Connection) -> None:
+    """Create catalog tables and idempotently upgrade pre-3C governance tables."""
     conn.executescript(_SCHEMA_SCRIPT)
+    ptr_cols = _table_columns(conn, "strategy_active_pointer")
+    if ptr_cols and ("updated_at" not in ptr_cols or "activation_event_id" in ptr_cols):
+        conn.executescript(_MIGRATE_ACTIVE_POINTER_SCRIPT)
+    if _table_columns(conn, "strategy_version_state"):
+        conn.execute(_BACKFILL_LEGACY_VERSION_STATE_SQL)
 
 
 def _row_to_record(row: sqlite3.Row) -> StrategySpecRecord:
@@ -257,7 +338,12 @@ def get_spec_payload(
     """Read one immutable payload on a caller-owned connection."""
     if not is_sqlite_int64(version):
         return None
-    row = conn.execute(_GET_BY_VERSION_SQL, (strategy_id, version)).fetchone()
+    try:
+        row = conn.execute(_GET_BY_VERSION_SQL, (strategy_id, version)).fetchone()
+    except sqlite3.OperationalError as exc:
+        if _is_missing_table_error(exc):
+            return None
+        raise
     return None if row is None else _row_to_record(row)
 
 
@@ -271,6 +357,13 @@ class SQLiteStrategySpecWriter:
 
     def __init__(self, pool: SQLitePool) -> None:
         self._pool = pool
+        self._schema_ready = False
+
+    def _prepare_schema(self, conn: sqlite3.Connection) -> None:
+        if not self._schema_ready:
+            _ensure_tables(conn)
+            self._pool.commit()
+            self._schema_ready = True
 
     @traced("store.spec_writer.init_schema")
     def init_schema(self) -> None:
@@ -278,6 +371,7 @@ class SQLiteStrategySpecWriter:
         conn = self._pool.get_connection()
         _ensure_tables(conn)
         self._pool.commit()
+        self._schema_ready = True
         logger.debug(
             "strategy_spec schema initialized",
             event="spec_schema_init",
@@ -293,7 +387,7 @@ class SQLiteStrategySpecWriter:
     ) -> None:
         """INSERT a StrategySpecRecord + state + optional receipt atomically."""
         conn = self._pool.get_connection()
-        _ensure_tables(conn)
+        self._prepare_schema(conn)
         try:
             insert_spec_payload(conn, record)
             conn.execute(
@@ -332,70 +426,83 @@ class SQLiteStrategySpecWriter:
         *,
         updated_at: str = "",
     ) -> StrategyActivePointerRecord:
-        """Mark an existing spec version published and point active pointer to it."""
+        """Atomically mark a spec version published and advance the active pointer."""
         conn = self._pool.get_connection()
-        _ensure_tables(conn)
-        existing = get_spec_payload(conn, strategy_id, version)
-        if existing is None:
-            msg = f"Strategy version not found: {strategy_id} v{version}"
-            raise LookupError(msg)
-        current_state_row = conn.execute(
-            _GET_STATE_SQL, (strategy_id, version)
-        ).fetchone()
-        if (
-            current_state_row is not None
-            and str(current_state_row["state"]) == "archived"
-        ):
-            msg = f"Cannot activate archived strategy version: {strategy_id} v{version}"
-            raise ValueError(msg)
-        current_ptr = conn.execute(_GET_ACTIVE_POINTER_SQL, (strategy_id,)).fetchone()
-        if (
-            current_ptr is not None
-            and int(current_ptr["active_version"]) == version
-            and current_state_row is not None
-            and str(current_state_row["state"]) == "published"
-        ):
-            return StrategyActivePointerRecord(
-                strategy_id=str(current_ptr["strategy_id"]),
-                active_version=int(current_ptr["active_version"]),
-                pointer_revision=int(current_ptr["pointer_revision"]),
-                updated_at=str(current_ptr["updated_at"]),
-            )
+        self._prepare_schema(conn)
+        started_tx = False
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+            started_tx = True
         try:
+            existing = get_spec_payload(conn, strategy_id, version)
+            if existing is None:
+                msg = f"Strategy version not found: {strategy_id} v{version}"
+                raise LookupError(msg)
+            current_state_row = conn.execute(
+                _GET_STATE_SQL, (strategy_id, version)
+            ).fetchone()
+            if (
+                current_state_row is not None
+                and str(current_state_row["state"]) == "archived"
+            ):
+                msg = (
+                    f"Cannot activate archived strategy version: "
+                    f"{strategy_id} v{version}"
+                )
+                raise ValueError(msg)
+            current_ptr = conn.execute(
+                _GET_ACTIVE_POINTER_SQL, (strategy_id,)
+            ).fetchone()
+            if (
+                current_ptr is not None
+                and int(current_ptr["active_version"]) == version
+                and current_state_row is not None
+                and str(current_state_row["state"]) == "published"
+            ):
+                pointer = StrategyActivePointerRecord(
+                    strategy_id=str(current_ptr["strategy_id"]),
+                    active_version=int(current_ptr["active_version"]),
+                    pointer_revision=int(current_ptr["pointer_revision"]),
+                    updated_at=str(current_ptr["updated_at"]),
+                )
+                if started_tx:
+                    conn.rollback()
+                return pointer
+
             conn.execute(_UPSERT_STATE_SQL, (strategy_id, version, "published"))
             conn.execute(
                 _UPSERT_ACTIVE_POINTER_SQL,
                 (strategy_id, version, updated_at),
             )
-            self._pool.commit()
+            row = conn.execute(_GET_ACTIVE_POINTER_SQL, (strategy_id,)).fetchone()
+            if row is None:
+                msg = f"Failed to read active pointer after activation: {strategy_id}"
+                raise RuntimeError(msg)
+            pointer = StrategyActivePointerRecord(
+                strategy_id=str(row["strategy_id"]),
+                active_version=int(row["active_version"]),
+                pointer_revision=int(row["pointer_revision"]),
+                updated_at=str(row["updated_at"]),
+            )
+            if started_tx:
+                self._pool.commit()
+            return pointer
         except Exception:
-            conn.rollback()
+            if started_tx:
+                conn.rollback()
             raise
-        row = conn.execute(_GET_ACTIVE_POINTER_SQL, (strategy_id,)).fetchone()
-        if row is None:
-            msg = f"Failed to read active pointer after activation: {strategy_id}"
-            raise RuntimeError(msg)
-        return StrategyActivePointerRecord(
-            strategy_id=str(row["strategy_id"]),
-            active_version=int(row["active_version"]),
-            pointer_revision=int(row["pointer_revision"]),
-            updated_at=str(row["updated_at"]),
-        )
 
 
 # ---------------------------------------------------------------------------
-# Reader
+# Reader (strictly read-only — no DDL or commits)
 # ---------------------------------------------------------------------------
 
 
 class SQLiteStrategySpecReader:
-    """SQLite-backed reader implementing StrategySpecReaderProtocol."""
+    """Strictly read-only SQLite reader implementing StrategySpecReaderProtocol."""
 
     def __init__(self, pool: SQLitePool) -> None:
         self._pool = pool
-
-    def _safe_tables(self, conn: sqlite3.Connection) -> None:
-        _ensure_tables(conn)
 
     @traced("store.spec_reader.get_spec")
     def get_spec(
@@ -403,28 +510,38 @@ class SQLiteStrategySpecReader:
     ) -> StrategySpecRecord | None:
         """Get a strategy spec. version=None returns the latest version."""
         conn = self._pool.get_connection()
-        self._safe_tables(conn)
         if version is not None:
             return get_spec_payload(conn, strategy_id, version)
-        row = conn.execute(_GET_LATEST_SQL, (strategy_id,)).fetchone()
-        if row is None:
-            return None
-        return _row_to_record(row)
+        try:
+            row = conn.execute(_GET_LATEST_SQL, (strategy_id,)).fetchone()
+        except sqlite3.OperationalError as exc:
+            if _is_missing_table_error(exc):
+                return None
+            raise
+        return None if row is None else _row_to_record(row)
 
     @traced("store.spec_reader.list_specs")
     def list_specs(self) -> list[StrategySpecRecord]:
         """List all strategy specs (latest version per strategy_id)."""
         conn = self._pool.get_connection()
-        self._safe_tables(conn)
-        rows = conn.execute(_LIST_ALL_LATEST_SQL).fetchall()
+        try:
+            rows = conn.execute(_LIST_ALL_LATEST_SQL).fetchall()
+        except sqlite3.OperationalError as exc:
+            if _is_missing_table_error(exc):
+                return []
+            raise
         return [_row_to_record(row) for row in rows]
 
     @traced("store.spec_reader.list_versions")
     def list_versions(self, strategy_id: str) -> list[StrategySpecRecord]:
         """List all versions for a given strategy_id, ordered by version DESC."""
         conn = self._pool.get_connection()
-        self._safe_tables(conn)
-        rows = conn.execute(_LIST_VERSIONS_SQL, (strategy_id,)).fetchall()
+        try:
+            rows = conn.execute(_LIST_VERSIONS_SQL, (strategy_id,)).fetchall()
+        except sqlite3.OperationalError as exc:
+            if _is_missing_table_error(exc):
+                return []
+            raise
         return [_row_to_record(row) for row in rows]
 
     def get_version_state(self, strategy_id: str, version: int) -> str | None:
@@ -432,10 +549,20 @@ class SQLiteStrategySpecReader:
         if not is_sqlite_int64(version):
             return None
         conn = self._pool.get_connection()
-        self._safe_tables(conn)
-        row = conn.execute(_GET_STATE_SQL, (strategy_id, version)).fetchone()
+        try:
+            row = conn.execute(_GET_STATE_SQL, (strategy_id, version)).fetchone()
+        except sqlite3.OperationalError as exc:
+            if not _is_missing_table_error(exc):
+                raise
+            row = None
         if row is not None:
             return str(row["state"])
+        if _table_columns(conn, "strategy_version_state"):
+            legacy_row = conn.execute(
+                _GET_LEGACY_STATE_SQL, (strategy_id, version)
+            ).fetchone()
+            if legacy_row is not None:
+                return _normalize_legacy_state(str(legacy_row["state"]))
         if get_spec_payload(conn, strategy_id, version) is not None:
             return "draft"
         return None
@@ -445,8 +572,15 @@ class SQLiteStrategySpecReader:
     ) -> StrategyActivePointerRecord | None:
         """Return active pointer record for strategy_id, or None."""
         conn = self._pool.get_connection()
-        self._safe_tables(conn)
-        row = conn.execute(_GET_ACTIVE_POINTER_SQL, (strategy_id,)).fetchone()
+        cols = _table_columns(conn, "strategy_active_pointer")
+        if not cols:
+            return None
+        query = (
+            _GET_ACTIVE_POINTER_SQL
+            if "updated_at" in cols
+            else _GET_ACTIVE_POINTER_LEGACY_SQL
+        )
+        row = conn.execute(query, (strategy_id,)).fetchone()
         if row is None:
             return None
         return StrategyActivePointerRecord(
@@ -456,16 +590,47 @@ class SQLiteStrategySpecReader:
             updated_at=str(row["updated_at"]),
         )
 
-    def get_mutation_receipt(self, event_id: str) -> StrategyMutationReceipt | None:
-        """Return one stored mutation idempotency receipt by event_id, or None."""
+    def get_active_snapshot(self, strategy_id: str) -> StrategyActiveSnapshot | None:
+        """Read active pointer and matching spec payload in one atomic SQL join."""
         conn = self._pool.get_connection()
-        self._safe_tables(conn)
-        row = conn.execute(_GET_RECEIPT_SQL, (event_id,)).fetchone()
+        ptr_cols = _table_columns(conn, "strategy_active_pointer")
+        if not ptr_cols or not _table_columns(conn, "strategy_spec"):
+            return None
+        query = (
+            _GET_ACTIVE_SNAPSHOT_SQL
+            if "updated_at" in ptr_cols
+            else _GET_ACTIVE_SNAPSHOT_LEGACY_SQL
+        )
+        row = conn.execute(query, (strategy_id,)).fetchone()
         if row is None:
             return None
-        parsed = orjson.loads(row["receipt_json"])
-        if not isinstance(parsed, dict):
+        pointer = StrategyActivePointerRecord(
+            strategy_id=str(row["ptr_strategy_id"]),
+            active_version=int(row["ptr_active_version"]),
+            pointer_revision=int(row["ptr_pointer_revision"]),
+            updated_at=str(row["ptr_updated_at"]),
+        )
+        return StrategyActiveSnapshot(pointer=pointer, record=_row_to_record(row))
+
+    def get_mutation_receipt(self, event_id: str) -> StrategyMutationReceipt | None:
+        """Return stored mutation receipt by event_id; fail closed on corrupt JSON."""
+        conn = self._pool.get_connection()
+        try:
+            row = conn.execute(_GET_RECEIPT_SQL, (event_id,)).fetchone()
+        except sqlite3.OperationalError as exc:
+            if _is_missing_table_error(exc):
+                return None
+            raise
+        if row is None:
             return None
+        try:
+            parsed = orjson.loads(row["receipt_json"])
+        except (orjson.JSONDecodeError, TypeError, ValueError) as exc:
+            msg = f"Corrupt strategy mutation receipt JSON for event_id={event_id}"
+            raise CorruptMutationReceiptError(msg) from exc
+        if not isinstance(parsed, dict):
+            msg = f"Strategy mutation receipt payload must be a JSON object: {event_id}"
+            raise CorruptMutationReceiptError(msg)
         return StrategyMutationReceipt(
             event_id=str(row["event_id"]),
             strategy_id=str(row["strategy_id"]),

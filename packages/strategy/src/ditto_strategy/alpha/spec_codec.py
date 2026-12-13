@@ -19,6 +19,8 @@ __all__ = [
     "canonical_spec_bytes",
     "canonical_spec_hash",
     "canonical_spec_payload",
+    "legacy_v2_spec_hash",
+    "matches_canonical_spec_hash",
 ]
 
 
@@ -181,3 +183,134 @@ def canonical_spec_bytes(spec: StrategySpec) -> bytes:
 def canonical_spec_hash(spec: StrategySpec) -> str:
     """Return the full 64-char SHA-256 hash of a StrategySpec."""
     return hashlib.sha256(canonical_spec_bytes(spec)).hexdigest()
+
+
+def legacy_v2_spec_hash(spec: StrategySpec) -> str:
+    """Compute the historical pre-3C V2-envelope SHA-256 digest for lineage reads."""
+    spec = _require_spec(spec)
+    effective_signal_weights = spec.signal_weights or (1.0,) * len(
+        spec.signal_expressions
+    )
+    strategy_kind = (
+        StrategyKind.STOCK_SELECTION
+        if spec.template in {"stock_selection", "stock_sector_rotation"}
+        else StrategyKind.ETF_ROTATION
+    )
+    validated_parameters = [
+        (parameter, parameter.validate_canonical_identity())
+        for parameter in spec.param_constraints
+    ]
+    parameter_payloads = sorted(
+        (
+            _parameter_payload(parameter, numeric_identity)
+            for parameter, numeric_identity in validated_parameters
+        ),
+        key=lambda item: str(item["name"]),
+    )
+    raw_nodes = (
+        (
+            "legacy_universe",
+            "legacy.universe",
+            "universe",
+            {
+                "asset_class": spec.asset_class,
+                "benchmark": spec.benchmark,
+                "universe": spec.universe,
+            },
+        ),
+        (
+            "legacy_factor_set",
+            "legacy.factor_set",
+            "factor_set",
+            {
+                "params": spec.params,
+                "required_datasets": spec.required_datasets,
+                "signal_expressions": spec.signal_expressions,
+                "signal_weights": effective_signal_weights,
+                "template": spec.template,
+            },
+        ),
+        (
+            "legacy_scorer",
+            "legacy.scorer",
+            "scorer",
+            {"method": spec.scorer.method, "params": spec.scorer.params},
+        ),
+        (
+            "legacy_selector",
+            "legacy.selector",
+            "selector",
+            {"method": spec.selector.method, "params": spec.selector.params},
+        ),
+        (
+            "legacy_allocator",
+            "legacy.allocator",
+            "allocator",
+            {
+                "constraints": tuple(
+                    {
+                        "params": constraint.params,
+                        "priority": constraint.priority,
+                        "type": constraint.type,
+                    }
+                    for constraint in spec.constraints
+                ),
+            },
+        ),
+        (
+            "legacy_execution",
+            "legacy.execution_assumption",
+            "execution_assumption",
+            {
+                "cost_model": {
+                    "commission_rate": spec.execution.cost_model.commission_rate,
+                    "impact_model": spec.execution.cost_model.impact_model,
+                    "slippage_bps": spec.execution.cost_model.slippage_bps,
+                },
+                "default_order_type": spec.execution.default_order_type,
+                "frequency": spec.execution.frequency,
+                "method": spec.execution.method,
+            },
+        ),
+        (
+            "legacy_validation",
+            "legacy.validation",
+            "validation",
+            {"legacy_contract": "strategy_spec_v1"},
+        ),
+    )
+    node_payloads = [
+        {
+            "category": category,
+            "config": canonical_json_value(
+                config,
+                field_name=f"pipeline.nodes.{node_id}.config",
+            ),
+            "enabled": True,
+            "node_id": node_id,
+            "node_type": node_type,
+            "node_version": "1",
+        }
+        for node_id, node_type, category, config in raw_nodes
+    ]
+    payload: dict[str, object] = {
+        "parameter_schema": parameter_payloads,
+        "pipeline": {
+            "nodes": node_payloads,
+            "sequence": [node_id for node_id, _, _, _ in raw_nodes],
+        },
+        "schema_version": 2,
+        "strategy_family_id": spec.strategy_id,
+        "strategy_kind": strategy_kind.value,
+    }
+    encoded = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def matches_canonical_spec_hash(spec: StrategySpec, stored_hash: str) -> bool:
+    """Return True if ``stored_hash`` matches current or pre-3C canonical digest."""
+    if not stored_hash:
+        return False
+    if stored_hash == canonical_spec_hash(spec):
+        return True
+    return stored_hash == legacy_v2_spec_hash(spec)

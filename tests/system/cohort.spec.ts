@@ -6,12 +6,7 @@ import {
 	expectEmptyMarketResponse,
 	isEmptyMarketDiagnostic,
 } from "./empty-market";
-
-function requiredEnvironment(name: string): string {
-	const value = process.env[name]?.trim();
-	if (!value) throw new Error(`${name} is required`);
-	return value;
-}
+import { captureBrowserErrors as baseCaptureBrowserErrors, requiredEnvironment } from "./test-helpers";
 
 const apiOrigin = requiredEnvironment("DITTO_SYSTEM_API_ORIGIN");
 const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
@@ -60,17 +55,11 @@ function arrayField(source: Record<string, unknown>, name: string): unknown[] {
 }
 
 function captureBrowserErrors(page: Page): string[] {
-	const errors: string[] = [];
-	page.on("pageerror", (error) => errors.push(error.message));
-	page.on("console", (message) => {
-		if (message.type() !== "error") return;
-		if (!isEmptyMarketDiagnostic(message)) errors.push(message.text());
-	});
-	return errors;
+	return baseCaptureBrowserErrors(page, isEmptyMarketDiagnostic);
 }
 
 const expectNoSeriousAccessibilityViolations = expectNoSeriousA11yBothThemes;
-const shanghaiToday = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+const LEDGER_CHECK_AS_OF = "2099-12-31";
 
 test.describe
 	.serial("one production cohort over real HTTP", () => {
@@ -423,7 +412,7 @@ test.describe
 
 			const ledger = await expectJson(
 				await request.get(
-					`${apiOrigin}/api/v1/manual/accounts/system-manual/ledger?as_of=${shanghaiToday}`,
+					`${apiOrigin}/api/v1/manual/accounts/system-manual/ledger?as_of=${LEDGER_CHECK_AS_OF}`,
 					{ headers: contractHeaders },
 				),
 				200,

@@ -7,13 +7,21 @@ from typing import Protocol, runtime_checkable
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
-from ditto_strategy.models import StrategySpecRecord
+from ditto_strategy.models import (
+    StrategyActivePointerRecord,
+    StrategyActiveSnapshot,
+    StrategyCatalogState,
+    StrategyMutationReceipt,
+    StrategySpecRecord,
+)
 from ditto_strategy.runs.models import BacktestJobAttempt
 
 __all__ = [
     "BacktestAttemptStore",
     "SignalProvider",
+    "StrategyCatalogDetailReader",
     "StrategyCatalogReader",
+    "StrategyCatalogRepository",
     "StrategyCatalogWriter",
     "StrategyRunStatusWriter",
 ]
@@ -83,6 +91,60 @@ class StrategyCatalogReader(Protocol):
         无 active pointer 时返回 None（调用方走 fail-closed）。
         这是生产读取的唯一入口（R1/EOD/backtest）。
         """
+        ...
+
+
+@runtime_checkable
+class StrategyCatalogDetailReader(StrategyCatalogReader, Protocol):
+    """Extended catalog query contract exposing version state and atomic active view."""
+
+    def get_version_state(self, strategy_id: str, version: int) -> str | None:
+        """返回轻量状态（draft/published/archived），不存在则返回 None."""
+        ...
+
+    def get_active_pointer(
+        self, strategy_id: str
+    ) -> StrategyActivePointerRecord | None:
+        """返回 active pointer（无则返回 None）."""
+        ...
+
+    def get_active_snapshot(self, strategy_id: str) -> StrategyActiveSnapshot | None:
+        """在单次原子查询中同时返回 active pointer 与对应 Spec payload."""
+        ...
+
+
+@runtime_checkable
+class StrategyCatalogRepository(Protocol):
+    """Catalog command contract for append-only spec writes, activation, receipts."""
+
+    def get_spec(
+        self, strategy_id: str, version: int | None = None
+    ) -> StrategySpecRecord | None:
+        """获取策略 Spec，version=None 返回最新版本."""
+        ...
+
+    def save_spec(
+        self,
+        record: StrategySpecRecord,
+        *,
+        state: StrategyCatalogState = "draft",
+        receipt: StrategyMutationReceipt | None = None,
+    ) -> None:
+        """原子写入策略 Spec、轻量状态与可选幂等收据."""
+        ...
+
+    def activate_version(
+        self,
+        strategy_id: str,
+        version: int,
+        *,
+        updated_at: str = "",
+    ) -> StrategyActivePointerRecord:
+        """原子将指定版本标记为 published 并推进 active 指针."""
+        ...
+
+    def get_mutation_receipt(self, event_id: str) -> StrategyMutationReceipt | None:
+        """按幂等事件 ID 读取持久化收据（损坏时抛出 CorruptMutationReceiptError）."""
         ...
 
 

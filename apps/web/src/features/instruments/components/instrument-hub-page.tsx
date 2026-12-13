@@ -15,7 +15,6 @@ import { type InstrumentOverlayId, InstrumentPageOverlays, instrumentActions } f
 export type InstrumentHubTab = "chart" | "fundamentals" | "capital" | "technical";
 
 export interface InstrumentHubSearch {
-	readonly selectionRunId?: string | undefined;
 	readonly tab?: InstrumentHubTab | "overview";
 	readonly drill?: InstrumentDrillContext | undefined;
 	/** 观察日锚点（自选/筛选带入）：合法 YYYY-MM-DD 时图表截至日期锚定该日。 */
@@ -159,9 +158,9 @@ export function InstrumentHubPage({
 			<InstrumentPageOverlays
 				active={activeOverlay}
 				instrumentId={instrumentId}
+				observeDate={search.observeDate}
 				onAddWatchlist={addWatchlist}
 				onClose={() => setActiveOverlay(null)}
-				selectionRunId={search.selectionRunId}
 				technicalSnapshotId={technicalSnapshotId}
 			/>
 		</>

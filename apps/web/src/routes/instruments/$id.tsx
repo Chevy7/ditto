@@ -16,7 +16,6 @@ export function parseInstrumentSearch(search: Record<string, unknown>): Instrume
 	const observeDate =
 		rawObserveDate !== undefined && isValidIsoCalendarDate(rawObserveDate) ? rawObserveDate : undefined;
 	return {
-		selectionRunId: optionalString(search["selectionRunId"]),
 		tab: tab === "capital" || tab === "fundamentals" || tab === "technical" ? tab : "chart",
 		// 回测买卖点下钻上下文（跨域跳转合同）：对象=focusDate 标的、原因=runId、知识时间=drillAsOf。
 		drill:
@@ -34,8 +33,8 @@ export function parseInstrumentSearch(search: Record<string, unknown>): Instrume
 
 /**
  * Serialize `InstrumentHubSearch` back into flat URL search params when switching `?tab=`,
- * preserving backtest drill context (`focusDate`, `drillRunId`, `drillAsOf`, `drillDirection`),
- * `selectionRunId`, and `observeDate` cleanly across tab switches.
+ * preserving backtest drill context (`focusDate`, `drillRunId`, `drillAsOf`, `drillDirection`)
+ * and `observeDate` cleanly across tab switches.
  */
 export function serializeInstrumentSearch(
 	prev: InstrumentHubSearch,
@@ -43,7 +42,6 @@ export function serializeInstrumentSearch(
 ): Record<string, string | undefined> {
 	return {
 		tab: nextTab,
-		...(prev.selectionRunId ? { selectionRunId: prev.selectionRunId } : {}),
 		...(prev.observeDate ? { observeDate: prev.observeDate } : {}),
 		...(prev.drill
 			? {

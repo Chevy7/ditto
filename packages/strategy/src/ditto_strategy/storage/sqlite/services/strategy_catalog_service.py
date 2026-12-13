@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from ditto_strategy.models import StrategySpecRecord
-from ditto_strategy.storage.sqlite.strategy_spec_store import (
+from ditto_strategy.models import (
     StrategyActivePointerRecord,
+    StrategyActiveSnapshot,
     StrategyCatalogState,
     StrategyMutationReceipt,
+    StrategySpecRecord,
 )
 
 __all__ = [
@@ -49,6 +50,10 @@ class StrategySpecReaderProtocol(Protocol):
         self, strategy_id: str
     ) -> StrategyActivePointerRecord | None:
         """返回当前 active 版本指针."""
+        ...
+
+    def get_active_snapshot(self, strategy_id: str) -> StrategyActiveSnapshot | None:
+        """在单次原子查询中同时返回 active pointer 与对应 Spec payload."""
         ...
 
     def get_mutation_receipt(self, event_id: str) -> StrategyMutationReceipt | None:
@@ -136,12 +141,14 @@ class StrategyCatalogService:
         """返回 active pointer（无则返回 None）."""
         return self._reader.get_active_pointer(strategy_id)
 
+    def get_active_snapshot(self, strategy_id: str) -> StrategyActiveSnapshot | None:
+        """原子读取 active pointer 与对应的 published spec payload."""
+        return self._reader.get_active_snapshot(strategy_id)
+
     def get_active_published(self, strategy_id: str) -> StrategySpecRecord | None:
         """返回 active pointer 指向的 published spec payload，无则返回 None."""
-        pointer = self._reader.get_active_pointer(strategy_id)
-        if pointer is None:
-            return None
-        return self._reader.get_spec(strategy_id, pointer.active_version)
+        snapshot = self._reader.get_active_snapshot(strategy_id)
+        return None if snapshot is None else snapshot.record
 
     def get_version_state(self, strategy_id: str, version: int) -> str | None:
         """返回版本状态字符串（draft/published/archived）."""

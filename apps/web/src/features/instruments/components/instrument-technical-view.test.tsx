@@ -6,8 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
 import { server } from "@/mocks/server";
-import { InstrumentTechnicalView } from "@/workflows/instrument-analysis";
 import type { TechnicalAnalysisQueryBody, TechnicalAnalysisSnapshot } from "../api/technical-analysis";
+import { InstrumentTechnicalView } from "./instrument-technical-view";
 
 const OBSERVE_DATE = "2026-08-31";
 const CUTOFF_ISO = "2026-08-31T15:00:00+08:00";
@@ -150,6 +150,49 @@ describe("InstrumentTechnicalView", () => {
 				as_of: "2026-08-28T09:00:00+08:00",
 				instrument_id: 600519,
 				source_snapshot_ids: [],
+			});
+		});
+	});
+
+	it("clamps observeDate exceeding historical QueryClock asOfDate and preserves PRE_OPEN cutoff", async () => {
+		useQueryClockStore.getState().enterHistorical("2026-05-01", "PRE_OPEN");
+		render(<InstrumentTechnicalView id="600519" observeDate="2026-08-31" />, { wrapper: wrapper() });
+
+		await expect(screen.findByText("技术证据快照")).resolves.toBeInTheDocument();
+		await waitFor(() => {
+			expect(receivedBody).toMatchObject({
+				as_of: "2026-05-01T09:00:00+08:00",
+				knowledge_cutoff: "2026-05-01T09:00:00+08:00",
+				publication_cutoff: "2026-05-01T09:00:00+08:00",
+				instrument_id: 600519,
+			});
+		});
+	});
+
+	it("clamps same-day observeDate to PRE_OPEN when historical QueryClock is PRE_OPEN", async () => {
+		useQueryClockStore.getState().enterHistorical("2026-05-01", "PRE_OPEN");
+		render(<InstrumentTechnicalView id="600519" observeDate="2026-05-01" />, { wrapper: wrapper() });
+
+		await expect(screen.findByText("技术证据快照")).resolves.toBeInTheDocument();
+		await waitFor(() => {
+			expect(receivedBody).toMatchObject({
+				as_of: "2026-05-01T09:00:00+08:00",
+				knowledge_cutoff: "2026-05-01T09:00:00+08:00",
+				publication_cutoff: "2026-05-01T09:00:00+08:00",
+			});
+		});
+	});
+
+	it("uses live QueryClock liveDate and livePhase when observeDate is omitted", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-06-05", "PRE_OPEN");
+		render(<InstrumentTechnicalView id="600519" />, { wrapper: wrapper() });
+
+		await expect(screen.findByText("技术证据快照")).resolves.toBeInTheDocument();
+		await waitFor(() => {
+			expect(receivedBody).toMatchObject({
+				as_of: "2026-06-05T09:00:00+08:00",
+				knowledge_cutoff: "2026-06-05T09:00:00+08:00",
+				publication_cutoff: "2026-06-05T09:00:00+08:00",
 			});
 		});
 	});

@@ -459,6 +459,12 @@ class _PlaywrightOptions:
 
     project: str = "chromium"
     capture_output: bool = False
+    cancel: threading.Event | None = None
+
+
+def _abort_if_cancelled(cancel: threading.Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise RuntimeError("lane cancelled")
 
 
 def _run_primary_cohort(
@@ -475,6 +481,7 @@ def _run_primary_cohort(
     api_process: subprocess.Popen[bytes] | None = None
     web_process: subprocess.Popen[bytes] | None = None
     try:
+        _abort_if_cancelled(options.cancel)
         api_process = _spawn_ready(
             backend_command(api_port),
             root,
@@ -483,6 +490,7 @@ def _run_primary_cohort(
             path="/readyz",
             timeout=60,
         )
+        _abort_if_cancelled(options.cancel)
         web_process = _spawn_ready(
             _preview_command(root, node, web_port),
             web_root,
@@ -491,6 +499,7 @@ def _run_primary_cohort(
             path="/",
             timeout=30,
         )
+        _abort_if_cancelled(options.cancel)
         _run_playwright(
             root,
             node,
@@ -499,6 +508,7 @@ def _run_primary_cohort(
             capture_output=options.capture_output,
             project=options.project,
         )
+        _abort_if_cancelled(options.cancel)
         _run_playwright(
             root,
             node,
@@ -511,6 +521,7 @@ def _run_primary_cohort(
         # A refused connection proves the built Web does not fall back to mocks.
         terminate_managed(api_process)
         api_process = None
+        _abort_if_cancelled(options.cancel)
         _run_playwright(
             root,
             node,
@@ -522,9 +533,12 @@ def _run_primary_cohort(
 
         # A connected peer that never produces HTTP bytes separately proves a
         # finite transport deadline.
+        _abort_if_cancelled(options.cancel)
         api_process = spawn_managed(_blackhole_command(api_port), root, environment)
+        _SPAWNED_PROCESSES.add(api_process)
         try:
             wait_until_listening("127.0.0.1", api_port, api_process, timeout=5)
+            _abort_if_cancelled(options.cancel)
             _run_playwright(
                 root,
                 node,
@@ -540,6 +554,7 @@ def _run_primary_cohort(
         # Use a real ASGI peer with an incompatible declared major; the normal
         # production app intentionally refuses to start with unsupported build
         # metadata, so this fixture is the honest network-boundary test double.
+        _abort_if_cancelled(options.cancel)
         api_process = _spawn_ready(
             _incompatible_cohort_api_command(api_port),
             root,
@@ -548,6 +563,7 @@ def _run_primary_cohort(
             path="/readyz",
             timeout=60,
         )
+        _abort_if_cancelled(options.cancel)
         _run_playwright(
             root,
             node,
@@ -559,6 +575,8 @@ def _run_primary_cohort(
 
         # Restart on the same test-owned state root and prove durable recovery.
         terminate_managed(api_process)
+        api_process = None
+        _abort_if_cancelled(options.cancel)
         api_process = _spawn_ready(
             backend_command(api_port),
             root,
@@ -567,6 +585,7 @@ def _run_primary_cohort(
             path="/readyz",
             timeout=60,
         )
+        _abort_if_cancelled(options.cancel)
         _run_playwright(
             root,
             node,
@@ -596,12 +615,14 @@ def _run_primary_lane(
     started = time.monotonic()
     try:
         if isolate_web_dist:
+            _abort_if_cancelled(options.cancel)
             with tempfile.TemporaryDirectory(
                 prefix="ditto-system-primary-web-", dir="/tmp"
             ) as tmp_dir:
                 serve_root = _prepare_web_serve_root(
                     web_root, Path(tmp_dir), isolate_web_dist=True
                 )
+                _abort_if_cancelled(options.cancel)
                 _write_runtime_config(serve_root, api_port)
                 _run_primary_cohort(
                     root, serve_root, node, ports, environment, options=options
@@ -955,6 +976,8 @@ def _execute_all_lanes(plan: _SystemRunPlan) -> list[_LaneOutcome]:
     if plan.run_primary and plan.fixture_lanes and plan.workers > 1:
         # Run primary alongside fixture lanes (isolated dist copies & disjoint ports)
         # so the consolidated 11-spec pyramid finishes well under 2 minutes.
+        primary_cancel = threading.Event()
+
         def _primary_worker() -> _LaneOutcome:
             try:
                 return _run_primary_lane(
@@ -964,36 +987,41 @@ def _execute_all_lanes(plan: _SystemRunPlan) -> list[_LaneOutcome]:
                     plan.primary_ports,
                     plan.environment,
                     options=_PlaywrightOptions(
-                        project=plan.project, capture_output=True
+                        project=plan.project,
+                        capture_output=True,
+                        cancel=primary_cancel,
                     ),
                     isolate_web_dist=True,
                 )
             finally:
                 plan.ports.release(*plan.primary_ports)
 
-        with ThreadPoolExecutor(max_workers=1) as primary_exec:
+        primary_exec = ThreadPoolExecutor(max_workers=1)
+        try:
             primary_future = primary_exec.submit(_primary_worker)
-            try:
-                outcomes.extend(
-                    _run_fixture_lanes(
-                        plan.root,
-                        plan.node,
-                        plan.environment,
-                        plan.web_root,
-                        config=_FixtureBatchConfig(
-                            lanes=plan.fixture_lanes,
-                            workers=max(1, plan.workers - 1),
-                            ports=plan.ports,
-                            project=plan.project,
-                        ),
-                    )
+            outcomes.extend(
+                _run_fixture_lanes(
+                    plan.root,
+                    plan.node,
+                    plan.environment,
+                    plan.web_root,
+                    config=_FixtureBatchConfig(
+                        lanes=plan.fixture_lanes,
+                        workers=max(1, plan.workers - 1),
+                        ports=plan.ports,
+                        project=plan.project,
+                    ),
                 )
-            except BaseException:
-                _SPAWNED_PROCESSES.terminate_all()
-                raise
+            )
             primary_outcome = primary_future.result()
             _report_lane(primary_outcome)
             outcomes.append(primary_outcome)
+        except BaseException:
+            primary_cancel.set()
+            _SPAWNED_PROCESSES.terminate_all()
+            raise
+        finally:
+            _join_lanes(primary_exec)
         return outcomes
 
     if plan.run_primary:

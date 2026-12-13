@@ -30,11 +30,10 @@ const statusDotVariants = cva("inline-block shrink-0 rounded-full", {
 });
 
 interface StatusDotProps extends VariantProps<typeof statusDotVariants> {
-	readonly pulse?: boolean;
 	readonly className?: string | undefined;
 }
 
-function StatusDot({ size = "md", variant = "healthy", pulse: _pulse = false, className }: StatusDotProps) {
+function StatusDot({ size = "md", variant = "healthy", className }: StatusDotProps) {
 	return (
 		<span
 			data-slot="status-dot"

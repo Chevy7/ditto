@@ -431,23 +431,24 @@ function waitForCockpit(
 }
 
 describe("InstrumentHubPage overlays", () => {
-	it("sends exact Selection and technical identities to Factor Lab", () => {
+	it("sends instrument, observeDate, and technical snapshot identity to Factor Lab without legacy selectionRunId", () => {
 		render(
 			<InstrumentPageOverlays
 				active="send-research"
 				instrumentId="2001724"
+				observeDate="2026-06-05"
 				onAddWatchlist={() => undefined}
 				onClose={() => undefined}
-				selectionRunId="selection-run:sha256:selection"
 				technicalSnapshotId="technical-analysis:sha256:technical"
 			/>,
 		);
 
 		expect(screen.getByText("technical-analysis:sha256:technical")).toBeInTheDocument();
-		expect(screen.getByText("selection-run:sha256:selection")).toBeInTheDocument();
+		expect(screen.getByText("2026-06-05")).toBeInTheDocument();
 		const link = screen.getByRole("link", { name: "打开因子实验室" });
 		expect(link).toHaveAttribute("href", expect.stringContaining("/research/factors?"));
 		expect(link).toHaveAttribute("href", expect.stringContaining("instrumentId=2001724"));
+		expect(link).toHaveAttribute("href", expect.stringContaining("observeDate=2026-06-05"));
 		expect(link).toHaveAttribute(
 			"href",
 			expect.stringContaining("technicalSnapshotId=technical-analysis%3Asha256%3Atechnical"),
@@ -455,12 +456,9 @@ describe("InstrumentHubPage overlays", () => {
 	});
 
 	it("constrains the technical tab to the object-hub viewport so its evidence remains scrollable", () => {
-		render(
-			<InstrumentHubPage search={{ selectionRunId: `selection-run:sha256:${"1".repeat(64)}`, tab: "technical" }} />,
-			{
-				wrapper: createWrapper(),
-			},
-		);
+		render(<InstrumentHubPage search={{ observeDate: "2026-06-05", tab: "technical" }} />, {
+			wrapper: createWrapper(),
+		});
 		expect(screen.getByRole("tabpanel", { name: "技术证据" })).toHaveClass("h-full", "min-h-0", "overflow-hidden");
 	});
 

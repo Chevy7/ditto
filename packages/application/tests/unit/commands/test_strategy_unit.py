@@ -20,6 +20,7 @@ from ditto_application.exceptions import AppCommandError
 from ditto_application.mutation_idempotency import (
     build_mutation_idempotency,
     canonical_resource_id,
+    mutation_event_id,
 )
 from ditto_platform.foundation import SQLitePool
 from ditto_strategy.alpha.seeds import SEED_STRATEGY_SPECS
@@ -165,3 +166,56 @@ class TestCreateUpdatePublishStrategyHandlers:
                 )
             )
         assert exc_info.value.details["code"] == "STRATEGY_REVISION_CONFLICT"
+
+    @pytest.mark.parametrize("corrupt_json", ["[]", "{broken"])
+    def test_corrupt_receipt_fails_closed_with_idempotency_receipt_invalid(
+        self, tmp_path: Path, corrupt_json: str
+    ) -> None:
+        pool = SQLitePool(str(tmp_path / "corrupt_receipt.db"))
+        writer = SQLiteStrategySpecWriter(pool)
+        writer.init_schema()
+        catalog = StrategyCatalogService(
+            reader=SQLiteStrategySpecReader(pool),
+            writer=writer,
+        )
+        spec_json = _valid_spec_json()
+        resource_id = canonical_resource_id("strategy", {"strategy_id": "strat-bad"})
+        idem = build_mutation_idempotency(
+            operation_id="strategies_create_strategy",
+            resource_id=resource_id,
+            raw_key="corrupt",
+            request_payload={"strategy_id": "strat-bad", "spec_json": spec_json},
+        )
+        conn = pool.get_connection()
+        conn.execute(
+            """
+            INSERT INTO strategy_mutation_receipt (
+                event_id, strategy_id, operation_id, request_hash,
+                version, receipt_json, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                mutation_event_id(idem),
+                "strat-bad",
+                idem.operation_id,
+                idem.request_hash,
+                1,
+                corrupt_json,
+                "2026-06-05T00:00:00Z",
+            ),
+        )
+        pool.commit()
+
+        create = CreateStrategyHandler(catalog)
+        with pytest.raises(AppCommandError) as exc_info:
+            create.handle(
+                CreateStrategyCommand(
+                    strategy_id="strat-bad",
+                    name="Bad Receipt",
+                    spec_json=spec_json,
+                    idempotency=idem,
+                )
+            )
+        assert exc_info.value.details["code"] == "IDEMPOTENCY_RECEIPT_INVALID"
+        pool.close_all()

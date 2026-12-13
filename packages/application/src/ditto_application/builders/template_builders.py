@@ -6,11 +6,8 @@ from dataclasses import replace
 
 from ditto_strategy.alpha.builtins.filtering import (
     RiskLockFilter,
-    TrailingStopStage,
     TrendFilterStage,
 )
-from ditto_strategy.alpha.builtins.regime_allocation import RegimeAwareAllocationStage
-from ditto_strategy.alpha.builtins.regime_scoring import RegimeScoringStep
 from ditto_strategy.alpha.builtins.scoring import (
     FactorScoreColumnBinding,
     ScoringMethod,
@@ -24,17 +21,13 @@ from ditto_strategy.alpha.specs import StrategySpec
 
 from ditto_application.builders._portfolio_stage_builder import build_portfolio_stages
 from ditto_application.builders._spec_deserializer import (
-    deserialize_regime_config,
     read_bool,
     read_float,
     read_int,
     read_optional_str,
     read_str_value,
 )
-from ditto_application.builders.deserialization import (
-    _DEFAULT_TOP_K,
-    _DEFAULT_TRAILING_STOP_PCT,
-)
+from ditto_application.builders.deserialization import _DEFAULT_TOP_K
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.strategy_spec_deserialization import resolve_rebalance_frequency
 
@@ -108,6 +101,41 @@ def _normalize_runtime_spec(spec: StrategySpec) -> StrategySpec:
     return replace(spec, scorer=scorer, params=params)
 
 
+def _assemble_alpha_stages(
+    *,
+    signal_column: str,
+    scoring_method: ScoringMethod,
+    scoring_ascending: bool,
+    top_k: int,
+    factor_bindings: tuple[FactorScoreColumnBinding, ...],
+    evidence_sink: SelectionEvidenceSink | None,
+    trend_threshold: float | None = None,
+) -> list[DecisionStage]:
+    stages: list[DecisionStage] = [SignalStage(source_column=signal_column)]
+    if trend_threshold is not None:
+        stages.append(
+            TrendFilterStage(
+                threshold=trend_threshold,
+                direction="long",
+                signal_column=signal_column,
+                evidence_sink=evidence_sink,
+            )
+        )
+    stages.extend(
+        (
+            ScoringStage(
+                method=scoring_method,
+                ascending=scoring_ascending,
+                factor_bindings=factor_bindings,
+                evidence_sink=evidence_sink,
+            ),
+            RiskLockFilter(evidence_sink=evidence_sink),
+            SelectionStage(top_k=top_k, evidence_sink=evidence_sink),
+        )
+    )
+    return stages
+
+
 def build_alpha_stages(
     spec: StrategySpec,
     *,
@@ -118,123 +146,66 @@ def build_alpha_stages(
     runtime_spec = _normalize_runtime_spec(spec)
     params = runtime_spec.params
     signal_column = read_optional_str(params.get("signal_column")) or "signal_value"
-    regime_config = deserialize_regime_config(params.get("regime_config"))
 
     if runtime_spec.template == "etf_rotation":
-        top_k = resolve_top_k(runtime_spec, default=_DEFAULT_TOP_K)
-        scoring_method = resolve_scoring_method(runtime_spec, default="rank")
-        scoring_ascending = read_bool(
-            params.get("scoring_ascending", True),
-            field_name="params.scoring_ascending",
-        )
-        stages: list[DecisionStage] = [
-            SignalStage(source_column=signal_column),
-            ScoringStage(
-                method=scoring_method,
-                ascending=scoring_ascending,
-                factor_bindings=factor_bindings,
-                evidence_sink=evidence_sink,
+        return _assemble_alpha_stages(
+            signal_column=signal_column,
+            scoring_method=resolve_scoring_method(runtime_spec, default="rank"),
+            scoring_ascending=read_bool(
+                params.get("scoring_ascending", True),
+                field_name="params.scoring_ascending",
             ),
-            RiskLockFilter(evidence_sink=evidence_sink),
-            SelectionStage(top_k=top_k, evidence_sink=evidence_sink),
-        ]
-        if regime_config is not None:
-            stages.append(RegimeScoringStep(regime_config))
-            stages.append(RegimeAwareAllocationStage())
-        return stages
+            top_k=resolve_top_k(runtime_spec, default=_DEFAULT_TOP_K),
+            factor_bindings=factor_bindings,
+            evidence_sink=evidence_sink,
+        )
 
     if runtime_spec.template == "etf_trend_swing":
-        trend_threshold = read_float(
-            params.get("trend_threshold", 0.0),
-            field_name="params.trend_threshold",
-        )
-        trailing_stop_pct = read_float(
-            params.get("trailing_stop_pct", _DEFAULT_TRAILING_STOP_PCT),
-            field_name="params.trailing_stop_pct",
-        )
-        max_positions = read_int(
-            params.get(
-                "max_positions",
-                resolve_top_k(runtime_spec, default=_DEFAULT_TOP_K),
+        return _assemble_alpha_stages(
+            signal_column=signal_column,
+            scoring_method=resolve_scoring_method(runtime_spec, default="rank"),
+            scoring_ascending=read_bool(
+                params.get("scoring_ascending", True),
+                field_name="params.scoring_ascending",
             ),
-            field_name="params.max_positions",
-        )
-        scoring_method = resolve_scoring_method(runtime_spec, default="rank")
-        scoring_ascending = read_bool(
-            params.get("scoring_ascending", True),
-            field_name="params.scoring_ascending",
-        )
-        stages = [
-            SignalStage(source_column=signal_column),
-            TrendFilterStage(
-                threshold=trend_threshold,
-                direction="long",
-                signal_column=signal_column,
-                evidence_sink=evidence_sink,
+            top_k=read_int(
+                params.get(
+                    "max_positions",
+                    resolve_top_k(runtime_spec, default=_DEFAULT_TOP_K),
+                ),
+                field_name="params.max_positions",
             ),
-            ScoringStage(
-                method=scoring_method,
-                ascending=scoring_ascending,
-                factor_bindings=factor_bindings,
-                evidence_sink=evidence_sink,
+            factor_bindings=factor_bindings,
+            evidence_sink=evidence_sink,
+            trend_threshold=read_float(
+                params.get("trend_threshold", 0.0),
+                field_name="params.trend_threshold",
             ),
-            RiskLockFilter(evidence_sink=evidence_sink),
-            SelectionStage(top_k=max_positions, evidence_sink=evidence_sink),
-        ]
-        if regime_config is not None:
-            stages.append(RegimeScoringStep(regime_config))
-            stages.append(RegimeAwareAllocationStage())
-        if trailing_stop_pct > 0:
-            stages.append(TrailingStopStage(trailing_stop_pct=trailing_stop_pct))
-        return stages
+        )
 
     if runtime_spec.template == "stock_selection":
-        top_k = resolve_top_k(runtime_spec, default=_DEFAULT_TOP_K)
-        trend_threshold = read_float(
-            params.get("trend_threshold", 0.0),
-            field_name="params.trend_threshold",
+        return _assemble_alpha_stages(
+            signal_column="signal_value",
+            scoring_method=resolve_scoring_method(runtime_spec, default="rank"),
+            scoring_ascending=False,
+            top_k=resolve_top_k(runtime_spec, default=_DEFAULT_TOP_K),
+            factor_bindings=factor_bindings,
+            evidence_sink=evidence_sink,
+            trend_threshold=read_float(
+                params.get("trend_threshold", 0.0),
+                field_name="params.trend_threshold",
+            ),
         )
-        scoring_method = resolve_scoring_method(runtime_spec, default="rank")
-        stages = [
-            SignalStage(source_column="signal_value"),
-            TrendFilterStage(
-                threshold=trend_threshold,
-                direction="long",
-                signal_column="signal_value",
-                evidence_sink=evidence_sink,
-            ),
-            ScoringStage(
-                method=scoring_method,
-                ascending=False,
-                factor_bindings=factor_bindings,
-                evidence_sink=evidence_sink,
-            ),
-            RiskLockFilter(evidence_sink=evidence_sink),
-            SelectionStage(top_k=top_k, evidence_sink=evidence_sink),
-        ]
-        if regime_config is not None:
-            stages.append(RegimeScoringStep(regime_config))
-            stages.append(RegimeAwareAllocationStage())
-        return stages
 
     if runtime_spec.template == "stock_sector_rotation":
-        top_k = resolve_top_k(runtime_spec, default=_DEFAULT_TOP_K)
-        scoring_method = resolve_scoring_method(runtime_spec, default="rank")
-        stages = [
-            SignalStage(source_column=signal_column),
-            ScoringStage(
-                method=scoring_method,
-                ascending=False,
-                factor_bindings=factor_bindings,
-                evidence_sink=evidence_sink,
-            ),
-            RiskLockFilter(evidence_sink=evidence_sink),
-            SelectionStage(top_k=top_k, evidence_sink=evidence_sink),
-        ]
-        if regime_config is not None:
-            stages.append(RegimeScoringStep(regime_config))
-            stages.append(RegimeAwareAllocationStage())
-        return stages
+        return _assemble_alpha_stages(
+            signal_column=signal_column,
+            scoring_method=resolve_scoring_method(runtime_spec, default="rank"),
+            scoring_ascending=False,
+            top_k=resolve_top_k(runtime_spec, default=_DEFAULT_TOP_K),
+            factor_bindings=factor_bindings,
+            evidence_sink=evidence_sink,
+        )
 
     msg = f"不支持的策略模板: {runtime_spec.template}"
     raise AppBuilderError(msg)

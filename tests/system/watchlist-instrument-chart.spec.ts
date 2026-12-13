@@ -1,12 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoSeriousA11yBothThemes } from "./axe-helper";
-
-function requiredEnvironment(name: string): string {
-	const value = process.env[name]?.trim();
-	if (!value) throw new Error(`${name} is required`);
-	return value;
-}
+import { captureBrowserErrors, requiredEnvironment } from "./test-helpers";
 
 const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
 const apiOrigin = requiredEnvironment("DITTO_SYSTEM_API_ORIGIN");
@@ -21,15 +16,6 @@ const WATCH_ETF_NAME = "样本ETF观察";
 const DELISTED_ID = 3_000_121;
 const DELISTED_NAME = "已退市样本";
 const WATCHLIST_STORAGE_KEY = "ditto.market-watchlist.v1";
-
-function captureBrowserErrors(page: Page): string[] {
-	const errors: string[] = [];
-	page.on("pageerror", (error) => errors.push(error.message));
-	page.on("console", (message) => {
-		if (message.type() === "error") errors.push(message.text());
-	});
-	return errors;
-}
 
 async function openAddOverlay(page: Page): Promise<void> {
 	await page.goto(`${webOrigin}/markets/watchlist`);

@@ -1,26 +1,16 @@
 import { readFile } from "node:fs/promises";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { expectNoSeriousA11yBothThemes } from "./axe-helper";
-
-function requiredEnvironment(name: string): string {
-	const value = process.env[name]?.trim();
-	if (!value) throw new Error(`${name} is required`);
-	return value;
-}
+import { captureBrowserErrors, requiredEnvironment } from "./test-helpers";
 
 const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
-
-function captureBrowserErrors(page: Page): string[] {
-	const errors: string[] = [];
-	page.on("pageerror", (error) => errors.push(error.message));
-	page.on("console", (message) => {
-		if (message.type() === "error") errors.push(message.text());
-	});
-	return errors;
-}
+const TINY_PNG = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+	"base64",
+);
 
 test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 -> Signals -> 3-Account Ledger -> Review Cockpit -> Risk v2", () => {
-	test("1. Screener v2 daily changes, structured Next-Day Plan save, lossless conversion to Strategy Studio v3, 3-state governance, and Dark+Light a11y", async ({
+	test("1. Screener v2 daily changes, J/K+Space split chart, Next-Day Plan save with row preservation, Strategy Studio v3 conversion, 3-state governance, and Dark+Light a11y", async ({
 		page,
 	}) => {
 		const browserErrors = captureBrowserErrors(page);
@@ -30,10 +20,54 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByTestId("screener-v2-page")).toBeVisible();
 
 		// Anchor observation date to seeded D_END (2026-06-05) -> daily changes Added 688001.SH & Exited 600519.SH
-		await page.getByLabel("选股观察日").fill("2026-06-05");
+		const dateInput = page.getByLabel("选股观察日");
+		await dateInput.fill("2026-06-05");
+		await dateInput.blur();
 		await expect(page.getByTestId("screener-change-status")).toContainText(/新增|移出|变化/);
 		await expect(page.getByText("688001.SH").first()).toBeVisible();
 		await expect(page.getByText("600519.SH").first()).toBeVisible();
+
+		// Keyboard J/K navigation + Space split-screen quick K-line chart
+		const changesTable = page.getByRole("table", { name: "选股器每日新增与退出变化清单" });
+		const firstDataRow = changesTable.locator("tbody tr").first();
+		await firstDataRow.click();
+		await expect(changesTable.locator('tbody tr[data-selected="true"]')).toHaveCount(1);
+		const firstRowText = await changesTable.locator('tbody tr[data-selected="true"]').innerText();
+		await page.keyboard.press("j");
+		const secondRowText = await changesTable.locator('tbody tr[data-selected="true"]').innerText();
+		expect(secondRowText).not.toBe(firstRowText);
+		await page.keyboard.press("k");
+		await expect(changesTable.locator('tbody tr[data-selected="true"]')).toContainText(
+			firstRowText.split(/\s+/u)[0] ?? "",
+		);
+
+		// Open split-screen linked quick chart via Space, verify K-line cockpit renders, then close with Escape
+		await page.keyboard.press("Space");
+		const quickChart = page.locator("[aria-label*='联动 K 线快查']").first();
+		await expect(quickChart).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(quickChart).toHaveCount(0);
+
+		// Expand 688001.SH row via click + Enter -> open Next-Day Plan modal -> adopt filter rule -> save & verify preservation
+		const starRow = changesTable.locator("tbody tr", { hasText: "688001.SH" }).first();
+		await starRow.click();
+		await page.keyboard.press("Enter");
+		const expandedPanel = page.getByTestId("screener-expanded-100003");
+		await expect(expandedPanel).toBeVisible();
+
+		const planBtn = expandedPanel.locator("[data-testid^='screener-plan-btn-100003-']").first();
+		await planBtn.click();
+		const planModal = page.getByTestId("screener-next-day-plan-modal");
+		await expect(planModal).toBeVisible();
+		await planModal.getByTestId("screener-adopt-filter-rule").click();
+		await expect(planModal.getByTestId("screener-structured-condition")).toBeVisible();
+		await planModal.locator("#screener-plan-verify-text").fill("明早观察688001回踩FVG不破低点介入");
+		await planModal.getByTestId("screener-save-plan-submit").click();
+		await expect(planModal).toHaveCount(0);
+
+		// Original row selection & expanded state remain preserved after saving Next-Day Plan
+		await expect(expandedPanel).toBeVisible();
+		await expect(changesTable.locator('tbody tr[data-selected="true"]')).toContainText("688001.SH");
 
 		// Run live Screener v2 query over Lake v2
 		await page.getByTestId("screener-run-button").click();
@@ -81,7 +115,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		expect(browserErrors).toEqual([]);
 	});
 
-	test("2. Signals Workbench (1R server lot-size rounding, Manual fill & Veto) + Unified 3-Account Ledger (Model/Paper/Manual + tags + snapshot + CSV import + reversal)", async ({
+	test("2. Signals Workbench (1R server lot-size rounding, Manual fill & Veto) + Unified 3-Account Ledger (Model/Paper/Manual autocomplete + tags + light snapshot + CSV import + reversal)", async ({
 		page,
 	}) => {
 		const browserErrors = captureBrowserErrors(page);
@@ -113,7 +147,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByTestId("signals-feedback")).toContainText(/否决|Veto/);
 		await expectNoSeriousA11yBothThemes(page);
 
-		// Unified 3-Account Workbench: switch Model -> Paper (verify auto-follow card) -> Manual (manual-exec)
+		// Unified 3-Account Workbench: Paper (auto-follow card) -> Model -> Manual (manual-exec)
 		await page.goto(`${webOrigin}/portfolio/accounts?tab=paper&account_id=paper-review&session_id=paper-session-review`, {
 			waitUntil: "networkidle",
 		});
@@ -121,7 +155,6 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByTestId("paper-auto-follow-panel")).toBeVisible();
 		await expect(page.getByTestId("paper-auto-follow-toggle")).toBeVisible();
 
-		// Switch to Model tab (zero-reload) then Manual tab on manual-exec
 		await page.getByTestId("accounts-tab-model").click();
 		await expect(page.getByTestId("accounts-tab-model")).toHaveAttribute("aria-selected", "true");
 
@@ -130,7 +163,34 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		});
 		await expect(page.getByText("实盘演练手工账户")).toBeVisible();
 
-		// Verify CSV statement import panel parses & imports a real buy row cleanly
+		// Manual order entry via InstrumentAutocomplete + PA/ICT tag + local light PNG snapshot upload
+		await page.getByLabel("事件类型").selectOption("buy");
+		await page.getByLabel("交易日期").fill("2026-06-05");
+		await page.getByLabel("结算日期").fill("2026-06-05");
+		const instrumentInput = page.getByLabel("标的（代码 / 中文名 / 拼音）");
+		await instrumentInput.fill("600519");
+		const option = page.getByRole("option", { name: /600519/ }).first();
+		await expect(option).toBeVisible();
+		await option.click();
+		await page.getByLabel("数量").fill("100");
+		await page.getByLabel("价格").fill("12.00");
+		await page.getByLabel("费用").fill("5");
+		await page.getByLabel("计划入场价（1R）").fill("12.00");
+		await page.getByLabel("结构止损价（1R）").fill("11.00");
+		const fvgTagBtn = page.getByRole("button", { name: "ICT_FVG", exact: true });
+		await fvgTagBtn.click();
+		await expect(fvgTagBtn).toHaveAttribute("aria-pressed", "true");
+		await page.getByLabel("上传本地盘面快照").setInputFiles({
+			name: "fvg-setup.png",
+			mimeType: "image/png",
+			buffer: TINY_PNG,
+		});
+		await expect(page.locator("button[aria-label^='移除附件']")).toHaveCount(1);
+		await page.getByLabel("备注").fill("手动联想录单+标签+快照");
+		await page.getByRole("button", { name: "记入不可变流水" }).click();
+		await expect(page.getByText("手动联想录单+标签+快照").first()).toBeVisible();
+
+		// CSV statement import parses & imports a real buy row cleanly
 		const csvSection = page.getByRole("region", { name: "对账单流水导入" });
 		await expect(csvSection).toBeVisible();
 		await csvSection
@@ -143,11 +203,22 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await csvSection.getByRole("button", { name: /确认入账/ }).click();
 		await expect(page.getByText("CSV导入验收").first()).toBeVisible();
 
+		// Reversal preview (reversals:preview) + durable reversal on the manual autocomplete event
+		const targetArticle = page.locator("article", { hasText: "手动联想录单+标签+快照" }).first();
+		await targetArticle.locator("button[aria-label^='冲正 ']").click();
+		const preview = page.getByTestId("manual-reversal-preview");
+		await expect(preview).toBeVisible();
+		await expect(preview).toContainText("冲正前后现金对比");
+		await page.getByLabel("冲正原因").fill("演练核验冲正");
+		await page.getByRole("button", { name: "确认追加冲正" }).click();
+		await expect(page.getByText("冲正事件已追加；原记录仍可审计")).toBeVisible();
+		await expect(page.getByText("演练核验冲正").first()).toBeVisible();
+
 		await expectNoSeriousA11yBothThemes(page);
 		expect(browserErrors).toEqual([]);
 	});
 
-	test("3. Review Cockpit (240,000 + 10,000 - 2,000 = 248,000 identity, 4-leg waterfall click, Brinson, calendar heatmap, deviation-first plans, Trade Replay + Bar Replay, 1R tags, MD/CSV/PNG export) & Risk v2", async ({
+	test("3. Review Cockpit (240,000 + 10,000 - 2,000 = 248,000 identity, 4-leg waterfall click-filter, Brinson, 1R tag matrix, calendar heatmap, deviation-first plans, Trade Replay + Bar Replay stepping, MD/CSV/PNG export) & Risk v2", async ({
 		page,
 	}) => {
 		const browserErrors = captureBrowserErrors(page);
@@ -167,17 +238,31 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByTestId("review-cash-equation")).toContainText("240,000");
 		await expect(page.getByTestId("review-cash-equation")).toContainText("248,000");
 
-		// 4-leg Execution Alpha Waterfall + interactive leg click (filter & toggle clear) + Brinson attribution
+		// 4-leg Execution Alpha Waterfall + interactive leg click cross-filters trades table, then clears cleanly
 		const waterfall = page.getByTestId("execution-alpha-waterfall");
 		await expect(waterfall).toBeVisible();
 		await expect(page.getByTestId("execution-alpha-waterfall-reconcile")).toBeVisible();
+		const tradesSection = page.getByRole("region", { name: "周期逐笔交易复盘表" });
+		await expect(tradesSection).toContainText(/（[1-9]\d* 笔）/);
 		const vetoBar = page.getByTestId("execution-alpha-waterfall-bar-veto");
 		await vetoBar.click();
-		await vetoBar.click();
+		const clearFilterBtn = page.getByRole("button", { name: /当前按瀑布腿「veto」过滤/ });
+		await expect(clearFilterBtn).toBeVisible();
+		await clearFilterBtn.click();
+		await expect(clearFilterBtn).toHaveCount(0);
+		await expect(tradesSection).toContainText(/（[1-9]\d* 笔）/);
 
 		const brinson = page.getByTestId("brinson-attribution-chart");
 		await expect(brinson).toBeVisible();
 		await expect(page.getByTestId("brinson-attribution-chart-identity")).toBeVisible();
+
+		// PA/ICT/Wyckoff 1R Tag Expectancy Matrix renders exact seeded tags & R metrics
+		const tagSection = page.getByRole("region", { name: "PA/ICT/威科夫标签 1R 期望矩阵" });
+		await expect(tagSection).toBeVisible();
+		const tagTable = tagSection.getByRole("table", { name: "标签胜率与 1R 期望矩阵" });
+		await expect(tagTable).toContainText("ICT_FVG");
+		await expect(tagTable).toContainText("违纪_追高");
+		await expect(tagTable).toContainText("R");
 
 		// Monthly PnL & Discipline Calendar Heatmap day click
 		const calendar = page.getByTestId("monthly-pnl-calendar");
@@ -191,20 +276,37 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		const planItems = planSection.locator("[data-testid^='review-plan-']");
 		await expect(planItems.first()).toContainText("确认偏差");
 
-		// PA/ICT/Wyckoff Trade Replay Drawer + Bar Replay ([ / ] keyboard stepping without future leakage)
+		// PA/ICT/Wyckoff Trade Replay Drawer + Bar Replay ([ / ] step index verification without future leakage)
 		const firstReplayBtn = page.locator("[data-testid^='review-replay-btn-']").first();
 		await expect(firstReplayBtn).toBeVisible();
 		await firstReplayBtn.click();
 		const drawer = page.getByTestId("review-trade-replay-drawer");
 		await expect(drawer).toBeVisible();
+		await expect(page.getByTestId("review-replay-header-metrics")).toContainText("MAE");
+		await expect(page.getByTestId("review-replay-header-metrics")).toContainText("MFE");
 		await expect(page.getByTestId("review-replay-header-metrics")).toContainText("R");
+		const fvgToggle = drawer.getByLabel("ICT FVG");
+		await fvgToggle.check();
+		await expect(fvgToggle).toBeChecked();
+		await expect(drawer.locator("[aria-label*='交易 K 线回放']")).toBeVisible();
 
-		// Toggle Bar Replay -> proves future exit & final R are hidden -> step ] / [ -> close replay
-		await page.getByTestId("review-bar-replay-toggle").click();
-		await expect(page.getByTestId("review-bar-replay-toggle")).toContainText("推演中");
+		// Toggle Bar Replay -> proves future exit & final R are hidden -> step ] / [ and assert step index changes
+		const replayToggle = page.getByTestId("review-bar-replay-toggle");
+		await replayToggle.click();
+		await expect(replayToggle).toContainText("推演中");
 		await expect(page.getByTestId("review-replay-header-metrics")).toContainText("未来离场与终态 R 已隐匿");
+		const initialText = await replayToggle.innerText();
+		const initialMatch = initialText.match(/\((\d+)\/(\d+)\)/u);
+		expect(initialMatch).not.toBeNull();
+		const initialStep = Number(initialMatch![1]);
+		const totalSteps = Number(initialMatch![2]);
+		expect(totalSteps).toBeGreaterThan(initialStep);
+
 		await page.keyboard.press("]");
+		await expect(replayToggle).toContainText(`(${initialStep + 1}/${totalSteps})`);
 		await page.keyboard.press("[");
+		await expect(replayToggle).toContainText(`(${initialStep}/${totalSteps})`);
+
 		await drawer.getByRole("button", { name: "关闭回放" }).click();
 		await expect(drawer).toHaveCount(0);
 

@@ -1,12 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoSeriousA11yBothThemes } from "./axe-helper";
-
-function requiredEnvironment(name: string): string {
-	const value = process.env[name]?.trim();
-	if (!value) throw new Error(`${name} is required`);
-	return value;
-}
+import { captureBrowserErrors, requiredEnvironment } from "./test-helpers";
 
 const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
 const apiOrigin = requiredEnvironment("DITTO_SYSTEM_API_ORIGIN");
@@ -14,15 +9,6 @@ const API_HEADERS = { "X-Ditto-API-Contract-Version": "v1" };
 
 const RUN_A = "sys-fx-nav-001";
 const RUN_B = "sys-fx-nav-002";
-
-function captureBrowserErrors(page: Page): string[] {
-	const errors: string[] = [];
-	page.on("pageerror", (error) => errors.push(error.message));
-	page.on("console", (message) => {
-		if (message.type() === "error") errors.push(message.text());
-	});
-	return errors;
-}
 
 function screenDrawer(page: Page) {
 	return page.locator("[role='dialog'], [data-state='open']").filter({ hasText: "成交证据下钻" }).first();

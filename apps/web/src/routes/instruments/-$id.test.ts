@@ -21,7 +21,6 @@ describe("parseInstrumentSearch", () => {
 	it("既有 tab 与回测下钻参数不受影响", () => {
 		const search = parseInstrumentSearch({
 			tab: "technical",
-			selectionRunId: "run-1",
 			focusDate: "2026-03-09",
 			drillRunId: "bt-1",
 			drillAsOf: "2026-03-27",
@@ -31,15 +30,13 @@ describe("parseInstrumentSearch", () => {
 		expect(search).toMatchObject({
 			drill: { date: "2026-03-09", runId: "bt-1", asOf: "2026-03-27", direction: "sell" },
 			observeDate: "2026-03-10",
-			selectionRunId: "run-1",
 			tab: "technical",
 		});
 	});
 
-	it("serializeInstrumentSearch preserves nested backtest drill, selectionRunId, and observeDate across tab switches", () => {
+	it("serializeInstrumentSearch preserves nested backtest drill and observeDate across tab switches", () => {
 		const parsed = parseInstrumentSearch({
 			tab: "chart",
-			selectionRunId: "run-42",
 			focusDate: "2026-03-09",
 			drillRunId: "bt-99",
 			drillAsOf: "2026-03-27",
@@ -49,7 +46,6 @@ describe("parseInstrumentSearch", () => {
 		const nextUrlParams = serializeInstrumentSearch(parsed, "fundamentals");
 		expect(nextUrlParams).toEqual({
 			tab: "fundamentals",
-			selectionRunId: "run-42",
 			observeDate: "2026-03-10",
 			focusDate: "2026-03-09",
 			drillRunId: "bt-99",
@@ -59,7 +55,6 @@ describe("parseInstrumentSearch", () => {
 		// Round-tripping back through parseInstrumentSearch preserves full drill object
 		expect(parseInstrumentSearch(nextUrlParams)).toMatchObject({
 			tab: "fundamentals",
-			selectionRunId: "run-42",
 			observeDate: "2026-03-10",
 			drill: { date: "2026-03-09", runId: "bt-99", asOf: "2026-03-27", direction: "buy" },
 		});

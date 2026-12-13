@@ -14,6 +14,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
+
+type StrategyCatalogState = Literal["draft", "published", "archived"]
 
 
 class ArtifactKind(StrEnum):
@@ -153,11 +156,46 @@ class StrategyArtifactRecord:
     created_at: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class StrategyActivePointerRecord:
+    """Lightweight active pointer for one strategy_id."""
+
+    strategy_id: str
+    active_version: int
+    pointer_revision: int
+    updated_at: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class StrategyActiveSnapshot:
+    """Atomic snapshot pairing an active pointer with its published spec payload."""
+
+    pointer: StrategyActivePointerRecord
+    record: StrategySpecRecord
+
+
+@dataclass(frozen=True, slots=True)
+class StrategyMutationReceipt:
+    """Durable idempotency receipt bound to one strategy mutation."""
+
+    event_id: str
+    strategy_id: str
+    operation_id: str
+    request_hash: str
+    version: int
+    receipt: dict[str, object]
+    created_at: str
+
+
 __all__ = [
     "ArtifactKind",
     "MarketState",
     "Signal",
     "SignalType",
+    "StrategyActivePointerRecord",
+    "StrategyActiveSnapshot",
     "StrategyArtifactRecord",
+    "StrategyCatalogState",
+    "StrategyMutationReceipt",
     "StrategySpecRecord",
 ]

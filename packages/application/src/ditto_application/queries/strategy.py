@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from ditto_strategy.contracts import StrategyCatalogReader
+from ditto_strategy.contracts import (
+    StrategyCatalogDetailReader,
+    StrategyCatalogReader,
+)
 from ditto_strategy.errors import StrategySpecError
 from ditto_strategy.models import StrategySpecRecord
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
-    StrategyCatalogService,
-)
 
 from ditto_application.contracts import (
     StrategyActiveInfo,
@@ -23,6 +23,7 @@ from ditto_application.strategy_spec_deserialization import (
     canonical_spec_hash_for_record,
     canonical_spec_payload_for_record,
     diff_canonical_payloads,
+    matches_spec_hash_for_record,
 )
 
 __all__ = ["StrategyQueryFacade"]
@@ -75,7 +76,9 @@ class StrategyQueryFacade:
                     "version": version,
                 },
             ) from exc
-        if record.spec_hash and canonical_hash != record.spec_hash:
+        if record.spec_hash and not matches_spec_hash_for_record(
+            record, record.spec_hash
+        ):
             raise AppQueryError(
                 f"Immutable strategy version hash mismatch: {strategy_id} v{version}",
                 details={
@@ -126,7 +129,10 @@ class StrategyQueryFacade:
         base = self._service.get_spec(strategy_id, version)
         if base is None:
             return None
-        base_hash = base.spec_hash
+        try:
+            base_hash = canonical_spec_hash_for_record(base)
+        except (AppBuilderError, StrategySpecError, ValueError):
+            base_hash = base.spec_hash
         candidate_record = StrategySpecRecord(
             strategy_id=strategy_id,
             name="",
@@ -179,7 +185,7 @@ class StrategyQueryFacade:
         if parent is None:
             return None
         base_hash = parent.spec_hash
-        if target_hash == base_hash:
+        if target_hash and base_hash and target_hash == base_hash:
             return StrategyVersionDiffInfo(
                 strategy_id=strategy_id,
                 version=version,
@@ -215,20 +221,23 @@ class StrategyQueryFacade:
 
     def get_active(self, strategy_id: str) -> StrategyActiveInfo | None:
         """返回 active pointer + published payload；无 pointer/payload 返回 None."""
+        if isinstance(self._service, StrategyCatalogDetailReader):
+            snapshot = self._service.get_active_snapshot(strategy_id)
+            if snapshot is None:
+                return None
+            return StrategyActiveInfo(
+                strategy_id=strategy_id,
+                active_version=snapshot.pointer.active_version,
+                pointer_revision=snapshot.pointer.pointer_revision,
+                spec=to_spec_info(snapshot.record, status="active"),
+            )
         record = self._service.get_active_published(strategy_id)
         if record is None:
             return None
-        pointer_revision = 1
-        active_version = record.version
-        if isinstance(self._service, StrategyCatalogService):
-            pointer = self._service.get_active_pointer(strategy_id)
-            if pointer is not None:
-                active_version = pointer.active_version
-                pointer_revision = pointer.pointer_revision
         return StrategyActiveInfo(
             strategy_id=strategy_id,
-            active_version=active_version,
-            pointer_revision=pointer_revision,
+            active_version=record.version,
+            pointer_revision=1,
             spec=to_spec_info(record, status="active"),
         )
 
@@ -236,13 +245,8 @@ class StrategyQueryFacade:
         return to_spec_info(record, status=self._resolve_status(record))
 
     def _resolve_status(self, record: StrategySpecRecord) -> str:
-        if isinstance(self._service, StrategyCatalogService):
+        if isinstance(self._service, StrategyCatalogDetailReader):
             state = self._service.get_version_state(record.strategy_id, record.version)
             if state is not None:
-                return state
-        get_state = getattr(self._service, "get_version_state", None)
-        if callable(get_state):
-            state = get_state(record.strategy_id, record.version)
-            if isinstance(state, str):
                 return state
         return "draft"

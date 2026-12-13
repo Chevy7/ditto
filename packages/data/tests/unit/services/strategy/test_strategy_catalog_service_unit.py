@@ -168,16 +168,13 @@ class TestStrategyCatalogService:
         assert result == versions
         reader.list_versions.assert_called_once_with("s1")
 
-    def test_get_active_published_resolves_pointer_to_payload(
+    def test_get_active_published_resolves_atomic_snapshot_to_payload(
         self, mocker: MockerFixture
     ) -> None:
-        """get_active_published resolves active pointer to spec payload."""
+        """get_active_published resolves atomic active snapshot to spec payload."""
         spec = _make_spec(version=2)
         reader = mocker.Mock()
-        reader.get_spec = mocker.Mock(return_value=spec)
-        reader.get_active_pointer = mocker.Mock(
-            return_value=mocker.Mock(active_version=2)
-        )
+        reader.get_active_snapshot = mocker.Mock(return_value=mocker.Mock(record=spec))
         service = StrategyCatalogService(
             reader=reader,
             writer=mocker.Mock(),
@@ -186,21 +183,21 @@ class TestStrategyCatalogService:
         result = service.get_active_published("strat.momentum_20d")
 
         assert result is spec
-        reader.get_active_pointer.assert_called_once_with("strat.momentum_20d")
-        reader.get_spec.assert_called_once_with("strat.momentum_20d", 2)
+        reader.get_active_snapshot.assert_called_once_with("strat.momentum_20d")
 
     def test_get_active_published_returns_none_when_no_pointer(
         self, mocker: MockerFixture
     ) -> None:
-        """get_active_published returns None when no active pointer exists."""
+        """get_active_published returns None when no active snapshot exists."""
         reader = mocker.Mock()
-        reader.get_active_pointer = mocker.Mock(return_value=None)
+        reader.get_active_snapshot = mocker.Mock(return_value=None)
         service = StrategyCatalogService(
             reader=reader,
             writer=mocker.Mock(),
         )
 
         assert service.get_active_published("strat.x") is None
+        reader.get_active_snapshot.assert_called_once_with("strat.x")
 
     def test_get_version_state_returns_state_string(
         self, mocker: MockerFixture

@@ -5,6 +5,7 @@ from __future__ import annotations
 from ditto_kernel.exceptions import DittoError
 
 __all__ = [
+    "CorruptMutationReceiptError",
     "PipelineExecutionError",
     "SignalGenerationError",
     "StrategyError",
@@ -40,3 +41,7 @@ class PipelineExecutionError(StrategyError):
 
 class TemplateNotFoundError(StrategyError):
     """策略模板不存在."""
+
+
+class CorruptMutationReceiptError(StrategyError):
+    """持久化的策略变更幂等收据损坏或格式无效."""

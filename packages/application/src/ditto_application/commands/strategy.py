@@ -7,13 +7,9 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import cast
 
-from ditto_strategy.models import StrategySpecRecord
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
-    StrategyCatalogService,
-)
-from ditto_strategy.storage.sqlite.strategy_spec_store import (
-    StrategyMutationReceipt,
-)
+from ditto_strategy.contracts import StrategyCatalogRepository
+from ditto_strategy.errors import CorruptMutationReceiptError
+from ditto_strategy.models import StrategyMutationReceipt, StrategySpecRecord
 
 from ditto_application.contracts import StrategySpecInfo, to_spec_info
 from ditto_application.exceptions import AppCommandError
@@ -34,8 +30,6 @@ __all__ = [
     "UpdateStrategyHandler",
 ]
 
-_COMMAND_ACTOR = "command"
-
 
 def _utc_now_iso() -> str:
     """Return a timezone-aware UTC ISO-8601 timestamp."""
@@ -51,8 +45,6 @@ class CreateStrategyCommand:
     spec_json: dict[str, object]
     tags: tuple[str, ...] = ()
     idempotency: MutationIdempotency | None = None
-    actor: str = _COMMAND_ACTOR
-    reason: str = "create strategy draft"
 
 
 @dataclass(frozen=True)
@@ -65,8 +57,6 @@ class UpdateStrategyCommand:
     version: int | None = None
     tags: tuple[str, ...] = ()
     idempotency: MutationIdempotency | None = None
-    actor: str = _COMMAND_ACTOR
-    reason: str = "update strategy draft"
 
 
 @dataclass(frozen=True)
@@ -132,14 +122,23 @@ def _spec_info_from_receipt(value: dict[str, object]) -> StrategySpecInfo:
 
 
 def _replay_spec(
-    catalog: StrategyCatalogService,
+    catalog: StrategyCatalogRepository,
     identity: MutationIdempotency | None,
     *,
     strategy_id: str,
 ) -> StrategySpecInfo | None:
     if identity is None:
         return None
-    stored = catalog.get_mutation_receipt(mutation_event_id(identity))
+    try:
+        stored = catalog.get_mutation_receipt(mutation_event_id(identity))
+    except CorruptMutationReceiptError as exc:
+        raise AppCommandError(
+            "durable strategy receipt is invalid",
+            details={
+                "code": "IDEMPOTENCY_RECEIPT_INVALID",
+                "reason": "idempotency_receipt_invalid",
+            },
+        ) from exc
     if stored is None:
         return None
     if (
@@ -167,7 +166,7 @@ def _replay_spec(
 class CreateStrategyHandler:
     """创建策略 Spec — 写入 draft 版本（append-only）."""
 
-    def __init__(self, catalog_service: StrategyCatalogService) -> None:
+    def __init__(self, catalog_service: StrategyCatalogRepository) -> None:
         self._catalog = catalog_service
 
     def handle(self, command: CreateStrategyCommand) -> StrategySpecInfo:
@@ -226,7 +225,7 @@ class CreateStrategyHandler:
 class UpdateStrategyHandler:
     """更新策略 Spec — append-only 派生新 draft 版本."""
 
-    def __init__(self, catalog_service: StrategyCatalogService) -> None:
+    def __init__(self, catalog_service: StrategyCatalogRepository) -> None:
         self._catalog = catalog_service
 
     def handle(self, command: UpdateStrategyCommand) -> StrategySpecInfo:
@@ -314,7 +313,7 @@ class UpdateStrategyHandler:
 class PublishStrategyHandler:
     """发布/激活策略 Spec — 标记版本为 published 并更新 active pointer（幂等）."""
 
-    def __init__(self, catalog_service: StrategyCatalogService) -> None:
+    def __init__(self, catalog_service: StrategyCatalogRepository) -> None:
         self._catalog = catalog_service
 
     def handle(self, command: PublishStrategyCommand) -> bool:

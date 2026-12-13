@@ -9,6 +9,7 @@ from ditto_strategy.alpha.parameters import EffectiveParameter, legacy_parameter
 from ditto_strategy.alpha.spec_codec import (
     canonical_spec_hash,
     canonical_spec_payload,
+    matches_canonical_spec_hash,
 )
 from ditto_strategy.alpha.specs import ParamConstraint, StrategySpec
 from ditto_strategy.models import StrategySpecRecord
@@ -60,6 +61,7 @@ __all__ = [
     "deserialize_strategy_spec",
     "diff_canonical_payloads",
     "inject_template_constraints",
+    "matches_spec_hash_for_record",
     "ordinary_rebalance_frequency",
     "resolve_rebalance_frequency",
 ]
@@ -283,6 +285,14 @@ def canonical_spec_payload_for_record(record: StrategySpecRecord) -> dict[str, o
 def canonical_spec_hash_for_record(record: StrategySpecRecord) -> str:
     """Return the canonical SHA-256 hash for a persisted catalog record."""
     return canonical_spec_hash(deserialize_strategy_spec(record))
+
+
+def matches_spec_hash_for_record(
+    record: StrategySpecRecord,
+    stored_hash: str,
+) -> bool:
+    """Return True if ``stored_hash`` matches current or pre-3C canonical digest."""
+    return matches_canonical_spec_hash(deserialize_strategy_spec(record), stored_hash)
 
 
 def default_required_datasets_for_template(template: str) -> tuple[str, ...]:

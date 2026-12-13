@@ -1,15 +1,16 @@
 import { expect, test } from "@playwright/test";
 import { expectNoSeriousA11yBothThemes } from "./axe-helper";
 import { isEmptyMarketDiagnostic } from "./empty-market";
+import { captureBrowserErrors, requiredEnvironment } from "./test-helpers";
 
-const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
+const apiOrigin = requiredEnvironment("DITTO_SYSTEM_API_ORIGIN");
 const contractHeaders = { "X-Ditto-API-Contract-Version": "v1" } as const;
+const LEDGER_CHECK_AS_OF = "2099-12-31";
 
 test("a clean API restart recovers the isolated manual and paper state", async ({
 	page,
 	request,
 }) => {
-	if (!apiOrigin) throw new Error("DITTO_SYSTEM_API_ORIGIN is required");
 	const status = await request.get(`${apiOrigin}/api/v1/status`, {
 		headers: contractHeaders,
 	});
@@ -19,9 +20,8 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 		api_contract_version: "v1",
 	});
 
-	const shanghaiToday = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 	const manual = await request.get(
-		`${apiOrigin}/api/v1/manual/accounts/system-manual/ledger?as_of=${shanghaiToday}`,
+		`${apiOrigin}/api/v1/manual/accounts/system-manual/ledger?as_of=${LEDGER_CHECK_AS_OF}`,
 		{ headers: contractHeaders },
 	);
 	expect(manual.status()).toBe(200);
@@ -58,12 +58,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 		},
 	});
 
-	const browserErrors: string[] = [];
-	page.on("pageerror", (error) => browserErrors.push(error.message));
-	page.on("console", (message) => {
-		if (message.type() === "error" && !isEmptyMarketDiagnostic(message))
-			browserErrors.push(message.text());
-	});
+	const browserErrors = captureBrowserErrors(page, isEmptyMarketDiagnostic);
 	const todayResponse = page.waitForResponse((response) =>
 		response.url().includes("/api/v1/today/summary"),
 	);
