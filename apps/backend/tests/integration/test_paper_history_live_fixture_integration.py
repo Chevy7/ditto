@@ -9,6 +9,9 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from apps.backend.tests.fixtures.published_valuation_fixture import (
+    publish_fixture_prices,
+)
 from ditto_application.commands.paper_account import (
     CreatePaperAccountCommand,
     CreatePaperAccountHandler,
@@ -38,7 +41,6 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
     ledger_hash,
 )
-from scripts.evidence.published_valuation_fixture import publish_fixture_prices
 
 ACCOUNT_ID = "live-paper-history"
 OTHER_ACCOUNT_ID = "live-paper-history-other"

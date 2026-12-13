@@ -9,6 +9,9 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from apps.backend.tests.fixtures.published_valuation_fixture import (
+    publish_fixture_prices,
+)
 from ditto_application.commands.account_ledger import (
     CreateAccountCommand,
     CreateAccountHandler,
@@ -30,7 +33,6 @@ from ditto_portfolio.account_ledger import (
     FlowPosition,
     ledger_hash,
 )
-from scripts.evidence.published_valuation_fixture import publish_fixture_prices
 
 ACCOUNT_ID = "live-manual-history"
 INSTRUMENT = 600519

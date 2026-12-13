@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
@@ -201,7 +202,9 @@ def main() -> int:
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    print(json.dumps(report, default=str, ensure_ascii=False, indent=2))
+    sys.stdout.write(
+        json.dumps(report, default=str, ensure_ascii=False, indent=2) + "\n"
+    )
     return 0 if report["five_day_on_time"] is True else 1
 
 

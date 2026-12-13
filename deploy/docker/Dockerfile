@@ -22,10 +22,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --all-packages --no-install-workspace --python /usr/local/bin/python
 COPY packages/ ./packages/
 COPY apps/backend/ ./apps/backend/
-# Keep --locked without --offline here: stage 1 (--no-install-workspace) does not
-# populate PEP 517 build-backend deps (`wheel`) into /root/.cache/uv on cold runners.
+# Workspace packages use Astral's native in-process `uv_build` backend, so stage 2
+# builds all 12 non-editable wheels fully offline with zero setuptools/wheel bootstrap.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --all-packages --no-editable --python /usr/local/bin/python \
+    uv sync --locked --no-dev --all-packages --no-editable --offline --python /usr/local/bin/python \
     && mkdir -p /runtime/var/lib/ditto/state /runtime/var/cache/ditto /runtime/var/log/ditto \
     && chown -R 65532:65532 /runtime/var \
     && rm -rf /usr/local/lib/python3.13/ensurepip \

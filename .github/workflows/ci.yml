@@ -165,8 +165,8 @@ jobs:
         run: |-
           shopt -s nullglob
           shards=(build/test-shards/shard-*.json)
-          if [ "${#shards[@]}" -ne 10 ]; then
-            echo "CI fail-closed: expected 10 shard manifests, found ${#shards[@]}" >&2
+          if [ "${#shards[@]}" -ne 6 ]; then
+            echo "CI fail-closed: expected 6 shard manifests, found ${#shards[@]}" >&2
             exit 1
           fi
           test -f build/marker-dump/markers.json || {
@@ -178,7 +178,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |-
-          task backend-coverage-combine -- --count 10 --skip-capacity --commit "$GITHUB_SHA"
+          task backend-coverage-combine -- --count 6 --skip-capacity --commit "$GITHUB_SHA"
           if [ "$EVENT_NAME" = "pull_request" ]; then
             if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
               patch_base="$(git rev-parse HEAD^1)"
@@ -336,7 +336,7 @@ jobs:
         with:
           workspace: python
       - name: Run isolated shard
-        run: task backend-test-shard -- --index ${{ matrix.index }} --count 10 --commit "$GITHUB_SHA"
+        run: task backend-test-shard -- --index ${{ matrix.index }} --count 6 --commit "$GITHUB_SHA"
       - name: Preserve shard coverage and inventory
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -350,8 +350,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        index: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-      max-parallel: 10
+        index: [0, 1, 2, 3, 4, 5]
+      max-parallel: 6
     env:
       OMP_NUM_THREADS: '1'
       OPENBLAS_NUM_THREADS: '1'

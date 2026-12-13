@@ -10,6 +10,9 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from apps.backend.tests.fixtures.published_valuation_fixture import (
+    publish_fixture_prices,
+)
 from ditto_application.commands.paper_account import (
     CreatePaperAccountCommand,
     CreatePaperAccountHandler,
@@ -50,7 +53,6 @@ from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactReader,
     SQLiteStrategyArtifactWriter,
 )
-from scripts.evidence.published_valuation_fixture import publish_fixture_prices
 
 STRATEGY_ID = "live-history-comparison"
 PAPER_ACCOUNT = "live-cmp-paper"

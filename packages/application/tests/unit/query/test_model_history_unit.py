@@ -14,7 +14,9 @@ from ditto_application.queries.model_history import (
 from ditto_application.signal_package_contract import compute_signal_package_checksum
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from scripts.evidence.valuation_reader_fixture import valuation_service
+from packages.application.tests._fixtures.valuation_reader_fixture import (
+    valuation_service,
+)
 
 _D = Decimal
 _STRATEGY_ID = "strategy-model-history"

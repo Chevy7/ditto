@@ -34,7 +34,9 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
 )
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from scripts.evidence.valuation_reader_fixture import valuation_service
+from packages.application.tests._fixtures.valuation_reader_fixture import (
+    valuation_service,
+)
 
 _AS_OF = "2026-08-31"
 _NOW = datetime(2026, 8, 31, 8, 0, tzinfo=UTC)

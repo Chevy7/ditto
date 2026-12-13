@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import runpy
 import tempfile
-from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -13,6 +11,7 @@ from typing import cast
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from apps.backend.tests.fixtures.portfolio_comparison_live_fixture import seed
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.portfolio_comparison import (
     GetPortfolioComparisonQuery,
@@ -34,13 +33,6 @@ def test_portfolio_comparison_live_fixture_uses_production_read_paths(
     monkeypatch: pytest.MonkeyPatch,
     late_field: str,
 ) -> None:
-    repository_root = Path(__file__).parents[4]
-    namespace = runpy.run_path(
-        str(repository_root / "scripts/evidence/portfolio_comparison_live_fixture.py"),
-        run_name="portfolio_comparison_live_fixture_evidence",
-    )
-    seed = cast("Callable[[Path], dict[str, object]]", namespace["seed"])
-
     with tempfile.TemporaryDirectory(prefix="ditto-cmp-live-") as temporary_directory:
         root = Path(temporary_directory)
         evidence = seed(root)

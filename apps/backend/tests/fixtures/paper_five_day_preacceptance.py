@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import calendar
 import hashlib
+import sys
 import tempfile
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -412,7 +413,7 @@ def main() -> int:
     option = orjson.OPT_SORT_KEYS
     if not args.compact:
         option |= orjson.OPT_INDENT_2
-    print(orjson.dumps(evidence, option=option).decode())
+    sys.stdout.write(orjson.dumps(evidence, option=option).decode() + "\n")
     return 0 if evidence["result"] == "PASS" else 1
 
 

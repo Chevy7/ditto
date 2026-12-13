@@ -54,7 +54,9 @@ from ditto_portfolio.portfolio_comparison import (
     PortfolioValuationInput,
 )
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from scripts.evidence.valuation_reader_fixture import valuation_service
+from packages.application.tests._fixtures.valuation_reader_fixture import (
+    valuation_service,
+)
 
 NOW = datetime(2026, 8, 31, 15, tzinfo=UTC)
 

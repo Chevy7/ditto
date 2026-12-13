@@ -1,6 +1,6 @@
 [project]
 name = "ditto-execution"
-requires-python = ">= 3.13"
+requires-python = ">=3.13,<3.14"
 version = "0.1.0"
 dependencies = [
     "ditto-kernel",
@@ -11,11 +11,5 @@ dependencies = [
 ]
 
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
-build-backend = "setuptools.build_meta"
-
-[tool.setuptools.packages.find]
-where = ["src"]
-
-[tool.setuptools.package-dir]
-"" = "src"
+requires = ["uv_build>=0.12.7,<0.13"]
+build-backend = "uv_build"

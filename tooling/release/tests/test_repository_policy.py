@@ -645,8 +645,12 @@ def test_backend_coverage_merges_shards_and_enforces_the_floor() -> None:
         for step in backend["steps"]
         if "backend-coverage-combine" in step.get("run", "")
     )
-    assert "--count 10" in coverage_step["run"]
+    assert "--count 6" in coverage_step["run"]
     assert "--skip-capacity" in coverage_step["run"]
+    shards_job = workflow["jobs"]["backend-shards"]
+    assert shards_job["strategy"]["matrix"]["index"] == [0, 1, 2, 3, 4, 5]
+    assert shards_job["strategy"]["max-parallel"] == 6
+    assert any("--count 6" in str(step.get("run", "")) for step in shards_job["steps"])
     assert "tooling.quality.coverage_gate" in coverage_step["run"]
     assert "--backend-json coverage.json" in coverage_step["run"]
     assert (
@@ -701,7 +705,7 @@ def test_backend_coverage_merges_shards_and_enforces_the_floor() -> None:
         if step.get("name") == "Verify required artifacts present"
     )
     assert "shard-*.json" in verify["run"]
-    assert "-ne 10" in verify["run"]
+    assert "-ne 6" in verify["run"]
     assert "markers.json" in verify["run"]
     for step in backend["steps"]:
         if "download-artifact" in str(step.get("uses", "")):
@@ -1673,3 +1677,83 @@ def test_web_composite_validation_is_owned_only_by_task() -> None:
     assert static | {"web-coverage", "web-build"} <= leaves("web-ci")
     assert "web-prototype" not in tasks
     assert "web-test" not in leaves("web-ci")
+
+
+def test_workspace_packages_use_uv_build_and_preserve_package_data(
+    tmp_path: Path,
+) -> None:
+    """All 12 workspace packages use uv_build, unified Python, and ship data files."""
+    import zipfile
+
+    root_manifest = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    members = root_manifest["tool"]["uv"]["workspace"]["members"]
+    assert len(members) == 12
+
+    for member in members:
+        manifest_path = ROOT / member / "pyproject.toml"
+        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        project = manifest["project"]
+        assert project["requires-python"] == ">=3.13,<3.14", member
+        build_system = manifest["build-system"]
+        assert build_system["build-backend"] == "uv_build", member
+        assert build_system["requires"] == ["uv_build>=0.12.7,<0.13"], member
+        assert "setuptools" not in manifest.get("tool", {}), member
+
+    uv_bin = shutil.which("uv")
+    assert uv_bin is not None
+    wheel_dir = tmp_path / "wheels"
+    wheel_dir.mkdir()
+    for member in members:
+        subprocess.run(  # noqa: S603 - fixed uv build over repo workspace member
+            [
+                uv_bin,
+                "build",
+                "--wheel",
+                "--offline",
+                "--out-dir",
+                str(wheel_dir),
+                member,
+            ],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    wheels = sorted(wheel_dir.glob("*.whl"))
+    assert len(wheels) == len(members)
+    for wheel in wheels:
+        package_dir = wheel.name.split("-", maxsplit=1)[0]
+        with zipfile.ZipFile(wheel) as archive:
+            names = set(archive.namelist())
+        assert f"{package_dir}/py.typed" in names, wheel.name
+
+    data_wheels = sorted(wheel_dir.glob("ditto_data-*.whl"))
+    apps_wheels = sorted(wheel_dir.glob("ditto_apps-*.whl"))
+    assert len(data_wheels) == 1
+    assert len(apps_wheels) == 1
+
+    with zipfile.ZipFile(data_wheels[0]) as archive:
+        data_names = set(archive.namelist())
+    assert {
+        "ditto_data/scripts/schema.sql",
+        "ditto_data/state/schema_v2.sql",
+    } <= data_names
+
+    expected_templates = {
+        path.relative_to(ROOT / "apps" / "backend" / "src").as_posix()
+        for path in (
+            ROOT
+            / "apps"
+            / "backend"
+            / "src"
+            / "ditto_apps"
+            / "registry"
+            / "infra"
+            / "notification_templates"
+        ).glob("*.j2")
+    }
+    assert len(expected_templates) >= 10
+    with zipfile.ZipFile(apps_wheels[0]) as archive:
+        apps_names = set(archive.namelist())
+    assert expected_templates <= apps_names

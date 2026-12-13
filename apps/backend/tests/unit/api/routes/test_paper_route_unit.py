@@ -66,8 +66,10 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
     ledger_hash,
 )
+from packages.application.tests._fixtures.valuation_reader_fixture import (
+    valuation_service,
+)
 from pydantic import ValidationError
-from scripts.evidence.valuation_reader_fixture import valuation_service
 
 NOW = datetime(2026, 8, 31, 7, 0, tzinfo=UTC)
 
