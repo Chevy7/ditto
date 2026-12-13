@@ -1,3 +1,2 @@
-export { StrategyGovernanceAudit } from "./strategy-governance-audit";
-export { StrategyHeader } from "./strategy-header";
-export { StudioModeBar } from "./studio-mode-bar";
+export { StrategyListV3Page } from "./strategy-list-v3-page";
+export { StrategyStudioV3Page, type StrategyStudioV3PageProps } from "./strategy-studio-v3-page";

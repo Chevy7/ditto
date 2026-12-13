@@ -45,7 +45,7 @@ describe("AccountReviewReturnStrip（票 778 研究验证回程条）", () => {
 		expect(strip).toHaveTextContent("manual-history:sha256:x · run-abc");
 		expect(screen.getByRole("link", { name: "返回复盘" })).toHaveAttribute(
 			"href",
-			`/portfolio/reviews?id=${encodeURIComponent(REVIEW_ID)}`,
+			`/portfolio/review?id=${encodeURIComponent(REVIEW_ID)}`,
 		);
 	});
 

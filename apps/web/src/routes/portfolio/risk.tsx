@@ -3,5 +3,5 @@ import { RiskPage } from "@/features/portfolio";
 
 export const Route = createFileRoute("/portfolio/risk")({
 	component: RiskPage,
-	staticData: { title: "风控中心" },
+	staticData: { title: "实盘风险中心" },
 });

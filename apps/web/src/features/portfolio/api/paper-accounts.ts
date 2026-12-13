@@ -1,37 +1,27 @@
+import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
-import type {
-	AccountCatalogEntry,
-	CreatePaperAccountBody,
-	CreatePaperSessionBody,
-	OperatePaperOrderBody,
-	PaperAccountHistory,
-	PaperAccountLedger,
-	PaperAccountReceipt,
-	PaperExecutionReceipt,
-	PaperHistoryQueryIdentity,
-	PaperReconciliation,
-	PaperRecoverReceipt,
-	PaperSessionCatalogEntry,
-	PaperSessionCommandReceipt,
-	PaperSessionRead,
-	PaperSignalSuggestions,
-	PausePaperSessionBody,
-	ReconcilePaperSessionBody,
-	RecoverPaperSessionBody,
-} from "./account-models";
 import {
-	parseAccountCatalog,
-	parsePaperAccountHistory,
-	parsePaperAccountLedger,
-	parsePaperAccountReceipt,
-	parsePaperExecutionReceipt,
-	parsePaperReconciliation,
-	parsePaperRecoverReceipt,
-	parsePaperSessionCatalog,
-	parsePaperSessionCommandReceipt,
-	parsePaperSessionRead,
-	parsePaperSignalSuggestions,
-} from "./runtime-validation";
+	type AccountCatalogEntry,
+	type CreatePaperAccountBody,
+	type CreatePaperSessionBody,
+	type OperatePaperOrderBody,
+	type PaperAccountHistory,
+	type PaperAccountLedger,
+	type PaperAccountReceipt,
+	type PaperExecutionReceipt,
+	type PaperHistoryQueryIdentity,
+	type PaperReconciliation,
+	type PaperRecoverReceipt,
+	type PaperSessionCatalogEntry,
+	type PaperSessionCommandReceipt,
+	type PaperSessionRead,
+	type PaperSignalSuggestions,
+	type PausePaperSessionBody,
+	type ReconcilePaperSessionBody,
+	type RecoverPaperSessionBody,
+	sameInstant,
+	sameSnapshotSet,
+} from "./account-models";
 
 export type {
 	AccountCatalogEntry,
@@ -55,21 +45,24 @@ export type {
 	RecoverPaperSessionBody,
 } from "./account-models";
 
+export type PaperAutoFollowResponse = components["schemas"]["PaperAutoFollowResponse"];
+export type PaperAutoFollowBody = components["schemas"]["PaperAutoFollowBody"];
+export type PaperAutoFollowRunResponse = components["schemas"]["PaperAutoFollowRunResponse"];
+
 export async function createPaperAccount(body: CreatePaperAccountBody): Promise<PaperAccountReceipt> {
-	const payload = await apiClient.post("/api/v1/paper/accounts", { body });
-	return parsePaperAccountReceipt(payload, body.account_id);
+	return (await apiClient.post("/api/v1/paper/accounts", { body })) as unknown as PaperAccountReceipt;
 }
 
 export async function fetchPaperAccounts(): Promise<readonly AccountCatalogEntry[]> {
 	const payload = await apiClient.get("/api/v1/paper/accounts");
-	return parseAccountCatalog(payload, "paper");
+	return payload.accounts as unknown as readonly AccountCatalogEntry[];
 }
 
 export async function fetchPaperSessions(accountId: string): Promise<readonly PaperSessionCatalogEntry[]> {
 	const payload = await apiClient.get("/api/v1/paper/accounts/{account_id}/sessions", {
 		params: { path: { account_id: accountId } },
 	});
-	return parsePaperSessionCatalog(payload, accountId);
+	return payload.sessions as unknown as readonly PaperSessionCatalogEntry[];
 }
 
 export async function fetchPaperAccountLedger(
@@ -77,20 +70,19 @@ export async function fetchPaperAccountLedger(
 	asOf: string,
 	recordedThrough?: string,
 ): Promise<PaperAccountLedger> {
-	const payload = await apiClient.get("/api/v1/paper/accounts/{account_id}/ledger", {
+	return (await apiClient.get("/api/v1/paper/accounts/{account_id}/ledger", {
 		params: {
 			path: { account_id: accountId },
 			query: { as_of: asOf, ...(recordedThrough ? { recorded_through: recordedThrough } : {}) },
 		},
-	});
-	return parsePaperAccountLedger(payload, accountId, asOf);
+	})) as unknown as PaperAccountLedger;
 }
 
 export async function fetchPaperAccountHistory(
 	accountId: string,
 	identity: PaperHistoryQueryIdentity,
 ): Promise<PaperAccountHistory> {
-	const payload = await apiClient.get("/api/v1/paper/accounts/{account_id}/history", {
+	const result = (await apiClient.get("/api/v1/paper/accounts/{account_id}/history", {
 		params: {
 			path: { account_id: accountId },
 			query: {
@@ -104,79 +96,106 @@ export async function fetchPaperAccountHistory(
 				ledger_hash: identity.ledger_hash,
 			},
 		},
+	})) as unknown as PaperAccountHistory;
+	if (!Array.isArray(result.points) || !Array.isArray(result.segments)) {
+		throw new Error("paper history payload malformed");
+	}
+	if (!result.result_id.startsWith("paper-history:sha256:")) {
+		throw new Error("paper-history:sha256: prefix required");
+	}
+	if (
+		result.account_id !== accountId ||
+		result.start_date !== identity.start_date ||
+		result.end_date !== identity.end_date ||
+		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids) ||
+		result.ledger_revision.event_count !== identity.ledger_event_count ||
+		result.ledger_revision.ledger_hash !== identity.ledger_hash ||
+		!sameInstant(result.knowledge_cutoff, identity.knowledge_cutoff) ||
+		!sameInstant(result.publication_cutoff, identity.publication_cutoff)
+	) {
+		throw new Error("paper history identity mismatch");
+	}
+	return result;
+}
+
+export async function fetchPaperAutoFollow(accountId: string): Promise<PaperAutoFollowResponse> {
+	return apiClient.get("/api/v1/paper/accounts/{account_id}/auto-follow", {
+		params: { path: { account_id: accountId } },
 	});
-	return parsePaperAccountHistory(payload, accountId, identity);
+}
+
+export async function configurePaperAutoFollow(
+	accountId: string,
+	body: PaperAutoFollowBody,
+): Promise<PaperAutoFollowResponse> {
+	return apiClient.put("/api/v1/paper/accounts/{account_id}/auto-follow", {
+		params: { path: { account_id: accountId } },
+		body,
+	});
+}
+
+export async function runPaperAutoFollow(accountId: string, tradeDate: string): Promise<PaperAutoFollowRunResponse> {
+	return apiClient.post("/api/v1/paper/accounts/{account_id}/auto-follow/run", {
+		params: { path: { account_id: accountId } },
+		body: { trade_date: tradeDate },
+	});
 }
 
 export async function createPaperSession(body: CreatePaperSessionBody): Promise<PaperSessionCommandReceipt> {
-	const payload = await apiClient.post("/api/v1/paper/sessions", { body });
-	return parsePaperSessionCommandReceipt(payload, body.session_id, body.start_immediately ? "start" : "create");
+	return (await apiClient.post("/api/v1/paper/sessions", { body })) as unknown as PaperSessionCommandReceipt;
 }
 
 export async function fetchPaperSession(sessionId: string): Promise<PaperSessionRead> {
-	const payload = await apiClient.get("/api/v1/paper/sessions/{session_id}", {
+	return (await apiClient.get("/api/v1/paper/sessions/{session_id}", {
 		params: { path: { session_id: sessionId } },
-	});
-	return parsePaperSessionRead(payload, sessionId);
+	})) as unknown as PaperSessionRead;
 }
 
 export async function fetchPaperSignalSuggestions(
 	sessionId: string,
 	signalDate: string,
 ): Promise<PaperSignalSuggestions> {
-	const payload = await apiClient.get("/api/v1/paper/sessions/{session_id}/signal-suggestions", {
+	return (await apiClient.get("/api/v1/paper/sessions/{session_id}/signal-suggestions", {
 		params: { path: { session_id: sessionId }, query: { signal_date: signalDate } },
-	});
-	return parsePaperSignalSuggestions(payload, sessionId, signalDate);
+	})) as unknown as PaperSignalSuggestions;
 }
 
 export async function operatePaperOrder(
 	sessionId: string,
 	body: OperatePaperOrderBody,
 ): Promise<PaperExecutionReceipt> {
-	const payload = await apiClient.post("/api/v1/paper/sessions/{session_id}/orders", {
+	return (await apiClient.post("/api/v1/paper/sessions/{session_id}/orders", {
 		body,
 		params: { path: { session_id: sessionId } },
-	});
-	return parsePaperExecutionReceipt(payload, {
-		direction: body.side,
-		idempotencyKey: body.idempotency_key,
-		instrumentId: body.instrument_id,
-		orderId: body.order_id,
-		settlementDate: body.settlement_date,
-		tradeDate: body.trade_date,
-	});
+	})) as unknown as PaperExecutionReceipt;
 }
 
 export async function pausePaperSession(
 	sessionId: string,
 	body: PausePaperSessionBody,
 ): Promise<PaperSessionCommandReceipt> {
-	const payload = await apiClient.post("/api/v1/paper/sessions/{session_id}/pause", {
+	return (await apiClient.post("/api/v1/paper/sessions/{session_id}/pause", {
 		body,
 		params: { path: { session_id: sessionId } },
-	});
-	return parsePaperSessionCommandReceipt(payload, sessionId, "pause");
+	})) as unknown as PaperSessionCommandReceipt;
 }
 
 export async function reconcilePaperSession(
 	sessionId: string,
 	body: ReconcilePaperSessionBody,
 ): Promise<PaperReconciliation> {
-	const payload = await apiClient.post("/api/v1/paper/sessions/{session_id}/reconcile", {
+	return (await apiClient.post("/api/v1/paper/sessions/{session_id}/reconcile", {
 		body,
 		params: { path: { session_id: sessionId } },
-	});
-	return parsePaperReconciliation(payload, sessionId);
+	})) as unknown as PaperReconciliation;
 }
 
 export async function recoverPaperSession(
 	sessionId: string,
 	body: RecoverPaperSessionBody,
 ): Promise<PaperRecoverReceipt> {
-	const payload = await apiClient.post("/api/v1/paper/sessions/{session_id}/recover", {
+	return (await apiClient.post("/api/v1/paper/sessions/{session_id}/recover", {
 		body,
 		params: { path: { session_id: sessionId } },
-	});
-	return parsePaperRecoverReceipt(payload, body.idempotency_key);
+	})) as unknown as PaperRecoverReceipt;
 }

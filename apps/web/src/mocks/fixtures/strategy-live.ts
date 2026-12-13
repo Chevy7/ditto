@@ -9,6 +9,7 @@
  * execution/constraints/params/signal_expressions/signal_weights/param_constraints），
  * 与真实 seed（etf_industry_rotation）一致。
  */
+import type { components } from "@/api/generated/schema";
 import type { NodeDescriptorResponse } from "@/features/strategy/api/node-descriptors";
 import type {
 	StrategyResponse,
@@ -16,11 +17,10 @@ import type {
 	StrategyVersionDiffResponse,
 	StrategyVersionResponse,
 } from "@/features/strategy/api/strategies";
-import type {
-	StrategyActivePointerResponse,
-	StrategySpecValidationResponse,
-	StrategyVersionStateResponse,
-} from "@/features/strategy/api/strategy-lifecycle";
+
+type StrategyActivePointerResponse = components["schemas"]["StrategyActivePointerResponse"];
+type StrategySpecValidationResponse = components["schemas"]["StrategySpecValidationResponse"];
+type StrategyVersionStateResponse = components["schemas"]["StrategyVersionStateResponse"];
 
 const seedSpecJson = {
 	strategy_id: "seed_etf_industry_rotation",

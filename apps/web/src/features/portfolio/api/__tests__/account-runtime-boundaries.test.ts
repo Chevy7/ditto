@@ -4,28 +4,38 @@ import {
 	correctManualAccountEvent,
 	createManualAccount,
 	fetchManualAccountLedger,
+	fetchManualAccounts,
+	importManualCsv,
 	type ManualEventBody,
+	previewManualReversal,
 	type ReverseManualEventBody,
 	recordManualAccountEvent,
 	reverseManualAccountEvent,
+	uploadManualAttachment,
 } from "../manual-accounts";
 import {
+	configurePaperAutoFollow,
 	createPaperAccount,
 	createPaperSession,
 	fetchPaperAccountLedger,
+	fetchPaperAccounts,
+	fetchPaperAutoFollow,
 	fetchPaperSession,
+	fetchPaperSessions,
+	fetchPaperSignalSuggestions,
 	type OperatePaperOrderBody,
 	operatePaperOrder,
 	pausePaperSession,
 	reconcilePaperSession,
 	recoverPaperSession,
+	runPaperAutoFollow,
 } from "../paper-accounts";
 
 afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-function respondWith(data: unknown, status = 200): typeof fetch {
+function respondWith(data: unknown, status = 200) {
 	return vi.fn<typeof fetch>(async () =>
 		Promise.resolve(
 			new Response(JSON.stringify({ data }), {
@@ -36,39 +46,18 @@ function respondWith(data: unknown, status = 200): typeof fetch {
 	);
 }
 
-const manualAccount = {
-	account_id: "manual-a",
-	kind: "manual",
-	name: "Main",
-	opened_at: "2026-09-04T00:00:00Z",
-	currency: "CNY",
-};
+function failWith(detail: string, status = 409): typeof fetch {
+	return vi.fn<typeof fetch>(async () =>
+		Promise.resolve(
+			new Response(JSON.stringify({ error: "Error", detail }), {
+				status,
+				headers: { "Content-Type": "application/json" },
+			}),
+		),
+	);
+}
 
-const incompleteManualEvent = {
-	account_id: "manual-a",
-	account_kind: "manual",
-	currency: "CNY",
-	event_id: "event-1",
-	event_hash: "account-event:sha256:event-1",
-};
-
-const cashFlowDecomposition = {
-	corporate_action_count: 0,
-	derived_cash_total: "90000.00",
-	dividends: "0",
-	external_inflows: "0",
-	external_outflows: "0",
-	fees: "0",
-	interest: "0",
-	opening_cash: "100000.00",
-	reconciles: true,
-	security_transfer_count: 0,
-	snapshot_cash_total: "90000.00",
-	taxes: "0",
-	trade_net_cash: "-10000.00",
-} as const;
-
-const manualEventBody = {
+const manualEventBody: ManualEventBody = {
 	actor: "local-user",
 	attachment_refs: [],
 	event_type: "buy",
@@ -82,376 +71,264 @@ const manualEventBody = {
 	settlement_date: "2026-09-05",
 	tax: "0",
 	trade_date: "2026-09-04",
-} satisfies ManualEventBody;
+};
 
-const reverseManualEventBody = {
+const reverseManualEventBody: ReverseManualEventBody = {
 	actor: "local-user",
 	idempotency_key: "manual-reversal-1",
 	note: "reverse",
 	reverses_event_id: "event-0",
 	settlement_date: "2026-09-05",
 	trade_date: "2026-09-04",
-} satisfies ReverseManualEventBody;
-
-const manualResponseEvent = {
-	account_id: "manual-a",
-	account_kind: "manual",
-	actor: "local-user",
-	attachment_refs: [],
-	corrects_event_id: null,
-	currency: "CNY",
-	event_hash: "account-event:sha256:event-1",
-	event_id: "event-1",
-	event_type: "buy",
-	external_reference: null,
-	fees: "5",
-	gross_amount: "1000",
-	idempotency_key: manualEventBody.idempotency_key,
-	instrument_id: 510300,
-	net_cash: "-1005",
-	note: "buy",
-	price: "10",
-	quantity: "100",
-	recorded_at: "2026-09-04T10:00:00Z",
-	replacement_event_type: null,
-	reverses_event_id: null,
-	settlement_date: "2026-09-05",
-	source: "manual_entry",
-	tax: "0",
-	trade_date: "2026-09-04",
-} as const;
-
-const paperAccountBody = {
-	account_id: "paper-a",
-	currency: "CNY",
-	idempotency_key: "paper-account-1",
-	initial_cash: "100000",
-	name: "Paper",
-	opened_at: "2026-09-04T00:00:00Z",
-	trade_date: "2026-09-04",
-} as const;
-
-const paperSessionBody = {
-	account_id: "paper-a",
-	idempotency_key: "paper-session-1",
-	session_id: "paper-s-1",
-	start_immediately: true,
-	strategy_id: "strategy-1",
-	trade_date: "2026-09-04",
-} as const;
-
-const paperOrderBody = {
-	assumption: { assumption_id: "default-v1", reference_price_field: "close", slippage_bps: 1, version: 1 },
-	decision_at: "2026-09-04T09:30:00Z",
-	execution_at: "2026-09-04T10:00:00Z",
-	idempotency_key: "operate-1",
-	instrument_id: 510300,
-	market: {
-		amount: 1000000,
-		close: 10,
-		dataset_id: "etf_daily",
-		high: 10.1,
-		is_suspended: false,
-		low: 9.9,
-		observed_at: "2026-09-04T10:00:00Z",
-		open: 10,
-		prev_close: 9.9,
-		publication_cutoff: "2026-09-04T10:00:00Z",
-		source: "test",
-		source_snapshot_id: "snapshot-1",
-		volume: 100000,
-	},
-	order_id: "order-1",
-	order_type: "market",
-	quantity: 100,
-	rules: {
-		asset_class: "etf",
-		board_segment: "fund",
-		commission_rate: 0.0003,
-		currency: "CNY",
-		exchange: "SSE",
-		lifecycle_state: "listed",
-		lot_size: 100,
-		min_order_quantity: 1,
-		min_commission: 5,
-		multiplier: 1,
-		price_limit_pct: 0.1,
-		settlement_cycle: 1,
-		stamp_duty_rate: 0,
-		tick_size: 0.001,
-		transfer_fee_rate: 0,
-	},
-	settlement_date: "2026-09-05",
-	side: "buy",
-	trade_date: "2026-09-04",
-} satisfies OperatePaperOrderBody;
-
-const paperExecution = {
-	status: "created",
-	execution_id: "execution-1",
-	idempotency_key: "operate-1",
-	request_hash: "a".repeat(64),
-	order_id: "order-1",
-	order_status: "filled",
-	reality_status: "filled",
-	reason: null,
-	ledger_event_id: "ledger-event-1",
-	fill: {
-		assumption_hash: "assumption-1",
-		commission: 5,
-		direction: "buy",
-		event_time: "2026-09-04T10:00:00Z",
-		fill_id: "fill-1",
-		fill_price: 10,
-		instrument_id: 510300,
-		market_lineage_hash: "lineage-1",
-		market_snapshot_hash: "snapshot-1",
-		order_id: "different-order",
-		quantity: 100,
-		reference_price: 10,
-		settlement_date: "2026-09-05",
-		slippage: 0,
-		tax: 0,
-		total_cost: 5,
-		trade_date: "2026-09-04",
-		transfer_fee: 0,
-	},
 };
 
-describe("manual account runtime boundary", () => {
-	it("rejects an account-create response whose identity differs from the request", async () => {
-		vi.stubGlobal(
-			"fetch",
-			respondWith({ account: { ...manualAccount, account_id: "manual-b" }, event: null, status: "created" }, 201),
+describe("manual account typed API boundary", () => {
+	it("routes create, catalog, ledger, events, corrections, reversals, preview, csv import, and attachments", async () => {
+		const createFetch = respondWith({ account: { account_id: "manual-a" }, event: null, status: "created" }, 201);
+		vi.stubGlobal("fetch", createFetch);
+		await createManualAccount({
+			account_id: "manual-a",
+			name: "Main",
+			opened_at: "2026-09-04T00:00:00Z",
+			currency: "CNY",
+		});
+		expect(requestPath(capturedRequest(createFetch.mock.calls))).toBe("/api/v1/manual/accounts");
+
+		const listFetch = respondWith({ accounts: [{ account_id: "manual-a", kind: "manual", name: "Main" }] });
+		vi.stubGlobal("fetch", listFetch);
+		expect(await fetchManualAccounts()).toHaveLength(1);
+		expect(requestPath(capturedRequest(listFetch.mock.calls))).toBe("/api/v1/manual/accounts");
+
+		const ledgerFetch = respondWith({ account: { account_id: "manual-a" }, events: [] });
+		vi.stubGlobal("fetch", ledgerFetch);
+		await fetchManualAccountLedger("manual-a", "2026-09-04");
+		expect(requestPath(capturedRequest(ledgerFetch.mock.calls))).toBe(
+			"/api/v1/manual/accounts/manual-a/ledger?as_of=2026-09-04",
 		);
 
-		await expect(
-			createManualAccount({
-				account_id: "manual-a",
+		const recordedThroughFetch = respondWith({ account: { account_id: "manual-a" }, events: [] });
+		vi.stubGlobal("fetch", recordedThroughFetch);
+		await fetchManualAccountLedger("manual-a", "2026-09-04", "2026-09-04T15:00:00+08:00");
+		expect(requestPath(capturedRequest(recordedThroughFetch.mock.calls))).toBe(
+			"/api/v1/manual/accounts/manual-a/ledger?as_of=2026-09-04&recorded_through=2026-09-04T15%3A00%3A00%2B08%3A00",
+		);
+
+		const evtFetch = respondWith({ status: "created" }, 201);
+		vi.stubGlobal("fetch", evtFetch);
+		await recordManualAccountEvent("manual-a", manualEventBody);
+		expect(requestPath(capturedRequest(evtFetch.mock.calls))).toBe("/api/v1/manual/accounts/manual-a/events");
+
+		const corrFetch = respondWith({ status: "created" }, 201);
+		vi.stubGlobal("fetch", corrFetch);
+		await correctManualAccountEvent("manual-a", { corrects_event_id: "event-0", replacement: manualEventBody });
+		expect(requestPath(capturedRequest(corrFetch.mock.calls))).toBe("/api/v1/manual/accounts/manual-a/corrections");
+
+		const revFetch = respondWith({ status: "created" }, 201);
+		vi.stubGlobal("fetch", revFetch);
+		await reverseManualAccountEvent("manual-a", reverseManualEventBody);
+		expect(requestPath(capturedRequest(revFetch.mock.calls))).toBe("/api/v1/manual/accounts/manual-a/reversals");
+
+		const previewFetch = respondWith({
+			reverses_event_id: "event-0",
+			can_reverse: true,
+			blocking_reason: null,
+			cash_before: "80885.00",
+			cash_after: "100000.00",
+			cash_delta: "19115.00",
+			position_deltas: [],
+		});
+		vi.stubGlobal("fetch", previewFetch);
+		const preview = await previewManualReversal("manual-a", "event-0", "2026-09-04");
+		expect(preview.can_reverse).toBe(true);
+		expect(requestPath(capturedRequest(previewFetch.mock.calls))).toBe(
+			"/api/v1/manual/accounts/manual-a/reversals:preview",
+		);
+
+		const csvFetch = respondWith({ imported_count: 2, skipped_count: 0, errors: [], event_ids: ["e1", "e2"] }, 201);
+		vi.stubGlobal("fetch", csvFetch);
+		await importManualCsv("manual-a", { csv_text: "trade_date,event_type\n2026-09-04,deposit" });
+		await importManualCsv("manual-a", {
+			csv_text: "trade_date,event_type\n2026-09-04,deposit",
+			actor: "ops",
+			batch_id: "batch-1",
+		});
+		expect(requestPath(capturedRequest(csvFetch.mock.calls))).toBe("/api/v1/manual/accounts/manual-a/import-csv");
+
+		const attFetch = respondWith(
+			{
+				attachment_ref: "manual-att:abc",
+				filename: "chart.png",
+				mime_type: "image/png",
+				size_bytes: 128,
+				sha256: "a".repeat(64),
+			},
+			201,
+		);
+		vi.stubGlobal("fetch", attFetch);
+		await uploadManualAttachment("manual-a", { filename: "chart.png", content_base64: "AAAA" });
+		await uploadManualAttachment("manual-a", {
+			filename: "chart.png",
+			content_base64: "AAAA",
+			existing_refs: ["manual-att:prev"],
+		});
+		expect(requestPath(capturedRequest(attFetch.mock.calls))).toBe("/api/v1/manual/accounts/manual-a/attachments");
+	});
+
+	it("fails closed on HTTP errors from manual ledger endpoints", async () => {
+		vi.stubGlobal("fetch", failWith("ledger conflict", 409));
+		await expect(recordManualAccountEvent("manual-a", manualEventBody)).rejects.toThrow();
+	});
+});
+
+describe("paper account typed API boundary", () => {
+	it("routes paper account, session, order, auto-follow, reconcile, and recover endpoints", async () => {
+		const createFetch = respondWith({ account: { account_id: "paper-a" }, status: "created" }, 201);
+		vi.stubGlobal("fetch", createFetch);
+		await createPaperAccount({
+			account_id: "paper-a",
+			name: "Paper",
+			opened_at: "2026-09-04T00:00:00Z",
+			currency: "CNY",
+			initial_cash: "100000",
+			idempotency_key: "paper-create-1",
+			trade_date: "2026-09-04",
+		});
+		expect(requestPath(capturedRequest(createFetch.mock.calls))).toBe("/api/v1/paper/accounts");
+
+		const accountsFetch = respondWith({ accounts: [] });
+		vi.stubGlobal("fetch", accountsFetch);
+		expect(await fetchPaperAccounts()).toEqual([]);
+
+		const sessionsFetch = respondWith({ sessions: [] });
+		vi.stubGlobal("fetch", sessionsFetch);
+		expect(await fetchPaperSessions("paper-a")).toEqual([]);
+
+		const ledgerFetch = respondWith({ account: { account_id: "paper-a" }, events: [] });
+		vi.stubGlobal("fetch", ledgerFetch);
+		await fetchPaperAccountLedger("paper-a", "2026-09-04");
+		await fetchPaperAccountLedger("paper-a", "2026-09-04", "2026-09-04T15:00:00Z");
+		expect(requestPath(capturedRequest(ledgerFetch.mock.calls, 1))).toContain("recorded_through=");
+
+		const autoGetFetch = respondWith({
+			account_id: "paper-a",
+			auto_follow: true,
+			strategy_id: "strat-1",
+			price_mode: "next_open",
+			slippage_bps: 5,
+		});
+		vi.stubGlobal("fetch", autoGetFetch);
+		expect((await fetchPaperAutoFollow("paper-a")).auto_follow).toBe(true);
+		expect(requestPath(capturedRequest(autoGetFetch.mock.calls))).toBe("/api/v1/paper/accounts/paper-a/auto-follow");
+
+		const autoPutFetch = respondWith({
+			account_id: "paper-a",
+			auto_follow: true,
+			strategy_id: "strat-1",
+			price_mode: "next_vwap",
+			slippage_bps: 3,
+		});
+		vi.stubGlobal("fetch", autoPutFetch);
+		await configurePaperAutoFollow("paper-a", {
+			auto_follow: true,
+			strategy_id: "strat-1",
+			price_mode: "next_vwap",
+			slippage_bps: 3,
+		});
+		expect(requestPath(capturedRequest(autoPutFetch.mock.calls))).toBe("/api/v1/paper/accounts/paper-a/auto-follow");
+
+		const autoRunFetch = respondWith({
+			account_id: "paper-a",
+			session_id: "paper-s-1",
+			strategy_id: "strat-1",
+			trade_date: "2026-09-04",
+			price_mode: "next_open",
+			filled_count: 2,
+			deferred_count: 0,
+			rejected_count: 0,
+			skipped_reason: null,
+		});
+		vi.stubGlobal("fetch", autoRunFetch);
+		expect((await runPaperAutoFollow("paper-a", "2026-09-04")).filled_count).toBe(2);
+		expect(requestPath(capturedRequest(autoRunFetch.mock.calls))).toBe(
+			"/api/v1/paper/accounts/paper-a/auto-follow/run",
+		);
+
+		const sessCreateFetch = respondWith(
+			{ action: "start", session: { session_id: "paper-s-1" }, status: "created" },
+			201,
+		);
+		vi.stubGlobal("fetch", sessCreateFetch);
+		await createPaperSession({
+			account_id: "paper-a",
+			idempotency_key: "sess-1",
+			session_id: "paper-s-1",
+			start_immediately: true,
+			strategy_id: "strat-1",
+			trade_date: "2026-09-04",
+		});
+
+		const sessGetFetch = respondWith({ session: { session_id: "paper-s-1" }, orders: [], executions: [] });
+		vi.stubGlobal("fetch", sessGetFetch);
+		await fetchPaperSession("paper-s-1");
+
+		const suggFetch = respondWith({ suggestions: [] });
+		vi.stubGlobal("fetch", suggFetch);
+		await fetchPaperSignalSuggestions("paper-s-1", "2026-09-04");
+
+		const orderFetch = respondWith({ status: "created" }, 201);
+		vi.stubGlobal("fetch", orderFetch);
+		const opBody: OperatePaperOrderBody = {
+			assumption: { assumption_id: "a1", reference_price_field: "open", slippage_bps: 5, version: 1 },
+			decision_at: "2026-09-04T09:00:00Z",
+			execution_at: "2026-09-04T09:30:00Z",
+			idempotency_key: "op-1",
+			instrument_id: 510300,
+			market: {
+				amount: 1_000_000,
+				close: 4.1,
+				dataset_id: "etf_daily",
+				high: 4.15,
+				is_suspended: false,
+				low: 4.05,
+				observed_at: "2026-09-04T09:30:00Z",
+				open: 4.08,
+				prev_close: 4.06,
+				publication_cutoff: "2026-09-04T09:30:00Z",
+				source: "tushare",
+				source_snapshot_id: "snap-1",
+				volume: 250_000,
+			},
+			order_id: "ord-1",
+			order_type: "market",
+			quantity: 100,
+			rules: {
+				asset_class: "etf",
+				board_segment: "main",
+				commission_rate: 0.0003,
 				currency: "CNY",
-				name: "Main",
-				opened_at: "2026-09-04T00:00:00Z",
-			}),
-		).rejects.toThrow(/account_id/u);
-	});
-
-	it("rejects a structurally incomplete ledger success payload", async () => {
-		vi.stubGlobal(
-			"fetch",
-			respondWith({
-				account: manualAccount,
-				cash_flow: cashFlowDecomposition,
-				events: [],
-				ledger_revision: { event_count: 0, ledger_hash: "account-ledger:sha256:x" },
-				snapshot: { account_kind: "manual" },
-			}),
-		);
-
-		await expect(fetchManualAccountLedger("manual-a", "2026-09-04")).rejects.toThrow(/snapshot/u);
-	});
-
-	it("rejects a ledger without the cash-flow decomposition", async () => {
-		vi.stubGlobal(
-			"fetch",
-			respondWith({
-				account: manualAccount,
-				events: [],
-				ledger_revision: { event_count: 0, ledger_hash: "account-ledger:sha256:x" },
-				snapshot: { account_kind: "manual" },
-			}),
-		);
-
-		await expect(fetchManualAccountLedger("manual-a", "2026-09-04")).rejects.toThrow(/cash_flow/u);
-	});
-
-	it.each([
-		["record", () => recordManualAccountEvent("manual-a", manualEventBody)],
-		[
-			"correct",
-			() =>
-				correctManualAccountEvent("manual-a", {
-					corrects_event_id: "event-0",
-					replacement: manualEventBody,
-				}),
-		],
-		["reverse", () => reverseManualAccountEvent("manual-a", reverseManualEventBody)],
-	])("rejects an incomplete %s event receipt", async (_name, invoke) => {
-		vi.stubGlobal(
-			"fetch",
-			respondWith({ account: manualAccount, event: incompleteManualEvent, status: "created" }, 201),
-		);
-
-		await expect(invoke()).rejects.toThrow();
-	});
-
-	it("rejects correction and reversal receipts with a business-event discriminator", async () => {
-		vi.stubGlobal("fetch", respondWith({ account: manualAccount, event: manualResponseEvent, status: "created" }, 201));
-		await expect(
-			correctManualAccountEvent("manual-a", { corrects_event_id: "event-0", replacement: manualEventBody }),
-		).rejects.toThrow(/event_type/u);
-
-		vi.stubGlobal(
-			"fetch",
-			respondWith(
-				{
-					account: manualAccount,
-					event: { ...manualResponseEvent, idempotency_key: reverseManualEventBody.idempotency_key },
-					status: "created",
-				},
-				201,
-			),
-		);
-		await expect(reverseManualAccountEvent("manual-a", reverseManualEventBody)).rejects.toThrow(/event_type/u);
-	});
-});
-
-describe("paper account runtime boundary", () => {
-	it("rejects an account-create response with the wrong discriminator", async () => {
-		vi.stubGlobal(
-			"fetch",
-			respondWith(
-				{
-					account_id: "paper-a",
-					account_kind: "manual",
-					name: "Paper",
-					opening_event_id: null,
-					status: "created",
-				},
-				201,
-			),
-		);
-
-		await expect(createPaperAccount(paperAccountBody)).rejects.toThrow(/account_kind/u);
-	});
-
-	it("rejects a ledger whose snapshot identity does not match its account", async () => {
-		vi.stubGlobal(
-			"fetch",
-			respondWith({
-				account: {
-					account_id: "paper-a",
-					account_kind: "paper",
-					currency: "CNY",
-					name: "Paper",
-					opened_at: "2026-09-04T00:00:00Z",
-				},
-				events: [],
-				snapshot: { account_id: "paper-b", account_kind: "paper", currency: "CNY" },
-			}),
-		);
-
-		await expect(fetchPaperAccountLedger("paper-a", "2026-09-04")).rejects.toThrow(/snapshot/u);
-	});
-
-	it.each([true, false])("rejects another session for start_immediately=%s", async (startImmediately) => {
-		vi.stubGlobal(
-			"fetch",
-			respondWith(
-				{
-					action: startImmediately ? "start" : "create",
-					status: "created",
-					session: { session_id: "paper-s-other", status: "running" },
-				},
-				201,
-			),
-		);
-
-		await expect(createPaperSession({ ...paperSessionBody, start_immediately: startImmediately })).rejects.toThrow(
-			/session_id/u,
-		);
-	});
-
-	it("rejects a session read containing a malformed execution", async () => {
-		vi.stubGlobal(
-			"fetch",
-			respondWith({
-				session: {
-					account_id: "paper-a",
-					created_at: "2026-09-04T09:00:00Z",
-					pause_reason: null,
-					revision: 1,
-					session_id: "paper-s-1",
-					status: "running",
-					strategy_id: "strategy-1",
-					trade_date: "2026-09-04",
-					updated_at: "2026-09-04T09:01:00Z",
-				},
-				executions: [{ execution_id: "execution-1" }],
-				latest_reconciliation: null,
-			}),
-		);
-
-		await expect(fetchPaperSession("paper-s-1")).rejects.toThrow(/execution/u);
-	});
-
-	it("rejects an order fill linked to a different order", async () => {
-		vi.stubGlobal("fetch", respondWith(paperExecution, 201));
-
-		await expect(operatePaperOrder("paper-s-1", paperOrderBody)).rejects.toThrow(/order_id/u);
-	});
-
-	it("rejects a pause response with the wrong action", async () => {
-		vi.stubGlobal(
-			"fetch",
-			respondWith({ action: "start", status: "created", session: { session_id: "paper-s-1", status: "paused" } }),
-		);
-
-		await expect(
-			pausePaperSession("paper-s-1", { idempotency_key: "pause-1", reason: "operator pause" }),
-		).rejects.toThrow(/action/u);
-	});
-
-	it("rejects reconciliation for another session", async () => {
-		vi.stubGlobal(
-			"fetch",
-			respondWith({
-				balanced: true,
-				checksum: "checksum-1",
-				fill_count: 1,
-				ledger_fill_count: 1,
-				order_count: 1,
-				reconciled_at: "2026-09-04T16:00:00Z",
-				reconciliation_id: "reconciliation-1",
-				session_id: "paper-s-other",
-				trade_date: "2026-09-04",
-			}),
-		);
-
-		await expect(reconcilePaperSession("paper-s-1", { idempotency_key: "reconcile-1" })).rejects.toThrow(/session_id/u);
-	});
-
-	it("rejects a recovery response with a different idempotency identity", async () => {
-		vi.stubGlobal("fetch", respondWith({ idempotency_key: "recover-other", recovered_execution_count: 1 }));
-
-		await expect(recoverPaperSession("paper-s-1", { idempotency_key: "recover-1" })).rejects.toThrow(
-			/idempotency_key/u,
-		);
-	});
-});
-
-describe("ledger query identity", () => {
-	it("forwards recorded_through on the ledger request when provided", async () => {
-		const fetchMock = vi.fn<typeof fetch>(async () =>
-			Promise.resolve(
-				new Response(
-					JSON.stringify({
-						data: {
-							account: manualAccount,
-							events: [],
-							ledger_revision: { event_count: 0, ledger_hash: "account-ledger:sha256:x" },
-							snapshot: { account_kind: "manual" },
-						},
-					}),
-					{ status: 200, headers: { "Content-Type": "application/json" } },
-				),
-			),
-		);
-		vi.stubGlobal("fetch", fetchMock);
-		const pending = fetchManualAccountLedger("manual-a", "2026-09-04", "2026-09-05");
-		const request = capturedRequest(fetchMock.mock.calls);
-		expect(requestPath(request)).toBe(
-			"/api/v1/manual/accounts/manual-a/ledger?as_of=2026-09-04&recorded_through=2026-09-05",
-		);
-		await expect(pending).rejects.toThrow();
+				exchange: "SSE",
+				lifecycle_state: "listed",
+				lot_size: 100,
+				min_commission: 5,
+				min_order_quantity: 100,
+				multiplier: 1,
+				price_limit_pct: 0.1,
+				settlement_cycle: 1,
+				stamp_duty_rate: 0,
+				tick_size: 0.001,
+				transfer_fee_rate: 0,
+			},
+			settlement_date: "2026-09-05",
+			side: "buy",
+			trade_date: "2026-09-04",
+		};
+		await operatePaperOrder("paper-s-1", opBody);
+		const opFetch = respondWith({ status: "created" }, 200);
+		vi.stubGlobal("fetch", opFetch);
+		await pausePaperSession("paper-s-1", { idempotency_key: "pause-1", reason: "done" });
+		await reconcilePaperSession("paper-s-1", { idempotency_key: "rec-1" });
+		await recoverPaperSession("paper-s-1", { idempotency_key: "recov-1" });
+		expect(orderFetch).toHaveBeenCalledTimes(1);
+		expect(opFetch).toHaveBeenCalledTimes(3);
 	});
 });

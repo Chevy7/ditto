@@ -150,10 +150,10 @@ describe("v3 Interaction Framework Compliance", () => {
 			});
 		});
 
-		it("Trading page has at least one L1 unit", async () => {
-			const { PortfolioOverviewPage } = await import("@/features/portfolio/components/portfolio-overview-page");
+		it("Unified Accounts page has at least one L1 unit", async () => {
+			const { UnifiedAccountsPage } = await import("@/features/portfolio/components/unified-accounts-page");
 			const wrapper = createWrapper();
-			render(<PortfolioOverviewPage />, { wrapper });
+			render(<UnifiedAccountsPage activeTab="manual" onTabChange={() => {}} />, { wrapper });
 			await waitFor(() => {
 				const l1Units = document.querySelectorAll("[data-info-level='l1']");
 				expect(l1Units.length).toBeGreaterThanOrEqual(1);

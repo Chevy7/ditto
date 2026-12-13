@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/mocks/server";
 import type { PortfolioComparison, PortfolioComparisonIdentity } from "../api/portfolio-comparison";
 import { PortfolioComparisonWorkspace } from "./portfolio-comparison-workspace";
-import { PortfolioPage } from "./portfolio-page";
+import { UnifiedAccountsPage } from "./unified-accounts-page";
 
 type Comparison = PortfolioComparison;
 
@@ -239,7 +239,7 @@ describe("PortfolioComparisonWorkspace", () => {
 		window.history.replaceState({}, "", `/portfolio?${search.toString()}`);
 		server.use(http.get("/api/v1/portfolio/comparison", () => HttpResponse.json({ data: comparison })));
 
-		render(<PortfolioPage />, { wrapper: wrapper() });
+		render(<UnifiedAccountsPage activeTab="model" />, { wrapper: wrapper() });
 
 		await expect(screen.findByRole("heading", { name: "MODEL / PAPER / MANUAL" })).resolves.toBeInTheDocument();
 	});

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
-import { DittoTable, type DittoTableColumn } from "@/components/data";
+import { DittoTable, type DittoTableColumn, type InstrumentAutocompleteOption } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
@@ -13,6 +13,8 @@ import {
 	type ManualAccountEvent,
 	type ManualAccountLedger,
 	type ManualEventBody,
+	previewManualReversal,
+	type ReversalPreviewResponse,
 	recordManualAccountEvent,
 	reverseManualAccountEvent,
 } from "../api/manual-accounts";
@@ -564,6 +566,8 @@ function LedgerPanel({
 	busy,
 	reversalTarget,
 	reversalReason,
+	reversalPreview,
+	reversalPreviewLoading,
 	onConfirmReversal,
 	onReversalReasonChange,
 	onStartReversal,
@@ -578,6 +582,8 @@ function LedgerPanel({
 	readonly reversalTarget?: ManualAccountEvent | undefined;
 	/** 冲正原因提升到工作面：与目标、幂等键构成同一份草稿（票 773）。 */
 	readonly reversalReason: string;
+	readonly reversalPreview?: ReversalPreviewResponse | null | undefined;
+	readonly reversalPreviewLoading?: boolean | undefined;
 	readonly onConfirmReversal: () => Promise<void> | void;
 	readonly onReversalReasonChange: (value: string) => void;
 	readonly onStartReversal: (event: ManualAccountEvent) => void;
@@ -627,6 +633,37 @@ function LedgerPanel({
 			{reversalTarget && (
 				<div className="border-b border-(--color-border-subtle) bg-(--color-risk-warning-bg) p-3">
 					<p className="text-xs font-medium text-(--color-risk-warning-fg)">冲正 {reversalTarget.event_id}</p>
+					{reversalPreviewLoading && (
+						<p className="mt-1.5 text-xs text-(--color-foreground-secondary)">正在演算冲正前后现金与持仓影响…</p>
+					)}
+					{reversalPreview && (
+						<div
+							data-testid="manual-reversal-preview"
+							className="mt-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2 text-xs"
+						>
+							<p className="font-medium text-(--color-foreground)">
+								冲正前后现金对比：¥{formatMoney(String(reversalPreview.before_cash_available))} → ¥
+								{formatMoney(String(reversalPreview.after_cash_available))}（
+								{formatSignedDelta(Number(reversalPreview.cash_delta))} CNY）
+							</p>
+							{reversalPreview.position_deltas.length > 0 && (
+								<ul className="mt-1 space-y-0.5 font-data text-(--color-foreground-secondary)">
+									{reversalPreview.position_deltas.map((delta) => (
+										<li key={delta.instrument_id}>
+											#{delta.instrument_id}: {formatQuantity(String(delta.before_quantity))} →{" "}
+											{formatQuantity(String(delta.after_quantity))}（Δ
+											{formatQuantity(String(delta.delta_quantity))}）
+										</li>
+									))}
+								</ul>
+							)}
+							{!reversalPreview.can_reverse && (
+								<p role="alert" className="mt-1 font-medium text-(--risk-critical-fg)">
+									不可冲正：{reversalPreview.reason ?? "冲正会导致负现金或持仓越界"}
+								</p>
+							)}
+						</div>
+					)}
 					{reversalCorrections.length > 0 && (
 						<div className="mt-2 text-[11px] text-(--color-risk-warning-fg)">
 							{/* 再冲正守卫（票 local-004）：目标是已更正原事件时，先看清将一并废止的更正链与影响。 */}
@@ -650,7 +687,7 @@ function LedgerPanel({
 						<Button
 							type="button"
 							size="sm"
-							disabled={busy || !reversalReason.trim()}
+							disabled={busy || !reversalReason.trim() || reversalPreview?.can_reverse === false}
 							onClick={() => void onConfirmReversal()}
 						>
 							确认追加冲正
@@ -763,12 +800,18 @@ export function ManualAccountWorkspace({
 	asOf,
 	onAccountSelected,
 	onSwitchAccount,
+	instrumentOptions = [],
+	isSearchingInstruments = false,
+	onInstrumentSearchChange,
 }: {
 	readonly accountId?: string | undefined;
 	readonly asOf?: string | undefined;
 	readonly onAccountSelected?: ((accountId: string) => void) | undefined;
 	/** 回到账户选择入口；离开后凭选择器找回（票 769）。 */
 	readonly onSwitchAccount?: (() => void) | undefined;
+	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
+	readonly isSearchingInstruments?: boolean | undefined;
+	readonly onInstrumentSearchChange?: ((query: string) => void) | undefined;
 }) {
 	const effectiveAsOf = asOf ?? localIsoDate();
 	const queryClient = useQueryClient();
@@ -784,6 +827,12 @@ export function ManualAccountWorkspace({
 		queryKey: tradingKeys.manualLedger(accountId ?? "unselected", effectiveAsOf),
 		queryFn: () => fetchManualAccountLedger(accountId ?? "", effectiveAsOf),
 		enabled: Boolean(accountId),
+	});
+	const reversalPreviewQuery = useQuery({
+		queryKey: ["manual-reversal-preview", accountId, activeReversalDraft?.target.event_id, effectiveAsOf],
+		queryFn: () => previewManualReversal(accountId ?? "", activeReversalDraft?.target.event_id ?? "", effectiveAsOf),
+		enabled: Boolean(accountId && activeReversalDraft?.target.event_id),
+		retry: false,
 	});
 	const refresh = async () => {
 		if (accountId)
@@ -979,10 +1028,14 @@ export function ManualAccountWorkspace({
 				<div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.75fr)]">
 					<div className="grid content-start gap-4">
 						<ManualAccountEventComposer
-							key={activeCorrectionTarget?.event_id ?? "new-event"}
+							key={`${account.account_id}:${activeCorrectionTarget?.event_id ?? "new-event"}`}
+							accountId={account.account_id}
 							asOf={effectiveAsOf}
 							busy={busy}
 							positions={snapshot.positions}
+							instrumentOptions={instrumentOptions}
+							isSearchingInstruments={isSearchingInstruments}
+							onInstrumentSearchChange={onInstrumentSearchChange}
 							correctionTarget={activeCorrectionTarget}
 							onSubmit={submitEvent}
 							onCancelCorrection={() => setCorrectionTarget(undefined)}
@@ -1004,6 +1057,8 @@ export function ManualAccountWorkspace({
 						busy={busy}
 						reversalTarget={activeReversalDraft?.target}
 						reversalReason={activeReversalDraft?.reason ?? ""}
+						reversalPreview={reversalPreviewQuery.data ?? null}
+						reversalPreviewLoading={reversalPreviewQuery.isLoading}
 						onConfirmReversal={reverse}
 						onReversalReasonChange={(value) =>
 							// 原因是冲正载荷的一部分：改原因即新草稿换新键，

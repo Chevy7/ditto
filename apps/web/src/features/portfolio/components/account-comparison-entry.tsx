@@ -16,7 +16,7 @@ export function comparisonFocusHref(
 		readonly strategyId?: string | undefined;
 	},
 ): string {
-	const params = new URLSearchParams({ mode: "comparison" });
+	const params = new URLSearchParams({ tab: "model", mode: "comparison" });
 	if (kind === "paper") {
 		params.set("comparisonFocus", `paper:${identity.accountId ?? ""}`);
 		if (identity.sessionId) params.set("paperSession", identity.sessionId);
@@ -25,7 +25,7 @@ export function comparisonFocusHref(
 	} else {
 		params.set("comparisonFocus", `model:${identity.strategyId ?? ""}`);
 	}
-	return `/portfolio/?${params.toString()}`;
+	return `/portfolio/accounts?${params.toString()}`;
 }
 
 export function AccountComparisonEntry({

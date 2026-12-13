@@ -213,7 +213,7 @@ function buildComparisonCsv(
 		`# result_id=${comparison.result_id}`,
 		`# method=${comparison.method} valuation=${comparison.valuation_policy_version} comparison=${comparison.comparison_policy_version}`,
 		`# currency=${comparison.currency} run=${run.start_date}..${run.end_date}`,
-		...(comparison.benchmark !== null
+		...(comparison.benchmark != null
 			? [`# benchmark=${comparison.benchmark.symbol} type=${comparison.benchmark.type}`]
 			: []),
 		// The benchmark column keeps its fixed middle position; an undeclared

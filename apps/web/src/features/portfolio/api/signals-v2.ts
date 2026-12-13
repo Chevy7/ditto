@@ -1,0 +1,68 @@
+import type { components } from "@/api/generated/schema";
+import { apiClient } from "@/api/transport";
+
+export type TodaySignalRowResponse = components["schemas"]["TodaySignalRowResponse"];
+export type TodaySignalsResponse = components["schemas"]["TodaySignalsResponse"];
+export type PreTrade1RBody = components["schemas"]["PreTrade1RBody"];
+export type PreTrade1RResponse = components["schemas"]["PreTrade1RResponse"];
+export type RecordSignalVetoBody = components["schemas"]["RecordSignalVetoBody"];
+export type SignalVetoResponse = components["schemas"]["SignalVetoResponse"];
+
+export const signalsV2Keys = {
+	all: ["portfolio-signals-v2"] as const,
+	today: (params: {
+		readonly signalDate: string;
+		readonly manualAccountId?: string | undefined;
+		readonly paperAccountId?: string | undefined;
+		readonly strategyId?: string | undefined;
+	}) => [...signalsV2Keys.all, "today", params] as const,
+	vetoes: (params?: { readonly startDate?: string | undefined; readonly endDate?: string | undefined }) =>
+		[...signalsV2Keys.all, "vetoes", params ?? {}] as const,
+};
+
+export async function fetchTodaySignals(params: {
+	readonly signalDate: string;
+	readonly manualAccountId?: string | undefined;
+	readonly paperAccountId?: string | undefined;
+	readonly strategyId?: string | undefined;
+}): Promise<TodaySignalsResponse> {
+	return apiClient.get("/api/v1/portfolio/signals/today", {
+		params: {
+			query: {
+				signal_date: params.signalDate,
+				...(params.manualAccountId ? { manual_account_id: params.manualAccountId } : {}),
+				...(params.paperAccountId ? { paper_account_id: params.paperAccountId } : {}),
+				...(params.strategyId ? { strategy_id: params.strategyId } : {}),
+			},
+		},
+	});
+}
+
+export async function sizePreTrade1R(body: PreTrade1RBody): Promise<PreTrade1RResponse> {
+	return apiClient.post("/api/v1/portfolio/signals/size-1r", { body });
+}
+
+export async function recordSignalVeto(body: RecordSignalVetoBody): Promise<SignalVetoResponse> {
+	return apiClient.post("/api/v1/portfolio/signals/veto", { body });
+}
+
+export async function fetchSignalVetoes(params?: {
+	readonly startDate?: string | undefined;
+	readonly endDate?: string | undefined;
+	readonly strategyId?: string | undefined;
+	readonly accountId?: string | undefined;
+	readonly limit?: number | undefined;
+}): Promise<readonly SignalVetoResponse[]> {
+	const data = await apiClient.get("/api/v1/portfolio/signals/vetoes", {
+		params: {
+			query: {
+				...(params?.startDate ? { start_date: params.startDate } : {}),
+				...(params?.endDate ? { end_date: params.endDate } : {}),
+				...(params?.strategyId ? { strategy_id: params.strategyId } : {}),
+				...(params?.accountId ? { account_id: params.accountId } : {}),
+				...(params?.limit !== undefined ? { limit: params.limit } : {}),
+			},
+		},
+	});
+	return data.vetoes;
+}

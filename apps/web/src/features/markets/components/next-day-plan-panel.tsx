@@ -133,7 +133,7 @@ export function NextDayPlanPanel({
 						来自复盘 <span className="font-mono">{validReturnReviewId}</span>（保存的计划将携带此复盘来源）
 					</span>
 					<a
-						href={`/portfolio/reviews?id=${encodeURIComponent(validReturnReviewId)}`}
+						href={`/portfolio/review?id=${encodeURIComponent(validReturnReviewId)}`}
 						className="font-medium text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
 					>
 						返回复盘
@@ -277,7 +277,7 @@ function PlanEntry({
 						来源复盘 <span className="font-mono">{summary.sourceReviewId}</span>
 					</span>
 					<a
-						href={`/portfolio/reviews?id=${encodeURIComponent(summary.sourceReviewId)}`}
+						href={`/portfolio/review?id=${encodeURIComponent(summary.sourceReviewId)}`}
 						className="font-medium text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
 					>
 						查看复盘

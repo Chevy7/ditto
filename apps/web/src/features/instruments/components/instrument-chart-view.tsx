@@ -1,19 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChartCockpit, type CockpitMarker, type CockpitOverlay } from "@/components/chart";
+import { ChartCockpit, type CockpitMarker, type CockpitOverlay, type CockpitPriceZone } from "@/components/chart";
 import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain";
 import { IdentityText } from "@/components/ui/identity-text";
 import { useQueryClockStore } from "@/features/shell";
+import { useBarReplay } from "@/hooks/use-bar-replay";
 import { ErrorState } from "@/lib/error-boundary";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { shortIdentity } from "@/lib/short-identity";
 import { StaleIndicator } from "@/lib/stale-indicator";
 import type { OverlayKind } from "../api/indicator-overlays";
 import type { BarAdjustment } from "../api/instrument-workspace";
-import { useEtfNav, useIndicatorSeries, useInstrumentChart, useInstrumentDetail } from "../hooks";
+import { useCapitalProfile, useEtfNav, useIndicatorSeries, useInstrumentChart, useInstrumentDetail } from "../hooks";
 import { BAR_PERIOD_OPTIONS, primaryAnswerFromBars, toCockpitBars, tradeDateToUnix } from "../lib/chart-mapping";
 import {
+	buildSmartMoneySubPane,
+	computePitIctFvgZones,
+	computePitRelativeVolumePane,
+	computePitSwingMarkers,
 	type IndicatorToggles,
 	indicatorOverlays,
 	indicatorSubPanes,
@@ -169,6 +174,11 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 		startDate: effectiveStartDate,
 	});
 	const navQuery = useEtfNav(chartAsOf ? "" : id, { startDate: effectiveStartDate, endDate: effectiveEndDate });
+	const capitalQuery = useCapitalProfile(period === "daily" && toggles.smartMoney ? id : "", {
+		startDate: effectiveStartDate,
+		endDate: effectiveEndDate,
+		allowExperimental: includeExperimental,
+	});
 
 	const bars = useMemo(() => (query.data ? toCockpitBars(query.data.bars) : []), [query.data]);
 	// 缺失会话补 whitespace 点：chart engine 只对 close === null 的 bar 渲染
@@ -211,9 +221,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 		}));
 		return [...bars, ...holes].sort((left, right) => left.time - right.time);
 	}, [bars, period, query.data]);
-	const answer = useMemo(() => primaryAnswerFromBars(bars), [bars]);
-	const latestBar = query.data?.bars.at(-1);
-	const latestWeek = latestBar?.week;
+	const latestWeek = query.data?.bars.at(-1)?.week;
 	const emptyWeek = query.data?.latest_week?.price_sessions.length === 0 ? query.data.latest_week : null;
 	const stale = query.data?.stale_reason != null;
 	const missingSessions = query.data?.missing_sessions ?? [];
@@ -261,7 +269,32 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	const navUnavailableTitle = navCoverage
 		? `本地净值库覆盖 ${navCoverage.measured_start ?? "?"} ~ ${navCoverage.measured_end ?? "?"}（${navCoverage.status}；${navCoverage.gaps.join("；") || "无缺口说明"}；测量时点 ${navCoverage.measured_at}）`
 		: "本地净值库无该标的数据（etf_nav 摄取未覆盖）";
-	const overlayShown = indicatorOverlaysList.length > 0 || indicatorSubPaneList.length > 0 || navOverlay !== null;
+	const overlayShown =
+		indicatorOverlaysList.length > 0 ||
+		indicatorSubPaneList.length > 0 ||
+		navOverlay !== null ||
+		toggles.swing ||
+		toggles.fvg ||
+		toggles.rvol ||
+		toggles.smartMoney;
+
+	const paSwingMarkers = useMemo<readonly CockpitMarker[]>(
+		() => (period === "daily" && toggles.swing ? computePitSwingMarkers(bars) : []),
+		[bars, period, toggles.swing],
+	);
+	const paFvgZones = useMemo<readonly CockpitPriceZone[]>(
+		() => (period === "daily" && toggles.fvg ? computePitIctFvgZones(bars) : []),
+		[bars, period, toggles.fvg],
+	);
+	const rvolPane = useMemo(
+		() => (period === "daily" && toggles.rvol ? computePitRelativeVolumePane(bars) : null),
+		[bars, period, toggles.rvol],
+	);
+	const smartMoneyPane = useMemo(() => {
+		if (period !== "daily" || !toggles.smartMoney) return null;
+		const mfRows = capitalQuery.data?.moneyflow?.rows ?? [];
+		return buildSmartMoneySubPane(mfRows, isEtf ? "ETF 份额 / 主力净流" : "主力大单净流");
+	}, [capitalQuery.data?.moneyflow?.rows, isEtf, period, toggles.smartMoney]);
 
 	const experimentalBlocked =
 		query.isError && String((query.error as Error | null)?.message ?? "").includes("experimental");
@@ -292,6 +325,49 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 				: null,
 		[drill],
 	);
+
+	const combinedOverlays = useMemo(
+		() => (navOverlay ? [...indicatorOverlaysList, navOverlay] : indicatorOverlaysList),
+		[indicatorOverlaysList, navOverlay],
+	);
+	const combinedSubPanes = useMemo(
+		() => [...indicatorSubPaneList, ...(rvolPane ? [rvolPane] : []), ...(smartMoneyPane ? [smartMoneyPane] : [])],
+		[indicatorSubPaneList, rvolPane, smartMoneyPane],
+	);
+	const combinedMarkers = useMemo(() => [...drillMarkers, ...paSwingMarkers], [drillMarkers, paSwingMarkers]);
+	const barReplay = useBarReplay({
+		bars: displayBars,
+		overlays: combinedOverlays,
+		subPanes: combinedSubPanes,
+		markers: combinedMarkers,
+		priceZones: paFvgZones,
+	});
+	const { stopReplay } = barReplay;
+	useEffect(() => {
+		if (period !== "daily") {
+			stopReplay();
+		}
+	}, [period, stopReplay]);
+	useEffect(() => {
+		if (id) {
+			stopReplay();
+		}
+	}, [id, stopReplay]);
+
+	const effectiveAnswerBars = useMemo(
+		() => (barReplay.replayActive ? barReplay.visibleBars : bars),
+		[barReplay.replayActive, barReplay.visibleBars, bars],
+	);
+	const effectiveAnswer = useMemo(() => primaryAnswerFromBars(effectiveAnswerBars), [effectiveAnswerBars]);
+	const effectiveLatestBar = useMemo(() => {
+		const raw = query.data?.bars;
+		if (!raw || raw.length === 0) return undefined;
+		if (!barReplay.replayActive || barReplay.cutoffTime === null) return raw.at(-1);
+		for (let i = raw.length - 1; i >= 0; i -= 1) {
+			if (tradeDateToUnix(raw[i]!.trade_date) <= barReplay.cutoffTime) return raw[i];
+		}
+		return raw[0];
+	}, [barReplay.cutoffTime, barReplay.replayActive, query.data?.bars]);
 
 	return (
 		<div className="p-[var(--density-panel-padding)]">
@@ -438,6 +514,10 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							["macd", "MACD"],
 							["rsi", "RSI"],
 							["atr", "ATR"],
+							["swing", "Swing H/L"],
+							["fvg", "ICT FVG"],
+							["rvol", "相对量 RVOL"],
+							["smartMoney", isEtf ? "主力/份额流" : "主力净流"],
 						] as const
 					).map(([key, label]) => (
 						<label key={key} className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
@@ -451,6 +531,44 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							{label}
 						</label>
 					))}
+					{period === "daily" && displayBars.length > 0 && (
+						<div className="ml-auto flex items-center gap-1.5">
+							<button
+								type="button"
+								data-testid="instrument-bar-replay-toggle"
+								onClick={barReplay.toggleReplay}
+								className={`rounded-(--radius-sm) border px-2 py-0.5 text-xs ${
+									barReplay.replayActive
+										? "border-(--brand-accent) bg-(--brand-accent) text-(--brand-accent-fg)"
+										: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground)"
+								}`}
+							>
+								{barReplay.replayActive
+									? `逐根推演 (${barReplay.cutoffIndex + 1}/${barReplay.totalBars}) · 退出`
+									: "逐根推演 [ / ]"}
+							</button>
+							{barReplay.replayActive && (
+								<>
+									<button
+										type="button"
+										disabled={!barReplay.canStepBack}
+										onClick={() => barReplay.step(-1)}
+										className="rounded-(--radius-sm) border border-(--color-border-subtle) px-1.5 py-0.5 text-xs text-(--color-foreground) disabled:opacity-40"
+									>
+										[
+									</button>
+									<button
+										type="button"
+										disabled={!barReplay.canStepForward}
+										onClick={() => barReplay.step(1)}
+										className="rounded-(--radius-sm) border border-(--color-border-subtle) px-1.5 py-0.5 text-xs text-(--color-foreground) disabled:opacity-40"
+									>
+										]
+									</button>
+								</>
+							)}
+						</div>
+					)}
 					{isEtf && !chartAsOf && (
 						<label className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
 							<input
@@ -482,30 +600,31 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 					)}
 				</div>
 
-				{answer && (
+				{effectiveAnswer && (
 					<div data-primary-answer className="flex flex-wrap items-baseline gap-x-6 gap-y-1 px-3 py-2.5 text-sm">
 						<span data-answer-metric className="text-[var(--text-lg)] font-semibold tabular-nums">
-							{answer.close.toFixed(2)}
+							{effectiveAnswer.close.toFixed(2)}
 						</span>
 						<span
 							data-answer-metric
 							className={`tabular-nums font-medium ${
-								answer.direction === "up"
+								effectiveAnswer.direction === "up"
 									? "text-(--color-market-up)"
-									: answer.direction === "down"
+									: effectiveAnswer.direction === "down"
 										? "text-(--color-market-down)"
 										: "text-(--color-foreground-secondary)"
 							}`}
 						>
-							{answer.change !== null ? formatSigned(answer.change) : "—"}{" "}
-							{answer.changePercent !== null ? `(${formatSigned(answer.changePercent)}%)` : ""}
+							{effectiveAnswer.change !== null ? formatSigned(effectiveAnswer.change) : "—"}{" "}
+							{effectiveAnswer.changePercent !== null ? `(${formatSigned(effectiveAnswer.changePercent)}%)` : ""}
 						</span>
 						<span data-answer-scope className="tabular-nums text-xs text-(--color-foreground-tertiary)">
-							{answer.tradeDate} 收盘 · 区间 {answer.windowLow.toFixed(2)}–{answer.windowHigh.toFixed(2)}
+							{effectiveAnswer.tradeDate} 收盘 · 区间 {effectiveAnswer.windowLow.toFixed(2)}–
+							{effectiveAnswer.windowHigh.toFixed(2)}
 						</span>
-						{latestBar && (
+						{effectiveLatestBar && (
 							<span className="tabular-nums text-xs text-(--color-foreground-tertiary)">
-								价格可得 {latestBar.available_at} · 发布 {latestBar.published_at}
+								价格可得 {effectiveLatestBar.available_at} · 发布 {effectiveLatestBar.published_at}
 							</span>
 						)}
 						{latestWeek && (
@@ -619,10 +738,13 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							chartId={`instrument-candles-${id}`}
 							rangeId={`instrument-${id}`}
 							ariaLabel={`${detail.data?.name ?? id} ${period === "daily" ? "日" : period === "weekly" ? "周" : "月"}K 线（${effectiveAdjustment === "none" ? "原始价" : effectiveAdjustment === "qfq" ? "前复权" : "后复权"}），含成交量`}
-							series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-neutral)", bars: displayBars }]}
-							overlays={navOverlay ? [...indicatorOverlaysList, navOverlay] : indicatorOverlaysList}
-							subPanes={indicatorSubPaneList}
-							markers={drillMarkers}
+							series={[
+								{ id: "ohlc", kind: "candle", color: "var(--chart-series-neutral)", bars: barReplay.visibleBars },
+							]}
+							overlays={barReplay.visibleOverlays}
+							subPanes={barReplay.visibleSubPanes}
+							markers={barReplay.visibleMarkers}
+							priceZones={barReplay.visiblePriceZones}
 							initialFocusTime={drillTime}
 							asOf={
 								drillAsOf ?? {

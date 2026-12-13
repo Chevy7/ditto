@@ -7,7 +7,6 @@ import {
 	fetchETFCandidates,
 	fetchETFReferenceSnapshots,
 } from "@/features/instruments";
-import { ETFAllocationEditor } from "./etf-allocation-editor";
 
 const FIELD_LABELS = [
 	["tracking_index", "跟踪指数"],
@@ -240,7 +239,6 @@ export function ETFCandidates() {
 				)}
 				{snapshot && candidates.isLoading && <p>正在读取候选…</p>}
 				{snapshot && candidates.isSuccess && items.length === 0 && <p>该条件下没有 ETF 候选或合格暴露关系。</p>}
-				<ETFAllocationEditor items={items} asof={asof} cutoff={cutoffUTC} cutoffInput={cutoff} snapshot={snapshot} />
 				{items.map((item) => (
 					<details key={item.instrumentId} className="rounded border border-(--color-border-subtle) p-3">
 						<summary className="cursor-pointer font-medium">

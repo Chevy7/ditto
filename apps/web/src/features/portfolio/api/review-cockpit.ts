@@ -1,0 +1,122 @@
+import type { components } from "@/api/generated/schema";
+import { apiClient } from "@/api/transport";
+
+export type ReviewCockpitResponse = components["schemas"]["ReviewCockpitResponse"];
+export type ReviewTradesResponse = components["schemas"]["ReviewTradesResponse"];
+export type TradeReplayMetricsResponse = components["schemas"]["TradeReplayMetricsResponse"];
+export type TradeOverlayBundleResponse = components["schemas"]["TradeOverlayBundleResponse"];
+export type ReviewTagStatsResponse = components["schemas"]["ReviewTagStatsResponse"];
+export type TagExpectancyRowResponse = components["schemas"]["TagExpectancyRowResponse"];
+export type ReviewCalendarResponse = components["schemas"]["ReviewCalendarResponse"];
+export type CalendarDayCellResponse = components["schemas"]["CalendarDayCellResponse"];
+export type PlanDeviationItemResponse = components["schemas"]["PlanDeviationItemResponse"];
+
+export const reviewCockpitKeys = {
+	all: ["portfolio-review-cockpit"] as const,
+	cockpit: (params: {
+		readonly accountId: string;
+		readonly startDate: string;
+		readonly endDate: string;
+		readonly paperAccountId?: string | undefined;
+		readonly strategyId?: string | undefined;
+	}) => [...reviewCockpitKeys.all, "cockpit", params] as const,
+	trades: (params: {
+		readonly accountId: string;
+		readonly startDate: string;
+		readonly endDate: string;
+		readonly tag?: string | undefined;
+	}) => [...reviewCockpitKeys.all, "trades", params] as const,
+	tagStats: (params: { readonly accountId: string; readonly startDate: string; readonly endDate: string }) =>
+		[...reviewCockpitKeys.all, "tag-stats", params] as const,
+	calendar: (params: { readonly accountId: string; readonly year: number; readonly month: number }) =>
+		[...reviewCockpitKeys.all, "calendar", params] as const,
+};
+
+export async function fetchReviewCockpit(params: {
+	readonly accountId: string;
+	readonly startDate: string;
+	readonly endDate: string;
+	readonly paperAccountId?: string | undefined;
+	readonly strategyId?: string | undefined;
+}): Promise<ReviewCockpitResponse> {
+	return apiClient.get("/api/v1/portfolio/review/cockpit", {
+		params: {
+			query: {
+				account_id: params.accountId,
+				start_date: params.startDate,
+				end_date: params.endDate,
+				...(params.paperAccountId ? { paper_account_id: params.paperAccountId } : {}),
+				...(params.strategyId ? { strategy_id: params.strategyId } : {}),
+			},
+		},
+	});
+}
+
+export async function fetchReviewTrades(params: {
+	readonly accountId: string;
+	readonly startDate: string;
+	readonly endDate: string;
+	readonly instrumentId?: number | undefined;
+	readonly tag?: string | undefined;
+	readonly includeOverlays?: boolean | undefined;
+}): Promise<ReviewTradesResponse> {
+	return apiClient.get("/api/v1/portfolio/review/trades", {
+		params: {
+			query: {
+				account_id: params.accountId,
+				start_date: params.startDate,
+				end_date: params.endDate,
+				...(params.instrumentId !== undefined ? { instrument_id: params.instrumentId } : {}),
+				...(params.tag ? { tag: params.tag } : {}),
+				...(params.includeOverlays !== undefined ? { include_overlays: params.includeOverlays } : {}),
+			},
+		},
+	});
+}
+
+export async function fetchReviewTagStats(params: {
+	readonly accountId: string;
+	readonly startDate: string;
+	readonly endDate: string;
+}): Promise<ReviewTagStatsResponse> {
+	return apiClient.get("/api/v1/portfolio/review/tag-stats", {
+		params: {
+			query: {
+				account_id: params.accountId,
+				start_date: params.startDate,
+				end_date: params.endDate,
+			},
+		},
+	});
+}
+
+export async function fetchReviewCalendar(params: {
+	readonly accountId: string;
+	readonly year: number;
+	readonly month: number;
+}): Promise<ReviewCalendarResponse> {
+	return apiClient.get("/api/v1/portfolio/review/calendar", {
+		params: {
+			query: {
+				account_id: params.accountId,
+				year: params.year,
+				month: params.month,
+			},
+		},
+	});
+}
+
+export async function fetchReplayMoneyflow(params: {
+	readonly instrumentId: number;
+	readonly startDate: string;
+	readonly endDate: string;
+}): Promise<components["schemas"]["CapitalProfileResponse"]> {
+	return apiClient.post("/api/v1/capital/profile", {
+		body: {
+			instrument_id: params.instrumentId,
+			start_date: params.startDate,
+			end_date: params.endDate,
+			allow_experimental_data: false,
+		},
+	});
+}

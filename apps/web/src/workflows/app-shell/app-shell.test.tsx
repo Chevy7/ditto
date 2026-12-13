@@ -182,7 +182,10 @@ describe("AppShell workflow", () => {
 		fireEvent.keyDown(window, { key: "k", metaKey: true });
 		fireEvent.change(await screen.findByTestId("command-palette-input"), { target: { value: ">手工成交" } });
 		fireEvent.click(screen.getByTestId("command-item-action-manual-trade"));
-		expect(mockNavigate).toHaveBeenCalledWith({ to: "/portfolio/manual" });
+		expect(mockNavigate).toHaveBeenCalledWith({
+			to: "/portfolio/accounts",
+			search: { tab: "manual", account_id: undefined, session_id: undefined },
+		});
 
 		fireEvent.keyDown(window, { key: "k", metaKey: true });
 		fireEvent.change(await screen.findByTestId("command-palette-input"), { target: { value: ">因子" } });

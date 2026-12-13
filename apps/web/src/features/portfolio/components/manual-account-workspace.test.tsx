@@ -185,6 +185,15 @@ function createWrapper() {
 	};
 }
 
+const TEST_INSTRUMENTS = [{ instrumentId: 42, tsCode: "600519.SH", name: "贵州茅台", exchange: "SSE" }] as const;
+
+async function pickInstrument42(user: ReturnType<typeof userEvent.setup>) {
+	const combo = screen.getByRole("combobox", { name: "标的（代码 / 中文名 / 拼音）" });
+	await user.clear(combo);
+	await user.type(combo, "gzmt");
+	await user.keyboard("{Enter}");
+}
+
 describe("ManualAccountWorkspace", () => {
 	it("shows the immutable identity, rebuilt balances, positions, and integrity evidence", async () => {
 		server.use(http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })));
@@ -223,12 +232,13 @@ describe("ManualAccountWorkspace", () => {
 			}),
 		);
 
-		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" instrumentOptions={TEST_INSTRUMENTS} />, {
+			wrapper: createWrapper(),
+		});
 		await screen.findByText("流水与数据完整性");
 
 		await user.selectOptions(screen.getByLabelText("事件类型"), "buy");
-		await user.clear(screen.getByLabelText("Instrument ID"));
-		await user.type(screen.getByLabelText("Instrument ID"), "42");
+		await pickInstrument42(user);
 		await user.clear(screen.getByLabelText("数量"));
 		await user.type(screen.getByLabelText("数量"), "100");
 		await user.clear(screen.getByLabelText("价格"));
@@ -273,11 +283,12 @@ describe("ManualAccountWorkspace", () => {
 			}),
 		);
 
-		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" instrumentOptions={TEST_INSTRUMENTS} />, {
+			wrapper: createWrapper(),
+		});
 		await screen.findByText("流水与数据完整性");
 		await user.selectOptions(screen.getByLabelText("事件类型"), "buy");
-		await user.clear(screen.getByLabelText("Instrument ID"));
-		await user.type(screen.getByLabelText("Instrument ID"), "42");
+		await pickInstrument42(user);
 		await user.clear(screen.getByLabelText("数量"));
 		await user.type(screen.getByLabelText("数量"), "100");
 		await user.clear(screen.getByLabelText("价格"));
@@ -303,13 +314,14 @@ describe("ManualAccountWorkspace", () => {
 			),
 		);
 
-		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" instrumentOptions={TEST_INSTRUMENTS} />, {
+			wrapper: createWrapper(),
+		});
 		await screen.findByText("流水与数据完整性");
 		const readsAfterLoad = ledgerReads;
 
 		await user.selectOptions(screen.getByLabelText("事件类型"), "buy");
-		await user.clear(screen.getByLabelText("Instrument ID"));
-		await user.type(screen.getByLabelText("Instrument ID"), "42");
+		await pickInstrument42(user);
 		await user.clear(screen.getByLabelText("数量"));
 		await user.type(screen.getByLabelText("数量"), "100");
 		await user.clear(screen.getByLabelText("价格"));
@@ -350,11 +362,13 @@ describe("ManualAccountWorkspace", () => {
 			}),
 		);
 
-		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" instrumentOptions={TEST_INSTRUMENTS} />, {
+			wrapper: createWrapper(),
+		});
 		await screen.findByText("流水与数据完整性");
 
 		await user.selectOptions(screen.getByLabelText("事件类型"), "buy");
-		await user.type(screen.getByLabelText("Instrument ID"), "42");
+		await pickInstrument42(user);
 		await user.type(screen.getByLabelText("数量"), "100");
 		await user.type(screen.getByLabelText("价格"), "10.00");
 		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
@@ -390,11 +404,13 @@ describe("ManualAccountWorkspace", () => {
 			}),
 		);
 
-		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" instrumentOptions={TEST_INSTRUMENTS} />, {
+			wrapper: createWrapper(),
+		});
 		await screen.findByText("流水与数据完整性");
 
 		await user.selectOptions(screen.getByLabelText("事件类型"), "sell");
-		await user.type(screen.getByLabelText("Instrument ID"), "42");
+		await pickInstrument42(user);
 		// 数量旁如实展示账本快照的可用数量（票 770）。
 		expect(screen.getByText("当前可用 100")).toBeInTheDocument();
 		await user.type(screen.getByLabelText("数量"), "100");
@@ -1230,5 +1246,81 @@ describe("ManualAccountWorkspace", () => {
 		expect(screen.queryByText(/将一并废止的更正/u)).not.toBeInTheDocument();
 		expect(screen.queryByText(/本次影响：冲正将使原事件与其更正一并退出重建/u)).not.toBeInTheDocument();
 		expect(screen.getByText("冲正 event-001")).toBeInTheDocument();
+	});
+
+	it("supports 1R fields, preset/custom PA tags, attachment upload, and reversals:preview before/after diff", async () => {
+		const user = userEvent.setup();
+		let postedEvent: ManualEventBody | undefined;
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
+				postedEvent = (await request.json()) as ManualEventBody;
+				return HttpResponse.json(
+					{
+						data: {
+							account: ledger.account,
+							event: responseEvent({
+								event_type: postedEvent.event_type,
+								idempotency_key: postedEvent.idempotency_key,
+							}),
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" instrumentOptions={TEST_INSTRUMENTS} />, {
+			wrapper: createWrapper(),
+		});
+		await screen.findByText("流水与数据完整性");
+
+		await user.selectOptions(screen.getByLabelText("事件类型"), "buy");
+		await pickInstrument42(user);
+		await user.type(screen.getByLabelText("数量"), "100");
+		await user.type(screen.getByLabelText("价格"), "20");
+		await user.type(screen.getByLabelText("计划入场价（1R）"), "20");
+		await user.type(screen.getByLabelText("结构止损价（1R）"), "18");
+		await user.type(screen.getByLabelText("计划目标价（1R）"), "26");
+
+		// Toggle preset tag & add custom tag
+		await user.click(screen.getByRole("button", { name: /ICT_FVG/ }));
+		await user.type(screen.getByLabelText("新增自定义标签"), "二次回踩");
+		await user.click(screen.getByRole("button", { name: "+ 标签" }));
+
+		// Upload local snapshot attachment & verify invalid extension rejection + removal
+		const userNoAccept = userEvent.setup({ applyAccept: false });
+		const badFile = new File(["x"], "bad.exe", { type: "application/octet-stream" });
+		await userNoAccept.upload(screen.getByLabelText("上传本地盘面快照"), badFile);
+		expect(await screen.findByRole("alert")).toHaveTextContent("仅支持");
+
+		const file = new File([new Uint8Array([1, 2, 3, 4])], "setup.png", { type: "image/png" });
+		await user.upload(screen.getByLabelText("上传本地盘面快照"), file);
+		await screen.findByText("manual-att/20261015-abc123.png");
+
+		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
+		await waitFor(() =>
+			expect(postedEvent).toMatchObject({
+				instrument_id: 42,
+				planned_entry: 20,
+				planned_stop: 18,
+				planned_target: 26,
+				risk_1r: 200,
+				tags: expect.arrayContaining(["ICT_FVG", "二次回踩"]),
+				attachment_refs: ["manual-att/20261015-abc123.png"],
+			}),
+		);
+
+		// Remove attachment & toggle off tag chip
+		await user.click(screen.getByRole("button", { name: "移除附件 manual-att/20261015-abc123.png" }));
+		expect(screen.queryByText("manual-att/20261015-abc123.png")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: /ICT_FVG/ }));
+
+		// Open reversal confirmation panel and verify reversals:preview before/after diff renders
+		await user.click(screen.getByRole("button", { name: "冲正 event-001" }));
+		await screen.findByTestId("manual-reversal-preview");
+		expect(screen.getByTestId("manual-reversal-preview")).toHaveTextContent("80,885.00");
+		expect(screen.getByTestId("manual-reversal-preview")).toHaveTextContent("100,000.00");
 	});
 });

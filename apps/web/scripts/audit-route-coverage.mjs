@@ -8,10 +8,8 @@ const ROOT = resolve(import.meta.dirname, "..");
 const ROUTES_DIR = resolve(ROOT, "src/routes");
 
 /**
- * Authoritative Workstation route inventory (Phase 2B v2 IA).
- * Routes retired in Phase 1A and Phase 2B (/showcase, /system/{jobs,audit,agent,approvals},
- * /research/{agent,cases,experiments,reviews,universes,factors/$id,node-descriptors})
- * are explicitly forbidden.
+ * Authoritative Workstation route inventory (Phase 3 v2 IA closure — 15 core routes + /research/backtests/$id).
+ * Retired routes from Phase 1A, Phase 2B, and Phase 3B are explicitly forbidden.
  */
 const EXPECTED_PRODUCT_ROUTES = [
 	"/",
@@ -19,26 +17,20 @@ const EXPECTED_PRODUCT_ROUTES = [
 	"/markets",
 	"/markets/screener",
 	"/markets/watchlist",
-	"/portfolio",
-	"/portfolio/manual",
-	"/portfolio/model",
-	"/portfolio/paper",
+	"/portfolio/accounts",
 	"/portfolio/review",
-	"/portfolio/reviews",
 	"/portfolio/risk",
-	"/portfolio/transactions",
-	"/research",
+	"/portfolio/signals",
 	"/research/backtests",
 	"/research/backtests/$id",
 	"/research/factors",
 	"/research/strategies",
 	"/research/strategies/$id",
-	"/research/strategies/$id/studio",
 	"/system",
 	"/system/settings",
 ];
 
-const ALLOWED_NON_PRODUCT_ROUTES = ["/instruments"];
+const ALLOWED_NON_PRODUCT_ROUTES = ["/instruments", "/portfolio", "/research"];
 
 const RETIRED_ROUTES = [
 	"/showcase",
@@ -58,7 +50,13 @@ const RETIRED_ROUTES = [
 	"/research/node-descriptors",
 	"/research/reviews",
 	"/research/reviews/$id",
+	"/research/strategies/$id/studio",
 	"/research/universes",
+	"/portfolio/manual",
+	"/portfolio/model",
+	"/portfolio/paper",
+	"/portfolio/reviews",
+	"/portfolio/transactions",
 ];
 
 const ROUTE_CALL_PATTERN = /createFileRoute\(\s*["'`]([^"'`]+)["'`]\s*\)/g;

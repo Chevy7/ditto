@@ -66,8 +66,8 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
 	{
 		title: "时点与操作",
 		items: [
-			{ keys: ["["], label: "QueryClock 退后一个交易日", scope: "时点与操作" },
-			{ keys: ["]"], label: "QueryClock 前进一个交易日", scope: "时点与操作" },
+			{ keys: ["["], label: "QueryClock 退后一个交易日（回放时退后一根 K 线）", scope: "时点与操作" },
+			{ keys: ["]"], label: "QueryClock 前进一个交易日（回放时推进一根 K 线）", scope: "时点与操作" },
 			{ keys: ["⌘Enter", "Ctrl+Enter"], label: "确认当前命令或表单操作", scope: "时点与操作" },
 		],
 	},

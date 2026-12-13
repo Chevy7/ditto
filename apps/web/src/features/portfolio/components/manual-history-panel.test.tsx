@@ -5,6 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { singleSegmentRiskPayload } from "../api/account-risk.fixture";
 import { ManualHistoryPanel } from "./manual-history-panel";
 
+vi.mock("@/components/chart", () => ({
+	ChartCockpit: ({ ariaLabel }: { readonly ariaLabel?: string }) => (
+		<section data-testid="mock-chart-cockpit" aria-label={ariaLabel} />
+	),
+}));
+
 const LEDGER_REVISION = { event_count: 2, ledger_hash: "account-ledger:sha256:panel" };
 
 function historyPayload() {

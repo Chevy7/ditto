@@ -55,7 +55,7 @@ export function TodayAccountSection({
 		return maxVal;
 	}, [contributions]);
 
-	const ledgerTo = vm?.accountKind === "paper" ? ("/portfolio/paper" as const) : ("/portfolio/manual" as const);
+	const ledgerTab = vm?.accountKind === "paper" ? ("paper" as const) : ("manual" as const);
 
 	return (
 		<section
@@ -118,7 +118,8 @@ export function TodayAccountSection({
 								{reconcileOpen ? "收起权益对账" : "展开损益与权益对账"}
 							</button>
 							<Link
-								to={ledgerTo}
+								to="/portfolio/accounts"
+								search={{ tab: ledgerTab, account_id: undefined, session_id: undefined }}
 								className="text-(--color-foreground-secondary) underline underline-offset-2 hover:text-(--color-foreground)"
 							>
 								账户账本 →
@@ -129,7 +130,11 @@ export function TodayAccountSection({
 					<div className="space-y-1.5">
 						<p className="font-data text-2xl font-medium text-(--color-foreground-tertiary) max-[600px]:text-xl">—</p>
 						<p className="text-xs text-(--color-foreground-tertiary)">尚未绑定有估值记录的手工或模拟账户。</p>
-						<Link to="/portfolio/manual" className="text-xs text-(--text-link) underline underline-offset-2">
+						<Link
+							to="/portfolio/accounts"
+							search={{ tab: "manual", account_id: undefined, session_id: undefined }}
+							className="text-xs text-(--text-link) underline underline-offset-2"
+						>
 							前往组合建账 →
 						</Link>
 					</div>

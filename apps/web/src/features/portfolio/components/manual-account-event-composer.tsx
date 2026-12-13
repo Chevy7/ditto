@@ -1,15 +1,17 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
-import type {
-	AccountPositionSnapshot,
-	ManualAccountEvent,
-	ManualBusinessEventType,
-	ManualEventBody,
-	ManualFlowPosition,
+import {
+	type AccountPositionSnapshot,
+	type ManualAccountEvent,
+	type ManualBusinessEventType,
+	type ManualEventBody,
+	type ManualFlowPosition,
+	uploadManualAttachment,
 } from "../api/manual-accounts";
 
 const INPUT_CLASS =
-	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60";
+	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-(--border-focus)";
 
 const EVENT_OPTIONS: readonly { readonly value: ManualBusinessEventType; readonly label: string }[] = [
 	{ value: "opening_cash", label: "期初现金" },
@@ -29,41 +31,76 @@ const EVENT_OPTIONS: readonly { readonly value: ManualBusinessEventType; readonl
 	{ value: "other_corporate_action", label: "其他公司行动" },
 ];
 
+const PRESET_TAGS = [
+	"ICT_FVG",
+	"ICT_LiquiditySweep",
+	"Wyckoff_Spring",
+	"Wyckoff_UTAD",
+	"PA_BOS_Retest",
+	"违纪_追高",
+] as const;
+
+const ALLOWED_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "md"]);
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+const MAX_ATTACHMENTS = 3;
+
 interface EventFormState {
 	readonly eventType: ManualBusinessEventType;
 	readonly tradeDate: string;
 	readonly settlementDate: string;
-	readonly instrumentId: string;
+	readonly instrument: InstrumentAutocompleteOption | null;
 	readonly quantity: string;
 	readonly price: string;
 	readonly grossAmount: string;
 	readonly fees: string;
 	readonly tax: string;
 	readonly note: string;
-	readonly attachmentRefs: string;
+	readonly attachmentRefs: readonly string[];
 	readonly externalReference: string;
 	readonly flowPosition: string;
+	readonly plannedEntry: string;
+	readonly plannedStop: string;
+	readonly plannedTarget: string;
+	readonly risk1r: string;
+	readonly tags: readonly string[];
 }
 
-function emptyForm(asOf: string, event?: ManualAccountEvent): EventFormState {
+function emptyForm(
+	asOf: string,
+	event?: ManualAccountEvent,
+	instrumentOptions: readonly InstrumentAutocompleteOption[] = [],
+): EventFormState {
 	const replacementType = event?.replacement_event_type ?? event?.event_type;
 	const eventType = EVENT_OPTIONS.some((option) => option.value === replacementType)
 		? (replacementType as ManualBusinessEventType)
 		: "buy";
+	const matchedInstrument =
+		event?.instrument_id != null
+			? (instrumentOptions.find((opt) => opt.instrumentId === event.instrument_id) ?? {
+					instrumentId: event.instrument_id,
+					tsCode: `#${event.instrument_id}`,
+					name: `标的 ${event.instrument_id}`,
+				})
+			: null;
 	return {
 		eventType,
 		tradeDate: event?.trade_date ?? asOf,
 		settlementDate: event?.settlement_date ?? asOf,
-		instrumentId: event?.instrument_id == null ? "" : String(event.instrument_id),
+		instrument: matchedInstrument,
 		quantity: event?.quantity ?? "",
 		price: event?.price ?? "",
 		grossAmount: event?.gross_amount ?? "",
 		fees: event?.fees ?? "",
 		tax: event?.tax ?? "",
 		note: event?.note ?? "",
-		attachmentRefs: event?.attachment_refs.join(", ") ?? "",
+		attachmentRefs: event?.attachment_refs ?? [],
 		externalReference: event?.external_reference ?? "",
 		flowPosition: event?.flow_position ?? "",
+		plannedEntry: event?.planned_entry ?? "",
+		plannedStop: event?.planned_stop ?? "",
+		plannedTarget: event?.planned_target ?? "",
+		risk1r: event?.risk_1r ?? "",
+		tags: event?.tags ?? [],
 	};
 }
 
@@ -80,7 +117,6 @@ function quantityText(value: number): string {
 	return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 }).format(value);
 }
 
-/** 更正载荷对比的差值呈现：正负号显式（票 773）。 */
 function signedDeltaText(value: number, kind: "money" | "quantity"): string {
 	const formatted =
 		kind === "money"
@@ -89,11 +125,6 @@ function signedDeltaText(value: number, kind: "money" | "quantity"): string {
 	return `${value < 0 ? "-" : "+"}${formatted}`;
 }
 
-/**
- * 更正载荷对比行（票 773）：原事件载荷 vs 替换事件草稿的逐字段差值。
- * 只是两份载荷的呈现层相减，不重算净现金/余额/收益等金融规则，
- * 更正后的真实影响以提交后服务端账本重建为准。
- */
 function correctionPayloadRows(
 	target: ManualAccountEvent,
 	form: EventFormState,
@@ -133,7 +164,6 @@ function preview(form: EventFormState): { readonly netCash: number; readonly pos
 	}
 	if (Object.is(netCash, -0)) netCash = 0;
 	let positionDelta = "0";
-	// 数量按数值格式化（票 773 视觉门）：服务端规范化串（如 1E+2）不得原样拼接。
 	if (quantity > 0 && ["opening_position", "buy", "transfer_in"].includes(form.eventType)) {
 		positionDelta = `+${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 }).format(quantity)}`;
 	}
@@ -155,18 +185,26 @@ function idempotencyKey(prefix: string): string {
 }
 
 function toBody(form: EventFormState, key: string): ManualEventBody {
+	const entry = form.plannedEntry.trim() ? Number(form.plannedEntry) : null;
+	const stop = form.plannedStop.trim() ? Number(form.plannedStop) : null;
+	const target = form.plannedTarget.trim() ? Number(form.plannedTarget) : null;
+	const explicit1r = form.risk1r.trim() ? Number(form.risk1r) : null;
+	const derived1r =
+		explicit1r !== null && Number.isFinite(explicit1r) && explicit1r > 0
+			? explicit1r
+			: entry !== null && stop !== null && entry > stop && numberValue(form.quantity) > 0
+				? Number(((entry - stop) * numberValue(form.quantity)).toFixed(2))
+				: null;
+
 	return {
 		actor: "local-user",
-		attachment_refs: form.attachmentRefs
-			.split(",")
-			.map((value) => value.trim())
-			.filter(Boolean),
+		attachment_refs: [...form.attachmentRefs],
 		event_type: form.eventType,
 		external_reference: form.externalReference.trim() || null,
 		fees: form.fees || "0",
 		gross_amount: form.grossAmount || "0",
 		idempotency_key: key,
-		instrument_id: form.instrumentId ? Number(form.instrumentId) : null,
+		instrument_id: form.instrument?.instrumentId ?? null,
 		net_cash: null,
 		note: form.note.trim(),
 		price: form.price || "0",
@@ -178,7 +216,25 @@ function toBody(form: EventFormState, key: string): ManualEventBody {
 			form.eventType === "deposit" || form.eventType === "withdrawal"
 				? (FLOW_POSITION_OPTIONS.find((option) => option.value === form.flowPosition)?.value ?? null)
 				: null,
+		planned_entry: entry !== null && Number.isFinite(entry) && entry > 0 ? entry : null,
+		planned_stop: stop !== null && Number.isFinite(stop) && stop > 0 ? stop : null,
+		planned_target: target !== null && Number.isFinite(target) && target > 0 ? target : null,
+		risk_1r: derived1r,
+		tags: form.tags.length > 0 ? [...form.tags] : null,
 	};
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => {
+			const raw = String(reader.result ?? "");
+			const commaIdx = raw.indexOf(",");
+			resolve(commaIdx >= 0 ? raw.slice(commaIdx + 1) : raw);
+		};
+		reader.onerror = () => reject(new Error("读取本地附件失败"));
+		reader.readAsDataURL(file);
+	});
 }
 
 function Field({
@@ -205,36 +261,45 @@ function Field({
 				value={value}
 				onChange={(event) => onChange(event.currentTarget.value)}
 			/>
-			{hint && <span className="text-[11px] text-(--color-foreground-tertiary)">{hint}</span>}
+			{hint && <span className="text-xs text-(--color-foreground-secondary)">{hint}</span>}
 		</label>
 	);
 }
 
-/** 会减少可用持仓的事件类型：与账本按 available_quantity 拒绝的口径一致（票 770）。 */
 const OUTFLOW_EVENT_TYPES: readonly ManualBusinessEventType[] = ["sell", "transfer_out"];
 
 export function ManualAccountEventComposer({
+	accountId,
 	asOf,
 	busy,
 	positions,
+	instrumentOptions = [],
+	isSearchingInstruments = false,
+	onInstrumentSearchChange,
 	correctionTarget,
 	onSubmit,
 	onCancelCorrection,
 }: {
+	readonly accountId?: string | undefined;
 	readonly asOf: string;
 	readonly busy: boolean;
-	/** 当前账本快照持仓：卖出/转出前核对可用数量，服务端重建仍是最终裁决。 */
 	readonly positions: readonly AccountPositionSnapshot[];
+	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
+	readonly isSearchingInstruments?: boolean | undefined;
+	readonly onInstrumentSearchChange?: ((query: string) => void) | undefined;
 	readonly correctionTarget?: ManualAccountEvent | undefined;
 	readonly onSubmit: (body: ManualEventBody) => Promise<void> | void;
 	readonly onCancelCorrection?: () => void;
 }) {
-	const [form, setForm] = useState<EventFormState>(() => emptyForm(asOf, correctionTarget));
+	const [form, setForm] = useState<EventFormState>(() => emptyForm(asOf, correctionTarget, instrumentOptions));
+	const [customTagInput, setCustomTagInput] = useState("");
+	const [uploadError, setUploadError] = useState<string | null>(null);
+	const [uploading, setUploading] = useState(false);
+	const accountIdRef = useRef(accountId);
+	accountIdRef.current = accountId;
+
 	const isCorrection = Boolean(correctionTarget);
 	const keyPrefix = isCorrection ? "manual-correction" : "manual-event";
-	// 幂等键绑定草稿：同一份未修改的草稿重试复用同一键，服务端精确重放，
-	// 响应丢失后的重试或重复点击不会重复入账；修改任一字段即视为新草稿换新键，
-	// 避免同键不同载荷撞服务端 payload 冲突（票 770）。
 	const [draftKey, setDraftKey] = useState<string>(() => idempotencyKey(keyPrefix));
 	const change = <K extends keyof EventFormState>(key: K, value: EventFormState[K]) => {
 		setForm((current) => ({ ...current, [key]: value }));
@@ -242,42 +307,87 @@ export function ManualAccountEventComposer({
 	};
 	const estimate = useMemo(() => preview(form), [form]);
 	const payloadRows = useMemo(
-		// 逐字段差值：原事件载荷 vs 当前草稿，呈现层相减（票 773）。
 		() => (correctionTarget ? correctionPayloadRows(correctionTarget, form) : []),
 		[correctionTarget, form],
 	);
 
-	// 卖出/转出可用数量核对：无持仓时如实提示，超量时警告但不拦提交，账本为准（票 770）。
-	const instrumentNumber = form.instrumentId.trim() === "" ? null : Number(form.instrumentId.trim());
+	const instrumentNumber = form.instrument?.instrumentId ?? null;
 	const instrumentHeld =
-		instrumentNumber !== null && Number.isFinite(instrumentNumber)
-			? positions.find((position) => position.instrument_id === instrumentNumber)
-			: undefined;
+		instrumentNumber !== null ? positions.find((position) => position.instrument_id === instrumentNumber) : undefined;
 	const availableQuantityText = instrumentHeld?.available_quantity ?? null;
-	// 账本数量字符串是规范化科学计数（如 2E+2）；对用户以数值呈现（票 770）。
 	const availableQuantityDisplay = availableQuantityText === null ? "0" : String(numberValue(availableQuantityText));
 	const isOutflow = OUTFLOW_EVENT_TYPES.includes(form.eventType);
 	const exceedsAvailable =
 		isOutflow &&
 		instrumentNumber !== null &&
-		Number.isFinite(instrumentNumber) &&
 		numberValue(form.quantity) > 0 &&
 		(availableQuantityText === null || numberValue(form.quantity) > numberValue(availableQuantityText));
 	const quantityHint =
-		isOutflow && instrumentNumber !== null && Number.isFinite(instrumentNumber)
+		isOutflow && instrumentNumber !== null
 			? availableQuantityText === null
-				? `Instrument ${form.instrumentId.trim()} 当前无持仓`
+				? `${form.instrument?.tsCode ?? instrumentNumber} 当前无持仓`
 				: `当前可用 ${availableQuantityDisplay}`
 			: undefined;
+
+	const isTradeEvent = form.eventType === "buy" || form.eventType === "sell";
+
+	const handleUploadFile = async (file: File | null) => {
+		if (!file) return;
+		setUploadError(null);
+		if (form.attachmentRefs.length >= MAX_ATTACHMENTS) {
+			setUploadError(`单笔成交最多挂载 ${MAX_ATTACHMENTS} 份本地轻快照或 Markdown 笔记`);
+			return;
+		}
+		const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+		if (!ALLOWED_EXTENSIONS.has(ext)) {
+			setUploadError("仅支持 png / jpg / jpeg / webp / md 本地附件");
+			return;
+		}
+		if (file.size > MAX_ATTACHMENT_BYTES) {
+			setUploadError("单份附件体积不得超过 5 MiB");
+			return;
+		}
+		if (!accountId) {
+			setUploadError("当前账户未就绪，无法上传附件");
+			return;
+		}
+		const uploadAccountId = accountId;
+		setUploading(true);
+		try {
+			const contentBase64 = await readFileAsBase64(file);
+			const saved = await uploadManualAttachment(uploadAccountId, {
+				filename: file.name,
+				content_base64: contentBase64,
+				existing_refs: form.attachmentRefs,
+			});
+			if (accountIdRef.current !== uploadAccountId) return;
+			setForm((current) => ({
+				...current,
+				attachmentRefs: [...current.attachmentRefs, saved.relative_path],
+			}));
+			setDraftKey(idempotencyKey(keyPrefix));
+		} catch (err) {
+			setUploadError(err instanceof Error ? err.message : String(err));
+		} finally {
+			setUploading(false);
+		}
+	};
+
+	const addCustomTag = () => {
+		const cleaned = customTagInput.trim();
+		if (!cleaned || form.tags.includes(cleaned)) return;
+		change("tags", [...form.tags, cleaned]);
+		setCustomTagInput("");
+	};
 
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
 			<header className="border-b border-(--color-border-subtle) px-4 py-3">
 				<p className="text-sm font-semibold text-(--color-foreground)">
-					{isCorrection ? `更正 ${correctionTarget?.event_id}` : "录入账户事件"}
+					{isCorrection ? `更正 ${correctionTarget?.event_id}` : "录入账户事件（代码联想 · 1R · 标签 · 本地轻快照）"}
 				</p>
-				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
-					提交前先核对净现金、费用和持仓变化；提交后只可追加冲正或更正。
+				<p className="mt-1 text-xs text-(--color-foreground-secondary)">
+					提交前先核对净现金、费用和持仓变化；提交后只可追加冲正或更正。附件仅落本地目录，SQLite 零 Blob。
 				</p>
 			</header>
 			<div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -303,11 +413,14 @@ export function ManualAccountEventComposer({
 					value={form.settlementDate}
 					onChange={(value) => change("settlementDate", value)}
 				/>
-				<Field
-					label="Instrument ID"
-					type="number"
-					value={form.instrumentId}
-					onChange={(value) => change("instrumentId", value)}
+				<InstrumentAutocomplete
+					label="标的（代码 / 中文名 / 拼音）"
+					options={instrumentOptions}
+					value={form.instrument}
+					isLoading={isSearchingInstruments}
+					onQueryChange={onInstrumentSearchChange}
+					onSelect={(opt) => change("instrument", opt)}
+					testId="manual-composer-instrument-autocomplete"
 				/>
 				<Field
 					label="数量"
@@ -343,17 +456,151 @@ export function ManualAccountEventComposer({
 						</select>
 					</label>
 				)}
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary) sm:col-span-2">
-					附件引用（逗号分隔）
-					<input
-						aria-label="附件引用（逗号分隔）"
-						className={INPUT_CLASS}
-						value={form.attachmentRefs}
-						onChange={(event) => change("attachmentRefs", event.currentTarget.value)}
-					/>
-				</label>
+
+				{isTradeEvent && (
+					<>
+						<Field
+							label="计划入场价（1R）"
+							type="number"
+							value={form.plannedEntry}
+							onChange={(value) => change("plannedEntry", value)}
+						/>
+						<Field
+							label="结构止损价（1R）"
+							type="number"
+							value={form.plannedStop}
+							onChange={(value) => change("plannedStop", value)}
+						/>
+						<Field
+							label="计划目标价（1R）"
+							type="number"
+							value={form.plannedTarget}
+							onChange={(value) => change("plannedTarget", value)}
+						/>
+						<Field
+							label="初始风险 1R（元，可自动推算）"
+							type="number"
+							value={form.risk1r}
+							onChange={(value) => change("risk1r", value)}
+						/>
+					</>
+				)}
+
+				{/* PA / ICT / Wyckoff / Discipline tags */}
+				<div className="space-y-1.5 sm:col-span-2 xl:col-span-4">
+					<span className="block text-xs text-(--color-foreground-secondary)">PA / ICT / 威科夫结构与纪律标签</span>
+					<div className="flex flex-wrap items-center gap-1.5">
+						{PRESET_TAGS.map((tag) => {
+							const active = form.tags.includes(tag);
+							return (
+								<button
+									key={tag}
+									type="button"
+									aria-pressed={active}
+									onClick={() => change("tags", active ? form.tags.filter((t) => t !== tag) : [...form.tags, tag])}
+									className={`rounded-(--radius-sm) border px-2 py-0.5 text-xs ${
+										active
+											? "border-(--brand-accent) bg-(--brand-accent) text-(--brand-accent-fg)"
+											: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground)"
+									}`}
+								>
+									{tag}
+								</button>
+							);
+						})}
+						{form.tags
+							.filter((t) => !(PRESET_TAGS as readonly string[]).includes(t))
+							.map((tag) => (
+								<button
+									key={tag}
+									type="button"
+									onClick={() =>
+										change(
+											"tags",
+											form.tags.filter((t) => t !== tag),
+										)
+									}
+									className="rounded-(--radius-sm) border border-(--brand-accent) bg-(--brand-accent) px-2 py-0.5 text-xs text-(--brand-accent-fg)"
+								>
+									{tag} ×
+								</button>
+							))}
+						<div className="inline-flex items-center gap-1">
+							<input
+								aria-label="新增自定义标签"
+								placeholder="自定义标签…"
+								value={customTagInput}
+								onChange={(e) => setCustomTagInput(e.currentTarget.value)}
+								onKeyDown={(e) => {
+									if (e.key === "Enter") {
+										e.preventDefault();
+										addCustomTag();
+									}
+								}}
+								className="w-28 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-0.5 text-xs text-(--color-foreground)"
+							/>
+							<Button type="button" size="sm" variant="secondary" onClick={addCustomTag}>
+								+ 标签
+							</Button>
+						</div>
+					</div>
+				</div>
+
+				{/* 1-3 Local light snapshots / Markdown notes (zero SQLite Blob) */}
+				<div className="space-y-1.5 sm:col-span-2 xl:col-span-4">
+					<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+						<span className="text-(--color-foreground-secondary)">
+							本地盘面轻快照 / Markdown 笔记（{form.attachmentRefs.length}/{MAX_ATTACHMENTS} · ≤5MB · png/jpg/webp/md）
+						</span>
+						<label className="cursor-pointer rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1 text-xs font-medium text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)">
+							{uploading ? "上传中…" : "上传本地快照"}
+							<input
+								aria-label="上传本地盘面快照"
+								type="file"
+								accept=".png,.jpg,.jpeg,.webp,.md"
+								disabled={uploading || form.attachmentRefs.length >= MAX_ATTACHMENTS}
+								className="sr-only"
+								onChange={(e) => {
+									void handleUploadFile(e.currentTarget.files?.[0] ?? null);
+									e.currentTarget.value = "";
+								}}
+							/>
+						</label>
+					</div>
+					{uploadError && (
+						<p role="alert" className="text-xs text-(--risk-critical-fg)">
+							{uploadError}
+						</p>
+					)}
+					{form.attachmentRefs.length > 0 && (
+						<div className="flex flex-wrap gap-1.5">
+							{form.attachmentRefs.map((ref) => (
+								<span
+									key={ref}
+									className="inline-flex items-center gap-1 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-0.5 font-data text-xs text-(--color-foreground)"
+								>
+									{ref}
+									<button
+										type="button"
+										aria-label={`移除附件 ${ref}`}
+										onClick={() =>
+											change(
+												"attachmentRefs",
+												form.attachmentRefs.filter((item) => item !== ref),
+											)
+										}
+										className="text-(--color-foreground-secondary) hover:text-(--color-foreground)"
+									>
+										×
+									</button>
+								</span>
+							))}
+						</div>
+					)}
+				</div>
+
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary) sm:col-span-2 xl:col-span-4">
-					备注
+					备注 / 复盘笔记（支持 Markdown）
 					<textarea
 						aria-label="备注"
 						className={`${INPUT_CLASS} min-h-16 resize-y font-sans`}
@@ -377,26 +624,26 @@ export function ManualAccountEventComposer({
 					<dl className="mt-2 grid gap-2 sm:grid-cols-3 xl:grid-cols-5">
 						{payloadRows.map((row) => (
 							<div key={row.label}>
-								<dt className="text-[11px] text-(--color-foreground-tertiary)">{row.label}</dt>
+								<dt className="text-xs text-(--color-foreground-secondary)">{row.label}</dt>
 								<dd className="font-data text-xs tabular-nums text-(--color-foreground)">{row.text}</dd>
 							</div>
 						))}
 					</dl>
-					<p className="mt-2 text-[11px] leading-5 text-(--color-foreground-tertiary)">
+					<p className="mt-2 text-xs text-(--color-foreground-secondary)">
 						只呈现原事件载荷与替换草稿的字段差值；更正后的余额、成本与收益以提交后服务端账本重建为准。
 					</p>
 				</div>
 			)}
 			<div className="flex flex-wrap items-center gap-4 border-t border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-3">
 				<div>
-					<p className="text-[11px] text-(--color-foreground-tertiary)">预计净现金变化</p>
+					<p className="text-xs text-(--color-foreground-secondary)">预计净现金变化</p>
 					<p className="font-data text-sm font-semibold text-(--color-foreground)">
 						{estimate.netCash > 0 ? "+" : ""}
 						{money(estimate.netCash)} CNY
 					</p>
 				</div>
 				<div>
-					<p className="text-[11px] text-(--color-foreground-tertiary)">预计持仓变化</p>
+					<p className="text-xs text-(--color-foreground-secondary)">预计持仓变化</p>
 					<p className="font-data text-sm font-semibold text-(--color-foreground)">{estimate.positionDelta}</p>
 				</div>
 				<div className="ml-auto flex gap-2">
@@ -407,16 +654,13 @@ export function ManualAccountEventComposer({
 					)}
 					<Button
 						type="button"
-						disabled={busy || !form.tradeDate || !form.settlementDate}
+						disabled={busy || uploading || !form.tradeDate || !form.settlementDate}
 						onClick={() => void onSubmit(toBody(form, draftKey))}
 					>
 						{busy ? "提交中…" : isCorrection ? "追加更正事件" : "记入不可变流水"}
 					</Button>
 				</div>
 			</div>
-			<p className="border-t border-(--color-border-subtle) px-4 py-2 text-[11px] text-(--color-foreground-tertiary)">
-				未修改的草稿重试会复用同一幂等键，服务端精确重放，不会重复入账。备注和附件引用只进入本地账户账本，默认不提供给云模型。
-			</p>
 		</section>
 	);
 }
