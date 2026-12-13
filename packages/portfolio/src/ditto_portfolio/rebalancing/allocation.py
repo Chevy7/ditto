@@ -284,7 +284,7 @@ def compute_erc_weights(
     sym = 0.5 * (mat + mat.T)
     diag = np.diag(sym)
     if np.all(diag <= 0.0):
-        return np.full(n, total_investable / n, dtype=np.float64)
+        return np.array([total_investable / n] * n, dtype=np.float64)
     if np.any(diag <= 0.0):
         raise ValueError("covariance diagonal variances must be strictly positive")
 
@@ -311,7 +311,7 @@ def compute_erc_weights(
 
     w_sum = float(np.sum(y))
     if w_sum <= 0.0 or not math.isfinite(w_sum):
-        return np.full(n, total_investable / n, dtype=np.float64)
+        return np.array([total_investable / n] * n, dtype=np.float64)
     return (y / w_sum) * total_investable
 
 
