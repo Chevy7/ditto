@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -256,6 +257,34 @@ def _read_zip_member_bounded(
     return b"".join(chunks)
 
 
+def _extract_single_manifest_bytes(archive_bytes: bytes, expected_name: str) -> bytes:
+    """Locate and bounded-read the unique shard manifest JSON inside one zip."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+            matches = [
+                info
+                for info in archive.infolist()
+                if not info.is_dir()
+                and not PurePosixPath(info.filename).is_absolute()
+                and ".." not in PurePosixPath(info.filename).parts
+                and PurePosixPath(info.filename).name == expected_name
+            ]
+            if len(matches) != 1:
+                raise ShardRefreshError(
+                    f"shard artifact must contain exactly one {expected_name}, "
+                    + f"found {len(matches)}"
+                )
+            return _read_zip_member_bounded(
+                archive,
+                matches[0],
+                remaining_archive_bytes=_MAX_ARCHIVE_BYTES,
+            )
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as error:
+        if isinstance(error, ShardRefreshError):
+            raise
+        raise ShardRefreshError(f"invalid artifact zip: {error}") from error
+
+
 def verify_shard_manifest(
     archive_bytes: bytes, *, shard_index: int, shard_count: int
 ) -> str:
@@ -266,31 +295,12 @@ def verify_shard_manifest(
     """
     _validate_non_negative_int("shard_index", shard_index)
     _validate_positive_int("shard_count", shard_count)
+    if shard_index >= shard_count:
+        raise ShardRefreshError(
+            f"shard_index {shard_index} must be < shard_count {shard_count}"
+        )
     expected_name = f"shard-{shard_index}.json"
-    matches: list[zipfile.ZipInfo] = []
-    try:
-        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-            for info in archive.infolist():
-                if info.is_dir():
-                    continue
-                member = PurePosixPath(info.filename)
-                if member.is_absolute() or ".." in member.parts:
-                    continue
-                if member.name == expected_name:
-                    matches.append(info)
-            if len(matches) != 1:
-                raise ShardRefreshError(
-                    f"shard {shard_index} artifact must contain exactly one "
-                    + f"{expected_name}, found {len(matches)}"
-                )
-            raw = _read_zip_member_bounded(
-                archive,
-                matches[0],
-                remaining_archive_bytes=_MAX_ARCHIVE_BYTES,
-            )
-    except zipfile.BadZipFile as error:
-        raise ShardRefreshError(f"invalid artifact zip: {error}") from error
-
+    raw = _extract_single_manifest_bytes(archive_bytes, expected_name)
     try:
         report = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -306,9 +316,9 @@ def verify_shard_manifest(
     commit = report.get("commit")
     if (
         status != "passed"
-        or isinstance(index, bool)
+        or type(index) is not int
         or index != shard_index
-        or isinstance(count, bool)
+        or type(count) is not int
         or count != shard_count
         or not isinstance(commit, str)
         or not commit
@@ -356,9 +366,32 @@ def extract_junit_files(
                 target = dest_dir / filename
                 target.write_bytes(data)
                 extracted.append(target)
-    except zipfile.BadZipFile as error:
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as error:
+        if isinstance(error, ShardRefreshError):
+            raise
         raise ShardRefreshError(f"invalid artifact zip: {error}") from error
     return sorted(extracted)
+
+
+def _parse_shard_artifact_entry(
+    item: object, *, run_id: int
+) -> tuple[int, int | None] | None:
+    """Return ``(shard_index, active_artifact_id_or_none)`` for matching shard items."""
+    if not isinstance(item, dict):
+        return None
+    name = item.get("name")
+    if not isinstance(name, str):
+        return None
+    match = _SHARD_ARTIFACT_RE.fullmatch(name)
+    if not match or int(match.group(2)) != run_id:
+        return None
+    index = int(match.group(1))
+    if item.get("expired") is True:
+        return index, None
+    artifact_id = item.get("id")
+    if type(artifact_id) is not int or artifact_id < 1:
+        return index, None
+    return index, artifact_id
 
 
 def _complete_shard_artifacts(
@@ -367,9 +400,9 @@ def _complete_shard_artifacts(
     """
     Return ``{shard_index: newest_artifact_id}`` iff exactly ``0..shard_count-1`` exist.
 
-    Rejects runs exposing shards with ``index >= shard_count`` (e.g., an older
-    10-shard topology when 6 shards are expected) and preserves the highest
-    ``artifact_id`` per shard index across GitHub Actions rerun attempts.
+    Rejects runs exposing shards with ``index >= shard_count`` (even if expired,
+    e.g., a legacy 10-shard topology when 6 shards are expected) and preserves
+    the highest ``artifact_id`` per shard index across workflow rerun attempts.
     """
     _validate_positive_int("run_id", run_id)
     _validate_positive_int("shard_count", shard_count)
@@ -381,23 +414,14 @@ def _complete_shard_artifacts(
         return None
     found: dict[int, int] = {}
     for item in raw_artifacts:
-        if not isinstance(item, dict) or item.get("expired") is True:
+        parsed = _parse_shard_artifact_entry(item, run_id=run_id)
+        if parsed is None:
             continue
-        name = item.get("name")
-        artifact_id = item.get("id")
-        if (
-            not isinstance(name, str)
-            or isinstance(artifact_id, bool)
-            or not isinstance(artifact_id, int)
-            or artifact_id < 1
-        ):
-            continue
-        match = _SHARD_ARTIFACT_RE.fullmatch(name)
-        if not match or int(match.group(2)) != run_id:
-            continue
-        index = int(match.group(1))
+        index, artifact_id = parsed
         if index >= shard_count:
             return None
+        if artifact_id is None:
+            continue
         previous = found.get(index)
         if previous is None or artifact_id > previous:
             found[index] = artifact_id
@@ -469,24 +493,26 @@ def _is_qualifying_main_run(run: object, *, repo: str) -> bool:
     head_repo = run.get("head_repository")
     if isinstance(head_repo, dict):
         full_name = head_repo.get("full_name")
-        if full_name is not None and full_name != repo:
+        if full_name is not None and (
+            not isinstance(full_name, str) or full_name.casefold() != repo.casefold()
+        ):
             return False
     return True
 
 
 def _find_main_run_with_shards(
     repo: str, shard_count: int
-) -> tuple[_ShardRunCandidate | None, bool]:
-    """Return ``(candidate, is_newest_main_run)`` from genuine ``main`` CI runs."""
+) -> _ShardRunCandidate | None:
+    """Return the freshest genuine ``main`` CI run with a complete shard set."""
     runs_payload = _gh_json(
         f"repos/{repo}/actions/workflows/ci.yml/runs"
         + "?branch=main&status=success&per_page=30"
     )
     if not isinstance(runs_payload, dict):
-        return None, False
+        return None
     workflow_runs = runs_payload.get("workflow_runs")
     if not isinstance(workflow_runs, list):
-        return None, False
+        return None
 
     qualifying = [
         run for run in workflow_runs if _is_qualifying_main_run(run, repo=repo)
@@ -498,19 +524,18 @@ def _find_main_run_with_shards(
         ),
         reverse=True,
     )
-    for position, run in enumerate(qualifying):
+    for run in qualifying:
         run_id = int(run["id"])
         artifacts = _complete_shard_artifacts(repo, run_id, shard_count)
         if artifacts is not None:
-            candidate = _ShardRunCandidate(
+            return _ShardRunCandidate(
                 run_id=run_id,
                 head_sha=str(run["head_sha"]),
                 origin=f"main-{run['event']}",
                 created_at=str(run.get("created_at") or ""),
                 artifacts=artifacts,
             )
-            return candidate, position == 0
-    return None, False
+    return None
 
 
 def _find_merged_pr_run_with_shards(
@@ -634,12 +659,9 @@ def collect_junit_from_github(
             dest_dir=dest_dir,
         )
 
-    main_candidate, is_newest_main = _find_main_run_with_shards(repo, shard_count)
-    if main_candidate is not None and is_newest_main:
-        candidate: _ShardRunCandidate | None = main_candidate
-    else:
-        pr_candidate = _find_merged_pr_run_with_shards(repo, shard_count)
-        candidate = _select_freshest_candidate(main_candidate, pr_candidate)
+    main_candidate = _find_main_run_with_shards(repo, shard_count)
+    pr_candidate = _find_merged_pr_run_with_shards(repo, shard_count)
+    candidate = _select_freshest_candidate(main_candidate, pr_candidate)
     if candidate is None:
         return None
     return _download_shards(

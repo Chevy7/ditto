@@ -239,6 +239,21 @@ def test_complete_shard_artifacts_rejects_extra_shards_and_picks_newest_rerun(
     )
     assert refresh._complete_shard_artifacts("o/r", 777, 6) is None
 
+    # Partially expired extra shard (index >= shard_count with expired=True) must
+    # still reject the run as a mismatched topology rather than returning shards 0..5.
+    monkeypatch.setattr(
+        refresh,
+        "_gh_json",
+        lambda _ep: {
+            "artifacts": [
+                {"id": 200 + i, "name": f"backend-shard-{i}-778", "expired": False}
+                for i in range(6)
+            ]
+            + [{"id": 206, "name": "backend-shard-6-778", "expired": True}]
+        },
+    )
+    assert refresh._complete_shard_artifacts("o/r", 778, 6) is None
+
     # GitHub returns artifacts newest-first; rerun attempt uploaded higher IDs first
     # and older failed attempt has lower IDs later in the list -> keep max(id)!
     monkeypatch.setattr(
@@ -363,6 +378,89 @@ def test_collect_junit_prefers_fresher_merged_pr_over_stale_main_and_blocks_fork
     assert source.run_id == 200
     assert source.origin == "merged-pr#99"
     assert len(source.junit_files) == 2
+
+
+def test_collect_junit_prefers_newer_pr_over_sole_main_and_matches_repo_case(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Case-insensitive head_repository.full_name must qualify main runs.
+    assert refresh._is_qualifying_main_run(
+        {
+            "id": 42,
+            "head_sha": "a" * 40,
+            "event": "push",
+            "head_branch": "main",
+            "head_repository": {"full_name": "Chevy7/Ditto"},
+            "conclusion": "success",
+        },
+        repo="chevy7/ditto",
+    )
+
+    # 2. When status=success returns only an older full main run (e.g. newest main
+    # push is still in progress or failed), a newer merged PR run must still win.
+    zip0 = _make_shard_zip(index=0, count=1, commit="a" * 40)
+    main_runs_ep = (
+        "repos/o/r/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=30"
+    )
+    pulls_ep = (
+        "repos/o/r/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=20"
+    )
+    pr_runs_ep = (
+        f"repos/o/r/actions/workflows/ci.yml/runs"
+        f"?head_sha={'a' * 40}&event=pull_request&status=success&per_page=10"
+    )
+    responses: dict[str, Any] = {
+        main_runs_ep: {
+            "workflow_runs": [
+                {
+                    "id": 50,
+                    "head_sha": "s" * 40,
+                    "event": "push",
+                    "head_branch": "main",
+                    "head_repository": {"full_name": "O/R"},
+                    "conclusion": "success",
+                    "created_at": "2026-12-03T10:00:00Z",
+                }
+            ]
+        },
+        "repos/o/r/actions/runs/50/artifacts?per_page=100": {
+            "artifacts": [{"id": 51, "name": "backend-shard-0-50", "expired": False}]
+        },
+        pulls_ep: [
+            {
+                "number": 101,
+                "merged_at": "2026-12-13T10:00:00Z",
+                "merge_commit_sha": "m" * 40,
+                "head": {"sha": "a" * 40},
+            }
+        ],
+        pr_runs_ep: {
+            "workflow_runs": [
+                {
+                    "id": 200,
+                    "head_sha": "a" * 40,
+                    "event": "pull_request",
+                    "conclusion": "success",
+                    "created_at": "2026-12-13T09:50:00Z",
+                }
+            ]
+        },
+        "repos/o/r/actions/runs/200/artifacts?per_page=100": {
+            "artifacts": [{"id": 201, "name": "backend-shard-0-200", "expired": False}]
+        },
+    }
+    monkeypatch.setattr(refresh, "_gh_json", lambda endpoint: responses[endpoint])
+    monkeypatch.setattr(refresh, "_gh_bytes", lambda _endpoint: zip0)
+
+    source = refresh.collect_junit_from_github(
+        repo="o/r",
+        shard_count=1,
+        dest_dir=tmp_path,
+    )
+    assert source is not None
+    assert source.run_id == 200
+    assert source.origin == "merged-pr#101"
 
 
 def test_collect_junit_from_github_explicit_run_id_enforces_success_and_manifest(
