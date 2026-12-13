@@ -194,3 +194,28 @@ def test_parse_date_rejects_non_string_and_datetime_with_value_error() -> None:
 
     with pytest.raises(ValidationError):
         IndicatorQuery.model_validate({"start_date": {"bad": [1]}})
+
+
+def test_format_utc_timestamp_pads_sub_1000_years_and_handles_overflow() -> None:
+    """UTC formatting must pad years < 1000 on Linux glibc and guard OverflowError."""
+    from datetime import UTC, timedelta, timezone
+
+    from ditto_apps.models._date_helpers import format_utc_timestamp
+
+    sub_millennium = datetime(
+        907, 2, 26, 11, 53, 7, tzinfo=timezone(timedelta(hours=19, minutes=18))
+    )
+    assert format_utc_timestamp(sub_millennium) == "0907-02-25T16:35:07Z"
+
+    for out_of_range in (
+        datetime(1, 1, 1, 0, 0, 0, tzinfo=timezone(timedelta(hours=5))),
+        datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone(timedelta(hours=-5))),
+        datetime(2026, 1, 1, 0, 0, 0),
+    ):
+        with pytest.raises(ValueError):
+            format_utc_timestamp(out_of_range)
+
+    assert (
+        format_utc_timestamp(datetime(2026, 5, 20, 12, 0, 0, tzinfo=UTC))
+        == "2026-05-20T12:00:00Z"
+    )

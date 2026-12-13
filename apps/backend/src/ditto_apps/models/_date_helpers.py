@@ -7,7 +7,7 @@ API 模型公共日期/格式化辅助工具.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Protocol
 
 from pydantic import BeforeValidator
@@ -33,6 +33,27 @@ def format_float(value: float | None, decimals: int = 2) -> float | None:
     if value is None:
         return None
     return round(value, decimals)
+
+
+def format_utc_timestamp(value: datetime) -> str:
+    """
+    Format an aware datetime as OS-independent canonical ``YYYY-MM-DDTHH:MM:SSZ``.
+
+    Avoids Linux glibc ``strftime("%Y")`` omitting leading zeros for years < 1000
+    and normalizes ``OverflowError`` on extreme UTC offset shifts into ``ValueError``.
+    """
+    if value.tzinfo is None or value.utcoffset() is None:
+        msg = "knowledge cutoff must include a UTC offset"
+        raise ValueError(msg)
+    try:
+        utc = value.astimezone(UTC)
+    except OverflowError as exc:
+        msg = f"timestamp out of representable UTC range: {value!r}"
+        raise ValueError(msg) from exc
+    return (
+        f"{utc.year:04d}-{utc.month:02d}-{utc.day:02d}"
+        f"T{utc.hour:02d}:{utc.minute:02d}:{utc.second:02d}Z"
+    )
 
 
 def format_date(value: date | str | None) -> str | None:

@@ -315,3 +315,21 @@ def test_recorded_reference_tracking_and_lake_fallback(tmp_path: Path) -> None:
         assert lake_candidates[0].fields["price_close"].value == pytest.approx(4.2)
     finally:
         pool.close_all()
+
+
+def test_etf_candidates_validate_cutoff_handles_sub_1000_years_and_overflow() -> None:
+    """Cutoff validation pads sub-1000 years and wraps extreme-year timezone shifts."""
+    from datetime import UTC, datetime
+
+    from ditto_application.exceptions import AppQueryError
+    from ditto_application.lake_market import clock_from_cutoff
+    from ditto_application.queries.etf_candidates import _validate_cutoff
+
+    parsed = _validate_cutoff("0907-02-25T16:35:07Z")
+    assert parsed == datetime(907, 2, 25, 16, 35, 7, tzinfo=UTC)
+
+    with pytest.raises(AppQueryError, match="canonical UTC"):
+        _validate_cutoff("907-02-25T16:35:07Z")
+
+    with pytest.raises(ValueError, match="out of range"):
+        clock_from_cutoff(datetime(9999, 12, 31, 20, 0, 0, tzinfo=UTC))
