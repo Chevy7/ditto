@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
+from ditto_application.exceptions import AppQueryError
 from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.macro import MacroQueryFacade
 from ditto_data.lake.cache import LakeHotCache
@@ -108,6 +109,18 @@ class TestMacroQueryFacadeFindIndicators:
 
         assert result.height == 1
         assert result["code"].to_list() == ["GDP"]
+
+    @pytest.mark.parametrize("bad_date", ["", "not-a-date"])
+    def test_invalid_iso_date_raises_app_query_error(self, bad_date: str) -> None:
+        service = _mock_macro_service()
+        facade = MacroQueryFacade(macro_service=service)
+
+        with pytest.raises(AppQueryError, match="Invalid ISO date"):
+            facade.list_indicators(
+                start=bad_date,
+                end="2024-12-31",
+                allow_experimental_data=True,
+            )
 
 
 @pytest.mark.pit

@@ -400,6 +400,16 @@ class TestCatalogQueryFacadeCoverage:
         assert bad_ts_rep.selected_freshness_status == "fresh"
         assert bad_ts_rep.selected_source_health.freshness_at is None
 
+        # 4. Invalid trade_date when watermark exists -> AppQueryError (not 500)
+        with pytest.raises(AppQueryError, match="Invalid ISO trade_date"):
+            CatalogQueryFacade(
+                InMemoryDataCatalog(), lake_market=mock_market
+            ).get_source_health_report(
+                dataset_id="stock_daily",
+                trade_date="not-a-date",
+                available_sources=("tushare",),
+            )
+
 
 # ---------------------------------------------------------------------------
 # Part 3: published_paper_inputs.py

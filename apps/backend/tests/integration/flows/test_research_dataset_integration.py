@@ -21,7 +21,6 @@ from ditto_analysis.research.domain import (
     ResearchDatasetSpecRecord,
     ResearchSpineSpecRecord,
 )
-from ditto_application.commands.research_dataset_export import ResearchDatasetExport
 from ditto_application.exceptions import AppProcessError, AppQueryError
 from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
@@ -358,7 +357,6 @@ def _materialization_bundle_context():
             materialization_service=container.get(DerivedMaterializationOrchestrator),
             research_dataset_build=container.get(ResearchDatasetBuildProcess),
             research_dataset_query=container.get(ResearchDatasetQuery),
-            research_dataset_export=container.get(ResearchDatasetExport),
         )
     finally:
         container.close()
@@ -891,465 +889,6 @@ def export_snapshot(research_state: Path, request: pytest.FixtureRequest):
 
 @pytest.mark.integration
 @pytest.mark.pit
-@pytest.mark.parametrize("fmt", ["csv", "sqlite"])
-def test_saved_snapshot_export_through_cli(
-    export_snapshot, research_state: Path, monkeypatch, fmt: str
-) -> None:
-    from ditto_apps.cli.commands import research
-    from typer.testing import CliRunner
-
-    monkeypatch.setattr(
-        research, "create_materialization_bundle", _materialization_bundle_context
-    )
-    target = f"exports/snapshot.{fmt}"
-    result = CliRunner().invoke(
-        research.app,
-        [
-            "export-dataset",
-            "--snapshot-id",
-            export_snapshot.snapshot_id,
-            "--path",
-            target,
-            "--format",
-            fmt,
-        ],
-    )
-    assert result.exit_code == 0, result.output or str(result.exception)
-    path = research_state / target
-    receipt = orjson.loads(path.with_name(path.name + ".manifest.json").read_bytes())
-    assert receipt["sha256"] == sha256(path.read_bytes()).hexdigest()
-    assert receipt["source"]["snapshot_id"] == export_snapshot.snapshot_id
-    assert receipt["source"]["source_snapshot_ids"] == list(
-        export_snapshot.source_snapshot_ids
-    )
-    # The static usage declaration travels with every exported byte.
-    assert receipt["source"]["usage"] == "personal_local_research_only"
-    assert receipt["source"]["source_usage"] == dict.fromkeys(
-        export_snapshot.source_snapshot_ids, "personal_local_research_only"
-    )
-    assert receipt["row_count"] == 2
-    if fmt == "csv":
-        values = pl.read_csv(path)["factor.alpha"].to_list()
-    else:
-        with sqlite3.connect(path) as connection:
-            values = [
-                row[0]
-                for row in connection.execute(
-                    'SELECT "factor.alpha" FROM "research.alpha_flow"'
-                ).fetchall()
-            ]
-    assert values == [None, 10.0]
-    first = path.read_bytes()
-    # The next export still uses the saved bytes even if newer derived inputs appear.
-    pl.DataFrame({"future": [999999]}).write_parquet(
-        research_state / "derived/artifacts/series/factor.alpha/v2/2026.parquet"
-    )
-    replay = CliRunner().invoke(
-        research.app,
-        [
-            "export-dataset",
-            "--snapshot-id",
-            export_snapshot.snapshot_id,
-            "--path",
-            target,
-            "--format",
-            fmt,
-        ],
-    )
-    assert replay.exit_code == 0, replay.output or str(replay.exception)
-    assert path.read_bytes() == first
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("export_snapshot", ["undeclared_source"], indirect=True)
-def test_export_undeclared_source_writes_nothing(
-    export_snapshot, research_state: Path
-) -> None:
-    from ditto_application.exceptions import AppQueryError
-
-    with closing(_make_test_container()) as container:
-        command = container.get(ResearchDatasetExport)
-        with pytest.raises(AppQueryError, match="来源使用约束未声明") as failure:
-            command.export(export_snapshot, "csv", Path("exports/denied.csv"))
-        assert failure.value.details["source"] == "undeclared"
-    assert not (research_state / "exports").exists()
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("damage", ["data", "manifest", "caller"])
-def test_export_refuses_corrupt_or_forged_snapshot(
-    export_snapshot, research_state: Path, damage: str
-) -> None:
-    from ditto_analysis.errors import ExperimentIntegrityError
-
-    if damage == "data":
-        (research_state / export_snapshot.data_path).write_bytes(b"corrupt")
-    elif damage == "manifest":
-        path = (research_state / export_snapshot.data_path).with_name("metadata.json")
-        metadata = orjson.loads(path.read_bytes())
-        metadata["source_snapshot_ids"] = []
-        path.write_bytes(orjson.dumps(metadata))
-    else:
-        export_snapshot = replace(export_snapshot, source_snapshot_ids=())
-    with closing(_make_test_container()) as container:
-        with pytest.raises(ExperimentIntegrityError):
-            container.get(ResearchDatasetExport).export(
-                export_snapshot, "csv", Path("exports/denied.csv")
-            )
-    assert not (research_state / "exports").exists()
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("fmt", ["csv", "sqlite"])
-@pytest.mark.parametrize("failure_stage", ["data", "manifest"])
-def test_export_publish_failure_recovers(
-    export_snapshot, research_state: Path, monkeypatch, fmt: str, failure_stage: str
-) -> None:
-    import os
-
-    original = os.link
-    path = research_state / "exports" / f"failed.{fmt}"
-    old_path = research_state / "exports" / "old.csv"
-    with closing(_make_test_container()) as container:
-        command = container.get(ResearchDatasetExport)
-        command.export(export_snapshot, "csv", old_path)
-        old = old_path.read_bytes()
-
-        failure_path = (
-            path
-            if failure_stage == "data"
-            else path.with_name(path.name + ".manifest.json")
-        )
-
-        def fail_data(source, destination, **kwargs):
-            if Path(destination) == failure_path:
-                raise OSError("simulated disk failure")
-            return original(source, destination, **kwargs)
-
-        with monkeypatch.context() as patch:
-            patch.setattr(os, "link", fail_data)
-            with pytest.raises(OSError, match="simulated disk failure"):
-                command.export(export_snapshot, fmt, path)
-        assert path.exists() == (failure_stage == "manifest")
-        assert not path.with_name(path.name + ".manifest.json").exists()
-        assert old_path.read_bytes() == old
-        assert not list(path.parent.glob(".*.tmp"))
-        receipt = command.export(export_snapshot, fmt, path)
-        assert receipt["row_count"] == 2
-        assert sha256(path.read_bytes()).hexdigest() == receipt["sha256"]
-        before = path.read_bytes()
-        assert command.export(export_snapshot, fmt, path) == receipt
-        assert path.read_bytes() == before
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("fmt", ["csv", "sqlite"])
-def test_export_target_conflict_preserves_old_file(
-    export_snapshot, research_state: Path, fmt: str
-) -> None:
-    path = research_state / "existing.file"
-    path.write_bytes(b"existing user content")
-    with closing(_make_test_container()) as container:
-        with pytest.raises(ExperimentConflictError):
-            container.get(ResearchDatasetExport).export(export_snapshot, fmt, path)
-    assert path.read_bytes() == b"existing user content"
-    assert not path.with_name(path.name + ".manifest.json").exists()
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    "target", ["../escape.csv", "exports/../outside/../../escape.csv"]
-)
-def test_export_refuses_escaping_path(
-    export_snapshot, research_state: Path, target: str
-) -> None:
-    from ditto_application.exceptions import AppQueryError
-
-    with closing(_make_test_container()) as container:
-        with pytest.raises(AppQueryError, match="工件目录"):
-            container.get(ResearchDatasetExport).export(
-                export_snapshot, "csv", Path(target)
-            )
-    assert not (research_state / "exports").exists()
-
-
-@pytest.mark.integration
-def test_export_unsupported_format_writes_nothing(
-    export_snapshot, research_state: Path
-) -> None:
-    from ditto_application.exceptions import AppQueryError
-
-    with closing(_make_test_container()) as container:
-        with pytest.raises(AppQueryError, match="不支持的导出格式"):
-            container.get(ResearchDatasetExport).export(
-                export_snapshot, "xlsx", Path("exports/out.xlsx")
-            )
-    assert not (research_state / "exports").exists()
-
-
-@pytest.mark.integration
-def test_export_sqlite_transaction_failure_preserves_target(
-    export_snapshot, research_state: Path, monkeypatch
-) -> None:
-    from ditto_analysis.storage.sqlite.research import export as export_module
-
-    original = sqlite3.connect
-    temporary_paths = []
-
-    class FailingConnection(sqlite3.Connection):
-        def executemany(self, sql, parameters):
-            rows = iter(parameters)
-            self.execute(sql, next(rows))
-            raise sqlite3.OperationalError("simulated transaction failure")
-
-    def failing_connect(path, *args, **kwargs):
-        if Path(path).name != "dataset.sqlite":
-            return original(path, *args, **kwargs)
-        temporary_paths.append(Path(path))
-        return original(path, factory=FailingConnection)
-
-    target = research_state / "old.sqlite"
-    target.write_bytes(b"old user database")
-    with closing(_make_test_container()) as container:
-        with monkeypatch.context() as patch:
-            patch.setattr(export_module.sqlite3, "connect", failing_connect)
-            with pytest.raises(
-                sqlite3.OperationalError, match="simulated transaction failure"
-            ):
-                container.get(ResearchDatasetExport).export(
-                    export_snapshot, "sqlite", target
-                )
-    assert target.read_bytes() == b"old user database"
-    assert temporary_paths
-    assert all(not path.exists() for path in temporary_paths)
-    assert not target.with_name(target.name + ".manifest.json").exists()
-
-
-def _publish_unregistered_beta_run(research_state: Path) -> str:
-    """Publish factor.beta v2 bound to an undeclared Lake v2 source (etf_daily)."""
-    from datetime import UTC, datetime
-
-    from ditto_application.processes.materialization.manifest_builder import (
-        build_manifest_record,
-    )
-    from ditto_application.processes.materialization.types import DerivedInput
-    from ditto_features.expression.compiler import ExpressionCompiler
-    from ditto_features.models.derived import (
-        DerivedPartitionRecord,
-        DerivedRunRecord,
-    )
-
-    with closing(_make_test_container()) as container:
-        writer = container.get(LakePartitionWriter)
-        store = container.get(StateControlStore)
-        lake_market = container.get(LakeMarketReader)
-        write_etf_bars(
-            writer,
-            pl.DataFrame(
-                {
-                    "instrument_id": [2000001],
-                    "trade_date": [date(2026, 3, 10)],
-                    "close": [1.0],
-                }
-            ),
-        )
-        etf_wm = store.get_watermark("etf_daily")
-        assert etf_wm is not None
-        store.record_ingestion_run(
-            IngestionRunInput(
-                wave=etf_wm.wave,
-                dataset_key="etf_daily",
-                status="success",
-                source="unregistered",
-                update_watermark_status="ready",
-            )
-        )
-        unreg_ver = lake_market.version_id("etf_daily")
-        beta_root = research_state / "derived/artifacts/series/factor.beta/v2"
-        beta_frame = pl.read_parquet(beta_root / "2026.parquet")
-        beta_spec = DerivedSpec(
-            id="factor.beta",
-            version=2,
-            role=DerivedRole.FACTOR,
-            materialization_profile=MaterializationProfile.SERIES,
-            expression="market.close",
-        )
-        beta_manifest = build_manifest_record(
-            spec=beta_spec,
-            compile_identity=ExpressionCompiler().compile(beta_spec).compile_identity,
-            inputs=DerivedInput(
-                frame=beta_frame,
-                source_snapshot_id=unreg_ver,
-                source_snapshot_ids=(unreg_ver,),
-                data_version_id=unreg_ver,
-                data_limitations=(),
-            ),
-            knowledge_cutoff="2027-01-01T00:00:00+00:00",
-        )
-        payload = (beta_root / "2026.parquet").read_bytes()
-        run_id = (
-            "run-" + sha256(payload + beta_manifest.manifest_hash.encode()).hexdigest()
-        )
-        run_root = beta_root / "_runs" / run_id
-        run_root.mkdir(parents=True, exist_ok=True)
-        (run_root / "2026.parquet").write_bytes(payload)
-        (run_root / "artifact_metadata.json").write_bytes(
-            orjson.dumps(
-                {
-                    "run_id": run_id,
-                    "derived_id": "factor.beta",
-                    "version": 2,
-                    "coverage": {"start": "2026-03-11", "end": "2026-03-11"},
-                    "input_snapshots": [unreg_ver],
-                    "publication": {
-                        "manifest_hash": beta_manifest.manifest_hash,
-                        "compatibility_manifest": beta_manifest.payload,
-                    },
-                }
-            )
-        )
-        derived_catalog = container.get(DerivedCatalogService)
-        now_iso = datetime.now(UTC).isoformat()
-        derived_catalog.save_run(
-            DerivedRunRecord(
-                run_id=run_id,
-                derived_id="factor.beta",
-                version=2,
-                mode="REPAIR",
-                trigger="MANUAL",
-                request_start="2026-03-11",
-                request_end="2026-03-11",
-                compute_start="2026-03-11",
-                compute_end="2026-03-11",
-                source_snapshot_id=unreg_ver,
-                status="SUCCESS",
-                rows_written=beta_frame.height,
-                partitions_written=("2026",),
-                error_message=None,
-                created_at=now_iso,
-                started_at=now_iso,
-                finished_at=now_iso,
-            )
-        )
-        derived_catalog.save_partitions(
-            (
-                DerivedPartitionRecord(
-                    run_id=run_id,
-                    derived_id="factor.beta",
-                    version=2,
-                    partition_key="2026",
-                    partition_path=(run_root / "2026.parquet")
-                    .relative_to(research_state)
-                    .as_posix(),
-                    row_count=beta_frame.height,
-                    checksum=sha256(payload).hexdigest(),
-                    written_at=now_iso,
-                ),
-            )
-        )
-    return unreg_ver
-
-
-@pytest.mark.integration
-def test_export_requires_frozen_source_evidence_for_every_input(
-    export_snapshot, research_state: Path
-) -> None:
-    from ditto_application.exceptions import AppQueryError
-
-    with closing(_make_test_container()) as container:
-        _seed_derived_spec(
-            container.get(DerivedCatalogService), derived_id="factor.beta", version=2
-        )
-        catalog = container.get(ResearchCatalogService)
-        spec = catalog.get_dataset_spec("research.alpha_flow")
-        assert spec is not None
-        catalog.save_dataset_spec(
-            replace(spec, derived_ids=("factor.alpha", "factor.beta"))
-        )
-    _write_artifact(
-        research_state,
-        derived_id="factor.beta",
-        version=2,
-        rows=[
-            {
-                "instrument_id": 1,
-                "trade_date": date(2026, 3, 11),
-                "value": 30.0,
-                # Visible to the Mar 11 sample only from the end of Mar 10.
-                "availability_time": date(2026, 3, 10),
-            }
-        ],
-    )
-    # Publish factor.beta bound to an undeclared Lake v2 source (etf_daily) so
-    # export refuses it even after a later rebuild switches beta to tushare.
-    unreg_ver = _publish_unregistered_beta_run(research_state)
-    result = _invoke_research_build_flow(
-        dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
-    )
-    with closing(_make_test_container()) as container:
-        snapshot = container.get(ResearchDatasetQuery).get_snapshot(
-            result["summary"]["snapshot_id"]
-        )
-        assert unreg_ver in snapshot.source_snapshot_ids
-        command = container.get(ResearchDatasetExport)
-        with pytest.raises(AppQueryError, match="来源"):
-            command.export(snapshot, "csv", Path("exports/incomplete.csv"))
-        assert not (research_state / "exports").exists()
-        # Updating upstream factor.beta to declared tushare cannot
-        # retroactively authorize old snapshot.
-        _publish_factor_run(
-            research_state,
-            derived_id="factor.beta",
-            version=2,
-        )
-        with pytest.raises(AppQueryError, match="来源"):
-            command.export(snapshot, "csv", Path("exports/incomplete.csv"))
-    rebuilt = _invoke_research_build_flow(
-        dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
-    )
-    with closing(_make_test_container()) as container:
-        complete = container.get(ResearchDatasetQuery).get_snapshot(
-            rebuilt["summary"]["snapshot_id"]
-        )
-        receipt = container.get(ResearchDatasetExport).export(
-            complete, "csv", Path("exports/complete.csv")
-        )
-        assert receipt["row_count"] == 2
-        assert complete.snapshot_id != snapshot.snapshot_id
-    assert pl.read_csv(research_state / "exports/complete.csv")[
-        "factor.beta"
-    ].to_list() == [None, 30.0]
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("old_sources", [[], ["unlicensed-old-source"]])
-def test_export_ignores_unreferenced_old_run_metadata(
-    export_snapshot, research_state: Path, old_sources
-) -> None:
-    import os
-
-    old = research_state / "derived/artifacts/series/factor.alpha/v2/_runs/older"
-    old.mkdir()
-    metadata = old / "artifact_metadata.json"
-    metadata.write_bytes(orjson.dumps({"input_snapshots": old_sources}))
-    os.utime(metadata, ns=(0, 1))
-    result = _invoke_research_build_flow(
-        dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
-    )
-    with closing(_make_test_container()) as container:
-        snapshot = container.get(ResearchDatasetQuery).get_snapshot(
-            result["summary"]["snapshot_id"]
-        )
-        assert snapshot.source_snapshot_ids == export_snapshot.source_snapshot_ids
-        assert snapshot.snapshot_id == export_snapshot.snapshot_id
-        receipt = container.get(ResearchDatasetExport).export(
-            snapshot, "csv", Path("exports/incremental.csv")
-        )
-        assert receipt["row_count"] == 2
-
-
-@pytest.mark.integration
-@pytest.mark.pit
 @pytest.mark.parametrize("asset_kind", ["stock", "etf"])
 def test_historical_spine_retains_delisted_rows_and_replays_exact_sources(
     research_state, asset_kind
@@ -1452,84 +991,56 @@ def test_saved_research_input_keeps_fixed_run_and_rejects_revocation(research_st
         _fail_lake_dataset(container, str(item["data_version_id"]))
         with pytest.raises(AppQueryError, match="失败状态"):
             query.get_snapshot(snapshot.snapshot_id)
-        with pytest.raises(AppQueryError, match="失败状态"):
-            container.get(ResearchDatasetExport).export(
-                snapshot, "csv", Path("exports/withdrawn.csv")
-            )
-    assert not (research_state / "exports").exists()
 
 
-@pytest.mark.parametrize(
-    "stage", ["dataset_publication", "dataset_catalog_commit", "export_serialization"]
-)
+@pytest.mark.parametrize("stage", ["dataset_publication", "dataset_catalog_commit"])
 def test_research_revocation_before_completion_is_rejected(
     export_snapshot, research_state, monkeypatch, stage
 ):
     with closing(_make_test_container()) as container:
         identity = str(export_snapshot.resolved_inputs[0]["data_version_id"])
         artifacts = container.get(ResearchArtifactService)
-        if stage == "export_serialization":
-            serialize = artifacts._sqlite_export
-            assert serialize is not None
+        catalog = container.get(ResearchCatalogService)
+        if stage == "dataset_publication":
+            publish = artifacts.publish_research_snapshot
 
-            def revoke_during_serialization(frame, table):
-                payload = serialize(frame, table)
-                _fail_lake_dataset(container, identity)
-                return payload
+            def revoke_after_files(**kwargs):
+                result = publish(**kwargs)
+                if kwargs["prefix"] == "rds":
+                    _fail_lake_dataset(container, identity)
+                return result
 
             monkeypatch.setattr(
-                artifacts, "_sqlite_export", revoke_during_serialization
+                artifacts, "publish_research_snapshot", revoke_after_files
             )
-            with pytest.raises(AppQueryError, match="失败状态"):
-                container.get(ResearchDatasetExport).export(
-                    export_snapshot, "sqlite", Path("exports/revoked.sqlite")
-                )
-            assert not (research_state / "exports").exists()
         else:
-            catalog = container.get(ResearchCatalogService)
-            if stage == "dataset_publication":
-                publish = artifacts.publish_research_snapshot
+            execute = catalog._catalog_writer.execute_dataset_snapshot
 
-                def revoke_after_files(**kwargs):
-                    result = publish(**kwargs)
-                    if kwargs["prefix"] == "rds":
-                        _fail_lake_dataset(container, identity)
-                    return result
+            def revoke_after_insert(record):
+                execute(record)
+                _fail_lake_dataset(container, identity)
 
-                monkeypatch.setattr(
-                    artifacts, "publish_research_snapshot", revoke_after_files
-                )
-            else:
-                execute = catalog._catalog_writer.execute_dataset_snapshot
-
-                def revoke_after_insert(record):
-                    execute(record)
-                    _fail_lake_dataset(container, identity)
-
-                monkeypatch.setattr(
-                    catalog._catalog_writer,
-                    "execute_dataset_snapshot",
-                    revoke_after_insert,
-                )
-            before = catalog.get_latest_dataset_snapshot(export_snapshot.dataset_id)
-            lake_ver = container.get(LakeMarketReader).version_id("equity_daily")
-            with pytest.raises(AppQueryError, match="失败状态"):
-                container.get(ResearchDatasetBuildProcess).build(
-                    dataset_id=export_snapshot.dataset_id,
-                    start="2026-03-10",
-                    end="2026-03-11",
-                    explicit_cutoff="2026-03-11",
-                    universe_sources=HistoricalUniverseSources(
-                        universe_id="universe.cn.all",
-                        asset_kind="stock",
-                        master_snapshot_ids=(lake_ver,),
-                        status_snapshot_ids=(lake_ver,),
-                    ),
-                )
-            assert (
-                catalog.get_latest_dataset_snapshot(export_snapshot.dataset_id)
-                == before
+            monkeypatch.setattr(
+                catalog._catalog_writer,
+                "execute_dataset_snapshot",
+                revoke_after_insert,
             )
+        before = catalog.get_latest_dataset_snapshot(export_snapshot.dataset_id)
+        lake_ver = container.get(LakeMarketReader).version_id("equity_daily")
+        with pytest.raises(AppQueryError, match="失败状态"):
+            container.get(ResearchDatasetBuildProcess).build(
+                dataset_id=export_snapshot.dataset_id,
+                start="2026-03-10",
+                end="2026-03-11",
+                explicit_cutoff="2026-03-11",
+                universe_sources=HistoricalUniverseSources(
+                    universe_id="universe.cn.all",
+                    asset_kind="stock",
+                    master_snapshot_ids=(lake_ver,),
+                    status_snapshot_ids=(lake_ver,),
+                ),
+            )
+        assert catalog.get_latest_dataset_snapshot(export_snapshot.dataset_id) == before
 
 
 def test_research_report_tampering_is_rejected(export_snapshot, research_state):
@@ -1627,27 +1138,3 @@ def test_research_rejects_incomplete_published_calendar(research_state):
         _invoke_research_build_flow(
             dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
         )
-
-
-def test_export_revoked_after_data_write_has_no_completion_marker(
-    export_snapshot, research_state, monkeypatch
-):
-    with closing(_make_test_container()) as container:
-        artifacts = container.get(ResearchArtifactService)
-        publish = artifacts.publish_immutable_artifact
-
-        def revoke_after_data(path, payload):
-            result = publish(path, payload)
-            if path == "exports/interrupted.csv":
-                _fail_lake_dataset(
-                    container,
-                    str(export_snapshot.resolved_inputs[0]["data_version_id"]),
-                )
-            return result
-
-        monkeypatch.setattr(artifacts, "publish_immutable_artifact", revoke_after_data)
-        with pytest.raises(AppQueryError, match="失败状态"):
-            container.get(ResearchDatasetExport).export(
-                export_snapshot, "csv", Path("exports/interrupted.csv")
-            )
-    assert not (research_state / "exports/interrupted.csv.manifest.json").exists()

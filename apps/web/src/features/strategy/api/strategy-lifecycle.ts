@@ -142,10 +142,9 @@ export function reactivateStrategyVersion(
 }
 
 /**
- * 发布版本（`POST .../publish`，evidence-gated）。
+ * 发布版本（`POST .../publish`）。
  *
- * 需 `bundle_hash`（实验 ReviewPacket 的 content hash）；后端加载 packet 并执行 hard gate。
- * 本次前端 UI 不直接调用（无 bundle_hash 来源），adapter 备齐供 review-detail 后续使用。
+ * 需 `bundle_hash`（与该策略版本 `spec_hash` 对齐的 64 位 SHA-256 十六进制哈希）。
  */
 export function publishStrategyVersion(
 	strategyId: string,

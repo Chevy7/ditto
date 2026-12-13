@@ -33,7 +33,6 @@ from ditto_application.queries.strategy_templates import (
     StrategyTemplateCatalogEntry,
     StrategyTemplateCatalogQuery,
 )
-from ditto_application.research_case_contracts import ResearchCaseReader
 from ditto_application.strategy_spec_legacy_deserialization import (
     deserialize_strategy_spec,
 )
@@ -114,12 +113,10 @@ class ProposeStrategyTemplateDraft:
         *,
         run_reader: SelectionRunReader,
         policy_reader: SelectionPolicyReader,
-        case_reader: ResearchCaseReader,
         catalog: StrategyTemplateCatalogQuery | None = None,
     ) -> None:
         self._run_reader = run_reader
         self._policy_reader = policy_reader
-        self._case_reader = case_reader
         self._catalog = (
             catalog if catalog is not None else StrategyTemplateCatalogQuery()
         )
@@ -217,22 +214,11 @@ class ProposeStrategyTemplateDraft:
                 "research case identity must be non-empty when provided",
                 reason="invalid_research_case_id",
             )
-        case = self._case_reader.get(request.research_case_id)
-        if case is None:
-            raise _error(
-                "research case not found",
-                reason="research_case_not_found",
-                research_case_id=request.research_case_id,
-            )
-        if case.selection_run_id != run.run_id:
-            raise _error(
-                "research case belongs to a different SelectionRun",
-                reason="research_case_run_mismatch",
-                research_case_id=request.research_case_id,
-                case_selection_run_id=case.selection_run_id,
-                requested_run_id=run.run_id,
-            )
-        return case.objective, case.case_id
+        raise _error(
+            "research cases have been retired",
+            reason="research_case_not_found",
+            research_case_id=request.research_case_id,
+        )
 
     def _assert_runnable(
         self, strategy_id: str, name: str, spec_json: dict[str, object]

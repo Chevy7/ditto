@@ -366,8 +366,7 @@ def test_generated_contract_ids_are_selected_after_collection(tmp_path: Path) ->
     test_file = "apps/backend/tests/contract/test_openapi_conformance.py"
     selection = tmp_path / "selected.txt"
     selection.write_text(
-        test_file
-        + "::test_side_effect_free_system_endpoints_conform_to_openapi[GET /]\n"
+        test_file + "::test_all_get_endpoints_conform_to_openapi[GET /]\n"
     )
     environment = {
         key: value

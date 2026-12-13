@@ -22,15 +22,14 @@ from tooling.dev.supervisor import (
     wait_until_listening,
 )
 from tooling.dev.system_tests import (
-    _acceptance_api_command,
     _blackhole_command,
     _cohort_environment,
+    _fixture_api_command,
     _FixtureAcceptance,
     _incompatible_cohort_api_command,
     _isolated_system_environment,
     _playwright_command,
     _preview_command,
-    _research_acceptance_api_command,
     _write_runtime_config,
 )
 
@@ -73,9 +72,11 @@ def test_system_commands_use_only_frozen_workspace_binaries(tmp_path: Path) -> N
         str(tmp_path / "tests" / "system" / "playwright.config.ts"),
         "cohort.spec.ts",
     ]
-    assert _acceptance_api_command(18131)[2:] == [
+    assert _fixture_api_command("tests.system.fixtures.backtest_nav_app:app", 18131)[
+        2:
+    ] == [
         "ditto_apps.server",
-        "tests.system.fixtures.agent_approval_app:app",
+        "tests.system.fixtures.backtest_nav_app:app",
         "--interface",
         "asgi",
         "--host",
@@ -85,7 +86,7 @@ def test_system_commands_use_only_frozen_workspace_binaries(tmp_path: Path) -> N
     ]
 
 
-def test_agent_fixture_acceptance_serves_the_production_web(
+def test_fixture_acceptance_serves_the_production_web(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -132,9 +133,9 @@ def test_agent_fixture_acceptance_serves_the_production_web(
         18131,
         environment,
         acceptance=_FixtureAcceptance(
-            command=["agent-api"],
-            prefix="ditto-system-agent-",
-            spec="agent-approval.spec.ts",
+            command=["fixture-api"],
+            prefix="ditto-system-fixture-",
+            spec="portfolio-agent.spec.ts",
             web_root=web_root,
             web_port=18132,
         ),
@@ -142,21 +143,11 @@ def test_agent_fixture_acceptance_serves_the_production_web(
 
     assert written == [(web_root, 18131)]
     assert spawned == [
-        (["agent-api"], root, 18131, "/healthz"),
+        (["fixture-api"], root, 18131, "/healthz"),
         (_preview_command(root, "/toolchain/bun", 18132), web_root, 18132, "/"),
     ]
-    assert played == ["agent-approval.spec.ts"]
+    assert played == ["portfolio-agent.spec.ts"]
     assert terminated == [web_process, api_process]
-    assert _research_acceptance_api_command(18132)[2:] == [
-        "ditto_apps.server",
-        "tests.system.fixtures.governed_research_app:app",
-        "--interface",
-        "asgi",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "18132",
-    ]
     assert _incompatible_cohort_api_command(18133)[2:] == [
         "ditto_apps.server",
         "tests.system.fixtures.incompatible_cohort_app:app",
@@ -353,10 +344,10 @@ def test_resolve_lanes_supports_primary_single_repeatable_and_rejects_unknown() 
     assert lanes == []
 
     run_primary, lanes = system_tests._resolve_lanes(
-        ["backtest-nav.spec.ts", "portfolio-agent", "backtest-nav"]
+        ["backtest-multi-run.spec.ts", "portfolio-agent", "backtest-multi-run"]
     )
     assert run_primary is False
-    assert [lane.name for lane in lanes] == ["backtest-nav", "portfolio-agent"]
+    assert [lane.name for lane in lanes] == ["backtest-multi-run", "portfolio-agent"]
 
     with pytest.raises(ValueError, match="unknown system lane"):
         system_tests._resolve_lanes(["does-not-exist"])

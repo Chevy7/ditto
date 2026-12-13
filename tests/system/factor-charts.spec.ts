@@ -85,6 +85,7 @@ test.describe.serial("Factor Lab v2 live evaluation stack & retired /research/fa
 		await page.getByTestId("factor-open-catalog-drawer").click();
 		await expect(page.getByRole("dialog")).toBeVisible();
 		await page.keyboard.press("Escape");
+		await expect(page.getByRole("dialog")).toBeHidden();
 
 		await expectNoSeriousAccessibilityViolations(page);
 		expect(browserErrors).toEqual([]);

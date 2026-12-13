@@ -807,10 +807,13 @@ class StateControlStore:
 
     def get_instrument(self, instrument_id: int) -> InstrumentMasterRow | None:
         """Read one instrument master row by ``instrument_id``."""
+        iid = int(instrument_id)
+        if not (-(1 << 63) <= iid <= (1 << 63) - 1):
+            return None
         with self._connect(readonly=True) as conn:
             row = conn.execute(
                 "SELECT * FROM instrument_master WHERE instrument_id = ?",
-                (int(instrument_id),),
+                (iid,),
             ).fetchone()
         return self._row_to_instrument(row) if row is not None else None
 
@@ -826,6 +829,8 @@ class StateControlStore:
         offset: int = 0,
     ) -> list[InstrumentMasterRow]:
         """Query ``instrument_master`` with optional filters and pagination."""
+        if offset > (1 << 63) - 1:
+            return []
         ids_json: str | None = None
         if instrument_ids is not None:
             id_list = [int(i) for i in instrument_ids]

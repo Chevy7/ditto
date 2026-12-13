@@ -146,6 +146,8 @@ def get_spec_payload(
     version: int,
 ) -> StrategySpecRecord | None:
     """Read one immutable payload on a caller-owned connection."""
+    if not (-(1 << 63) <= version <= (1 << 63) - 1):
+        return None
     row = conn.execute(_GET_BY_VERSION_SQL, (strategy_id, version)).fetchone()
     return None if row is None else _row_to_record(row)
 

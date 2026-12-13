@@ -69,25 +69,10 @@ export function useStrategyGovernance(strategyId: string) {
 		await queryClient.refetchQueries({ queryKey });
 	}
 
-	function invalidateGovernedScopes(experimentId?: string | null): void {
+	function invalidateGovernedScopes(): void {
 		void queryClient.invalidateQueries({ queryKey: strategyKeys.versions(strategyId) });
 		void queryClient.invalidateQueries({ queryKey: strategyKeys.active(strategyId) });
 		void queryClient.invalidateQueries({ queryKey: strategyKeys.events(strategyId) });
-		void queryClient.invalidateQueries({ queryKey: ["research", "reviews", "list"] });
-		if (!experimentId) return;
-		void queryClient.invalidateQueries({ queryKey: ["research", "reviews", "packet", experimentId] });
-		void queryClient.invalidateQueries({ queryKey: ["research", "experiments", "list"] });
-		void queryClient.invalidateQueries({ queryKey: ["research", "experiments", "detail", experimentId] });
-		void queryClient.invalidateQueries({ queryKey: ["research", "experiments", experimentId, "candidates"] });
-		void queryClient.invalidateQueries({ queryKey: ["research", "experiments", experimentId, "gates"] });
-		void queryClient.invalidateQueries({ queryKey: ["research", "experiments", experimentId, "comparison"] });
-		void queryClient.invalidateQueries({ queryKey: ["research", "experiments", experimentId, "artifacts"] });
-		void queryClient.invalidateQueries({
-			queryKey: ["research", "experiments", experimentId, "selection-evidence"],
-		});
-		void queryClient.invalidateQueries({
-			queryKey: ["research", "experiments", experimentId, "candidate-evidence"],
-		});
 	}
 
 	const submitReview = useMutation({
@@ -100,7 +85,7 @@ export function useStrategyGovernance(strategyId: string) {
 			),
 		onSuccess: (_data, variables) => {
 			release("submit", variables);
-			invalidateGovernedScopes(variables.experimentId);
+			invalidateGovernedScopes();
 		},
 	});
 	const approve = useMutation({
@@ -113,7 +98,7 @@ export function useStrategyGovernance(strategyId: string) {
 			),
 		onSuccess: (_data, variables) => {
 			release("approve", variables);
-			invalidateGovernedScopes(variables.experimentId);
+			invalidateGovernedScopes();
 		},
 	});
 	const reject = useMutation({
@@ -126,7 +111,7 @@ export function useStrategyGovernance(strategyId: string) {
 			),
 		onSuccess: (_data, variables) => {
 			release("reject", variables);
-			invalidateGovernedScopes(variables.experimentId);
+			invalidateGovernedScopes();
 		},
 	});
 	const deprecate = useMutation({
@@ -139,7 +124,7 @@ export function useStrategyGovernance(strategyId: string) {
 			),
 		onSuccess: (_data, variables) => {
 			release("deprecate", variables);
-			invalidateGovernedScopes(variables.experimentId);
+			invalidateGovernedScopes();
 		},
 	});
 	const reactivate = useMutation({
@@ -158,7 +143,7 @@ export function useStrategyGovernance(strategyId: string) {
 			),
 		onSuccess: (_data, variables) => {
 			release("reactivate", variables);
-			invalidateGovernedScopes(variables.experimentId);
+			invalidateGovernedScopes();
 		},
 		onError: recoverActivePointerAfterConflict,
 	});
@@ -172,7 +157,7 @@ export function useStrategyGovernance(strategyId: string) {
 			),
 		onSuccess: (_data, variables) => {
 			release("publish", variables);
-			invalidateGovernedScopes(variables.experimentId);
+			invalidateGovernedScopes();
 		},
 	});
 

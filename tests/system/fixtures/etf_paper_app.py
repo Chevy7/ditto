@@ -9,6 +9,11 @@ from decimal import Decimal
 from pathlib import Path
 
 import polars as pl
+from apps.backend.tests.fixtures.lake_v2_seed import (
+    lake_version_id,
+    register_fixture_instrument,
+    write_fixture_dataset,
+)
 from ditto_application.commands.paper_account import (
     CreatePaperAccountCommand,
     CreatePaperAccountHandler,
@@ -17,12 +22,6 @@ from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_data.models.metadata import InstrumentRegistration
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
-
-from tests.system.fixtures._lake_v2_seed import (
-    lake_version_id,
-    register_fixture_instrument,
-    write_fixture_dataset,
-)
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("ETF Paper fixture requires testing mode")

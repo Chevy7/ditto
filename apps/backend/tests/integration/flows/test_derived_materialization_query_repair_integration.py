@@ -12,7 +12,6 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from dishka import Provider, Scope, make_container, provide
-from ditto_application.commands.research_dataset_export import ResearchDatasetExport
 from ditto_application.exceptions import AppQueryError
 from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.materialization.orchestrator import (
@@ -83,7 +82,6 @@ def _materialization_bundle_context():
             materialization_service=container.get(DerivedMaterializationOrchestrator),
             research_dataset_build=container.get(ResearchDatasetBuildProcess),
             research_dataset_query=container.get(ResearchDatasetQuery),
-            research_dataset_export=container.get(ResearchDatasetExport),
         )
     finally:
         container.close()

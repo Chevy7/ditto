@@ -62,10 +62,7 @@ from ditto_application.mutation_idempotency import (
 )
 from ditto_application.processes.strategy.promotion import (
     PromotionRequest,
-    ReviewPacketReader,
     StrategyPromotionProcess,
-    hard_gate_contract_blocks_promotion,
-    load_verified_promotion_target,
 )
 
 __all__ = [
@@ -79,7 +76,6 @@ __all__ = [
     "ReactivateStrategyHandler",
     "RejectReviewCommand",
     "RejectReviewHandler",
-    "ReviewPacketReader",
     "SubmitReviewCommand",
     "SubmitReviewHandler",
     "reactivate_confirmation_phrase",
@@ -264,10 +260,8 @@ class SubmitReviewHandler:
     def __init__(
         self,
         governance: GovernanceService,
-        reader: ReviewPacketReader,
     ) -> None:
         self._governance = governance
-        self._reader = reader
 
     def handle(self, command: SubmitReviewCommand) -> StrategyVersionStateInfo:
         """Forward the submit-review decision with minted provenance."""
@@ -279,21 +273,29 @@ class SubmitReviewHandler:
         )
         if replay is not None:
             return replay
-        target = load_verified_promotion_target(
-            strategy_id=command.strategy_id,
-            version=command.version,
-            bundle_hash=command.bundle_hash,
-            reader=self._reader,
-            target_reader=self._governance,
+        governance_version = self._governance.get_version(
+            command.strategy_id, command.version
         )
-        if hard_gate_contract_blocks_promotion(target.packet.gate_evaluations):
+        if governance_version is None:
             raise AppCommandError(
-                "a hard gate blocks review submission",
+                f"Strategy version not found: {command.strategy_id} v{command.version}",
                 details={
-                    "code": "HARD_GATE_FAILED",
-                    "reason": "hard_gate_blocked",
+                    "code": "STRATEGY_VERSION_NOT_FOUND",
+                    "reason": "strategy_version_not_found",
                     "strategy_id": command.strategy_id,
                     "version": command.version,
+                },
+            )
+        if governance_version.spec_hash != command.bundle_hash:
+            raise AppCommandError(
+                "Strategy spec hash does not match submitted bundle hash",
+                details={
+                    "code": "STRATEGY_SPEC_HASH_MISMATCH",
+                    "reason": "strategy_spec_hash_mismatch",
+                    "strategy_id": command.strategy_id,
+                    "version": command.version,
+                    "expected": governance_version.spec_hash,
+                    "actual": command.bundle_hash,
                 },
             )
         decided_at = _utc_now_iso()
@@ -633,20 +635,18 @@ class PublishStrategyVersionCommand:
 
 
 class PublishStrategyVersionHandler:
-    """Promote a reviewed version after evidence-gated validation."""
+    """Promote a reviewed version bound to its immutable strategy spec hash."""
 
     def __init__(
         self,
         process: StrategyPromotionProcess,
-        reader: ReviewPacketReader,
     ) -> None:
         self._process = process
-        self._reader = reader
 
     def handle(
         self, command: PublishStrategyVersionCommand
     ) -> StrategyActivePointerInfo:
-        """Load the packet, run evidence gates, and switch the active pointer."""
+        """Verify target spec hash and switch the active pointer."""
         replay = replay_strategy_publish(
             self._process,
             command.idempotency,
@@ -655,23 +655,28 @@ class PublishStrategyVersionHandler:
         )
         if replay is not None:
             return replay
-        target = load_verified_promotion_target(
-            strategy_id=command.strategy_id,
-            version=command.version,
-            bundle_hash=command.bundle_hash,
-            reader=self._reader,
-            target_reader=self._process,
+        governance_version = self._process.get_version(
+            command.strategy_id, command.version
         )
+        if governance_version is None:
+            raise AppCommandError(
+                f"Strategy version not found: {command.strategy_id} v{command.version}",
+                details={
+                    "code": "STRATEGY_VERSION_NOT_FOUND",
+                    "reason": "strategy_version_not_found",
+                    "strategy_id": command.strategy_id,
+                    "version": command.version,
+                },
+            )
         decided_at = _utc_now_iso()
         request = PromotionRequest(
             strategy_id=command.strategy_id,
             version=command.version,
-            packet=target.packet,
             actor=command.actor,
             reason=command.reason,
             decided_at=decided_at,
             expected_bundle_hash=command.bundle_hash,
-            expected_strategy_spec_hash=str(target.launch.strategy_spec_hash),
+            expected_strategy_spec_hash=governance_version.spec_hash,
             idempotency=command.idempotency,
         )
         try:

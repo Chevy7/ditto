@@ -16,7 +16,6 @@ from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
 from ditto_application.builders.service_factory import (
     BacktestRuntimeBuilder,
     StrategyServiceFactory,
-    build_frozen_baseline_pipeline,
 )
 from ditto_application.exceptions import AppBuilderError, AppQueryError
 from ditto_application.processes.execution._lake_backtest_provider import (
@@ -35,13 +34,6 @@ from ditto_application.processes.execution.strategy_runtime import (
     PublishedStrategyRuntime,
 )
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
-from ditto_application.processes.experiments.baseline_registry import (
-    BaselineRegistry,
-    default_baseline_registry,
-)
-from ditto_application.processes.experiments.execution_bundle import (
-    BaselineExecutorBinding,
-)
 from ditto_application.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
@@ -171,7 +163,7 @@ def _base_config(
     )
 
 
-def test_attach_participation_notes_and_frozen_baseline_type_guards() -> None:
+def test_attach_participation_notes() -> None:
     part_no_rule = pl.DataFrame(
         {
             "instrument_id": [100001],
@@ -203,37 +195,6 @@ def test_attach_participation_notes_and_frozen_baseline_type_guards() -> None:
         part_with_rule, [], facts_st_only, asset_class="stock"
     )
     assert out_st["execution_rule"][0] == "RULE · ST 风险警示"
-
-    # Frozen baseline type checks (subclass is rejected by exact type() identity).
-    class _BindingSub(BaselineExecutorBinding):
-        pass
-
-    class _RegistrySub(BaselineRegistry):
-        def __init__(self) -> None:
-            pass
-
-    registry = default_baseline_registry()
-    desc = next(
-        d
-        for d in registry.descriptors
-        if d.ref.identity == "stock_universe_equal_weight.v1"
-    )
-    valid_binding = BaselineExecutorBinding(
-        baseline_ref=desc.ref.identity,
-        kind=desc.kind,
-        descriptor_hash=desc.canonical_hash,
-        implementation_key=desc.implementation_key,
-        executor_contract_version=desc.executor_contract_version,
-        registry_manifest_hash=registry.manifest_hash,
-        factor_versions=(),
-    )
-    sub_binding = _BindingSub(**asdict(valid_binding))
-    with pytest.raises(AppBuilderError, match="baseline execution binding"):
-        build_frozen_baseline_pipeline(sub_binding)
-
-    sub_registry = _RegistrySub()
-    with pytest.raises(AppBuilderError, match="baseline execution binding"):
-        build_frozen_baseline_pipeline(valid_binding, registry=sub_registry)
 
 
 def test_resume_state_loaders_hash_pool_calendar_and_replay_guards(

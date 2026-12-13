@@ -15,9 +15,6 @@ from ditto_application.processes.selection.assemble_facts import (
     AssembleSelectionFacts,
     AssembleSelectionFactsRequest,
 )
-from ditto_application.processes.selection.create_research_case import (
-    CreateResearchCaseFromSelection,
-)
 from ditto_application.processes.selection.facade import (
     CreateSelectionRunRequest,
     IndustryRotationObservationDraft,
@@ -35,28 +32,20 @@ from ditto_application.queries.historical_universe import (
     HistoricalUniverseSources,
 )
 from ditto_application.queries.industry_rotations import IndustryRotationQueryService
-from ditto_application.queries.research_cases import ResearchCaseQueryService
 from ditto_application.queries.selection_runs import SelectionRunQueryService
-from ditto_application.research_case_contracts import ResearchCaseView
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.api.routes.selection import (
     _assembly_request,
     assemble_selection_run,
     compare_selection_runs,
-    create_research_case,
     create_selection_run,
     get_industry_rotation,
-    get_research_case,
     get_selection_run,
-    list_recent_research_cases,
-    list_run_research_cases,
 )
 from ditto_apps.models.selection import (
     AssembleSelectionRunBody,
-    CreateResearchCaseBody,
     SelectionFactorWeightRequest,
 )
-from ditto_apps.registry.research_case import AnalysisResearchCaseFactory
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.industry_rotation.contracts import IndustryRotationSnapshot
 from ditto_strategy.industry_rotation.service import IndustryRotationService
@@ -107,37 +96,6 @@ class _Store:
 
     def list_by_spec(self, spec_id: str, *, limit: int = 100) -> list[SelectionRun]:
         return [item for item in self.saved.values() if item.spec_id == spec_id][:limit]
-
-
-class _CaseStore:
-    """In-memory case store double satisfying the persistence ports."""
-
-    def __init__(self) -> None:
-        self.cases: dict[str, ResearchCaseView] = {}
-
-    def save(self, case: ResearchCaseView) -> None:
-        self.cases[case.case_id] = case
-
-    def get(self, case_id: str) -> ResearchCaseView | None:
-        return self.cases.get(case_id)
-
-    def list_recent(self, *, limit: int = 20) -> tuple[ResearchCaseView, ...]:
-        ordered = sorted(
-            self.cases.values(),
-            key=lambda item: (item.as_of, item.case_id),
-            reverse=True,
-        )
-        return tuple(ordered[:limit])
-
-    def list_by_run(
-        self, selection_run_id: str, *, limit: int = 20
-    ) -> tuple[ResearchCaseView, ...]:
-        matched = [
-            item
-            for item in self.list_recent(limit=len(self.cases))
-            if item.selection_run_id == selection_run_id
-        ]
-        return tuple(matched[:limit])
 
 
 async def _inline_to_thread(function: Callable[..., object], /, *args, **kwargs):
@@ -364,114 +322,6 @@ def test_get_and_compare_handlers_read_exact_saved_runs(gate) -> None:
     assert compared.data.seed_changed is True
 
 
-def test_create_research_case_handler_returns_exact_selection_lineage(
-    gate,
-) -> None:
-    readiness, bound, history = gate
-    store = _Store()
-    cases = _CaseStore()
-    facade = _facade(store, readiness, history)
-    create_run_handler = _original(create_selection_run)
-    create_case_handler = _original(create_research_case)
-    process = _FakeAssembleProcess(lambda request: bound)
-
-    with patch(
-        "ditto_apps.api.routes.selection.asyncio.to_thread",
-        side_effect=_inline_to_thread,
-    ):
-        run_response = asyncio.run(
-            create_run_handler(body=_assembly_body(), process=process, facade=facade)
-        )
-        case_response = asyncio.run(
-            create_case_handler(
-                run_id=run_response.data.selection_run.run_id,
-                body=CreateResearchCaseBody(
-                    objective="Validate this selection with walk-forward evidence.",
-                    candidate_instrument_ids=(InstrumentId(600000),),
-                ),
-                process=CreateResearchCaseFromSelection(
-                    store,
-                    AnalysisResearchCaseFactory(),
-                    cases,
-                ),
-            )
-        )
-
-    assert case_response.data.selection_run_id == run_response.data.selection_run.run_id
-    assert case_response.data.case_id.startswith("research-case:sha256:")
-    assert case_response.data.candidate_instrument_ids == (InstrumentId(600000),)
-    # 交接已持久化：不依赖创建会话即可再次读取。
-    assert cases.get(case_response.data.case_id) is not None
-
-
-def test_research_case_read_handlers_reopen_persisted_handoffs(gate) -> None:
-    readiness, bound, history = gate
-    store = _Store()
-    cases = _CaseStore()
-    facade = _facade(store, readiness, history)
-    process = _FakeAssembleProcess(lambda request: bound)
-
-    with patch(
-        "ditto_apps.api.routes.selection.asyncio.to_thread",
-        side_effect=_inline_to_thread,
-    ):
-        run_response = asyncio.run(
-            _original(create_selection_run)(
-                body=_assembly_body(), process=process, facade=facade
-            )
-        )
-        run_id = run_response.data.selection_run.run_id
-        created = asyncio.run(
-            _original(create_research_case)(
-                run_id=run_id,
-                body=CreateResearchCaseBody(objective="重开这条研究线。"),
-                process=CreateResearchCaseFromSelection(
-                    store, AnalysisResearchCaseFactory(), cases
-                ),
-            )
-        )
-        query = ResearchCaseQueryService(cases, store)
-        reopened = asyncio.run(
-            _original(get_research_case)(query=query, case_id=created.data.case_id)
-        )
-        recent = asyncio.run(_original(list_recent_research_cases)(query=query))
-        by_run = asyncio.run(
-            _original(list_run_research_cases)(run_id=run_id, query=query)
-        )
-        with pytest.raises(NotFoundError):
-            asyncio.run(
-                _original(get_research_case)(
-                    query=query,
-                    case_id="research-case:sha256:" + "f" * 64,
-                )
-            )
-        with pytest.raises(NotFoundError):
-            asyncio.run(
-                _original(list_run_research_cases)(
-                    run_id="selection-run:sha256:" + "f" * 64,
-                    query=query,
-                )
-            )
-
-    assert reopened.data == created.data
-    assert [item.case_id for item in recent.data] == [created.data.case_id]
-    assert [item.case_id for item in by_run.data] == [created.data.case_id]
-    assert recent.data[0].objective == "重开这条研究线。"
-    assert recent.data[0].candidate_count == 1
-
-
-def test_research_case_request_accepts_json_candidate_array() -> None:
-    """OpenAPI JSON arrays must validate under the strict HTTP contract."""
-    body = CreateResearchCaseBody.model_validate(
-        {
-            "objective": "Evaluate the exact selected candidate.",
-            "candidate_instrument_ids": [1_002_506],
-        }
-    )
-
-    assert body.candidate_instrument_ids == (InstrumentId(1_002_506),)
-
-
 def test_assembly_request_lifts_policy_fields() -> None:
     process = _FakeAssembleProcess(
         lambda request: cast(CreateSelectionRunRequest, request)
@@ -690,11 +540,9 @@ def test_propose_strategy_template_draft_returns_saveable_spec_and_gaps() -> Non
     store = _Store()
     store.saved[run.run_id] = run
     store.saved_policies[canonical_spec_hash(spec)] = spec
-    cases = _CaseStore()
     process = ProposeStrategyTemplateDraft(
         run_reader=store,
         policy_reader=store,
-        case_reader=cases,
     )
     handler = _original(propose_strategy_template_draft)
 
@@ -732,7 +580,6 @@ def test_propose_strategy_template_draft_maps_not_found_and_mismatch() -> None:
     process = ProposeStrategyTemplateDraft(
         run_reader=store,
         policy_reader=store,
-        case_reader=_CaseStore(),
     )
     handler = _original(propose_strategy_template_draft)
 
@@ -775,7 +622,6 @@ def test_propose_strategy_template_draft_maps_not_found_and_mismatch() -> None:
     universe_process = ProposeStrategyTemplateDraft(
         run_reader=store,
         policy_reader=store,
-        case_reader=_CaseStore(),
     )
     with (
         patch(

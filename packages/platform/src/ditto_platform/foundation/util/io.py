@@ -145,7 +145,7 @@ def canonical_json_bytes(value: object) -> bytes:
     """
     Render compact sorted-key JSON bytes for identity hashes and manifests.
 
-    语义规范化（NFC/Decimal/datetime）另属 ditto_agent._canonical；本函数是
+    语义规范化（NFC/Decimal/datetime）由调用方显式处理；本函数是
     既有证据身份（备份清单回读、状态连续性哈希、签名验证）的权威字节形态，
     改为语义规范化会破坏历史比对，勿合并两者。
 

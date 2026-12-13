@@ -28,6 +28,7 @@ import type {
 	StrategyVersion,
 	StrategyVersionDetail,
 } from "@/types/strategy";
+import type { NodeDescriptorResponse } from "./node-descriptors";
 
 type StrategyResponse = components["schemas"]["StrategyResponse"];
 type StrategyVersionResponse = components["schemas"]["StrategyVersionResponse"];
@@ -37,7 +38,6 @@ type StrategyAuthorOperationResponse = components["schemas"]["StrategyAuthorOper
 type StrategyAuthorPreviewResponse = components["schemas"]["StrategyAuthorPreviewResponse"];
 type StrategyVersionDiffResponse = components["schemas"]["StrategyVersionDiffResponse"];
 type SpecChangeResponse = components["schemas"]["SpecChangeResponse"];
-type NodeDescriptorResponse = components["schemas"]["NodeDescriptorResponse"];
 
 const LIFECYCLE_STATE_LUT: Record<string, StrategyLifecycleState> = {
 	draft: "draft",

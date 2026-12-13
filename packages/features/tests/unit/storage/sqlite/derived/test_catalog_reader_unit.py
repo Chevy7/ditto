@@ -75,3 +75,13 @@ class TestSQLiteDerivedCatalogReader:
         assert latest is not None
         assert latest.run_id == "drv-a-cascade"
         assert latest.trigger == "cascade"
+
+    def test_out_of_int64_version_returns_none(
+        self,
+        sqlite_client,
+    ) -> None:
+        """Out-of-range int64 versions return None without SQLite OverflowError."""
+        reader = SQLiteDerivedCatalogReader(sqlite_client)
+        huge = 1 << 80
+        assert reader.read_spec("factor.alpha_repair", huge) is None
+        assert reader.read_version("factor.alpha_repair", huge) is None

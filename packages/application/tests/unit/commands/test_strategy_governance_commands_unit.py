@@ -14,7 +14,6 @@ import importlib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -29,7 +28,6 @@ from ditto_application.commands.strategy_governance import (
     ReactivateStrategyHandler,
     RejectReviewCommand,
     RejectReviewHandler,
-    ReviewPacketReader,
     SubmitReviewCommand,
     SubmitReviewHandler,
     reactivate_confirmation_phrase,
@@ -43,6 +41,7 @@ from ditto_strategy.governance.models import (
     ReviewOutcome,
     StrategyActivePointer,
     StrategyDecision,
+    StrategyVersion,
     StrategyVersionState,
     StrategyVersionStateRecord,
 )
@@ -162,26 +161,18 @@ def test_governance_clock_is_unique_under_concurrent_calls(
 
 
 def _submit_handler(
-    governance: GovernanceService,
-    monkeypatch: pytest.MonkeyPatch,
+    governance: MagicMock,
 ) -> SubmitReviewHandler:
-    """Isolate thin governance forwarding from shared verifier integration."""
-    monkeypatch.setattr(
-        governance_commands,
-        "load_verified_promotion_target",
-        lambda **_kwargs: SimpleNamespace(
-            packet=SimpleNamespace(gate_evaluations=()),
-        ),
+    """Seed matching immutable version spec_hash for thin forwarding tests."""
+    governance.get_version.return_value = StrategyVersion(
+        strategy_id="s1",
+        version=1,
+        parent_version=None,
+        schema_version=1,
+        spec_hash="a" * 64,
+        created_at="2026-07-31T00:00:00Z",
     )
-    monkeypatch.setattr(
-        governance_commands,
-        "hard_gate_contract_blocks_promotion",
-        lambda _evaluations: False,
-    )
-    return SubmitReviewHandler(
-        governance,
-        MagicMock(spec=ReviewPacketReader),
-    )
+    return SubmitReviewHandler(governance)
 
 
 @pytest.mark.parametrize(
@@ -209,12 +200,11 @@ def _submit_handler(
 def test_submit_review_maps_governance_errors(
     exc_factory: _ErrorFactory,
     code: str,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """All three governance failure modes become a typed AppCommandError."""
     governance = MagicMock(spec=GovernanceService)
     governance.submit_review.side_effect = exc_factory()
-    handler = _submit_handler(governance, monkeypatch)
+    handler = _submit_handler(governance)
 
     with pytest.raises(AppCommandError) as info:
         handler.handle(
@@ -233,13 +223,10 @@ def test_submit_review_maps_governance_errors(
 class TestSubmitReviewHandler:
     """submit_review forwards actor/reason with a stable event id."""
 
-    def test_success_returns_application_state_info(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_success_returns_application_state_info(self) -> None:
         governance = MagicMock(spec=GovernanceService)
         governance.submit_review.return_value = _state_record()
-        handler = _submit_handler(governance, monkeypatch)
+        handler = _submit_handler(governance)
 
         result = handler.handle(
             SubmitReviewCommand(
@@ -258,6 +245,43 @@ class TestSubmitReviewHandler:
         assert call.kwargs["reason"] == "ok"
         assert call.kwargs["event_id"].startswith("s1:1:submit_review:")
         assert call.kwargs["decided_at"]
+
+    def test_rejects_missing_version_before_submit(self) -> None:
+        governance = MagicMock(spec=GovernanceService)
+        governance.get_version.return_value = None
+        handler = SubmitReviewHandler(governance)
+
+        with pytest.raises(AppCommandError) as info:
+            handler.handle(
+                SubmitReviewCommand(
+                    strategy_id="s1",
+                    version=1,
+                    bundle_hash="a" * 64,
+                    actor="alice",
+                    reason="ok",
+                )
+            )
+
+        assert info.value.details["code"] == "STRATEGY_VERSION_NOT_FOUND"
+        governance.submit_review.assert_not_called()
+
+    def test_rejects_mismatched_spec_hash_before_submit(self) -> None:
+        governance = MagicMock(spec=GovernanceService)
+        handler = _submit_handler(governance)
+
+        with pytest.raises(AppCommandError) as info:
+            handler.handle(
+                SubmitReviewCommand(
+                    strategy_id="s1",
+                    version=1,
+                    bundle_hash="9" * 64,
+                    actor="alice",
+                    reason="ok",
+                )
+            )
+
+        assert info.value.details["code"] == "STRATEGY_SPEC_HASH_MISMATCH"
+        governance.submit_review.assert_not_called()
 
 
 class TestApproveReviewHandler:

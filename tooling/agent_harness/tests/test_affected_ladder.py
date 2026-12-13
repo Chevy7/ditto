@@ -29,10 +29,7 @@ from tooling.agent_harness.runner import (
 
 _APP = "packages/app/src/ditto_app"
 _SERVICE = f"{_APP}/service.py"
-_PROCESS = (
-    "packages/application/src/ditto_application/processes/experiments/"
-    "planning_process.py"
-)
+_PROCESS = "packages/application/src/ditto_application/processes/strategy/promotion.py"
 _TREE = {
     "packages/app/pyproject.toml": (
         '[project]\nname = "ditto-app"\nversion = "0.1.0"\ndependencies = []\n'
@@ -1044,14 +1041,14 @@ class TestRealRepository:
         selection = select_affected_tests(graph, [_PROCESS])
 
         assert (
-            "packages/application/tests/unit/process/experiments/"
-            "test_planning_process_unit.py"
-        ) in selection.selected
-        assert (
-            "apps/backend/tests/unit/api/routes/test_research_experiment_routes_unit.py"
+            "packages/application/tests/unit/process/strategy/test_promotion_unit.py"
             in selection.selected
         )
-        assert "tests/system/fixtures/governed_research_app.py" in selection.affected
+        assert (
+            "apps/backend/tests/unit/api/routes/test_strategy_routes_unit.py"
+            in selection.selected
+        )
+        assert "tests/system/fixtures/backtest_nav_app.py" in selection.affected
         assert selection.opaque is False
 
     def test_syspath_test_helpers_and_embedded_imports_reach_real_tests(

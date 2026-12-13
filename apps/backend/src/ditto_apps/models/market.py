@@ -368,64 +368,6 @@ class EtfNavResponse(BaseModel):
     )
 
 
-class RegimeIndicatorResponse(BaseModel):
-    """One normalized input used by the frozen regime model."""
-
-    model_config = ConfigDict(strict=True, frozen=True)
-
-    name: str
-    normalized_score: float
-
-
-class RegimeObservationResponse(BaseModel):
-    """One EOD regime observation whose close is visible before cutoff."""
-
-    model_config = ConfigDict(strict=True, frozen=True)
-
-    observed_at: date
-    score: float
-    label: Literal["bull", "bear", "neutral"]
-    position_ratio: float
-    indicators: list[RegimeIndicatorResponse]
-
-
-class RegimeTransitionResponse(BaseModel):
-    """One label transition between consecutive eligible observations."""
-
-    model_config = ConfigDict(strict=True, frozen=True)
-
-    observed_at: date
-    from_label: Literal["bull", "bear", "neutral"]
-    to_label: Literal["bull", "bear", "neutral"]
-
-
-class RegimeDiagnosticsResponse(BaseModel):
-    """PIT-safe regime diagnostics and their complete immutable evidence identity."""
-
-    model_config = ConfigDict(strict=True, frozen=True)
-
-    snapshot_id: str
-    snapshot_manifest_hash: str
-    dataset_id: str
-    source_snapshot_ids: list[str]
-    builder_version: str
-    known_at_policy: str
-    benchmark_instrument_id: int
-    start_date: date
-    end_date: date
-    knowledge_cutoff: date
-    model_id: str
-    lookback_observations: int
-    bear_threshold: float
-    bull_threshold: float
-    bars_input_id: str
-    bars_content_hash: str
-    bars_schema_hash: str
-    current: RegimeObservationResponse
-    observations: list[RegimeObservationResponse]
-    transitions: list[RegimeTransitionResponse]
-
-
 class MarketContextDriverResponse(BaseModel):
     """One ordered contribution to the current market regime."""
 
@@ -624,10 +566,6 @@ __all__ = [
     "NextDayPlanCandidateNoteResponse",
     "NextDayPlanResponse",
     "NextDayPlanSummaryResponse",
-    "RegimeDiagnosticsResponse",
-    "RegimeIndicatorResponse",
-    "RegimeObservationResponse",
-    "RegimeTransitionResponse",
     "WatchlistQuoteItemResponse",
     "WatchlistQuotesQuery",
     "WatchlistQuotesResponse",

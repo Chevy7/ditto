@@ -46,7 +46,6 @@ from ditto_application.processes.execution._replay_proof import (
     resume_provenance_metadata as _resume_provenance_metadata,
 )
 from ditto_application.processes.execution._research_replay_artifacts import (
-    IndexedResearchReplayArtifactReader,
     VerifiedReplayArtifactReader,
     VerifiedReplayBundle,
 )
@@ -68,7 +67,6 @@ from ditto_application.processes.execution.strategy_run_process import StrategyF
 from ditto_application.queries.artifact_utils import find_artifact
 
 __all__ = [
-    "IndexedResearchReplayArtifactReader",
     "ReplayProcess",
     "ReplayResult",
     "VerifiedReplayArtifactReader",

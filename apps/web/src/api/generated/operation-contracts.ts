@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 9d3a6723e6b6ccc93d783164e30f3b026bff88c2a7ff3afa2900b06af5a9d7dc
+ * Schema SHA-256: e1ed4df158738639ed8239d1f1e6cad4db21d06d6a992221a5a54e1422e89b9d
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -16,118 +16,6 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/agent/approvals": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/agent/approvals/{approval_id}": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/agent/campaigns": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/agent/campaigns/{campaign_id}": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/agent/campaigns/{campaign_id}/events": {
-    "200": ["text/event-stream"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "410": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/agent/capabilities": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/agent/decision-opinions": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/agent/runs": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/agent/runs/{run_id}": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/agent/runs/{run_id}/events": {
-    "200": ["text/event-stream"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "410": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/agent/sessions": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -717,16 +605,6 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
-  "get /api/v1/market/regime": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
   "get /api/v1/markets/etf-rotation": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -967,116 +845,6 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
-  "get /api/v1/research/candidates/{candidate_id}/exclusions": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/research/candidates/{candidate_id}/factor-contributions": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/research/candidates/{candidate_id}/selections": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/research/experiments": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/research/experiments/{experiment_id}": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/research/experiments/{experiment_id}/artifacts": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/research/experiments/{experiment_id}/candidates": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/research/experiments/{experiment_id}/comparison": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/research/experiments/{experiment_id}/gates": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/research/experiments/{experiment_id}/review-packet": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/research/experiments/{experiment_id}/selection-evidence": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
   "get /api/v1/research/factors": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -1098,16 +866,6 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/research/factors/schema-dictionary": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/research/factors/{factor_id}/diagnostics": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -1167,26 +925,6 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
-  "get /api/v1/research/node-descriptors": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/research/reviews": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
   "get /api/v1/selections/factor-catalog": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -1198,26 +936,6 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/selections/industry-rotations/{snapshot_id}": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/selections/research-cases": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/selections/research-cases/{case_id}": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -1248,16 +966,6 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/selections/runs/{run_id}": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/selections/runs/{run_id}/research-cases": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -1436,96 +1144,6 @@ export const operationResponseContracts = {
     "422": ["application/json"],
     "500": ["application/json"],
     "503": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/agent/approvals/{approval_id}/decision": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/agent/campaigns": {
-    "201": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/agent/campaigns/validation": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/agent/campaigns/{campaign_id}/approve": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/agent/campaigns/{campaign_id}/cancel": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/agent/runs": {
-    "201": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/agent/runs/{run_id}/cancel": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/agent/runs/{run_id}/execute": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/agent/sessions": {
-    "201": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
     "default": ["application/json"],
   },
   "post /api/v1/backtests/capacity-curve": {
@@ -1928,86 +1546,6 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
-  "post /api/v1/research/experiments": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/research/experiments/{experiment_id}/cancel": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/research/experiments/{experiment_id}/candidate-selection": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/research/experiments/{experiment_id}/holdout-evaluations": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/research/experiments/{experiment_id}/pause": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/research/experiments/{experiment_id}/preflight": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/research/experiments/{experiment_id}/resume": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/research/experiments/{experiment_id}/retry-fold": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
   "post /api/v1/research/factors/combine": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -2059,16 +1597,6 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "post /api/v1/selections/runs": {
-    "201": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/selections/runs/{run_id}/research-cases": {
     "201": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2320,71 +1848,6 @@ export const operationRequestContracts = {
   "get /": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-    },
-  },
-  "get /api/v1/agent/approvals": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["limit", "offset", "run_id", "status"],
-    },
-  },
-  "get /api/v1/agent/approvals/{approval_id}": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["approval_id"],
-    },
-  },
-  "get /api/v1/agent/campaigns": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["limit", "offset", "status"],
-    },
-  },
-  "get /api/v1/agent/campaigns/{campaign_id}": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["campaign_id"],
-    },
-  },
-  "get /api/v1/agent/campaigns/{campaign_id}/events": {
-    parameters: {
-      "header": ["Last-Event-ID", "X-Ditto-API-Contract-Version"],
-      "path": ["campaign_id"],
-    },
-  },
-  "get /api/v1/agent/capabilities": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-    },
-  },
-  "get /api/v1/agent/decision-opinions": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["account_id", "decision_time", "knowledge_cutoff", "publication_cutoff", "sleeve_id", "source_snapshot_id", "strategy_id", "strategy_version", "trade_date", "v3_artifact_id"],
-    },
-  },
-  "get /api/v1/agent/runs": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["context_id", "context_type", "limit", "offset", "session_id", "status"],
-    },
-  },
-  "get /api/v1/agent/runs/{run_id}": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["run_id"],
-    },
-  },
-  "get /api/v1/agent/runs/{run_id}/events": {
-    parameters: {
-      "header": ["Last-Event-ID", "X-Ditto-API-Contract-Version"],
-      "path": ["run_id"],
-    },
-  },
-  "get /api/v1/agent/sessions": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["limit", "offset"],
     },
   },
   "get /api/v1/backtests/historical-coverage": {
@@ -2738,12 +2201,6 @@ export const operationRequestContracts = {
       "path": ["plan_id"],
     },
   },
-  "get /api/v1/market/regime": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["benchmark_instrument_id", "end_date", "knowledge_cutoff", "snapshot_id", "snapshot_manifest_hash", "start_date"],
-    },
-  },
   "get /api/v1/markets/etf-rotation": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -2891,74 +2348,6 @@ export const operationRequestContracts = {
       "path": ["review_id"],
     },
   },
-  "get /api/v1/research/candidates/{candidate_id}/exclusions": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["candidate_id"],
-      "query": ["cursor", "experiment_id", "limit"],
-    },
-  },
-  "get /api/v1/research/candidates/{candidate_id}/factor-contributions": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["candidate_id"],
-      "query": ["cursor", "experiment_id", "limit"],
-    },
-  },
-  "get /api/v1/research/candidates/{candidate_id}/selections": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["candidate_id"],
-      "query": ["cursor", "experiment_id", "limit"],
-    },
-  },
-  "get /api/v1/research/experiments": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-    },
-  },
-  "get /api/v1/research/experiments/{experiment_id}": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
-  "get /api/v1/research/experiments/{experiment_id}/artifacts": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
-  "get /api/v1/research/experiments/{experiment_id}/candidates": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
-  "get /api/v1/research/experiments/{experiment_id}/comparison": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
-  "get /api/v1/research/experiments/{experiment_id}/gates": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
-  "get /api/v1/research/experiments/{experiment_id}/review-packet": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
-  "get /api/v1/research/experiments/{experiment_id}/selection-evidence": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
   "get /api/v1/research/factors": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -2972,13 +2361,6 @@ export const operationRequestContracts = {
   "get /api/v1/research/factors/schema-dictionary": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-    },
-  },
-  "get /api/v1/research/factors/{factor_id}/diagnostics": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["factor_id"],
-      "query": ["end_date", "registry_hash", "snapshot_id", "start_date"],
     },
   },
   "get /api/v1/research/factors/{factor_id}/evaluation-runs": {
@@ -3013,16 +2395,6 @@ export const operationRequestContracts = {
       "path": ["judgment_id"],
     },
   },
-  "get /api/v1/research/node-descriptors": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-    },
-  },
-  "get /api/v1/research/reviews": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-    },
-  },
   "get /api/v1/selections/factor-catalog": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -3032,18 +2404,6 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["snapshot_id"],
-    },
-  },
-  "get /api/v1/selections/research-cases": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["limit"],
-    },
-  },
-  "get /api/v1/selections/research-cases/{case_id}": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["case_id"],
     },
   },
   "get /api/v1/selections/runs": {
@@ -3062,13 +2422,6 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["run_id"],
-    },
-  },
-  "get /api/v1/selections/runs/{run_id}/research-cases": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["run_id"],
-      "query": ["limit"],
     },
   },
   "get /api/v1/source/{source}/{dataset}": {
@@ -3169,56 +2522,6 @@ export const operationRequestContracts = {
   "get /readyz": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-    },
-  },
-  "post /api/v1/agent/approvals/{approval_id}/decision": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["approval_id"],
-    },
-  },
-  "post /api/v1/agent/campaigns": {
-    parameters: {
-      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
-    },
-  },
-  "post /api/v1/agent/campaigns/validation": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-    },
-  },
-  "post /api/v1/agent/campaigns/{campaign_id}/approve": {
-    parameters: {
-      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
-      "path": ["campaign_id"],
-    },
-  },
-  "post /api/v1/agent/campaigns/{campaign_id}/cancel": {
-    parameters: {
-      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
-      "path": ["campaign_id"],
-    },
-  },
-  "post /api/v1/agent/runs": {
-    parameters: {
-      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
-    },
-  },
-  "post /api/v1/agent/runs/{run_id}/cancel": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["run_id"],
-    },
-  },
-  "post /api/v1/agent/runs/{run_id}/execute": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["run_id"],
-    },
-  },
-  "post /api/v1/agent/sessions": {
-    parameters: {
-      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
     },
   },
   "post /api/v1/backtests/capacity-curve": {
@@ -3439,53 +2742,6 @@ export const operationRequestContracts = {
       "header": ["X-Ditto-API-Contract-Version"],
     },
   },
-  "post /api/v1/research/experiments": {
-    parameters: {
-      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
-    },
-  },
-  "post /api/v1/research/experiments/{experiment_id}/cancel": {
-    parameters: {
-      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
-  "post /api/v1/research/experiments/{experiment_id}/candidate-selection": {
-    parameters: {
-      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
-  "post /api/v1/research/experiments/{experiment_id}/holdout-evaluations": {
-    parameters: {
-      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
-  "post /api/v1/research/experiments/{experiment_id}/pause": {
-    parameters: {
-      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
-  "post /api/v1/research/experiments/{experiment_id}/preflight": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
-  "post /api/v1/research/experiments/{experiment_id}/resume": {
-    parameters: {
-      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
-  "post /api/v1/research/experiments/{experiment_id}/retry-fold": {
-    parameters: {
-      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
-      "path": ["experiment_id"],
-    },
-  },
   "post /api/v1/research/factors/combine": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -3515,12 +2771,6 @@ export const operationRequestContracts = {
   "post /api/v1/selections/runs": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-    },
-  },
-  "post /api/v1/selections/runs/{run_id}/research-cases": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["run_id"],
     },
   },
   "post /api/v1/selections/runs/{run_id}/strategy-template-drafts": {
@@ -3656,29 +2906,4 @@ export const operationRequestContracts = {
 } as const;
 
 export const operationEventContracts = {
-  "get /api/v1/agent/campaigns/{campaign_id}/events": {
-    "dataSchema": "#/components/schemas/AgentCampaignSseEvent",
-    "eventTypes": ["campaign_created", "campaign_authorized", "candidate_fold_reserved", "candidate_dispatched", "candidate_retried", "candidate_evaluated", "campaign_paused", "campaign_paused_budget", "campaign_completed", "campaign_cancel_requested", "campaign_cancelled"],
-    "fields": ["campaign_id", "durable_event_id", "event_id", "event_type", "occurred_at", "payload_hash", "previous_status", "schema_version", "status"],
-    "mediaType": "text/event-stream",
-    "responseStatus": "200",
-    "schemaVersion": 1,
-    "statusValues": ["draft", "authorized", "running", "paused", "paused_budget", "cancel_requested", "cancelled", "completed", "completed_with_failures", "failed"],
-    "terminal": {
-      "field": "event_type",
-      "values": ["campaign_completed", "campaign_cancelled"],
-    },
-  },
-  "get /api/v1/agent/runs/{run_id}/events": {
-    "dataSchema": "#/components/schemas/AgentRunSseEvent",
-    "eventTypes": ["run_queued", "run_started", "provider_attempt", "provider_retry", "tool_call", "tool_result", "approval_waiting", "approval_requested", "approval_resume_started", "approval_resume_paused", "approval_resume_completed", "run_paused", "run_completed", "run_failed", "run_cancelled"],
-    "fields": ["event_hash", "event_id", "event_type", "occurred_at", "payload_hash", "prev_hash", "run_id", "run_sequence", "schema_version"],
-    "mediaType": "text/event-stream",
-    "responseStatus": "200",
-    "schemaVersion": 1,
-    "terminal": {
-      "field": "event_type",
-      "values": ["approval_resume_completed", "run_completed", "run_failed", "run_cancelled"],
-    },
-  },
 } as const;

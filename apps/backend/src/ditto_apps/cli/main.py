@@ -5,13 +5,10 @@ from __future__ import annotations
 import typer
 from ditto_platform.foundation import logger
 
-from ditto_apps.cli.commands.agent import app as agent_app
 from ditto_apps.cli.commands.data import app as data_app
-from ditto_apps.cli.commands.experiments import app as experiments_app
 from ditto_apps.cli.commands.init import app as init_app
 from ditto_apps.cli.commands.ops import app as ops_app
 from ditto_apps.cli.commands.query import app as query_app
-from ditto_apps.cli.commands.research import app as research_app
 from ditto_apps.cli.commands.strategy import app as strategy_app
 
 app = typer.Typer(
@@ -24,12 +21,9 @@ app = typer.Typer(
 # 注册命令组
 app.add_typer(init_app, name="init")
 app.add_typer(data_app, name="data")
-app.add_typer(experiments_app, name="experiment")
 app.add_typer(query_app, name="query")
-app.add_typer(research_app, name="research")
 app.add_typer(strategy_app, name="strategy")
 app.add_typer(ops_app, name="ops")
-app.add_typer(agent_app, name="agent")
 
 
 @app.callback()

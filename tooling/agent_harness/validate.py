@@ -29,7 +29,6 @@ LEGACY_PATHS = (
     "apps/backend/CLAUDE.md",
     "apps/web/CLAUDE.md",
     "contracts/CLAUDE.md",
-    "packages/agent/CLAUDE.md",
     "packages/analysis/CLAUDE.md",
     "packages/application/CLAUDE.md",
     "packages/backtest/CLAUDE.md",
@@ -54,7 +53,6 @@ BANNED_WORKFLOW = re.compile(
 MAX_TEXT_BYTES = 2_000_000
 EXPECTED_CAPABILITIES = frozenset(
     {
-        "agent",
         "analysis",
         "application",
         "backtest",

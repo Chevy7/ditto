@@ -2,7 +2,7 @@
 
 ## Fast Architecture Model
 
-Agent 路径为 `apps -> agent -> application -> {data, features, strategy, portfolio, risk, execution, backtest, analysis} -> kernel`；非 Agent 入口仍可由 `apps -> application` 直接调用。
+主路径为 `apps -> application -> {data, features, strategy, portfolio, risk, execution, backtest, analysis} -> kernel`。
 `platform` is horizontal technical foundation.
 
 Data, features, strategy, portfolio, risk, execution, backtest are **peer capability planes**.
@@ -14,7 +14,6 @@ Analysis is research-only, not imported by production packages.
 | Need | Place |
 |---|---|
 | HTTP/CLI/job DTO | `apps` |
-| Governed model runtime, tools, approval, Agent store, replay/eval | `agent` |
 | Use case orchestration | `application.processes`, `application.commands`, `application.queries` |
 | Data source/storage/quality/catalog | `data` |
 | Expression/factor/evaluation/materialization | `features` |
@@ -90,18 +89,14 @@ namespaces, not current runtime APIs.
 | Same-valuation normalization, pairwise drift, target constraints | `portfolio` / deterministic services | `application` | `PortfolioValuationInput`, `PortfolioDriftView` |
 | Exposure, stress, and constraint findings | `risk` / deterministic scenario service | `application` | `PortfolioScenarioInput`, `ScenarioPreview` |
 | Signal Package + Paper/Manual ledger + Paper execution + retained PIT price join | `application.queries` / `LivePortfolioComparisonSource` | application queries | `PortfolioComparisonSourcePort` |
-| Three-column aggregation and no-write preview | `application.queries` | `apps`, `agent` | `PortfolioComparisonView`, `PortfolioScenarioPreviewView` |
+| Three-column aggregation and no-write preview | `application.queries` | `apps` | `PortfolioComparisonView`, `PortfolioScenarioPreviewView` |
 | HTTP projection and physical dependency injection | `apps/backend` / FastAPI and `apps.registry` | Web (`apps/web`) | OpenAPI `/api/v1/portfolio/*` |
-| Grounded explanation only | `agent` tools over application leaf contracts | Agent runtime | sealed comparison/scenario evidence, `PortfolioDiagnostic` |
 
 The comparison fails closed unless all three portfolios share `as_of`, valuation
 snapshot, provider snapshot set, and CNY currency. The Signal Package checksum
 selects Model targets; Paper and Manual are rebuilt from separate append-only
-ledgers. Agent schemas expose portfolio/session identities and user scenario
-constraints, but never temporal cutoffs, provider snapshot IDs, target weights,
-apply commands, or ledger writes. `.importlinter`, `arch-check`, PIT future
-sentinels, no-side-effect tests, and the static OpenAPI snapshot enforce this
-boundary.
+ledgers. `.importlinter`, `arch-check`, PIT future sentinels, no-side-effect
+tests, and the static OpenAPI snapshot enforce this boundary.
 
 ## Test Placement
 
@@ -122,7 +117,7 @@ When changing imports, run `task arch-check`.
 ## Tracing
 
 `@traced` lives in `kernel.tracing`. Default is no-op. Install handler via `install_trace_handler()`.
-Composition root (`apps.registry`) wires OTel bridge and physical Agent adapters at startup.
+Composition root (`apps.registry`) wires OTel bridge at startup.
 
 ## 验证入口
 

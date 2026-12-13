@@ -224,3 +224,15 @@ class TestResolveInstrumentIdentifier:
         )
         assert service.instrument.resolve_instrument_identifier("600519") == 1_000_002
         assert service.instrument.resolve_instrument_identifier(9_999_999) is None
+
+    def test_out_of_int64_range_returns_none_or_empty(
+        self,
+        control_store: StateControlStore,
+        service: MetadataService,
+    ) -> None:
+        """Out-of-range int64 IDs/offsets fail closed without SQLite OverflowError."""
+        huge = 1 << 80
+        assert control_store.get_instrument(huge) is None
+        assert control_store.get_instrument(-huge) is None
+        assert control_store.list_instruments(limit=10, offset=huge) == []
+        assert service.instrument.resolve_instrument_identifier(huge) is None

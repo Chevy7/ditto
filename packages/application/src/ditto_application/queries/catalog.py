@@ -357,7 +357,10 @@ class CatalogQueryFacade:
 
         status: CatalogFreshnessStatus
         reason: CatalogCoverageReason | None = None
-        target_day = date.fromisoformat(trade_date[:10])
+        try:
+            target_day = date.fromisoformat(trade_date[:10])
+        except ValueError as exc:
+            raise AppQueryError(f"Invalid ISO trade_date: {trade_date!r}") from exc
         if watermark.optional_skip or watermark.status == "optional_skip":
             status = "not_applicable"
             reason = "cycle_not_applicable"

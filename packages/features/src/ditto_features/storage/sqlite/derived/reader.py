@@ -46,6 +46,8 @@ class SQLiteDerivedCatalogReader:
 
     def read_spec(self, derived_id: str, version: int) -> DerivedSpecRecord | None:
         """Read one derived spec row."""
+        if not (-(1 << 63) <= version <= (1 << 63) - 1):
+            return None
         row = self._sqlite_client.fetchone(
             """
             SELECT derived_id, version, role, materialization_profile,
@@ -65,6 +67,8 @@ class SQLiteDerivedCatalogReader:
         version: int,
     ) -> DerivedVersionRecord | None:
         """Read one derived version row."""
+        if not (-(1 << 63) <= version <= (1 << 63) - 1):
+            return None
         row = self._sqlite_client.fetchone(
             """
             SELECT derived_id, version, status, engine_version,

@@ -26,7 +26,7 @@ type ContractAssertions = readonly [
 	Assert<Not<"headers" extends keyof StatusInit ? true : false>>,
 	Assert<Not<"pathSerializer" extends keyof StatusInit ? true : false>>,
 	Assert<Not<"bodySerializer" extends keyof StatusInit ? true : false>>,
-	Assert<Equal<EventStreamPath, "/api/v1/agent/campaigns/{campaign_id}/events" | "/api/v1/agent/runs/{run_id}/events">>,
+	Assert<Equal<EventStreamPath, never>>,
 	Assert<Equal<OperationSuccess<"get", "/api/v1/status">["api_contract_version"], string>>,
 	Assert<Equal<OperationError<"get", "/api/v1/status">, components["schemas"]["ErrorResponse"]>>,
 	Assert<Equal<SuccessStatusKey<299>, 299>>,

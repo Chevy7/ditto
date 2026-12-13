@@ -17,13 +17,10 @@ from ditto_features.di import get_features_providers
 from ditto_strategy.di import get_strategy_providers
 
 from .account_review import AccountPeriodReviewCompositionProvider
-from .agent.provider import AgentRuntimeProvider
 from .infra._factory import get_infra_providers
-from .infra.protocol_adapters import R2LiveGateEvidenceProvider
 from .infra.risk_persistence import RiskPersistenceProvider
 from .infra.trading_storage import TradingStorageProvider
 from .next_day_plan import NextDayPlanCompositionProvider
-from .research_case import ResearchCaseCompositionProvider
 from .research_judgment import ResearchJudgmentCompositionProvider
 from .validation import ValidationCompositionProvider
 
@@ -42,16 +39,13 @@ def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, 
         *get_analysis_providers(),  # Analysis 存储层
         *get_execution_providers(),  # Execution 存储层
         TradingStorageProvider(),  # 将 execution 绑定到独立 trading 恢复单元
-        ResearchCaseCompositionProvider(),  # Analysis→Application handoff adapter
         NextDayPlanCompositionProvider(),  # Analysis→Application 计划记录适配
         ResearchJudgmentCompositionProvider(),  # Analysis→Application 研究判断适配
         ValidationCompositionProvider(),  # Analysis→Application 防过拟合校验适配
         # Analysis→Application 账户期间复盘适配
         AccountPeriodReviewCompositionProvider(),
         *get_app_providers(),  # App 层
-        AgentRuntimeProvider(),  # R5 Agent 默认关闭并结构化 fail closed
         RiskPersistenceProvider(),  # 显式覆盖 V3 fail-closed reader
-        R2LiveGateEvidenceProvider(),  # 显式实盘证据覆盖 fail-closed 默认值
     )
 
 

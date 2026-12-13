@@ -13,7 +13,7 @@ function renderWithClient(ui: ReactNode) {
 describe("NodeLibrary", () => {
 	it("renders node descriptors grouped by category", async () => {
 		renderWithClient(<NodeLibrary />);
-		// MSW handler /api/v1/research/node-descriptors → mockNodeDescriptorList
+		// 内置节点描述符清单 → BUILTIN_NODE_DESCRIPTORS
 		expect(await screen.findByText("Universe")).toBeInTheDocument();
 		expect(screen.getByText("Factor Set")).toBeInTheDocument();
 		expect(screen.getByText("Trend Filter")).toBeInTheDocument();

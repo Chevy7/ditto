@@ -155,10 +155,10 @@ describe("StrategyPage governed workspace", () => {
 
 	it("keeps dry-run and backtest as exact planning handoffs without inventing a run", async () => {
 		const user = userEvent.setup();
-		let experimentWrites = 0;
+		let backtestWrites = 0;
 		server.use(
-			http.post("/api/v1/research/experiments/:path*", () => {
-				experimentWrites += 1;
+			http.post("/api/v1/backtests/runs", () => {
+				backtestWrites += 1;
 				return HttpResponse.json({ data: {} });
 			}),
 		);
@@ -170,14 +170,14 @@ describe("StrategyPage governed workspace", () => {
 		expect(within(sheet).getByText("seed_etf_industry_rotation@3")).toBeInTheDocument();
 		expect(within(sheet).getByText("未运行")).toBeInTheDocument();
 		expect(within(sheet).getByText(/snapshot、时间范围、registry hash/)).toBeInTheDocument();
-		expect(experimentWrites).toBe(0);
+		expect(backtestWrites).toBe(0);
 		await user.click(within(sheet).getByRole("button", { name: "关闭" }));
 
 		await user.click(screen.getByRole("button", { name: "提交回测" }));
 		sheet = await screen.findByRole("dialog", { name: "提交回测规划" });
 		expect(within(sheet).getByText("seed_etf_industry_rotation@3")).toBeInTheDocument();
 		expect(within(sheet).getByRole("link", { name: "前往回测中心" })).toHaveAttribute("href", "/research/backtests");
-		expect(experimentWrites).toBe(0);
+		expect(backtestWrites).toBe(0);
 	});
 
 	it("previews only live factors and deprecates through the audited command", async () => {

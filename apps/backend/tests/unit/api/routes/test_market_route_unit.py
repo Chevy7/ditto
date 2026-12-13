@@ -4,18 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Coroutine
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import polars as pl
 import pytest
-from ditto_application.processes.experiments.regime_diagnostics_reader import (
-    RegimeDiagnosticsReader,
-    RegimeDiagnosticsView,
-    RegimeIndicatorValue,
-    RegimeObservation,
-)
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.market_context import (
     MarketContextDriverView,
@@ -27,7 +21,6 @@ from ditto_application.queries.market_context import (
 from ditto_apps.api.errors import UnprocessableEntityError
 from ditto_apps.api.routes.market import (
     get_market_context,
-    get_regime_diagnostics,
     post_bars,
 )
 from ditto_apps.models.common import APIResponse
@@ -35,9 +28,7 @@ from ditto_apps.models.market import (
     Bar,
     BarsQuery,
     MarketContextResponse,
-    RegimeDiagnosticsResponse,
 )
-from ditto_strategy.alpha.builtins.regime.regime_types import RegimeLabel
 
 
 async def _inline_to_thread(function: Callable[..., object], /, *args, **kwargs):
@@ -71,74 +62,6 @@ class TestPostBarsHandler:
         call_kwargs = facade.find_bars.call_args.kwargs
         assert call_kwargs["asset_class"] == "stock"
         assert call_kwargs["allow_experimental_data"] is True
-
-
-class TestGetRegimeDiagnosticsHandler:
-    """GET /market/regime handler preserves exact PIT and artifact identity."""
-
-    def test_preserves_scope_and_evidence(self) -> None:
-        reader = MagicMock(spec=RegimeDiagnosticsReader)
-        reader.read.return_value = RegimeDiagnosticsView(
-            snapshot_id="snapshot-regime-1",
-            snapshot_manifest_hash="a" * 64,
-            dataset_id="research-index-daily",
-            source_snapshot_ids=("provider-bars-v1",),
-            builder_version="research-snapshot-builder-v1",
-            known_at_policy="sample_time",
-            benchmark_instrument_id=300_001,
-            start_date=date(2026, 1, 21),
-            end_date=date(2026, 1, 25),
-            knowledge_cutoff=date(2026, 1, 26),
-            model_id="momentum-20d-v1",
-            lookback_observations=20,
-            bear_threshold=35.0,
-            bull_threshold=65.0,
-            bars_input_id="bars-regime-1",
-            bars_content_hash="b" * 64,
-            bars_schema_hash="c" * 64,
-            observations=(
-                RegimeObservation(
-                    observed_at=date(2026, 1, 25),
-                    score=100.0,
-                    label=RegimeLabel.BULL,
-                    position_ratio=1.0,
-                    indicators=(RegimeIndicatorValue("momentum", 1.0),),
-                ),
-            ),
-            transitions=(),
-        )
-        handler = cast(
-            Callable[
-                ...,
-                Coroutine[Any, Any, APIResponse[RegimeDiagnosticsResponse]],
-            ],
-            get_regime_diagnostics.__dict__["__dishka_orig_func__"],
-        )
-
-        with patch(
-            "ditto_apps.api.routes.market.asyncio.to_thread",
-            side_effect=_inline_to_thread,
-        ):
-            response = asyncio.run(
-                handler(
-                    reader=reader,
-                    snapshot_id="snapshot-regime-1",
-                    snapshot_manifest_hash="a" * 64,
-                    benchmark_instrument_id=300_001,
-                    start_date=date(2026, 1, 21),
-                    end_date=date(2026, 1, 25),
-                    knowledge_cutoff=date(2026, 1, 26),
-                )
-            )
-
-        scope = reader.read.call_args.args[0]
-        assert scope.knowledge_cutoff == date(2026, 1, 26)
-        assert scope.snapshot_manifest_hash == "a" * 64
-        assert response.data.current.observed_at == date(2026, 1, 25)
-        assert response.data.current.label == "bull"
-        assert response.data.bear_threshold == 35.0
-        assert response.data.bull_threshold == 65.0
-        assert response.data.bars_content_hash == "b" * 64
 
 
 class TestGetMarketContextHandler:

@@ -15,6 +15,11 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import polars as pl
+from apps.backend.tests.fixtures.lake_v2_seed import (
+    lake_version_id,
+    register_fixture_instrument,
+    write_fixture_dataset,
+)
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.state.universe_store import UniverseWriter
@@ -22,12 +27,6 @@ from ditto_platform.foundation import (
     DataCache,
     SQLiteClient,
     SQLitePool,
-)
-
-from tests.system.fixtures._lake_v2_seed import (
-    lake_version_id,
-    register_fixture_instrument,
-    write_fixture_dataset,
 )
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":

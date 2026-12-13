@@ -12,16 +12,6 @@ from pathlib import Path
 
 import polars as pl
 
-from ditto_analysis.research.artifact_measurement import (
-    ArtifactMeasurement as _ArtifactMeasurement,
-)
-from ditto_analysis.research.artifact_measurement import (
-    measure_json_bytes as _measure_json_bytes,
-)
-from ditto_analysis.research.artifact_measurement import (
-    measure_parquet_bytes as _measure_parquet_bytes,
-)
-
 _IS_WINDOWS = sys.platform == "win32"
 _HAS_ATOMIC_NOFOLLOW = hasattr(os, "O_NOFOLLOW")
 _WINDOWS_DIRECTORY_REQUEST = 1 << 30
@@ -520,28 +510,6 @@ def write_parquet_file(path: ArtifactFilePath, frame: pl.DataFrame) -> None:
     with os.fdopen(descriptor, "wb") as stream:
         frame.write_parquet(stream)
         stream.flush()
-
-
-def _read_path_bytes(path: ArtifactFilePath) -> bytes:
-    descriptor = open_file(path, READ_FLAGS)
-    try:
-        opened = os.fstat(descriptor)
-        if not stat.S_ISREG(opened.st_mode):
-            raise OSError("artifact is not a regular file")
-        with os.fdopen(descriptor, "rb", closefd=False) as stream:
-            return stream.read()
-    finally:
-        os.close(descriptor)
-
-
-def measure_json_artifact(path: ArtifactFilePath) -> _ArtifactMeasurement:
-    """Measure one closed staged JSON file."""
-    return _measure_json_bytes(_read_path_bytes(path))
-
-
-def measure_parquet_artifact(path: ArtifactFilePath) -> _ArtifactMeasurement:
-    """Measure one closed staged Parquet file."""
-    return _measure_parquet_bytes(_read_path_bytes(path))
 
 
 def publish_no_clobber(

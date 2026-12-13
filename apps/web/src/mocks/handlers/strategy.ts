@@ -1,7 +1,6 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
 import {
 	mockActivePointerDto,
-	mockNodeDescriptorList,
 	mockSpecDiffDto,
 	mockSpecValidationDto,
 	mockStrategyDetailDto,
@@ -218,6 +217,4 @@ export const strategyHandlers: RequestHandler[] = [
 			{ status: 201 },
 		);
 	}),
-
-	http.get("/api/v1/research/node-descriptors", () => HttpResponse.json({ data: mockNodeDescriptorList })),
 ];

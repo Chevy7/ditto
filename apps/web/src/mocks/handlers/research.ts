@@ -1,18 +1,8 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
 import { mockFactorCatalog } from "../fixtures/factor-catalog-live";
-import { mockReviewPacket } from "../fixtures/review-live";
 
 export const researchHandlers: RequestHandler[] = [
 	http.get("/api/v1/research/factors", () => HttpResponse.json({ data: mockFactorCatalog })),
-
-	// Strategy governance review-packet lookup (retained until Phase 3 strategy cleanup).
-	http.get("/api/v1/research/experiments/:experimentId/review-packet", ({ params }) => {
-		const experimentId = String(params["experimentId"]);
-		if (experimentId !== mockReviewPacket.experiment_id) {
-			return new HttpResponse(null, { status: 404 });
-		}
-		return HttpResponse.json({ data: mockReviewPacket });
-	}),
 
 	// 研究判断默认空列表（比较视图保存旅程由用例内 server.use 覆盖）。
 	http.get("/api/v1/research/judgments", () => HttpResponse.json({ data: [] })),

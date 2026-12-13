@@ -87,40 +87,9 @@ class _FixtureLane:
         return self.spec.removesuffix(".spec.ts")
 
 
-# Longest lanes first (LPT) so the 125s decade journey starts immediately
-# instead of creating a single-worker tail at the end of concurrent runs.
+# High-leverage full-stack UI journeys (pure backend backtest accounting
+# journeys were sunken to apps/backend/tests/integration/backtest/ in Batch 2C).
 FIXTURE_LANES: tuple[_FixtureLane, ...] = (
-    # 2014-2026 twelve-ETF decade page journeys (#766/#767/#768).
-    _FixtureLane(
-        target="tests.system.fixtures.decade_backtest_app:app",
-        prefix="ditto-system-backtest-decade-",
-        spec="backtest-decade.spec.ts",
-    ),
-    _FixtureLane(
-        target="tests.system.fixtures.fees_backtest_app:app",
-        prefix="ditto-system-historical-fees-",
-        spec="backtest-historical-fees.spec.ts",
-    ),
-    _FixtureLane(
-        target="tests.system.fixtures.mainboard_backtest_app:app",
-        prefix="ditto-system-historical-request-",
-        spec="backtest-historical-request.spec.ts",
-    ),
-    _FixtureLane(
-        target="tests.system.fixtures.chinext_backtest_app:app",
-        prefix="ditto-system-chinext-",
-        spec="backtest-chinext.spec.ts",
-    ),
-    _FixtureLane(
-        target="tests.system.fixtures.star_backtest_app:app",
-        prefix="ditto-system-star-",
-        spec="backtest-star.spec.ts",
-    ),
-    _FixtureLane(
-        target="tests.system.fixtures.dividends_backtest_app:app",
-        prefix="ditto-system-dividends-",
-        spec="backtest-dividends.spec.ts",
-    ),
     # Isolated MANUAL ledger independent workspace journey (#769).
     _FixtureLane(
         target="tests.system.fixtures.portfolio_manual_app:app",
@@ -133,20 +102,9 @@ FIXTURE_LANES: tuple[_FixtureLane, ...] = (
         spec="selection-screener.spec.ts",
     ),
     _FixtureLane(
-        target="tests.system.fixtures.distributions_backtest_app:app",
-        prefix="ditto-system-distributions-",
-        spec="backtest-distributions.spec.ts",
-    ),
-    _FixtureLane(
         target="tests.system.fixtures.etf_paper_app:app",
         prefix="ditto-system-etf-paper-",
         spec="etf-paper-journey.spec.ts",
-    ),
-    # Declared 1:4 ETF split with a zero-volume session and resumed quote (#762).
-    _FixtureLane(
-        target="tests.system.fixtures.share_conversions_backtest_app:app",
-        prefix="ditto-system-share-conversions-",
-        spec="backtest-share-conversions.spec.ts",
     ),
     # Batch 1B-2 Today v2, Markets v2 (5000-stock heatmap), Instrument Hub v2.
     _FixtureLane(
@@ -160,45 +118,11 @@ FIXTURE_LANES: tuple[_FixtureLane, ...] = (
         prefix="ditto-system-market-workspace-",
         spec="market-workspace.spec.ts",
     ),
-    # Delisted holding position/exit facts and recovery (#763).
-    _FixtureLane(
-        target="tests.system.fixtures.delisting_backtest_app:app",
-        prefix="ditto-system-delisting-",
-        spec="backtest-delisting.spec.ts",
-    ),
-    # Ordinary stock multi-factor selection consuming financial disclosures (#765).
-    _FixtureLane(
-        target="tests.system.fixtures.financial_factors_backtest_app:app",
-        prefix="ditto-system-financial-factors-",
-        spec="backtest-financial-factors.spec.ts",
-    ),
-    # Real engine backtest run driving the NAV vs benchmark cockpit.
-    _FixtureLane(
-        target="tests.system.fixtures.backtest_nav_app:app",
-        prefix="ditto-system-backtest-nav-",
-        spec="backtest-nav.spec.ts",
-    ),
-    _FixtureLane(
-        target="tests.system.fixtures.etf_history_backtest_app:app",
-        prefix="ditto-system-etf-history-",
-        spec="backtest-etf-history.spec.ts",
-    ),
-    _FixtureLane(
-        target="tests.system.fixtures.status_backtest_app:app",
-        prefix="ditto-system-status-",
-        spec="backtest-status.spec.ts",
-    ),
     # Real market parquet over a seeded isolated store drives the candlestick chart.
     _FixtureLane(
         target="tests.system.fixtures.instrument_chart_app:app",
         prefix="ditto-system-instrument-chart-",
         spec="instrument-chart.spec.ts",
-    ),
-    # Terminated ETF holdings, exit facts, and recovery (#764).
-    _FixtureLane(
-        target="tests.system.fixtures.etf_delisting_backtest_app:app",
-        prefix="ditto-system-etf-delisting-",
-        spec="backtest-etf-delisting.spec.ts",
     ),
     # Seeded 120-row instrument catalog drives search, watchlist, unknown/delisted.
     _FixtureLane(
@@ -230,12 +154,6 @@ FIXTURE_LANES: tuple[_FixtureLane, ...] = (
         prefix="ditto-system-portfolio-review-",
         spec="portfolio-review-journey.spec.ts",
     ),
-    # Real research and governance handlers over isolated SQLite evidence.
-    _FixtureLane(
-        target="tests.system.fixtures.governed_research_app:app",
-        prefix="ditto-system-research-",
-        spec="research-governance.spec.ts",
-    ),
     # The three-leg history comparison (#263).
     _FixtureLane(
         target="tests.system.fixtures.portfolio_history_app:app",
@@ -264,12 +182,6 @@ FIXTURE_LANES: tuple[_FixtureLane, ...] = (
         target="tests.system.fixtures.strategy_paper_app:app",
         prefix="ditto-system-strategy-paper-",
         spec="strategy-paper-journey.spec.ts",
-    ),
-    # Production Agent router over real SQLite without model or write credentials.
-    _FixtureLane(
-        target="tests.system.fixtures.agent_approval_app:app",
-        prefix="ditto-system-agent-",
-        spec="agent-approval.spec.ts",
     ),
 )
 
@@ -547,16 +459,6 @@ def _fixture_api_command(target: str, port: int) -> list[str]:
         "--port",
         str(port),
     ]
-
-
-def _acceptance_api_command(port: int) -> list[str]:
-    """Run the production Agent router over its credential-free SQLite fixture."""
-    return _fixture_api_command("tests.system.fixtures.agent_approval_app:app", port)
-
-
-def _research_acceptance_api_command(port: int) -> list[str]:
-    """Run real research and governance handlers over isolated SQLite evidence."""
-    return _fixture_api_command("tests.system.fixtures.governed_research_app:app", port)
 
 
 def _incompatible_cohort_api_command(port: int) -> list[str]:

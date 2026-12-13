@@ -52,11 +52,10 @@ describe("useStrategyGovernance", () => {
 		expect(invalidateSpy).toHaveBeenCalledWith(
 			expect.objectContaining({ queryKey: strategyKeys.active("seed_etf_industry_rotation") }),
 		);
-		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["research", "reviews", "list"] });
-		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["research", "reviews", "packet", "exp-1"] });
-		expect(invalidateSpy).toHaveBeenCalledWith({
-			queryKey: ["research", "experiments", "exp-1", "candidate-evidence"],
-		});
+		expect(invalidateSpy).toHaveBeenCalledWith(
+			expect.objectContaining({ queryKey: strategyKeys.events("seed_etf_industry_rotation") }),
+		);
+		expect(invalidateSpy).toHaveBeenCalledTimes(3);
 	});
 
 	it("invalidates and refetches only the active pointer after a typed HTTP 409", async () => {
@@ -181,7 +180,7 @@ describe("useStrategyGovernance", () => {
 		expect(calls[0]?.key).not.toBe(calls[1]?.key);
 	});
 
-	it("invalidates strategy and review scopes without inventing experiment evidence when identity is absent", async () => {
+	it("invalidates only strategy governance scopes on reject", async () => {
 		server.use(
 			http.post("/api/v1/strategies/:id/versions/:v/reject", () =>
 				HttpResponse.json({ data: { strategy_id: "s", version: 2, state: "draft", review_outcome: "rejected" } }),
@@ -195,11 +194,10 @@ describe("useStrategyGovernance", () => {
 			await result.current.reject.mutateAsync({ version: 2, actor: "reviewer", reason: "insufficient evidence" });
 		});
 
-		expect(invalidateSpy).toHaveBeenCalledTimes(4);
-		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["research", "reviews", "list"] });
-		expect(invalidateSpy).not.toHaveBeenCalledWith(
-			expect.objectContaining({ queryKey: expect.arrayContaining(["experiments"]) }),
-		);
+		expect(invalidateSpy).toHaveBeenCalledTimes(3);
+		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: strategyKeys.versions("s") });
+		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: strategyKeys.active("s") });
+		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: strategyKeys.events("s") });
 	});
 
 	it("still creates a bounded idempotency identity when randomUUID is unavailable", async () => {
@@ -222,5 +220,37 @@ describe("useStrategyGovernance", () => {
 
 		expect(key).toMatch(/^strategy-governance-\d+-[a-z0-9]+$/u);
 		vi.unstubAllGlobals();
+	});
+
+	it("reuses the same idempotency key when retrying an identical failed mutation", async () => {
+		const keys: string[] = [];
+		let attempt = 0;
+		server.use(
+			http.post("/api/v1/strategies/:id/versions/:v/deprecate", ({ request }) => {
+				keys.push(request.headers.get("Idempotency-Key") ?? "");
+				attempt += 1;
+				if (attempt === 1) {
+					return HttpResponse.json(
+						{ detail: "transient failure", error_code: "UPSTREAM_UNAVAILABLE" },
+						{ status: 503 },
+					);
+				}
+				return HttpResponse.json({
+					data: { strategy_id: "s", version: 2, state: "deprecated", review_outcome: "approved" },
+				});
+			}),
+		);
+		const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const { result } = renderHook(() => useStrategyGovernance("s"), { wrapper: createWrapper(qc) });
+		const payload = { version: 2, actor: "operator", reason: "retry same command" };
+
+		await act(async () => {
+			await result.current.deprecate.mutateAsync(payload).catch(() => undefined);
+			await result.current.deprecate.mutateAsync(payload);
+		});
+
+		expect(keys).toHaveLength(2);
+		expect(keys[0]).toBeTruthy();
+		expect(keys[1]).toBe(keys[0]);
 	});
 });

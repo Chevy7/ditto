@@ -247,22 +247,6 @@ test.describe
 				status_code: 404,
 				error_code: "NOT_FOUND",
 			});
-
-			const unavailable = await expectJson(
-				await request.post(`${apiOrigin}/api/v1/agent/sessions`, {
-					headers: {
-						...contractHeaders,
-						"Idempotency-Key": "system-agent-unavailable",
-					},
-					data: { retention_class: "ephemeral" },
-				}),
-				503,
-			);
-			expect(unavailable).toMatchObject({
-				success: false,
-				status_code: 503,
-				error_code: "AGENT_UNAVAILABLE",
-			});
 		});
 
 		test("creates, corrects, reverses, and rebuilds an isolated manual ledger", async ({
@@ -612,8 +596,8 @@ test.describe
 			request,
 		}) => {
 			for (const path of [
-				"/api/v1/research/experiments",
-				"/api/v1/research/reviews",
+				"/api/v1/research/judgments",
+				"/api/v1/backtests/runs",
 			] as const) {
 				const payload = await expectJson(
 					await request.get(`${apiOrigin}${path}`, {

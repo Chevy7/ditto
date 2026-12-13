@@ -22,7 +22,6 @@ from ditto_application.processes.execution.backtest_process import (
     BacktestServiceOptions,
 )
 from ditto_application.processes.execution.replay_process import (
-    IndexedResearchReplayArtifactReader,
     ReplayProcess,
     VerifiedReplayBundle,
 )
@@ -227,36 +226,6 @@ def _make_verified_replay_bundle(
                 byte_size=64,
             ),
         ),
-    )
-
-
-def _make_indexed_artifact_record(
-    *,
-    artifact_id: str,
-    artifact_kind: str,
-    artifact_format: str,
-    run_id: str = "run-original",
-    experiment_id: str = "experiment-1",
-    candidate_id: str = "candidate-1",
-    fold_id: str = "fold-1",
-    attempt_id: str = "attempt-1",
-) -> SimpleNamespace:
-    return SimpleNamespace(
-        artifact_id=artifact_id,
-        artifact_kind=artifact_kind,
-        experiment_id=experiment_id,
-        candidate_id=candidate_id,
-        fold_id=fold_id,
-        attempt_id=attempt_id,
-        content_hash="1" * 64,
-        schema_hash="2" * 64,
-        row_count=1,
-        byte_size=128,
-        reproduction_fingerprint="f" * 64,
-        manifest={
-            "format": artifact_format,
-            "audit": {"run_id": run_id, "attempt_id": attempt_id},
-        },
     )
 
 
@@ -870,131 +839,6 @@ class TestVerifiedReplayArtifactBoundary:
 
         with pytest.raises(AppProcessError) as exc:
             process._load_replay_inputs(record)
-
-        assert exc.value.details["reason"] == "verified_replay_evidence_mismatch"
-
-
-class TestIndexedResearchReplayArtifactReader:
-    """The concrete adapter must assemble only one exact attempt lineage."""
-
-    @staticmethod
-    def _build(
-        *,
-        record_overrides: dict[str, dict[str, object]] | None = None,
-        report_run_id: str | None = None,
-    ) -> IndexedResearchReplayArtifactReader:
-        strategy_record = MagicMock()
-        strategy_record.run_id = "run-original"
-        strategy_record.artifact_type = ArtifactKind.BACKTEST_REPORT
-        strategy_record.metadata = _make_research_replay_metadata()
-        strategy_service = MagicMock()
-        strategy_service.list_for_runs.return_value = [strategy_record]
-
-        records = {
-            "artifact-manifest": _make_indexed_artifact_record(
-                artifact_id="artifact-manifest",
-                artifact_kind="run_manifest",
-                artifact_format="json",
-            ),
-            "artifact-nav": _make_indexed_artifact_record(
-                artifact_id="artifact-nav",
-                artifact_kind="nav",
-                artifact_format="parquet",
-            ),
-            "artifact-summary": _make_indexed_artifact_record(
-                artifact_id="artifact-summary",
-                artifact_kind="summary",
-                artifact_format="json",
-            ),
-        }
-        for artifact_id, overrides in (record_overrides or {}).items():
-            record = records[artifact_id]
-            for field_name, value in overrides.items():
-                setattr(record, field_name, value)
-        index_reader = MagicMock()
-        index_reader.get_artifact.side_effect = records.get
-        content_reader = MagicMock()
-        report: dict[str, object] = {"nav_series": [1.0, 1.01]}
-        if report_run_id is not None:
-            report["run_id"] = report_run_id
-        content_reader.read_indexed_json.side_effect = lambda artifact_id: {
-            "artifact-manifest": {"run_id": "run-original"},
-            "artifact-summary": report,
-        }[artifact_id]
-        content_reader.read_indexed_parquet.return_value = pl.DataFrame(
-            {"nav": [1.0, 1.01]}
-        )
-        return IndexedResearchReplayArtifactReader(
-            strategy_artifact_service=strategy_service,
-            artifact_index_reader=index_reader,
-            artifact_content_reader=content_reader,
-        )
-
-    def test_reads_one_exact_attempt_bundle(self) -> None:
-        bundle = self._build(report_run_id="run-original").read_bundle("run-original")
-
-        assert bundle.manifest_artifact.artifact_id == "artifact-manifest"
-        assert bundle.report_artifact_id == "artifact-summary"
-        assert tuple(item.artifact_id for item in bundle.verified_artifacts) == (
-            "artifact-nav",
-            "artifact-summary",
-        )
-
-    @pytest.mark.parametrize(
-        ("artifact_id", "overrides"),
-        [
-            ("artifact-nav", {"attempt_id": "attempt-2"}),
-            ("artifact-summary", {"experiment_id": "experiment-2"}),
-        ],
-    )
-    def test_same_fingerprint_cannot_mix_cross_lineage_artifacts(
-        self,
-        artifact_id: str,
-        overrides: dict[str, object],
-    ) -> None:
-        if "attempt_id" in overrides:
-            overrides = {
-                **overrides,
-                "manifest": {
-                    "format": "parquet",
-                    "audit": {
-                        "run_id": "run-original",
-                        "attempt_id": "attempt-2",
-                    },
-                },
-            }
-        reader = self._build(record_overrides={artifact_id: overrides})
-
-        with pytest.raises(AppProcessError, match="lineage") as exc:
-            reader.read_bundle("run-original")
-
-        assert exc.value.details["reason"] == "verified_replay_evidence_mismatch"
-
-    def test_artifact_audit_must_match_typed_attempt(self) -> None:
-        reader = self._build(
-            record_overrides={
-                "artifact-summary": {
-                    "manifest": {
-                        "format": "json",
-                        "audit": {
-                            "run_id": "run-original",
-                            "attempt_id": "attempt-other",
-                        },
-                    }
-                }
-            }
-        )
-
-        with pytest.raises(AppProcessError, match="lineage") as exc:
-            reader.read_bundle("run-original")
-
-        assert exc.value.details["reason"] == "verified_replay_evidence_mismatch"
-
-    def test_report_payload_run_id_must_match_request(self) -> None:
-        reader = self._build(report_run_id="run-other")
-
-        with pytest.raises(AppProcessError, match="different run") as exc:
-            reader.read_bundle("run-original")
 
         assert exc.value.details["reason"] == "verified_replay_evidence_mismatch"
 

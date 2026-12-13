@@ -5,7 +5,6 @@ from __future__ import annotations
 from functools import partial
 
 from dishka import Provider, Scope, provide
-from ditto_analysis.experiments import ExperimentReaderProtocol
 from ditto_data.catalog import DataCatalogReader
 from ditto_data.lineage import DataLineageReader
 from ditto_execution.audit import ExecutionAuditService
@@ -34,10 +33,6 @@ from ditto_application.queries.backtest import (
 )
 from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
 from ditto_application.queries.comparison import ComparisonQueryFacade
-from ditto_application.queries.experiments import ExperimentQueryFacade
-from ditto_application.queries.factor_evaluation_runs import (
-    FactorEvaluationRunQueryService,
-)
 from ditto_application.queries.lineage import LineageQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.portfolio_actual import PortfolioActualQueryFacade
@@ -45,7 +40,6 @@ from ditto_application.queries.research_catalog import (
     ResearchCatalogQueryFacade,
     default_research_catalog_facade,
 )
-from ditto_application.queries.research_evidence import ResearchEvidenceQueryFacade
 from ditto_application.queries.run import RunReadModel
 from ditto_application.queries.strategy import StrategyQueryFacade
 
@@ -93,19 +87,12 @@ class AppStrategyQueryProvider(Provider):
         self,
         catalog_service: StrategyCatalogReader,
         strategy_governance_store: SQLiteStrategyGovernanceStore,
-        experiment_query_facade: ExperimentQueryFacade,
     ) -> StrategyQueryFacade:
-        """
-        策略只读查询 facade — status/version/active 由 governance 投影.
-
-        review queue 的 experiment_id 桥接由 ExperimentQueryFacade 按 spec_hash
-        解析（application 同层 join，strategy 不直 import analysis 合同）.
-        """
+        """策略只读查询 facade — status/version/active 由 governance 投影."""
         return StrategyQueryFacade(
             catalog_service=catalog_service,
             version_state_reader=strategy_governance_store,
             governance_version_reader=strategy_governance_store,
-            experiment_resolver=experiment_query_facade,
             governance_event_reader=strategy_governance_store,
         )
 
@@ -116,30 +103,6 @@ class AppStrategyQueryProvider(Provider):
     ) -> AuthoringPreviewFacade:
         """Compose detached authoring previews over the exact strategy catalog."""
         return AuthoringPreviewFacade(catalog=catalog_service)
-
-    @provide
-    def experiment_query_facade(
-        self,
-        reader: ExperimentReaderProtocol,
-    ) -> ExperimentQueryFacade:
-        """Expose durable research experiments through application read models."""
-        return ExperimentQueryFacade(reader=reader)
-
-    @provide
-    def research_evidence_query_facade(
-        self,
-        experiment_query: ExperimentQueryFacade,
-        factor_evaluation: FactorEvaluationRunQueryService,
-        strategy_query: StrategyQueryFacade,
-        backtest_query: BacktestQueryFacade,
-    ) -> ResearchEvidenceQueryFacade:
-        """Compose exact research evidence reads from existing leaf facades."""
-        return ResearchEvidenceQueryFacade(
-            experiment_query=experiment_query,
-            factor_evaluation=factor_evaluation,
-            strategy_query=strategy_query,
-            backtest_query=backtest_query,
-        )
 
     @provide
     def research_catalog_query_facade(self) -> ResearchCatalogQueryFacade:

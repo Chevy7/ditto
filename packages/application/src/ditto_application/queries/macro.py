@@ -32,7 +32,10 @@ def _parse_optional_date(raw: str | date | None) -> date | None:
         return None
     if isinstance(raw, date):
         return raw
-    return date.fromisoformat(raw[:10])
+    try:
+        return date.fromisoformat(raw[:10])
+    except ValueError as exc:
+        raise AppQueryError(f"Invalid ISO date: {raw!r}") from exc
 
 
 class MacroQueryFacade:

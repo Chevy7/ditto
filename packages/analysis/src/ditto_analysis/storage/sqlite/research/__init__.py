@@ -1,8 +1,5 @@
 """SQLite-backed research control-plane stores."""
 
-from ditto_analysis.storage.sqlite.research.case_store import (
-    SQLiteResearchCaseStore,
-)
 from ditto_analysis.storage.sqlite.research.judgment_store import (
     SQLiteResearchJudgmentStore,
 )
@@ -22,7 +19,6 @@ from ditto_analysis.storage.sqlite.research.writer import (
 __all__ = [
     "SQLiteAccountPeriodReviewStore",
     "SQLiteNextDayPlanStore",
-    "SQLiteResearchCaseStore",
     "SQLiteResearchCatalogReader",
     "SQLiteResearchCatalogWriter",
     "SQLiteResearchJudgmentStore",

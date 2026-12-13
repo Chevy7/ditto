@@ -51,35 +51,3 @@ def test_runtime_paths_are_owned_by_the_backend_composition_root() -> None:
         violations.append(f"{project_root_module}: packaged checkout discovery module")
 
     assert violations == []
-
-
-def test_research_acceptance_requires_an_explicit_workspace_root() -> None:
-    """Engineering acceptance may use Git only through an explicit workspace seam."""
-    source_path = (
-        _WORKSPACE_ROOT
-        / "apps/backend/src/ditto_apps/scripts/r3_research_acceptance.py"
-    )
-    source = source_path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(source_path))
-    fixture_runner = next(
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == "run_fixture_acceptance"
-    )
-    live_request = next(
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ClassDef) and node.name == "LiveAcceptanceRequest"
-    )
-
-    assert any(
-        argument.arg == "workspace_root" for argument in fixture_runner.args.kwonlyargs
-    )
-    assert any(
-        isinstance(node, ast.AnnAssign)
-        and isinstance(node.target, ast.Name)
-        and node.target.id == "workspace_root"
-        for node in live_request.body
-    )
-    assert "_REPO_ROOT" not in source
-    assert "Path(__file__).resolve().parents" not in source
