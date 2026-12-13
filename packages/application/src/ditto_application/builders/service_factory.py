@@ -66,7 +66,6 @@ from ditto_risk.pre_trade import (
 )
 from ditto_strategy.alpha.parameters import EffectiveParameter
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.selection_evidence import SelectionEvidenceSink
 from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.models import (
     ArtifactKind,
@@ -133,17 +132,6 @@ from ditto_application.processes.execution.strategy_runtime import (
     requires_classification,
     uses_only_stock_momentum,
 )
-from ditto_application.processes.experiments._prediction_pipeline import (
-    build_frozen_prediction_pipeline,
-)
-from ditto_application.processes.experiments.baseline_registry import (
-    BaselinePlanKind,
-    BaselineRegistry,
-    default_baseline_registry,
-)
-from ditto_application.processes.experiments.execution_bundle import (
-    BaselineExecutorBinding,
-)
 from ditto_application.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
@@ -157,8 +145,6 @@ __all__ = [
     "BacktestRuntimeBuilder",
     "PublishedBacktestRuntime",
     "StrategyServiceFactory",
-    "build_frozen_baseline_pipeline",
-    "build_frozen_prediction_pipeline",
 ]
 
 _BACKTEST_CALENDAR_BUFFER = timedelta(days=31)
@@ -258,62 +244,6 @@ def _attach_participation_notes(
         .drop("_market_note", "_exit_note")
         .sort("trade_date", "instrument_id")
     )
-
-
-def build_frozen_baseline_pipeline(
-    binding: BaselineExecutorBinding,
-    *,
-    registry: BaselineRegistry | None = None,
-    evidence_sink: SelectionEvidenceSink | None = None,
-) -> StrategyPipeline:
-    """Build the one registered synthetic baseline without moving lookup."""
-    if type(binding) is not BaselineExecutorBinding:
-        raise AppBuilderError(
-            "frozen baseline execution binding is unsupported or drifted",
-            details={
-                "code": "REPRODUCIBILITY_FAILED",
-                "reason": "baseline_execution_binding_drift",
-            },
-        )
-    resolved_registry = registry or default_baseline_registry()
-    if type(resolved_registry) is not BaselineRegistry:
-        raise AppBuilderError(
-            "frozen baseline execution binding is unsupported or drifted",
-            details={
-                "code": "REPRODUCIBILITY_FAILED",
-                "reason": "baseline_execution_binding_drift",
-            },
-        )
-    matches = tuple(
-        descriptor
-        for descriptor in resolved_registry.descriptors
-        if descriptor.ref.identity == binding.baseline_ref
-    )
-    descriptor = matches[0] if len(matches) == 1 else None
-    if (
-        descriptor is None
-        or binding.baseline_ref != "stock_universe_equal_weight.v1"
-        or binding.kind is not BaselinePlanKind.STOCK_UNIVERSE_EQUAL_WEIGHT
-        or binding.implementation_key
-        != "research.baseline.stock_universe_equal_weight.v1"
-        or binding.executor_contract_version != 1
-        or binding.factor_versions != ()
-        or resolved_registry.manifest_hash != binding.registry_manifest_hash
-        or descriptor.ref.identity != binding.baseline_ref
-        or descriptor.kind is not binding.kind
-        or descriptor.implementation_key != binding.implementation_key
-        or descriptor.executor_contract_version != binding.executor_contract_version
-        or descriptor.canonical_hash != binding.descriptor_hash
-        or descriptor.requires_exact_strategy
-    ):
-        raise AppBuilderError(
-            "frozen baseline execution binding is unsupported or drifted",
-            details={
-                "code": "REPRODUCIBILITY_FAILED",
-                "reason": "baseline_execution_binding_drift",
-            },
-        )
-    return StrategyPipeline((), evidence_sink=evidence_sink)
 
 
 def _compute_max_lookback(compiled: CompiledExpressions | None) -> int:

@@ -4,6 +4,7 @@ from typing import Any
 
 import orjson
 from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_features.models.derived import (
     DerivedCheckpointRecord,
@@ -46,6 +47,8 @@ class SQLiteDerivedCatalogReader:
 
     def read_spec(self, derived_id: str, version: int) -> DerivedSpecRecord | None:
         """Read one derived spec row."""
+        if not is_sqlite_int64(version):
+            return None
         row = self._sqlite_client.fetchone(
             """
             SELECT derived_id, version, role, materialization_profile,
@@ -65,6 +68,8 @@ class SQLiteDerivedCatalogReader:
         version: int,
     ) -> DerivedVersionRecord | None:
         """Read one derived version row."""
+        if not is_sqlite_int64(version):
+            return None
         row = self._sqlite_client.fetchone(
             """
             SELECT derived_id, version, status, engine_version,
@@ -99,6 +104,8 @@ class SQLiteDerivedCatalogReader:
         run_id: str,
     ) -> DerivedRunRecord | None:
         """Read one materialization run row."""
+        if not is_sqlite_int64(version):
+            return None
         row = self._sqlite_client.fetchone(
             """
             SELECT run_id, derived_id, version, mode, trigger,
@@ -117,6 +124,8 @@ class SQLiteDerivedCatalogReader:
 
     def get_latest_run(self, derived_id: str, version: int) -> DerivedRunRecord | None:
         """Read the latest run row for one derived version."""
+        if not is_sqlite_int64(version):
+            return None
         row = self._sqlite_client.fetchone(
             """
             SELECT run_id, derived_id, version, mode, trigger,
@@ -141,6 +150,8 @@ class SQLiteDerivedCatalogReader:
         version: int,
     ) -> DerivedRunRecord | None:
         """Read the latest SUCCESS run row for one derived version."""
+        if not is_sqlite_int64(version):
+            return None
         row = self._sqlite_client.fetchone(
             """
             SELECT run_id, derived_id, version, mode, trigger,
@@ -163,6 +174,8 @@ class SQLiteDerivedCatalogReader:
         self, derived_id: str, version: int
     ) -> tuple[DerivedRunRecord, ...]:
         """Retain every published input identity, including superseded runs."""
+        if not is_sqlite_int64(version):
+            return ()
         rows = self._sqlite_client.fetchall(
             """SELECT * FROM derived_run WHERE derived_id = ? AND version = ?
             AND status = 'SUCCESS' ORDER BY created_at, rowid""",
@@ -202,6 +215,8 @@ class SQLiteDerivedCatalogReader:
         run_id: str,
     ) -> list[DerivedPartitionRecord]:
         """List partition rows written by one run."""
+        if not is_sqlite_int64(version):
+            return []
         rows = self._sqlite_client.fetchall(
             """
             SELECT run_id, derived_id, version, partition_key,
@@ -220,6 +235,8 @@ class SQLiteDerivedCatalogReader:
         version: int,
     ) -> tuple[DerivedCheckpointRecord, ...]:
         """List checkpoint rows for one derived version."""
+        if not is_sqlite_int64(version):
+            return ()
         rows = self._sqlite_client.fetchall(
             """
             SELECT derived_id, version, partition_key, status, rows_written, checksum,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Literal
 
 from dishka import FromComponent
@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Query
 
 from ditto_apps.api.deps import paginate, pagination_params
 from ditto_apps.api.errors import BadRequestError, NotFoundError
+from ditto_apps.models._date_helpers import format_utc_timestamp
 from ditto_apps.models.common import (
     APIResponse,
     PaginationRequest,
@@ -46,10 +47,14 @@ async def list_etf_reference_snapshots(
     """List source snapshots published by the selected knowledge cutoff."""
     if cutoff.tzinfo is None:
         raise BadRequestError("knowledge cutoff must include a UTC offset")
-    snapshots = await asyncio.to_thread(
-        facade.list_etf_reference_snapshots,
-        cutoff=cutoff.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    )
+    try:
+        formatted_cutoff = format_utc_timestamp(cutoff)
+        snapshots = await asyncio.to_thread(
+            facade.list_etf_reference_snapshots,
+            cutoff=formatted_cutoff,
+        )
+    except (AppQueryError, ValueError) as exc:
+        raise BadRequestError(str(exc)) from exc
     return APIResponse(data=snapshots)
 
 
@@ -67,17 +72,18 @@ async def list_etf_candidates(
     if query.cutoff.tzinfo is None:
         raise BadRequestError("knowledge cutoff must include a UTC offset")
     try:
+        formatted_cutoff = format_utc_timestamp(query.cutoff)
         rows = await asyncio.to_thread(
             facade.list_etf_candidates,
             asof=query.asof.isoformat(),
-            cutoff=query.cutoff.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            cutoff=formatted_cutoff,
             source_snapshot_id=query.source_snapshot_id,
             exposure=query.exposure,
             asset_exposure=query.asset_exposure,
             search=query.search,
             sort_field=query.sort_field,
         )
-    except AppQueryError as exc:
+    except (AppQueryError, ValueError) as exc:
         raise BadRequestError(str(exc)) from exc
     return APIResponse(
         data=[ETFCandidateResponse.model_validate(asdict(row)) for row in rows]

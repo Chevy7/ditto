@@ -220,7 +220,7 @@ describe("typed API transport", () => {
 		let reads = 0;
 		const unsafeInit: Record<string, unknown> = {
 			exactJson,
-			params: { path: { experiment_id: "experiment-1" } },
+			params: { path: { strategy_id: "strategy-1", version: 1 } },
 		};
 		Object.defineProperty(unsafeInit, "body", {
 			enumerable: true,
@@ -237,7 +237,7 @@ describe("typed API transport", () => {
 		});
 
 		await expect(
-			client.post("/api/v1/research/experiments/{experiment_id}/preflight", unsafeInit as never),
+			client.post("/api/v1/strategies/{strategy_id}/versions/{version}/validate", unsafeInit as never),
 		).rejects.toThrow(/accessor|semantically identical/u);
 		expect(fetcher).not.toHaveBeenCalled();
 	});
@@ -246,8 +246,8 @@ describe("typed API transport", () => {
 		const requests: Request[] = [];
 		const fetcher = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
 			requests.push(request);
-			return request.url.includes("/events")
-				? new Response("", { headers: { "Content-Type": "text/event-stream" } })
+			return request.headers.get("Accept") === "text/event-stream"
+				? Response.json({ error_code: "UNAVAILABLE", detail: "no stream" }, { status: 503 })
 				: Response.json({ status: "running" });
 		});
 		const client = createApiClient({
@@ -257,10 +257,8 @@ describe("typed API transport", () => {
 		});
 
 		await client.get("/api/v1/status");
-		const stream = await client.getEventStream("/api/v1/agent/runs/{run_id}/events", {
-			params: { path: { run_id: "run-1" } },
-		});
-		await stream.body?.cancel();
+		const stream = await client.getEventStream("/api/v1/status" as never);
+		expect(stream.status).toBe(503);
 
 		expect(requests[0]?.headers.get("Accept")).toBe("application/json");
 		expect(requests[1]?.headers.get("Accept")).toBe("text/event-stream");
@@ -397,12 +395,17 @@ describe("typed API transport", () => {
 		}
 	});
 
-	it("keeps the caller abort signal bound after event-stream headers arrive", async () => {
+	it("keeps the caller abort signal bound after response headers arrive", async () => {
 		let downstreamSignal: AbortSignal | undefined;
+		let resolveHeaders!: () => void;
+		const headersArrived = new Promise<void>((resolve) => {
+			resolveHeaders = resolve;
+		});
 		const fetcher = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
 			downstreamSignal = request.signal;
+			resolveHeaders();
 			return new Response(new ReadableStream<Uint8Array>({}), {
-				headers: { "Content-Type": "text/event-stream" },
+				headers: { "Content-Type": "application/json" },
 			});
 		});
 		const client = createApiClient({
@@ -411,14 +414,13 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 		const controller = new AbortController();
-		const response = await client.getEventStream("/api/v1/agent/runs/{run_id}/events", {
-			params: { path: { run_id: "run-1" } },
-			signal: controller.signal,
-		});
+		const pending = client.get("/api/v1/status", { signal: controller.signal });
+		await headersArrived;
+		await Promise.resolve();
 
 		controller.abort(new DOMException("caller stopped", "AbortError"));
 		expect(downstreamSignal?.aborted).toBe(true);
-		await response.body?.cancel().catch(() => undefined);
+		await expect(pending).rejects.toMatchObject({ name: "AbortError" });
 	});
 
 	it("allows per-operation timeoutMs overrides beyond the default 10s budget", async () => {

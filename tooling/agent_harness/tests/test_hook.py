@@ -1026,7 +1026,6 @@ def test_application_source_with_backend_tests_runs_both_owner_scopes() -> None:
     assert set(fast[4:]) >= {
         "apps/backend/tests",
         "packages/application/tests",
-        "packages/agent/tests",  # application 的声明消费者
     }
     assert ["task", "pit"] in commands
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -254,6 +255,7 @@ class CatalogQueryFacade:
         trade_date: str,
         normalized_sources: tuple[str, ...],
     ) -> CatalogSourceHealthReport:
+        target_day = _parse_iso_trade_date(trade_date)
         metadata = default_dataset_metadata().get(dataset_id)
         candidate_sources = _supported_sources(dataset_id, normalized_sources)
         default_source = (
@@ -268,12 +270,12 @@ class CatalogQueryFacade:
             else None
         )
         sla_hours = metadata.freshness_sla_hours if metadata is not None else None
-        is_closed = self._is_market_closed(trade_date)
+        is_closed = self._is_market_closed(target_day)
 
         source_health = tuple(
             self._source_health_item(
                 source=source,
-                trade_date=trade_date,
+                target_day=target_day,
                 watermark=watermark,
                 sla_hours=sla_hours,
                 is_closed=is_closed,
@@ -319,20 +321,19 @@ class CatalogQueryFacade:
             fallback_sources=fallback_sources,
         )
 
-    def _is_market_closed(self, trade_date: str) -> bool:
+    def _is_market_closed(self, target_day: date) -> bool:
         if self._lake_market is None:
             return False
         try:
-            day = date.fromisoformat(trade_date[:10])
-            return not self._lake_market.control_store.is_trading_day(day)
-        except (ValueError, LookupError):
+            return not self._lake_market.control_store.is_trading_day(target_day)
+        except LookupError:
             return False
 
     def _source_health_item(
         self,
         *,
         source: str,
-        trade_date: str,
+        target_day: date,
         watermark: DatasetWatermarkRow | None,
         sla_hours: int | None,
         is_closed: bool,
@@ -357,7 +358,6 @@ class CatalogQueryFacade:
 
         status: CatalogFreshnessStatus
         reason: CatalogCoverageReason | None = None
-        target_day = date.fromisoformat(trade_date[:10])
         if watermark.optional_skip or watermark.status == "optional_skip":
             status = "not_applicable"
             reason = "cycle_not_applicable"
@@ -467,6 +467,18 @@ def _catalog_asset_sort_key(asset: CatalogAsset) -> tuple[str, str, tuple[str, .
         asset.asset.dataset_id,
         asset.asset.partition_keys,
     )
+
+
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _parse_iso_trade_date(trade_date: str) -> date:
+    if _ISO_DATE_RE.fullmatch(trade_date) is None:
+        raise AppQueryError(f"Invalid ISO trade_date: {trade_date!r}")
+    try:
+        return date.fromisoformat(trade_date)
+    except ValueError as exc:
+        raise AppQueryError(f"Invalid ISO trade_date: {trade_date!r}") from exc
 
 
 def _dedupe_tuple(values: tuple[str, ...]) -> tuple[str, ...]:

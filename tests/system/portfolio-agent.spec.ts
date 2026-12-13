@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("exact portfolios survive refresh and a real Agent query preserves business inputs", async ({ page, request }) => {
+test("exact portfolios survive refresh and preserve immutable business inputs", async ({ page, request }) => {
 	const origin = process.env["DITTO_SYSTEM_API_ORIGIN"];
 	if (!origin) throw new Error("DITTO_SYSTEM_API_ORIGIN is required");
 	const fixture = await (await request.get(`${origin}/system-fixture/portfolio`)).json();
@@ -31,77 +31,14 @@ test("exact portfolios survive refresh and a real Agent query preserves business
 		expect(new URL(page.url()).search).toBe(new URL(identity.frontend_path, origin).search);
 		if (attempt === 0) await page.reload();
 	}
-	// Retired /research/agent route returns Not Found cleanly while backend Agent API stays intact until Batch 2C.
+	// Retired /research/agent route and demolished /api/v1/agent/* endpoints return Not Found cleanly.
 	await page.goto("/research/agent");
 	await expect(page.getByText("Not Found")).toBeVisible();
+	const retiredApi = await request.get(`${origin}/api/v1/agent/capabilities`);
+	expect(retiredApi.status()).toBe(404);
 
-	const stamp = Date.now().toString(36);
-	const sessionResp = await request.post(`${origin}/api/v1/agent/sessions`, {
-		headers: { "Idempotency-Key": `sess-${stamp}` },
-		data: { retention_class: "standard" },
-	});
-	expect(sessionResp.status()).toBe(201);
-	const sessionId = (await sessionResp.json()).data.session_id as string;
-
-	const createRunResp = await request.post(`${origin}/api/v1/agent/runs`, {
-		headers: { "Idempotency-Key": `run-${stamp}` },
-		data: {
-			session_id: sessionId,
-			objective: `调用 portfolio_comparison_evidence 恰好一次；strategy_id=${identity.strategy_id}`,
-			context: {
-				context_type: "portfolio",
-				context_id: [
-					identity.strategy_id,
-					identity.model_portfolio_id,
-					identity.paper_account_id,
-					identity.manual_account_id,
-					identity.paper_session_id,
-					identity.as_of,
-				].join(":"),
-			},
-			execution_scope: {
-				decision_time: "2026-08-31T07:30:00Z",
-				knowledge_cutoff: "2026-08-31T07:30:00Z",
-				publication_cutoff: "2026-08-31T07:30:00Z",
-				source_snapshot_id: identity.source_snapshot_id,
-				allowed_universe: ["600519.SH", "510300.SH"],
-			},
-		},
-	});
-	expect(createRunResp.status()).toBe(201);
-	const createdRun = (await createRunResp.json()).data as { run_id: string; revision: number };
-	const executed = await request.post(`${origin}/api/v1/agent/runs/${createdRun.run_id}/execute`, {
-		data: { expected_revision: createdRun.revision },
-	});
-	expect(executed.status()).toBe(200);
-	const run = (await executed.json()).data;
-	expect(run.status).toBe("completed");
-	expect(run.guardrail.status).toBe("passed");
-	expect(run.evidence_refs).toHaveLength(1);
-	expect(run.tool_records).toHaveLength(1);
-	expect(run.tool_records[0].tool_name).toBe("portfolio_comparison_evidence");
-	const reread = await (await request.get(`${origin}/api/v1/agent/runs/${run.run_id}`)).json();
-	expect(reread.data).toEqual(run);
 	const after = await (await request.get(`${origin}/system-fixture/portfolio`)).json();
 	expect(after.business_hashes).toEqual(before.business_hashes);
-	expect(after.model_evidence).toHaveLength(1);
-	expect(after.model_evidence[0].evidence_id).toBe(run.evidence_refs[0]);
-	expect(after.model_evidence[0].tool_name).toBe("portfolio_comparison_evidence");
-	expect(after.model_evidence[0].result.payload).toMatchObject({
-		as_of: comparison.as_of,
-		valuation_snapshot_id: identity.valuation_snapshot_id,
-		source_snapshot_ids: [`canonical:${identity.data_version_id}`],
-        data_version_ids: [identity.data_version_id],
-		model_vs_paper: { attribution: { fee_amount: "15.51" } },
-		model_vs_manual: { attribution: { user_choice_bps: "2277.48" } },
-	});
-	const replay = await request.get(`${origin}/api/v1/agent/runs/${run.run_id}/events`);
-	expect(replay.status()).toBe(200);
-	expect(await replay.text()).toContain(`id: ${run.event_cursor}`);
-	const resumed = await request.get(`${origin}/api/v1/agent/runs/${run.run_id}/events`, { headers: { "Last-Event-ID": String(run.event_cursor) } });
-	expect(resumed.status()).toBe(200);
-	expect(await resumed.text()).not.toContain("data:");
-	await page.screenshot({ path: `${process.env["DITTO_SYSTEM_OUTPUT_ROOT"]}/portfolio-agent-completed.png` });
 	expect((await (await request.get(url.toString())).json()).data).toEqual(comparison);
 	expect(errors).toEqual([]);
 });

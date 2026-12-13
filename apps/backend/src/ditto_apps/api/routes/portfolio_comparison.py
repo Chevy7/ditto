@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC
 from typing import Annotated
 
 from dishka import FromComponent
@@ -52,6 +51,7 @@ from fastapi import APIRouter, Query, status
 
 from ditto_apps.api.errors import ConflictError, UnprocessableEntityError
 from ditto_apps.api.mutation_idempotency import IdempotencyKeyHeader
+from ditto_apps.models._date_helpers import format_utc_timestamp
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.paper import PaperSessionCommandResponse
 from ditto_apps.models.portfolio_comparison import (
@@ -183,9 +183,7 @@ async def save_etf_allocation_version(
                 idempotency_key=idempotency_key,
                 parent_version_id=body.parent_version_id,
                 asof=body.asof.isoformat(),
-                knowledge_cutoff=body.knowledge_cutoff.astimezone(UTC).strftime(
-                    "%Y-%m-%dT%H:%M:%SZ"
-                ),
+                knowledge_cutoff=format_utc_timestamp(body.knowledge_cutoff),
                 source_snapshot_id=body.source_snapshot_id,
                 instrument_ids=body.instrument_ids,
                 mode=body.mode,

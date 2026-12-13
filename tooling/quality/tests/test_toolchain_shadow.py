@@ -94,7 +94,7 @@ def test_ty_shadow_reads_authoritative_pyright_tests_roots() -> None:
         (REPO_ROOT / "pyright.tests.json").read_text(encoding="utf-8")
     )
     assert roots == pyright_tests["include"]
-    assert len(roots) >= 19
+    assert len(roots) >= 18
 
 
 def test_tach_shadow_config_enforces_type_checking_and_acyclic_invariants() -> None:
@@ -439,14 +439,13 @@ def test_tach_shadow_closure_audit_classifies_unsplit_submodules_accurately() ->
         REPO_ROOT / ".importlinter",
         TACH_SHADOW_CONFIG,
     )
-    assert result["total_importlinter_contracts"] >= 40
+    assert result["total_importlinter_contracts"] >= 34
     assert result["ignore_type_checking_imports"] is False
     assert result["forbid_circular_dependencies"] is True
     deferred = set(result["subpackage_deferred_to_phase5b"])
     for unsplit_contract in (
         "apps-boundary",
         "apps-service-isolation",
-        "apps-agent-physical-adapter-isolation",
         "app-platform-scope",
         "application-no-concrete-infra",
     ):

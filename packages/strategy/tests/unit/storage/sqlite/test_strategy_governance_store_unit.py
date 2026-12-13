@@ -152,6 +152,14 @@ def test_initial_state_is_draft_pending(tmp_path: Path) -> None:
     assert state.state_revision == 0
 
 
+def test_out_of_int64_version_returns_none(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    huge = 1 << 80
+    assert store.get_version("strategy-1", huge) is None
+    assert store.get_state("strategy-1", huge) is None
+    assert store.get_spec_record("strategy-1", huge) is None
+
+
 def test_append_decision_advances_state_with_cas(tmp_path: Path) -> None:
     store = _store(tmp_path)
     store.insert_version(_version())

@@ -5,21 +5,11 @@ type Assert<T extends true> = T;
 
 type RequiredLiveApiPath =
 	| "/api/v1/manual/daily-decision/v3"
-	| "/api/v1/agent/capabilities"
-	| "/api/v1/agent/sessions"
-	| "/api/v1/agent/runs"
-	| "/api/v1/agent/runs/{run_id}"
-	| "/api/v1/agent/runs/{run_id}/cancel"
-	| "/api/v1/agent/runs/{run_id}/events"
-	| "/api/v1/agent/approvals"
-	| "/api/v1/agent/approvals/{approval_id}"
-	| "/api/v1/agent/approvals/{approval_id}/decision"
-	| "/api/v1/agent/campaigns"
-	| "/api/v1/agent/campaigns/{campaign_id}"
-	| "/api/v1/agent/campaigns/{campaign_id}/approve"
-	| "/api/v1/agent/campaigns/{campaign_id}/cancel"
-	| "/api/v1/agent/campaigns/{campaign_id}/events"
-	| "/api/v1/agent/decision-opinions";
+	| "/api/v1/today/summary"
+	| "/api/v1/markets/industry-heatmap"
+	| "/api/v1/research/factors/evaluate"
+	| "/api/v1/backtests/fast-screen"
+	| "/api/v1/backtests/parameter-sweep";
 
 type MissingRequiredLiveApiPath = Exclude<RequiredLiveApiPath, keyof paths>;
 

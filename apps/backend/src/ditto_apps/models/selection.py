@@ -15,15 +15,12 @@ from ditto_apps.models.universe import HistoricalUniverseSourcesBody
 __all__ = [
     "AssembleSelectionRunBody",
     "AssembledSelectionRunResponse",
-    "CreateResearchCaseBody",
     "CreateSelectionRunBody",
     "EtfSelectionSpecRequest",
     "IndustryRotationContributionResponse",
     "IndustryRotationObservationRequest",
     "IndustryRotationRankResponse",
     "IndustryRotationResponse",
-    "ResearchCaseResponse",
-    "ResearchCaseSummaryResponse",
     "SelectionCandidateResponse",
     "SelectionExclusionChangeResponse",
     "SelectionExclusionResponse",
@@ -62,59 +59,6 @@ HttpDate = Annotated[
 
 
 type HttpTuple[T] = Annotated[tuple[T, ...], BeforeValidator(_parse_http_array)]
-
-
-CandidateInstrumentIds = Annotated[
-    tuple[InstrumentId, ...], BeforeValidator(_parse_http_array)
-]
-
-
-class CreateResearchCaseBody(BaseModel):
-    """User hypothesis bound to an optional subset of selected candidates."""
-
-    model_config = _REQUEST_CONFIG
-
-    objective: str = Field(min_length=1)
-    candidate_instrument_ids: CandidateInstrumentIds = ()
-
-
-class ResearchCaseResponse(BaseModel):
-    """Content-addressed SelectionRun-to-research lineage response."""
-
-    model_config = _RESPONSE_CONFIG
-
-    case_id: str
-    content_hash: str
-    schema_version: int
-    selection_run_id: str
-    selection_run_hash: str
-    selection_input_hash: str
-    selection_spec_hash: str
-    objective: str
-    asset_kind: Literal["stock", "etf"]
-    as_of: datetime
-    knowledge_cutoff: datetime
-    publication_cutoff: datetime
-    universe_snapshot_id: str
-    industry_rotation_snapshot_id: str | None
-    source_snapshot_ids: tuple[str, ...]
-    candidate_instrument_ids: tuple[InstrumentId, ...]
-    selection_status: Literal["ready", "degraded"]
-    missing_inputs: tuple[str, ...]
-
-
-class ResearchCaseSummaryResponse(BaseModel):
-    """Compact research-entry summary of one persisted handoff case."""
-
-    model_config = _RESPONSE_CONFIG
-
-    case_id: str
-    objective: str
-    selection_run_id: str
-    asset_kind: Literal["stock", "etf"]
-    as_of: datetime
-    selection_status: Literal["ready", "degraded"]
-    candidate_count: int = Field(ge=0)
 
 
 class IndustryRotationObservationRequest(BaseModel):

@@ -8,9 +8,8 @@ import tempfile
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import asdict
-from datetime import datetime
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal, NamedTuple, cast
 
 import orjson
@@ -22,28 +21,17 @@ from ditto_analysis.errors import (
     ExperimentSpecError,
     ResearchDatasetError,
 )
-from ditto_analysis.experiments.artifact_manifest import ArtifactPublicationSpec
-from ditto_analysis.experiments.persistence import (
-    ArtifactRecord,
-    LeaseFence,
-    validate_artifact_relative_path,
-)
 from ditto_analysis.research._artifact_file_primitives import (
     fsync_entry as _fsync_entry,
 )
 from ditto_analysis.research._artifact_file_primitives import (
     open_directory as _open_directory,
 )
-from ditto_analysis.research._indexed_artifacts import (
-    ArtifactIndexReader,
-    ArtifactIndexWriter,
-    IndexedArtifactIO,
-)
 from ditto_analysis.research.specs import DatasetSnapshot
 
-__all__ = ["ResearchArtifactService"]
+__all__ = ["ResearchArtifactService", "validate_artifact_relative_path"]
 
-_SHA256_HEX_LENGTH = 64
+_DRIVE_PREFIX_LENGTH = 2
 
 ExportFormat = Literal["parquet", "csv", "feather", "sqlite"]
 _EXPORT_WRITERS: dict[ExportFormat, str] = {
@@ -51,6 +39,42 @@ _EXPORT_WRITERS: dict[ExportFormat, str] = {
     "csv": "write_csv",
     "feather": "write_ipc",
 }
+
+
+def validate_artifact_relative_path(relative_path: str) -> PurePosixPath:
+    """Validate a canonical relative POSIX path under the artifact root."""
+    raw_path = cast("object", relative_path)
+    if (
+        not isinstance(raw_path, str)
+        or not relative_path
+        or relative_path != relative_path.strip()
+        or relative_path.startswith("/")
+        or "\\" in relative_path
+        or "\x00" in relative_path
+        or "//" in relative_path
+        or (
+            len(relative_path) >= _DRIVE_PREFIX_LENGTH
+            and relative_path[0].isalpha()
+            and relative_path[1] == ":"
+        )
+    ):
+        raise ExperimentSpecError(
+            "artifact path must be a canonical relative POSIX path",
+            details={
+                "reason_code": "invalid_artifact_relative_path",
+                "relative_path": relative_path,
+            },
+        )
+    path = PurePosixPath(relative_path)
+    if any(part in ("", ".", "..") for part in relative_path.split("/")):
+        raise ExperimentSpecError(
+            "artifact path cannot contain dot or empty segments",
+            details={
+                "reason_code": "invalid_artifact_relative_path",
+                "relative_path": relative_path,
+            },
+        )
+    return path
 
 
 class PublishedResearchSnapshot(NamedTuple):
@@ -69,59 +93,15 @@ class ResearchArtifactService:
         self,
         *,
         artifact_root: Path,
-        indexed_artifact_root: Path | None = None,
-        artifact_reader: ArtifactIndexReader | None = None,
-        artifact_writer: ArtifactIndexWriter | None = None,
         sqlite_export: Callable[[pl.DataFrame, str], bytes] | None = None,
     ) -> None:
         self._root = Path(artifact_root).resolve()
         self._sqlite_export = sqlite_export
-        if (
-            indexed_artifact_root is not None
-            and artifact_reader is None
-            and artifact_writer is None
-        ):
-            raise ExperimentSpecError(
-                "an indexed artifact root requires both index ports",
-                details={"reason_code": "artifact_index_port_incomplete"},
-            )
-        configured_indexed_root = (
-            self._root
-            if indexed_artifact_root is None
-            else Path(indexed_artifact_root).resolve()
-        )
-        self._indexed_root = (
-            None
-            if artifact_reader is None and artifact_writer is None
-            else configured_indexed_root
-        )
-        self._indexed = (
-            None
-            if artifact_reader is None and artifact_writer is None
-            else IndexedArtifactIO(
-                artifact_root=configured_indexed_root,
-                reader=artifact_reader,
-                writer=artifact_writer,
-            )
-        )
 
     @property
     def artifact_root(self) -> Path:
-        """Return the legacy data-product artifact namespace."""
+        """Return the research artifact root directory."""
         return self._root
-
-    @property
-    def indexed_artifact_root(self) -> Path | None:
-        """Return the reserved R3 evidence namespace when configured."""
-        return self._indexed_root
-
-    def _require_indexed(self) -> IndexedArtifactIO:
-        if self._indexed is None:
-            raise ExperimentSpecError(
-                "indexed artifact operation requires an experiment artifact index",
-                details={"reason_code": "artifact_index_not_configured"},
-            )
-        return self._indexed
 
     def _path(self, relative_path: str) -> Path:
         canonical = validate_artifact_relative_path(relative_path)
@@ -130,13 +110,6 @@ class ResearchArtifactService:
             raise ExperimentSpecError(
                 "artifact path escapes its resolved canonical root",
                 details={"reason_code": "invalid_artifact_relative_path"},
-            )
-        if self._indexed_root is not None and (
-            path == self._indexed_root or path.is_relative_to(self._indexed_root)
-        ):
-            raise ExperimentSpecError(
-                "indexed evidence requires identity-based verified APIs",
-                details={"reason_code": "indexed_artifact_requires_verified_api"},
             )
         return path
 
@@ -280,7 +253,6 @@ class ResearchArtifactService:
                     ),
                 )
             except ExperimentConflictError:
-                # Another identical builder may have published first.
                 pass
             stored = self.read_json(manifest_path)
         actual = dict(stored)
@@ -303,172 +275,6 @@ class ResearchArtifactService:
             )
         return PublishedResearchSnapshot(
             snapshot_id, data_path, expected_hash, stored_created_at
-        )
-
-    def publish_frozen_research_input(
-        self,
-        artifact_id: str,
-        payload: bytes,
-    ) -> str:
-        """Publish planning input bytes before an experiment row exists."""
-        identity_path, payload_path = self._frozen_research_input_paths(artifact_id)
-        content_hash = hashlib.sha256(payload).hexdigest()
-        identity = orjson.dumps(
-            {
-                "artifact_id": artifact_id,
-                "content_hash": content_hash,
-                "schema": "ditto.frozen-research-input.v1",
-            },
-            option=orjson.OPT_SORT_KEYS,
-        )
-        self.publish_immutable_artifact(payload_path, payload)
-        self.publish_immutable_artifact(identity_path, identity)
-        return content_hash
-
-    def read_frozen_research_input_bytes(self, artifact_id: str) -> bytes:
-        """Read and verify one pre-experiment immutable planning input."""
-        identity_path, payload_path = self._frozen_research_input_paths(artifact_id)
-        try:
-            identity_target = self._path(identity_path)
-        except ExperimentSpecError as error:
-            if error.details.get("reason_code") != (
-                "indexed_artifact_requires_verified_api"
-            ):
-                raise
-            return self.read_indexed_artifact_bytes(artifact_id)
-        try:
-            identity_bytes = identity_target.read_bytes()
-        except FileNotFoundError:
-            # Existing experiment-backed fixtures and already-published evidence
-            # remain readable while new planning inputs use the independent
-            # namespace above.
-            return self.read_indexed_artifact_bytes(artifact_id)
-        try:
-            identity = orjson.loads(identity_bytes)
-        except orjson.JSONDecodeError as error:
-            raise self._frozen_research_input_integrity_error(
-                artifact_id,
-                reason="invalid_identity_json",
-            ) from error
-        if type(identity) is not dict:
-            raise self._frozen_research_input_integrity_error(
-                artifact_id,
-                reason="invalid_identity",
-            )
-        typed_identity = cast("dict[str, object]", identity)
-        content_hash = typed_identity.get("content_hash")
-        if (
-            set(typed_identity) != {"artifact_id", "content_hash", "schema"}
-            or typed_identity.get("artifact_id") != artifact_id
-            or typed_identity.get("schema") != "ditto.frozen-research-input.v1"
-            or type(content_hash) is not str
-            or len(content_hash) != _SHA256_HEX_LENGTH
-        ):
-            raise self._frozen_research_input_integrity_error(
-                artifact_id,
-                reason="invalid_identity",
-            )
-        try:
-            payload = self._path(payload_path).read_bytes()
-        except FileNotFoundError as error:
-            raise self._frozen_research_input_integrity_error(
-                artifact_id,
-                reason="payload_missing",
-            ) from error
-        actual_hash = hashlib.sha256(payload).hexdigest()
-        if actual_hash != content_hash:
-            raise self._frozen_research_input_integrity_error(
-                artifact_id,
-                reason="content_hash_mismatch",
-                expected_content_hash=content_hash,
-                actual_content_hash=actual_hash,
-            )
-        return payload
-
-    @staticmethod
-    def _frozen_research_input_integrity_error(
-        artifact_id: str,
-        *,
-        reason: str,
-        **details: object,
-    ) -> ExperimentIntegrityError:
-        return ExperimentIntegrityError(
-            "frozen research input evidence is inconsistent",
-            details={
-                "reason_code": "frozen_research_input_integrity_mismatch",
-                "reason": reason,
-                "artifact_id": artifact_id,
-                **details,
-            },
-        )
-
-    @staticmethod
-    def _frozen_research_input_paths(artifact_id: str) -> tuple[str, str]:
-        if type(artifact_id) is not str or not artifact_id:
-            raise ExperimentSpecError(
-                "frozen research input artifact_id is required",
-                details={"reason_code": "invalid_frozen_research_input_id"},
-            )
-        identity_key = hashlib.sha256(artifact_id.encode()).hexdigest()
-        root = f"frozen-research-inputs/v1/{identity_key}"
-        return f"{root}/identity.json", f"{root}/payload.bin"
-
-    def publish_indexed_json(
-        self,
-        spec: ArtifactPublicationSpec,
-        data: Mapping[str, object],
-        *,
-        lease_fence: LeaseFence,
-        now_epoch_us: int,
-    ) -> ArtifactRecord:
-        """Publish immutable JSON and append its Schema v1 index fact."""
-        return self._require_indexed().publish_json(
-            spec,
-            data,
-            lease_fence=lease_fence,
-            now_epoch_us=now_epoch_us,
-        )
-
-    def publish_indexed_parquet(
-        self,
-        spec: ArtifactPublicationSpec,
-        frame: pl.DataFrame,
-        *,
-        lease_fence: LeaseFence,
-        now_epoch_us: int,
-    ) -> ArtifactRecord:
-        """Publish immutable Parquet and append measured index metadata."""
-        return self._require_indexed().publish_parquet(
-            spec,
-            frame,
-            lease_fence=lease_fence,
-            now_epoch_us=now_epoch_us,
-        )
-
-    def read_indexed_json(self, artifact_id: str) -> dict[str, object]:
-        """Read only an indexed JSON artifact after full verification."""
-        return self._require_indexed().read_json(artifact_id)
-
-    def read_indexed_artifact_bytes(self, artifact_id: str) -> bytes:
-        """Load verified raw artifact bytes keyed by artifact_id."""
-        return self._require_indexed().read_indexed_artifact_bytes(artifact_id)
-
-    def read_indexed_parquet(self, artifact_id: str) -> pl.DataFrame:
-        """Read only indexed Parquet after full verification."""
-        return self._require_indexed().read_parquet(artifact_id)
-
-    def pin_indexed_artifact(
-        self,
-        artifact_id: str,
-        *,
-        expected_revision: int,
-        pinned_at: datetime,
-    ) -> ArtifactRecord:
-        """Verify file evidence, then perform the one-way index pin CAS."""
-        return self._require_indexed().pin(
-            artifact_id,
-            expected_revision=expected_revision,
-            pinned_at=pinned_at,
         )
 
     @staticmethod
@@ -500,8 +306,6 @@ class ResearchArtifactService:
             },
         )
 
-    # -- Parquet --
-
     def read_parquet(self, relative_path: str) -> pl.DataFrame:
         """Read a parquet file by its relative path from artifact_root."""
         path = self._path(relative_path)
@@ -516,8 +320,6 @@ class ResearchArtifactService:
     ) -> None:
         """Write a parquet file, creating parent directories as needed."""
         self._atomic_write(relative_path, frame.write_parquet)
-
-    # -- Multi-format export --
 
     def read_verified_snapshot(self, snapshot: DatasetSnapshot) -> pl.DataFrame:
         """Read the exact frame covered by the saved snapshot identity."""
@@ -584,13 +386,7 @@ class ResearchArtifactService:
         table_name: str = "dataset",
         validate: Callable[[], None] | None = None,
     ) -> dict[str, object]:
-        """
-        Export data with immutable publication and a checksum sidecar.
-
-        The sidecar is the final completion marker, published after input checks
-        and data bytes. An interrupted write has no complete receipt; retrying the
-        same content is safe. Consumers require both files and verify the checksum.
-        """
+        """Export data with immutable publication and a checksum sidecar."""
         self._path(relative_path)
         writer_name = _EXPORT_WRITERS.get(fmt)
         if writer_name is None and fmt != "sqlite":
@@ -650,8 +446,6 @@ class ResearchArtifactService:
             validate()
         self.publish_immutable_artifact(manifest_path, receipt_bytes)
         return receipt
-
-    # -- JSON --
 
     def read_json(self, relative_path: str) -> dict[str, object]:
         """Read a JSON file by its relative path from artifact_root."""

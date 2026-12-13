@@ -6,8 +6,18 @@ from typing import Any, cast
 
 from ditto_platform.foundation import SQLitePool, logger, span
 
+# SQLite signed 64-bit integer bounds (INTEGER storage class)
+SQLITE_INT64_MIN = -(1 << 63)
+SQLITE_INT64_MAX = (1 << 63) - 1
+
 # Maximum SQL length to log (truncates longer queries)
 _MAX_SQL_LOG_LENGTH = 100
+
+
+def is_sqlite_int64(value: int) -> bool:
+    """Return True iff ``value`` fits in SQLite's signed 64-bit INTEGER range."""
+    return not isinstance(value, bool) and SQLITE_INT64_MIN <= value <= SQLITE_INT64_MAX
+
 
 # Valid SQL identifier: letter/underscore start, alphanumeric + underscore body
 _VALID_IDENTIFIER = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")

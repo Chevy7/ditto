@@ -8,10 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import orjson
-from ditto_agent.storage.sqlite.decision_opinion_store import (
-    DecisionOpinionShadowDatabase,
-)
-from ditto_analysis.storage.sqlite.experiments import ResearchExperimentDatabase
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_execution.di import initialize_execution_storage
 from ditto_platform.foundation import (
@@ -21,7 +17,6 @@ from ditto_platform.foundation import (
     SQLitePool,
 )
 
-from ditto_apps.registry.agent.database_provider import build_agent_database
 from ditto_apps.registry.infra.config import (
     data_root_init_directories_from_data_store,
 )
@@ -115,12 +110,6 @@ def create_fresh_runtime(data_root: Path) -> FreshRuntimeManifest:
     coordinator.register(R4RiskSchemaInitProvider())
     coordinator.initialize(scope=InitScope.STARTUP, data_root=root)
 
-    research = ResearchExperimentDatabase(root)
-    try:
-        research.initialize()
-    finally:
-        research.close_all()
-
     trading_database = root / "trading" / "trading.sqlite"
     trading_database.parent.mkdir(parents=True, exist_ok=True)
     trading_pool = SQLitePool(str(trading_database))
@@ -129,24 +118,11 @@ def create_fresh_runtime(data_root: Path) -> FreshRuntimeManifest:
     finally:
         trading_pool.close_all()
 
-    agent = build_agent_database(root)
-    agent.close()
-
-    shadow = DecisionOpinionShadowDatabase(root)
-    try:
-        shadow.initialize()
-    finally:
-        shadow.close_all()
-
     schemas = tuple(
         _schema_record(root, relative_path)
         for relative_path in (
             "metadata/metadata.sqlite",
-            "research/research.sqlite",
             "trading/trading.sqlite",
-            "agent/agent.sqlite",
-            "agent/agent-presentation.sqlite3",
-            "agent-shadow/decision-opinion.sqlite",
         )
     )
     return FreshRuntimeManifest(

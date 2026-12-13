@@ -6,8 +6,6 @@ from datetime import date, timedelta
 
 import polars as pl
 from dishka import Provider, Scope, provide
-from ditto_analysis.research.artifact_service import ResearchArtifactService
-from ditto_analysis.research.catalog_service import ResearchCatalogService
 from ditto_data.quality import QualityEngine
 from ditto_data.quality.golden import GoldenDatasetSpec
 from ditto_data.quality.protocols import (
@@ -52,21 +50,8 @@ from ditto_application.commands.backtest import (
     ResumeRunHandler,
     RetryRunHandler,
 )
-from ditto_application.commands.candidate_selection import (
-    CandidateSelectionHandler,
-)
-from ditto_application.commands.experiments import (
-    CancelExperimentHandler,
-    ClaimHoldoutCandidateHandler,
-    ExperimentControlNotifier,
-    LaunchExperimentHandler,
-    PauseExperimentHandler,
-    ResumeExperimentHandler,
-    RetryExperimentFoldHandler,
-)
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.commands.quality_reconciliation import ReconcileSourcesHandler
-from ditto_application.commands.research_dataset_export import ResearchDatasetExport
 from ditto_application.commands.strategy import (
     CreateStrategyHandler,
     PublishStrategyHandler,
@@ -78,7 +63,6 @@ from ditto_application.commands.strategy_governance import (
     PublishStrategyVersionHandler,
     ReactivateStrategyHandler,
     RejectReviewHandler,
-    ReviewPacketReader,
     SubmitReviewHandler,
 )
 from ditto_application.commands.trade import (
@@ -94,17 +78,10 @@ from ditto_application.commands.universe import (
     DeleteCustomUniverseHandler,
     UpdateCustomUniverseHandler,
 )
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.opening_baseline import OpeningBaselinePort
 from ditto_application.processes.execution.factor_bridge import FactorBridge
 from ditto_application.processes.execution.manual_tracker import ManualTracker
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
-from ditto_application.processes.experiments.coordinator import (
-    ExperimentExecutionCoordinator,
-)
-from ditto_application.processes.experiments.planning_process import (
-    ExperimentPlanningProcess,
-)
 from ditto_application.processes.strategy.promotion import (
     StrategyPromotionProcess,
 )
@@ -234,81 +211,6 @@ class AppCommandProvider(Provider):
     """App Command 层 DI Provider — Command Handler 注册。"""
 
     scope = Scope.APP
-
-    @provide
-    def research_dataset_export(
-        self,
-        lake_market: LakeMarketReader,
-        research_artifact_service: ResearchArtifactService,
-        research_catalog_service: ResearchCatalogService,
-    ) -> ResearchDatasetExport:
-        """Wire saved snapshot export with minimal usage constraints."""
-        return ResearchDatasetExport(
-            lake_market=lake_market,
-            research_artifact_service=research_artifact_service,
-            research_catalog_service=research_catalog_service,
-        )
-
-    @provide
-    def candidate_selection_handler(
-        self,
-        process: ExperimentExecutionCoordinator,
-    ) -> CandidateSelectionHandler:
-        """Expose durable server-side preselection through the coordinator lease."""
-        return CandidateSelectionHandler(process)
-
-    @provide
-    def launch_experiment_handler(
-        self,
-        process: ExperimentPlanningProcess,
-    ) -> LaunchExperimentHandler:
-        """Expose confirmed experiment launch through the command boundary."""
-        return LaunchExperimentHandler(process)
-
-    @provide
-    def pause_experiment_handler(
-        self,
-        process: ExperimentExecutionCoordinator,
-        notifier: ExperimentControlNotifier,
-    ) -> PauseExperimentHandler:
-        """Persist pause intent, then notify each persisted live run to stop."""
-        return PauseExperimentHandler(process=process, notifier=notifier)
-
-    @provide
-    def cancel_experiment_handler(
-        self,
-        process: ExperimentExecutionCoordinator,
-        notifier: ExperimentControlNotifier,
-    ) -> CancelExperimentHandler:
-        """Persist cancel intent, then notify each persisted live run to stop."""
-        return CancelExperimentHandler(process=process, notifier=notifier)
-
-    @provide
-    def resume_experiment_handler(
-        self,
-        process: ExperimentExecutionCoordinator,
-        notifier: ExperimentControlNotifier,
-    ) -> ResumeExperimentHandler:
-        """Persist resume intent, then wake the scheduler for one paused experiment."""
-        return ResumeExperimentHandler(process=process, notifier=notifier)
-
-    @provide
-    def retry_experiment_fold_handler(
-        self,
-        process: ExperimentExecutionCoordinator,
-        notifier: ExperimentControlNotifier,
-    ) -> RetryExperimentFoldHandler:
-        """Persist one fold retry intent, then wake the scheduler to dispatch it."""
-        return RetryExperimentFoldHandler(process=process, notifier=notifier)
-
-    @provide
-    def claim_holdout_candidate_handler(
-        self,
-        process: ExperimentExecutionCoordinator,
-        notifier: ExperimentControlNotifier,
-    ) -> ClaimHoldoutCandidateHandler:
-        """Commit one holdout claim, then wake the scheduler for dispatch."""
-        return ClaimHoldoutCandidateHandler(process=process, notifier=notifier)
 
     @provide
     def opening_baseline_resolver(
@@ -442,10 +344,9 @@ class AppCommandProvider(Provider):
     def submit_review_handler(
         self,
         governance_service: GovernanceService,
-        reader: ReviewPacketReader,
     ) -> SubmitReviewHandler:
         """策略版本提交审查 Handler（governance submit_review）."""
-        return SubmitReviewHandler(governance=governance_service, reader=reader)
+        return SubmitReviewHandler(governance=governance_service)
 
     @provide
     def approve_review_handler(
@@ -483,10 +384,9 @@ class AppCommandProvider(Provider):
     def publish_strategy_version_handler(
         self,
         process: StrategyPromotionProcess,
-        reader: ReviewPacketReader,
     ) -> PublishStrategyVersionHandler:
-        """Promote one reviewed version after evidence-gated validation."""
-        return PublishStrategyVersionHandler(process=process, reader=reader)
+        """Promote one reviewed version bound to its immutable spec hash."""
+        return PublishStrategyVersionHandler(process=process)
 
     @provide
     def record_fill_handler(

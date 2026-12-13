@@ -9,12 +9,12 @@ import {
 	mapStrategyListItem,
 	mapStrategyVersion,
 } from "../mappers";
+import type { NodeDescriptorResponse } from "../node-descriptors";
 
 type StrategyResponse = components["schemas"]["StrategyResponse"];
 type StrategyVersionResponse = components["schemas"]["StrategyVersionResponse"];
 type StrategySpecValidationResponse = components["schemas"]["StrategySpecValidationResponse"];
 type StrategyVersionDiffResponse = components["schemas"]["StrategyVersionDiffResponse"];
-type NodeDescriptorResponse = components["schemas"]["NodeDescriptorResponse"];
 
 const SPEC_JSON = {
 	strategy_id: "seed_etf_industry_rotation",

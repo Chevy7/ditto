@@ -255,10 +255,9 @@ def test_real_repo_serial_audit_lifts_only_the_audited_trees() -> None:
         else:
             assert markers == ("integration", "serial"), relative
             serial_owners.add(owner)
-    # 第三批（#363）+#347 试点后：七树解除，唯 backend 保留（Prefect
-    # harness 待隔离）。
+    # 第三批（#363）+#347 试点后：六棵在盘已审计树解除（analysis/tests/integration
+    # 随 Batch 2C 实验治理拆除清空），唯 backend 保留（Prefect harness 待隔离）。
     assert lifted == {
-        "analysis",
         "application",
         "backtest",
         "data",

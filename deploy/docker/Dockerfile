@@ -6,7 +6,6 @@ WORKDIR /opt/ditto
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never
 COPY uv.lock pyproject.toml .python-version README.md ./
-COPY packages/agent/pyproject.toml ./packages/agent/pyproject.toml
 COPY packages/analysis/pyproject.toml ./packages/analysis/pyproject.toml
 COPY packages/application/pyproject.toml ./packages/application/pyproject.toml
 COPY packages/backtest/pyproject.toml ./packages/backtest/pyproject.toml

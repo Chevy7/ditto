@@ -259,7 +259,7 @@ def test_non_python_inputs_widen_scope_through_ownership(workspace: Path) -> Non
 def test_real_graph_matches_recorded_closure_table() -> None:
     graph = load_workspace_graph(_REPO_ROOT)
     assert graph.incomplete is False
-    assert len(graph.owners) == 13
+    assert len(graph.owners) == 12
 
     def closure_of(owner: str) -> set[str]:
         return set(production_closure(graph, frozenset({owner})))
@@ -270,18 +270,19 @@ def test_real_graph_matches_recorded_closure_table() -> None:
         "packages/portfolio",
         "packages/risk",
     }
-    assert closure_of("packages/agent") == {"packages/agent", "apps/backend"}
+    assert closure_of("packages/application") == {
+        "packages/application",
+        "apps/backend",
+    }
     assert closure_of("packages/data") == {
         "packages/data",
         "packages/backtest",
         "packages/application",
-        "packages/agent",
         "apps/backend",
     }
     assert closure_of("packages/features") == {
         "packages/features",
         "packages/application",
-        "packages/agent",
         "apps/backend",
     }
 

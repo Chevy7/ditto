@@ -11,14 +11,7 @@ from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import (
     AppCommandError,
-    AppProcessError,
     AppQueryError,
-)
-from ditto_application.processes.experiments.regime_diagnostics_reader import (
-    RegimeDiagnosticsReader,
-    RegimeDiagnosticsScope,
-    RegimeDiagnosticsView,
-    RegimeObservation,
 )
 from ditto_application.processes.markets.record_next_day_plan import (
     RecordNextDayPlan,
@@ -60,10 +53,6 @@ from ditto_apps.models.market import (
     MarketContextResponse,
     NextDayPlanResponse,
     NextDayPlanSummaryResponse,
-    RegimeDiagnosticsResponse,
-    RegimeIndicatorResponse,
-    RegimeObservationResponse,
-    RegimeTransitionResponse,
     WatchlistQuoteItemResponse,
     WatchlistQuotesQuery,
     WatchlistQuotesResponse,
@@ -285,54 +274,6 @@ def _market_context_response(view: MarketContextView) -> MarketContextResponse:
     )
 
 
-def _regime_observation(value: RegimeObservation) -> RegimeObservationResponse:
-    return RegimeObservationResponse(
-        observed_at=value.observed_at,
-        score=value.score,
-        label=value.label.value,
-        position_ratio=value.position_ratio,
-        indicators=[
-            RegimeIndicatorResponse(
-                name=indicator.name,
-                normalized_score=indicator.normalized_score,
-            )
-            for indicator in value.indicators
-        ],
-    )
-
-
-def _regime_response(view: RegimeDiagnosticsView) -> RegimeDiagnosticsResponse:
-    return RegimeDiagnosticsResponse(
-        snapshot_id=view.snapshot_id,
-        snapshot_manifest_hash=view.snapshot_manifest_hash,
-        dataset_id=view.dataset_id,
-        source_snapshot_ids=list(view.source_snapshot_ids),
-        builder_version=view.builder_version,
-        known_at_policy=view.known_at_policy,
-        benchmark_instrument_id=view.benchmark_instrument_id,
-        start_date=view.start_date,
-        end_date=view.end_date,
-        knowledge_cutoff=view.knowledge_cutoff,
-        model_id=view.model_id,
-        lookback_observations=view.lookback_observations,
-        bear_threshold=view.bear_threshold,
-        bull_threshold=view.bull_threshold,
-        bars_input_id=view.bars_input_id,
-        bars_content_hash=view.bars_content_hash,
-        bars_schema_hash=view.bars_schema_hash,
-        current=_regime_observation(view.current),
-        observations=[_regime_observation(item) for item in view.observations],
-        transitions=[
-            RegimeTransitionResponse(
-                observed_at=item.observed_at,
-                from_label=item.from_label.value,
-                to_label=item.to_label.value,
-            )
-            for item in view.transitions
-        ],
-    )
-
-
 def _optional_query_clock_params(
     as_of_date: date | None = None,
     phase: Literal["PRE_OPEN", "POST_CLOSE"] | None = None,
@@ -395,43 +336,6 @@ async def get_market_context(
             error_code="MARKET_CONTEXT_INVALID",
         ) from exc
     return APIResponse(data=_market_context_response(view))
-
-
-@router.get(
-    "/regime",
-    response_model=APIResponse[RegimeDiagnosticsResponse],
-    operation_id="market_get_regime",
-)
-@inject
-async def get_regime_diagnostics(
-    reader: Annotated[RegimeDiagnosticsReader, FromComponent()],
-    snapshot_id: Annotated[str, Query(min_length=1)],
-    snapshot_manifest_hash: Annotated[str, Query(min_length=64, max_length=64)],
-    benchmark_instrument_id: Annotated[int, Query(gt=0)],
-    start_date: date,
-    end_date: date,
-    knowledge_cutoff: date,
-) -> APIResponse[RegimeDiagnosticsResponse]:
-    """Read regime observations only from one immutable PIT research snapshot."""
-    try:
-        view = await asyncio.to_thread(
-            reader.read,
-            RegimeDiagnosticsScope(
-                snapshot_id=snapshot_id,
-                snapshot_manifest_hash=snapshot_manifest_hash,
-                benchmark_instrument_id=benchmark_instrument_id,
-                start_date=start_date,
-                end_date=end_date,
-                knowledge_cutoff=knowledge_cutoff,
-            ),
-        )
-    except AppProcessError as exc:
-        raw_code = exc.details.get("code")
-        error_code = (
-            raw_code if isinstance(raw_code, str) else "REGIME_DIAGNOSTICS_INVALID"
-        )
-        raise UnprocessableEntityError(str(exc), error_code=error_code) from exc
-    return APIResponse(data=_regime_response(view))
 
 
 @router.post(

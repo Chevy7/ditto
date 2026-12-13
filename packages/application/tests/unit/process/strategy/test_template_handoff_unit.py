@@ -2,20 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
 import pytest
-from ditto_analysis.research.cases import ResearchCase
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.strategy.template_handoff import (
     ProposeStrategyTemplateDraft,
     StrategyTemplateHandoffRequest,
-)
-from ditto_application.research_case_contracts import (
-    ResearchCaseMaterial,
-    ResearchCaseView,
 )
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.selection.contracts import (
@@ -31,7 +26,6 @@ from ditto_strategy.selection.contracts import (
     SelectionRunStatus,
     StockSelectionSpec,
 )
-from ditto_strategy.selection.identity import canonical_selection_run_hash
 from ditto_strategy.selection.pipeline import SelectionPipeline
 
 
@@ -58,24 +52,6 @@ class _PolicyReader:
     ) -> StockSelectionSpec | EtfSelectionSpec | None:
         value = self._policies.get(spec_hash)
         return cast("StockSelectionSpec | EtfSelectionSpec | None", value)
-
-
-class _CaseReader:
-    def __init__(self, cases: dict[str, ResearchCaseView]) -> None:
-        self._cases = cases
-
-    def get(self, case_id: str) -> ResearchCaseView | None:
-        return self._cases.get(case_id)
-
-    def list_recent(self, *, limit: int = 20) -> tuple[ResearchCaseView, ...]:
-        del limit
-        return ()
-
-    def list_by_run(
-        self, selection_run_id: str, *, limit: int = 20
-    ) -> tuple[ResearchCaseView, ...]:
-        del selection_run_id, limit
-        return ()
 
 
 _AS_OF = datetime(2026, 8, 31, 7, 0, tzinfo=UTC)
@@ -179,36 +155,13 @@ def _process(
     *,
     run: SelectionRun | None,
     policy: StockSelectionSpec | EtfSelectionSpec | None,
-    cases: dict[str, ResearchCaseView] | None = None,
 ) -> ProposeStrategyTemplateDraft:
     return ProposeStrategyTemplateDraft(
         run_reader=_RunReader(run),
         policy_reader=_PolicyReader(
             {run.spec_hash: policy} if run is not None and policy is not None else {}
         ),
-        case_reader=_CaseReader(cases or {}),
     )
-
-
-def _case(run: SelectionRun, *, case_id: str = "case-1") -> ResearchCaseView:
-    material = ResearchCaseMaterial(
-        selection_run_id=run.run_id,
-        selection_run_hash=canonical_selection_run_hash(run),
-        selection_input_hash=run.input_hash,
-        selection_spec_hash=run.spec_hash,
-        objective="验证动量与价值因子在月度调仓下的表现",
-        asset_kind=run.asset_kind.value,
-        as_of=run.as_of,
-        knowledge_cutoff=run.knowledge_cutoff,
-        publication_cutoff=run.publication_cutoff,
-        universe_snapshot_id=run.universe_snapshot_id,
-        industry_rotation_snapshot_id=run.industry_rotation_snapshot_id,
-        source_snapshot_ids=run.source_snapshot_ids,
-        candidate_instrument_ids=tuple(item.instrument_id for item in run.candidates),
-        selection_status=run.status.value,
-        missing_inputs=run.missing_inputs,
-    )
-    return ResearchCase(**asdict(material))
 
 
 def test_stock_handoff_converts_weights_and_top_k_and_explains_the_rest() -> None:
@@ -354,39 +307,28 @@ def test_handoff_rejects_unknown_template_and_missing_run_or_policy() -> None:
     assert missing_policy.value.details["reason"] == "selection_policy_snapshot_missing"
 
 
-def test_handoff_from_research_case_keeps_objective_and_case_lineage() -> None:
+def test_handoff_rejects_retired_research_case_ids() -> None:
     run = _stock_run()
     policy = _stock_policy(run)
-    case = _case(run, case_id="case-1")
-    proposal = _process(
-        run=run,
-        policy=policy,
-        cases={case.case_id: case},
-    ).propose(
-        StrategyTemplateHandoffRequest(
-            selection_run_id=run.run_id,
-            template_id="stock_selection",
-            research_case_id=case.case_id,
-        )
-    )
-
-    assert proposal.spec_json["name"] == "研究: 验证动量与价值因子在月度调仓下的表现"
-    assert proposal.lineage["research_case_id"] == case.case_id
-    tags = proposal.spec_json["tags"]
-    assert isinstance(tags, list)
-    assert f"research-case:{case.case_id.rsplit(':', 1)[-1][:12]}" in list(tags)
-
-    # 用例属于另一条运行时明确拒绝，不把目标错绑到当前运行。
-    foreign = _case(_etf_run())
-    with pytest.raises(AppProcessError) as error:
-        _process(run=run, policy=policy, cases={foreign.case_id: foreign}).propose(
+    with pytest.raises(AppProcessError) as retired:
+        _process(run=run, policy=policy).propose(
             StrategyTemplateHandoffRequest(
                 selection_run_id=run.run_id,
                 template_id="stock_selection",
-                research_case_id=foreign.case_id,
+                research_case_id="case-1",
             )
         )
-    assert error.value.details["reason"] == "research_case_run_mismatch"
+    assert retired.value.details["reason"] == "research_case_not_found"
+
+    with pytest.raises(AppProcessError) as blank:
+        _process(run=run, policy=policy).propose(
+            StrategyTemplateHandoffRequest(
+                selection_run_id=run.run_id,
+                template_id="stock_selection",
+                research_case_id="   ",
+            )
+        )
+    assert blank.value.details["reason"] == "invalid_research_case_id"
 
 
 def test_proposed_spec_round_trips_through_persisted_legacy_deserialization() -> None:

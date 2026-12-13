@@ -98,14 +98,14 @@ def test_prod_include_covers_backend_source() -> None:
         assert entry in include, f"missing from [tool.basedpyright].include: {entry}"
     for entry in include:
         assert "*" not in entry or "**" in entry, f"单星 glob 不可用: {entry}"
-    assert "packages/agent/src" in pyright["extraPaths"]
+    assert "packages/application/src" in pyright["extraPaths"]
     pythonpath = pyproject["tool"]["pytest"]["ini_options"]["pythonpath"]
-    assert "packages/agent/src" in pythonpath
+    assert "packages/application/src" in pythonpath
 
 
 def test_guard_self_check_disk_enumeration_is_non_trivial() -> None:
     """守卫自身的枚举必须看见真实规模，防止跳过逻辑误伤成空集."""
     roots = _on_disk_test_roots()
-    assert len(roots) >= 19
+    assert len(roots) >= 18
     assert "packages/data/tests" in roots
     assert "tests" in roots

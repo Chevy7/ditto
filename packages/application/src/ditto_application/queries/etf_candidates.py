@@ -161,15 +161,24 @@ class ETFCandidate:
     tracking: ETFTracking | None = None
 
 
+def _format_utc_z(value: datetime) -> str:
+    """Format a UTC datetime with 4-digit year across Linux glibc and macOS."""
+    return (
+        f"{value.year:04d}-{value.month:02d}-{value.day:02d}"
+        f"T{value.hour:02d}:{value.minute:02d}:{value.second:02d}Z"
+    )
+
+
 def _validate_cutoff(value: str) -> datetime:
     """Require canonical UTC timestamps."""
-    parsed = datetime.fromisoformat(value)
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise AppQueryError(
+            "knowledge cutoff must be canonical UTC (YYYY-MM-DDTHH:MM:SSZ)"
+        ) from exc
     offset = parsed.utcoffset()
-    if (
-        parsed.strftime("%Y-%m-%dT%H:%M:%SZ") != value
-        or offset is None
-        or offset.total_seconds() != 0
-    ):
+    if _format_utc_z(parsed) != value or offset is None or offset.total_seconds() != 0:
         raise AppQueryError(
             "knowledge cutoff must be canonical UTC (YYYY-MM-DDTHH:MM:SSZ)"
         )
@@ -341,9 +350,7 @@ def _field_from_observations(
     recorded = source == "recorded" and snapshot_id.startswith("snapshot:recorded:")
     pub_dt = _parse_utc_timestamp(row.get("published_at"))
     published_at = (
-        pub_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-        if pub_dt is not None
-        else str(row["published_at"])
+        _format_utc_z(pub_dt) if pub_dt is not None else str(row["published_at"])
     )
     eff_from = _iso_date(row.get("effective_from")) or _iso_date(row.get("observed_on"))
     eff_to = _iso_date(row.get("effective_to"))
@@ -405,9 +412,7 @@ def _liquidity_from_observations(
     recorded = source == "recorded" and snapshot_id.startswith("snapshot:recorded:")
     pub_dt = _parse_utc_timestamp(latest.get("published_at"))
     published_at = (
-        pub_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-        if pub_dt is not None
-        else str(latest["published_at"])
+        _format_utc_z(pub_dt) if pub_dt is not None else str(latest["published_at"])
     )
     return ETFField(
         value=float(median(val for val in values if val is not None)),
@@ -791,7 +796,10 @@ class ETFCandidateQuery:
                     ),
                 )
 
-        cutoff_clock = clock_from_cutoff(parsed_cutoff)
+        try:
+            cutoff_clock = clock_from_cutoff(parsed_cutoff)
+        except ValueError as exc:
+            raise AppQueryError(str(exc)) from exc
         effective_clock = (
             cutoff_clock
             if cutoff_clock.as_of_date <= decision_day

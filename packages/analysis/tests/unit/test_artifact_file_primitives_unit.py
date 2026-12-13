@@ -21,7 +21,6 @@ for flag in ("O_NOFOLLOW", "O_DIRECTORY", "O_ACCMODE"):
     if hasattr(os, flag):
         delattr(os, flag)
 import ditto_analysis.research._artifact_file_primitives as primitives
-import ditto_analysis.research._indexed_artifacts
 assert primitives._HAS_ATOMIC_NOFOLLOW is False
 assert primitives._windows_access(primitives.READ_FLAGS) != 0
 assert (

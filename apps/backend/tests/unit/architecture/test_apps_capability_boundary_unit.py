@@ -39,14 +39,6 @@ def test_apps_host_composition_allowances_are_owned_and_reasoned() -> None:
         "apps/backend/src/ditto_apps/scripts/data_live_gate.py": frozenset(
             {"ditto_data.catalog"}
         ),
-        "apps/backend/src/ditto_apps/scripts/r5_sandbox_live_acceptance.py": (
-            frozenset(
-                {
-                    "ditto_analysis.experiments.generated_code",
-                    "ditto_analysis.experiments.models",
-                }
-            )
-        ),
     }
 
 
@@ -60,43 +52,10 @@ def test_apps_registry_composition_allowances_are_owned_and_reasoned() -> None:
     assert mapping["apps/backend/src/ditto_apps/registry/fresh_runtime.py"] == (
         frozenset(
             {
-                "ditto_analysis.storage.sqlite.experiments",
                 "ditto_data.config.data_store",
                 "ditto_execution.di",
             }
         )
-    )
-    assert mapping["apps/backend/src/ditto_apps/registry/agent/provider.py"] == (
-        frozenset({"ditto_analysis.experiments.campaign_persistence"})
-    )
-    assert mapping[
-        "apps/backend/src/ditto_apps/registry/agent/campaign_runtime.py"
-    ] == frozenset(
-        {
-            "ditto_analysis.errors",
-            "ditto_analysis.experiments.campaign_persistence",
-            "ditto_analysis.experiments.models",
-        }
-    )
-    assert mapping["apps/backend/src/ditto_apps/registry/agent/oci_sandbox.py"] == (
-        frozenset(
-            {
-                "ditto_analysis.experiments.generated_code",
-                "ditto_analysis.experiments.models",
-                "ditto_analysis.experiments.persistence",
-            }
-        )
-    )
-    assert mapping[
-        "apps/backend/src/ditto_apps/registry/agent/oci_sandbox_runner.py"
-    ] == frozenset({"ditto_analysis.experiments.models"})
-    assert mapping[
-        "apps/backend/src/ditto_apps/registry/agent/r5_sandbox_live_report.py"
-    ] == frozenset(
-        {
-            "ditto_analysis.experiments.generated_code",
-            "ditto_analysis.experiments.models",
-        }
     )
     assert mapping[
         "apps/backend/src/ditto_apps/registry/infra/protocol_adapters.py"
@@ -108,18 +67,6 @@ def test_apps_registry_composition_allowances_are_owned_and_reasoned() -> None:
                 "ditto_data.services.source_accessor",
                 "ditto_data.sources.fuyao.source",
                 "ditto_data.state.control_store",
-            }
-        )
-    )
-    assert mapping["apps/backend/src/ditto_apps/registry/contexts/r3_recovery.py"] == (
-        frozenset(
-            {
-                "ditto_analysis.storage.sqlite.experiments",
-                "ditto_analysis.storage.sqlite.experiments.schema",
-                "ditto_data.config.data_store",
-                "ditto_strategy.governance.service",
-                "ditto_strategy.storage.sqlite.strategy_governance_schema",
-                "ditto_strategy.storage.sqlite.strategy_governance_store",
             }
         )
     )

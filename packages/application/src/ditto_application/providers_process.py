@@ -6,14 +6,6 @@ from functools import partial
 from pathlib import Path
 
 from dishka import Provider, Scope, provide
-from ditto_analysis.experiments import (
-    ExperimentReaderProtocol,
-    ExperimentWriterProtocol,
-)
-from ditto_analysis.experiments.campaign_persistence import (
-    CampaignReaderProtocol,
-    CampaignWriterProtocol,
-)
 from ditto_analysis.research.artifact_service import ResearchArtifactService
 from ditto_analysis.research.catalog_service import ResearchCatalogService
 from ditto_data.config.data_store import DataStoreSettings
@@ -34,32 +26,11 @@ from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
-    StrategyCatalogService,
-)
 from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
-from ditto_application.agent_campaign_contracts import AutonomousCampaignCommandPort
 from ditto_application.artifact_evidence import ArtifactFileLayout
-from ditto_application.builders.published_baseline_runtime_builder import (
-    PublishedBaselineRuntimeBuilder,
-)
-from ditto_application.builders.research_executor_probe import (
-    BuilderBackedResearchExecutorProbe as _BuilderBackedResearchExecutorProbe,
-)
-from ditto_application.builders.research_runtime_builder import (
-    ResearchRuntimeBuilder,
-)
-from ditto_application.builders.research_validation_authority import (
-    ProductionResearchValidationAuthorityProbe as _ValidationAuthorityProbe,
-)
-from ditto_application.builders.research_validation_authority_source import (
-    IndexedSnapshotValidationAuthoritySource,
-)
-from ditto_application.commands.experiments import ExperimentControlNotifier
-from ditto_application.commands.strategy_governance import ReviewPacketReader
 from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.execution.backtest_audit import (
     BacktestReportRecovery,
@@ -73,49 +44,10 @@ from ditto_application.processes.execution.manual_sizing import (
 )
 from ditto_application.processes.execution.manual_tracker import ManualTracker
 from ditto_application.processes.execution.position_reader import StoredPositionReader
-from ditto_application.processes.execution.replay_process import (
-    IndexedResearchReplayArtifactReader,
-    ReplayProcess,
-    VerifiedReplayArtifactReader,
-)
+from ditto_application.processes.execution.replay_process import ReplayProcess
 from ditto_application.processes.execution.signal_package import SignalPackagePublisher
 from ditto_application.processes.execution.signal_snapshot import SignalSnapshotProcess
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
-from ditto_application.processes.experiments._control_runtime import (
-    LoggingExperimentControlNotifier,
-)
-from ditto_application.processes.experiments._selection_evidence_artifact import (
-    DurableSelectionEvidenceService,
-)
-from ditto_application.processes.experiments._walk_forward_evidence_collection import (
-    WalkForwardEvidenceAssembler,
-)
-from ditto_application.processes.experiments.autonomous_campaign import (
-    AutonomousCampaignCoordinator,
-    CampaignTrialSchedulerPort,
-)
-from ditto_application.processes.experiments.campaign_scheduler import (
-    ExistingExperimentCampaignScheduler,
-)
-from ditto_application.processes.experiments.comparison_reader import (
-    ExperimentComparisonReader,
-)
-from ditto_application.processes.experiments.evidence_collector import (
-    ExperimentEvidenceCollector,
-)
-from ditto_application.processes.experiments.planning_process import (
-    ExperimentPlanningProcess,
-)
-from ditto_application.processes.experiments.r2_live_gate_evidence import (
-    NullR2LiveGateEvidenceReader,
-    R2LiveGateEvidenceReader,
-)
-from ditto_application.processes.experiments.scheduler_store import (
-    ExperimentSchedulerStore,
-)
-from ditto_application.processes.experiments.selection_evidence_reader import (
-    ExperimentSelectionEvidenceReader,
-)
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
     MaterializationRuntimePorts,
@@ -134,9 +66,6 @@ from ditto_application.queries.account import AccountBaselineQuery
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_application.queries.research_certification import (
-    DataReadinessCertificationProbe as _DataReadinessCertificationProbe,
-)
 from ditto_application.queries.run import RunReadModel
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
 
@@ -162,178 +91,6 @@ class AppProcessProvider(Provider):
             research_catalog_service=research_catalog_service,
             artifact_reader=artifact_reader,
             research_artifact_service=research_artifact_service,
-        )
-
-    @provide
-    def r2_live_gate_evidence_reader(self) -> R2LiveGateEvidenceReader:
-        """Default to fail-closed evidence until the composition root overrides it."""
-        return NullR2LiveGateEvidenceReader()
-
-    @provide
-    def research_certification_probe(
-        self,
-        lake_market: LakeMarketReader,
-        research_catalog: ResearchCatalogService,
-    ) -> _DataReadinessCertificationProbe:
-        """Bind R3 preflight to Lake v2 Tier 2 watermarks and research catalog."""
-        return _DataReadinessCertificationProbe(lake_market, research_catalog)
-
-    @provide
-    def research_executor_probe(
-        self,
-        builder: ResearchRuntimeBuilder,
-        published_baseline_builder: PublishedBaselineRuntimeBuilder,
-        strategy_catalog: StrategyCatalogService,
-    ) -> _BuilderBackedResearchExecutorProbe:
-        """Validate every candidate against the explicit-version runtime builder."""
-        return _BuilderBackedResearchExecutorProbe(
-            builder,
-            published_baseline_builder=published_baseline_builder,
-            strategy_reader=strategy_catalog,
-        )
-
-    @provide
-    def research_validation_authority_probe(
-        self,
-        research_artifact_service: ResearchArtifactService,
-    ) -> _ValidationAuthorityProbe:
-        """Bind planning to exact manifest, PIT membership, and calendar bytes."""
-        return _ValidationAuthorityProbe(
-            IndexedSnapshotValidationAuthoritySource(research_artifact_service)
-        )
-
-    @provide
-    def experiment_planning_process(
-        self,
-        reader: ExperimentReaderProtocol,
-        writer: ExperimentWriterProtocol,
-        certification_probe: _DataReadinessCertificationProbe,
-        executor_probe: _BuilderBackedResearchExecutorProbe,
-        authority_probe: _ValidationAuthorityProbe,
-    ) -> ExperimentPlanningProcess:
-        """Assemble deterministic preflight and exact launch persistence ports."""
-        return ExperimentPlanningProcess(
-            reader=reader,
-            writer=writer,
-            certification_probe=certification_probe,
-            executor_probe=executor_probe,
-            authority_probe=authority_probe,
-        )
-
-    @provide
-    def experiment_scheduler_store(
-        self,
-        reader: ExperimentReaderProtocol,
-        writer: ExperimentWriterProtocol,
-    ) -> ExperimentSchedulerStore:
-        """Bind Task 9 scheduling to the approved durable experiment ports."""
-        return ExperimentSchedulerStore(reader, writer)
-
-    @provide
-    def autonomous_campaign_coordinator(
-        self,
-        reader: CampaignReaderProtocol,
-        writer: CampaignWriterProtocol,
-        scheduler: CampaignTrialSchedulerPort,
-    ) -> AutonomousCampaignCoordinator:
-        """Wire Campaign state to Analysis facts and a host scheduler port."""
-        return AutonomousCampaignCoordinator(
-            reader=reader,
-            writer=writer,
-            scheduler=scheduler,
-        )
-
-    @provide
-    def campaign_trial_scheduler(
-        self,
-        store: ExperimentSchedulerStore,
-    ) -> CampaignTrialSchedulerPort:
-        """Reuse the durable R3 scheduler slot and lease-fence implementation."""
-        return ExistingExperimentCampaignScheduler(store=store)
-
-    @provide
-    def autonomous_campaign_command_port(
-        self,
-        coordinator: AutonomousCampaignCoordinator,
-    ) -> AutonomousCampaignCommandPort:
-        """Expose only the Agent-consumable candidate proposal command."""
-        return coordinator
-
-    @provide
-    def experiment_control_notifier(self) -> ExperimentControlNotifier:
-        """R3 best-effort logging notifier for the single-machine durable-tick model."""
-        return LoggingExperimentControlNotifier()
-
-    @provide
-    def review_packet_reader(
-        self,
-        reader: ExperimentReaderProtocol,
-    ) -> ReviewPacketReader:
-        """Expose the experiment reader as the narrow review-packet port."""
-        return reader
-
-    @provide
-    def durable_selection_evidence_service(
-        self,
-        scheduler_store: ExperimentSchedulerStore,
-        reader: ExperimentReaderProtocol,
-        research_artifact_service: ResearchArtifactService,
-        walk_forward_assembler: WalkForwardEvidenceAssembler,
-    ) -> DurableSelectionEvidenceService:
-        """Bind selection publication and restart reads to one APP-scoped service."""
-        return DurableSelectionEvidenceService(
-            scheduler_store=scheduler_store,
-            reader=reader,
-            artifact_service=research_artifact_service,
-            walk_forward_assembler=walk_forward_assembler,
-        )
-
-    @provide
-    def selection_evidence_reader(
-        self,
-        reader: ExperimentReaderProtocol,
-        selection_evidence_service: DurableSelectionEvidenceService,
-    ) -> ExperimentSelectionEvidenceReader:
-        """Bind the read-only selection-evidence view to durable experiment ports."""
-        return ExperimentSelectionEvidenceReader(
-            reader=reader,
-            selection_service=selection_evidence_service,
-        )
-
-    @provide
-    def experiment_comparison_reader(
-        self,
-        scheduler_store: ExperimentSchedulerStore,
-        reader: ExperimentReaderProtocol,
-        walk_forward_assembler: WalkForwardEvidenceAssembler,
-    ) -> ExperimentComparisonReader:
-        """Bind the read-only candidate-comparison view to durable experiment ports."""
-        return ExperimentComparisonReader(
-            scheduler_store=scheduler_store,
-            reader=reader,
-            walk_forward_assembler=walk_forward_assembler,
-        )
-
-    @provide
-    def experiment_evidence_collector(
-        self,
-        scheduler_store: ExperimentSchedulerStore,
-        reader: ExperimentReaderProtocol,
-        writer: ExperimentWriterProtocol,
-        walk_forward_assembler: WalkForwardEvidenceAssembler,
-        selection_evidence_reader: DurableSelectionEvidenceService,
-        r2_live_gate_evidence_reader: R2LiveGateEvidenceReader = (
-            NullR2LiveGateEvidenceReader()
-        ),
-    ) -> ExperimentEvidenceCollector:
-        """Wire the R3 review-packet collector behind the durable experiment ports."""
-        return ExperimentEvidenceCollector(
-            scheduler_store=scheduler_store,
-            reader=reader,
-            writer=writer,
-            walk_forward_assembler=walk_forward_assembler,
-            selection_evidence_reader=selection_evidence_reader,
-            r2_live_gate_evidence_reader=r2_live_gate_evidence_reader,
         )
 
     @provide
@@ -536,20 +293,6 @@ class AppProcessProvider(Provider):
         )
 
     @provide
-    def verified_replay_artifact_reader(
-        self,
-        strategy_artifact_service: StrategyArtifactService,
-        experiment_reader: ExperimentReaderProtocol,
-        research_artifact_service: ResearchArtifactService,
-    ) -> VerifiedReplayArtifactReader:
-        """Bind R3 replay to Schema v1 metadata and verified artifact reads."""
-        return IndexedResearchReplayArtifactReader(
-            strategy_artifact_service=strategy_artifact_service,
-            artifact_index_reader=experiment_reader,
-            artifact_content_reader=research_artifact_service,
-        )
-
-    @provide
     def backtest_report_recovery(
         self,
         evidence_layout: ArtifactFileLayout,
@@ -565,7 +308,6 @@ class AppProcessProvider(Provider):
         strategy_facade: StrategyFacade,
         artifact_service: StrategyArtifactService,
         run_model: RunReadModel,
-        verified_artifact_reader: VerifiedReplayArtifactReader,
         evidence_layout: ArtifactFileLayout,
     ) -> ReplayProcess:
         """回测重放流程."""
@@ -573,7 +315,6 @@ class AppProcessProvider(Provider):
             strategy_facade=strategy_facade,
             artifact_service=artifact_service,
             run_model=run_model,
-            verified_artifact_reader=verified_artifact_reader,
             evidence_layout=evidence_layout,
         )
 
@@ -582,7 +323,7 @@ class AppProcessProvider(Provider):
         self,
         governance_service: GovernanceService,
     ) -> StrategyPromotionProcess:
-        """R3 策略 promotion 流程（evidence-gated publish + activate）."""
+        """策略 promotion 流程（spec-hash 校验 + publish + activate）."""
         return StrategyPromotionProcess(governance_service)
 
     @provide

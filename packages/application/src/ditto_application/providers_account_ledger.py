@@ -12,9 +12,6 @@ from ditto_application.commands.account_ledger import (
     ManualAccountCommandHandler,
 )
 from ditto_application.queries.account_catalog import ListManualAccountsQuery
-from ditto_application.queries.account_event_evidence import (
-    AccountEventEvidenceQueryFacade,
-)
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 
 __all__ = ["AppAccountLedgerProvider"]
@@ -51,14 +48,6 @@ class AppAccountLedgerProvider(Provider):
     ) -> AccountLedgerQuery:
         """Expose exact as-of account rebuilds over the shared journal."""
         return AccountLedgerQuery(journal=journal)
-
-    @provide
-    def account_event_evidence_query(
-        self,
-        query: AccountLedgerQuery,
-    ) -> AccountEventEvidenceQueryFacade:
-        """Expose Manual Account facts only through the privacy-scoped facade."""
-        return AccountEventEvidenceQueryFacade(query=query)
 
     @provide
     def manual_accounts_query(

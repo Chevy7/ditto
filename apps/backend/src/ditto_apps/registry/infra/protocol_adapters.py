@@ -7,20 +7,11 @@ cross-package re-exports in ``__all__``.
 
 from __future__ import annotations
 
-import os
-from collections.abc import Mapping as MappingABC
 from datetime import date, datetime
 from pathlib import Path
-from typing import Protocol
 
 import polars as pl
 from dishka import Provider, Scope, provide
-from ditto_application.processes.experiments.r2_live_gate_evidence import (
-    FileR2LiveGateEvidenceReader,
-    NullR2LiveGateEvidenceReader,
-    R2LiveGateEvidenceReader,
-    R2LiveGateEvidenceSource,
-)
 from ditto_application.queries.source import SourceDataPort
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.quality.protocols import (
@@ -39,17 +30,13 @@ from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
 from ditto_kernel.query_clock import QueryClock
 from ditto_platform.foundation import logger
 
-from ditto_apps.r2_live_evidence_source import load_r2_live_gate_source
-
 __all__ = [
     "FuyaoAdjustmentEventsSource",
     "LakeComparisonStore",
     "LakeFinancialReconcileContext",
     "LakeInstrumentStore",
     "ProtocolAdapterProvider",
-    "R2LiveGateEvidenceProvider",
     "latest_fuyao_dump",
-    "r2_live_gate_reader_from_environment",
 ]
 
 
@@ -60,43 +47,6 @@ def latest_fuyao_dump(data_root: Path, kind: str) -> Path | None:
         return None
     dumps = sorted(dump_dir.glob("*.parquet"))
     return dumps[-1] if dumps else None
-
-
-class _R2LiveSourceLoader(Protocol):
-    def __call__(
-        self,
-        *,
-        report_path: Path,
-        source_manifest: Path,
-    ) -> R2LiveGateEvidenceSource | None: ...
-
-
-def _default_r2_live_source_loader(
-    *, report_path: Path, source_manifest: Path
-) -> R2LiveGateEvidenceSource | None:
-    return load_r2_live_gate_source(
-        report_path=report_path,
-        source_manifest=source_manifest,
-    )
-
-
-def r2_live_gate_reader_from_environment(
-    environment: MappingABC[str, str],
-    *,
-    source_loader: _R2LiveSourceLoader = _default_r2_live_source_loader,
-) -> R2LiveGateEvidenceReader:
-    """Resolve one explicit report/manifest pair or return the fail-closed reader."""
-    report = environment.get("DITTO_R2_LIVE_REPORT_PATH")
-    manifest = environment.get("DITTO_R2_LIVE_SOURCE_MANIFEST_PATH")
-    if not report or not manifest:
-        return NullR2LiveGateEvidenceReader()
-    source = source_loader(
-        report_path=Path(report),
-        source_manifest=Path(manifest),
-    )
-    if source is None:
-        return NullR2LiveGateEvidenceReader()
-    return FileR2LiveGateEvidenceReader(source)
 
 
 class FuyaoAdjustmentEventsSource:
@@ -317,14 +267,3 @@ class ProtocolAdapterProvider(Provider):
     def source_data_port(self, accessor: SourceAccessor) -> SourceDataPort:
         """SourceAccessor.tushare → SourceDataPort."""
         return accessor.tushare
-
-
-class R2LiveGateEvidenceProvider(Provider):
-    """Late composition-root override for explicit Task 18 evidence paths."""
-
-    scope = Scope.APP
-
-    @provide
-    def r2_live_gate_evidence_reader(self) -> R2LiveGateEvidenceReader:
-        """Inject verified live evidence only from Task 18's exact paths."""
-        return r2_live_gate_reader_from_environment(os.environ)

@@ -11,10 +11,9 @@ import importlib
 import os
 from pathlib import Path
 
+from apps.backend.tests.fixtures.lake_v2_seed import register_fixture_instrument
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_data.models.metadata import InstrumentRegistration
-
-from tests.system.fixtures._lake_v2_seed import register_fixture_instrument
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("watchlist journey fixture requires testing mode")

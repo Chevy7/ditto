@@ -38,7 +38,6 @@ from ditto_application.queries.daily_decision_v3 import (
     DailyDecisionV3QueryFacade,
     NullDailyDecisionV3ProjectionReader,
 )
-from ditto_application.queries.decision_evidence import DecisionEvidenceQueryFacade
 from ditto_application.queries.deviation import SignalDeviationQueryFacade
 from ditto_application.queries.etf_allocation_review import GetETFAllocationReviewQuery
 from ditto_application.queries.etf_paper_execution_facts import (
@@ -54,9 +53,6 @@ from ditto_application.queries.portfolio_actual import PortfolioActualQueryFacad
 from ditto_application.queries.portfolio_comparison import (
     GetPortfolioComparisonQuery,
     PortfolioComparisonSourcePort,
-)
-from ditto_application.queries.portfolio_comparison_evidence import (
-    PortfolioComparisonEvidenceQueryFacade,
 )
 from ditto_application.queries.portfolio_comparison_source import (
     LivePortfolioComparisonSource,
@@ -287,20 +283,6 @@ class AppPortfolioQueryProvider(Provider):
         )
 
     @provide
-    def portfolio_comparison_evidence_query(
-        self,
-        artifact_reader: StrategyArtifactService,
-        comparison: GetPortfolioComparisonQuery,
-        scenario: PreviewPortfolioScenarioQuery,
-    ) -> PortfolioComparisonEvidenceQueryFacade:
-        """Bind Agent evidence to exact package lineage and deterministic queries."""
-        return PortfolioComparisonEvidenceQueryFacade(
-            artifact_reader=artifact_reader,
-            comparison=comparison,
-            scenario=scenario,
-        )
-
-    @provide
     def daily_decision_v3_projection_reader(
         self,
     ) -> DailyDecisionV3ProjectionReader:
@@ -393,11 +375,3 @@ class AppPortfolioQueryProvider(Provider):
             v2_facade=v2_facade,
             projection_reader=projection_reader,
         )
-
-    @provide
-    def decision_evidence_query_facade(
-        self,
-        daily_decision_v3: DailyDecisionV3QueryFacade,
-    ) -> DecisionEvidenceQueryFacade:
-        """Wrap DailyDecision V3 in an exact, PIT-bound read contract."""
-        return DecisionEvidenceQueryFacade(daily_decision_v3=daily_decision_v3)

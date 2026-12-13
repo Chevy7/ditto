@@ -3,7 +3,6 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 
-from ditto_application.commands.research_dataset_export import ResearchDatasetExport
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
@@ -23,7 +22,6 @@ def create_materialization_bundle() -> Generator[MaterializationBundle]:
             materialization_service=container.get(DerivedMaterializationOrchestrator),
             research_dataset_build=container.get(ResearchDatasetBuildProcess),
             research_dataset_query=container.get(ResearchDatasetQuery),
-            research_dataset_export=container.get(ResearchDatasetExport),
         )
     finally:
         container.close()

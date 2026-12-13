@@ -311,11 +311,25 @@ class TestCatalogQueryFacadeCoverage:
                 available_sources=(),
             )
 
-        # Invalid trade_date with no watermark -> _is_market_closed catches ValueError.
+        # Invalid trade_date fails closed even when watermark is absent or closed.
+        for bad_date in ("not-a-date", "2026-01-05garbage", "2026-01-03garbage"):
+            with pytest.raises(AppQueryError, match="Invalid ISO trade_date"):
+                facade.get_source_health_report(
+                    dataset_id="equity_daily",
+                    trade_date=bad_date,
+                    available_sources=("tushare",),
+                )
+            with pytest.raises(AppQueryError, match="Invalid ISO trade_date"):
+                facade.get_source_health_summary(
+                    dataset_ids=("nonexistent_ds",),
+                    trade_dates=(bad_date,),
+                    available_sources=("tushare",),
+                )
+
         # Also test LAKE_DATASET_SPECS ("lake_v2") and unregistered ("market").
         lake_report = facade.get_source_health_report(
             dataset_id="equity_daily",
-            trade_date="not-a-date",
+            trade_date="2026-01-05",
             available_sources=("tushare",),
         )
         assert lake_report.namespace == "lake_v2"
@@ -399,6 +413,16 @@ class TestCatalogQueryFacadeCoverage:
         )
         assert bad_ts_rep.selected_freshness_status == "fresh"
         assert bad_ts_rep.selected_source_health.freshness_at is None
+
+        # 4. Invalid trade_date when watermark exists -> AppQueryError (not 500)
+        with pytest.raises(AppQueryError, match="Invalid ISO trade_date"):
+            CatalogQueryFacade(
+                InMemoryDataCatalog(), lake_market=mock_market
+            ).get_source_health_report(
+                dataset_id="stock_daily",
+                trade_date="not-a-date",
+                available_sources=("tushare",),
+            )
 
 
 # ---------------------------------------------------------------------------

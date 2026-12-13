@@ -16,6 +16,7 @@ from typing import Any
 
 import orjson
 from ditto_platform.foundation import SQLitePool, logger, traced
+from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_strategy.models import StrategySpecRecord
 
@@ -146,6 +147,8 @@ def get_spec_payload(
     version: int,
 ) -> StrategySpecRecord | None:
     """Read one immutable payload on a caller-owned connection."""
+    if not is_sqlite_int64(version):
+        return None
     row = conn.execute(_GET_BY_VERSION_SQL, (strategy_id, version)).fetchone()
     return None if row is None else _row_to_record(row)
 

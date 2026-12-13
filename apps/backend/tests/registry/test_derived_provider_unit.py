@@ -11,11 +11,6 @@ from ditto_application.processes.materialization.orchestrator import (
 )
 from ditto_application.queries.derived import DerivedQueryFacade
 from ditto_application.queries.source import SourceDataPort
-from ditto_application.research_case_contracts import (
-    ResearchCaseFactory,
-    ResearchCaseReader,
-    ResearchCaseRecorder,
-)
 from ditto_application.validation_contracts import ValidationToolsPort
 from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_apps.registry.infra.notification import NotificationProvider
@@ -108,18 +103,6 @@ class _ProtocolAdapterProvider(Provider):
     @provide
     def instrument_store_protocol(self) -> InstrumentStoreProtocol:
         return MagicMock(spec=InstrumentStoreProtocol)
-
-    @provide
-    def research_case_factory(self) -> ResearchCaseFactory:
-        return MagicMock(spec=ResearchCaseFactory)
-
-    @provide
-    def research_case_recorder(self) -> ResearchCaseRecorder:
-        return MagicMock(spec=ResearchCaseRecorder)
-
-    @provide
-    def research_case_reader(self) -> ResearchCaseReader:
-        return MagicMock(spec=ResearchCaseReader)
 
     @provide
     def source_data_port(self) -> SourceDataPort:
@@ -221,19 +204,8 @@ class TestStorageProviderWiring:
             "research_catalog_writer",
             "research_catalog_service",
             "research_artifact_service",
-            "research_experiment_database",
-            "research_experiment_reader_port",
-            "research_experiment_reader",
-            "research_experiment_writer_port",
-            "research_experiment_writer",
-            "research_campaign_reader",
-            "research_campaign_reader_port",
-            "research_campaign_writer",
-            "research_campaign_writer_port",
-            "research_case_store",
             "next_day_plan_store",
             "research_judgment_store",
-            # 票 778 复盘存储 provider：枚举测试当时漏更，本批补记。
             "account_period_review_store",
         }
         assert expected == provide_methods

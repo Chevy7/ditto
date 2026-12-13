@@ -26,7 +26,6 @@ ROUTE_MATURITY_BY_PREFIX: dict[str, ApiMaturity] = {
     "/healthz": "infrastructure",
     "/readyz": "infrastructure",
     "/api/v1/status": "infrastructure",
-    "/api/v1/agent": "experimental",
     "/api/v1/backtests": "initial-focus",
     "/api/v1/market": "initial-focus",
     "/api/v1/markets": "initial-focus",
@@ -53,7 +52,6 @@ ROUTE_MATURITY_BY_PREFIX: dict[str, ApiMaturity] = {
 }
 
 _TAG_MATURITY: tuple[tuple[str, ApiMaturity], ...] = (
-    ("agent", "experimental"),
     ("backtests", "initial-focus"),
     ("market", "initial-focus"),
     ("markets", "initial-focus"),

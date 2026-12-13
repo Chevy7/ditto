@@ -14,6 +14,10 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import polars as pl
+from apps.backend.tests.fixtures.lake_v2_seed import (
+    register_fixture_instrument,
+    write_fixture_dataset,
+)
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
@@ -33,11 +37,6 @@ from ditto_features.materialization.models import (
 from ditto_features.models.derived import DerivedSpecRecord, DerivedVersionRecord
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 from ditto_kernel.strategy import ExecutionPolicy
-
-from tests.system.fixtures._lake_v2_seed import (
-    register_fixture_instrument,
-    write_fixture_dataset,
-)
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("factor series fixture requires testing mode")

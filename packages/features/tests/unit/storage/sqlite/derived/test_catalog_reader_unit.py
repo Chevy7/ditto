@@ -75,3 +75,19 @@ class TestSQLiteDerivedCatalogReader:
         assert latest is not None
         assert latest.run_id == "drv-a-cascade"
         assert latest.trigger == "cascade"
+
+    def test_out_of_int64_version_returns_none(
+        self,
+        sqlite_client,
+    ) -> None:
+        """Out-of-range int64 versions fail closed across all version-keyed reads."""
+        reader = SQLiteDerivedCatalogReader(sqlite_client)
+        for huge in (1 << 80, -(1 << 80)):
+            assert reader.read_spec("factor.alpha_repair", huge) is None
+            assert reader.read_version("factor.alpha_repair", huge) is None
+            assert reader.read_run("factor.alpha_repair", huge, "run-1") is None
+            assert reader.get_latest_run("factor.alpha_repair", huge) is None
+            assert reader.get_latest_successful_run("factor.alpha_repair", huge) is None
+            assert reader.list_successful_runs("factor.alpha_repair", huge) == ()
+            assert reader.list_partitions("factor.alpha_repair", huge, "run-1") == []
+            assert reader.list_checkpoints("factor.alpha_repair", huge) == ()

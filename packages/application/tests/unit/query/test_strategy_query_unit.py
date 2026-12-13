@@ -339,27 +339,6 @@ class TestStrategyQueryFacadeListVersions:
         governance_reader.list_versions.assert_called_once_with("s-1")
         state_reader.get_state.assert_called_once_with("s-1", 2)
 
-    def test_enriches_experiment_id_when_resolver_present(self) -> None:
-        governance_reader = MagicMock(spec=["list_versions", "get_active_pointer"])
-        state_reader = MagicMock(spec=["get_state"])
-        governance_reader.list_versions.return_value = (_make_version(2, parent=1),)
-        state_reader.get_state.return_value = _make_state(
-            2, state=StrategyVersionState.DRAFT, review=ReviewOutcome.PENDING
-        )
-        resolver = MagicMock(spec=["resolve_experiment_id_by_spec_hash"])
-        resolver.resolve_experiment_id_by_spec_hash.return_value = "exp-1"
-        facade = StrategyQueryFacade(
-            MagicMock(spec=["list_specs", "get_spec"]),
-            version_state_reader=state_reader,
-            governance_version_reader=governance_reader,
-            experiment_resolver=resolver,
-        )
-
-        result = facade.list_versions("s-1")
-
-        assert result[0].experiment_id == "exp-1"
-        resolver.resolve_experiment_id_by_spec_hash.assert_called_once_with("a" * 64)
-
     def test_returns_empty_when_no_versions(self) -> None:
         governance_reader = MagicMock(spec=["list_versions", "get_active_pointer"])
         governance_reader.list_versions.return_value = ()
@@ -413,68 +392,7 @@ class TestStrategyQueryFacadeListReviews:
             StrategyVersionState.REVIEW
         )
 
-    def test_enriches_experiment_id_when_resolver_present(self) -> None:
-        governance_reader = MagicMock(
-            spec=["list_versions", "list_versions_by_state", "get_active_pointer"]
-        )
-        state_reader = MagicMock(spec=["get_state"])
-        governance_reader.list_versions_by_state.return_value = (
-            _make_version(2, parent=1),
-        )
-        state_reader.get_state.return_value = _make_state(
-            2, state=StrategyVersionState.REVIEW, review=ReviewOutcome.APPROVED
-        )
-        resolver = MagicMock(spec=["resolve_experiment_id_by_spec_hash"])
-        resolver.resolve_experiment_id_by_spec_hash.return_value = "exp-1"
-        facade = StrategyQueryFacade(
-            MagicMock(spec=["list_specs", "get_spec"]),
-            version_state_reader=state_reader,
-            governance_version_reader=governance_reader,
-            experiment_resolver=resolver,
-        )
-
-        result = facade.list_reviews()
-
-        assert result == [
-            StrategyVersionInfo(
-                strategy_id="s-1",
-                version=2,
-                parent_version=1,
-                spec_hash="a" * 64,
-                state="review",
-                review_outcome="approved",
-                created_at="2026-07-25T00:00:00Z",
-                experiment_id="exp-1",
-            )
-        ]
-        resolver.resolve_experiment_id_by_spec_hash.assert_called_once_with("a" * 64)
-
-    def test_resolver_returning_none_yields_none_experiment_id(self) -> None:
-        governance_reader = MagicMock(
-            spec=["list_versions", "list_versions_by_state", "get_active_pointer"]
-        )
-        state_reader = MagicMock(spec=["get_state"])
-        governance_reader.list_versions_by_state.return_value = (
-            _make_version(2, parent=1),
-        )
-        state_reader.get_state.return_value = _make_state(
-            2, state=StrategyVersionState.REVIEW, review=ReviewOutcome.PENDING
-        )
-        resolver = MagicMock(spec=["resolve_experiment_id_by_spec_hash"])
-        resolver.resolve_experiment_id_by_spec_hash.return_value = None
-        facade = StrategyQueryFacade(
-            MagicMock(spec=["list_specs", "get_spec"]),
-            version_state_reader=state_reader,
-            governance_version_reader=governance_reader,
-            experiment_resolver=resolver,
-        )
-
-        result = facade.list_reviews()
-
-        assert result
-        assert result[0].experiment_id is None
-
-    def test_without_resolver_experiment_id_is_none(self) -> None:
+    def test_review_items_default_experiment_id_to_none(self) -> None:
         governance_reader = MagicMock(
             spec=["list_versions", "list_versions_by_state", "get_active_pointer"]
         )

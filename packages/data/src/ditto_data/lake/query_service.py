@@ -14,6 +14,7 @@ from typing import Final
 
 import polars as pl
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
+from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.layout import LakeDatasetSpec, get_lake_dataset_spec
@@ -47,6 +48,19 @@ def _require_clock(clock: object) -> QueryClock:
         )
         raise TypeError(msg)
     return clock
+
+
+def _filter_instrument_ids(
+    frame: pl.DataFrame, instrument_ids: Sequence[int]
+) -> pl.DataFrame:
+    valid_ids = [
+        int(item)
+        for item in instrument_ids
+        if not isinstance(item, bool) and is_sqlite_int64(int(item))
+    ]
+    if not valid_ids:
+        return frame.head(0)
+    return frame.filter(pl.col("instrument_id").is_in(valid_ids))
 
 
 class LakeQueryService:
@@ -159,7 +173,7 @@ class LakeQueryService:
             return frame
 
         if instrument_ids is not None and "instrument_id" in frame.columns:
-            frame = frame.filter(pl.col("instrument_id").is_in(list(instrument_ids)))
+            frame = _filter_instrument_ids(frame, instrument_ids)
             if frame.is_empty():
                 return frame
 
@@ -397,7 +411,7 @@ class LakeQueryService:
         if frame.is_empty():
             return frame
         if instrument_ids is not None and "instrument_id" in frame.columns:
-            frame = frame.filter(pl.col("instrument_id").is_in(list(instrument_ids)))
+            frame = _filter_instrument_ids(frame, instrument_ids)
             if frame.is_empty():
                 return frame
         as_of = validated_clock.as_of_date

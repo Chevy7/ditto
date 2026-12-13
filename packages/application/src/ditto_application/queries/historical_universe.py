@@ -13,6 +13,7 @@ from ditto_data.services.historical_universe import (
     project_historical_universe_from_lake,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
@@ -109,7 +110,16 @@ def _restrict_registry_members(
 ) -> pl.DataFrame:
     if member_ids is None:
         return frame
-    selected = frame.filter(pl.col("instrument_id").is_in(list(member_ids)))
+    valid_ids = [
+        int(item)
+        for item in member_ids
+        if not isinstance(item, bool) and is_sqlite_int64(int(item))
+    ]
+    selected = (
+        frame.filter(pl.col("instrument_id").is_in(valid_ids))
+        if valid_ids
+        else frame.head(0)
+    )
     if selected.height != len(member_ids):
         raise AppQueryError(
             "fixed master evidence does not cover the observed registry members",

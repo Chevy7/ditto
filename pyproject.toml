@@ -8,7 +8,6 @@ description = "Local-first quantitative investment workstation monorepo"
 
 dependencies = [
     "ditto-application",
-    "ditto-agent",
     "ditto-data",
     "ditto-platform",
     "ditto-kernel",
@@ -46,7 +45,6 @@ dependencies = [
     "tenacity>=9.0,<10",
     "limits>=3.5,<6",
     "keyring>=25.0,<26",
-    "openai-agents>=0.20.0,<0.21",
     "dishka>=1.8,<2",
     "socksio>=1.0,<2",
 ]
@@ -99,11 +97,10 @@ url = "https://pypi.org/simple"
 default = true
 
 [tool.uv.workspace]
-members = ["packages/application", "packages/agent", "packages/data", "packages/platform", "packages/kernel", "packages/features", "packages/analysis", "packages/strategy", "packages/portfolio", "packages/risk", "packages/execution", "packages/backtest", "apps/backend"]
+members = ["packages/application", "packages/data", "packages/platform", "packages/kernel", "packages/features", "packages/analysis", "packages/strategy", "packages/portfolio", "packages/risk", "packages/execution", "packages/backtest", "apps/backend"]
 
 [tool.uv.sources]
 ditto-application = { workspace = true }
-ditto-agent = { workspace = true }
 ditto-data = { workspace = true }
 ditto-platform = { workspace = true }
 ditto-kernel = { workspace = true }
@@ -408,7 +405,6 @@ extraPaths = [
     "packages/execution/src",
     "packages/backtest/src",
     "packages/application/src",
-    "packages/agent/src",
     "apps/backend/src",
 ]
 
@@ -434,7 +430,6 @@ pythonpath = [
     "packages/execution/src",
     "packages/backtest/src",
     "packages/application/src",
-    "packages/agent/src",
     "apps/backend/src",
 ]
 
@@ -446,7 +441,7 @@ markers = [
     "e2e: Mark test as an end-to-end test",
     "slow: Mark test as slow running (skip with -m 'not slow')",
     "serial: Mark test that must run serially",
-    "capacity: Mark scheduler-capacity slow-lane test (dedicated CI job)",
+    "capacity: Mark capacity/scale slow-lane test (dedicated CI job)",
     "snapshot: Mark test that uses inline-snapshot (must run serially)",
     "pit: Mark test as Point-in-Time validation (no future data leak)",
     "sandbox_live: Physical OCI sandbox acceptance requiring the approved runtime",
@@ -479,7 +474,6 @@ branch = true
 patch = ["subprocess"]
 source = [
     "apps/backend/src/ditto_apps",
-    "packages/agent/src/ditto_agent",
     "packages/analysis/src/ditto_analysis",
     "packages/application/src/ditto_application",
     "packages/backtest/src/ditto_backtest",

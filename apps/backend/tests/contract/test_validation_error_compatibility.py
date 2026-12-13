@@ -5,6 +5,9 @@ from __future__ import annotations
 from typing import cast
 
 import pytest
+from apps.backend.tests.contract._seeded_app import (
+    assert_v1_validation_error_envelope,
+)
 from ditto_apps.openapi_contract import create_openapi_app
 from fastapi.testclient import TestClient
 
@@ -23,20 +26,7 @@ def test_invalid_contract_header_preserves_v1_error_envelope() -> None:
         headers={"X-Ditto-API-Contract-Version": "v2"},
     )
 
-    assert response.status_code == 422
-    payload = cast("dict[str, object]", response.json())
-    assert set(payload) == {
-        "detail",
-        "error",
-        "status_code",
-        "success",
-        "timestamp",
-    }
-    assert payload["success"] is False
-    assert payload["status_code"] == 422
-    assert payload["error"] == "VALIDATION_ERROR"
-    assert payload["detail"] == "Invalid request parameters"
-    assert isinstance(payload["timestamp"], float)
+    assert_v1_validation_error_envelope(response)
 
     response_schema = app.openapi()["paths"]["/api/v1/status"]["get"]["responses"][
         "422"

@@ -32,16 +32,8 @@ def test_fresh_runtime_creates_all_isolated_current_schemas(tmp_path: Path) -> N
     assert manifest.schema_version == 1
     assert {item.relative_path for item in manifest.schemas} == {
         "metadata/metadata.sqlite",
-        "research/research.sqlite",
         "trading/trading.sqlite",
-        "agent/agent.sqlite",
-        "agent/agent-presentation.sqlite3",
-        "agent-shadow/decision-opinion.sqlite",
     }
-    assert _marker(data_root / "research" / "research.sqlite")[1] == 2
-    assert _marker(data_root / "agent" / "agent.sqlite")[1] == 1
-    assert _marker(data_root / "agent" / "agent-presentation.sqlite3")[1] == 1
-    assert _marker(data_root / "agent-shadow" / "decision-opinion.sqlite")[1] == 3
     with sqlite3.connect(data_root / "trading" / "trading.sqlite") as connection:
         tables = {
             str(row[0])

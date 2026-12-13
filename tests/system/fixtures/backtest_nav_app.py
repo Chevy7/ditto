@@ -21,6 +21,14 @@ from typing import cast
 
 import orjson
 import polars as pl
+from apps.backend.tests.fixtures.lake_v2_seed import (
+    record_fixture_watermark,
+    register_fixture_instrument,
+)
+from apps.backend.tests.fixtures.retained_payload import (
+    publish_fixture_market,
+    retain_fixture_payload,
+)
 from ditto_application.processes.execution.backtest_audit import (
     ArtifactPersistConfig,
     ArtifactPersistContext,
@@ -79,15 +87,6 @@ from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
 )
 from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
-)
-
-from tests.system.fixtures._lake_v2_seed import (
-    record_fixture_watermark,
-    register_fixture_instrument,
-)
-from tests.system.fixtures.retained_payload import (
-    publish_fixture_market,
-    retain_fixture_payload,
 )
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":

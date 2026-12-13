@@ -24,9 +24,6 @@ from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.selection.assemble_facts import (
     AssembleSelectionFacts,
 )
-from ditto_application.processes.selection.create_research_case import (
-    CreateResearchCaseFromSelection,
-)
 from ditto_application.processes.selection.facade import SelectionWorkspaceFacade
 from ditto_application.processes.selection.run_industry_and_security_selection import (
     RunIndustryAndSecuritySelection,
@@ -36,21 +33,11 @@ from ditto_application.processes.strategy.template_handoff import (
 )
 from ditto_application.queries.historical_universe import HistoricalUniverseQuery
 from ditto_application.queries.industry_rotations import IndustryRotationQueryService
-from ditto_application.queries.research_cases import ResearchCaseQueryService
-from ditto_application.queries.selection_evidence import (
-    IndustryRotationEvidenceQueryFacade,
-    SelectionRunEvidenceQueryFacade,
-)
 from ditto_application.queries.selection_factor_catalog import (
     SelectionFactorCatalogQuery,
 )
 from ditto_application.queries.selection_runs import SelectionRunQueryService
 from ditto_application.queries.strategy_templates import StrategyTemplateCatalogQuery
-from ditto_application.research_case_contracts import (
-    ResearchCaseFactory,
-    ResearchCaseReader,
-    ResearchCaseRecorder,
-)
 
 __all__ = ["AppSelectionProvider"]
 
@@ -114,25 +101,6 @@ class AppSelectionProvider(Provider):
         )
 
     @provide
-    def create_research_case_from_selection(
-        self,
-        reader: SelectionRunReader,
-        factory: ResearchCaseFactory,
-        recorder: ResearchCaseRecorder,
-    ) -> CreateResearchCaseFromSelection:
-        """Bind Analysis Research Cases to exact persisted SelectionRuns."""
-        return CreateResearchCaseFromSelection(reader, factory, recorder)
-
-    @provide
-    def research_case_query_service(
-        self,
-        reader: ResearchCaseReader,
-        runs: SelectionRunReader,
-    ) -> ResearchCaseQueryService:
-        """Expose exact persisted Research Case reads to UI transports."""
-        return ResearchCaseQueryService(reader, runs)
-
-    @provide
     def selection_factor_catalog_query(self) -> SelectionFactorCatalogQuery:
         """Serve the assembly-eligible factor catalog for visual screening."""
         return SelectionFactorCatalogQuery(ALL_FACTOR_SPECS)
@@ -155,13 +123,11 @@ class AppSelectionProvider(Provider):
         self,
         run_reader: SelectionRunReader,
         policy_reader: SelectionPolicyReader,
-        case_reader: ResearchCaseReader,
     ) -> ProposeStrategyTemplateDraft:
-        """Bind exact run/policy/case reads to the template handoff proposal."""
+        """Bind exact run/policy reads to the template handoff proposal."""
         return ProposeStrategyTemplateDraft(
             run_reader=run_reader,
             policy_reader=policy_reader,
-            case_reader=case_reader,
         )
 
     @provide
@@ -171,22 +137,6 @@ class AppSelectionProvider(Provider):
     ) -> IndustryRotationQueryService:
         """Expose exact persisted rotation snapshots to UI transports."""
         return IndustryRotationQueryService(reader)
-
-    @provide
-    def industry_rotation_evidence_query(
-        self,
-        reader: IndustryRotationReader,
-    ) -> IndustryRotationEvidenceQueryFacade:
-        """Bind exact persisted rankings to the Agent-facing application port."""
-        return IndustryRotationEvidenceQueryFacade(reader)
-
-    @provide
-    def selection_run_evidence_query(
-        self,
-        reader: SelectionRunReader,
-    ) -> SelectionRunEvidenceQueryFacade:
-        """Bind exact saved runs to the Agent-facing application port."""
-        return SelectionRunEvidenceQueryFacade(reader)
 
     @provide
     def historical_universe_query(

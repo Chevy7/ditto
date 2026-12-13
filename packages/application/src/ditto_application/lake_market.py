@@ -38,7 +38,11 @@ def clock_from_cutoff(cutoff: datetime | date) -> QueryClock:
         if cutoff.tzinfo is None or cutoff.utcoffset() is None:
             msg = "QueryClock cutoff timestamp must be timezone-aware"
             raise ValueError(msg)
-        local = cutoff.astimezone(_SHANGHAI_TZ)
+        try:
+            local = cutoff.astimezone(_SHANGHAI_TZ)
+        except OverflowError as exc:
+            msg = f"QueryClock cutoff timestamp out of range: {cutoff!r}"
+            raise ValueError(msg) from exc
         phase: Literal["PRE_OPEN", "POST_CLOSE"] = (
             POST_CLOSE if local.hour >= _CLOSE_HOUR_SHANGHAI else PRE_OPEN
         )

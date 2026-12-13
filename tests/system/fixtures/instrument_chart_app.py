@@ -9,22 +9,21 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from apps.backend.tests.fixtures.lake_v2_seed import (
+    register_fixture_instrument,
+    write_fixture_dataset,
+)
+from apps.backend.tests.fixtures.retained_payload import (
+    FixtureSnapshot,
+    publish_fixture_etf_nav,
+    publish_fixture_market,
+    retain_fixture_payload,
+)
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_data.models.metadata import InstrumentRegistration
 from ditto_platform.foundation import (
     SQLiteClient,
     SQLitePool,
-)
-
-from tests.system.fixtures._lake_v2_seed import (
-    register_fixture_instrument,
-    write_fixture_dataset,
-)
-from tests.system.fixtures.retained_payload import (
-    FixtureSnapshot,
-    publish_fixture_etf_nav,
-    publish_fixture_market,
-    retain_fixture_payload,
 )
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":

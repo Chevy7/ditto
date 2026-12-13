@@ -1,6 +1,5 @@
 {
   "include": [
-    "packages/agent/tests",
     "packages/analysis/tests",
     "packages/application/tests",
     "packages/backtest/tests",
@@ -39,7 +38,6 @@
     "packages/backtest/src",
     "packages/analysis/src",
     "packages/application/src",
-    "packages/agent/src",
     "apps/backend/src"
   ],
   "reportMissingTypeStubs": "none",

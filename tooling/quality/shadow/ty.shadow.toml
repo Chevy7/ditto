@@ -17,7 +17,6 @@ extra-paths = [
   "packages/execution/src",
   "packages/backtest/src",
   "packages/application/src",
-  "packages/agent/src",
   "apps/backend/src",
 ]
 
