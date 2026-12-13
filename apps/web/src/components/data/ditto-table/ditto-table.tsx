@@ -192,6 +192,16 @@ export function DittoTable<T>({
 		return first ? getRowKey(first) : null;
 	}, [activeRowKey, internalActiveKey, sortedRows, getRowKey]);
 
+	// Roving tabindex fallback: even when controlled activeRowKey is null or stale after a page/tab switch,
+	// row 0 must keep tabIndex={0} so keyboard users can always Tab into the table.
+	const rovingFocusKey = useMemo(() => {
+		if (effectiveActiveKey !== null && sortedRows.some((row) => getRowKey(row) === effectiveActiveKey)) {
+			return effectiveActiveKey;
+		}
+		const first = sortedRows[0];
+		return first ? getRowKey(first) : null;
+	}, [effectiveActiveKey, sortedRows, getRowKey]);
+
 	const activeIndex = useMemo(() => {
 		if (!effectiveActiveKey) return -1;
 		return sortedRows.findIndex((row) => getRowKey(row) === effectiveActiveKey);
@@ -547,6 +557,7 @@ export function DittoTable<T>({
 									const rowIdx = startIdx + offset;
 									const key = getRowKey(row);
 									const isSelected = key === effectiveActiveKey;
+									const isRovingFocus = key === rovingFocusKey;
 									const isExpanded = expandedKeys.has(key);
 									const rowAttrs = getRowAttributes ? getRowAttributes(row) : undefined;
 									const rowExtraClass = getRowClassName ? getRowClassName(row) : undefined;
@@ -560,7 +571,7 @@ export function DittoTable<T>({
 														rowRefs.current.delete(key);
 													}
 												}}
-												tabIndex={isSelected ? 0 : -1}
+												tabIndex={isRovingFocus ? 0 : -1}
 												data-testid="ditto-table-row"
 												data-row-key={key}
 												data-selected={isSelected ? "true" : undefined}

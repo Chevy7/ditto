@@ -1215,4 +1215,36 @@ describe("ChartCockpit 导出", () => {
 		expect(String(fillText.mock.calls[0]![0])).toContain("105.00");
 		primitive.detached();
 	});
+
+	it("projects each dual-axis RightEndLabelItem through its own priceToCoordinate handler", () => {
+		const rightScale = vi.fn(() => 40);
+		const leftScale = vi.fn(() => 140);
+		const primitive = new RightEndLabels({
+			items: [
+				{
+					id: "ic",
+					label: "Rank IC",
+					value: 0.05,
+					valueText: "+0.050",
+					color: "#3b82f6",
+					priceToCoordinate: rightScale,
+				},
+				{
+					id: "ir",
+					label: "Rolling IR",
+					value: 1.8,
+					valueText: "+1.80",
+					color: "#f59e0b",
+					priceToCoordinate: leftScale,
+				},
+			],
+			priceToCoordinate: () => 0,
+			backgroundColor: "#111",
+			borderColor: "#333",
+			textColor: "#eee",
+		});
+		primitive.updateAllViews();
+		expect(rightScale).toHaveBeenCalledWith(0.05);
+		expect(leftScale).toHaveBeenCalledWith(1.8);
+	});
 });

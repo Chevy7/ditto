@@ -839,4 +839,43 @@ describe("Batch 2B backtest API controls (costConfig, cancel, poll, trades-by-da
 		expect(rich.tearsheetAnalytics?.topDrawdowns[0]?.recoveryDate).toBeNull();
 		expect(rich.tearsheetAnalytics?.capacityCurve).toEqual([]);
 	});
+
+	it("paginates fetchBacktestTradesByDate across multiple pages without truncating >200 fills", async () => {
+		const makeRow = (idx: number) => ({
+			trade_date: "2024-11-09",
+			instrument_id: idx + 1,
+			symbol: `000${String(idx + 1).padStart(3, "0")}.SZ`,
+			direction: "buy",
+			entry_date: "2024-11-09",
+			exit_date: "2024-11-09",
+			entry_price: 10,
+			exit_price: 10,
+			quantity: 100,
+			pnl: 0,
+			commission: 5,
+			stamp_duty: 0,
+			transfer_fee: 0,
+			slippage: 0,
+			total_fee: 5,
+		});
+		const calls: string[] = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn<typeof fetch>(async (input) => {
+				const url = input instanceof Request ? input.url : String(input);
+				calls.push(url);
+				const parsed = new URL(url, "http://ditto.local");
+				const offset = Number(parsed.searchParams.get("offset") ?? 0);
+				const count = offset === 0 ? 200 : 50;
+				return Response.json({
+					data: Array.from({ length: count }, (_, i) => makeRow(offset + i)),
+					pagination: { total: 250, offset, limit: 200 },
+				});
+			}),
+		);
+		const all = await fetchBacktestTradesByDate("run-big-day", "2024-11-09");
+		expect(all).toHaveLength(250);
+		expect(calls).toHaveLength(2);
+		expect(calls[1]).toContain("offset=200");
+	});
 });

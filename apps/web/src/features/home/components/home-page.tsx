@@ -9,10 +9,11 @@ import { StatusBar, useUIPreferences } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
+import type { RecentResearchSnapshot } from "@/lib/recent-research";
 import type { HomeAccountOption, WatchlistAlertResponse } from "../api/today-summary";
 import { useTodaySummary } from "../hooks";
 import { TodayAccountSection } from "./today-account-section";
-import { type RecentResearchSnapshot, TodayContinueRail } from "./today-continue-rail";
+import { TodayContinueRail } from "./today-continue-rail";
 import { TodayMacroStrip } from "./today-macro-strip";
 
 export interface TodayQuickChartTarget {

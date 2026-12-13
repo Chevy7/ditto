@@ -1,8 +1,9 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClockStore } from "@/features/shell";
-import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
+import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { type FactorLabSubTab, saveRecentResearchSnapshot } from "@/lib/recent-research";
+import type { FactorCatalogItem } from "../api/factor-catalog";
 import {
 	type AssetClassParam,
 	type CombineMethodParam,
@@ -23,18 +24,18 @@ import {
 	useFactorPresets,
 	useFactorSchemaDictionary,
 } from "../hooks/use-factor-lab";
-import {
-	type DslErrorLocation,
-	loadScratchpadHistory,
-	parseDslErrorLocation,
-	pushScratchpadEntry,
-	type ScratchpadEntry,
-	saveStrategyBlock2Draft,
-} from "./dsl-helpers";
+import { useUniverseMembers } from "../hooks/use-universes";
+import { type DslErrorLocation, parseDslErrorLocation } from "./dsl-syntax";
 import { FactorDslEditor } from "./factor-dsl-editor";
 import { FactorCatalogDrawer, FactorUniverseDrawer } from "./factor-lab-drawers";
 import { FactorMaskPreprocessBar } from "./factor-mask-preprocess-bar";
 import { FactorQuadrantDiagnostics, type FactorQuickChartSelection } from "./factor-quadrant-diagnostics";
+import {
+	loadScratchpadHistory,
+	pushScratchpadEntry,
+	type ScratchpadEntry,
+	saveStrategyBlock2Draft,
+} from "./scratchpad-storage";
 
 export interface FactorLabPageProps {
 	readonly initialFactor?: string;
@@ -47,9 +48,23 @@ const DEFAULT_EXPRESSION = "ret = eq.close / ts_delay(eq.close, 20) - 1; cs_rank
 
 function defaultDateRange(asOfDate: string | null): { readonly start: string; readonly end: string } {
 	const end = asOfDate && isValidIsoCalendarDate(asOfDate) ? asOfDate : new Date().toISOString().slice(0, 10);
-	const year = Number(end.slice(0, 4));
-	const start = Number.isFinite(year) ? `${year - 3}${end.slice(4)}` : "2022-01-01";
+	const start = isValidIsoCalendarDate(end) ? dateYearsBefore(end, 3) : "2022-01-01";
 	return { start, end };
+}
+
+function clampDateWindow(
+	startDate: string,
+	endDate: string,
+	clockCutoff: string | null,
+): { readonly start: string; readonly end: string } {
+	const clampedEnd = clockCutoff && endDate > clockCutoff ? clockCutoff : endDate;
+	const clampedStart =
+		startDate > clampedEnd
+			? isValidIsoCalendarDate(clampedEnd)
+				? dateYearsBefore(clampedEnd, 1)
+				: clampedEnd
+			: startDate;
+	return { start: clampedStart, end: clampedEnd };
 }
 
 export function FactorLabPage({
@@ -74,7 +89,6 @@ export function FactorLabPage({
 	const [preprocess, setPreprocess] = useState<FactorPreprocessConfig>(DEFAULT_FACTOR_PREPROCESS);
 
 	const [selectedUniverse, setSelectedUniverse] = useState<UniverseDefinition | null>(null);
-	const [universeMemberIds, setUniverseMemberIds] = useState<readonly number[]>([]);
 	const [universeDrawerOpen, setUniverseDrawerOpen] = useState(false);
 	const [catalogDrawerOpen, setCatalogDrawerOpen] = useState(false);
 	const [bottomTab, setBottomTab] = useState<FactorLabSubTab>(initialTab);
@@ -82,8 +96,23 @@ export function FactorLabPage({
 	const [evalResult, setEvalResult] = useState<FactorEvaluateResult | null>(null);
 	const [errorLocation, setErrorLocation] = useState<DslErrorLocation | null>(null);
 	const [correlationResult, setCorrelationResult] = useState<FactorCorrelationResult | null>(null);
+	const [correlationError, setCorrelationError] = useState<string | null>(null);
 	const [combineResult, setCombineResult] = useState<FactorCombineResult | null>(null);
+	const [combineError, setCombineError] = useState<string | null>(null);
 	const [scratchpad, setScratchpad] = useState<readonly ScratchpadEntry[]>(() => loadScratchpadHistory());
+
+	const effectiveWindow = useMemo(
+		() => clampDateWindow(startDate, endDate, effectiveClockCutoff),
+		[effectiveClockCutoff, endDate, startDate],
+	);
+	const universeMembersQuery = useUniverseMembers(
+		selectedUniverse?.universeId ?? "",
+		effectiveClockCutoff ?? effectiveWindow.end,
+	);
+	const universeMemberIds = useMemo(
+		() => (selectedUniverse && universeMembersQuery.data ? universeMembersQuery.data.map((m) => m.instrumentId) : []),
+		[selectedUniverse, universeMembersQuery.data],
+	);
 
 	const dictionaryQuery = useFactorSchemaDictionary();
 	const presetsQuery = useFactorPresets();
@@ -92,14 +121,53 @@ export function FactorLabPage({
 	const combineMutation = useFactorCombineMutation();
 
 	const abortRef = useRef<AbortController | null>(null);
+	const corrAbortRef = useRef<AbortController | null>(null);
+	const combineAbortRef = useRef<AbortController | null>(null);
 	const presetAppliedRef = useRef(false);
 
-	// Clamp endDate whenever QueryClock enters historical mode
+	// Clamp BOTH endDate and startDate whenever QueryClock enters historical mode earlier than current window
 	useEffect(() => {
-		if (effectiveClockCutoff && endDate > effectiveClockCutoff) {
+		if (!effectiveClockCutoff) return;
+		if (endDate > effectiveClockCutoff) {
 			setEndDate(effectiveClockCutoff);
 		}
-	}, [effectiveClockCutoff, endDate]);
+		if (startDate > effectiveClockCutoff) {
+			setStartDate(dateYearsBefore(effectiveClockCutoff, 1));
+		}
+	}, [effectiveClockCutoff, endDate, startDate]);
+
+	const resolveUniverseConstraint = useCallback((): {
+		readonly blockedReason: string | null;
+		readonly instrumentIds: readonly number[] | null;
+	} => {
+		if (!selectedUniverse) return { blockedReason: null, instrumentIds: null };
+		if (universeMembersQuery.isLoading) {
+			return {
+				blockedReason: `正在按 PIT 截止日 ${effectiveClockCutoff ?? effectiveWindow.end} 解析资产池「${selectedUniverse.name}」成员，请稍候重试。`,
+				instrumentIds: null,
+			};
+		}
+		if (universeMembersQuery.isError) {
+			return {
+				blockedReason: `资产池「${selectedUniverse.name}」成员读取失败，已 fail-closed 拦截全市场评估。`,
+				instrumentIds: null,
+			};
+		}
+		if (universeMemberIds.length === 0) {
+			return {
+				blockedReason: `资产池「${selectedUniverse.name}」在截止日 ${effectiveClockCutoff ?? effectiveWindow.end} 无有效成员（0 只），已 fail-closed 拦截全市场评估。`,
+				instrumentIds: null,
+			};
+		}
+		return { blockedReason: null, instrumentIds: universeMemberIds };
+	}, [
+		effectiveClockCutoff,
+		effectiveWindow.end,
+		selectedUniverse,
+		universeMemberIds,
+		universeMembersQuery.isError,
+		universeMembersQuery.isLoading,
+	]);
 
 	const runEvaluation = useCallback(
 		(override?: {
@@ -112,24 +180,34 @@ export function FactorLabPage({
 				setErrorLocation({ line: 1, column: 1, message: "请输入因子表达式后再运行评估。", lineText: "" });
 				return;
 			}
+			const universeCheck = resolveUniverseConstraint();
+			if (universeCheck.blockedReason) {
+				setErrorLocation({
+					line: 1,
+					column: 1,
+					message: universeCheck.blockedReason,
+					lineText: expr.split("\n")[0] ?? "",
+				});
+				return;
+			}
 			abortRef.current?.abort();
 			const controller = new AbortController();
 			abortRef.current = controller;
 			setErrorLocation(null);
 			const nextAsset = override?.assetClass ?? assetClass;
 			const nextHorizon = override?.holdingPeriod ?? holdingPeriod;
-			const clampedEnd = effectiveClockCutoff && endDate > effectiveClockCutoff ? effectiveClockCutoff : endDate;
+			const { start: clampedStart, end: clampedEnd } = clampDateWindow(startDate, endDate, effectiveClockCutoff);
 
 			evaluateMutation.mutate(
 				{
 					input: {
 						expression: expr,
-						startDate,
+						startDate: clampedStart,
 						endDate: clampedEnd,
 						asOfDate: effectiveClockCutoff,
 						assetClass: nextAsset,
 						holdingPeriod: nextHorizon,
-						instrumentIds: universeMemberIds.length > 0 ? universeMemberIds : null,
+						instrumentIds: universeCheck.instrumentIds,
 						mask,
 						preprocess,
 					},
@@ -137,6 +215,7 @@ export function FactorLabPage({
 				},
 				{
 					onSuccess: (res) => {
+						if (abortRef.current !== controller) return;
 						setEvalResult(res);
 						setErrorLocation(null);
 						const entry: ScratchpadEntry = {
@@ -156,7 +235,7 @@ export function FactorLabPage({
 							title: `因子评估：${res.expression.slice(0, 32)}`,
 							kind: "factor",
 							href: `/research/factors?tab=${bottomTab}`,
-							dateRange: `${startDate} → ${clampedEnd}`,
+							dateRange: `${clampedStart} → ${clampedEnd}`,
 							pinnedDate: res.latestDate,
 							baselineLabel: "扣费净超额",
 							variantLabel: "纯多头超额",
@@ -166,6 +245,7 @@ export function FactorLabPage({
 						});
 					},
 					onError: (err) => {
+						if (abortRef.current !== controller) return;
 						if (err instanceof DOMException && err.name === "AbortError") return;
 						setErrorLocation(parseDslErrorLocation(err, expr));
 					},
@@ -182,8 +262,8 @@ export function FactorLabPage({
 			holdingPeriod,
 			mask,
 			preprocess,
+			resolveUniverseConstraint,
 			startDate,
-			universeMemberIds,
 		],
 	);
 
@@ -198,8 +278,16 @@ export function FactorLabPage({
 		setHoldingPeriod(matched.holdingPeriod);
 	}, [initialPreset, presetsQuery.data]);
 
-	useEffect(() => () => abortRef.current?.abort(), []);
+	useEffect(
+		() => () => {
+			abortRef.current?.abort();
+			corrAbortRef.current?.abort();
+			combineAbortRef.current?.abort();
+		},
+		[],
+	);
 
+	// Strictly filter correlation/combiner candidates to active assetClass so etf.* never collides with stock panels
 	const candidateFactors = useMemo(() => {
 		const seen = new Map<string, { readonly name: string; readonly expression: string }>();
 		const currentExpr = expression.trim();
@@ -207,60 +295,114 @@ export function FactorLabPage({
 			seen.set("current_factor", { name: "current_factor", expression: currentExpr });
 		}
 		for (const preset of presetsQuery.data ?? []) {
+			if (preset.assetClass !== assetClass) continue;
 			if (!seen.has(preset.presetId)) {
 				seen.set(preset.presetId, { name: preset.presetId, expression: preset.expression });
 			}
 		}
-		for (const item of scratchpad.slice(0, 4)) {
+		for (const item of scratchpad) {
+			if (item.assetClass !== assetClass) continue;
 			const key = `draft_${item.id.slice(-4)}`;
 			if (!seen.has(key) && item.expression !== currentExpr) {
 				seen.set(key, { name: key, expression: item.expression });
 			}
+			if (seen.size >= 8) break;
 		}
 		return [...seen.values()].slice(0, 8);
-	}, [expression, presetsQuery.data, scratchpad]);
+	}, [assetClass, expression, presetsQuery.data, scratchpad]);
 
 	const handleRunCorrelation = useCallback(
 		(factors: readonly { readonly name: string; readonly expression: string }[]) => {
-			const clampedEnd = effectiveClockCutoff && endDate > effectiveClockCutoff ? effectiveClockCutoff : endDate;
+			const universeCheck = resolveUniverseConstraint();
+			if (universeCheck.blockedReason) {
+				setCorrelationError(universeCheck.blockedReason);
+				return;
+			}
+			corrAbortRef.current?.abort();
+			const controller = new AbortController();
+			corrAbortRef.current = controller;
+			setCorrelationError(null);
+			const { start: clampedStart, end: clampedEnd } = clampDateWindow(startDate, endDate, effectiveClockCutoff);
 			correlationMutation.mutate(
 				{
 					input: {
 						factors,
-						startDate,
+						startDate: clampedStart,
 						endDate: clampedEnd,
 						asOfDate: effectiveClockCutoff,
 						assetClass,
-						instrumentIds: universeMemberIds.length > 0 ? universeMemberIds : null,
+						instrumentIds: universeCheck.instrumentIds,
 						mask,
 						preprocess,
 					},
+					signal: controller.signal,
 				},
-				{ onSuccess: (res) => setCorrelationResult(res) },
+				{
+					onSuccess: (res) => {
+						if (corrAbortRef.current !== controller) return;
+						setCorrelationResult(res);
+						setCorrelationError(null);
+					},
+					onError: (err) => {
+						if (corrAbortRef.current !== controller) return;
+						if (err instanceof DOMException && err.name === "AbortError") return;
+						setCorrelationError(err instanceof Error ? err.message : String(err));
+					},
+				},
 			);
 		},
-		[assetClass, correlationMutation, effectiveClockCutoff, endDate, mask, preprocess, startDate, universeMemberIds],
+		[
+			assetClass,
+			correlationMutation,
+			effectiveClockCutoff,
+			endDate,
+			mask,
+			preprocess,
+			resolveUniverseConstraint,
+			startDate,
+		],
 	);
 
 	const handleRunCombine = useCallback(
 		(factors: readonly { readonly name: string; readonly expression: string }[], method: CombineMethodParam) => {
-			const clampedEnd = effectiveClockCutoff && endDate > effectiveClockCutoff ? effectiveClockCutoff : endDate;
+			const universeCheck = resolveUniverseConstraint();
+			if (universeCheck.blockedReason) {
+				setCombineError(universeCheck.blockedReason);
+				return;
+			}
+			combineAbortRef.current?.abort();
+			const controller = new AbortController();
+			combineAbortRef.current = controller;
+			setCombineError(null);
+			const { start: clampedStart, end: clampedEnd } = clampDateWindow(startDate, endDate, effectiveClockCutoff);
 			combineMutation.mutate(
 				{
 					input: {
 						factors,
-						startDate,
+						startDate: clampedStart,
 						endDate: clampedEnd,
 						asOfDate: effectiveClockCutoff,
 						method,
 						assetClass,
 						holdingPeriod,
-						instrumentIds: universeMemberIds.length > 0 ? universeMemberIds : null,
+						instrumentIds: universeCheck.instrumentIds,
 						mask,
 						preprocess,
 					},
+					signal: controller.signal,
 				},
-				{ onSuccess: (res) => setCombineResult(res) },
+				{
+					onSuccess: (res) => {
+						if (combineAbortRef.current !== controller) return;
+						setCombineResult(res);
+						setCombineError(null);
+					},
+					onError: (err) => {
+						if (combineAbortRef.current !== controller) return;
+						if (err instanceof DOMException && err.name === "AbortError") return;
+						setCombineError(err instanceof Error ? err.message : String(err));
+					},
+				},
 			);
 		},
 		[
@@ -271,8 +413,8 @@ export function FactorLabPage({
 			holdingPeriod,
 			mask,
 			preprocess,
+			resolveUniverseConstraint,
 			startDate,
-			universeMemberIds,
 		],
 	);
 
@@ -325,7 +467,7 @@ export function FactorLabPage({
 				dictionary={dictionaryQuery.data}
 				activeUniverseLabel={
 					selectedUniverse
-						? `${selectedUniverse.name}${universeMemberIds.length > 0 ? ` (${universeMemberIds.length})` : ""}`
+						? `${selectedUniverse.name} (${universeMembersQuery.isLoading ? "…" : universeMemberIds.length})`
 						: null
 				}
 				evaluating={evaluateMutation.isPending}
@@ -369,9 +511,11 @@ export function FactorLabPage({
 					candidateFactors={candidateFactors}
 					correlationResult={correlationResult}
 					correlationPending={correlationMutation.isPending}
+					correlationError={correlationError}
 					onRunCorrelation={handleRunCorrelation}
 					combineResult={combineResult}
 					combinePending={combineMutation.isPending}
+					combineError={combineError}
 					onRunCombine={handleRunCombine}
 					onSendBlock2Draft={handleSendBlock2Draft}
 					{...(onOpenQuickChart ? { onOpenQuickChart } : {})}
@@ -395,19 +539,38 @@ export function FactorLabPage({
 				open={universeDrawerOpen}
 				onOpenChange={setUniverseDrawerOpen}
 				selectedUniverseId={selectedUniverse?.universeId ?? null}
-				asOfDate={effectiveClockCutoff ?? endDate}
-				onSelectUniverse={(universe, members) => {
+				asOfDate={effectiveClockCutoff ?? effectiveWindow.end}
+				onSelectUniverse={(universe) => {
 					setSelectedUniverse(universe);
-					setUniverseMemberIds(members);
 				}}
 			/>
 
 			<FactorCatalogDrawer
 				open={catalogDrawerOpen}
 				onOpenChange={setCatalogDrawerOpen}
-				onDeriveFactor={(factorId) => {
-					const derived = `cs_rank(${factorId})`;
-					setExpression(derived);
+				onDeriveFactor={(item: FactorCatalogItem) => {
+					if (item.expression) {
+						setExpression(item.expression);
+						if (item.lanes.includes("etf") && !item.lanes.includes("stock")) {
+							setAssetClass("etf");
+						}
+						setErrorLocation(null);
+						return;
+					}
+					const matchedPreset = (presetsQuery.data ?? []).find((p) => p.presetId === item.factorId);
+					if (matchedPreset) {
+						setExpression(matchedPreset.expression);
+						setAssetClass(matchedPreset.assetClass);
+						setHoldingPeriod(matchedPreset.holdingPeriod);
+						setErrorLocation(null);
+						return;
+					}
+					setErrorLocation({
+						line: 1,
+						column: 1,
+						message: `因子 ${item.factorId} 未声明跨表 DSL 表达式；请在左侧字典选择 eq.*/etf.*/fin.*/macro.* 字段编写表达式。`,
+						lineText: expression.split("\n")[0] ?? "",
+					});
 				}}
 			/>
 		</div>

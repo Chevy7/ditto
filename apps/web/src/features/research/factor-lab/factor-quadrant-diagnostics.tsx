@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChartCockpit, type CockpitSeriesSpec } from "@/components/chart";
 import {
 	CorrelationMatrixGrid,
@@ -17,7 +17,7 @@ import type {
 	FactorEvaluateResult,
 	StrategyBlock2Draft,
 } from "../api/factor-lab";
-import type { ScratchpadEntry } from "./dsl-helpers";
+import type { ScratchpadEntry } from "./scratchpad-storage";
 
 export interface FactorQuickChartSelection {
 	readonly instrumentId: number;
@@ -42,9 +42,11 @@ export interface FactorQuadrantDiagnosticsProps {
 	readonly candidateFactors: readonly { readonly name: string; readonly expression: string }[];
 	readonly correlationResult: FactorCorrelationResult | null;
 	readonly correlationPending: boolean;
+	readonly correlationError?: string | null;
 	readonly onRunCorrelation: (factors: readonly { readonly name: string; readonly expression: string }[]) => void;
 	readonly combineResult: FactorCombineResult | null;
 	readonly combinePending: boolean;
+	readonly combineError?: string | null;
 	readonly onRunCombine: (
 		factors: readonly { readonly name: string; readonly expression: string }[],
 		method: CombineMethodParam,
@@ -89,9 +91,11 @@ export function FactorQuadrantDiagnostics({
 	candidateFactors,
 	correlationResult,
 	correlationPending,
+	correlationError = null,
 	onRunCorrelation,
 	combineResult,
 	combinePending,
+	combineError = null,
 	onRunCombine,
 	onSendBlock2Draft,
 	onOpenQuickChart,
@@ -103,7 +107,21 @@ export function FactorQuadrantDiagnostics({
 	const [selectedFactorNames, setSelectedFactorNames] = useState<readonly string[]>(() =>
 		candidateFactors.slice(0, 3).map((item) => item.name),
 	);
+	const userCustomizedFactorsRef = useRef(false);
 	const [block2SentNotice, setBlock2SentNotice] = useState(false);
+
+	// Keep selected factors synced when candidate pool changes (e.g., async preset load or asset-class switch)
+	// without inverting manual user toggles.
+	useEffect(() => {
+		const validNames = new Set(candidateFactors.map((item) => item.name));
+		setSelectedFactorNames((prev) => {
+			const kept = prev.filter((name) => validNames.has(name));
+			if (!userCustomizedFactorsRef.current && kept.length < 2) {
+				return candidateFactors.slice(0, 3).map((item) => item.name);
+			}
+			return kept;
+		});
+	}, [candidateFactors]);
 
 	// Quadrant ①: IC / Rolling IR dual-axis series + Monthly IC StatHeatmapGrid
 	const icChartSeries = useMemo<readonly CockpitSeriesSpec[]>(() => {
@@ -199,17 +217,16 @@ export function FactorQuadrantDiagnostics({
 		return { rowLabels, cells };
 	}, [result.regimeIc]);
 
-	// Active factors selected for Correlation / Combiner
+	// Active factors selected for Correlation / Combiner (strictly reflects user's selectedFactorNames)
 	const effectiveFactors = useMemo(() => {
 		const byName = new Map(candidateFactors.map((f) => [f.name, f]));
-		const chosen = selectedFactorNames
+		return selectedFactorNames
 			.map((name) => byName.get(name))
 			.filter((f): f is { name: string; expression: string } => Boolean(f));
-		if (chosen.length >= 2) return chosen;
-		return candidateFactors.slice(0, Math.min(6, candidateFactors.length));
 	}, [candidateFactors, selectedFactorNames]);
 
 	const toggleCandidateFactor = (name: string) => {
+		userCustomizedFactorsRef.current = true;
 		setSelectedFactorNames((prev) => {
 			if (prev.includes(name)) return prev.filter((item) => item !== name);
 			if (prev.length >= 6) return prev;
@@ -643,6 +660,15 @@ export function FactorQuadrantDiagnostics({
 						{correlationPending ? "计算相关性中…" : "计算 Spearman 相关性矩阵"}
 					</Button>
 				</div>
+				{correlationError && (
+					<p
+						role="alert"
+						data-testid="factor-correlation-error"
+						className="mb-2 rounded-(--radius-xs) border border-(--color-risk-critical-fg) bg-(--color-surface-0) px-2.5 py-1.5 text-xs text-(--color-risk-critical-fg)"
+					>
+						相关性计算失败：{correlationError}
+					</p>
+				)}
 				{correlationResult ? (
 					<CorrelationMatrixGrid
 						factorNames={correlationResult.factorNames}
@@ -844,7 +870,7 @@ export function FactorQuadrantDiagnostics({
 
 							<div className="flex flex-wrap gap-1.5 text-xs">
 								{candidateFactors.map((factor) => {
-									const selected = effectiveFactors.some((item) => item.name === factor.name);
+									const selected = selectedFactorNames.includes(factor.name);
 									return (
 										<button
 											key={factor.name}
@@ -864,6 +890,20 @@ export function FactorQuadrantDiagnostics({
 									);
 								})}
 							</div>
+							{effectiveFactors.length < 2 && (
+								<p className="text-xs text-(--color-foreground-secondary)">
+									至少勾选 2 个同赛道因子方可计算相关性或合成。
+								</p>
+							)}
+							{combineError && (
+								<p
+									role="alert"
+									data-testid="factor-combine-error"
+									className="rounded-(--radius-xs) border border-(--color-risk-critical-fg) bg-(--color-surface-0) px-2.5 py-1.5 text-xs text-(--color-risk-critical-fg)"
+								>
+									多因子合成失败：{combineError}
+								</p>
+							)}
 
 							{combineResult && (
 								<div className="space-y-3" data-testid="factor-combine-result">

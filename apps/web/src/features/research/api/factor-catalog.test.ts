@@ -8,6 +8,7 @@ describe("factor-catalog API adapter", () => {
 		const full = mapFactorCatalogItem({
 			factor_id: "mom_20d",
 			resolved_payload: {
+				expression: "eq.close / ts_delay(eq.close, 20) - 1",
 				lanes: ["stock", "etf", "", 42],
 				lookback: { value: 20, unit: "days" },
 				pit_requirement: "POST_CLOSE",
@@ -25,6 +26,7 @@ describe("factor-catalog API adapter", () => {
 		} as never);
 		expect(full).toEqual({
 			factorId: "mom_20d",
+			expression: "eq.close / ts_delay(eq.close, 20) - 1",
 			lanes: ["stock", "etf"],
 			lookback: "20 days",
 			pitRequirement: "POST_CLOSE",
@@ -51,6 +53,7 @@ describe("factor-catalog API adapter", () => {
 		} as never);
 		expect(minimal).toEqual({
 			factorId: "empty_factor",
+			expression: null,
 			lanes: [],
 			lookback: "—",
 			pitRequirement: "unspecified",

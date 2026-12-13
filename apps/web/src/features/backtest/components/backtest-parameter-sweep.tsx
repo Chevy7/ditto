@@ -1,24 +1,38 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MacroMiniChart, StageProgressBar, StatHeatmapGrid } from "@/components/data";
+import {
+	DittoTable,
+	type DittoTableColumn,
+	MacroMiniChart,
+	StageProgressBar,
+	StatHeatmapGrid,
+} from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
-import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
+import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import {
+	type CapacityCurveResult,
+	computeCapacityCurve,
 	fetchClassicBacktestRecipes,
 	type ParameterSweepCell,
 	type ParameterSweepResult,
 	runParameterSweep,
+	runWalkForward,
+	type WalkForwardFold,
+	type WalkForwardResult,
 } from "../api/dual-speed";
+import type { CapacityCurvePoint } from "../types";
 
 export interface BacktestParameterSweepProps {
 	readonly defaultStrategyFamily?: string;
 }
 
-function parseNumberList(raw: string, fallback: readonly number[]): number[] {
+export function parseNumberList(raw: string, fallback: readonly number[]): number[] {
 	const parsed = raw
 		.split(/[,\s]+/u)
-		.map((s) => Number(s.trim()))
+		.map((s) => s.trim())
+		.filter((s) => s.length > 0)
+		.map((s) => Number(s))
 		.filter((n) => Number.isFinite(n));
 	return parsed.length > 0 ? parsed : [...fallback];
 }
@@ -44,15 +58,45 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 	const [paramYName, setParamYName] = useState("top_k");
 	const [paramYRaw, setParamYRaw] = useState("2, 3, 4, 5, 6");
 	const [startDate, setStartDate] = useState("2021-01-01");
-	const [endDate, setEndDate] = useState(effectiveAsOf ?? "2024-12-31");
+	const [endDate, setEndDate] = useState(effectiveAsOf ?? new Date().toISOString().slice(0, 10));
 	const [strategyFamily, setStrategyFamily] = useState(defaultStrategyFamily);
 
 	const [result, setResult] = useState<ParameterSweepResult | null>(null);
 	const [selectedCoord, setSelectedCoord] = useState<{ readonly row: number; readonly col: number } | null>(null);
 	const [errorText, setErrorText] = useState<string | null>(null);
+	const [walkForwardResult, setWalkForwardResult] = useState<WalkForwardResult | null>(null);
+	const [walkForwardError, setWalkForwardError] = useState<string | null>(null);
+	const [capacityResult, setCapacityResult] = useState<CapacityCurveResult | null>(null);
+	const [capacityError, setCapacityError] = useState<string | null>(null);
 	const abortRef = useRef<AbortController | null>(null);
+	const wfAbortRef = useRef<AbortController | null>(null);
+	const capAbortRef = useRef<AbortController | null>(null);
 
-	useEffect(() => () => abortRef.current?.abort(), []);
+	useEffect(() => {
+		if (!effectiveAsOf) return;
+		if (endDate > effectiveAsOf) setEndDate(effectiveAsOf);
+		if (startDate > effectiveAsOf) setStartDate(dateYearsBefore(effectiveAsOf, 1));
+	}, [effectiveAsOf, endDate, startDate]);
+
+	useEffect(
+		() => () => {
+			abortRef.current?.abort();
+			wfAbortRef.current?.abort();
+			capAbortRef.current?.abort();
+		},
+		[],
+	);
+
+	const resolveClampedWindow = () => {
+		const clampedEnd = effectiveAsOf && endDate > effectiveAsOf ? effectiveAsOf : endDate;
+		const clampedStart =
+			startDate > clampedEnd
+				? isValidIsoCalendarDate(clampedEnd)
+					? dateYearsBefore(clampedEnd, 1)
+					: clampedEnd
+				: startDate;
+		return { startDate: clampedStart, endDate: clampedEnd };
+	};
 
 	const sweepMutation = useMutation({
 		mutationFn: async () => {
@@ -60,12 +104,12 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 			const controller = new AbortController();
 			abortRef.current = controller;
 			setErrorText(null);
-			const clampedEnd = effectiveAsOf && endDate > effectiveAsOf ? effectiveAsOf : endDate;
-			return runParameterSweep(
+			const win = resolveClampedWindow();
+			const data = await runParameterSweep(
 				{
 					expressionTemplate: expressionTemplate.trim(),
-					startDate,
-					endDate: clampedEnd,
+					startDate: win.startDate,
+					endDate: win.endDate,
 					asOfDate: effectiveAsOf,
 					paramXName: paramXName.trim() || "win",
 					paramXValues: parseNumberList(paramXRaw, [10, 15, 20, 30, 60]),
@@ -79,8 +123,10 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 				},
 				controller.signal,
 			);
+			return { controller, data };
 		},
-		onSuccess: (data) => {
+		onSuccess: ({ controller, data }) => {
+			if (abortRef.current !== controller) return;
 			setResult(data);
 			if (data.bestXIndex !== null && data.bestYIndex !== null) {
 				setSelectedCoord({ row: data.bestXIndex, col: data.bestYIndex });
@@ -91,6 +137,79 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 		onError: (err) => {
 			if (err instanceof DOMException && err.name === "AbortError") return;
 			setErrorText(err instanceof Error ? err.message : String(err));
+		},
+	});
+
+	const walkForwardMutation = useMutation({
+		mutationFn: async () => {
+			wfAbortRef.current?.abort();
+			const controller = new AbortController();
+			wfAbortRef.current = controller;
+			setWalkForwardError(null);
+			const win = resolveClampedWindow();
+			const data = await runWalkForward(
+				{
+					expressionTemplate: expressionTemplate.trim(),
+					startDate: win.startDate,
+					endDate: win.endDate,
+					asOfDate: effectiveAsOf,
+					paramName: paramXName.trim() || "win",
+					paramValues: parseNumberList(paramXRaw, [10, 15, 20, 30, 60]),
+					assetClass,
+					strategyFamily: strategyFamily.trim() || defaultStrategyFamily,
+					rebalanceFreq,
+					priceMode,
+					topK: 3,
+				},
+				controller.signal,
+			);
+			return { controller, data };
+		},
+		onSuccess: ({ controller, data }) => {
+			if (wfAbortRef.current !== controller) return;
+			setWalkForwardResult(data);
+		},
+		onError: (err) => {
+			if (err instanceof DOMException && err.name === "AbortError") return;
+			setWalkForwardError(err instanceof Error ? err.message : String(err));
+		},
+	});
+
+	const capacityMutation = useMutation({
+		mutationFn: async () => {
+			capAbortRef.current?.abort();
+			const controller = new AbortController();
+			capAbortRef.current = controller;
+			setCapacityError(null);
+			const win = resolveClampedWindow();
+			const xValues = parseNumberList(paramXRaw, [20]);
+			const representativeX = activeCell?.paramX ?? xValues[0] ?? 20;
+			const concreteExpr = expressionTemplate
+				.trim()
+				.replaceAll(`{${paramXName.trim() || "win"}}`, String(representativeX));
+			const data = await computeCapacityCurve(
+				{
+					expression: concreteExpr,
+					startDate: win.startDate,
+					endDate: win.endDate,
+					asOfDate: effectiveAsOf,
+					assetClass,
+					rebalanceFreq,
+					priceMode,
+					topK: Number(activeCell?.paramY ?? 3) || 3,
+					capitalLevels: [500_000, 5_000_000, 20_000_000],
+				},
+				controller.signal,
+			);
+			return { controller, data };
+		},
+		onSuccess: ({ controller, data }) => {
+			if (capAbortRef.current !== controller) return;
+			setCapacityResult(data);
+		},
+		onError: (err) => {
+			if (err instanceof DOMException && err.name === "AbortError") return;
+			setCapacityError(err instanceof Error ? err.message : String(err));
 		},
 	});
 
@@ -112,7 +231,8 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 		return result.paramXValues.map((xVal, rowIdx) =>
 			result.paramYValues.map((yVal, colIdx) => {
 				const cell = cellMap.get(`${rowIdx}:${colIdx}`);
-				const sharpe = cell?.sharpe ?? result.sharpeGrid[rowIdx]?.[colIdx] ?? null;
+				// Backend builds sharpe_grid as grid_rows[y_index][x_index]
+				const sharpe = cell?.sharpe ?? result.sharpeGrid[colIdx]?.[rowIdx] ?? null;
 				const isBest = result.bestXIndex === rowIdx && result.bestYIndex === colIdx;
 				return {
 					value: sharpe,
@@ -144,7 +264,27 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 							判别参数高原 vs 孤峰；网格试验自动计入策略族试验计数，驱动 DSR 与 CSCV PBO 防过拟合检验。
 						</p>
 					</div>
-					<div className="flex items-center gap-2">
+					<div className="flex flex-wrap items-center gap-2">
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							disabled={walkForwardMutation.isPending}
+							data-testid="sweep-walk-forward-btn"
+							onClick={() => walkForwardMutation.mutate()}
+						>
+							{walkForwardMutation.isPending ? "Walk-Forward 检验中…" : "Walk-Forward OOS 检验"}
+						</Button>
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							disabled={capacityMutation.isPending}
+							data-testid="sweep-capacity-btn"
+							onClick={() => capacityMutation.mutate()}
+						>
+							{capacityMutation.isPending ? "测算容量中…" : "资金容量曲线 (50万–2000万)"}
+						</Button>
 						{sweepMutation.isPending ? (
 							<Button
 								type="button"
@@ -326,7 +466,7 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 									data-testid="sweep-pbo-badge"
 									className={`rounded-(--radius-xs) border px-1.5 py-0.5 font-data text-xs tabular-nums ${
 										result.pbo.pbo <= 0.25
-											? "border-(--color-system-healthy) text-(--color-system-healthy)"
+											? "border-(--color-risk-normal) text-(--color-risk-normal)"
 											: result.pbo.pbo <= 0.5
 												? "border-(--color-risk-warning) text-(--color-risk-warning-fg)"
 												: "border-(--color-risk-critical-fg) text-(--color-risk-critical-fg)"
@@ -402,6 +542,143 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 						)}
 					</aside>
 				</div>
+			)}
+
+			{walkForwardError && (
+				<p
+					role="alert"
+					data-testid="sweep-walk-forward-error"
+					className="rounded-(--radius-sm) border border-(--color-risk-critical-fg) p-3 text-xs text-(--color-risk-critical-fg)"
+				>
+					Walk-Forward OOS 检验失败：{walkForwardError}
+				</p>
+			)}
+			{walkForwardResult && (
+				<section
+					data-testid="sweep-walk-forward-result"
+					className="space-y-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+				>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<h4 className="font-semibold text-(--color-foreground)">Walk-Forward 样本外（OOS）切分验证</h4>
+						<span className="font-data text-(--color-foreground-secondary) tabular-nums">
+							OOS 均值 Sharpe {walkForwardResult.oosSharpeMean.toFixed(2)} · IS/OOS 保持比{" "}
+							{walkForwardResult.isOosSharpeRatio.toFixed(2)} · 正收益折占比{" "}
+							{(walkForwardResult.oosPositiveFoldRatio * 100).toFixed(0)}% · DSR{" "}
+							{(walkForwardResult.dsr.deflatedSharpeProb * 100).toFixed(1)}%
+						</span>
+					</div>
+					<DittoTable<WalkForwardFold>
+						tableId="sweep-walk-forward-folds"
+						caption="Walk-Forward 样本外折次绩效"
+						rows={walkForwardResult.folds}
+						getRowKey={(f) => String(f.foldIndex)}
+						columns={
+							[
+								{ id: "fold", header: "折次", sortKey: "foldIndex", render: (f) => `#${f.foldIndex + 1}` },
+								{
+									id: "train",
+									header: "训练期 (IS)",
+									render: (f) => `${f.trainStart} → ${f.trainEnd}`,
+								},
+								{
+									id: "test",
+									header: "样本外 (OOS)",
+									render: (f) => `${f.testStart} → ${f.testEnd}`,
+								},
+								{
+									id: "isSharpe",
+									header: "IS Sharpe",
+									numeric: true,
+									sortKey: "inSampleSharpe",
+									render: (f) => <span className="font-data tabular-nums">{f.inSampleSharpe.toFixed(2)}</span>,
+								},
+								{
+									id: "oosSharpe",
+									header: "OOS Sharpe",
+									numeric: true,
+									sortKey: "outOfSampleSharpe",
+									render: (f) => <span className="font-data tabular-nums">{f.outOfSampleSharpe.toFixed(2)}</span>,
+								},
+								{
+									id: "oosRet",
+									header: "OOS 年化",
+									numeric: true,
+									sortKey: "outOfSampleAnnualReturnPct",
+									render: (f) => (
+										<span className="font-data tabular-nums">{f.outOfSampleAnnualReturnPct.toFixed(2)}%</span>
+									),
+								},
+							] satisfies readonly DittoTableColumn<WalkForwardFold>[]
+						}
+						emptyMessage="暂无样本外折次数据。"
+					/>
+				</section>
+			)}
+
+			{capacityError && (
+				<p
+					role="alert"
+					data-testid="sweep-capacity-error"
+					className="rounded-(--radius-sm) border border-(--color-risk-critical-fg) p-3 text-xs text-(--color-risk-critical-fg)"
+				>
+					资金容量测算失败：{capacityError}
+				</p>
+			)}
+			{capacityResult && (
+				<section
+					data-testid="sweep-capacity-result"
+					className="space-y-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+				>
+					<h4 className="font-semibold text-(--color-foreground)">资金容量曲线（50万 / 500万 / 2,000万）</h4>
+					<DittoTable<CapacityCurvePoint>
+						tableId="sweep-capacity-curve"
+						caption="不同资金规模容量与冲击拖累"
+						rows={capacityResult.points}
+						getRowKey={(p) => String(p.capitalCny)}
+						columns={
+							[
+								{
+									id: "capital",
+									header: "资金规模",
+									numeric: true,
+									sortKey: "capitalCny",
+									render: (p) => (
+										<span className="font-data tabular-nums">{(p.capitalCny / 10_000).toFixed(0)} 万</span>
+									),
+								},
+								{
+									id: "ann",
+									header: "年化收益",
+									numeric: true,
+									sortKey: "annualReturnPct",
+									render: (p) => <span className="font-data tabular-nums">{p.annualReturnPct.toFixed(2)}%</span>,
+								},
+								{
+									id: "sharpe",
+									header: "Sharpe",
+									numeric: true,
+									sortKey: "sharpe",
+									render: (p) => <span className="font-data tabular-nums">{p.sharpe.toFixed(2)}</span>,
+								},
+								{
+									id: "drag",
+									header: "费滑拖累",
+									numeric: true,
+									sortKey: "costDragPct",
+									render: (p) => <span className="font-data tabular-nums">{p.costDragPct.toFixed(2)}%</span>,
+								},
+								{
+									id: "capped",
+									header: "ADV 截断单",
+									numeric: true,
+									sortKey: "advCappedOrders",
+									render: (p) => <span className="font-data tabular-nums">{p.advCappedOrders}</span>,
+								},
+							] satisfies readonly DittoTableColumn<CapacityCurvePoint>[]
+						}
+						emptyMessage="暂无容量测算点。"
+					/>
+				</section>
 			)}
 		</div>
 	);

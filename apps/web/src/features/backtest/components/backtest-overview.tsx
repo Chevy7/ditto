@@ -482,7 +482,7 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 										<span
 											className={
 												report.dsr >= 0.95
-													? "text-(--color-system-healthy)"
+													? "text-(--color-risk-normal)"
 													: report.dsr >= 0.8
 														? "text-(--color-risk-warning-fg)"
 														: "text-(--color-risk-critical-fg)"
@@ -498,7 +498,7 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 										<span
 											className={
 												report.pbo <= 0.25
-													? "text-(--color-system-healthy)"
+													? "text-(--color-risk-normal)"
 													: report.pbo <= 0.5
 														? "text-(--color-risk-warning-fg)"
 														: "text-(--color-risk-critical-fg)"

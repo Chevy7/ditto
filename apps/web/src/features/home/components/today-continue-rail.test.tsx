@@ -1,12 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-	markIndependentCompareTab,
-	resolveSafeContinueRoute,
-	saveRecentResearchSnapshot,
-	TodayContinueRail,
-} from "./today-continue-rail";
+import { buildBacktestCompareHref, markIndependentCompareTab, saveRecentResearchSnapshot } from "@/lib/recent-research";
+import { resolveSafeContinueRoute, TodayContinueRail } from "./today-continue-rail";
 
 const capturedLinks: Array<{ to: string; params?: unknown; search?: unknown }> = [];
 
@@ -112,5 +108,21 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 			variantValues: [],
 		});
 		expect(wrote).toBe(false);
+	});
+
+	it("round-trips percent-encoded colon run IDs cleanly through resolveSafeContinueRoute", () => {
+		const href = buildBacktestCompareHref({
+			primaryRunId: "run:2025:1",
+			tab: "compare",
+			runs: ["run:2025:1", "run:2025:2"],
+			baseline: "run:2025:1",
+			variant: "run:2025:2",
+		});
+		const resolved = resolveSafeContinueRoute(href);
+		expect(resolved).toMatchObject({
+			to: "/research/backtests/$id",
+			params: { id: "run:2025:1" },
+			search: { tab: "compare", baseline: "run:2025:1", variant: "run:2025:2" },
+		});
 	});
 });

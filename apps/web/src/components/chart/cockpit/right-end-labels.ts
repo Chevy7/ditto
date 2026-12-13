@@ -22,6 +22,8 @@ export type RightEndLabelItem = {
 	readonly value: number;
 	/** 已解析 CSS 颜色 */
 	readonly color: string;
+	/** 可选单序列坐标投影器（双轴图表每条序列使用自身 priceScale） */
+	readonly priceToCoordinate?: (price: number) => number | null;
 };
 
 export type PositionedRightEndLabel = {
@@ -118,7 +120,8 @@ export class RightEndLabels implements IPanePrimitive<Time> {
 		const resolved: Array<{ readonly item: RightEndLabelItem; readonly rawY: number }> = [];
 		for (const item of this.options.items) {
 			if (!Number.isFinite(item.value)) continue;
-			const y = this.options.priceToCoordinate(item.value);
+			const project = item.priceToCoordinate ?? this.options.priceToCoordinate;
+			const y = project(item.value);
 			if (y !== null && Number.isFinite(y)) {
 				resolved.push({ item, rawY: y });
 			}

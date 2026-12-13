@@ -50,7 +50,7 @@ export function BacktestJudgmentSection({
 	const queryClient = useQueryClient();
 	const [judgmentText, setJudgmentText] = useState("");
 	const [strategyKey, setStrategyKey] = useState("");
-	const [includeAllRuns, setIncludeAllRuns] = useState(true);
+	const [includeAllRuns, setIncludeAllRuns] = useState(false);
 
 	const strategyOptions = useMemo(() => {
 		const byKey = new Map<string, { strategyId: string; version: number }>();

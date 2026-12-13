@@ -1,14 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { extractTokenBeforeCursor, matchDslCompletions, parseDslErrorLocation } from "./dsl-syntax";
 import {
-	extractTokenBeforeCursor,
 	loadScratchpadHistory,
 	MAX_SCRATCHPAD_ENTRIES,
-	matchDslCompletions,
-	parseDslErrorLocation,
 	pushScratchpadEntry,
 	readStrategyBlock2Draft,
 	saveStrategyBlock2Draft,
-} from "./dsl-helpers";
+} from "./scratchpad-storage";
 
 describe("factor-lab DSL helpers & scratchpad history", () => {
 	beforeEach(() => {

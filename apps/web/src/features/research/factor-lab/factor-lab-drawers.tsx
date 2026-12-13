@@ -12,7 +12,7 @@ export interface FactorUniverseDrawerProps {
 	readonly onOpenChange: (open: boolean) => void;
 	readonly selectedUniverseId: string | null;
 	readonly asOfDate: string;
-	readonly onSelectUniverse: (universe: UniverseDefinition | null, memberIds: readonly number[]) => void;
+	readonly onSelectUniverse: (universe: UniverseDefinition | null) => void;
 }
 
 export function FactorUniverseDrawer({
@@ -65,9 +65,10 @@ export function FactorUniverseDrawer({
 							variant={active ? "default" : "outline"}
 							onClick={() => {
 								if (active) {
-									onSelectUniverse(null, []);
+									onSelectUniverse(null);
 								} else {
-									onSelectUniverse(r, []);
+									onSelectUniverse(r);
+									onOpenChange(false);
 								}
 							}}
 						>
@@ -77,7 +78,7 @@ export function FactorUniverseDrawer({
 				},
 			},
 		],
-		[onSelectUniverse, selectedUniverseId],
+		[onOpenChange, onSelectUniverse, selectedUniverseId],
 	);
 
 	return (
@@ -93,40 +94,43 @@ export function FactorUniverseDrawer({
 						<div className="flex items-center justify-between rounded-(--radius-sm) border border-(--brand-accent) bg-(--color-surface-1) px-3 py-2 text-xs">
 							<span>
 								当前池 <strong className="font-mono">{selectedUniverseId}</strong>
-								{membersQuery.data ? ` · 成员 ${membersQuery.data.length} 只` : ""}
+								{membersQuery.isLoading
+									? " · 正在按 PIT 截止日解析成员…"
+									: membersQuery.isError
+										? " · 成员读取失败"
+										: membersQuery.data
+											? ` · 成员 ${membersQuery.data.length} 只（截至 ${asOfDate}）`
+											: ""}
 							</span>
 							<div className="flex items-center gap-2">
-								{membersQuery.data && membersQuery.data.length > 0 && (
-									<Button
-										type="button"
-										size="xs"
-										onClick={() => {
-											const match = rows.find((item) => item.universeId === selectedUniverseId) ?? null;
-											onSelectUniverse(
-												match,
-												membersQuery.data.map((m) => m.instrumentId),
-											);
-											onOpenChange(false);
-										}}
-									>
-										套用成员列表
-									</Button>
-								)}
-								<Button type="button" size="xs" variant="outline" onClick={() => onSelectUniverse(null, [])}>
+								<Button type="button" size="xs" variant="outline" onClick={() => onSelectUniverse(null)}>
 									清除过滤
 								</Button>
 							</div>
 						</div>
 					)}
 
-					<DittoTable
-						tableId="factor-lab-universes"
-						caption="可用资产池"
-						rows={rows}
-						columns={columns}
-						getRowKey={(r) => r.universeId}
-						emptyMessage={universesQuery.isLoading ? "正在读取资产池…" : "暂无资产池定义。"}
-					/>
+					{universesQuery.isError ? (
+						<div
+							role="alert"
+							data-testid="factor-universe-error"
+							className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-risk-critical-fg) bg-(--color-surface-1) p-3 text-xs text-(--color-risk-critical-fg)"
+						>
+							<span>资产池目录读取失败：{universesQuery.error.message}</span>
+							<Button type="button" size="xs" variant="outline" onClick={() => void universesQuery.refetch()}>
+								重试
+							</Button>
+						</div>
+					) : (
+						<DittoTable
+							tableId="factor-lab-universes"
+							caption="可用资产池"
+							rows={rows}
+							columns={columns}
+							getRowKey={(r) => r.universeId}
+							emptyMessage={universesQuery.isLoading ? "正在读取资产池…" : "暂无资产池定义。"}
+						/>
+					)}
 
 					<form
 						className="space-y-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-3"
@@ -161,6 +165,11 @@ export function FactorUniverseDrawer({
 								className="h-8 rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-2 text-xs"
 							/>
 						</div>
+						{commands.create.isError && (
+							<p role="alert" className="text-xs text-(--color-risk-critical-fg)">
+								创建资产池失败：{commands.create.error.message}
+							</p>
+						)}
 						<Button type="submit" size="xs" disabled={commands.create.isPending}>
 							{commands.create.isPending ? "创建中…" : "创建资产池"}
 						</Button>
@@ -174,7 +183,7 @@ export function FactorUniverseDrawer({
 export interface FactorCatalogDrawerProps {
 	readonly open: boolean;
 	readonly onOpenChange: (open: boolean) => void;
-	readonly onDeriveFactor: (factorId: string) => void;
+	readonly onDeriveFactor: (item: FactorCatalogItem) => void;
 }
 
 export function FactorCatalogDrawer({ open, onOpenChange, onDeriveFactor }: FactorCatalogDrawerProps) {
@@ -227,7 +236,7 @@ export function FactorCatalogDrawer({ open, onOpenChange, onDeriveFactor }: Fact
 						size="xs"
 						variant="outline"
 						onClick={() => {
-							onDeriveFactor(r.factorId);
+							onDeriveFactor(r);
 							onOpenChange(false);
 						}}
 					>
@@ -257,14 +266,27 @@ export function FactorCatalogDrawer({ open, onOpenChange, onDeriveFactor }: Fact
 						onChange={(e) => setQuery(e.target.value)}
 						className="h-8 w-full rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-2.5 text-xs"
 					/>
-					<DittoTable
-						tableId="factor-lab-catalog"
-						caption="内置因子目录"
-						rows={filtered}
-						columns={columns}
-						getRowKey={(r) => r.factorId}
-						emptyMessage={catalogQuery.isLoading ? "正在加载因子目录…" : "未匹配到内置因子。"}
-					/>
+					{catalogQuery.isError ? (
+						<div
+							role="alert"
+							data-testid="factor-catalog-error"
+							className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-risk-critical-fg) bg-(--color-surface-1) p-3 text-xs text-(--color-risk-critical-fg)"
+						>
+							<span>内置因子目录读取失败：{catalogQuery.error.message}</span>
+							<Button type="button" size="xs" variant="outline" onClick={() => void catalogQuery.refetch()}>
+								重试
+							</Button>
+						</div>
+					) : (
+						<DittoTable
+							tableId="factor-lab-catalog"
+							caption="内置因子目录"
+							rows={filtered}
+							columns={columns}
+							getRowKey={(r) => r.factorId}
+							emptyMessage={catalogQuery.isLoading ? "正在加载因子目录…" : "未匹配到内置因子。"}
+						/>
+					)}
 				</div>
 			</SheetContent>
 		</Sheet>

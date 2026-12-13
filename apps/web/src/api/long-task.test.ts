@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { pollAsyncTask } from "./long-task";
 
@@ -102,5 +103,26 @@ describe("pollAsyncTask", () => {
 			intervalMs: 5,
 		});
 		await expect(p).rejects.toBeDefined();
+	});
+
+	it("rejects with AbortError and skips onProgress when aborted while fetchStatus settles with a terminal state", async () => {
+		const controller = new AbortController();
+		const onProgress = vi.fn();
+		const onCancel = vi.fn();
+		await expect(
+			pollAsyncTask({
+				fetchStatus: async () => {
+					controller.abort(new DOMException("aborted mid-flight", "AbortError"));
+					return { status: "completed" };
+				},
+				isTerminal: (s) => s.status === "completed",
+				onProgress,
+				onCancel,
+				signal: controller.signal,
+				intervalMs: 0,
+			}),
+		).rejects.toMatchObject({ name: "AbortError" });
+		expect(onCancel).toHaveBeenCalledTimes(1);
+		expect(onProgress).not.toHaveBeenCalled();
 	});
 });

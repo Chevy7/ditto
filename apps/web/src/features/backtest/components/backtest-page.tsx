@@ -1,7 +1,7 @@
-import { useMutation, useQueries } from "@tanstack/react-query";
+import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { StageProgressBar } from "@/components/data";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
@@ -16,9 +16,16 @@ import {
 	markIndependentCompareTab,
 	parseBacktestRouteSearch,
 } from "@/lib/recent-research";
-import { cancelBacktestRun, fetchBacktestReport, fetchBacktestRequest, fetchBacktestRun } from "../api/backtests";
+import {
+	cancelBacktestRun,
+	fetchBacktestReport,
+	fetchBacktestRequest,
+	fetchBacktestRun,
+	pollBacktestRun,
+} from "../api/backtests";
 import { backtestKeys, useBacktestReport, useBacktestRun } from "../hooks";
 import { useBacktestComparison } from "../hooks/use-backtest-comparison";
+import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
 import {
 	type BacktestRun,
 	type BacktestTradeRecord,
@@ -90,8 +97,14 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 		if (typeof window === "undefined" || !window.location.search) return {};
 		return parseBacktestRouteSearch(Object.fromEntries(new URLSearchParams(window.location.search).entries()));
 	}, [propRouteSearch]);
+	const queryClient = useQueryClient();
 	const runId = id ?? "";
 	const runQuery = useBacktestRun(runId);
+	const isIndependentTab = routeSearch.compareTab === "1";
+	// Mark session isolation synchronously before child effects mount so ?compareTab=1 never overwrites primary Today snapshot.
+	if (isIndependentTab) {
+		markIndependentCompareTab(true);
+	}
 	const hasReport =
 		runQuery.data?.reportState === "available" ||
 		runQuery.data?.reportState === "no_trades" ||
@@ -127,12 +140,28 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 		pinnedDate: routeSearch.pinnedDate ?? null,
 	});
 
-	// 12-03 任务 04：独立对照标签标记（不覆盖主工作标签 Today 续研）
+	const pollAbortRef = useRef<AbortController | null>(null);
+	const runStatus = runQuery.data?.status;
+	const runInProgress = isBacktestInProgress(runStatus);
+
+	// Track 2 live stage polling via pollBacktestRun (aborts cleanly on unmount without cancelling server run)
 	useEffect(() => {
-		if (routeSearch.compareTab === "1") {
-			markIndependentCompareTab(true);
-		}
-	}, [routeSearch.compareTab]);
+		if (!runId || !runInProgress) return;
+		const controller = new AbortController();
+		pollAbortRef.current = controller;
+		void pollBacktestRun(runId, {
+			signal: controller.signal,
+			intervalMs: 1500,
+			cancelOnAbort: false,
+			onProgress: (nextRun) => {
+				queryClient.setQueryData(backtestKeys.run(runId), nextRun);
+			},
+		}).catch(() => undefined);
+		return () => {
+			controller.abort();
+			if (pollAbortRef.current === controller) pollAbortRef.current = null;
+		};
+	}, [queryClient, runId, runInProgress]);
 
 	// Keep active tab synced when navigating via Today 一键续研 or Judgment reopen
 	useEffect(() => {
@@ -144,13 +173,18 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 			queryKey: backtestKeys.run(targetId),
 			queryFn: () => fetchBacktestRun(targetId),
 			enabled: tab === "compare",
+			retry: false,
 		})),
 	});
 	const compareRuns = compareRunQueries.flatMap((q): BacktestRun[] => (q.data && !q.isError ? [q.data] : []));
+	const failedCompareRunIds = activeCompareIds.filter((_, idx) => compareRunQueries[idx]?.isError);
 
 	const exportMutation = useMutation({ mutationFn: exportReport });
 	const cancelMutation = useMutation({
-		mutationFn: () => cancelBacktestRun(runId),
+		mutationFn: async () => {
+			pollAbortRef.current?.abort();
+			return cancelBacktestRun(runId);
+		},
 		onSuccess: () => void runQuery.refetch(),
 	});
 
@@ -229,6 +263,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 	};
 
 	const delistingCount = report?.delistingValuation?.holdings.length ?? 0;
+	const benchmarkLabel = archivedBenchmarkLabel(report);
 
 	return (
 		<section aria-label="回测结果工作台" className="flex h-full min-h-0 flex-col">
@@ -283,6 +318,12 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 								{report?.rebalanceFreq && (
 									<span className="font-data text-(--color-foreground-secondary)">调仓 {report.rebalanceFreq}</span>
 								)}
+								{benchmarkLabel && (
+									<span className="font-data text-(--color-foreground-secondary)">基准 {benchmarkLabel}</span>
+								)}
+								{report?.engineVersion && (
+									<span className="font-data text-(--color-foreground-secondary)">引擎 {report.engineVersion}</span>
+								)}
 								{report?.alphaStats && (
 									<span className="font-data text-(--color-foreground-secondary) tabular-nums">
 										费用 {report.alphaStats.totalFees.toFixed(0)} 元
@@ -300,6 +341,17 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 								<span className="sr-only">{run.runId}</span>
 
 								<div className="ml-auto flex items-center gap-1.5">
+									{tab !== "compare" && urlCompareIds.length >= 2 && (
+										<Button
+											type="button"
+											size="xs"
+											variant="outline"
+											data-testid="backtest-return-to-compare"
+											onClick={() => setTab("compare")}
+										>
+											← 返回多运行对比
+										</Button>
+									)}
 									{compareError && (
 										<span role="alert" className="text-(--color-risk-critical-fg)">
 											{compareError}
@@ -468,6 +520,26 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 												勾选 2–8 笔运行，或点击顶栏「加入对比」。
 											</p>
 										</div>
+									) : failedCompareRunIds.length > 0 ? (
+										<div
+											role="alert"
+											data-testid="compare-runs-load-error"
+											className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-md) border border-(--color-risk-critical-fg) bg-(--color-surface-1) p-4 text-xs"
+										>
+											<span className="text-(--color-risk-critical-fg)">
+												对比运行元数据读取失败：{failedCompareRunIds.join("、")}。
+											</span>
+											<Button
+												type="button"
+												size="xs"
+												variant="outline"
+												onClick={() => {
+													for (const q of compareRunQueries) void q.refetch();
+												}}
+											>
+												重试加载对比运行
+											</Button>
+										</div>
 									) : compareRuns.length !== activeCompareIds.length ? (
 										<p className="text-xs text-(--color-foreground-secondary)">正在读取所选对比运行元数据…</p>
 									) : (
@@ -479,6 +551,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 												initialFromDate={routeSearch.from ?? null}
 												initialToDate={routeSearch.to ?? null}
 												initialPinnedDate={routeSearch.pinnedDate ?? null}
+												suppressContinuePersist={isIndependentTab}
 												onContextChange={setCompareCtx}
 											/>
 											<BacktestJudgmentSection

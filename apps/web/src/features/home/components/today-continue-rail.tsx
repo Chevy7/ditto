@@ -10,15 +10,7 @@ import {
 	readRecentResearchSnapshot,
 } from "@/lib/recent-research";
 
-export {
-	COMPARE_TAB_SESSION_KEY,
-	isIndependentCompareTab,
-	markIndependentCompareTab,
-	RECENT_RESEARCH_STORAGE_KEY,
-	type RecentResearchSnapshot,
-	readRecentResearchSnapshot,
-	saveRecentResearchSnapshot,
-} from "@/lib/recent-research";
+const SAFE_DECODED_RUN_ID = /^[A-Za-z0-9._:-]+$/;
 
 type SafeContinueRoute =
 	| { readonly to: "/research/backtests"; readonly search: BacktestRouteSearch }
@@ -43,13 +35,20 @@ export function resolveSafeContinueRoute(href: string): SafeContinueRoute {
 	const raw = href.trim();
 	const pathname = (raw.split("?")[0] ?? "").trim();
 	const rawSearch = extractSearchRecord(raw);
-	const backtestMatch = /^\/research\/backtests\/([A-Za-z0-9._-]+)$/.exec(pathname);
+	const backtestMatch = /^\/research\/backtests\/([^/]+)$/.exec(pathname);
 	if (backtestMatch?.[1]) {
-		return {
-			to: "/research/backtests/$id",
-			params: { id: backtestMatch[1] },
-			search: parseBacktestRouteSearch(rawSearch),
-		};
+		try {
+			const decodedId = decodeURIComponent(backtestMatch[1]);
+			if (SAFE_DECODED_RUN_ID.test(decodedId)) {
+				return {
+					to: "/research/backtests/$id",
+					params: { id: decodedId },
+					search: parseBacktestRouteSearch(rawSearch),
+				};
+			}
+		} catch {
+			// Invalid percent-encoding falls back safely to /research/backtests.
+		}
 	}
 	if (pathname === "/research/factors") {
 		return { to: "/research/factors", search: parseFactorLabRouteSearch(rawSearch) };

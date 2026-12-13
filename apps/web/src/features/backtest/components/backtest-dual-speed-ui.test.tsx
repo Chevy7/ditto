@@ -20,13 +20,18 @@ vi.mock("@tanstack/react-router", async () => {
 	return { ...actual, useParams: () => ({ id: "run-progress" }) };
 });
 
-import { isIndependentCompareTab, markIndependentCompareTab } from "@/lib/recent-research";
+import {
+	isIndependentCompareTab,
+	markIndependentCompareTab,
+	RECENT_RESEARCH_STORAGE_KEY,
+	saveRecentResearchSnapshot,
+} from "@/lib/recent-research";
 import type { BacktestRun } from "../types";
 import { BacktestListPage } from "./backtest-list-page";
 import { BacktestMultiRunCompare } from "./backtest-multi-run-compare";
 import { BacktestOverview } from "./backtest-overview";
 import { BacktestPage } from "./backtest-page";
-import { BacktestParameterSweep } from "./backtest-parameter-sweep";
+import { BacktestParameterSweep, parseNumberList } from "./backtest-parameter-sweep";
 
 function createWrapper() {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -714,6 +719,134 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 		// Cancel in-progress run
 		fireEvent.click(screen.getByTestId("backtest-live-progress-cancel"));
 		await waitFor(() => expect(cancelled).toBe(true));
+		markIndependentCompareTab(false);
+	});
+
+	it("avoids stray zero in parseNumberList and runs Walk-Forward OOS + Capacity Curve on BacktestParameterSweep", async () => {
+		expect(parseNumberList("", [10, 20])).toEqual([10, 20]);
+		expect(parseNumberList("10, 20, ", [5])).toEqual([10, 20]);
+
+		server.use(
+			http.post("*/api/v1/backtests/walk-forward", () =>
+				HttpResponse.json({
+					data: {
+						folds: [
+							{
+								fold_index: 0,
+								train_start: "2021-01-04",
+								train_end: "2022-01-04",
+								test_start: "2022-01-12",
+								test_end: "2022-07-12",
+								best_params: { win: 20 },
+								in_sample_sharpe: 1.5,
+								out_of_sample_sharpe: 1.1,
+								out_of_sample_annual_return_pct: 12.4,
+								out_of_sample_max_drawdown_pct: -6.2,
+							},
+						],
+						oos_sharpe_mean: 1.1,
+						oos_sharpe_median: 1.1,
+						oos_positive_fold_ratio: 1.0,
+						is_oos_sharpe_ratio: 0.73,
+						combined_oos_return_pct: 12.4,
+						combined_oos_sharpe: 1.1,
+						elapsed_ms: 210,
+						dsr: {
+							observed_sharpe: 1.1,
+							expected_max_sharpe: 0.6,
+							sharpe_std_error: 0.2,
+							deflated_sharpe_prob: 0.96,
+							n_trials: 5,
+							n_observations: 122,
+							skewness: 0,
+							excess_kurtosis: 0,
+							is_statistically_significant: true,
+						},
+					},
+				}),
+			),
+			http.post("*/api/v1/backtests/capacity-curve", () =>
+				HttpResponse.json({
+					data: {
+						points: [
+							{
+								capital_cny: 500_000,
+								annual_return_pct: 16.2,
+								sharpe: 1.52,
+								max_drawdown_pct: -6.5,
+								cost_drag_pct: 0.22,
+								adv_capped_orders: 0,
+							},
+							{
+								capital_cny: 20_000_000,
+								annual_return_pct: 11.4,
+								sharpe: 1.02,
+								max_drawdown_pct: -8.9,
+								cost_drag_pct: 1.85,
+								adv_capped_orders: 9,
+							},
+						],
+						elapsed_ms: 180,
+					},
+				}),
+			),
+		);
+
+		render(<BacktestParameterSweep />, { wrapper: createWrapper() });
+		fireEvent.click(screen.getByTestId("sweep-walk-forward-btn"));
+		expect(await screen.findByTestId("sweep-walk-forward-result")).toHaveTextContent("1.10");
+
+		fireEvent.click(screen.getByTestId("sweep-capacity-btn"));
+		expect(await screen.findByTestId("sweep-capacity-result")).toHaveTextContent("2000 万");
+	});
+
+	it("surfaces Compare run-load error with retry and keeps ?compareTab=1 isolated from primary Today snapshot", async () => {
+		window.localStorage.clear();
+		markIndependentCompareTab(false);
+		saveRecentResearchSnapshot({
+			title: "主标签受保护快照",
+			kind: "backtest",
+			href: "/research/backtests",
+			dateRange: "2024-01-01 → 2024-12-31",
+			baselineLabel: "A",
+			variantLabel: "B",
+			dates: [],
+			baselineValues: [],
+			variantValues: [],
+		});
+
+		server.use(
+			http.get("*/api/v1/backtests/runs/run-progress", () =>
+				HttpResponse.json({
+					data: {
+						run_id: "run-progress",
+						strategy_id: "etf_rot",
+						strategy_version: "1",
+						status: "completed",
+						progress_pct: 100,
+						completed_days: 30,
+						total_days: 30,
+						started_at: "2024-11-16T00:00:00Z",
+					},
+				}),
+			),
+			http.get("*/api/v1/backtests/runs/missing-run", () =>
+				HttpResponse.json({ detail: "run missing" }, { status: 404 }),
+			),
+			http.get("*/api/v1/backtests/runs/run-progress/report", () =>
+				HttpResponse.json({ data: baseReport("run-progress") }),
+			),
+			http.get("*/api/v1/backtests/runs/run-progress/request", () =>
+				HttpResponse.json({ data: { run_id: "run-progress", request: {} } }),
+			),
+		);
+
+		render(<BacktestPage routeSearch={{ tab: "compare", runs: "run-progress,missing-run", compareTab: "1" }} />, {
+			wrapper: createWrapper(),
+		});
+
+		expect(await screen.findByTestId("compare-runs-load-error")).toHaveTextContent("missing-run");
+		expect(JSON.parse(window.localStorage.getItem(RECENT_RESEARCH_STORAGE_KEY) ?? "{}").title).toBe("主标签受保护快照");
 		markIndependentCompareTab(false);
 	});
 });

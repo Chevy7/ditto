@@ -418,4 +418,37 @@ describe("multi-run-mapping", () => {
 		expect(withStatement).toHaveLength(1);
 		expect(withStatement[0]?.feeDiff).toBeCloseTo(5.0, 2);
 	});
+
+	it("refuses mismatched interval endpoints and anchors base100 runs to earliest common date", () => {
+		const baseNav = [
+			{ tradeDate: "2024-10-08", nav: 100 },
+			{ tradeDate: "2024-10-09", nav: 102 },
+			{ tradeDate: "2024-10-10", nav: 105 },
+		];
+		const earlyEndedVar = [
+			{ tradeDate: "2024-10-08", nav: 100 },
+			{ tradeDate: "2024-10-09", nav: 101 },
+		];
+		const mismatched = computeIntervalComparison(baseNav, earlyEndedVar, "2024-10-08", "2024-10-10");
+		expect(mismatched.diffPp).toBeNull();
+		expect(mismatched.missingReason).toContain("未对齐");
+
+		// Staggered start dates with base100:true rebase both runs to earliest common date (2024-10-09)
+		const lateVar = [
+			{ tradeDate: "2024-10-09", nav: 50 },
+			{ tradeDate: "2024-10-10", nav: 55 },
+		];
+		const rebased = multiRunSeries(
+			[
+				{ runId: "base", slot: 0, nav: baseNav },
+				{ runId: "var", slot: 1, nav: lateVar },
+			],
+			{ base100: true },
+		);
+		const oct09Unix = Date.parse("2024-10-09T00:00:00Z") / 1000;
+		const baseAtCommon = rebased[0]?.bars.find((b) => b.time === oct09Unix)?.close;
+		const varAtCommon = rebased[1]?.bars.find((b) => b.time === oct09Unix)?.close;
+		expect(baseAtCommon).toBeCloseTo(100, 6);
+		expect(varAtCommon).toBeCloseTo(100, 6);
+	});
 });

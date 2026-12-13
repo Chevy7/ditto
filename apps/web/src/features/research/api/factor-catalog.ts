@@ -16,6 +16,7 @@ export type FactorDiagnosticPreview = {
 
 export type FactorCatalogItem = {
 	readonly factorId: string;
+	readonly expression: string | null;
 	readonly lanes: readonly string[];
 	readonly lookback: string;
 	readonly pitRequirement: string;
@@ -65,6 +66,7 @@ export function mapFactorCatalogItem(dto: FactorDescriptorResponse): FactorCatal
 	const payload = dto.resolved_payload;
 	return {
 		factorId: dto.factor_id,
+		expression: text(payload["expression"]),
 		lanes: stringList(payload["lanes"]),
 		lookback: lookbackLabel(payload["lookback"]),
 		pitRequirement: text(payload["pit_requirement"]) ?? "unspecified",

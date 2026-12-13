@@ -4,9 +4,19 @@ import type { AssetClassParam, FactorLabPreset, FactorSchemaDictionary } from ".
 import {
 	type DslCompletionItem,
 	type DslErrorLocation,
+	type DslHighlightKind,
 	extractTokenBeforeCursor,
 	matchDslCompletions,
-} from "./dsl-helpers";
+	tokenizeDslExpression,
+} from "./dsl-syntax";
+
+const HIGHLIGHT_CLASS_BY_KIND: Record<DslHighlightKind, string> = {
+	plain: "text-(--color-foreground)",
+	field: "font-medium text-(--brand-accent)",
+	operator: "font-medium text-(--chart-run-2)",
+	number: "text-(--color-foreground)",
+	keyword: "text-(--color-foreground-secondary)",
+};
 
 export interface FactorDslEditorProps {
 	readonly expression: string;
@@ -88,6 +98,8 @@ export function FactorDslEditor({
 	const [cursorPos, setCursorPos] = useState(expression.length);
 	const [completionIndex, setCompletionIndex] = useState(0);
 	const [completionDismissed, setCompletionDismissed] = useState(false);
+	const highlightedTokens = useMemo(() => tokenizeDslExpression(expression), [expression]);
+	const highlightPreRef = useRef<HTMLPreElement | null>(null);
 
 	const { token: currentToken, start: tokenStart } = useMemo(
 		() => extractTokenBeforeCursor(expression, cursorPos),
@@ -435,25 +447,46 @@ export function FactorDslEditor({
 						<span>Polars 跨表 DSL 表达式（支持局部绑定 `ret = ...;`，幂运算 `^`，以及 eq.*/fin.*/etf.*/macro.*）</span>
 						<span className="font-data tabular-nums">{expression.length} / 2000 字符</span>
 					</label>
-					<textarea
-						id="factor-dsl-input"
-						ref={textareaRef}
-						rows={4}
-						spellCheck={false}
-						value={expression}
-						onChange={(e) => {
-							onExpressionChange(e.target.value);
-							setCursorPos(e.target.selectionStart ?? e.target.value.length);
-							setCompletionIndex(0);
-							setCompletionDismissed(false);
-						}}
-						onSelect={(e) => {
-							setCursorPos(e.currentTarget.selectionStart ?? expression.length);
-						}}
-						onKeyDown={handleEditorKeyDown}
-						placeholder="示例：ret = eq.close / ts_delay(eq.close, 20) - 1; cs_rank(ret)"
-						className="w-full rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-0) p-2.5 font-mono text-sm leading-relaxed text-(--color-foreground) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
-					/>
+					<div className="relative overflow-hidden rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-0)">
+						<pre
+							ref={highlightPreRef}
+							aria-hidden="true"
+							data-testid="factor-dsl-highlight-layer"
+							className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre-wrap break-words p-2.5 font-mono text-sm leading-relaxed"
+						>
+							{highlightedTokens.map((tok) => (
+								<span key={tok.start} className={HIGHLIGHT_CLASS_BY_KIND[tok.kind]}>
+									{tok.text}
+								</span>
+							))}
+							{expression.endsWith("\n") ? " " : null}
+						</pre>
+						<textarea
+							id="factor-dsl-input"
+							ref={textareaRef}
+							rows={4}
+							spellCheck={false}
+							value={expression}
+							onScroll={(e) => {
+								if (highlightPreRef.current) {
+									highlightPreRef.current.scrollTop = e.currentTarget.scrollTop;
+									highlightPreRef.current.scrollLeft = e.currentTarget.scrollLeft;
+								}
+							}}
+							onChange={(e) => {
+								onExpressionChange(e.target.value);
+								setCursorPos(e.target.selectionStart ?? e.target.value.length);
+								setCompletionIndex(0);
+								setCompletionDismissed(false);
+							}}
+							onSelect={(e) => {
+								setCursorPos(e.currentTarget.selectionStart ?? expression.length);
+							}}
+							onKeyDown={handleEditorKeyDown}
+							placeholder="示例：ret = eq.close / ts_delay(eq.close, 20) - 1; cs_rank(ret)"
+							className="relative z-10 w-full resize-y bg-transparent p-2.5 font-mono text-sm leading-relaxed text-transparent caret-(--color-foreground) selection:bg-(--color-interaction-active-bg) placeholder:text-(--color-foreground-secondary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+						/>
+					</div>
 
 					{/* Lightweight inline autocomplete popover (zero Monaco overhead) */}
 					{completions.length > 0 && (

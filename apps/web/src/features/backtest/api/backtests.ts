@@ -198,14 +198,20 @@ export function pollBacktestRun(
 		readonly signal?: AbortSignal;
 		readonly intervalMs?: number;
 		readonly onProgress?: (run: BacktestRun) => void;
+		readonly cancelOnAbort?: boolean;
 	} = {},
 ): Promise<BacktestRun> {
+	const cancelOnAbort = options.cancelOnAbort ?? true;
 	return pollAsyncTask<BacktestRun>({
 		fetchStatus: (signal) => fetchBacktestRun(runId, signal),
 		isTerminal: (run) => !["pending", "running"].includes(run.status),
-		onCancel: async () => {
-			await cancelBacktestRun(runId);
-		},
+		...(cancelOnAbort
+			? {
+					onCancel: async () => {
+						await cancelBacktestRun(runId);
+					},
+				}
+			: {}),
 		...(options.onProgress ? { onProgress: options.onProgress } : {}),
 		...(options.signal ? { signal: options.signal } : {}),
 		intervalMs: options.intervalMs ?? 500,
@@ -711,6 +717,26 @@ export async function fetchBacktestBenchmark(runId: string): Promise<BacktestBen
 	};
 }
 
+function mapBacktestTradeRecord(row: components["schemas"]["TradeResponse"]): BacktestTradeRecord {
+	return {
+		tradeDate: row.trade_date,
+		instrumentId: row.instrument_id,
+		symbol: row.symbol ?? null,
+		direction: row.direction,
+		entryDate: row.entry_date,
+		exitDate: row.exit_date,
+		entryPrice: row.entry_price,
+		exitPrice: row.exit_price,
+		quantity: row.quantity,
+		pnl: row.pnl,
+		commission: row.commission ?? null,
+		stampDuty: row.stamp_duty ?? null,
+		transferFee: row.transfer_fee ?? null,
+		slippage: row.slippage ?? null,
+		totalFee: row.total_fee ?? null,
+	};
+}
+
 export async function fetchBacktestTrades(runId: string, offset: number, limit = 20, signal?: AbortSignal) {
 	const { data: rows, pagination } = await apiClient.getPayload("/api/v1/backtests/runs/{run_id}/trades", {
 		params: { path: { run_id: runId }, query: { offset, limit } },
@@ -726,52 +752,38 @@ export async function fetchBacktestTrades(runId: string, offset: number, limit =
 	) {
 		throw new Error("成交分页与记录总数不一致。");
 	}
-	const trades: BacktestTradeRecord[] = rows.map((row) => ({
-		tradeDate: row.trade_date,
-		instrumentId: row.instrument_id,
-		symbol: row.symbol ?? null,
-		direction: row.direction,
-		entryDate: row.entry_date,
-		exitDate: row.exit_date,
-		entryPrice: row.entry_price,
-		exitPrice: row.exit_price,
-		quantity: row.quantity,
-		pnl: row.pnl,
-		commission: row.commission ?? null,
-		stampDuty: row.stamp_duty ?? null,
-		transferFee: row.transfer_fee ?? null,
-		slippage: row.slippage ?? null,
-		totalFee: row.total_fee ?? null,
-	}));
-	return { trades, total: pagination.total, offset, limit };
+	return { trades: rows.map(mapBacktestTradeRecord), total: pagination.total, offset, limit };
 }
+
+const PINNED_DAY_TRADES_PAGE_SIZE = 200;
+const PINNED_DAY_TRADES_MAX_ROWS = 5000;
 
 export async function fetchBacktestTradesByDate(
 	runId: string,
 	tradeDate: string,
 	signal?: AbortSignal,
 ): Promise<readonly BacktestTradeRecord[]> {
-	const rows = await apiClient.get("/api/v1/backtests/runs/{run_id}/trades", {
-		params: { path: { run_id: runId }, query: { trade_date: tradeDate, limit: 200, offset: 0 } },
-		...(signal ? { signal } : {}),
-	});
-	return rows.map((row) => ({
-		tradeDate: row.trade_date,
-		instrumentId: row.instrument_id,
-		symbol: row.symbol ?? null,
-		direction: row.direction,
-		entryDate: row.entry_date,
-		exitDate: row.exit_date,
-		entryPrice: row.entry_price,
-		exitPrice: row.exit_price,
-		quantity: row.quantity,
-		pnl: row.pnl,
-		commission: row.commission ?? null,
-		stampDuty: row.stamp_duty ?? null,
-		transferFee: row.transfer_fee ?? null,
-		slippage: row.slippage ?? null,
-		totalFee: row.total_fee ?? null,
-	}));
+	const collected: BacktestTradeRecord[] = [];
+	let offset = 0;
+	while (offset < PINNED_DAY_TRADES_MAX_ROWS) {
+		const { data: rows, pagination } = await apiClient.getPayload("/api/v1/backtests/runs/{run_id}/trades", {
+			params: {
+				path: { run_id: runId },
+				query: { trade_date: tradeDate, limit: PINNED_DAY_TRADES_PAGE_SIZE, offset },
+			},
+			...(signal ? { signal } : {}),
+		});
+		collected.push(...rows.map(mapBacktestTradeRecord));
+		const total = pagination && Number.isSafeInteger(pagination.total) ? pagination.total : null;
+		if (rows.length === 0) break;
+		if (total !== null) {
+			if (collected.length >= total) break;
+		} else if (rows.length < PINNED_DAY_TRADES_PAGE_SIZE) {
+			break;
+		}
+		offset += rows.length;
+	}
+	return collected;
 }
 
 export async function fetchAllBacktestTrades(runId: string, total: number): Promise<BacktestTradeRecord[]> {

@@ -235,6 +235,7 @@ function formatSignedFlow(value: number): string {
 }
 
 function formatDayLabel(unixSeconds: number): string {
+	if (!Number.isFinite(unixSeconds)) return "";
 	return new Date(unixSeconds * 1000).toISOString().slice(0, 10);
 }
 const AFFORDANCES = "crosshair tooltip zoom-pan linked-time-range";
@@ -280,6 +281,14 @@ function buildReadoutIndex(
 	const timeSet = new Set<number>();
 	for (const spec of series) {
 		for (const bar of spec.bars) timeSet.add(bar.time);
+	}
+	for (const overlay of overlays) {
+		for (const pt of overlay.points) timeSet.add(pt.time);
+	}
+	for (const pane of subPanes) {
+		for (const paneSeries of pane.series) {
+			for (const pt of paneSeries.points) timeSet.add(pt.time);
+		}
 	}
 	return {
 		seriesValues: series.map((spec) => buildCloseIndex(spec.bars)),
@@ -638,6 +647,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 
 		let primary: ISeriesApi<"Line", Time> | null = null;
 		let primaryCandle: ISeriesApi<"Candlestick", Time> | null = null;
+		const seriesApiById = new Map<string, ISeriesApi<"Line", Time>>();
 		for (const spec of series) {
 			if (spec.kind === "candle") {
 				// 蜡烛为 EOD 语义：不做 freshness 分段（时变透明度仅用于实时线序列）。
@@ -679,6 +689,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				);
 				line.setData(toLineSeriesData(segment.points));
 				contentSeriesRef.current.push(line);
+				seriesApiById.set(spec.id, line);
 				if (!primary) {
 					primary = line;
 				}
@@ -792,19 +803,22 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					: null,
 		});
 
-		// 右端直接标注：取每条非蜡烛主序列最后一个非空终值，随 PNG 导出保留。
+		// 右端直接标注：每条非蜡烛主序列使用各自 ISeriesApi.priceToCoordinate，双轴图表各自精准投影。
 		if (showRightEndLabels && activeSeriesForZones) {
 			const labelItems: RightEndLabelItem[] = [];
 			for (const spec of series) {
 				if (spec.kind === "candle") continue;
 				const last = lastNonNullClose(spec.bars);
 				if (!last || last.close === null) continue;
+				const ownSeries = seriesApiById.get(spec.id) ?? activeSeriesForZones;
 				labelItems.push({
 					id: spec.id,
 					label: spec.label ?? spec.id,
 					value: last.close,
 					valueText: spec.format ? spec.format(last.close) : last.close.toFixed(2),
 					color: theme.resolve(spec.color),
+					priceToCoordinate: (price) =>
+						typeof ownSeries.priceToCoordinate === "function" ? ownSeries.priceToCoordinate(price) : null,
 				});
 			}
 			rightEndLabelsRef.current?.updateOptions({
@@ -918,9 +932,13 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		}
 	}, [chartId, isControlledPinned, pinnedTime, updatePinnedTime]);
 
-	// 显式对比选区半透明窗带（与滚轮缩放严格解耦，独立 primitive 更新不重建序列）。
+	// 显式对比选区半透明窗带（与滚轮缩放严格解耦，图表重建时随实例依赖同步回填）。
 	useEffect(() => {
-		if (selectedRange) {
+		void chartId;
+		void rangeId;
+		void timeVisible;
+		void showRightEndLabels;
+		if (selectedRange && Number.isFinite(selectedRange.from) && Number.isFinite(selectedRange.to)) {
 			const accent = theme.resolve("var(--brand-accent)");
 			selectionBandRef.current?.updateOptions({
 				ranges: [
@@ -934,15 +952,20 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		} else {
 			selectionBandRef.current?.updateOptions({ ranges: [] });
 		}
-	}, [selectedRange, theme]);
+	}, [selectedRange, theme, chartId, rangeId, timeVisible, showRightEndLabels]);
 
-	// 钉住交易日竖虚线同步（不重建序列，避免重置缩放区间）。
+	// 钉住交易日竖虚线同步（图表重建时同步回填，非有限时间戳安全清空）。
 	useEffect(() => {
-		if (pinnedTime !== null) {
+		void chartId;
+		void rangeId;
+		void timeVisible;
+		void showRightEndLabels;
+		if (pinnedTime !== null && Number.isFinite(pinnedTime)) {
 			const accent = theme.resolve("var(--brand-accent)");
+			const dayLabel = formatDayLabel(pinnedTime);
 			pinnedWatermarkRef.current?.updateOptions({
 				time: pinnedTime as Time,
-				label: `钉住 ${formatDayLabel(pinnedTime)}`,
+				label: dayLabel ? `钉住 ${dayLabel}` : "",
 				lineColor: accent,
 				labelColor: accent,
 			});
@@ -954,7 +977,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				labelColor: "transparent",
 			});
 		}
-	}, [pinnedTime, theme]);
+	}, [pinnedTime, theme, chartId, rangeId, timeVisible, showRightEndLabels]);
 
 	const handleKeyDown = useCallback(
 		(event: React.KeyboardEvent<HTMLDivElement>) => {

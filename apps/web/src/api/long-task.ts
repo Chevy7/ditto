@@ -61,6 +61,9 @@ export async function pollAsyncTask<T>(options: PollAsyncTaskOptions<T>): Promis
 				throw abortError(internal.signal);
 			}
 			const state = await fetchStatus(internal.signal);
+			if (internal.signal.aborted || signal?.aborted) {
+				throw abortError(signal ?? internal.signal);
+			}
 			onProgress?.(state);
 			if (isTerminal(state)) {
 				return state;

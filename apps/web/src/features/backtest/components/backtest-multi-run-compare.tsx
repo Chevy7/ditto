@@ -4,6 +4,7 @@ import { ApiError } from "@/api/errors";
 import { ChartCockpit, ChartLegend } from "@/components/chart";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref, saveRecentResearchSnapshot } from "@/lib/recent-research";
 import {
 	fetchBacktestBenchmark,
@@ -84,11 +85,14 @@ export interface BacktestMultiRunCompareProps {
 	readonly initialFromDate?: string | null;
 	readonly initialToDate?: string | null;
 	readonly initialPinnedDate?: string | null;
+	readonly suppressContinuePersist?: boolean;
 	readonly onContextChange?: (state: BacktestCompareContextState) => void;
 }
 
-function dateToUnix(iso: string): number {
-	return Math.floor(Date.parse(`${iso}T00:00:00Z`) / 1000);
+function dateToUnix(iso: string): number | null {
+	if (!isValidIsoCalendarDate(iso)) return null;
+	const ms = Date.parse(`${iso}T00:00:00Z`);
+	return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 }
 
 function unixToIso(sec: number): string {
@@ -242,6 +246,7 @@ export function BacktestMultiRunCompare({
 	initialFromDate = null,
 	initialToDate = null,
 	initialPinnedDate = null,
+	suppressContinuePersist = false,
 	onContextChange,
 }: BacktestMultiRunCompareProps) {
 	const { resources, refetchAll } = useRunResources(runs);
@@ -254,6 +259,23 @@ export function BacktestMultiRunCompare({
 	const [showDrawdownSubPane, setShowDrawdownSubPane] = useState(false);
 	const [tradesDrawerOpen, setTradesDrawerOpen] = useState(false);
 	const tradesTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+	// Sync controlled route-search props when SPA-navigating between saved judgments or Today links on the same run
+	useEffect(() => {
+		setBaselineId(initialBaselineId);
+	}, [initialBaselineId]);
+	useEffect(() => {
+		setVariantId(initialVariantId);
+	}, [initialVariantId]);
+	useEffect(() => {
+		setCommonStart(initialFromDate ?? "");
+	}, [initialFromDate]);
+	useEffect(() => {
+		setCommonEnd(initialToDate ?? "");
+	}, [initialToDate]);
+	useEffect(() => {
+		setPinnedDate(initialPinnedDate);
+	}, [initialPinnedDate]);
 
 	const partition = useMemo(
 		() => partitionByComparability(resources.map((item) => ({ run: item.run, reportOutcome: reportOutcome(item) }))),
@@ -317,6 +339,7 @@ export function BacktestMultiRunCompare({
 	}, [commonEnd, commonStart, effectiveBaselineId, effectiveVariantId, onContextChange, pinnedDate]);
 
 	useEffect(() => {
+		if (suppressContinuePersist) return;
 		if (!effectiveBaselineId || !effectiveVariantId || memberResources.length < 2) return;
 		const baseNav = baselineResource?.nav ?? [];
 		const varNav = variantResource?.nav ?? [];
@@ -360,6 +383,7 @@ export function BacktestMultiRunCompare({
 		memberResources.length,
 		pinnedDate,
 		runs,
+		suppressContinuePersist,
 		unionDates,
 		variantResource,
 	]);
@@ -415,10 +439,21 @@ export function BacktestMultiRunCompare({
 			{ base100: true, rebaseDate: commonStart || null },
 		);
 		if (benchmarkQuery.data && benchmarkQuery.data.dates.length > 0 && baseSeries[0] && baseSeries[0].bars.length > 0) {
-			const aligned = alignedBenchmarkPoints(baseSeries[0].bars, benchmarkQuery.data).map((bar) => ({
-				...bar,
-				close: bar.close !== null ? bar.close * 100 : null,
-			}));
+			const rawAligned = alignedBenchmarkPoints(baseSeries[0].bars, benchmarkQuery.data);
+			const anchorUnix = commonStart ? dateToUnix(commonStart) : null;
+			const anchorPoint =
+				(anchorUnix !== null
+					? rawAligned.find((bar) => bar.time >= anchorUnix && bar.close !== null && bar.close > 0)
+					: rawAligned.find((bar) => bar.close !== null && bar.close > 0)) ??
+				rawAligned.find((bar) => bar.close !== null && bar.close > 0);
+			const anchorClose = anchorPoint?.close ?? null;
+			const aligned =
+				anchorClose !== null && anchorClose > 0
+					? rawAligned.map((bar) => ({
+							...bar,
+							close: bar.close !== null ? (bar.close / anchorClose) * 100 : null,
+						}))
+					: [];
 			if (aligned.length > 0) {
 				return [
 					...baseSeries,
@@ -463,13 +498,13 @@ export function BacktestMultiRunCompare({
 
 	// Pinned-day per-security trade & fee queries (fetched only when pinnedDate is set & drawer is open)
 	const baselineDayTradesQuery = useQuery({
-		queryKey: ["backtest", "trades-by-date", effectiveBaselineId, pinnedDate],
+		queryKey: backtestKeys.tradesByDate(effectiveBaselineId ?? "", pinnedDate ?? ""),
 		queryFn: ({ signal }) => fetchBacktestTradesByDate(effectiveBaselineId!, pinnedDate!, signal),
 		enabled: Boolean(tradesDrawerOpen && pinnedDate && effectiveBaselineId),
 		retry: false,
 	});
 	const variantDayTradesQuery = useQuery({
-		queryKey: ["backtest", "trades-by-date", effectiveVariantId, pinnedDate],
+		queryKey: backtestKeys.tradesByDate(effectiveVariantId ?? "", pinnedDate ?? ""),
 		queryFn: ({ signal }) => fetchBacktestTradesByDate(effectiveVariantId!, pinnedDate!, signal),
 		enabled: Boolean(tradesDrawerOpen && pinnedDate && effectiveVariantId),
 		retry: false,
@@ -614,7 +649,26 @@ export function BacktestMultiRunCompare({
 				alwaysVisible: true,
 				sortable: true,
 				sortKey: "runId",
-				render: (r) => <span className="font-data text-(--color-foreground)">{r.runId}</span>,
+				render: (r) => {
+					const reportHref = buildBacktestCompareHref({
+						primaryRunId: r.runId,
+						tab: "overview",
+						runs: runs.map((item) => item.runId),
+						baseline: effectiveBaselineId,
+						variant: effectiveVariantId,
+						from: commonStart || null,
+						to: commonEnd || null,
+						pinnedDate,
+					});
+					return (
+						<a
+							href={reportHref}
+							className="font-data text-(--color-foreground) underline-offset-2 hover:text-(--brand-accent) hover:underline"
+						>
+							{r.runId}
+						</a>
+					);
+				},
 			},
 			{
 				id: "period",
@@ -666,7 +720,7 @@ export function BacktestMultiRunCompare({
 				render: (r) => <span className="font-data tabular-nums text-(--color-foreground-secondary)">{r.sharpe}</span>,
 			},
 		],
-		[reports],
+		[commonEnd, commonStart, effectiveBaselineId, effectiveVariantId, pinnedDate, reports, runs],
 	);
 
 	const pinnedSecurityColumns = useMemo<readonly DittoTableColumn<PinnedDaySecurityDiffRow>[]>(
@@ -892,9 +946,11 @@ export function BacktestMultiRunCompare({
 									showRightEndLabels
 									pinnedTime={pinnedDate ? dateToUnix(pinnedDate) : null}
 									onPinTimeChange={(sec) => setPinnedDate(sec !== null ? unixToIso(sec) : null)}
-									selectedRange={
-										commonStart && commonEnd ? { from: dateToUnix(commonStart), to: dateToUnix(commonEnd) } : null
-									}
+									selectedRange={(() => {
+										const from = commonStart ? dateToUnix(commonStart) : null;
+										const to = commonEnd ? dateToUnix(commonEnd) : null;
+										return from !== null && to !== null ? { from, to } : null;
+									})()}
 									onRangeSelect={(range) => {
 										if (!range) {
 											setCommonStart("");

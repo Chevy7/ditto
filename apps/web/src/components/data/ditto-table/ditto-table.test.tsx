@@ -570,4 +570,45 @@ describe("DittoTable", () => {
 		const rowsDesc = screen.getAllByTestId("ditto-table-row");
 		expect(rowsDesc[0]).toHaveAttribute("data-row-key", "a");
 	});
+
+	it("keeps row 0 keyboard-reachable (tabIndex=0) when controlled activeRowKey is null or outside rows", () => {
+		const cols: readonly DittoTableColumn<{ readonly id: string; readonly name: string }>[] = [
+			{ id: "id", header: "ID", alwaysVisible: true, render: (r) => r.id },
+			{ id: "name", header: "名称", render: (r) => r.name },
+		];
+		const { rerender } = render(
+			<DittoTable
+				tableId="controlled-null-tab"
+				caption="受控表"
+				rows={[
+					{ id: "r1", name: "甲" },
+					{ id: "r2", name: "乙" },
+				]}
+				columns={cols}
+				getRowKey={(r) => r.id}
+				activeRowKey={null}
+				showPresetBar={false}
+			/>,
+		);
+		const initialRows = screen.getAllByTestId("ditto-table-row");
+		expect(initialRows[0]).toHaveAttribute("tabindex", "0");
+		expect(initialRows[0]).not.toHaveAttribute("data-selected");
+		expect(initialRows[1]).toHaveAttribute("tabindex", "-1");
+
+		rerender(
+			<DittoTable
+				tableId="controlled-null-tab"
+				caption="受控表"
+				rows={[
+					{ id: "r1", name: "甲" },
+					{ id: "r2", name: "乙" },
+				]}
+				columns={cols}
+				getRowKey={(r) => r.id}
+				activeRowKey="stale-key-not-in-rows"
+				showPresetBar={false}
+			/>,
+		);
+		expect(screen.getAllByTestId("ditto-table-row")[0]).toHaveAttribute("tabindex", "0");
+	});
 });

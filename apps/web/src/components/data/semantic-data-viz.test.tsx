@@ -77,6 +77,40 @@ describe("Semantic data visualization primitives (Batch 2B)", () => {
 		expect(screen.getByTestId("empty-grid")).toHaveTextContent("暂无可用矩阵数据");
 	});
 
+	it("clamps focusedCell and readout cleanly when StatHeatmapGrid shrinks dimensions", () => {
+		const { rerender } = render(
+			<StatHeatmapGrid
+				title="缩容热图"
+				ariaLabel="缩容热图"
+				rowLabels={["r0", "r1", "r2"]}
+				colLabels={["c0", "c1", "c2"]}
+				cells={[
+					[{ value: 0.1 }, { value: 0.2 }, { value: 0.3 }],
+					[{ value: 0.4 }, { value: 0.5 }, { value: 0.6 }],
+					[{ value: 0.7 }, { value: 0.8 }, { value: 0.9 }],
+				]}
+				testId="shrink-grid"
+			/>,
+		);
+		fireEvent.focus(screen.getByTestId("shrink-grid-cell-2-2"));
+
+		rerender(
+			<StatHeatmapGrid
+				title="缩容热图"
+				ariaLabel="缩容热图"
+				rowLabels={["r0", "r1"]}
+				colLabels={["c0", "c1"]}
+				cells={[
+					[{ value: 0.1 }, { value: 0.2 }],
+					[{ value: 0.4 }, { value: 0.5 }],
+				]}
+				testId="shrink-grid"
+			/>,
+		);
+		expect(screen.getByTestId("shrink-grid-cell-1-1")).toHaveAttribute("tabindex", "0");
+		expect(screen.getByTestId("shrink-grid-readout").textContent).not.toContain("undefined");
+	});
+
 	it("highlights high-collinearity factor pairs in CorrelationMatrixGrid", () => {
 		render(
 			<CorrelationMatrixGrid

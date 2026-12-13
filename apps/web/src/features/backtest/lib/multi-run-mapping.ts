@@ -73,13 +73,30 @@ export function multiRunSeries(
 	options?: { readonly base100?: boolean; readonly rebaseDate?: string | null },
 ): CockpitSeriesSpec[] {
 	const useBase100 = options?.base100 === true;
-	const rebaseDate = options?.rebaseDate ?? null;
+	const explicitRebaseDate = options?.rebaseDate ?? null;
+
+	// When base100 is enabled without an explicit rebaseDate across >=2 runs, anchor all runs to their
+	// earliest common valid trading date so main curves and the lower spread sub-pane share one baseline.
+	let effectiveRebaseDate = explicitRebaseDate;
+	if (useBase100 && !effectiveRebaseDate && runs.length >= 2) {
+		const validDateSets = runs
+			.map((run) => new Set(run.nav.filter((pt) => Number.isFinite(pt.nav) && pt.nav > 0).map((pt) => pt.tradeDate)))
+			.filter((set) => set.size > 0);
+		if (validDateSets.length >= 2) {
+			const [firstSet, ...restSets] = validDateSets;
+			const common = [...firstSet!].filter((d) => restSets.every((s) => s.has(d))).sort();
+			if (common.length > 0) {
+				effectiveRebaseDate = common[0]!;
+			}
+		}
+	}
 
 	const normalized = runs.map((run) => {
 		if (!useBase100) return normalizedNavPoints(run.nav);
 		const valid = run.nav.filter((pt) => Number.isFinite(pt.nav) && pt.nav > 0);
 		if (valid.length === 0) return [];
-		const anchor = (rebaseDate ? valid.find((pt) => pt.tradeDate >= rebaseDate) : valid[0]) ?? valid[0]!;
+		const anchor =
+			(effectiveRebaseDate ? valid.find((pt) => pt.tradeDate >= effectiveRebaseDate) : valid[0]) ?? valid[0]!;
 		return valid.map<CockpitBar>((pt) => ({
 			time: dateToUnix(pt.tradeDate),
 			close: (pt.nav * 100) / anchor.nav,
@@ -184,14 +201,40 @@ export function computeIntervalComparison(
 	if (!baseStart || !baseEnd || baseSlice.length < 2) missingParts.push("基线在所选区间内缺端点");
 	if (!varStart || !varEnd || varSlice.length < 2) missingParts.push("变体在所选区间内缺端点");
 
+	const alignedEndpoints =
+		Boolean(baseStart && baseEnd && varStart && varEnd) &&
+		baseSlice.length >= 2 &&
+		varSlice.length >= 2 &&
+		baseStart!.tradeDate === varStart!.tradeDate &&
+		baseEnd!.tradeDate === varEnd!.tradeDate;
+
+	if (
+		baseStart &&
+		baseEnd &&
+		varStart &&
+		varEnd &&
+		baseSlice.length >= 2 &&
+		varSlice.length >= 2 &&
+		!alignedEndpoints
+	) {
+		missingParts.push(
+			`区间起止交易日未对齐（基线 ${baseStart.tradeDate}→${baseEnd.tradeDate} vs 变体 ${varStart.tradeDate}→${varEnd.tradeDate}）`,
+		);
+	}
+
 	const baselineReturnPct =
 		baseStart && baseEnd && baseSlice.length >= 2 ? ((baseEnd.nav - baseStart.nav) / baseStart.nav) * 100 : null;
 	const variantReturnPct =
 		varStart && varEnd && varSlice.length >= 2 ? ((varEnd.nav - varStart.nav) / varStart.nav) * 100 : null;
 
-	const diffPp = baselineReturnPct !== null && variantReturnPct !== null ? variantReturnPct - baselineReturnPct : null;
+	const diffPp =
+		alignedEndpoints && baselineReturnPct !== null && variantReturnPct !== null
+			? variantReturnPct - baselineReturnPct
+			: null;
 	const navPointDiff =
-		baselineReturnPct !== null && variantReturnPct !== null ? 100 + variantReturnPct - (100 + baselineReturnPct) : null;
+		alignedEndpoints && baselineReturnPct !== null && variantReturnPct !== null
+			? 100 + variantReturnPct - (100 + baselineReturnPct)
+			: null;
 
 	return {
 		fromDate,

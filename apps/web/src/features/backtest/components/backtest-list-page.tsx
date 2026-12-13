@@ -13,7 +13,7 @@ import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { CatalogLayout, Panel, PanelBody, PanelHeader, useQueryClockStore } from "@/features/shell";
-import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
+import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref } from "@/lib/recent-research";
 import { type FastScreenResult, fetchClassicBacktestRecipes, runFastScreen } from "../api/dual-speed";
 import { useBacktestRuns } from "../hooks";
@@ -128,10 +128,16 @@ export function BacktestListPage({
 	const [fastImpactY, setFastImpactY] = useState(0.25);
 	const [fastMaxAdv, setFastMaxAdv] = useState(0.05);
 	const [fastStartDate, setFastStartDate] = useState("2021-01-01");
-	const [fastEndDate, setFastEndDate] = useState(effectiveAsOf ?? "2024-12-31");
+	const [fastEndDate, setFastEndDate] = useState(effectiveAsOf ?? new Date().toISOString().slice(0, 10));
 	const [fastResult, setFastResult] = useState<FastScreenResult | null>(null);
 	const [fastError, setFastError] = useState<string | null>(null);
 	const fastAbortRef = useRef<AbortController | null>(null);
+
+	useEffect(() => {
+		if (!effectiveAsOf) return;
+		if (fastEndDate > effectiveAsOf) setFastEndDate(effectiveAsOf);
+		if (fastStartDate > effectiveAsOf) setFastStartDate(dateYearsBefore(effectiveAsOf, 1));
+	}, [effectiveAsOf, fastEndDate, fastStartDate]);
 
 	useEffect(() => () => fastAbortRef.current?.abort(), []);
 
@@ -151,7 +157,13 @@ export function BacktestListPage({
 			fastAbortRef.current = controller;
 			setFastError(null);
 			const clampedEnd = effectiveAsOf && fastEndDate > effectiveAsOf ? effectiveAsOf : fastEndDate;
-			return runFastScreen(
+			const clampedStart =
+				fastStartDate > clampedEnd
+					? isValidIsoCalendarDate(clampedEnd)
+						? dateYearsBefore(clampedEnd, 1)
+						: clampedEnd
+					: fastStartDate;
+			const data = await runFastScreen(
 				{
 					expression: (override?.expression ?? fastExpression).trim(),
 					strategyFamily: override?.strategyFamily ?? fastFamily,
@@ -161,14 +173,18 @@ export function BacktestListPage({
 					topK: override?.topK ?? fastTopK,
 					impactY: override?.impactY ?? fastImpactY,
 					maxAdvParticipation: override?.maxAdvParticipation ?? fastMaxAdv,
-					startDate: fastStartDate,
+					startDate: clampedStart,
 					endDate: clampedEnd,
 					asOfDate: effectiveAsOf,
 				},
 				controller.signal,
 			);
+			return { controller, data };
 		},
-		onSuccess: (res) => setFastResult(res),
+		onSuccess: ({ controller, data }) => {
+			if (fastAbortRef.current !== controller) return;
+			setFastResult(data);
+		},
 		onError: (err) => {
 			if (err instanceof DOMException && err.name === "AbortError") return;
 			setFastError(err instanceof Error ? err.message : String(err));
@@ -592,6 +608,8 @@ export function BacktestListPage({
 					>
 						<Button
 							type="button"
+							role="tab"
+							aria-selected={trackMode === "track1"}
 							size="xs"
 							variant={trackMode === "track1" ? "default" : "outline"}
 							data-testid="launcher-tab-track1"
@@ -602,6 +620,8 @@ export function BacktestListPage({
 						{createForm && (
 							<Button
 								type="button"
+								role="tab"
+								aria-selected={trackMode === "track2"}
 								size="xs"
 								variant={trackMode === "track2" ? "default" : "outline"}
 								data-testid="launcher-tab-track2"

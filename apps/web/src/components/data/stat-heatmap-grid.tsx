@@ -89,8 +89,21 @@ export function StatHeatmapGrid({
 		return peak > ZERO_EPSILON ? peak : 1;
 	}, [cells, maxAbs]);
 
+	const maxRowIdx = Math.max(0, rowLabels.length - 1);
+	const maxColIdx = Math.max(0, colLabels.length - 1);
+	const clampedFocusedCell = {
+		row: Math.max(0, Math.min(maxRowIdx, focusedCell.row)),
+		col: Math.max(0, Math.min(maxColIdx, focusedCell.col)),
+	};
+	const clampedHoveredCell =
+		hoveredCell && hoveredCell.row <= maxRowIdx && hoveredCell.col <= maxColIdx ? hoveredCell : null;
+	const clampedActiveCell =
+		activeCell && activeCell.row <= maxRowIdx && activeCell.col <= maxColIdx ? activeCell : null;
+
 	const inspectTarget =
-		hoveredCell ?? activeCell ?? (rowLabels.length > 0 && colLabels.length > 0 ? focusedCell : null);
+		clampedHoveredCell ??
+		clampedActiveCell ??
+		(rowLabels.length > 0 && colLabels.length > 0 ? clampedFocusedCell : null);
 	const inspectCell =
 		inspectTarget && cells[inspectTarget.row]?.[inspectTarget.col]
 			? cells[inspectTarget.row]![inspectTarget.col]!
@@ -230,8 +243,8 @@ export function StatHeatmapGrid({
 								{colLabels.map((colLabel, colIdx) => {
 									const cell = cells[rowIdx]?.[colIdx] ?? null;
 									const bucket = statHeatBucket(cell?.value ?? null, effectiveMaxAbs);
-									const isSelected = activeCell?.row === rowIdx && activeCell?.col === colIdx;
-									const isRoving = focusedCell.row === rowIdx && focusedCell.col === colIdx;
+									const isSelected = clampedActiveCell?.row === rowIdx && clampedActiveCell?.col === colIdx;
+									const isRoving = clampedFocusedCell.row === rowIdx && clampedFocusedCell.col === colIdx;
 									const text =
 										cell?.displayText ??
 										(cell?.value !== null && cell?.value !== undefined && Number.isFinite(cell.value)
