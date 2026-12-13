@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -10,7 +10,7 @@ import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
 from ditto_application.lake_market import LakeMarketReader
-from ditto_application.queries.macro import MacroQueryFacade
+from ditto_application.queries.macro import MacroQueryFacade, _parse_optional_date
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
@@ -179,3 +179,38 @@ def test_lake_v2_macro_query_enforces_alfred_pit_visibility(tmp_path: Path) -> N
     )
     assert before["value"].to_list() == [6.6640]
     assert after["value"].to_list() == [6.6640, 6.6752]
+
+
+def test_find_indicators_validates_iso_dates_and_rejects_garbage_or_datetime() -> None:
+    """Invalid start/end fail closed on empty catalog, trailing garbage, or datetime."""
+    service = _mock_macro_service(
+        catalog=pl.DataFrame(
+            schema={
+                "code": pl.String,
+                "name": pl.String,
+                "category": pl.String,
+                "frequency": pl.String,
+                "source": pl.String,
+            }
+        )
+    )
+    facade = MacroQueryFacade(service)
+
+    for bad_date in ("not-a-date", "2024-01-15garbage", "2024-13-01"):
+        with pytest.raises(AppQueryError, match="Invalid ISO date"):
+            facade.find_indicators(
+                start=bad_date,
+                end="2024-01-15",
+                category="nonexistent_cat",
+                allow_experimental_data=True,
+            )
+        with pytest.raises(AppQueryError, match="Invalid ISO date"):
+            facade.find_indicators(
+                start="2024-01-01",
+                end=bad_date,
+                frequency="nonexistent_freq",
+                allow_experimental_data=True,
+            )
+
+    with pytest.raises(AppQueryError, match="Expected calendar date"):
+        _parse_optional_date(datetime(2024, 1, 15, 12, 0, tzinfo=UTC))

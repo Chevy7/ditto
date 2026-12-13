@@ -20,6 +20,7 @@ from apps.backend.tests.integration.backtest._harness import (
     DATA_VERSION_PATTERN,
     BacktestAsgiEnv,
     HistoryPreparation,
+    seed_fees_fixture,
 )
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.models.metadata import InstrumentRegistration
@@ -542,154 +543,47 @@ async def test_historical_request_preparation_idempotency_mainboard_and_benchmar
 # Historical fees across all 4 statutory fee epochs
 # ---------------------------------------------------------------------------
 
-_FEES_STOCKS = ((1_002_001, "600000.SH", "SSE"), (1_002_002, "000001.SZ", "SZSE"))
-_FEES_PERIODS = (
-    ("2014-01-01", "2014-02-28"),
-    ("2015-06-01", "2015-09-30"),
-    ("2022-03-01", "2022-06-30"),
-    ("2023-07-01", "2023-09-30"),
-)
 
+@pytest.mark.asyncio
+async def test_harness_closes_container_even_when_background_flow_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BacktestAsgiEnv.client teardown must still close container on flow failure."""
+    from apps.backend.tests.integration.backtest import _harness as harness_mod
 
-def seed_fees_fixture(env: BacktestAsgiEnv) -> None:
-    """Seed the shared two-stock fees fixture for fee/dividend tests."""
-    for iid, ticker, exchange in _FEES_STOCKS:
-        env.register_instrument(
-            iid,
-            InstrumentRegistration(
-                source_ticker=ticker,
-                ticker=ticker[:6],
-                name="历史费用固定样例",
-                exchange=exchange,
-                asset_class="stock",
-                list_date="2000-01-04",
-            ),
-        )
-    env.create_universe(
-        "historical_fees_fixture",
-        "历史费用固定样例",
-        [
-            {
-                "instrument_id": iid,
-                "effective_from": "2014-01-01",
-                "source": "synthetic",
-            }
-            for iid, _, _ in _FEES_STOCKS
-        ],
+    env = BacktestAsgiEnv(tmp_path, monkeypatch)
+    closed = False
+    orig_make = harness_mod.make_async_app_container
+
+    class _TrackingContainer:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        async def close(self) -> None:
+            nonlocal closed
+            closed = True
+            await self._inner.close()
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(
+        harness_mod,
+        "make_async_app_container",
+        lambda: _TrackingContainer(orig_make()),
     )
-    holidays = [
-        date(2014, 1, 1),
-        date(2014, 1, 31),
-        date(2022, 4, 4),
-        date(2022, 4, 5),
-        date(2022, 5, 2),
-        date(2022, 5, 3),
-        date(2022, 5, 4),
-    ]
-    for period in _FEES_PERIODS:
-        env.retain_empty_dividends(period)
-        days = pl.date_range(
-            date.fromisoformat(period[0]), date.fromisoformat(period[1]), eager=True
-        )
-        calendar = pl.DataFrame({"trade_date": days}).with_columns(
-            (
-                (pl.col("trade_date").dt.weekday() <= 5)
-                & ~pl.col("trade_date").is_in(holidays)
-            ).alias("is_open")
-        )
-        env.retain_payload("calendar", calendar, period=period)
-        open_days = calendar.filter(pl.col("is_open"))["trade_date"].to_list()
-        prices = pl.DataFrame(
-            [
-                {
-                    "source_ticker": ticker,
-                    "trade_date": day,
-                    "knowledge_date": day + timedelta(days=1),
-                    "open": 10.0,
-                    "high": 10.0,
-                    "low": 10.0,
-                    "close": 10.0,
-                    "pre_close": 10.0,
-                    "volume": 10000000.0,
-                    "amount": 1000000.0,
-                }
-                for ticker in ("600000.SH", "000001.SZ", "000300.SH")
-                for day in open_days
-            ]
-        )
-        stocks = prices.filter(pl.col("source_ticker") != "000300.SH")
-        env.retain_payload("stock_daily", stocks, period=period)
-        env.retain_payload(
-            "index_daily",
-            prices.filter(pl.col("source_ticker") == "000300.SH"),
-            period=period,
-        )
-        env.retain_payload(
-            "adj_factor",
-            stocks.select("source_ticker", "trade_date", "knowledge_date").with_columns(
-                pl.lit(1.0).alias("adj_factor")
-            ),
-            period=period,
-        )
-        env.retain_payload(
-            "stock_status",
-            stocks.select("source_ticker", "trade_date").with_columns(
-                pl.lit(False).alias("is_st"),
-                pl.lit(False).alias("is_suspended"),
-                pl.lit("L").alias("list_status"),
-            ),
-            period=period,
-        )
-        env.retain_payload(
-            "stock_limit",
-            stocks.select("source_ticker", "trade_date").with_columns(
-                pl.lit(11.0).alias("up_limit"), pl.lit(9.0).alias("down_limit")
-            ),
-            period=period,
-        )
-        income = pl.DataFrame(
-            [
-                {
-                    "source_ticker": ticker,
-                    "report_date": date(day.year - 1, 9, 30),
-                    "knowledge_date": day,
-                    "net_profit": 20.0 if (i + j) % 2 else 10.0,
-                    "revenue": 100.0,
-                    "eps": 1.0,
-                }
-                for j, (_, ticker, _) in enumerate(_FEES_STOCKS)
-                for i, day in enumerate(open_days)
-            ]
-        )
-        env.retain_payload("income_statement", income, period=period)
-        env.retain_payload(
-            "balance_sheet",
-            income.select(
-                "source_ticker", "report_date", "knowledge_date"
-            ).with_columns(pl.lit(100.0).alias("net_assets")),
-            period=period,
-        )
-    base = env.seed_spec_template("seed_stock_selection_rotation")
-    spec = {
-        **base,
-        "strategy_id": "historical_fees_fixture",
-        "name": "历史费用固定样例",
-        "universe": "historical_fees_fixture",
-        "signal_expressions": ["quality_roe"],
-        "signal_weights": [1.0],
-    }
-    spec["params"] = {**spec["params"], "top_k": 1, "rebalance_freq": "daily"}
-    spec["execution"] = {
-        **spec["execution"],
-        "frequency": "D",
-        "default_order_type": "market",
-    }
-    spec["execution"]["cost_model"] = {
-        **spec["execution"]["cost_model"],
-        "commission_rate": 0.0003,
-        "slippage_bps": 0.0,
-    }
-    env.create_and_publish_strategy("historical_fees_fixture", "历史费用固定样例", spec)
+
+    async def _run_failing_flow() -> None:
+        async with env.client():
+            loop = __import__("asyncio").get_running_loop()
+            failed: Any = loop.create_future()
+            failed.set_exception(RuntimeError("boom-flow"))
+            env._pending_flows.append(failed)
+
+    with pytest.raises(RuntimeError, match="boom-flow"):
+        await _run_failing_flow()
+
+    assert closed is True
 
 
 # 四段法定费率纪元连续回测（本机 ~4s，CI 2-vCPU 易越 5s 集成阈值），打 slow 标进慢车道。

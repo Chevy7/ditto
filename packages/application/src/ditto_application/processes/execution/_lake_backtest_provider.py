@@ -1345,6 +1345,25 @@ def _asset_bar_expressions(
     return exprs
 
 
+def _scale_hfq_limits(frame: pl.DataFrame, *, adj: AdjType) -> pl.DataFrame:
+    """Keep price limits in the same HFQ coordinate space as adjusted OHLC."""
+    if frame.is_empty() or adj != AdjType.HFQ:
+        return frame
+    factor_col = (
+        "adjustment_adj_factor"
+        if "adjustment_adj_factor" in frame.columns
+        else ("adj_factor" if "adj_factor" in frame.columns else None)
+    )
+    if factor_col is None:
+        return frame
+    exprs = [
+        (pl.col(col) * pl.col(factor_col)).alias(col)
+        for col in ("up_limit", "down_limit", "limit_up", "limit_down")
+        if col in frame.columns
+    ]
+    return frame.with_columns(exprs) if exprs else frame
+
+
 def _enrich_bar_frame(
     frame: pl.DataFrame,
     *,
@@ -1549,7 +1568,8 @@ class LakeBacktestDataProvider:
                 }
             )
 
-        adj = AdjType(query.adj) if query.adj else self._default_adj
+        requested_adj = AdjType(query.adj) if query.adj else AdjType.NONE
+        adj = self._default_adj if requested_adj == AdjType.NONE else requested_adj
         frame = self._load_asset_bars(
             start=start,
             end=end,
@@ -1764,7 +1784,7 @@ class LakeBacktestDataProvider:
         adj: AdjType,
     ) -> pl.DataFrame:
         if self._asset_class != "etf":
-            return self._lake_market.bars(
+            frame = self._lake_market.bars(
                 asset_class="stock",
                 clock=clock,
                 start=start,
@@ -1772,6 +1792,7 @@ class LakeBacktestDataProvider:
                 instrument_ids=instrument_ids,
                 adj=adj,
             )
+            return _scale_hfq_limits(frame, adj=adj)
         frame = self._lake_market.query_dataset(
             "etf_daily",
             clock=clock,
@@ -1783,7 +1804,7 @@ class LakeBacktestDataProvider:
             if "fund_adj" in frame.columns and "adj_factor" not in frame.columns:
                 frame = frame.with_columns(pl.col("fund_adj").alias("adj_factor"))
             frame = apply_lake_adjustment(frame, adj=adj, asof=clock.as_of_date)
-        return frame
+        return _scale_hfq_limits(frame, adj=adj)
 
     def _get_index_bars(
         self,

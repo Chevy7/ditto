@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+import re
+from datetime import date, datetime
 
 import polars as pl
 from ditto_data.services.macro_service import MacroService
@@ -27,13 +28,22 @@ _EMPTY_MACRO_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
 }
 
 
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 def _parse_optional_date(raw: str | date | None) -> date | None:
     if raw is None:
         return None
+    if isinstance(raw, datetime):
+        raise AppQueryError(
+            f"Expected calendar date (YYYY-MM-DD), not datetime: {raw!r}"
+        )
     if isinstance(raw, date):
         return raw
+    if _ISO_DATE_RE.fullmatch(raw) is None:
+        raise AppQueryError(f"Invalid ISO date: {raw!r}")
     try:
-        return date.fromisoformat(raw[:10])
+        return date.fromisoformat(raw)
     except ValueError as exc:
         raise AppQueryError(f"Invalid ISO date: {raw!r}") from exc
 
@@ -68,6 +78,8 @@ class MacroQueryFacade:
         self._assert_macro_indicators_allowed(
             allow_experimental_data=allow_experimental_data,
         )
+        parsed_start = _parse_optional_date(start)
+        parsed_end = _parse_optional_date(end)
         codes: list[str] | None = (
             [str(item) for item in indicators] if indicators is not None else None
         )
@@ -88,8 +100,8 @@ class MacroQueryFacade:
 
         series = self._read_series(
             codes=allowed_codes,
-            start=_parse_optional_date(start),
-            end=_parse_optional_date(end),
+            start=parsed_start,
+            end=parsed_end,
             clock=clock,
         )
         if series.is_empty():

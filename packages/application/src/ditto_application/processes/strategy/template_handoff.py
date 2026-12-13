@@ -183,7 +183,7 @@ class ProposeStrategyTemplateDraft:
                 selection_spec_hash=run.spec_hash,
                 selection_run_id=run.run_id,
             )
-        objective, research_case_id = self._objective(request, run)
+        objective = self._objective(request, run)
         unavailable = [
             item.name
             for item in policy.factor_weights
@@ -200,15 +200,14 @@ class ProposeStrategyTemplateDraft:
             run=run,
             policy=policy,
             objective=objective,
-            research_case_id=research_case_id,
             universe_id=request.universe_id,
         )
 
     def _objective(
         self, request: StrategyTemplateHandoffRequest, run: SelectionRun
-    ) -> tuple[str, str | None]:
+    ) -> str:
         if request.research_case_id is None:
-            return run.spec_id, None
+            return run.spec_id
         if not request.research_case_id.strip():
             raise _error(
                 "research case identity must be non-empty when provided",
@@ -256,15 +255,12 @@ class ProposeStrategyTemplateDraft:
         run: SelectionRun,
         policy: StockSelectionSpec | EtfSelectionSpec,
         objective: str,
-        research_case_id: str | None,
         universe_id: str | None,
     ) -> StrategyTemplateDraftProposal:
         name = f"研究: {objective}"
         run_digest = run.run_id.rsplit(":", 1)[-1][:8]
         strategy_id = f"handoff-{template.template_id}-{run_digest}"
         tags: list[str] = ["handoff", f"selection-spec:{policy.spec_id}"]
-        if research_case_id is not None:
-            tags.append(f"research-case:{research_case_id.rsplit(':', 1)[-1][:12]}")
         spec_json: dict[str, object] = {
             "strategy_id": strategy_id,
             "name": name,
@@ -379,8 +375,6 @@ class ProposeStrategyTemplateDraft:
                     detail=run.universe_snapshot_id,
                 )
             )
-        if research_case_id is not None:
-            lineage["research_case_id"] = research_case_id
         return StrategyTemplateDraftProposal(
             template_id=template.template_id,
             spec_json=spec_json,

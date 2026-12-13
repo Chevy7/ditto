@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Final, Literal, cast
 
 import orjson
+from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 __all__ = [
     "CONTROL_TABLE_NAMES",
@@ -807,8 +808,10 @@ class StateControlStore:
 
     def get_instrument(self, instrument_id: int) -> InstrumentMasterRow | None:
         """Read one instrument master row by ``instrument_id``."""
+        if isinstance(instrument_id, bool):
+            return None
         iid = int(instrument_id)
-        if not (-(1 << 63) <= iid <= (1 << 63) - 1):
+        if not is_sqlite_int64(iid):
             return None
         with self._connect(readonly=True) as conn:
             row = conn.execute(
@@ -829,8 +832,16 @@ class StateControlStore:
         offset: int = 0,
     ) -> list[InstrumentMasterRow]:
         """Query ``instrument_master`` with optional filters and pagination."""
-        if offset > (1 << 63) - 1:
-            return []
+        if limit is None:
+            limit_val = -1
+            offset_val = 0
+        else:
+            if isinstance(limit, bool) or isinstance(offset, bool):
+                return []
+            limit_val = int(limit)
+            offset_val = int(offset)
+            if not is_sqlite_int64(limit_val) or not is_sqlite_int64(offset_val):
+                return []
         ids_json: str | None = None
         if instrument_ids is not None:
             id_list = [int(i) for i in instrument_ids]
@@ -839,8 +850,6 @@ class StateControlStore:
             ids_json = json.dumps(id_list)
         active_flag = None if is_active is None else (1 if is_active else 0)
         like_val = f"%{search}%" if search else None
-        limit_val = -1 if limit is None else int(limit)
-        offset_val = 0 if limit is None else int(offset)
         sql = """
             SELECT * FROM instrument_master
             WHERE (? IS NULL OR asset_class = ?)
@@ -904,6 +913,12 @@ class StateControlStore:
         limit: int = 100,
     ) -> list[dict[str, object]]:
         """List DQ anomaly records for a single ``instrument_id``."""
+        if isinstance(instrument_id, bool) or isinstance(limit, bool):
+            return []
+        iid = int(instrument_id)
+        limit_val = int(limit)
+        if not is_sqlite_int64(iid) or not is_sqlite_int64(limit_val):
+            return []
         with self._connect(readonly=True) as conn:
             rows = conn.execute(
                 """
@@ -916,7 +931,7 @@ class StateControlStore:
                 ORDER BY detected_at DESC, anomaly_id DESC
                 LIMIT ?
                 """,
-                (int(instrument_id), disposition, disposition, int(limit)),
+                (iid, disposition, disposition, limit_val),
             ).fetchall()
         return [dict(row) for row in rows]
 

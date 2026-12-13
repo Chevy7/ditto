@@ -54,9 +54,6 @@ from ditto_application.queries.portfolio_comparison import (
     GetPortfolioComparisonQuery,
     PortfolioComparisonSourcePort,
 )
-from ditto_application.queries.portfolio_comparison_evidence import (
-    PortfolioComparisonEvidenceQueryFacade,
-)
 from ditto_application.queries.portfolio_comparison_source import (
     LivePortfolioComparisonSource,
 )
@@ -283,20 +280,6 @@ class AppPortfolioQueryProvider(Provider):
             model_query=model_history,
             journal=journal,
             lake_market=lake_market,
-        )
-
-    @provide
-    def portfolio_comparison_evidence_query(
-        self,
-        artifact_reader: StrategyArtifactService,
-        comparison: GetPortfolioComparisonQuery,
-        scenario: PreviewPortfolioScenarioQuery,
-    ) -> PortfolioComparisonEvidenceQueryFacade:
-        """Bind Agent evidence to exact package lineage and deterministic queries."""
-        return PortfolioComparisonEvidenceQueryFacade(
-            artifact_reader=artifact_reader,
-            comparison=comparison,
-            scenario=scenario,
         )
 
     @provide

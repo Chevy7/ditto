@@ -11,9 +11,6 @@ from ditto_application.commands.account_ledger import (
     ManualAccountCommandHandler,
 )
 from ditto_application.providers_account_ledger import AppAccountLedgerProvider
-from ditto_application.queries.account_event_evidence import (
-    AccountEventEvidenceQueryFacade,
-)
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_execution.di import ExecutionStorageProvider
 from ditto_platform.foundation import SQLitePool
@@ -55,10 +52,6 @@ def test_account_ledger_port_and_application_handlers_share_one_lifetime(
             ManualAccountCommandHandler,
         )
         assert isinstance(container.get(AccountLedgerQuery), AccountLedgerQuery)
-        assert isinstance(
-            container.get(AccountEventEvidenceQueryFacade),
-            AccountEventEvidenceQueryFacade,
-        )
     finally:
         container.close()
 

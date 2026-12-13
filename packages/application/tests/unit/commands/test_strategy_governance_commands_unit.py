@@ -283,6 +283,35 @@ class TestSubmitReviewHandler:
         assert info.value.details["code"] == "STRATEGY_SPEC_HASH_MISMATCH"
         governance.submit_review.assert_not_called()
 
+    @pytest.mark.parametrize("bad_hash", ["", "not-a-sha256", "A" * 64])
+    def test_rejects_empty_or_noncanonical_spec_hash_even_when_matching(
+        self, bad_hash: str
+    ) -> None:
+        governance = MagicMock(spec=GovernanceService)
+        governance.get_version.return_value = StrategyVersion(
+            strategy_id="s1",
+            version=1,
+            parent_version=None,
+            schema_version=1,
+            spec_hash=bad_hash,
+            created_at="2026-07-31T00:00:00Z",
+        )
+        handler = SubmitReviewHandler(governance)
+
+        with pytest.raises(AppCommandError) as info:
+            handler.handle(
+                SubmitReviewCommand(
+                    strategy_id="s1",
+                    version=1,
+                    bundle_hash=bad_hash,
+                    actor="alice",
+                    reason="ok",
+                )
+            )
+
+        assert info.value.details["code"] == "STRATEGY_SPEC_HASH_MISMATCH"
+        governance.submit_review.assert_not_called()
+
 
 class TestApproveReviewHandler:
     """approve forwards to GovernanceService.approve."""

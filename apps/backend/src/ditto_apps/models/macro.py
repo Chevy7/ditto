@@ -17,14 +17,7 @@ import polars as pl
 from ditto_kernel.market import MacroCategory, MacroFrequency
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-
-def _parse_date(v: str | date | None) -> date | None:
-    """解析日期值，支持字符串和 date 对象."""
-    if v is None:
-        return None
-    if isinstance(v, date):
-        return v
-    return date.fromisoformat(v)
+from ditto_apps.models._date_helpers import DateField
 
 
 def _parse_category(v: str | MacroCategory | None) -> MacroCategory | None:
@@ -45,8 +38,6 @@ def _parse_frequency(v: str | MacroFrequency | None) -> MacroFrequency | None:
     return MacroFrequency(v)
 
 
-# 支持从 JSON 字符串解析日期的类型
-DateField = Annotated[date | None, BeforeValidator(_parse_date)]
 # 支持从 JSON 字符串解析 MacroCategory
 CategoryField = Annotated[MacroCategory | None, BeforeValidator(_parse_category)]
 # 支持从 JSON 字符串解析 MacroFrequency

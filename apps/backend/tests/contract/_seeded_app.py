@@ -377,10 +377,31 @@ def open_seeded_contract_env(root: Path) -> Iterator[SeededContractEnv]:
                 client.get(warmup_path)
 
             baseline = _snapshot_sqlite_row_counts(state)
-            yield SeededContractEnv(
+            env = SeededContractEnv(
                 client=client,
                 state_root=state,
                 baseline_db_counts=baseline,
             )
+            yield env
+            _assert_zero_db_mutations(env)
     finally:
         monkeypatch.undo()
+
+
+def _assert_zero_db_mutations(env: SeededContractEnv) -> None:
+    """Assert no SQLite table rows were inserted, deleted, or dropped."""
+    current = env.snapshot_db_counts()
+    baseline = env.baseline_db_counts
+    assert set(current) == set(baseline)
+    for db_name, current_tables in current.items():
+        base_tables = baseline[db_name]
+        for table, count in current_tables.items():
+            expected = base_tables.get(table, 0)
+            assert count == expected, (
+                f"Side-effect row mutation in {db_name}:{table}: "
+                f"expected {expected}, got {count}"
+            )
+        for table, base_count in base_tables.items():
+            assert table in current_tables, (
+                f"Table {db_name}:{table} (had {base_count} rows) disappeared"
+            )

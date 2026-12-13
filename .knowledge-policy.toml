@@ -4,7 +4,6 @@ schema_version = 1
 # removed directory even when globs shrink. Active-document link linting moved
 # to the weekly lychee job in security.yml (2026-09-13, #154).
 machine_inputs = [
-  "packages/analysis/tests/fixtures/migrations/research-schema-v1.sql",
   "contracts/openapi/v1.json",
   "apps/web/design/specs/01_product_information_architecture.md",
 ]

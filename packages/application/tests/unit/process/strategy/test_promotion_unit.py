@@ -29,14 +29,19 @@ def _governance(tmp_path: Path) -> GovernanceService:
     return GovernanceService(store)
 
 
-def _seed_approved_version(service: GovernanceService, version: int = 1) -> None:
+def _seed_approved_version(
+    service: GovernanceService,
+    version: int = 1,
+    *,
+    spec_hash: str = "a" * 64,
+) -> None:
     service._store.insert_version(
         StrategyVersion(
             strategy_id="strategy-1",
             version=version,
             parent_version=None,
             schema_version=GOVERNANCE_SCHEMA_VERSION,
-            spec_hash="a" * 64,
+            spec_hash=spec_hash,
             created_at="2026-07-23T00:00:00Z",
         )
     )
@@ -145,3 +150,24 @@ def test_promote_with_idempotency_persists_paired_receipt(tmp_path: Path) -> Non
         process.get_activation_event(result.active_pointer.activation_event_id)
         is not None
     )
+
+
+@pytest.mark.parametrize("bad_hash", ["", "not-a-sha256", "A" * 64])
+def test_promote_rejects_empty_or_noncanonical_spec_hash_even_when_matching(
+    tmp_path: Path, bad_hash: str
+) -> None:
+    governance = _governance(tmp_path)
+    _seed_approved_version(governance, spec_hash=bad_hash)
+    process = StrategyPromotionProcess(governance)
+
+    with pytest.raises(AppProcessError) as exc:
+        process.promote(
+            _request(
+                expected_bundle_hash=bad_hash,
+                expected_strategy_spec_hash=bad_hash,
+            )
+        )
+
+    assert exc.value.details["reason"] == "strategy_spec_hash_invalid"
+    assert exc.value.details["code"] == "STRATEGY_SPEC_HASH_MISMATCH"
+    assert governance._store.get_active_pointer("strategy-1") is None

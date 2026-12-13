@@ -7,18 +7,24 @@ API 模型公共日期/格式化辅助工具.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Protocol
 
 from pydantic import BeforeValidator
 
 
-def parse_date(v: str | date | None) -> date | None:
+def parse_date(v: object) -> date | None:
     """解析日期值，支持字符串和 date 对象."""
     if v is None:
         return None
+    if isinstance(v, datetime):
+        msg = f"Expected calendar date (YYYY-MM-DD), not datetime: {v!r}"
+        raise ValueError(msg)
     if isinstance(v, date):
         return v
+    if not isinstance(v, str):
+        msg = f"Expected ISO date string (YYYY-MM-DD), got {type(v).__name__}"
+        raise ValueError(msg)
     return date.fromisoformat(v)
 
 

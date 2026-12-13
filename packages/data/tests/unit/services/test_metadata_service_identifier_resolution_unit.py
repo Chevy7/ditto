@@ -230,9 +230,18 @@ class TestResolveInstrumentIdentifier:
         control_store: StateControlStore,
         service: MetadataService,
     ) -> None:
-        """Out-of-range int64 IDs/offsets fail closed without SQLite OverflowError."""
+        """Out-of-range int64 bounds fail closed without SQLite OverflowError."""
         huge = 1 << 80
         assert control_store.get_instrument(huge) is None
         assert control_store.get_instrument(-huge) is None
         assert control_store.list_instruments(limit=10, offset=huge) == []
+        assert control_store.list_instruments(limit=10, offset=-huge) == []
+        assert control_store.list_instruments(limit=huge, offset=0) == []
+        assert control_store.list_instruments(limit=-huge, offset=0) == []
+        # When limit is None, offset is ignored consistently even for huge offsets.
+        all_rows = control_store.list_instruments(limit=None, offset=10)
+        assert control_store.list_instruments(limit=None, offset=huge) == all_rows
+        assert control_store.list_instrument_dq_anomalies(huge) == []
+        assert control_store.list_instrument_dq_anomalies(-huge) == []
+        assert control_store.list_instrument_dq_anomalies(1_000_001, limit=huge) == []
         assert service.instrument.resolve_instrument_identifier(huge) is None

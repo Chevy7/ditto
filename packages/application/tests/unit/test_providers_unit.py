@@ -363,7 +363,6 @@ class TestAppProviderStructure:
         method_names = {name for name in dir(provider) if not name.startswith("_")}
         expected = {
             "daily_decision_query_facade",
-            "portfolio_comparison_evidence_query",
             "portfolio_comparison_query",
             "portfolio_comparison_source",
             "portfolio_scenario_preview_query",

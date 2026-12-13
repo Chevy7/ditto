@@ -83,20 +83,105 @@ def _has_request_body(method: str, path: str) -> bool:
     return "requestBody" in op
 
 
-def _has_required_body_fields(method: str, path: str) -> bool:
+def _resolve_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    components = cast("dict[str, dict[str, Any]]", _RAW_OPENAPI["components"])
+    resolved = schema
+    while "$ref" in resolved:
+        ref_name = str(resolved["$ref"]).rsplit("/", 1)[-1]
+        resolved = cast("dict[str, Any]", components["schemas"].get(ref_name, {}))
+    return resolved
+
+
+def _request_body_schema(method: str, path: str) -> dict[str, Any]:
     op = cast("dict[str, Any]", _RAW_OPENAPI["paths"][path][method.lower()])
     rb = op.get("requestBody")
     if not isinstance(rb, dict):
-        return False
+        return {}
     content = rb.get("content", {})
     json_media = content.get("application/json", {})
-    body_schema = json_media.get("schema", {})
-    if "$ref" in body_schema:
-        ref_name = str(body_schema["$ref"]).rsplit("/", 1)[-1]
-        components = cast("dict[str, dict[str, Any]]", _RAW_OPENAPI["components"])
-        body_schema = components["schemas"].get(ref_name, {})
+    raw = json_media.get("schema", {})
+    if not isinstance(raw, dict):
+        return {}
+    return _resolve_schema(raw)
+
+
+def _has_required_body_fields(method: str, path: str) -> bool:
+    body_schema = _request_body_schema(method, path)
     required = body_schema.get("required")
     return isinstance(required, list) and len(required) > 0
+
+
+def _allowed_json_types(prop_schema: dict[str, Any]) -> set[str]:
+    """Return the set of JSON types accepted by a resolved OpenAPI property schema."""
+    resolved = _resolve_schema(prop_schema)
+    allowed: set[str] = set()
+    if "anyOf" in resolved or "oneOf" in resolved:
+        for branch in resolved.get("anyOf") or resolved.get("oneOf") or ():
+            if isinstance(branch, dict):
+                allowed |= _allowed_json_types(branch)
+        return allowed
+    schema_type = resolved.get("type")
+    if isinstance(schema_type, str):
+        allowed.add(schema_type)
+    elif isinstance(schema_type, list):
+        allowed.update(str(t) for t in schema_type)
+    elif "properties" in resolved or "additionalProperties" in resolved:
+        allowed.add("object")
+    elif "items" in resolved:
+        allowed.add("array")
+    elif "enum" in resolved or "const" in resolved:
+        allowed.update({"string", "integer", "number", "boolean"})
+    return allowed
+
+
+def _invalid_field_candidates(method: str, path: str) -> list[tuple[str, str]]:
+    """Return ``(property_name, invalid_kind)`` pairs guaranteed to fail Pydantic."""
+    body_schema = _request_body_schema(method, path)
+    props = body_schema.get("properties")
+    if not isinstance(props, dict):
+        return []
+    candidates: list[tuple[str, str]] = []
+    for prop_name, raw_prop in sorted(props.items()):
+        if not isinstance(raw_prop, dict):
+            continue
+        allowed = _allowed_json_types(raw_prop)
+        if not allowed:
+            continue
+        if "object" not in allowed:
+            candidates.append((str(prop_name), "object"))
+        elif "array" not in allowed:
+            candidates.append((str(prop_name), "array"))
+        elif "boolean" not in allowed:
+            candidates.append((str(prop_name), "boolean"))
+    return candidates
+
+
+_INVALID_OBJECT_PAYLOAD_STRATEGY = st.fixed_dictionaries(
+    {
+        "__invalid_contract_probe__": st.lists(
+            st.integers(min_value=-5, max_value=5), min_size=1, max_size=2
+        )
+    }
+)
+_INVALID_ARRAY_PAYLOAD_STRATEGY = st.lists(
+    st.integers(min_value=-5, max_value=5), min_size=1, max_size=3
+)
+
+
+def _invalid_object_body_for(
+    method: str, path: str, data: st.DataObject
+) -> dict[str, Any]:
+    """Draw a JSON object with a schema-violating property value for the route."""
+    candidates = _invalid_field_candidates(method, path)
+    assert candidates, f"{method} {path} has no typed requestBody properties"
+    prop_name, invalid_kind = data.draw(st.sampled_from(candidates))
+    if invalid_kind == "object":
+        bad_value: Any = data.draw(_INVALID_OBJECT_PAYLOAD_STRATEGY)
+    elif invalid_kind == "array":
+        bad_value = data.draw(_INVALID_ARRAY_PAYLOAD_STRATEGY)
+    else:
+        bad_value = data.draw(st.booleans())
+    return {prop_name: bad_value}
 
 
 def _build_safe_path_params(method: str, path: str) -> dict[str, str]:
@@ -350,6 +435,42 @@ def test_mutation_routes_reject_empty_object_when_fields_required(
 
 @pytest.mark.parametrize(
     ("method", "path"),
+    _BODY_MUTATION_OPERATIONS,
+    ids=[f"{method} {path}" for method, path in _BODY_MUTATION_OPERATIONS],
+)
+@settings(
+    max_examples=5,
+    deadline=None,
+    suppress_health_check=[
+        HealthCheck.too_slow,
+        HealthCheck.function_scoped_fixture,
+    ],
+)
+@given(data=st.data())
+def test_mutation_routes_reject_invalid_object_fields_with_422(
+    method: str,
+    path: str,
+    data: st.DataObject,
+    seeded_contract_env: SeededContractEnv,
+) -> None:
+    """Every POST/PUT/PATCH body route rejects invalid object fields with 422."""
+    operation = _OPENAPI_SCHEMA[path][method]
+    case = operation.Case(
+        path_parameters=_build_safe_path_params(method, path) or None,
+        headers=_build_valid_required_headers(method, path),
+        body=_invalid_object_body_for(method, path, data),
+        media_type="application/json",
+    )
+    response = case.call_and_validate(
+        session=seeded_contract_env.client,
+        base_url="http://testserver",
+        checks=_CONFORMANCE_CHECKS,
+    )
+    assert_v1_validation_error_envelope(response)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
     _ALL_WRITE_AND_DELETE_OPERATIONS,
     ids=[f"{method} {path}" for method, path in _ALL_WRITE_AND_DELETE_OPERATIONS],
 )
@@ -386,24 +507,3 @@ def test_all_write_routes_reject_invalid_contract_header_with_422(
         checks=_CONFORMANCE_CHECKS,
     )
     assert_v1_validation_error_envelope(response)
-
-
-def test_seeded_fixture_has_zero_side_effect_mutations(
-    seeded_contract_env: SeededContractEnv,
-) -> None:
-    """Read-only GET fuzzing and 422 write probes must insert/delete zero rows."""
-    current = seeded_contract_env.snapshot_db_counts()
-    baseline = seeded_contract_env.baseline_db_counts
-    assert set(current) == set(baseline)
-    for db_name, current_tables in current.items():
-        base_tables = baseline[db_name]
-        for table, count in current_tables.items():
-            expected = base_tables.get(table, 0)
-            assert count == expected, (
-                f"Side-effect row mutation in {db_name}:{table}: "
-                f"expected {expected}, got {count}"
-            )
-        for table, base_count in base_tables.items():
-            assert table in current_tables, (
-                f"Table {db_name}:{table} (had {base_count} rows) disappeared"
-            )

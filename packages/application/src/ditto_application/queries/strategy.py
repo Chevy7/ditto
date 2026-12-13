@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.errors import StrategySpecError
 from ditto_strategy.governance.models import (
@@ -21,7 +19,6 @@ from ditto_strategy.governance.protocols import (
 from ditto_strategy.models import StrategySpecRecord
 
 from ditto_application.contracts import (
-    ExperimentIdResolver,
     StrategyActiveInfo,
     StrategyGovernanceEventInfo,
     StrategySpecInfo,
@@ -55,13 +52,11 @@ class StrategyQueryFacade:
         catalog_service: StrategyCatalogReader,
         version_state_reader: StrategyVersionStateReader | None = None,
         governance_version_reader: StrategyGovernanceVersionReader | None = None,
-        experiment_resolver: ExperimentIdResolver | None = None,
         governance_event_reader: StrategyGovernanceEventReader | None = None,
     ) -> None:
         self._service = catalog_service
         self._version_state_reader = version_state_reader
         self._governance_version_reader = governance_version_reader
-        self._experiment_resolver = experiment_resolver
         self._governance_event_reader = governance_event_reader
 
     def list_specs(self) -> list[StrategySpecInfo]:
@@ -190,18 +185,15 @@ class StrategyQueryFacade:
         ):
             return []
         versions = self._governance_version_reader.list_versions(strategy_id)
-        infos = self._project_version_infos(versions, self._version_state_reader)
-        return self._with_experiment_ids(infos)
+        return self._project_version_infos(versions, self._version_state_reader)
 
     def list_reviews(self) -> list[StrategyVersionInfo]:
         """
         列出跨 strategy 所有 state=REVIEW 的版本（review queue，newest first）.
 
         REVIEW 状态同时覆盖「待审查」（review_outcome=PENDING）与「已批准待发布」
-        （review_outcome=APPROVED，publish 前不离开 REVIEW）。当 experiment resolver
-        注入时，按 spec_hash 桥接为每条补 ``experiment_id``（指向持有 review packet
-        的 experiment），供前端 review queue → review-detail 导航 + evidence-gated
-        publish。未注入 governance reader 时返回空列表（降级，不伪造状态）。
+        （review_outcome=APPROVED，publish 前不离开 REVIEW）。未注入 governance
+        reader 时返回空列表（降级，不伪造状态）。
         """
         if (
             self._governance_version_reader is None
@@ -211,24 +203,7 @@ class StrategyQueryFacade:
         versions = self._governance_version_reader.list_versions_by_state(
             StrategyVersionState.REVIEW
         )
-        infos = self._project_version_infos(versions, self._version_state_reader)
-        return self._with_experiment_ids(infos)
-
-    def _with_experiment_ids(
-        self, infos: list[StrategyVersionInfo]
-    ) -> list[StrategyVersionInfo]:
-        """Bridge governance versions to persisted review packets by spec hash."""
-        if self._experiment_resolver is None:
-            return infos
-        return [
-            replace(
-                info,
-                experiment_id=self._experiment_resolver.resolve_experiment_id_by_spec_hash(
-                    info.spec_hash
-                ),
-            )
-            for info in infos
-        ]
+        return self._project_version_infos(versions, self._version_state_reader)
 
     def validate_spec(
         self,

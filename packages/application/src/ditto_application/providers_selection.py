@@ -33,10 +33,6 @@ from ditto_application.processes.strategy.template_handoff import (
 )
 from ditto_application.queries.historical_universe import HistoricalUniverseQuery
 from ditto_application.queries.industry_rotations import IndustryRotationQueryService
-from ditto_application.queries.selection_evidence import (
-    IndustryRotationEvidenceQueryFacade,
-    SelectionRunEvidenceQueryFacade,
-)
 from ditto_application.queries.selection_factor_catalog import (
     SelectionFactorCatalogQuery,
 )
@@ -141,22 +137,6 @@ class AppSelectionProvider(Provider):
     ) -> IndustryRotationQueryService:
         """Expose exact persisted rotation snapshots to UI transports."""
         return IndustryRotationQueryService(reader)
-
-    @provide
-    def industry_rotation_evidence_query(
-        self,
-        reader: IndustryRotationReader,
-    ) -> IndustryRotationEvidenceQueryFacade:
-        """Bind exact persisted rankings to the Agent-facing application port."""
-        return IndustryRotationEvidenceQueryFacade(reader)
-
-    @provide
-    def selection_run_evidence_query(
-        self,
-        reader: SelectionRunReader,
-    ) -> SelectionRunEvidenceQueryFacade:
-        """Bind exact saved runs to the Agent-facing application port."""
-        return SelectionRunEvidenceQueryFacade(reader)
 
     @provide
     def historical_universe_query(

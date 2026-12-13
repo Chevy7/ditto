@@ -17,10 +17,13 @@ from apps.backend.tests.fixtures.lake_v2_seed import default_etf_share_conversio
 from apps.backend.tests.integration.backtest._harness import (
     BacktestAsgiEnv,
     HistoryPreparation,
+    seed_fees_fixture,
 )
+from ditto_application.processes.execution.backtest_process import (
+    BacktestCatalogRequestConfig,
+)
+from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_data.models.metadata import InstrumentRegistration
-
-from .test_backtest_historical_request_and_fees_asgi import seed_fees_fixture
 
 _PERIOD = ("2014-01-01", "2014-02-28")
 _RECORD = date(2014, 1, 21)
@@ -867,3 +870,47 @@ async def test_etf_share_conversion_halt_resumption_and_no_double_convert(
             split_pos=split_pos,
             etf_iid=etf_iid,
         )
+
+
+def test_adr0021_simplified_corporate_actions_uses_hfq_total_return_continuity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0021: simplified_corporate_actions uses HFQ prices with zero CA ledger."""
+    env = BacktestAsgiEnv(tmp_path, monkeypatch)
+    seed_fees_fixture(env)
+    _seed_dividend_prices(env)
+    _retain_cash_dividends(env, complete=True, etf=False)
+    version = env.prepare_history(
+        HistoryPreparation(
+            universe="historical_fees_fixture",
+            asset_class="stock",
+            start="2014-01-01",
+            trading_from="2014-01-02",
+            end="2014-02-28",
+            include_fundamentals=True,
+        )
+    )
+    with create_strategy_bundle() as bundle:
+        report = bundle.strategy_facade.run_backtest_from_catalog(
+            config=BacktestCatalogRequestConfig(
+                strategy_id="historical_fees_fixture",
+                strategy_version="1",
+                run_id="adr0021-simplified-ca-run",
+                start_date="2014-01-20",
+                end_date="2014-01-28",
+                initial_cash=250_000.0,
+                data_catalog_identities=(f"canonical:{version}",),
+                historical_reconstruction=True,
+                simplified_corporate_actions=True,
+            )
+        )
+
+    assert report.final_account_state is not None
+    dividends = report.final_account_state.dividends
+    assert not dividends.entries
+    assert not dividends.conversions
+    assert not dividends.events
+    nav_by_day = dict(report.nav_series)
+    # Raw close drops 10 -> 9 on ex-date 2014-01-22 while adj_factor rises 1.0 -> 10/9,
+    # so HFQ total-return pricing keeps NAV continuous across the ex-dividend boundary.
+    assert nav_by_day["2014-01-21"] == pytest.approx(nav_by_day["2014-01-22"], rel=1e-4)

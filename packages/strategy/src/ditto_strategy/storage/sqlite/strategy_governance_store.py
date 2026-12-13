@@ -13,6 +13,7 @@ import sqlite3
 from typing import cast
 
 from ditto_platform.foundation import SQLitePool, logger, traced
+from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_strategy.governance.models import (
     ReviewOutcome,
@@ -391,7 +392,7 @@ class SQLiteStrategyGovernanceStore:
     @traced("governance.get_version")
     def get_version(self, strategy_id: str, version: int) -> StrategyVersion | None:
         """Return one immutable version, or ``None`` if absent."""
-        if not (-(1 << 63) <= version <= (1 << 63) - 1):
+        if not is_sqlite_int64(version):
             return None
         conn = self._pool.get_connection()
         row = conn.execute(_GET_VERSION, (strategy_id, version)).fetchone()
@@ -433,7 +434,7 @@ class SQLiteStrategyGovernanceStore:
         self, strategy_id: str, version: int
     ) -> StrategyVersionStateRecord | None:
         """Return the rebuildable lifecycle projection for one version."""
-        if not (-(1 << 63) <= version <= (1 << 63) - 1):
+        if not is_sqlite_int64(version):
             return None
         conn = self._pool.get_connection()
         row = conn.execute(_GET_STATE, (strategy_id, version)).fetchone()

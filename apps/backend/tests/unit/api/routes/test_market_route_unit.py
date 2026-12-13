@@ -173,3 +173,24 @@ class TestGetMarketContextHandler:
             )
 
         assert caught.value.error_code == "MARKET_CONTEXT_INVALID"
+
+
+def test_parse_date_rejects_non_string_and_datetime_with_value_error() -> None:
+    """BeforeValidator parse_date must raise ValueError (HTTP 422), never TypeError."""
+    from datetime import UTC
+    from datetime import date as _date
+
+    from ditto_apps.models._date_helpers import parse_date
+    from ditto_apps.models.macro import IndicatorQuery
+    from pydantic import ValidationError
+
+    assert parse_date(None) is None
+    assert parse_date(_date(2024, 1, 15)) == _date(2024, 1, 15)
+    assert parse_date("2024-01-15") == _date(2024, 1, 15)
+
+    for bad_value in ({"k": 1}, [1, 2], 123, True, datetime(2024, 1, 15, tzinfo=UTC)):
+        with pytest.raises(ValueError):
+            parse_date(bad_value)
+
+    with pytest.raises(ValidationError):
+        IndicatorQuery.model_validate({"start_date": {"bad": [1]}})

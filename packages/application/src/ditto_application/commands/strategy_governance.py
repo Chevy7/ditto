@@ -63,6 +63,7 @@ from ditto_application.mutation_idempotency import (
 from ditto_application.processes.strategy.promotion import (
     PromotionRequest,
     StrategyPromotionProcess,
+    is_canonical_sha256,
 )
 
 __all__ = [
@@ -286,9 +287,13 @@ class SubmitReviewHandler:
                     "version": command.version,
                 },
             )
-        if governance_version.spec_hash != command.bundle_hash:
+        if (
+            not is_canonical_sha256(governance_version.spec_hash)
+            or not is_canonical_sha256(command.bundle_hash)
+            or governance_version.spec_hash != command.bundle_hash
+        ):
             raise AppCommandError(
-                "Strategy spec hash does not match submitted bundle hash",
+                "Strategy spec hash is missing, non-canonical, or mismatched",
                 details={
                     "code": "STRATEGY_SPEC_HASH_MISMATCH",
                     "reason": "strategy_spec_hash_mismatch",

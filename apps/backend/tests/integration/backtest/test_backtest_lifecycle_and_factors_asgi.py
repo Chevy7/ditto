@@ -1492,6 +1492,7 @@ def _seed_financial_factors_fixture(
     return period, stock_a, stock_b, tickers, report_d, b_late, _income
 
 
+@pytest.mark.pit
 @pytest.mark.asyncio
 async def test_financial_factors_pit_announcement_revision_sentinel_and_late_arrival(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

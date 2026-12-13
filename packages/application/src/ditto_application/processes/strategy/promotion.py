@@ -7,6 +7,7 @@ requested bundle hash matches the immutable governance version's ``spec_hash``.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from ditto_strategy.governance.models import (
@@ -31,7 +32,15 @@ __all__ = [
     "PromotionRequest",
     "PromotionResult",
     "StrategyPromotionProcess",
+    "is_canonical_sha256",
 ]
+
+_CANONICAL_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def is_canonical_sha256(value: str) -> bool:
+    """Return True iff ``value`` is a canonical 64-char lowercase hex SHA-256."""
+    return bool(_CANONICAL_SHA256_RE.fullmatch(value))
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,18 +95,32 @@ class StrategyPromotionProcess:
                 strategy_id=request.strategy_id,
                 version=request.version,
             )
+        if not is_canonical_sha256(target.spec_hash):
+            raise AppProcessError(
+                "strategy version spec hash is missing or non-canonical",
+                code="STRATEGY_SPEC_HASH_MISMATCH",
+                reason="strategy_spec_hash_invalid",
+                strategy_id=request.strategy_id,
+                version=request.version,
+                actual=target.spec_hash,
+            )
         if target.spec_hash != request.expected_strategy_spec_hash:
             raise AppProcessError(
                 "strategy spec does not match promotion target",
+                code="STRATEGY_SPEC_HASH_MISMATCH",
                 reason="strategy_spec_hash_mismatch",
                 strategy_id=request.strategy_id,
                 version=request.version,
                 expected=target.spec_hash,
                 actual=request.expected_strategy_spec_hash,
             )
-        if request.expected_bundle_hash != target.spec_hash:
+        if (
+            not is_canonical_sha256(request.expected_bundle_hash)
+            or request.expected_bundle_hash != target.spec_hash
+        ):
             raise AppProcessError(
-                "evidence bundle hash mismatch",
+                "strategy spec hash mismatch for promotion",
+                code="STRATEGY_SPEC_HASH_MISMATCH",
                 reason="stale_evidence_bundle",
                 expected=target.spec_hash,
                 actual=request.expected_bundle_hash,

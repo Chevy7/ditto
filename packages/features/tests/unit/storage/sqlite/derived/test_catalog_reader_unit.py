@@ -80,8 +80,14 @@ class TestSQLiteDerivedCatalogReader:
         self,
         sqlite_client,
     ) -> None:
-        """Out-of-range int64 versions return None without SQLite OverflowError."""
+        """Out-of-range int64 versions fail closed across all version-keyed reads."""
         reader = SQLiteDerivedCatalogReader(sqlite_client)
-        huge = 1 << 80
-        assert reader.read_spec("factor.alpha_repair", huge) is None
-        assert reader.read_version("factor.alpha_repair", huge) is None
+        for huge in (1 << 80, -(1 << 80)):
+            assert reader.read_spec("factor.alpha_repair", huge) is None
+            assert reader.read_version("factor.alpha_repair", huge) is None
+            assert reader.read_run("factor.alpha_repair", huge, "run-1") is None
+            assert reader.get_latest_run("factor.alpha_repair", huge) is None
+            assert reader.get_latest_successful_run("factor.alpha_repair", huge) is None
+            assert reader.list_successful_runs("factor.alpha_repair", huge) == ()
+            assert reader.list_partitions("factor.alpha_repair", huge, "run-1") == []
+            assert reader.list_checkpoints("factor.alpha_repair", huge) == ()

@@ -93,25 +93,35 @@
 
 ## Batch 2C 交付与验收证据（2026-12-13）
 
-- **分支**：`codex/local-176-batch-2c-governance-demolition-and-testing`（基于 `main@346e793eb`）
+- **分支**：`codex/local-176-batch-2c-governance-demolition-and-testing`（基于 `main@346e793eb`，初始实现提交 `42700094f`，三轴审查修复紧随其上）
 - **已完成工作流（C1–C2）**：
   - **C1 后端 6.3 万行实验治理与 `agent` 全栈大拆除 + 白名单零闲置收口**：
-    - 完整移除 `packages/agent/`、`apps/backend` 29 份 agent 路由/CLI/注册/脚本与 `packages/application` agent 命令/流程；同步从 `pyproject.toml`（13→12 包）、`apps/backend/pyproject.toml`（移除 `ditto-agent`/`openai`/`openai-agents`/`mcp`）、`packages/application/pyproject.toml`（移除 `lightgbm`）、`uv.lock`、`pyright.tests.json`（19→18 测试根）、`.importlinter`（40→34 契约）、`tooling/agent_harness/validate.py`、`tooling/quality/shadow/{tach,ty}.shadow.toml`、`.knowledge-policy.toml` 与架构文档收口。
-    - 拆除 `packages/analysis` 旧实验/战役/案例/经验模块（保留 `validation/` Walk-Forward/DSR/PBO 与 `research/{judgments,plans,reviews}`）、`packages/application` 116 份实验治理流程/验证协议/R3 构建器与 `apps/backend` `r3_*` 注册与实验 CLI；退役 ~417 份废弃实验与 agent 测试（含 905s `test_planning_process_unit.py`），并将 `tooling/quality/shard_durations.json` 由 1,176 修剪至 759 条目（0 悬空）。
-    - 前端解耦 `strategy-governance-detail-page.tsx`（同步校验 `specHash` 替代 `useReviewPacket`）与 `node-descriptors.ts`（内置静态节点描述清单），删除 4 份死研究 API/hook/fixture；删除 47 条废弃 OpenAPI 操作（`agent_routes`、`research_{experiment,selection,candidate,review}_routes`、`research-cases`、`node-descriptors`、`factors/{id}/diagnostics`，保留 `/api/v1/portfolio/reviews`），在 `contracts/openapi/approved-breaks.yaml` 精确登记 47 项 `(id, fingerprint)`，重生成 `contracts/openapi/v1.json`（166 路径 / 183 操作）及 `apps/web/src/api/generated/*`；`scripts/architecture/check_architecture_smells.py` 清理 -1,146 行过时白名单至零闲置。
-  - **C2a 14 份回测系统 E2E 下沉为亚秒级 ASGI 集成测试**：
-    - 在 `apps/backend/tests/integration/backtest/` 新增 6 份无浏览器 ASGI 集成测试模块（`_harness.py` + `boards` / `historical_request_and_fees` / `corporate_actions` / `lifecycle_and_factors` / `decade_and_nav`，共 15 用例），将共享 `lake_v2_seed.py` / `retained_payload.py` 迁入 `apps/backend/tests/fixtures/`；删除 17 份废弃/下沉 Playwright 规格（14 份 `backtest-*.spec.ts` + `research-governance.spec.ts` + `agent-approval.spec.ts` + `published-history.ts`）及 16 份孤儿夹具 app；同步清理 `portfolio-agent.spec.ts`、`cohort.spec.ts`、`factor-charts.spec.ts`（消除 `Escape` 关闭弹窗动画竞争）与 `tooling/dev/system_tests.py`（`FIXTURE_LANES` 32→16）。
-  - **C2b Schemathesis 全量 OpenAPI 模糊契约门与 5 项实盘 500 缺陷修复**：
-    - 新增 `apps/backend/tests/contract/_seeded_app.py` 隔离只读种子夹具（独立 `tmp_path` Tier 1 Parquet + Tier 2 SQLite，禁用外网与 keyring），扩展 `apps/backend/tests/contract/test_openapi_conformance.py` 覆盖 **100% 只读 `GET`（113/113）** + 26 项已种实体 `200 OK` Schema 校验 + **全部 63 条写请求体 `POST`/`PUT` 非法载荷 `422`** + **全部 70 条 `POST`/`PUT`/`DELETE` 非法契约头 `422`** + 零 SQLite 副作用行变更断言。
-    - 模糊测试实盘捕获并修复 5 处生产 500 缺陷（`StateControlStore.get_instrument`/`list_instruments`、`strategy_spec_store`/`strategy_governance_store`、`SQLiteDerivedCatalogReader` 的 SQLite 64 位整数 `OverflowError`；`MacroQueryFacade._parse_optional_date` 与 `CatalogQueryFacade._source_health_item` 非法 ISO 日期 `ValueError`），同步补齐 5 组单元测试回归。
-- **已验证质量门（全绿）**：
-  - `task fmt-check`（2,320 文件）& `task lint`（Ruff 0 错误）
+    - 完整移除 `packages/agent/`、`apps/backend` 29 份 agent 路由/CLI/注册/脚本与 `packages/application` agent 命令/流程及 7 份零消费 Agent 证据查询门面（`{account_event,market_context,portfolio_comparison,technical_analysis,selection}_evidence*`）；同步从 `pyproject.toml`（13→12 包）、`apps/backend/pyproject.toml`（移除 `ditto-agent`/`openai`/`openai-agents`/`mcp`）、`packages/application/pyproject.toml`（移除无剩余消费者的 `lightgbm`，仅原 `processes/experiments/model_candidates.py` 消费）、`uv.lock`、`pyright.tests.json`（19→18 测试根）、`.importlinter`（40→34 契约）、`tooling/agent_harness/validate.py`、`tooling/quality/shadow/{tach,ty}.shadow.toml`、`.knowledge-policy.toml`（移除已无消费者的 `research-schema-v1.sql`）与架构文档（`AGENTS.md`、`docs/architecture/{README,agent-context-pack,boundaries-and-abstraction-standards,capability-maturity,public-api}.md`、`packages/analysis/AGENTS.md`）收口。
+    - 拆除 `packages/analysis` 旧实验/战役/案例/经验模块及 6 个无消费 `Experiment*`/`ResearchCaseIntegrityError` 错误类（保留 `validation/` Walk-Forward/DSR/PBO 与 `research/{judgments,plans,reviews}`）、`packages/application` 116 份实验治理流程/验证协议/R3 构建器/孤儿 `ExperimentIdResolver` 与 `apps/backend` `r3_*` 注册与实验 CLI；退役 ~422 份废弃实验与 agent 测试（含 905s `test_planning_process_unit.py`），并将 `tooling/quality/shard_durations.json` 由 1,176 修剪至 754 条目（0 悬空）。
+    - 前端解耦 `strategy-governance-detail-page.tsx`（同步校验 `specHash` 替代 `useReviewPacket`）与 `node-descriptors.ts`（内置静态节点描述清单），删除 4 份死研究 API/hook/fixture；删除 47 条废弃 OpenAPI 操作（46 条清单路由：`agent_routes`、`research_{experiment,selection,candidate,review}_routes`、`research-cases`、`node-descriptors`、`factors/{id}/diagnostics`，加 1 条强依赖已删 `processes/experiments/regime_diagnostics_reader.py` 且前端已在 2B 拆除的 `GET /api/v1/market/regime`；保留 `/api/v1/portfolio/reviews`），在 `contracts/openapi/approved-breaks.yaml` 精确登记 47 项 `(id, fingerprint)`，重生成 `contracts/openapi/v1.json`（166 路径 / 183 操作）及 `apps/web/src/api/generated/*`；`scripts/architecture/check_architecture_smells.py` 清理 -1,146 行过时白名单至零闲置。
+  - **C2a 14 份回测系统 E2E 下沉为无浏览器 ASGI 集成测试**：
+    - 在 `apps/backend/tests/integration/backtest/` 新增 6 份无浏览器 ASGI 集成测试模块（`_harness.py` + `boards` / `historical_request_and_fees` / `corporate_actions` / `lifecycle_and_factors` / `decade_and_nav`，共 17 用例，含 ADR 0021 `simplified_corporate_actions=True` HFQ 总收益连续性验证与容器清理回归；`test_financial_factors_pit_*` 已标注 `@pytest.mark.pit` 纳入 `task pit`；2 个多年度用例标注 `@pytest.mark.slow` 满足 5s 集成预算），将共享 `lake_v2_seed.py` / `retained_payload.py` 迁入 `apps/backend/tests/fixtures/`；删除 17 份废弃/下沉 Playwright 规格（14 份 `backtest-*.spec.ts` + `research-governance.spec.ts` + `agent-approval.spec.ts` + `published-history.ts`）及 16 份孤儿夹具 app；同步清理 `portfolio-agent.spec.ts`、`cohort.spec.ts`、`factor-charts.spec.ts`（消除 `Escape` 关闭弹窗动画竞争）与 `tooling/dev/system_tests.py`（`FIXTURE_LANES` 32→16）。
+  - **C2b Schemathesis 全量 OpenAPI 模糊契约门与 8 项实盘缺陷修复**：
+    - 新增 `apps/backend/tests/contract/_seeded_app.py` 隔离只读种子夹具（独立 `tmp_path` Tier 1 Parquet + Tier 2 SQLite，禁用外网与 keyring，零 SQLite 副作用断言置于夹具 teardown 消除用例顺序依赖），扩展 `apps/backend/tests/contract/test_openapi_conformance.py` 覆盖 **100% 只读 `GET`（113/113）** + 26 项已种实体 `200 OK` Schema 校验 + **全部 63 条写请求体 `POST`/`PUT` 非对象载荷及基于 OpenAPI 属性 Schema 的对象字段级非法入参 `422`** + **全部 70 条 `POST`/`PUT`/`DELETE` 非法契约头 `422`**。
+    - 模糊测试与 ADR 0021 回归实盘捕获并修复 **8 处生产缺陷**：
+      1–3. 抽取共享 `ditto_platform.foundation.storage.sqlite_client.is_sqlite_int64`，全覆盖 `StateControlStore`（`get_instrument`/`list_instruments` 全界 limit+offset/`list_instrument_dq_anomalies`）、`strategy_spec_store`/`strategy_governance_store` 与 `SQLiteDerivedCatalogReader` 全部 8 个版本读方法的 SQLite int64 `OverflowError`；
+      4–5. `CatalogQueryFacade` 与 `MacroQueryFacade` 严格校验 `YYYY-MM-DD`（禁止 `[:10]` 静默截断、禁止在空目录/无水位早退前跳过校验、`MacroQueryFacade` 显式拒绝 `datetime` 防 `QueryClock.post_close` `TypeError`）；
+      6–7. `apps/backend/src/ditto_apps/models/_date_helpers.py` `parse_date` 拒绝非字符串对象与 `datetime` 时改抛 `ValueError`（修复 6 条 POST 路由 `TypeError` → 500）并让 `models/macro.py` 复用共享 `DateField`（修复 `POST /api/v1/macro/indicators` 第 7 条 500）；
+      8. `LakeBacktestDataProvider.get_bars` 修复 `BarQuery.adj="none"` 默认值遮蔽 `default_adj=AdjType.HFQ` 及 HFQ 下 `up_limit`/`down_limit` 未同步复权的 ADR 0021 缺陷。
+- **三轴代码与对抗正确性审查闭环（针对 `main@346e793eb...42700094f`）**：
+  - **Adversarial Correctness（3 项阻断 `error` + 3 项 `info` 全数闭合）**：`SubmitReviewHandler`/`StrategyPromotionProcess` 强制校验 64 位小写 hex SHA-256 `spec_hash`（封堵空串/非规范哈希绕过）、`CatalogQueryFacade` 与 `MacroQueryFacade` 严格 ISO 日期校验与早退前置、`control_store.py`/`derived/reader.py` 全量 int64 守卫、`BacktestAsgiEnv.client()` `try/finally` 确保后台 flow 抛错仍关闭 Dishka 容器。
+  - **Standards（3 项硬违规 + 3 项 smell 全数闭合）**：零副作用 DB 断言迁入夹具 teardown、`test_financial_factors_pit_*` 补标 `@pytest.mark.pit`、同步清理 4 份过时架构文档、抽取共享 `is_sqlite_int64`、`seed_fees_fixture` 迁入 `_harness.py`、删除 `template_handoff.py` 不可达分支与孤儿 `ExperimentIdResolver`。
+  - **Spec（全项核验闭合）**：补齐全部 63 条写路由的对象字段级非法入参模糊 422 校验（顺带发现并修复上述 2 处 `parse_date` 500）、补齐 ADR 0021 `simplified_corporate_actions=True` 连续性集成测试（顺带发现并修复上述 HFQ 遮蔽缺陷）、清理 7 份零消费 Agent evidence 文件与 6 个无消费错误类与 `research-schema-v1.sql`，并如实记录 `GET /api/v1/market/regime` 与 `lightgbm` 移除依据。
+- **最终已验证质量门（三轴审查修复后全绿）**：
+  - `task fmt-check`（2,308 文件）& `task lint`（Ruff 0 错误）
   - `task arch-check`（`import-linter` 34 kept / 0 broken + `check_architecture_smells.py` 白名单零闲置）
-  - `task check-contract`（OpenAPI v1 规范、Redocly strict、47/47 approved breaks 精确匹配、Web 生成物一致、`contract-conformance` **334 passed in 21.66s**、`cohort-compatibility-check` PASS）
+  - `task check-contract`（OpenAPI v1 规范、Redocly strict、47/47 approved breaks 精确匹配、Web 生成物一致、`contract-conformance` **396 passed in 23.15s**、`cohort-compatibility-check` PASS）
   - `task harness-check`（`harness-validate` PASS、`harness-test` **204 passed**、`tooling-test` **356 passed + 2 bun tests**、`harness-type` 0 错误）
   - `task type-all`（`src`: 0 errors / 0 warnings；`tests`: 0 errors / 0 warnings）
-  - `task web-ci`（`web-static` PASS、`web-coverage` **232 files / 1,904 passed**、`web-build` + asset budget PASS）
-  - `task test-fast`（**12,197 passed, 17 skipped in 102.82s**）
-  - `task pit`（**393 parallel + 18 serial = 411 passed**）
-  - `apps/backend/tests/integration/backtest/`（**15 passed in 49.95s**）& `task test -- --snapshot`（**9 passed in 9.38s**）
-  - `task test-system`（**17/17 lanes passed in 181.2s, 0 failed**，较 Batch 2B 的 33 lanes / 314.0s 缩减 16 条浏览器车道与 42% 耗时）
+  - `task web-ci`（`42700094f` 实测全绿，审查修复未触碰 Web 源码：`web-static` PASS、`web-coverage` **232 files / 1,904 passed**、`web-build` + asset budget PASS）
+  - `task pit`（**391 parallel + 19 serial = 410 passed**，含新标 `@pytest.mark.pit` 的财务因子 PIT 用例）
+  - `task test-fast`（**12,248 passed, 17 skipped in 116.67s**）
+  - `apps/backend/tests/integration/backtest/`（**17 passed in 44.49s**）& `task test -- --snapshot`（**9 passed in 8.95s**）
+  - `task test-system`（**17/17 lanes passed in 184.8s, 0 failed**，较 Batch 2B 的 33 lanes / 314.0s 缩减 16 条浏览器车道与 ~41% 耗时）
+  - *注*：`task verify-push -- --full` 因工作区存在 4 份未跟踪用户计划文件（`docs/plans/2026-12-*.md`，按约束未修改/提交）在 `pre_push.py` 脏工作树守卫处拒跑，已直接全量执行上述等价完整阶梯门禁替代。
+  - **状态**：实施分支已推进至可合并状态（待维护者审阅并手动决定合并，未合入 `main`）。

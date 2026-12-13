@@ -6,7 +6,7 @@
 
 [Agent 快速参考](agent-context-pack.md) 是当前依赖方向、包归属和放置规则的单一阅读入口；
 [`.importlinter`](../../.importlinter) 与各包 AGENTS 是机器边界和局部约束来源。
-Python 包含 `agent` 在内共 13 个 distribution，Web 独立构建。
+Python 共 12 个 distribution，Web 独立构建。
 能力包是并列平面，不能把 import-linter 的技术排序理解为业务依赖链。
 
 新增概念或调整抽象时使用[边界与抽象标准](boundaries-and-abstraction-standards.md)。
@@ -50,7 +50,6 @@ Python 包含 `agent` 在内共 13 个 distribution，Web 独立构建。
 | backtest | [packages/backtest/AGENTS.md](../../packages/backtest/AGENTS.md) | 回测引擎 |
 | analysis | [packages/analysis/AGENTS.md](../../packages/analysis/AGENTS.md) | 研究分析 |
 | application | [packages/application/AGENTS.md](../../packages/application/AGENTS.md) | 应用编排（CQRS） |
-| agent | [packages/agent/AGENTS.md](../../packages/agent/AGENTS.md) | 模型运行、工具、审批与回放 |
 | apps | [apps/backend/AGENTS.md](../../apps/backend/AGENTS.md) | 应用入口 |
 
 ## 使用方式

@@ -53,9 +53,6 @@ from ditto_application.queries.market_context import (
     MarketContextQueryService,
     MarketContextSourcePort,
 )
-from ditto_application.queries.market_context_evidence import (
-    MarketContextEvidenceQueryFacade,
-)
 from ditto_application.queries.market_context_source import (
     PublishedMarketContextSource,
 )
@@ -68,9 +65,6 @@ from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisQueryPort,
     TechnicalAnalysisQueryService,
     TechnicalAnalysisSourcePort,
-)
-from ditto_application.queries.technical_analysis_evidence import (
-    InstrumentTechnicalEvidenceQueryFacade,
 )
 from ditto_application.queries.technical_analysis_source import (
     PublishedTechnicalAnalysisSource,
@@ -131,18 +125,6 @@ class AppMarketQueryProvider(Provider):
         )
 
     @provide
-    def instrument_technical_evidence_query_facade(
-        self,
-        lake_market: LakeMarketReader,
-        technical_analysis: TechnicalAnalysisFacade,
-    ) -> InstrumentTechnicalEvidenceQueryFacade:
-        """Bind technical briefs to Lake v2 QueryClock evidence."""
-        return InstrumentTechnicalEvidenceQueryFacade(
-            lake_market=lake_market,
-            technical_analysis=technical_analysis,
-        )
-
-    @provide
     def market_context_source(
         self,
         lake_market: LakeMarketReader,
@@ -166,18 +148,6 @@ class AppMarketQueryProvider(Provider):
     ) -> MarketContextFacade:
         """Resolve Lake v2 QueryClock provenance before market-context evaluation."""
         return MarketContextFacade(lake_market=lake_market, query=query)
-
-    @provide
-    def market_context_evidence_query_facade(
-        self,
-        lake_market: LakeMarketReader,
-        market_context: MarketContextFacade,
-    ) -> MarketContextEvidenceQueryFacade:
-        """Bind Agent briefs to Lake v2 QueryClock market context."""
-        return MarketContextEvidenceQueryFacade(
-            lake_market=lake_market,
-            market_context=market_context,
-        )
 
     @provide
     def derived_artifact_reader(
