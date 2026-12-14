@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shlex
 import signal
 import subprocess
 import sys
@@ -53,7 +52,7 @@ def pre_tool_decision(
                 if gcmd is not None and cmd_dir != root
                 else branch
             )
-            if v := pm.policy_violation(shlex.join(tokens), cmd_branch):
+            if v := pm.segment_violation(tokens, cmd_branch):
                 return _deny(f"Bash cwd {cmd_dir}: {v}")
     grouped = pm.group_targets(pm.extract_edited_paths(payload, root), root)
     for target_root, paths in grouped.items():
@@ -76,14 +75,14 @@ def _kill_pg(proc: subprocess.Popen[str]) -> None:
 def _run_fmt(cmd: Sequence[str], cwd: Path, timeout_msg: str) -> FormatResult:
     with tempfile.TemporaryFile(mode="w+t") as tr:
         try:
-            proc = subprocess.Popen(
-                list(cmd),
-                cwd=cwd,
-                stdout=tr,
-                stderr=subprocess.STDOUT,
-                text=True,
-                start_new_session=True,
-            )
+            kw: dict[str, Any] = {
+                "cwd": cwd,
+                "stdout": tr,
+                "stderr": subprocess.STDOUT,
+                "text": True,
+                "start_new_session": True,
+            }
+            proc = subprocess.Popen(list(cmd), **kw)
         except OSError as err:
             return FormatResult(False, f"Automatic formatting unavailable: {err}")
         try:
@@ -98,18 +97,6 @@ def _run_fmt(cmd: Sequence[str], cwd: Path, timeout_msg: str) -> FormatResult:
         return FormatResult(proc.returncode == 0, tr.read(MAX_FEEDBACK))
 
 
-def _fmt_group(tr: Path, rel: list[str], *, is_web: bool) -> FormatResult:
-    if is_web:
-        tgts = [p.removeprefix("apps/web/") for p in rel if pm.is_web_format_target(p)]
-        if not tgts:
-            return FormatResult(True, "")
-        b_bin = str(tr / "apps/web/node_modules/.bin/biome")
-        cmd = [b_bin, "format", "--write", "--no-errors-on-unmatched", "--", *tgts]
-        return _run_fmt(cmd, tr / "apps/web", "Web formatting timed out; run lint:fix.")
-    cmd = [str(tr / ".venv/bin/ruff"), "format", "--", *rel]
-    return _run_fmt(cmd, tr, "Formatting exceeded time budget; run task fmt.")
-
-
 def post_edit(payload: dict[str, Any], root: Path) -> FormatResult:
     resp = payload.get("tool_response")
     if payload.get("is_error") is True or (
@@ -121,15 +108,30 @@ def post_edit(payload: dict[str, Any], root: Path) -> FormatResult:
     if not py and not web:
         return FormatResult(True, "No reliably parsed Python or Web file; skipped.")
     fails: list[str] = []
-    for paths, is_web in ((py, False), (web, True)):
-        if not paths:
-            continue
+    for paths, is_web in [p for p in ((py, False), (web, True)) if p[0]]:
         try:
             grouped = pm.group_targets([str(p) for p in paths], root)
         except ValueError as err:
             return FormatResult(False, str(err))
         for tr, rel in grouped.items():
-            res = _fmt_group(tr, rel, is_web=is_web)
+            if is_web:
+                tgts = [
+                    p.removeprefix("apps/web/")
+                    for p in rel
+                    if pm.is_web_format_target(p)
+                ]
+                if not tgts:
+                    continue
+                b = str(tr / "apps/web/node_modules/.bin/biome")
+                cmd = [b, "format", "--write", "--no-errors-on-unmatched", "--", *tgts]
+                res = _run_fmt(
+                    cmd, tr / "apps/web", "Web formatting timed out; run lint:fix."
+                )
+            else:
+                cmd = [str(tr / ".venv/bin/ruff"), "format", "--", *rel]
+                res = _run_fmt(
+                    cmd, tr, "Formatting exceeded time budget; run task fmt."
+                )
             if not res.ok:
                 fails.append(res.summary)
     if fails:
@@ -177,13 +179,8 @@ def _run_event(event: str) -> int:
     if event == "pre-tool":
         try:
             tool = loaded.get("tool_name")
-            bad = tool not in {
-                "Bash",
-                "Edit",
-                "Write",
-                "apply_patch",
-            } or not isinstance(loaded.get("tool_input"), dict)
-            if bad:
+            tools = {"Bash", "Edit", "Write", "apply_patch"}
+            if tool not in tools or not isinstance(loaded.get("tool_input"), dict):
                 raise ValueError("missing or unsupported tool_name/tool_input")
             if tool == "Bash" and not pm.command_from_payload(loaded):
                 raise ValueError("Bash command is missing")
@@ -194,17 +191,9 @@ def _run_event(event: str) -> int:
             emit(_deny(f"PreToolUse could not establish authorization: {err}"))
     elif event == "post-tool":
         res = post_edit(loaded, root)
-        out = (
-            {}
-            if res.ok
-            else {
-                "hookSpecificOutput": {
-                    "hookEventName": "PostToolUse",
-                    "additionalContext": f"Formatting failed:\n{res.summary}",
-                }
-            }
-        )
-        emit(out)
+        ctx = f"Formatting failed:\n{res.summary}"
+        post = {"hookEventName": "PostToolUse", "additionalContext": ctx}
+        emit({} if res.ok else {"hookSpecificOutput": post})
     else:
         emit(stop_feedback(loaded, root))
     return 0

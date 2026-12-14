@@ -54,7 +54,7 @@ Inline style 不是一律禁止：图表坐标、虚拟列表尺寸、拖拽位�
 
 Web 静态架构门禁由三层分工组成（自定义 TS-AST 网络扫描器、leaf-dependency 与 visual-audit 已随 #155 退役）；`pnpm run arch:check` 执行原生 dependency-cruiser 与正则/令牌门，Biome 静态规则由 `pnpm run lint`（`task web-lint` / `task web-static` / `task check-web`）独立执行，避免重复运行 Biome：
 
-- `pnpm run deps:check`（原生 `dependency-cruiser` CLI + `dependency-cruiser.config.mjs`，`arch:check`）：直接运行 dependency-cruiser（启用 `@swc/core` parser）并禁止任何 error 级违规。zone 规则除
+- `pnpm run deps:check`（`scripts/related-unit-tests.mjs --check` 调用原生 `dependency-cruiser` CLI + `dependency-cruiser.config.mjs`，`arch:check`）：直接运行 dependency-cruiser 并 fail-closed 核验 `totalCruised > 0`、`@swc/core` transpiler 可用、零环境问题及零 error 级违规。zone 规则除
   feature/workflow 隔离（见上）外，还包括 `transport-implementation-is-confined-to-core-api`
   （openapi-fetch 只能出现在 `src/api`）、`core-api-client-surface-stays-in-transport-zones`
   （真实 `src/api/transport` 及重建的 `src/api/index` 只允许 core API、feature API adapters 和测试消费；

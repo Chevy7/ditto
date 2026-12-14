@@ -121,6 +121,15 @@ def test_repo_validate_cli_host_hooks_and_legacy_checks(tmp_path: Path) -> None:
     nested.write_text('[project]\nname="x"\n', "utf-8")
     assert run_v().returncode != 0
     nested.unlink()
+    pyp_f = fx / "pyproject.toml"
+    orig_pyp = pyp_f.read_text("utf-8")
+    pyp_f.write_text(orig_pyp.replace('version = "', 'version = "9.', 1), "utf-8")
+    ver_r = run_v()
+    assert (ver_r.returncode != 0, "versions must match" in ver_r.stdout) == (
+        True,
+        True,
+    )
+    pyp_f.write_text(orig_pyp, "utf-8")
 
     for rel in (".codex/hooks.json", ".zcode/config.json"):
         cp = fx / rel
@@ -132,6 +141,8 @@ def test_repo_validate_cli_host_hooks_and_legacy_checks(tmp_path: Path) -> None:
         assert run_v().returncode != 0
         cp.write_text(orig, "utf-8")
 
+
+def test_validate_host_and_git_legacy_helpers(tmp_path: Path) -> None:
     zcfg = json.loads((ROOT / ".zcode/config.json").read_text("utf-8"))
     zcfg["hooks"]["enabled"] = False
     z_err: list[str] = []
@@ -171,10 +182,8 @@ def test_repo_validate_cli_host_hooks_and_legacy_checks(tmp_path: Path) -> None:
     l_err: list[str] = []
     with patch.object(vm, "ROOT", gr):
         vm._validate_legacy(l_err)
-    assert sorted(l_err) == [
-        "legacy workflow dependency in new.py",
-        "legacy workflow dependency in tracked.py",
-    ]
+    exp_l = [f"legacy workflow dependency in {n}" for n in ("new.py", "tracked.py")]
+    assert sorted(l_err) == exp_l
 
 
 def test_pnpm_only_package_manager_policy(tmp_path: Path) -> None:
@@ -182,11 +191,8 @@ def test_pnpm_only_package_manager_policy(tmp_path: Path) -> None:
     (tmp_path / "apps/web/pnpm-workspace.yaml").write_text("packages: []\n", "utf-8")
     for f in ("bun.lock", "bunfig.toml"):
         (tmp_path / f).write_text("x\n", "utf-8")
-    assert forbidden_package_manager_paths(tmp_path) == (
-        "apps/web/pnpm-workspace.yaml",
-        "bun.lock",
-        "bunfig.toml",
-    )
+    exp_pm = ("apps/web/pnpm-workspace.yaml", "bun.lock", "bunfig.toml")
+    assert forbidden_package_manager_paths(tmp_path) == exp_pm
 
     gr = tmp_path / "gitpm"
     gr.mkdir()
@@ -205,10 +211,8 @@ def test_pnpm_only_package_manager_policy(tmp_path: Path) -> None:
 
 
 def test_interactive_hook_modules_stay_python39_stdlib_compatible() -> None:
-    mods = (
-        "tooling/agent_harness/interactive.py",
-        "tooling/agent_harness/policy.py",
-        "tooling/agent_harness/lease.py",
+    mods = tuple(
+        f"tooling/agent_harness/{n}.py" for n in ("interactive", "policy", "lease")
     )
     exc_names = {"ImportError", "ModuleNotFoundError", "Exception"}
     for rel in mods:
@@ -244,10 +248,11 @@ def test_interactive_hook_modules_stay_python39_stdlib_compatible() -> None:
                     else getattr(n.func, "attr", None)
                 )
                 if fn in {"isinstance", "issubclass"} and len(n.args) >= 2:
-                    assert not any(
+                    has_or = any(
                         isinstance(c, ast.BinOp) and isinstance(c.op, ast.BitOr)
                         for c in ast.walk(n.args[1])
-                    ), f"{rel}:{n.lineno}"
+                    )
+                    assert not has_or, f"{rel}:{n.lineno}"
                 if fn == "zip":
                     assert not any(kw.arg == "strict" for kw in n.keywords), (
                         f"{rel}:{n.lineno}"
@@ -259,9 +264,10 @@ def test_interactive_hook_modules_stay_python39_stdlib_compatible() -> None:
                     )
                 else:
                     assert n.module != "tomllib", f"{rel}:{n.lineno}"
-                    assert not (
-                        n.module == "datetime" and any(a.name == "UTC" for a in n.names)
-                    ), f"{rel}:{n.lineno}"
+                    is_utc = n.module == "datetime" and any(
+                        a.name == "UTC" for a in n.names
+                    )
+                    assert not is_utc, f"{rel}:{n.lineno}"
 
     sys_py = Path("/usr/bin/python3")
     if not sys_py.is_file():
@@ -271,11 +277,7 @@ def test_interactive_hook_modules_stay_python39_stdlib_compatible() -> None:
         "import tooling.agent_harness.interactive, "
         "tooling.agent_harness.policy, tooling.agent_harness.lease"
     )
-    res = subprocess.run(
-        [str(sys_py), "-E", "-B", "-c", code, str(ROOT)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    cmd = [str(sys_py), "-E", "-B", "-c", code, str(ROOT)]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert res.returncode == 0, res.stderr
     assert tomllib.loads('[t]\nx = "1"\n')["t"]["x"] == "1"

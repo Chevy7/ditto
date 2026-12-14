@@ -66,13 +66,9 @@ def _need(cond: bool, msg: str) -> None:
         raise CoverageGateError(msg)
 
 
-def _strip_dot(path: str) -> str:
-    return re.sub(r"^(?:\./+)+", "", path.replace("\\", "/"))
-
-
 def is_ignored_path(path: str) -> bool:
     """Return True when a repo-relative path matches Codecov/Vitest exclusions."""
-    norm = _strip_dot(path)
+    norm = re.sub(r"^(?:\./+)+", "", path.replace("\\", "/"))
     return (
         "/tests/" in norm
         or norm.startswith(_IGN_PREF)
@@ -91,7 +87,7 @@ def normalize_repo_path(raw: str, root: Path) -> str:
             for anc in ("apps/web/src/", "apps/backend/src/", "packages/"):
                 if f"/{anc}" in cleaned:
                     return cleaned[cleaned.index(f"/{anc}") + 1 :]
-    return _strip_dot(cleaned)
+    return re.sub(r"^(?:\./+)+", "", cleaned)
 
 
 def parse_unified_diff(diff_text: str) -> dict[str, set[int]]:
@@ -234,22 +230,6 @@ def _is_web_src(p: str) -> bool:
     )
 
 
-def _eval_branch(totals: Mapping[str, object], baseline: Path) -> GateCheck:
-    raw = _load_json(baseline, "branch baseline").get("backend_branch_pct")
-    if isinstance(raw, bool) or not isinstance(raw, int | float):
-        raise CoverageGateError("backend_branch_pct must be numeric")
-    bp = float(raw)
-    _need(0.0 < bp <= _PCT_MAX, "backend_branch_pct must be in (0, 100]")
-    cb = _req_int(totals, "covered_branches", "totals")
-    nb = _req_int(totals, "num_branches", "totals")
-    _need(nb > 0, "backend totals.num_branches is 0")
-    pct = (cb / nb) * _PCT_MAX
-    ok = pct >= bp
-    op = ">=" if ok else "<"
-    msg = f"backend-branch: {pct:.2f}% ({cb}/{nb}) {op} baseline {bp:.1f}%"
-    return GateCheck("backend-branch", ok, msg)
-
-
 def _eval_backend(
     backend_json: Path,
     root: Path,
@@ -261,7 +241,7 @@ def _eval_backend(
     totals = _req_dict(bdata.get("totals"), "backend coverage missing 'totals'")
     raw_files = _req_dict(bdata.get("files"), "backend coverage missing 'files'")
     bfiles = {
-        normalize_repo_path(k, root): _req_dict(v, "invalid backend coverage entry")
+        normalize_repo_path(k, root): _req_dict(v, "invalid backend entry")
         for k, v in raw_files.items()
     }
     cov, stm = (
@@ -270,7 +250,25 @@ def _eval_backend(
     )
     checks = [_ratio("backend-line", cov, stm, floors.line)]
     if baseline is not None:
-        checks.append(_eval_branch(totals, baseline))
+        raw_b = _load_json(baseline, "branch baseline").get("backend_branch_pct")
+        if isinstance(raw_b, bool) or not isinstance(raw_b, int | float):
+            raise CoverageGateError("backend_branch_pct must be numeric")
+        bp = float(raw_b)
+        _need(0.0 < bp <= _PCT_MAX, "backend_branch_pct must be in (0, 100]")
+        cb, nb = (
+            _req_int(totals, "covered_branches", "totals"),
+            _req_int(totals, "num_branches", "totals"),
+        )
+        _need(nb > 0, "backend totals.num_branches is 0")
+        pct = (cb / nb) * _PCT_MAX
+        op = ">=" if pct >= bp else "<"
+        checks.append(
+            GateCheck(
+                "backend-branch",
+                pct >= bp,
+                f"backend-branch: {pct:.2f}% ({cb}/{nb}) {op} baseline {bp:.1f}%",
+            )
+        )
     ccov, cstmts, cuncov = 0, 0, []
     for p in sorted(bfiles):
         if is_ignored_path(p) or not p.startswith(CRITICAL_PREFIXES):
@@ -347,7 +345,7 @@ def evaluate_gate(
     diff = (
         diff_lines
         if diff_lines is not None
-        else (collect_diff_lines(base, root) if base else None)
+        else (collect_diff_lines(base, root) if base is not None else None)
     )
     checks: list[GateCheck] = []
     if backend_json is not None:

@@ -200,9 +200,12 @@ def _validate_hosts(errors: list[str]) -> None:
 
 def _validate_configs(errors: list[str]) -> None:
     _validate_hosts(errors)
+    py_ver: object = None
     for p in (ROOT / "pyproject.toml", SKILL_REGISTRY):
         try:
-            tomllib.loads(p.read_text("utf-8"))
+            parsed = tomllib.loads(p.read_text("utf-8"))
+            if p.name == "pyproject.toml":
+                py_ver = parsed.get("project", {}).get("version")
         except (FileNotFoundError, tomllib.TOMLDecodeError) as exc:
             errors.append(f"invalid TOML {p.relative_to(ROOT)}: {exc}")
     try:
@@ -215,13 +218,42 @@ def _validate_configs(errors: list[str]) -> None:
         _load_json(ROOT / "package.json", errors),
         _load_json(ROOT / "apps/web/package.json", errors),
     )
-    if rp and wp and rp.get("version") != wp.get("version"):
-        errors.append("root and apps/web package.json versions must match")
+    if (
+        rp
+        and wp
+        and (rp.get("version") != wp.get("version") or py_ver != rp.get("version"))
+    ):
+        errors.append(
+            "pyproject.toml, root, and apps/web package.json versions must match"
+        )
     if (
         any(ROOT.glob("packages/*/pyproject.toml"))
         or (ROOT / "apps/backend/pyproject.toml").exists()
     ):
         errors.append("single-package policy forbids nested pyproject.toml files")
+
+
+def _validate_inputs(errors: list[str]) -> None:
+    try:
+        raw = (ROOT / ".knowledge-policy.toml").read_text("utf-8")
+        inputs = tomllib.loads(raw).get("machine_inputs")
+    except (FileNotFoundError, tomllib.TOMLDecodeError) as exc:
+        errors.append(f"invalid knowledge policy: {exc}")
+        return
+    if not isinstance(inputs, list) or not inputs:
+        errors.append("knowledge policy machine_inputs must be a nonempty list")
+        return
+    for pat in inputs:
+        matches = list(ROOT.glob(pat)) if isinstance(pat, str) and pat else []
+        if not matches:
+            errors.append(f"machine input missing: {pat!r}")
+        for m in matches:
+            if (
+                m.is_symlink()
+                or not m.is_file()
+                or not m.resolve().is_relative_to(ROOT)
+            ):
+                errors.append(f"invalid machine input file: {m}")
 
 
 def _validate_legacy(errors: list[str]) -> None:
@@ -255,41 +287,18 @@ def _validate_legacy(errors: list[str]) -> None:
                 pass
 
 
-def _validate_inputs(errors: list[str]) -> None:
-    try:
-        inputs = tomllib.loads(
-            (ROOT / ".knowledge-policy.toml").read_text("utf-8")
-        ).get("machine_inputs")
-    except (FileNotFoundError, tomllib.TOMLDecodeError) as exc:
-        errors.append(f"invalid knowledge policy: {exc}")
-        return
-    if not isinstance(inputs, list) or not inputs:
-        errors.append("knowledge policy machine_inputs must be a nonempty list")
-        return
-    for pat in inputs:
-        matches = list(ROOT.glob(pat)) if isinstance(pat, str) and pat else []
-        if not matches:
-            errors.append(f"machine input missing: {pat!r}")
-        for m in matches:
-            if (
-                m.is_symlink()
-                or not m.is_file()
-                or not m.resolve().is_relative_to(ROOT)
-            ):
-                errors.append(f"invalid machine input file: {m}")
-
-
 def validate() -> list[str]:
     errors: list[str] = []
     pkgs = ROOT / "packages"
     inst = {p.parent.name for p in pkgs.glob("*/AGENTS.md")}
     dirs = {p.name for p in pkgs.iterdir() if p.is_dir() and (p / "src").is_dir()}
-    if miss := sorted(EXPECTED_CAPABILITIES - inst):
-        errors.append(f"missing capability instructions: {miss}")
-    if extra := sorted(inst - EXPECTED_CAPABILITIES):
-        errors.append(f"unexpected capability instructions: {extra}")
-    if extra_p := sorted(dirs - EXPECTED_CAPABILITIES):
-        errors.append(f"unexpected capability packages: {extra_p}")
+    for lbl, diff in (
+        ("missing capability instructions", EXPECTED_CAPABILITIES - inst),
+        ("unexpected capability instructions", inst - EXPECTED_CAPABILITIES),
+        ("unexpected capability packages", dirs - EXPECTED_CAPABILITIES),
+    ):
+        if diff:
+            errors.append(f"{lbl}: {sorted(diff)}")
     for d in ("apps/backend", "apps/web", "contracts"):
         if not (ROOT / d / "AGENTS.md").is_file():
             errors.append(f"missing local instructions: {d}/AGENTS.md")
@@ -316,12 +325,8 @@ def validate() -> list[str]:
 
 def main() -> int:
     errors = validate()
-    msg = (
-        "Harness validation failed:\n" + "\n".join(f"- {e}" for e in errors)
-        if errors
-        else "Harness validation passed."
-    )
-    print(msg)
+    head = "Harness validation failed:\n" + "\n".join(f"- {e}" for e in errors)
+    print(head if errors else "Harness validation passed.")
     return int(bool(errors))
 
 

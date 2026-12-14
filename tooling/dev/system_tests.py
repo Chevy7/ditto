@@ -122,16 +122,6 @@ def _terminate_all() -> None:
                 pass
 
 
-def _port_taken(port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind(("127.0.0.1", port))
-        except OSError:
-            return True
-        return False
-
-
 def _resolve_lanes(requested: Sequence[str]) -> tuple[bool, list[_FixtureLane]]:
     if not requested:
         return True, list(FIXTURE_LANES)
@@ -171,16 +161,12 @@ def _run(
 
 
 def _set_dirs(env: dict[str, str], tmp: Path, ap: int, wp: int, *, cfg: bool) -> None:
-    pairs = [
-        ("DITTO_STATE_ROOT", "state"),
-        ("DITTO_CACHE_ROOT", "cache"),
-        ("DITTO_LOG_DIR", "logs"),
-    ]
+    keys = [("STATE_ROOT", "state"), ("CACHE_ROOT", "cache"), ("LOG_DIR", "logs")]
     if cfg:
-        pairs.append(("DITTO_CONFIG_ROOT", "config"))
-    for k, leaf in pairs:
+        keys.append(("CONFIG_ROOT", "config"))
+    for k, leaf in keys:
         (d := tmp / leaf).mkdir(parents=True, exist_ok=True)
-        env[k] = str(d)
+        env[f"DITTO_{k}"] = str(d)
     wo = f"http://127.0.0.1:{wp}"
     env.update(
         CORS_ORIGINS=wo,
@@ -220,8 +206,13 @@ def _spawn_ready(
         sup.wait_until_ready("127.0.0.1", port, path, proc, timeout)
     except BaseException as err:
         sup.terminate_managed(proc)
-        if isinstance(err, (RuntimeError, TimeoutError)) and _port_taken(port):
-            raise _PortCollision(f"port {port} in use: {err}") from err
+        if isinstance(err, (RuntimeError, TimeoutError)):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    s.bind(("127.0.0.1", port))
+                except OSError:
+                    raise _PortCollision(f"port {port} in use: {err}") from err
         raise
     return proc
 
@@ -253,7 +244,11 @@ def _run_primary_cohort(
             p = sup.spawn_managed(cmd, ctx.root, ctx.env)
             with _LOCK:
                 _PROCS.append(p)
-            sup.wait_until_listening("127.0.0.1", ap, p, timeout=5)
+            try:
+                sup.wait_until_listening("127.0.0.1", ap, p, timeout=5)
+            except BaseException:
+                sup.terminate_managed(p)
+                raise
             return p
         return _spawn_ready(cmd, ctx.root, ctx.env, port=ap, path="/readyz", timeout=60)
 
@@ -326,11 +321,8 @@ def _run_fixture(ctx: _RunCtx, lane: _FixtureLane) -> _LaneOutcome:
                 return _LaneOutcome(lane.name, time.monotonic() - t0)
             except _PortCollision as err:
                 detail = str(err)
-                print(
-                    f"system: {lane.name}: {err} ({att}/{_MAX_ATTEMPTS})",
-                    file=sys.stderr,
-                    flush=True,
-                )
+                msg = f"system: {lane.name}: {err} ({att}/{_MAX_ATTEMPTS})"
+                print(msg, file=sys.stderr, flush=True)
             except (OSError, RuntimeError, TimeoutError, ValueError) as err:
                 return _LaneOutcome(lane.name, time.monotonic() - t0, str(err))
     return _LaneOutcome(lane.name, time.monotonic() - t0, detail)
@@ -454,11 +446,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             outcomes = _execute_lanes(ctx, (ap, wp), run_primary, lanes, a.workers)
         failed = [o for o in outcomes if o.error is not None]
-        sec = time.monotonic() - t0
-        print(
-            f"system: {len(outcomes)} lane(s) in {sec:.1f}s ({len(failed)} failed)",
-            flush=True,
-        )
+        dt = time.monotonic() - t0
+        print(f"system: {len(outcomes)} lane(s) in {dt:.1f}s ({len(failed)} failed)")
         if failed:
             names = ", ".join(o.name for o in failed)
             raise RuntimeError(f"{len(failed)} lane(s) failed: {names}")

@@ -16,7 +16,7 @@
 		"test:unit": "vitest run src",
 		"test:coverage": "pnpm run routes:generate && vitest run src --coverage",
 		"routes:generate": "node scripts/generate-route-tree.mjs",
-		"deps:check": "depcruise --config dependency-cruiser.config.mjs src",
+		"deps:check": "node scripts/related-unit-tests.mjs --check",
 		"arch:check": "pnpm run deps:check && node --test ../../tooling/quality/tests/frontend_gates.test.mjs && node ../../tooling/quality/frontend_gates.mjs",
 		"gen:api": "bash scripts/gen-api.sh",
 		"audit:routes": "node scripts/audit-route-coverage.mjs",

@@ -61,12 +61,14 @@ class _UniqueKeyLoader(yaml.SafeLoader):
             try:
                 dup = key in seen
             except TypeError as err:
+                m = f"unhashable {key!r}"
                 raise yaml.constructor.ConstructorError(
-                    None, node.start_mark, f"unhashable {key!r}", kn.start_mark
+                    None, node.start_mark, m, kn.start_mark
                 ) from err
             if dup:
+                m = f"duplicate {key!r}"
                 raise yaml.constructor.ConstructorError(
-                    None, node.start_mark, f"duplicate {key!r}", kn.start_mark
+                    None, node.start_mark, m, kn.start_mark
                 )
             seen.add(key)
         return super().construct_mapping(node, deep)
@@ -120,11 +122,12 @@ def parse_registry(payload: str) -> list[ApprovedBreak]:
         doc = yaml.load(payload, Loader=_UniqueKeyLoader)  # noqa: S506 - SafeLoader
     except yaml.YAMLError as err:
         raise ApprovedBreaksError(f"registry invalid YAML: {err}") from err
-    if (
+    bad = (
         not isinstance(doc, dict)
         or frozenset(map(str, doc)) - {"schema", "breaks"}
         or doc.get("schema") != REGISTRY_SCHEMA
-    ):
+    )
+    if bad:
         raise ApprovedBreaksError(f"registry schema invalid ({REGISTRY_SCHEMA!r})")
     if (raw_list := doc.get("breaks")) is None:
         return []
@@ -132,11 +135,11 @@ def parse_registry(payload: str) -> list[ApprovedBreak]:
         raise ApprovedBreaksError("registry 'breaks' must be a list")
     entries, seen = [], set()
     for pos, raw in enumerate(raw_list):
-        entry = _parse_entry(raw, pos)
-        if (key := (entry.rule_id, entry.fingerprint)) in seen:
-            raise ApprovedBreaksError(f"entry #{pos} duplicates {key}")
-        seen.add(key)
-        entries.append(entry)
+        e = _parse_entry(raw, pos)
+        if (k := (e.rule_id, e.fingerprint)) in seen:
+            raise ApprovedBreaksError(f"entry #{pos} duplicates {k}")
+        seen.add(k)
+        entries.append(e)
     return entries
 
 
@@ -208,15 +211,11 @@ def _git(
 
 
 def _resolve_commit(repo_root: Path, ref: str) -> str:
-    _need(
-        bool(ref) and not ref.startswith("-") and "\0" not in ref,
-        f"unsafe ref: {ref!r}",
-    )
+    safe = bool(ref) and not ref.startswith("-") and "\0" not in ref
+    _need(safe, f"unsafe ref: {ref!r}")
     res = _git(repo_root, *_REV_ARGS, f"{ref}^{{commit}}", check=False)
-    _need(
-        res.returncode == 0,
-        f"cannot resolve {ref!r}: {res.stderr.decode(errors='replace').strip()}",
-    )
+    err = res.stderr.decode(errors="replace").strip()
+    _need(res.returncode == 0, f"cannot resolve {ref!r}: {err}")
     commit = res.stdout.decode().strip()
     _need(bool(_OID_RE.fullmatch(commit)), f"non-object id for {ref!r}: {commit!r}")
     return commit
@@ -243,10 +242,7 @@ def resolve_merge_base(*, repo_root: Path, base_ref: str) -> BaselineResolution:
     detail = res.stderr.decode(errors="replace").strip() or "no common ancestor"
     _need(res.returncode == 0, f"merge-base failed ({head}, {base_ref!r}): {detail}")
     commit = res.stdout.decode().strip()
-    _need(
-        bool(_OID_RE.fullmatch(commit)),
-        f"git merge-base returned non-object id: {commit!r}",
-    )
+    _need(bool(_OID_RE.fullmatch(commit)), f"bad merge-base id: {commit!r}")
     return _baseline("merge-base", repo_root, base_ref, commit)
 
 
@@ -259,14 +255,8 @@ def resolve_release(
         tags = _git(repo_root, *_TAG_ARGS).stdout.decode().splitlines()
         ref = next((ln for ln in tags if ln), None)
     if ref is None:
-        return BaselineResolution(
-            "release",
-            "no-baseline",
-            None,
-            None,
-            "no reachable v* release tag exists",
-            None,
-        )
+        msg = "no reachable v* release tag exists"
+        return BaselineResolution("release", "no-baseline", None, None, msg, None)
     return _baseline("release", repo_root, ref, _resolve_commit(repo_root, ref))
 
 
@@ -298,15 +288,9 @@ def verify_release_archive(
     """Verify the pinned upstream manifest, then its selected release archive."""
     exp_sha = expected_manifest_sha256 or OASDIFF_CHECKSUMS_SHA256
     manifest, archive = dist_dir / "checksums.txt", dist_dir / asset_name
-    _need(
-        manifest.is_file(), f"missing pinned checksum manifest: {manifest}", supply=True
-    )
+    _need(manifest.is_file(), f"missing checksum manifest: {manifest}", supply=True)
     actual = _sha256(manifest)
-    _need(
-        actual == exp_sha,
-        f"checksums.txt mismatch: {actual}",
-        supply=True,
-    )
+    _need(actual == exp_sha, f"checksums.txt mismatch: {actual}", supply=True)
     sums: dict[str, str] = {}
     for line in manifest.read_text("utf-8").splitlines():
         fields = line.split(maxsplit=1)
@@ -346,8 +330,11 @@ def verified_oasdiff(dist_dir: Path) -> Generator[Path]:
             [str(binary), "--version"], check=False, capture_output=True, text=True
         )
         out = f"{ver.stdout}\n{ver.stderr}".strip()
-        ok = ver.returncode == 0 and OASDIFF_VERSION in out
-        _need(ok, f"binary did not report {OASDIFF_VERSION}: {out}", supply=True)
+        _need(
+            ver.returncode == 0 and OASDIFF_VERSION in out,
+            f"binary did not report {OASDIFF_VERSION}: {out}",
+            supply=True,
+        )
         yield binary
 
 
@@ -371,16 +358,8 @@ def _run_breaking(
         baseline.write_bytes(resolution.contract_bytes)
         cur = str(current_path.resolve(strict=True))
         with verified_oasdiff(dist_dir) as binary:
-            cmd = [
-                str(binary),
-                "breaking",
-                str(baseline),
-                cur,
-                "--fail-on",
-                "WARN",
-                "--format",
-                fmt,
-            ]
+            f_args = ("--fail-on", "WARN", "--format", fmt)
+            cmd = [str(binary), "breaking", str(baseline), cur, *f_args]
             return subprocess.run(  # noqa: S603 - verified archive binary
                 cmd, cwd=baseline.parent, check=False, capture_output=True
             )
@@ -392,12 +371,10 @@ def run_breaking_check(
     """Run ``oasdiff breaking`` on local files after all integrity checks."""
     res = _run_breaking(resolution, current_path, dist_dir, "text")
     if res.returncode != 0:
-        for stream, data in (
-            (sys.stdout.buffer, res.stdout),
-            (sys.stderr.buffer, res.stderr),
-        ):
-            if data:
-                stream.write(data)
+        if res.stdout:
+            sys.stdout.buffer.write(res.stdout)
+        if res.stderr:
+            sys.stderr.buffer.write(res.stderr)
     return res.returncode
 
 
@@ -411,43 +388,29 @@ def collect_breaking_findings(
         payload = json.loads(res.stdout.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as err:
         raise OasdiffError(f"oasdiff JSON invalid: {err}") from err
-    if not isinstance(payload, list):
-        raise OasdiffError("oasdiff JSON output must be a list")
+    _need(isinstance(payload, list), "oasdiff JSON output must be a list")
     findings: list[Finding] = []
     for raw in payload:
-        if not isinstance(raw, dict):
-            raise OasdiffError(f"oasdiff finding must be object: {raw!r}")
+        _need(isinstance(raw, dict), f"oasdiff finding must be object: {raw!r}")
         rid, fp, txt = raw.get("id"), raw.get("fingerprint"), raw.get("text")
-        if not (isinstance(rid, str) and isinstance(fp, str) and isinstance(txt, str)):
-            raise OasdiffError(f"oasdiff finding lacks id/fingerprint/text: {raw!r}")
+        ok = isinstance(rid, str) and isinstance(fp, str) and isinstance(txt, str)
+        _need(ok, f"oasdiff finding lacks id/fingerprint/text: {raw!r}")
         findings.append(Finding(rid, fp, txt))
     return findings
 
 
 def _download(url: str, *, limit: int = _MAX_ARCHIVE) -> bytes:
-    _need(
-        url.startswith(f"{_ROOT_URL}/"),
-        "oasdiff download URL is outside pinned release",
-        supply=True,
-    )
+    _need(url.startswith(f"{_ROOT_URL}/"), "URL outside pinned release", supply=True)
     req = urllib.request.Request(  # noqa: S310 - pinned HTTPS prefix
         url, headers={"User-Agent": "ditto-oasdiff-bootstrap/1"}, method="GET"
     )
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - pinned URL
-            _need(
-                resp.status == _HTTP_OK,
-                f"HTTP {resp.status} downloading {url}",
-                supply=True,
-            )
+            _need(resp.status == _HTTP_OK, f"HTTP {resp.status} for {url}", supply=True)
             payload = resp.read(limit + 1)
     except (OSError, urllib.error.URLError) as exc:
         raise SupplyChainError(f"cannot download oasdiff: {url}") from exc
-    _need(
-        len(payload) <= limit,
-        f"oasdiff material exceeds {limit} bytes: {url}",
-        supply=True,
-    )
+    _need(len(payload) <= limit, f"material exceeds {limit} bytes: {url}", supply=True)
     return payload
 
 
@@ -484,10 +447,12 @@ def ensure_distribution(
     mbytes = manifest.read_bytes() if manifest.is_file() else b""
     if hashlib.sha256(mbytes).hexdigest() != OASDIFF_CHECKSUMS_SHA256:
         mbytes = _download(f"{_ROOT_URL}/checksums.txt", limit=_MAX_MANIFEST)
-        if (act := hashlib.sha256(mbytes).hexdigest()) != OASDIFF_CHECKSUMS_SHA256:
-            raise SupplyChainError(
-                f"checksums.txt mismatch: {OASDIFF_CHECKSUMS_SHA256} != {act}"
-            )
+        act = hashlib.sha256(mbytes).hexdigest()
+        _need(
+            act == OASDIFF_CHECKSUMS_SHA256,
+            f"checksums.txt mismatch: {act}",
+            supply=True,
+        )
         atomic_bytes_write(mbytes, manifest)
     try:
         verify_release_archive(dist_dir=target, asset_name=asset)

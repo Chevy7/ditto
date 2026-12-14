@@ -132,6 +132,9 @@ def test_command_policy_and_cross_worktree_enforcement(tmp_path: Path) -> None:
         'env -S "git push --force"',
         'env --split-string="pip install x"',
         "cat <<-'EOF'\n\tdata\n\tEOF\ngit reset --hard",
+        'git commit -m "a; b" --no-verify',
+        'git commit -m "a\nb" -n',
+        "cat <<'EOF' && git push --force origin feat\nhi\nEOF",
     )
     assert all(pm.policy_violation(c, "feat") is not None for c in blocked_feat)
     safe = (
@@ -159,6 +162,20 @@ def test_command_policy_and_cross_worktree_enforcement(tmp_path: Path) -> None:
     assert not _denied(_bash(other, other, f"git -C {other} commit -m x"))
     assert _denied(_bash(other, other, f"git -C {main_r} commit -m x"))
     assert _denied(_write(main_r, other / "uv.lock", main_r))
+    (other / "apps/web").mkdir(parents=True)
+    (other / "packages/data").mkdir(parents=True)
+    for sub_cmd in (
+        "cd apps/web && pnpm add left-pad",
+        "cd apps/web && pnpm run routes:generate",
+        "cd apps/web && pnpm run gen:api --write",
+        "cd packages/data && uv lock",
+        "uv --directory . lock",
+        "uv --project . add requests",
+        "uv run pytest",
+        "cat <<'EOF' > uv.lock\nx\nEOF",
+    ):
+        assert _denied(_bash(other, other, sub_cmd)), sub_cmd
+    assert not _denied(_bash(other, other, "uv run --no-sync pytest"))
     acquire_lease(other, owner="f", task="t")
     try:
         assert _write(main_r, other / "uv.lock", main_r) == {}

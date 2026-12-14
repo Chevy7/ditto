@@ -39,8 +39,7 @@ LEGACY_RUNTIME_PATH_NAMES: Final = frozenset(_LEG_CSV.split(","))
 HTTP_OK, _MAX_PORT_ATTEMPTS = 200, 32
 _PG_GRACE, _PG_KILL_WAIT, _PG_POLL = 5.0, 5.0, 0.05
 _FULL_GIT_SHA = re.compile(r"^[0-9a-f]{40}$")
-_API_TAIL_S = "--interface asgi --host 127.0.0.1 --port"
-_API_TAIL = _API_TAIL_S.split()
+_API_TAIL = ["--interface", "asgi", "--host", "127.0.0.1", "--port"]
 type SignalHandler = (
     Callable[[int, FrameType | None], object] | int | signal.Handlers | None
 )
@@ -93,12 +92,13 @@ def isolated_runtime_environment(
     resolved = workspace_root.resolve()
     h = hashlib.sha256(os.fsencode(resolved)).hexdigest()[:12]
     rt = resolved / ".cache/ditto-dev" / h
-    roots = {
-        "DITTO_CONFIG_ROOT": rt / "config",
-        "DITTO_STATE_ROOT": rt / "state",
-        "DITTO_CACHE_ROOT": rt / "cache",
-        "DITTO_LOG_DIR": rt / "logs",
-    }
+    pairs = (
+        ("CONFIG_ROOT", "config"),
+        ("STATE_ROOT", "state"),
+        ("CACHE_ROOT", "cache"),
+        ("LOG_DIR", "logs"),
+    )
+    roots = {f"DITTO_{k}": rt / v for k, v in pairs}
     for path in roots.values():
         path.mkdir(parents=True, exist_ok=True)
     env = {
@@ -278,16 +278,8 @@ def development_commands(
     root: Path, api_port: int, web_port: int
 ) -> tuple[list[str], list[str]]:
     vite = str(root / "apps/web/node_modules/vite/bin/vite.js")
-    web = [
-        node_executable(root),
-        vite,
-        "--host",
-        "127.0.0.1",
-        "--port",
-        str(web_port),
-        "--strictPort",
-    ]
-    return backend_command(api_port), web
+    flags = ["--host", "127.0.0.1", "--port", str(web_port), "--strictPort"]
+    return backend_command(api_port), [node_executable(root), vite, *flags]
 
 
 def supervise(root: Path, api_port: int, web_port: int, timeout: float) -> int:

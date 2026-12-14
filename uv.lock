@@ -832,6 +832,9 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+build = [
+    { name = "hatchling" },
+]
 dev = [
     { name = "coverage", version = "7.13.5", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
     { name = "coverage", version = "7.15.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
@@ -895,6 +898,7 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+build = [{ name = "hatchling", specifier = ">=1.27,<2" }]
 dev = [
     { name = "coverage", specifier = ">=7.6,<8" },
     { name = "hatchling", specifier = ">=1.27,<2" },

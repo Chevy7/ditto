@@ -115,6 +115,50 @@ def test_runtime_operation_contracts_refs_and_cycle_rejection(tmp_path: Path) ->
         assert frag in text
     assert "x-owner" not in text
     assert "x-note" not in text
+    sse_doc = _doc(
+        {
+            "/api/v1/stream": {
+                "get": {
+                    "responses": {
+                        "200": {
+                            "description": "sse",
+                            "content": {
+                                "text/event-stream": {
+                                    "x-ditto-sse-data-schema": {
+                                        "$ref": "#/components/schemas/Evt"
+                                    }
+                                }
+                            },
+                        }
+                    }
+                }
+            }
+        },
+        {"schemas": {"Evt": {"type": "object", "properties": {"id": {}, "ts": {}}}}},
+    )
+    sse_out = gws.generate_operation_contracts_bytes(
+        snapshot_path=_write_snap(tmp_path, sse_doc)
+    ).decode()
+    assert '"get /api/v1/stream": {"dataSchema": "#/components/schemas/Evt"' in sse_out
+    assert '"fields": ["id", "ts"]' in sse_out
+    bad_sse = _doc(
+        {
+            "/s": {
+                "get": {
+                    "responses": {
+                        "200": {
+                            "description": "s",
+                            "content": {"text/event-stream": {}},
+                        }
+                    }
+                }
+            }
+        }
+    )
+    with pytest.raises(gws.CodegenError, match=r"missing \$ref"):
+        gws.generate_operation_contracts_bytes(
+            snapshot_path=_write_snap(tmp_path, bad_sse)
+        )
 
     for raw, pat in (
         (

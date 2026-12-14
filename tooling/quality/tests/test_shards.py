@@ -33,17 +33,12 @@ def test_partition_affinity_balance_split_and_wall_model() -> None:
     parts = [partition(inv, i, 4, durs) for i in range(4)]
     assert sorted(x for p in parts for x in p) == sorted(inv)
     assert parts == [partition(inv, i, 4, durs) for i in range(4)]
+
+    def _shards_for(ps: list[list[tuple[str, bool]]], pfx: str) -> int:
+        return len({s for s, p in enumerate(ps) if any(pfx in x[0] for x in p)})
+
     for name in durs:
-        assert (
-            len(
-                {
-                    s
-                    for s, p in enumerate(parts)
-                    if any(x[0].startswith(name + "::") for x in p)
-                }
-            )
-            == 1
-        )
+        assert _shards_for(parts, name + "::") == 1
 
     s_inv = [
         (f"pkg/tests/test_w{i}.py::test_{j}", True) for i in range(6) for j in range(2)
@@ -61,34 +56,18 @@ def test_partition_affinity_balance_split_and_wall_model() -> None:
         _wall(50.0, {f"f{i}.py": 100.0 for i in range(4)}),
     ) == (400.0, 150.0)
 
-    big = _inv(
-        {
-            "pkg/tests/test_huge.py": 60,
-            "pkg/tests/test_a#split0.py": 2,
-            "pkg/tests/test_b.py": 2,
-        }
+    k_h, k_a, k_b = (
+        "pkg/tests/test_huge.py",
+        "pkg/tests/test_a#split0.py",
+        "pkg/tests/test_b.py",
     )
-    bd = {
-        "pkg/tests/test_huge.py": 100.0,
-        "pkg/tests/test_a#split0.py": 1.0,
-        "pkg/tests/test_b.py": 1.0,
-    }
-    bp = [partition(big, i, 4, bd) for i in range(4)]
+    big = _inv({k_h: 60, k_a: 2, k_b: 2})
+    bp = [partition(big, i, 4, {k_h: 100.0, k_a: 1.0, k_b: 1.0}) for i in range(4)]
     assert sorted(x for p in bp for x in p) == sorted(big)
     assert (
-        len({s for s, p in enumerate(bp) if any("test_huge.py::" in x[0] for x in p)})
-        == 4
-    )
-    assert (
-        len(
-            {
-                s
-                for s, p in enumerate(bp)
-                if any("test_a#split0.py::" in x[0] for x in p)
-            }
-        )
-        == 1
-    )
+        _shards_for(bp, "test_huge.py::"),
+        _shards_for(bp, "test_a#split0.py::"),
+    ) == (4, 1)
     small = _inv({"a.py": 4, "b.py": 2})
     assert sorted(x for i in range(2) for x in partition(small, i, 2, {})) == sorted(
         small
@@ -149,16 +128,8 @@ def test_refresh_prune_and_verify_manifests_fail_closed(tmp_path: Path) -> None:
         prune_durations(m, root=empty)
 
     inv = [("a.py::test_a", False), ("b.py::test_b", True)]
-    for corr in (
-        None,
-        "missing",
-        "duplicate",
-        "commit",
-        "selection",
-        "inventory",
-        "coverage",
-        "status",
-    ):
+    cs = "missing duplicate commit selection inventory coverage status"
+    for corr in (None, *cs.split()):
         sd = tmp_path / f"v_{corr}"
         sd.mkdir()
         for idx in range(2):

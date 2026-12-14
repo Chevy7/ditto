@@ -20,19 +20,19 @@ GIT_TIMEOUT_SECONDS, _MIN_PKG_TEST_PARTS = 0.5, 3
 _PIP_RE = re.compile(r"^pip(?:\d+(?:\.\d+)*)?$")
 _PY_RE = re.compile(r"^python(?:\d+(?:\.\d+)*)?$")
 _ENV_RE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*=.*")
-_SEG_SPLIT = re.compile(r"\s*(?:&&|\|\||[;|\n])\s*")
 _HEREDOC_RE = re.compile(
-    r"<<-?\s*['\"]?([A-Za-z_]\w*)['\"]?[^\n]*\n(?:.*?\n)?[ \t]*\1(?=\n|$)", re.DOTALL
+    r"(<<-?\s*['\"]?([A-Za-z_]\w*)['\"]?[^\n]*)\n(?:.*?\n)?[ \t]*\2(?=\n|$)", re.DOTALL
+)
+_UV_VAL_OPTS = frozenset(
+    {"-C", "--directory", "--project", "--python", "--config-file", "--cache-dir"}
 )
 _PATCH_RE = re.compile(
     r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to):\s*(.+)$", re.MULTILINE
 )
 _WEB_EXTS = frozenset({".ts", ".tsx", ".js", ".mjs", ".css", ".json"})
 _WEB_SKIP = frozenset({"apps/web/src/routeTree.gen.ts", "apps/web/src/types/api.d.ts"})
-_WEB_SKIP_PREF = (
-    "apps/web/src/api/generated/",
-    "apps/web/dist/",
-    "apps/web/node_modules/",
+_WEB_SKIP_PREF = tuple(
+    f"apps/web/{p}" for p in ("src/api/generated/", "dist/", "node_modules/")
 )
 _PY_MUT = {
     "pixi": frozenset({"add", "install", "lock", "remove", "run", "update", "upgrade"}),
@@ -48,6 +48,8 @@ def _csv(text: str, pref: str = "", sfx: str = "") -> tuple[str, ...]:
     return tuple(f"{pref}{item}{sfx}" for item in text.split(","))
 
 
+_D_APP = "packages/application/src/ditto_application/"
+_D_API = "apps/backend/src/ditto_apps/"
 _ROOT_GATE_PATHS = frozenset(
     _csv(
         ".gitattributes,tach.toml,ty.tests.toml,.pre-commit-config.yaml,"
@@ -57,19 +59,17 @@ _ROOT_GATE_PATHS = frozenset(
 )
 _HR_PREFIXES = (
     *_csv("backtest,data,execution,features,portfolio,risk,strategy", "packages/", "/"),
-    *_csv(
-        "builders,processes,queries", "packages/application/src/ditto_application/", "/"
-    ),
+    *_csv("builders,processes,queries", _D_APP, "/"),
     *_csv(
         "_strategy_v3_mappers,account_ledger,account_review,backtest,factor_lab,"
         "instrument_risk,markets_v2,paper,portfolio_,review_cockpit,risk_v2,"
         "screener_v2,signals_v2,strategy,today",
-        "apps/backend/src/ditto_apps/api/routes/",
+        f"{_D_API}api/routes/",
     ),
     *_csv(
         "account_ledger,account_review,backtest,factor_lab,markets_v2,paper,"
         "portfolio_,review_cockpit,signals_v2,strategy,today_v2",
-        "apps/backend/src/ditto_apps/models/",
+        f"{_D_API}models/",
     ),
 )
 _HR_EXACT = frozenset(
@@ -78,31 +78,22 @@ _HR_EXACT = frozenset(
             "account_ledger,backtest,data_product_operations,ingestion,"
             "manual_attachments,mutation_idempotency,paper_account,paper_session,"
             "quality_check,quality_reconciliation,signals_v2,strategy,universe",
-            "packages/application/src/ditto_application/commands/",
+            f"{_D_APP}commands/",
             ".py",
         ),
         *_csv(
             "flows/backtest,flows/backtest_attempt,flows/materialization,paper_eod",
-            "apps/backend/src/ditto_apps/jobs/",
+            f"{_D_API}jobs/",
             ".py",
         ),
     )
 )
 CONTRACT_PROVIDER_PATHS = frozenset(
-    (
-        ".redocly.yaml",
-        *_csv(
-            "main,middleware,openapi_contract", "apps/backend/src/ditto_apps/", ".py"
-        ),
-    )
+    (".redocly.yaml", *_csv("main,middleware,openapi_contract", _D_API, ".py"))
 )
-_CONTRACT_PREFIXES = (
-    "contracts/",
-    "tooling/contracts/",
-    "apps/backend/src/ditto_apps/api/",
-    "apps/backend/src/ditto_apps/models/",
-    "apps/web/src/api/",
-    "apps/web/scripts/gen-api",
+_CONTRACT_PREFIXES = _csv(
+    "contracts/,tooling/contracts/,apps/backend/src/ditto_apps/api/,"
+    "apps/backend/src/ditto_apps/models/,apps/web/src/api/,apps/web/scripts/gen-api"
 )
 _STATUS_S = "status --porcelain=v1 -z --untracked-files=all --no-renames --"
 _STATUS_ARGS = _STATUS_S.split()
@@ -119,15 +110,10 @@ _WALK_EXCLUDED = frozenset(
 )
 
 
-def _git(
-    cwd: Path | None, *args: str, check: bool = False
-) -> subprocess.CompletedProcess[bytes]:
+def _git(cwd: Path | None, *args: str, check: bool = False):
+    t = GIT_TIMEOUT_SECONDS
     return subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        timeout=GIT_TIMEOUT_SECONDS,
-        capture_output=True,
-        check=check,
+        ["git", *args], cwd=cwd, timeout=t, capture_output=True, check=check
     )
 
 
@@ -147,9 +133,10 @@ def changed_paths(root: Path) -> list[str]:
 
 
 def git_root(start: Path | None = None) -> Path:
-    return Path(
+    out = (
         _git(start, "rev-parse", "--show-toplevel", check=True).stdout.decode().strip()
-    ).resolve()
+    )
+    return Path(out).resolve()
 
 
 def current_branch(root: Path) -> str:
@@ -163,10 +150,32 @@ def command_from_payload(payload: dict[str, Any]) -> str:
     return cmd if isinstance(cmd := payload.get("command"), str) else ""
 
 
+def _split_raw_segments(command: str) -> list[str]:
+    out, buf, q, i, n = [], [], "", 0, len(command)
+    while i < n:
+        ch = command[i]
+        if ch == "\\" and q != "'" and i + 1 < n:
+            buf.extend((ch, command[i + 1]))
+            i += 2
+            continue
+        if not q and (ch in {";", "\n", "|"} or command[i : i + 2] in {"&&", "||"}):
+            out.append("".join(buf))
+            buf.clear()
+            i += 2 if command[i : i + 2] in {"&&", "||"} else 1
+            continue
+        if q == ch:
+            q = ""
+        elif not q and ch in {"'", '"'}:
+            q = ch
+        buf.append(ch)
+        i += 1
+    return [*out, "".join(buf)] if buf else out
+
+
 def _split_segments(command: str) -> list[list[str]]:
     segs: list[list[str]] = []
-    cleaned = _HEREDOC_RE.sub("", command)
-    for raw in _SEG_SPLIT.split(cleaned):
+    cleaned = _HEREDOC_RE.sub(r"\1", command)
+    for raw in _split_raw_segments(cleaned):
         if not raw.strip():
             continue
         try:
@@ -178,9 +187,7 @@ def _split_segments(command: str) -> list[list[str]]:
     return segs
 
 
-def _unwrap(
-    tokens: Sequence[str],
-) -> tuple[str, list[str], bool, str | None]:
+def _unwrap(tokens: Sequence[str]) -> tuple[str, list[str], bool, str | None]:
     i, split_flag, chdir = 0, False, None
     while i < len(tokens):
         if _ENV_RE.fullmatch(tokens[i]):
@@ -203,16 +210,19 @@ def _unwrap(
                 and ({"v", "V"} & set(a[1:]))
             ):
                 return "", [], split_flag, chdir
-            if name == "env" and a.startswith(("-S", "--split-string")):
-                split_flag = True
-            if name == "env" and a in {"-C", "--chdir"} and i + 1 < len(tokens):
-                chdir, i = tokens[i + 1], i + 2
-                continue
-            if name == "env" and a.startswith("--chdir="):
-                chdir, i = a.split("=", 1)[1], i + 1
-                continue
-            skip2 = name == "env" and a in {"-u", "--unset"}
-            i += 2 if (skip2 and i + 1 < len(tokens)) else 1
+            if name == "env":
+                split_flag |= a.startswith(("-S", "--split-string"))
+                if a in {"-C", "--chdir"} and i + 1 < len(tokens):
+                    chdir, i = tokens[i + 1], i + 2
+                    continue
+                if a.startswith("--chdir="):
+                    chdir, i = a.split("=", 1)[1], i + 1
+                    continue
+            i += (
+                2
+                if (name == "env" and a in {"-u", "--unset"} and i + 1 < len(tokens))
+                else 1
+            )
     return "", [], split_flag, chdir
 
 
@@ -312,7 +322,7 @@ def _is_rm_rf(args: Sequence[str]) -> bool:
     return {"r", "f"} <= flags
 
 
-def _segment_violation(tokens: Sequence[str], branch: str) -> str | None:
+def segment_violation(tokens: Sequence[str], branch: str) -> str | None:
     exe, args, split_flag, _ = _unwrap(tokens)
     if split_flag:
         return "env -S/--split-string is blocked; run the command directly"
@@ -343,7 +353,7 @@ def _segment_violation(tokens: Sequence[str], branch: str) -> str | None:
 
 def policy_violation(command: str, branch: str) -> str | None:
     for seg in _split_segments(command):
-        if v := _segment_violation(seg, branch):
+        if v := segment_violation(seg, branch):
             return v
     return None
 
@@ -376,25 +386,32 @@ def _bash_write_paths(payload: dict[str, Any], root: Path) -> list[str]:
     for tokens, directory in shell_commands(payload, root):
         exe, args, _, chdir = _unwrap(tokens)
         base = (directory / chdir).resolve() if chdir else directory
+        try:
+            repo_root = git_root(base)
+        except (OSError, subprocess.SubprocessError):
+            repo_root = root.resolve()
         paths.extend(
             str(directory / tokens[i + 1])
             for i, tok in enumerate(tokens[:-1])
             if tok in {">", ">>"}
         )
         if exe == "uv":
-            sub = _first_pos(args)
-            mut = (sub in {"lock", "add", "remove"} and "--check" not in args) or (
-                sub == "sync" and not ({"--locked", "--frozen", "--check"} & set(args))
+            sub, flags = _first_pos(args, _UV_VAL_OPTS), set(args)
+            uv_ro = {"--locked", "--frozen", "--check"}
+            mut = (
+                (sub in {"lock", "add", "remove"} and "--check" not in flags)
+                or (sub == "sync" and not (uv_ro & flags))
+                or (sub == "run" and not ((uv_ro | {"--no-sync", "--offline"}) & flags))
             )
             if mut:
-                paths.append(str(base / "uv.lock"))
+                paths.append(str(repo_root / "uv.lock"))
         elif exe == "pnpm":
             sub = _first_pos(args, frozenset({"-C", "--dir", "--filter"}))
             if sub in {"add", "remove", "rm", "update", "up"} or (
                 sub in {"install", "i"} and "--frozen-lockfile" not in args
             ):
-                paths.append(str(base / "pnpm-lock.yaml"))
-        paths.extend(str(base / t) for t in generator_write_targets(tokens))
+                paths.append(str(repo_root / "pnpm-lock.yaml"))
+        paths.extend(str(repo_root / t) for t in generator_write_targets(tokens))
     return paths
 
 
@@ -429,22 +446,25 @@ def extract_python_paths(payload: dict[str, Any], root: Path) -> list[Path]:
     ]
 
 
-def is_web_format_target(relative_path: str) -> bool:
+def is_web_format_target(p: str) -> bool:
     return (
-        relative_path.startswith("apps/web/")
-        and Path(relative_path).suffix in _WEB_EXTS
-        and relative_path not in _WEB_SKIP
-        and not relative_path.startswith(_WEB_SKIP_PREF)
+        p.startswith("apps/web/")
+        and Path(p).suffix in _WEB_EXTS
+        and p not in _WEB_SKIP
+        and not p.startswith(_WEB_SKIP_PREF)
     )
 
 
 def extract_web_format_paths(payload: dict[str, Any], root: Path) -> list[Path]:
-    return [
-        root / p if is_web_format_target(p) else Path(p)
-        for p in extract_edited_paths(payload, root)
-        if is_web_format_target(p)
-        or (Path(p).is_absolute() and Path(p).suffix in _WEB_EXTS and "/apps/web/" in p)
-    ]
+    res: list[Path] = []
+    for p in extract_edited_paths(payload, root):
+        if is_web_format_target(p):
+            res.append(root / p)
+        elif (
+            Path(p).is_absolute() and Path(p).suffix in _WEB_EXTS and "/apps/web/" in p
+        ):
+            res.append(Path(p))
+    return res
 
 
 def group_targets(paths: Sequence[str], root: Path) -> dict[Path, list[str]]:
@@ -518,16 +538,15 @@ def path_classes(paths: Sequence[str], *, root: Path | None = None) -> set[str]:
         if p.endswith((".md", ".rst")) or path_categories(p) in ({"docs"}, {"skills"})
     ]
     if root is not None and prose:
-        for p in prose:
-            cand = root / p
-            if cand.is_symlink() or (cand.is_file() and cand.stat().st_mode & 0o111):
-                classes.add("root")
+        if any(
+            (c := root / p).is_symlink() or (c.is_file() and c.stat().st_mode & 0o111)
+            for p in prose
+        ):
+            classes.add("root")
         res = _git(root, "ls-files", "--stage", "-z", "--", *prose)
         if res.returncode:
             classes.add("unknown")
-        elif any(
-            rec and not rec.startswith(b"100644 ") for rec in res.stdout.split(b"\0")
-        ):
+        elif any(r and not r.startswith(b"100644 ") for r in res.stdout.split(b"\0")):
             classes.add("root")
     return classes
 
@@ -558,16 +577,12 @@ def classify_diff(paths: Sequence[str], *, root: Path | None = None) -> str:
 
 
 def test_owner(path: str) -> str | None:
-    parts = Path(path).parts
-    if (
-        len(parts) >= _MIN_PKG_TEST_PARTS
-        and parts[0] == "packages"
-        and parts[2] == "tests"
-    ):
-        return f"packages/{parts[1]}/tests"
-    if parts[:3] == ("apps", "backend", "tests"):
+    p = Path(path).parts
+    if len(p) >= _MIN_PKG_TEST_PARTS and p[0] == "packages" and p[2] == "tests":
+        return f"packages/{p[1]}/tests"
+    if p[:3] == ("apps", "backend", "tests"):
         return "apps/backend/tests"
-    return "tests" if parts and parts[0] == "tests" else None
+    return "tests" if p and p[0] == "tests" else None
 
 
 def _nul_paths(root: Path, *args: str) -> set[str] | None:

@@ -144,21 +144,28 @@ def all_marked_functions(
 
 
 def _load_markers(
-    root: Path, markers: Path | None
+    root: Path, markers: Path | None, changed: Sequence[str] = ()
 ) -> tuple[set[tuple[str, str]], dict[str, dict[str, set[str]]]]:
     by_tag: dict[str, dict[str, set[str]]] = {"unit": {}, "integration": {}}
     if markers is None:
-        return set(), by_tag
-    dump = load_marker_dump(markers if markers.is_absolute() else root / markers)
-    raw_all = set(dump)
-    ex = all_marked_functions(
-        raw_all, {n for n, ms in dump.items() if _EXEMPT & set(ms)}
-    )
+        raw_all = collect_ids(changed, cwd=root)
+        sets = {
+            "ex": collect_ids(changed, "slow or capacity", cwd=root),
+            "unit": collect_ids(changed, "unit", cwd=root),
+            "integration": collect_ids(changed, "integration", cwd=root),
+        }
+    else:
+        dump = load_marker_dump(markers if markers.is_absolute() else root / markers)
+        raw_all = set(dump)
+        sets = {
+            "ex": {n for n, ms in dump.items() if _EXEMPT & set(ms)},
+            "unit": {n for n, ms in dump.items() if "unit" in ms},
+            "integration": {n for n, ms in dump.items() if "integration" in ms},
+        }
     for tag, bkt in by_tag.items():
-        mset = {n for n, ms in dump.items() if tag in ms}
-        for f, fn in all_marked_functions(raw_all, mset):
+        for f, fn in all_marked_functions(raw_all, sets[tag]):
             bkt.setdefault(f, set()).add(fn)
-    return ex, by_tag
+    return all_marked_functions(raw_all, sets["ex"]), by_tag
 
 
 def _git(root: Path, *args: str) -> str:
@@ -182,19 +189,15 @@ def _evaluate(root: Path, junit_glob: str, base: str, *, markers: Path | None) -
         print(f"[slow-test-gate] FAIL: no junit XML matches {junit_glob}")
         return 1
     durs = parse_junit(junits, root)
-    exempt, by_tag = _load_markers(root, markers)
-    bad = [
-        (sec, b, f"{p}::{c}")
-        for p in sorted(changed)
-        for c, sec in sorted(durs.get(p, {}).items())
-        if (p, function_of(c)) not in exempt
-        and sec
-        > (
-            b := layer_budget(
-                p, c, by_tag["unit"].get(p, set()), by_tag["integration"].get(p, set())
-            )
-        )
-    ]
+    exempt, bt = _load_markers(root, markers, sorted(changed))
+    bad = []
+    for p in sorted(changed):
+        uf, if_ = bt["unit"].get(p, set()), bt["integration"].get(p, set())
+        for c, sec in sorted(durs.get(p, {}).items()):
+            if (p, function_of(c)) not in exempt and sec > (
+                b := layer_budget(p, c, uf, if_)
+            ):
+                bad.append((sec, b, f"{p}::{c}"))
     if not bad:
         print(f"[slow-test-gate] {len(changed)} test file(s) within budget; pass")
         return 0

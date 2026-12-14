@@ -153,6 +153,21 @@ def test_main_enforces_budgets_markers_report_and_collect_ids(
     assert gate.main(base_argv) == 1
 
     monkeypatch.undo()
+    tf.write_text(
+        "import pytest\n@pytest.mark.slow\ndef test_a(): pass\n"
+        "@pytest.mark.integration\ndef test_b(): pass\n",
+        "utf-8",
+    )
+    jpath.write_text(
+        _junit(
+            [
+                ("packages.app.tests.unit.test_slow", "test_a", "2.0", False),
+                ("packages.app.tests.unit.test_slow", "test_b", "1.5", False),
+            ]
+        ),
+        "utf-8",
+    )
+    assert gate.main(base_argv) == 0
     ct = tmp_path / "test_c.py"
     ct.write_text("import pytest\n@pytest.mark.unit\ndef test_ok(): pass\n", "utf-8")
     assert any(

@@ -7,12 +7,16 @@ COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never
 COPY uv.lock pyproject.toml .python-version README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --no-install-project --python /usr/local/bin/python
+    uv sync --locked --no-dev --no-install-project --python /usr/local/bin/python \
+    && UV_PROJECT_ENVIRONMENT=/opt/build-venv \
+       uv sync --locked --only-group build --no-install-project --python /usr/local/bin/python
 COPY packages/ ./packages/
 COPY apps/backend/ ./apps/backend/
-# Build the single first-party wheel non-editably from root pyproject.toml.
+# Build the single first-party wheel offline using locked hatchling (zero PyPI access).
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --no-editable --python /usr/local/bin/python \
+    uv build --wheel --offline --no-build-isolation --python /opt/build-venv/bin/python --out-dir /tmp/dist \
+    && uv pip install --offline --no-deps --python /opt/ditto/.venv/bin/python /tmp/dist/ditto-*.whl \
+    && rm -rf /tmp/dist /opt/build-venv \
     && mkdir -p /runtime/var/lib/ditto/state /runtime/var/cache/ditto /runtime/var/log/ditto \
     && chown -R 65532:65532 /runtime/var \
     && rm -rf /usr/local/lib/python3.13/ensurepip \

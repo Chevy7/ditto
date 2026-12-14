@@ -96,6 +96,72 @@ def extract_junit_files(
     return sorted(extracted)
 
 
+def _try_run(
+    repo: str,
+    dest: Path,
+    rid: int,
+    sha: str,
+    origin: str,
+    shard_count: int,
+    *,
+    strict: bool = False,
+) -> dict[str, object] | None:
+    arts = _gh_json(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")
+    by_idx: dict[int, int] = {}
+    for a in (arts.get("artifacts") if isinstance(arts, dict) else ()) or ():
+        if (
+            isinstance(a, dict)
+            and not a.get("expired")
+            and (m := _SHARD_ART_RE.fullmatch(str(a.get("name", ""))))
+            and int(m.group(2)) == rid
+        ):
+            i = int(m.group(1))
+            if i >= shard_count:
+                if strict:
+                    raise ShardRefreshError(f"run {rid} has shard {i} >= {shard_count}")
+                return None
+            by_idx[i] = max(by_idx.get(i, -1), int(a["id"]))
+    if set(by_idx) != set(range(shard_count)):
+        if strict:
+            raise ShardRefreshError(f"run {rid} lacks {shard_count} shards")
+        return None
+    files = []
+    for idx, aid in sorted(by_idx.items()):
+        z = _gh(f"repos/{repo}/actions/artifacts/{aid}/zip")
+        kw = {"shard_index": idx, "shard_count": shard_count, "expected_sha": sha}
+        files.extend(extract_junit_files(z, dest, **kw))
+    return {
+        "run_id": rid,
+        "head_sha": sha,
+        "origin": origin,
+        "junit_file_count": len(files),
+    }
+
+
+def _merged_pr_cands(repo: str) -> list[tuple[int, str, str]]:
+    q = "state=closed&base=main&sort=updated&direction=desc&per_page=20"
+    pulls = _gh_json(f"repos/{repo}/pulls?{q}")
+    out: list[tuple[int, str, str]] = []
+    for pr in pulls if isinstance(pulls, list) else ():
+        head = pr.get("head") if isinstance(pr, dict) else None
+        sha = head.get("sha") if isinstance(head, dict) else None
+        if not (
+            isinstance(pr, dict)
+            and pr.get("merged_at")
+            and pr.get("number")
+            and isinstance(sha, str)
+            and sha
+        ):
+            continue
+        data = _gh_json(
+            f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={sha}&event=pull_request&status=success&per_page=10"
+        )
+        for r in (data.get("workflow_runs") if isinstance(data, dict) else ()) or ():
+            if isinstance(r, dict) and isinstance(r.get("id"), int):
+                out.append((int(r["id"]), sha, f"merged-pr#{pr['number']}"))
+    return out
+
+
 def collect_junit_from_github(
     repo: str,
     dest: Path,
@@ -103,58 +169,39 @@ def collect_junit_from_github(
     shard_count: int = DEFAULT_SHARD_COUNT,
     run_id: int | None = None,
 ) -> dict[str, object] | None:
-    """Download complete shard JUnit XMLs from explicit or freshest main CI run."""
+    """Download complete shard JUnit XMLs from explicit, main, or merged-PR CI run."""
     if not repo or "/" not in repo:
         raise ShardRefreshError(f"invalid GitHub repo: {repo!r}")
     if run_id is not None:
         run = _gh_json(f"repos/{repo}/actions/runs/{run_id}")
         if not isinstance(run, dict) or run.get("conclusion") != "success":
             raise ShardRefreshError(f"run {run_id} is not successful")
-        cands = [(run_id, str(run["head_sha"]), f"explicit:{run_id}")]
-    else:
-        q = "branch=main&status=success&per_page=20"
-        data = _gh_json(f"repos/{repo}/actions/workflows/ci.yml/runs?{q}")
-        runs = (data.get("workflow_runs") if isinstance(data, dict) else ()) or ()
-        cands = [
-            (int(r["id"]), str(r["head_sha"]), f"main:{r.get('event')}")
-            for r in runs
-            if isinstance(r, dict)
-            and r.get("event") in _MAIN_EVENTS
-            and r.get("head_branch") == "main"
-        ]
+        return _try_run(
+            repo,
+            dest,
+            run_id,
+            str(run["head_sha"]),
+            f"explicit:{run_id}",
+            shard_count,
+            strict=True,
+        )
+    data = _gh_json(
+        f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=20"
+    )
+    runs = (data.get("workflow_runs") if isinstance(data, dict) else ()) or ()
+    cands = [
+        (int(r["id"]), str(r["head_sha"]), f"main:{r.get('event')}")
+        for r in runs
+        if isinstance(r, dict)
+        and r.get("event") in _MAIN_EVENTS
+        and r.get("head_branch") == "main"
+    ]
     for rid, sha, origin in cands:
-        arts = _gh_json(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")
-        by_idx: dict[int, int] = {}
-        for a in (arts.get("artifacts") if isinstance(arts, dict) else ()) or ():
-            if (
-                isinstance(a, dict)
-                and not a.get("expired")
-                and (m := _SHARD_ART_RE.fullmatch(str(a.get("name", ""))))
-                and int(m.group(2)) == rid
-            ):
-                i = int(m.group(1))
-                by_idx[i] = max(by_idx.get(i, -1), int(a["id"]))
-        if set(by_idx) != set(range(shard_count)):
-            if run_id is not None:
-                raise ShardRefreshError(f"run {rid} lacks {shard_count} shards")
-            continue
-        files = [
-            p
-            for idx, aid in sorted(by_idx.items())
-            for p in extract_junit_files(
-                _gh(f"repos/{repo}/actions/artifacts/{aid}/zip"),
-                dest,
-                shard_index=idx,
-                shard_count=shard_count,
-                expected_sha=sha,
-            )
-        ]
-        return {
-            "run_id": rid,
-            "head_sha": sha,
-            "origin": origin,
-            "junit_file_count": len(files),
-        }
+        if found := _try_run(repo, dest, rid, sha, origin, shard_count):
+            return found
+    for rid, sha, origin in _merged_pr_cands(repo):
+        if found := _try_run(repo, dest, rid, sha, origin, shard_count):
+            return found
     return None
 
 
@@ -178,7 +225,7 @@ def compute_drift(
         )
         if ok
     ]
-    return {
+    res_d: dict[str, object] = {
         "old_file_count": len(old),
         "new_file_count": len(new),
         "added_files": added,
@@ -189,6 +236,7 @@ def compute_drift(
         "drift_exceeded": bool(reasons),
         "drift_reasons": reasons,
     }
+    return res_d
 
 
 def _emit(out: Path, data: dict[str, object], md: str, dur: str | None = None) -> None:
@@ -257,11 +305,12 @@ def run_refresh(
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for weekly or local shard duration refresh."""
     p = argparse.ArgumentParser(description=__doc__)
-    for f, d in (
+    defs = (
         ("--repo-root", _REPO_ROOT),
         ("--manifest", _DEFAULT_MANIFEST),
         ("--output-dir", Path("build/shard-durations-refresh")),
-    ):
+    )
+    for f, d in defs:
         p.add_argument(f, type=Path, default=d)
     p.add_argument("--junit-glob", action="append", default=[])
     p.add_argument("--from-github", action="store_true")
@@ -272,12 +321,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--count-threshold", type=int, default=10)
     p.add_argument("--github-summary", action="store_true")
     a = p.parse_args(argv)
+    gh_arg = (a.repo, a.shard_count, a.run_id) if a.from_github else None
     run_refresh(
         a.output_dir,
         repo_root=a.repo_root,
         manifest_path=a.manifest,
         junit_globs=a.junit_glob,
-        github=(a.repo, a.shard_count, a.run_id) if a.from_github else None,
+        github=gh_arg,
         thresholds=(a.drift_threshold, a.count_threshold),
     )
     text = (a.output_dir / "drift-summary.md").read_text("utf-8")

@@ -2648,3 +2648,6 @@ export const operationRequestContracts = {
     },
   },
 } as const;
+
+export const operationEventContracts = {
+} as const;

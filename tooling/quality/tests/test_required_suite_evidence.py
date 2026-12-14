@@ -32,11 +32,9 @@ _TINY_XML = (
 
 def _to_junit(nodeid: str) -> tuple[str, str]:
     head, sep, param = nodeid.partition("[")
-    fp, *rest = head.split("::")
-    *classes, fn = rest
-    return ".".join(
-        [fp.removesuffix(".py").replace("/", "."), *classes]
-    ), f"{fn}{sep}{param}"
+    fp, *classes, fn = head.split("::")
+    cn = ".".join([fp.removesuffix(".py").replace("/", "."), *classes])
+    return cn, f"{fn}{sep}{param}"
 
 
 def _write(tmp: Path, *, include_cap_pit: bool = True) -> None:
@@ -48,19 +46,19 @@ def _write(tmp: Path, *, include_cap_pit: bool = True) -> None:
     ]
     if include_cap_pit:
         sel.insert(2, "a/test_pit_capacity.py::test_capacity_pit")
-    fast, ser = (
-        [n for n in sel if n != "a/test_serial.py::test_slow_lane"],
-        ["a/test_serial.py::test_slow_lane"],
-    )
+    ser_id = "a/test_serial.py::test_slow_lane"
+    fast, ser = [n for n in sel if n != ser_id], [ser_id]
     (tmp / "nodes-0-False.txt").write_text("\n".join(fast) + "\n", "utf-8")
     (tmp / "nodes-0-True.txt").write_text("\n".join(ser) + "\n", "utf-8")
     for fn, nodes in (("junit-0-False.xml", fast), ("junit-0-True.xml", ser)):
         root = ET.Element("testsuites")
-        st = ET.SubElement(
-            root,
-            "testsuite",
-            {"tests": str(len(nodes)), "errors": "0", "failures": "0", "skipped": "0"},
-        )
+        attrs = {
+            "tests": str(len(nodes)),
+            "errors": "0",
+            "failures": "0",
+            "skipped": "0",
+        }
+        st = ET.SubElement(root, "testsuite", attrs)
         for n in nodes:
             cn, nm = _to_junit(n)
             ET.SubElement(st, "testcase", {"classname": cn, "name": nm})
@@ -179,17 +177,6 @@ def test_run_checks_mutations_skips_and_multi_path_cli(tmp_path: Path) -> None:
     np = tmp_path / "nodes-0-False.txt"
     np.write_text(np.read_text("utf-8") + f"{cnid}\n", "utf-8")
     _mut(xp, extra_id=cnid)
-    argv = [
-        "--nodes-glob",
-        str(tmp_path / "nodes-*.txt"),
-        "--junit-glob",
-        str(tmp_path / "junit-*.xml"),
-        "--markers",
-        str(markers),
-        "--pit-marker",
-        "--path",
-        _CONF,
-        "--path",
-        compat,
-    ]
-    assert main(argv) == 0
+    ng, jg = str(tmp_path / "nodes-*.txt"), str(tmp_path / "junit-*.xml")
+    argv = ["--nodes-glob", ng, "--junit-glob", jg, "--markers", str(markers)]
+    assert main([*argv, "--pit-marker", "--path", _CONF, "--path", compat]) == 0

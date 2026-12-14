@@ -64,8 +64,11 @@ packages = [
 ]
 
 [dependency-groups]
-dev = [
+build = [
     "hatchling>=1.27,<2",
+]
+dev = [
+    { include-group = "build" },
     "ruff==0.15.11",
     "pre-commit>=4.0,<5",
     "pytest>=9.0,<10",

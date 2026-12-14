@@ -44,7 +44,7 @@ def _replay_commit(root: Path, sha: str, paths: list[str], scratch: Path) -> Rep
         shutil.copy2(root / "tach.toml", tree / "tach.toml")
     graph = impact_scope.load_module_graph(tree)
     level = classify_diff(paths, root=root)
-    plan = affected_plan(level, paths, root=tree, graph=graph, worktree=root)
+    plan = affected_plan(level, paths, root=tree, graph=graph)
     src = [
         p
         for p in paths

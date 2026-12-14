@@ -153,3 +153,9 @@ def test_floors_merge_base_diff_and_fail_closed_cli(tmp_path: Path) -> None:
     corrupt.write_text("{bad", "utf-8")
     assert cg.main(["--backend-json", str(corrupt)]) == 1
     assert cg.main(["--backend-json", str(ok_be), "--root", str(tmp_path)]) == 0
+    with pytest.raises(cg.CoverageGateError):
+        cg.evaluate_gate(root=tmp_path, backend_json=ok_be, base="")
+    assert (
+        cg.main(["--backend-json", str(ok_be), "--root", str(tmp_path), "--base", ""])
+        == 1
+    )

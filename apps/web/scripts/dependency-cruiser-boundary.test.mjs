@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import { validateCruiseResult } from "./related-unit-tests.mjs";
 
 const webRoot = fileURLToPath(new URL("..", import.meta.url));
 const dependencyCruiserBin = join(webRoot, "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs");
@@ -145,6 +146,69 @@ test(
 		);
 		expect(setupReachResult.status, setupReachResult.stdout).toBe(3);
 		expect(setupReachResult.stderr).toContain("setupFiles");
+	},
+	dependencyCruiserTestTimeoutMs,
+);
+
+test(
+	"deps:check fails closed on missing SWC or zero cruised modules and passes on real repo",
+	() => {
+		expect(
+			validateCruiseResult({
+				summary: { totalCruised: 0, violations: [], environment: { transpilersFound: [], issues: [] } },
+			}).ok,
+		).toBe(false);
+		expect(
+			validateCruiseResult({
+				summary: {
+					totalCruised: 5,
+					violations: [],
+					environment: { transpilersFound: [{ name: "swc", available: false }], issues: [] },
+				},
+			}).ok,
+		).toBe(false);
+		expect(
+			validateCruiseResult({
+				summary: {
+					totalCruised: 5,
+					violations: [],
+					environment: {
+						transpilersFound: [{ name: "swc", available: true, currentVersion: "@swc/core@1.15.27" }],
+						issues: [{ message: "missing-swc-transpiler" }],
+					},
+				},
+			}).ok,
+		).toBe(false);
+		const check = spawnSync("node", ["scripts/related-unit-tests.mjs", "--check"], {
+			cwd: webRoot,
+			encoding: "utf8",
+		});
+		expect(check.status, check.stderr).toBe(0);
+		expect(check.stdout).toContain("@swc/core@");
+	},
+	dependencyCruiserTestTimeoutMs,
+);
+
+test(
+	"biome synthetic fault probe rejects explicit any with --error-on-warnings",
+	async () => {
+		const biomeBin = join(webRoot, "node_modules/.bin/biome");
+		const biomeConfig = await readFile(join(webRoot, "biome.json"), "utf8");
+		await withCruisedFixture(
+			"ditto-biome-probe-",
+			{
+				"biome.json": biomeConfig,
+				"src/probe.ts": "export const badAny: any = 1;\n",
+			},
+			async (root) => {
+				const res = spawnSync(biomeBin, ["check", "--vcs-enabled=false", "--error-on-warnings", "src/probe.ts"], {
+					cwd: root,
+					encoding: "utf8",
+				});
+				expect(res.status).not.toBe(0);
+				expect(`${res.stdout}${res.stderr}`).toContain("noExplicitAny");
+			},
+		);
 	},
 	dependencyCruiserTestTimeoutMs,
 );

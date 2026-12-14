@@ -53,23 +53,17 @@ def test_isolated_runtime_cohort_ports_and_commands(
         env["ENVIRONMENT"],
         env["DITTO_ALLOW_REAL_DATA"],
         env["PYTHON_KEYRING_BACKEND"],
-    ) == (
-        "development",
-        "0",
-        "keyring.backends.null.Keyring",
-    )
+    ) == ("development", "0", "keyring.backends.null.Keyring")
     cfg = Path(env["DITTO_CONFIG_ROOT"])
     assert cfg.is_relative_to(tmp_path / "wt1")
-    assert "TRACING_ENABLED=true" in (
-        cfg / "config/development/observability.env"
-    ).read_text("utf-8")
-    assert "HTTP_BASE_URL=http://127.0.0.1:9/disabled" in (
-        cfg / "config/development/data_source.env"
-    ).read_text("utf-8")
-    assert (
-        env["DITTO_STATE_ROOT"]
-        != isolated_runtime_environment(tmp_path / "wt2", {})["DITTO_STATE_ROOT"]
+    obs = (cfg / "config/development/observability.env").read_text("utf-8")
+    ds = (cfg / "config/development/data_source.env").read_text("utf-8")
+    assert ("TRACING_ENABLED=true" in obs, "http://127.0.0.1:9/disabled" in ds) == (
+        True,
+        True,
     )
+    other_s = isolated_runtime_environment(tmp_path / "wt2", {})["DITTO_STATE_ROOT"]
+    assert env["DITTO_STATE_ROOT"] != other_s
 
     contract = b'{"openapi":"3.1.0"}\n'
     (tmp_path / "contracts/openapi").mkdir(parents=True)
@@ -77,17 +71,16 @@ def test_isolated_runtime_cohort_ports_and_commands(
     (tmp_path / "package.json").write_text('{"version":"0.1.0"}\n', "utf-8")
     calls: list[list[str]] = []
     monkeypatch.setattr(supervisor.shutil, "which", lambda _n: "/usr/bin/git")
-    monkeypatch.setattr(
-        supervisor.subprocess,
-        "run",
-        lambda cmd, **_kw: (
-            calls.append(cmd),
-            subprocess.CompletedProcess(cmd, 0, f"{'d' * 40}\n", ""),
-        )[1],
-    )
+
+    def _fake_git(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, f"{'d' * 40}\n", "")
+
+    monkeypatch.setattr(supervisor.subprocess, "run", _fake_git)
+    csha = hashlib.sha256(contract).hexdigest()
     assert supervisor.development_cohort_environment(tmp_path) == {
         **_COHORT,
-        "DITTO_API_CONTRACT_SHA256": hashlib.sha256(contract).hexdigest(),
+        "DITTO_API_CONTRACT_SHA256": csha,
     }
     assert calls == [["/usr/bin/git", "rev-parse", "--verify", "HEAD^{commit}"]]
 
@@ -98,9 +91,10 @@ def test_isolated_runtime_cohort_ports_and_commands(
     assert service_ports(0, 0) == (18111, 18112)
     monkeypatch.setattr(supervisor, "node_executable", lambda _r: "/toolchain/node")
     _api, web = supervisor.development_commands(tmp_path, 18201, 18202)
+    vite = str(tmp_path / "apps/web/node_modules/vite/bin/vite.js")
     assert web == [
         "/toolchain/node",
-        str(tmp_path / "apps/web/node_modules/vite/bin/vite.js"),
+        vite,
         "--host",
         "127.0.0.1",
         "--port",

@@ -63,16 +63,12 @@ def validate_web_install(root: Path) -> None:
             raise ToolchainError(f"missing required pnpm file: {rel}")
     for rel in ("node_modules", "apps/web/node_modules"):
         if not (root / rel).is_dir():
-            raise ToolchainError(
-                f"Web dependencies missing ({rel}); run task pnpm-install"
-            )
+            raise ToolchainError(f"Web dependencies missing ({rel}); run pnpm-install")
 
 
 def node_executable(root: Path) -> str:
     if (exe := shutil.which("node")) is None:
-        raise ToolchainError(
-            "Node is unavailable; install the version in .node-version"
-        )
+        raise ToolchainError("Node is unavailable; install .node-version")
     validate_node(root, _run_version(exe, "--version"))
     validate_web_install(root)
     return exe
@@ -118,9 +114,8 @@ def validate_toolchain(
     vers = installed_toolchains(workspace) if actual is None else actual
     _require_exact(vers, "task", (root / ".task-version").read_text("utf-8").strip())
     if workspace in {"both", "web"}:
-        mgr = json.loads((root / "package.json").read_text("utf-8")).get(
-            "packageManager", ""
-        )
+        pkg = json.loads((root / "package.json").read_text("utf-8"))
+        mgr = pkg.get("packageManager", "")
         if not isinstance(mgr, str) or not re.fullmatch(r"pnpm@10\.\d+\.\d+", mgr):
             raise ToolchainError("package.json must pin packageManager to pnpm@10.x.y")
         _require_exact(vers, "pnpm", mgr.removeprefix("pnpm@"))
@@ -129,24 +124,14 @@ def validate_toolchain(
             validate_web_install(root)
     if workspace in {"both", "python"}:
         if tomllib is None:
-            raise ToolchainError(
-                "Python 3.11+ (tomllib) required for python validation"
-            )
-        py_exp = (
-            (root / ".python-version")
-            .read_text("utf-8")
-            .strip()
-            .removeprefix("cpython-")
-        )
-        _require_exact(vers, "python", py_exp)
-        uv_req = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))["tool"][
-            "uv"
-        ]["required-version"]
+            raise ToolchainError("Python 3.11+ required for python validation")
+        py_v = (root / ".python-version").read_text("utf-8").strip()
+        _require_exact(vers, "python", py_v.removeprefix("cpython-"))
+        pyp = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))
+        uv_req = pyp["tool"]["uv"]["required-version"]
         uv_f = VERSION_PATTERN.search(vers.get("uv", ""))
         if not uv_f or not uv_requirement_satisfied(uv_f.group("version"), uv_req):
-            raise ToolchainError(
-                f"uv mismatch: required {uv_req}, got {vers.get('uv')!r}"
-            )
+            raise ToolchainError(f"uv mismatch: {uv_req} vs {vers.get('uv')!r}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -154,24 +139,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--workspace", choices=WORKSPACE_CHOICES, default="both")
     p.add_argument("--check-install", action="store_true")
     a = p.parse_args(argv)
-    toml_err: tuple[type[BaseException], ...] = (
-        (tomllib.TOMLDecodeError,) if tomllib is not None else ()
+    t_err: tuple[type[BaseException], ...] = (
+        (tomllib.TOMLDecodeError,) if tomllib else ()
     )
     try:
         vers = installed_toolchains(workspace=a.workspace)
+        root = Path(__file__).resolve().parents[2]
         validate_toolchain(
-            Path(__file__).resolve().parents[2],
-            actual=vers,
-            workspace=a.workspace,
-            check_install=a.check_install,
+            root, actual=vers, workspace=a.workspace, check_install=a.check_install
         )
-    except (OSError, ValueError, ToolchainError, *toml_err) as err:
+    except (OSError, ValueError, ToolchainError, *t_err) as err:
         print(f"Toolchain validation failed: {err}", file=sys.stderr)
         return 1
-    print(
-        "Toolchain validation passed: "
-        + ", ".join(f"{k}={v}" for k, v in sorted(vers.items()))
-    )
+    summary = ", ".join(f"{k}={v}" for k, v in sorted(vers.items()))
+    print(f"Toolchain validation passed: {summary}")
     return 0
 
 

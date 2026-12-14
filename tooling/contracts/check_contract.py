@@ -48,13 +48,17 @@ def run_redocly_lint(*, snapshot_path: Path, config_path: Path) -> None:
         "NO_UPDATE_NOTIFIER": "1",
         "REDOCLY_TELEMETRY": "off",
     }
+    snap, cfg = (
+        str(snapshot_path.resolve(strict=True)),
+        str(config_path.resolve(strict=True)),
+    )
     cmd = [
         node_executable(_REPO_ROOT),
         str(_REDOCLY_CLI),
         "lint",
-        str(snapshot_path.resolve(strict=True)),
+        snap,
         "--config",
-        str(config_path.resolve(strict=True)),
+        cfg,
     ]
     subprocess.run(cmd, cwd=_REPO_ROOT, env=env, check=True)  # noqa: S603
 
@@ -80,23 +84,22 @@ def _check_resolution(
     if res.status != "found":
         return
     resolved = _dist_dir(dist_dir)
-    rc = oasdiff.run_breaking_check(
-        resolution=res, current_path=_SNAPSHOT, dist_dir=resolved
-    )
-    if rc == 0:
+    if (
+        oasdiff.run_breaking_check(
+            resolution=res, current_path=_SNAPSHOT, dist_dir=resolved
+        )
+        == 0
+    ):
         return
     findings = oasdiff.collect_breaking_findings(
         resolution=res, current_path=_SNAPSHOT, dist_dir=resolved
     )
     rejected = oasdiff.unapproved(findings, entries)
     if rejected or not findings:
-        det = (
-            "; ".join(
-                f"{f.rule_id} fingerprint={f.fingerprint}: {f.text}" for f in rejected
-            )
-            or "no findings enumerated"
+        parts = [f"{f.rule_id} fingerprint={f.fingerprint}: {f.text}" for f in rejected]
+        raise oasdiff.OasdiffError(
+            f"unapproved breaks vs {res.kind}: {'; '.join(parts) or 'no findings'}"
         )
-        raise oasdiff.OasdiffError(f"unapproved breaks vs {res.kind}: {det}")
     matched = {(e.rule_id, e.fingerprint): e for e in entries}
     for f in findings:
         key = (f.rule_id, f.fingerprint)

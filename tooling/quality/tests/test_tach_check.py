@@ -94,16 +94,9 @@ def test_probe_rejects_boundary_private_and_cycle_violations(tmp_path: Path) -> 
         assert res.exit_code == 1, name
         assert any(d.code == code for d in res.diagnostics), name
 
-    # TYPE_CHECKING inter-module cycle + negative control
+    tc_p = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    "
     tc = _seed(
-        tmp_path / "tc",
-        {
-            **_CLEAN,
-            f"{_K}/c.py": (
-                "from typing import TYPE_CHECKING\n"
-                "if TYPE_CHECKING:\n    import ditto_platform\n"
-            ),
-        },
+        tmp_path / "tc", {**_CLEAN, f"{_K}/c.py": tc_p + "import ditto_platform\n"}
     )
     strict = run_tach_check(tc)
     assert strict.exit_code == 1
@@ -111,51 +104,39 @@ def test_probe_rejects_boundary_private_and_cycle_violations(tmp_path: Path) -> 
         d.code in {"UndeclaredDependency", "CircularDependency"}
         for d in strict.diagnostics
     )
-    (tc / "tach.toml").write_text(
-        _BASE_TOML.replace(
-            "ignore_type_checking_imports = false",
-            "ignore_type_checking_imports = true",
-        ),
-        "utf-8",
+    t_ign = _BASE_TOML.replace(
+        "ignore_type_checking_imports = false", "ignore_type_checking_imports = true"
     )
+    (tc / "tach.toml").write_text(t_ign, "utf-8")
     assert run_tach_check(tc).exit_code == 0
 
-    # Intra-module file cycle (with TYPE_CHECKING)
     fc = run_tach_check(
         _seed(
             tmp_path / "fc",
             {
                 **_CLEAN,
                 f"{_K}/a.py": "from ditto_kernel import b\n",
-                f"{_K}/b.py": (
-                    "from typing import TYPE_CHECKING\n"
-                    "if TYPE_CHECKING:\n    from ditto_kernel import a\n"
-                ),
+                f"{_K}/b.py": tc_p + "from ditto_kernel import a\n",
             },
         )
     )
     assert fc.exit_code == 1
     assert {"ditto_kernel.a", "ditto_kernel.b"} <= set(fc.circular_dependencies)
 
-    # Sibling subpackage cycle + .pyi stub cycle
     for tag, stub_rel, stub_src, imp in (
         ("sib", "sub_b/y.py", "Y = 2\n", "from ditto_kernel.sub_b.y import Y\n"),
         ("pyi", "sub_b/s.pyi", "S: int\n", "from ditto_kernel.sub_b.s import S\n"),
     ):
-        res = run_tach_check(
-            _seed(
-                tmp_path / tag,
-                {
-                    **_CLEAN,
-                    f"{_K}/sub_a/__init__.py": "__all__ = []\n",
-                    f"{_K}/sub_a/w.py": "W = 1\n",
-                    f"{_K}/sub_a/x.py": imp,
-                    f"{_K}/sub_b/__init__.py": "__all__ = []\n",
-                    f"{_K}/{stub_rel}": stub_src,
-                    f"{_K}/sub_b/z.py": "from ditto_kernel.sub_a.w import W\n",
-                },
-            )
-        )
+        fx = {
+            **_CLEAN,
+            f"{_K}/sub_a/__init__.py": "__all__ = []\n",
+            f"{_K}/sub_a/w.py": "W = 1\n",
+            f"{_K}/sub_a/x.py": imp,
+            f"{_K}/sub_b/__init__.py": "__all__ = []\n",
+            f"{_K}/{stub_rel}": stub_src,
+            f"{_K}/sub_b/z.py": "from ditto_kernel.sub_a.w import W\n",
+        }
+        res = run_tach_check(_seed(tmp_path / tag, fx))
         assert res.exit_code == 1
         assert {"ditto_kernel.sub_a", "ditto_kernel.sub_b"} <= set(
             res.circular_dependencies
@@ -181,6 +162,10 @@ def test_probe_exact_unused_interface_config_and_deterministic_json(
     )
     assert run_tach_check(idle_d).exit_code == 0
 
+    u_code, k_if = (
+        "UnknownInterfaceModule",
+        '\n[[interfaces]]\nfrom = ["ditto_kernel"]\nexpose = [".*"]\n',
+    )
     for tag, extra_toml, code in (
         (
             "ghost",
@@ -190,25 +175,15 @@ def test_probe_exact_unused_interface_config_and_deterministic_json(
         (
             "if0",
             '\n[[interfaces]]\nfrom = ["ditto_kernel.ghost"]\nexpose = [".*"]\n',
-            "UnknownInterfaceModule",
+            u_code,
         ),
         (
             "if1",
             '\n[[interfaces]]\nfrom = ["ditto_ghost.*"]\nexpose = [".*"]\n',
-            "UnknownInterfaceModule",
+            u_code,
         ),
-        (
-            "if2",
-            '\n[[interfaces]]\nfrom = ["ditto_kernel"]\n'
-            'expose = [".*"]\nvisibility = ["*"]\n',
-            "UnknownInterfaceModule",
-        ),
-        (
-            "if3",
-            '\n[[interfaces]]\nfrom = ["ditto_kernel"]\n'
-            'expose = [".*"]\nvisibility = [".*"]\n',
-            "UnknownInterfaceModule",
-        ),
+        ("if2", k_if + 'visibility = ["*"]\n', u_code),
+        ("if3", k_if + 'visibility = [".*"]\n', u_code),
     ):
         res = run_tach_check(_seed(tmp_path / tag, _CLEAN, _BASE_TOML + extra_toml))
         assert res.exit_code == 1, tag

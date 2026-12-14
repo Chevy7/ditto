@@ -107,6 +107,10 @@ def test_shared_lease_lifecycle_conflicts_expiry_concurrency_and_corrupt_fail_cl
     assert authorize_paths(main, ("contracts/openapi/v1.json",), now=_NOW).allowed
     with pytest.raises(LeaseConflict):
         acquire_lease(sec, owner="worker", task="t2", ttl_seconds=600, now=_NOW)
+    with pytest.raises(LeaseConflict):
+        acquire_lease(main, owner="agent-2", task="t1", ttl_seconds=600, now=_NOW)
+    with pytest.raises(LeaseConflict):
+        acquire_lease(main, owner="agent-1", task="t2", ttl_seconds=600, now=_NOW)
     denied = authorize_paths(sec, ("pnpm-lock.yaml",), now=_NOW)
     assert not denied.allowed
     assert "agent-1" in denied.reason
@@ -137,6 +141,33 @@ def test_shared_lease_lifecycle_conflicts_expiry_concurrency_and_corrupt_fail_cl
     bad = authorize_paths(main, ("pnpm-lock.yaml",), now=_NOW)
     assert not bad.allowed
     assert "invalid" in bad.reason.lower()
+
+
+def test_lease_crash_safe_write_order_and_guarded_authorize(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tooling.agent_harness.lease as lm
+
+    main = tmp_path / "main"
+    _init_repo(main)
+    mp = lease_paths(main)
+    leg = mp.lease_path.with_suffix(".guard")
+    leg.mkdir(parents=True)
+    assert not authorize_paths(main, ("uv.lock",), now=_NOW).allowed
+    leg.rmdir()
+    orig_w = lm._atomic_write
+
+    def _fail_lease(p: Path, d: dict[str, object]) -> None:
+        if p == mp.lease_path:
+            raise OSError("disk full")
+        orig_w(p, d)
+
+    monkeypatch.setattr(lm, "_atomic_write", _fail_lease)
+    with pytest.raises(OSError, match="disk full"):
+        acquire_lease(main, owner="crash", task="t", now=_NOW)
+    monkeypatch.undo()
+    assert not mp.lease_path.exists()
+    assert acquire_lease(main, owner="retry", task="t", now=_NOW).owner == "retry"
 
 
 def test_concurrent_renewal_and_authorize_has_zero_false_conflicts(
@@ -208,25 +239,15 @@ def test_hooks_enforce_lease_for_structured_bash_env_chdir_and_stop_gate(
         "lease"
         in _deny_reason(pre_tool_decision(w_pay, root, "feat", now=_NOW)).lower()
     )
-    assert (
-        pre_tool_decision(
-            {
-                "tool_name": "Edit",
-                "tool_input": {"file_path": "tooling/agent_harness/interactive.py"},
-            },
-            Path("/not/a/repo"),
-            "feat",
-        )
-        == {}
-    )
+    ok_edit = {
+        "tool_name": "Edit",
+        "tool_input": {"file_path": "tooling/agent_harness/interactive.py"},
+    }
+    assert pre_tool_decision(ok_edit, Path("/not/a/repo"), "feat") == {}
 
     def _bash(cmd: str) -> dict[str, object]:
-        return pre_tool_decision(
-            {"tool_name": "Bash", "tool_input": {"command": cmd}},
-            root,
-            "feat",
-            now=_NOW,
-        )
+        pay = {"tool_name": "Bash", "tool_input": {"command": cmd}}
+        return pre_tool_decision(pay, root, "feat", now=_NOW)
 
     for cmd in (
         "uv run --no-sync python -m tooling.contracts.export_openapi --write",
@@ -264,37 +285,16 @@ def test_hooks_enforce_lease_for_structured_bash_env_chdir_and_stop_gate(
     assert blk["decision"] == "block"
     assert "lease" in blk["reason"].lower()
 
-    patch_p = json.dumps(
-        {
-            "tool_name": "apply_patch",
-            "tool_input": {
-                "command": (
-                    "*** Begin Patch\n"
-                    "*** Update File: contracts/openapi/v1.json\n*** End Patch"
-                )
-            },
-        }
-    )
-    cli = (
-        sys.executable,
-        str(PROJECT_ROOT / "tooling/agent_harness/interactive.py"),
-        "--host",
-        "codex",
-        "--event",
-        "pre-tool",
-    )
+    ptxt = "*** Begin Patch\n*** Update File: contracts/openapi/v1.json\n*** End Patch"
+    patch_p = json.dumps({"tool_name": "apply_patch", "tool_input": {"command": ptxt}})
+    hook_py = str(PROJECT_ROOT / "tooling/agent_harness/interactive.py")
+    cli = (sys.executable, hook_py, "--host", "codex", "--event", "pre-tool")
 
     def run_cli() -> dict[str, object]:
-        return json.loads(
-            subprocess.run(
-                cli,
-                cwd=other,
-                input=patch_p,
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout
+        r = subprocess.run(
+            cli, cwd=other, input=patch_p, capture_output=True, text=True, check=True
         )
+        return json.loads(r.stdout)
 
     assert "lease" in _deny_reason(run_cli()).lower()
     acquire_lease(other, owner="int", task="cli")

@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
-from functools import lru_cache
 from pathlib import Path
 
 from tooling.quality.slow_test_gate import parse_junit
@@ -80,11 +79,6 @@ def read_duration_manifest(path: Path) -> dict[str, float]:
     return out
 
 
-@lru_cache(maxsize=1)
-def _known_file_durations() -> dict[str, float]:
-    return read_duration_manifest(_DURATION_MANIFEST)
-
-
 def _wall(ser: float, par: Mapping[str, float]) -> float:
     return ser + max(max(par.values(), default=0.0), sum(par.values()) / _PAR_LANES)
 
@@ -98,7 +92,9 @@ def partition(
     """Distribute every nodeid exactly once, balanced by file-affine LPT wall clock."""
     _need(0 <= index < count and bool(inventory), "invalid shard coords or empty")
     _need(len({n for n, _ in inventory}) == len(inventory), "duplicate test IDs")
-    known = _known_file_durations() if durations is None else durations
+    known = (
+        read_duration_manifest(_DURATION_MANIFEST) if durations is None else durations
+    )
     groups: dict[str, list[tuple[str, bool]]] = {}
     for rec in inventory:
         groups.setdefault(rec[0].split("::", 1)[0], []).append(rec)
@@ -117,26 +113,20 @@ def partition(
             )
         else:
             units.append((per, recs[0][0], recs, name))
-    ser_s, par_b, bkts = (
-        [0.0] * count,
-        [{} for _ in range(count)],
-        [[] for _ in range(count)],
-    )
+    ser_s = [0.0] * count
+    par_b: list[dict[str, float]] = [{} for _ in range(count)]
+    bkts: list[list[tuple[str, bool]]] = [[] for _ in range(count)]
     for per, _tie, recs, orig in sorted(units, key=lambda u: (-u[0] * len(u[2]), u[1])):
         us = per * sum(1 for _, s in recs if s)
         up = per * sum(1 for _, s in recs if not s)
-        best = min(
-            range(count),
-            key=lambda s: (
-                _wall(
-                    ser_s[s] + us,
-                    {**par_b[s], orig: par_b[s].get(orig, 0.0) + up}
-                    if up
-                    else par_b[s],
-                ),
-                s,
-            ),
-        )
+
+        def _cost(
+            s: int, _us: float = us, _up: float = up, _o: str = orig
+        ) -> tuple[float, int]:
+            p = {**par_b[s], _o: par_b[s].get(_o, 0.0) + _up} if _up else par_b[s]
+            return _wall(ser_s[s] + _us, p), s
+
+        best = min(range(count), key=_cost)
         ser_s[best] += us
         if up:
             par_b[best][orig] = par_b[best].get(orig, 0.0) + up
@@ -199,27 +189,13 @@ def _begin_cov(
     return data, rp
 
 
-def _finish_cov(rp: Path, rep: dict[str, object], data: Path, msg: str) -> None:
-    _need(data.is_file(), msg)
-    rep.update(status="passed", coverage_sha256=_sha256(data))
-    _wjson(rp, rep)
-
-
 def run_shard(output: Path, commit: str, index: int, count: int) -> None:
     """Run parallel then serial test lanes within one isolated runner."""
     with tempfile.TemporaryDirectory(prefix=f"shard-scratch-{index}-") as td:
-        scratch = Path(td)
-        inv_p = scratch / f"inventory-{index}.json"
-        _run(
-            *_PYTEST_BASE,
-            "-p",
-            "tooling.quality.pytest_inventory",
-            "--inventory-output",
-            str(inv_p),
-            "--collect-only",
-            "-m",
-            SHARD_LANE_EXPR,
-        )
+        scratch, inv_p = Path(td), Path(td) / f"inventory-{index}.json"
+        p_mod = "tooling.quality.pytest_inventory"
+        c_args = ("-p", p_mod, "--inventory-output", str(inv_p), "--collect-only")
+        _run(*_PYTEST_BASE, *c_args, "-m", SHARD_LANE_EXPR)
         inv = _inventory(json.loads(inv_p.read_text("utf-8")))
         sel = partition(inv, index, count)
         rep: dict[str, object] = {
@@ -240,48 +216,26 @@ def run_shard(output: Path, commit: str, index: int, count: int) -> None:
                 for p in (f"nodes-{index}-{serial}.txt", f"junit-{index}-{serial}.xml"):
                     (output / p).unlink(missing_ok=True)
                 continue
-            sp = output / f"nodes-{index}-{serial}.txt"
+            sp, fp = (
+                output / f"nodes-{index}-{serial}.txt",
+                scratch / f"files-{index}-{serial}.txt",
+            )
             sp.write_text("\n".join(nids) + "\n", encoding="utf-8")
-            fp = scratch / f"files-{index}-{serial}.txt"
             files = sorted({n.split("::", 1)[0] for n in nids})
             fp.write_text("\n".join(files) + "\n", encoding="utf-8")
             j_arg = f"--junitxml={output / f'junit-{index}-{serial}.xml'}"
             tail = ["--cov-append"] if ran else []
-            _run(
-                *_PYTEST_BASE,
-                "-n",
-                "0" if serial else "4",
-                *_PYTEST_RUN,
-                j_arg,
-                "-p",
-                "tooling.quality.pytest_inventory",
-                "--selection-input",
-                str(sp),
-                f"@{fp}",
-                *tail,
-            )
+            s_args = ("-p", p_mod, "--selection-input", str(sp), f"@{fp}")
+            nw = "0" if serial else "4"
+            _run(*_PYTEST_BASE, "-n", nw, *_PYTEST_RUN, j_arg, *s_args, *tail)
             ran = True
         if not sel:
             rep["status"] = "passed"
             _wjson(rp, rep)
             return
-        _need(ran, "shard produced no coverage")
-        _finish_cov(rp, rep, data, "shard produced no coverage")
-
-
-def _verify_capacity(directory: Path, commit: str) -> list[Path]:
-    rp = directory / "capacity.json"
-    _need(rp.is_file(), "missing capacity slow-lane evidence")
-    rep = json.loads(rp.read_text("utf-8"))
-    data = directory / ".coverage.capacity"
-    ok = (
-        rep["commit"] == commit
-        and rep["status"] == "passed"
-        and data.is_file()
-        and _sha256(data) == rep["coverage_sha256"]
-    )
-    _need(ok, "capacity slow-lane evidence is stale or changed")
-    return [data]
+        _need(ran and data.is_file(), "shard produced no coverage")
+        rep.update(status="passed", coverage_sha256=_sha256(data))
+        _wjson(rp, rep)
 
 
 def run_capacity(output: Path, commit: str) -> None:
@@ -290,7 +244,9 @@ def run_capacity(output: Path, commit: str) -> None:
     data, rp = _begin_cov(output, ".coverage.capacity", "capacity.json", rep)
     j_arg = f"--junitxml={output / 'junit-capacity.xml'}"
     _run(*_PYTEST_BASE, "-n", "0", *_PYTEST_RUN[1:], "-m", "capacity", j_arg)
-    _finish_cov(rp, rep, data, "capacity lane produced no coverage")
+    _need(data.is_file(), "capacity lane produced no coverage")
+    rep.update(status="passed", coverage_sha256=_sha256(data))
+    _wjson(rp, rep)
 
 
 def _glob_paths(pattern: str) -> list[Path]:
@@ -303,9 +259,9 @@ def _glob_paths(pattern: str) -> list[Path]:
 
 def _live(base: Path, module: str) -> bool:
     rel = Path(module)
+    ok_r = not rel.is_absolute() and ".." not in rel.parts
     return (
-        not rel.is_absolute()
-        and ".." not in rel.parts
+        ok_r
         and (t := base / rel).is_file()
         and t.resolve().is_relative_to(base.resolve())
     )
@@ -364,7 +320,19 @@ def main() -> int:
     elif a.mode == "capacity":
         run_capacity(a.output, a.commit)
     else:
-        cap = [] if a.skip_capacity else _verify_capacity(a.output, a.commit)
+        cap: list[Path] = []
+        if not a.skip_capacity:
+            rp, cd = a.output / "capacity.json", a.output / ".coverage.capacity"
+            _need(rp.is_file(), "missing capacity slow-lane evidence")
+            crep = json.loads(rp.read_text("utf-8"))
+            ok = (
+                crep["commit"] == a.commit
+                and crep["status"] == "passed"
+                and cd.is_file()
+                and _sha256(cd) == crep["coverage_sha256"]
+            )
+            _need(ok, "capacity slow-lane evidence is stale or changed")
+            cap = [cd]
         data = verify_manifests(a.output, a.commit, a.count) + cap
         _run("-m", "coverage", "combine", "--keep", *map(str, data))
         _run("-m", "coverage", "json", "-o", "coverage.json")

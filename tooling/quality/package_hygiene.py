@@ -10,7 +10,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 _STD = frozenset(sys.stdlib_module_names) | frozenset(sys.builtin_module_names)
-STRICT_PRIVATE_CROSS_IMPORT_PREFIXES = (
+_STRICT = (
     "packages/execution/src/ditto_execution/reality/",
     "packages/features/src/ditto_features/models/",
 )
@@ -69,7 +69,7 @@ def find_cross_package_exports(root: Path = ROOT) -> list[CrossPackageExport]:
             or (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))
             for n in tree.body
         )
-        strict = rel.startswith(STRICT_PRIVATE_CROSS_IMPORT_PREFIXES)
+        strict = rel.startswith(_STRICT)
         for n in tree.body:
             if not (isinstance(n, ast.ImportFrom) and n.level == 0 and n.module):
                 continue
@@ -88,26 +88,19 @@ def find_cross_package_exports(root: Path = ROOT) -> list[CrossPackageExport]:
 def check_dependency_isolation(root: Path = ROOT) -> list[str]:
     """Enforce ditto_kernel stdlib-only and cvxpy portfolio-only imports."""
     errs: list[str] = []
+    ok_k = _STD | {"__future__", "ditto_kernel"}
     for rel, own, tree in _src_trees(root):
         if not isinstance(tree, ast.Module):
             errs.append(f"{rel}: unparseable Python source ({tree})")
             continue
-        mods = {
-            a.name.split(".")[0]
-            for n in ast.walk(tree)
-            if isinstance(n, ast.Import)
-            for a in n.names
-        } | {
-            n.module.split(".")[0]
-            for n in ast.walk(tree)
-            if isinstance(n, ast.ImportFrom) and n.level == 0 and n.module
-        }
+        mods: set[str] = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Import):
+                mods.update(a.name.split(".")[0] for a in n.names)
+            elif isinstance(n, ast.ImportFrom) and n.level == 0 and n.module:
+                mods.add(n.module.split(".")[0])
         for m in sorted(mods):
-            if (
-                own == "kernel"
-                and m not in _STD
-                and m not in {"__future__", "ditto_kernel"}
-            ):
+            if own == "kernel" and m not in ok_k:
                 errs.append(f"{rel}: ditto_kernel must not import {m!r}")
             if m == "cvxpy" and own != "portfolio":
                 errs.append(f"{rel}: cvxpy only allowed in ditto_portfolio (in {own})")

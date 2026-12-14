@@ -44,8 +44,9 @@ class TachCheckResult(NamedTuple):
 def _err(
     code: str, msg: str, cyc: tuple[str, ...] = (), vis: tuple[str, ...] = ()
 ) -> TachCheckResult:
-    rec = (TachDiagnosticRecord("", 1, code, "error", msg),)
-    return TachCheckResult(1, rec, (), cyc, vis, False, msg)
+    return TachCheckResult(
+        1, (TachDiagnosticRecord("", 1, code, "error", msg),), (), cyc, vis, False, msg
+    )
 
 
 def _check_cfg(root: Path, cfg: dict[str, object]) -> None:
@@ -73,39 +74,34 @@ def _iface_ok(tok: str, field: str, decl: set[str]) -> bool:
 
 
 def _check_ifaces(cfg: dict[str, object]) -> list[TachDiagnosticRecord]:
-    decl: set[str] = set()
-    mods = cfg.get("modules")
-    for m in mods if isinstance(mods, list) else ():
-        if isinstance(m, dict):
-            if isinstance(ps := m.get("paths"), list):
-                decl.update(map(str, ps))
-            if "path" in m:
-                decl.add(str(m["path"]))
-    ifs = cfg.get("interfaces")
-    out: list[TachDiagnosticRecord] = []
-    for iface in ifs if isinstance(ifs, list) else ():
-        if not isinstance(iface, dict):
-            continue
-        for f in ("from", "visibility"):
-            vs = iface.get(f)
-            for tok in map(str, vs if isinstance(vs, list) else ()):
-                if not _iface_ok(tok, f, decl):
-                    msg = f"Interface '{f}' references undeclared '{tok}'"
-                    out.append(
-                        TachDiagnosticRecord(
-                            "tach.toml", 1, "UnknownInterfaceModule", "error", msg
-                        )
-                    )
-    return out
+    mods, ifs = cfg.get("modules"), cfg.get("interfaces")
+    decl = {
+        str(x)
+        for m in (mods if isinstance(mods, list) else ())
+        if isinstance(m, dict)
+        for ps in (m.get("paths"),)
+        for x in (
+            *(ps if isinstance(ps, list) else ()),
+            *([m["path"]] if "path" in m else ()),
+        )
+    }
+    rec = TachDiagnosticRecord
+    msg_t = "Interface '{}' references undeclared '{}'"
+    return [
+        rec("tach.toml", 1, "UnknownInterfaceModule", "error", msg_t.format(f, tok))
+        for iface in (ifs if isinstance(ifs, list) else ())
+        if isinstance(iface, dict)
+        for f in ("from", "visibility")
+        for vs in (iface.get(f),)
+        if isinstance(vs, list)
+        for tok in map(str, vs)
+        if not _iface_ok(tok, f, decl)
+    ]
 
 
 def _sccs(g: dict[str, set[str]]) -> list[list[str]]:
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 4000))
-    idx: dict[str, int] = {}
-    low: dict[str, int] = {}
-    stk: list[str] = []
-    on_s: set[str] = set()
-    out: list[list[str]] = []
+    idx, low, stk, on_s, out = {}, {}, [], set(), []
 
     def visit(u: str) -> None:
         idx[u] = low[u] = len(idx)
@@ -154,8 +150,10 @@ def _detect_cycles(
         p = Path(td) / "map.json"
         dmap.write_to_file(p)
         raw: dict[str, list[str]] = json.loads(p.read_text("utf-8"))
-    s_roots = [r.as_posix().rstrip("/") or "." for r in pcfg.source_roots]
-    roots = sorted(s_roots, key=lambda s: (s == ".", -len(s), s))
+    roots = sorted(
+        (r.as_posix().rstrip("/") or "." for r in pcfg.source_roots),
+        key=lambda s: (s == ".", -len(s), s),
+    )
     edges: dict[str, set[str]] = defaultdict(set)
     for src, dsts in raw.items():
         sm = _to_mod(src, roots)
@@ -166,7 +164,7 @@ def _detect_cycles(
     pars = {
         ".".join(ps[:i])
         for m in mods
-        if len(ps := m.split(".")) > 1
+        for ps in (m.split("."),)
         for i in range(1, len(ps))
     }
     for par in sorted(pars):
@@ -261,8 +259,7 @@ def run_tach_check(
     )
     parts += [
         f"tach.toml: {r.message}" for r in recs if r.code == "UnknownInterfaceModule"
-    ]
-    parts += clines
+    ] + clines
     if unused:
         parts.append(
             "Unused Dependencies:\n"
@@ -271,15 +268,9 @@ def run_tach_check(
     if empty:
         parts.append("FAIL-CLOSED: NoFirstPartyImportsFound; verify source_roots.")
     fail = any(r.severity == "error" for r in recs) or bool(unused or cmods) or empty
-    return TachCheckResult(
-        int(fail),
-        tuple(recs),
-        tuple(unused),
-        tuple(sorted(cmods)),
-        (),
-        empty,
-        "\n".join(parts).strip(),
-    )
+    out_s = "\n".join(parts).strip()
+    t_r, t_u, t_c = tuple(recs), tuple(unused), tuple(sorted(cmods))
+    return TachCheckResult(int(fail), t_r, t_u, t_c, (), empty, out_s)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import ast
 import subprocess
+import sys
 import tomllib
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -140,7 +142,13 @@ def _is_opaque(tree: ast.AST, *, is_test: bool) -> bool:
                 return True
             if name in _DYNAMIC_CALLS:
                 a0 = node.args[0] if node.args else None
-                if not (isinstance(a0, ast.Constant) and isinstance(a0.value, str)):
+                ok_lit = (
+                    isinstance(a0, ast.Constant)
+                    and isinstance(a0.value, str)
+                    and bool(a0.value)
+                    and not a0.value.startswith(".")
+                )
+                if not ok_lit:
                     return True
         elif is_test and isinstance(node, (ast.List, ast.Tuple)):
             for el in node.elts:
@@ -160,22 +168,7 @@ def _is_opaque(tree: ast.AST, *, is_test: bool) -> bool:
     return False
 
 
-def _index_test(rel: str, raw: bytes, pit: set[str], tbd: dict[str, list[str]]) -> None:
-    if b"mark.pit" in raw or (b"pytestmark" in raw and b"pit" in raw):
-        pit.add(rel)
-    par = Path(rel).parent
-    while True:
-        tbd.setdefault(par.as_posix(), []).append(rel)
-        if par == Path():
-            break
-        par = par.parent
-
-
-def _scan(
-    root: Path,
-) -> tuple[
-    set[str], dict[str, list[str]], set[str], set[str], set[str], set[str], bool
-]:
+def _scan(root: Path):
     files, cfs, always, opaque, pit, tbd, inc = (
         set(),
         set(),
@@ -200,7 +193,11 @@ def _scan(
             continue
         is_t = is_test_path(rel)
         if is_t:
-            _index_test(rel, raw, pit, tbd)
+            if b"mark.pit" in raw or (b"pytestmark" in raw and b"pit" in raw):
+                pit.add(rel)
+            par = Path(rel).parent
+            for d in (par, *par.parents):
+                tbd.setdefault(d.as_posix(), []).append(rel)
         if path.name == "conftest.py":
             cfs.add(rel)
         if any(tok in raw for tok in _SENTINELS) and _is_opaque(tree, is_test=is_t):
@@ -225,12 +222,9 @@ def _build_tach_map(
             seen.add(par)
             roots.append(par)
     cfg = tach_ext.ProjectConfig()
-    cfg.source_roots, cfg.ignore_type_checking_imports, cfg.include_string_imports = (
-        roots,
-        False,
-        True,
-    )
-    cfg.exclude = [str(x) for x in _EXCLUDES_S.split(",")]
+    cfg.source_roots = roots
+    cfg.ignore_type_checking_imports, cfg.include_string_imports = False, True
+    cfg.exclude = list(map(str, _EXCLUDES_S.split(",")))
     dmap = tach_ext.DependentMap(root, cfg, tach_ext.Direction.Dependents)
     dmap.rebuild()
     return dmap
@@ -242,29 +236,23 @@ def load_module_graph(root: Path) -> ModuleGraph:
     files, tbd, cfs, always, opaque, pit, inc = _scan(resolved)
     dmap = _build_tach_map(resolved, cfs)
     if dmap is None:
-        dmap = tach_ext.DependentMap(
-            resolved, tach_ext.ProjectConfig(), tach_ext.Direction.Dependents
-        )
+        cfg = tach_ext.ProjectConfig()
+        dmap = tach_ext.DependentMap(resolved, cfg, tach_ext.Direction.Dependents)
         inc = True
+    tmap = {k: tuple(sorted(v)) for k, v in tbd.items()}
+    fs = (frozenset(files), tmap, frozenset(cfs), frozenset(always))
     return ModuleGraph(
-        resolved,
-        dmap,
-        frozenset(files),
-        {k: tuple(sorted(v)) for k, v in tbd.items()},
-        frozenset(cfs),
-        frozenset(always),
-        frozenset(opaque),
-        frozenset(pit),
-        ws,
-        inc or ws.incomplete,
+        resolved, dmap, *fs, frozenset(opaque), frozenset(pit), ws, inc or ws.incomplete
     )
 
 
-def _closure(graph: ModuleGraph, qfiles: list[Path], fb_owners: set[str]) -> set[str]:
+def _closure(
+    graph: ModuleGraph, qfiles: list[Path], fb_owners: set[str]
+) -> tuple[set[str], str]:
     if not qfiles:
-        return set()
+        return set(), ""
     try:
-        return {p.replace("\\", "/") for p in graph.tach_map.get_closure(qfiles)}
+        return {p.replace("\\", "/") for p in graph.tach_map.get_closure(qfiles)}, ""
     except ValueError:
         reached: set[str] = set()
         for q in qfiles:
@@ -274,13 +262,13 @@ def _closure(graph: ModuleGraph, qfiles: list[Path], fb_owners: set[str]) -> set
                 )
             except ValueError:
                 qs = q.as_posix()
-                if (
-                    not is_test_path(qs)
-                    and q.name != "conftest.py"
-                    and (own := _owner(qs))
-                ):
+                if is_test_path(qs) or q.name == "conftest.py":
+                    continue
+                if own := _owner(qs):
                     fb_owners.add(own)
-        return reached
+                else:
+                    return set(), f"unmapped python file: {qs}"
+        return reached, ""
 
 
 def _seed(
@@ -296,8 +284,8 @@ def _seed(
                 selected.update(graph.tests_by_dir.get(Path(p).parent.as_posix(), ()))
         elif own := _owner(p):
             fb_owners.add(own)
-        elif p.endswith(".py"):
-            return [], set(), set(), f"untracked root delete: {p}"
+        elif not p.endswith((".md", ".rst")):
+            return [], set(), set(), f"unowned changed path: {p}"
     return qfiles, selected, fb_owners, ""
 
 
@@ -309,7 +297,9 @@ def select_affected_tests(
     qfiles, selected, fb_owners, err = _seed(graph, changed)
     if err:
         return AffectedSelection((), (), (), (), True, err)
-    reached = _closure(graph, qfiles, fb_owners)
+    reached, c_err = _closure(graph, qfiles, fb_owners)
+    if c_err:
+        return AffectedSelection((), (), (), (), True, c_err)
     if any(p in graph.opaque_modules for p in reached | {q.as_posix() for q in qfiles}):
         return AffectedSelection((), (), (), (), True, "dynamic import in prod closure")
     for p in reached:
@@ -349,3 +339,29 @@ def plan_backend_scope(root: Path, changed: Sequence[str]) -> tuple[list[str], b
         if (root / (td := f"{o}/tests")).is_dir()
     )
     return dirs, not dirs
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Print impact-scope report for a git base..head range."""
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+    rep = sub.add_parser("report", help="report affected backend scope for base..head")
+    rep.add_argument("--base", required=True)
+    rep.add_argument("--head", required=True)
+    a = p.parse_args(argv)
+    try:
+        top = subprocess.check_output(
+            ["git", "rev-parse", "--show-toplevel"], text=True
+        )
+        root = Path(top.strip()).resolve()
+        paths = diff_paths(root, a.base, a.head)
+        dirs, esc = plan_backend_scope(root, paths)
+    except subprocess.CalledProcessError as err:
+        print(f"impact-scope: {err}", file=sys.stderr)
+        return 1
+    print(f"changed_paths: {len(paths)}\ntest_dirs: {dirs}\nescalation: {esc}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

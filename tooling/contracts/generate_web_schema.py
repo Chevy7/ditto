@@ -199,16 +199,54 @@ def _js(val: object) -> str:
     return json.dumps(val, ensure_ascii=False, separators=(", ", ": "))
 
 
+def _proj_event(
+    schema: Mapping[str, object], raw: object, op: str
+) -> dict[str, object] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    proj: dict[str, object] | None = None
+    for st, rv in cast("Mapping[object, object]", raw).items():
+        if isinstance(st, str) and st.startswith("x-"):
+            continue
+        cnt = _resolve(schema, rv, f"{op} {st}").get("content")
+        if not isinstance(cnt, Mapping):
+            continue
+        for mt, med in cast("Mapping[object, object]", cnt).items():
+            if (
+                not isinstance(mt, str)
+                or _norm_media(mt, f"{op} {st}") != "text/event-stream"
+            ):
+                continue
+            if proj is not None:
+                raise CodegenError(f"multiple SSE contracts: {op}")
+            dref = (
+                med.get("x-ditto-sse-data-schema") if isinstance(med, Mapping) else None
+            )
+            ref = dref.get("$ref") if isinstance(dref, Mapping) else None
+            if not isinstance(ref, str):
+                raise CodegenError(f"SSE contract missing $ref: {op} {st}")
+            props = _resolve(schema, dref, f"{op} {st}").get("properties")
+            flds = tuple(sorted(map(str, props))) if isinstance(props, Mapping) else ()
+            proj = {
+                "dataSchema": ref,
+                "fields": flds,
+                "mediaType": "text/event-stream",
+                "responseStatus": str(st),
+            }
+    return proj
+
+
 def _collect_ops(
     schema: Mapping[str, object],
 ) -> tuple[
-    dict[str, dict[str, tuple[str, ...]]], dict[str, dict[str, tuple[str, ...]]]
+    dict[str, dict[str, tuple[str, ...]]],
+    dict[str, dict[str, tuple[str, ...]]],
+    dict[str, dict[str, object]],
 ]:
     raw_paths = schema.get("paths")
     if not isinstance(raw_paths, Mapping):
         raise CodegenError("OpenAPI paths must be an object")
-    resps: dict[str, dict[str, tuple[str, ...]]] = {}
-    reqs: dict[str, dict[str, tuple[str, ...]]] = {}
+    resps, reqs, evts = {}, {}, {}
     for pv, iv in cast("Mapping[object, object]", raw_paths).items():
         if isinstance(pv, str) and pv.startswith("x-"):
             continue
@@ -221,32 +259,38 @@ def _collect_ops(
             if mv != mv.lower() or not isinstance(ov, Mapping):
                 raise CodegenError(f"invalid operation {mv} {pv}")
             op, name = cast("Mapping[object, object]", ov), f"{mv} {pv}"
-            resps[name] = _proj_resps(schema, op.get("responses"), name)
+            r_raw = op.get("responses")
+            resps[name] = _proj_resps(schema, r_raw, name)
             reqs[name] = _proj_params(
                 schema, (item.get("parameters"), op.get("parameters")), name
             )
-    return resps, reqs
+            if (ev := _proj_event(schema, r_raw, name)) is not None:
+                evts[name] = ev
+    return resps, reqs, evts
 
 
 def _op_contracts_bytes(schema: Mapping[str, object], payload: bytes) -> bytes:
-    resps, reqs = _collect_ops(schema)
+    resps, reqs, evts = _collect_ops(schema)
     sha = hashlib.sha256(payload).hexdigest()
     hdr = generated_operation_contracts_header(schema_sha256=sha).rstrip()
+    j = json.dumps
     lines = [hdr, "", "export const operationResponseContracts = {"]
     for op in sorted(resps):
-        lines.append(f"  {json.dumps(op)}: {{")
-        for st in sorted(resps[op]):
-            lines.append(f"    {json.dumps(st)}: {_js(list(resps[op][st]))},")
+        lines.append(f"  {j(op)}: {{")
+        lines.extend(
+            f"    {j(st)}: {_js(list(resps[op][st]))}," for st in sorted(resps[op])
+        )
         lines.append("  },")
     lines.extend(("} as const;", "", "export const operationRequestContracts = {"))
     for op in sorted(reqs):
-        lines.append(f"  {json.dumps(op)}: {{")
-        if params := reqs[op]:
+        lines.append(f"  {j(op)}: {{")
+        if ps := reqs[op]:
             lines.append("    parameters: {")
-            for loc in sorted(params):
-                lines.append(f"      {json.dumps(loc)}: {_js(list(params[loc]))},")
+            lines.extend(f"      {j(loc)}: {_js(list(ps[loc]))}," for loc in sorted(ps))
             lines.append("    },")
         lines.append("  },")
+    lines.extend(("} as const;", "", "export const operationEventContracts = {"))
+    lines.extend(f"  {j(op)}: {_js(evts[op])}," for op in sorted(evts))
     lines.extend(("} as const;", ""))
     return "\n".join(lines).encode()
 
@@ -272,15 +316,8 @@ def local_generator() -> tuple[str, Generator]:
 
     def run(source: Path, output: Path) -> None:
         env = {**os.environ, "CI": "1", "NO_COLOR": "1"}
-        cmd = [
-            node,
-            "--import",
-            _TS6_LOADER.as_uri(),
-            str(_GEN_CLI),
-            str(source),
-            "--output",
-            str(output),
-        ]
+        cmd = [node, "--import", _TS6_LOADER.as_uri(), str(_GEN_CLI)]
+        cmd += [str(source), "--output", str(output)]
         subprocess.run(cmd, cwd=output.parent, env=env, check=True)  # noqa: S603
 
     return EXPECTED_GENERATOR_VERSION, run
@@ -342,9 +379,12 @@ def main(argv: list[str] | None = None) -> int:
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--write", action="store_true")
-    p.add_argument("--schema", type=Path, default=_DEF_SNAP)
-    p.add_argument("--output", type=Path, default=_DEF_OUT)
-    p.add_argument("--response-output", type=Path, default=_DEF_RESP)
+    for f, d in (
+        ("--schema", _DEF_SNAP),
+        ("--output", _DEF_OUT),
+        ("--response-output", _DEF_RESP),
+    ):
+        p.add_argument(f, type=Path, default=d)
     a = p.parse_args(argv)
     try:
         ver, gen = local_generator()

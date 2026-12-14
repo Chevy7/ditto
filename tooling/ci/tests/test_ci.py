@@ -57,60 +57,38 @@ def _commit(cwd: Path, msg: str) -> str:
 
 
 def test_two_tier_scope_selection_and_red_lines() -> None:
+    alw = {"repository-policy", "security-quick"}
     for p in (
         ".agents/skills/ditto-pit-safety/SKILL.md",
         ".agents/skills/registry.toml",
     ):
-        assert required_jobs([p, "docs/guide.md"]) == {
-            "repository-policy",
-            "security-quick",
-            "skill-validation",
-        }
+        assert required_jobs([p, "docs/guide.md"]) == alw | {"skill-validation"}
         assert deep_jobs([p, "docs/guide.md"]) == set()
-    assert required_jobs(["packages/data/AGENTS.md"]) == {
-        "repository-policy",
-        "security-quick",
-    }
+    assert required_jobs(["packages/data/AGENTS.md"]) == alw
     assert "backend-tests" in required_jobs(["packages/risk/src/ditto_risk/rules.py"])
     assert "system-e2e" in deep_jobs(["contracts/openapi/v1.json"])
 
-    web_f = required_jobs(["apps/web/src/features/watchlist/card.tsx"])
-    assert {
-        "web-build",
-        "web-quality",
-        "api-contract",
-    } <= web_f
+    wp = ["apps/web/src/features/watchlist/card.tsx"]
+    web_f = required_jobs(wp)
+    assert {"web-build", "web-quality", "api-contract"} <= web_f
     assert "backend-shards" not in web_f
-    assert {"system-e2e", "security-full"} <= deep_jobs(
-        ["apps/web/src/features/watchlist/card.tsx"]
-    )
+    assert {"system-e2e", "security-full"} <= deep_jobs(wp)
 
     be_p = ["packages/platform/src/ditto_platform/foundation/logging.py"]
     be_f, be_d = required_jobs(be_p), deep_jobs(be_p)
-    assert {
-        "backend-shards",
-        "backend-tests",
-        "marker-dump",
-        "api-contract",
-    } <= be_f
+    assert {"backend-shards", "backend-tests", "marker-dump", "api-contract"} <= be_f
     assert "web-build" not in be_f
     assert {"backend-capacity", "system-e2e", "security-full"} <= be_d
     assert not ({"platform-smoke", "container-smoke"} & be_d)
     assert not (be_d & FAST_JOBS)
     assert not (be_f & DEEP_JOBS)
 
-    for full_p in (
-        "apps/web/package.json",
-        "apps/web/vite.config.ts",
-        "uv.lock",
-        "tach.toml",
-        "ty.tests.toml",
-        "pyproject.toml",
-        "deploy/docker/Dockerfile",
-        ".github/workflows/ci.yml",
-        "tooling/dev/system.py",
-        "unknown.bin",
-    ):
+    full_s = (
+        "apps/web/package.json apps/web/vite.config.ts uv.lock tach.toml "
+        "ty.tests.toml pyproject.toml deploy/docker/Dockerfile "
+        ".github/workflows/ci.yml tooling/dev/system.py unknown.bin"
+    )
+    for full_p in full_s.split():
         assert (required_jobs([full_p]), deep_jobs([full_p])) == (FAST_JOBS, DEEP_JOBS)
     assert (
         required_jobs(["docs/guide.md"], full=True),
@@ -231,20 +209,13 @@ def test_push_evidence_fallback_matrix(
 def test_ci_gate_deep_gate_and_concurrency_invariants() -> None:
     req = {"repository-policy", "security-quick", "web-quality"}
     ok_res = {j: {"result": "success" if j in req else "skipped"} for j in FAST_JOBS}
+    rj = json.dumps(sorted(req))
     assert not _run_gate(
-        "ci.yml",
-        "ci-gate",
-        {"REQUIRED_JOBS": json.dumps(sorted(req)), "NEEDS_JSON": json.dumps(ok_res)},
+        "ci.yml", "ci-gate", {"REQUIRED_JOBS": rj, "NEEDS_JSON": json.dumps(ok_res)}
     )
     for bad in ("failure", "cancelled", "skipped"):
-        assert _run_gate(
-            "ci.yml",
-            "ci-gate",
-            {
-                "REQUIRED_JOBS": json.dumps(sorted(req)),
-                "NEEDS_JSON": json.dumps({**ok_res, "web-quality": {"result": bad}}),
-            },
-        )
+        nj = json.dumps({**ok_res, "web-quality": {"result": bad}})
+        assert _run_gate("ci.yml", "ci-gate", {"REQUIRED_JOBS": rj, "NEEDS_JSON": nj})
     assert _run_gate("ci.yml", "ci-gate", {"REQUIRED_JOBS": "[]", "NEEDS_JSON": "{}"})
     assert _run_gate(
         "ci.yml",
@@ -253,40 +224,21 @@ def test_ci_gate_deep_gate_and_concurrency_invariants() -> None:
     )
 
     def _dg(deep: set[str], res: Mapping[str, str]) -> bool:
-        return _run_gate(
-            "deep-ci.yml",
-            "deep-gate",
-            {
-                "DEEP_JOBS": json.dumps(sorted(deep)),
-                "NEEDS_DEEP_WEB_BUILD": str(
-                    bool(deep & {"system-e2e", "container-smoke"})
-                ).lower(),
-                "NEEDS_JSON": json.dumps({k: {"result": v} for k, v in res.items()}),
-            },
-        )
+        env = {
+            "DEEP_JOBS": json.dumps(sorted(deep)),
+            "NEEDS_DEEP_WEB_BUILD": str(
+                bool(deep & {"system-e2e", "container-smoke"})
+            ).lower(),
+            "NEEDS_JSON": json.dumps({k: {"result": v} for k, v in res.items()}),
+        }
+        return _run_gate("deep-ci.yml", "deep-gate", env)
 
-    assert not _dg(set(), {"repository-policy": "success"})
-    assert not _dg(
-        {"system-e2e"},
-        {
-            "repository-policy": "success",
-            "deep-web-build": "success",
-            "system-e2e": "success",
-        },
-    )
-    assert _dg(
-        {"system-e2e"},
-        {
-            "repository-policy": "success",
-            "deep-web-build": "skipped",
-            "system-e2e": "success",
-        },
-    )
-    assert _dg(
-        {"backend-capacity"},
-        {"repository-policy": "success", "backend-capacity": "failure"},
-    )
-    assert _dg(set(), {"repository-policy": "failure"})
+    rp, dw, se = "repository-policy", "deep-web-build", "system-e2e"
+    assert not _dg(set(), {rp: "success"})
+    assert not _dg({se}, {rp: "success", dw: "success", se: "success"})
+    assert _dg({se}, {rp: "success", dw: "skipped", se: "success"})
+    assert _dg({"backend-capacity"}, {rp: "success", "backend-capacity": "failure"})
+    assert _dg(set(), {rp: "failure"})
 
     for fn in ("ci.yml", "deep-ci.yml", "security.yml"):
         conc = yaml.safe_load((ROOT / ".github/workflows" / fn).read_text("utf-8"))[

@@ -260,3 +260,24 @@ def test_spawn_ready_port_collision_retry_lanes_sigterm_and_reuse_guard(
     )
     monkeypatch.setattr(st, "__file__", str(fr / "tooling/dev/system_tests.py"))
     assert st.main(["--lane", "primary"]) == 1
+
+
+def test_primary_cohort_terminates_blackhole_on_listen_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fr = tmp_path / "ws"
+    (fr / "apps/web/dist").mkdir(parents=True)
+    bh_killed: list[object] = []
+    bh_proc = object()
+    monkeypatch.setattr(st, "_spawn_ready", lambda *_a, **_k: object())
+    monkeypatch.setattr(st.sup, "spawn_managed", lambda *_a, **_k: bh_proc)
+    monkeypatch.setattr(st.sup, "terminate_managed", bh_killed.append)
+    monkeypatch.setattr(st, "_run_pw", lambda *_a, **_k: None)
+
+    def _fail_listen(*_a: object, **_k: object) -> None:
+        raise TimeoutError("blackhole timeout")
+
+    monkeypatch.setattr(st.sup, "wait_until_listening", _fail_listen)
+    with pytest.raises(TimeoutError, match="blackhole timeout"):
+        st._run_primary_cohort(_ctx(fr), fr, (18501, 18502), copy=False)
+    assert bh_proc in bh_killed

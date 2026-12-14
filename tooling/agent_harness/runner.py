@@ -24,7 +24,8 @@ from tooling.quality.slow_test_gate import parse_junit
 from tooling.quality.test_selection import FAST_LANE_EXPR
 
 MAX_FEEDBACK, _PYTEST_NO_TESTS, _WORKERS, _TAIL = 6_000, 5, 4, 120
-_AFFECTED = frozenset({"backend", "backend-tests", "high-risk", "contract", "web"})
+_PRE_PUSH_REF_FIELDS = 4
+_AFFECTED = frozenset({"backend", "backend-tests", "high-risk", "web"})
 _EVIDENCE_LANES = frozenset({"fast", "pit", "tooling"})
 _WEB_TEST = re.compile(r"\.(?:test\.tsx?|type-test\.ts)$")
 _PY_S = "uv run --no-sync pytest -q -n 0 --no-cov -m"
@@ -46,7 +47,7 @@ class VerificationResult(NamedTuple):
 
 class AffectedStep(NamedTuple):
     label: str
-    command: list[str]
+    command: Sequence[str]
     lane: str = ""
     directory: str = ""
 
@@ -81,15 +82,12 @@ def _web_plan(root: Path, paths: Sequence[str]) -> AffectedPlan | None:
     if any(not p.startswith("apps/web/src/") for p in paths):
         return None
     gen, rdir = root / "apps/web/src/routeTree.gen.ts", root / "apps/web/src/routes"
-    fresh = (
-        gen.is_file()
-        and rdir.is_dir()
-        and all(
-            e.stat().st_mtime_ns <= gen.stat().st_mtime_ns
-            for e in (rdir, *rdir.rglob("*"))
-        )
-    )
-    if not fresh:
+    ts = gen.stat().st_mtime_ns if gen.is_file() else -1
+    if (
+        ts < 0
+        or not rdir.is_dir()
+        or any(e.stat().st_mtime_ns > ts for e in (rdir, *rdir.rglob("*")))
+    ):
         msg = "apps/web/src/routeTree.gen.ts stale; run routes:generate"
         cmd = ["python3", "-c", f"import sys; sys.exit({msg!r})"]
         step = AffectedStep("route-tree-freshness", cmd)
@@ -104,13 +102,10 @@ def _web_plan(root: Path, paths: Sequence[str]) -> AffectedPlan | None:
     if proc.returncode != 0:
         return None
     related = [ln for ln in proc.stdout.splitlines() if _WEB_TEST.search(ln)]
-    steps = [
-        AffectedStep(lbl, [str(x) for x in c.split()], "", d)
-        for lbl, c, d in _WEB_CHECKS
-    ]
+    steps = [AffectedStep(lbl, c.split(), "", d) for lbl, c, d in _WEB_CHECKS]
     if related:
-        cmd_t = ["pnpm", "exec", "vitest", "run", *related]
-        steps.append(AffectedStep("web-tests", cmd_t, "web-test", "apps/web"))
+        tcmd = ["pnpm", "exec", "vitest", "run", *related]
+        steps.append(AffectedStep("web-tests", tcmd, "web-test", "apps/web"))
     note = f"web affected: {len(related)} file(s)"
     return AffectedPlan("web", tuple(steps), (note,), tuple(related))
 
@@ -122,7 +117,8 @@ def _backend_plan(
     root: Path,
     graph: impact_scope.ModuleGraph | None,
 ) -> AffectedPlan | None:
-    if any(p.startswith("tests/") for p in paths):
+    ok_p = ("packages/", "apps/backend/")
+    if any(not (p.startswith(ok_p) or p.endswith((".md", ".rst"))) for p in paths):
         return None
     g = graph or impact_scope.load_module_graph(root)
     sel = impact_scope.select_affected_tests(g, paths)
@@ -136,23 +132,20 @@ def _backend_plan(
         AffectedStep("format", ["task", "fmt-check"]),
         AffectedStep("lint", ["task", "lint"]),
         AffectedStep("types", t_cmd),
+        *([] if t_only else [AffectedStep("arch", ["task", "arch-check"])]),
     ]
-    if not t_only:
-        steps.append(AffectedStep("arch", ["task", "arch-check"]))
-    if level == "contract":
-        steps.append(AffectedStep("contract", ["task", "check-contract"]))
-    if sel.selected:
-        cmd = ["task", "test", "--", "--fast", *sel.selected]
-        steps.append(AffectedStep("fast-tests", cmd, "fast"))
-    if sel.pit_selected:
-        cmd = [*_PY_BASE, f"pit and not ({FAST_LANE_EXPR})", *sel.pit_selected]
-        steps.append(AffectedStep("pit-tests", cmd, "pit"))
-    if sel.tooling_selected:
-        cmd = [*_PY_BASE, f"({FAST_LANE_EXPR}) or pit", *sel.tooling_selected]
-        steps.append(AffectedStep("tooling-tests", cmd, "tooling"))
+    pit_e, tool_e = f"pit and not ({FAST_LANE_EXPR})", f"({FAST_LANE_EXPR}) or pit"
+    lanes = (
+        ("fast-tests", "fast", ["task", "test", "--", "--fast"], sel.selected),
+        ("pit-tests", "pit", [*_PY_BASE, pit_e], sel.pit_selected),
+        ("tooling-tests", "tooling", [*_PY_BASE, tool_e], sel.tooling_selected),
+    )
+    for lbl, lane, base_cmd, items in lanes:
+        if items:
+            steps.append(AffectedStep(lbl, [*base_cmd, *items], lane))
     all_sel = (*sel.selected, *sel.tooling_selected)
-    n_p, n_t = len(sel.pit_selected), len(sel.tooling_selected)
-    notes = [f"affected: {len(all_sel)} files ({n_p} pit, {n_t} tooling)"]
+    np, nt = len(sel.pit_selected), len(sel.tooling_selected)
+    notes = [f"affected: {len(all_sel)} files ({np} pit, {nt} tooling)"]
     if sel.widened_trees:
         notes.append(f"widened: {', '.join(sel.widened_trees)}")
     return AffectedPlan(level, tuple(steps), tuple(notes), all_sel)
@@ -163,11 +156,8 @@ def affected_plan(
     paths: Sequence[str],
     *,
     root: Path,
-    base: str | None = None,
     graph: impact_scope.ModuleGraph | None = None,
-    worktree: Path | None = None,
 ) -> AffectedPlan | None:
-    del base, worktree
     if level not in _AFFECTED or not paths:
         return None
     if level == "web":
@@ -180,9 +170,7 @@ def verification_commands(
     paths: Sequence[str],
     *,
     root: Path | None = None,
-    resolve_usage: bool = True,
 ) -> list[list[str]]:
-    del resolve_usage
     ws = root if root is not None else pm.git_root(Path.cwd())
     direct = {
         "none": [],
@@ -207,7 +195,7 @@ def verification_commands(
         cmds = [[*rf, "format", "--check", *ex], [*rf, "check", *ex]] if ex else []
         cmds.append(["task", "type", "--", "--tests"])
         if tgts:
-            pt = ["uv", "run", "--no-sync", "pytest", "-q", "--import-mode=importlib"]
+            pt = [*_PY_BASE[:5], "--import-mode=importlib"]
             cmds.append([*pt, *sorted(tgts)])
         return cmds
     if level in {"backend", "high-risk"}:
@@ -219,8 +207,9 @@ def verification_commands(
         )
         return [*cmds, ["task", "pit"]] if level == "high-risk" else cmds
     cmds = [["task", "check"]]
-    sys_lvls = {"contract", "contract-high-risk", "cross-stack"}
-    if level in sys_lvls or any(p.startswith("tests/") for p in paths):
+    if level in {"contract", "contract-high-risk", "cross-stack"} or any(
+        p.startswith("tests/") for p in paths
+    ):
         cmds.append(["task", "test-system"])
     if level in {"contract-high-risk", "high-risk"} or "high-risk" in pm.path_classes(
         paths, root=ws
@@ -272,10 +261,9 @@ def run_affected(root: Path, plan: AffectedPlan, environment: dict[str, str]) ->
         print(f"verify: {note}", flush=True)
     try:
         with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
-            for grp in (
-                [s for s in plan.steps if not s.lane],
-                [s for s in plan.steps if s.lane],
-            ):
+            s_grp = [s for s in plan.steps if not s.lane]
+            t_grp = [s for s in plan.steps if s.lane]
+            for grp in (s_grp, t_grp):
                 if grp:
                     outcomes.extend(_run_group(pool, root, grp, environment, junits))
         ok_empty = {"pit", "tooling"}
@@ -292,24 +280,22 @@ def run_affected(root: Path, plan: AffectedPlan, environment: dict[str, str]) ->
         passed = {
             o[0].lane for o in outcomes if o[0].lane in _EVIDENCE_LANES and o[1] == 0
         }
-        if not escalate and (
-            checked := [p for ln, p in junits.items() if ln in passed]
-        ):
+        if not escalate and (chk := [p for ln, p in junits.items() if ln in passed]):
             try:
-                parse_junit(checked, root)
+                parse_junit(chk, root)
             except (SystemExit, OSError, SyntaxError, ValueError):
                 escalate = True
         if escalate:
             print("verify: escalating to task check", flush=True)
-            return subprocess.run(
+            rc = subprocess.run(
                 ["task", "check"], cwd=root, env=environment, check=False
-            ).returncode
-        top = sorted(outcomes, key=lambda o: -o[3])
-        summ = ", ".join(f"{o[0].label} {o[3]:.0f}s" for o in top)
-        print(
-            f"verify: affected finished in {time.monotonic() - t0:.0f}s: {summ}",
-            flush=True,
+            )
+            return rc.returncode
+        summ = ", ".join(
+            f"{o[0].label} {o[3]:.0f}s" for o in sorted(outcomes, key=lambda o: -o[3])
         )
+        dt = time.monotonic() - t0
+        print(f"verify: affected finished in {dt:.0f}s: {summ}", flush=True)
         return 0
     finally:
         for p in junits.values():
@@ -405,13 +391,18 @@ def branch_changed_paths(root: Path, base_ref: str, head: str = "HEAD") -> list[
     return sorted(set(impact_scope.diff_paths(root, mb[0], head)))
 
 
-def _push_commits(root: Path, stdin_text: str, base_ref: str) -> list[tuple[str, str]]:
-    pairs: list[tuple[str, str]] = []
+def _push_pairs(
+    root: Path, stdin_text: str, base_ref: str
+) -> tuple[list[tuple[str, str]], bool]:
+    pairs, saw_ref = [], False
     for line in stdin_text.splitlines():
         ps = line.split()
-        if len(ps) < _WORKERS or ps[1] == ZERO_SHA:
+        if len(ps) < _PRE_PUSH_REF_FIELDS:
             continue
+        saw_ref = True
         ls, rs = ps[1], ps[3]
+        if ls == ZERO_SHA:
+            continue
         ok_r = (
             rs != ZERO_SHA
             and _git_run(root, "cat-file", "-e", f"{rs}^{{commit}}").returncode == 0
@@ -421,7 +412,90 @@ def _push_commits(root: Path, stdin_text: str, base_ref: str) -> list[tuple[str,
         else:
             mb = _git_out(root, "merge-base", base_ref, ls)
             pairs.append((mb[0] if mb else f"{ls}~1", ls))
-    return pairs
+    return pairs, saw_ref
+
+
+def _resolve_pre_push_pairs(
+    root: Path, stdin_text: str, base_ref: str, head_sha: str
+) -> tuple[list[tuple[str, str]], list[str], bool]:
+    from_ref, to_ref, local_br = (
+        os.environ.get(k, "").strip()
+        for k in ("PRE_COMMIT_FROM_REF", "PRE_COMMIT_TO_REF", "PRE_COMMIT_LOCAL_BRANCH")
+    )
+    if from_ref or to_ref or local_br:
+        if to_ref == ZERO_SHA:
+            return [], [], True
+        target = to_ref or local_br
+        if not target or _git_out(root, "rev-parse", target)[0] != head_sha:
+            raise ValueError("requires the pushed commit to be checked out")
+        if not from_ref or not from_ref.strip("0"):
+            mb = _git_run(root, "merge-base", target, base_ref)
+            if mb.returncode != 0 or not mb.stdout.strip():
+                return [], ["no remote default branch; full gate required"], False
+            return [(mb.stdout.strip(), target)], [], False
+        return [(from_ref, target)], [], False
+    pairs, saw_ref = _push_pairs(root, stdin_text, base_ref)
+    if saw_ref and not pairs:
+        return [], [], True
+    if not saw_ref:
+        pairs = [(_git_out(root, "merge-base", base_ref, "HEAD")[0], head_sha)]
+    if any(_git_out(root, "rev-parse", ls)[0] != head_sha for _, ls in pairs):
+        raise ValueError("requires the pushed commit to be checked out")
+    return pairs, [], False
+
+
+def _collect_push_paths(
+    root: Path, pairs: Sequence[tuple[str, str]], notes: list[str]
+) -> list[str]:
+    paths: set[str] = set()
+    for b, h in pairs:
+        raw = _git_run(root, "diff", "--raw", "-z", "--no-renames", b, h)
+        if raw.returncode != 0:
+            err = raw.stderr.strip() or "push range not derivable"
+            notes.append(f"{err}; full gate required")
+            return []
+        parts = raw.stdout.split("\0")
+        for i in range(0, len(parts) - 1, 2):
+            hdr, path = parts[i : i + 2]
+            if any(m.lstrip(":") not in {"100644", "000000"} for m in hdr.split()[:2]):
+                notes.append(f"non-plain file mode on {path}; full gate required")
+                return []
+            paths.add(path)
+    return sorted(paths)
+
+
+def _run_pre_push(root: Path, stdin_text: str, base_ref: str) -> int:
+    def report(msg: str) -> None:
+        print(f"pre-push: {msg}", file=sys.stderr, flush=True)
+
+    if _git_out(root, "status", "--porcelain"):
+        report("requires a clean worktree; commit or stash pending changes")
+        return 1
+    try:
+        pairs, notes, is_del = _resolve_pre_push_pairs(
+            root, stdin_text, base_ref, _git_out(root, "rev-parse", "HEAD")[0]
+        )
+    except ValueError as err:
+        report(str(err))
+        return 1
+    if is_del:
+        report("branch deletion; no verification owed.")
+        return 0
+    paths = _collect_push_paths(root, pairs, notes)
+    cmds = (
+        [["task", "check"]]
+        if notes
+        else verification_commands(pm.classify_diff(paths, root=root), paths, root=root)
+    )
+    for note in notes:
+        report(note)
+    if not cmds:
+        report("no explicit verification owed for this range.")
+        return 0
+    for cmd in cmds:
+        report(f"   {' '.join(cmd)}")
+    report("run `task verify-push` before requesting review")
+    return 0
 
 
 def verify_paths(
@@ -433,17 +507,19 @@ def verify_paths(
     level = pm.classify_diff(paths, root=root)
     plan = None if full else affected_plan(level, paths, root=root)
     if dry_run:
-        lines = (
-            [f"  {s.label}: {' '.join(s.command)}" for s in plan.steps]
-            if plan
-            else [
+        if plan:
+            lines = [f"  {s.label}: {' '.join(s.command)}" for s in plan.steps]
+        else:
+            lines = [
                 f"  {' '.join(c)}"
                 for c in verification_commands(level, paths, root=root)
             ]
-        )
         kind = "affected" if plan else "full"
-        hdr = f"pre-push dry-run ({level}, {kind}): {len(lines)} step(s)"
-        print(hdr + "\n" + "\n".join(lines))
+        print(
+            "\n".join(
+                [f"pre-push dry-run ({level}, {kind}): {len(lines)} step(s)", *lines]
+            )
+        )
         return 0
     res = (run_verification if full else run_affected_verification)(root, level, paths)
     if not res.ok:
@@ -453,11 +529,8 @@ def verify_paths(
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument(
-        "--event",
-        choices=("check-changed", "pre-push", "verify-push"),
-        default="check-changed",
-    )
+    evts = ("check-changed", "pre-push", "verify-push")
+    p.add_argument("--event", choices=evts, default="check-changed")
     p.add_argument("--base", default=None)
     p.add_argument("--full", action="store_true")
     p.add_argument("--dry-run", action="store_true")
@@ -469,32 +542,14 @@ def main(argv: list[str] | None = None) -> int:
                 print("pre-push: skipped via DITTO_SKIP_PRE_PUSH=1", file=sys.stderr)
                 return 0
             base = a.base or default_base_ref(root)
-            if a.event == "verify-push":
-                paths = sorted(
-                    set(branch_changed_paths(root, base)) | set(pm.changed_paths(root))
-                )
-            else:
-                pairs = _push_commits(
-                    root, sys.stdin.read() if not sys.stdin.isatty() else "", base
-                )
-                paths = (
-                    sorted(
-                        {
-                            pt
-                            for b, h in pairs
-                            for pt in impact_scope.diff_paths(root, b, h)
-                        }
-                    )
-                    if pairs
-                    else branch_changed_paths(root, base)
-                )
-            return verify_paths(root, paths, full=a.full, dry_run=a.dry_run)
+            if a.event == "pre-push":
+                stdin_t = sys.stdin.read() if not sys.stdin.isatty() else ""
+                return _run_pre_push(root, stdin_t, base)
+            all_p = set(branch_changed_paths(root, base)) | set(pm.changed_paths(root))
+            return verify_paths(root, sorted(all_p), full=a.full, dry_run=a.dry_run)
         paths = pm.changed_paths(root)
-        resp = verification_decision(
-            root,
-            paths,
-            verifier=run_verification if a.full else run_affected_verification,
-        )
+        fn = run_verification if a.full else run_affected_verification
+        resp = verification_decision(root, paths, verifier=fn)
         if resp.get("decision") == "block":
             print(resp["reason"])
             return 1

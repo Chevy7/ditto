@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import sys
@@ -136,6 +137,19 @@ def test_native_tach_impact_selection_conftest_opaque_deleted_and_pit(
         "apps/backend/tests",
         "packages/app/tests",
     )
+    assert isc.select_affected_tests(g, ["config/default.yaml"]).incomplete
+    (root / "scripts").mkdir()
+    (root / "scripts/orphan.py").write_text("X = 1\n", "utf-8")
+    (root / f"{_APP}/rel_dyn.py").write_text(
+        "import importlib\n"
+        "def f(): return importlib.import_module('.service', __package__)\n",
+        "utf-8",
+    )
+    g2 = isc.load_module_graph(root)
+    assert isc.select_affected_tests(g2, [f"{_APP}/rel_dyn.py"]).incomplete
+    assert isc.select_affected_tests(
+        g2._replace(tach_map=g.tach_map), ["scripts/orphan.py"]
+    ).incomplete
     (root / f"{_APP}/broken.py").write_text("def broken(:\n", "utf-8")
     assert isc.load_module_graph(root).incomplete
 
@@ -169,6 +183,10 @@ def test_affected_plan_backend_web_stale_route_tree_and_ladder_execution(
         ("root", "pyproject.toml"),
         ("harness", "tooling/agent_harness/policy.py"),
         ("docs", "README.md"),
+        ("contract", "contracts/openapi/v1.json"),
+        ("contract", "apps/web/src/api/transport.ts"),
+        ("backend", "config/default.yaml"),
+        ("backend", "scripts/analyze_slow_tests.py"),
     ):
         assert rm.affected_plan(lvl, [path], root=root) is None
 
@@ -262,6 +280,8 @@ def test_pre_push_verify_push_and_replay(
     ]
 
     monkeypatch.chdir(root)
+    assert isc.main(["report", "--base", base, "--head", "HEAD"]) == 0
+    assert "packages/app/tests" in capsys.readouterr().out
     assert rm.main(["--event", "verify-push", "--dry-run"]) == 0
     assert "pre-push dry-run (backend, affected)" in capsys.readouterr().out
     assert rm.main(["--event", "verify-push", "--full", "--dry-run"]) == 0
@@ -284,6 +304,53 @@ def test_pre_push_verify_push_and_replay(
     assert rm.main(["--event", "check-changed", "--full"]) == 0
     assert rm.main(["--event", "check-changed"]) == 0
     assert seen == ["run_verification", "run_affected_verification"]
+
+
+def test_pre_push_enforces_clean_worktree_head_identity_deletion_and_modes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _ws(tmp_path)
+    base = _commit(root, "base")
+    _git(root, "checkout", "-q", "-b", "feat")
+    (root / _SVC).write_text("VALUE = 2\n", "utf-8")
+    head = _commit(root, "c1")
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    monkeypatch.setenv("PRE_COMMIT_FROM_REF", base)
+    monkeypatch.setenv("PRE_COMMIT_TO_REF", head)
+    assert rm.main(["--event", "pre-push"]) == 0
+    pp_err = capsys.readouterr().err
+    assert ("task backend-static" in pp_err, "task verify-push" in pp_err) == (
+        True,
+        True,
+    )
+    monkeypatch.setenv("PRE_COMMIT_TO_REF", base)
+    assert rm.main(["--event", "pre-push"]) == 1
+    assert "checked out" in capsys.readouterr().err
+    monkeypatch.setenv("PRE_COMMIT_TO_REF", rm.ZERO_SHA)
+    assert rm.main(["--event", "pre-push"]) == 0
+    assert "branch deletion" in capsys.readouterr().err
+    monkeypatch.delenv("PRE_COMMIT_FROM_REF")
+    monkeypatch.delenv("PRE_COMMIT_TO_REF")
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO(f"refs/heads/feat {head} refs/heads/feat {base}\n")
+    )
+    assert rm.main(["--event", "pre-push"]) == 0
+    assert "task backend-static" in capsys.readouterr().err
+    monkeypatch.setenv("PRE_COMMIT_FROM_REF", base)
+    monkeypatch.setenv("PRE_COMMIT_TO_REF", head)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    (root / "dirty.txt").write_text("x\n", "utf-8")
+    assert rm.main(["--event", "pre-push"]) == 1
+    assert "clean worktree" in capsys.readouterr().err
+    (root / "dirty.txt").unlink()
+    ex = root / "packages/app/exec.sh"
+    ex.write_text("#!/bin/sh\n", "utf-8")
+    ex.chmod(0o755)
+    monkeypatch.setenv("PRE_COMMIT_TO_REF", _commit(root, "exec"))
+    assert rm.main(["--event", "pre-push"]) == 0
+    err_ex = capsys.readouterr().err
+    assert ("non-plain file mode" in err_ex, "task check" in err_ex) == (True, True)
 
 
 @pytest.mark.slow

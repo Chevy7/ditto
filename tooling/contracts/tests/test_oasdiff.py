@@ -143,24 +143,15 @@ def test_checksum_bootstrap_assets_and_isolated_breaking_check(
         )[1],
     )
     cache = tmp_path / "cache"
-    first = oasdiff.ensure_distribution(
-        cache_root=cache, system="Linux", machine="x86_64"
-    )
-    second = oasdiff.ensure_distribution(
-        cache_root=cache, system="Linux", machine="x86_64"
-    )
+    kw = {"cache_root": cache, "system": "Linux", "machine": "x86_64"}
+    first, second = oasdiff.ensure_distribution(**kw), oasdiff.ensure_distribution(**kw)
     assert (first, first.name, len(reqs)) == (second, msha, 2)
-    assert (
-        oasdiff.verify_release_archive(
-            dist_dir=first, asset_name=asset, expected_manifest_sha256=msha
-        )
-        == first / asset
+    v_ok = oasdiff.verify_release_archive(
+        dist_dir=first, asset_name=asset, expected_manifest_sha256=msha
     )
+    assert v_ok == first / asset
     (first / asset).write_bytes(b"corrupt")
-    assert (
-        oasdiff.ensure_distribution(cache_root=cache, system="Linux", machine="x86_64")
-        == first
-    )
+    assert oasdiff.ensure_distribution(**kw) == first
     assert ((first / asset).read_bytes(), len(reqs)) == (arc, 3)
 
     monkeypatch.delenv("DITTO_TOOL_CACHE_ROOT", raising=False)
@@ -181,10 +172,8 @@ def test_checksum_bootstrap_assets_and_isolated_breaking_check(
 
     monkeypatch.setattr(oasdiff, "verified_oasdiff", fake_bin)
     monkeypatch.setattr(oasdiff.subprocess, "run", fake_run)
-    assert (
-        oasdiff.run_breaking_check(resolution=res, current_path=cur, dist_dir=tmp_path)
-        == 0
-    )
+    rc = oasdiff.run_breaking_check(resolution=res, current_path=cur, dist_dir=tmp_path)
+    assert rc == 0
     cmd = obs["cmd"]
     assert isinstance(cmd, list)
     assert cmd[cmd.index("--fail-on") + 1] == "WARN"
@@ -252,11 +241,8 @@ def test_approved_breaks_registry_and_enforcement(
             _collect(1, bad_out)
 
     monkeypatch.setattr(oasdiff, "run_breaking_check", lambda **_kw: 1)
-    monkeypatch.setattr(
-        oasdiff,
-        "collect_breaking_findings",
-        lambda **_kw: [oasdiff.Finding(_RULE, _FP, "w")],
-    )
+    f_one = [oasdiff.Finding(_RULE, _FP, "w")]
+    monkeypatch.setattr(oasdiff, "collect_breaking_findings", lambda **_kw: f_one)
     consumed: set[tuple[str, str]] = set()
     check_contract._check_resolution(
         _res(), dist_dir=tmp_path, entries=[_entry()], consumed=consumed

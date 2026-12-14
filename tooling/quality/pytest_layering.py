@@ -7,25 +7,18 @@ from pathlib import Path
 
 import pytest
 
-_LAYER_BY_COMPONENT: dict[str, tuple[str, ...]] = {
+_LAYER_BY_COMPONENT = {
     "integration": ("integration", "serial"),
     "contract": ("integration",),
     "e2e": ("e2e",),
     "unit": ("unit",),
 }
-_DEFAULT_LAYER: tuple[str, ...] = ("unit",)
-_SERIAL_OPT_OUT_TREES: frozenset[str] = frozenset(
-    {
-        "packages/application/tests/integration",
-        "packages/backtest/tests/integration",
-        "packages/data/tests/integration",
-        "packages/execution/tests/integration",
-        "packages/platform/tests/integration",
-        "packages/strategy/tests/integration",
-    }
+_DEFAULT_LAYER = ("unit",)
+_OPT_OUT_PKGS = "application,backtest,data,execution,platform,strategy"
+_SERIAL_OPT_OUT = frozenset(
+    ("packages", p, "tests", "integration") for p in _OPT_OUT_PKGS.split(",")
 )
-_ImportBracket = tuple[Path, Callable[[], None], Callable[[], None]]
-_import_brackets: list[_ImportBracket] = []
+_import_brackets: list[tuple[Path, Callable[[], None], Callable[[], None]]] = []
 
 
 def register_import_bracket(
@@ -33,12 +26,6 @@ def register_import_bracket(
 ) -> None:
     """Scope an import-time replacement to one test tree."""
     _import_brackets.append((scope.resolve(), apply, restore))
-
-
-def _under_serial_opt_out(parts: tuple[str, ...]) -> bool:
-    return any(
-        parts[: len(c := tuple(t.split("/")))] == c for t in _SERIAL_OPT_OUT_TREES
-    )
 
 
 def layer_markers_for(path: Path, root: Path) -> tuple[str, ...]:
@@ -52,17 +39,17 @@ def layer_markers_for(path: Path, root: Path) -> tuple[str, ...]:
             inner = parts[idx + 1 :]
             for comp, markers in _LAYER_BY_COMPONENT.items():
                 if comp in inner:
-                    if "serial" in markers and _under_serial_opt_out(parts):
+                    if "serial" in markers and parts[:4] in _SERIAL_OPT_OUT:
                         return tuple(m for m in markers if m != "serial")
                     return markers
             break
     return _DEFAULT_LAYER
 
 
-def _disable_tach_plugin(pluginmanager: pytest.PytestPluginManager) -> None:
-    if (plugin := pluginmanager.get_plugin("tach")) is not None:
-        pluginmanager.unregister(plugin, name="tach")
-        pluginmanager.set_blocked("tach")
+def _disable_tach(pm: pytest.PytestPluginManager) -> None:
+    if (plugin := pm.get_plugin("tach")) is not None:
+        pm.unregister(plugin, name="tach")
+        pm.set_blocked("tach")
 
 
 def pytest_addoption(
@@ -70,13 +57,13 @@ def pytest_addoption(
 ) -> None:
     """Unregister tach's pytest11 plugin before configure snapshots hooks."""
     _ = parser
-    _disable_tach_plugin(pluginmanager)
+    _disable_tach(pluginmanager)
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: pytest.Config) -> None:
     """Ensure tach's pytest11 plugin stays unregistered if loaded late."""
-    _disable_tach_plugin(config.pluginmanager)
+    _disable_tach(config.pluginmanager)
 
 
 def pytest_collection_modifyitems(

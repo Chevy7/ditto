@@ -163,21 +163,20 @@ def run_checks(
             "duplicated across shard selection": [n for n in required if sel[n] > 1],
         }
     )
+    miss = [n for n in required if not out.get(_jkey(n))]
+    skip = [n for n in required if "skipped" in (out.get(_jkey(n)) or ())]
+    fail = [
+        n
+        for n in required
+        if (o := out.get(_jkey(n)))
+        and "skipped" not in o
+        and any(s != "passed" for s in o)
+    ]
     _check_buckets(
         {
-            "missing from junit evidence": [
-                n for n in required if not out.get(_jkey(n))
-            ],
-            "required test(s) skipped in junit": [
-                n for n in required if "skipped" in (out.get(_jkey(n)) or ())
-            ],
-            "required test(s) failed/errored in junit": [
-                n
-                for n in required
-                if (o := out.get(_jkey(n)))
-                and "skipped" not in o
-                and any(s != "passed" for s in o)
-            ],
+            "missing from junit evidence": miss,
+            "required test(s) skipped in junit": skip,
+            "required test(s) failed/errored in junit": fail,
         }
     )
     return {

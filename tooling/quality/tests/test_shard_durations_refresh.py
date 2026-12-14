@@ -118,6 +118,25 @@ def test_collect_junit_from_github_discovery_and_explicit_run_id(
         "origin": "main:push",
         "junit_file_count": 2,
     }
+    routes[f"{base}/runs/99/artifacts?per_page=100"] = {
+        "artifacts": [_art(10, 0, 99), _art(11, 2, 99)]
+    }
+    routes[
+        "repos/o/r/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=20"
+    ] = [{"number": 42, "merged_at": "2026-01-01T00:00:00Z", "head": {"sha": _SHA}}]
+    routes[
+        f"{base}/workflows/ci.yml/runs?head_sha={_SHA}&event=pull_request&status=success&per_page=10"
+    ] = {"workflow_runs": [{"id": 55, "head_sha": _SHA}]}
+    routes[f"{base}/runs/55/artifacts?per_page=100"] = {
+        "artifacts": [_art(20, 0, 55), _art(21, 1, 55)]
+    }
+    zips.update({f"{base}/artifacts/20/zip": s0, f"{base}/artifacts/21/zip": s1})
+    assert sdr.collect_junit_from_github("o/r", tmp_path / "pr", shard_count=2) == {
+        "run_id": 55,
+        "head_sha": _SHA,
+        "origin": "merged-pr#42",
+        "junit_file_count": 2,
+    }
     for repo_arg, run_id, pat in (
         ("o/r", 100, "lacks 2 shards"),
         ("o/r", 77, "not successful"),

@@ -54,6 +54,20 @@ export function relatedUnitTests(modules, changed, setupFiles = []) {
 	return [...touched].filter((file) => /\.(?:test\.tsx?|type-test\.ts)$/.test(file)).sort();
 }
 
+export function validateCruiseResult(result) {
+	const swc = result.summary?.environment?.transpilersFound?.find((t) => t.name === "swc");
+	const violations = (result.summary?.violations ?? []).filter((v) => v.rule?.severity === "error");
+	const issues = result.summary?.environment?.issues ?? [];
+	const errors = [];
+	for (const v of violations) errors.push(`${v.rule.name}: ${v.from} -> ${v.to}`);
+	if ((result.summary?.totalCruised ?? 0) === 0) errors.push("dependency-cruiser cruised 0 modules");
+	if (!swc?.available || !String(swc.currentVersion ?? "").startsWith("@swc/core@")) {
+		errors.push("dependency-cruiser did not load SWC");
+	}
+	for (const issue of issues) errors.push(`environment issue: ${issue.message ?? JSON.stringify(issue)}`);
+	return { ok: errors.length === 0, errors, swc };
+}
+
 function runCli() {
 	const webRoot = path.resolve(import.meta.dirname, "..");
 	const depcruise = path.join(webRoot, "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs");
@@ -70,18 +84,16 @@ function runCli() {
 		process.stderr.write(`${raw}\n`);
 		process.exit(1);
 	}
-	const swc = result.summary?.environment?.transpilersFound?.find((t) => t.name === "swc");
-	const violations = (result.summary?.violations ?? []).filter((v) => v.rule?.severity === "error");
-	if (
-		(result.summary?.totalCruised ?? 0) === 0 ||
-		!swc?.available ||
-		!String(swc.currentVersion ?? "").startsWith("@swc/core@") ||
-		(result.summary?.environment?.issues ?? []).length > 0 ||
-		violations.length > 0
-	) {
-		for (const v of violations) process.stderr.write(`${v.rule.name}: ${v.from} -> ${v.to}\n`);
-		if (!swc?.available) process.stderr.write("dependency-cruiser did not load SWC\n");
+	const check = validateCruiseResult(result);
+	if (!check.ok) {
+		for (const err of check.errors) process.stderr.write(`${err}\n`);
 		process.exit(1);
+	}
+	if (process.argv[2] === "--check") {
+		process.stdout.write(
+			`dependency-cruiser checked ${result.summary.totalCruised} modules with ${check.swc.currentVersion}.\n`,
+		);
+		return;
 	}
 	const changed = process.argv[2] === "--related" ? process.argv.slice(3) : process.argv.slice(2);
 	let setupFiles = null;

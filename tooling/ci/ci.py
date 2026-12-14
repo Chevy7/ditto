@@ -31,6 +31,7 @@ _FAST_BE_CSV = (
 _FAST_BACKEND = set(_FAST_BE_CSV.split(","))
 _DEEP_BACKEND = {"backend-capacity", "system-e2e", "security-full"}
 _DEEP_WEB_CONSUMERS = frozenset({"system-e2e", "container-smoke"})
+_BACKEND_PATH_MIN_PARTS = 4
 
 
 def is_web_source_path(path: str) -> bool:
@@ -44,7 +45,7 @@ def is_backend_source_path(path: str) -> bool:
     """Return True for backend capability src/tests paths outside root/manifests."""
     ps = Path(path).parts
     return (
-        len(ps) > len(("a", "b", "c"))
+        len(ps) >= _BACKEND_PATH_MIN_PARTS
         and ps[2] in {"src", "tests"}
         and (ps[0] == "packages" or ps[:2] == ("apps", "backend"))
     )

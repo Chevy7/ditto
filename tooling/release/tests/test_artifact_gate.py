@@ -129,19 +129,14 @@ def test_trivyignore_expiry_and_scanner_build_args(
         ag.assert_suppressions_current(p, today=date(2026, 10, 1))
     ag.assert_suppressions_current(ROOT / ".trivyignore", today=date.today())
     horizon = date.today() + timedelta(days=60)
-    assert not [
-        c
-        for c, d in ag.parse_suppression_expiries(ROOT / ".trivyignore").items()
-        if d and d > horizon
-    ]
+    exps = ag.parse_suppression_expiries(ROOT / ".trivyignore")
+    assert not [c for c, d in exps.items() if d and d > horizon]
 
     monkeypatch.setattr(ag.os, "getuid", lambda: 501, raising=False)
     monkeypatch.setattr(ag.os, "getgid", lambda: 20, raising=False)
     syft = ag._syft_sandbox_arguments()
-    assert (syft[syft.index("--network") + 1], syft[syft.index("--user") + 1]) == (
-        "none",
-        "501:20",
-    )
+    assert syft[syft.index("--network") + 1] == "none"
+    assert syft[syft.index("--user") + 1] == "501:20"
     be = ag._trivy_backend_arguments(Path("/out"), Path("/ws"))
     assert "--ignore-unfixed" in be
     assert be[be.index("--input") + 1] == "/work/ditto-image.tar"
@@ -345,7 +340,7 @@ def test_full_gate_cli_and_renovate_pins(
     for bad_v in ("2.0.0", "  "):
         with pytest.raises(ag.ArtifactGateError, match="expected version"):
             ag.run_artifact_gate(ws, expected_version=bad_v)
-    pruned = tmp_path / "out-pruned"
+    pruned = tmp_path / "out with space"
     ag.run_artifact_gate(
         ws,
         expected_version="1.2.3",
@@ -355,13 +350,11 @@ def test_full_gate_cli_and_renovate_pins(
         prune_scanner_reports=True,
     )
     assert purposes == ["syft-backend", "syft-web", "trivy-web", "trivy-backend"]
-    assert sorted(x.name for x in pruned.iterdir()) == [
-        "SHA256SUMS",
-        "ditto-backend.spdx.json",
-        "ditto-image.tar",
-        "ditto-web.spdx.json",
-        "ditto-web.tar",
-    ]
+    exp_f = (
+        "SHA256SUMS ditto-backend.spdx.json ditto-image.tar "
+        "ditto-web.spdx.json ditto-web.tar"
+    )
+    assert sorted(x.name for x in pruned.iterdir()) == exp_f.split()
     for fb, fw, pat in (
         (True, False, "docker build failed"),
         (False, True, "trivy sbom"),
@@ -380,14 +373,8 @@ def test_full_gate_cli_and_renovate_pins(
     monkeypatch.setattr(
         ag, "run_artifact_gate", lambda root, **kw: seen.append({"root": root, **kw})
     )
-    argv = [
-        "--expected-version",
-        "1.2.3",
-        "--output",
-        "dist2",
-        "--prune-scanner-reports",
-    ]
-    assert ag.main(argv) == 0
+    argv = "--expected-version 1.2.3 --output dist2 --prune-scanner-reports"
+    assert ag.main(argv.split()) == 0
     assert seen[-1]["output_dir"] == Path("dist2")
     src = (ROOT / "tooling/release/artifact_gate.py").read_text("utf-8").splitlines()
     for pfx in (

@@ -277,10 +277,8 @@ def test_merge_freeze_state_machine_ordering_and_403_fail_closed() -> None:
         "PATCH /DEEP_LAYER_MERGE_FREEZE",
         "DELETE /DEEP_LAYER_MERGE_FREEZE",
     )
-    nw, cl = (
-        _v("backend-capacity", 20, "mmmm2222"),
-        _v("container-smoke,system-e2e", 21, "mmmm2222"),
-    )
+    nw = _v("backend-capacity", 20, "mmmm2222")
+    cl = _v("container-smoke,system-e2e", 21, "mmmm2222")
     mg = _v("backend-capacity,container-smoke,system-e2e", 21, "mmmm2222")
     cs, bc, ps, se = (
         "container-smoke",
@@ -289,11 +287,10 @@ def test_merge_freeze_state_machine_ordering_and_403_fail_closed() -> None:
         "system-e2e",
     )
     ok, fl, sk, pv = "success", "failure", "skipped", {"POST /variables": [201, {}]}
-    cmp_b = "GET /compare/mmmm2222...mmmm1111"
-    cmp_a = "GET /compare/mmmm2222...mmmm3333"
-    rows: tuple[
-        tuple[dict[str, str], str, dict[str, Any], int, str, dict[str, Any]], ...
-    ] = (
+    cb, ca = "GET /compare/mmmm2222...mmmm1111", "GET /compare/mmmm2222...mmmm3333"
+    m1 = {"rid": "21", "sha": "mmmm1111"}
+    m3 = {"rid": "22", "sha": "mmmm3333"}
+    rows: list[tuple[dict[str, str], str, dict[str, Any], int, str, dict[str, Any]]] = [
         ({ps: ok, cs: fl, se: sk}, fl, pv, 0, f"created|lanes={cs};", {}),
         (
             {bc: fl, cs: sk},
@@ -320,18 +317,18 @@ def test_merge_freeze_state_machine_ordering_and_403_fail_closed() -> None:
         (
             {bc: ok},
             ok,
-            {g: [200, nw], cmp_b: [200, {"status": "behind"}]},
+            {g: [200, nw], cb: [200, {"status": "behind"}]},
             0,
             "kept|not ahead",
-            {"rid": "21", "sha": "mmmm1111"},
+            m1,
         ),
         (
             {bc: ok},
             ok,
-            {g: [200, nw], cmp_a: [200, {"status": "ahead"}], d: [204, {}]},
+            {g: [200, nw], ca: [200, {"status": "ahead"}], d: [204, {}]},
             0,
             "cleared",
-            {"rid": "22", "sha": "mmmm3333"},
+            m3,
         ),
         (
             {bc: fl},
@@ -339,7 +336,7 @@ def test_merge_freeze_state_machine_ordering_and_403_fail_closed() -> None:
             {g: [[200, nw], [200, cl], [200, cl], [200, mg]], p: [204, {}]},
             0,
             "clobbered",
-            {"rid": "22", "sha": "mmmm3333"},
+            m3,
         ),
         (
             {bc: ok},
@@ -349,7 +346,7 @@ def test_merge_freeze_state_machine_ordering_and_403_fail_closed() -> None:
             "kept|without lanes=",
             {"rid": "99", "sha": "mmmm9999"},
         ),
-    )
+    ]
     for needs, dres, stubs, ec, frags, kw in rows:
         c, o = _run_freeze(needs, dres, stubs, **kw)
         assert c == ec, (frags, o)
@@ -384,27 +381,18 @@ def test_workflows_pin_shas_read_only_and_pnpm_node24_toolchain() -> None:
     keys = ("packages", "onlyBuiltDependencies", "hoistPattern", "publicHoistPattern")
     assert tuple(ws[k] for k in keys) == (["apps/web"], [], [], [])
     assert (ROOT / "pnpm-lock.yaml").is_file()
-    for bad in (
-        "bun.lock",
-        "bun.lockb",
-        "bunfig.toml",
-        "package-lock.json",
-        "yarn.lock",
-    ):
-        assert not (ROOT / bad).exists()
+    bad_l = "bun.lock bun.lockb bunfig.toml package-lock.json yarn.lock"
+    assert all(not (ROOT / b).exists() for b in bad_l.split())
 
-    steps = yaml.safe_load(
-        (LOCAL_ACTIONS / "setup-toolchain/action.yml").read_text("utf-8")
-    )["runs"]["steps"]
+    st_p = LOCAL_ACTIONS / "setup-toolchain/action.yml"
+    steps = yaml.safe_load(st_p.read_text("utf-8"))["runs"]["steps"]
     for pfx, cond in (
         ("pnpm/action-setup@", "${{ inputs.workspace != 'python' }}"),
         ("actions/setup-node@", "${{ inputs.workspace != 'python' }}"),
         ("astral-sh/setup-uv@", "${{ inputs.workspace != 'web' }}"),
     ):
-        assert (
-            next(s for s in steps if str(s.get("uses", "")).startswith(pfx))["if"]
-            == cond
-        )
+        hit = next(s for s in steps if str(s.get("uses", "")).startswith(pfx))
+        assert hit["if"] == cond
     runs = "\n".join(str(s.get("run", "")) for s in steps)
     assert "python3 tooling/dev/toolchain.py --workspace web" in runs
     assert "task pnpm-install" in runs
@@ -419,30 +407,18 @@ def test_workflows_pin_shas_read_only_and_pnpm_node24_toolchain() -> None:
 
 def test_security_gitleaksignore_liveness_and_incremental_guard(tmp_path: Path) -> None:
     sec = _wf("security.yml")
-    assert set(sec["jobs"]["codeql"]["strategy"]["matrix"]["language"]) == {
-        "python",
-        "javascript-typescript",
-        "actions",
-    }
+    langs = set(sec["jobs"]["codeql"]["strategy"]["matrix"]["language"])
+    assert langs == {"python", "javascript-typescript", "actions"}
     txt = (
         (WORKFLOWS / "security.yml").read_text("utf-8")
         + (ROOT / "tooling/release/artifact_gate.py").read_text("utf-8")
     ).lower()
-    assert all(
-        r in txt
-        for r in (
-            "gitleaks",
-            "osv",
-            "trivy",
-            "spdx",
-            "security-gate",
-            "scan source --recursive",
-        )
-    )
-    assert all(
-        b not in txt
-        for b in ("continue-on-error", "command -v", "|| true", "/var/run/docker.sock")
-    )
+    req_s = "gitleaks|osv|trivy|spdx|security-gate|scan source --recursive"
+    assert all(r in txt for r in req_s.split("|"))
+    ban_s = "continue-on-error|command -v||| true|/var/run/docker.sock"
+    for b in ("continue-on-error", "command -v", "|| true", "/var/run/docker.sock"):
+        assert b not in txt
+    del ban_s
     fps = [
         ln.strip()
         for ln in (ROOT / ".gitleaksignore").read_text("utf-8").splitlines()
@@ -613,6 +589,15 @@ def test_single_package_wheel_dockerfile_compose_codeowners_and_renovate(
     tmp_path: Path,
 ) -> None:
     pyp = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
+    vers = {
+        pyp["project"]["version"],
+        *(
+            json.loads((ROOT / f).read_text("utf-8"))["version"]
+            for f in ("package.json", "apps/web/package.json")
+        ),
+    }
+    assert len(vers) == 1
+    assert any(d.startswith("hatchling") for d in pyp["dependency-groups"]["build"])
     assert (
         pyp["project"]["name"],
         pyp["project"]["requires-python"],
@@ -627,11 +612,17 @@ def test_single_package_wheel_dockerfile_compose_codeowners_and_renovate(
         for ln in df.splitlines()
         if ln.startswith("FROM ")
     )
-    assert (
-        "--no-install-project" in df,
-        "--no-install-workspace" in df,
-        "TUSHARE_TOKEN" in df,
-    ) == (True, False, False)
+    assert all(
+        s in df
+        for s in (
+            "--no-install-project",
+            "--only-group build",
+            "uv build --wheel --offline --no-build-isolation",
+            "uv pip install --offline --no-deps",
+            "rm -rf /tmp/dist /opt/build-venv",
+        )
+    )
+    assert ("--no-install-workspace" in df, "TUSHARE_TOKEN" in df) == (False, False)
     assert re.search(r"^USER (?!root|0(?:\D|$))", df, re.MULTILINE)
     uv_m = re.search(
         r"^FROM\s+ghcr\.io/astral-sh/uv:(?P<v>\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}",
@@ -698,19 +689,17 @@ def test_single_package_wheel_dockerfile_compose_codeowners_and_renovate(
             for m in rx.finditer((ROOT / rel_p).read_text("utf-8")):
                 assert re.fullmatch(r"sha256:[0-9a-f]{64}", m.group("currentDigest"))
                 matched.add(m.group("depName"))
-    exp_d = {
-        "docker.io/zricethezav/gitleaks",
-        "ghcr.io/google/osv-scanner",
-        "docker.io/lycheeverse/lychee",
-        "ghcr.io/aquasecurity/trivy",
-        "ghcr.io/anchore/syft",
-    }
-    assert matched == exp_d
+    exp_s = (
+        "docker.io/zricethezav/gitleaks ghcr.io/google/osv-scanner "
+        "docker.io/lycheeverse/lychee ghcr.io/aquasecurity/trivy ghcr.io/anchore/syft"
+    )
+    assert matched == set(exp_s.split())
+    rc = artifact_gate.ReleaseCoordinates("1.2.3", "a" * 40, "v1", "b" * 64)
     bargs = artifact_gate._docker_build_arguments(
         "docker",
         image_tag="ditto-release:" + "a" * 40,
         image_id_file=Path("/tmp/i.txt"),
-        release=artifact_gate.ReleaseCoordinates("1.2.3", "a" * 40, "v1", "b" * 64),
+        release=rc,
         environment_lock_sha="e" * 64,
         buildx_cache_scope="ditto-release",
     )
