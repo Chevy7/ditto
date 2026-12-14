@@ -2,7 +2,7 @@
 
 > **当前范围校正**：2026-11-08；保留 v2.3（2026-05-02）详细蓝图供参考。
 > **状态**：代表任务边界已定，具体 IA 与交互/视觉方案待维护者签收，历史 `Final` 不适用于本轮。
-> **产品上游**：[PRODUCT.md](../../PRODUCT.md)，承接[日用范围决议](https://github.com/cosmos-arc/ditto/issues/729#issuecomment-6720456379)；[IA](01_product_information_architecture.md)是结构参考。
+> **产品上游**：[PRODUCT.md](../../PRODUCT.md)，承接日用范围决议（`cosmos-arc/ditto#729`）；[IA](01_product_information_architecture.md)是结构参考。
 > **下游**：[03 对象页统一规范](03_object_hub_spec.md)、[04 交互与状态规范](04_interaction_state_spec.md)
 > **职责**：用代表任务验证页面组织；历史页面目标、区块、wireframe 与合同映射不构成本版全部实施清单。
 
@@ -10,7 +10,7 @@
 
 ## 文档目标
 
-本文件优先说明本版代表任务与可核验结果，再保留历史页面模板。五域、Graphite Studio、右栏/底部区及旧 wireframe 都是候选依据，不以迁移成本锁死；具体方案分别由[IA](https://github.com/cosmos-arc/ditto/issues/730)和[交互/视觉原型](https://github.com/cosmos-arc/ditto/issues/731)签收后成为实施输入。
+本文件优先说明本版代表任务与可核验结果，再保留历史页面模板。五域、Graphite Studio、右栏/底部区及旧 wireframe 都是候选依据，不以迁移成本锁死；具体方案分别由IA（`cosmos-arc/ditto#730`）和交互/视觉原型（`cosmos-arc/ditto#731`）签收后成为实施输入。
 
 ## 本版三个代表任务与验收
 
@@ -30,7 +30,7 @@
 - 相同数据、视口、主题、密度及状态下比较候选并由维护者认可真实工作面，再固定回归基线。仅认可市场样板不等于批准账户或研究的专属交互。
 - 先逐任务验收，真人连续日用周期后定；既有数据运行与 Paper 资格独立留证，不新增固定日用天数或完整灾备门。
 
-市场样板可以先验证视觉与表图交互；[2014 历史消费者/会计缺口](https://github.com/cosmos-arc/ditto/issues/733)与完整 Manual 的导入、更正、对账可并行推进，不等待市场样板完成后才开始。旧五股五 ETF、近一个月样本不能替代本版历史目标；缺证继续阻断对应任务，不靠缩池或静默丢失期间验收。
+市场样板可以先验证视觉与表图交互；2014 历史消费者/会计缺口（`cosmos-arc/ditto#733`）与完整 Manual 的导入、更正、对账可并行推进，不等待市场样板完成后才开始。旧五股五 ETF、近一个月样本不能替代本版历史目标；缺证继续阻断对应任务，不靠缩池或静默丢失期间验收。
 
 ## 历史详细蓝图的使用边界
 

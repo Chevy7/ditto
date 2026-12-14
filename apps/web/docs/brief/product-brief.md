@@ -11,9 +11,9 @@ Ditto 面向本人本机使用的全栈个人量化投资者。一个用户承�
 
 ## 当前决定与后续设计
 
-- 产品范围、后置项与放行方式：[日用上线决议](https://github.com/cosmos-arc/ditto/issues/729#issuecomment-6720456379)，摘要维护在 [PRODUCT.md](../../PRODUCT.md)。
-- 后续裁定与实施入口：[产品上线地图](https://github.com/cosmos-arc/ditto/issues/726)。
-- 信息架构与视觉候选分别在 [信息架构裁定](https://github.com/cosmos-arc/ditto/issues/730)和 [交互与视觉原型验证](https://github.com/cosmos-arc/ditto/issues/731)验证。现有五域、Graphite Studio 与历史原型是参考，尚不是本版最终设计。
+- 产品范围、后置项与放行方式：日用上线决议（`cosmos-arc/ditto#729`），摘要维护在 [PRODUCT.md](../../PRODUCT.md)。
+- 后续裁定与实施入口：产品上线地图（`cosmos-arc/ditto#726`）。
+- 信息架构与视觉候选分别在 信息架构裁定（`cosmos-arc/ditto#730`）和 交互与视觉原型验证（`cosmos-arc/ditto#731`）验证。现有五域、Graphite Studio 与历史原型是参考，尚不是本版最终设计。
 - 安全与产品边界：[constitution.md](constitution.md)。领域背景见 [system-description.md](system-description.md)，其中历史 Agent、实时或扩展设想不构成本版承诺。
 
 ## 历史研究的使用方式

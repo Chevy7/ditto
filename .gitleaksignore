@@ -2,32 +2,13 @@
 # Keep this list finding-specific: path-, rule-, or commit-wide exclusions are forbidden.
 # Verified live against the pinned gitleaks v8.30.1 scanner (`security.yml` and pre-commit).
 #
-# Historical commit fingerprints (49 reachable findings from `gitleaks git --log-opts="--all"`).
+# Historical commit fingerprints (19 reachable findings from `gitleaks git --log-opts="--all"`).
 0b0b61f17df972989de79e212fc1982f05388495:docs/evidence/personal-workstation/validation/backend.json:generic-api-key:13
 0b0b61f17df972989de79e212fc1982f05388495:docs/evidence/personal-workstation/validation/frontend.json:generic-api-key:13
 0b0b61f17df972989de79e212fc1982f05388495:docs/evidence/workstation-baseline-20260831.json:generic-api-key:48
 3539739abeb4ece1c32c7b21fd53b26868536340:apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:145
 3539739abeb4ece1c32c7b21fd53b26868536340:apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:223
 3539739abeb4ece1c32c7b21fd53b26868536340:apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:235
-37d6a4cb2b9e53dd56ac3d88fe6928b60c78f987:docs/design/archive/05_observability.md:generic-api-key:278
-37d6a4cb2b9e53dd56ac3d88fe6928b60c78f987:docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:282
-37d6a4cb2b9e53dd56ac3d88fe6928b60c78f987:docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:296
-37d6a4cb2b9e53dd56ac3d88fe6928b60c78f987:docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:308
-37d6a4cb2b9e53dd56ac3d88fe6928b60c78f987:packages/apps/tests/integration/api/test_research_experiment_planning_api_integration.py:generic-api-key:524
-37d6a4cb2b9e53dd56ac3d88fe6928b60c78f987:packages/apps/tests/integration/api/test_research_experiment_planning_api_integration.py:generic-api-key:669
-37d6a4cb2b9e53dd56ac3d88fe6928b60c78f987:packages/apps/tests/integration/api/test_research_experiment_planning_api_integration.py:generic-api-key:742
-37d6a4cb2b9e53dd56ac3d88fe6928b60c78f987:packages/apps/tests/integration/test_agent_campaign_api.py:generic-api-key:414
-46e2865e1081eb0ac6250b91fb770d795cf2bf05:docs/design/archive/05_observability.md:generic-api-key:278
-46e2865e1081eb0ac6250b91fb770d795cf2bf05:docs/evidence/personal-workstation/validation/backend.json:generic-api-key:13
-46e2865e1081eb0ac6250b91fb770d795cf2bf05:docs/evidence/personal-workstation/validation/frontend.json:generic-api-key:13
-46e2865e1081eb0ac6250b91fb770d795cf2bf05:docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:282
-46e2865e1081eb0ac6250b91fb770d795cf2bf05:docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:296
-46e2865e1081eb0ac6250b91fb770d795cf2bf05:docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:308
-46e2865e1081eb0ac6250b91fb770d795cf2bf05:docs/evidence/workstation-baseline-20260831.json:generic-api-key:48
-46e2865e1081eb0ac6250b91fb770d795cf2bf05:packages/apps/tests/integration/api/test_research_experiment_planning_api_integration.py:generic-api-key:524
-46e2865e1081eb0ac6250b91fb770d795cf2bf05:packages/apps/tests/integration/api/test_research_experiment_planning_api_integration.py:generic-api-key:669
-46e2865e1081eb0ac6250b91fb770d795cf2bf05:packages/apps/tests/integration/api/test_research_experiment_planning_api_integration.py:generic-api-key:742
-46e2865e1081eb0ac6250b91fb770d795cf2bf05:packages/apps/tests/integration/test_agent_campaign_api.py:generic-api-key:414
 79fc1cd90a28d9d9a5cb4ecad7ab46c547734572:packages/apps/tests/integration/test_agent_campaign_api.py:generic-api-key:414
 95cf0f6719fe7e249fc9d302a938d79ee78fbd99:docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:282
 95cf0f6719fe7e249fc9d302a938d79ee78fbd99:docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:296
@@ -37,17 +18,6 @@
 9ee6c48c65e285ce20bfd97a0ce248d629970e9f:packages/apps/tests/integration/api/test_research_experiment_planning_api_integration.py:generic-api-key:742
 d5658a866cae6ecffadbdd290f18da613642f317:.claude/rules/backend/observability.md:generic-api-key:128
 d5658a866cae6ecffadbdd290f18da613642f317:docs/design/05_observability.md:generic-api-key:267
-e109a8c6765e7fbde2aa3262e2389601941a0e75:docs/design/archive/05_observability.md:generic-api-key:278
-e109a8c6765e7fbde2aa3262e2389601941a0e75:docs/evidence/personal-workstation/validation/backend.json:generic-api-key:13
-e109a8c6765e7fbde2aa3262e2389601941a0e75:docs/evidence/personal-workstation/validation/frontend.json:generic-api-key:13
-e109a8c6765e7fbde2aa3262e2389601941a0e75:docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:282
-e109a8c6765e7fbde2aa3262e2389601941a0e75:docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:296
-e109a8c6765e7fbde2aa3262e2389601941a0e75:docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:308
-e109a8c6765e7fbde2aa3262e2389601941a0e75:docs/evidence/workstation-baseline-20260831.json:generic-api-key:48
-e109a8c6765e7fbde2aa3262e2389601941a0e75:packages/apps/tests/integration/api/test_research_experiment_planning_api_integration.py:generic-api-key:524
-e109a8c6765e7fbde2aa3262e2389601941a0e75:packages/apps/tests/integration/api/test_research_experiment_planning_api_integration.py:generic-api-key:669
-e109a8c6765e7fbde2aa3262e2389601941a0e75:packages/apps/tests/integration/api/test_research_experiment_planning_api_integration.py:generic-api-key:742
-e109a8c6765e7fbde2aa3262e2389601941a0e75:packages/apps/tests/integration/test_agent_campaign_api.py:generic-api-key:414
 e62366ff3ce3ff25cf78a2912a8920210dec2e9a:AGENTS.md:generic-api-key:27
 e62366ff3ce3ff25cf78a2912a8920210dec2e9a:apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:159
 e62366ff3ce3ff25cf78a2912a8920210dec2e9a:apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:237

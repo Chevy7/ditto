@@ -2,7 +2,7 @@
 
 ### 当前范围校正（2026-11-08）；保留 v4.0 历史结构
 
-> 产品范围由 [PRODUCT.md](../../PRODUCT.md) 承接[日用范围与放行决议](https://github.com/cosmos-arc/ditto/issues/729#issuecomment-6720456379)。历史任务关联见 [IA 裁定](https://github.com/cosmos-arc/ditto/issues/730)与[交互/视觉原型](https://github.com/cosmos-arc/ditto/issues/731)。
+> 产品范围由 [PRODUCT.md](../../PRODUCT.md) 承接日用范围与放行决议（`cosmos-arc/ditto#729`）。历史任务关联见 IA 裁定（`cosmos-arc/ditto#730`）与交互/视觉原型（`cosmos-arc/ditto#731`）。
 >
 > **2026-11-19 改版规划**：[全站信息架构与工作入口裁定](../../../../docs/evidence/734-local-handoff/local-tickets/local-053.md#2026-11-19-resolution)记录本轮已确认的一级导航和页面分工。二级结构和交互/视觉原型仍待试评。
 >
