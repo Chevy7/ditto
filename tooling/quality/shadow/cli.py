@@ -17,18 +17,17 @@ from tooling.quality.shadow.common import (
     utc_now_iso,
 )
 from tooling.quality.shadow.tach_shadow import run_tach_shadow
-from tooling.quality.shadow.tsgo_shadow import run_tsgo_shadow
 from tooling.quality.shadow.ty_shadow import run_ty_shadow
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m tooling.quality.shadow",
-        description="Run read-only shadow benchmarks for ty, tsgo (TS 7.0), and tach.",
+        description="Run read-only shadow benchmarks for ty and tach.",
     )
     parser.add_argument(
         "--track",
-        choices=("ty", "tach", "tsgo", "all"),
+        choices=("ty", "tach", "all"),
         default="all",
         help="Shadow evaluation track to run (default: all).",
     )
@@ -56,17 +55,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _run_track(track: str, *, output_dir: Path, include_probes: bool) -> TrackReport:
+def _run_track(track: str, *, include_probes: bool) -> TrackReport:
     if track == "ty":
         return run_ty_shadow(root=REPO_ROOT, include_fault_probes=include_probes)
     if track == "tach":
         return run_tach_shadow(root=REPO_ROOT, include_fault_probes=include_probes)
-    if track == "tsgo":
-        return run_tsgo_shadow(
-            root=REPO_ROOT,
-            cache_dir=output_dir,
-            include_fault_probes=include_probes,
-        )
     msg = f"Unsupported track: {track}"
     raise ValueError(msg)
 
@@ -98,11 +91,10 @@ def _error_report(track: str, exc: Exception) -> TrackReport:
 def _run_track_isolated(
     track: str,
     *,
-    output_dir: Path,
     include_probes: bool,
 ) -> TrackReport:
     try:
-        return _run_track(track, output_dir=output_dir, include_probes=include_probes)
+        return _run_track(track, include_probes=include_probes)
     except Exception as exc:
         return _error_report(track, exc)
 
@@ -120,12 +112,11 @@ def main(argv: list[str] | None = None) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     include_probes = not args.skip_fault_probes
 
-    tracks = ("ty", "tach", "tsgo") if args.track == "all" else (args.track,)
+    tracks = ("ty", "tach") if args.track == "all" else (args.track,)
     reports: list[TrackReport] = []
     for track in tracks:
         report = _run_track_isolated(
             track,
-            output_dir=output_dir,
             include_probes=include_probes,
         )
         reports.append(report)

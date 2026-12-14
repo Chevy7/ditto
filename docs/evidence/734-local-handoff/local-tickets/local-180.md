@@ -1,13 +1,13 @@
 # local-180 · Phase 5：2026 原生极速静态工具链（tsgo / ty / tach）与多架构容器跃迁
 
 - 本地 ID：`local-180`
-- 状态：进行中 — **Phase 5A（只读影子评测）已于 2026-12-11 合入 `main` 并启动 2 周观察窗口**；Phase 5B（正式切换与容器多架构）仍等待 `local-177` 瘦身收官后落地
+- 状态：进行中 — **Phase 5A（只读影子评测）已于 2026-12-11 合入 `main` 且满 16 次运行 / 14 个 `main` SHA**；Phase 5B 已批准启动（Batch 5B-1 实施中）
 - 标签：`ready-for-agent`
-- 负责人：Codex（Phase 5A 已落地）；Phase 5B 待认领
+- 负责人：Codex（Phase 5A 已落地）；Antigravity（Phase 5B-1 实施中）
 - 父票：[local-173](local-173.md)
 - 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [local-179](local-179.md) · [local-177](local-177.md)
 - Blocked by：[local-179](local-179.md), [local-177](local-177.md)（影子基准可于 `local-179` 后提前并行）
-- 创建：2026-12-11 · 更新：2026-12-11
+- 创建：2026-12-11 · 更新：2026-12-14
 - GitHub 同步：未同步；URL：无
 
 ## 目标与范围
@@ -45,3 +45,14 @@
   - **故障拦截力**：三条 Track 合成故障探针（`ty` 6 探针、`tsgo` 5 探针、`tach` 4 探针）连续 100% 检出，零 `tool_error`。
   - **诊断对等性**：`ty` 与 `basedpyright` 在 `packages/**/src` strict 与 `apps/backend/src`/`tooling/` 差异项逐条归类为可解释项（无静默漏报）；`tsgo` 与 `tsc -b` 四个 tsconfig 子项目 `--showConfig` 严格标志零降级且完成 `dependency-cruiser` 无 TS loader 解耦实测；`tach` 随 `local-177` 瘦身后全覆盖物理模块边界契约并允许 `check_architecture_smells.py` 收缩至 <300 行。
   - **性能加速**：全仓静态门目标压至 <5–8s，满足维护者依赖升级授权后再启动 Phase 5B 正式切换。
+
+## Phase 5B 实施进度
+
+### Batch 5B-1 · Web TypeScript 7.0（`tsgo`）正式切换与 SWC 解耦（2026-12-14）
+
+- **分支 / 基线**：`codex/local-180-batch-5b1-web-tsgo-cutover`（基于 `main@648f58771`）。
+- **核心落地**：
+  - 根与 `apps/web` 升级 `typescript==7.0.2`，根新增 `@typescript/typescript6==6.0.2` 并通过 `tooling/contracts/openapi-typescript-compat-loader.mjs` 隔离桥接 `openapi-typescript@7.13.0`；修正 `tooling/dev/bun-workspace.mjs` 支持 `bun.lock` npm alias 依赖校验。
+  - `apps/web` 升级 `dependency-cruiser==18.9.1` + `@swc/core==1.16.30`，通过 `apps/web/scripts/dependency-cruiser-swc-loader.mjs` 在 Bun isolated linker 下真正加载 SWC 解析器（`currentVersion=@swc/core@1.16.30`，零环境 issues，保留全部 `import type`/`export type` 边与 `--related` `setupFiles` 升级），并在 `tooling/quality/frontend_gates.mjs` 封堵内联 `import(...)` 类型查询绕过。
+  - 重写 `apps/web/scripts/tsconfig-project-coverage.test.ts` 改用 `tsc --showConfig` + 5 项严格语义合成探针；退役 `.github/workflows/toolchain-shadow.yml` 的 `web-shadow` 作业及 `tooling/quality/shadow/tsgo_shadow.py`。
+- **同机实测（macOS ARM64）**：`task web-type` 冷跑 `3.04s` / 热跑 `2.79s`；16 权威产品路由、Graphite G v2 令牌/对比度、Vite 构建包体预算（首屏 JS gzip `170.90 KiB / 300.00 KiB`、首屏 CSS gzip `21.85 KiB / 120.00 KiB`、25 动态入口）及 11 条全栈 Playwright `@axe-core` 旅程全绿。

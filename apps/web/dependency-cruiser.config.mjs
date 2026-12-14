@@ -163,7 +163,11 @@ export default {
 		},
 		includeOnly: "^src/",
 		moduleSystems: ["es6", "cjs"],
+		parser: "swc",
 		tsConfig: { fileName: "tsconfig.browser.json" },
-		tsPreCompilationDeps: true,
+		// SWC parses TypeScript AST pre-compilation natively; keeping
+		// tsPreCompilationDeps: true emits missing-tsc-transpiler and would let
+		// tsc preempt parser: "swc" on future TypeScript 7.1+ releases.
+		tsPreCompilationDeps: false,
 	},
 };

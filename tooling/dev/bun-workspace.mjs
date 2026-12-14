@@ -46,7 +46,7 @@ export function checkWorkspace(root) {
 		if (!supportsPlatform(entry[2] ?? {})) return;
 		const path = installedPackage(directory, name, root);
 		const installed = JSON.parse(readFileSync(path, "utf8"));
-		if (entry[0] !== `${name}@${installed.version}`) {
+		if (entry[0] !== `${installed.name ?? name}@${installed.version}`) {
 			throw new Error(`Installed ${name} differs from bun.lock; run the explicit bootstrap`);
 		}
 		if (visited.has(path)) return;

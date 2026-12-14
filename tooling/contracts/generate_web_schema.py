@@ -25,6 +25,12 @@ _DEFAULT_RESPONSE_OUTPUT = (
 )
 _GENERATOR_PACKAGE = _REPO_ROOT / "node_modules/openapi-typescript/package.json"
 _GENERATOR_CLI = _REPO_ROOT / "node_modules/openapi-typescript/bin/cli.js"
+_TS6_COMPAT_LOADER = (
+    _REPO_ROOT / "tooling/contracts/openapi-typescript-compat-loader.mjs"
+)
+_TS6_COMPAT_ENTRY = (
+    _REPO_ROOT / "node_modules/@typescript/typescript6/lib/typescript.js"
+)
 EXPECTED_GENERATOR_VERSION = "7.13.0"
 OPERATION_CONTRACT_GENERATOR_VERSION = "4"
 _HTTP_METHODS = frozenset(
@@ -906,13 +912,31 @@ def local_generator() -> tuple[str, Generator]:
             "openapi-typescript version mismatch: "
             + f"expected {EXPECTED_GENERATOR_VERSION}, found {version!r}"
         )
+    if not _TS6_COMPAT_LOADER.is_file() or not _TS6_COMPAT_ENTRY.is_file():
+        raise CodegenError(
+            "".join(
+                (
+                    "@typescript/typescript6 compatibility bridge is missing locally. ",
+                    "Run the repository's frozen/offline bootstrap; this pipeline ",
+                    "never invokes bunx or downloads tools.",
+                )
+            )
+        )
     node = node_executable(_REPO_ROOT)
 
     def run(source: Path, output: Path) -> None:
         environment = os.environ.copy()
         environment.update({"CI": "1", "NO_COLOR": "1"})
         subprocess.run(  # noqa: S603 -- exact Node and local pinned CLI paths
-            [node, str(_GENERATOR_CLI), str(source), "--output", str(output)],
+            [
+                node,
+                "--import",
+                _TS6_COMPAT_LOADER.as_uri(),
+                str(_GENERATOR_CLI),
+                str(source),
+                "--output",
+                str(output),
+            ],
             # Keep openapi-typescript from auto-discovering the lint-only
             # multi-API Redocly config. The absolute schema is the sole input.
             cwd=output.parent,

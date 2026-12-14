@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { readdir, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 
 import { findRawColorPrimitives, isCanonicalTokenFile } from "./frontend_color_policy.mjs";
@@ -8,6 +9,8 @@ import { findRawColorPrimitives, isCanonicalTokenFile } from "./frontend_color_p
 const REPOSITORY_ROOT = path.resolve(import.meta.dir, "../..");
 const WEB_ROOT = path.join(REPOSITORY_ROOT, "apps/web");
 const SOURCE_EXTENSIONS = new Set([".css", ".js", ".jsx", ".ts", ".tsx"]);
+const TS_EXTENSIONS = new Set([".ts", ".tsx"]);
+const { parseSync: parseSwcSync } = createRequire(path.join(WEB_ROOT, "package.json"))("@swc/core");
 const TEST_MODULE = /\.(?:test|spec)\.(?:js|jsx|ts|tsx)$/u;
 const SUPPRESSION = /@ts-ignore|@ts-expect-error/u;
 const VITE_BASE_URL = /\bVITE_API_BASE_URL\b/u;
@@ -35,6 +38,31 @@ const COLOR_MATH_ZONE = /^src\/lib\/oklch\.ts$/u;
 // are flagged while globalThis["crypto"] is not.
 const QUALIFIED_NETWORK_ACCESS = /\b(?:window|globalThis|self)\??\.(?:fetch|EventSource|XMLHttpRequest|WebSocket)\b/u;
 const COMPUTED_NETWORK_ACCESS = /\b(?:window|globalThis|self|navigator)\??\.?\[\s*([^\]]*)\]/gu;
+
+/**
+ * dependency-cruiser's SWC visitor ignores TsImportType (`import("...").Foo` and
+ * `typeof import("...")`), so walk the @swc/core AST directly to reject inline
+ * import-type queries in production TypeScript without false positives on
+ * runtime dynamic `import(...)` expressions.
+ */
+function hasTsImportType(source, extension) {
+	if (!TS_EXTENSIONS.has(extension) || !source.includes("import")) return false;
+	const ast = parseSwcSync(source, { syntax: "typescript", tsx: extension === ".tsx" });
+	const stack = [ast];
+	while (stack.length > 0) {
+		const node = stack.pop();
+		if (!node || typeof node !== "object") continue;
+		if (Array.isArray(node)) {
+			for (const item of node) stack.push(item);
+			continue;
+		}
+		if (node.type === "TsImportType") return true;
+		for (const value of Object.values(node)) {
+			if (value && typeof value === "object") stack.push(value);
+		}
+	}
+	return false;
+}
 
 function stripComments(text) {
 	return text.replace(CODE_TOKEN, (token) => (token.startsWith("/") ? "" : token));
@@ -92,6 +120,14 @@ export async function runFrontendGates(webRoot = WEB_ROOT) {
 		if (TEST_MODULE.test(file)) continue;
 		if (SUPPRESSION.test(text)) {
 			errors.push(`${location}: TypeScript suppression is forbidden`);
+		}
+		try {
+			if (hasTsImportType(text, path.extname(file))) {
+				errors.push(`${location}: inline import() type queries are forbidden; use top-level import type`);
+			}
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			errors.push(`${location}: failed to parse TypeScript AST for inline import() check: ${detail}`);
 		}
 		if (isCanonicalTokenFile(relativeWebPath) || COLOR_MATH_ZONE.test(relativeWebPath)) continue;
 		for (const finding of findRawColorPrimitives(text, relativeWebPath)) {

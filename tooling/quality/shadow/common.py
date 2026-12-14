@@ -34,7 +34,6 @@ class ToolPin:
     version: str
     binary: str
     runner: str
-    registry: str | None = None
 
 
 @dataclass(frozen=True)
@@ -138,7 +137,6 @@ def load_pins(pins_path: Path = PINS_PATH) -> dict[str, ToolPin]:
             version=version,
             binary=str(entry["binary"]),
             runner=str(entry["runner"]),
-            registry=str(entry["registry"]) if entry.get("registry") else None,
         )
     return pins
 

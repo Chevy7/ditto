@@ -48,6 +48,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.12",
+    "@swc/core": "1.16.30",
     "@tailwindcss/vite": "^4.2.2",
     "@tanstack/router-generator": "1.169.0",
     "@tanstack/router-plugin": "1.169.0",
@@ -61,13 +62,13 @@
     "@vitest/coverage-v8": "4.1.12",
     "ajv": "^8.18.0",
     "culori": "^4.0.2",
-    "dependency-cruiser": "18.2.0",
+    "dependency-cruiser": "18.9.1",
     "jsdom": "^29.0.1",
     "msw": "^2.12.14",
     "playwright": "1.62.1",
     "style-dictionary": "^5.4.0",
     "tailwindcss": "^4.2.2",
-    "typescript": "~6.0.2",
+    "typescript": "7.0.2",
     "vite": "^8.3.4",
     "vitest": "4.1.12"
   },

@@ -12,14 +12,13 @@ on:
   workflow_dispatch:
     inputs:
       track:
-        description: Shadow evaluation track (all, ty, tach, or tsgo)
+        description: Shadow evaluation track (all, ty, or tach)
         type: choice
         default: all
         options:
           - all
           - ty
           - tach
-          - tsgo
       include_fault_probes:
         description: Run synthetic fault-injection parity probes
         type: boolean
@@ -98,48 +97,5 @@ jobs:
             .cache/toolchain-shadow/shadow-summary-ty.md
             .cache/toolchain-shadow/shadow-report-tach.json
             .cache/toolchain-shadow/shadow-summary-tach.md
-          if-no-files-found: ignore
-          retention-days: 30
-
-  web-shadow:
-    name: Web Shadow (TypeScript 7.0 / tsgo)
-    if: >-
-      github.event_name != 'workflow_dispatch' ||
-      inputs.track == 'all' ||
-      inputs.track == 'tsgo'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-      - uses: ./.github/actions/setup-toolchain
-        with:
-          workspace: web
-      - name: Run TypeScript 7.0 (tsgo) shadow benchmark
-        continue-on-error: true
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INCLUDE_FAULT_PROBES: ${{ inputs.include_fault_probes }}
-        shell: bash
-        run: |
-          args=(
-            --track tsgo
-            --output-dir .cache/toolchain-shadow
-            --github-summary
-            --strict
-          )
-          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${INCLUDE_FAULT_PROBES}" == "false" ]]; then
-            args+=(--skip-fault-probes)
-          fi
-          python3 -m tooling.quality.shadow "${args[@]}"
-      - name: Upload Web shadow benchmark reports
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: toolchain-shadow-web-${{ github.run_id }}
-          path: |
-            .cache/toolchain-shadow/shadow-report-tsgo.json
-            .cache/toolchain-shadow/shadow-summary-tsgo.md
           if-no-files-found: ignore
           retention-days: 30
