@@ -15,6 +15,7 @@ from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
+from ditto_application.queries._lake_v2_helpers import shift_date_clamped
 
 __all__ = [
     "PublishedValuation",
@@ -170,8 +171,12 @@ class PublishedValuation:
         self.trading_days = set(
             cal.filter(pl.col("is_open") == 1)["trade_date"].to_list()
         )
-        prior_days = self._lake_market.open_trading_dates(
-            start - timedelta(days=31), start - timedelta(days=1)
+        prior_days = (
+            self._lake_market.open_trading_dates(
+                shift_date_clamped(start, -31), start - timedelta(days=1)
+            )
+            if start > date.min
+            else ()
         )
         return prior_days[-1] if prior_days else start
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from typing import Final, Literal
 
 import polars as pl
@@ -25,6 +25,7 @@ from ditto_application.queries._lake_v2_helpers import (
     resolve_default_clock,
     resolve_lagged_etf_premium,
     safe_float,
+    shift_date_clamped,
 )
 
 __all__ = [
@@ -593,8 +594,8 @@ class InstrumentRiskProfileQueryService:
         )
         if df.is_empty():
             return ()
-        win_start = clock.as_of_date - timedelta(days=window_days)
-        win_end = clock.as_of_date + timedelta(days=window_days)
+        win_start = shift_date_clamped(clock.as_of_date, -window_days)
+        win_end = shift_date_clamped(clock.as_of_date, window_days)
         filtered = df.filter(
             ((pl.col("float_date") >= win_start) & (pl.col("float_date") <= win_end))
             | (pl.col("ann_date") >= win_start)
@@ -624,7 +625,7 @@ class InstrumentRiskProfileQueryService:
         clock: QueryClock,
         window_days: int,
     ) -> tuple[HolderTradeEventView, ...]:
-        win_start = clock.as_of_date - timedelta(days=window_days)
+        win_start = shift_date_clamped(clock.as_of_date, -window_days)
         df = self._lake.query(
             "smart_holder_trade",
             clock=clock,
@@ -664,7 +665,7 @@ class InstrumentRiskProfileQueryService:
         clock: QueryClock,
         window_days: int,
     ) -> tuple[RepurchaseEventView, ...]:
-        win_start = clock.as_of_date - timedelta(days=window_days)
+        win_start = shift_date_clamped(clock.as_of_date, -window_days)
         df = self._lake.query(
             "smart_repurchase",
             clock=clock,
@@ -699,7 +700,7 @@ class InstrumentRiskProfileQueryService:
         clock: QueryClock,
         window_days: int,
     ) -> tuple[EarningsEventView, ...]:
-        win_start = clock.as_of_date - timedelta(days=window_days)
+        win_start = shift_date_clamped(clock.as_of_date, -window_days)
         df = self._lake.query(
             "equity_earnings_events",
             clock=clock,

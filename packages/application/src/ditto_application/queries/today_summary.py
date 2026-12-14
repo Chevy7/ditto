@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from typing import Final, Protocol, cast
 
@@ -39,6 +39,7 @@ from ditto_application.queries._lake_v2_helpers import (
     query_recent_with_fallback,
     resolve_default_clock,
     safe_float,
+    shift_date_clamped,
 )
 
 __all__ = [
@@ -612,7 +613,7 @@ class TodaySummaryQueryService:
             return prices_by_date
         min_d = min(target_dates)
         max_d = max(target_dates)
-        recent_start = min_d - timedelta(days=_PRICE_CARRY_FORWARD_LOOKBACK_DAYS)
+        recent_start = shift_date_clamped(min_d, -_PRICE_CARRY_FORWARD_LOOKBACK_DAYS)
         closes_by_id: dict[int, dict[date, float]] = {}
 
         for dataset_key in ("equity_daily", "etf_daily"):
@@ -863,8 +864,8 @@ class TodaySummaryQueryService:
         ordered_ids: Sequence[int],
     ) -> dict[int, set[str]]:
         flags_by_id: dict[int, set[str]] = {iid: set() for iid in ordered_ids}
-        window_start = clock.as_of_date - timedelta(days=_WATCHLIST_MINEFIELD_DAYS)
-        window_end = clock.as_of_date + timedelta(days=_WATCHLIST_MINEFIELD_DAYS)
+        window_start = shift_date_clamped(clock.as_of_date, -_WATCHLIST_MINEFIELD_DAYS)
+        window_end = shift_date_clamped(clock.as_of_date, _WATCHLIST_MINEFIELD_DAYS)
 
         float_df = self._lake.query(
             "smart_share_float",

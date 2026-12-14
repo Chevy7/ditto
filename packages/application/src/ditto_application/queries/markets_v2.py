@@ -6,7 +6,7 @@ import math
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from typing import Final, Literal
 
 import polars as pl
@@ -30,6 +30,7 @@ from ditto_application.queries._lake_v2_helpers import (
     resolve_latest_watermark_clock,
     safe_float,
     safe_int,
+    shift_date_clamped,
     subtract_years,
 )
 
@@ -1790,9 +1791,14 @@ class MarketsV2QueryService:
             row.instrument_id: row for row in master_etfs
         }
 
+        prior_year_dec15 = (
+            date(resolved_clock.as_of_date.year - 1, 12, 15)
+            if resolved_clock.as_of_date.year > date.min.year
+            else date.min
+        )
         history_start = min(
-            date(resolved_clock.as_of_date.year - 1, 12, 15),
-            resolved_clock.as_of_date - timedelta(days=_ETF_HISTORY_LOOKBACK_DAYS),
+            prior_year_dec15,
+            shift_date_clamped(resolved_clock.as_of_date, -_ETF_HISTORY_LOOKBACK_DAYS),
         )
         etf_df = self._lake.query(
             "etf_daily",

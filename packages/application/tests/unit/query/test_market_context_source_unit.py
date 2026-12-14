@@ -206,3 +206,57 @@ def test_market_context_source_wraps_lake_io_failure() -> None:
         PublishedMarketContextSource(lake_market).load(
             _pit_context(datetime(2026, 8, 31, 8, 0, tzinfo=UTC))
         )
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_market_context_source_clamps_extreme_early_cutoff_without_future_leakage(
+    tmp_path: Path,
+) -> None:
+    fx = build_lake_fixture(tmp_path)
+    seed_weekday_calendar(fx.store, date(2026, 8, 1), date(2026, 9, 5))
+    # Future sentinel bars after the early cutoff must not leak when start clamps.
+    write_equity_bars(
+        fx.writer,
+        pl.DataFrame(
+            {
+                "instrument_id": [1001],
+                "trade_date": [date(2026, 8, 31)],
+                "close": [10.8],
+                "pre_close": [10.0],
+            }
+        ),
+    )
+    write_index_bars(
+        fx.writer,
+        pl.DataFrame(
+            {
+                "index_code": ["000300.SH"],
+                "market": ["CN"],
+                "trade_date": [date(2026, 8, 31)],
+                "close": [4000.0],
+            }
+        ),
+    )
+
+    early_cutoff = datetime(1, 2, 24, 0, 0, tzinfo=UTC)
+    context = PITQueryContext(
+        as_of=datetime(340, 4, 7, 2, 9, 34, tzinfo=UTC),
+        knowledge_cutoff=datetime(186, 1, 1, 0, 0, tzinfo=UTC),
+        publication_cutoff=early_cutoff,
+        source_snapshots=(
+            DatasetSnapshot(
+                dataset_id="equity_daily",
+                dataset_version="lake-v2",
+                source_snapshot_ids=("lake-v2:equity_daily:gen-1",),
+                created_at=early_cutoff,
+            ),
+        ),
+    )
+
+    facts = PublishedMarketContextSource(fx.lake_market).load(context)
+
+    assert facts.metrics == ()
+    assert facts.regime_input.advancing_count is None
+    assert facts.regime_input.benchmark_return_20d is None
+    assert facts.regime_input.publication_cutoff == early_cutoff
