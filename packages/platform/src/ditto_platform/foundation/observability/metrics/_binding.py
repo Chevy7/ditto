@@ -6,13 +6,9 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from opentelemetry import metrics
-from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.metrics import Histogram
 from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import (
-    InMemoryMetricReader,
-    PeriodicExportingMetricReader,
-)
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
 from opentelemetry.sdk.resources import Resource
 
@@ -222,27 +218,7 @@ def configure_metrics(config: ObservabilityConfig) -> metrics.Meter:
         Metrics.setup(meter)
         return meter
 
-    if effective.metrics_exporter == "none":
-        provider = MeterProvider(resource=resource, views=duration_histogram_views)
-        metrics.set_meter_provider(provider)
-        meter = metrics.get_meter(config.service_name)
-        _MetricsRegistry.set_meter(meter)
-        Metrics.setup(meter)
-        return meter
-
-    otlp_exporter = OTLPMetricExporter(
-        endpoint=effective.vm_endpoint,
-        timeout=30,
-    )
-    period_exporter = PeriodicExportingMetricReader(
-        otlp_exporter,
-        export_interval_millis=config.metrics_export_interval_ms,
-    )
-    provider = MeterProvider(
-        metric_readers=[period_exporter],
-        resource=resource,
-        views=duration_histogram_views,
-    )
+    provider = MeterProvider(resource=resource, views=duration_histogram_views)
     metrics.set_meter_provider(provider)
     meter = metrics.get_meter(config.service_name)
     _MetricsRegistry.set_meter(meter)

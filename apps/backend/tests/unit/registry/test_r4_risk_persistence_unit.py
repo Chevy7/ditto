@@ -23,9 +23,11 @@ from ditto_application.processes.risk.projection_types import (
     TailRiskSection,
 )
 from ditto_apps.registry.infra.risk_persistence import (
+    RiskPersistenceProvider,
     SQLiteRiskPersistence,
     initialize_r4_risk_schema,
 )
+from ditto_platform.foundation import SQLitePool
 from ditto_risk.continuous_gate import RiskStateSnapshot
 
 
@@ -203,3 +205,27 @@ def test_adapter_closes_factory_owned_connections(database: Path) -> None:
 
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         opened[-1].execute("SELECT 1")
+
+
+def test_risk_persistence_provider_uses_sqlite_pool_with_standard_pragmas(
+    database: Path,
+) -> None:
+    pool = SQLitePool(str(database))
+    try:
+        reader = RiskPersistenceProvider().daily_decision_v3_projection_reader(pool)
+        assert isinstance(reader, SQLiteRiskPersistence)
+        assert (
+            reader.get_latest(
+                strategy_id="missing",
+                trade_date=None,
+                account_id=None,
+                sleeve_id=None,
+            )
+            is None
+        )
+        conn = pool.get_connection()
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+        assert str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
+    finally:
+        pool.close_all()

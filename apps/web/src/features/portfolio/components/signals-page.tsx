@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
 	computeLocalPreTrade1R,
 	DittoTable,
@@ -294,7 +294,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 		},
 	});
 
-	const openFillDraftFromRow = (row: TodaySignalRowResponse, prefill?: PreTrade1RApplyPayload) => {
+	const openFillDraftFromRow = useCallback((row: TodaySignalRowResponse, prefill?: PreTrade1RApplyPayload) => {
 		setVetoDraft(null);
 		const refPrice = row.reference_price > 0 ? row.reference_price : 10;
 		const defaultStop = Number((refPrice * 0.92).toFixed(2));
@@ -342,7 +342,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			tags: [],
 			note: "",
 		});
-	};
+	}, []);
 
 	const columns = useMemo<readonly DittoTableColumn<TodaySignalRowResponse>[]>(
 		() => [
@@ -476,7 +476,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				),
 			},
 		],
-		[],
+		[openFillDraftFromRow],
 	);
 
 	const quickChartTarget = selectedSignal

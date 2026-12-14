@@ -15,7 +15,6 @@ dependencies = [
     "jinja2",
     "loguru",
     "opentelemetry-api",
-    "opentelemetry-exporter-otlp-proto-http",
     "opentelemetry-sdk",
     "orjson",
     "polars",

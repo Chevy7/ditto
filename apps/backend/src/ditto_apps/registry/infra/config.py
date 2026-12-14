@@ -70,7 +70,7 @@ def load_data_store_settings(
     values["data_root"] = paths.state_root
     if override := os.getenv("SQLITE_PATH"):
         values["sqlite_path"] = override
-    if override := os.getenv("LOG_DIR"):
+    if override := os.getenv("DITTO_LOG_DIR") or os.getenv("LOG_DIR"):
         values["logs_path_override"] = override
 
     return _DataStoreSettings.model_validate(values)
@@ -105,9 +105,10 @@ def data_root_init_directories_from_data_store(
 
 
 _RUNTIME_SECRET_REFS = (
-    ("tushare", "token"),
-    ("fred", "api_key"),
-    ("notification", "email_password"),
+    ("TUSHARE_TOKEN", "tushare", "token"),
+    ("FRED_API_KEY", "fred", "api_key"),
+    ("FUYAO_API_KEY", "fuyao", "api_key"),
+    ("EMAIL_PASSWORD", "notification", "email_password"),
 )
 _PRELOADED_KEYRING_SECRETS: dict[tuple[str, str], str] = {}
 
@@ -189,7 +190,9 @@ def resolve_runtime_secret(env_var: str, service: str, key: str) -> str | None:
 
 def preload_runtime_secrets() -> None:
     """Resolve server secrets before Granian forks its worker processes."""
-    for service, key in _RUNTIME_SECRET_REFS:
+    for env_var, service, key in _RUNTIME_SECRET_REFS:
+        if os.getenv(env_var):
+            continue
         if secret := _read_keyring_secret(service, key):
             _PRELOADED_KEYRING_SECRETS[(service, key)] = secret
 

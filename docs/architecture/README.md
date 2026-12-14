@@ -5,9 +5,9 @@
 ## 当前架构与放置
 
 [Agent 快速参考](agent-context-pack.md) 是当前依赖方向、包归属和放置规则的单一阅读入口；
-[`.importlinter`](../../.importlinter) 与各包 AGENTS 是机器边界和局部约束来源。
+[`tach.toml`](../../tach.toml) 与各包 AGENTS 是机器边界和局部约束来源。
 Python 共 12 个 distribution，Web 独立构建。
-能力包是并列平面，不能把 import-linter 的技术排序理解为业务依赖链。
+能力包是并列平面，不能把依赖声明顺序理解为业务依赖链。
 
 新增概念或调整抽象时使用[边界与抽象标准](boundaries-and-abstraction-standards.md)。
 命令和按风险验证见[测试指南](../engineering/testing.md)，JSON 例外与跨栈不变量见

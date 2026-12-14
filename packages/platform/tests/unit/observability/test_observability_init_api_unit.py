@@ -176,7 +176,6 @@ class TestInitFunction:
             service_name="custom_service",
             log_level="DEBUG",
             log_dir="custom_logs",
-            vm_endpoint="http://custom:8428/api/v1/metrics",
             pytest_running=True,
             assertions_enabled=False,
             verbose_logging=False,

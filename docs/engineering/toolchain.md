@@ -8,7 +8,7 @@ Task 是根任务图；uv 管理 12 个 Python workspace 包；Bun 保留 Web �
 
 ```bash
 task bootstrap                 # uv locked sync、Bun frozen install、oasdiff 准备
-task browser-install           # 已安装 Playwright 的 Chromium 资产
+task browser-install           # 已安装 Playwright 的 Chromium 与 WebKit 资产
 task dev
 task check
 task type -- --tests

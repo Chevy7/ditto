@@ -288,3 +288,32 @@ class TestSQLitePool:
             ["u_valid"],
         ).fetchall()
         assert rows[0]["count"] == 1
+
+
+def test_runtime_provider_closes_all_worker_thread_connections(tmp_path: Path) -> None:
+    """RuntimeProvider teardown must invoke pool.close_all() across worker threads."""
+    import threading
+
+    from ditto_data.config.data_store import DataStoreSettings
+    from ditto_data.di.runtime import RuntimeProvider
+
+    settings = DataStoreSettings(data_root=tmp_path)
+    provider = RuntimeProvider()
+    gen = provider.sqlite_pool(settings)
+    pool = next(gen)
+    worker_conns: list[sqlite3.Connection] = []
+
+    def _open_in_worker() -> None:
+        worker_conns.append(pool.get_connection())
+
+    thread = threading.Thread(target=_open_in_worker)
+    thread.start()
+    thread.join(timeout=5.0)
+    assert len(worker_conns) == 1
+
+    # Exhaust provider generator to run teardown.
+    with pytest.raises(StopIteration):
+        next(gen)
+
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        worker_conns[0].execute("SELECT 1")

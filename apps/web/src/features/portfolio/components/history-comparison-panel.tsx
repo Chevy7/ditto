@@ -241,13 +241,14 @@ function buildComparisonCsv(
 	return `${lines.join("\n")}\n`;
 }
 
-async function exportChartPng(
-	svg: SVGSVGElement,
-	comparison: HistoryComparison,
-	run: HistoryComparisonRun,
-	benchmarkRun: HistoryComparisonBenchmarkRun | null,
-	kinds: readonly ComparisonLegKind[],
-): Promise<void> {
+async function exportChartPng(options: {
+	readonly svg: SVGSVGElement;
+	readonly comparison: HistoryComparison;
+	readonly run: HistoryComparisonRun;
+	readonly benchmarkRun: HistoryComparisonBenchmarkRun | null;
+	readonly kinds: readonly ComparisonLegKind[];
+}): Promise<void> {
+	const { svg, comparison, run, benchmarkRun, kinds } = options;
 	const canvas = document.createElement("canvas");
 	const context = canvas.getContext("2d");
 	if (context === null) {
@@ -997,11 +998,15 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 											setExportError("图表尚未渲染，无法导出 PNG");
 											return;
 										}
-										void exportChartPng(svg, comparison, selectedRun, selectedBenchmarkRun, presentKinds).catch(
-											(error: unknown) => {
-												setExportError(String(error));
-											},
-										);
+										void exportChartPng({
+											svg,
+											comparison,
+											run: selectedRun,
+											benchmarkRun: selectedBenchmarkRun,
+											kinds: presentKinds,
+										}).catch((error: unknown) => {
+											setExportError(String(error));
+										});
 									}}
 								>
 									导出 PNG

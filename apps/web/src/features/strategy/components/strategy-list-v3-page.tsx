@@ -217,7 +217,7 @@ export function StrategyListV3Page() {
 				),
 			},
 		],
-		[cloneMutation],
+		[cloneMutation, togglePaperFollowMutation],
 	);
 
 	return (

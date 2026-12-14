@@ -11,5 +11,5 @@
 
 历史 plans/review/designs 归档已集中迁至根 [docs/archive/web/](../../../docs/archive/web/)，
 只提供其记录时的背景。
-任务规格与进度以 [GitHub Issues](https://github.com/cosmos-arc/ditto/issues) 为准；
+任务规格与进度以 [GitHub Issues](https://github.com/Chevy7/ditto/issues) 为准；
 跨项目规范从[仓库文档入口](../../../docs/README.md)进入。

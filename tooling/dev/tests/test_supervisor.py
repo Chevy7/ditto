@@ -496,26 +496,26 @@ os.read(read_fd, 1)
 os.close(read_fd)
 print(child.pid, flush=True)
 """
-    leader = subprocess.Popen(
+    with subprocess.Popen(
         [sys.executable, "-c", leader_code, child_code],
         start_new_session=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-    )
-    assert leader.stdout is not None
-    child_pid = int(leader.stdout.readline().strip())
-    leader.wait(timeout=5)
-    monkeypatch.setattr(supervisor, "_PROCESS_GROUP_GRACE_SECONDS", 0.1)
-    monkeypatch.setattr(supervisor, "_PROCESS_GROUP_KILL_WAIT_SECONDS", 1.0)
+    ) as leader:
+        assert leader.stdout is not None
+        child_pid = int(leader.stdout.readline().strip())
+        leader.wait(timeout=5)
+        monkeypatch.setattr(supervisor, "_PROCESS_GROUP_GRACE_SECONDS", 0.1)
+        monkeypatch.setattr(supervisor, "_PROCESS_GROUP_KILL_WAIT_SECONDS", 1.0)
 
-    try:
-        supervisor.terminate_managed(leader)
-        deadline = time.monotonic() + 1
-        while _pid_exists(child_pid) and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert not _pid_exists(child_pid)
-    finally:
         try:
-            supervisor.os.killpg(leader.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+            supervisor.terminate_managed(leader)
+            deadline = time.monotonic() + 1
+            while _pid_exists(child_pid) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not _pid_exists(child_pid)
+        finally:
+            try:
+                supervisor.os.killpg(leader.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass

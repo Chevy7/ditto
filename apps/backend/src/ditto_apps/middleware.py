@@ -312,7 +312,7 @@ def _map_data_error_status(exc: DataError) -> int:
     """将 DataError 子类映射为 HTTP 状态码."""
     if isinstance(exc, IdentifierError):
         return status.HTTP_400_BAD_REQUEST
-    return status.HTTP_422_UNPROCESSABLE_ENTITY
+    return status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
 async def data_error_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -442,7 +442,7 @@ async def validation_exception_handler(
 
     return create_error_response(
         ErrorResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             error="VALIDATION_ERROR",
             detail="Invalid request parameters",
             request_id=request_id,

@@ -43,7 +43,6 @@ _SourceHealthSummaryRoute = Callable[
     ...,
     Awaitable[APIResponse[CatalogSourceHealthSummaryReportResponse]],
 ]
-pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture(autouse=True)
@@ -167,6 +166,7 @@ async def _call_source_health_summary_report(
     )
 
 
+@pytest.mark.asyncio
 class TestListCatalogAssets:
     async def test_returns_catalog_assets_with_freshness_and_schema(self) -> None:
         facade = MagicMock(spec=CatalogQueryFacade)
@@ -197,6 +197,7 @@ class TestListCatalogAssets:
 
 
 class TestGetCatalogAsset:
+    @pytest.mark.asyncio
     async def test_returns_exact_catalog_asset(self) -> None:
         facade = MagicMock(spec=CatalogQueryFacade)
         facade.get_asset.return_value = _asset()
@@ -228,6 +229,7 @@ class TestGetCatalogAsset:
         assert isinstance(params["dataset_id"].default, Query)
         assert params["dataset_id"].default.is_required()
 
+    @pytest.mark.asyncio
     async def test_raises_not_found_for_missing_asset(self) -> None:
         facade = MagicMock(spec=CatalogQueryFacade)
         facade.get_asset.return_value = None
@@ -241,6 +243,7 @@ class TestGetCatalogAsset:
             )
 
 
+@pytest.mark.asyncio
 class TestGetCatalogSourceHealthReport:
     async def test_returns_source_selection_health_report(self) -> None:
         facade = MagicMock(spec=CatalogQueryFacade)
@@ -321,6 +324,7 @@ class TestGetCatalogSourceHealthReport:
         )
 
 
+@pytest.mark.asyncio
 class TestGetCatalogSourceHealthSummaryReport:
     async def test_returns_aggregated_source_health_report(self) -> None:
         facade = MagicMock(spec=CatalogQueryFacade)

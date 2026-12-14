@@ -59,7 +59,6 @@ src/
 ├── features/        # feature public API、adapter、view 与局部状态
 ├── routes/          # TanStack Router composition
 ├── components/      # 共享 UI/data-viz primitives
-├── stores/          # 不反向依赖 feature 的全局状态
 └── styles/          # OKLCH design tokens、主题和字体
 scripts/             # 受独立 tooling tsconfig 管理的生成/质量叶子工具
 public/              # runtime config 模板与静态资源

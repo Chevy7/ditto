@@ -36,6 +36,7 @@ import tomllib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 _OWNER_PREFIXES = ("packages/", "apps/backend/")
 _BACKEND = "apps/backend"
@@ -54,6 +55,8 @@ class WorkspaceGraph:
 @dataclass(frozen=True)
 class TestUsageFacts:
     """Which owners' tests import which owners' production modules."""
+
+    __test__: ClassVar[bool] = False
 
     # test owner -> production owners its tests import (cross-package only)
     used_by_tests: dict[str, frozenset[str]] = field(hash=False)

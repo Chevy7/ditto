@@ -3,7 +3,7 @@
  * 将 v2 设计规范中的所有 HEX 值转换为 OKLCH 格式
  * 用法: bun scripts/convert-hex-to-oklch.mts
  */
-import { oklch, parse, formatCss } from "culori";
+import { formatCss, oklch, parse } from "culori";
 
 function hexToOklch(hex: string): string {
 	const color = parse(hex);

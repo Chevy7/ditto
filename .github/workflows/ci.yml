@@ -204,7 +204,8 @@ jobs:
             --junit-glob 'build/test-shards/junit-*.xml' \
             --markers build/marker-dump/markers.json \
             --pit-marker \
-            --path apps/backend/tests/contract/test_openapi_conformance.py
+            --path apps/backend/tests/contract/test_openapi_conformance.py \
+            --path apps/backend/tests/contract/test_validation_error_compatibility.py
       - name: Golden snapshot baseline
         run: task test -- --snapshot
       - name: Upload coverage evidence

@@ -695,13 +695,14 @@ function snapshotOperationParams(
 	return params;
 }
 
-function sanitizedRequestInit(
-	init: Readonly<Record<string, unknown>> | undefined,
-	parseAs: "text" | "stream",
-	method: HttpMethod,
-	path: string,
-	baseFetcher: (request: Request) => Promise<Response>,
-): Readonly<Record<string, unknown>> {
+function sanitizedRequestInit(options: {
+	readonly init: Readonly<Record<string, unknown>> | undefined;
+	readonly parseAs: "text" | "stream";
+	readonly method: HttpMethod;
+	readonly path: string;
+	readonly baseFetcher: (request: Request) => Promise<Response>;
+}): Readonly<Record<string, unknown>> {
+	const { init, parseAs, method, path, baseFetcher } = options;
 	const sanitized: Record<string, unknown> = {
 		headers: { Accept: parseAs === "stream" ? "text/event-stream" : "application/json" },
 		parseAs,
@@ -755,7 +756,7 @@ function typedMethod<Method extends HttpMethod>(
 ): TypedMethod<Method> | TypedPayloadMethod<Method> {
 	const invoke = async (path: string, init?: Readonly<Record<string, unknown>>): Promise<unknown> =>
 		unwrap(
-			await request(method, path, sanitizedRequestInit(init, "text", method, path, baseFetcher)),
+			await request(method, path, sanitizedRequestInit({ init, parseAs: "text", method, path, baseFetcher })),
 			unwrapEnvelope,
 			method,
 			path,
@@ -768,7 +769,11 @@ function eventStreamMethod(
 	baseFetcher: (request: Request) => Promise<Response>,
 ): EventStreamRequest {
 	const invoke = async (path: string, init?: Readonly<Record<string, unknown>>): Promise<Response> => {
-		const result = await request("get", path, sanitizedRequestInit(init, "stream", "get", path, baseFetcher));
+		const result = await request(
+			"get",
+			path,
+			sanitizedRequestInit({ init, parseAs: "stream", method: "get", path, baseFetcher }),
+		);
 		const declaredMediaTypes = responseContract(result, "get", path);
 		validateResponseMediaType(result, "get", path, declaredMediaTypes);
 		if (result.response.ok && !declaredMediaTypes.includes("text/event-stream")) {

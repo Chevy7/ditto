@@ -84,7 +84,6 @@ class ObservabilityProvider(Provider):
             tracing_sample_rate=obs.tracing_sample_rate,
             metrics_enabled=obs.metrics_enabled,
             metrics_exporter=obs.metrics_exporter,
-            vm_endpoint=obs.vm_endpoint,
             # 使用注入的 runtime_flags，替代重复计算
             pytest_running=runtime_flags.pytest_running,
             assertions_enabled=runtime_flags.assertions_enabled,

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
-from contextlib import closing
 from importlib.resources import files
 from pathlib import Path
 
@@ -55,8 +53,10 @@ class MetadataDbInitProvider:
             schema_path = Path(str(schema_traversable))
 
             pool = SQLitePool(str(db_path), schema_path=schema_path)
-            pool.init_schema()
-            pool.close()
+            try:
+                pool.init_schema()
+            finally:
+                pool.close_all()
 
             logger.info(
                 "Metadata database initialized",
@@ -97,13 +97,16 @@ class R4RiskSchemaInitProvider:
         database = data_root / "metadata" / "metadata.sqlite"
         if not database.exists():
             return True
-        with closing(sqlite3.connect(database)) as connection:
+        pool = SQLitePool(str(database), read_only=True)
+        try:
             existing = {
                 str(row[0])
-                for row in connection.execute(
+                for row in pool.get_connection().execute(
                     "SELECT name FROM sqlite_master WHERE type = 'table'"
                 )
             }
+        finally:
+            pool.close_all()
         return not existing >= _R4_RISK_TABLES
 
     def initialize(self, data_root: Path) -> InitResult:
@@ -111,8 +114,11 @@ class R4RiskSchemaInitProvider:
         database = data_root / "metadata" / "metadata.sqlite"
         try:
             database.parent.mkdir(parents=True, exist_ok=True)
-            with closing(sqlite3.connect(database)) as connection:
-                initialize_r4_risk_schema(connection)
+            pool = SQLitePool(str(database))
+            try:
+                initialize_r4_risk_schema(pool.get_connection())
+            finally:
+                pool.close_all()
             return InitResult(
                 provider=self.name,
                 success=True,

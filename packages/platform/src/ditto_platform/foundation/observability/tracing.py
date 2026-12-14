@@ -11,13 +11,9 @@ from types import TracebackType
 from typing import Any, ParamSpec, Protocol, TypeVar, cast
 
 from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import (
-    BatchSpanProcessor,
-    SimpleSpanProcessor,
-)
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.sdk.trace.sampling import ParentBased, Sampler, TraceIdRatioBased
 from opentelemetry.trace.status import StatusCode
@@ -193,10 +189,6 @@ def configure_tracing(config: ObservabilityConfig) -> trace.Tracer:
         TracerProvider(resource=resource),
         ParentBased(TraceIdRatioBased(effective.tracing_sample_rate)),
     )
-
-    if effective.tracing_exporter == "otlp":
-        exporter = OTLPSpanExporter()
-        provider.add_span_processor(BatchSpanProcessor(exporter))
 
     trace.set_tracer_provider(provider)
     _state.tracer = trace.get_tracer(config.service_name)

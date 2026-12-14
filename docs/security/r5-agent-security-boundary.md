@@ -1,6 +1,9 @@
 # R5 governed Agent security boundary
 
-Status: deterministic controls, the OrbStack physical sandbox, GLM 5.3 Coding Plan balanced/quality online acceptance, and the R5.5 release preflight are complete. Coding Plan remains forbidden for standalone/production execution; production activation requires a standard API credential.
+> **Status: PAUSED / ARCHIVED (2026-12-14, ADR 0021 & ADR 0022 / `local-182`)**
+> `packages/agent` was retired in ADR 0021, and the orphaned `deploy/agent-sandbox/` artifacts (Containerfile, SBOM, lockfile, and Debian OSV ignores) were archived out of the active repository in `local-182` Batch 1. The historical acceptance record below is retained for audit reference only; re-enabling an autonomous research sandbox requires a new ADR, fresh build, and renewed security review.
+
+Historical completion record: deterministic controls, the OrbStack physical sandbox, GLM 5.3 Coding Plan balanced/quality online acceptance, and the R5.5 release preflight were completed. Coding Plan remains forbidden for standalone/production execution; production activation requires a standard API credential.
 
 ## Authority boundary
 

@@ -28,7 +28,6 @@ class _Preset:
     tracing_sample_rate: float
     metrics_enabled: bool
     metrics_exporter: str
-    vm_endpoint: str
     assertions_enabled: bool
     verbose_logging: bool
 
@@ -42,7 +41,6 @@ class ObservabilityConfig(BaseModel):
     service_name: str = "ditto"
     environment: Environment = Environment.DEVELOPMENT
     log_dir: str = "logs"
-    metrics_export_interval_ms: int = 15000
 
     # 可选覆盖项（None 表示使用环境默认值）
     log_level: str | None = None
@@ -53,12 +51,11 @@ class ObservabilityConfig(BaseModel):
     log_retention_files: int = Field(default=5, ge=0)
 
     tracing_enabled: bool | None = None
-    tracing_exporter: Literal["otlp", "none"] | None = None
+    tracing_exporter: Literal["none"] | None = None
     tracing_sample_rate: float | None = None
 
     metrics_enabled: bool | None = None
-    metrics_exporter: Literal["otlp", "none"] | None = None
-    vm_endpoint: str | None = None
+    metrics_exporter: Literal["none"] | None = None
 
     # 运行时标志
     pytest_running: bool = False
@@ -74,11 +71,10 @@ class ObservabilityConfig(BaseModel):
                 log_to_console=True,
                 log_to_file=True,
                 tracing_enabled=True,
-                tracing_exporter="otlp",
+                tracing_exporter="none",
                 tracing_sample_rate=1.0,
                 metrics_enabled=True,
-                metrics_exporter="otlp",
-                vm_endpoint="http://localhost:8428/opentelemetry/v1/metrics",
+                metrics_exporter="none",
                 assertions_enabled=True,
                 verbose_logging=True,
             ),
@@ -92,7 +88,6 @@ class ObservabilityConfig(BaseModel):
                 tracing_sample_rate=0.0,
                 metrics_enabled=False,
                 metrics_exporter="none",
-                vm_endpoint="http://localhost:8428/opentelemetry/v1/metrics",
                 assertions_enabled=True,
                 verbose_logging=False,
             ),
@@ -102,11 +97,10 @@ class ObservabilityConfig(BaseModel):
                 log_to_console=True,
                 log_to_file=True,
                 tracing_enabled=True,
-                tracing_exporter="otlp",
+                tracing_exporter="none",
                 tracing_sample_rate=0.1,
                 metrics_enabled=True,
-                metrics_exporter="otlp",
-                vm_endpoint="http://localhost:8428/opentelemetry/v1/metrics",
+                metrics_exporter="none",
                 assertions_enabled=False,
                 verbose_logging=False,
             ),
@@ -131,7 +125,6 @@ class ObservabilityConfig(BaseModel):
             ),
             metrics_enabled=_resolve(self.metrics_enabled, preset.metrics_enabled),
             metrics_exporter=_resolve(self.metrics_exporter, preset.metrics_exporter),
-            vm_endpoint=self.vm_endpoint or preset.vm_endpoint,
             assertions_enabled=_resolve(
                 self.assertions_enabled, preset.assertions_enabled
             ),
@@ -153,7 +146,6 @@ class EffectiveConfig:
     tracing_sample_rate: float
     metrics_enabled: bool
     metrics_exporter: str
-    vm_endpoint: str
     assertions_enabled: bool
     verbose_logging: bool
     pytest_running: bool

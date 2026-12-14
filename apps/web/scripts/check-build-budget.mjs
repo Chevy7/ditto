@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 
-import { gzipSync } from "node:zlib";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST_ROOT = path.join(WEB_ROOT, "dist");
@@ -91,10 +91,10 @@ const initialCssGzip = initialCss.reduce(
 	0,
 );
 const coreFontsRaw = fonts.reduce((total, file) => total + file.size, 0);
-const largestChunk = chunks.reduce(
-	(current, file) => (file.size > current.size ? file : current),
-	{ relativePath: "<none>", size: 0 },
-);
+const largestChunk = chunks.reduce((current, file) => (file.size > current.size ? file : current), {
+	relativePath: "<none>",
+	size: 0,
+});
 
 const measurements = [
 	{ name: "initial JavaScript gzip", actual: initialJavascriptGzip, limit: BUDGETS.javascriptGzip },
@@ -109,9 +109,7 @@ console.log(
 );
 for (const measurement of measurements) {
 	const status = measurement.actual <= measurement.limit ? "PASS" : "FAIL";
-	console.log(
-		`${status} ${measurement.name}: ${formatKib(measurement.actual)} / ${formatKib(measurement.limit)}`,
-	);
+	console.log(`${status} ${measurement.name}: ${formatKib(measurement.actual)} / ${formatKib(measurement.limit)}`);
 }
 
 const failures = measurements.filter(({ actual, limit }) => actual > limit);

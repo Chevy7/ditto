@@ -40,23 +40,19 @@ class ObservabilitySettings(BaseModel):
     log_to_console: bool = Field(default=True, description="是否输出到控制台")
     log_to_file: bool = Field(default=True, description="是否输出到文件")
 
-    # Tracing 配置
+    # Tracing 配置（远端 OTLP exporter 已按 ADR 0022 下线，仅保留进程内 tracing）
     tracing_enabled: bool = Field(default=True, description="是否启用 tracing")
-    tracing_exporter: Literal["otlp", "none"] = Field(
-        default="otlp",
-        description="tracing exporter (otlp/none)",
+    tracing_exporter: Literal["none"] = Field(
+        default="none",
+        description="tracing exporter (仅支持 none; OTLP exporter 已按 ADR 0022 下线)",
     )
     tracing_sample_rate: float = Field(default=1.0, description="tracing 采样率")
 
-    # Metrics 配置
+    # Metrics 配置（远端 OTLP exporter 已按 ADR 0022 下线，仅保留进程内指标）
     metrics_enabled: bool = Field(default=True, description="是否启用 metrics")
-    metrics_exporter: Literal["otlp", "none"] = Field(
-        default="otlp",
-        description="metrics exporter (otlp/none)",
-    )
-    vm_endpoint: str = Field(
-        default="http://localhost:8428/opentelemetry/v1/metrics",
-        description="OTLP 端点",
+    metrics_exporter: Literal["none"] = Field(
+        default="none",
+        description="metrics exporter (仅支持 none; OTLP exporter 已按 ADR 0022 下线)",
     )
 
 

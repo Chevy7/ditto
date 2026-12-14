@@ -57,13 +57,13 @@ uv 管理 Python 解释器和依赖，Task 编排跨栈任务，Bun 安装 Web �
 
 ```bash
 # 克隆项目；后续命令均在仓库根目录运行
-git clone https://github.com/cosmos-arc/ditto.git
+git clone https://github.com/Chevy7/ditto.git
 cd ditto
 
 # 完成上面的固定版本工具链安装后，创建 .venv 并安装锁定的两栈依赖
 task bootstrap
 
-# 准备浏览器测试所需的 Chromium
+# 准备浏览器测试所需的 Chromium 与 WebKit
 task browser-install
 
 # 安装 pre-commit hooks
@@ -513,32 +513,15 @@ config/
 
 ### 3.3 监控与告警
 
-#### 3.3.1 可观测性栈
+#### 3.3.1 本地可观测性边界（ADR 0022）
 
-| 服务 | 版本 | 端口 | 内存限制 | 保留期 |
-|------|------|------|----------|--------|
-| VictoriaMetrics | v1.104.0 | 8428 | 256M | 90 天 |
-| VictoriaLogs | v1.37.0 | 9428 | 256M | 30 天 |
-| Vector | v0.52.0 | 8686 | 128M | - |
-| Grafana | 11.1.0 | 3000 | 256M | - |
+原独立 Grafana / VictoriaMetrics / VictoriaLogs / Vector 监控栈（`deploy/observability/`）与远端 OTLP exporter 已按 [ADR 0022](adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) 下线。当前本地优先工作站保留：
 
-**总资源占用**：~400MB RAM，~2.6GB 磁盘（30 天）
+- **结构化 JSONL 日志**：由 `packages/platform/src/ditto_platform/foundation/observability/logging.py` 输出至 `DITTO_LOG_DIR`（兼容 `LOG_DIR`），带显式 UTC ISO-8601 时间戳与完整多帧异常堆栈；
+- **进程内 Tracing 抽象**：保留 `ditto_kernel.tracing` 零依赖抽象与最小进程内日志/tracing 桥接；
+- **通知告警**：通过 `config/*/notification.env` 与通知器通道发送数据更新、质量检查与风控告警。
 
-#### 3.3.2 启动监控栈
-
-```bash
-# 启动
-cd deploy/observability
-docker-compose up -d
-
-# 停止
-docker-compose down
-
-# 查看状态
-docker-compose ps
-```
-
-#### 3.3.3 预定义指标
+#### 3.3.2 关键可观测指标名（进程内）
 
 | 指标名称 | 说明 |
 |----------|------|
@@ -877,10 +860,6 @@ uv run --no-sync pytest tests/e2e/ -v
 | 可观测性模块 | `packages/platform/src/ditto_platform/foundation/observability/` |
 | Docker Compose | `deploy/docker/docker-compose.yml` |
 | Dockerfile | `deploy/docker/Dockerfile` |
-| 可观测性 Docker | `deploy/observability/docker-compose.yml` |
-| Vector 配置 | `deploy/observability/vector.toml` |
-| Grafana 数据源 | `deploy/observability/grafana/provisioning/datasources/` |
-| Grafana Dashboard | `deploy/observability/grafana/provisioning/dashboards/` |
 | E2E 测试 | `tests/e2e/` |
 
 ### B. 常用端口汇总
@@ -889,13 +868,9 @@ uv run --no-sync pytest tests/e2e/ -v
 |------|------|----------|
 | FastAPI | 8000 | http://localhost:8000 |
 | Prefect UI | 4200 | http://localhost:4200 |
-| Grafana | 3000 | http://localhost:3000 |
-| VictoriaMetrics | 8428 | http://localhost:8428 |
-| VictoriaLogs | 9428 | http://localhost:9428 |
 
 ### C. 相关文档
 
 - [配置系统手册](/apps/backend/docs/configuration.md)
 - [数据集手册](/packages/data/docs/data-manual.md)
 - [Docker 部署文档](/deploy/docker/README.md)
-- [可观测性部署文档](/deploy/observability/README.md)

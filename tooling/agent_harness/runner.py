@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Sequence
@@ -611,62 +612,58 @@ def _route_tree_needs_refresh(root: Path) -> bool:
     if not routes_dir.is_dir():
         return False
     tree_mtime = route_tree.stat().st_mtime
+    if routes_dir.stat().st_mtime > tree_mtime:
+        return True
     return any(
-        candidate.is_file() and candidate.stat().st_mtime > tree_mtime
-        for candidate in routes_dir.rglob("*")
+        candidate.stat().st_mtime > tree_mtime for candidate in routes_dir.rglob("*")
     )
 
 
-def _web_steps(paths: Sequence[str], root: Path) -> list[AffectedStep]:
-    """Web checks scoped to ``apps/web/src``; any other Web change owes check-web."""
-    web = [
-        path
-        for path in paths
-        if path.startswith("apps/web/") and path_categories(path) != {"docs"}
-    ]
-    if not web:
-        return []
-    if any(
-        not path.startswith("apps/web/src/") or path.startswith("apps/web/src/routes/")
-        for path in web
-    ):
-        return [AffectedStep("web checks", ["task", "check-web"])]
-    related = _related_web_tests(root, [path.removeprefix("apps/web/") for path in web])
-    if related is None:
-        return [AffectedStep("web checks", ["task", "check-web"])]
-    steps: list[AffectedStep] = []
-    if _route_tree_needs_refresh(root):
-        steps.append(
-            AffectedStep(
-                "web-routes-generate",
-                ["bun", "run", "routes:generate"],
-                lane="prep",
-                directory="apps/web",
-            )
-        )
-    # Run pure read-only tsc -b during the concurrent check phase so web-type
-    # never races against web-lint or web-architecture over routeTree.gen.ts.
-    steps.extend(
+def _stale_route_tree_step() -> AffectedStep:
+    """Fail closed without mutating the lease-protected route tree."""
+    return AffectedStep(
+        "web route-tree freshness",
         [
-            AffectedStep("web environment", ["task", "web-environment-check"]),
-            AffectedStep("web lint", ["task", "web-lint"]),
-            AffectedStep(
-                "web types",
-                [
-                    "node",
-                    "--import",
-                    "../../tooling/dev/node-runtime.mjs",
-                    "node_modules/typescript/bin/tsc",
-                    "-b",
-                ],
-                directory="apps/web",
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "sys.stderr.write("
+                "'routeTree.gen.ts is missing or older than apps/web/src/routes/; "
+                "run `task web-type` while holding the integrator lease to "
+                "regenerate it explicitly and retry.\\n'"
+                "); sys.exit(1)"
             ),
-            AffectedStep("web product audit", ["task", "web-product-check"]),
-            AffectedStep("web token audit", ["task", "web-token-check"]),
-            AffectedStep("web architecture", ["task", "web-architecture"]),
-        ]
+        ],
+        lane="prep",
     )
-    if related:
+
+
+def _read_only_web_steps(related: Sequence[str] | None) -> list[AffectedStep]:
+    """Build pure read-only Web verification steps (never invokes routes:generate)."""
+    # Run pure read-only tsc -b during the concurrent check phase so verification
+    # never mutates routeTree.gen.ts or races against web-lint / web-architecture.
+    steps: list[AffectedStep] = [
+        AffectedStep("web environment", ["task", "web-environment-check"]),
+        AffectedStep("web lint", ["task", "web-lint"]),
+        AffectedStep(
+            "web types",
+            [
+                "node",
+                "--import",
+                "../../tooling/dev/node-runtime.mjs",
+                "node_modules/typescript/bin/tsc",
+                "-b",
+            ],
+            directory="apps/web",
+        ),
+        AffectedStep("web product audit", ["task", "web-product-check"]),
+        AffectedStep("web token audit", ["task", "web-token-check"]),
+        AffectedStep("web architecture", ["task", "web-architecture"]),
+    ]
+    if related is None:
+        steps.append(AffectedStep("web tests", ["task", "web-test"], lane="web-test"))
+    elif related:
         steps.append(
             AffectedStep(
                 "web tests (related)",
@@ -683,6 +680,26 @@ def _web_steps(paths: Sequence[str], root: Path) -> list[AffectedStep]:
             )
         )
     return steps
+
+
+def _web_steps(paths: Sequence[str], root: Path) -> list[AffectedStep]:
+    """Read-only Web checks; wider changes run full unit tests without codegen."""
+    web = [
+        path
+        for path in paths
+        if path.startswith("apps/web/") and path_categories(path) != {"docs"}
+    ]
+    if not web:
+        return []
+    if _route_tree_needs_refresh(root):
+        return [_stale_route_tree_step()]
+    if any(
+        not path.startswith("apps/web/src/") or path.startswith("apps/web/src/routes/")
+        for path in web
+    ):
+        return _read_only_web_steps(None)
+    related = _related_web_tests(root, [path.removeprefix("apps/web/") for path in web])
+    return _read_only_web_steps(related)
 
 
 def _scope_steps(
@@ -829,9 +846,10 @@ def _run_steps(
     outcomes: list[StepOutcome] = []
     with ThreadPoolExecutor(max_workers=_AFFECTED_WORKERS) as pool:
         if prep := lanes("prep"):
-            outcomes.extend(
-                _settle(_start_steps(pool, root, prep, environment, junits))
-            )
+            prep_outcomes = _settle(_start_steps(pool, root, prep, environment, junits))
+            outcomes.extend(prep_outcomes)
+            if any(outcome.code != 0 for outcome in prep_outcomes):
+                return outcomes
         uncapped = _start_steps(
             pool, root, [*lanes("pit"), *lanes("tooling")], environment, junits
         )

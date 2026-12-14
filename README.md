@@ -34,8 +34,7 @@ ditto/
 │   ├── execution/               # OMS、成交、审计与对账
 │   ├── backtest/                # 回放、模拟、统计与报告
 │   ├── analysis/                # 研究 control-plane
-│   ├── application/             # CQRS 与跨能力编排
-│   └── agent/                   # 只消费 application 的治理 Agent
+│   └── application/             # CQRS 与跨能力编排
 ├── contracts/openapi/v1.json   # 跨语言 API 语义快照
 ├── tests/system/                # production Web + real API E2E
 ├── tooling/                     # contracts / harness / quality / dev / release
@@ -73,7 +72,7 @@ feature api adapters → typed src/api → contracts/openapi/v1.json
 
 先安装上述声明版本的 uv、Task、Node 和 Bun（来源与迁移映射见
 [工具链说明](docs/engineering/toolchain.md)）。`task bootstrap` 显式安装锁定依赖，
-`task browser-install` 显式准备 Playwright Chromium。普通检查不会安装依赖或修改锁。
+`task browser-install` 显式准备 Playwright Chromium 与 WebKit。普通检查不会安装依赖或修改锁。
 
 ```bash
 task bootstrap
@@ -138,7 +137,6 @@ API 默认只监听 loopback，CORS 使用精确 allowlist。Web 正式制品通
 - PIT 查询 fail closed；knowledge date、publication cutoff 和 source snapshot 必须传播。
 - rolling 窗口左闭；因子、回测和信号必须有 future-sentinel 证据。
 - 订单 FSM、账本、恢复、幂等、审计与重放语义不得被 UI 或 adapter 重定义。
-- `agent` 只能通过 `application` 使用业务能力。
 - 禁止用 `TYPE_CHECKING`、延迟 import、re-export、`type: ignore` 或宽泛 `noqa`
   隐藏边界/类型问题。
 

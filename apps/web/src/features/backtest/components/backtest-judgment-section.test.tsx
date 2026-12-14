@@ -9,7 +9,7 @@ import type { BacktestRun } from "../types";
 import { BacktestJudgmentSection } from "./backtest-judgment-section";
 
 const savedJudgment = {
-	judgment_id: "research-judgment:sha256:" + "1".repeat(64),
+	judgment_id: `research-judgment:sha256:${"1".repeat(64)}`,
 	run_ids: ["sys-fx-nav-001", "sys-fx-nav-002"],
 	judgment: "同口径可比；001 回撤更浅，次日观察放量修复",
 	created_at: "2026-11-10T15:05:00Z",

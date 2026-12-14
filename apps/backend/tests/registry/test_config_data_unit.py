@@ -111,6 +111,13 @@ class TestConfigProviderData:
 
     def test_runtime_secret_preload_populates_parent_memory(self, monkeypatch) -> None:
         """The server parent resolves provider and SMTP secrets before worker fork."""
+        for env_var in (
+            "TUSHARE_TOKEN",
+            "FRED_API_KEY",
+            "FUYAO_API_KEY",
+            "EMAIL_PASSWORD",
+        ):
+            monkeypatch.delenv(env_var, raising=False)
         monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
         monkeypatch.setattr(
             config_module,
@@ -123,8 +130,59 @@ class TestConfigProviderData:
         assert config_module._PRELOADED_KEYRING_SECRETS == {
             ("tushare", "token"): "tushare-token-secret",
             ("fred", "api_key"): "fred-api_key-secret",
+            ("fuyao", "api_key"): "fuyao-api_key-secret",
             ("notification", "email_password"): "notification-email_password-secret",
         }
+
+    def test_runtime_secret_preload_skips_keychain_when_env_vars_are_set(
+        self, monkeypatch
+    ) -> None:
+        """Env-provided secrets must bypass Keychain completely during preload."""
+        monkeypatch.setenv("TUSHARE_TOKEN", "env-tushare")
+        monkeypatch.setenv("FRED_API_KEY", "env-fred")
+        monkeypatch.setenv("FUYAO_API_KEY", "env-fuyao")
+        monkeypatch.setenv("EMAIL_PASSWORD", "env-email")
+        monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
+
+        def fail_read(service: str, key: str) -> str | None:
+            raise AssertionError(f"Keychain must not be touched for {(service, key)}")
+
+        monkeypatch.setattr(config_module, "_read_keyring_secret", fail_read)
+
+        config_module.preload_runtime_secrets()
+
+        assert config_module._PRELOADED_KEYRING_SECRETS == {}
+
+    def test_ditto_log_dir_overrides_logs_path_and_precedes_legacy_log_dir(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        """DITTO_LOG_DIR must be honored by load_data_store_settings."""
+        canonical = tmp_path / "canonical-logs"
+        legacy = tmp_path / "legacy-logs"
+        monkeypatch.setenv("ENVIRONMENT", "testing")
+        monkeypatch.setenv("DITTO_LOG_DIR", str(canonical))
+        monkeypatch.setenv("LOG_DIR", str(legacy))
+
+        settings = config_module.load_data_store_settings()
+
+        assert settings.paths.utility.logs == canonical
+
+    def test_production_data_source_uses_https_and_env_files_have_no_utf8_bom(
+        self,
+    ) -> None:
+        """Production Tushare uses HTTPS and config env files have no UTF-8 BOM."""
+        repo_root = Path(__file__).resolve().parents[4]
+        prod_env = repo_root / "config" / "production" / "data_source.env"
+        prod_text = prod_env.read_text(encoding="utf-8")
+        assert "HTTP_BASE_URL=https://api.tushare.pro" in prod_text
+        assert "http://api.tushare.pro" not in prod_text
+
+        bom_files = [
+            p.relative_to(repo_root).as_posix()
+            for p in sorted((repo_root / "config").rglob("*.env"))
+            if p.read_bytes().startswith(b"\xef\xbb\xbf")
+        ]
+        assert bom_files == []
 
     @pytest.mark.parametrize(
         ("env", "keychain", "expected"),

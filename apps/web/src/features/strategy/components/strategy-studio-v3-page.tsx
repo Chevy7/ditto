@@ -113,6 +113,7 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 
 	// Reset backtest state & cancel in-flight requests whenever strategyId changes or on unmount.
 	useEffect(() => {
+		void strategyId;
 		abortRef.current?.abort();
 		abortRef.current = null;
 		setRunningKind(null);

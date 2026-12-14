@@ -106,8 +106,7 @@ export const instrumentKeys = {
 		id: string,
 		windowDays: number,
 		clock: QueryClockKey,
-		effectiveAsOf?: string,
-		effectivePhase?: QueryClockPhase,
+		effectiveClock?: { readonly asOfDate?: string; readonly phase?: QueryClockPhase },
 	) =>
 		[
 			...instrumentKeys.all,
@@ -115,8 +114,8 @@ export const instrumentKeys = {
 			"risk-profile",
 			windowDays,
 			clock,
-			effectiveAsOf ?? null,
-			effectivePhase ?? null,
+			effectiveClock?.asOfDate ?? null,
+			effectiveClock?.phase ?? null,
 		] as const,
 	fundamentals: (
 		id: string,
@@ -190,7 +189,7 @@ export function useInstrumentRiskProfile(id: string, windowDays = 30, observeDat
 	const clock = useActiveQueryClockKey();
 	const effectiveClock = resolveEffectiveRiskClock(clock, observeDate);
 	return useQuery({
-		queryKey: instrumentKeys.riskProfile(id, windowDays, clock, effectiveClock?.asOfDate, effectiveClock?.phase),
+		queryKey: instrumentKeys.riskProfile(id, windowDays, clock, effectiveClock),
 		queryFn: () =>
 			fetchInstrumentRiskProfile(id, {
 				windowDays,

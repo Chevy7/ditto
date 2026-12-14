@@ -44,7 +44,6 @@ from fastapi.params import Query
 _StatusRoute = Callable[..., Awaitable[APIResponse[IngestionStatusResponse]]]
 _HistoryRoute = Callable[..., Awaitable[APIResponse[list[IngestionHistoryItem]]]]
 _DQSummaryRoute = Callable[..., Awaitable[APIResponse[DQSummaryResponse]]]
-pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture
@@ -93,6 +92,7 @@ async def _call_dq_summary() -> APIResponse[DQSummaryResponse]:
     return await route()
 
 
+@pytest.mark.asyncio
 class TestGetIngestionStatus:
     """GET /ingestion/status — 各数据集最新摄取状态."""
 
@@ -237,6 +237,7 @@ class TestGetIngestionStatus:
 class TestGetIngestionHistory:
     """GET /ingestion/history — 数据集摄取历史."""
 
+    @pytest.mark.asyncio
     async def test_returns_history_for_dataset(
         self,
         mock_facade: MagicMock,
@@ -284,6 +285,7 @@ class TestGetIngestionHistory:
         assert isinstance(default, Query)
         assert default.is_required()
 
+    @pytest.mark.asyncio
     async def test_respects_limit_param(
         self,
         mock_facade: MagicMock,
@@ -297,6 +299,7 @@ class TestGetIngestionHistory:
 
 
 @pytest.mark.unit
+@pytest.mark.asyncio
 class TestGetDQSummary:
     """GET /ingestion/dq-summary — DQ 检查摘要."""
 
@@ -373,6 +376,7 @@ def _lake_entry(
 
 
 @pytest.mark.unit
+@pytest.mark.asyncio
 class TestGetCloseReadiness:
     """GET /api/v1/ingestion/close-readiness — Lake v2 watermark readiness."""
 

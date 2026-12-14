@@ -40,7 +40,6 @@ class _UnclassifiedConfig:
             tracing_sample_rate=0.0,
             metrics_enabled=False,
             metrics_exporter="none",
-            vm_endpoint="http://127.0.0.1:8428",
             assertions_enabled=False,
             verbose_logging=False,
             pytest_running=False,

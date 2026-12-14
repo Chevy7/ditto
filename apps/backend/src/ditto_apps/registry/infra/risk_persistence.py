@@ -6,9 +6,8 @@ import json
 import math
 import sqlite3
 from collections.abc import Callable, Mapping
-from contextlib import closing
+from contextlib import AbstractContextManager, closing, nullcontext
 from dataclasses import asdict
-from pathlib import Path
 from typing import cast
 
 from dishka import Provider, Scope, provide
@@ -27,6 +26,7 @@ from ditto_application.processes.risk.projection_types import (
     StressTestSection,
     TailRiskSection,
 )
+from ditto_platform.foundation import SQLitePool
 from ditto_risk.continuous_gate import RiskStateSnapshot
 
 __all__ = [
@@ -80,15 +80,20 @@ class SQLiteRiskPersistence:
 
     def __init__(
         self,
-        connection_factory: Callable[[], sqlite3.Connection],
+        connection_factory: SQLitePool | Callable[[], sqlite3.Connection],
     ) -> None:
-        """Store a connection factory without creating or migrating any database."""
-        self._connection_factory = connection_factory
+        """Store a SQLitePool or connection factory without creating any database."""
+        self._connection_source = connection_factory
+
+    def _borrow_connection(self) -> AbstractContextManager[sqlite3.Connection]:
+        if isinstance(self._connection_source, SQLitePool):
+            return nullcontext(self._connection_source.get_connection())
+        return closing(self._connection_source())
 
     def append_event(self, record: RiskEventRecord) -> bool:
         """Append one event or recognize an exact idempotent replay."""
         payload = _json(record.payload)
-        with closing(self._connection_factory()) as connection:
+        with self._borrow_connection() as connection:
             existing = connection.execute(
                 """
                 SELECT account_id, sleeve_id, event_sequence, event_type,
@@ -133,7 +138,12 @@ class SQLiteRiskPersistence:
         expected_event_sequence: int,
     ) -> None:
         """Append a snapshot when the previously persisted sequence matches."""
-        with closing(self._connection_factory()) as connection:
+        with self._borrow_connection() as connection:
+            if connection.in_transaction:
+                raise RuntimeError(
+                    "cannot start CAS transaction while connection already has "
+                    "an active transaction"
+                )
             try:
                 connection.execute("BEGIN IMMEDIATE")
                 current = connection.execute(
@@ -177,7 +187,8 @@ class SQLiteRiskPersistence:
                     ) from exc
                 connection.commit()
             except Exception:
-                connection.rollback()
+                if connection.in_transaction:
+                    connection.rollback()
                 raise
 
     def load_latest_snapshot(
@@ -186,7 +197,7 @@ class SQLiteRiskPersistence:
         sleeve_id: str,
     ) -> RiskStateSnapshot | None:
         """Read the latest snapshot without changing its domain evidence."""
-        with closing(self._connection_factory()) as connection:
+        with self._borrow_connection() as connection:
             row = connection.execute(
                 """
                 SELECT snapshot_json FROM risk_state_snapshots
@@ -229,7 +240,7 @@ class SQLiteRiskPersistence:
             payload,
             record.created_at,
         )
-        with closing(self._connection_factory()) as connection:
+        with self._borrow_connection() as connection:
             existing = connection.execute(
                 """
                 SELECT strategy_id, account_id, sleeve_id, trade_date,
@@ -265,7 +276,7 @@ class SQLiteRiskPersistence:
         sleeve_id: str | None,
     ) -> DailyDecisionV3Projection | None:
         """Read the latest projection matching every provided identity field."""
-        with closing(self._connection_factory()) as connection:
+        with self._borrow_connection() as connection:
             try:
                 row = connection.execute(
                     """
@@ -302,11 +313,10 @@ class RiskPersistenceProvider(Provider):
     @provide
     def daily_decision_v3_projection_reader(
         self,
-        data_root: Path,
+        sqlite_pool: SQLitePool,
     ) -> DailyDecisionV3ProjectionReader:
-        """Bind metadata SQLite without implicitly creating R4 schema."""
-        database = data_root / "metadata" / "metadata.sqlite"
-        return SQLiteRiskPersistence(lambda: sqlite3.connect(database))
+        """Bind metadata SQLite pool without implicitly creating R4 schema."""
+        return SQLiteRiskPersistence(sqlite_pool)
 
 
 def _projection_from_json(payload: str) -> DailyDecisionV3Projection:

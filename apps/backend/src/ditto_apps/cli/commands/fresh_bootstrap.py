@@ -31,7 +31,6 @@ _TARGET_SPECS = (
     _TargetSpec("metadata/metadata.sqlite"),
     _TargetSpec("metadata/metadata.sqlite-wal"),
     _TargetSpec("metadata/metadata.sqlite-shm"),
-    _TargetSpec("db/ditto.duckdb"),
     _TargetSpec("market"),
     _TargetSpec("capital"),
     _TargetSpec("fundamental"),

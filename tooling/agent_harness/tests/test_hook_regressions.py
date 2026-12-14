@@ -208,7 +208,7 @@ def test_lease_guard_survives_old_timestamp_and_releases_after_crash(
     repository(root)
     guard = git_lease_paths(root).guard_path
     guard.parent.mkdir(parents=True)
-    holder = subprocess.Popen(
+    with subprocess.Popen(
         [
             sys.executable,
             "-c",
@@ -219,16 +219,16 @@ def test_lease_guard_survives_old_timestamp_and_releases_after_crash(
         ],
         stdout=subprocess.PIPE,
         text=True,
-    )
-    try:
-        assert holder.stdout is not None
-        assert holder.stdout.readline().strip() == "ready"
-        os.utime(guard, (0, 0))
-        with pytest.raises(LeaseError, match="timed out"):
-            acquire_lease(root, owner="fixture", task="hooks-regression")
-    finally:
-        holder.kill()
-        holder.wait(timeout=2)
+    ) as holder:
+        try:
+            assert holder.stdout is not None
+            assert holder.stdout.readline().strip() == "ready"
+            os.utime(guard, (0, 0))
+            with pytest.raises(LeaseError, match="timed out"):
+                acquire_lease(root, owner="fixture", task="hooks-regression")
+        finally:
+            holder.kill()
+            holder.wait(timeout=2)
     acquire_lease(root, owner="fixture", task="hooks-regression")
     release_lease(root)
 
@@ -249,34 +249,36 @@ def test_host_cancellation_stops_formatter_descendants(tmp_path: Path) -> None:
         "Path('ready').touch()\ntime.sleep(30)\n"
     )
     executable.chmod(0o755)
-    process = subprocess.Popen(
+    with subprocess.Popen(
         [sys.executable, interactive.__file__, "--event", "post-tool"],
         cwd=root,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-    )
-    try:
-        assert process.stdin is not None
-        process.stdin.write(
-            json.dumps({"tool_name": "Edit", "tool_input": {"file_path": "sample.py"}})
-        )
-        process.stdin.close()
-        deadline = time.monotonic() + 3
-        while not (root / "ready").exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert (root / "ready").exists()
-        process.terminate()
-        assert process.wait(timeout=2) == 0
-        assert process.stdout is not None
-        assert "cancelled" in json.loads(process.stdout.read())["systemMessage"]
-        time.sleep(1.1)
-        assert not (root / "late-write").exists()
-    finally:
-        if process.poll() is None:
-            process.kill()
-            process.wait(timeout=2)
+    ) as process:
+        try:
+            assert process.stdin is not None
+            process.stdin.write(
+                json.dumps(
+                    {"tool_name": "Edit", "tool_input": {"file_path": "sample.py"}}
+                )
+            )
+            process.stdin.close()
+            deadline = time.monotonic() + 3
+            while not (root / "ready").exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert (root / "ready").exists()
+            process.terminate()
+            assert process.wait(timeout=2) == 0
+            assert process.stdout is not None
+            assert "cancelled" in json.loads(process.stdout.read())["systemMessage"]
+            time.sleep(1.1)
+            assert not (root / "late-write").exists()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=2)
 
 
 def test_env_split_string_and_chdir_and_command_lookup_semantics(

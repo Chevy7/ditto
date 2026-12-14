@@ -19,6 +19,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -85,7 +86,8 @@ def required_from_dump(
     dump: dict[str, list[str]],
     *,
     pit_marker: bool,
-    path: str | None,
+    path: str | None = None,
+    paths: Sequence[str] = (),
 ) -> list[str]:
     """
     Derive the required nodeids, validating every selector independently.
@@ -99,14 +101,20 @@ def required_from_dump(
         if not pit:
             raise EvidenceError("pit selector matched no collected test")
         parts.append(pit)
-    if path:
-        by_path = [nodeid for nodeid in dump if nodeid.startswith(path + "::")]
+    all_paths: list[str] = []
+    if path is not None:
+        all_paths.append(path)
+    all_paths.extend(paths)
+    for selector_path in all_paths:
+        by_path = [nodeid for nodeid in dump if nodeid.startswith(selector_path + "::")]
         if not by_path:
-            raise EvidenceError(f"path selector matched no collected test: {path}")
+            raise EvidenceError(
+                f"path selector matched no collected test: {selector_path}"
+            )
         parts.append(by_path)
     if not parts:
         raise EvidenceError("no selector was requested")
-    return [nodeid for part in parts for nodeid in part]
+    return list(dict.fromkeys(nodeid for part in parts for nodeid in part))
 
 
 def _glob(pattern: str) -> list[Path]:
@@ -137,7 +145,71 @@ def _selected_counts(pattern: str) -> Counter[str]:
     return counts
 
 
-def _verify_junit_matches_selection(junit_pattern: str, nodes_pattern: str) -> None:
+def _nodeid_to_junit_key(nodeid: str) -> tuple[str, str]:
+    """Mirror pytest's JUnit classname/name mangling for exact case matching."""
+    head, sep, params = nodeid.partition("[")
+    names = head.split("::")
+    names[0] = names[0].removesuffix(".py").replace("/", ".")
+    names[-1] += sep + params
+    return ".".join(names[:-1]), names[-1]
+
+
+def _record_lane_junit(
+    lane: str,
+    junit_path: Path,
+    expected: int,
+    outcomes: dict[tuple[str, str], list[str]],
+) -> None:
+    root = ET.parse(junit_path).getroot()  # noqa: S314 - junit 来自本仓 CI 工件
+    suites = list(root.iter("testsuite"))
+    total = sum(int(suite.get("tests", 0)) for suite in suites)
+    errors = sum(int(suite.get("errors", 0)) for suite in suites)
+    failures = sum(int(suite.get("failures", 0)) for suite in suites)
+    header_skipped = sum(int(suite.get("skipped", 0)) for suite in suites)
+    if errors:
+        raise EvidenceError(f"lane {lane} junit reports {errors} collection errors")
+    if failures:
+        raise EvidenceError(f"lane {lane} junit reports {failures} test failures")
+    if total != expected:
+        raise EvidenceError(
+            f"lane {lane} junit records {total} tests but {expected} were selected"
+        )
+    actual_skipped = 0
+    for case in root.iter("testcase"):
+        status = _testcase_status(case)
+        if status == "skipped":
+            actual_skipped += 1
+        outcomes.setdefault(
+            (case.get("classname", ""), case.get("name", "")), []
+        ).append(status)
+    if header_skipped != actual_skipped:
+        raise EvidenceError(
+            f"lane {lane} junit skipped header ({header_skipped}) disagrees with "
+            f"skipped testcases ({actual_skipped})"
+        )
+
+
+def _testcase_status(case: ET.Element) -> str:
+    if case.find("error") is not None:
+        return "error"
+    if case.find("failure") is not None:
+        return "failure"
+    if case.find("skipped") is not None:
+        return "skipped"
+    return "passed"
+
+
+def _verify_junit_matches_selection(
+    junit_pattern: str, nodes_pattern: str
+) -> dict[tuple[str, str], list[str]]:
+    """
+    Verify shard JUnit integrity and return per-case outcomes across lanes.
+
+    Shared shards may contain unrelated platform/token-gated ``skipif`` tests,
+    so suite-level checks verify header/element consistency and fail closed on
+    any collection error or test failure, while per-case outcomes let
+    ``run_checks`` enforce zero skips/failures for every required nodeid.
+    """
     junit_paths = _glob(junit_pattern)
     if not junit_paths:
         raise EvidenceError(f"no junit artifacts match {junit_pattern}")
@@ -148,6 +220,7 @@ def _verify_junit_matches_selection(junit_pattern: str, nodes_pattern: str) -> N
     nodes_by_lane = {
         p.name.removeprefix("nodes-").removesuffix(".txt"): p for p in nodes_paths
     }
+    outcomes: dict[tuple[str, str], list[str]] = {}
     for lane, nodes_path in nodes_by_lane.items():
         junit_path = junit_by_lane.get(lane)
         if junit_path is None:
@@ -155,15 +228,34 @@ def _verify_junit_matches_selection(junit_pattern: str, nodes_pattern: str) -> N
         expected = sum(
             1 for line in nodes_path.read_text(encoding="utf-8").splitlines() if line
         )
-        root = ET.parse(junit_path).getroot()  # noqa: S314 - junit 来自本仓 CI 工件
-        total = sum(int(suite.get("tests", 0)) for suite in root.iter("testsuite"))
-        errors = sum(int(suite.get("errors", 0)) for suite in root.iter("testsuite"))
-        if errors:
-            raise EvidenceError(f"lane {lane} junit reports {errors} collection errors")
-        if total != expected:
-            raise EvidenceError(
-                f"lane {lane} junit records {total} tests but {expected} were selected"
-            )
+        _record_lane_junit(lane, junit_path, expected, outcomes)
+    return outcomes
+
+
+def _verify_required_outcomes(
+    required: list[str], outcomes: dict[tuple[str, str], list[str]]
+) -> None:
+    buckets: dict[str, list[str]] = {
+        "missing from junit evidence": [],
+        "required test(s) skipped in junit": [],
+        "required test(s) failed/errored in junit": [],
+    }
+    for nodeid in required:
+        case_outcomes = outcomes.get(_nodeid_to_junit_key(nodeid))
+        if not case_outcomes:
+            buckets["missing from junit evidence"].append(nodeid)
+        elif "skipped" in case_outcomes:
+            buckets["required test(s) skipped in junit"].append(nodeid)
+        elif any(status != "passed" for status in case_outcomes):
+            buckets["required test(s) failed/errored in junit"].append(nodeid)
+
+    details: list[str] = []
+    for label, items in buckets.items():
+        if items:
+            details.append(f"{label} ({len(items)}):")
+            details.extend(f"  {nodeid}" for nodeid in items[:20])
+    if details:
+        raise EvidenceError("\n".join(details))
 
 
 def run_checks(
@@ -172,9 +264,9 @@ def run_checks(
     nodes_glob: str,
     junit_glob: str,
 ) -> dict[str, object]:
-    """Prove the required suite executed exactly once; raise on any gap."""
+    """Prove the required suite executed and passed exactly once; raise on any gap."""
     selected = _selected_counts(nodes_glob)
-    _verify_junit_matches_selection(junit_glob, nodes_glob)
+    outcomes = _verify_junit_matches_selection(junit_glob, nodes_glob)
 
     missing = [nodeid for nodeid in required if selected[nodeid] == 0]
     duplicated = [nodeid for nodeid in required if selected[nodeid] > 1]
@@ -187,6 +279,8 @@ def run_checks(
             details.append(f"duplicated across shard selection ({len(duplicated)}):")
             details.extend(f"  {nodeid}" for nodeid in duplicated[:20])
         raise EvidenceError("\n".join(details))
+
+    _verify_required_outcomes(required, outcomes)
 
     return {
         "required": len(required),
@@ -206,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--markers", type=Path)
     selectors = parser.add_argument_group("required suite selectors (union)")
     selectors.add_argument("--pit-marker", action="store_true")
-    selectors.add_argument("--path")
+    selectors.add_argument("--path", action="append", default=[])
     args = parser.parse_args(argv)
     if args.dump_to:
         if args.nodes_glob or args.junit_glob or args.markers:
@@ -225,13 +319,13 @@ def main(argv: list[str] | None = None) -> int:
     else:
         with tempfile.TemporaryDirectory() as tmp:
             dump = collect_marker_dump(Path(tmp) / "markers.json")
-    required = required_from_dump(dump, pit_marker=args.pit_marker, path=args.path)
+    required = required_from_dump(dump, pit_marker=args.pit_marker, paths=args.path)
     result = run_checks(
         required, nodes_glob=args.nodes_glob, junit_glob=args.junit_glob
     )
     result["suites"] = [
         *(["pit"] if args.pit_marker else []),
-        *([args.path] if args.path else []),
+        *args.path,
     ]
     sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
     return 0

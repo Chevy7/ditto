@@ -2,7 +2,10 @@ import { expect, test } from "vitest";
 import { parseVitestSetupFiles, relatedUnitTests } from "./related-unit-tests.mjs";
 
 const modules = [
-	{ source: "src/lib/value.ts", dependents: ["src/lib/copy.ts", "src/lib/value.test.ts", "src/lib/value.type-test.ts"] },
+	{
+		source: "src/lib/value.ts",
+		dependents: ["src/lib/copy.ts", "src/lib/value.test.ts", "src/lib/value.type-test.ts"],
+	},
 	{ source: "src/lib/copy.ts", dependents: ["src/page.tsx"] },
 	{ source: "src/page.tsx", dependents: ["src/page.test.tsx", "src/main.tsx"] },
 	{ source: "src/lib/value.test.ts", dependents: [] },

@@ -488,7 +488,12 @@ def _coverage_args(*, has_cov: bool, has_cov_xml: bool) -> list[str]:
 
 def _lane_args(*, has_integration: bool, has_fast: bool, has_unit: bool) -> list[str]:
     if has_integration:
-        return ["-m", "integration and not snapshot", "-n", "0"]
+        return [
+            "-m",
+            "integration and not snapshot and not capacity and not sandbox_live",
+            "-n",
+            "0",
+        ]
     if has_fast:
         # 快速测试：按资源/旅程成本选择，10s/用例硬顶超时兜住异常用例（#330 B1）
         return ["-m", FAST_LANE_EXPR, "--timeout=10", "--no-cov", "-q"]

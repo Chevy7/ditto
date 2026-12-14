@@ -370,7 +370,7 @@ tasks:
     - uv sync --check --locked --offline --all-packages
   browser-install:
     cmds:
-    - node --import ./tooling/dev/node-runtime.mjs node_modules/@playwright/test/cli.js install chromium
+    - node --import ./tooling/dev/node-runtime.mjs node_modules/@playwright/test/cli.js install chromium webkit
       {{.CLI_ARGS}}
   platform-native-test:
     preconditions:
