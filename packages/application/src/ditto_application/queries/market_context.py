@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Literal, Protocol, runtime_checkable
-from zoneinfo import ZoneInfo
 
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
 from ditto_features.market_context.contracts import (
@@ -15,7 +14,8 @@ from ditto_features.market_context.contracts import (
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
+from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
+from ditto_application.queries._lake_v2_helpers import shift_date_clamped
 from ditto_application.queries.evidence_contracts import aggregate_source_snapshot_ids
 
 __all__ = [
@@ -49,7 +49,6 @@ _LAKE_CONTEXT_WINDOW_DAYS: dict[str, int] = {
 _UNUSABLE_WATERMARK_STATUSES: frozenset[str] = frozenset(
     {"failed", "pending", "optional_skip", "empty_suspect"}
 )
-_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,7 +202,7 @@ def _watermark_usable_for_window(
     return not (
         window_days is not None
         and isinstance(latest_date, date)
-        and latest_date < through - timedelta(days=window_days)
+        and latest_date < shift_date_clamped(through, -window_days)
     )
 
 
@@ -232,7 +231,10 @@ def _lake_dataset_snapshots(
 
     if request.as_of.utcoffset() is None:
         raise AppQueryError("market context requires timezone-aware cutoffs")
-    through = request.as_of.astimezone(_SHANGHAI_TZ).date()
+    try:
+        through = clock_from_cutoff(request.as_of).as_of_date
+    except ValueError as exc:
+        raise AppQueryError(str(exc)) from exc
     snapshots = [
         DatasetSnapshot(
             dataset_id=dataset_key,

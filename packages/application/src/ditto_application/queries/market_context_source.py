@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from datetime import timedelta
 from typing import Literal
 
 import polars as pl
@@ -14,6 +13,7 @@ from ditto_features.market_context.contracts import MarketRegimeInput
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
+from ditto_application.queries._lake_v2_helpers import shift_date_clamped
 from ditto_application.queries.market_context import (
     MarketContextFacts,
     MarketContextMetric,
@@ -210,20 +210,20 @@ class PublishedMarketContextSource:
 
     def load(self, context: PITQueryContext) -> MarketContextFacts:
         """Load PIT-visible market & macro facts bounded by ``QueryClock``."""
-        clock = clock_from_cutoff(min(context.as_of, context.publication_cutoff))
-        day = clock.as_of_date
         try:
+            clock = clock_from_cutoff(min(context.as_of, context.publication_cutoff))
+            day = clock.as_of_date
             equity_df = self._lake_market.bars(
                 asset_class="stock",
                 clock=clock,
-                start=day - timedelta(days=14),
+                start=shift_date_clamped(day, -14),
                 end=day,
                 adj=AdjType.NONE,
             )
             index_df = self._lake_market.query_dataset(
                 "index_daily",
                 clock=clock,
-                start=day - timedelta(days=60),
+                start=shift_date_clamped(day, -60),
                 end=day,
             )
             cn_macro_df = self._lake_market.query_dataset(

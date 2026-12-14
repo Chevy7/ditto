@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from itertools import pairwise
 from math import isfinite
 from re import fullmatch
@@ -18,6 +18,7 @@ from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
+from ditto_application.queries._lake_v2_helpers import shift_date_clamped
 
 __all__ = [
     "ETFCandidate",
@@ -860,14 +861,14 @@ class ETFCandidateQuery:
             [
                 d.isoformat()
                 for d in self._lake_market.open_trading_dates(
-                    query.decision_day - timedelta(days=550), query.decision_day
+                    shift_date_clamped(query.decision_day, -550), query.decision_day
                 )
             ]
             if self._lake_market is not None
             else []
         )
         tracking_sessions = open_days[-(_TRACKING_RETURNS + 1) :]
-        liquidity_start = (query.decision_day - timedelta(days=60)).isoformat()
+        liquidity_start = shift_date_clamped(query.decision_day, -60).isoformat()
         liquidity_sessions = [d for d in open_days if d >= liquidity_start][
             -_LIQUIDITY_DAYS:
         ]
@@ -931,7 +932,7 @@ class ETFCandidateQuery:
         bars = self._lake_market.bars(
             asset_class="etf",
             clock=clock,
-            start=decision_day - timedelta(days=60),
+            start=shift_date_clamped(decision_day, -60),
             end=decision_day,
             adj=AdjType.NONE,
         )

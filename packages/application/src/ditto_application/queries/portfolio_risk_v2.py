@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from typing import Final, Protocol
 
 from ditto_data.lake.query_service import LakeQueryService
@@ -34,6 +34,7 @@ from ditto_application.lake_market_lookup import (
     load_industry_map,
     load_market_cap_cny_map,
 )
+from ditto_application.queries._lake_v2_helpers import shift_date_clamped
 from ditto_application.review_cockpit_contracts import (
     AppFactorDailyIcPoint,
     AppFactorHealthLight,
@@ -195,7 +196,7 @@ class PortfolioRiskOverviewQueryService:
         adj_series = load_adjusted_close_series(
             self._lake_query,
             instrument_ids=sorted(weights_by_iid),
-            start_date=as_of_date - timedelta(days=120),
+            start_date=shift_date_clamped(as_of_date, -120),
             end_date=as_of_date,
         )
         tail = compute_portfolio_tail_risk(
@@ -281,7 +282,7 @@ class PortfolioRiskOverviewQueryService:
                             FactorEvaluationRequest(
                                 expression=expr,
                                 clock=QueryClock.post_close(as_of_date),
-                                start_date=as_of_date - timedelta(days=380),
+                                start_date=shift_date_clamped(as_of_date, -380),
                                 end_date=as_of_date,
                                 asset_class=u.asset_class,
                                 instrument_ids=u.instrument_ids,

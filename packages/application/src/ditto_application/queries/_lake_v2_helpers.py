@@ -34,6 +34,7 @@ __all__ = [
     "resolve_latest_watermark_clock",
     "safe_float",
     "safe_int",
+    "shift_date_clamped",
     "subtract_years",
 ]
 
@@ -71,9 +72,22 @@ def safe_int(value: object) -> int | None:
     return None
 
 
+def shift_date_clamped(day: date, days: int) -> date:
+    """Shift ``day`` by ``days``, clamping within ``[date.min, date.max]``."""
+    if days < 0 and (day - date.min).days <= -days:
+        return date.min
+    if days > 0 and (date.max - day).days <= days:
+        return date.max
+    return day + timedelta(days=days)
+
+
 def subtract_years(day: date, years: int) -> date:
-    """Subtract calendar ``years`` from ``day``, clamping Feb 29 to Feb 28."""
+    """Subtract calendar ``years`` from ``day``, clamped to ``[date.min, date.max]``."""
     target_year = day.year - years
+    if target_year < date.min.year:
+        return date.min
+    if target_year > date.max.year:
+        return date.max
     if day.month == _LEAP_MONTH and day.day == _LEAP_DAY:
         try:
             return date(target_year, _LEAP_MONTH, _LEAP_DAY)
@@ -362,7 +376,7 @@ def query_recent_with_fallback(
     include_quarantined: bool = False,
 ) -> pl.DataFrame:
     """Query recent partitions first, falling back to full PIT-visible history."""
-    recent_start = clock.as_of_date - timedelta(days=lookback_days)
+    recent_start = shift_date_clamped(clock.as_of_date, -lookback_days)
     frame = lake_query.query(
         dataset_key,
         clock=clock,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -317,3 +317,46 @@ def test_facade_fails_closed_when_watermarks_do_not_overlap_context_window() -> 
                 publication_cutoff=datetime(2026, 12, 12, 9, tzinfo=UTC),
             )
         )
+
+
+@pytest.mark.pit
+def test_facade_handles_extreme_early_and_timezone_overflow_cutoffs() -> None:
+    lake_market = MagicMock(spec=LakeMarketReader)
+    lake_market.control_store = MagicMock()
+    lake_market.control_store.get_watermark.side_effect = lambda key: (
+        SimpleNamespace(
+            status="ready",
+            lake_generation_id=1,
+            latest_business_date=date(2026, 3, 20),
+        )
+        if key in {"equity_daily", "index_daily"}
+        else None
+    )
+    lake_market.version_id.side_effect = lambda key: f"lake-v2:{key}:gen-1"
+    query = MagicMock()
+    query.get_context.return_value = "market-context-view"
+    facade = MarketContextFacade(lake_market=lake_market, query=query)
+
+    # Earliest representable UTC date must clamp lookback window without OverflowError.
+    result = facade.get_context(
+        MarketContextRequest(
+            as_of=datetime(1, 1, 1, 0, 0, tzinfo=UTC),
+            knowledge_cutoff=datetime(1, 1, 1, 0, 0, tzinfo=UTC),
+            publication_cutoff=datetime(1, 1, 1, 0, 0, tzinfo=UTC),
+        )
+    )
+    assert result == "market-context-view"
+
+    # Timestamps overflowing Asia/Shanghai conversion fail closed as AppQueryError.
+    for out_of_range in (
+        datetime(9999, 12, 31, 20, 0, tzinfo=UTC),
+        datetime(1, 1, 1, 0, 0, tzinfo=timezone(timedelta(hours=14))),
+    ):
+        with pytest.raises(AppQueryError, match="out of range"):
+            facade.get_context(
+                MarketContextRequest(
+                    as_of=out_of_range,
+                    knowledge_cutoff=out_of_range,
+                    publication_cutoff=out_of_range,
+                )
+            )

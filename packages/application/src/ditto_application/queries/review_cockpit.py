@@ -33,6 +33,7 @@ from ditto_application.lake_market_lookup import (
     load_market_cap_cny_map,
 )
 from ditto_application.next_day_plan_contracts import NextDayPlanReader
+from ditto_application.queries._lake_v2_helpers import shift_date_clamped
 from ditto_application.queries.portfolio_risk_v2 import (
     ExposureBarItem,
     PortfolioRiskOverviewQueryService,
@@ -353,7 +354,7 @@ class ReviewCockpitQueryService:
                     min(prev, t.entry_date) if prev is not None else t.entry_date
                 )
             for iid in sorted(earliest_by_iid):
-                bar_start = earliest_by_iid[iid] - timedelta(days=35)
+                bar_start = shift_date_clamped(earliest_by_iid[iid], -35)
                 bars = self._load_ohlc_bars(iid, bar_start, end_date)
                 overlays.append(
                     TradeOverlayBundle(
@@ -454,6 +455,11 @@ class ReviewCockpitQueryService:
 
     @staticmethod
     def _validate_date_range(start_date: date, end_date: date) -> None:
+        if start_date <= date.min:
+            raise AppQueryError(
+                "start_date must be after 0001-01-01",
+                code="REVIEW_DATE_RANGE_INVALID",
+            )
         if end_date < start_date:
             raise AppQueryError(
                 "end_date cannot precede start_date",
