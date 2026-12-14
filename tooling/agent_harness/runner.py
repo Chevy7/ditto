@@ -361,20 +361,16 @@ def _is_scopable(paths: Sequence[str], worktree: Path) -> bool:
     )
 
 
-def _tach_ignore_lines(raw: bytes) -> tuple[bytes, ...]:
-    """Extract comment lines carrying ``tach-ignore`` directives."""
-    return tuple(line for line in raw.splitlines() if b"tach-ignore" in line)
-
-
 def _imports_changed(root: Path, base: str, paths: Sequence[str]) -> bool:
-    """Whether a changed production module imports or tach-ignore directives differ."""
+    """Whether a changed production module alters imports or touches ``tach-ignore``."""
     for path in paths:
         try:
             current_bytes = (root / path).read_bytes()
         except OSError:
             return True
+        if b"tach-ignore" in current_bytes:
+            return True
         current_imports = module_graph.import_statements(current_bytes)
-        current_ignores = _tach_ignore_lines(current_bytes)
         shown = subprocess.run(
             ["git", "show", f"{base}:{path}"],
             cwd=root,
@@ -384,8 +380,8 @@ def _imports_changed(root: Path, base: str, paths: Sequence[str]) -> bool:
         )
         if (
             shown.returncode != 0
+            or b"tach-ignore" in shown.stdout
             or module_graph.import_statements(shown.stdout) != current_imports
-            or _tach_ignore_lines(shown.stdout) != current_ignores
         ):
             return True
     return False

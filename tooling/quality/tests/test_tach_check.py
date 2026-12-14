@@ -7,8 +7,12 @@ from pathlib import Path
 
 import pytest
 
+from tooling.quality.tach_check import (
+    _detect_file_and_sibling_cycles,
+    _file_to_dotted_module,
+    run_tach_check,
+)
 from tooling.quality.tach_check import main as tach_check_main
-from tooling.quality.tach_check import run_tach_check
 
 
 def _seed_workspace(
@@ -399,3 +403,122 @@ def test_empty_scan_fails_closed_and_json_output_is_deterministic(
         assert tach_check_main(["--root", str(multi_dir), "--output", "json"]) == 1
         outputs.append(capsys.readouterr().out)
     assert len(set(outputs)) == 1
+
+
+def test_pyi_stub_sibling_cycle_and_longest_prefix_source_roots(
+    tmp_path: Path,
+) -> None:
+    # 1. .pyi stub edge participates in sibling-subpackage cycle detection
+    stub_dir = tmp_path / "pyi_cycle"
+    _seed_workspace(
+        stub_dir,
+        {
+            **_CLEAN_FILES,
+            "packages/kernel/src/ditto_kernel/sub_a/__init__.py": "__all__ = []\n",
+            "packages/kernel/src/ditto_kernel/sub_a/w.py": "W = 1\n",
+            "packages/kernel/src/ditto_kernel/sub_a/x.py": (
+                "from ditto_kernel.sub_b.stub import S\n"
+            ),
+            "packages/kernel/src/ditto_kernel/sub_b/__init__.py": "__all__ = []\n",
+            "packages/kernel/src/ditto_kernel/sub_b/stub.pyi": "S: int\n",
+            "packages/kernel/src/ditto_kernel/sub_b/y.py": (
+                "from ditto_kernel.sub_a.w import W\n"
+            ),
+        },
+        _BASE_TOML,
+    )
+    stub_res = run_tach_check(stub_dir)
+    assert stub_res.exit_code == 1
+    assert {"ditto_kernel.sub_a", "ditto_kernel.sub_b"} <= set(
+        stub_res.circular_dependencies
+    )
+
+    # 2. Longest source_root prefix wins over "." regardless of config order
+    assert _file_to_dotted_module("src/pkg/mod.py", [".", "src"]) == "pkg.mod"
+    assert _file_to_dotted_module("src/pkg/stub.pyi", [".", "src"]) == "pkg.stub"
+    acyclic = _detect_file_and_sibling_cycles(
+        {
+            "packages/a/src/pkg_a/high.py": ["packages/b/src/pkg_b/__init__.py"],
+            "packages/b/src/pkg_b/__init__.py": ["packages/a/src/pkg_a/low.py"],
+        },
+        [".", "packages/a/src", "packages/b/src"],
+    )
+    assert acyclic == []
+
+
+def test_interface_validation_rejects_visibility_wildcards_dead_regex_and_accepts_paths(
+    tmp_path: Path,
+) -> None:
+    # visibility wildcards ("*" / ".*") do not match any module in tach 0.35.3
+    for bad_vis in ('"*"', '".*"'):
+        vis_dir = tmp_path / f"bad_vis_{len(bad_vis)}"
+        toml = (
+            _BASE_TOML
+            + '\n[[interfaces]]\nfrom = ["ditto_kernel"]\n'
+            + f'expose = [".*"]\nvisibility = [{bad_vis}]\n'
+        )
+        _seed_workspace(vis_dir, _CLEAN_FILES, toml)
+        res = run_tach_check(vis_dir)
+        assert res.exit_code == 1
+        assert any(d.code == "UnknownInterfaceModule" for d in res.diagnostics)
+
+    # Dead regex in `from` matching zero declared modules fails closed
+    regex_dir = tmp_path / "dead_regex"
+    regex_toml = (
+        _BASE_TOML + '\n[[interfaces]]\nfrom = ["ditto_ghost.*"]\nexpose = [".*"]\n'
+    )
+    _seed_workspace(regex_dir, _CLEAN_FILES, regex_toml)
+    regex_res = run_tach_check(regex_dir)
+    assert regex_res.exit_code == 1
+    assert any(d.code == "UnknownInterfaceModule" for d in regex_res.diagnostics)
+
+    # Plural `[[modules]] paths = [...]` is accepted cleanly
+    plural_dir = tmp_path / "plural_paths"
+    _seed_workspace(
+        plural_dir,
+        {
+            "packages/kernel/src/ditto_kernel/__init__.py": "PUB = 1\n",
+            "packages/platform/src/ditto_platform/__init__.py": (
+                "from ditto_kernel import PUB\n"
+            ),
+            "packages/data/src/ditto_data/__init__.py": (
+                "from ditto_kernel import PUB\n"
+            ),
+        },
+        "\n".join(
+            [
+                "exact = true",
+                "forbid_circular_dependencies = true",
+                "source_roots = [",
+                '  "packages/kernel/src",',
+                '  "packages/platform/src",',
+                '  "packages/data/src",',
+                "]",
+                "",
+                "[[modules]]",
+                'path = "ditto_kernel"',
+                "depends_on = []",
+                "",
+                "[[modules]]",
+                'paths = ["ditto_platform", "ditto_data"]',
+                'depends_on = ["ditto_kernel"]',
+                "",
+                "[[interfaces]]",
+                'from = ["ditto_kernel"]',
+                'expose = ["^[A-Za-z][A-Za-z0-9_]*$"]',
+                'visibility = ["ditto_platform", "ditto_data"]',
+                "",
+            ]
+        ),
+        packages=("kernel", "platform", "data"),
+    )
+    assert run_tach_check(plural_dir).exit_code == 0
+
+    # Leading "./" in source_roots is rejected fail-closed
+    dot_slash_dir = tmp_path / "dot_slash"
+    dot_slash_toml = _BASE_TOML.replace(
+        '"packages/kernel/src"', '"./packages/kernel/src"'
+    )
+    _seed_workspace(dot_slash_dir, _CLEAN_FILES, dot_slash_toml)
+    with pytest.raises(ValueError, match="silently skipped"):
+        run_tach_check(dot_slash_dir)

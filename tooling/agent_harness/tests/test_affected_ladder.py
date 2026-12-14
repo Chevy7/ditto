@@ -649,6 +649,35 @@ def test_plan_adds_import_contracts_when_tach_ignore_comment_changed(
     assert "import contracts" in _labels(plan)
 
 
+def test_plan_adds_import_contracts_when_imports_shift_under_tach_ignore(
+    tmp_path: Path,
+) -> None:
+    root = _workspace(tmp_path)
+    (root / _SERVICE).write_text(
+        "# tach-ignore(legacy)\nimport os\nimport sys\nVALUE = 1\n",
+        encoding="utf-8",
+    )
+    _commit(root)
+
+    # 1. Reordering imports under an unchanged tach-ignore directive
+    (root / _SERVICE).write_text(
+        "# tach-ignore(legacy)\nimport sys\nimport os\nVALUE = 1\n",
+        encoding="utf-8",
+    )
+    reordered = affected_plan("backend", [_SERVICE], root=root, base="HEAD")
+    assert reordered is not None
+    assert "import contracts" in _labels(reordered)
+
+    # 2. Detaching tach-ignore with a blank line
+    (root / _SERVICE).write_text(
+        "# tach-ignore(legacy)\n\nimport os\nimport sys\nVALUE = 1\n",
+        encoding="utf-8",
+    )
+    detached = affected_plan("backend", [_SERVICE], root=root, base="HEAD")
+    assert detached is not None
+    assert "import contracts" in _labels(detached)
+
+
 def test_plan_keeps_the_full_gate_for_what_it_cannot_scope(tmp_path: Path) -> None:
     root = _workspace(
         tmp_path,

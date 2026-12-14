@@ -28,6 +28,7 @@ import argparse
 import importlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -187,6 +188,15 @@ def _hardlink_or_copy(src: Path, dst: Path) -> None:
 
 
 def _validate_source_root(project_root: Path, rel_root: str) -> Path:
+    normalized_raw = rel_root.replace("\\", "/")
+    if normalized_raw != "." and (
+        normalized_raw.startswith("./") or "/./" in normalized_raw
+    ):
+        msg = (
+            "Invalid tach source_root (leading/embedded './' is silently "
+            + f"skipped by tach): {rel_root!r}"
+        )
+        raise ValueError(msg)
     candidate = Path(rel_root)
     if candidate.is_absolute() or ".." in candidate.parts:
         msg = f"Invalid tach source_root (must be repo-relative): {rel_root!r}"
@@ -358,15 +368,35 @@ def _parse_diagnostics(
     return records, empty_scan
 
 
+def _declared_module_paths(parsed_cfg: dict[str, Any]) -> set[str]:
+    declared: set[str] = set()
+    for mod in parsed_cfg.get("modules", []):
+        if not isinstance(mod, dict):
+            continue
+        if "path" in mod:
+            declared.add(str(mod["path"]))
+        if isinstance(mod.get("paths"), list):
+            declared.update(str(p) for p in mod["paths"])
+    return declared
+
+
+def _is_valid_interface_from_entry(token: str, declared: set[str]) -> bool:
+    if token in declared:
+        return True
+    if any(ch in _REGEX_META_CHARS for ch in token.replace(".", "")):
+        try:
+            pattern = re.compile(token)
+        except re.error:
+            return False
+        return any(pattern.fullmatch(mod) is not None for mod in declared)
+    return False
+
+
 def _validate_interface_module_references(
     parsed_cfg: dict[str, Any],
 ) -> list[TachDiagnosticRecord]:
-    """Fail closed if explicit module paths in ``[[interfaces]]`` are undeclared."""
-    declared = {
-        str(mod["path"])
-        for mod in parsed_cfg.get("modules", [])
-        if isinstance(mod, dict) and "path" in mod
-    }
+    """Fail closed if ``[[interfaces]]`` ``from``/``visibility`` target dead modules."""
+    declared = _declared_module_paths(parsed_cfg)
     errors: list[TachDiagnosticRecord] = []
     for iface in parsed_cfg.get("interfaces", []):
         if not isinstance(iface, dict):
@@ -377,24 +407,24 @@ def _validate_interface_module_references(
                 continue
             for entry in entries:
                 token = str(entry)
-                if field_name == "from" and any(
-                    ch in _REGEX_META_CHARS for ch in token.replace(".", "")
-                ):
-                    continue
-                if token in {".*", "*"} or token in declared:
-                    continue
-                errors.append(
-                    TachDiagnosticRecord(
-                        file_path="tach.toml",
-                        line_number=1,
-                        code="UnknownInterfaceModule",
-                        severity="error",
-                        message=(
-                            f"Interface '{field_name}' references undeclared "
-                            + f"module '{token}'"
-                        ),
-                    )
+                valid = (
+                    _is_valid_interface_from_entry(token, declared)
+                    if field_name == "from"
+                    else token in declared
                 )
+                if not valid:
+                    errors.append(
+                        TachDiagnosticRecord(
+                            file_path="tach.toml",
+                            line_number=1,
+                            code="UnknownInterfaceModule",
+                            severity="error",
+                            message=(
+                                f"Interface '{field_name}' references undeclared "
+                                + f"module '{token}'"
+                            ),
+                        )
+                    )
     return errors
 
 
@@ -455,16 +485,24 @@ def _tarjan_sccs(graph: dict[str, set[str]]) -> list[list[str]]:
     return sorted(sccs)
 
 
+def _ordered_source_roots(source_roots: list[str]) -> list[str]:
+    """Sort source_roots longest-prefix-first with ``"."`` last."""
+    normalized = [sr.replace("\\", "/").rstrip("/") or "." for sr in source_roots]
+    return sorted(
+        normalized,
+        key=lambda sr: (sr == ".", -len(sr), sr),
+    )
+
+
 def _file_to_dotted_module(file_path: str, source_roots: list[str]) -> str:
     normalized = file_path.replace("\\", "/")
-    for root_prefix in source_roots:
-        prefix = f"{root_prefix.rstrip('/')}/" if root_prefix != "." else ""
+    for root_prefix in _ordered_source_roots(source_roots):
+        prefix = f"{root_prefix}/" if root_prefix != "." else ""
         if not prefix or normalized.startswith(prefix):
             rel = normalized.removeprefix(prefix) if prefix else normalized
-            if rel.endswith("/__init__.py"):
-                return rel.removesuffix("/__init__.py").replace("/", ".")
-            if rel.endswith(".py"):
-                return rel.removesuffix(".py").replace("/", ".")
+            for suffix in ("/__init__.py", "/__init__.pyi", ".py", ".pyi"):
+                if rel.endswith(suffix):
+                    return rel.removesuffix(suffix).replace("/", ".")
     return normalized
 
 

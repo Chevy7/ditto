@@ -106,3 +106,73 @@ def test_tach_pytest_plugin_stays_disabled_even_under_empty_addopts() -> None:
     )
     assert result.returncode == 5, result.stdout + result.stderr
     assert "[Tach]" not in result.stdout + result.stderr
+
+
+def test_tach_pytest_plugin_never_initializes_under_empty_addopts_or_xdist(
+    tmp_path: Path,
+) -> None:
+    """``pytest_addoption`` disables ``tach`` before ``pytest_configure`` runs."""
+    (tmp_path / "tach.toml").write_text("exact = [invalid toml\n", encoding="utf-8")
+    (tmp_path / "conftest.py").write_text(
+        'pytest_plugins = ["tooling.quality.pytest_layering"]\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "test_clean.py").write_text(
+        "import pytest\n"
+        "from tach.pytest_plugin import tach_state_key\n\n"
+        "def test_no_tach_state(request: pytest.FixtureRequest) -> None:\n"
+        "    assert tach_state_key not in request.config.stash\n",
+        encoding="utf-8",
+    )
+    repo_root = str(Path.cwd())
+    env = {
+        **os.environ,
+        "PYTHONPATH": (
+            f"{repo_root}{os.pathsep}{os.environ['PYTHONPATH']}"
+            if os.environ.get("PYTHONPATH")
+            else repo_root
+        ),
+    }
+    serial = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-o",
+            "addopts=",
+            "--import-mode=importlib",
+            "-n0",
+            "-q",
+            "test_clean.py",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert serial.returncode == 0, serial.stdout + serial.stderr
+    assert "[Tach]" not in serial.stdout + serial.stderr
+
+    parallel = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-o",
+            "addopts=",
+            "--import-mode=importlib",
+            "-n2",
+            "-q",
+            "test_clean.py",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert parallel.returncode == 0, parallel.stdout + parallel.stderr
+    assert "[Tach]" not in parallel.stdout + parallel.stderr

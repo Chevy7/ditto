@@ -121,23 +121,36 @@ def layer_markers_for(path: Path, root: Path) -> tuple[str, ...]:
     return _DEFAULT_LAYER
 
 
-@pytest.hookimpl(tryfirst=True)
-def pytest_configure(config: pytest.Config) -> None:
+def _disable_tach_plugin(pluginmanager: pytest.PytestPluginManager) -> None:
+    tach_plugin = pluginmanager.get_plugin("tach")
+    if tach_plugin is not None:
+        pluginmanager.unregister(tach_plugin, name="tach")
+        pluginmanager.set_blocked("tach")
+
+
+def pytest_addoption(
+    parser: pytest.Parser,
+    pluginmanager: pytest.PytestPluginManager,
+) -> None:
     """
-    Disable tach's bundled pytest11 plugin on every entry.
+    Disable tach's bundled pytest11 plugin before ``pytest_configure`` snapshots hooks.
 
     Ditto owns impact scope in ``tooling/agent_harness/impact_scope.py``.
-    ``tach 0.35.3`` auto-registers a pytest11 plugin that rewrites
-    ``ExitCode.NO_TESTS_COLLECTED`` (5) to ``0`` even when ``--tach`` is not
-    passed, breaking empty ``-o addopts=`` shard/capacity runs. Unregistering
-    it here (in addition to ``-p no:tach`` in ``pyproject.toml``) closes every
-    ``-o addopts=`` entry from one authoritative place.
+    ``tach 0.35.3`` auto-registers a pytest11 plugin whose ``pytest_configure``
+    parses ``tach.toml`` / spawns git on every controller & xdist worker and
+    whose ``pytest_sessionfinish`` rewrites ``ExitCode.NO_TESTS_COLLECTED`` (5)
+    into ``0`` even without ``--tach``. Unregistering during ``pytest_addoption``
+    (in addition to ``-p no:tach`` in ``pyproject.toml``) prevents ``tach`` from
+    initializing at all on every ``-o addopts=`` entry.
     """
-    pm = config.pluginmanager
-    tach_plugin = pm.get_plugin("tach")
-    if tach_plugin is not None:
-        pm.unregister(tach_plugin, name="tach")
-        pm.set_blocked("tach")
+    _ = parser
+    _disable_tach_plugin(pluginmanager)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """Defensive fallback ensuring tach stays unregistered if loaded late."""
+    _disable_tach_plugin(config.pluginmanager)
 
 
 def pytest_collection_modifyitems(
