@@ -4,6 +4,19 @@
 
 用户要求全部切换为本地记录，等待 GitHub 恢复。当前规则见[任务记录约定](../../agents/issue-tracker.md)；本目录继续承接本地票，历史远端编号保留作关联。本次切换仅涉及任务记录，不新增 commit/push/merge 或真实数据操作授权；下方旧交付 playbook 按其历史上下文阅读，执行权限仍以当前 AGENTS 为准。
 
+### 2026-12-14 A+ 个人量化工程底座封板主线（单包原生 `tach` · 单运行时 `pnpm 10` · 嵌入式调度 · 双端同构交付）
+
+2026-12-14 经全仓四维评审（CI/CD · DevOps · AI Agent Harness · 全栈选型）与 `/grill-me` 全部 10 项裁决（A1–A10）及 4 条测试接缝确认，维护者拍板 [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md)：一次性按零返工拓扑完成 5 批工程封板（卸载 Prefect 换嵌入式 APScheduler 3.11 + `--workers 1`、12 子包收口单包直用原生 `tach` 压 `tooling/ ≤15K`、退 Bun 收敛 `Node 24 + pnpm 10` 生产 0 JS 运行时、下线独立 Grafana/OTLP、补齐 3 库统一热备与 `PRAGMA user_version` 迁移、单镜像 `amd64+arm64` 推 GHCR 首打 `v0.1.0`、CI 分层降本与 AI Agent 轨迹 Eval 封板）：
+
+| 本地记录 | 阶段与依赖 | 标签与当前状态 |
+| --- | --- | --- |
+| [local-181 · A+ 个人量化工程底座封板总纲规格](local-tickets/local-181.md) | 总纲 Spec（父票，对应 ADR 0022） | `ready-for-agent` · 规格与 4 条测试接缝已定稿，按 5 批次拓扑顺序一次封板 |
+| [local-182 · Batch 1 安全止血、零成本减法前置与质量门加固](local-tickets/local-182.md) | Batch 1 · Blocked by 无 | `ready-for-agent` · **当前 Frontier**，可直接开分支认领实施 |
+| [local-183 · Batch 2 双栈工具链统一（Python 单包原生 `tach` · 前端 `Node 24 + pnpm 10` · `tooling/ ≤15K`）](local-tickets/local-183.md) | Batch 2 · Blocked by local-182 | `ready-for-agent` · 等待 Batch 1 合入 |
+| [local-184 · Batch 3 单进程运行时闭环（APScheduler 3.11 · `--workers 1` · SQLite 迁移 · 3 库统一热备 · `/system` 闭环）](local-tickets/local-184.md) | Batch 3 · Blocked by local-183 | `ready-for-agent` · 等待 Batch 2 合入 |
+| [local-185 · Batch 4 双端同构交付（原生 `ditto serve` · 单镜像双架构 GHCR · `v0.1.0`）与 CI 精准分层降本](local-tickets/local-185.md) | Batch 4 · Blocked by local-184 | `ready-for-agent` · 等待 Batch 3 合入 |
+| [local-186 · Batch 5 AI Agent 极速闭环（`conftest`/PIT 提速 · 结构化反馈 · 2 新 Skill · 轨迹 Eval）与 A+ 封板验收](local-tickets/local-186.md) | Batch 5 · Blocked by local-185 | `ready-for-agent` · 等待 Batch 4 合入（收官封板） |
+
 ### 2026-12-10 个人量化平台全栈（数据/因子/回测/策略复盘 + Workstation UI v2 + 工程与 DevOps 底座）重构主线（当前最高优先级）
 
 2026-12-10 维护者裁决 [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)（项目未上线、零历史兼容包袱；纯 Web UI 一体化工作台、两层极简存储、全链路双时相业务时间 PIT、双速回测、5 积木统一策略、量化×PA/ICT/威科夫复盘闭环，以及单轨 15 路由 Workstation UI v2），2026-12-11 进一步整合全栈工程底座、AI Coding Harness、CI/CD 与测试体系现代化计划；设计正文见[四层评审与瘦身蓝图](../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md)、[数据层 v2 架构规格](../../design/2026-12-10-ditto-data-layer-v2-architecture.md)、[Workstation UI/UX v2 蓝图](../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md)与[工程底座与 DevOps 蓝图](../../design/2026-12-11-ditto-engineering-devops-blueprint.md)。原前端改版票 [local-058](local-tickets/local-058.md) 已吸收合流，前后端与工程底座融合后的执行总纲与分期子票如下：
