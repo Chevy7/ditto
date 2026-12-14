@@ -39,7 +39,7 @@
 
 - 下线长期关闭且仪表盘断连的独立 Grafana/VictoriaMetrics/Vector 套件，移除闲置 OTLP HTTP exporter 依赖（保留 `ditto_kernel` 零依赖 tracing 抽象）；修通结构化 JSONL 日志（完整多帧堆栈、UTC 时间戳、防字段覆盖）、`/readyz`（含 SQLite 探针与调度器心跳）、`/system` 工作台状态面板与失败时 Telegram/Webhook 通知。
 - 建立极简 `PRAGMA user_version` 顺序 SQL 迁移器（零 Alembic），统一纳管 `ditto.sqlite`、`metadata.sqlite` 与 `trading.sqlite`。
-- 交付单一权威热备/恢复 CLI（SQLite Online Backup API + 完整性与逻辑哈希校验 + 标准库 `gzip`），一键原子覆盖全部 3 套 SQLite 库与不可重拉附件/产物，并在盘后末波自动热备留存 30 天（恢复前强检无活跃写锁）。
+- 交付分级存储预算感知的权威热备/恢复 CLI（SQLite Online Backup API + 完整性与逻辑 SHA-256 校验 + 标准库 `gzip`）：能力支持全 3 套 SQLite 库与不可重拉附件/产物按需手动导出（`--profile full --dest <外部路径>`），但**每日盘后末波自动热备（`--profile core`）默认仅开启不可重拉的核心账本 `trading.sqlite`**（`ditto.sqlite` 与 `metadata.sqlite` 按显式配置按需开启，避免本机受限磁盘被大库撑爆），并强制四道存储防线——内容哈希去重（无变更跳过落盘）、GFS 轮转（7 日 + 4 周，最多 11 份）、目录空间硬上限（默认 `500 MiB`，至少保留最新 2 份）与目标卷剩余空间 `< 2 GiB` 前置熔断告警；恢复前强检归档校验和与无活跃写锁。
 - 本机 macOS 提供注册完整的 `ditto` CLI、`ditto serve`、单条 `launchd KeepAlive` 模板与 `mise.toml`；容器端收敛为**单一 `linux/amd64 + linux/arm64` distroless 镜像**（内嵌静态 Web + APScheduler + `--workers 1`）并接通 GHCR 发布与全仓版本一致校验，完成首个正式 `v0.1.0` 验真。
 - 同步修复 CI 门禁漏洞与成本热点：拆分纯后端高风险分类跳过无消费 Web、`macos-15` 仅在主干与周度执行平台敏感子集、移出关键路径上的非阻断 `slow_test_gate` 收集、强断言 `skipped == 0`、清理并保活 `.gitleaksignore`；同时推进测试夹具拆分、PIT 并行、文档路径保活、2 项新增按需 Skill 与 5–8 条真实历史任务轨迹级 Agent Eval。
 

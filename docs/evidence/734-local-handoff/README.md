@@ -6,14 +6,14 @@
 
 ### 2026-12-14 A+ 个人量化工程底座封板主线（单包原生 `tach` · 单运行时 `pnpm 10` · 嵌入式调度 · 双端同构交付）
 
-2026-12-14 经全仓四维评审（CI/CD · DevOps · AI Agent Harness · 全栈选型）与 `/grill-me` 全部 10 项裁决（A1–A10）及 4 条测试接缝确认，维护者拍板 [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md)：一次性按零返工拓扑完成 5 批工程封板（卸载 Prefect 换嵌入式 APScheduler 3.11 + `--workers 1`、12 子包收口单包直用原生 `tach` 压 `tooling/ ≤15K`、退 Bun 收敛 `Node 24 + pnpm 10` 生产 0 JS 运行时、下线独立 Grafana/OTLP、补齐 3 库统一热备与 `PRAGMA user_version` 迁移、单镜像 `amd64+arm64` 推 GHCR 首打 `v0.1.0`、CI 分层降本与 AI Agent 轨迹 Eval 封板）：
+2026-12-14 经全仓四维评审（CI/CD · DevOps · AI Agent Harness · 全栈选型）与 `/grill-me` 全部 10 项裁决（A1–A10）及 4 条测试接缝确认，维护者拍板 [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md)：一次性按零返工拓扑完成 5 批工程封板（卸载 Prefect 换嵌入式 APScheduler 3.11 + `--workers 1`、12 子包收口单包直用原生 `tach` 压 `tooling/ ≤15K`、退 Bun 收敛 `Node 24 + pnpm 10` 生产 0 JS 运行时、下线独立 Grafana/OTLP、补齐分级核心热备（默认仅 `trading.sqlite` + 可选 `ditto.sqlite` + 空间熔断）与 `PRAGMA user_version` 迁移、单镜像 `amd64+arm64` 推 GHCR 首打 `v0.1.0`、CI 分层降本与 AI Agent 轨迹 Eval 封板）：
 
 | 本地记录 | 阶段与依赖 | 标签与当前状态 |
 | --- | --- | --- |
 | [local-181 · A+ 个人量化工程底座封板总纲规格](local-tickets/local-181.md) | 总纲 Spec（父票，对应 ADR 0022） | `ready-for-agent` · 规格与 4 条测试接缝已定稿，按 5 批次拓扑顺序一次封板 |
 | [local-182 · Batch 1 安全止血、零成本减法前置与质量门加固](local-tickets/local-182.md) | Batch 1 · Blocked by 无 | `ready-for-agent` · **当前 Frontier**，可直接开分支认领实施 |
 | [local-183 · Batch 2 双栈工具链统一（Python 单包原生 `tach` · 前端 `Node 24 + pnpm 10` · `tooling/ ≤15K`）](local-tickets/local-183.md) | Batch 2 · Blocked by local-182 | `ready-for-agent` · 等待 Batch 1 合入 |
-| [local-184 · Batch 3 单进程运行时闭环（APScheduler 3.11 · `--workers 1` · SQLite 迁移 · 3 库统一热备 · `/system` 闭环）](local-tickets/local-184.md) | Batch 3 · Blocked by local-183 | `ready-for-agent` · 等待 Batch 2 合入 |
+| [local-184 · Batch 3 单进程运行时闭环（APScheduler 3.11 · `--workers 1` · SQLite 迁移 · 分级核心热备 · `/system` 闭环）](local-tickets/local-184.md) | Batch 3 · Blocked by local-183 | `ready-for-agent` · 等待 Batch 2 合入 |
 | [local-185 · Batch 4 双端同构交付（原生 `ditto serve` · 单镜像双架构 GHCR · `v0.1.0`）与 CI 精准分层降本](local-tickets/local-185.md) | Batch 4 · Blocked by local-184 | `ready-for-agent` · 等待 Batch 3 合入 |
 | [local-186 · Batch 5 AI Agent 极速闭环（`conftest`/PIT 提速 · 结构化反馈 · 2 新 Skill · 轨迹 Eval）与 A+ 封板验收](local-tickets/local-186.md) | Batch 5 · Blocked by local-185 | `ready-for-agent` · 等待 Batch 4 合入（收官封板） |
 
