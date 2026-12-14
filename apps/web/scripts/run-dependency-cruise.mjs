@@ -3,17 +3,22 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseVitestSetupFiles, relatedUnitTests } from "./related-unit-tests.mjs";
 
 const WEB_ROOT = path.resolve(import.meta.dir, "..");
 const REPOSITORY_ROOT = path.resolve(WEB_ROOT, "..", "..");
 const dependencyCruiser = path.join(WEB_ROOT, "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs");
+const nodeRuntimeUrl = pathToFileURL(path.join(REPOSITORY_ROOT, "tooling/dev/node-runtime.mjs")).href;
+const swcLoaderUrl = pathToFileURL(path.join(WEB_ROOT, "scripts/dependency-cruiser-swc-loader.mjs")).href;
 
 const cruise = spawnSync(
 	"node",
 	[
 		"--import",
-		path.join(REPOSITORY_ROOT, "tooling/dev/node-runtime.mjs"),
+		nodeRuntimeUrl,
+		"--import",
+		swcLoaderUrl,
 		dependencyCruiser,
 		"--config",
 		"dependency-cruiser.config.mjs",
@@ -49,8 +54,13 @@ if (cruise.error) {
 			errors.push("dependency-cruiser did not analyze any source modules");
 		}
 		const swc = cruiseResult.summary?.environment?.transpilersFound?.find((transpiler) => transpiler.name === "swc");
-		if (!swc?.available) {
-			errors.push("dependency-cruiser did not load the SWC parser");
+		if (!swc?.available || typeof swc.currentVersion !== "string" || !swc.currentVersion.startsWith("@swc/core@")) {
+			errors.push(
+				`dependency-cruiser did not load the SWC parser (available=${String(swc?.available)}, version=${String(swc?.currentVersion)})`,
+			);
+		}
+		for (const issue of cruiseResult.summary?.environment?.issues ?? []) {
+			errors.push(`dependency-cruiser environment issue: ${issue.name ?? JSON.stringify(issue)}`);
 		}
 		for (const violation of cruiseResult.summary?.violations ?? []) {
 			if (violation.rule?.severity !== "error") continue;

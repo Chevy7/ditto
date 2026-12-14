@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
 from tooling.contracts import generate_web_schema
+from tooling.dev.toolchain import node_executable
 
 
 def test_generated_header_records_provenance() -> None:
@@ -652,3 +655,51 @@ def test_local_generator_fails_closed_when_ts6_compat_bridge_is_missing(
 
     with pytest.raises(generate_web_schema.CodegenError, match="typescript6"):
         generate_web_schema.local_generator()
+
+
+def test_ts6_compat_loader_survives_hash_paths_and_preserve_symlinks(
+    tmp_path: Path,
+) -> None:
+    hash_checkout = tmp_path / "checkout#42"
+    (hash_checkout / "tooling").mkdir(parents=True)
+    (hash_checkout / "tooling" / "contracts").symlink_to(
+        generate_web_schema._TS6_COMPAT_LOADER.parent
+    )
+    (hash_checkout / "node_modules").symlink_to(
+        generate_web_schema._REPO_ROOT / "node_modules"
+    )
+    loader_uri = (
+        hash_checkout / "tooling" / "contracts" / "openapi-typescript-compat-loader.mjs"
+    ).as_uri()
+    env = os.environ.copy()
+    env["NODE_PRESERVE_SYMLINKS"] = "1"
+    probe = (
+        'import ts from "typescript";'
+        'import { createRequire } from "node:module";'
+        "const require = createRequire(import.meta.url);"
+        'const tsCjs = require("typescript");'
+        "if (typeof ts.factory?.createKeywordTypeNode !== 'function') "
+        "throw new Error('missing esm factory');"
+        "if (typeof tsCjs.factory?.createKeywordTypeNode !== 'function') "
+        "throw new Error('missing cjs factory');"
+        "console.log(JSON.stringify({ esm: ts.version, cjs: tsCjs.version }));"
+    )
+    result = subprocess.run(  # noqa: S603 -- pinned local node binary
+        [
+            node_executable(generate_web_schema._REPO_ROOT),
+            "--import",
+            loader_uri,
+            "--input-type=module",
+            "--eval",
+            probe,
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    versions = json.loads(result.stdout.strip())
+    assert versions["esm"].startswith("6.")
+    assert versions["cjs"] == versions["esm"]

@@ -49,6 +49,11 @@ describe("frontend regex gates", () => {
 			"src/lib/o/o.ts": "export const s = globalThis?.[\"WebSocket\"];\n",
 			"src/lib/p/p.ts": "export const f = window[`fetch`](\"/x\");\n",
 			"src/lib/r/r.ts": "export const note = \"use window.fetch only in src/api\";\n",
+			"src/features/s/s1.ts": "export type Leaked = import(\"@/api/generated/schema\").paths;\n",
+			"src/features/s/s2.ts": "export type Leaked = Partial<import(\"@/api/generated/schema\").paths>;\n",
+			"src/features/s/s3.ts": "export type Leaked = import(\"@/api/generated/schema\")[\"paths\"];\n",
+			"src/features/s/s4.ts": "export type Leaked = import(\"@/api/generated/schema\");\n",
+			"src/features/s/s5.ts": "export type Leaked = typeof import(\"@/api/transport\");\n",
 		});
 		const errors = await runFrontendGates(root);
 		expect(errors.some((error) => error.includes("a.ts") && error.includes("suppression"))).toBe(true);
@@ -88,17 +93,23 @@ describe("frontend regex gates", () => {
 		expect(errors.some((error) => error.includes("r.ts") && error.includes("qualified network global"))).toBe(
 			true,
 		);
+		for (const file of ["s1.ts", "s2.ts", "s3.ts", "s4.ts", "s5.ts"]) {
+			expect(errors.some((error) => error.includes(file) && error.includes("inline import() type"))).toBe(true);
+		}
 	});
 
 	test("canonical token css, tests and network capability zones are exempt", async () => {
 		const root = await fixtureWeb({
 			"src/styles/design-tokens/tokens.css": ":root { --bg: #ffffff; }\n",
-			"src/features/e/e.test.ts": "export const color = \"#ff0000\";\nexport const w = window.fetch;\n",
+			"src/features/e/e.test.ts":
+				"export const color = \"#ff0000\";\nexport const w = window.fetch;\nexport type T = typeof import(\"@/api/transport\");\n",
 			"src/api/transport.ts": "export const f = () => fetch(\"/x\");\nexport const w = window.fetch;\n",
 			"src/mocks/handlers/mock-api.ts": "export const w = globalThis[\"WebSocket\"];\nexport const b = navigator.sendBeacon;\n",
 			"src/lib/i/i.ts": "export const n = globalThis[dynamicName];\n",
 			"src/lib/m/m.ts": "export const c = globalThis[\"crypto\"];\n",
-			"src/lib/q/q.ts": "// window.fetch is restricted to src/api\n// navigator.sendBeacon belongs to transport\n/* globalThis[\"WebSocket\"] docs */\nexport const fine = 1;\n",
+			"src/lib/q/q.ts": "// window.fetch is restricted to src/api\n// navigator.sendBeacon belongs to transport\n/* globalThis[\"WebSocket\"] docs */\n// import(\"@/api/generated/schema\").paths\nexport const fine = 1;\n",
+			"src/features/lazy/lazy.tsx":
+				"export const load = () => import(\"@/components/data/treemap\").then((m) => m.default);\nexport async function boot() { return await import(\"@/mocks/browser\"); }\n",
 		});
 		expect(await runFrontendGates(root)).toEqual([]);
 	});

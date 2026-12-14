@@ -30,30 +30,28 @@ interface ReferencedProject {
 	files: readonly string[];
 }
 
-function readConfig(configPath: string): Record<string, unknown> {
-	const parsed: unknown = JSON.parse(readFileSync(configPath, "utf8"));
+function parseJsonObject(raw: string, label: string): Record<string, unknown> {
+	const parsed: unknown = JSON.parse(raw);
 	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-		throw new Error(`Expected JSON object in ${configPath}`);
+		throw new Error(`Expected JSON object from ${label}`);
 	}
 	return parsed as Record<string, unknown>;
 }
 
+function readConfig(configPath: string): Record<string, unknown> {
+	return parseJsonObject(readFileSync(configPath, "utf8"), configPath);
+}
+
 function resolveReferencedConfig(referencePath: string): string {
 	const candidate = resolve(dirname(solutionConfigPath), referencePath);
-	return existsSync(candidate) && candidate.endsWith(".json")
-		? candidate
-		: resolve(candidate, "tsconfig.json");
+	return existsSync(candidate) && candidate.endsWith(".json") ? candidate : resolve(candidate, "tsconfig.json");
 }
 
 function showConfig(configPath: string): ShowConfigOutput {
-	const result = spawnSync(
-		"node",
-		["--import", nodeRuntime, tscBin, "-p", configPath, "--showConfig"],
-		{
-			cwd: dirname(configPath),
-			encoding: "utf8",
-		},
-	);
+	const result = spawnSync("node", ["--import", nodeRuntime, tscBin, "-p", configPath, "--showConfig"], {
+		cwd: dirname(configPath),
+		encoding: "utf8",
+	});
 	if (result.error) {
 		throw new Error(`Failed to run tsc --showConfig for ${configPath}: ${result.error.message}`);
 	}
@@ -62,11 +60,7 @@ function showConfig(configPath: string): ShowConfigOutput {
 			`tsc --showConfig failed for ${configPath} (exit ${String(result.status)}):\n${result.stdout}\n${result.stderr}`,
 		);
 	}
-	const parsed: unknown = JSON.parse(result.stdout);
-	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-		throw new Error(`Unexpected --showConfig output for ${configPath}`);
-	}
-	return parsed as ShowConfigOutput;
+	return parseJsonObject(result.stdout, `tsc --showConfig (${configPath})`) as ShowConfigOutput;
 }
 
 function loadReferencedProjects(): readonly ReferencedProject[] {
@@ -112,7 +106,7 @@ function collectTypeScriptFiles(rootDir: string): string[] {
 const SYNTHETIC_STRICT_PROBES: ReadonlyArray<readonly [string, string]> = [
 	[
 		"exactOptionalPropertyTypes",
-		'interface Opt { label?: string }\nexport const badOpt: Opt = { label: undefined };\n',
+		"interface Opt { label?: string }\nexport const badOpt: Opt = { label: undefined };\n",
 	],
 	[
 		"noUncheckedIndexedAccess",
@@ -122,10 +116,7 @@ const SYNTHETIC_STRICT_PROBES: ReadonlyArray<readonly [string, string]> = [
 		"noPropertyAccessFromIndexSignature",
 		"interface Bag { [key: string]: string }\nexport function pick(bag: Bag): string | undefined {\n\treturn bag.foo;\n}\n",
 	],
-	[
-		"erasableSyntaxOnly",
-		'export enum Direction { Up = "UP", Down = "DOWN" }\n',
-	],
+	["erasableSyntaxOnly", 'export enum Direction { Up = "UP", Down = "DOWN" }\n'],
 	[
 		"genericContractMismatch",
 		'function mapFirst<T, U>(items: readonly T[], fn: (item: T) => U): U {\n\treturn fn(items[0] as T);\n}\nconst out = mapFirst(["000001.SZ"], (s) => s.toUpperCase());\nexport const wrong: number = out;\n',

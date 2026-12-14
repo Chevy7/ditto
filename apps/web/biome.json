@@ -151,7 +151,14 @@
 			}
 		},
 		{
-			"includes": ["scripts/agent_harness/**", "scripts/generate-route-tree.mjs", "scripts/run-dependency-cruise.mjs"],
+			"includes": [
+				"scripts/agent_harness/**",
+				"scripts/dependency-cruiser-boundary.test.mjs",
+				"scripts/dependency-cruiser-swc-loader.mjs",
+				"scripts/generate-route-tree.mjs",
+				"scripts/run-dependency-cruise.mjs",
+				"scripts/tsconfig-project-coverage.test.ts"
+			],
 			"assist": {
 				"actions": {
 					"source": {

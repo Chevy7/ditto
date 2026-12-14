@@ -931,7 +931,7 @@ def local_generator() -> tuple[str, Generator]:
             [
                 node,
                 "--import",
-                str(_TS6_COMPAT_LOADER),
+                _TS6_COMPAT_LOADER.as_uri(),
                 str(_GENERATOR_CLI),
                 str(source),
                 "--output",

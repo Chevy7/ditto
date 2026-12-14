@@ -73,7 +73,7 @@ Web 静态架构门禁由三层分工组成（自定义 TS-AST 网络扫描器�
   runtime config）、`navigator.sendBeacon` 越区（含计算访问）、`window.`/`globalThis[]` 等
   限定、可选链或常量折叠计算形式的网络全局访问（Biome 只识别裸标识符；匹配前剥离注释，
   字符串字面量保留以维持带引号计算键可见，正文误报按 fail-closed 处理；非静态可解析的
-  计算访问不在范围内）、`@ts-ignore`/`@ts-expect-error`，以及复用
+  计算访问不在范围内）、`@ts-ignore`/`@ts-expect-error`、生产内联 `import(...)` 类型查询（防绕过 SWC 依赖图），以及复用
   `frontend_color_policy.mjs` 的裸色原语扫描；回归测试位于
   `tooling/quality/tests/frontend_gates.test.mjs`。
 

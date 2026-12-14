@@ -35,6 +35,11 @@ const COLOR_MATH_ZONE = /^src\/lib\/oklch\.ts$/u;
 // are flagged while globalThis["crypto"] is not.
 const QUALIFIED_NETWORK_ACCESS = /\b(?:window|globalThis|self)\??\.(?:fetch|EventSource|XMLHttpRequest|WebSocket)\b/u;
 const COMPUTED_NETWORK_ACCESS = /\b(?:window|globalThis|self|navigator)\??\.?\[\s*([^\]]*)\]/gu;
+// dependency-cruiser's SWC visitor does not traverse TsImportType (`import("...").Foo`)
+// or `typeof import("...")` type queries. Reject them in production modules so inline
+// type imports cannot bypass dependency-cruiser boundary rules (use top-level `import type`).
+const INLINE_IMPORT_TYPE =
+	/\btypeof\s+import\s*\(|\bimport\s*\(\s*["'`][^"'`]+["'`]\s*\)\s*(?:\[(?!\s*["'`](?:then|catch|finally)["'`]\s*\])|\.(?!(?:then|catch|finally)\b))|(?:\btype\s+[A-Za-z_$][\w$]*\s*=\s*|:\s*|[<|&]\s*|\bextends\s+|\bas\s+)import\s*\(/u;
 
 function stripComments(text) {
 	return text.replace(CODE_TOKEN, (token) => (token.startsWith("/") ? "" : token));
@@ -92,6 +97,9 @@ export async function runFrontendGates(webRoot = WEB_ROOT) {
 		if (TEST_MODULE.test(file)) continue;
 		if (SUPPRESSION.test(text)) {
 			errors.push(`${location}: TypeScript suppression is forbidden`);
+		}
+		if (INLINE_IMPORT_TYPE.test(codeOnly)) {
+			errors.push(`${location}: inline import() type queries are forbidden; use top-level import type`);
 		}
 		if (isCanonicalTokenFile(relativeWebPath) || COLOR_MATH_ZONE.test(relativeWebPath)) continue;
 		for (const finding of findRawColorPrimitives(text, relativeWebPath)) {
