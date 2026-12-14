@@ -52,8 +52,16 @@ def test_prefect_mock_brackets_backend_unit_imports(pytester) -> None:
     (unit_dir / "test_unit_side.py").write_text(_UNIT_SIDE, encoding="utf-8")
     (foreign_dir / "test_foreign_side.py").write_text(_FOREIGN_SIDE, encoding="utf-8")
 
+    # -p no:tach: tach 0.35.3's PyO3 extension installs a process-global Ctrl-C
+    # handler on import and panics with MultipleHandlers when pytester reloads it.
     result = pytester.runpytest(
-        "-q", "-p", "no:cacheprovider", "-p", "tooling.quality.pytest_layering"
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "no:tach",
+        "-p",
+        "tooling.quality.pytest_layering",
     )
 
     result.assert_outcomes(passed=3)
@@ -76,6 +84,8 @@ def test_prefect_mock_brackets_survive_multi_file_arg_invocations(
         "-q",
         "-p",
         "no:cacheprovider",
+        "-p",
+        "no:tach",
         "-p",
         "tooling.quality.pytest_layering",
         # 与 test_shards 的 @files-*.txt 等价：多个初始文件参数一次给出。
