@@ -5,7 +5,7 @@
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：无（总纲规格）
-- 子票：[local-179](local-179.md)（Phase 0 工程底座止血/双层 CI 与发布活雷清零/双栈护栏闭环） · [local-174](local-174.md)（Phase 1A 数据层 v2 地基 + UI 壳层重置/Graphite G/System v2/`local-129` + 退役幽灵 Turbo 与原型车道） · [local-175](local-175.md)（Phase 1B PIT 财务 TTM/旧层清理/因子 P0 + Today v2/宏观板/行业热力 + `conftest`/PIT 并行/架构门收口） · [local-176](local-176.md)（Phase 2 秒级内存因子/双速回测/瘦身防过拟合 + 因子 IDE/2D 热图/12-03 对比 + 回测 E2E 下沉/双速 Oracle/全量契约） · [local-177](local-177.md)（Phase 3 策略 5 积木/单账本/四腿 Alpha + 5 积木 Studio/信号否决/复盘驾驶舱/全站终审 + 账本属性测试/`uv_build`/4–6 均衡分片） · [local-178](local-178.md)（Phase 4 按需盘中分钟缓存 + K 线分钟下钻） · [local-180](local-180.md)（Phase 5 2026 原生极速静态工具链 `tsgo`/`ty`/`tach` 与平台收口；`linux/arm64` 2026-12-14 裁定延后）
+- 子票：[local-179](local-179.md)（Phase 0 工程底座止血/双层 CI 与发布活雷清零/双栈护栏闭环） · [local-174](local-174.md)（Phase 1A 数据层 v2 地基 + UI 壳层重置/Graphite G/System v2/`local-129` + 退役幽灵 Turbo 与原型车道） · [local-175](local-175.md)（Phase 1B PIT 财务 TTM/旧层清理/因子 P0 + Today v2/宏观板/行业热力 + `conftest`/PIT 并行/架构门收口） · [local-176](local-176.md)（Phase 2 秒级内存因子/双速回测/瘦身防过拟合 + 因子 IDE/2D 热图/12-03 对比 + 回测 E2E 下沉/双速 Oracle/全量契约） · [local-177](local-177.md)（Phase 3 策略 5 积木/单账本/四腿 Alpha + 5 积木 Studio/信号否决/复盘驾驶舱/全站终审 + 账本属性测试/`uv_build`/4–6 均衡分片） · [local-178](local-178.md)（Phase 4 微观结构按需缓存 + 多标实时快照 + 盘前竞价/流动性预检 + 日内 TCA 与 `周/日/60m/15m/5m` 复盘下钻） · [local-180](local-180.md)（Phase 5 2026 原生极速静态工具链 `tsgo`/`ty`/`tach` 与平台收口；`linux/arm64` 2026-12-14 裁定延后）
 - 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [ADR 0010](../../../adr/0010-polyglot-monorepo.md) · [ADR 0011](../../../adr/0011-ci-verification-scope.md) · [ADR 0015](../../../adr/0015-main-push-evidence-verification.md) · [ADR 0020](../../../adr/0020-point-in-time-by-business-time-only.md) · [local-058](local-058.md)（已合流） · [local-129](local-129.md) · [local-138](local-138.md) · [local-152](local-152.md) · [local-154](local-154.md) · [local-161](local-161.md) · [local-162](local-162.md)
 - Blocked by：无
 - 创建：2026-12-10 · 更新：2026-12-14
@@ -31,7 +31,7 @@
 1. **极简两层数据湖 + 全链路双时相业务时间 PIT**：将四层存储与 28 个规范发布包收敛为单一按年分区 Parquet 黄金宽表湖（~2.5–3.5GB）+ 轻量业务 SQLite（<50MB）；全系统统一使用 `QueryClock(as_of_date, phase)`（`PRE_OPEN` / `POST_CLOSE`）实现单一历史信息重建口径；补齐 A 股 PIT 财务单季/TTM、完整 `daily_basic`、中国 10 年期国债收益率、FRED 净流动性/实际利率与 ALFRED vintage、结构化排雷与聪明钱事件表；通过 4 波次解耦调度（08:45 / 17:30 / 20:15 / 22:15）、3 级分级 DQ 隔离降级与进程内只读热缓存，实现收盘 1–2 分钟更新、零人工 PDF 补证、全站数据状态透明可见。
 2. **纯 Web 秒级内存因子工作台**：统一为单一 Polars 内存因子引擎，取消探索期物化前置，修清全部 P0/P1 数学缺陷；升级表达式 DSL 支持 `eq`/`fin`/`etf`/`macro` 跨表混算与统一时间语义；内置可视化可交易池掩码、MAD 去极值、行业中位数填充与行业+流通市值 OLS 中性化；在 Web 中秒级产出 A 股纯多头超额、真实分组换手、扣费净收益、宏观 Regime 分段 IC 与因子相关性矩阵。
 3. **双速回测引擎 + 轻量防过拟合诊断**：新增向量化极速初筛引擎（10 年全市场 <3 秒）驱动交互对比与 2D 参数高原热图；加速日频事件验证引擎（10 年 <20 秒），补齐 `next_open` / `next_vwap` 成交、一字板过滤、校准平方根冲击模型与 ADV 参与率上限，剥离回测内清算所级 FIFO 分红税档；大幅裁剪分布式实验治理，聚焦 Walk-Forward、自动试验计数 + DSR/CSCV PBO、参数高原热图与宏观分段绩效。
-4. **单一 5 积木策略模型 + 量化×PA/ICT/威科夫复盘驾驶舱**：将 6 套策略/选股/轮动抽象统一为 5 积木可组合模型，选股器一键无损转策略，审批流压缩为 `Draft / Active / Archived` 三态；Paper 按激活策略自动机械跟跑，Manual 收敛为单一事件溯源账本；打造自动化 Brinson 归因、Model → Paper → Manual 四腿执行 Alpha 瀑布、日/周 K 线信号与买卖点回放（含 MAE/MFE 与聪明钱/威科夫副图）以及结构化 PA/ICT/威科夫标签胜率统计；并在 Phase 4 预留仅限自选/持仓/成交标的的按需 `15m`/`60m` 盘中分钟缓存。
+4. **单一 5 积木策略模型 + 量化×PA/ICT/威科夫复盘驾驶舱**：将 6 套策略/选股/轮动抽象统一为 5 积木可组合模型，选股器一键无损转策略，审批流压缩为 `Draft / Active / Archived` 三态；Paper 按激活策略自动机械跟跑，Manual 收敛为单一事件溯源账本；打造自动化 Brinson 归因、Model → Paper → Manual 四腿执行 Alpha 瀑布、日/周 K 线信号与买卖点回放（含 MAE/MFE 与聪明钱/威科夫副图）以及结构化 PA/ICT/威科夫标签胜率统计；并在 Phase 4 建设独立隔离的 `cache_root/intraday` 按需微观缓存（仅限自选/持仓/成交/计划标的的 `5m` 原子层无损聚合 `5m/15m/60m` 与已收盘成交日逐笔）+ 纯内存多标实时快照、盘前竞价/5 档流动性预检与 A 股 T+1 日内 TCA 复盘。
 5. **单轨 Workstation UI/UX v2（39 路由 → 15 核心路由 + Graphite G + 前后端同频切片）**：彻底取消“全站新旧双版共存”与十余万行原型冻结/页面合同剧院，吸收 2026-12-03 改版的全部高价值设计（Graphite G 矿蓝×中性灰日夜色板、单行五域顶栏、Today A 连续画布、ChartingLens/Vela 区间与固定日交互、Weekly Review B 资金与偏差核对、行业热力图与 K 线图层），补齐全局 `⌘K`、顶栏 `QueryClock` 4 波次健康胶囊、全球宏观板、2 秒因子 IDE、2D 参数热图、5 积木 Studio 与量化×主观复盘驾驶舱；统一清零导航孤儿页、视口滚裁、AI 装饰噪点、对比度与四套金融语义色串色问题，并随 Phase 1A–4 垂直切片同步交付。
 6. **零静默失效的极简工程底座、双栈 AI Harness 与 2026 原生极速工具链（Phase 0 前置止血 + 同频瘦身 + Phase 5 跃迁）**：在大规模业务重构前先以 Phase 0 清零全部 P0/P1 工程活雷（交互钩子纯标准库解耦修复 Codex 崩溃与绕过、闭合双层 CI 在 `main` 的 7 天深度层盲区与并发误取消、发布流程收口至单源制品门禁并修通容器编排、落地不依赖外部 SaaS 的本地+CI 权威覆盖率/分支/Patch 90% 门禁、补齐双栈实时/提交期钩子与全量工具链静态类型检查、消除 CI 跨栈冗余环境与全史克隆浪费）；随后与业务切片同频退役幽灵 Turborepo 与原型测试车道、解耦重型测试夹具与并行化 PIT 套件、把 16 个纯回测系统 E2E 下沉为快速接口集成测试、补齐三组核心量化 Hypothesis 属性测试、全量扩展契约模糊校验并迁至原生 Rust 构建后端 `uv_build` 与均衡 4–6 分片；最后通过 Phase 5 影子验证切换 TypeScript 7.0 (`tsgo`)、Astral `ty` 1.0、`tach`（Rust）与多架构容器，实现本地受影响验证 <45 秒、快速 CI ≤3–4 分钟、全仓静态门 <5 秒且自定义治理代码减半的业界顶尖工程闭环。
 
@@ -233,7 +233,7 @@
 
 - 不连接真实 A 股券商自动下单、改单、撤单或托管券商真实凭据。
 - 不建设 Jupyter Notebook / 自由 Python 脚本探索平台（坚持纯 Web UI 路线）。
-- 不在主数据湖中建设全市场 5,000 股分钟线或 Tick 级仓库（Phase 4 仅限自选/持仓/已成交标的按需缓存 `15m`/`60m`）。
+- 不在主数据湖中建设全市场 5,000 股分钟线或 Tick 级仓库（Phase 4 仅限自选/持仓/成交/计划标的按需落盘 `cache_root/intraday` 的 `5m` 原子层与已收盘成交日逐笔，多标实时看盘走纯内存瞬态批量快照、零写盘）。
 - 不在回测引擎内维护清算所级个人持股期限 FIFO 分红税档、人工逐公告 PDF 核验或“按数月前本机字节原样重放旧回测”的双时态版本链。
 - 不保留现有未上线开发数据、旧 28 发布包或旧冗余 API 的向后兼容与数据迁移；**不再维护全站“旧版／新版”双版本 UI 共存切换、旧 39 路由逐页保底或原型冻结 / Page-Contract JSON 生命周期**。
 - 本轮不扩展产品 Agent、MCP、公告文本因子或新增重型 ML 训练平台（下线全局前台占位，仅保留后端边界隔离）。
@@ -251,7 +251,7 @@ flowchart LR
     P1A --> P1B["local-175 · Phase 1B\n后端: PIT TTM/异常隔离/拆旧4层/清11因子Bug\n前端: Today v2+宏观脉冲/全球宏观板/行业热力/排雷胶囊\n工程: 拆conftest压选测/PIT并行<45s/架构零闲置门/QueryClock属性测"]
     P1B --> P2["local-176 · Phase 2\n后端: 统一内存因子/双速回测/瘦身防过拟合\n前端: 2秒因子IDE/双速Tearsheet/2D热图/12-03对比/DittoTable\n工程: 下沉16回测E2E至ASGI/双速Oracle属性测/全量Schemathesis"]
     P2 --> P3["local-177 · Phase 3\n后端: 5积木策略/3态Paper/单账本/四腿Alpha\n前端: 选股转策略/5积木Studio/信号否决/三账户/复盘驾驶舱/终审\n工程: 账本属性测/精炼8-12条E2E+WebKit/uv_build/4-6均衡分片"]
-    P1A --> P4["local-178 · Phase 4\n后端: 按需自选/持仓 15m/60m 分钟缓存\n前端: 标的与复盘图 周/日/60m/15m 下钻"]
+    P1A --> P4["local-178 · Phase 4\n后端: eltdx 5m原子缓存+成交日逐笔+瞬态多标快照/竞价+T+1 TCA (tach隔离)\n前端: 周/日/60m/15m/5m下钻+自选/持仓实时叠加+竞价预检+日内TCA复盘"]
     P3 --> P4
     P3 --> P5["local-180 · Phase 5\n原生极速工具链: TypeScript 7.0(tsgo)/Astral ty 1.4\n+ Tach(Rust)模块边界瘦身/平台收口(linux/arm64延后)"]
     P0 -. "可提前并行影子评测" .-> P5

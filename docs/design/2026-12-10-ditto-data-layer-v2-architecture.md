@@ -100,7 +100,7 @@ data/
 │   └── reference/
 │       ├── dividend.parquet               # 股票分红送转
 │       └── industry_member.parquet        # 申万行业半开生效区间
-├── intraday_cache/                        # [Phase 4 预留] 按需自选/持仓/成交标的 15m/60m Parquet
+├── (cache_root)/intraday/                 # [Phase 4 独立于 state_root] 按需 5m 原子层(聚合 5m/15m/60m) + 成交日不可变逐笔 (≤512MiB LRU, tach.toml 静态隔离)
 └── state/
     └── ditto.sqlite                       # Tier 2 业务库 (<50MB, 严禁存行情与Blob)
 ```

@@ -53,7 +53,7 @@ Ditto 是本地优先的 A 股个股与境内 ETF 量化决策、Paper Trading �
 | | `/system/settings` | 日夜主题、CN/Intl 涨跌色、三档密度、首页默认账户、只读数据源状态与 TradingView Lightweight Charts Apache 2.0 署名及 `NOTICE`。 |
 
 **后续规划（未宣称已交付）**：
-- Phase 4（`local-178`）：独立按需 `data/intraday_cache/`（仅覆盖自选/持仓/成交标的 `15m`/`60m` K 线，支持标的与复盘页分钟级下钻，源缺失优雅回退日线）。
+- Phase 4（`local-178`，方案已定稿见 [Phase 4 四批次计划](../../docs/plans/2026-12-14-local-178-phase4-intraday-microstructure-and-review-plan.md)）：基于免付费 `eltdx`（+ 腾讯 `ifzq` 降级）在 `cache_root/intraday` 落地按需 `5m` 原子缓存（无损聚合 `5m/15m/60m`）与已收盘成交日逐笔缓存，叠加纯内存多标实时快照（自选/持仓/Today/信号盘中静默刷新、零写盘）、09:20–09:29 集合竞价与 5 档流动性预检、以及 A 股 T+1 日内 TCA 与 `周/日/60m/15m/5m` 复盘下钻（0 新增路由，休市与历史时间机器自动隐退，源缺失优雅回退日线）。
 
 ## 历史数据口径与诚实披露
 

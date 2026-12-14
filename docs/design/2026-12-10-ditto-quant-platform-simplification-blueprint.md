@@ -158,7 +158,7 @@ flowchart LR
    - **主观覆盖与退出 Alpha（Override & Exit Alpha）**：计划外自由交易与提前止盈/延迟止损的净贡献。
 3. **日/周 K 线交易回放 + 聪明钱/威科夫副图**：自动标注模型信号日与实际买卖加减仓点、单笔交易 **MAE（最大不利偏移）/ MFE（最大有利偏移）**、主力大单资金流 / ETF 份额净申赎流 / 异常量价与关键 Swing High/Low 区域。
 4. **结构化 PA/ICT/威科夫标签胜率统计**：每笔 Manual 成交与周期复盘支持勾选结构与纪律标签（如 `ICT_FVG`、`ICT_LiquiditySweep`、`Wyckoff_Spring`、`Wyckoff_UTAD`、`PA_BOS_Retest`、`违纪_追高`），自动统计笔数、胜率、盈亏比、期望 R 倍数与平均 MAE/MFE。
-5. **Phase 4 盘中执行扩展口**：独立 `data/intraday_cache/` 按需缓存自选/持仓/成交标的近 1–2 年 `15m`/`60m` K 线，支持复盘页与盘中只读看板无缝下钻日内结构。
+5. **Phase 4 微观结构与盘中执行闭环**（详设见 [Phase 4 四批次方案](../plans/2026-12-14-local-178-phase4-intraday-microstructure-and-review-plan.md)）：独立 `cache_root/intraday` 按需缓存自选/持仓/成交/计划标的 `5m` 原子层（Polars 无损聚合 `5m/15m/60m`）与已收盘成交日逐笔，叠加纯内存多标实时快照、09:20–09:29 集合竞价/5 档流动性预检与 A 股 T+1 日内 TCA 复盘，通过 `tach.toml` 与日频湖/因子/回测彻底静态隔离。
 
 ---
 
@@ -174,7 +174,7 @@ flowchart LR
 - **Phase 1B**（[local-175](../evidence/734-local-handoff/local-tickets/local-175.md)）：PIT 财务单季/TTM、结构化事件表、异常隔离、旧层大清理与因子 P0 数学清零 + **前端 Slice 1B**（Today v2 连续画布与宏观脉冲条、全球宏观 Regime 板、申万行业热力图成交额/流通市值双模与标的排雷胶囊）+ 拆 `conftest`、PIT 并行化、架构零闲置门与 `QueryClock` 属性测试
 - **Phase 2**（[local-176](../evidence/734-local-handoff/local-tickets/local-176.md)）：Web 秒级内存因子引擎、双速回测与瘦身防过拟合 + **前端 Slice 2**（2 秒因子 IDE、双速回测 Tearsheet、2D 参数高原热图、12 月 3 日版多运行对比与长期判断、删实验官僚表单与统一 `DittoTable`）+ 16 回测 E2E 下沉 ASGI、双速等价 Oracle 与全量 Schemathesis
 - **Phase 3**（[local-177](../evidence/734-local-handoff/local-tickets/local-177.md)）：5 积木统一策略、Paper 自动跟跑、单手工账本与量化×PA/ICT/威科夫归因引擎 + **前端 Slice 3**（选股器零损耗转策略、5 积木 Studio、今日信号与主动否决流、单页三账户与内联标签录单、四腿执行 Alpha 瀑布/Brinson/K 线回放复盘驾驶舱与全站 15 路由 `polish`）+ 账本属性测试、精炼 8–12 条 E2E、`uv_build` 与 4–6 均衡分片
-- **Phase 4**（[local-178](../evidence/734-local-handoff/local-tickets/local-178.md)）：按需盘中分钟缓存 + **前端 Slice 4**（标的与复盘图 `周/日/60m/15m` 无缝下钻与成交时间戳精确锚定）
+- **Phase 4**（[local-178](../evidence/734-local-handoff/local-tickets/local-178.md) · [细化方案](../plans/2026-12-14-local-178-phase4-intraday-microstructure-and-review-plan.md)）：`eltdx` `5m` 原子按需缓存 + 成交日逐笔 + 纯内存多标实时快照/竞价预检 + A 股 T+1 日内 TCA（`tach.toml` 严格隔离）+ **前端 Slice 4**（`周/日/60m/15m/5m` 下钻、VPOC/VWAP/ORB 叠加、精确成交时刻锚定、自选/持仓多标实时叠加与竞价流动性红绿灯）
 - **Phase 5（原生极速跃迁）**（[local-180](../evidence/734-local-handoff/local-tickets/local-180.md)）：TypeScript 7.0 (`tsgo`)、Astral `ty` 1.0 影子切换、`tach`（Rust）模块边界瘦身与容器 `linux/arm64` 多架构支持
 
 同步需在各阶段收尾时刷新 [capability-maturity.md](../architecture/capability-maturity.md)、[DESIGN.md](../../apps/web/DESIGN.md) 与 [PRODUCT.md](../../apps/web/PRODUCT.md)，保持文档基线与实现一致。
