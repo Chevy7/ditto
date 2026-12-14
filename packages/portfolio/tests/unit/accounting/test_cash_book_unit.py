@@ -19,7 +19,7 @@ class TestCashBook:
 
         cash = CashBook(available=100000.0, settled=100000.0, frozen=0.0)
         with pytest.raises(FrozenInstanceError):
-            cash.available = 50000.0  # type: ignore[misc]
+            cash.available = 50000.0  # ty: ignore[invalid-assignment]
 
     def test_total_cash_property(self) -> None:
         from ditto_portfolio.accounting.cash import CashBook

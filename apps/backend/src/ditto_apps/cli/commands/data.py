@@ -6,7 +6,6 @@ import json
 import os
 from datetime import date
 from pathlib import Path
-from typing import Literal, cast
 
 import typer
 from ditto_application.exceptions import AppProcessError
@@ -166,11 +165,8 @@ def wave_cmd(
         state_root=s_root,
         credentials=_resolve_cli_credentials(),
     )
-    typed_wave = cast(
-        Literal["wave4", "wave1", "wave2", "wave3", "weekly", "monthly"], wave
-    )
     report = scheduler.run_wave(
-        typed_wave,
+        wave,
         target_date=date.fromisoformat(target_date) if target_date else date.today(),
     )
     payload = {

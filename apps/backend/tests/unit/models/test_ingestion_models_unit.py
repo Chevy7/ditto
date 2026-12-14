@@ -91,7 +91,7 @@ class TestDatasetStatusResponse:
         from ditto_apps.models.ingestion import DatasetStatusResponse
 
         with pytest.raises(ValidationError):
-            DatasetStatusResponse(dataset=123)  # type: ignore[arg-type]
+            DatasetStatusResponse(dataset=123)  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.unit

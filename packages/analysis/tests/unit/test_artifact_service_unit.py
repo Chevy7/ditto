@@ -127,4 +127,4 @@ def test_export_dataset_supports_csv_parquet_and_sqlite(tmp_path: Path) -> None:
     assert sqlite_receipt["table_name"] == "dataset"
 
     with pytest.raises(ResearchDatasetError):
-        service.export_dataset("exports/bad.bin", frame, fmt="xml")  # type: ignore[arg-type]
+        service.export_dataset("exports/bad.bin", frame, fmt="xml")  # ty: ignore[invalid-argument-type]

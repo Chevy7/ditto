@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 import pytest
-from ditto_data.quality.quality_types import DQIssue, DQLevel, DQResult, DQSeverity
+from ditto_data.quality.quality_types import (
+    DQIssue,
+    DQLevel,
+    DQResult,
+    DQSeverity,
+    JsonValue,
+)
 
 # ---------------------------------------------------------------------------
 # DQLevel
@@ -108,7 +114,7 @@ class TestDQIssue:
 
     def test_creation_with_all_fields(self) -> None:
         """所有字段正确赋值."""
-        sample = [{"col": "a", "value": None}]
+        sample: list[dict[str, JsonValue]] = [{"col": "a", "value": None}]
         issue = DQIssue(
             level=DQLevel.BUSINESS,
             severity=DQSeverity.WARNING,
@@ -133,7 +139,7 @@ class TestDQIssue:
             message="异常值",
         )
         with pytest.raises(AttributeError):
-            issue.rule_name = "changed"  # type: ignore[misc]
+            issue.rule_name = "changed"  # ty: ignore[invalid-assignment]
 
     def test_equality(self) -> None:
         """相同字段值的两个实例应相等."""
@@ -214,7 +220,7 @@ class TestDQResultConstruction:
         """frozen dataclass 不可变."""
         result = DQResult(dataset="ds", passed=True)
         with pytest.raises(AttributeError):
-            result.dataset = "other"  # type: ignore[misc]
+            result.dataset = "other"  # ty: ignore[invalid-assignment]
 
     def test_issues_default_is_independent(self) -> None:
         """每个实例的 issues 默认值应是独立列表."""

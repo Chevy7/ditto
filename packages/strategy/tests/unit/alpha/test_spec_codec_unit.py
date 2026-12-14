@@ -130,7 +130,7 @@ def test_execution_field_mutation_changes_canonical_hash(
 
 def test_codec_rejects_non_spec_and_non_finite_floats() -> None:
     with pytest.raises(StrategySpecError):
-        canonical_spec_hash("not-a-spec")  # type: ignore[arg-type]
+        canonical_spec_hash("not-a-spec")  # ty: ignore[invalid-argument-type]
 
     bad_float = replace(_make_spec(), params={"cash_target": float("nan")})
     with pytest.raises(StrategySpecError):

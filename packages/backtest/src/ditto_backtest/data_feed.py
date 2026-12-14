@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from re import fullmatch
-from typing import Protocol, runtime_checkable
+from typing import Protocol, overload, runtime_checkable
 
 import orjson
 import polars as pl
@@ -955,7 +955,17 @@ class ProviderBackedDataFeed:
             )
 
     @staticmethod
-    def _ensure_prev_close[T: (pl.DataFrame, pl.LazyFrame)](df: T) -> T:
+    @overload
+    def _ensure_prev_close(df: pl.DataFrame) -> pl.DataFrame: ...
+
+    @staticmethod
+    @overload
+    def _ensure_prev_close(df: pl.LazyFrame) -> pl.LazyFrame: ...
+
+    @staticmethod
+    def _ensure_prev_close(
+        df: pl.DataFrame | pl.LazyFrame,
+    ) -> pl.DataFrame | pl.LazyFrame:
         """
         若数据不含 prev_close，则通过 shift(1) 按标的计算。
 

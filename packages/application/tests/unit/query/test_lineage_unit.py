@@ -47,7 +47,7 @@ def _make_record(
         "parent_run_id": parent_run_id,
     }
     defaults.update(overrides)
-    return StrategyRunRecord(**defaults)  # type: ignore[arg-type]
+    return StrategyRunRecord(**defaults)  # ty: ignore[invalid-argument-type]
 
 
 def _make_service() -> MagicMock:

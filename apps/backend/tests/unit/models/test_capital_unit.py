@@ -28,14 +28,14 @@ class TestMarginQuery:
         from ditto_apps.models.capital import MarginQuery
 
         with pytest.raises(ValidationError):
-            MarginQuery(as_of_date=date(2024, 1, 15))  # type: ignore[call-arg]
+            MarginQuery(as_of_date=date(2024, 1, 15))  # ty: ignore[missing-argument]
 
     def test_as_of_date_required(self) -> None:
         """验证 as_of_date 是必填字段."""
         from ditto_apps.models.capital import MarginQuery
 
         with pytest.raises(ValidationError):
-            MarginQuery(instrument_id=1_000_001)  # type: ignore[call-arg]
+            MarginQuery(instrument_id=1_000_001)  # ty: ignore[missing-argument]
 
     def test_instrument_id_is_int(self) -> None:
         """验证 instrument_id 类型为 int."""

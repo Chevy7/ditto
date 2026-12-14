@@ -38,7 +38,7 @@ class TestFillEvent:
 
     def test_fill_event_is_frozen(self) -> None:
         with pytest.raises(FrozenInstanceError):
-            _FILL_EVENT.filled_quantity = 200  # type: ignore[misc]
+            _FILL_EVENT.filled_quantity = 200  # ty: ignore[invalid-assignment]
 
 
 class TestFilled:

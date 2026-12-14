@@ -93,7 +93,7 @@ class TestStrategyRunRecord:
         """StrategyRunRecord 是 frozen，不可变。"""
         record = _make_record()
         with pytest.raises(AttributeError):
-            record.status = "running"  # type: ignore[misc]
+            record.status = "running"  # ty: ignore[invalid-assignment]
 
     def test_custom_values(self) -> None:
         """自定义值正确。"""

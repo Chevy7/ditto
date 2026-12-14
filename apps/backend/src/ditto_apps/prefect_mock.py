@@ -23,7 +23,7 @@ transition breaks the opposite scope, and evicting on both breaks
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 from unittest.mock import Mock
 
 import prefect.flows
@@ -104,8 +104,8 @@ def apply() -> None:
     if _saved:
         return
     _saved.append((prefect.flows.flow, prefect.tasks.task))
-    prefect.flows.flow = _mock_flow_decorator
-    prefect.tasks.task = _mock_task_decorator
+    cast(Any, prefect.flows).flow = _mock_flow_decorator
+    cast(Any, prefect.tasks).task = _mock_task_decorator
 
 
 def restore() -> None:

@@ -187,7 +187,7 @@ def _seed_chinext(env: BacktestAsgiEnv) -> pl.DataFrame:
     base_spec = env.seed_spec_template("seed_stock_selection_rotation")
     for order_type in ("market_on_close", "market"):
         strategy_id = f"chinext_{order_type}_fixture"
-        spec = {
+        spec: dict[str, Any] = {
             **base_spec,
             "strategy_id": strategy_id,
             "name": "创业板历史规则固定样例",
@@ -196,15 +196,16 @@ def _seed_chinext(env: BacktestAsgiEnv) -> pl.DataFrame:
             "signal_weights": [1.0],
         }
         spec["params"] = {**spec["params"], "top_k": 1, "rebalance_freq": "daily"}
-        spec["execution"] = {
+        execution: dict[str, Any] = {
             **spec["execution"],
             "frequency": "D",
             "default_order_type": order_type,
         }
-        spec["execution"]["cost_model"] = {
-            **spec["execution"]["cost_model"],
+        execution["cost_model"] = {
+            **execution["cost_model"],
             "slippage_bps": 0.0,
         }
+        spec["execution"] = execution
         env.create_and_publish_strategy(strategy_id, spec["name"], spec)
     return limits
 
@@ -594,7 +595,7 @@ def _seed_star(env: BacktestAsgiEnv) -> pl.DataFrame:
     base_spec = env.seed_spec_template("seed_stock_selection_rotation")
     for order_type in ("market_on_close", "market"):
         strategy_id = f"star_{order_type}_fixture"
-        spec = {
+        spec: dict[str, Any] = {
             **base_spec,
             "strategy_id": strategy_id,
             "name": "科创板历史规则固定样例",
@@ -603,15 +604,16 @@ def _seed_star(env: BacktestAsgiEnv) -> pl.DataFrame:
             "signal_weights": [1.0],
         }
         spec["params"] = {**spec["params"], "top_k": 1, "rebalance_freq": "daily"}
-        spec["execution"] = {
+        execution: dict[str, Any] = {
             **spec["execution"],
             "frequency": "D",
             "default_order_type": order_type,
         }
-        spec["execution"]["cost_model"] = {
-            **spec["execution"]["cost_model"],
+        execution["cost_model"] = {
+            **execution["cost_model"],
             "slippage_bps": 0.0,
         }
+        spec["execution"] = execution
         env.create_and_publish_strategy(strategy_id, spec["name"], spec)
     return limits
 

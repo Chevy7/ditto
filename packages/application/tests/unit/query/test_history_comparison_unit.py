@@ -851,7 +851,7 @@ def test_no_valuation_overlap_is_explicitly_incomparable() -> None:
 
 
 def test_single_common_point_reports_assets_only() -> None:
-    bars = {
+    bars: dict[int, tuple[TechnicalBar, ...]] = {
         1: (_bar("2026-03-02", 10.0),),
         2: (_bar("2026-03-02", 20.0),),
     }

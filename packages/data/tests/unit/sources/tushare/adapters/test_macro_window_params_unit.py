@@ -24,7 +24,7 @@ def _indicator(
         field=field,
         name=field,
         category="economic",
-        frequency=frequency,  # type: ignore[arg-type]
+        frequency=frequency,  # ty: ignore[invalid-argument-type]
         unit="%",
         description="test",
         range_params=range_params,

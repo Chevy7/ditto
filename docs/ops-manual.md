@@ -178,7 +178,7 @@ task check
 ```
 
 包含：
-- [ ] basedpyright 类型检查通过
+- [ ] Astral ty 类型检查通过（`task type-all`）
 - [ ] ruff 检查通过
 - [ ] 测试通过
 - [ ] 架构边界检查通过

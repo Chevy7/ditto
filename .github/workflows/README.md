@@ -1,6 +1,6 @@
 # GitHub Actions governance
 
-Ditto 将 CI、安全、工具链影子评测、分片时长维护与发布证据分成职责明确的工作流，并以双层门禁组织（#538）。所有第三方 Action 使用完整 40 位 commit SHA，工作流顶层默认只有 `permissions: contents: read` 且严禁顶层 `paths` 过滤；写权限只在 CodeQL 上传、merge freeze 变量与发布 attestation 的 job 局部开放。
+Ditto 将 CI、安全、分片时长维护与发布证据分成职责明确的工作流，并以双层门禁组织（#538）。所有第三方 Action 使用完整 40 位 commit SHA，工作流顶层默认只有 `permissions: contents: read` 且严禁顶层 `paths` 过滤；写权限只在 CodeQL 上传、merge freeze 变量与发布 attestation 的 job 局部开放。
 
 ## 双层门禁（#538）
 
@@ -32,9 +32,7 @@ Ditto 将 CI、安全、工具链影子评测、分片时长维护与发布证�
 2. 通过 `tooling.quality.shard_durations_refresh` 复用权威 `tooling.quality.test_shards.refresh_durations`（含自动裁剪已删测试条目）生成候选 `shard_durations.json`，并与仓内基线比对新增/删除条目数及耗时漂移。
 3. 将候选清单、`shard-durations.patch`、`drift-report.json` 与 `drift-summary.md` 上传为 30 天 artifact 并写入 Step Summary；漂移超阈值时输出直接可应用的 PR 建议与命令。
 
-### 原生静态工具链影子评测（`toolchain-shadow.yml`，local-180 Phase 5A）
-
-`toolchain-shadow.yml` 是完全独立、非阻断的只读观测工作流，在 `main` push、每日定时（UTC 02:17）与手动 `workflow_dispatch` 上对比 Astral `ty` 对现有静态门的诊断对等性、合成故障拦截力与耗时加速比（Web TypeScript 7.0 / `tsgo` 已于 Batch 5B-1 正式切换并退役 `web-shadow`，Python 架构 `tach` 已于 Batch 5B-2 正式切换并退役 `tach` 影子轨），产物保留 30 天。它不进入 `ditto-main` Required Checks、不修改任何锁文件、不读写 `DEEP_LAYER_MERGE_FREEZE`。
+（注：Phase 5A 只读影子评测工作流 `toolchain-shadow.yml` 已随 `local-180` Phase 5B 三轨原生静态工具链 `tsgo` / `tach` / `ty` 全面切换完成而退役，故障拦截由常驻单测 `tooling/quality/tests/test_static_gate_probes.py`、`test_tach_check.py` 与 `apps/web/scripts/tsconfig-project-coverage.test.ts` 持续守护。）
 
 ## Required checks
 

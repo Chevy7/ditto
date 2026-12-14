@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from typing import Any
 
 _SCRIPT = (
     Path(__file__).resolve().parents[5]
@@ -13,7 +14,7 @@ _SCRIPT = (
 )
 
 
-def _load_module() -> object:
+def _load_module() -> Any:
     spec = spec_from_file_location("check_architecture_smells", _SCRIPT)
     if spec is None or spec.loader is None:
         msg = f"Cannot load {_SCRIPT}"
@@ -27,7 +28,7 @@ _MODULE = _load_module()
 
 
 def test_application_provider_predicate_matches_provider_modules() -> None:
-    predicate = _MODULE.is_application_provider_module_path  # type: ignore[attr-defined]
+    predicate = _MODULE.is_application_provider_module_path
 
     assert predicate("packages/application/src/ditto_application/providers.py")
     assert predicate("packages/application/src/ditto_application/providers_market.py")
@@ -42,7 +43,7 @@ def test_application_provider_predicate_matches_provider_modules() -> None:
 
 
 def test_application_provider_rejects_os_environ_subscript() -> None:
-    check = _MODULE.check_application_provider_no_environment_reads  # type: ignore[attr-defined]
+    check = _MODULE.check_application_provider_no_environment_reads
 
     errors = check(
         "import os\nVALUE = os.environ['DITTO_DATABASE_URL']\n",
@@ -57,7 +58,7 @@ def test_application_provider_rejects_os_environ_subscript() -> None:
 
 
 def test_application_provider_rejects_dict_os_environ() -> None:
-    check = _MODULE.check_application_provider_no_environment_reads  # type: ignore[attr-defined]
+    check = _MODULE.check_application_provider_no_environment_reads
 
     errors = check(
         "import os\nVALUE = dict(os.environ)\n",
@@ -72,7 +73,7 @@ def test_application_provider_rejects_dict_os_environ() -> None:
 
 
 def test_application_provider_rejects_os_environ_copy() -> None:
-    check = _MODULE.check_application_provider_no_environment_reads  # type: ignore[attr-defined]
+    check = _MODULE.check_application_provider_no_environment_reads
 
     errors = check(
         "import os\nVALUE = os.environ.copy()\n",
@@ -87,7 +88,7 @@ def test_application_provider_rejects_os_environ_copy() -> None:
 
 
 def test_application_provider_rejects_os_environ_membership() -> None:
-    check = _MODULE.check_application_provider_no_environment_reads  # type: ignore[attr-defined]
+    check = _MODULE.check_application_provider_no_environment_reads
 
     errors = check(
         "import os\nENABLED = 'DITTO' in os.environ\n",
@@ -102,7 +103,7 @@ def test_application_provider_rejects_os_environ_membership() -> None:
 
 
 def test_application_provider_rejects_os_environ_get() -> None:
-    check = _MODULE.check_application_provider_no_environment_reads  # type: ignore[attr-defined]
+    check = _MODULE.check_application_provider_no_environment_reads
 
     errors = check(
         "import os\nVALUE = os.environ.get('DITTO_DATABASE_URL')\n",
@@ -117,7 +118,7 @@ def test_application_provider_rejects_os_environ_get() -> None:
 
 
 def test_application_provider_rejects_os_getenv() -> None:
-    check = _MODULE.check_application_provider_no_environment_reads  # type: ignore[attr-defined]
+    check = _MODULE.check_application_provider_no_environment_reads
 
     errors = check(
         "import os\nVALUE = os.getenv('DITTO_DATABASE_URL')\n",
@@ -132,7 +133,7 @@ def test_application_provider_rejects_os_getenv() -> None:
 
 
 def test_application_provider_rejects_imported_environ_reads() -> None:
-    check = _MODULE.check_application_provider_no_environment_reads  # type: ignore[attr-defined]
+    check = _MODULE.check_application_provider_no_environment_reads
 
     errors = check(
         "from os import environ\nA = environ['A']\nB = environ.get('B')\n",
@@ -150,7 +151,7 @@ def test_application_provider_rejects_imported_environ_reads() -> None:
 
 
 def test_application_provider_rejects_imported_environ_bare_read() -> None:
-    check = _MODULE.check_application_provider_no_environment_reads  # type: ignore[attr-defined]
+    check = _MODULE.check_application_provider_no_environment_reads
 
     errors = check(
         "from os import environ\nVALUE = Settings.model_validate(environ)\n",
@@ -165,7 +166,7 @@ def test_application_provider_rejects_imported_environ_bare_read() -> None:
 
 
 def test_application_provider_rejects_imported_getenv_call() -> None:
-    check = _MODULE.check_application_provider_no_environment_reads  # type: ignore[attr-defined]
+    check = _MODULE.check_application_provider_no_environment_reads
 
     errors = check(
         "from os import getenv\nVALUE = getenv('DITTO_DATABASE_URL')\n",
@@ -180,7 +181,7 @@ def test_application_provider_rejects_imported_getenv_call() -> None:
 
 
 def test_application_provider_checker_ignores_non_provider_paths() -> None:
-    check = _MODULE.check_application_provider_no_environment_reads  # type: ignore[attr-defined]
+    check = _MODULE.check_application_provider_no_environment_reads
 
     errors = check(
         "import os\nVALUE = os.environ['DITTO_DATABASE_URL']\n",
@@ -191,7 +192,7 @@ def test_application_provider_checker_ignores_non_provider_paths() -> None:
 
 
 def test_application_provider_checker_scans_future_provider_modules() -> None:
-    check = _MODULE.check_application_provider_no_environment_reads  # type: ignore[attr-defined]
+    check = _MODULE.check_application_provider_no_environment_reads
 
     errors = check(
         "import os\nVALUE = dict(os.environ)\n",

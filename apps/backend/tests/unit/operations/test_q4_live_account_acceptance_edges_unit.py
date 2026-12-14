@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false
 """Fail-closed boundary tests for Q4/PAP-09 acceptance evidence."""
 
 from __future__ import annotations
@@ -94,10 +93,9 @@ def test_scalar_validators_fail_closed(
     call: object,
     message: str,
 ) -> None:
-    operation = cast("object", call)
-    assert callable(operation)
+    assert callable(call)
     with pytest.raises(ValueError, match=message):
-        operation()
+        call()
 
 
 def test_parse_iso_date_accepts_date_objects() -> None:

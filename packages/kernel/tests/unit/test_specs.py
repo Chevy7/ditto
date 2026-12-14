@@ -117,7 +117,7 @@ class TestTimeSpec:
         """frozen dataclass 不可变."""
         spec = TimeSpec(event_time_key="trade_date")
         with pytest.raises(AttributeError):
-            spec.event_time_key = "changed"  # type: ignore[misc]
+            spec.event_time_key = "changed"  # ty: ignore[invalid-assignment]
 
     def test_equality(self) -> None:
         """相同字段值的两个实例应相等."""
@@ -162,7 +162,7 @@ class TestExecutionPolicy:
         """frozen dataclass 不可变."""
         policy = ExecutionPolicy()
         with pytest.raises(AttributeError):
-            policy.pit_required = False  # type: ignore[misc]
+            policy.pit_required = False  # ty: ignore[invalid-assignment]
 
     def test_equality(self) -> None:
         """相同字段值的两个实例应相等."""
@@ -195,7 +195,7 @@ class TestDerivedSpec:
             "expression": "close / close.shift(1)",
         }
         base.update(overrides)
-        return DerivedSpec(**base)  # type: ignore[arg-type]
+        return DerivedSpec(**base)  # ty: ignore[invalid-argument-type]
 
     def test_required_fields(self) -> None:
         """必填字段正确赋值."""
@@ -264,7 +264,7 @@ class TestDerivedSpec:
         """frozen dataclass 不可变."""
         spec = self._make_spec()
         with pytest.raises(AttributeError):
-            spec.id = "changed"  # type: ignore[misc]
+            spec.id = "changed"  # ty: ignore[invalid-assignment]
 
     def test_equality(self) -> None:
         """相同字段值的两个实例应相等."""
@@ -304,7 +304,7 @@ class TestDerivedSpecEffectiveTimeKeys:
             "expression": "expr",
         }
         base.update(overrides)
-        return DerivedSpec(**base)  # type: ignore[arg-type]
+        return DerivedSpec(**base)  # ty: ignore[invalid-argument-type]
 
     def test_daily_grain_default(self) -> None:
         """grain=1d 且无显式 time_keys 时，使用 GRAIN_TO_TIME_KEYS['1d']."""
@@ -339,7 +339,7 @@ class TestDerivedSpecTimezone:
             "expression": "expr",
         }
         base.update(overrides)
-        return DerivedSpec(**base)  # type: ignore[arg-type]
+        return DerivedSpec(**base)  # ty: ignore[invalid-argument-type]
 
     def test_cn_stock_calendar(self) -> None:
         """calendar='cn_stock' 应返回 Asia/Shanghai."""

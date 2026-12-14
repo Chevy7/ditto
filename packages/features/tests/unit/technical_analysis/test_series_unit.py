@@ -43,8 +43,10 @@ def test_macd_series_tail_matches_registry_formula() -> None:
     fast_ema = registry_service._ema(closes, 12)
     slow_ema = registry_service._ema(closes, 26)
     expected_macd = fast_ema[-1] - slow_ema[-1]
+    assert macd[-1] is not None
+    assert signal[-1] is not None
     assert macd[-1] == pytest.approx(expected_macd)
-    assert histogram[-1] == pytest.approx(macd[-1] - signal[-1])  # type: ignore[operator]
+    assert histogram[-1] == pytest.approx(macd[-1] - signal[-1])
 
 
 def test_rsi_series_matches_registry_scalar() -> None:

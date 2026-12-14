@@ -53,7 +53,7 @@ class TestOperatorSpec:
         """OperatorSpec is frozen."""
         spec = OperatorSpec(name="abs", version="1", min_args=1, max_args=1)
         with pytest.raises(AttributeError):
-            spec.name = "other"  # type: ignore[misc]
+            spec.name = "other"  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------

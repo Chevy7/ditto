@@ -330,4 +330,4 @@ class TestFactorExposureEdgeCases:
         assert isinstance(result, FactorExposureResult)
 
         with pytest.raises(AttributeError):
-            result.n_factors = 999  # type: ignore[misc]
+            result.n_factors = 999  # ty: ignore[invalid-assignment]

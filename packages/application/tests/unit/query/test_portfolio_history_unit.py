@@ -593,7 +593,7 @@ def test_publication_cutoff_after_knowledge_cutoff_is_rejected() -> None:
 def test_retrospective_prices_use_the_explicit_publication_cutoff() -> None:
     # A March 5 cutoff admits the republished March 3 close for retrospective
     # accounting; it does not assert this price was knowable on March 3.
-    bars = {
+    bars: dict[int, tuple[TechnicalBar, ...]] = {
         1: (
             _bar("2026-03-02", 10.0),
             _bar("2026-03-03", 11.0, published_day="2026-03-05"),
@@ -623,7 +623,7 @@ def test_retrospective_prices_use_the_explicit_publication_cutoff() -> None:
 
 def test_ex_dividend_drop_with_dividend_cash_is_zero_return() -> None:
     """Position 10@10 drops to 9.5 ex-div; a 5 CNY dividend keeps total 100."""
-    bars = {
+    bars: dict[int, tuple[TechnicalBar, ...]] = {
         1: (
             _bar("2026-03-02", 10.0),
             _bar("2026-03-03", 9.5),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
@@ -125,9 +126,15 @@ def test_hot_cache_incrementally_reloads_only_changed_year_partition(
     read_log: list[tuple[str, str]] = []
 
     class _CountingReader(LakePartitionReader):
-        def read_partition(self, dataset_key: str, partition_key: str) -> pl.DataFrame:
+        def read_partition(
+            self,
+            dataset_key: str,
+            partition_key: str = "all",
+            *,
+            columns: Sequence[str] | None = None,
+        ) -> pl.DataFrame:
             read_log.append((dataset_key, partition_key))
-            return super().read_partition(dataset_key, partition_key)
+            return super().read_partition(dataset_key, partition_key, columns=columns)
 
     counting_reader = _CountingReader(lake_root=lake_root)
     cache = LakeHotCache(reader=counting_reader, control_store=store)

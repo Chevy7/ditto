@@ -63,11 +63,9 @@ def _bar(day: int, *, snapshot_id: str = "daily:sha256:a") -> TechnicalBar:
 
 def test_spec_identity_normalizes_timeframe_order_and_covers_parameters() -> None:
     spec = _spec()
-    reordered = TechnicalAnalysisSpec(
-        **{
-            **spec.identity_payload(),
-            "timeframes": (TechnicalTimeframe.DAILY, TechnicalTimeframe.WEEKLY),
-        }
+    reordered = replace(
+        spec,
+        timeframes=(TechnicalTimeframe.DAILY, TechnicalTimeframe.WEEKLY),
     )
 
     assert spec.timeframes == (
@@ -76,9 +74,7 @@ def test_spec_identity_normalizes_timeframe_order_and_covers_parameters() -> Non
     )
     assert canonical_spec_hash(spec) == canonical_spec_hash(reordered)
     assert canonical_spec_hash(spec) != canonical_spec_hash(
-        TechnicalAnalysisSpec(
-            **{**spec.identity_payload(), "rsi_window": spec.rsi_window + 1}
-        )
+        replace(spec, rsi_window=spec.rsi_window + 1)
     )
 
 

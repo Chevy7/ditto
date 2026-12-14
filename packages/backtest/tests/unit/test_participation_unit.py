@@ -6,7 +6,7 @@ from ditto_backtest.participation import apply_market_participation, daily_parti
 
 
 def test_listing_end_after_first_hundred_open_intervals() -> None:
-    roster = [
+    roster: list[dict[str, object]] = [
         {
             "instrument_id": iid,
             "list_date": "2014-01-01",
@@ -26,7 +26,7 @@ def test_listing_end_after_first_hundred_open_intervals() -> None:
 @pytest.mark.pit
 def test_late_listing_trading_day_warmup_and_half_open_membership() -> None:
     days = ["2026-01-30", "2026-02-02", "2026-02-03", "2026-02-09", "2026-02-10"]
-    roster = [
+    roster: list[dict[str, object]] = [
         {
             "instrument_id": 1,
             "effective_from": "2026-01-01",
@@ -87,7 +87,7 @@ def test_halts_and_zero_volume_do_not_create_signal_warmup_observations():
         "2014-10-20",
         "2014-10-21",
     ]
-    roster = [
+    roster: list[dict[str, object]] = [
         {
             "instrument_id": 1,
             "effective_from": "2000-01-01",
@@ -155,7 +155,7 @@ def test_halts_and_zero_volume_do_not_create_signal_warmup_observations():
 @pytest.mark.pit
 def test_pre_exchange_quotes_cannot_seed_bse_execution_or_warmup():
     days = ["2021-11-12", "2021-11-15", "2021-11-16"]
-    roster = [
+    roster: list[dict[str, object]] = [
         {
             "instrument_id": 1,
             "exchange": "BSE",

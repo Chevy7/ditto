@@ -68,7 +68,7 @@ def _diff_recursive(
         SpecFieldDiff(
             block=block,
             path=prefix or block,
-            before=cast(object, before),
+            before=before,
             after=after,
             change_type="changed",
         )

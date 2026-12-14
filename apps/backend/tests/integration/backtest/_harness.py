@@ -11,7 +11,7 @@ import asyncio
 import hashlib
 import os
 import re
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
@@ -774,7 +774,7 @@ class BacktestAsgiEnv:
                         )
 
     @asynccontextmanager
-    async def client(self) -> AsyncIterator[httpx.AsyncClient]:
+    async def client(self) -> AsyncGenerator[httpx.AsyncClient]:
         """Yield an ASGI AsyncClient wired to a fresh Dishka container."""
         app = FastAPI()
         container = make_async_app_container()
@@ -992,7 +992,7 @@ def seed_fees_fixture(env: BacktestAsgiEnv) -> None:
             period=period,
         )
     base = env.seed_spec_template("seed_stock_selection_rotation")
-    spec = {
+    spec: dict[str, Any] = {
         **base,
         "strategy_id": "historical_fees_fixture",
         "name": "历史费用固定样例",
@@ -1001,14 +1001,15 @@ def seed_fees_fixture(env: BacktestAsgiEnv) -> None:
         "signal_weights": [1.0],
     }
     spec["params"] = {**spec["params"], "top_k": 1, "rebalance_freq": "daily"}
-    spec["execution"] = {
+    execution: dict[str, Any] = {
         **spec["execution"],
         "frequency": "D",
         "default_order_type": "market",
     }
-    spec["execution"]["cost_model"] = {
-        **spec["execution"]["cost_model"],
+    execution["cost_model"] = {
+        **execution["cost_model"],
         "commission_rate": 0.0003,
         "slippage_bps": 0.0,
     }
+    spec["execution"] = execution
     env.create_and_publish_strategy("historical_fees_fixture", "历史费用固定样例", spec)

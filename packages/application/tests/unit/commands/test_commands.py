@@ -25,7 +25,7 @@ class TestIngestDateCommand:
     def test_frozen(self) -> None:
         cmd = IngestDateCommand(dataset="test", trade_date=date(2024, 1, 1))
         with pytest.raises(AttributeError):
-            cmd.dataset = "changed"  # type: ignore[misc]
+            cmd.dataset = "changed"  # ty: ignore[invalid-assignment]
 
 
 class TestIngestRangeCommand:
@@ -46,7 +46,7 @@ class TestIngestRangeCommand:
             dataset="test", start_date=date(2024, 1, 1), end_date=date(2024, 1, 31)
         )
         with pytest.raises(AttributeError):
-            cmd.dataset = "changed"  # type: ignore[misc]
+            cmd.dataset = "changed"  # ty: ignore[invalid-assignment]
 
 
 class TestBackfillRangeCommand:

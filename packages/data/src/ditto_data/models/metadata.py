@@ -75,11 +75,14 @@ class InstrumentExtension(Protocol):
     符合"组合优于继承"原则。
     """
 
-    instrument_id: int
+    @property
+    def instrument_id(self) -> int:
+        """证券唯一标识 ID。"""
+        ...
 
 
 @dataclass(frozen=True)
-class StockExtension(InstrumentExtension):
+class StockExtension:
     """股票扩展信息"""
 
     instrument_id: int
@@ -88,7 +91,7 @@ class StockExtension(InstrumentExtension):
 
 
 @dataclass(frozen=True)
-class ETFExtension(InstrumentExtension):
+class ETFExtension:
     """ETF 扩展信息"""
 
     instrument_id: int
@@ -99,7 +102,7 @@ class ETFExtension(InstrumentExtension):
 
 
 @dataclass(frozen=True)
-class IndexExtension(InstrumentExtension):
+class IndexExtension:
     """指数扩展信息"""
 
     instrument_id: int

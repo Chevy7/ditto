@@ -15,7 +15,6 @@ data and features packages for JSON record (de)serialization.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import cast
 
 __all__ = [
     "JsonDict",
@@ -70,4 +69,4 @@ def require_payload(data: Mapping[str, JsonValue], key: str) -> JsonDict:
     value = data[key]
     if not isinstance(value, dict):
         raise TypeError(f"{key} must be a JSON object")
-    return cast(JsonDict, value)
+    return value

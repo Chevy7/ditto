@@ -66,7 +66,7 @@ class TestSnapshotIsFrozen:
         )
 
         try:
-            snapshot.risk_locked_instruments = {1: ("reason", None)}  # type: ignore[misc]
+            snapshot.risk_locked_instruments = {1: ("reason", None)}  # ty: ignore[invalid-assignment]
         except FrozenInstanceError:
             pass  # 预期：frozen dataclass 不允许赋值
         else:

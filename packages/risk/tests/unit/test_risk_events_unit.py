@@ -69,4 +69,4 @@ class TestRiskGuardDetails:
     def test_frozen(self) -> None:
         details = RiskGuardDetails(instrument_id=600000)
         with pytest.raises(AttributeError):
-            details.instrument_id = 700000  # type: ignore[misc]
+            details.instrument_id = 700000  # ty: ignore[invalid-assignment]

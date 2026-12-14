@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
-from typing import cast
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -71,7 +71,7 @@ class _RecordingBridge(FactorBridge):
 
     def compile_and_validate(
         self, expressions: tuple[str, ...], weights: tuple[float, ...]
-    ) -> object:
+    ) -> Any:
         self.compiled.append((expressions, weights))
         return Mock()
 
@@ -170,7 +170,7 @@ def test_create_rejects_unsafe_production_formula_fail_closed(tmp_path: Path) ->
             CreateStrategyCommand(
                 strategy_id="unsafe-formula",
                 name="unsafe-formula",
-                spec_json=cast("dict[str, object]", unsafe),
+                spec_json=unsafe,
                 tags=("production",),
             )
         )

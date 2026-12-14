@@ -240,7 +240,7 @@ class TestCustomParameters:
 
     def test_parameters_passed_to_bundle(self) -> None:
         """parameters 正确传递到 bundle。"""
-        params = {"lookback": 20, "threshold": 0.05, "universe": [1]}
+        params: dict[str, object] = {"lookback": 20, "threshold": 0.05, "universe": [1]}
         assembler = StrategyInputAssembler(parameters=params)
         slice_ = _make_slice()
         bundle = assembler.assemble("2026-03-01", slice_)

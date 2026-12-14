@@ -133,7 +133,7 @@ class TestAccountView:
         )
         view = account.get_view()
         with pytest.raises(FrozenInstanceError):
-            view.nav = 0.0  # type: ignore[misc]
+            view.nav = 0.0  # ty: ignore[invalid-assignment]
 
     def test_view_positions_readonly(self) -> None:
         account = Account(
@@ -154,7 +154,7 @@ class TestAccountView:
         view = account.get_view()
         # positions 通过 MappingProxyType 暴露，不可写
         with pytest.raises(TypeError):
-            view.positions[_INSTRUMENT_OTHER] = Position(  # type: ignore[index]
+            view.positions[_INSTRUMENT_OTHER] = Position(  # ty: ignore[invalid-assignment]
                 instrument_id=_INSTRUMENT_OTHER,
                 quantity=1,
                 available_quantity=1,
@@ -703,7 +703,7 @@ class TestAccountApplyFillAtomicity:
             # Simulate an error during cash calculation
             raise RuntimeError("cash calc boom")
 
-        account._calculate_new_cash = _failing_calc_cash  # type: ignore[assignment]
+        account._calculate_new_cash = _failing_calc_cash  # ty: ignore[invalid-assignment]
 
         with pytest.raises(RuntimeError, match="cash calc boom"):
             account.apply_fill(fill, settle_date="2026-03-02")
@@ -728,7 +728,7 @@ class TestAccountApplyFillAtomicity:
         ) -> dict[str, tuple[InstrumentId, Position | None]]:
             raise RuntimeError("position calc boom")
 
-        account._calculate_new_position = _failing_calc_pos  # type: ignore[assignment]
+        account._calculate_new_position = _failing_calc_pos  # ty: ignore[invalid-assignment]
 
         with pytest.raises(RuntimeError, match="position calc boom"):
             account.apply_fill(fill, settle_date="2026-03-02")
@@ -745,7 +745,7 @@ class TestAccountApplyFillAtomicity:
         """外部通过 account.positions 无法直接修改持仓。"""
         account = _make_account(cash=100000.0)
         with pytest.raises(TypeError):
-            account.positions[_INSTRUMENT] = Position(  # type: ignore[index]
+            account.positions[_INSTRUMENT] = Position(  # ty: ignore[invalid-assignment]
                 instrument_id=_INSTRUMENT,
                 quantity=100,
                 available_quantity=0,

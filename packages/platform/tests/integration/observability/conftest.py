@@ -33,7 +33,7 @@ class _OnceFlag(Protocol):
 class _TraceApiGlobals(Protocol):
     """``opentelemetry.trace`` 私有 provider 全局的真实模块形状.
 
-    仓库 ``typings/opentelemetry/trace.pyi`` 窄 stub 未声明私有全局；
+    上游 ``opentelemetry.trace`` 公开类型注解未声明私有全局；
     运行时加载的是 uv.lock 钉住的真实包（#348），cast 收窄后符号
     漂移仍会在首个属性访问处响亮失败（AttributeError）.
     """
@@ -42,8 +42,8 @@ class _TraceApiGlobals(Protocol):
     _TRACER_PROVIDER_SET_ONCE: _OnceFlag
 
 
-# stub 不声明 _TRACER_PROVIDER/_TRACER_PROVIDER_SET_ONCE；cast 安全因为
-# 运行时模块即 site-packages 真实 opentelemetry.trace（py.typed 包）.
+# 上游公开类型注解不暴露 _TRACER_PROVIDER/_TRACER_PROVIDER_SET_ONCE；
+# cast 安全因为运行时模块即 site-packages 真实 opentelemetry.trace（py.typed 包）.
 otel_trace = cast("_TraceApiGlobals", otel_trace_module)
 
 

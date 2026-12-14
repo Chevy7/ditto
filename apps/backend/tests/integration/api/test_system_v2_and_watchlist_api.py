@@ -582,8 +582,11 @@ def _assert_pit_chart_etf_nav_and_context_routes(
     # 2. POST /api/v1/market/chart QueryClock semantics (evening 2026-06-10 20:45 CST)
     class _EveningClock(datetime):
         @classmethod
-        def now(cls, tz: Any = None) -> datetime:
-            return datetime(2026, 6, 10, 20, 45, tzinfo=_SHANGHAI).astimezone(tz or UTC)
+        def now(cls, tz: Any = None):
+            return cls.fromtimestamp(
+                datetime(2026, 6, 10, 20, 45, tzinfo=_SHANGHAI).timestamp(),
+                tz=tz or UTC,
+            )
 
     monkeypatch.setattr("ditto_apps.api.routes.market.datetime", _EveningClock)
 

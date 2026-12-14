@@ -377,7 +377,7 @@ def test_paper_replays_simulated_fills_and_external_flows() -> None:
 
 
 def test_paper_fees_are_internal_costs_not_external_flows() -> None:
-    bars = {
+    bars: dict[int, tuple[TechnicalBar, ...]] = {
         1: (
             _bar("2026-03-02", 10.0),
             _bar("2026-03-03", 11.0),
@@ -415,7 +415,7 @@ def test_paper_fees_are_internal_costs_not_external_flows() -> None:
 
 def test_paper_dividend_cash_is_not_an_external_flow() -> None:
     """Position 10@10 drops to 9.5 ex-div; a 5 CNY dividend keeps total 100."""
-    bars = {
+    bars: dict[int, tuple[TechnicalBar, ...]] = {
         1: (
             _bar("2026-03-02", 10.0),
             _bar("2026-03-03", 9.5),

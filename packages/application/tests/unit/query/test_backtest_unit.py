@@ -463,7 +463,7 @@ class TestBacktestQueryFacadeGetReplayProof:
 
     def test_get_replay_proof_found(self) -> None:
         """运行和 replay proof artifact 存在时返回 proof 内容."""
-        proof_data = {
+        proof_data: dict[str, object] = {
             "proof_version": 1,
             "original_run_id": "run-original",
             "replay_run_id": "run-replay",
@@ -555,7 +555,7 @@ class TestBacktestQueryFacadeGetReplayEvidenceSummary:
             "run_id": "run-restored",
             "resume_provenance": resume_provenance,
         }
-        proof_data = {
+        proof_data: dict[str, object] = {
             "proof_version": 1,
             "original_run_id": "run-restored",
             "replay_run_id": "run-replay",

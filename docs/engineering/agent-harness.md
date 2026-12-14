@@ -17,7 +17,7 @@ tooling/agent_harness/       验证、hooks 和测试
 .zcode/config.json           ZCode 薄适配（hooks 嵌套于 hooks.events，且需 enabled: true）
 ```
 
-`tach.toml` 是依赖边界机器事实源（由 `tooling/quality/tach_check.py` 与 `tooling/quality/package_hygiene.py` 协同执行）。Task tasks、Ruff、basedpyright、pytest 和 CI 执行质量规则；Markdown 只保留路由、风险和不变量。
+`tach.toml` 是依赖边界机器事实源（由 `tooling/quality/tach_check.py` 与 `tooling/quality/package_hygiene.py` 协同执行）。Task tasks、Ruff、Astral `ty`、pytest 和 CI 执行质量规则；Markdown 只保留路由、风险和不变量。
 
 ## Skills
 

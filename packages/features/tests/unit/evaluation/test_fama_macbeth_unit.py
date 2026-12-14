@@ -447,4 +447,4 @@ class TestFamaMacBethEdgeCases:
         assert isinstance(result, FamaMacBethResult)
 
         with pytest.raises(AttributeError):
-            result.factor_exposure = 999.0  # type: ignore[misc]
+            result.factor_exposure = 999.0  # ty: ignore[invalid-assignment]

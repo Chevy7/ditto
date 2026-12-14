@@ -232,4 +232,7 @@ class TestIngestionStatusMaturitySummary:
 
 
 def test_default_dataset_metadata_remains_available_through_module() -> None:
-    assert ingestion_status_module.default_dataset_metadata()["stock_daily"].maturity
+    assert (
+        ingestion_status_module.default_dataset_metadata()["stock_daily"].maturity
+        == "initial-focus"
+    )

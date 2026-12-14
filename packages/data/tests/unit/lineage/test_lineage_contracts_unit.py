@@ -23,7 +23,7 @@ def test_lineage_refs_are_frozen_and_use_product_neutral_roles() -> None:
     assert input_ref.role == "input"
     assert output_ref.role == "output"
     with pytest.raises(FrozenInstanceError):
-        input_ref.role = "feature-source"  # type: ignore[misc]
+        input_ref.role = "feature-source"  # ty: ignore[invalid-assignment]
 
 
 def test_lineage_event_is_frozen_and_uses_tuple_relationships() -> None:
@@ -40,7 +40,7 @@ def test_lineage_event_is_frozen_and_uses_tuple_relationships() -> None:
     assert event.inputs == (LineageInputRef(asset=input_asset),)
     assert event.outputs == (LineageOutputRef(asset=output_asset),)
     with pytest.raises(FrozenInstanceError):
-        event.operation = "rewrite"  # type: ignore[misc]
+        event.operation = "rewrite"  # ty: ignore[invalid-assignment]
 
 
 def _recorder_view(value: DataLineageRecorder) -> DataLineageRecorder:

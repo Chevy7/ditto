@@ -88,29 +88,44 @@ def test_history_uses_lake_identity_and_refuses_failed_dataset(
         status_snapshot_ids=(version_id,),
     )
     query = HistoricalUniverseQuery(fx.lake_market)
-    kwargs = {
-        "as_of": date(2026, 3, 10),
-        "knowledge_cutoff": _VISIBLE,
-        "publication_cutoff": _VISIBLE,
-    }
-    result = query.resolve(sources, **kwargs)
+    result = query.resolve(
+        sources,
+        as_of=date(2026, 3, 10),
+        knowledge_cutoff=_VISIBLE,
+        publication_cutoff=_VISIBLE,
+    )
     assert result.frame["instrument_id"].to_list() == [1]
     assert result.frame["investable"].to_list() == [True]
     assert result.source_snapshot_ids == (version_id,)
 
     # Deterministic replay reproduces exact frame and snapshot_id.
-    replay = query.resolve(sources, **kwargs)
+    replay = query.resolve(
+        sources,
+        as_of=date(2026, 3, 10),
+        knowledge_cutoff=_VISIBLE,
+        publication_cutoff=_VISIBLE,
+    )
     assert replay.frame.equals(result.frame)
     assert replay.snapshot_id == result.snapshot_id
 
     # Mark dataset failed -> fail closed.
     fail_lake_dataset(fx, dataset_key)
     with pytest.raises(AppQueryError):
-        query.resolve(sources, **kwargs)
+        query.resolve(
+            sources,
+            as_of=date(2026, 3, 10),
+            knowledge_cutoff=_VISIBLE,
+            publication_cutoff=_VISIBLE,
+        )
 
     # Restore healthy dataset -> exact replay succeeds again.
     restore_lake_dataset(fx, dataset_key)
-    restored = query.resolve(sources, **kwargs)
+    restored = query.resolve(
+        sources,
+        as_of=date(2026, 3, 10),
+        knowledge_cutoff=_VISIBLE,
+        publication_cutoff=_VISIBLE,
+    )
     assert restored.frame.equals(result.frame)
     assert restored.snapshot_id == result.snapshot_id
 

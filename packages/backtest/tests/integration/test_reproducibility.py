@@ -278,6 +278,7 @@ class _AuditedEngineLoop(EngineLoop):
         trade_date = time_slice.time_context.trade_date
         # 记录步骤前账户快照
         account_view_before = self._brokerage.get_account()
+        assert self._audit_collector is not None
         self._audit_collector.record_account_view(
             f"{trade_date}-before",
             account_view_before,
@@ -455,7 +456,7 @@ def two_identical_engine_loops(
 ) -> tuple[EngineLoop, EngineLoop]:
     """构建两个独立但配置完全相同的 EngineLoop 实例。"""
     data = three_day_test_data
-    kwargs = {
+    kwargs: dict[str, Any] = {
         "config": three_day_config,
         "pipeline": etf_pipeline,
         "pre_trade_check": composite_pre_trade_check,

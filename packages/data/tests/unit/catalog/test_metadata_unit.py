@@ -32,7 +32,7 @@ class TestDatasetMetadataFrozen:
             schema_version="market.test.v1",
         )
         with pytest.raises(FrozenInstanceError):
-            meta.dataset_id = "changed"  # type: ignore[misc]
+            meta.dataset_id = "changed"  # ty: ignore[invalid-assignment]
 
     def test_frozen_prevents_attribute_deletion(self) -> None:
         meta = DatasetMetadata(
@@ -43,7 +43,7 @@ class TestDatasetMetadataFrozen:
             schema_version="market.test.v1",
         )
         with pytest.raises(FrozenInstanceError):
-            del meta.domain  # type: ignore[misc]
+            del meta.domain  # ty: ignore[invalid-assignment]
 
 
 class TestMetadataFieldValidation:
@@ -53,7 +53,7 @@ class TestMetadataFieldValidation:
         with pytest.raises(ValueError, match="Invalid domain"):
             DatasetMetadata(
                 dataset_id="test",
-                domain="unknown_domain",  # type: ignore[arg-type]
+                domain="unknown_domain",  # ty: ignore[invalid-argument-type]
                 maturity="experimental",
                 schedule="trading_days",
             )
@@ -63,7 +63,7 @@ class TestMetadataFieldValidation:
             DatasetMetadata(
                 dataset_id="test",
                 domain="market",
-                maturity="production",  # type: ignore[arg-type]
+                maturity="production",  # ty: ignore[invalid-argument-type]
                 schedule="trading_days",
             )
 
@@ -73,7 +73,7 @@ class TestMetadataFieldValidation:
                 dataset_id="test",
                 domain="market",
                 maturity="experimental",
-                schedule="hourly",  # type: ignore[arg-type]
+                schedule="hourly",  # ty: ignore[invalid-argument-type]
             )
 
     def test_valid_fields_accepted(self) -> None:

@@ -45,7 +45,7 @@ class TestStepResult:
     def test_frozen(self) -> None:
         result = StepResult.ok()
         with pytest.raises(AttributeError):
-            result.success = False  # type: ignore[misc]
+            result.success = False  # ty: ignore[invalid-assignment]
 
 
 class TestStepContext:
@@ -73,13 +73,13 @@ class TestStepContext:
     def test_mutable_step_outputs(self) -> None:
         """StepContext 是可变的 -- Steps 会写入结果字段。"""
         ctx = _make_ctx(trade_date="2025-01-15", is_rebalance_day=True)
-        ctx.slice_ = "fake_slice"  # type: ignore[assignment]
+        ctx.slice_ = "fake_slice"  # ty: ignore[invalid-assignment]
         assert ctx.slice_ == "fake_slice"
 
     def test_mutable_step_orders(self) -> None:
         """step_orders 可以被 Steps 追加。"""
         ctx = _make_ctx(trade_date="2025-01-15", is_rebalance_day=True)
-        ctx.step_orders.append("order1")  # type: ignore[arg-type]
+        ctx.step_orders.append("order1")  # ty: ignore[invalid-argument-type]
         assert len(ctx.step_orders) == 1
 
 

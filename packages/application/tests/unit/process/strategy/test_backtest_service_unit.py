@@ -278,7 +278,7 @@ class TestBacktestServiceConfig:
         """BacktestServiceConfig 是 frozen，不可变。"""
         config = _make_service_config()
         with pytest.raises(FrozenInstanceError):
-            config.strategy_id = "modified"  # type: ignore[misc]
+            config.strategy_id = "modified"  # ty: ignore[invalid-assignment]
 
     def test_run_id_propagation_to_engine_config(self) -> None:
         """BacktestServiceConfig.run_id 正确传递到 EngineConfig。"""
@@ -402,7 +402,7 @@ class TestBacktestServiceOptions:
         """BacktestServiceOptions 是 frozen，不可变。"""
         options = BacktestServiceOptions()
         with pytest.raises(FrozenInstanceError):
-            options.fee_model = MagicMock()  # type: ignore[misc]
+            options.fee_model = MagicMock()  # ty: ignore[invalid-assignment]
 
     def test_custom_values(self) -> None:
         """自定义值正确。"""
@@ -442,7 +442,7 @@ class TestBacktestServiceOptions:
             brokerage=MagicMock(),
             pre_trade_check=MagicMock(),
             data_feed=MagicMock(),
-            options=BacktestServiceOptions(checkpoint_interval_days=value),  # type: ignore[arg-type]
+            options=BacktestServiceOptions(checkpoint_interval_days=value),  # ty: ignore[invalid-argument-type]
         )
 
         with pytest.raises(ValueError, match="checkpoint_interval_days"):

@@ -1,7 +1,7 @@
 # local-180 · Phase 5：2026 原生极速静态工具链（tsgo / ty / tach）与多架构容器跃迁
 
 - 本地 ID：`local-180`
-- 状态：进行中 — **Phase 5A（只读影子评测）已于 2026-12-11 合入 `main` 且满 16 次运行 / 14 个 `main` SHA**；Phase 5B 推进中（**Batch 5B-1 已合入 `main@741b9251d`**；Batch 5B-2 实施完成待评审合并）
+- 状态：待合入收官 — **Phase 5A（PR #27）**、**Batch 5B-1（PR #41 `741b9251d`）**、**Batch 5B-2（PR #42 `30891924b`）**均已合入 `main`；**Batch 5B-3/4 收官批（`ty 1.4.0` 切换 + 退役影子套件 + 接缝 4 SLO 实测 + 文档收口，2026-12-14 维护者裁定延后 `linux/arm64`）**实施完成，PR 合入后即关闭本票。
 - 标签：`ready-for-agent`
 - 负责人：Codex（Phase 5A 已落地）；Antigravity（Phase 5B 实施中）
 - 父票：[local-173](local-173.md)
@@ -59,7 +59,7 @@
 
 ### Batch 5B-2 · Python 架构边界切换 `tach`（Rust）与治理代码瘦身（2026-12-14）
 
-- **分支 / 基线**：`codex/local-180-batch-5b2-python-tach-arch`（基于 `main@741b9251d`）。
+- **分支 / 基线 / PR**：`codex/local-180-batch-5b2-python-tach-arch`（基于 `main@741b9251d`）→ [PR #42](https://github.com/Chevy7/ditto/pull/42) 已合入 `main@30891924b`。
 - **核心落地**：
   - 替换 `import-linter` 为 `tach==0.35.3`（刷新 `uv.lock`），在 `pyproject.toml` `addopts` 加 `-p no:tach` 并在 `tooling/quality/pytest_layering.py`（根 `conftest.py` 共享入口）于 `pytest_addoption`（及 `pytest_configure(tryfirst=True)` 兜底）主动卸载 `tach` 的 `pytest11` 插件，阻断 `-o addopts=` 分片/capacity 运行器被 `tach` 初始化或把 `ExitCode 5` 篡改为 `0`；同时在 `pytester` 测试显式传 `-p no:tach` 避免 PyO3 `ctrlc` 二次注册 panic；永久删除 `.importlinter`，`.gitignore` 切至 `.tach/`。
   - 针对 `tach 0.35.3` 按子包 `pyproject.toml` 切分第一方图的实盘行为，落地统一 12 包硬链接投影运行器 `tooling/quality/tach_check.py`（并发安全临时目录、安全路径校验、自动 `exact = true` 未用依赖检查、`NoFirstPartyImportsFound` / `ModuleNotFound` / `UnknownInterfaceModule` 全部 fail-closed、基于 `tach` Rust `DependentMap` + Tarjan SCC 的全文件与全深度兄弟子包无环检测）。
@@ -67,3 +67,19 @@
   - 实测 `tach 0.35.3 check-external` 后确认其对 `try/except ImportError` 可选守卫（`apps/backend/src/ditto_apps/registry/infra/config.py:148` `keyring`）误报、不支持双向未使用外部依赖、`opentelemetry.*` 前缀映射、`testing.py` 排除及内部 `ditto-*`/re-export 校验，故将双向包依赖同步与跨包 re-export 防线独立迁入严格类型化的单遍 AST 模块 `tooling/quality/package_hygiene.py`（`task package-hygiene`，`0.84s`），`scripts/architecture/check_architecture_smells.py` 从 1,945 行精准收缩至 **<300 行**（零削弱单测保障）；`Taskfile.yml` `arch-check` 并行编排 `tach-check` + `arch-smells` + `package-hygiene`。
   - 同步更新 `tooling/agent_harness/{policy,runner}.py`（`# tach-ignore` 注释指令变更同样触发 `tach-check`）、`AGENTS.md`、`docs/engineering/agent-harness.md`、`docs/architecture/boundaries-and-abstraction-standards.md`，退役 `.github/workflows/toolchain-shadow.yml` 与 `tooling/quality/shadow/` 的 `tach` 影子轨，并在 `tooling/quality/tests/{test_tach_check,test_package_hygiene}.py` 及 `apps/backend/tests/unit/architecture/` 落地全部合成违规探针与回归测试。
 - **同机实测（macOS ARM64）**：并行 `task arch-check`（含 175 模块边界 + 接口 + 1,076 文件/全深度兄弟 SCC 无环 + 单遍包卫生 + 领域语义检查）三次实测 `2.01s / 1.88s / 1.90s`（中位数 **`1.90s`**，严守 `< 2s` SLO，较 Phase 5A 基线 ~37–40s 提速 ~20×）；`scripts/architecture/check_architecture_smells.py` 为 **`297` 行**（`< 300` 行）。
+
+### Batch 5B-3/4 收官 · Python 类型检查切换 Astral `ty 1.4.0`、退役影子套件、接缝 4 SLO 验收与平台收口（2026-12-14）
+
+- **2026-12-14 维护者裁决（交付项 4 多架构容器）**：本机 Apple Silicon 原生运行 `uv` + `bun`（无容器运行时），未来部署目标大概率维持 `Linux x86_64`（OCI `linux/amd64`），当前无 `linux/arm64` 真实消费者；`deploy/docker/Dockerfile` 4 个基础镜像与 `syft`/`trivy` 已为原生多架构 OCI Index，保留零债务双向门。**正式延后 `linux/arm64` 容器与双架构 CI/Release 改造**，收敛 `[tool.uv]` 支持平台为 `Linux x86_64`（`linux/x86_64`）+ `macOS ARM64`（`darwin/arm64`）并移除已退役 `win32/AMD64`，与 Batch 5B-3 合并为 Phase 5B 最终收官批次。
+- **分支 / 基线**：`codex/local-180-batch-5b3-ty-and-phase5b-closure`（基于 `main@30891924b`）。
+- **核心落地**：
+  - `pyproject.toml` / `uv.lock` 替换 `basedpyright>=1.29,<2` 为 `ty==1.4.0`（同步卸载 `nodejs-wheel-binaries` 及 4 个 `win32` 锁包），删除 `pyright.tests.json` 与 9 份遮蔽上游 `py.typed` 的陈旧 `typings/{dishka,opentelemetry,annotationlib}` stub；落地 `[tool.ty]`（12 `src` 根 + 5 `tooling/*` + 4 `scripts/*`、`unused-ignore-comment`/`unused-type-ignore-comment`/`blanket-ignore-comment = "error"`、`packages/*/src/**` 严格覆盖）与 `ty.tests.toml`（18 个字面测试目录，零通配符、零 baseline，同样启用无用/宽泛忽略报错）；Ruff 精准追加 `ISC001`/`ISC002`。
+  - 零新增忽略注释修复全部生产源码 `ty` 诊断（含 `broker_events.py` `builtins.list`、`factor_bridge.py` `float(weight).hex()`、`metadata.py` `InstrumentExtension` 结构协议去显式继承、`data_feed.py` `@staticmethod/@overload`、`tracing.py` 直用上游 `trace.SpanKind`、`lease.py` `TypedDict`、`validate.py` 规范导入、`@contextmanager -> Generator` 等）并清零全部 18 个测试目录的 `ty --error-on-warning` 诊断与历史 `# pyright:` 注释。
+  - 全面切换 `scripts/type.py`（删除 macOS 5GB V8 堆补丁与串行回退，锚定仓库根目录与 `.venv/bin/ty`，`--all` 启用 `--force-exclude`）、`Taskfile.yml`、`pre-commit`（`ty-src`/`ty-tests`）、`tooling/agent_harness/{runner,policy}.py`（`_ROOT_GATE_PATHS` 增 `ty.tests.toml`）、`.gitignore`、`test_type_gate_coverage.py` 与 `test_type_command.py`。
+  - 完整退役 `.github/workflows/toolchain-shadow.yml`、`tooling/quality/shadow/` 与 `test_toolchain_shadow.py`，落地常驻接缝 4 故障探针单测 `tooling/quality/tests/test_static_gate_probes.py`（10 项按仓内 verbatim `[tool.ty]` / `[[tool.ty.overrides]]` 执行的 `ty` 合成探针 + Ruff `ISC001`/`ISC002` 探针），并同步更新 `README.md`、`.github/workflows/README.md`、`docs/engineering/{agent-harness,repository-map,toolchain}.md`、`docs/ops-manual.md`、`docs/onboarding/project-guide.html`、`docs/evidence/734-local-handoff/README.md` 与 `local-173.md`。
+- **接缝 4 同机实测（macOS ARM64）**：
+  - `task type-all`（Prod + 18 测试目录并发 `--error-on-warning`）：**`1.51–1.70s`**（较 Phase 5A 基线 `55.36s` 提速 **>32×**，远优于 `< 3s` SLO）；
+  - Python 全仓静态门（`lint 0.09–0.16s` + `fmt-check 0.09s` + `type-all 1.66–1.70s` + `arch-check 1.90–2.04s`）：串行合计 **`3.93–3.94s`**（旧基线 ~75–95s，提速 **~20×**）；
+  - Web 核心静态门（`web-lint 0.75s` + `web-type 3.13s` + `web-architecture 2.13s`）：热跑 **`6.01s`**（完整 `web-static` 含 4 项 token 门与 16 路由门 `10.34s`）；双栈并发核心静态门墙钟 **`~6.0s`**（满足 `< 5–8s` SLO）；
+  - 本地受影响阶梯 `runner.run_affected`（与 `task verify-push` 同源）：叶子改动 `apps/backend/src/ditto_apps/cli/commands/data.py`（含 import 变动，19 测试文件）静态门并行 **`2.1s`**、全阶梯 **`28.87s`**（满足 `< 45s` SLO）；高影响核心改动 `spec_v3/diff.py`（93 测试文件含 PIT）与 `broker_events.py`（84 测试文件含 PIT + `tach-check`）静态门并行 **`1.4–2.4s`**、全阶梯 **`81.6–82.5s`**（较旧基线高危改动 `219–323s` 提速 ~3–4×，静态固定税已压至 2 秒量级）；
+  - 合成故障探针：`ty` 10/10（覆盖全部 3 条 `packages/*/src/**` 严格覆盖规则与 3 条 ignore 规则）+ Ruff `ISC001`/`ISC002` + `tach` 边界/循环/接口探针 + `tsgo` 5/5 + SWC `dependency-cruiser` 边界探针 **100% 检出**。

@@ -31,7 +31,7 @@ class TestResearchSpineSpecRecord:
             "created_at": "2026-01-01T00:00:00Z",
         }
         base.update(overrides)
-        return ResearchSpineSpecRecord(**base)  # type: ignore[arg-type]
+        return ResearchSpineSpecRecord(**base)  # ty: ignore[invalid-argument-type]
 
     def test_required_fields(self) -> None:
         """必填字段正确赋值."""
@@ -55,7 +55,7 @@ class TestResearchSpineSpecRecord:
         """frozen dataclass 不可变."""
         rec = self._make()
         with pytest.raises(AttributeError):
-            rec.spine_id = "changed"  # type: ignore[misc]
+            rec.spine_id = "changed"  # ty: ignore[invalid-assignment]
 
     def test_equality(self) -> None:
         """相同字段值的两个实例应相等."""
@@ -86,7 +86,7 @@ class TestResearchDatasetSpecRecord:
             "created_at": "2026-01-01T00:00:00Z",
         }
         base.update(overrides)
-        return ResearchDatasetSpecRecord(**base)  # type: ignore[arg-type]
+        return ResearchDatasetSpecRecord(**base)  # ty: ignore[invalid-argument-type]
 
     def test_required_fields(self) -> None:
         """必填字段正确赋值."""
@@ -110,7 +110,7 @@ class TestResearchDatasetSpecRecord:
         """frozen dataclass 不可变."""
         rec = self._make()
         with pytest.raises(AttributeError):
-            rec.dataset_id = "changed"  # type: ignore[misc]
+            rec.dataset_id = "changed"  # ty: ignore[invalid-assignment]
 
     def test_equality(self) -> None:
         """相同字段值的两个实例应相等."""
@@ -141,7 +141,7 @@ class TestResearchSpineSnapshotRecord:
             "created_at": "2026-01-01T00:00:00Z",
         }
         base.update(overrides)
-        return ResearchSpineSnapshotRecord(**base)  # type: ignore[arg-type]
+        return ResearchSpineSnapshotRecord(**base)  # ty: ignore[invalid-argument-type]
 
     def test_required_fields(self) -> None:
         """必填字段正确赋值."""
@@ -161,7 +161,7 @@ class TestResearchSpineSnapshotRecord:
         """frozen dataclass 不可变."""
         rec = self._make()
         with pytest.raises(AttributeError):
-            rec.spine_snapshot_id = "changed"  # type: ignore[misc]
+            rec.spine_snapshot_id = "changed"  # ty: ignore[invalid-assignment]
 
     def test_equality(self) -> None:
         """相同字段值的两个实例应相等."""
@@ -195,7 +195,7 @@ class TestResearchDatasetSnapshotRecord:
             "effective_cutoff": None,
         }
         base.update(overrides)
-        return ResearchDatasetSnapshotRecord(**base)  # type: ignore[arg-type]
+        return ResearchDatasetSnapshotRecord(**base)  # ty: ignore[invalid-argument-type]
 
     def test_required_fields(self) -> None:
         """必填字段正确赋值."""
@@ -238,7 +238,7 @@ class TestResearchDatasetSnapshotRecord:
         """frozen dataclass 不可变."""
         rec = self._make()
         with pytest.raises(AttributeError):
-            rec.snapshot_id = "changed"  # type: ignore[misc]
+            rec.snapshot_id = "changed"  # ty: ignore[invalid-assignment]
 
     def test_equality(self) -> None:
         """相同字段值的两个实例应相等."""

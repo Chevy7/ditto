@@ -97,7 +97,7 @@ class TestCostConfigRequestCustom:
 
     def test_extra_fields_ignored(self) -> None:
         """extra=\"ignore\" 忽略多余字段."""
-        cfg = CostConfigRequest(unknown_field="value")  # type: ignore[call-arg]
+        cfg = CostConfigRequest(unknown_field="value")  # ty: ignore[pydantic-discarded-extra-argument]
         assert cfg.commission_rate == 0.0003
 
 

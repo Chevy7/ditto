@@ -116,7 +116,7 @@ class TestRiskAction:
             threshold=0.10,
         )
         with pytest.raises(AttributeError):
-            action.instrument_id = 99  # type: ignore[misc]
+            action.instrument_id = 99  # ty: ignore[invalid-assignment]
 
     def test_default_optional_fields(self) -> None:
         action = RiskAction(

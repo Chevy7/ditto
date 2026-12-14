@@ -143,6 +143,10 @@ class PaperMarketSnapshotBody(BaseModel):
     vwap: float | None = Field(default=None, gt=0)
 
 
+def _default_order_types_supported() -> list[Literal["market", "limit"]]:
+    return ["market", "limit"]
+
+
 class PaperInstrumentRulesBody(BaseModel):
     """Exact static, trading, and fee rules used for one operation."""
 
@@ -163,7 +167,7 @@ class PaperInstrumentRulesBody(BaseModel):
     lifecycle_state: str = "listed"
     price_limit_pct: float | None = Field(default=0.1, gt=0)
     order_types_supported: list[Literal["market", "limit"]] = Field(
-        default_factory=lambda: ["market", "limit"], min_length=1
+        default_factory=_default_order_types_supported, min_length=1
     )
     max_limit_order_quantity: int | None = Field(default=None, gt=0)
     max_market_order_quantity: int | None = Field(default=None, gt=0)

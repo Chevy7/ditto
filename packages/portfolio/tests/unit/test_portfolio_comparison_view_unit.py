@@ -124,13 +124,13 @@ def test_pairwise_comparison_fails_closed_on_identity_drift(
 
 
 def test_future_sentinel_is_not_admitted_by_a_matching_as_of_label() -> None:
+    from dataclasses import replace
+
     model = normalize_portfolio(_portfolio("model"))
     future = normalize_portfolio(
-        PortfolioValuationInput(
-            **{
-                **_portfolio("paper").__dict__,
-                "source_snapshot_ids": ("snapshot:stock:future-2026-09-01",),
-            }
+        replace(
+            _portfolio("paper"),
+            source_snapshot_ids=("snapshot:stock:future-2026-09-01",),
         )
     )
 

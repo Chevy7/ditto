@@ -434,7 +434,7 @@ class TestInverseVolAllocator:
         """InverseVolAllocator 应为 frozen dataclass。"""
         allocator = InverseVolAllocator()
         with pytest.raises(AttributeError):
-            allocator.vol_column = "custom"  # type: ignore[misc]
+            allocator.vol_column = "custom"  # ty: ignore[invalid-assignment]
 
 
 class TestRiskParityAllocator:

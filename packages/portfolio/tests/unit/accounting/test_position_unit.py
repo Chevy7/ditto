@@ -40,7 +40,7 @@ class TestPosition:
             total_fees=0.0,
         )
         with pytest.raises(FrozenInstanceError):
-            pos.quantity = 500  # type: ignore[misc]
+            pos.quantity = 500  # ty: ignore[invalid-assignment]
 
     def test_position_with_update_returns_new_instance(self) -> None:
         from ditto_portfolio.accounting.position import Position

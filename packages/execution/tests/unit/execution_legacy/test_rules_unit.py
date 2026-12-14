@@ -76,7 +76,7 @@ class TestInstrumentDefinition:
 
     def test_is_frozen(self) -> None:
         with pytest.raises(FrozenInstanceError):
-            ETF_DEFINITION.lot_size = 1  # type: ignore[misc]
+            ETF_DEFINITION.lot_size = 1  # ty: ignore[invalid-assignment]
 
     def test_st_lifecycle(self) -> None:
         defn = InstrumentDefinition(
@@ -163,7 +163,7 @@ class TestTradingRuleSet:
 
     def test_is_frozen(self) -> None:
         with pytest.raises(FrozenInstanceError):
-            TRADING_RULE.settlement_cycle = 0  # type: ignore[misc]
+            TRADING_RULE.settlement_cycle = 0  # ty: ignore[invalid-assignment]
 
 
 class TestFeeSchedule:
@@ -184,7 +184,7 @@ class TestFeeSchedule:
 
     def test_is_frozen(self) -> None:
         with pytest.raises(FrozenInstanceError):
-            ETF_FEE.commission_rate = 0.0  # type: ignore[misc]
+            ETF_FEE.commission_rate = 0.0  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------

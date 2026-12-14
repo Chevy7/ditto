@@ -22,7 +22,7 @@ class TestInstrumentId:
         assert id_ > 0
 
     def test_type_safety_rejects_str(self) -> None:
-        """basedpyright 应拒绝 str 赋值给 InstrumentId（编译期检查，运行时不阻断）."""
+        """静态类型检查器应拒绝 str 赋值给 InstrumentId（编译期检查，运行时不阻断）."""
         # 运行时 NewType 是 no-op，这个测试主要确认类型定义正确
-        id_: InstrumentId = InstrumentId(1)  # type: ignore[assignment]
+        id_: InstrumentId = InstrumentId(1)
         assert isinstance(id_, int)

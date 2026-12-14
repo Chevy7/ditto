@@ -13,6 +13,7 @@ OverrideFeeModel + build_fee_model + build_slippage_model 工厂单元测试.
 from __future__ import annotations
 
 import dataclasses
+from typing import Any
 
 import pytest
 from ditto_application.commands.backtest import CostConfig
@@ -26,7 +27,7 @@ from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.model import Order
 from ditto_execution.reality.fee import AShareFeeModel
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.order import OrderSide
+from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.strategy import ImpactModel
 from ditto_kernel.trading import FeeSchedule
 
@@ -37,9 +38,9 @@ from ditto_kernel.trading import FeeSchedule
 _INSTRUMENT_ID = InstrumentId(510300)
 
 
-def _make_fee_schedule(**overrides) -> FeeSchedule:
+def _make_fee_schedule(**overrides: Any) -> FeeSchedule:
     """构造默认 FeeSchedule（A 股标准费率）."""
-    defaults = {
+    defaults: dict[str, Any] = {
         "instrument_id": _INSTRUMENT_ID,
         "as_of_date": "2025-01-15",
         "commission_rate": 0.0003,
@@ -59,7 +60,7 @@ def _make_order(
     return Order(
         client_id=ClientOrderId("test-001"),
         instrument_id=_INSTRUMENT_ID,
-        order_type="market",  # type: ignore[arg-type]
+        order_type=OrderType.MARKET,
         direction=direction,
         quantity=quantity,
     )
@@ -241,7 +242,7 @@ class TestProtocolCompliance:
         model = build_fee_model(cost_config)
         assert dataclasses.is_dataclass(model)
         with pytest.raises(AttributeError):
-            model._commission_rate = 0.1  # type: ignore[misc]
+            model._commission_rate = 0.1  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------

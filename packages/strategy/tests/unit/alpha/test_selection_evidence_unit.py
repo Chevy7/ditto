@@ -176,7 +176,7 @@ def test_evidence_records_are_frozen() -> None:
     )
 
     with pytest.raises(FrozenInstanceError):
-        event.rank = 2  # type: ignore[misc]
+        event.rank = 2  # ty: ignore[invalid-assignment]
 
 
 def test_log_defensively_copies_ordered_sequences() -> None:
@@ -187,7 +187,7 @@ def test_log_defensively_copies_ordered_sequences() -> None:
             ordinal=1,
         ),
     ]
-    log = SelectionEvidenceLog(initial_universe=events)  # type: ignore[arg-type]
+    log = SelectionEvidenceLog(initial_universe=events)  # ty: ignore[invalid-argument-type]
 
     events.append(
         InitialUniverseEvidence(
@@ -234,7 +234,7 @@ def test_log_rejects_text_unordered_and_one_shot_iterables(
     invalid_events: object,
 ) -> None:
     with pytest.raises(TypeError, match="ordered sequence"):
-        SelectionEvidenceLog(initial_universe=invalid_events)  # type: ignore[arg-type]
+        SelectionEvidenceLog(initial_universe=invalid_events)  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize("invalid_number", [True, nan, inf, -inf])
@@ -246,7 +246,7 @@ def test_factor_contribution_rejects_bool_and_non_finite_numbers(
             trade_date=_TRADE_DATE,
             instrument_id=1,
             factor_name="momentum",
-            raw_value=invalid_number,  # type: ignore[arg-type]
+            raw_value=invalid_number,  # ty: ignore[invalid-argument-type]
             processed_value=0.5,
             normalized_value=0.75,
             weight=1.0,

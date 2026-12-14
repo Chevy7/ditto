@@ -24,7 +24,7 @@ def _make_spec(**overrides: object) -> DerivedSpec:
         "expression": "close",
     }
     defaults.update(overrides)
-    return DerivedSpec(**defaults)  # type: ignore[arg-type]
+    return DerivedSpec(**defaults)  # ty: ignore[invalid-argument-type]
 
 
 def _make_frame(*columns: str) -> pl.DataFrame:

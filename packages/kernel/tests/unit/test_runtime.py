@@ -85,7 +85,7 @@ class TestRuntimeSnapshot:
             mode="paper",
         )
         with pytest.raises(AttributeError):
-            snap.state = RuntimeLifecycle.RUNNING  # type: ignore[misc]
+            snap.state = RuntimeLifecycle.RUNNING  # ty: ignore[invalid-assignment]
 
     def test_defaults(self) -> None:
         """started_at 和 error 默认为 None."""

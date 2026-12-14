@@ -258,6 +258,6 @@ def test_manifest_decoder_rejects_corrupt_replay_evidence(
     _corrupt_manifest(raw, mutation)
 
     with pytest.raises(AppProcessError) as exc_info:
-        deserialize_manifest(cast("dict[str, object]", raw))
+        deserialize_manifest(raw)
 
     assert _reason(exc_info) == expected_reason

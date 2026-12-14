@@ -300,8 +300,8 @@ def test_blocked_persistence_failure_can_be_retried() -> None:
         "dataset_states": {},
     }
 
-    first = coordinator.run(**kwargs)[0]  # type: ignore[arg-type]
-    retry = coordinator.run(**kwargs)[0]  # type: ignore[arg-type]
+    first = coordinator.run(**kwargs)[0]  # ty: ignore[invalid-argument-type]
+    retry = coordinator.run(**kwargs)[0]  # ty: ignore[invalid-argument-type]
 
     assert first.reason == "RUN_LIFECYCLE_CREATE_FAILED"
     assert retry.status == "blocked"

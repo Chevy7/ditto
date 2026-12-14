@@ -7,7 +7,7 @@ _compile_literal_or_reference, and error paths.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import cast
+from typing import Any
 
 import polars as pl
 import pytest
@@ -279,7 +279,7 @@ class TestUnsupportedNode:
         class FakeNode:
             span: Span = _ZERO_SPAN
 
-        node = cast(FakeNode, FakeNode())  # type: ignore[invalid-argument]
+        node: Any = FakeNode()
         with pytest.raises(ExpressionCompileError):
             _compile(node)
 

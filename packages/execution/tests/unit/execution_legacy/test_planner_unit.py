@@ -152,7 +152,7 @@ class TestBlockedOrder:
             severity=BlockSeverity.BLOCK,
         )
         with pytest.raises(AttributeError):
-            bo.instrument_id = 2  # type: ignore[misc]
+            bo.instrument_id = 2  # ty: ignore[invalid-assignment]
 
     def test_severity_values(self) -> None:
         bo_block = BlockedOrder(
@@ -190,7 +190,7 @@ class TestExecutionPlan:
             blocked_orders=(),
         )
         with pytest.raises(AttributeError):
-            plan.plan_id = "plan-002"  # type: ignore[misc]
+            plan.plan_id = "plan-002"  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -285,7 +285,7 @@ class TestFirstBuild:
         planner = SimpleExecutionPlanner()
 
         with pytest.raises(ValueError, match="counter"):
-            planner.restore_id_counter(counter)  # type: ignore[arg-type]
+            planner.restore_id_counter(counter)  # ty: ignore[invalid-argument-type]
 
 
 # ---------------------------------------------------------------------------

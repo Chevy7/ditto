@@ -184,9 +184,9 @@ def handler(
     )
 
 
-def _make_command(**overrides) -> BacktestRunCommand:
+def _make_command(**overrides: Any) -> BacktestRunCommand:
     """Build a default valid command with optional overrides."""
-    defaults = {
+    defaults: dict[str, Any] = {
         "strategy_id": "momentum-etf",
         "start_date": "2025-01-01",
         "end_date": "2025-03-31",
@@ -226,9 +226,9 @@ def _make_run_record(**overrides: Unpack[_RunRecordKwargs]) -> StrategyRunRecord
     )
 
 
-def _make_checkpoint_record(**overrides) -> StrategyRunCheckpointRecord:
+def _make_checkpoint_record(**overrides: Any) -> StrategyRunCheckpointRecord:
     """Build a default StrategyRunCheckpointRecord with optional overrides."""
-    defaults = {
+    defaults: dict[str, Any] = {
         "run_id": "abc123",
         "strategy_id": "momentum-etf",
         "strategy_version": "1",
@@ -515,7 +515,7 @@ class TestBacktestRunCommand:
         """Command is frozen."""
         cmd = _make_command()
         with pytest.raises(AttributeError):
-            cmd.strategy_id = "changed"  # type: ignore[misc]
+            cmd.strategy_id = "changed"  # ty: ignore[invalid-assignment]
 
     def test_default_values(self) -> None:
         """Command has correct defaults."""

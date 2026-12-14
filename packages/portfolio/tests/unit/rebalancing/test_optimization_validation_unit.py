@@ -71,7 +71,7 @@ def _request(**changes: object) -> PortfolioOptimizationRequest:
     }
     values.update(changes)
     return PortfolioOptimizationRequest(
-        policy=cast(PortfolioConstructionPolicy, values["policy"]),
+        policy=values["policy"],
         instrument_ids=cast(tuple[InstrumentId, ...], values["instrument_ids"]),
         covariance=cast(np.ndarray, values["covariance"]),
         scenario_returns=cast(np.ndarray | None, values["scenario_returns"]),

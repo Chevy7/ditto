@@ -543,6 +543,8 @@ def test_ordinary_scopes_keep_required_cross_stack_proof() -> None:
         "apps/web/vite.config.ts",
         "apps/web/tsconfig.json",
         "uv.lock",
+        "tach.toml",
+        "ty.tests.toml",
         "packages/platform/pyproject.toml",
         "deploy/docker/Dockerfile",
         ".github/workflows/ci.yml",

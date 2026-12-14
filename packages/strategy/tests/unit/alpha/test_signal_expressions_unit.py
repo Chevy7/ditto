@@ -54,4 +54,4 @@ class TestStrategySpecSignalExpressions:
             signal_weights=(1.0,),
         )
         with pytest.raises(FrozenInstanceError):
-            spec.signal_expressions = ("volume",)  # type: ignore[misc]
+            spec.signal_expressions = ("volume",)  # ty: ignore[invalid-assignment]

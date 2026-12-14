@@ -507,7 +507,7 @@ def test_etf_candidates_validation_corrupt_parquet_and_lake_bars(
 
         # Seed 20 bars for 2_000_001 (daily_amount + aum + nav) and 1 bar for 2_000_002
         days_20 = _trading_days_ending(date(2026, 5, 20), 20)
-        bar_rows = [
+        bar_rows: list[dict[str, object]] = [
             {
                 "instrument_id": 2_000_001,
                 "ts_code": "510300.SH",

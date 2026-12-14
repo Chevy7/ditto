@@ -1,6 +1,7 @@
 """ETF history consumes dated declarations, never inferred categories."""
 
 from dataclasses import replace
+from typing import Any
 
 import pytest
 from ditto_execution.reality.ordinary_equity import (
@@ -283,12 +284,13 @@ def test_declared_conversion_reconciles_factor_jump_and_reference_price():
         == 0.656
     )
     # No declared event, or the wrong one: the jump stays unexplained.
-    for kwargs, changed in [
+    cases: list[tuple[dict[str, Any], dict[str, Any]]] = [
         ({}, {}),
         ({"conversion_ratio": 2.0}, {}),
         ({"conversion_ratio": 4.0}, {"adj_factor": 3.999}),
         ({"conversion_ratio": 4.0}, {"adj_factor": 2.0}),
-    ]:
+    ]
+    for kwargs, changed in cases:
         with pytest.raises(ValueError, match=r"corporate action|conversion"):
             ordinary_execution_fields(
                 _conversion_row(**changed),

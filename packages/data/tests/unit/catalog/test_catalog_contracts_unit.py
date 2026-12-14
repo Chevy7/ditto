@@ -19,7 +19,7 @@ def test_data_asset_ref_is_frozen_and_uses_tuple_default() -> None:
 
     assert asset.partition_keys == ()
     with pytest.raises(FrozenInstanceError):
-        asset.dataset_id = "ticks"  # type: ignore[misc]
+        asset.dataset_id = "ticks"  # ty: ignore[invalid-assignment]
 
 
 def test_catalog_entry_carries_storage_implementation_free_locator_metadata() -> None:
@@ -45,7 +45,7 @@ def test_catalog_entry_carries_storage_implementation_free_locator_metadata() ->
     assert entry.source_snapshot_id == "snapshot:fixture:bars:2026-05-06:abc"
     assert entry.freshness_at == timestamp
     with pytest.raises(FrozenInstanceError):
-        entry.source = "other"  # type: ignore[misc]
+        entry.source = "other"  # ty: ignore[invalid-assignment]
 
 
 def test_schema_fingerprint_carries_contract_columns_and_version() -> None:

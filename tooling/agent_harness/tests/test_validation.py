@@ -363,9 +363,11 @@ class FormatFixtureTests(unittest.TestCase):
         validate_module._validate_host_hook_contract(config, "zcode", disabled)
         assert any("enabled" in error for error in disabled)
 
-        hooks = config["hooks"]
-        assert isinstance(hooks, dict)
+        hooks_raw = config["hooks"]
+        assert isinstance(hooks_raw, dict)
+        hooks: dict[str, object] = dict(hooks_raw)
         hooks["enabled"] = True
+        config["hooks"] = hooks
         enabled: list[str] = []
         validate_module._validate_host_hook_contract(config, "zcode", enabled)
         assert enabled == []

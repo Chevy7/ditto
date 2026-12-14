@@ -15,7 +15,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -324,7 +324,7 @@ def _read_binary_from_archive(archive: Path) -> tuple[str, bytes]:
 
 
 @contextmanager
-def verified_oasdiff(dist_dir: Path) -> Iterator[Path]:
+def verified_oasdiff(dist_dir: Path) -> Generator[Path]:
     """Yield the verified pinned binary from a temporary extraction directory."""
     asset_name = release_asset_name(
         system=platform.system(), machine=platform.machine()

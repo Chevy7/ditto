@@ -49,8 +49,6 @@ ENV/
 .ruff_cache/
 .hypothesis/
 .mypy_cache/
-.pyright_cache/
-.basedpyright/
 .tach/
 .benchmarks/
 .cache/ditto-dev/

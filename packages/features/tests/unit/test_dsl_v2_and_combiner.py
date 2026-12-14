@@ -440,7 +440,7 @@ class TestPracticalDiagnosticsAndCombiner:
             panel,
             fwd,
             factor_names=("f1", "f2", "f3"),
-            method=method,  # type: ignore[arg-type]
+            method=method,  # ty: ignore[invalid-argument-type]
             holding_period=1,
             n_quantiles=5,
         )

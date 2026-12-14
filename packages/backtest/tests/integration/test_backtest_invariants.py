@@ -175,7 +175,7 @@ class TestFrozenImmutability:
         """CashBook frozen 不可修改。"""
         cb = CashBook(available=100.0, settled=100.0, frozen=0.0)
         with pytest.raises(AttributeError):
-            cb.available = 200.0  # type: ignore[misc]
+            cb.available = 200.0  # ty: ignore[invalid-assignment]
 
     def test_order_ticket_frozen(self) -> None:
         """OrderTicket frozen 不可直接修改。"""
@@ -188,7 +188,7 @@ class TestFrozenImmutability:
         )
         ticket = OrderTicket(order=order, status=OrderStatus.SUBMITTED)
         with pytest.raises(AttributeError):
-            ticket.status = OrderStatus.FILLED  # type: ignore[misc]
+            ticket.status = OrderStatus.FILLED  # ty: ignore[invalid-assignment]
 
     def test_account_view_positions_readonly(self) -> None:
         """AccountView.positions 是 MappingProxyType — 不可通过 view 修改。"""
@@ -212,7 +212,7 @@ class TestFrozenImmutability:
             exposure=1000.0,
         )
         with pytest.raises(TypeError):
-            view.positions[2] = pos  # type: ignore[index]
+            view.positions[2] = pos  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------

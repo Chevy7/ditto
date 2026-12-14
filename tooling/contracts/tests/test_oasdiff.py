@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -227,7 +227,7 @@ def test_breaking_check_fails_on_warnings_without_loading_repo_config(
     observed: dict[str, object] = {}
 
     @contextmanager
-    def fake_verified_oasdiff(_dist_dir: Path) -> Iterator[Path]:
+    def fake_verified_oasdiff(_dist_dir: Path) -> Generator[Path]:
         yield tmp_path / "oasdiff"
 
     def fake_run(

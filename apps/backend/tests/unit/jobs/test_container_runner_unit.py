@@ -448,8 +448,8 @@ def test_probe_loopback_health_checks_real_loopback_http_and_rejects_non_loopbac
             self.send_response(status_code)
             self.end_headers()
 
-        def log_message(self, *_args: object) -> None:
-            return None
+        def log_message(self, *args: object, **kwargs: object) -> None:
+            _ = (args, kwargs)
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     port = server.server_address[1]

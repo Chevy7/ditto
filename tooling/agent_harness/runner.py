@@ -409,7 +409,17 @@ def _type_steps(
         steps.append(
             AffectedStep(
                 "types (source)",
-                ["uv", "run", "--no-sync", "basedpyright", "--warnings", *source],
+                [
+                    "uv",
+                    "run",
+                    "--no-sync",
+                    "ty",
+                    "check",
+                    "--error-on-warning",
+                    "--python",
+                    ".venv",
+                    *source,
+                ],
             )
         )
     if tests:
@@ -420,9 +430,13 @@ def _type_steps(
                     "uv",
                     "run",
                     "--no-sync",
-                    "basedpyright",
-                    "--project",
-                    "pyright.tests.json",
+                    "ty",
+                    "check",
+                    "--config-file",
+                    "ty.tests.toml",
+                    "--error-on-warning",
+                    "--python",
+                    ".venv",
                     *tests,
                 ],
             )

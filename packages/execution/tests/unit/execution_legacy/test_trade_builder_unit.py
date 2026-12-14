@@ -86,7 +86,7 @@ class TestTradeRecord:
             exit_order_ids=(),
         )
         with pytest.raises(AttributeError):
-            record.trade_id = "t-2"  # type: ignore[misc]
+            record.trade_id = "t-2"  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------

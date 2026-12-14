@@ -17,7 +17,7 @@
 | [local-176 · Phase 2 秒级内存因子/双速回测/瘦身防过拟合 + 因子 IDE/2D 热图/12-03 对比 + E2E 下沉/全量契约](local-tickets/local-176.md) | Phase 2 · Blocked by local-175 | `ready-for-agent` · 等待 Phase 1B 合并 |
 | [local-177 · Phase 3 策略 5 积木/单账本/四腿 Alpha + 5 积木 Studio/复盘驾驶舱/全站终审 + `uv_build`/均衡分片](local-tickets/local-177.md) | Phase 3 · Blocked by local-176 | `ready-for-agent` · 等待 Phase 2 合并 |
 | [local-178 · Phase 4 按需盘中分钟缓存 + K 线分钟下钻](local-tickets/local-178.md) | Phase 4 · Blocked by local-174, local-177 | `ready-for-agent` · 等待 Phase 1A 与 Phase 3 合并 |
-| [local-180 · Phase 5 2026 原生极速静态工具链（`tsgo`/`ty`/`tach`）与多架构容器跃迁](local-tickets/local-180.md) | Phase 5 · Blocked by local-179, local-177（影子基准可在 179 后并行） | `ready-for-agent` · Phase 5A 只读影子评测已合入（PR #27，2 周观察窗口开启）；Phase 5B 等待主体瘦身收官后正式切换 |
+| [local-180 · Phase 5 2026 原生极速静态工具链（`tsgo`/`ty`/`tach`）与平台收口](local-tickets/local-180.md) | Phase 5 · Blocked by local-179, local-177 | `ready-for-agent` · Phase 5A（PR #27）、Batch 5B-1（PR #41）、Batch 5B-2（PR #42）已合入；Batch 5B-3/4 收官 PR（`ty 1.4.0` + 退役影子套件 + 接缝 4 SLO 收口；`linux/arm64` 2026-12-14 裁定延后）待合并关票 |
 
 数据架构工作已从缓存迁入持久本地记录：
 

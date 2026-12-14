@@ -43,23 +43,23 @@ ditto/
 └── docs/                        # 当前架构、ADR、runbook 与迁移证据
 ```
 
-Python 的 13 个 distribution 使用同一产品版本但不独立发布。包依赖方向由
-`.importlinter` 机器强制；目录合并没有放宽 `kernel`、`platform`、`application`、
-`agent` 或 composition root 的边界。
+Python 的 12 个 workspace 包使用同一产品版本但不独立发布。包依赖方向由
+`tach.toml`（经 `tooling/quality/tach_check.py` 统一工作区检查）机器强制；
+目录合并没有放宽 `kernel`、`platform`、`application` 或 composition root 的边界。
 
 根级配置文件速查（完整作用与引用关系见 [仓库文件地图](docs/engineering/repository-map.md)）：
 
 | 文件 | 作用 |
 | --- | --- |
-| `pyproject.toml` + `uv.lock` | Python workspace、Ruff/basedpyright/pytest 配置与环境锁 |
-| `package.json` + `bun.lock` + `bunfig.toml` | Bun workspace、版本钉死与安装策略 |
+| `pyproject.toml` + `uv.lock` | Python workspace（`Linux x86_64` + `macOS ARM64`）、Ruff / Astral `ty` / pytest 配置与环境锁 |
+| `package.json` + `bun.lock` + `bunfig.toml` | Bun workspace、TypeScript 7.0 (`tsgo`)、版本钉死与安装策略 |
 | `Taskfile.yml` | 唯一跨栈任务 DAG |
-| `.github/codecov.yml` | Codecov 覆盖率门禁 |
-| `.importlinter` / `.pre-commit-config.yaml` | 依赖边界契约 / 提交前质量钩子 |
+| `.github/codecov.yml` | Codecov 覆盖率忽略同源配置（权威门禁在 `tooling/quality/coverage_gate.py`） |
+| `tach.toml` / `.pre-commit-config.yaml` | Rust 依赖边界契约 / 提交前质量钩子（Ruff / `ty` / Biome / gitleaks） |
 | `.gitleaks.toml` + `.gitleaksignore` | 秘密扫描配置与已审计误报指纹 |
 | `.knowledge-policy.toml` / `.large-files.toml` / `.redocly.yaml` | 活跃文档哨兵 / 文件大小门 / OpenAPI lint |
 | `.python-version` / `.node-version` / `.task-version` | 解释器与工具版本钉死 |
-| `pyright.tests.json` | 测试代码独立类型检查配置（理由见文件地图） |
+| `ty.tests.toml` | 测试代码独立 Astral `ty` 类型检查配置（18 个字面目录，零 baseline） |
 | `.agents` / `.codex` / `.zcode` | 技能源与 Codex/ZCode 宿主 hook 适配 |
 
 Web 依赖方向由 alias-aware dependency graph 强制：

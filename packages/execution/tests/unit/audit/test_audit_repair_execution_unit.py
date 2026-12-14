@@ -170,7 +170,7 @@ class TestRepairExecutionPayload:
     def test_is_frozen(self) -> None:
         payload = _payload()
         with pytest.raises(FrozenInstanceError):
-            payload.message = "changed"  # type: ignore[misc]
+            payload.message = "changed"  # ty: ignore[invalid-assignment]
 
 
 class TestSaveRepairExecutionLog:

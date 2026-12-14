@@ -136,7 +136,7 @@ def _make_context(**overrides: object) -> PreTradeContext:
         "buying_power_model": MagicMock(spec=BuyingPowerModel),
     }
     defaults.update(overrides)
-    return PreTradeContext(**defaults)  # type: ignore[arg-type]
+    return PreTradeContext(**defaults)  # ty: ignore[invalid-argument-type]
 
 
 class TestPriceFor:

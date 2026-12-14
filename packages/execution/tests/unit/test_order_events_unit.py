@@ -38,7 +38,7 @@ class TestOrderSubmitted:
             quantity=100,
         )
         with pytest.raises(AttributeError):
-            event.order_id = "changed"  # type: ignore[misc]
+            event.order_id = "changed"  # ty: ignore[invalid-assignment]
 
     def test_inherits_domain_event(self) -> None:
         event = OrderSubmitted(
@@ -104,4 +104,4 @@ class TestOrderRejected:
             reason="test",
         )
         with pytest.raises(AttributeError):
-            event.reason = "changed"  # type: ignore[misc]
+            event.reason = "changed"  # ty: ignore[invalid-assignment]

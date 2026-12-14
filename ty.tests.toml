@@ -1,0 +1,55 @@
+# Astral ty configuration for Python test suites (replaces pyright.tests.json).
+# Literal directory list is pinned against on-disk reality by
+# tooling/quality/tests/test_type_gate_coverage.py (zero wildcards, zero baseline).
+
+[environment]
+python-version = "3.13"
+python-platform = "all"
+extra-paths = [
+    "packages/kernel/src",
+    "packages/platform/src",
+    "packages/data/src",
+    "packages/features/src",
+    "packages/strategy/src",
+    "packages/portfolio/src",
+    "packages/risk/src",
+    "packages/execution/src",
+    "packages/backtest/src",
+    "packages/analysis/src",
+    "packages/application/src",
+    "apps/backend/src",
+]
+
+[src]
+include = [
+    "packages/analysis/tests",
+    "packages/application/tests",
+    "packages/backtest/tests",
+    "packages/data/tests",
+    "packages/execution/tests",
+    "packages/features/tests",
+    "packages/kernel/tests",
+    "packages/platform/tests",
+    "packages/portfolio/tests",
+    "packages/risk/tests",
+    "packages/strategy/tests",
+    "apps/backend/tests",
+    "tooling/agent_harness/tests",
+    "tooling/contracts/tests",
+    "tooling/dev/tests",
+    "tooling/quality/tests",
+    "tooling/release/tests",
+    "tests",
+]
+exclude = [
+    "**/__pycache__",
+    ".venv",
+    "packages/*/src",
+    "apps/backend/src",
+]
+
+[rules]
+# Tests are clean under ty 1.4.0: forbid dead and blanket ignore directives.
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+blanket-ignore-comment = "error"

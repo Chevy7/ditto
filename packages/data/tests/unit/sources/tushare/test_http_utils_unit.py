@@ -208,7 +208,7 @@ class TestResponseToDataFrame:
     def test_converts_response_to_dataframe(self):
         """正常响应转换成功."""
         # Arrange
-        response_data = {
+        response_data: dict[str, object] = {
             "fields": ["cal_date", "is_open"],
             "items": [["20240101", 0], ["20240102", 1]],
         }
@@ -244,7 +244,7 @@ class TestResponseToDataFrame:
     def test_preserve_column_names(self):
         """字段名正确映射."""
         # Arrange
-        response_data = {
+        response_data: dict[str, object] = {
             "fields": ["ts_code", "trade_date", "close"],
             "items": [["000001.SZ", "20240102", 10.5]],
         }

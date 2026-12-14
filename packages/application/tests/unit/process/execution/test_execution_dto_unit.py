@@ -47,7 +47,7 @@ class TestSignalRecord:
             delta_weight=0.2,
         )
         with pytest.raises(AttributeError):
-            record.status = "filled"  # type: ignore[misc]
+            record.status = "filled"  # ty: ignore[invalid-assignment]
 
 
 class TestFillRecord:
@@ -149,7 +149,7 @@ class TestTradeIntent:
             delta_weight=0.2,
         )
         with pytest.raises(AttributeError):
-            intent.status = "filled"  # type: ignore[misc]
+            intent.status = "filled"  # ty: ignore[invalid-assignment]
 
 
 class TestManualExecutionFill:

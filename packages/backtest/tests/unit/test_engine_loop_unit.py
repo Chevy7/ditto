@@ -75,9 +75,9 @@ def test_engine_config_requires_full_canonical_spec_hash() -> None:
     }
 
     with pytest.raises(TypeError, match="spec_hash"):
-        EngineConfig(**required)  # type: ignore[arg-type]
+        EngineConfig(**required)  # ty: ignore[invalid-argument-type]
     with pytest.raises(ValueError, match="spec_hash"):
-        EngineConfig(**required, spec_hash="a" * 16)  # type: ignore[arg-type]
+        EngineConfig(**required, spec_hash="a" * 16)  # ty: ignore[invalid-argument-type]
 
 
 def _make_cash(available: float = 500_000.0) -> CashBook:

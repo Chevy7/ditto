@@ -11,13 +11,15 @@ from pathlib import Path
 
 import yaml
 
-try:
-    from .repository_policy import forbidden_package_manager_paths, repository_paths
-except ImportError:  # Direct script execution.
-    from repository_policy import forbidden_package_manager_paths, repository_paths
-
-
 ROOT = Path(__file__).resolve().parents[2]
+if __package__ in {None, ""} and str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tooling.agent_harness.repository_policy import (  # noqa: E402
+    forbidden_package_manager_paths,
+    repository_paths,
+)
+
 SKILL_REGISTRY = ROOT / ".agents" / "skills" / "registry.toml"
 LEGACY_PATHS = (
     ".claude",

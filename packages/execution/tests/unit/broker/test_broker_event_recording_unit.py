@@ -656,15 +656,12 @@ def _submit_all_mismatch_callback_scenario(
     ack_events = sink.list_broker_events(run_id, event_type="order_ack")
     fill_events = sink.list_broker_events(run_id, event_type="fill")
     broker_order_ids_by_order = {
-        cast(str, event.order_id): cast(str, event.broker_order_id)
+        event.order_id: event.broker_order_id
         for event in ack_events
         if event.order_id is not None and event.broker_order_id is not None
     }
     broker_order_ids_by_order_fill = {
-        (cast(str, event.order_id), cast(str, event.fill_id)): cast(
-            str,
-            event.broker_order_id,
-        )
+        (event.order_id, event.fill_id): event.broker_order_id
         for event in fill_events
         if event.order_id is not None
         and event.fill_id is not None
@@ -832,7 +829,7 @@ def _all_mismatch_fill_import_source(
 ) -> _BrokerEventFillImportSource:
     return _BrokerEventFillImportSource(
         {
-            (cast(str, event.order_id), cast(str, event.fill_id)): event
+            (event.order_id, event.fill_id): event
             for event in scenario.fill_events
             if event.order_id is not None and event.fill_id is not None
         }
@@ -1960,7 +1957,7 @@ def test_recorded_fill_link_survives_reconciliation_repair_plan() -> None:
         event_type="fill",
     )
     broker_order_ids_by_order = {
-        cast(str, event.order_id): cast(str, event.broker_order_id)
+        event.order_id: event.broker_order_id
         for event in broker_fill_events
         if event.order_id is not None and event.broker_order_id is not None
     }
@@ -2012,7 +2009,7 @@ def test_recorded_ack_link_survives_missing_fill_repair_execution_audit(
         event_type="order_ack",
     )
     broker_order_ids_by_order = {
-        cast(str, event.order_id): cast(str, event.broker_order_id)
+        event.order_id: event.broker_order_id
         for event in ack_events
         if event.order_id is not None and event.broker_order_id is not None
     }
@@ -2086,10 +2083,7 @@ def test_recorded_extra_fill_import_execution_audit_preserves_client_order_link(
         event_type="fill",
     )
     broker_order_ids_by_order_fill = {
-        (cast(str, event.order_id), cast(str, event.fill_id)): cast(
-            str,
-            event.broker_order_id,
-        )
+        (event.order_id, event.fill_id): event.broker_order_id
         for event in fill_events
         if event.order_id is not None
         and event.fill_id is not None
@@ -2124,7 +2118,7 @@ def test_recorded_extra_fill_import_execution_audit_preserves_client_order_link(
             "import_broker_fill": ImportBrokerFillRepairHandler(
                 broker_fill_source=_BrokerEventFillImportSource(
                     {
-                        (cast(str, event.order_id), cast(str, event.fill_id)): event
+                        (event.order_id, event.fill_id): event
                         for event in fill_events
                         if event.order_id is not None and event.fill_id is not None
                     }
@@ -2179,10 +2173,7 @@ def test_recorded_qty_mismatch_amend_execution_audit_preserves_fill_link(
         event_type="fill",
     )
     broker_order_ids_by_order_fill = {
-        (cast(str, event.order_id), cast(str, event.fill_id)): cast(
-            str,
-            event.broker_order_id,
-        )
+        (event.order_id, event.fill_id): event.broker_order_id
         for event in fill_events
         if event.order_id is not None
         and event.fill_id is not None
@@ -2305,10 +2296,7 @@ def test_recorded_price_mismatch_amend_execution_audit_preserves_fill_link(
         event_type="fill",
     )
     broker_order_ids_by_order_fill = {
-        (cast(str, event.order_id), cast(str, event.fill_id)): cast(
-            str,
-            event.broker_order_id,
-        )
+        (event.order_id, event.fill_id): event.broker_order_id
         for event in fill_events
         if event.order_id is not None
         and event.fill_id is not None
@@ -2434,10 +2422,7 @@ def test_recorded_status_mismatch_review_execution_audit_preserves_order_link(
         event_type="fill",
     )
     broker_order_ids_by_order_fill = {
-        (cast(str, event.order_id), cast(str, event.fill_id)): cast(
-            str,
-            event.broker_order_id,
-        )
+        (event.order_id, event.fill_id): event.broker_order_id
         for event in fill_events
         if event.order_id is not None
         and event.fill_id is not None
@@ -2565,15 +2550,12 @@ def test_callback_derived_mixed_repair_sequence_execution_audit_preserves_links(
     ack_events = sink.list_broker_events(run_id, event_type="order_ack")
     fill_events = sink.list_broker_events(run_id, event_type="fill")
     broker_order_ids_by_order = {
-        cast(str, event.order_id): cast(str, event.broker_order_id)
+        event.order_id: event.broker_order_id
         for event in ack_events
         if event.order_id is not None and event.broker_order_id is not None
     }
     broker_order_ids_by_order_fill = {
-        (cast(str, event.order_id), cast(str, event.fill_id)): cast(
-            str,
-            event.broker_order_id,
-        )
+        (event.order_id, event.fill_id): event.broker_order_id
         for event in fill_events
         if event.order_id is not None
         and event.fill_id is not None
@@ -2662,7 +2644,7 @@ def test_callback_derived_mixed_repair_sequence_execution_audit_preserves_links(
             RepairActionType.IMPORT_BROKER_FILL: ImportBrokerFillRepairHandler(
                 broker_fill_source=_BrokerEventFillImportSource(
                     {
-                        (cast(str, event.order_id), cast(str, event.fill_id)): event
+                        (event.order_id, event.fill_id): event
                         for event in fill_events
                         if event.order_id is not None and event.fill_id is not None
                     }
@@ -3429,10 +3411,7 @@ def test_callback_derived_active_same_fill_claim_blocks_later_report_actions(
 
     fill_events = sink.list_broker_events(run_id, event_type="fill")
     broker_order_ids_by_order_fill = {
-        (cast(str, event.order_id), cast(str, event.fill_id)): cast(
-            str,
-            event.broker_order_id,
-        )
+        (event.order_id, event.fill_id): event.broker_order_id
         for event in fill_events
         if event.order_id is not None
         and event.fill_id is not None
@@ -3601,10 +3580,7 @@ def test_callback_derived_stale_claim_reclaim_closes_later_same_fill_report_acti
 
     fill_events = sink.list_broker_events(run_id, event_type="fill")
     broker_order_ids_by_order_fill = {
-        (cast(str, event.order_id), cast(str, event.fill_id)): cast(
-            str,
-            event.broker_order_id,
-        )
+        (event.order_id, event.fill_id): event.broker_order_id
         for event in fill_events
         if event.order_id is not None
         and event.fill_id is not None
@@ -4756,15 +4732,12 @@ def test_multi_broker_recorded_fill_links_survive_reconciliation_repair_plan() -
         event_type="fill",
     )
     broker_order_ids_by_order = {
-        cast(str, event.order_id): cast(str, event.broker_order_id)
+        event.order_id: event.broker_order_id
         for event in fill_events
         if event.order_id == "callback-alpha-001" and event.broker_order_id is not None
     }
     broker_order_ids_by_order_fill = {
-        (cast(str, event.order_id), cast(str, event.fill_id)): cast(
-            str,
-            event.broker_order_id,
-        )
+        (event.order_id, event.fill_id): event.broker_order_id
         for event in fill_events
         if event.order_id is not None
         and event.fill_id is not None
@@ -4865,10 +4838,7 @@ def test_interleaved_multi_broker_scoped_fill_links_drive_repair_plan() -> None:
 
     fill_events = [event for event in events if event.event_type == "fill"]
     broker_order_ids_by_order_fill = {
-        (cast(str, event.order_id), cast(str, event.fill_id)): cast(
-            str,
-            event.broker_order_id,
-        )
+        (event.order_id, event.fill_id): event.broker_order_id
         for event in fill_events
         if event.order_id is not None
         and event.fill_id is not None

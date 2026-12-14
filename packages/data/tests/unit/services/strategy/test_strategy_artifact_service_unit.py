@@ -76,7 +76,7 @@ class TestStrategyArtifactRecord:
         """frozen=True 不可变."""
         record = _make_artifact()
         with pytest.raises(FrozenInstanceError):
-            record.status = "archived"  # type: ignore[misc]
+            record.status = "archived"  # ty: ignore[invalid-assignment]
 
 
 # ── Service Tests ────────────────────────────────────────────────────────────

@@ -61,24 +61,13 @@ class _StatusMutableSpan(Protocol):
         ...
 
 
-class _OTelSpanKinds(Protocol):
-    """Runtime OTel span-kind values omitted by the repository's narrow stub."""
-
-    INTERNAL: object
-    SERVER: object
-    CLIENT: object
-    PRODUCER: object
-    CONSUMER: object
-
-
-def _otel_span_kind(kind: SpanKind) -> object:
-    runtime_kinds = cast(_OTelSpanKinds, vars(trace)["SpanKind"])
+def _otel_span_kind(kind: SpanKind) -> trace.SpanKind:
     return {
-        SpanKind.INTERNAL: runtime_kinds.INTERNAL,
-        SpanKind.SERVER: runtime_kinds.SERVER,
-        SpanKind.CLIENT: runtime_kinds.CLIENT,
-        SpanKind.PRODUCER: runtime_kinds.PRODUCER,
-        SpanKind.CONSUMER: runtime_kinds.CONSUMER,
+        SpanKind.INTERNAL: trace.SpanKind.INTERNAL,
+        SpanKind.SERVER: trace.SpanKind.SERVER,
+        SpanKind.CLIENT: trace.SpanKind.CLIENT,
+        SpanKind.PRODUCER: trace.SpanKind.PRODUCER,
+        SpanKind.CONSUMER: trace.SpanKind.CONSUMER,
     }[kind]
 
 
@@ -231,7 +220,7 @@ def traced(operation: str) -> Callable[[Callable[P, T]], Callable[P, T]]:
     def decorator(func: Callable[P, T]) -> Callable[P, T]:
         @functools.wraps(func)
         def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
-            with span(operation, function=func.__name__):
+            with span(operation, function=getattr(func, "__name__", "<callable>")):
                 return func(*args, **kwargs)
 
         return wrapper

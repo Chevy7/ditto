@@ -129,7 +129,7 @@ class TestTushareMacroIndicatorMetadata:
         indicator = TUSHARE_MACRO_INDICATORS["CN_GDP_YOY"]
         # Frozen dataclasses raise AttributeError on assignment
         try:
-            indicator.code = "NEW_CODE"  # type: ignore[misc]
+            indicator.code = "NEW_CODE"  # ty: ignore[invalid-assignment]
             raise AssertionError("Expected frozen dataclass to prevent assignment")
         except AttributeError:
             pass  # Expected

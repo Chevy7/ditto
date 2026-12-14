@@ -68,7 +68,7 @@ dev = [
     "ipykernel>=6.29,<7",
     "jupyter>=1.1,<2",
     "keyrings.alt>=5.0.2,<6",
-    "basedpyright>=1.29,<2",
+    "ty==1.4.0",
     "coverage>=7.6,<8",
     "schemathesis==4.25.2",
     "tach==0.35.3",
@@ -82,12 +82,10 @@ no-build = true
 environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'",
     "sys_platform == 'darwin' and platform_machine == 'arm64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'",
-    "sys_platform == 'win32' and platform_machine == 'AMD64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'"
 ]
 required-environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'",
     "sys_platform == 'darwin' and platform_machine == 'arm64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'",
-    "sys_platform == 'win32' and platform_machine == 'AMD64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'"
 ]
 python-preference = "only-managed"
 
@@ -181,6 +179,8 @@ select = [
     "S",
     "T20",
     "TID251",
+    "ISC001",
+    "ISC002",
 ]
 
 ignore = [
@@ -217,8 +217,6 @@ unfixable = []
 "packages/portfolio/src/ditto_portfolio/rebalancing/report_views.py" = ["D102"]
 # Protocol 接口方法用 ``...`` 省略体是标准惯例，D102 不适用
 "packages/data/src/ditto_data/storage/base/protocols.py" = ["D102"]
-# 第三方 stub 文件包含 Any 类型签名，无法修改
-"typings/**/*.pyi" = ["ANN401"]
 
 # 测试文件 - 最宽松（所有 tests/ 目录通用）
 "**/tests/**/*.py" = [
@@ -299,99 +297,16 @@ max-complexity = 10
 "pandas".msg = "Use polars instead"
 
 # ===================================================================
-# BasedPyright (类型检查) - Pyright fork，更严格的默认设置
+# Astral ty (Rust 类型检查)
 #
-# 策略：standard 打底 + 核心目录 strict
-# 优势：
-#   1. 避免全仓 strict 导致的噪音爆炸
-#   2. 核心业务逻辑获得最严格检查
-#   3. 边缘模块保持灵活性
-#   4. 更多诊断规则默认启用，更好的 AI coding 支持
+# 策略：全仓生产源码默认严格检查 + packages/*/src 启用额外严格规则；
+# 测试代码使用根目录 ty.tests.toml（18 个字面测试目录，零 baseline）。
+# 隐式字符串拼接由 Ruff ISC001/ISC002 承接。
 # ===================================================================
-[tool.basedpyright]
-pythonVersion = "3.13"
-pythonPlatform = "All"
-stubPath = "typings"
-
-# 显式指定 uv 管理的虚拟环境，确保 VS Code 扩展和 CLI 都能正确定位
-venvPath = "."
-venv = ".venv"
-
-# 核心：standard 模式打底（比 basic 严格，比 strict 宽松）
-typeCheckingMode = "standard"
-
-# 源码目录（tests 用独立配置 pyright.tests.json）
-include = [
-    "packages/**/src",
-    "apps/backend/src",
-    "tooling/agent_harness",
-    "tooling/contracts",
-    "tooling/dev",
-    "tooling/quality",
-    "tooling/release",
-    "scripts/architecture",
-    "scripts/type.py",
-    "scripts/test.py",
-    "scripts/analyze_slow_tests.py",
-]
-
-# 排除目录（tests 用独立配置；非生产手工工具脚本）
-exclude = [
-    "**/__pycache__",
-    "**/node_modules",
-    ".venv",
-    "build",
-    "dist",
-    "tests",
-    "**/tests",
-    "scripts/ops",
-    "scripts/benchmarks",
-]
-
-# VS Code 体验：tests 打开也不出红黄线（诊断被抑制）
-ignore = [
-    "tests",
-    "tests/**",
-    "**/tests/**",
-    "packages/*/tests/**",
-    "apps/backend/tests/**",
-    # MarketQueryService: multi-line error message uses implicit string concatenation
-    # (已迁移至 services/)
-]
-
-# ═══════════════════════════════════════════════════════════════════
-# 关键：核心目录提升到 strict 模式
-# 这些是最值钱的代码，值得最严格的检查
-# ═══════════════════════════════════════════════════════════════════
-strict = ["packages/**/src"]
-
-# ═══════════════════════════════════════════════════════════════════
-# 规则微调：让 Ruff 管风格，Pyright 专注类型
-# ═══════════════════════════════════════════════════════════════════
-# Ruff 已经管了这些
-reportUnusedImport = "none"
-reportUnusedVariable = "none"
-
-# 第三方库 stub 不完整时的处理
-reportMissingTypeStubs = "warning"
-
-# 检测不必要的 type: ignore 注释
-reportUnnecessaryTypeIgnoreComment = "error"
-
-# 检测隐式字符串拼接
-reportImplicitStringConcatenation = "error"
-
-# 对于 standard 模式下的 Unknown 类型，降级为 warning
-# 这样编辑器里能看到黄线提醒，但不会阻塞 CI
-#reportUnknownMemberType = "warning"
-#reportUnknownArgumentType = "warning"
-#reportUnknownVariableType = "warning"
-
-# 私有成员访问（测试和内部模块可能需要）
-#reportPrivateUsage = "warning"
-
-# 告诉 Pyright 源码根目录（解决 import 路径问题）
-extraPaths = [
+[tool.ty.environment]
+python-version = "3.13"
+python-platform = "all"
+extra-paths = [
     "packages/platform/src",
     "packages/kernel/src",
     "packages/data/src",
@@ -405,6 +320,57 @@ extraPaths = [
     "packages/application/src",
     "apps/backend/src",
 ]
+
+[tool.ty.src]
+include = [
+    "packages/platform/src",
+    "packages/kernel/src",
+    "packages/data/src",
+    "packages/features/src",
+    "packages/analysis/src",
+    "packages/strategy/src",
+    "packages/portfolio/src",
+    "packages/risk/src",
+    "packages/execution/src",
+    "packages/backtest/src",
+    "packages/application/src",
+    "apps/backend/src",
+    "tooling/agent_harness",
+    "tooling/contracts",
+    "tooling/dev",
+    "tooling/quality",
+    "tooling/release",
+    "scripts/architecture",
+    "scripts/type.py",
+    "scripts/test.py",
+    "scripts/analyze_slow_tests.py",
+]
+exclude = [
+    "**/__pycache__",
+    "**/node_modules",
+    ".venv",
+    "build",
+    "dist",
+    "tests",
+    "**/tests",
+    "scripts/ops",
+    "scripts/benchmarks",
+]
+
+[tool.ty.rules]
+# 严禁残留无用的 ignore 注释
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+blanket-ignore-comment = "error"
+
+# 核心能力包（packages/*/src）启用额外严格规则
+[[tool.ty.overrides]]
+include = ["packages/*/src/**"]
+
+[tool.ty.overrides.rules]
+possibly-unresolved-reference = "error"
+redundant-cast = "error"
+missing-type-argument = "error"
 
 # ===================================================================
 # Pytest (测试框架)

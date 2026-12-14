@@ -474,8 +474,16 @@ def test_plan_runs_what_the_change_reaches(tmp_path: Path) -> None:
     ]
     assert any("tach-check skipped" in note for note in plan.notes)
     assert any("no selected test file is marked pit" in note for note in plan.notes)
-    # Types cover the change and every file that imports it.
+    # Types cover the change and every file that imports it via Astral ty.
     types = next(step for step in plan.steps if step.label == "types (source)")
+    assert types.command[:6] == [
+        "uv",
+        "run",
+        "--no-sync",
+        "ty",
+        "check",
+        "--error-on-warning",
+    ]
     assert _SERVICE in types.command
     assert f"{_APP}/wiring.py" in types.command
     fast = next(step for step in plan.steps if step.label == "fast tests")
@@ -603,6 +611,7 @@ def test_a_test_only_change_types_the_changed_tests_and_their_importers(
     ]
     assert "packages/app/tests/unit/test_via_helper.py" in alone.selected
     alone_types = next(step for step in alone.steps if step.label == "types (tests)")
+    assert "ty.tests.toml" in alone_types.command
     assert "packages/app/tests/helper.py" in alone_types.command
     assert "packages/app/tests/unit/test_via_helper.py" in alone_types.command
     assert helper_changed is not None
