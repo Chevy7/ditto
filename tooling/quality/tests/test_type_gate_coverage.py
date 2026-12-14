@@ -33,7 +33,7 @@ _SKIP_TOP_LEVEL = {
     ".ruff_cache",
     "test-results",
     "logs",
-    ".importlinter_cache",
+    ".tach",
     ".github",
 }
 

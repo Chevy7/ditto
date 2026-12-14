@@ -51,8 +51,7 @@ ENV/
 .mypy_cache/
 .pyright_cache/
 .basedpyright/
-.grimp_cache/
-.import_linter_cache/
+.tach/
 .benchmarks/
 .cache/ditto-dev/
 .cache/ditto-system/

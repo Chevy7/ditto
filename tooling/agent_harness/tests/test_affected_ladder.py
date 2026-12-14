@@ -467,11 +467,12 @@ def test_plan_runs_what_the_change_reaches(tmp_path: Path) -> None:
         "lint",
         "format",
         "architecture smells",
+        "package hygiene",
         "types (source)",
         "types (tests)",
         "fast tests",
     ]
-    assert any("lint-imports skipped" in note for note in plan.notes)
+    assert any("tach-check skipped" in note for note in plan.notes)
     assert any("no selected test file is marked pit" in note for note in plan.notes)
     # Types cover the change and every file that imports it.
     types = next(step for step in plan.steps if step.label == "types (source)")
@@ -632,6 +633,49 @@ def test_plan_adds_import_contracts_when_an_import_statement_changed(
 
     assert plan is not None
     assert "import contracts" in _labels(plan)
+
+
+def test_plan_adds_import_contracts_when_tach_ignore_comment_changed(
+    tmp_path: Path,
+) -> None:
+    root = _workspace(tmp_path)
+    _commit(root)
+    existing = (root / _SERVICE).read_text(encoding="utf-8")
+    (root / _SERVICE).write_text(f"# tach-ignore\n{existing}", encoding="utf-8")
+
+    plan = affected_plan("backend", [_SERVICE], root=root, base="HEAD")
+
+    assert plan is not None
+    assert "import contracts" in _labels(plan)
+
+
+def test_plan_adds_import_contracts_when_imports_shift_under_tach_ignore(
+    tmp_path: Path,
+) -> None:
+    root = _workspace(tmp_path)
+    (root / _SERVICE).write_text(
+        "# tach-ignore(legacy)\nimport os\nimport sys\nVALUE = 1\n",
+        encoding="utf-8",
+    )
+    _commit(root)
+
+    # 1. Reordering imports under an unchanged tach-ignore directive
+    (root / _SERVICE).write_text(
+        "# tach-ignore(legacy)\nimport sys\nimport os\nVALUE = 1\n",
+        encoding="utf-8",
+    )
+    reordered = affected_plan("backend", [_SERVICE], root=root, base="HEAD")
+    assert reordered is not None
+    assert "import contracts" in _labels(reordered)
+
+    # 2. Detaching tach-ignore with a blank line
+    (root / _SERVICE).write_text(
+        "# tach-ignore(legacy)\n\nimport os\nimport sys\nVALUE = 1\n",
+        encoding="utf-8",
+    )
+    detached = affected_plan("backend", [_SERVICE], root=root, base="HEAD")
+    assert detached is not None
+    assert "import contracts" in _labels(detached)
 
 
 def test_plan_keeps_the_full_gate_for_what_it_cannot_scope(tmp_path: Path) -> None:

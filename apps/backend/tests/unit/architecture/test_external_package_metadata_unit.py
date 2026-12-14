@@ -3,7 +3,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
 
-from scripts.architecture.check_architecture_smells import (
+from tooling.quality.package_hygiene import (
     _external_imports_in_file,
     _scan_external_pkg_imports,
     check_external_package_metadata,

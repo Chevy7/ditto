@@ -4,7 +4,8 @@ import re
 import sqlite3
 from typing import Any, cast
 
-from ditto_platform.foundation import SQLitePool, logger, span
+from ditto_platform.foundation.db import SQLitePool
+from ditto_platform.foundation.observability import logger, span
 
 # SQLite signed 64-bit integer bounds (INTEGER storage class)
 SQLITE_INT64_MIN = -(1 << 63)

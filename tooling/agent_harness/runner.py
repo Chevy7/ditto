@@ -362,12 +362,15 @@ def _is_scopable(paths: Sequence[str], worktree: Path) -> bool:
 
 
 def _imports_changed(root: Path, base: str, paths: Sequence[str]) -> bool:
-    """Whether a changed production module imports differently than at ``base``."""
+    """Whether a changed production module alters imports or touches ``tach-ignore``."""
     for path in paths:
         try:
-            current = module_graph.import_statements((root / path).read_bytes())
+            current_bytes = (root / path).read_bytes()
         except OSError:
             return True
+        if b"tach-ignore" in current_bytes:
+            return True
+        current_imports = module_graph.import_statements(current_bytes)
         shown = subprocess.run(
             ["git", "show", f"{base}:{path}"],
             cwd=root,
@@ -377,7 +380,8 @@ def _imports_changed(root: Path, base: str, paths: Sequence[str]) -> bool:
         )
         if (
             shown.returncode != 0
-            or module_graph.import_statements(shown.stdout) != current
+            or b"tach-ignore" in shown.stdout
+            or module_graph.import_statements(shown.stdout) != current_imports
         ):
             return True
     return False
@@ -443,11 +447,12 @@ def _code_steps(
     notes: list[str] = []
     if production:
         steps.append(AffectedStep("architecture smells", ["task", "arch-smells"]))
+        steps.append(AffectedStep("package hygiene", ["task", "package-hygiene"]))
         if _imports_changed(root, base, production):
-            steps.append(AffectedStep("import contracts", ["task", "lint-imports"]))
+            steps.append(AffectedStep("import contracts", ["task", "tach-check"]))
         else:
             notes.append(
-                "no import statement changed in production source: lint-imports skipped"
+                "no import statement changed in production source: tach-check skipped"
             )
     type_steps, note = _type_steps(selection)
     steps.extend(type_steps)

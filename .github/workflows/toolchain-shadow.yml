@@ -12,13 +12,12 @@ on:
   workflow_dispatch:
     inputs:
       track:
-        description: Shadow evaluation track (all, ty, or tach)
+        description: Shadow evaluation track (all or ty)
         type: choice
         default: all
         options:
           - all
           - ty
-          - tach
       include_fault_probes:
         description: Run synthetic fault-injection parity probes
         type: boolean
@@ -30,12 +29,11 @@ concurrency:
 
 jobs:
   python-shadow:
-    name: Python Shadow (ty + tach)
+    name: Python Shadow (ty)
     if: >-
       github.event_name != 'workflow_dispatch' ||
       inputs.track == 'all' ||
-      inputs.track == 'ty' ||
-      inputs.track == 'tach'
+      inputs.track == 'ty'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -66,27 +64,6 @@ jobs:
             args+=(--skip-fault-probes)
           fi
           uv run --no-sync python -m tooling.quality.shadow "${args[@]}"
-      - name: Run tach architecture shadow benchmark
-        if: >-
-          github.event_name != 'workflow_dispatch' ||
-          inputs.track == 'all' ||
-          inputs.track == 'tach'
-        continue-on-error: true
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INCLUDE_FAULT_PROBES: ${{ inputs.include_fault_probes }}
-        shell: bash
-        run: |
-          args=(
-            --track tach
-            --output-dir .cache/toolchain-shadow
-            --github-summary
-            --strict
-          )
-          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${INCLUDE_FAULT_PROBES}" == "false" ]]; then
-            args+=(--skip-fault-probes)
-          fi
-          uv run --no-sync python -m tooling.quality.shadow "${args[@]}"
       - name: Upload Python shadow benchmark reports
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -95,7 +72,5 @@ jobs:
           path: |
             .cache/toolchain-shadow/shadow-report-ty.json
             .cache/toolchain-shadow/shadow-summary-ty.md
-            .cache/toolchain-shadow/shadow-report-tach.json
-            .cache/toolchain-shadow/shadow-summary-tach.md
           if-no-files-found: ignore
           retention-days: 30

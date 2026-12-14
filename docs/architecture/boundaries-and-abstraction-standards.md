@@ -3,7 +3,7 @@
 > 日期：2026-05-04
 > 状态：Accepted
 > 适用对象：后续 agent、个人开发者、架构审查者
-> 关联材料：`AGENTS.md`、各包 `AGENTS.md`、`.importlinter`、`docs/reviews/audit/2026-04-24-current-full-project-audit.md`
+> 关联材料：`AGENTS.md`、各包 `AGENTS.md`、`tach.toml`、`docs/reviews/audit/2026-04-24-current-full-project-audit.md`
 
 ## 1. 目的
 
@@ -17,7 +17,7 @@
 4. 它应该依赖谁，谁可以依赖它？
 5. 它处在哪个抽象层级，是否混入了更高或更低层的职责？
 
-本文件的目标不是增加规则数量，而是给现有规则提供概念依据。`.importlinter` 能阻止明显越界，但不能判断“这个类的名字是否误导”“这个 port 应该由谁拥有”“这个 enum 是否承载了过多领域目录语义”。这些判断需要稳定的架构语言。
+本文件的目标不是增加规则数量，而是给现有规则提供概念依据。`tach.toml` 能阻止明显越界，但不能判断“这个类的名字是否误导”“这个 port 应该由谁拥有”“这个 enum 是否承载了过多领域目录语义”。这些判断需要稳定的架构语言。
 
 ## 2. 总体判断
 
@@ -529,12 +529,11 @@ route 只做薄适配。若 route 中出现超过少量分支的业务计算，�
 
 ## 10. 机器门禁解释原则
 
-当 `.importlinter` 的 layers 表达与架构模型看似冲突时，
-以架构模型作为语义，以 explicit forbidden contracts 作为平面隔离依据。
+`tach.toml` 以精确 `depends_on` 列表、全文件/子包 Tarjan SCC 无环检查与 `[[interfaces]]` 公有边界作为机器事实源，与架构平面模型保持一致。
 
 ## 11. 建议增加的架构门禁
 
-当前 `.importlinter` 已覆盖包级和部分子域规则。下一阶段建议增加以下门禁：
+当前 `tach.toml` 已覆盖包级与细粒度子模块规则。下一阶段建议增加以下门禁：
 
 | 门禁 | 目的 | 状态 |
 |---|---|---|

@@ -14,12 +14,13 @@ def test_comments_and_size_do_not_invent_dependency_violations(
     source.write_text(
         "# infra/ is a historical term\n"
         "# from ditto_analysis import old_api\n"
-        '# logger.info(f"example")\n' + "# explanation\n" * 1000
+        '# logger.info(f"example")\n' + "# explanation\n" * 1000,
+        encoding="utf-8",
     )
     monkeypatch.setattr(checker, "ROOT", tmp_path)
     monkeypatch.setattr(checker, "iter_source_files", lambda: [source])
     assert checker._check_per_file() == []
-    assert checker.check_application_analysis_import_allowlist(
-        "from ditto_analysis import actual_api",
-        "packages/application/src/ditto_application/example.py",
+    assert checker.check_application_provider_no_environment_reads(
+        "import os\nVALUE = os.getenv('DITTO_TEST')\n",
+        "packages/application/src/ditto_application/providers_market.py",
     )

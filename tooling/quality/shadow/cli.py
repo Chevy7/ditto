@@ -16,18 +16,17 @@ from tooling.quality.shadow.common import (
     render_markdown_summary,
     utc_now_iso,
 )
-from tooling.quality.shadow.tach_shadow import run_tach_shadow
 from tooling.quality.shadow.ty_shadow import run_ty_shadow
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m tooling.quality.shadow",
-        description="Run read-only shadow benchmarks for ty and tach.",
+        description="Run read-only shadow benchmarks for Astral ty.",
     )
     parser.add_argument(
         "--track",
-        choices=("ty", "tach", "all"),
+        choices=("ty", "all"),
         default="all",
         help="Shadow evaluation track to run (default: all).",
     )
@@ -58,8 +57,6 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 def _run_track(track: str, *, include_probes: bool) -> TrackReport:
     if track == "ty":
         return run_ty_shadow(root=REPO_ROOT, include_fault_probes=include_probes)
-    if track == "tach":
-        return run_tach_shadow(root=REPO_ROOT, include_fault_probes=include_probes)
     msg = f"Unsupported track: {track}"
     raise ValueError(msg)
 
@@ -112,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     include_probes = not args.skip_fault_probes
 
-    tracks = ("ty", "tach") if args.track == "all" else (args.track,)
+    tracks = ("ty",) if args.track == "all" else (args.track,)
     reports: list[TrackReport] = []
     for track in tracks:
         report = _run_track_isolated(
