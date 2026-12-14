@@ -138,13 +138,13 @@ UI 层次感可控到极高精度。
 - [Why Your AI Keeps Building the Same Purple Gradient Website](https://prg.sh/ramblings/Why-Your-AI-Keeps-Building-the-Same-Purple-Gradient-Website)
 - [AI Purple Problem: Make Your UI Unmistakable](https://dev.to/jaainil/ai-purple-problem-make-your-ui-unmistakable-3ono)
 - [Why Does AI Have an Indigo Obsession in Web Design?](https://gradientshub.com/blog/why-does-ai-have-and-indigo-obsession-in-web-design/)
-- [The One Color Decision That Makes a UI Look Expensive](https://pixicstudio.medium.com/color-decision-premium-ui-design-d6890efe11ba)
+- The One Color Decision That Makes a UI Look Expensive (`pixicstudio.medium.com`, archived reference)
 - [Fintech Brand Colors Guide](https://www.patrickhuijs.com/blog/fintech-brand-colors-guide)
 - [Designing the Bloomberg Terminal for Color Accessibility](https://www.bloomberg.com/company/stories/designing-the-terminal-for-color-accessibility/)
 - [A calmer interface for a product in motion - Linear](https://linear.app/now/behind-the-latest-design-refresh)
 - [Geist Colors - Vercel](https://vercel.com/geist/colors)
-- [2026 Design Trends - Adobe](https://www.adobe.com/express/learn/blog/design-trends-2026)
-- [2026 Design Trends - Canva](https://www.canva.com/newsroom/news/design-trends-2026/)
+- 2026 Design Trends - Adobe (`adobe.com/express/learn/blog/design-trends-2026`, archived reference)
+- 2026 Design Trends - Canva (`canva.com/newsroom/news/design-trends-2026/`, archived reference)
 
 ---
 

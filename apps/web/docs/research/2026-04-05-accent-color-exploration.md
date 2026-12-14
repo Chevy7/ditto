@@ -2,7 +2,7 @@
 
 > 日期：2026-04-05（初版 Ink Indigo），2026-04-06（修订为 Lapis）
 > 状态：Direction Confirmed — Lapis (hue 235°) 已选定
-> 前置文档：[color-system-v1-design.md](../plans/2026-04-03-color-system-v1-design.md)
+> 前置文档：[color-system-v1-design.md](../../../../docs/archive/web/plans/archive/2026-04-03-color-system-v1-design.md)
 
 ---
 

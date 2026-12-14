@@ -259,8 +259,8 @@ __all__ = ["ExpressStore", "ForecastStore"]
 
 ### 业界实践
 
-1. [WorldQuant Brain Data Taxonomy](https://www.worldquantbrain.com/data/) - 数据分类方式
-2. [Two Sigma Data Engineering](https://www.twosigma.com/articles/our-approach-to-data-engineering) - 数据架构实践
+1. WorldQuant Brain Data Taxonomy（`worldquantbrain.com/data/`，历史参考）- 数据分类方式
+2. Two Sigma Data Engineering（`twosigma.com/articles/our-approach-to-data-engineering`，历史参考）- 数据架构实践
 
 ### DDD 经典文献
 

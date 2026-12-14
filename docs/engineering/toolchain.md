@@ -44,7 +44,7 @@ release-cohort 注册链、copied-library source provenance SPDX、release input
 
 ## CI 时长基线
 
-通过 run [34100716341](https://github.com/cosmos-arc/ditto/actions/runs/34100716341) 中，`Backend tests and coverage` 约 31 分 44 秒，整轮 CI 约 33 分 18 秒；16,501 个测试通过、74 个跳过。最慢的真实测试组为 scheduler capacity `[2]` 345.70 秒、capacity `[4]` 300.20 秒和 128-candidate backend e2e wrapper 303.20 秒。它们在 job 内并发，但合计占据主要窗口；这不是 public repo quota、`TUSHARE_TOKEN` 或 release scanner 造成的。release 扫描共享 Trivy DB volume，避免最终镜像与来源镜像扫描重复下载漏洞库。
+通过 run 34100716341（`cosmos-arc/ditto run 34100716341`） 中，`Backend tests and coverage` 约 31 分 44 秒，整轮 CI 约 33 分 18 秒；16,501 个测试通过、74 个跳过。最慢的真实测试组为 scheduler capacity `[2]` 345.70 秒、capacity `[4]` 300.20 秒和 128-candidate backend e2e wrapper 303.20 秒。它们在 job 内并发，但合计占据主要窗口；这不是 public repo quota、`TUSHARE_TOKEN` 或 release scanner 造成的。release 扫描共享 Trivy DB volume，避免最终镜像与来源镜像扫描重复下载漏洞库。
 
 2026-09-12 的排队/执行分解结论（15 个 PR runs）：排队中位数约 3 秒，full 门执行中位数
 16.4 分钟（分片后 backend-shards ~14 分钟为关键路径，后置阶段串行叠加），docs 类 0.4
@@ -58,8 +58,8 @@ release-cohort 注册链、copied-library source provenance SPDX、release input
 
 | 样本 | 整轮 | 后端分片 2 / 3 | macOS gate job |
 | --- | ---: | ---: | ---: |
-| [#110 PR，34202493420](https://github.com/cosmos-arc/ditto/actions/runs/34202493420)，扫描误报及宿主修复 | 16m25s | 13m21s / 13m39s | 13m24s |
-| [main，34232894885](https://github.com/cosmos-arc/ditto/actions/runs/34232894885)，第三批广泛治理变更 | 16m49s | 13m42s / 13m29s | 13m17s |
+| #110 PR，34202493420（`cosmos-arc/ditto run 34202493420`），扫描误报及宿主修复 | 16m25s | 13m21s / 13m39s | 13m24s |
+| main，34232894885（`cosmos-arc/ditto run 34232894885`），第三批广泛治理变更 | 16m49s | 13m42s / 13m29s | 13m17s |
 
 两组后端慢分片的实际 `Run isolated shard` 步骤为 774–790 秒；macOS 的准备步骤
 34–42 秒，backend gate 482–515 秒，Web gate 217–254 秒。由此可定位到测试执行
@@ -71,7 +71,7 @@ release-cohort 注册链、copied-library source provenance SPDX、release input
 8 秒，其单文件复测通过；这是调度敏感性的线索，不是放宽上限或增加重试的依据。
 本次未修改分片、超时、coverage、runner 额度或验证收据政策。
 
-进一步复核见 [Issue 127](https://github.com/cosmos-arc/ditto/issues/127)：本轮提交检查
+进一步复核见 Issue 127（`cosmos-arc/ditto#127`）：本轮提交检查
 又遇到 orphan-pipe 用例总耗时 8.05 秒。现有物理用例的 24 次八并发探测中有 6 次
 失败；阶段测量另一次复现发现 inventory 为 5.37–6.63 秒，而运行仍约 3.005 秒，
 清理不足 0.1 秒。原断言把另有 15 秒上限的 inventory 探测混入了运行阶段的 8 秒上限。
@@ -79,7 +79,7 @@ release-cohort 注册链、copied-library source provenance SPDX、release input
 并增加 6 秒慢探测反例；生产实现和全部超时不变。该发现解释了已捕获样本，
 不扩大为所有历史计时失败的根因，也不据此默认降低测试并发。
 
-### 2026-09-27 验证阶梯与分片基线（[Issue 318](https://github.com/cosmos-arc/ditto/issues/318)）
+### 2026-09-27 验证阶梯与分片基线（Issue 318（`cosmos-arc/ditto#318`））
 
 测量条件：分支 `perf/318-verify-baseline` @ `b7d2e8ee`（origin/main，#316 后）、macOS
 ARM64、uv 热缓存、无并行负载；长链条顺序执行避免争用，每命令单次实测。阶梯各级耗时
@@ -158,7 +158,7 @@ spec 名，可重复）；`--workers` 默认 `min(4, cpu_count // 2)`，并发�
 快车道 18,511 通过、17 跳过，235.7s（8 个工作进程时 256–266s）。用例范围与 10 秒
 硬顶不变；判断夜里能否起重活看夜链进程是否退出，不看钟点。
 
-### 2026-10-06 类型门覆盖完整性（[Issue 539](https://github.com/cosmos-arc/ditto/issues/539)）
+### 2026-10-06 类型门覆盖完整性（Issue 539（`cosmos-arc/ditto#539`））
 
 排查 #533 时发现 `pyright.tests.json` 的 `packages/*/tests` 单星 glob 在
 basedpyright 中不展开（仅 `**` 生效）——12 个包 1020 个测试文件长期在类型门
@@ -179,7 +179,7 @@ basedpyright 中不展开（仅 `**` 生效）——12 个包 1020 个测试文�
 
 CI 侧（9 次成功全量 PR + 3 次后端 squash push，2026-09-27 取样）：
 
-- PR 全量 wall 778–831s（如 [run 36301251107](https://github.com/cosmos-arc/ditto/actions/runs/36301251107)）；
+- PR 全量 wall 778–831s（如 run 36301251107（`cosmos-arc/ditto run 36301251107`））；
   关键路径 = backend-shards 最慢片 510–536s → Backend tests and coverage 242s；
   backend-capacity 已独立（196s）；macOS smoke ~584s 并行不在关键路径。
 - 分片失衡：9/9 次运行均失衡，跨运行汇总最快片 320–367s、最慢片 510–536s；单次运行内
@@ -187,9 +187,9 @@ CI 侧（9 次成功全量 PR + 3 次后端 squash push，2026-09-27 取样）�
   约 150–190s；是否做时长感知分片由后续票裁决。
 - push 到 main 已收窄：ci.py 对 push 信任 PR 已验证的等价内容，仅补跑跨平台冒烟
   与常驻安全检查。#313/#310/#311 三次后端 squash push（runs
-  [36276650225](https://github.com/cosmos-arc/ditto/actions/runs/36276650225)、
-  [36275553446](https://github.com/cosmos-arc/ditto/actions/runs/36275553446)、
-  [36263324989](https://github.com/cosmos-arc/ditto/actions/runs/36263324989)）均只执行
+  36276650225（`cosmos-arc/ditto run 36276650225`）、
+  36275553446（`cosmos-arc/ditto run 36275553446`）、
+  36263324989（`cosmos-arc/ditto run 36263324989`））均只执行
   Repository policy / Platform smoke / Security 组，backend-shards、backend-tests、web
   覆盖率/构建/原型/系统测试等专属 job 不再重跑；平台冒烟在 push 仍重跑 macOS
   `check-backend`/`check-web` 与 Windows `type-all`/`web-type`（Windows 一路已于

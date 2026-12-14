@@ -601,7 +601,7 @@ c.close()
 
 ### 相关文档
 
-- [架构设计规范](/docs/architecture/README.md)
-- [Python 核心规范](/AGENTS.md)
-- [配置系统规范](/apps/backend/AGENTS.md)
-- [运维手册](/docs/ops-manual.md)
+- [架构设计规范](../../../docs/architecture/README.md)
+- [Python 核心规范](../../../AGENTS.md)
+- [配置系统规范](../AGENTS.md)
+- [运维手册](../../../docs/ops-manual.md)

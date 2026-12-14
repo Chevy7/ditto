@@ -13,7 +13,7 @@
 ## 2. 排版系统 → 4-role Font System
 
 > **更新**：2026-03-31，从 3 套 token 升级为 4 套
-> **完整规范**：[2026-04-01-typography-system-design.md](../../plans/2026-04-01-typography-system-design.md)
+> **完整规范**：[2026-04-01-typography-system-design.md](../../../../../docs/archive/web/plans/archive/2026-04-01-typography-system-design.md)
 
 - **选择**：4 套字体 token，按职责分工
   - `--font-family-body`：Inter + Noto Sans SC Variable（Source Han 同源）→ 正文底座
@@ -21,7 +21,7 @@
   - `--font-family-data`：Inter → 数据精度层 + `tabular-nums slashed-zero`
   - `--font-family-code`：Geist Mono + JetBrains Mono(fallback) → 代码终端层
 - **Why:** 每个字族按官方定位分工：Geist 负责气质，Inter 负责数据精度，Geist Mono 负责代码终端感，Source Han 负责中文底座。数字不再用 mono，标题不再等于正文
-- **How to apply:** 见 [typography-system-design.md](../../plans/2026-04-01-typography-system-design.md)
+- **How to apply:** 见 [typography-system-design.md](../../../../../docs/archive/web/plans/archive/2026-04-01-typography-system-design.md)
 
 ### 废弃（2026-03-31）
 

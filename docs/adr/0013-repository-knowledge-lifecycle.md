@@ -9,5 +9,5 @@ GitHub Issues 是复杂任务的规格、验收条件、进度和跨会话交接
 
 这比保留所有历史快照减少了现行事实入口的歧义，但增加了引用追踪和证据归属的维护责任；历史任务通过 Issue 与 Git 基线访问。具体移动、删除和本地缓存处置仍须以清单和依赖核查为依据。
 
-决策来源：[Issue 111](https://github.com/cosmos-arc/ditto/issues/111) 的已确认决定。
+决策来源：Issue 111（`cosmos-arc/ditto#111`） 的已确认决定。
 执行规则见[任务交付](../engineering/development-workflow.md)与[知识生命周期](../engineering/knowledge-lifecycle.md)。

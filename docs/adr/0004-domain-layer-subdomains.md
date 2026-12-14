@@ -187,7 +187,7 @@ class MLTrainingService:
 
 ### 2. 业界实践：WorldQuant / Two Sigma
 
-根据 [DDD in Trading Applications](https://www.infoq.com/news/2015/03/ddd-trading-example/) 和 [Quant 2.0 Architecture](https://altstreet.investments/blog/quant-2-architecture-modern-trading-stack-ai-mlops)：
+根据 [DDD in Trading Applications](https://www.infoq.com/news/2015/03/ddd-trading-example/) 和 Quant 2.0 Architecture（`altstreet.investments`，历史参考）：
 
 **领先量化公司的架构模式**：
 
@@ -290,9 +290,9 @@ Foundation Layer (packages/platform/)
 
 1. [DDD in Trading Applications - InfoQ](https://www.infoq.com/news/2015/03/ddd-trading-example/)
 2. [Domain vs Application Services - Enterprise Craftsmanship](https://enterprisecraftsmanship.com/posts/domain-vs-application-services/)
-3. [A Modular Architecture for Quantitative Trading - Medium](https://hiya31.medium.com/a-modular-architecture-for-systematic-quantitative-trading-systems-2a8d46463570)
-4. [Quant 2.0 Architecture: AI Era - AltStreet](https://altstreet.investments/blog/quant-2-architecture-modern-trading-stack-ai-mlops)
-5. [ML Pipeline Architecture - Neptune.ai](https://neptune.ai/blog/ml-pipeline-architecture-design-patterns)
+3. A Modular Architecture for Quantitative Trading - Medium（`hiya31.medium.com`，历史参考）
+4. Quant 2.0 Architecture: AI Era - AltStreet（`altstreet.investments`，历史参考）
+5. ML Pipeline Architecture - Neptune.ai（`neptune.ai/blog/ml-pipeline-architecture-design-patterns`，历史参考）
 
 ### DDD 经典文献
 

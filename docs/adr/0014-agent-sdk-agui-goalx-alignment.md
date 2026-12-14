@@ -2,7 +2,7 @@
 
 **状态**：Accepted（方向已批准，产品接线未实施）
 **日期**：2026-09-20
-**依据**：[研究 Agent 产品边界决定](https://github.com/cosmos-arc/ditto/issues/247)。维护者确认四项建议，并明确要求技术栈和前端交互与 GoalX 一致，使用 AG-UI 和 OpenAI Agents SDK。
+**依据**：研究 Agent 产品边界决定（`cosmos-arc/ditto#247`）。维护者确认四项建议，并明确要求技术栈和前端交互与 GoalX 一致，使用 AG-UI 和 OpenAI Agents SDK。
 
 ## 背景与已核实基线
 

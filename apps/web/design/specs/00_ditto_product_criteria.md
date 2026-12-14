@@ -4,8 +4,8 @@
 >
 > 当前范围校正：2026-11-08；保留 v2.0（2026-08-30）的视觉细节供复用。
 >
-> 产品范围由 [PRODUCT.md](../../PRODUCT.md) 承接[已确认的日用范围与放行决议](https://github.com/cosmos-arc/ditto/issues/729#issuecomment-6720456379)。本文提供密度、元素角色和间距参考，不另行定义版本范围。
-> [信息架构](https://github.com/cosmos-arc/ditto/issues/730)与[交互/视觉原型](https://github.com/cosmos-arc/ditto/issues/731)仍待维护者签收；本文不表示候选方案已获批。
+> 产品范围由 [PRODUCT.md](../../PRODUCT.md) 承接已确认的日用范围与放行决议（`cosmos-arc/ditto#729`）。本文提供密度、元素角色和间距参考，不另行定义版本范围。
+> 信息架构（`cosmos-arc/ditto#730`）与交互/视觉原型（`cosmos-arc/ditto#731`）仍待维护者签收；本文不表示候选方案已获批。
 
 ## 当前适用范围
 

@@ -7,5 +7,5 @@ Matt skills 作为独立的通用开发方法由上游维护，Ditto 不复制�
 
 这一选择减少上游方法与项目副本的双重维护，但要求项目显式处理宿主能力、审查对象和现有工程命令的衔接；上游技能最新不等于其所有默认命令均适用于 Ditto。将通用方法复制入仓库虽然能统一分发，也会使每次上游改进都变成一次项目合并与维护责任，因此未采用。
 
-决策来源：[Issue 111](https://github.com/cosmos-arc/ditto/issues/111) 的已确认决定。
+决策来源：Issue 111（`cosmos-arc/ditto#111`） 的已确认决定。
 执行规则见[任务交付](../engineering/development-workflow.md)与[知识生命周期](../engineering/knowledge-lifecycle.md)。

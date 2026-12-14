@@ -7,7 +7,7 @@
 ## 整改期间的临时交付策略（2026-10-03，已由 #538 重构收束）
 
 维护者明确要求：先暂停整个仓库远端 CI，完成本次整改和功能开发，之后统一重构 CI。
-该重构已按 [#538](https://github.com/cosmos-arc/ditto/issues/538) 落地：远端 Actions
+该重构已按 #538（`cosmos-arc/ditto#538`） 落地：远端 Actions
 恢复为双层门禁（快速门阻断合并 + 深度层异步 + merge freeze 兜底），required check
 仍为唯一稳定名 `CI gate`，结构与恢复记录见
 [Actions 治理](../../.github/workflows/README.md)。

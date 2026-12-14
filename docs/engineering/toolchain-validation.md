@@ -1,20 +1,20 @@
 # uv / Task / Bun 迁移验收记录
 
-实施范围：[#101](https://github.com/cosmos-arc/ditto/issues/101) 与 #102–#108。基线为 `2e8b8818634275a4eba60b460d01434966ab5b15`，实施分支为 `codex/uv-bun-toolchain`。本记录日期为 2026-09-06。
+实施范围：#101（`cosmos-arc/ditto#101`） 与 #102–#108。基线为 `2e8b8818634275a4eba60b460d01434966ab5b15`，实施分支为 `codex/uv-bun-toolchain`。本记录日期为 2026-09-06。
 
 Python 已改为 uv workspace 与单一 uv.lock；根任务改为 Task；Bun 版本、isolated 安装和脚本信任策略保留。固定 Node 执行 Node CLI。版本、准备命令、原包映射及性能基线见 [工具链说明](toolchain.md)。历史发布、验收和研究记录未覆盖。
 
 ## 2026-09-08 当前状态
 
 合并后复核：PR #109 最终提交 `c44be47a` 的
-[CI 34194186435](https://github.com/cosmos-arc/ditto/actions/runs/34194186435) 全部适用门
+CI 34194186435（`cosmos-arc/ditto run 34194186435`） 全部适用门
 通过。其 squash 提交 `47693622` 曾因 Gitleaks 的提交/行号指纹变化失败；
 PR #110 修复精确误报后，后续 main `fd8cd17a` 的
-[CI 34232894885](https://github.com/cosmos-arc/ditto/actions/runs/34232894885) 再次通过。
+CI 34232894885（`cosmos-arc/ditto run 34232894885`） 再次通过。
 下文“新增修补尚待推送”和阻断描述均属于当时快照，不是当前未完成事项。
 这证明工具链迁移交付及当前适用平台/制品门，不代表发布了正式产品版本。
 
-其他模型完成的 `f895dfef` 已在 [CI 34146971599](https://github.com/cosmos-arc/ditto/actions/runs/34146971599) 通过全部适用主门：Linux 后端测试与覆盖率、Web、契约、Harness、真实双栈系统验收、macOS/Windows 原生门、OSV、CodeQL 分析及上传、镜像扫描和 cohort 打包。仓库目前为 public，CodeQL 上传已实际成功。下文 9 月 6–7 日的阻断描述保留为历史记录，不代表当前状态。
+其他模型完成的 `f895dfef` 已在 CI 34146971599（`cosmos-arc/ditto run 34146971599`） 通过全部适用主门：Linux 后端测试与覆盖率、Web、契约、Harness、真实双栈系统验收、macOS/Windows 原生门、OSV、CodeQL 分析及上传、镜像扫描和 cohort 打包。仓库目前为 public，CodeQL 上传已实际成功。下文 9 月 6–7 日的阻断描述保留为历史记录，不代表当前状态。
 
 本次针对 `7e9f6eae...f895dfef` 的双轴复审发现并修复三项遗漏：
 
@@ -51,14 +51,14 @@ PR #110 修复精确误报后，后续 main `fd8cd17a` 的
 
 ## 原生 CI 与未完成项
 
-[第一轮 CI](https://github.com/cosmos-arc/ditto/actions/runs/34037542007) 和 [第二轮 CI](https://github.com/cosmos-arc/ditto/actions/runs/34038391277) 提供真实平台证据。第二轮已经通过工具链安装、后端类型/格式、架构/Harness、契约、release policy 及 Linux 真实双栈系统验收、Web CI。macOS 原生平台门全部通过；Windows 原生库行为与双栈类型检查通过。
+第一轮 CI（`cosmos-arc/ditto run 34037542007`） 和 第二轮 CI（`cosmos-arc/ditto run 34038391277`） 提供真实平台证据。第二轮已经通过工具链安装、后端类型/格式、架构/Harness、契约、release policy 及 Linux 真实双栈系统验收、Web CI。macOS 原生平台门全部通过；Windows 原生库行为与双栈类型检查通过。
 
 以下阻断仍不能宣称完成：
 
 1. **Windows 后端启动**：原基线的 `ditto_analysis/research/_artifact_file_primitives.py` 与 `_indexed_artifacts.py` 在导入时使用 POSIX 专用 `os.O_NOFOLLOW` / `os.O_DIRECTORY`。Windows 普通 API/CLI 导入因此失败。需要保持防符号链接与目录句柄安全语义的 Windows 实现，不能把安全标志设为零或跳过平台门。
 2. **OSV**：第一轮扫描报告 30 个包、161 条漏洞。报告列出的 uv.lock Python 包版本均已在原锁存在；Bun 的包版本未改动，沙箱 SBOM 也未改动。本次不扩展成无关依赖升级，不豁免漏洞门。
 3. **CodeQL 上传**：本地分析可运行，但 GitHub 拒绝上传，明确要求为该仓库启用 Advanced Security；未修改权限或把服务拒绝改为成功。
-4. **Linux 生产制品及最终整仓绿灯**：[原生镜像任务](https://github.com/cosmos-arc/ditto/actions/runs/34038391277/job/101502704807) 已完成构建、SBOM subject 校验、非 root readiness 与 release identity 检查；随后 Trivy 扫描退出 1，因此未进入 cohort 打包成功路径。镜像 subject 为 `sha256:0923aa86bcafe6e1e34b0ffebe4f7095a2ff6cbb8e83e2bc0dc6a9c95da229c6`。[保留的扫描证据](https://github.com/cosmos-arc/ditto/actions/runs/34038391277/artifacts/9991178122) 可供追查。最新 PR CI 仍应核对，不能把这个原生运行证明扩大为完整发布通过。
+4. **Linux 生产制品及最终整仓绿灯**：原生镜像任务（`cosmos-arc/ditto run 34038391277 job 101502704807`） 已完成构建、SBOM subject 校验、非 root readiness 与 release identity 检查；随后 Trivy 扫描退出 1，因此未进入 cohort 打包成功路径。镜像 subject 为 `sha256:0923aa86bcafe6e1e34b0ffebe4f7095a2ff6cbb8e83e2bc0dc6a9c95da229c6`。保留的扫描证据（`cosmos-arc/ditto run 34038391277 artifact 9991178122`） 可供追查。最新 PR CI 仍应核对，不能把这个原生运行证明扩大为完整发布通过。
 
 旧 Gitleaks 8.18.4 将 `parso==0.8.7` sdist 的公开 SHA-256 误识别为 Square token。已对照 [PyPI 发布元数据](https://pypi.org/pypi/parso/0.8.7/json)，仅按仓库既有模式登记准确的历史/当前树 finding 指纹；迁移提交范围复扫无泄漏，未放宽路径或规则。
 
@@ -76,6 +76,6 @@ PR #110 修复精确误报后，后续 main `fd8cd17a` 的
 - `uv.lock` 仅针对 OSV 报告的受影响 Python 包收敛/升级（包括 Prefect 3.6.29、cryptography 50.0.1、Starlette 1.6.0、urllib3 2.7.0 等）。本地固定 OSV scanner 复扫：`uv.lock` 390 包、`bun.lock` 673 包均无命中；resolver 同时消除了此前跨平台的重复版本分支。
 - 追加本机验证：后端全量 pytest 与覆盖率门通过（16,474 passed / 73 skipped，覆盖率 89.41%）；Python source/tests 类型、PIT 401 passed、架构/Harness、契约、真实双栈系统验收、Web 1,757 覆盖率测试与 719 原型测试通过。第一次复合 `task ci` 只因本机 shell 使用 Node 24.18.0 / 未暴露 Task binary 中断；用仓库固定 Node 24.20.0 与 Task 3.53.1 后逐项补跑通过。
 - 仍不能宣称最终安全/发布完成：受版本控制的 agent sandbox SBOM 复扫仍有 102 包、109 条命中；CodeQL 上传仍要求仓库启用 Advanced Security；Trivy 后端镜像与最终 CI 需在新提交上真实复扫。没有新增 ignore、豁免或降低严重级门槛。
-- 新提交 `b39637e5` 推送后，GitHub 在 Repository policy 和 CI gate 启动前拒绝运行：[run 34082462799](https://github.com/cosmos-arc/ditto/actions/runs/34082462799) 的 annotation 为 “recent account payments have failed or your spending limit needs to be increased”。这不是代码门结果；Windows、Trivy 与最终 cohort 仍等待 billing/spending limit 恢复后由新提交复跑。
-- 提交 `247690d7` 复试仍被同一外部条件拒绝：[run 34088593605](https://github.com/cosmos-arc/ditto/actions/runs/34088593605) 的 Repository policy 与 CI gate annotation 均为 GitHub billing/spending limit，其余真实平台、安全与发布 job 全部 skipped。
+- 新提交 `b39637e5` 推送后，GitHub 在 Repository policy 和 CI gate 启动前拒绝运行：run 34082462799（`cosmos-arc/ditto run 34082462799`） 的 annotation 为 “recent account payments have failed or your spending limit needs to be increased”。这不是代码门结果；Windows、Trivy 与最终 cohort 仍等待 billing/spending limit 恢复后由新提交复跑。
+- 提交 `247690d7` 复试仍被同一外部条件拒绝：run 34088593605（`cosmos-arc/ditto run 34088593605`） 的 Repository policy 与 CI gate annotation 均为 GitHub billing/spending limit，其余真实平台、安全与发布 job 全部 skipped。
 - 复审后续修复：不支持的缺少原子 `O_NOFOLLOW` 平台直接 fail closed，POSIX-only import 检查移入固定解释器子进程避免 reload 污染，indexed artifact 复用同一 read flags；R3 fixture 验收改为固定 Node 运行 Vitest，CI setup 统一拥有 locked Bun/Python 安装并移除重复 raw install，补齐同机迁移前后 Bun 冷/热安装与 `web-type` 对比。本机复验：Ruff lint/format 通过，Python source/tests 类型 0 errors，artifact primitives/service 78 passed/1 Windows-only skipped，platform backend unit 108 passed/1 Windows-only skipped，R3 acceptance contract 15 passed，fixture suite 29 passed；当前未提交状态的 composite `task check` 通过，其中 fast 后端 15,452 passed/1 skipped、Web 覆盖率测试 1,757 passed，契约、架构、Harness 与 tooling 门均通过；Windows 平台单元已加入 artifact primitives/service 用例，真实 runner 证据仍受 billing 阻断。

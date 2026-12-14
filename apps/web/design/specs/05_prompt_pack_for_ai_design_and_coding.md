@@ -2,14 +2,14 @@
 
 > **更新**：2026-11-08
 > **状态**：当前任务输入模板；不表示 IA 或视觉方案已获批。
-> **产品上游**：[PRODUCT.md](../../PRODUCT.md)，承接[已确认日用范围](https://github.com/cosmos-arc/ditto/issues/729#issuecomment-6720456379)。
+> **产品上游**：[PRODUCT.md](../../PRODUCT.md)，承接已确认日用范围（`cosmos-arc/ditto#729`）。
 > **设计输入**：[IA 当前性说明](01_product_information_architecture.md)、[代表任务与蓝图边界](02_core_page_blueprints.md)、[DESIGN.md](../../DESIGN.md)及本批已签收方案。
 
 ## 当前使用原则
 
 Ditto 服务维护者本人盘后研究、次日计划与账户复盘，是本地优先的沪深股票与境内 ETF 工作台，不连接券商下单。本版包括 2014 年起至少十年的三类普通研究，完整 Manual 与独立 Paper；可视条件、因子组合及高级受控公式/规则是研究入口。自由 Python、ML、产品 Agent、MCP 新增能力后置。
 
-当前产品范围已定；[IA](https://github.com/cosmos-arc/ditto/issues/730)和[交互/视觉原型](https://github.com/cosmos-arc/ditto/issues/731)仍待维护者签收。五域、Graphite Studio、右栏、底部区和现有 shell 是候选与复用依据，不能因迁移成本或旧蓝图把布局锁死。探索可以提出更优结构；实施按本批获批方案执行，不把候选自动当授权。
+当前产品范围已定；IA（`cosmos-arc/ditto#730`）和交互/视觉原型（`cosmos-arc/ditto#731`）仍待维护者签收。五域、Graphite Studio、右栏、底部区和现有 shell 是候选与复用依据，不能因迁移成本或旧蓝图把布局锁死。探索可以提出更优结构；实施按本批获批方案执行，不把候选自动当授权。
 
 暂停产品 Agent 不妨碍使用开发 Agent 完成已授权设计与实现；不因此建设新 Agent 平台、增加固定角色或多轮评分流程。
 
