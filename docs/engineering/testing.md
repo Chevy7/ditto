@@ -235,7 +235,7 @@ Registry 配置测试通过近端 `conftest.py` 临时安装现有 keyring 包�
 用例（挂死/失控）——硬顶只杀真异常，0.5s 附近的边界人群由治理清单处置而非本地误杀。
 
 时长证据常驻：pytest addopts 自带 `--durations=10`；治理入口
-`task analyze-slow-tests`（覆盖全部测试根，已打 `slow`/`capacity` 标记的用例走慢车道不计入；
+`task analyze-slow-tests`（覆盖全部测试根，以 `-n auto` 并行采集，排除 `slow`/`capacity`/`sandbox_live`/`serial`/`snapshot` 标记用例；
 未打标的超标用例——含存量——使命令 exit 1，即待治理清单，按本节与 #321 流程处置）。pytest-timeout 全局 600s 兜底防挂死（pyproject `timeout`），
 合法慢测试靠标记进慢车道表达，不以调大全局超时掩盖；疑似挂死先单独复现并排查资源
 争用，不直接加超时或重试。

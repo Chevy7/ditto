@@ -786,11 +786,15 @@ def test_plan_scopes_web_checks_and_keeps_the_system_journey(
     assert step.command[-1] == "src/app.test.tsx"
     assert step.lane == "web-test"
     assert route_edit is not None
-    assert _labels(route_edit) == ["web checks"]
+    assert "web tests" in _labels(route_edit)
+    assert all("check-web" not in " ".join(s.command) for s in route_edit.steps)
+    assert all("routes:generate" not in " ".join(s.command) for s in route_edit.steps)
     assert unknown is not None
-    assert _labels(unknown) == ["web checks"]
+    assert "web tests" in _labels(unknown)
+    assert all("check-web" not in " ".join(s.command) for s in unknown.steps)
     assert outside is not None
-    assert _labels(outside) == ["web checks"]
+    assert "web tests" in _labels(outside)
+    assert all("check-web" not in " ".join(s.command) for s in outside.steps)
 
 
 def test_stale_route_tree_fails_closed_without_mutating_generated_file(
@@ -819,6 +823,15 @@ def test_stale_route_tree_fails_closed_without_mutating_generated_file(
     exit_code = run_affected(root, plan, dict(os.environ))
     assert exit_code != 0
     assert route_tree.read_text(encoding="utf-8") == original_content
+
+    # Deleting a route file updates routes/ directory mtime and must also fail closed.
+    fresh_mtime = route_file.stat().st_mtime + 10.0
+    os.utime(route_tree, (fresh_mtime, fresh_mtime))
+    os.utime(route_file.parent, (fresh_mtime - 5.0, fresh_mtime - 5.0))
+    assert runner_module._route_tree_needs_refresh(root) is False
+    route_file.unlink()
+    os.utime(route_file.parent, (fresh_mtime + 20.0, fresh_mtime + 20.0))
+    assert runner_module._route_tree_needs_refresh(root) is True
 
 
 def test_ladder_runs_steps_together_and_reports_each(

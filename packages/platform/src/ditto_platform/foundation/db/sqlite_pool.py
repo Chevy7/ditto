@@ -111,9 +111,15 @@ class SQLitePool:
                 # 连接已关闭，清理遗留引用并创建新连接
                 stale = self._local.conn
                 with self._all_connections_lock:
+                    before_len = len(self._all_connections)
                     self._all_connections = [
                         c for c in self._all_connections if c is not stale
                     ]
+                    removed = before_len - len(self._all_connections)
+                    if removed:
+                        self._connection_count = max(
+                            0, self._connection_count - removed
+                        )
                 need_new_conn = True
 
         if need_new_conn:

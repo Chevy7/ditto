@@ -27,7 +27,7 @@ _RESERVED_LOG_KEYS = frozenset(
 )
 
 
-def _format_exception_traceback(exc: Any) -> str:  # noqa: ANN401
+def _format_exception_traceback(exc: object) -> str:
     """Format a loguru RecordException into full multi-frame traceback text."""
     exc_type = getattr(exc, "type", None)
     exc_value = getattr(exc, "value", None)

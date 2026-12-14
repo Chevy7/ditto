@@ -1330,8 +1330,6 @@ def path_categories(path: str) -> set[str]:
         return {"root"}
     if category := _material_category(path):
         return {category}
-    if _is_harness(path):
-        return {"harness"}
 
     categories: set[str] = set()
     if path in CONTRACT_PROVIDER_PATHS or path.startswith(_CONTRACT_PREFIXES):

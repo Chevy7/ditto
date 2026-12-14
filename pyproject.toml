@@ -389,13 +389,16 @@ pythonpath = [
 
 filterwarnings = [
     "error",
-    # ResourceWarning / GC finalizers from pre-existing test fixtures and anyio TestClient streams
-    "ignore::ResourceWarning",
+    # Scoped ResourceWarning ignores for third-party anyio TestClient streams and pre-existing
+    # test fixtures that leave sqlite3.Connection handles to GC finalizers
+    "ignore:Unclosed <MemoryObject(Receive|Send)Stream:ResourceWarning:anyio\\.streams\\.memory",
+    "ignore:unclosed database in <sqlite3\\.Connection:ResourceWarning",
     # Third-party library deprecations and solver warnings (scoped to exact messages because
     # upstream libraries pass stacklevel > 1, reporting the calling module instead of their own)
     "ignore:Using `httpx` with `starlette\\.testclient` is deprecated; install `httpx2` instead\\.:starlette.exceptions.StarletteDeprecationWarning",
     "ignore:In Polars 2\\.0, the default behavior for `empty_as_null` will change to `False`\\.:DeprecationWarning",
     "ignore:Solution may be inaccurate\\. Try another solver:UserWarning",
+    # Needed by pytester.runpytest child sessions (test_prefect_mock_bracket.py) that do not load pyproject.toml
     "ignore:The configuration option \"asyncio_default_fixture_loop_scope\" is unset:pytest.PytestDeprecationWarning:pytest_asyncio\\..*",
     # Intentional legacy-migration warning emitted when older strategy specs omit required_datasets
     "ignore:Strategy .* missing required_datasets; using template migration default:UserWarning:ditto_application\\.strategy_spec_deserialization",

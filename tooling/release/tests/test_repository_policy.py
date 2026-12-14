@@ -913,15 +913,46 @@ _GITLEAKS_FINGERPRINT = re.compile(
 )
 
 
+def _git_clean_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     git_bin = shutil.which("git")
     assert git_bin is not None
     return subprocess.run(  # noqa: S603 - fixed git invocation over local repo
         [git_bin, *args],
         cwd=repo_root,
+        env=_git_clean_env(),
         capture_output=True,
         check=False,
     )
+
+
+def _validate_commit_fingerprint(
+    entry: str,
+    sha: str,
+    rel_path: str,
+    line_no: int,
+    *,
+    repo_root: Path,
+    reachable_commits: set[str],
+    blob_line_counts: dict[tuple[str, str], int | None],
+) -> str | None:
+    if sha not in reachable_commits:
+        return f"unreachable commit: {entry}"
+    cache_key = (sha, rel_path)
+    if cache_key not in blob_line_counts:
+        show_proc = _run_git(repo_root, "show", f"{sha}:{rel_path}")
+        blob_line_counts[cache_key] = (
+            len(show_proc.stdout.splitlines()) if show_proc.returncode == 0 else None
+        )
+    blob_lines = blob_line_counts[cache_key]
+    if blob_lines is None:
+        return f"missing path at commit: {entry}"
+    if not (1 <= line_no <= blob_lines):
+        return f"line {line_no} out of range (1..{blob_lines}) at commit: {entry}"
+    return None
 
 
 def _validate_gitleaksignore_entries(
@@ -931,21 +962,26 @@ def _validate_gitleaksignore_entries(
 
     Tree-level entries (``path:rule:line``) are always checked against the
     working tree. Commit-level entries (``sha:path:rule:line``) are checked
-    against full git history whenever the checkout is non-shallow.
+    against full git history whenever the checkout is non-shallow; non-zero
+    ``git rev-parse`` fails closed.
     """
     violations: list[str] = []
     if len(set(fingerprints)) != len(fingerprints):
         violations.append("duplicate fingerprint entry")
 
     shallow_proc = _run_git(repo_root, "rev-parse", "--is-shallow-repository")
+    if shallow_proc.returncode != 0:
+        violations.append("git rev-parse --is-shallow-repository failed")
+        return violations
     is_full_history = (
-        shallow_proc.returncode == 0
-        and shallow_proc.stdout.decode("utf-8", errors="replace").strip() == "false"
+        shallow_proc.stdout.decode("utf-8", errors="replace").strip() == "false"
     )
     reachable_commits: set[str] | None = None
     if is_full_history:
         rev_proc = _run_git(repo_root, "rev-list", "--all")
-        assert rev_proc.returncode == 0
+        if rev_proc.returncode != 0:
+            violations.append("git rev-list --all failed")
+            return violations
         reachable_commits = set(
             rev_proc.stdout.decode("utf-8", errors="replace").splitlines()
         )
@@ -963,33 +999,24 @@ def _validate_gitleaksignore_entries(
             target = repo_root / rel_path
             if not target.is_file():
                 violations.append(f"missing tree file: {entry}")
-                continue
-            line_count = len(target.read_bytes().splitlines())
-            if not (1 <= line_no <= line_count):
+            elif not (
+                1 <= line_no <= (line_count := len(target.read_bytes().splitlines()))
+            ):
                 violations.append(
                     f"line {line_no} out of range (1..{line_count}) in tree: {entry}"
                 )
-            continue
-        if reachable_commits is None:
-            continue
-        if sha not in reachable_commits:
-            violations.append(f"unreachable commit: {entry}")
-            continue
-        cache_key = (sha, rel_path)
-        if cache_key not in blob_line_counts:
-            show_proc = _run_git(repo_root, "show", f"{sha}:{rel_path}")
-            blob_line_counts[cache_key] = (
-                len(show_proc.stdout.splitlines())
-                if show_proc.returncode == 0
-                else None
+        elif reachable_commits is not None:
+            err = _validate_commit_fingerprint(
+                entry,
+                sha,
+                rel_path,
+                line_no,
+                repo_root=repo_root,
+                reachable_commits=reachable_commits,
+                blob_line_counts=blob_line_counts,
             )
-        blob_lines = blob_line_counts[cache_key]
-        if blob_lines is None:
-            violations.append(f"missing path at commit: {entry}")
-        elif not (1 <= line_no <= blob_lines):
-            violations.append(
-                f"line {line_no} out of range (1..{blob_lines}) at commit: {entry}"
-            )
+            if err is not None:
+                violations.append(err)
     return violations
 
 
@@ -1107,14 +1134,16 @@ def test_gitleaks_scan_is_single_version_and_digest_pinned() -> None:
     assert "${BASE_SHA}..${HEAD_SHA}" in scan_run
     assert "--all" in scan_run
     assert "--max-parents=0" in scan_run
+    assert len(gitleaks_steps) >= 3
+    liveness_step = gitleaks_steps[2]
+    assert ".gitleaksignore" in liveness_step["run"]
+    assert "rev-list" in liveness_step["run"]
 
 
 def _git_out(cwd: Path, *args: str) -> str:
-    git_bin = shutil.which("git")
-    assert git_bin is not None
-    return subprocess.check_output(  # noqa: S603 - fixed git command in temp repo
-        [git_bin, *args], cwd=cwd, text=True
-    ).strip()
+    proc = _run_git(cwd, *args)
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    return proc.stdout.decode("utf-8", errors="replace").strip()
 
 
 def _run_gitleaks_prep(

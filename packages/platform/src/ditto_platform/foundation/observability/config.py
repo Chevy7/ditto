@@ -41,7 +41,6 @@ class ObservabilityConfig(BaseModel):
     service_name: str = "ditto"
     environment: Environment = Environment.DEVELOPMENT
     log_dir: str = "logs"
-    metrics_export_interval_ms: int = 15000
 
     # 可选覆盖项（None 表示使用环境默认值）
     log_level: str | None = None

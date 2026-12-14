@@ -44,7 +44,6 @@ TRACING_EXPORTER=none
 TRACING_SAMPLE_RATE=1
 METRICS_ENABLED=false
 METRICS_EXPORTER=none
-VM_ENDPOINT=http://127.0.0.1:9/disabled
 """
 _FULL_GIT_SHA_LENGTH = 40
 # Two cores per lane: one for the fixture API and one for Chromium and Vite.

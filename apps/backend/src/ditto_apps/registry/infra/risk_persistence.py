@@ -139,6 +139,11 @@ class SQLiteRiskPersistence:
     ) -> None:
         """Append a snapshot when the previously persisted sequence matches."""
         with self._borrow_connection() as connection:
+            if connection.in_transaction:
+                raise RuntimeError(
+                    "cannot start CAS transaction while connection already has "
+                    "an active transaction"
+                )
             try:
                 connection.execute("BEGIN IMMEDIATE")
                 current = connection.execute(
@@ -182,7 +187,8 @@ class SQLiteRiskPersistence:
                     ) from exc
                 connection.commit()
             except Exception:
-                connection.rollback()
+                if connection.in_transaction:
+                    connection.rollback()
                 raise
 
     def load_latest_snapshot(
