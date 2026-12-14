@@ -54,6 +54,11 @@ describe("frontend regex gates", () => {
 			"src/features/s/s3.ts": "export type Leaked = import(\"@/api/generated/schema\")[\"paths\"];\n",
 			"src/features/s/s4.ts": "export type Leaked = import(\"@/api/generated/schema\");\n",
 			"src/features/s/s5.ts": "export type Leaked = typeof import(\"@/api/transport\");\n",
+			"src/features/s/s6.ts": "export type Leaked = (import(\"@/api/generated/schema\"))[\"paths\"];\n",
+			"src/features/s/s7.ts": "export type Leaked = keyof import(\"@/api/generated/schema\");\n",
+			"src/features/s/s8.ts": "export type Leaked<T> = Record<string, import(\"@/api/generated/schema\", { with: { \"resolution-mode\": \"import\" } }).paths> & T;\n",
+			"src/features/s/s9.ts": "export type Leaked = typeof/* */import(\"@/api/generated/schema\").paths;\n",
+			"src/features/s/s10.tsx": "export const V = () => <div />;\nexport type Leaked = [import(\"@/api/generated/schema\")];\n",
 		});
 		const errors = await runFrontendGates(root);
 		expect(errors.some((error) => error.includes("a.ts") && error.includes("suppression"))).toBe(true);
@@ -93,7 +98,7 @@ describe("frontend regex gates", () => {
 		expect(errors.some((error) => error.includes("r.ts") && error.includes("qualified network global"))).toBe(
 			true,
 		);
-		for (const file of ["s1.ts", "s2.ts", "s3.ts", "s4.ts", "s5.ts"]) {
+		for (const file of ["s1.ts", "s2.ts", "s3.ts", "s4.ts", "s5.ts", "s6.ts", "s7.ts", "s8.ts", "s9.ts", "s10.tsx"]) {
 			expect(errors.some((error) => error.includes(file) && error.includes("inline import() type"))).toBe(true);
 		}
 	});
@@ -109,7 +114,7 @@ describe("frontend regex gates", () => {
 			"src/lib/m/m.ts": "export const c = globalThis[\"crypto\"];\n",
 			"src/lib/q/q.ts": "// window.fetch is restricted to src/api\n// navigator.sendBeacon belongs to transport\n/* globalThis[\"WebSocket\"] docs */\n// import(\"@/api/generated/schema\").paths\nexport const fine = 1;\n",
 			"src/features/lazy/lazy.tsx":
-				"export const load = () => import(\"@/components/data/treemap\").then((m) => m.default);\nexport async function boot() { return await import(\"@/mocks/browser\"); }\n",
+				"export const load = () => import(\"@/components/data/treemap\").then((m) => m.default);\nexport const loaders = { chart: import(\"@/components/data/treemap\").then((m) => m.default) };\nexport const pick = (ok: boolean, fallback: unknown) => (ok ? fallback : import(\"@/components/data/treemap\"));\nexport const gated = (ok: boolean, cached: unknown) => (ok && import(\"@/components/data/treemap\")) || cached || import(\"@/components/data/treemap\");\nexport async function boot() { return await import(\"@/mocks/browser\"); }\n",
 		});
 		expect(await runFrontendGates(root)).toEqual([]);
 	});
