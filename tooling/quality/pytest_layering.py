@@ -121,6 +121,25 @@ def layer_markers_for(path: Path, root: Path) -> tuple[str, ...]:
     return _DEFAULT_LAYER
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """
+    Disable tach's bundled pytest11 plugin on every entry.
+
+    Ditto owns impact scope in ``tooling/agent_harness/impact_scope.py``.
+    ``tach 0.35.3`` auto-registers a pytest11 plugin that rewrites
+    ``ExitCode.NO_TESTS_COLLECTED`` (5) to ``0`` even when ``--tach`` is not
+    passed, breaking empty ``-o addopts=`` shard/capacity runs. Unregistering
+    it here (in addition to ``-p no:tach`` in ``pyproject.toml``) closes every
+    ``-o addopts=`` entry from one authoritative place.
+    """
+    pm = config.pluginmanager
+    tach_plugin = pm.get_plugin("tach")
+    if tach_plugin is not None:
+        pm.unregister(tach_plugin, name="tach")
+        pm.set_blocked("tach")
+
+
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:

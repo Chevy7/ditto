@@ -1,14 +1,23 @@
 """
 Bidirectional package metadata and cross-package re-export hygiene checks.
 
-Enforces package-boundary hygiene that `tach check` does not cover natively:
+Empirical ``tach check-external`` evaluation (Batch 5B-2 / local-180 §3.2):
+    ``tach 0.35.3 check-external`` was benchmarked against this 12-package
+    monorepo and cannot replace these checks without gate regressions:
+    (1) it fails on ``try: import keyring except ImportError:`` optional guards
+        (``apps/backend/src/ditto_apps/registry/infra/config.py:148``);
+    (2) it does not check unused declared external dependencies bidirectionally;
+    (3) it does not map ``opentelemetry.{,sdk,exporter.otlp.proto.http}``
+        namespace subpackages or exclude ``testing.py`` helpers; and
+    (4) it does not check internal ``ditto-*`` metadata sync or cross-package
+        re-export shims.
+
+Enforces those exact boundaries in a single AST pass per file:
 1. Cross-package public re-export detection (``__all__``, pure shim modules,
    and strict private-import leaf scopes) plus stale exception detection.
 2. Internal ``ditto-*`` ``pyproject.toml`` dependency synchronization.
 3. Bidirectional external runtime dependency verification across all 12
-   workspace packages (with ``try/except ImportError`` optional-import guards,
-   ``opentelemetry.*`` namespace distribution mapping, and ``testing.py``
-   exclusion).
+   workspace packages.
 
 Usage:
     python -m tooling.quality.package_hygiene
@@ -240,13 +249,12 @@ def _cross_package_imports(
     return imports
 
 
-def _find_cross_package_exports_in_tree(
-    path: Path,
-    root: Path,
+def _exported_cross_imports_in_tree(
+    rel_path: str,
     tree: ast.Module,
     owner_package: str,
-) -> list[CrossPackageExport]:
-    rel_path = path.relative_to(root).as_posix()
+) -> list[tuple[str, str, str]]:
+    """Return ``(exported_name, imported_from, source_package)`` re-exported by tree."""
     exported_names = _collect_literal_all_names(tree)
     cross_imports = _cross_package_imports(tree, owner_package)
     if not cross_imports:
@@ -254,27 +262,34 @@ def _find_cross_package_exports_in_tree(
     if not exported_names and _is_pure_import_export_shim(tree):
         exported_names = {name for name, _, _ in cross_imports}
     strict_private_imports = rel_path.startswith(STRICT_PRIVATE_CROSS_IMPORT_PREFIXES)
+    return [
+        (exported_name, imported_from, source_package)
+        for exported_name, imported_from, source_package in cross_imports
+        if exported_name in exported_names
+        or (strict_private_imports and not exported_name.startswith("_"))
+    ]
 
-    exports: list[CrossPackageExport] = []
-    for exported_name, imported_from, source_package in cross_imports:
-        is_explicit_export = exported_name in exported_names
-        is_public_strict_import = (
-            strict_private_imports and not exported_name.startswith("_")
+
+def _find_cross_package_exports_in_tree(
+    path: Path,
+    root: Path,
+    tree: ast.Module,
+    owner_package: str,
+) -> list[CrossPackageExport]:
+    rel_path = path.relative_to(root).as_posix()
+    return [
+        CrossPackageExport(
+            path=rel_path,
+            exported_name=exported_name,
+            imported_from=imported_from,
+            owner_package=owner_package,
+            source_package=source_package,
         )
-        if not is_explicit_export and not is_public_strict_import:
-            continue
-        if (rel_path, exported_name, imported_from) in ALLOWED_CROSS_PACKAGE_EXPORTS:
-            continue
-        exports.append(
-            CrossPackageExport(
-                path=rel_path,
-                exported_name=exported_name,
-                imported_from=imported_from,
-                owner_package=owner_package,
-                source_package=source_package,
-            )
+        for exported_name, imported_from, source_package in (
+            _exported_cross_imports_in_tree(rel_path, tree, owner_package)
         )
-    return exports
+        if (rel_path, exported_name, imported_from) not in ALLOWED_CROSS_PACKAGE_EXPORTS
+    ]
 
 
 def _format_cross_package_exports(exports: list[CrossPackageExport]) -> list[str]:
@@ -306,7 +321,8 @@ def find_cross_package_exports(root: Path = ROOT) -> list[CrossPackageExport]:
         if not src_dir.is_dir():
             continue
         for path in sorted(src_dir.rglob("*.py")):
-            if "__pycache__" in path.parts or "tests" in path.parts:
+            rel_parts = path.relative_to(src_dir).parts
+            if "__pycache__" in rel_parts or "tests" in rel_parts:
                 continue
             owner_package = _owner_package_for_source(path, root)
             if owner_package is None:
@@ -352,18 +368,13 @@ def check_stale_cross_package_exports(root: Path = ROOT) -> list[str]:
             )
             continue
         tree = ast.parse(file_path.read_text(encoding="utf-8"))
-        exported = _collect_literal_all_names(tree)
-        cross = {
-            (name, mod) for name, mod, _ in _cross_package_imports(tree, owner_package)
+        active = {
+            (name, mod)
+            for name, mod, _ in _exported_cross_imports_in_tree(
+                rel_path, tree, owner_package
+            )
         }
-        if not exported and _is_pure_import_export_shim(tree):
-            exported = {name for name, _ in cross}
-        strict_private = rel_path.startswith(STRICT_PRIVATE_CROSS_IMPORT_PREFIXES)
-        still_used = (exported_name, imported_from) in cross and (
-            exported_name in exported
-            or (strict_private and not exported_name.startswith("_"))
-        )
-        if not still_used:
+        if (exported_name, imported_from) not in active:
             errors.append(
                 "ALLOWED_CROSS_PACKAGE_EXPORTS: idle exception "
                 + f"({rel_path!r}, {exported_name!r}, {imported_from!r})"
@@ -376,15 +387,16 @@ def _normalize_dep_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _declared_dependency_names(pyproject: Path) -> set[str]:
-    """Read normalized project dependency names from pyproject.toml."""
+def _read_pyproject_dependencies(pyproject: Path) -> tuple[set[str], set[str]]:
+    """Return ``(raw_deps, normalized_dep_names)`` from ``project.dependencies``."""
     data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-    declared: set[str] = set()
-    for dependency in data.get("project", {}).get("dependencies", []):
-        match = _DEP_NAME_RE.match(str(dependency))
-        if match:
-            declared.add(_normalize_dep_name(match.group(1)))
-    return declared
+    raw_deps = {str(dep) for dep in data.get("project", {}).get("dependencies", [])}
+    normalized = {
+        _normalize_dep_name(match.group(1))
+        for dep in raw_deps
+        if (match := _DEP_NAME_RE.match(dep))
+    }
+    return raw_deps, normalized
 
 
 def _package_local_top_level_modules(src_dir: Path) -> set[str]:
@@ -538,11 +550,12 @@ def _external_imports_in_file(
     return all_used if include_optional else required
 
 
-def _is_external_runtime_import_source(path: Path) -> bool:
-    """Return whether a source file should contribute runtime dependencies."""
+def _is_external_runtime_import_source(path: Path, src_dir: Path) -> bool:
+    """Return whether a source file under ``src_dir`` contributes runtime deps."""
+    rel_parts = path.relative_to(src_dir).parts
     return (
-        "__pycache__" not in path.parts
-        and "tests" not in path.parts
+        "__pycache__" not in rel_parts
+        and "tests" not in rel_parts
         and (path.name != "testing.py")
     )
 
@@ -553,7 +566,7 @@ def _scan_external_pkg_imports_pair(src_dir: Path) -> tuple[set[str], set[str]]:
     required: set[str] = set()
     all_used: set[str] = set()
     for py_file in sorted(src_dir.rglob("*.py")):
-        if not _is_external_runtime_import_source(py_file):
+        if not _is_external_runtime_import_source(py_file, src_dir):
             continue
         file_req, file_all = _external_imports_pair_in_file(py_file, local_modules)
         required.update(file_req)
@@ -582,7 +595,7 @@ def _scan_pkg_imports(src_dir: Path, pkg_name: str) -> set[str]:
         collect_external=False,
     )
     for py_file in src_dir.rglob("*.py"):
-        if "__pycache__" in py_file.parts:
+        if "__pycache__" in py_file.relative_to(src_dir).parts:
             continue
         tree = _parse_python_file(py_file)
         if tree is not None:
@@ -651,11 +664,10 @@ def check_package_metadata(root: Path = ROOT) -> list[str]:
         src_dir = pkg_dir / "src"
         if not pyproject.exists() or not src_dir.is_dir():
             continue
-        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-        declared = set(data.get("project", {}).get("dependencies", []))
+        raw_declared, _ = _read_pyproject_dependencies(pyproject)
         errors.extend(
             _check_pkg_internal_errors(
-                pyproject, root, _scan_pkg_imports(src_dir, pkg_name), declared
+                pyproject, root, _scan_pkg_imports(src_dir, pkg_name), raw_declared
             )
         )
     return errors
@@ -670,13 +682,14 @@ def check_external_package_metadata(root: Path = ROOT) -> list[str]:
         if not pyproject.exists() or not src_dir.is_dir():
             continue
         required, raw_all_imported = _scan_external_pkg_imports_pair(src_dir)
+        _, normalized_declared = _read_pyproject_dependencies(pyproject)
         errors.extend(
             _check_pkg_external_errors(
                 pyproject,
                 root,
                 required,
                 raw_all_imported,
-                _declared_dependency_names(pyproject),
+                normalized_declared,
             )
         )
     return errors
@@ -700,13 +713,13 @@ def _run_all_checks_single_pass(
         ext_all: set[str] = set()
 
         for path in sorted(src_dir.rglob("*.py")):
-            if "__pycache__" in path.parts:
+            rel_parts = path.relative_to(src_dir).parts
+            if "__pycache__" in rel_parts:
                 continue
             tree = _parse_python_file(path)
             if tree is None:
                 continue
-            in_tests = "tests" in path.parts
-            if not in_tests:
+            if "tests" not in rel_parts:
                 owner = _owner_package_for_source(path, root)
                 if owner is not None:
                     cross_exports.extend(
@@ -718,21 +731,15 @@ def _run_all_checks_single_pass(
                 internal=internal_set,
                 ext_required=ext_req,
                 ext_all=ext_all,
-                collect_external=_is_external_runtime_import_source(path),
+                collect_external=_is_external_runtime_import_source(path, src_dir),
             )
             _collect_stmt_imports(tree.body, buckets)
 
         pyproject = pkg_dir / "pyproject.toml"
         if pyproject.exists():
-            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-            raw_deps = [str(d) for d in data.get("project", {}).get("dependencies", [])]
-            norm_deps = {
-                _normalize_dep_name(m.group(1))
-                for d in raw_deps
-                if (m := _DEP_NAME_RE.match(d))
-            }
+            raw_deps, norm_deps = _read_pyproject_dependencies(pyproject)
             internal_errors.extend(
-                _check_pkg_internal_errors(pyproject, root, internal_set, set(raw_deps))
+                _check_pkg_internal_errors(pyproject, root, internal_set, raw_deps)
             )
             external_errors.extend(
                 _check_pkg_external_errors(pyproject, root, ext_req, ext_all, norm_deps)

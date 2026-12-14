@@ -80,3 +80,29 @@ def test_wrapper_isolates_keyring_before_collection_and_in_workers(
         check=False,
     )
     assert result.returncode == 23, result.stderr
+
+
+def test_tach_pytest_plugin_stays_disabled_even_under_empty_addopts() -> None:
+    """``-o addopts=`` runners must still exit 5 on zero matched tests, not 0."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-o",
+            "addopts=",
+            "--import-mode=importlib",
+            "-n",
+            "0",
+            "-q",
+            "-m",
+            "capacity",
+            "packages/kernel/tests/unit/test_identity.py",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 5, result.stdout + result.stderr
+    assert "[Tach]" not in result.stdout + result.stderr

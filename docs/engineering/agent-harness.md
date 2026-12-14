@@ -17,7 +17,7 @@ tooling/agent_harness/       验证、hooks 和测试
 .zcode/config.json           ZCode 薄适配（hooks 嵌套于 hooks.events，且需 enabled: true）
 ```
 
-`.importlinter` 是依赖边界机器事实源。Task tasks、Ruff、basedpyright、pytest 和 CI 执行质量规则；Markdown 只保留路由、风险和不变量。
+`tach.toml` 是依赖边界机器事实源（由 `tooling/quality/tach_check.py` 与 `tooling/quality/package_hygiene.py` 协同执行）。Task tasks、Ruff、basedpyright、pytest 和 CI 执行质量规则；Markdown 只保留路由、风险和不变量。
 
 ## Skills
 
@@ -86,9 +86,9 @@ task check-changed
   带 `pit` 标记的选中文件另跑快车道之外的 PIT 用例（`-n0`）；`tooling/` 下的选中测试不在
   pytest 默认收集范围内，另走一条串行、不限时的工具链车道（用例范围等于快车道加 PIT 两条车道
   会选的集合，一个用例都没选中时是合法结果）。静态检查：整仓 lint/format
-  与架构味道，改动模块及其全部导入方的类型检查（测试侧含 `conftest.py`、测试辅助模块与
+  与架构味道及包卫生检查（`arch-smells` + `package-hygiene`），改动模块及其全部导入方的类型检查（测试侧含 `conftest.py`、测试辅助模块与
   `tests/system/fixtures/*.py`，源文件超过 80 个退回 `type-all`），生产模块的
-  import 语句有变化时加 `lint-imports`。静态检查与 PIT、工具链两条不限时车道同时开始，快车道与
+  import 语句或 `# tach-ignore` 指令有变化时加 `tach-check`。静态检查与 PIT、工具链两条不限时车道同时开始，快车道与
   Web 相关单测在静态检查
   结束后开始（避免争用触发超时硬顶与 `routeTree.gen.ts` 竞态），与仍在跑的不限时车道并存；结尾汇总各步
   耗时。执行完整性：选中的测试路径一个用例都没执行时点名报告（慢、串行与端到端用例留给

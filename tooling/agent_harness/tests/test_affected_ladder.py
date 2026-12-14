@@ -635,6 +635,20 @@ def test_plan_adds_import_contracts_when_an_import_statement_changed(
     assert "import contracts" in _labels(plan)
 
 
+def test_plan_adds_import_contracts_when_tach_ignore_comment_changed(
+    tmp_path: Path,
+) -> None:
+    root = _workspace(tmp_path)
+    _commit(root)
+    existing = (root / _SERVICE).read_text(encoding="utf-8")
+    (root / _SERVICE).write_text(f"# tach-ignore\n{existing}", encoding="utf-8")
+
+    plan = affected_plan("backend", [_SERVICE], root=root, base="HEAD")
+
+    assert plan is not None
+    assert "import contracts" in _labels(plan)
+
+
 def test_plan_keeps_the_full_gate_for_what_it_cannot_scope(tmp_path: Path) -> None:
     root = _workspace(
         tmp_path,

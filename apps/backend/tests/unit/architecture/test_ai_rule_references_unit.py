@@ -79,6 +79,16 @@ def test_tach_toml_replaces_importlinter_with_strict_global_invariants() -> None
         for iface in interfaces
     ), "Global cross-package _private interface guard must be configured"
 
+    # Every explicit non-regex module in [[interfaces]] must exist in [[modules]]
+    _, direct, _ = _load_tach_graph()
+    for iface in interfaces:
+        for field in ("from", "visibility"):
+            for entry in iface.get(field) or []:
+                if entry != ".*":
+                    assert entry in direct, (
+                        f"Dead interface module {entry!r} in {field}"
+                    )
+
     # Acyclic across all declared modules
     cycles = [mod for mod, reach in reachable.items() if mod in reach]
     assert cycles == []
@@ -108,14 +118,14 @@ def test_tach_toml_closes_foundation_and_backtest_transitive_bridges() -> None:
         non_plat = {t for t in reachable[mod] if not _matches(t, "ditto_platform")}
         assert non_plat <= {"ditto_kernel.exceptions"}, (mod, non_plat)
 
-    # Bridge #2: backtest has ZERO transitive reach to forbidden layers/gateways
+    # Bridge #2: backtest has ZERO transitive reach to forbidden layers/broker
     bt_forbidden = (
         "ditto_platform",
         "ditto_analysis",
         "ditto_features",
         "ditto_apps",
         "ditto_application",
-        "ditto_execution.broker.gateways",
+        "ditto_execution.broker",
     )
     for mod in (m for m in direct if _matches(m, "ditto_backtest")):
         leaked = [
@@ -158,7 +168,9 @@ def test_tach_toml_enforces_parallel_planes_and_application_boundaries() -> None
     for mod in (m for m in direct if _matches(m, "ditto_strategy.storage")):
         assert not any(_matches(t, "ditto_execution") for t in reachable[mod]), mod
 
-    # Application boundaries: no apps, no platform config, no concrete data sources
+    # Application boundaries: no apps, no direct platform config, no concrete sources
+    # (ditto_platform.foundation.__init__ is a pre-existing barrel; direct[mod] guards
+    # against any direct application import of foundation.config.)
     for mod in (m for m in direct if _matches(m, "ditto_application")):
         assert not any(_matches(t, "ditto_apps") for t in reachable[mod]), mod
         assert not any(

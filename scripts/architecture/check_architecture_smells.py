@@ -48,11 +48,9 @@ def _parse_ast(source: str) -> ast.Module | None:
 
 def _iter_repo_pkg_dirs(root: Path = ROOT) -> list[tuple[Path, str]]:
     pkgs_root, backend = root / "packages", root / "apps" / "backend"
-    pkgs = (
-        [(d, d.name) for d in sorted(pkgs_root.iterdir()) if d.is_dir()]
-        if pkgs_root.is_dir()
-        else []
-    )
+    pkgs: list[tuple[Path, str]] = []
+    if pkgs_root.is_dir():
+        pkgs = [(d, d.name) for d in sorted(pkgs_root.iterdir()) if d.is_dir()]
     return [*pkgs, (backend, "apps")] if backend.is_dir() else pkgs
 
 
@@ -114,11 +112,8 @@ def check_execution_sqlite_legacy_not_extension_point(rel_path: str) -> list[str
     """Check execution sqlite legacy storage does not grow permanent modules."""
     if not rel_path.startswith(EXECUTION_SQLITE_LEGACY_STORAGE_PREFIX):
         return []
-    msg = (
-        f"{rel_path}: execution sqlite legacy storage is not a permanent "
-        + "extension point; use ditto_execution.storage.sqlite.account_journal"
-    )
-    return [msg]
+    tail = "extension point; use ditto_execution.storage.sqlite.account_journal"
+    return [f"{rel_path}: execution sqlite legacy storage is not a permanent {tail}"]
 
 
 def is_application_provider_module_path(rel_path: str) -> bool:
@@ -132,30 +127,32 @@ def is_application_provider_module_path(rel_path: str) -> bool:
 
 
 def _os_env_names(tree: ast.AST) -> tuple[set[str], set[str], set[str]]:
-    os_n, env_n, get_n = set[str](), set[str](), set[str]()
+    os_names: set[str] = set()
+    env_names: set[str] = set()
+    getenv_names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            os_n.update(a.asname or a.name for a in node.names if a.name == "os")
+            os_names.update(a.asname or a.name for a in node.names if a.name == "os")
         elif isinstance(node, ast.ImportFrom) and node.module == "os":
-            for a in node.names:
-                if a.name == "environ":
-                    env_n.add(a.asname or a.name)
-                elif a.name == "getenv":
-                    get_n.add(a.asname or a.name)
-    return os_n, env_n, get_n
+            for alias in node.names:
+                if alias.name == "environ":
+                    env_names.add(alias.asname or alias.name)
+                elif alias.name == "getenv":
+                    getenv_names.add(alias.asname or alias.name)
+    return os_names, env_names, getenv_names
 
 
-def _env_expr(node: ast.AST, os_n: set[str], env_n: set[str]) -> str | None:
+def _env_expr(node: ast.AST, os_names: set[str], env_names: set[str]) -> str | None:
     if (
         isinstance(node, ast.Attribute)
         and node.attr == "environ"
-        and getattr(node.value, "id", None) in os_n
+        and getattr(node.value, "id", None) in os_names
     ):
         return "os.environ"
     if (
         isinstance(node, ast.Name)
         and isinstance(node.ctx, ast.Load)
-        and node.id in env_n
+        and node.id in env_names
     ):
         return "environ"
     return None
@@ -166,19 +163,19 @@ def _env_read_kind(
     names: tuple[set[str], set[str], set[str]],
     parents: dict[ast.AST, ast.AST],
 ) -> str | None:
-    os_n, env_n, get_n = names
+    os_names, env_names, getenv_names = names
     kind: str | None = None
     if isinstance(node, ast.Subscript):
-        kind = _env_expr(node.value, os_n, env_n)
+        kind = _env_expr(node.value, os_names, env_names)
     elif isinstance(node, ast.Call):
         fn = node.func
-        if isinstance(fn, ast.Name) and fn.id in get_n:
+        if isinstance(fn, ast.Name) and fn.id in getenv_names:
             kind = "getenv"
         elif isinstance(fn, ast.Attribute):
-            base = _env_expr(fn.value, os_n, env_n)
+            base = _env_expr(fn.value, os_names, env_names)
             if fn.attr == "get" and base:
                 kind = f"{base}.get"
-            elif fn.attr == "getenv" and getattr(fn.value, "id", None) in os_n:
+            elif fn.attr == "getenv" and getattr(fn.value, "id", None) in os_names:
                 kind = "os.getenv"
             else:
                 kind = base
@@ -187,7 +184,7 @@ def _env_read_kind(
         if not (
             isinstance(parent, ast.Subscript | ast.Attribute) and parent.value is node
         ):
-            kind = _env_expr(node, os_n, env_n)
+            kind = _env_expr(node, os_names, env_names)
     return kind
 
 
@@ -257,17 +254,17 @@ def check_runtime_package_versions_removed(root: Path = ROOT) -> list[str]:
 def _check_per_file() -> list[str]:
     errors: list[str] = []
     for path in iter_source_files():
-        if any(part in path.parts for part in ("__pycache__", ".pixi", ".venv")):
+        if any(p in path.parts for p in ("__pycache__", ".pixi", ".venv")):
             continue
         try:
-            source = path.read_text(encoding="utf-8")
+            src = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
         rel = str(path.relative_to(ROOT))
-        errors.extend(check_execution_no_simulation_ownership(source, rel))
+        errors.extend(check_execution_no_simulation_ownership(src, rel))
         errors.extend(check_execution_sqlite_legacy_not_extension_point(rel))
-        errors.extend(check_application_provider_no_environment_reads(source, rel))
-        errors.extend(check_process_provider_wiring_only(source, rel))
+        errors.extend(check_application_provider_no_environment_reads(src, rel))
+        errors.extend(check_process_provider_wiring_only(src, rel))
     return errors
 
 
@@ -276,14 +273,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Architecture smell checks for Ditto")
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose output")
     verbose = parser.parse_args().verbose
-    errors: list[str] = []
-    for found, ok_msg in (
+    checks = (
         (check_missing_init_py(), "[OK] All package directories have __init__.py"),
         (check_missing_dunder_all(ROOT), "[OK] All src __init__.py declare __all__"),
         (_check_per_file(), "[OK] Per-file semantic checks passed"),
         (check_runtime_package_versions_removed(ROOT), "[OK] No runtime __version__"),
-    ):
-        errors.extend(found) if found else (print(ok_msg) if verbose else None)
+    )
+    errors = [err for found, _ in checks for err in found]
+    if verbose:
+        for found, ok_msg in checks:
+            if not found:
+                print(ok_msg)
     if errors:
         print("\nArchitecture smell check failed:\n")
         print("\n".join(f"  {e}" for e in errors))
