@@ -5,7 +5,7 @@ Ditto 的 React 单页应用。它是根 monorepo 的 Bun workspace，由根 uv 
 
 ## 技术边界
 
-- React 19、TypeScript 6、Vite 8、Tailwind CSS v4。
+- React 19、TypeScript 7、Vite 8、Tailwind CSS v4。
 - TanStack Router/Query、Zustand、Vitest、Playwright、Biome。
 - `openapi-fetch` 绑定 `src/api/generated/schema.d.ts` 中的 `paths`，并用同一快照生成的
   `src/api/generated/operation-contracts.ts` 在运行时核验 operation 状态码和响应媒体类型；feature adapter

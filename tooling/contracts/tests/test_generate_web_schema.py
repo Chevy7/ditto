@@ -589,3 +589,66 @@ def test_runtime_contracts_reject_cyclic_path_item_refs(tmp_path: Path) -> None:
         generate_web_schema.generate_operation_contracts_bytes(
             snapshot_path=snapshot,
         )
+
+
+def test_local_generator_bridges_openapi_typescript_with_ts6_compat_loader(
+    tmp_path: Path,
+) -> None:
+    snapshot = tmp_path / "v1.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "openapi": "3.1.0",
+                "info": {"title": "Compat Bridge Probe", "version": "1.0.0"},
+                "paths": {
+                    "/api/v1/health": {
+                        "get": {
+                            "responses": {
+                                "200": {
+                                    "description": "ok",
+                                    "content": {
+                                        "application/json": {
+                                            "schema": {
+                                                "type": "object",
+                                                "required": ["status"],
+                                                "properties": {
+                                                    "status": {"type": "string"}
+                                                },
+                                            }
+                                        }
+                                    },
+                                }
+                            }
+                        }
+                    }
+                },
+            },
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+
+    version, generator = generate_web_schema.local_generator()
+    candidate = generate_web_schema.generate_candidate_bytes(
+        snapshot_path=snapshot,
+        generator_version=version,
+        run_generator=generator,
+    ).decode("utf-8")
+
+    assert version == generate_web_schema.EXPECTED_GENERATOR_VERSION
+    assert '"/api/v1/health"' in candidate
+    assert "status: string;" in candidate
+
+
+def test_local_generator_fails_closed_when_ts6_compat_bridge_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        generate_web_schema,
+        "_TS6_COMPAT_ENTRY",
+        tmp_path / "missing-typescript6.js",
+    )
+
+    with pytest.raises(generate_web_schema.CodegenError, match="typescript6"):
+        generate_web_schema.local_generator()

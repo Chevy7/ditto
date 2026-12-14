@@ -12,13 +12,6 @@
       "version": "0.35.3",
       "binary": "tach",
       "runner": "uvx"
-    },
-    "tsgo": {
-      "package": "typescript",
-      "version": "7.0.2",
-      "binary": "tsc",
-      "runner": "bun_isolated",
-      "registry": "https://registry.npmjs.org"
     }
   }
 }

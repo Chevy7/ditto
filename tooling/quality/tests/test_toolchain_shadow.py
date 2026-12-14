@@ -12,7 +12,6 @@ import yaml
 from tooling.quality.shadow import cli
 from tooling.quality.shadow.common import (
     REPO_ROOT,
-    Diagnostic,
     TrackReport,
     diff_diagnostics,
     is_exact_pin_version,
@@ -24,7 +23,6 @@ from tooling.quality.shadow.tach_shadow import (
     audit_transitive_contracts,
     parse_tach_json,
 )
-from tooling.quality.shadow.tsgo_shadow import parse_tsc_output
 from tooling.quality.shadow.ty_shadow import (
     TY_SHADOW_CONFIG,
     load_test_roots,
@@ -45,7 +43,7 @@ def _workspace_src_roots() -> set[str]:
 
 def test_pins_manifest_has_exact_non_floating_versions() -> None:
     pins = load_pins()
-    assert set(pins) == {"ty", "tach", "tsgo"}
+    assert set(pins) == {"ty", "tach"}
     for name, pin in pins.items():
         assert is_exact_pin_version(pin.version), f"{name}: {pin.version}"
         for bad_prefix in ("^", "~", ">=", "<=", "*"):
@@ -190,31 +188,7 @@ def test_diagnostic_parsers_and_multiset_parity_diff() -> None:
     assert tool_err.status == "tool_error"
 
 
-def test_parse_tsc_output_located_and_global_and_tach_json() -> None:
-    web_dir = REPO_ROOT / "apps" / "web"
-    tsc_stdout = "\n".join(
-        [
-            "src/features/home/demo.ts(12,5): error TS2322: "
-            + "Type 'string' is not assignable to type 'number'.",
-            "src/lib/oklch.ts(3,1): warning TS6133: Unused variable.",
-            "error TS6053: File 'missing.ts' not found.",
-            "",
-        ]
-    )
-    diags = parse_tsc_output(tsc_stdout, web_dir, REPO_ROOT)
-    assert len(diags) == 3
-    assert diags[0] == Diagnostic(
-        path="apps/web/src/features/home/demo.ts",
-        line=12,
-        column=5,
-        code="TS2322",
-        severity="error",
-        message="Type 'string' is not assignable to type 'number'.",
-    )
-    assert diags[2].path == ""
-    assert diags[2].code == "TS6053"
-    assert diags[2].severity == "error"
-
+def test_parse_tach_json_handles_located_and_empty_scan() -> None:
     tach_stdout = json.dumps(
         [
             {
@@ -337,13 +311,13 @@ def test_markdown_summary_renderer_handles_all_statuses() -> None:
         ),
         TrackReport(
             schema_version=1,
-            track="tsgo",
+            track="tach",
             commit_sha="abc1234",
             timestamp_utc="2026-12-11T00:00:00Z",
             platform="Linux-x86_64",
-            tool_pin={"package": "typescript", "version": "7.0.2"},
-            baseline={"duration_ms": 30000},
-            candidate={"duration_ms": 3000},
+            tool_pin={"package": "tach", "version": "0.35.3"},
+            baseline={"duration_ms": 10000},
+            candidate={"duration_ms": 1000},
             speedup_ratio=10.0,
             parity={
                 "status": "drift",
@@ -358,11 +332,11 @@ def test_markdown_summary_renderer_handles_all_statuses() -> None:
     assert (
         "| `ty` | `ty==1.4.0` | 15000 | 1500 | 10.00x | `pass` | +0 / -0 | 1/1 |" in md
     )
-    expected_tsgo_row = (
-        "| `tsgo` | `typescript==7.0.2` | 30000 | 3000 | 10.00x "
+    expected_tach_row = (
+        "| `tach` | `tach==0.35.3` | 10000 | 1000 | 10.00x "
         + "| `drift` | +2 / -1 | skipped |"
     )
-    assert expected_tsgo_row in md
+    assert expected_tach_row in md
     assert "stub check ok" in md
 
 
@@ -377,11 +351,11 @@ def test_cli_isolates_track_exceptions_and_writes_summary(
     def _ok(*_args: object, **_kwargs: object) -> TrackReport:
         return TrackReport(
             schema_version=1,
-            track="tsgo",
+            track="tach",
             commit_sha="abc",
             timestamp_utc="2026-12-11T00:00:00Z",
             platform="Linux-x86_64",
-            tool_pin={"package": "typescript", "version": "7.0.2"},
+            tool_pin={"package": "tach", "version": "0.35.3"},
             baseline={"duration_ms": 100},
             candidate={"duration_ms": 10},
             speedup_ratio=10.0,
@@ -394,13 +368,12 @@ def test_cli_isolates_track_exceptions_and_writes_summary(
         )
 
     monkeypatch.setattr(cli, "run_ty_shadow", _boom)
-    monkeypatch.setattr(cli, "run_tach_shadow", _boom)
-    monkeypatch.setattr(cli, "run_tsgo_shadow", _ok)
+    monkeypatch.setattr(cli, "run_tach_shadow", _ok)
 
     rc = cli.main(["--track", "all", "--output-dir", str(tmp_path), "--strict"])
     assert rc == 1
     assert (tmp_path / "shadow-report-ty.json").is_file()
-    assert (tmp_path / "shadow-report-tsgo.json").is_file()
+    assert (tmp_path / "shadow-report-tach.json").is_file()
     assert (tmp_path / "shadow-summary-all.md").is_file()
     ty_report = json.loads(
         (tmp_path / "shadow-report-ty.json").read_text(encoding="utf-8")
@@ -419,6 +392,7 @@ def test_shadow_workflow_is_isolated_and_non_blocking() -> None:
     assert shadow_doc["concurrency"]["cancel-in-progress"] is False
     assert "github.run_id" in shadow_doc["concurrency"]["group"]
     assert "DEEP_LAYER_MERGE_FREEZE" not in shadow_text
+    assert "web-shadow" not in shadow_doc["jobs"]
     assert "bun run" not in shadow_text
     assert "bun install" not in shadow_text
     assert "${{ inputs." not in "\n".join(

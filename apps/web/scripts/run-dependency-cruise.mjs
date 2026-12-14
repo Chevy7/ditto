@@ -7,8 +7,7 @@ import { parseVitestSetupFiles, relatedUnitTests } from "./related-unit-tests.mj
 
 const WEB_ROOT = path.resolve(import.meta.dir, "..");
 const REPOSITORY_ROOT = path.resolve(WEB_ROOT, "..", "..");
-const dependencyCruiser = path.join(WEB_ROOT, "node_modules/dependency-cruiser/bin/dependency-cruise.mjs");
-const typescriptLoader = path.join(WEB_ROOT, "scripts/dependency-cruiser-typescript-loader.mjs");
+const dependencyCruiser = path.join(WEB_ROOT, "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs");
 
 const cruise = spawnSync(
 	"node",
@@ -27,7 +26,6 @@ const cruise = spawnSync(
 		encoding: "utf8",
 		env: {
 			...process.env,
-			NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${typescriptLoader}`].filter(Boolean).join(" "),
 			NODE_PATH: [path.join(WEB_ROOT, "node_modules"), process.env.NODE_PATH].filter(Boolean).join(path.delimiter),
 		},
 		maxBuffer: 16 * 1024 * 1024,
@@ -50,11 +48,9 @@ if (cruise.error) {
 		if ((cruiseResult.summary?.totalCruised ?? 0) === 0) {
 			errors.push("dependency-cruiser did not analyze any source modules");
 		}
-		const typescript = cruiseResult.summary?.environment?.transpilersFound?.find(
-			(transpiler) => transpiler.name === "typescript",
-		);
-		if (!typescript?.available) {
-			errors.push("dependency-cruiser did not load the TypeScript parser");
+		const swc = cruiseResult.summary?.environment?.transpilersFound?.find((transpiler) => transpiler.name === "swc");
+		if (!swc?.available) {
+			errors.push("dependency-cruiser did not load the SWC parser");
 		}
 		for (const violation of cruiseResult.summary?.violations ?? []) {
 			if (violation.rule?.severity !== "error") continue;

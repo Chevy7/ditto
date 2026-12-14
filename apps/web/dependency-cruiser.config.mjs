@@ -163,6 +163,7 @@ export default {
 		},
 		includeOnly: "^src/",
 		moduleSystems: ["es6", "cjs"],
+		parser: "swc",
 		tsConfig: { fileName: "tsconfig.browser.json" },
 		tsPreCompilationDeps: true,
 	},

@@ -47,3 +47,33 @@ test("parent node_modules cannot supply an unprepared worktree", () => {
 		rmSync(parent, { recursive: true, force: true });
 	}
 });
+
+
+test("npm alias dependencies validate against the resolved package name and version in bun.lock", () => {
+	const root = mkdtempSync(join(tmpdir(), "ditto-bun-alias-"));
+	try {
+		writeFileSync(
+			join(root, "package.json"),
+			JSON.stringify({ name: "fixture", packageManager: `bun@${Bun.version}`, workspaces: [], devDependencies: { wrapper: "1.0.0" } }),
+		);
+		writeFileSync(
+			join(root, "bun.lock"),
+			JSON.stringify({
+				workspaces: { "": { devDependencies: { wrapper: "1.0.0" } } },
+				packages: {
+					wrapper: ["wrapper@1.0.0", "", { dependencies: { "@scope/alias": "npm:real-pkg@^2" } }],
+					"@scope/alias": ["real-pkg@2.1.0"],
+				},
+			}),
+		);
+		mkdirSync(join(root, "node_modules/wrapper"), { recursive: true });
+		writeFileSync(join(root, "node_modules/wrapper/package.json"), '{"name":"wrapper","version":"1.0.0"}');
+		mkdirSync(join(root, "node_modules/@scope/alias"), { recursive: true });
+		writeFileSync(join(root, "node_modules/@scope/alias/package.json"), '{"name":"wrong-pkg","version":"2.1.0"}');
+		expect(() => checkWorkspace(root)).toThrow("Installed @scope/alias differs from bun.lock");
+		writeFileSync(join(root, "node_modules/@scope/alias/package.json"), '{"name":"real-pkg","version":"2.1.0"}');
+		expect(() => checkWorkspace(root)).not.toThrow();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

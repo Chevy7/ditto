@@ -34,7 +34,7 @@ Ditto 将 CI、安全、工具链影子评测、分片时长维护与发布证�
 
 ### 原生静态工具链影子评测（`toolchain-shadow.yml`，local-180 Phase 5A）
 
-`toolchain-shadow.yml` 是完全独立、非阻断的只读观测工作流，在 `main` push、每日定时（UTC 02:17）与手动 `workflow_dispatch` 上并行对比 Astral `ty`、TypeScript 7.0（`tsgo`）与 `tach` 对现有静态门的诊断对等性、合成故障拦截力与耗时加速比，产物保留 30 天。它不进入 `ditto-main` Required Checks、不修改任何锁文件、不读写 `DEEP_LAYER_MERGE_FREEZE`。
+`toolchain-shadow.yml` 是完全独立、非阻断的只读观测工作流，在 `main` push、每日定时（UTC 02:17）与手动 `workflow_dispatch` 上并行对比 Astral `ty` 与 `tach` 对现有静态门的诊断对等性、合成故障拦截力与耗时加速比（Web TypeScript 7.0 / `tsgo` 已于 Batch 5B-1 正式切换并退役 `web-shadow`），产物保留 30 天。它不进入 `ditto-main` Required Checks、不修改任何锁文件、不读写 `DEEP_LAYER_MERGE_FREEZE`。
 
 ## Required checks
 

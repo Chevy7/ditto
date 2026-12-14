@@ -151,12 +151,7 @@
 			}
 		},
 		{
-			"includes": [
-				"scripts/agent_harness/**",
-				"scripts/generate-route-tree.mjs",
-				"scripts/dependency-cruiser-typescript-loader.mjs",
-				"scripts/run-dependency-cruise.mjs"
-			],
+			"includes": ["scripts/agent_harness/**", "scripts/generate-route-tree.mjs", "scripts/run-dependency-cruise.mjs"],
 			"assist": {
 				"actions": {
 					"source": {
