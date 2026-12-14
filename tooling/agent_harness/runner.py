@@ -443,11 +443,12 @@ def _code_steps(
     notes: list[str] = []
     if production:
         steps.append(AffectedStep("architecture smells", ["task", "arch-smells"]))
+        steps.append(AffectedStep("package hygiene", ["task", "package-hygiene"]))
         if _imports_changed(root, base, production):
-            steps.append(AffectedStep("import contracts", ["task", "lint-imports"]))
+            steps.append(AffectedStep("import contracts", ["task", "tach-check"]))
         else:
             notes.append(
-                "no import statement changed in production source: lint-imports skipped"
+                "no import statement changed in production source: tach-check skipped"
             )
     type_steps, note = _type_steps(selection)
     steps.extend(type_steps)

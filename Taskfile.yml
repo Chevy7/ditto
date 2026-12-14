@@ -11,12 +11,12 @@ tasks:
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
     - uv run --no-sync ruff check . {{.CLI_ARGS}}
-  lint-imports:
+  tach-check:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - uv run --no-sync lint-imports {{.CLI_ARGS}}
+    - uv run --no-sync python -m tooling.quality.tach_check {{.CLI_ARGS}}
   fmt:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
@@ -47,10 +47,18 @@ tasks:
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
     - uv run --no-sync python scripts/architecture/check_architecture_smells.py {{.CLI_ARGS}}
-  arch-check:
+  package-hygiene:
+    preconditions:
+    - sh: 'test -f "{{.VENV_PYTHON}}"'
+      msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - task: lint-imports
-    - task: arch-smells
+    - uv run --no-sync python -m tooling.quality.package_hygiene {{.CLI_ARGS}}
+  arch-check:
+    deps:
+    - tach-check
+    - arch-smells
+    - package-hygiene
+    cmds: []
   test:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'

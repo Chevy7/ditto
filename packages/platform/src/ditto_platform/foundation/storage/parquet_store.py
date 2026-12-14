@@ -17,7 +17,8 @@ from typing import Any
 
 import polars as pl
 
-from ditto_platform.foundation import FileLockManager, logger, traced
+from ditto_platform.foundation.concurrency import FileLockManager
+from ditto_platform.foundation.observability import logger, traced
 from ditto_platform.foundation.storage.parquet_metadata import (
     get_checksum as _get_checksum,
 )

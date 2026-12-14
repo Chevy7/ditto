@@ -8,7 +8,7 @@ import orjson
 import polars as pl
 import xxhash
 
-from ditto_platform.foundation import logger
+from ditto_platform.foundation.observability import logger
 
 
 def _json_serializable(obj: object) -> object:

@@ -1,30 +1,15 @@
 """Cross-package re-export detector behavior."""
 
 from importlib import import_module
-from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
-_SCRIPT = (
-    Path(__file__).resolve().parents[5]
-    / "scripts"
-    / "architecture"
-    / "check_architecture_smells.py"
+import pytest
+from tooling.quality import package_hygiene
+from tooling.quality.package_hygiene import (
+    CrossPackageExport,
+    check_stale_cross_package_exports,
+    find_cross_package_exports,
 )
-
-
-def _load_checker() -> object:
-    spec = spec_from_file_location("check_architecture_smells", _SCRIPT)
-    if spec is None or spec.loader is None:
-        msg = f"Cannot load {_SCRIPT}"
-        raise ImportError(msg)
-    module = module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-_MOD = _load_checker()
-CrossPackageExport = _MOD.CrossPackageExport  # type: ignore[attr-defined]
-find_cross_package_exports = _MOD.find_cross_package_exports  # type: ignore[attr-defined]
 
 
 def test_detector_finds_imported_symbol_exported_in_all(tmp_path: Path) -> None:
@@ -209,3 +194,22 @@ def test_removed_runtime_reexport_attrs_are_absent() -> None:
             leaked[module_name] = module_leaks
 
     assert leaked == {}
+
+
+def test_stale_cross_package_export_exception_is_caught(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        package_hygiene,
+        "ALLOWED_CROSS_PACKAGE_EXPORTS",
+        {
+            (
+                "packages/data/src/ditto_data/missing.py",
+                "Ghost",
+                "ditto_kernel.ghost",
+            ): "stale test exception"
+        },
+    )
+    errors = check_stale_cross_package_exports(tmp_path)
+    assert any("missing file" in err for err in errors)

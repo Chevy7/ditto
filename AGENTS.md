@@ -4,7 +4,7 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 
 ## 事实与阅读入口
 
-机器约束、源码/测试、架构文档、本文件依次优先；改动位置的近端 AGENTS 补充局部约束。命令以根 `Taskfile.yml` 与 CI 为准，依赖边界以 `.importlinter` 和 Web dependency graph 为准。
+机器约束、源码/测试、架构文档、本文件依次优先；改动位置的近端 AGENTS 补充局部约束。命令以根 `Taskfile.yml` 与 CI 为准，依赖边界以 `tach.toml` 和 Web dependency graph 为准。
 
 - 涉及跨包、公共 API、DI 或目录归属：读 [架构快速参考](docs/architecture/agent-context-pack.md)；新增概念或调整抽象时读 [边界标准](docs/architecture/boundaries-and-abstraction-standards.md)。
 - 涉及 HTTP DTO、OpenAPI 或 Web transport：读 [契约指南](contracts/AGENTS.md) 与 [兼容性](contracts/openapi/README.md)。

@@ -1,5 +1,11 @@
+"""Package metadata and runtime version governance tests."""
+
+from __future__ import annotations
+
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+
+from tooling.quality.package_hygiene import check_package_metadata
 
 _SCRIPT = (
     Path(__file__).resolve().parents[5]
@@ -23,7 +29,7 @@ _mod = _load_checker()
 
 
 def test_package_metadata_matches_internal_imports() -> None:
-    result: list[str] = _mod.check_package_metadata(Path.cwd())  # type: ignore[attr-defined]
+    result: list[str] = check_package_metadata(Path.cwd())
     assert result == [], "\n".join(result)
 
 

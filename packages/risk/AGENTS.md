@@ -2,7 +2,7 @@
 
 ## 定位与依赖
 
-盘前/盘后风控、约束、暴露与回撤能力。允许依赖 kernel、portfolio 和 import-linter 明确的 execution order 窄合同；禁止依赖其他业务平面或 platform。
+盘前/盘后风控、约束、暴露与回撤能力。允许依赖 kernel、portfolio 和 `tach.toml` 明确的 execution order 窄合同；禁止依赖其他业务平面或 platform。
 
 ## 关键不变量
 

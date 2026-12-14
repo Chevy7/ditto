@@ -1185,7 +1185,7 @@ def is_test(path: str) -> bool:
 
 _ROOT_GATE_PATHS = {
     ".gitattributes",
-    ".importlinter",
+    "tach.toml",
     ".pre-commit-config.yaml",
     "bun.lock",
     "bunfig.toml",

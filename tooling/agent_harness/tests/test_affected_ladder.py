@@ -467,11 +467,12 @@ def test_plan_runs_what_the_change_reaches(tmp_path: Path) -> None:
         "lint",
         "format",
         "architecture smells",
+        "package hygiene",
         "types (source)",
         "types (tests)",
         "fast tests",
     ]
-    assert any("lint-imports skipped" in note for note in plan.notes)
+    assert any("tach-check skipped" in note for note in plan.notes)
     assert any("no selected test file is marked pit" in note for note in plan.notes)
     # Types cover the change and every file that imports it.
     types = next(step for step in plan.steps if step.label == "types (source)")

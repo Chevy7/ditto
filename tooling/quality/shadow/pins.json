@@ -6,12 +6,6 @@
       "version": "1.4.0",
       "binary": "ty",
       "runner": "uvx"
-    },
-    "tach": {
-      "package": "tach",
-      "version": "0.35.3",
-      "binary": "tach",
-      "runner": "uvx"
     }
   }
 }

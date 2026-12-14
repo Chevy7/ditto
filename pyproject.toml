@@ -71,7 +71,7 @@ dev = [
     "basedpyright>=1.29,<2",
     "coverage>=7.6,<8",
     "schemathesis==4.25.2",
-    "import-linter>=2.6,<3"
+    "tach==0.35.3",
 ]
 
 [tool.uv]
@@ -456,6 +456,7 @@ timeout = 600
 addopts = [
     "-ra",
     "-v",
+    "-p", "no:tach",        # 影响范围由 tooling/agent_harness/impact_scope.py 统一裁决
     "--import-mode=importlib",
     "-n", "auto",           # 默认并行运行
     "--dist", "loadfile",   # 同文件测试串行（避免 snapshot 冲突）
