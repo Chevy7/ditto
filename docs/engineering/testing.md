@@ -113,7 +113,7 @@ CPU/内存容量型慢测试与串行策略分开：它们打 `slow`/`capacity` 
 **CI 汇总 fail-closed 链条（#342 验收口径）**：CI gate 以 `if: always()`
 依赖全部生产者 job（钉死 `needs == 全 jobs`），按 repository-policy 的
 required 选择逐名比对结果——必要 job 缺席/跳过/取消/失败、非必要 job
-失败、非法选择集均失败（`tooling/agent_harness/tests/test_ci.py` 直跑
+失败、非法选择集均失败（`tooling/ci/tests/test_ci.py` 直跑
 内联脚本覆盖失败分类学）。产物级完回性分层把关：必要产物（分片×6、
 capacity、system-e2e 的 web-dist）下载后以显式存在性校验步点名失败
 （download-artifact 无 `if-no-files-found` 输入——那是 upload-artifact
@@ -209,8 +209,7 @@ harness 合并 fast 调用的 per-owner 非空证明自 #317-C 起由该次运�
 tooling 测试在默认 testpaths 之外：本地统一经 `task tooling-test`（含
 `tooling/release/tests`；受影响阶梯把选中的 `tooling/` 测试放进串行、不限时的车道，
 用例范围等于快车道加 PIT 车道，ADR 0011，2026-12-09 补充），CI 的 `architecture-harness` job 经 `task harness-check`
-执行全套 tooling/release 测试。一致性
-证据入口：`task entry-consistency` 逐 nodeid 比较各入口标记集，漂移即 exit 1。
+执行全套 tooling/release 测试。层级映射与入口一致性由 `tooling/quality/tests/test_pytest_layering.py` 持续回归守护。
 
 测试应确定、隔离且可并行。时间、随机数、外部 I/O 与 source snapshot 必须显式控制；失败后清理临时状态。
 
@@ -278,8 +277,7 @@ task coverage-gate -- --backend-json coverage.json --branch-baseline tooling/qua
 作用于所属 owner 的整棵测试树。生产改动（单包或跨包）按**模块级导入闭包**选测试：导入了
 改动模块的测试（直接或经其他模块或经其 `conftest.py`）、测试以字符串指名或在另起进程里
 import 的模块，以及
-非代码输入所属的整棵 owner 测试树（ADR 0011，2026-12-08 补充；包级闭包
-`tooling/agent_harness/impact_scope.py` 保留为 `--full` 与 CI 分层的事实层）。`task verify-push`
+非代码输入所属的整棵 owner 测试树（ADR 0011，2026-12-08 补充；模块级导入闭包与包级影响图现已统一收敛于 `tooling/agent_harness/impact_scope.py`，基于原生 Rust `tach` 依赖图，同时服务本地与 CI 分层）。`task verify-push`
 默认运行该范围，`--full` 运行完整阶梯；根配置、harness、契约、跨栈改动开 PR 前须再跑一次
 `--full`（根配置与 harness 改动默认就是完整阶梯）。契约、依赖、架构或工具链改动运行
 `task check`。远端 CI 是权威合并门（后端完整 coverage 不因本地闭包裁剪），本地通过不替代

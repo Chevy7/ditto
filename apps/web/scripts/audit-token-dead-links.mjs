@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // ─────────────────────────────────────────────
 // Ditto Token Dead-Link Audit
 // Scans var(--xxx) references and verifies :root definitions exist

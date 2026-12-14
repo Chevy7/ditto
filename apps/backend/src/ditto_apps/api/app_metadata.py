@@ -46,9 +46,9 @@ def openapi_servers() -> list[dict[str, str]]:
 
 
 def _load_app_version() -> str:
-    """Return the installed API package version, with a local-dev fallback."""
+    """Return the installed package version, with a local-dev fallback."""
     try:
-        return importlib.metadata.version("ditto-apps")
+        return importlib.metadata.version("ditto")
     except importlib.metadata.PackageNotFoundError:
         return "0+unknown"
 

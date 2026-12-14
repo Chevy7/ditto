@@ -5,9 +5,9 @@
 //          and produce DtcgToken objects for JSON output.
 // ─────────────────────────────────────────────
 
-import { isOklch, isRelativeOklch, oklchToHex, parseOklchString, resolveRelativeOklch } from "./oklch-converter";
+import { isOklch, isRelativeOklch, oklchToHex, parseOklchString, resolveRelativeOklch } from "./oklch-converter.ts";
 
-import type { DittoExtensionMeta, DtcgToken, ParsedValue, RawCssToken, TokenLayer } from "./types";
+import type { DittoExtensionMeta, DtcgToken, ParsedValue, RawCssToken, TokenLayer } from "./types.ts";
 
 // ── Regex Patterns ───────────────────────────
 

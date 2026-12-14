@@ -1,197 +1,101 @@
-"""Pin Astral ty type-gate coverage and platform lock invariants (#539 / local-180).
-
-本守卫钉死六件事：
-1. ``ty.tests.toml`` 的 ``[src].include`` 为字面目录清单且与磁盘 18 个 tests 目录一致；
-2. ``ty.tests.toml`` 不含通配符、不挂任何 baseline（防存量债回潮）；
-3. 生产门 ``[tool.ty.src].include`` 显式覆盖全部 workspace 包 ``src``、
-   ``apps/backend/src``、5 个 ``tooling/*`` 与核心 ``scripts/``；
-4. 生产门强制关闭无用/宽泛 ignore 注释，并对 ``packages/*/src/**`` 启用额外严格规则；
-5. Ruff 显式启用 ``ISC001`` / ``ISC002`` 承接隐式字符串拼接检查；
-6. 已退役的 ``pyright.tests.json``、陈旧 ``typings/`` 与 ``win32`` 锁标记不再回潮。
-"""
+"""Pin Astral ty type-gate coverage, single-package layout, and lock invariants."""
 
 from __future__ import annotations
 
 import tomllib
 from pathlib import Path
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_TESTS_CONFIG = _REPO_ROOT / "ty.tests.toml"
-_PYPROJECT = _REPO_ROOT / "pyproject.toml"
-
-# 与仓库布局约定的不可枚举目录保持一致（vendor/生成物/运行数据）。
-_SKIP_ANY_PART = {"__pycache__", "node_modules", ".venv", ".git"}
-_SKIP_TOP_LEVEL = {
-    "build",
-    "dist",
-    "data",
-    "artifacts",
-    ".cache",
-    ".codex",
-    ".zcode",
-    ".hypothesis",
-    ".pytest_cache",
-    ".ruff_cache",
-    "test-results",
-    "logs",
-    ".tach",
-    ".github",
-}
+_REPO = Path(__file__).resolve().parents[3]
+_SKIP_ANY = {"__pycache__", "node_modules", ".venv", ".git"}
+_SKIP_TOP_S = (
+    "build dist data artifacts .cache .codex .zcode .hypothesis "
+    ".pytest_cache .ruff_cache test-results logs .tach .github"
+)
+_SKIP_TOP = set(_SKIP_TOP_S.split())
 
 
-def _on_disk_test_roots() -> set[str]:
-    roots = set()
-    for path in _REPO_ROOT.rglob("tests"):
-        if not path.is_dir():
-            continue
-        relative = path.relative_to(_REPO_ROOT)
-        if relative.parts[0] in _SKIP_TOP_LEVEL or any(
-            part in _SKIP_ANY_PART for part in relative.parts
-        ):
-            continue
-        if any(item.suffix == ".py" for item in path.rglob("*.py")):
-            roots.add(relative.as_posix())
-    return roots
-
-
-def _load_tests_config() -> dict[str, object]:
-    with _TESTS_CONFIG.open("rb") as handle:
-        return tomllib.load(handle)
-
-
-def _tests_include() -> list[str]:
-    config = _load_tests_config()
-    src = config["src"]
-    assert isinstance(src, dict)
-    include = src["include"]
-    assert isinstance(include, list)
-    return [str(entry) for entry in include]
-
-
-def test_tests_include_matches_on_disk_test_roots_exactly() -> None:
-    """include == 磁盘现实：新 tests 目录必须显式登记，删除目录必须同步摘除."""
-    assert set(_tests_include()) == _on_disk_test_roots()
-
-
-def test_tests_include_entries_are_literal_directories() -> None:
-    """通配符写法整体禁用（防工具版本间 glob 语义漂移）."""
-    for entry in _tests_include():
-        assert "*" not in entry, entry
-        assert (_REPO_ROOT / entry).is_dir(), entry
-
-
-def _iter_keys(mapping: dict[str, object]) -> list[str]:
-    keys: list[str] = []
-    for key, value in mapping.items():
-        keys.append(key)
-        if isinstance(value, dict):
-            keys.extend(_iter_keys(value))
-    return keys
-
-
-def test_tests_gate_runs_without_baseline() -> None:
-    """#540 清零后 tests 门不得再挂任何 baseline（防存量债悄悄回潮）."""
-    config = _load_tests_config()
-    keys = _iter_keys(config)
-    assert all("baseline" not in key.lower() for key in keys), (
-        f"tests 类型门已清零, 不得重新引入 baseline: {keys}"
-    )
-
-
-def test_prod_include_covers_all_workspace_packages_backend_and_tooling() -> None:
-    """全部 workspace 包 src、backend、tooling 与核心 scripts 须在生产门 include 里."""
-    with _PYPROJECT.open("rb") as handle:
-        pyproject = tomllib.load(handle)
-    assert "basedpyright" not in pyproject["tool"]
-    ty_cfg = pyproject["tool"]["ty"]
-    include = ty_cfg["src"]["include"]
-    extra_paths = ty_cfg["environment"]["extra-paths"]
-
-    workspace_members = pyproject["tool"]["uv"]["workspace"]["members"]
-    expected_member_srcs = [f"{member}/src" for member in workspace_members]
-    expected_extra = [
-        "tooling/agent_harness",
-        "tooling/contracts",
-        "tooling/dev",
-        "tooling/quality",
-        "tooling/release",
-        "scripts/architecture",
-        "scripts/type.py",
-        "scripts/test.py",
-        "scripts/analyze_slow_tests.py",
+def _iter_keys(m: dict[str, object]) -> list[str]:
+    return [
+        k
+        for k, v in m.items()
+        for k in (k, *(_iter_keys(v) if isinstance(v, dict) else ()))
     ]
 
-    for entry in (*expected_member_srcs, *expected_extra):
-        assert entry in include, f"missing from [tool.ty.src].include: {entry}"
-        assert (_REPO_ROOT / entry).exists(), (
-            f"stale entry in [tool.ty.src].include: {entry}"
-        )
 
-    for entry in include:
-        assert "*" not in entry, f"生产门 include 应使用字面路径: {entry}"
+def test_ty_prod_tests_strict_rules_and_retired_artifacts() -> None:
+    cfg = tomllib.loads((_REPO / "ty.tests.toml").read_text("utf-8"))
+    inc = [str(x) for x in cfg["src"]["include"]]
+    roots = {
+        p.relative_to(_REPO).as_posix()
+        for p in _REPO.rglob("tests")
+        if p.is_dir()
+        and p.relative_to(_REPO).parts[0] not in _SKIP_TOP
+        and not (set(p.relative_to(_REPO).parts) & _SKIP_ANY)
+        and any(p.rglob("*.py"))
+    }
+    assert len(roots) >= 19
+    assert {"packages/data/tests", "tooling/ci/tests", "tests"} <= roots
+    assert set(inc) == roots
+    assert all("*" not in e and (_REPO / e).is_dir() for e in inc)
+    assert all("baseline" not in k.lower() for k in _iter_keys(cfg))
 
-    for member_src in expected_member_srcs:
-        assert member_src in extra_paths, (
-            f"missing from [tool.ty.environment].extra-paths: {member_src}"
-        )
+    pyp = tomllib.loads((_REPO / "pyproject.toml").read_text("utf-8"))
+    tach = tomllib.loads((_REPO / "tach.toml").read_text("utf-8"))
+    assert "basedpyright" not in pyp["tool"]
+    ty_cfg = pyp["tool"]["ty"]
+    pinc, extra_paths = ty_cfg["src"]["include"], ty_cfg["environment"]["extra-paths"]
+    src_roots = [str(sr) for sr in tach["source_roots"]]
+    assert len(src_roots) == 12
+    extra_s = (
+        "tooling/agent_harness tooling/ci tooling/contracts tooling/dev "
+        "tooling/quality tooling/release scripts/architecture "
+        "scripts/type.py scripts/test.py scripts/analyze_slow_tests.py"
+    )
+    for entry in (*src_roots, *extra_s.split()):
+        assert entry in pinc, entry
+        assert (_REPO / entry).exists(), entry
+    assert all("*" not in e for e in pinc)
+    assert set(src_roots) <= set(extra_paths)
+    assert (
+        "packages/application/src" in pyp["tool"]["pytest"]["ini_options"]["pythonpath"]
+    )
 
-    pythonpath = pyproject["tool"]["pytest"]["ini_options"]["pythonpath"]
-    assert "packages/application/src" in pythonpath
-
-
-def test_prod_ty_strict_rules_and_ruff_isc_parity() -> None:
-    """生产门严禁无用/宽泛 ignore，核心包保持严格覆盖，Ruff 承接 ISC001/ISC002."""
-    with _PYPROJECT.open("rb") as handle:
-        pyproject = tomllib.load(handle)
-    ty_cfg = pyproject["tool"]["ty"]
-    rules = ty_cfg["rules"]
-    assert rules["unused-ignore-comment"] == "error"
-    assert rules["unused-type-ignore-comment"] == "error"
-    assert rules["blanket-ignore-comment"] == "error"
-
-    overrides = ty_cfg["overrides"]
-    pkg_override = next(
-        (item for item in overrides if "packages/*/src/**" in item.get("include", [])),
+    ign_rules = (
+        "unused-ignore-comment",
+        "unused-type-ignore-comment",
+        "blanket-ignore-comment",
+    )
+    for r in ign_rules:
+        assert (cfg["rules"][r], ty_cfg["rules"][r]) == ("error", "error")
+    pkg_ov = next(
+        (
+            ov
+            for ov in ty_cfg["overrides"]
+            if "packages/*/src/**" in ov.get("include", [])
+        ),
         None,
     )
-    assert pkg_override is not None, "missing packages/*/src/** strict override"
-    override_rules = pkg_override["rules"]
-    assert override_rules["possibly-unresolved-reference"] == "error"
-    assert override_rules["redundant-cast"] == "error"
-    assert override_rules["missing-type-argument"] == "error"
+    assert pkg_ov is not None
+    for r in (
+        "possibly-unresolved-reference",
+        "redundant-cast",
+        "missing-type-argument",
+    ):
+        assert pkg_ov["rules"][r] == "error"
+    ruff_sel = set(pyp["tool"]["ruff"]["lint"]["select"])
+    assert {"ISC001", "ISC002"} <= ruff_sel
+    assert "ISC" not in ruff_sel
 
-    ruff_select = set(pyproject["tool"]["ruff"]["lint"]["select"])
-    assert {"ISC001", "ISC002"} <= ruff_select
-    assert "ISC" not in ruff_select
-
-    tests_cfg = _load_tests_config()
-    tests_rules = tests_cfg["rules"]
-    assert isinstance(tests_rules, dict)
-    assert tests_rules["unused-ignore-comment"] == "error"
-    assert tests_rules["unused-type-ignore-comment"] == "error"
-    assert tests_rules["blanket-ignore-comment"] == "error"
-
-
-def test_retired_pyright_typings_shadow_and_win32_never_return() -> None:
-    """已退役的 pyright、陈旧 typings/、影子套件与 win32 锁标记不得回潮."""
-    assert not (_REPO_ROOT / "pyright.tests.json").exists()
-    assert not (_REPO_ROOT / "typings").exists()
-    assert not (_REPO_ROOT / ".github" / "workflows" / "toolchain-shadow.yml").exists()
-    assert not (_REPO_ROOT / "tooling" / "quality" / "shadow").exists()
-
-    with _PYPROJECT.open("rb") as handle:
-        pyproject = tomllib.load(handle)
-    uv_cfg = pyproject["tool"]["uv"]
+    for rel in (
+        "pyright.tests.json",
+        "typings",
+        ".github/workflows/toolchain-shadow.yml",
+        "tooling/quality/shadow",
+    ):
+        assert not (_REPO / rel).exists(), rel
+    uv_cfg = pyp["tool"]["uv"]
     for key in ("environments", "required-environments"):
-        markers = uv_cfg[key]
-        assert any("linux" in m and "x86_64" in m for m in markers)
-        assert any("darwin" in m and "arm64" in m for m in markers)
-        assert all("win32" not in m for m in markers), f"stale win32 marker in {key}"
-
-
-def test_guard_self_check_disk_enumeration_is_non_trivial() -> None:
-    """守卫自身的枚举必须看见真实规模，防止跳过逻辑误伤成空集."""
-    roots = _on_disk_test_roots()
-    assert len(roots) >= 18
-    assert "packages/data/tests" in roots
-    assert "tests" in roots
+        ms = uv_cfg[key]
+        assert any("linux" in m and "x86_64" in m for m in ms)
+        assert any("darwin" in m and "arm64" in m for m in ms)
+        assert all("win32" not in m for m in ms)

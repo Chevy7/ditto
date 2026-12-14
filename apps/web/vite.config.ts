@@ -100,6 +100,24 @@ export default defineConfig(({ mode }) => {
 		},
 		build: {
 			manifest: true,
+			rolldownOptions: {
+				output: {
+					codeSplitting: {
+						groups: [
+							{
+								name: "vendor-react",
+								test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/u,
+								priority: 30,
+							},
+							{
+								name: "vendor-tanstack",
+								test: /[\\/]node_modules[\\/]@tanstack[\\/]/u,
+								priority: 20,
+							},
+						],
+					},
+				},
+			},
 		},
 	};
 });

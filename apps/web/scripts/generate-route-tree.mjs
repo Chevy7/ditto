@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 
 import { Generator, getConfig } from "@tanstack/router-generator";
 

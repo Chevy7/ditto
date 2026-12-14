@@ -54,7 +54,7 @@ diff -r /tmp/ditto-matt-skills/skills/engineering/implement /path/to/installed/i
 
 | 通用步骤 | Ditto 执行约定 |
 |---|---|
-| 自动探测包管理器/测试命令 | 使用根 Task DAG、uv/Python 与 Bun/Web；版本及准备见[工具链](toolchain.md) |
+| 自动探测包管理器/测试命令 | 使用根 Task DAG、uv/Python 与 Node 24 + pnpm/Web；版本及准备见[工具链](toolchain.md) |
 | 安装 Husky、lint-staged 等 hooks | 先核对现有 pre-commit 和两个宿主（Codex、ZCode）hooks；当前任务未要求更换时继续使用现有入口 |
 | tdd 选择测试 seam | 复用已确认的 Issue 测试边界；新增边界才需要澄清，纯移动和文档通过真实消费者验收 |
 | implement → code-review → commit | 先形成已提交实现范围再审查，遵循下文提交与交付流程 |

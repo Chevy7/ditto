@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";

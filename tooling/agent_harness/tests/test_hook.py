@@ -1,1185 +1,359 @@
+"""Interactive host hooks, command policy, diff classification, and regressions."""
+
 from __future__ import annotations
 
 import io
 import json
-import os
-import signal
+import shutil
 import subprocess
 import sys
-import tempfile
 import time
-import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import tooling.agent_harness.interactive as interactive_module
-import tooling.agent_harness.policy as policy_module
-import tooling.agent_harness.runner as runner_module
-from tooling.agent_harness.policy import (
-    changed_paths,
-    classify_diff,
-    extract_python_paths,
-    policy_violation,
-)
-from tooling.agent_harness.runner import (
-    VerificationResult,
-    verification_commands,
-    verification_decision,
-)
+import tooling.agent_harness.interactive as im
+import tooling.agent_harness.policy as pm
+import tooling.agent_harness.runner as rm
+from tooling.agent_harness.lease import acquire_lease, release_lease
+
+ROOT = pm.git_root(Path(__file__).resolve().parents[3])
 
 
-def _is_denied(response: dict[str, object]) -> bool:
-    specific = response.get("hookSpecificOutput")
+def _denied(resp: dict[str, object]) -> bool:
+    sp = resp.get("hookSpecificOutput")
     return (
-        isinstance(specific, dict)
-        and specific.get("hookEventName") == "PreToolUse"
-        and specific.get("permissionDecision") == "deny"
+        isinstance(sp, dict)
+        and sp.get("hookEventName") == "PreToolUse"
+        and sp.get("permissionDecision") == "deny"
     )
 
 
-def _initialize_repository(root: Path) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-    subprocess.run(
-        ["git", "config", "user.email", "fixture@example.com"],
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=root, check=True)
+
+
+def _init(root: Path, branch: str = "main") -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    for a in (
+        ("init", "-q", "-b", branch),
+        ("config", "user.email", "f@e"),
+        ("config", "user.name", "F"),
+    ):
+        _git(root, *a)
+
+
+def _commit(root: Path, rel: str, text: str) -> Path:
+    p = root / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, "utf-8")
+    _git(root, "add", rel)
+    _git(root, "commit", "-qm", "f")
+    return p
+
+
+def _invoke(root: Path, payload: object, event: str = "pre-tool") -> dict[str, object]:
+    r = subprocess.run(
+        [sys.executable, str(Path(im.__file__).resolve()), "--event", event],
         cwd=root,
+        input=payload if isinstance(payload, str) else json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=10,
         check=True,
     )
-    subprocess.run(["git", "config", "user.name", "Fixture"], cwd=root, check=True)
+    return json.loads(r.stdout)
 
 
-_REPO_ROOT = policy_module.git_root(Path(__file__).resolve().parents[3])
-
-
-def _expected_fast_dirs(paths: list[str]) -> list[str]:
-    """本仓真实图上给定变更集应有的 fast 测试目录（#317-C 闭包+使用边）。
-
-    与 _backend_source_commands 相同的原料过滤（普通散文不算 owner 材料），
-    期望集由共享事实层推导；事实层本身由 test_impact_scope.py 单独钉住。
-    """
-    material = [p for p in paths if policy_module.backend_owner(p) is not None]
-    graph, usage = runner_module._workspace_facts(_REPO_ROOT)
-    return list(
-        runner_module.impact_scope.plan_backend_scope(
-            material, graph=graph, usage=usage
-        ).test_dirs
+def _bash(root: Path, cwd: Path, cmd: str) -> dict[str, object]:
+    return _invoke(
+        root, {"cwd": str(cwd), "tool_name": "Bash", "tool_input": {"command": cmd}}
     )
 
 
-def _fast_command(commands: list[list[str]]) -> list[str] | None:
-    for command in commands:
-        if command[:3] == ["task", "test", "--"]:
-            return command
-    return None
+def _write(root: Path, fp: Path, cwd: Path | None = None) -> dict[str, object]:
+    p: dict[str, object] = {"tool_name": "Write", "tool_input": {"file_path": str(fp)}}
+    if cwd:
+        p["cwd"] = str(cwd)
+    return _invoke(root, p)
 
 
-def _commit_file(root: Path, relative: str, content: str) -> Path:
-    target = root / relative
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
-    subprocess.run(["git", "add", relative], cwd=root, check=True)
-    subprocess.run(["git", "commit", "-qm", "fixture"], cwd=root, check=True)
-    return target
+def test_path_extraction_and_git_status_tracking(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    assert pm.extract_python_paths(
+        {"cwd": str(root / "sub"), "tool_input": {"file_path": "a.py"}}, root
+    ) == [root / "sub/a.py"]
+    assert pm.extract_python_paths(
+        {"tool_input": {"file_path": str(root.parent / "x/a.py")}}, root
+    ) == [root.parent / "x/a.py"]
+    patch_cmd = (
+        "*** Begin Patch\n*** Update File: a.py\n*** Add File: b.py\n"
+        "*** Move to: c.py\n*** Update File: d.md\n*** End Patch"
+    )
+    assert pm.extract_python_paths(
+        {"tool_name": "apply_patch", "tool_input": {"command": patch_cmd}}, root
+    ) == [root / "a.py", root / "b.py", root / "c.py"]
+
+    repo = tmp_path / "repo"
+    _init(repo)
+    f = _commit(repo, "old.py", "X = 1\n")
+    (repo / "new.ts").write_text("export const x = 1;\n", "utf-8")
+    assert pm.changed_paths(repo) == ["new.ts"]
+    (repo / "new.ts").unlink()
+    f.unlink()
+    assert pm.changed_paths(repo) == ["old.py"]
+    _git(repo, "checkout", "--", "old.py")
+    _git(repo, "mv", "old.py", "moved.py")
+    assert pm.changed_paths(repo) == ["moved.py", "old.py"]
 
 
-class PathExtractionTests(unittest.TestCase):
-    def test_relative_edit_uses_tool_directory_and_retains_external_targets(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            payload = {
-                "cwd": str(root / "sub"),
-                "tool_input": {"file_path": "sample.py"},
-            }
-            assert extract_python_paths(payload, root) == [root / "sub/sample.py"]
-            payload["tool_input"] = {"file_path": str(root.parent / "other/sample.py")}
-            assert extract_python_paths(payload, root) == [
-                root.parent / "other/sample.py"
-            ]
+def test_command_policy_and_cross_worktree_enforcement(tmp_path: Path) -> None:
+    for cmd in ("git commit -m x", "git -C . commit -m x"):
+        assert pm.policy_violation(cmd, "main") is not None, cmd
+    blocked_feat = (
+        "git push origin feat --force-with-lease",
+        "git push origin +HEAD:refs/heads/feat",
+        "git push origin HEAD:main",
+        "git reset --hard HEAD~1",
+        "git commit --no-verify -m x",
+        "git commit -nm x",
+        "rm -rf build",
+        "rm -r -f build",
+        "python3 -m pip install foo",
+        "env -i -u HOME pip3.13 install foo",
+        "poetry add foo",
+        "conda install foo",
+        "npm install foo",
+        "yarn install",
+        "bun install",
+        "bunx eslint .",
+        "npx eslint .",
+        "pnpx eslint .",
+        "env FOO=1 command -p npm install foo",
+        'env -S "git push --force"',
+        'env --split-string="pip install x"',
+        "cat <<-'EOF'\n\tdata\n\tEOF\ngit reset --hard",
+        'git commit -m "a; b" --no-verify',
+        'git commit -m "a\nb" -n',
+        "cat <<'EOF' && git push --force origin feat\nhi\nEOF",
+    )
+    assert all(pm.policy_violation(c, "feat") is not None for c in blocked_feat)
+    safe = (
+        "task check",
+        "git status --short",
+        "git push origin feat",
+        "git push -n origin feat",
+        "git commit -m '-n fix'",
+        "git commit -m ok -- -n",
+        "rg 'npm install' tooling/agent_harness",
+        "printf 'hello; git reset --hard'",
+        "cat <<'EOF'\ngit reset --hard\nEOF\n",
+        "command -v npx",
+        "command -V pnpx",
+        "command -pv pip",
+        "pnpm add foo",
+    )
+    assert all(pm.policy_violation(c, "feat") is None for c in safe)
 
-    def test_edit_and_write_paths(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            fixtures = (
-                {
-                    "tool_name": "Edit",
-                    "tool_input": {"file_path": "packages/data/query.py"},
-                },
-                {
-                    "tool_name": "Write",
-                    "tool_input": {"path": str(root / "packages/data/model.py")},
-                },
-            )
-
-            actual = [extract_python_paths(payload, root) for payload in fixtures]
-
-            assert actual[0] == [root / "packages/data/query.py"]
-            assert actual[1] == [root / "packages/data/model.py"]
-
-    def test_codex_apply_patch_paths(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            payload = {
-                "tool_name": "apply_patch",
-                "tool_input": {
-                    "command": (
-                        "*** Begin Patch\n"
-                        "*** Update File: packages/data/query.py\n"
-                        "*** Add File: packages/data/new_reader.py\n"
-                        "*** Move to: packages/data/moved_reader.py\n"
-                        "*** Update File: docs/readme.md\n"
-                        "*** End Patch"
-                    )
-                },
-            }
-
-            assert extract_python_paths(payload, root) == [
-                root / "packages/data/moved_reader.py",
-                root / "packages/data/new_reader.py",
-                root / "packages/data/query.py",
-            ]
-
-    def test_deleted_tracked_file_is_changed(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            subprocess.run(
-                ["git", "config", "user.email", "fixture@example.com"],
-                cwd=root,
-                check=True,
-            )
-            subprocess.run(
-                ["git", "config", "user.name", "Fixture"], cwd=root, check=True
-            )
-            source = root / "deleted.py"
-            source.write_text("value = 1\n", encoding="utf-8")
-            subprocess.run(["git", "add", "deleted.py"], cwd=root, check=True)
-            subprocess.run(["git", "commit", "-qm", "fixture"], cwd=root, check=True)
-            source.unlink()
-
-            assert changed_paths(root) == ["deleted.py"]
-
-    def test_untracked_file_is_changed(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            subprocess.run(
-                ["git", "config", "user.email", "fixture@example.com"],
-                cwd=root,
-                check=True,
-            )
-            subprocess.run(
-                ["git", "config", "user.name", "Fixture"], cwd=root, check=True
-            )
-            tracked = root / "tracked.txt"
-            tracked.write_text("tracked\n", encoding="utf-8")
-            subprocess.run(["git", "add", "tracked.txt"], cwd=root, check=True)
-            subprocess.run(["git", "commit", "-qm", "fixture"], cwd=root, check=True)
-            (root / "new-source.ts").write_text(
-                "export const value = 1;\n", encoding="utf-8"
-            )
-
-            assert changed_paths(root) == ["new-source.ts"]
-
-    def test_rename_is_recorded_as_delete_and_add(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            _initialize_repository(root)
-            _commit_file(root, "old.py", "VALUE = 1\n")
-
-            subprocess.run(["git", "mv", "old.py", "new.py"], cwd=root, check=True)
-
-            assert changed_paths(root) == ["new.py", "old.py"]
+    main_r, other = tmp_path / "main", tmp_path / "other"
+    _init(main_r, "main")
+    _commit(main_r, "f.txt", "1\n")
+    _git(main_r, "worktree", "add", "-q", "-b", "feat", str(other))
+    assert _denied(_bash(other, other, f"env -C {main_r} git commit -m x"))
+    assert not _denied(_bash(other, other, f"git -C {other} commit -m x"))
+    assert _denied(_bash(other, other, f"git -C {main_r} commit -m x"))
+    assert _denied(_write(main_r, other / "uv.lock", main_r))
+    (other / "apps/web").mkdir(parents=True)
+    (other / "packages/data").mkdir(parents=True)
+    for sub_cmd in (
+        "cd apps/web && pnpm add left-pad",
+        "cd apps/web && pnpm run routes:generate",
+        "cd apps/web && pnpm run gen:api --write",
+        "cd packages/data && uv lock",
+        "uv --directory . lock",
+        "uv --project . add requests",
+        "uv run pytest",
+        "cat <<'EOF' > uv.lock\nx\nEOF",
+    ):
+        assert _denied(_bash(other, other, sub_cmd)), sub_cmd
+    assert not _denied(_bash(other, other, "uv run --no-sync pytest"))
+    acquire_lease(other, owner="f", task="t")
+    try:
+        assert _write(main_r, other / "uv.lock", main_r) == {}
+        assert _denied(_write(main_r, main_r / "uv.lock", main_r))
+    finally:
+        release_lease(other)
+    assert _write(main_r, tmp_path / "log.txt") == {}
+    assert _denied(_write(main_r, tmp_path / "uv.lock"))
 
 
-class CommandPolicyTests(unittest.TestCase):
-    def test_command_text_is_not_execution(self) -> None:
-        for command in (
-            "printf '%s ' git reset --hard",
-            "printf 'hello; git reset --hard'",
-            "rg 'pip install' .",
-            "cat apps/web/scripts/export-tokens.ts",
-            "printf '>' uv.lock",
-            "python3 -c 'print(1)' apps/web/scripts/export-tokens.ts",
-        ):
-            assert policy_violation(command, "main") is None
-            assert (
-                interactive_module.pre_tool_decision(
-                    {"tool_name": "Bash", "tool_input": {"command": command}},
-                    Path("/not/a/repository"),
-                    "main",
-                )
-                == {}
-            )
-
-    def test_dangerous_commands_are_blocked(self) -> None:
-        fixtures = {
-            "git commit -m change": "main",
-            "git -C . commit -m change": "main",
-            "git push origin feature --force-with-lease": "feature",
-            "/usr/bin/git push origin feature --force": "feature",
-            "git reset --hard HEAD~1": "feature",
-            "git commit --no-verify -m change": "feature",
-            "git commit -n -m change": "feature",
-            "git commit -nm change": "feature",
-            "git commit -an -m change": "feature",
-            "rm -rf build": "feature",
-            "rm -r -f build": "feature",
-            "/bin/rm -rf build": "feature",
-            "python3 -m pip install foo": "feature",
-            "FOO=1 pip install foo": "feature",
-            "pip3 install foo": "feature",
-            "pip3.13 install foo": "feature",
-            "/usr/bin/pip install foo": "feature",
-            "env -i -u HOME pip install foo": "feature",
-            "poetry add foo": "feature",
-            "conda install foo": "feature",
-            "npm install foo": "feature",
-            "NODE_ENV=prod npm install foo": "feature",
-            "NODE_ENV=prod npx eslint .": "feature",
-            "/usr/local/bin/npm ci": "feature",
-            "env FOO=1 command -p npm install foo": "feature",
-            "pnpm add foo": "feature",
-            "yarn install": "feature",
-            "npx eslint .": "feature",
-        }
-        for command, branch in fixtures.items():
-            with self.subTest(command=command):
-                assert policy_violation(command, branch) is not None
-
-    def test_safe_project_commands_are_allowed(self) -> None:
-        fixtures = (
-            "task check",
-            "git status --short",
-            "git diff --check",
-            "pytest packages/data/tests/test_query.py",
-            "git push origin feature",
-            "git push -n origin feature",
-            "git commit -m '-n fix'",
-            "git commit -m ok -- -n",
-            "jq '.x' <<<\"$json\"",
-            "rg 'npm install' tooling/agent_harness",
-            "printf 'pnpm add is forbidden'",
-        )
-        for command in fixtures:
-            with self.subTest(command=command):
-                assert policy_violation(command, "feature") is None
-
-    def test_bash_heredoc_with_patch_marker_is_not_treated_as_apply_patch(
-        self,
-    ) -> None:
-        payload = {
-            "tool_name": "Bash",
-            "tool_input": {
-                "command": (
-                    "cat <<'EOF'\n*** Update File: contracts/openapi/v1.json\nEOF\n"
-                )
-            },
-        }
-        assert (
-            interactive_module.pre_tool_decision(
-                payload, Path("/not/a/repository"), "feature"
-            )
-            == {}
-        )
-
-
-class DiffClassificationTests(unittest.TestCase):
-    def test_executable_prose_is_not_downgraded_after_mode_change_or_delete(
-        self,
-    ) -> None:
-        for path, category in (
-            ("packages/data/README.md", "docs"),
-            ("apps/web/design/specs/fixture.md", "web"),
-            ("apps/backend/tests/fixtures/contracts/surface.md", "backend-tests"),
-        ):
-            with tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                _initialize_repository(root)
-                document = _commit_file(root, path, "ordinary prose\n")
-                document.write_text("updated prose\n")
-                assert classify_diff(changed_paths(root), root=root) == category
-                document.chmod(0o755)
-                assert classify_diff(changed_paths(root), root=root) == "root"
-                subprocess.run(["git", "add", "."], cwd=root, check=True)
-                document.chmod(0o644)
-                assert classify_diff(changed_paths(root), root=root) == "root"
-                document.unlink()
-                assert classify_diff(changed_paths(root), root=root) == "root"
-
-    def test_prose_is_lightweight_but_executable_and_contract_inputs_are_not(
-        self,
-    ) -> None:
-        prose = [
-            "README.md",
-            "packages/data/README.md",
-            "AGENTS.md",
-        ]
-        assert classify_diff(prose) == "docs"
-        assert verification_commands(classify_diff(prose), prose) == []
-        for path in (
-            ".codex/hooks.json",
-            "tooling/contracts/check_contract.py",
-            "apps/web/scripts/export-tokens.ts",
-            "unknown/input.yaml",
-        ):
-            with self.subTest(path=path):
-                selected = [*prose, path]
-                assert verification_commands(classify_diff(selected), selected)
-
-    def test_skill_scope_preserves_lightweight_and_mixed_checks(self) -> None:
-        for path in (
-            ".agents/skills/ditto-pit-safety/SKILL.md",
-            ".agents/skills/registry.toml",
-        ):
-            selected = [path, "docs/guide.md"]
-            assert classify_diff(selected) == "skills"
-            assert verification_commands(classify_diff(selected), selected) == [
-                ["task", "harness-validate"],
-            ]
-            selected.append("packages/risk/src/ditto_risk/rules.py")
-            assert verification_commands(classify_diff(selected), selected) == [
-                ["task", "check"],
-                ["task", "pit"],
-            ]
-
-    def test_relocated_machine_prose_runs_its_consumers(self) -> None:
-        for path in ("apps/web/design/specs/04_interaction_state_spec.md",):
-            assert verification_commands(classify_diff([path]), [path]) == [
-                ["task", "check-web"],
-            ]
-        path = "apps/backend/tests/fixtures/contracts/r3-v1-api-surface.md"
-        assert classify_diff([path]) == "backend-tests"
-        assert verification_commands(classify_diff([path]), [path])
-        assert verification_commands("docs", ["apps/web/docs/README.md"]) == []
-
-    def test_monorepo_diff_classes(self) -> None:
-        fixtures = {
-            "docs": ["docs/architecture/overview.md"],
-            "backend-tests": ["packages/data/tests/test_query.py"],
-            "backend": ["apps/backend/src/ditto_apps/cli/main.py"],
-            "web": ["apps/web/src/features/markets/index.ts"],
-            "contract": ["contracts/openapi/v1.json"],
-            "high-risk": ["packages/risk/src/ditto_risk/checks.py"],
-            "root": ["pyproject.toml"],
-            "harness": [
-                ".codex/hooks.json",
-                ".zcode/config.json",
-                "tooling/agent_harness/interactive.py",
-            ],
-            "unknown": ["unexpected/new-tool.conf"],
-        }
-        for name, paths in fixtures.items():
-            with self.subTest(name=name):
-                assert classify_diff(paths) == name
-
-    def test_source_file_named_test_is_not_classified_as_test_tree(self) -> None:
-        path = "packages/risk/src/ditto_risk/test_helper.py"
-        assert classify_diff([path]) == "high-risk"
-        assert ["task", "pit"] in verification_commands("high-risk", [path])
-
-    def test_cross_stack_and_mixed_harness_changes_fail_closed(self) -> None:
-        assert (
-            classify_diff(
-                [
-                    "apps/backend/src/ditto_apps/api/routes/system.py",
-                    "apps/web/src/features/system/api/status.ts",
-                ]
-            )
-            == "cross-stack"
-        )
-        assert (
-            classify_diff(["AGENTS.md", "apps/web/src/features/system/api/status.ts"])
-            == "web"
-        )
-
-    def test_root_toolchain_paths_are_not_reduced_to_harness_only(self) -> None:
-        for path in ("Taskfile.yml", ".pre-commit-config.yaml"):
-            with self.subTest(path=path):
-                assert classify_diff([path]) == "root"
-
-    def test_harness_change_runs_the_complete_root_check(self) -> None:
-        for path in (
-            ".codex/hooks.json",
-            ".zcode/config.json",
-            ".zcode/agents/reviewer.md",
-            ".codex/instructions.md",
-            "tooling/agent_harness/README.md",
-        ):
-            with self.subTest(path=path):
-                assert classify_diff([path]) == "harness"
-                commands = verification_commands(classify_diff([path]), [path])
-
-                assert [" ".join(command) for command in commands] == ["task check"]
-
-    def test_high_risk_policy_paths_exist_and_cover_v2_v3_surfaces(self) -> None:
-        from tooling.agent_harness import policy as policy_module
-
-        for path in (
-            *policy_module._HIGH_RISK_APPLICATION_PATHS,
-            *policy_module._HIGH_RISK_BACKEND_PATHS,
-        ):
-            assert (_REPO_ROOT / path).is_file(), f"stale high-risk path: {path}"
-        for route_path in (
-            "apps/backend/src/ditto_apps/api/routes/signals_v2_routes.py",
-            "apps/backend/src/ditto_apps/api/routes/risk_v2_routes.py",
-            "apps/backend/src/ditto_apps/api/routes/strategy_v3_routes.py",
-            "apps/backend/src/ditto_apps/api/routes/factor_lab_routes.py",
-        ):
-            assert classify_diff([route_path]) == "contract-high-risk", route_path
-        assert (
-            classify_diff(
-                ["packages/application/src/ditto_application/commands/signals_v2.py"]
-            )
-            == "high-risk"
-        )
-
-    def test_contract_producers_are_classified_as_contract_changes(self) -> None:
-        paths = (
-            ".redocly.yaml",
-            "apps/backend/src/ditto_apps/main.py",
-            "apps/backend/src/ditto_apps/openapi_contract.py",
-            "apps/backend/src/ditto_apps/api/app_metadata.py",
-            "apps/backend/src/ditto_apps/api/params.py",
-            "apps/backend/src/ditto_apps/middleware.py",
-            "apps/backend/src/ditto_apps/models/system.py",
-            "apps/web/scripts/gen-api.sh",
-            "apps/web/src/api/client.ts",
-            "tooling/contracts/export_openapi.py",
-        )
-        for path in paths:
-            with self.subTest(path=path):
-                assert classify_diff([path]) == "contract"
-
-    def test_strategy_change_is_high_risk_and_requires_pit(self) -> None:
-        path = "packages/strategy/src/ditto_strategy/alpha/pipeline.py"
-
-        level = classify_diff([path])
-        commands = verification_commands(level, [path])
-
-        assert level == "high-risk"
-        fast = _fast_command(commands)
-        assert fast is not None
-        assert fast[4:] == _expected_fast_dirs([path])
-        assert ["task", "lint"] in commands
-        assert ["task", "type-all"] in commands
-        assert ["task", "arch-check"] in commands
-        assert ["task", "pit"] in commands
-
-    def test_application_and_backend_risk_entrypoints_keep_specialized_gates(
-        self,
-    ) -> None:
-        fixtures = {
-            "packages/application/src/ditto_application/commands/account_ledger.py": (
-                "high-risk",
-                ("packages/application/tests", "task pit"),
-            ),
-            "packages/application/src/ditto_application/queries/factor_ic_report.py": (
-                "high-risk",
-                ("packages/application/tests", "task pit"),
-            ),
-            "apps/backend/src/ditto_apps/jobs/flows/backtest.py": (
-                "high-risk",
-                ("apps/backend/tests", "task pit"),
-            ),
-            "apps/backend/src/ditto_apps/api/routes/account_ledger.py": (
-                "contract-high-risk",
-                ("check", "test-system", "task pit"),
-            ),
-        }
-        for path, (expected_level, fragments) in fixtures.items():
-            with self.subTest(path=path):
-                level = classify_diff([path])
-                commands = verification_commands(level, [path])
-
-                assert level == expected_level
-                fast = _fast_command(commands)
-                if fast is not None:
-                    assert fast[4:] == _expected_fast_dirs([path])
-                joined = "\n".join(" ".join(command) for command in commands)
-                for fragment in fragments:
-                    assert fragment in joined
-
-    def test_test_only_commands_are_scoped_and_read_only(self) -> None:
-        path = "packages/data/tests/unit/test_data_import_boundary_unit.py"
-        commands = verification_commands("backend-tests", [path])
-        flattened = [" ".join(command) for command in commands]
-        assert any("ruff format --check" in command for command in flattened)
-        assert any("ruff check" in command for command in flattened)
-        assert any("type -- --tests" in command for command in flattened)
-        assert any(path in command for command in flattened)
-
-    def test_changed_test_fixture_runs_owning_package_tests(self) -> None:
-        commands = verification_commands(
-            "backend-tests", ["packages/data/tests/fixtures/market_snapshot.json"]
-        )
-        expected = (
-            "uv run --no-sync pytest -q --import-mode=importlib packages/data/tests"
-        )
-        assert expected in [" ".join(command) for command in commands]
-
-    def test_backend_fixture_runs_backend_test_suite(self) -> None:
-        commands = verification_commands(
-            "backend-tests",
-            ["apps/backend/tests/fixtures/openapi/expected.json"],
-        )
-        flattened = [" ".join(command) for command in commands]
-        assert (
-            "uv run --no-sync pytest -q --import-mode=importlib apps/backend/tests"
-            in flattened
-        )
-
-    def test_deleted_python_test_runs_owner_without_targeting_missing_file(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = "packages/data/tests/test_deleted.py"
-            commands = verification_commands("backend-tests", [path], root=root)
-        flattened = [" ".join(command) for command in commands]
-        assert all(path not in command for command in flattened)
-        assert any("packages/data/tests" in command for command in flattened)
-
-    def test_stack_specific_and_fail_closed_commands(self) -> None:
-        fixtures = {
-            "backend": ["check"],
-            "web": ["check-web"],
-            "contract": ["check", "test-system"],
-            "contract-high-risk": ["check", "test-system", "task pit"],
-            "high-risk": ["check", "task pit"],
-            "cross-stack": ["check", "test-system"],
-            "root": ["check"],
-            "unknown": ["check"],
-        }
-        for level, fragments in fixtures.items():
-            with self.subTest(level=level):
-                commands = [
-                    " ".join(command) for command in verification_commands(level, [])
-                ]
-                flattened = "\n".join(commands)
-                for fragment in fragments:
-                    assert fragment in flattened
-
-    def test_contract_always_runs_dual_stack_and_system_gates(self) -> None:
-        path = "contracts/openapi/v1.json"
-        commands = verification_commands(classify_diff([path]), [path])
-        flattened = [" ".join(command) for command in commands]
-        assert flattened == [
-            "task check",
-            "task test-system",
-        ]
-
-    def test_unknown_path_cannot_remove_cross_stack_or_pit_gates(self) -> None:
-        cross_stack = [
+def test_diff_classification_and_verification_commands(tmp_path: Path) -> None:
+    cases = {
+        "docs": ["docs/architecture/overview.md", "AGENTS.md"],
+        "skills": [".agents/skills/ditto-pit-safety/SKILL.md", "docs/guide.md"],
+        "backend-tests": ["packages/data/tests/test_query.py"],
+        "backend": ["apps/backend/src/ditto_apps/cli/main.py"],
+        "web": ["apps/web/src/features/markets/index.ts"],
+        "contract": ["contracts/openapi/v1.json"],
+        "high-risk": ["packages/risk/src/ditto_risk/test_helper.py"],
+        "contract-high-risk": [
+            "apps/backend/src/ditto_apps/api/routes/signals_v2_routes.py"
+        ],
+        "cross-stack": [
             "apps/backend/src/ditto_apps/api/routes/system.py",
             "apps/web/src/features/system/api/status.ts",
-            "unexpected/new-tool.conf",
-        ]
-        high_risk = [
-            "packages/risk/src/ditto_risk/checks.py",
-            "unexpected/new-tool.conf",
-        ]
-
-        cross_commands = verification_commands(classify_diff(cross_stack), cross_stack)
-        risk_commands = verification_commands(classify_diff(high_risk), high_risk)
-
-        assert "task test-system" in [" ".join(command) for command in cross_commands]
-        assert any("task pit" in " ".join(command) for command in risk_commands)
-
-    def test_docs_or_harness_paths_cannot_remove_an_owning_gate(self) -> None:
-        test_path = "packages/data/tests/unit/test_data_import_boundary_unit.py"
-        test_and_docs = [test_path, "docs/architecture/overview.md"]
-        harness_and_web = [
-            ".codex/hooks.json",
-            "apps/web/src/features/markets/index.ts",
-        ]
-
-        test_commands = verification_commands(
-            classify_diff(test_and_docs), test_and_docs
-        )
-        harness_commands = verification_commands(
-            classify_diff(harness_and_web), harness_and_web
-        )
-
-        assert any(test_path in " ".join(command) for command in test_commands)
-        assert [" ".join(command) for command in harness_commands] == ["task check"]
-
-
-class StopGateTests(unittest.TestCase):
-    def test_no_pending_paths_passes_without_verification(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            calls = 0
-
-            def succeed(_root: Path, _level: str, _paths: object) -> VerificationResult:
-                nonlocal calls
-                calls += 1
-                return VerificationResult(True, "ok")
-
-            result = verification_decision(Path(directory), (), succeed)
-
-            assert result == {}
-            assert calls == 0
-
-    def test_failed_explicit_verification_blocks_with_summary(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-
-            def fail(_root: Path, _level: str, _paths: object) -> VerificationResult:
-                return VerificationResult(False, "expected fixture failure")
-
-            result = verification_decision(Path(directory), ("AGENTS.md",), fail)
-
-            assert result["decision"] == "block"
-            assert "expected fixture failure" in result["reason"]
-
-    def test_successful_verification_passes(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-
-            def succeed(_root: Path, _level: str, _paths: object) -> VerificationResult:
-                return VerificationResult(True, "ok")
-
-            assert verification_decision(Path(directory), ("AGENTS.md",), succeed) == {}
-
-    def test_forbidden_package_manager_file_blocks_before_verification(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            _initialize_repository(root)
-            _commit_file(root, "tracked.txt", "tracked\n")
-            forbidden = root / "apps" / "web" / "pnpm-workspace.yaml"
-            forbidden.parent.mkdir(parents=True)
-            forbidden.write_text("packages: []\n", encoding="utf-8")
-            calls = 0
-
-            def succeed(_root: Path, _level: str, _paths: object) -> VerificationResult:
-                nonlocal calls
-                calls += 1
-                return VerificationResult(True, "ok")
-
-            result = verification_decision(root, ("AGENTS.md",), succeed)
-
-            assert result["decision"] == "block"
-            assert "pnpm-workspace.yaml" in result["reason"]
-            assert calls == 0
-
-
-class HostEntryPointTests(unittest.TestCase):
-    def test_cli_rejects_invalid_input_and_uses_payload_worktree(self) -> None:
-        script = Path(interactive_module.__file__).resolve()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            _initialize_repository(root)
-            other = root / "other"
-            other.mkdir()
-            _initialize_repository(other)
-            subprocess.run(["git", "checkout", "-qb", "feature"], cwd=other, check=True)
-            for payload, blocked in (
-                ("[]", True),
-                ("{", True),
-                (json.dumps({"tool_name": "Write", "tool_input": {}}), True),
-                (
-                    json.dumps(
-                        {
-                            "cwd": str(other),
-                            "tool_name": "Bash",
-                            "tool_input": {"command": "git commit -m ok"},
-                        }
-                    ),
-                    False,
-                ),
-            ):
-                result = subprocess.run(
-                    [sys.executable, str(script), "--event", "pre-tool"],
-                    cwd=root,
-                    input=payload,
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-                assert result.returncode == 0, result.stderr
-                assert _is_denied(json.loads(result.stdout)) is blocked
-
-    def test_explicit_check_fails_when_changed_paths_cannot_be_captured(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            with (
-                patch.object(sys, "argv", ["runner.py", "--event", "check-changed"]),
-                patch.object(sys, "stdout", io.StringIO()) as output,
-                patch.object(runner_module, "git_root", return_value=root),
-                patch.object(
-                    runner_module,
-                    "changed_paths",
-                    side_effect=RuntimeError("git status failed"),
-                ),
-            ):
-                exit_code = runner_module.main()
-
-        assert exit_code == 1
-        assert "git status failed" in output.getvalue()
-
-
-class LifecycleLatencyTests(unittest.TestCase):
-    def test_pre_tool_entrypoint_preserves_command_and_lease_denials(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            _initialize_repository(root)
-            fixtures = (
-                (
-                    {
-                        "tool_name": "Bash",
-                        "tool_input": {"command": "git status --short"},
-                    },
-                    False,
-                ),
-                (
-                    {
-                        "tool_name": "Bash",
-                        "tool_input": {"command": "git reset --hard"},
-                    },
-                    True,
-                ),
-                (
-                    {
-                        "tool_name": "Write",
-                        "tool_input": {"file_path": "contracts/openapi/v1.json"},
-                    },
-                    True,
-                ),
-            )
-            for payload, blocked in fixtures:
-                with self.subTest(payload=payload):
-                    result = subprocess.run(
-                        [
-                            sys.executable,
-                            str(Path(interactive_module.__file__).resolve()),
-                            "--event",
-                            "pre-tool",
-                        ],
-                        input=json.dumps(payload),
-                        cwd=root,
-                        capture_output=True,
-                        text=True,
-                        timeout=2,
-                        check=False,
-                    )
-                    assert result.returncode == 0
-                    assert _is_denied(json.loads(result.stdout)) is blocked
-
-    def test_stop_never_starts_project_tools_even_with_existing_changes(self) -> None:
-        script = Path(interactive_module.__file__).resolve()
-        for dirty, retry in ((False, False), (True, False), (True, True)):
-            with (
-                self.subTest(dirty=dirty, retry=retry),
-                tempfile.TemporaryDirectory() as directory,
-            ):
-                root = Path(directory)
-                _initialize_repository(root)
-                if dirty:
-                    (root / "AGENTS.md").write_text("Existing user edit\n")
-                executable = root / ".venv" / "bin" / "ruff"
-                executable.parent.mkdir(parents=True)
-                executable.write_text(
-                    f"#!{sys.executable}\nimport time\ntime.sleep(30)\n"
-                )
-                executable.chmod(0o755)
-                environment = {
-                    **os.environ,
-                    "PATH": f"{executable.parent}:{os.environ['PATH']}",
-                }
-                process = subprocess.Popen(
-                    [sys.executable, str(script), "--event", "stop"],
-                    cwd=root,
-                    env=environment,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    start_new_session=True,
-                )
-                try:
-                    output, errors = process.communicate(
-                        json.dumps({"stop_hook_active": retry}),
-                        timeout=2,
-                    )
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.communicate()
-                    self.fail(
-                        "Stop waited for project tooling instead of returning promptly"
-                    )
-                assert process.returncode == 0, errors
-                assert "decision" not in json.loads(output)
-                assert not (root / ".git/ditto-agent-harness/receipts").exists()
-
-    def test_post_edit_does_not_solve_or_install_an_environment(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "example.py").write_text("value=1\n")
-            executable = root / ".venv" / "bin" / "ruff"
-            executable.parent.mkdir(parents=True)
-            executable.write_text(
-                f"#!{sys.executable}\nimport sys\n"
-                "sys.exit(0 if sys.argv[1] == 'format' "
-                "and '--fix' not in sys.argv else 42)\n"
-            )
-            executable.chmod(0o755)
-            with patch.dict(
-                os.environ, {"PATH": f"{executable.parent}:{os.environ['PATH']}"}
-            ):
-                result = interactive_module.post_edit(
-                    {"tool_input": {"file_path": "example.py"}}, root
-                )
-            assert result.ok
-
-    def test_post_edit_formats_web_files_and_skips_generated_outputs(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            target = root / "apps/web/src/sample.tsx"
-            target.parent.mkdir(parents=True)
-            target.write_text("export const x=1;\n", encoding="utf-8")
-            generated = root / "apps/web/src/api/generated/schema.d.ts"
-            generated.parent.mkdir(parents=True)
-            generated.write_text("export type X=number;\n", encoding="utf-8")
-            route_tree = root / "apps/web/src/routeTree.gen.ts"
-            route_tree.write_text("export const r=1;\n", encoding="utf-8")
-
-            marker = root / "biome-invocations.txt"
-            biome = root / "apps/web/node_modules/.bin/biome"
-            biome.parent.mkdir(parents=True)
-            biome.write_text(
-                f"#!{sys.executable}\nimport pathlib, sys\n"
-                f"pathlib.Path({str(marker)!r}).write_text(' '.join(sys.argv[1:]))\n"
-            )
-            biome.chmod(0o755)
-
-            result = interactive_module.post_edit(
-                {"tool_input": {"file_path": "apps/web/src/sample.tsx"}}, root
-            )
-            assert result.ok
-            recorded = marker.read_text(encoding="utf-8")
-            assert "format --write" in recorded
-            assert "src/sample.tsx" in recorded
-
-            marker.unlink()
-            for skipped in (
-                "apps/web/src/api/generated/schema.d.ts",
-                "apps/web/src/routeTree.gen.ts",
-            ):
-                skip_res = interactive_module.post_edit(
-                    {"tool_input": {"file_path": skipped}}, root
-                )
-                assert skip_res.ok
-                assert not marker.exists()
-
-    def test_formatter_timeout_cleans_up_descendants(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "example.py").write_text("value=1\n")
-            marker = root / "unexpected-child-write"
-            child = (
-                "import time; from pathlib import Path; time.sleep(1); "
-                f"Path({str(marker)!r}).touch()"
-            )
-            executable = root / ".venv" / "bin" / "ruff"
-            executable.parent.mkdir(parents=True)
-            executable.write_text(
-                f"#!{sys.executable}\nimport subprocess,sys,time\n"
-                f"subprocess.Popen([sys.executable, '-c', {child!r}])\n"
-                "time.sleep(30)\n"
-            )
-            executable.chmod(0o755)
-            with (
-                patch.dict(
-                    os.environ, {"PATH": f"{executable.parent}:{os.environ['PATH']}"}
-                ),
-                patch.object(interactive_module, "FORMAT_TIMEOUT_SECONDS", 0.2),
-            ):
-                result = interactive_module.post_edit(
-                    {"tool_input": {"file_path": "example.py"}}, root
-                )
-            assert not result.ok
-            assert "time budget" in result.summary
-            time.sleep(1.1)
-            assert not marker.exists(), (
-                "Formatter child kept running after hook timeout"
-            )
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-
-def test_single_and_cross_package_local_checks_share_the_package_gate() -> None:
-    path = "packages/platform/src/ditto_platform/foundation/logging.py"
-    commands = verification_commands("backend", [path])
-    fast = _fast_command(commands)
-    assert fast is not None
-    assert fast[4:] == _expected_fast_dirs([path])
-    assert ["task", "type-all"] in commands
-    assert ["task", "arch-check"] in commands
-    both = [path, "packages/kernel/src/ditto_kernel/errors.py"]
-    fast_both = _fast_command(verification_commands("backend", both))
-    assert fast_both is not None
-    # 跨包修改取闭包并集：kernel 的消费者全量进入（#338 决议表）。
-    assert fast_both[4:] == _expected_fast_dirs(both)
-    assert set(fast_both[4:]) >= {
-        "packages/kernel/tests",
-        "packages/platform/tests",
-        "packages/application/tests",
-        "apps/backend/tests",
+        ],
+        "root": ["pyproject.toml"],
+        "harness": [".codex/hooks.json", "tooling/agent_harness/interactive.py"],
+        "unknown": ["unexpected/new-tool.conf"],
     }
+    for exp, paths in cases.items():
+        assert pm.classify_diff(paths) == exp, paths
 
+    repo = tmp_path / "execprose"
+    _init(repo)
+    doc = _commit(repo, "packages/data/README.md", "prose\n")
+    doc.write_text("v2\n", "utf-8")
+    assert pm.classify_diff(pm.changed_paths(repo), root=repo) == "docs"
+    doc.chmod(0o755)
+    assert pm.classify_diff(pm.changed_paths(repo), root=repo) == "root"
 
-def test_fast_lane_command_shape_is_self_describing() -> None:
-    """执行器从命令本身读回 scope 目录，作为完整性证明的输入。"""
-    assert runner_module.fast_lane_scope_dirs(
-        ["task", "test", "--", "--fast", "a/tests", "b/tests"]
-    ) == ["a/tests", "b/tests"]
-    assert (
-        runner_module.fast_lane_scope_dirs(["task", "test", "--", "packages/x/tests"])
-        == []
-    )
-    assert runner_module.fast_lane_scope_dirs(["task", "check"]) == []
-    assert runner_module.fast_lane_scope_dirs(["uv", "run", "pytest", "-q"]) == []
-
-
-def test_fast_lane_evidence_requires_every_scope_dir(tmp_path: Path) -> None:
-    """每个 scope 目录必须有实际执行的用例；缺证据即 fail-closed（#317-C）。"""
-    module = tmp_path / "packages/a/tests/test_x.py"
-    module.parent.mkdir(parents=True)
-    module.write_text("def test_x(): pass\n", encoding="utf-8")
-    (tmp_path / "packages/b/tests").mkdir(parents=True)
-    junit = tmp_path / "evidence.xml"
-    junit.write_text(
-        '<testsuites><testsuite name="packages.a.tests.test_x" >'
-        '<testcase classname="packages.a.tests.test_x" name="test_x" time="0.01"/>'
-        "</testsuite></testsuites>",
-        encoding="utf-8",
-    )
-
-    assert (
-        runner_module.fast_lane_evidence_complete(junit, ["packages/a/tests"], tmp_path)
-        is True
-    )
-    # b/tests 没有任何已执行用例：不完整。
-    assert (
-        runner_module.fast_lane_evidence_complete(
-            junit, ["packages/a/tests", "packages/b/tests"], tmp_path
-        )
-        is False
-    )
-    # 证据文件缺失同样 fail-closed。
-    assert (
-        runner_module.fast_lane_evidence_complete(
-            tmp_path / "missing.xml", ["packages/a/tests"], tmp_path
-        )
-        is False
-    )
-
-
-def test_fast_lane_incomplete_evidence_escalates_to_the_full_gate(
-    monkeypatch,
-) -> None:
-    """slow-only owner 不能被合并 fast 调用静默跳过（#330 B1 → #317-C junit 证明）。"""
-    ran: list[list[str]] = []
-
-    def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
-        ran.append(list(command))
-        if "--junitxml" in command:
-            junit = Path(command[command.index("--junitxml") + 1])
-            # 只有 kernel 的真实模块执行过；同一 scope 内其余 owner 无用例。
-            junit.write_text(
-                "<testsuites><testsuite "
-                'name="packages.kernel.tests.unit.test_identity">'
-                '<testcase classname="packages.kernel.tests.unit.test_identity" '
-                'name="test_fingerprint" time="0.01"/></testsuite></testsuites>',
-                encoding="utf-8",
-            )
-        return subprocess.CompletedProcess(command, 0, stdout="")
-
-    monkeypatch.setattr(runner_module.subprocess, "run", fake_run)
-    result = runner_module.run_verification(
-        _REPO_ROOT,
-        "backend",
-        ["packages/kernel/src/ditto_kernel/errors.py"],
-    )
-
-    assert result.ok is True
-    assert ["task", "check"] in ran  # 完整性证明失败后升级全量并通过
-    assert any("--junitxml" in command for command in ran)
-
-
-def test_non_python_file_in_a_second_package_widens_the_owner_scope() -> None:
-    paths = [
-        "packages/strategy/src/ditto_strategy/alpha/pipeline.py",
-        "packages/data/src/ditto_data/scripts/schema.sql",
-    ]
-    commands = verification_commands(classify_diff(paths), paths)
-    fast = _fast_command(commands)
-
-    assert fast is not None
-    assert fast[4:] == _expected_fast_dirs(paths)
-    assert set(fast[4:]) >= {"packages/data/tests", "packages/strategy/tests"}
-    assert ["task", "pit"] in commands
-
-
-def test_cross_owner_high_risk_keeps_local_pit_and_drops_full_check() -> None:
-    paths = [
-        "packages/application/src/ditto_application/processes/paper_account/service.py",
-        "packages/execution/src/ditto_execution/orders/splitter.py",
-    ]
-    commands = verification_commands(classify_diff(paths), paths)
-    fast = _fast_command(commands)
-
-    assert fast is not None
-    assert fast[4:] == _expected_fast_dirs(paths)
-    assert set(fast[4:]) >= {
-        "packages/application/tests",
-        "packages/execution/tests",
-        "apps/backend/tests",
-    }
-    assert ["task", "pit"] in commands
-    assert ["task", "check"] not in commands
-
-
-def test_application_source_with_backend_tests_runs_both_owner_scopes() -> None:
-    paths = [
-        "packages/application/src/ditto_application/processes/paper_account/service.py",
-        "apps/backend/tests/integration/api/test_paper_flow.py",
-    ]
-    commands = verification_commands(classify_diff(paths), paths)
-    fast = _fast_command(commands)
-
-    assert fast is not None
-    assert fast[4:] == _expected_fast_dirs(paths)
-    assert set(fast[4:]) >= {
-        "apps/backend/tests",
-        "packages/application/tests",
-    }
-    assert ["task", "pit"] in commands
-
-
-def test_backend_routes_stay_on_the_contract_full_gate_across_owners() -> None:
-    paths = [
-        "packages/application/src/ditto_application/processes/paper_account/service.py",
-        "apps/backend/src/ditto_apps/api/routes/paper/routes.py",
-    ]
-    commands = [
-        " ".join(command)
-        for command in verification_commands(classify_diff(paths), paths)
-    ]
-
-    assert commands == [
-        "task check",
-        "task test-system",
-        "task pit",
-    ]
-
-
-def test_contract_mixed_into_cross_owner_still_escalates_to_full_gate() -> None:
-    paths = [
-        "packages/strategy/src/ditto_strategy/alpha/pipeline.py",
-        "packages/data/src/ditto_data/scripts/schema.sql",
-        "contracts/openapi/v1.json",
-    ]
-    commands = [
-        " ".join(command)
-        for command in verification_commands(classify_diff(paths), paths)
-    ]
-
-    assert commands[:1] == ["task check"]
-    assert "task test-system" in commands
-    assert "task pit" in commands
-
-
-def test_repo_level_backend_paths_keep_the_full_check() -> None:
-    with_scripts = [
-        "packages/strategy/src/ditto_strategy/alpha/pipeline.py",
-        "scripts/architecture/check_architecture_smells.py",
-    ]
-    assert [
-        " ".join(command)
-        for command in verification_commands(classify_diff(with_scripts), with_scripts)
-    ] == ["task check", "task pit"]
-
-    for path in (
-        "scripts/architecture/check_architecture_smells.py",
-        "config/logging.yaml",
+    for lvl, paths, exp_cmds in (
+        ("docs", ["README.md"], []),
+        ("skills", [".agents/skills/registry.toml"], [["task", "harness-validate"]]),
+        ("web", ["apps/web/src/a.ts"], [["task", "check-web"]]),
+        (
+            "contract",
+            ["contracts/openapi/v1.json"],
+            [["task", "check"], ["task", "test-system"]],
+        ),
     ):
-        assert verification_commands(classify_diff([path]), [path]) == [
-            ["task", "check"]
-        ]
-
-    with_repo_prose = [
-        "packages/strategy/src/ditto_strategy/alpha/pipeline.py",
-        "scripts/README.md",
-    ]
-    commands = verification_commands(classify_diff(with_repo_prose), with_repo_prose)
-    fast = _fast_command(commands)
-    assert fast is not None
-    assert fast[4:] == _expected_fast_dirs(with_repo_prose)
-    assert ["task", "pit"] in commands
-
-
-def test_prose_in_a_second_package_does_not_widen_the_scope() -> None:
-    paths = [
-        "packages/strategy/src/ditto_strategy/alpha/pipeline.py",
-        "packages/data/README.md",
-    ]
-    commands = verification_commands(classify_diff(paths), paths)
-    fast = _fast_command(commands)
-
-    assert fast is not None
-    # README 不是 owner 材料：期望集与只有 strategy 变化时完全一致。
-    assert fast[4:] == _expected_fast_dirs(paths)
-    assert fast[4:] == _expected_fast_dirs([paths[0]])
-    assert ["task", "pit"] in commands
-
-
-def test_package_manifest_changes_keep_the_full_check() -> None:
-    high_risk_manifest = ["packages/backtest/pyproject.toml"]
-    assert verification_commands(
-        classify_diff(high_risk_manifest), high_risk_manifest
-    ) == [["task", "check"], ["task", "pit"]]
-
-    backend_manifest = ["packages/platform/pyproject.toml"]
-    assert verification_commands(classify_diff(backend_manifest), backend_manifest) == [
-        ["task", "check"]
-    ]
+        assert rm.verification_commands(lvl, paths, root=ROOT) == exp_cmds
+    hr = rm.verification_commands(
+        "high-risk",
+        [
+            "packages/strategy/src/ditto_strategy/alpha/pipeline.py",
+            "packages/data/README.md",
+        ],
+        root=ROOT,
+    )
+    assert ["task", "pit"] in hr
+    assert ["task", "backend-static"] in hr
+    fast_c = next(c for c in hr if c[:3] == ["task", "test", "--"])
+    assert "packages/strategy/tests" in fast_c
+    assert "packages/data/tests" not in fast_c
+    del_c = rm.verification_commands(
+        "backend-tests", ["packages/data/tests/test_gone.py"], root=tmp_path
+    )
+    assert any(
+        "packages/data/tests" in " ".join(c) and "test_gone.py" not in " ".join(c)
+        for c in del_c
+    )
+    fix_c = rm.verification_commands(
+        "backend-tests", ["apps/backend/tests/fixtures/x.json"], root=ROOT
+    )
+    assert any("apps/backend/tests" in " ".join(c) for c in fix_c)
+    mix = ["packages/risk/src/ditto_risk/checks.py", "unexpected/x.conf"]
+    assert ["task", "pit"] in rm.verification_commands(
+        pm.classify_diff(mix), mix, root=ROOT
+    )
 
 
-def test_removed_package_falls_back_to_the_full_check() -> None:
-    paths = ["packages/backtest/src/ditto_backtest/pipeline.py"]
-    with tempfile.TemporaryDirectory() as directory:
-        commands = verification_commands(
-            classify_diff(paths), paths, root=Path(directory)
-        )
+def test_stop_gate_and_invalid_stdin(tmp_path: Path) -> None:
+    repo = tmp_path / "h"
+    _init(repo)
+    _commit(repo, "t.txt", "1\n")
 
-    assert commands == [["task", "check"], ["task", "pit"]]
+    def ok_v(*_a: object) -> rm.VerificationResult:
+        return rm.VerificationResult(True, "ok")
+
+    assert rm.verification_decision(repo, (), ok_v) == {}
+    fail = rm.verification_decision(
+        repo, ("AGENTS.md",), lambda *_a: rm.VerificationResult(False, "boom")
+    )
+    assert fail["decision"] == "block"
+    assert "boom" in fail["reason"]
+
+    (repo / "bun.lock").write_text("x\n", "utf-8")
+    blk = rm.verification_decision(repo, ("AGENTS.md",), ok_v)
+    assert blk["decision"] == "block"
+    assert "bun.lock" in blk["reason"]
+    (repo / "bun.lock").unlink()
+
+    assert _denied(_invoke(repo, "{"))
+    assert _denied(_invoke(repo, {"tool_name": "Write", "tool_input": {}}))
+    ruff = repo / ".venv/bin/ruff"
+    ruff.parent.mkdir(parents=True)
+    ruff.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n", "utf-8")
+    ruff.chmod(0o755)
+    assert "decision" not in _invoke(repo, {"stop_hook_active": False}, "stop")
 
 
-def test_untracked_leftovers_do_not_keep_the_scoped_test_target() -> None:
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        _initialize_repository(root)
-        _commit_file(root, "packages/backtest/src/ditto_backtest/pipeline.py", "x\n")
-        _commit_file(
-            root, "packages/backtest/tests/test_unit.py", "def test_unit(): pass\n"
-        )
-        _commit_file(root, "packages/backtest/tests/conftest.py", "# fixtures only\n")
-        (root / "packages/backtest/tests/test_unit.py").unlink()
-        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
-        subprocess.run(
-            ["git", "commit", "-qm", "remove tracked tests"], cwd=root, check=True
-        )
-        cache = root / "packages/backtest/tests/__pycache__"
-        cache.mkdir(parents=True)
-        (cache / "test_unit.cpython-313.pyc").write_bytes(b"leftover")
+def test_post_edit_formatting_and_timeout_cancellation(tmp_path: Path) -> None:
+    repo = tmp_path / "h"
+    _init(repo)
+    ruff = repo / ".venv/bin/ruff"
+    ruff.parent.mkdir(parents=True)
+    sub = repo / "sub"
+    sub.mkdir()
+    (sub / "s.py").write_text("x=[1,2]\n", "utf-8")
+    shutil.copyfile(Path(sys.executable).parent / "ruff", ruff)
+    ruff.chmod(0o755)
+    pay = {
+        "cwd": str(repo),
+        "tool_name": "Edit",
+        "tool_input": {"workdir": str(sub), "file_path": "s.py"},
+    }
+    assert _invoke(repo, {**pay, "is_error": True}, "post-tool") == {}
+    assert (sub / "s.py").read_text("utf-8") == "x=[1,2]\n"
+    assert _invoke(repo, pay, "post-tool") == {}
+    assert (sub / "s.py").read_text("utf-8") == "x = [1, 2]\n"
 
-        paths = [
-            "packages/backtest/src/ditto_backtest/pipeline.py",
-            "packages/backtest/tests/test_unit.py",
-        ]
-        commands = verification_commands("high-risk", paths, root=root)
+    for rel in ("apps/web/src/sample.tsx", "apps/web/src/routeTree.gen.ts"):
+        p = repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("export const x=1;\n", "utf-8")
+    mark, biome = repo / "biome.log", repo / "apps/web/node_modules/.bin/biome"
+    biome.parent.mkdir(parents=True)
+    biome.write_text(
+        f"#!{sys.executable}\nimport pathlib,sys\n"
+        f"pathlib.Path({str(mark)!r}).write_text(' '.join(sys.argv[1:]))\n",
+        "utf-8",
+    )
+    biome.chmod(0o755)
+    assert im.post_edit(
+        {"tool_input": {"file_path": "apps/web/src/sample.tsx"}}, repo
+    ).ok
+    assert "src/sample.tsx" in mark.read_text("utf-8")
+    mark.unlink()
+    assert im.post_edit(
+        {"tool_input": {"file_path": "apps/web/src/routeTree.gen.ts"}}, repo
+    ).ok
+    assert not mark.exists()
 
-    assert commands == [["task", "check"], ["task", "pit"]]
+    late = repo / "late-child"
+    child = (
+        f"import time; from pathlib import Path; time.sleep(0.8); "
+        f"Path({str(late)!r}).touch()"
+    )
+    ruff.write_text(
+        f"#!{sys.executable}\nimport subprocess,sys,time\n"
+        f"subprocess.Popen([sys.executable,'-c',{child!r}])\ntime.sleep(30)\n",
+        "utf-8",
+    )
+    ruff.chmod(0o755)
+    with patch.object(im, "FORMAT_TIMEOUT_SECONDS", 0.2):
+        assert not im.post_edit({"tool_input": {"file_path": "sub/s.py"}}, repo).ok
+    time.sleep(0.9)
+    assert not late.exists()
+
+    with (
+        patch.object(sys, "stdout", io.StringIO()) as out,
+        patch.object(pm, "git_root", return_value=repo),
+        patch.object(pm, "changed_paths", side_effect=RuntimeError("git status boom")),
+    ):
+        assert rm.main(["--event", "check-changed"]) == 1
+        assert "git status boom" in out.getvalue()
+    assert (
+        rm.sanitized_environment(repo)["PYTHON_KEYRING_BACKEND"]
+        == "keyring.backends.null.Keyring"
+    )

@@ -106,13 +106,12 @@ yarn-error.log*
 lerna-debug.log*
 
 # ──────────────────────────────────────────────
-# Package manager (project uses bun)
+# Package manager (project uses pnpm)
 # ──────────────────────────────────────────────
 .pnpm-store
 .yarn/
 .pnp.*
 *.tgz
-bun-metadata.json
 
 # ──────────────────────────────────────────────
 # Deployment

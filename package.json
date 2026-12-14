@@ -3,24 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "packageManager": "bun@1.3.14",
-  "workspaces": [
-    "apps/web"
-  ],
-  "trustedDependencies": [],
-  "overrides": {
-    "js-yaml": "4.3.2",
-    "source-map-js": "1.2.2",
-    "fast-uri": "3.1.9",
-    "undici": "7.30.1",
-    "qs": "6.16.1"
-  },
+  "packageManager": "pnpm@10.34.10",
   "scripts": {
-    "web:lint": "bun run --cwd apps/web lint",
-    "web:type": "bun run --cwd apps/web type",
-    "web:test": "bun run --cwd apps/web test:unit",
-    "web:build": "bun run --cwd apps/web build",
-    "contract:codegen": "bun run --cwd apps/web gen:api"
+    "web:lint": "pnpm --dir apps/web run lint",
+    "web:type": "pnpm --dir apps/web run type",
+    "web:test": "pnpm --dir apps/web run test:unit",
+    "web:build": "pnpm --dir apps/web run build",
+    "contract:codegen": "pnpm --dir apps/web run gen:api"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",

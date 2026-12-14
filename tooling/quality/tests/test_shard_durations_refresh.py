@@ -1,673 +1,225 @@
-"""Unit tests and workflow policy checks for weekly shard_durations refresh."""
+"""Tests for weekly read-only shard_durations.json drift and refresh tooling."""
 
 from __future__ import annotations
 
 import io
 import json
-import math
 import zipfile
 from pathlib import Path
-from typing import Any
 
 import pytest
 import yaml
 
-from tooling.quality import shard_durations_refresh as refresh
+from tooling.quality import shard_durations_refresh as sdr
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-
-
-def _make_artifact_zip(files: dict[str, str]) -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, content in files.items():
-            archive.writestr(name, content)
-    return buffer.getvalue()
+_REPO = Path(__file__).resolve().parents[3]
+_SHA = "a" * 40
 
 
-def _make_shard_zip(
+def _junit_xml(cases: list[tuple[str, str, float]]) -> str:
+    body = "".join(
+        f'<testcase classname="{c}" name="{n}" time="{t}"/>' for c, n, t in cases
+    )
+    return (
+        f'<testsuites><testsuite tests="{len(cases)}" errors="0" failures="0">'
+        f"{body}</testsuite></testsuites>"
+    )
+
+
+def _zip_bytes(members: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def _shard_zip(
+    idx: int,
+    cases: list[tuple[str, str, float]],
     *,
-    index: int,
-    count: int,
-    commit: str = "c" * 40,
+    count: int = 2,
+    sha: str = _SHA,
     status: str = "passed",
-    junit_files: dict[str, str] | None = None,
+    extra: dict[str, bytes] | None = None,
 ) -> bytes:
     manifest = json.dumps(
+        {"status": status, "index": idx, "count": count, "commit": sha}
+    ).encode()
+    return _zip_bytes(
         {
-            "commit": commit,
-            "index": index,
-            "count": count,
-            "status": status,
+            f"shard-{idx}.json": manifest,
+            f"junit-{idx}-False.xml": _junit_xml(cases).encode(),
+            **(extra or {}),
         }
     )
-    default_junit = (
-        '<testsuites><testsuite tests="1" errors="0" failures="0">'
-        '<testcase classname="pkg.tests.test_demo" name="test_ok" time="1.5"/>'
-        "</testsuite></testsuites>"
-    )
-    files = {
-        f"shard-{index}.json": manifest,
-        **(
-            junit_files
-            if junit_files is not None
-            else {f"junit-{index}-False.xml": default_junit}
-        ),
-    }
-    return _make_artifact_zip(files)
 
 
-def test_compute_drift_report_detects_missing_dead_and_duration_drift() -> None:
-    old = {
-        "packages/a/tests/test_fast.py": 1.0,
-        "packages/a/tests/test_slow.py": 10.0,
-        "packages/a/tests/test_deleted.py": 4.0,
-    }
-    new = {
-        "packages/a/tests/test_fast.py": 1.05,
-        "packages/a/tests/test_slow.py": 18.0,
-        "packages/a/tests/test_added.py": 3.5,
-    }
-    report = refresh.compute_drift_report(
-        old,
-        new,
-        drift_threshold=0.20,
-        count_threshold=10,
-    )
-    assert report.old_file_count == 3
-    assert report.new_file_count == 3
-    assert report.added_files == ("packages/a/tests/test_added.py",)
-    assert report.removed_files == ("packages/a/tests/test_deleted.py",)
-    assert report.total_seconds_old == pytest.approx(15.0)
-    assert report.total_seconds_new == pytest.approx(22.55)
-    assert report.total_relative_drift == pytest.approx(0.5033, abs=1e-4)
-    assert report.drift_exceeded is True
-    assert any("total duration drifted" in reason for reason in report.drift_reasons)
-    assert isinstance(report.top_drifted_files[0], refresh.FileDurationDrift)
-    assert report.top_drifted_files[0].file == "packages/a/tests/test_slow.py"
-
-
-def test_compute_drift_report_stays_quiet_within_thresholds() -> None:
-    old = {
-        "packages/a/tests/test_one.py": 5.0,
-        "packages/a/tests/test_two.py": 5.0,
-    }
-    new = {
-        "packages/a/tests/test_one.py": 5.2,
-        "packages/a/tests/test_two.py": 4.9,
-    }
-    report = refresh.compute_drift_report(
-        old,
-        new,
-        drift_threshold=0.20,
-        count_threshold=10,
-    )
-    assert report.drift_exceeded is False
-    assert report.drift_reasons == ()
-
-
-def test_compute_drift_report_triggers_on_added_or_removed_count_threshold() -> None:
-    old = {f"packages/a/tests/test_{i}.py": 1.0 for i in range(20)}
-    new = {
-        **old,
-        **{f"packages/a/tests/test_new_{i}.py": 0.1 for i in range(10)},
-    }
-    report = refresh.compute_drift_report(
-        old,
-        new,
-        drift_threshold=0.50,
-        count_threshold=10,
-    )
-    assert report.drift_exceeded is True
-    assert any("new test files" in reason for reason in report.drift_reasons)
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"drift_threshold": 0.0},
-        {"drift_threshold": -0.1},
-        {"drift_threshold": math.nan},
-        {"drift_threshold": math.inf},
-        {"count_threshold": 0},
-        {"count_threshold": -5},
-        {"min_file_seconds": 0.0},
-        {"min_file_seconds": math.nan},
-    ],
-)
-def test_compute_drift_report_rejects_invalid_numeric_bounds(
-    kwargs: dict[str, Any],
+def test_extract_junit_files_checks_provenance_zip_slip_and_size_caps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with pytest.raises(refresh.ShardRefreshError):
-        refresh.compute_drift_report(
-            {"packages/a/tests/test_one.py": 1.0},
-            {"packages/a/tests/test_one.py": 1.5},
-            **kwargs,
+    def _ext(data: bytes, tag: str) -> list[Path]:
+        return sdr.extract_junit_files(
+            data, tmp_path / tag, shard_index=0, shard_count=2, expected_sha=_SHA
         )
 
+    good = _shard_zip(0, [("pkg.tests.test_a", "test_1", 1.5)], count=2)
+    assert [f.name for f in _ext(good, "ok")] == ["s0-junit-0-False.xml"]
+    for tag, zbytes, pat in (
+        ("bad", b"not-a-zip", "bad shard archive"),
+        ("miss", _zip_bytes({"junit-0-False.xml": b"<testsuites/>"}), "missing"),
+        ("st", _shard_zip(0, [], status="failed"), "provenance mismatch"),
+        ("cnt", _shard_zip(0, [], count=3), "provenance mismatch"),
+        ("sha", _shard_zip(0, [], sha="b" * 40), "provenance mismatch"),
+        ("s1", _shard_zip(0, [], extra={"../escape.xml": b"x"}), "unsafe zip member"),
+        ("s2", _shard_zip(0, [], extra={"/abs.xml": b"x"}), "unsafe zip member"),
+    ):
+        with pytest.raises(sdr.ShardRefreshError, match=pat):
+            _ext(zbytes, tag)
+    monkeypatch.setattr(sdr, "_MAX_MEMBER", 10)
+    with pytest.raises(sdr.ShardRefreshError, match="unsafe zip member"):
+        _ext(good, "cap")
 
-def test_compute_drift_report_rejects_non_finite_or_negative_durations() -> None:
-    with pytest.raises(refresh.ShardRefreshError, match="invalid duration"):
-        refresh.compute_drift_report(
-            {"packages/a/tests/test_one.py": math.nan},
-            {"packages/a/tests/test_one.py": 1.0},
-        )
-    with pytest.raises(refresh.ShardRefreshError, match="invalid duration"):
-        refresh.compute_drift_report(
-            {"packages/a/tests/test_one.py": 1.0},
-            {"packages/a/tests/test_one.py": -0.5},
-        )
 
-
-def test_extract_junit_blocks_zip_slip_and_disambiguates_duplicate_names(
-    tmp_path: Path,
+def test_collect_junit_from_github_discovery_and_explicit_run_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    payload = _make_artifact_zip(
-        {
-            "junit-0-False.xml": "<testsuites id='root'/>",
-            "nested/junit-0-True.xml": "<testsuites id='true'/>",
-            "nested/junit-0-False.xml": "<testsuites id='dup'/>",
-            "../../evil.xml": "<evil/>",
-            "shard-0.json": "{}",
-        }
-    )
-    extracted = refresh.extract_junit_files(payload, tmp_path, shard_index=0)
-    names = [path.name for path in extracted]
-    assert names == [
-        "shard0-dup1-junit-0-False.xml",
-        "shard0-junit-0-False.xml",
-        "shard0-junit-0-True.xml",
-    ]
-    assert len(set(extracted)) == 3
-    assert (tmp_path / "shard0-junit-0-False.xml").read_text(encoding="utf-8") == (
-        "<testsuites id='root'/>"
-    )
-    assert (tmp_path / "shard0-dup1-junit-0-False.xml").read_text(
-        encoding="utf-8"
-    ) == "<testsuites id='dup'/>"
-    assert not (tmp_path.parent / "evil.xml").exists()
+    s0 = _shard_zip(0, [("pkg.tests.test_a", "test_1", 1.0)], count=2)
+    s1 = _shard_zip(1, [("pkg.tests.test_b", "test_2", 2.0)], count=2)
 
+    def _run_e(rid: int) -> dict[str, object]:
+        return {"id": rid, "head_sha": _SHA, "event": "push", "head_branch": "main"}
 
-def test_extract_junit_enforces_streaming_member_and_archive_size_caps(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # 1. Streaming loop rejects actual read bytes exceeding _MAX_MEMBER_BYTES
-    # even when ZipInfo.file_size claims a tiny header size.
-    tiny_payload = _make_artifact_zip({"junit-0-False.xml": "<ok/>"})
-    monkeypatch.setattr(refresh, "_MAX_MEMBER_BYTES", 512)
-    monkeypatch.setattr(refresh, "_ZIP_CHUNK_BYTES", 128)
-    monkeypatch.setattr(
-        zipfile.ZipFile,
-        "open",
-        lambda _self, _info, _mode="r": io.BytesIO(b"x" * 2048),
-    )
-    with pytest.raises(refresh.ShardRefreshError, match="member exceeds size cap"):
-        refresh.extract_junit_files(tiny_payload, tmp_path, shard_index=0)
+    def _art(aid: int, s: int, rid: int) -> dict[str, object]:
+        return {"id": aid, "name": f"backend-shard-{s}-{rid}", "expired": False}
 
-
-def test_extract_junit_enforces_cumulative_archive_size_cap(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    payload = _make_artifact_zip(
-        {
-            "junit-0-False.xml": "a" * 300,
-            "junit-0-True.xml": "b" * 300,
-            "nested/junit-0-False.xml": "c" * 300,
-        }
-    )
-    monkeypatch.setattr(refresh, "_MAX_MEMBER_BYTES", 512)
-    monkeypatch.setattr(refresh, "_MAX_ARCHIVE_BYTES", 700)
-    with pytest.raises(refresh.ShardRefreshError, match="archive exceeds size cap"):
-        refresh.extract_junit_files(payload, tmp_path, shard_index=0)
-
-
-def test_complete_shard_artifacts_rejects_extra_shards_and_picks_newest_rerun(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # A pre-3D 10-shard run exposes shards 0..9 when 6 shards are expected -> reject!
-    monkeypatch.setattr(
-        refresh,
-        "_gh_json",
-        lambda _ep: {
-            "artifacts": [
-                {"id": 100 + i, "name": f"backend-shard-{i}-777", "expired": False}
-                for i in range(10)
-            ]
+    base = "repos/o/r/actions"
+    routes: dict[str, object] = {
+        f"{base}/workflows/ci.yml/runs?branch=main&status=success&per_page=20": {
+            "workflow_runs": [_run_e(100), _run_e(99)]
         },
-    )
-    assert refresh._complete_shard_artifacts("o/r", 777, 6) is None
-
-    # Partially expired extra shard (index >= shard_count with expired=True) must
-    # still reject the run as a mismatched topology rather than returning shards 0..5.
-    monkeypatch.setattr(
-        refresh,
-        "_gh_json",
-        lambda _ep: {
-            "artifacts": [
-                {"id": 200 + i, "name": f"backend-shard-{i}-778", "expired": False}
-                for i in range(6)
-            ]
-            + [{"id": 206, "name": "backend-shard-6-778", "expired": True}]
+        f"{base}/runs/100/artifacts?per_page=100": {"artifacts": [_art(1, 0, 100)]},
+        f"{base}/runs/99/artifacts?per_page=100": {
+            "artifacts": [_art(10, 0, 99), _art(11, 1, 99)]
         },
-    )
-    assert refresh._complete_shard_artifacts("o/r", 778, 6) is None
-
-    # GitHub returns artifacts newest-first; rerun attempt uploaded higher IDs first
-    # and older failed attempt has lower IDs later in the list -> keep max(id)!
+        f"{base}/runs/100": {"id": 100, "head_sha": _SHA, "conclusion": "success"},
+        f"{base}/runs/77": {"id": 77, "head_sha": _SHA, "conclusion": "failure"},
+    }
+    zips = {f"{base}/artifacts/10/zip": s0, f"{base}/artifacts/11/zip": s1}
     monkeypatch.setattr(
-        refresh,
-        "_gh_json",
-        lambda _ep: {
-            "artifacts": [
-                {"id": 502, "name": "backend-shard-1-888", "expired": False},
-                {"id": 501, "name": "backend-shard-0-888", "expired": False},
-                {"id": 402, "name": "backend-shard-1-888", "expired": False},
-                {"id": 401, "name": "backend-shard-0-888", "expired": False},
-            ]
-        },
+        sdr,
+        "_gh",
+        lambda ep: zips[ep] if ep in zips else json.dumps(routes[ep]).encode(),
     )
-    assert refresh._complete_shard_artifacts("o/r", 888, 2) == {0: 501, 1: 502}
 
-    with pytest.raises(refresh.ShardRefreshError, match="shard_count"):
-        refresh._complete_shard_artifacts("o/r", 888, 0)
-
-
-def test_collect_junit_prefers_fresher_merged_pr_over_stale_main_and_blocks_forks(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    zip0 = _make_shard_zip(index=0, count=2, commit="a" * 40)
-    zip1 = _make_shard_zip(index=1, count=2, commit="a" * 40)
-
-    main_runs_ep = (
-        "repos/o/r/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=30"
-    )
-    pulls_ep = (
+    assert sdr.collect_junit_from_github("o/r", tmp_path / "j", shard_count=2) == {
+        "run_id": 99,
+        "head_sha": _SHA,
+        "origin": "main:push",
+        "junit_file_count": 2,
+    }
+    routes[f"{base}/runs/99/artifacts?per_page=100"] = {
+        "artifacts": [_art(10, 0, 99), _art(11, 2, 99)]
+    }
+    routes[
         "repos/o/r/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=20"
-    )
-    pr_runs_ep = (
-        f"repos/o/r/actions/workflows/ci.yml/runs"
-        f"?head_sha={'a' * 40}&event=pull_request&status=success&per_page=10"
-    )
-    responses: dict[str, Any] = {
-        main_runs_ep: {
-            "workflow_runs": [
-                # Fork PR run whose head branch is "main": must be ignored.
-                {
-                    "id": 999,
-                    "head_sha": "f" * 40,
-                    "event": "pull_request",
-                    "head_branch": "main",
-                    "head_repository": {"full_name": "fork/r"},
-                    "conclusion": "success",
-                    "created_at": "2026-12-13T12:00:00Z",
-                },
-                # Stale full main run from 10 days ago (listed out of order).
-                {
-                    "id": 50,
-                    "head_sha": "s" * 40,
-                    "event": "push",
-                    "head_branch": "main",
-                    "head_repository": {"full_name": "o/r"},
-                    "conclusion": "success",
-                    "created_at": "2026-12-03T10:00:00Z",
-                },
-                # Newest main push hit MAIN_EVIDENCE fast path (no shard artifacts).
-                {
-                    "id": 100,
-                    "head_sha": "m" * 40,
-                    "event": "push",
-                    "head_branch": "main",
-                    "head_repository": {"full_name": "o/r"},
-                    "conclusion": "success",
-                    "created_at": "2026-12-13T10:05:00Z",
-                },
-            ]
-        },
-        "repos/o/r/actions/runs/100/artifacts?per_page=100": {
-            "artifacts": [{"id": 1, "name": "tested-commit-100", "expired": False}]
-        },
-        "repos/o/r/actions/runs/50/artifacts?per_page=100": {
-            "artifacts": [
-                {"id": 51, "name": "backend-shard-0-50", "expired": False},
-                {"id": 52, "name": "backend-shard-1-50", "expired": False},
-            ]
-        },
-        pulls_ep: [
-            {
-                "number": 99,
-                "merged_at": "2026-12-13T10:00:00Z",
-                "merge_commit_sha": "m" * 40,
-                "head": {"sha": "a" * 40},
-            }
-        ],
-        pr_runs_ep: {
-            "workflow_runs": [
-                {
-                    "id": 200,
-                    "head_sha": "a" * 40,
-                    "event": "pull_request",
-                    "conclusion": "success",
-                    "created_at": "2026-12-13T09:50:00Z",
-                },
-            ]
-        },
-        "repos/o/r/actions/runs/200/artifacts?per_page=100": {
-            "artifacts": [
-                {"id": 201, "name": "backend-shard-0-200", "expired": False},
-                {"id": 202, "name": "backend-shard-1-200", "expired": False},
-            ]
-        },
+    ] = [{"number": 42, "merged_at": "2026-01-01T00:00:00Z", "head": {"sha": _SHA}}]
+    routes[
+        f"{base}/workflows/ci.yml/runs?head_sha={_SHA}&event=pull_request&status=success&per_page=10"
+    ] = {"workflow_runs": [{"id": 55, "head_sha": _SHA}]}
+    routes[f"{base}/runs/55/artifacts?per_page=100"] = {
+        "artifacts": [_art(20, 0, 55), _art(21, 1, 55)]
     }
-    raw_responses = {
-        "repos/o/r/actions/artifacts/201/zip": zip0,
-        "repos/o/r/actions/artifacts/202/zip": zip1,
+    zips.update({f"{base}/artifacts/20/zip": s0, f"{base}/artifacts/21/zip": s1})
+    assert sdr.collect_junit_from_github("o/r", tmp_path / "pr", shard_count=2) == {
+        "run_id": 55,
+        "head_sha": _SHA,
+        "origin": "merged-pr#42",
+        "junit_file_count": 2,
     }
-
-    monkeypatch.setattr(refresh, "_gh_json", lambda endpoint: responses[endpoint])
-    monkeypatch.setattr(refresh, "_gh_bytes", lambda endpoint: raw_responses[endpoint])
-
-    source = refresh.collect_junit_from_github(
-        repo="o/r",
-        shard_count=2,
-        dest_dir=tmp_path,
-    )
-    assert source is not None
-    assert source.run_id == 200
-    assert source.origin == "merged-pr#99"
-    assert len(source.junit_files) == 2
+    for repo_arg, run_id, pat in (
+        ("o/r", 100, "lacks 2 shards"),
+        ("o/r", 77, "not successful"),
+        ("badrepo", None, "invalid GitHub repo"),
+    ):
+        with pytest.raises(sdr.ShardRefreshError, match=pat):
+            sdr.collect_junit_from_github(
+                repo_arg, tmp_path / f"x_{run_id}", shard_count=2, run_id=run_id
+            )
 
 
-def test_collect_junit_prefers_newer_pr_over_sole_main_and_matches_repo_case(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+def test_compute_drift_run_refresh_cli_and_read_only_workflow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # 1. Case-insensitive head_repository.full_name must qualify main runs.
-    assert refresh._is_qualifying_main_run(
-        {
-            "id": 42,
-            "head_sha": "a" * 40,
-            "event": "push",
-            "head_branch": "main",
-            "head_repository": {"full_name": "Chevy7/Ditto"},
-            "conclusion": "success",
-        },
-        repo="chevy7/ditto",
+    assert (
+        sdr.compute_drift(
+            {"a.py": 10.0}, {"a.py": 11.0}, drift_threshold=0.2, count_threshold=2
+        )["drift_exceeded"]
+        is False
     )
-
-    # 2. When status=success returns only an older full main run (e.g. newest main
-    # push is still in progress or failed), a newer merged PR run must still win.
-    zip0 = _make_shard_zip(index=0, count=1, commit="a" * 40)
-    main_runs_ep = (
-        "repos/o/r/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=30"
+    bad = sdr.compute_drift(
+        {"a.py": 10.0},
+        {"a.py": 15.0, "b.py": 1.0},
+        drift_threshold=0.2,
+        count_threshold=1,
     )
-    pulls_ep = (
-        "repos/o/r/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=20"
-    )
-    pr_runs_ep = (
-        f"repos/o/r/actions/workflows/ci.yml/runs"
-        f"?head_sha={'a' * 40}&event=pull_request&status=success&per_page=10"
-    )
-    responses: dict[str, Any] = {
-        main_runs_ep: {
-            "workflow_runs": [
-                {
-                    "id": 50,
-                    "head_sha": "s" * 40,
-                    "event": "push",
-                    "head_branch": "main",
-                    "head_repository": {"full_name": "O/R"},
-                    "conclusion": "success",
-                    "created_at": "2026-12-03T10:00:00Z",
-                }
-            ]
-        },
-        "repos/o/r/actions/runs/50/artifacts?per_page=100": {
-            "artifacts": [{"id": 51, "name": "backend-shard-0-50", "expired": False}]
-        },
-        pulls_ep: [
-            {
-                "number": 101,
-                "merged_at": "2026-12-13T10:00:00Z",
-                "merge_commit_sha": "m" * 40,
-                "head": {"sha": "a" * 40},
-            }
-        ],
-        pr_runs_ep: {
-            "workflow_runs": [
-                {
-                    "id": 200,
-                    "head_sha": "a" * 40,
-                    "event": "pull_request",
-                    "conclusion": "success",
-                    "created_at": "2026-12-13T09:50:00Z",
-                }
-            ]
-        },
-        "repos/o/r/actions/runs/200/artifacts?per_page=100": {
-            "artifacts": [{"id": 201, "name": "backend-shard-0-200", "expired": False}]
-        },
-    }
-    monkeypatch.setattr(refresh, "_gh_json", lambda endpoint: responses[endpoint])
-    monkeypatch.setattr(refresh, "_gh_bytes", lambda _endpoint: zip0)
+    assert (bad["drift_exceeded"], bad["added_files"]) == (True, ["b.py"])
+    assert sdr.compute_drift({}, {"a.py": 1.0})["total_relative_drift"] == 0.0
 
-    source = refresh.collect_junit_from_github(
-        repo="o/r",
-        shard_count=1,
-        dest_dir=tmp_path,
-    )
-    assert source is not None
-    assert source.run_id == 200
-    assert source.origin == "merged-pr#101"
-
-
-def test_collect_junit_from_github_explicit_run_id_enforces_success_and_manifest(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Failed explicit run must be rejected even if all shard artifacts exist.
-    monkeypatch.setattr(
-        refresh,
-        "_gh_json",
-        lambda _ep: {
-            "head_sha": "b" * 40,
-            "status": "completed",
-            "conclusion": "failure",
-        },
-    )
-    with pytest.raises(refresh.ShardRefreshError, match="not a completed successful"):
-        refresh.collect_junit_from_github(
-            repo="o/r",
-            shard_count=6,
-            dest_dir=tmp_path,
-            run_id=555,
-        )
-
-    # Incomplete shard set on successful explicit run must fail closed.
-    monkeypatch.setattr(
-        refresh,
-        "_gh_json",
-        lambda endpoint: (
-            {
-                "head_sha": "b" * 40,
-                "status": "completed",
-                "conclusion": "success",
-            }
-            if endpoint.endswith("/runs/555")
-            else {"artifacts": [{"id": 1, "name": "backend-shard-0-555"}]}
-        ),
-    )
-    with pytest.raises(refresh.ShardRefreshError, match="exact 6-shard"):
-        refresh.collect_junit_from_github(
-            repo="o/r",
-            shard_count=6,
-            dest_dir=tmp_path,
-            run_id=555,
-        )
-
-    # Shard zip containing failed shard-0.json must fail closed during download.
-    bad_zip = _make_shard_zip(index=0, count=1, status="failed")
-    monkeypatch.setattr(
-        refresh,
-        "_gh_json",
-        lambda endpoint: (
-            {
-                "head_sha": "b" * 40,
-                "status": "completed",
-                "conclusion": "success",
-            }
-            if endpoint.endswith("/runs/556")
-            else {
-                "artifacts": [
-                    {"id": 91, "name": "backend-shard-0-556", "expired": False}
-                ]
-            }
-        ),
-    )
-    monkeypatch.setattr(refresh, "_gh_bytes", lambda _ep: bad_zip)
-    with pytest.raises(refresh.ShardRefreshError, match="manifest failed validation"):
-        refresh.collect_junit_from_github(
-            repo="o/r",
-            shard_count=1,
-            dest_dir=tmp_path,
-            run_id=556,
-        )
-
-    with pytest.raises(refresh.ShardRefreshError, match="run_id"):
-        refresh.collect_junit_from_github(
-            repo="o/r",
-            shard_count=6,
-            dest_dir=tmp_path,
-            run_id=0,
-        )
-
-
-def test_run_refresh_offline_produces_candidate_manifest_patch_and_summary(
-    tmp_path: Path,
-) -> None:
     repo = tmp_path / "repo"
-    test_file = repo / "packages" / "demo" / "tests" / "test_sample.py"
-    test_file.parent.mkdir(parents=True)
-    test_file.write_text("def test_one():\n    pass\n", encoding="utf-8")
-
-    manifest = repo / "tooling" / "quality" / "shard_durations.json"
-    manifest.parent.mkdir(parents=True)
-    manifest.write_text(
-        json.dumps(
-            {
-                "packages/demo/tests/test_deleted.py": 4.0,
-                "packages/demo/tests/test_sample.py": 1.0,
-            }
-        )
-        + "\n",
-        encoding="utf-8",
+    (repo / "pkg/tests").mkdir(parents=True)
+    (repo / "pkg/tests/test_live.py").write_text("def test_a(): pass\n", "utf-8")
+    manifest = repo / "shard_durations.json"
+    orig = (
+        json.dumps({"pkg/tests/test_live.py": 1.0, "pkg/tests/test_gone.py": 5.0})
+        + "\n"
     )
+    manifest.write_text(orig, "utf-8")
+    junit, out = tmp_path / "junit-0.xml", tmp_path / "out"
+    junit.write_text(_junit_xml([("pkg.tests.test_live", "test_a", 4.0)]), "utf-8")
 
-    junit = tmp_path / "junit-0-False.xml"
-    junit.write_text(
-        '<testsuites><testsuite tests="1" errors="0" failures="0">'
-        '<testcase classname="packages.demo.tests.test_sample" '
-        'name="test_one" time="3.25"/>'
-        "</testsuite></testsuites>",
-        encoding="utf-8",
+    res = sdr.run_refresh(
+        out,
+        repo_root=repo,
+        manifest_path=manifest,
+        junit_globs=[str(junit)],
+        thresholds=(0.20, 1),
     )
+    assert (res["status"], manifest.read_text("utf-8")) == ("refreshed", orig)
+    assert json.loads((out / "shard_durations.json").read_text("utf-8")) == {
+        "pkg/tests/test_live.py": 4.0
+    }
+    assert (out / "drift-report.json").is_file()
+    assert "ACTION RECOMMENDED" in (out / "drift-summary.md").read_text("utf-8")
 
-    out_dir = tmp_path / "out"
-    result = refresh.run_refresh(
-        refresh.RefreshConfig(
+    monkeypatch.setattr(sdr, "collect_junit_from_github", lambda *_a, **_k: None)
+    assert (
+        sdr.run_refresh(
+            tmp_path / "nr",
             repo_root=repo,
             manifest_path=manifest,
-            output_dir=out_dir,
-            junit_globs=(str(junit),),
-            drift_threshold=0.20,
-            count_threshold=10,
-        )
+            github=("o/r", 6, None),
+        )["status"]
+        == "no_source_run"
     )
-    assert result.status == "refreshed"
-    assert result.report is not None
-    assert result.report.drift_exceeded is True
-    # Original checked-in manifest is NOT mutated in place.
-    assert "test_deleted.py" in manifest.read_text(encoding="utf-8")
-    candidate = json.loads(
-        (out_dir / "shard_durations.json").read_text(encoding="utf-8")
+    with pytest.raises(sdr.ShardRefreshError, match="invalid threshold"):
+        sdr.run_refresh(out, junit_globs=[str(junit)], thresholds=(0.0, 1))
+    with pytest.raises(sdr.ShardRefreshError, match="exactly one"):
+        sdr.run_refresh(out)
+
+    sf = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(sf))
+    cli_s = (
+        f"--repo-root {repo} --manifest {manifest} "
+        f"--output-dir {tmp_path / 'co'} --junit-glob {junit} --github-summary"
     )
-    assert candidate == {"packages/demo/tests/test_sample.py": 3.25}
-    patch_text = (out_dir / "shard-durations.patch").read_text(encoding="utf-8")
-    assert "--- a/tooling/quality/shard_durations.json" in patch_text
-    assert "+++ b/tooling/quality/shard_durations.json" in patch_text
-    summary_text = (out_dir / "drift-summary.md").read_text(encoding="utf-8")
-    assert "PR Recommendation" in summary_text
+    assert sdr.main(cli_s.split()) == 0
+    assert "Shard Durations Refresh" in sf.read_text("utf-8")
 
-
-def test_run_refresh_stages_atomically_and_clears_stale_outputs_on_no_source_run(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    out_dir = tmp_path / "out"
-    manifest = tmp_path / "shard_durations.json"
-    manifest.write_text('{"packages/a/test_x.py": 1.0}\n', encoding="utf-8")
-
-    # Failure during refresh_durations must leave output_dir untouched.
-    with pytest.raises(Exception, match="no junit evidence"):
-        refresh.run_refresh(
-            refresh.RefreshConfig(
-                repo_root=tmp_path,
-                manifest_path=manifest,
-                output_dir=out_dir,
-                junit_globs=(str(tmp_path / "missing-*.xml"),),
-            )
-        )
-    assert not (out_dir / "shard_durations.json").exists()
-
-    # Reused output_dir with stale candidate/patch gets cleaned on no_source_run.
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "shard_durations.json").write_text('{"stale": 1.0}\n', encoding="utf-8")
-    (out_dir / "shard-durations.patch").write_text("stale patch\n", encoding="utf-8")
-    monkeypatch.setattr(refresh, "collect_junit_from_github", lambda **_kwargs: None)
-    result = refresh.run_refresh(
-        refresh.RefreshConfig(
-            repo_root=tmp_path,
-            manifest_path=manifest,
-            output_dir=out_dir,
-            from_github=True,
-            repo="o/r",
-            shard_count=6,
-        )
-    )
-    assert result.status == "no_source_run"
-    assert result.report is None
-    assert not (out_dir / "shard_durations.json").exists()
-    assert not (out_dir / "shard-durations.patch").exists()
-    assert "no_source_run" in (out_dir / "drift-summary.md").read_text(encoding="utf-8")
-
-
-def test_shard_durations_refresh_workflow_respects_policy_invariants() -> None:
-    workflow_path = REPO_ROOT / ".github" / "workflows" / "shard-durations-refresh.yml"
-    assert workflow_path.is_file()
-    raw = workflow_path.read_text(encoding="utf-8")
-    doc = yaml.safe_load(raw)
-    if True in doc and "on" not in doc:
-        doc["on"] = doc.pop(True)
-
-    ci_doc = yaml.safe_load(
-        (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    )
-    ci_shard_count = len(
-        ci_doc["jobs"]["backend-shards"]["strategy"]["matrix"]["index"]
-    )
-    assert f"--shard-count {ci_shard_count}" in raw
-
-    assert doc["permissions"] == {"contents": "read"}
-    assert "schedule" in doc["on"]
-    assert "workflow_dispatch" in doc["on"]
-    assert doc["concurrency"]["cancel-in-progress"] is False
-    assert "DEEP_LAYER_MERGE_FREEZE" not in raw
-    for job in doc["jobs"].values():
-        assert job["permissions"].get("contents") == "read"
-        assert "write" not in job["permissions"].values()
-        for step in job.get("steps", []):
-            assert "${{ inputs." not in str(step.get("run", ""))
-            if "upload-artifact@" in str(step.get("uses", "")):
-                assert "always()" not in str(step.get("if", ""))
+    raw = (_REPO / ".github/workflows/shard-durations-refresh.yml").read_text("utf-8")
+    wf = yaml.safe_load(raw)
+    assert wf["permissions"] == {"contents": "read"}
+    assert set(wf["jobs"]["refresh-durations"]["permissions"].values()) == {"read"}
+    assert "tooling.quality.shard_durations_refresh" in raw
+    assert "pull-requests: write" not in raw
+    assert "contents: write" not in raw

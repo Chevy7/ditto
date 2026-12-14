@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Read-only domain-semantic and package-structure checks for Ditto.
 
-Physical import boundaries live in ``tach.toml`` (``task tach-check``); package
-metadata and re-export hygiene live in ``tooling/quality/package_hygiene.py``.
+Physical import boundaries live in ``tach.toml`` (``task tach-check``); dependency
+isolation and re-export hygiene live in ``tooling/quality/package_hygiene.py``.
 """
 
 from __future__ import annotations

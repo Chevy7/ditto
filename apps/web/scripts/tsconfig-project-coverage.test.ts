@@ -9,7 +9,6 @@ const workspaceRoot = resolve(webRoot, "../..");
 const solutionConfigPath = resolve(webRoot, "tsconfig.json");
 const baseConfigPath = resolve(webRoot, "tsconfig.base.json");
 const tscBin = resolve(webRoot, "node_modules/typescript/bin/tsc");
-const nodeRuntime = resolve(workspaceRoot, "tooling/dev/node-runtime.mjs");
 
 const REQUIRED_STRICT_OPTIONS = {
 	erasableSyntaxOnly: true,
@@ -48,7 +47,7 @@ function resolveReferencedConfig(referencePath: string): string {
 }
 
 function showConfig(configPath: string): ShowConfigOutput {
-	const result = spawnSync("node", ["--import", nodeRuntime, tscBin, "-p", configPath, "--showConfig"], {
+	const result = spawnSync("node", [tscBin, "-p", configPath, "--showConfig"], {
 		cwd: dirname(configPath),
 		encoding: "utf8",
 	});
@@ -174,7 +173,7 @@ describe("TypeScript project coverage", () => {
 					"utf8",
 				);
 				writeFileSync(probeFile, sourceCode, "utf8");
-				const result = spawnSync("node", ["--import", nodeRuntime, tscBin, "-p", probeConfig], {
+				const result = spawnSync("node", [tscBin, "-p", probeConfig], {
 					cwd: probeDir,
 					encoding: "utf8",
 				});

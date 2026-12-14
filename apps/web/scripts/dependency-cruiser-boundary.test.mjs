@@ -1,38 +1,24 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import { validateCruiseResult } from "./related-unit-tests.mjs";
 
 const webRoot = fileURLToPath(new URL("..", import.meta.url));
-const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const dependencyCruiserBin = join(webRoot, "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs");
 const dependencyCruiserConfig = join(webRoot, "dependency-cruiser.config.mjs");
-const nodeRuntimeUrl = pathToFileURL(join(repoRoot, "tooling/dev/node-runtime.mjs")).href;
-const swcLoaderUrl = pathToFileURL(join(webRoot, "scripts/dependency-cruiser-swc-loader.mjs")).href;
 
 const dependencyCruiserTestTimeoutMs = 30_000;
 
 function cruiseFixture(root) {
 	const result = spawnSync(
 		"node",
-		[
-			"--import",
-			nodeRuntimeUrl,
-			"--import",
-			swcLoaderUrl,
-			dependencyCruiserBin,
-			"--config",
-			dependencyCruiserConfig,
-			"--output-type",
-			"json",
-			"src",
-		],
+		[dependencyCruiserBin, "--config", dependencyCruiserConfig, "--output-type", "json", "src"],
 		{
 			cwd: root,
 			encoding: "utf8",
-			env: { ...process.env, NODE_PATH: join(webRoot, "node_modules") },
 		},
 	);
 	expect(result.status, result.stderr || result.stdout).toBe(0);
@@ -129,11 +115,11 @@ test(
 );
 
 test(
-	"run-dependency-cruise.mjs --related resolves TSX @/* aliases and escalates export-type chains reaching setupFiles",
+	"related-unit-tests.mjs --related resolves TSX @/* aliases and escalates export-type chains reaching setupFiles",
 	() => {
 		const buttonResult = spawnSync(
-			"bun",
-			["scripts/run-dependency-cruise.mjs", "--related", "src/components/ui/button.tsx"],
+			"node",
+			["scripts/related-unit-tests.mjs", "--related", "src/components/ui/button.tsx"],
 			{
 				cwd: webRoot,
 				encoding: "utf8",
@@ -151,8 +137,8 @@ test(
 		// src/types/portfolio.ts is re-exported via `export type *` from src/types/index.ts,
 		// which reaches vitest setupFiles and must fail-closed with exit code 3.
 		const setupReachResult = spawnSync(
-			"bun",
-			["scripts/run-dependency-cruise.mjs", "--related", "src/types/portfolio.ts"],
+			"node",
+			["scripts/related-unit-tests.mjs", "--related", "src/types/portfolio.ts"],
 			{
 				cwd: webRoot,
 				encoding: "utf8",
@@ -160,6 +146,69 @@ test(
 		);
 		expect(setupReachResult.status, setupReachResult.stdout).toBe(3);
 		expect(setupReachResult.stderr).toContain("setupFiles");
+	},
+	dependencyCruiserTestTimeoutMs,
+);
+
+test(
+	"deps:check fails closed on missing SWC or zero cruised modules and passes on real repo",
+	() => {
+		expect(
+			validateCruiseResult({
+				summary: { totalCruised: 0, violations: [], environment: { transpilersFound: [], issues: [] } },
+			}).ok,
+		).toBe(false);
+		expect(
+			validateCruiseResult({
+				summary: {
+					totalCruised: 5,
+					violations: [],
+					environment: { transpilersFound: [{ name: "swc", available: false }], issues: [] },
+				},
+			}).ok,
+		).toBe(false);
+		expect(
+			validateCruiseResult({
+				summary: {
+					totalCruised: 5,
+					violations: [],
+					environment: {
+						transpilersFound: [{ name: "swc", available: true, currentVersion: "@swc/core@1.15.27" }],
+						issues: [{ message: "missing-swc-transpiler" }],
+					},
+				},
+			}).ok,
+		).toBe(false);
+		const check = spawnSync("node", ["scripts/related-unit-tests.mjs", "--check"], {
+			cwd: webRoot,
+			encoding: "utf8",
+		});
+		expect(check.status, check.stderr).toBe(0);
+		expect(check.stdout).toContain("@swc/core@");
+	},
+	dependencyCruiserTestTimeoutMs,
+);
+
+test(
+	"biome synthetic fault probe rejects explicit any with --error-on-warnings",
+	async () => {
+		const biomeBin = join(webRoot, "node_modules/.bin/biome");
+		const biomeConfig = await readFile(join(webRoot, "biome.json"), "utf8");
+		await withCruisedFixture(
+			"ditto-biome-probe-",
+			{
+				"biome.json": biomeConfig,
+				"src/probe.ts": "export const badAny: any = 1;\n",
+			},
+			async (root) => {
+				const res = spawnSync(biomeBin, ["check", "--vcs-enabled=false", "--error-on-warnings", "src/probe.ts"], {
+					cwd: root,
+					encoding: "utf8",
+				});
+				expect(res.status).not.toBe(0);
+				expect(`${res.stdout}${res.stderr}`).toContain("noExplicitAny");
+			},
+		);
 	},
 	dependencyCruiserTestTimeoutMs,
 );

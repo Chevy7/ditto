@@ -1,117 +1,40 @@
-import sys
+"""Dependency isolation guards for single-package Ditto.
+
+Enforces kernel stdlib-only and cvxpy portfolio-only boundaries.
+"""
+
+from __future__ import annotations
+
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-
-from tooling.quality.package_hygiene import (
-    _external_imports_in_file,
-    _scan_external_pkg_imports,
-    check_external_package_metadata,
-)
+from tooling.quality.package_hygiene import check_dependency_isolation
 
 
-def test_external_runtime_dependencies_are_declared() -> None:
-    result: list[str] = check_external_package_metadata(Path.cwd())
-    assert result == [], "\n".join(result)
+def test_repo_dependency_isolation_passes() -> None:
+    assert check_dependency_isolation(Path.cwd()) == []
 
 
-def test_opentelemetry_namespace_imports_map_to_specific_distributions(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "otel.py"
-    source.write_text(
-        "\n".join(
-            [
-                "from opentelemetry import metrics",
-                "from opentelemetry.sdk.metrics import MeterProvider",
-                "from opentelemetry.exporter.otlp.proto.http.metric_exporter "
-                "import OTLPMetricExporter",
-            ]
-        ),
-        encoding="utf-8",
-    )
+def test_ditto_kernel_rejects_third_party_import(tmp_path: Path) -> None:
+    src = tmp_path / "packages" / "kernel" / "src" / "ditto_kernel" / "bad.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("import polars\n", encoding="utf-8")
 
-    result = _external_imports_in_file(source, local_modules=set())
-
-    assert result == {
-        "opentelemetry-api",
-        "opentelemetry-exporter-otlp-proto-http",
-        "opentelemetry-sdk",
-    }
+    errors = check_dependency_isolation(tmp_path)
+    assert any("ditto_kernel" in err and "'polars'" in err for err in errors)
 
 
-def test_importerror_guarded_optional_import_is_not_required(tmp_path: Path) -> None:
-    source = tmp_path / "optional.py"
-    source.write_text(
-        "\n".join(
-            [
-                "try:",
-                "    import keyring",
-                "except ImportError:",
-                "    keyring = None",
-                "import fastapi",
-            ]
-        ),
-        encoding="utf-8",
-    )
+def test_cvxpy_forbidden_outside_ditto_portfolio(tmp_path: Path) -> None:
+    src = tmp_path / "packages" / "strategy" / "src" / "ditto_strategy" / "bad.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("import cvxpy as cp\n", encoding="utf-8")
 
-    result = _external_imports_in_file(source, local_modules=set())
-
-    assert result == {"fastapi"}
+    errors = check_dependency_isolation(tmp_path)
+    assert any("cvxpy" in err and "strategy" in err for err in errors)
 
 
-def test_importerror_guard_that_raises_keeps_import_required(tmp_path: Path) -> None:
-    source = tmp_path / "required.py"
-    source.write_text(
-        "\n".join(
-            [
-                "try:",
-                "    from filelock import FileLock, Timeout",
-                "except ImportError as e:",
-                "    raise ImportError('filelock is required') from e",
-            ]
-        ),
-        encoding="utf-8",
-    )
+def test_cvxpy_allowed_inside_ditto_portfolio(tmp_path: Path) -> None:
+    src = tmp_path / "packages" / "portfolio" / "src" / "ditto_portfolio" / "ok.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("import cvxpy as cp\n", encoding="utf-8")
 
-    result = _external_imports_in_file(source, local_modules=set())
-
-    assert result == {"filelock"}
-
-
-def test_testing_source_helpers_are_not_runtime_imports(tmp_path: Path) -> None:
-    src_dir = tmp_path / "src"
-    pkg_dir = src_dir / "sample"
-    pkg_dir.mkdir(parents=True)
-    (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
-    (pkg_dir / "runtime.py").write_text("import fastapi\n", encoding="utf-8")
-    (pkg_dir / "testing.py").write_text("import respx\n", encoding="utf-8")
-
-    result = _scan_external_pkg_imports(src_dir)
-
-    assert result == {"fastapi"}
-
-
-def test_platform_scan_includes_filelock_runtime_dependency() -> None:
-    result = _scan_external_pkg_imports(Path.cwd() / "packages" / "platform" / "src")
-
-    assert "filelock" in result
-
-
-def test_bidirectional_external_check_covers_apps_backend_and_unused_deps(
-    tmp_path: Path,
-) -> None:
-    backend = tmp_path / "apps" / "backend"
-    src_dir = backend / "src" / "ditto_apps"
-    src_dir.mkdir(parents=True)
-    (src_dir / "__init__.py").write_text("__all__ = []\n", encoding="utf-8")
-    (src_dir / "app.py").write_text("import fastapi\n", encoding="utf-8")
-    (backend / "pyproject.toml").write_text(
-        '[project]\nname = "ditto-apps"\ndependencies = ["httpx"]\n',
-        encoding="utf-8",
-    )
-
-    errors = check_external_package_metadata(tmp_path)
-
-    assert any("missing external runtime dependencies ['fastapi']" in e for e in errors)
-    assert any("unused external runtime dependencies ['httpx']" in e for e in errors)
+    assert check_dependency_isolation(tmp_path) == []

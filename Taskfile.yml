@@ -108,15 +108,15 @@ tasks:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - uv run --no-sync pytest tooling/dev/tests tooling/contracts/tests tooling/quality/tests tooling/release/tests -q -n0 --no-cov
+    - uv run --no-sync pytest tooling/ci/tests tooling/dev/tests tooling/contracts/tests tooling/quality/tests tooling/release/tests -q -n0 --no-cov
       {{.CLI_ARGS}}
-    - bun test tooling/quality/tests/bun_workspace.test.mjs
+    - node --test tooling/quality/tests/frontend_gates.test.mjs
   harness-type:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - uv run --no-sync ty check --error-on-warning --python .venv tooling/agent_harness tooling/contracts tooling/dev tooling/quality tooling/release {{.CLI_ARGS}}
+    - uv run --no-sync ty check --error-on-warning --python .venv tooling/agent_harness tooling/ci tooling/contracts tooling/dev tooling/quality tooling/release {{.CLI_ARGS}}
   harness-check:
     cmds:
     - task: python-environment-check
@@ -136,65 +136,65 @@ tasks:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - uv run --no-sync python -m tooling.agent_harness.pre_push --verify {{.CLI_ARGS}}
+    - uv run --no-sync python -m tooling.agent_harness.runner --event verify-push {{.CLI_ARGS}}
   toolchain-check:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
     - '"{{.VENV_PYTHON}}" tooling/dev/toolchain.py {{.CLI_ARGS}}'
-  bun-install:
+  pnpm-install:
     cmds:
-    - bun ci --frozen-lockfile --registry=https://registry.npmjs.org {{.CLI_ARGS}}
+    - pnpm install --frozen-lockfile --registry=https://registry.npmjs.org {{.CLI_ARGS}}
   web-environment-check:
     cmds:
-    - bun tooling/dev/bun-workspace.mjs {{.CLI_ARGS}}
+    - python3 tooling/dev/toolchain.py --workspace web --check-install {{.CLI_ARGS}}
   contract-toolchain-bootstrap:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - uv run --no-sync python -m tooling.contracts.bootstrap_oasdiff {{.CLI_ARGS}}
+    - uv run --no-sync python -m tooling.contracts.oasdiff {{.CLI_ARGS}}
   bootstrap:
     cmds:
     - task: python-install
-    - task: bun-install
+    - task: pnpm-install
     - task: toolchain-check
     - task: contract-toolchain-bootstrap
   web-lint:
     cmds:
-    - bun run lint {{.CLI_ARGS}}
+    - pnpm run lint {{.CLI_ARGS}}
     dir: apps/web
   web-type:
     cmds:
-    - bun run type {{.CLI_ARGS}}
+    - pnpm run type {{.CLI_ARGS}}
     dir: apps/web
   web-test:
     cmds:
-    - bun run test:unit {{.CLI_ARGS}}
+    - pnpm run test:unit {{.CLI_ARGS}}
     dir: apps/web
   web-build:
     cmds:
-    - bun run build {{.CLI_ARGS}}
+    - pnpm run build {{.CLI_ARGS}}
     dir: apps/web
   web-product-check:
     cmds:
-    - bun run audit:routes {{.CLI_ARGS}}
+    - pnpm run audit:routes {{.CLI_ARGS}}
     dir: apps/web
   web-token-check:
     cmds:
-    - bun run audit:tokens:dead-links --ci {{.CLI_ARGS}}
-    - bun run audit:tokens:contrast
-    - bun run build:tokens:check
-    - bun run test:scripts -- scripts/chart-fallback-sync.test.mjs
+    - pnpm run audit:tokens:dead-links --ci {{.CLI_ARGS}}
+    - pnpm run audit:tokens:contrast
+    - pnpm run build:tokens:check
+    - pnpm run test:scripts -- scripts/chart-fallback-sync.test.mjs
     dir: apps/web
   web-architecture:
     cmds:
-    - bun run arch:check {{.CLI_ARGS}}
+    - pnpm run arch:check {{.CLI_ARGS}}
     dir: apps/web
   web-coverage:
     cmds:
-    - bun run test:coverage {{.CLI_ARGS}}
+    - pnpm run test:coverage {{.CLI_ARGS}}
     dir: apps/web
   web-static:
     cmds:
@@ -346,13 +346,6 @@ tasks:
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
     - uv run --no-sync python scripts/analyze_slow_tests.py {{.CLI_ARGS}}
-  entry-consistency:
-    desc: Compare per-nodeid markers across collection entries (#330 B1)
-    preconditions:
-    - sh: 'test -f "{{.VENV_PYTHON}}"'
-      msg: Python environment is missing; run task python-install explicitly.
-    cmds:
-    - uv run --no-sync python -m tooling.quality.entry_consistency {{.CLI_ARGS}}
   default:
     cmds:
     - task: check
@@ -360,18 +353,17 @@ tasks:
     env:
       UV_PYTHON_DOWNLOADS: automatic
     cmds:
-    - uv sync --locked --all-packages {{.CLI_ARGS}}
+    - uv sync --locked {{.CLI_ARGS}}
   python-environment-check:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
     - uv lock --check --offline
-    - uv sync --check --locked --offline --all-packages
+    - uv sync --check --locked --offline
   browser-install:
     cmds:
-    - node --import ./tooling/dev/node-runtime.mjs node_modules/@playwright/test/cli.js install chromium webkit
-      {{.CLI_ARGS}}
+    - node node_modules/@playwright/test/cli.js install chromium webkit {{.CLI_ARGS}}
   platform-native-test:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'

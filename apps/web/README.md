@@ -1,6 +1,6 @@
 # Ditto Web
 
-Ditto 的 React 单页应用。它是根 monorepo 的 Bun workspace，由根 uv 统一编排，
+Ditto 的 React 单页应用。它是根 monorepo 的 pnpm workspace，由根 Task/uv 统一编排，
 通过提交的 OpenAPI 3.1 快照与本地 FastAPI API 协作。
 
 ## 技术边界
@@ -10,7 +10,7 @@ Ditto 的 React 单页应用。它是根 monorepo 的 Bun workspace，由根 uv 
 - `openapi-fetch` 绑定 `src/api/generated/schema.d.ts` 中的 `paths`，并用同一快照生成的
   `src/api/generated/operation-contracts.ts` 在运行时核验 operation 状态码和响应媒体类型；feature adapter
   将 HTTP DTO 转为 view model，组件不直接消费 generated 类型。
-- Bun 是唯一 JavaScript 包管理器；唯一锁文件位于仓库根 `bun.lock`。
+- pnpm 10（运行于 Node 24）是唯一 JavaScript 包管理器；唯一锁文件位于仓库根 `pnpm-lock.yaml`，安装策略见 `pnpm-workspace.yaml`。
 - 正式静态制品从 `ditto-runtime-config.json` 读取无秘密运行配置，不以编译期
   `VITE_API_BASE_URL` 固化生产 API，也不默认部署到任何公共云。
 
@@ -41,14 +41,14 @@ task test-system
 仅开发 Web 叶子任务时，可在本目录执行：
 
 ```bash
-bun run lint
-bun run type
-bun run test:unit
-bun run test:prototype-dom
-bun run build
+pnpm run lint
+pnpm run type
+pnpm run test:unit
+pnpm run test:prototype-dom
+pnpm run build
 ```
 
-这些 Bun scripts 不定义跨栈 DAG；跨栈完成标准始终以根 uv 任务为准。
+这些 pnpm scripts 不定义跨栈 DAG；跨栈完成标准始终以根 Task/uv 任务为准。
 
 ## 目录
 

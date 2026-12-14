@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // ─────────────────────────────────────────────
 // Ditto WCAG 2.1 Contrast Audit
 // Checks all surface/text token pairs for AA compliance

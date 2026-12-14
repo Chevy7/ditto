@@ -14,23 +14,6 @@ required-markers = [
     "implementation_name == 'cpython' and platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
 ]
 
-[manifest]
-members = [
-    "ditto-analysis",
-    "ditto-application",
-    "ditto-apps",
-    "ditto-backtest",
-    "ditto-data",
-    "ditto-execution",
-    "ditto-features",
-    "ditto-kernel",
-    "ditto-platform",
-    "ditto-portfolio",
-    "ditto-risk",
-    "ditto-strategy",
-    "ditto-workspace",
-]
-
 [[package]]
 name = "aiosqlite"
 version = "0.22.1"
@@ -809,392 +792,19 @@ wheels = [
 ]
 
 [[package]]
-name = "ditto-analysis"
+name = "ditto"
 version = "0.1.0"
-source = { editable = "packages/analysis" }
-dependencies = [
-    { name = "dishka" },
-    { name = "ditto-kernel" },
-    { name = "ditto-platform" },
-    { name = "numpy", version = "2.4.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "orjson", version = "3.11.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "orjson", version = "3.11.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "polars", version = "1.40.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "polars", version = "1.43.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dishka" },
-    { name = "ditto-kernel", editable = "packages/kernel" },
-    { name = "ditto-platform", editable = "packages/platform" },
-    { name = "numpy" },
-    { name = "orjson" },
-    { name = "polars" },
-]
-
-[[package]]
-name = "ditto-application"
-version = "0.1.0"
-source = { editable = "packages/application" }
-dependencies = [
-    { name = "dishka" },
-    { name = "ditto-analysis" },
-    { name = "ditto-backtest" },
-    { name = "ditto-data" },
-    { name = "ditto-execution" },
-    { name = "ditto-features" },
-    { name = "ditto-kernel" },
-    { name = "ditto-platform" },
-    { name = "ditto-portfolio" },
-    { name = "ditto-risk" },
-    { name = "ditto-strategy" },
-    { name = "numpy", version = "2.4.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "orjson", version = "3.11.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "orjson", version = "3.11.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "polars", version = "1.40.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "polars", version = "1.43.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "pydantic", version = "2.13.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "pydantic", version = "2.13.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dishka" },
-    { name = "ditto-analysis", editable = "packages/analysis" },
-    { name = "ditto-backtest", editable = "packages/backtest" },
-    { name = "ditto-data", editable = "packages/data" },
-    { name = "ditto-execution", editable = "packages/execution" },
-    { name = "ditto-features", editable = "packages/features" },
-    { name = "ditto-kernel", editable = "packages/kernel" },
-    { name = "ditto-platform", editable = "packages/platform" },
-    { name = "ditto-portfolio", editable = "packages/portfolio" },
-    { name = "ditto-risk", editable = "packages/risk" },
-    { name = "ditto-strategy", editable = "packages/strategy" },
-    { name = "numpy" },
-    { name = "orjson" },
-    { name = "polars" },
-    { name = "pydantic" },
-]
-
-[[package]]
-name = "ditto-apps"
-version = "0.1.0"
-source = { editable = "apps/backend" }
-dependencies = [
-    { name = "dishka" },
-    { name = "ditto-analysis" },
-    { name = "ditto-application" },
-    { name = "ditto-backtest" },
-    { name = "ditto-data" },
-    { name = "ditto-execution" },
-    { name = "ditto-features" },
-    { name = "ditto-kernel" },
-    { name = "ditto-platform" },
-    { name = "ditto-portfolio" },
-    { name = "ditto-risk" },
-    { name = "ditto-strategy" },
-    { name = "fastapi" },
-    { name = "granian", version = "2.7.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "granian", version = "2.8.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "loguru" },
-    { name = "orjson", version = "3.11.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "orjson", version = "3.11.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "polars", version = "1.40.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "polars", version = "1.43.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "prefect" },
-    { name = "pydantic", version = "2.13.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "pydantic", version = "2.13.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "python-dotenv" },
-    { name = "rich" },
-    { name = "starlette" },
-    { name = "typer" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dishka" },
-    { name = "ditto-analysis", editable = "packages/analysis" },
-    { name = "ditto-application", editable = "packages/application" },
-    { name = "ditto-backtest", editable = "packages/backtest" },
-    { name = "ditto-data", editable = "packages/data" },
-    { name = "ditto-execution", editable = "packages/execution" },
-    { name = "ditto-features", editable = "packages/features" },
-    { name = "ditto-kernel", editable = "packages/kernel" },
-    { name = "ditto-platform", editable = "packages/platform" },
-    { name = "ditto-portfolio", editable = "packages/portfolio" },
-    { name = "ditto-risk", editable = "packages/risk" },
-    { name = "ditto-strategy", editable = "packages/strategy" },
-    { name = "fastapi" },
-    { name = "granian" },
-    { name = "loguru" },
-    { name = "orjson" },
-    { name = "polars" },
-    { name = "prefect" },
-    { name = "pydantic" },
-    { name = "python-dotenv" },
-    { name = "rich" },
-    { name = "starlette" },
-    { name = "typer" },
-]
-
-[[package]]
-name = "ditto-backtest"
-version = "0.1.0"
-source = { editable = "packages/backtest" }
-dependencies = [
-    { name = "ditto-data" },
-    { name = "ditto-execution" },
-    { name = "ditto-kernel" },
-    { name = "ditto-portfolio" },
-    { name = "ditto-risk" },
-    { name = "ditto-strategy" },
-    { name = "loguru" },
-    { name = "numpy", version = "2.4.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "orjson", version = "3.11.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "orjson", version = "3.11.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "polars", version = "1.40.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "polars", version = "1.43.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "ditto-data", editable = "packages/data" },
-    { name = "ditto-execution", editable = "packages/execution" },
-    { name = "ditto-kernel", editable = "packages/kernel" },
-    { name = "ditto-portfolio", editable = "packages/portfolio" },
-    { name = "ditto-risk", editable = "packages/risk" },
-    { name = "ditto-strategy", editable = "packages/strategy" },
-    { name = "loguru" },
-    { name = "numpy" },
-    { name = "orjson" },
-    { name = "polars" },
-]
-
-[[package]]
-name = "ditto-data"
-version = "0.1.0"
-source = { editable = "packages/data" }
-dependencies = [
-    { name = "dishka" },
-    { name = "ditto-kernel" },
-    { name = "ditto-platform" },
-    { name = "httpx" },
-    { name = "limits" },
-    { name = "loguru" },
-    { name = "orjson", version = "3.11.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "orjson", version = "3.11.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "polars", version = "1.40.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "polars", version = "1.43.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "pydantic", version = "2.13.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "pydantic", version = "2.13.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "pyyaml" },
-    { name = "tenacity" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dishka" },
-    { name = "ditto-kernel", editable = "packages/kernel" },
-    { name = "ditto-platform", editable = "packages/platform" },
-    { name = "httpx" },
-    { name = "limits" },
-    { name = "loguru" },
-    { name = "orjson" },
-    { name = "polars" },
-    { name = "pydantic" },
-    { name = "pyyaml" },
-    { name = "tenacity" },
-]
-
-[[package]]
-name = "ditto-execution"
-version = "0.1.0"
-source = { editable = "packages/execution" }
-dependencies = [
-    { name = "dishka" },
-    { name = "ditto-kernel" },
-    { name = "ditto-platform" },
-    { name = "ditto-portfolio" },
-    { name = "orjson", version = "3.11.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "orjson", version = "3.11.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dishka" },
-    { name = "ditto-kernel", editable = "packages/kernel" },
-    { name = "ditto-platform", editable = "packages/platform" },
-    { name = "ditto-portfolio", editable = "packages/portfolio" },
-    { name = "orjson" },
-]
-
-[[package]]
-name = "ditto-features"
-version = "0.1.0"
-source = { editable = "packages/features" }
+source = { editable = "." }
 dependencies = [
     { name = "cachebox" },
-    { name = "dishka" },
-    { name = "ditto-kernel" },
-    { name = "ditto-platform" },
-    { name = "loguru" },
-    { name = "numpy", version = "2.4.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "orjson", version = "3.11.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "orjson", version = "3.11.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "polars", version = "1.40.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "polars", version = "1.43.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "pydantic", version = "2.13.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "pydantic", version = "2.13.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "cachebox" },
-    { name = "dishka" },
-    { name = "ditto-kernel", editable = "packages/kernel" },
-    { name = "ditto-platform", editable = "packages/platform" },
-    { name = "loguru" },
-    { name = "numpy" },
-    { name = "orjson" },
-    { name = "polars" },
-    { name = "pydantic" },
-]
-
-[[package]]
-name = "ditto-kernel"
-version = "0.1.0"
-source = { editable = "packages/kernel" }
-
-[[package]]
-name = "ditto-platform"
-version = "0.1.0"
-source = { editable = "packages/platform" }
-dependencies = [
-    { name = "cachebox" },
-    { name = "ditto-kernel" },
-    { name = "filelock" },
-    { name = "httpx" },
-    { name = "jinja2" },
-    { name = "loguru" },
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-sdk" },
-    { name = "orjson", version = "3.11.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "orjson", version = "3.11.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "polars", version = "1.40.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "polars", version = "1.43.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "pydantic", version = "2.13.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "pydantic", version = "2.13.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "xxhash", version = "3.7.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "xxhash", version = "3.8.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "cachebox" },
-    { name = "ditto-kernel", editable = "packages/kernel" },
-    { name = "filelock" },
-    { name = "httpx" },
-    { name = "jinja2" },
-    { name = "loguru" },
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-sdk" },
-    { name = "orjson" },
-    { name = "polars" },
-    { name = "pydantic" },
-    { name = "xxhash" },
-]
-
-[[package]]
-name = "ditto-portfolio"
-version = "0.1.0"
-source = { editable = "packages/portfolio" }
-dependencies = [
     { name = "cvxpy" },
-    { name = "ditto-kernel" },
-    { name = "numpy", version = "2.4.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "polars", version = "1.40.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "polars", version = "1.43.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "cvxpy", specifier = ">=1.9,<2" },
-    { name = "ditto-kernel", editable = "packages/kernel" },
-    { name = "numpy" },
-    { name = "polars" },
-]
-
-[[package]]
-name = "ditto-risk"
-version = "0.1.0"
-source = { editable = "packages/risk" }
-dependencies = [
-    { name = "ditto-kernel" },
-    { name = "ditto-portfolio" },
-    { name = "numpy", version = "2.4.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "ditto-kernel", editable = "packages/kernel" },
-    { name = "ditto-portfolio", editable = "packages/portfolio" },
-    { name = "numpy" },
-]
-
-[[package]]
-name = "ditto-strategy"
-version = "0.1.0"
-source = { editable = "packages/strategy" }
-dependencies = [
     { name = "dishka" },
-    { name = "ditto-kernel" },
-    { name = "ditto-platform" },
-    { name = "orjson", version = "3.11.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "orjson", version = "3.11.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "polars", version = "1.40.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
-    { name = "polars", version = "1.43.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dishka" },
-    { name = "ditto-kernel", editable = "packages/kernel" },
-    { name = "ditto-platform", editable = "packages/platform" },
-    { name = "orjson" },
-    { name = "polars" },
-]
-
-[[package]]
-name = "ditto-workspace"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "cachebox" },
-    { name = "dishka" },
-    { name = "ditto-analysis" },
-    { name = "ditto-application" },
-    { name = "ditto-apps" },
-    { name = "ditto-backtest" },
-    { name = "ditto-data" },
-    { name = "ditto-execution" },
-    { name = "ditto-features" },
-    { name = "ditto-kernel" },
-    { name = "ditto-platform" },
-    { name = "ditto-portfolio" },
-    { name = "ditto-risk" },
-    { name = "ditto-strategy" },
     { name = "fastapi" },
     { name = "filelock" },
     { name = "granian", version = "2.7.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
     { name = "granian", version = "2.8.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
     { name = "httpx" },
+    { name = "jinja2" },
     { name = "keyring" },
     { name = "limits" },
     { name = "loguru" },
@@ -1212,7 +822,9 @@ dependencies = [
     { name = "pydantic", version = "2.13.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "rich" },
     { name = "socksio" },
+    { name = "starlette" },
     { name = "tenacity" },
     { name = "typer" },
     { name = "xxhash", version = "3.7.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
@@ -1220,9 +832,13 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+build = [
+    { name = "hatchling" },
+]
 dev = [
     { name = "coverage", version = "7.13.5", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
     { name = "coverage", version = "7.15.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
+    { name = "hatchling" },
     { name = "hypothesis", version = "6.152.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
     { name = "hypothesis", version = "6.165.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
     { name = "inline-snapshot", version = "0.32.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
@@ -1253,23 +869,13 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cachebox", specifier = ">=5.0,<6" },
+    { name = "cvxpy", specifier = ">=1.9,<2" },
     { name = "dishka", specifier = ">=1.8,<2" },
-    { name = "ditto-analysis", editable = "packages/analysis" },
-    { name = "ditto-application", editable = "packages/application" },
-    { name = "ditto-apps", editable = "apps/backend" },
-    { name = "ditto-backtest", editable = "packages/backtest" },
-    { name = "ditto-data", editable = "packages/data" },
-    { name = "ditto-execution", editable = "packages/execution" },
-    { name = "ditto-features", editable = "packages/features" },
-    { name = "ditto-kernel", editable = "packages/kernel" },
-    { name = "ditto-platform", editable = "packages/platform" },
-    { name = "ditto-portfolio", editable = "packages/portfolio" },
-    { name = "ditto-risk", editable = "packages/risk" },
-    { name = "ditto-strategy", editable = "packages/strategy" },
     { name = "fastapi", specifier = ">=0.139,<0.140" },
     { name = "filelock", specifier = ">=4.2,<5" },
     { name = "granian", specifier = ">=2.0,<3" },
     { name = "httpx", specifier = ">=0.28,<1" },
+    { name = "jinja2", specifier = ">=3.1,<4" },
     { name = "keyring", specifier = ">=25.0,<26" },
     { name = "limits", specifier = ">=3.5,<6" },
     { name = "loguru", specifier = ">=0.7,<1" },
@@ -1283,15 +889,19 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.10,<3" },
     { name = "python-dotenv", specifier = ">=1.0,<2" },
     { name = "pyyaml", specifier = ">=6.0,<7" },
+    { name = "rich", specifier = ">=14.0,<15" },
     { name = "socksio", specifier = ">=1.0,<2" },
+    { name = "starlette", specifier = ">=1.0,<2" },
     { name = "tenacity", specifier = ">=9.0,<10" },
-    { name = "typer", specifier = "==0.27.1" },
+    { name = "typer", specifier = ">=0.27,<1" },
     { name = "xxhash", specifier = ">=3.5,<4" },
 ]
 
 [package.metadata.requires-dev]
+build = [{ name = "hatchling", specifier = ">=1.27,<2" }]
 dev = [
     { name = "coverage", specifier = ">=7.6,<8" },
+    { name = "hatchling", specifier = ">=1.27,<2" },
     { name = "hypothesis", specifier = ">=6.100,<7" },
     { name = "inline-snapshot", specifier = ">=0.10,<1" },
     { name = "ipykernel", specifier = ">=6.29,<7" },
@@ -1693,6 +1303,22 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/8a/0e/ffbb98cd1910f1f898ddc62d649dbf0e3d68026ee9313d3cff035206b727/harfile-0.5.0.tar.gz", hash = "sha256:c1524b8f0a39dd9f19365760aefb3adbba951818310d17b2eaa293de1f4c170a", size = 10293, upload-time = "2026-05-29T11:50:03.358Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1e/21/949c004d730d610dac63bcf5964f2585e98aa7bd44ff570ef8844472e76b/harfile-0.5.0-py3-none-any.whl", hash = "sha256:ab8a01d0d21d3b7f5ad57e7dc56b8b829f6a8855c1fa143aad464e7e8169f5e3", size = 7172, upload-time = "2026-05-29T11:50:02.206Z" },
+]
+
+[[package]]
+name = "hatchling"
+version = "1.33.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "packaging" },
+    { name = "pathspec" },
+    { name = "pluggy" },
+    { name = "tomlkit" },
+    { name = "trove-classifiers" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7a/f1/e47b937226ae3b093bbd0132eb0b7ee5bfad12c2b5324afd10ae49946b05/hatchling-1.33.0.tar.gz", hash = "sha256:4c422bd4d554fcff5de5b73e9596f85e41e9f97f7e553d8f7595ecb31a627bef", size = 58079, upload-time = "2026-10-28T02:27:30.694Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/32/64/4afe5dd77b2939a93e8c9513f8082dbd049ecba9c1484a379a0f6ae29d6b/hatchling-1.33.0-py3-none-any.whl", hash = "sha256:415290b84f464d2884303fca8974d38e7b85579069fab02a15db0828fbb1446d", size = 78750, upload-time = "2026-10-28T02:27:29.033Z" },
 ]
 
 [[package]]
@@ -4448,6 +4074,15 @@ wheels = [
 ]
 
 [[package]]
+name = "tomlkit"
+version = "0.15.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c9/85/4a7c68111c057a6498f5bc721ef93b388b420bb31d7020759f18a5f0c2ec/tomlkit-0.15.3.tar.gz", hash = "sha256:b3c3020ec1a4bd469d12e31fb4da938e7f6ba758cdbec3fd9047db63120eaf81", size = 204435, upload-time = "2026-11-24T07:21:10.422Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl", hash = "sha256:a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1", size = 55467, upload-time = "2026-11-24T07:21:11.239Z" },
+]
+
+[[package]]
 name = "tornado"
 version = "6.6.1"
 source = { registry = "https://pypi.org/simple" }
@@ -4480,6 +4115,15 @@ resolution-markers = [
 sdist = { url = "https://files.pythonhosted.org/packages/2c/2e/a7fbfe268c8a3b32546930c0297c101d65a4a14c304ad5790a9f478f0e4e/traitlets-5.16.1.tar.gz", hash = "sha256:ed900c2b631aa3a112811139fa97b8d2c3bad5e989656bba4b7e52c7852c18c1", size = 166137, upload-time = "2026-08-03T08:32:36.848Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ad/66/0d785f0bc5e4315a96c989bb476d0fc07ea4f85132550c7b156ca2035d52/traitlets-5.16.1-py3-none-any.whl", hash = "sha256:f775618166caa0396c8e337099240f2bd3e5e917d203b2e6fbe21a58d3cb1f6b", size = 86211, upload-time = "2026-08-03T08:32:34.48Z" },
+]
+
+[[package]]
+name = "trove-classifiers"
+version = "2026.9.21.13"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bf/93/af436dfaa845cab5d96f0adbc1e4f3730532d37fa249e4eb796fb1d7fc82/trove_classifiers-2026.9.21.13.tar.gz", hash = "sha256:0a9ebc8d4e2f3e8a22848c5258033035bec17a3012ac3fea16dbaa764489eb71", size = 17085, upload-time = "2026-09-21T13:29:07.301Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/30/81/0da8afb52a71d0a4f2bd3152357b1a441e393b286374802b9d3addab4ab5/trove_classifiers-2026.9.21.13-py3-none-any.whl", hash = "sha256:8b1ff4f9c191b1040b71c37f1e445ab99732911e3cd91de52838453a854d7a17", size = 14232, upload-time = "2026-09-21T13:29:06.123Z" },
 ]
 
 [[package]]

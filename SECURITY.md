@@ -30,7 +30,7 @@ Development on this repository routinely happens through agent sessions
 
 ## Supply chain
 
-- Python and JavaScript dependency sets are locked (`uv.lock`, `bun.lock`) and
+- Python and JavaScript dependency sets are locked (`uv.lock`, `pnpm-lock.yaml`) and
   scanned by OSV on every PR; installations run against the pinned npmjs registry.
 - Release images build only from digest-pinned base images; the artifact gate
   rejects images where files flagged HIGH/CRITICAL in a scanned source image

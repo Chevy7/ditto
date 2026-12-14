@@ -1,9 +1,9 @@
-#!/usr/bin/env python3
-"""Cross-worktree single-writer lease for protected repository paths."""
+"""Cross-worktree single-writer lease for protected repository paths (Py3.9+ stdlib)."""
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -14,166 +14,55 @@ import time
 import uuid
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import TypedDict
-
-if sys.platform == "win32":
-    import msvcrt
-
-    fcntl = None
-else:
-    import fcntl
-
-    msvcrt = None
-
-LEASE_SCHEMA_VERSION = 1
-DEFAULT_TTL = timedelta(minutes=30)
-MAX_TTL = timedelta(hours=4)
-_GUARD_TIMEOUT_SECONDS = 5.0
-_LEASE_SCOPE = "protected-write"
-_LEASE_ID = re.compile(r"[0-9a-f]{32}")
-_PROTECTED_RESOURCE_ORDER = (
-    "contract",
-    "generator-config",
-    "lockfile",
-    "migration",
-)
-
-
-class _GeneratorPathEntry(TypedDict):
-    name: str
-    paths: frozenset[str]
-    prefixes: tuple[str, ...]
-
-
-class _GeneratorCommandEntry(TypedDict):
-    markers: frozenset[str]
-    requires_write_flag: bool
-    help_flag_is_readonly: bool
-    targets: tuple[str, ...]
-
-
-_LOCKFILES = frozenset({"bun.lock", "uv.lock"})
-_GENERATOR_PATH_REGISTRY: tuple[_GeneratorPathEntry, ...] = (
-    {
-        "name": "api-contract",
-        "paths": frozenset({".redocly.yaml"}),
-        "prefixes": ("tooling/contracts/", "apps/web/scripts/gen-api"),
-    },
-    {
-        "name": "route-tree",
-        "paths": frozenset(
-            {
-                "apps/web/scripts/generate-route-tree.mjs",
-                "apps/web/src/routeTree.gen.ts",
-            }
-        ),
-        "prefixes": (),
-    },
-    {
-        "name": "design-token",
-        "paths": frozenset(
-            {
-                "apps/web/scripts/export-tokens.ts",
-                "apps/web/dist/tokens",
-            }
-        ),
-        "prefixes": (
-            "apps/web/scripts/export-tokens/",
-            "apps/web/dist/tokens/",
-        ),
-    },
-)
-_GENERATOR_COMMAND_REGISTRY: tuple[_GeneratorCommandEntry, ...] = (
-    {
-        "markers": frozenset(
-            {
-                "tooling.contracts.export_openapi",
-                "tooling/contracts/export_openapi.py",
-            }
-        ),
-        "requires_write_flag": True,
-        "help_flag_is_readonly": False,
-        "targets": ("contracts/openapi/v1.json",),
-    },
-    {
-        "markers": frozenset(
-            {
-                "contract:codegen",
-                "gen:api",
-                "tooling.contracts.generate_web_schema",
-                "tooling/contracts/generate_web_schema.py",
-            }
-        ),
-        "requires_write_flag": True,
-        "help_flag_is_readonly": False,
-        "targets": (
-            "apps/web/src/api/generated/operation-contracts.ts",
-            "apps/web/src/api/generated/schema.d.ts",
-        ),
-    },
-    {
-        "markers": frozenset(
-            {
-                "routes:generate",
-                "apps/web/scripts/generate-route-tree.mjs",
-                "scripts/generate-route-tree.mjs",
-            }
-        ),
-        "requires_write_flag": False,
-        "help_flag_is_readonly": False,
-        "targets": ("apps/web/src/routeTree.gen.ts",),
-    },
-    {
-        "markers": frozenset(
-            {
-                "build:tokens",
-                "build:tokens:check",
-                "apps/web/scripts/export-tokens.ts",
-                "scripts/export-tokens.ts",
-            }
-        ),
-        "requires_write_flag": False,
-        "help_flag_is_readonly": True,
-        "targets": ("apps/web/dist/tokens",),
-    },
-)
-_GENERATED_CONTRACT_PREFIXES = ("apps/web/src/api/generated/",)
-_RECORD_KEYS = frozenset(
-    {
-        "acquired_at",
-        "expires_at",
-        "lease_id",
-        "owner",
-        "schema_version",
-        "scope",
-        "task",
-        "worktree",
-    }
-)
+from typing import Any, NamedTuple
 
 try:
     from datetime import UTC as _UTC
-except ImportError:  # Python 3.9/3.10 host fallback; project runtime is 3.13.
+except ImportError:
     from datetime import timezone
 
-    _UTC = timezone.utc  # noqa: UP017 - compatibility with host Python 3.9/3.10.
+    _UTC = timezone.utc  # noqa: UP017
+
+LEASE_SCHEMA_VERSION = 1
+DEFAULT_TTL, MAX_TTL = timedelta(minutes=30), timedelta(hours=4)
+_GUARD_TIMEOUT, _LEASE_SCOPE = 5.0, "protected-write"
+_LEASE_ID = re.compile(r"[0-9a-f]{32}")
+_LOCKFILES = frozenset({"pnpm-lock.yaml", "uv.lock"})
+_REC_S = "acquired_at,expires_at,lease_id,owner,schema_version,scope,task,worktree"
+_RECORD_KEYS = frozenset(_REC_S.split(","))
+_GEN_EXACT_S = (
+    ".redocly.yaml,apps/web/scripts/generate-route-tree.mjs,"
+    "apps/web/src/routeTree.gen.ts,apps/web/scripts/export-tokens.ts,"
+    "apps/web/dist/tokens"
+)
+_GEN_EXACT = frozenset(_GEN_EXACT_S.split(","))
+_GEN_PREF = (
+    "tooling/contracts/",
+    "apps/web/scripts/gen-api",
+    "apps/web/scripts/export-tokens/",
+    "apps/web/dist/tokens/",
+)
+_GEN_SPEC = (
+    "export_openapi|1|0|contracts/openapi/v1.json;"
+    "contract:codegen,gen:api,generate_web_schema|1|0|"
+    "apps/web/src/api/generated/operation-contracts.ts,"
+    "apps/web/src/api/generated/schema.d.ts;"
+    "routes:generate,generate-route-tree.mjs|0|0|apps/web/src/routeTree.gen.ts;"
+    "build:tokens,export-tokens.ts|0|1|apps/web/dist/tokens"
+)
 
 
 class LeaseError(RuntimeError):
-    """Base error for invalid or unavailable lease state."""
+    pass
 
 
 class LeaseConflict(LeaseError):
-    """Raised when another worktree owns the active shared lease."""
+    pass
 
 
-@dataclass(frozen=True)
-class GitLeasePaths:
-    """Shared and worktree-local Git metadata paths used by the lease."""
-
+class GitLeasePaths(NamedTuple):
     worktree: Path
     git_dir: Path
     common_dir: Path
@@ -182,10 +71,7 @@ class GitLeasePaths:
     guard_path: Path
 
 
-@dataclass(frozen=True)
-class LeaseRecord:
-    """Strict persisted identity for the elected integrator."""
-
+class LeaseRecord(NamedTuple):
     schema_version: int
     scope: str
     lease_id: str
@@ -195,253 +81,181 @@ class LeaseRecord:
     acquired_at: datetime
     expires_at: datetime
 
+    def is_expired(self, now: datetime) -> bool:
+        return self.expires_at <= now
 
-@dataclass(frozen=True)
-class LeaseDecision:
-    """Fail-closed authorization result for a set of repository paths."""
+    def to_json(self) -> dict[str, Any]:
+        d = self._asdict()
+        d["acquired_at"] = self.acquired_at.astimezone(_UTC).isoformat()
+        d["expires_at"] = self.expires_at.astimezone(_UTC).isoformat()
+        return d
 
+
+class LeaseDecision(NamedTuple):
     allowed: bool
     reason: str
-    resources: tuple[str, ...]
+    protected_classes: tuple[str, ...] = ()
+    record: LeaseRecord | None = None
 
 
-def _git_absolute_path(root: Path, argument: str) -> Path:
-    result = subprocess.run(
-        ("git", "rev-parse", "--path-format=absolute", argument),
-        cwd=root,
-        timeout=0.5,
-        capture_output=True,
-        text=True,
-        check=False,
+def _utc_now(now: datetime | None = None) -> datetime:
+    if now is None:
+        return datetime.now(_UTC)
+    if now.tzinfo is None:
+        raise LeaseError("timestamp must be timezone-aware")
+    return now.astimezone(_UTC)
+
+
+def _git_path(root: Path, flag: str) -> Path:
+    cmd = ["git", "rev-parse", flag]
+    res = subprocess.run(cmd, cwd=root, capture_output=True, text=True, check=False)
+    if res.returncode != 0 or not res.stdout.strip():
+        raise LeaseError(f"git rev-parse {flag} failed in {root}")
+    raw = Path(res.stdout.strip())
+    return (raw if raw.is_absolute() else root / raw).resolve()
+
+
+def lease_paths(root: Path) -> GitLeasePaths:
+    wt = _git_path(root, "--show-toplevel")
+    gd, cd = _git_path(wt, "--git-dir"), _git_path(wt, "--git-common-dir")
+    sh, lo = cd / "ditto-agent-harness", gd / "ditto-agent-harness"
+    id_p, lp, gp = (
+        lo / "integrator-identity.json",
+        sh / "integrator-lease.json",
+        sh / "integrator-lease.lock",
     )
-    if result.returncode != 0 or not result.stdout.strip():
-        message = result.stderr.strip() or f"unable to resolve {argument}"
-        raise LeaseError(message)
-    return Path(result.stdout.strip()).resolve()
-
-
-def git_lease_paths(root: Path) -> GitLeasePaths:
-    """Resolve one shared common-dir and one isolated git-dir."""
-    worktree = _git_absolute_path(root, "--show-toplevel")
-    git_dir = _git_absolute_path(root, "--git-dir")
-    common_dir = _git_absolute_path(root, "--git-common-dir")
-    shared = common_dir / "ditto-agent-harness" / "leases"
-    return GitLeasePaths(
-        worktree=worktree,
-        git_dir=git_dir,
-        common_dir=common_dir,
-        identity_path=git_dir / "ditto-agent-harness" / "integrator-lease.json",
-        lease_path=shared / f"{_LEASE_SCOPE}.json",
-        guard_path=shared / ".guard",
-    )
-
-
-def _is_migration_path(path: str) -> bool:
-    pure = PurePosixPath(path)
-    if not pure.parts or pure.parts[0] == "docs":
-        return False
-    return (
-        pure.parts[0] == "migrations"
-        or "migrations" in pure.parts
-        or pure.name.startswith("migration_")
-    )
-
-
-def _resources_for_path(path: str) -> set[str]:
-    resources: set[str] = set()
-    if (
-        path == "contracts"
-        or path.startswith("contracts/")
-        or path.startswith(_GENERATED_CONTRACT_PREFIXES)
-    ):
-        resources.add("contract")
-    if path in _LOCKFILES:
-        resources.add("lockfile")
-    if _is_migration_path(path):
-        resources.add("migration")
-    if any(
-        path in registration["paths"] or path.startswith(registration["prefixes"])
-        for registration in _GENERATOR_PATH_REGISTRY
-    ):
-        resources.add("generator-config")
-    return resources
-
-
-def generator_write_targets(tokens: Sequence[str]) -> tuple[str, ...]:
-    """Return registered canonical outputs written by a generator command."""
-    token_set = set(tokens)
-    has_help = bool({"--help", "-h"} & token_set)
-    targets: set[str] = set()
-    for registration in _GENERATOR_COMMAND_REGISTRY:
-        markers = registration["markers"]
-        if not any(
-            token in markers or any(token.endswith(f"/{marker}") for marker in markers)
-            for token in tokens[:1]
-        ):
-            continue
-        if has_help and registration["help_flag_is_readonly"]:
-            continue
-        if registration["requires_write_flag"] and "--write" not in token_set:
-            continue
-        targets.update(registration["targets"])
-    return tuple(sorted(targets))
+    return GitLeasePaths(wt, gd, cd, id_p, lp, gp)
 
 
 def protected_resources(paths: Sequence[str]) -> tuple[str, ...]:
-    """Return deterministic protected resource classes for changed paths."""
-    resources = {resource for path in paths for resource in _resources_for_path(path)}
-    return tuple(
-        resource for resource in _PROTECTED_RESOURCE_ORDER if resource in resources
-    )
+    classes: set[str] = set()
+    for raw in paths:
+        p = PurePosixPath(raw.replace("\\", "/")).as_posix().lstrip("/")
+        if not p or p == ".":
+            continue
+        parts = PurePosixPath(p).parts
+        if p.startswith(("contracts/", "apps/web/src/api/generated/")):
+            classes.add("contract")
+        if p in _LOCKFILES:
+            classes.add("lockfile")
+        is_mig = any(pt in {"migration", "migrations"} for pt in parts[:-1]) or parts[
+            -1
+        ].startswith("migration_")
+        if not p.startswith("docs/") and is_mig:
+            classes.add("migration")
+        if p in _GEN_EXACT or p.startswith(_GEN_PREF):
+            classes.add("generator-config")
+    return tuple(sorted(classes))
 
 
-def _aware_utc(value: datetime, context: str) -> datetime:
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise LeaseError(f"{context} must be timezone-aware")
-    return value.astimezone(_UTC)
+def generator_write_targets(tokens: Sequence[str]) -> tuple[str, ...]:
+    tset = set(tokens)
+    has_w, has_h = "--write" in tset, bool(tset & {"-h", "--help"})
+    targets: list[str] = []
+    for row in _GEN_SPEC.split(";"):
+        m_csv, rw, hr, o_csv = row.split("|")
+        marks = m_csv.split(",")
+        hit = any(any(m in t.replace("\\", "/") for m in marks) for t in tokens)
+        if (rw == "0" or has_w) and not (hr == "1" and has_h) and hit:
+            targets.extend(o_csv.split(","))
+    return tuple(dict.fromkeys(targets))
 
 
-def _timestamp(value: object, context: str) -> datetime:
-    if not isinstance(value, str):
-        raise LeaseError(f"{context} must be an ISO-8601 string")
-    normalized = f"{value[:-1]}+00:00" if value.endswith("Z") else value
+def _parse_record(path: Path) -> LeaseRecord | None:
+    if not path.exists():
+        return None
     try:
-        parsed = datetime.fromisoformat(normalized)
-    except ValueError as error:
-        raise LeaseError(f"{context} must be an ISO-8601 timestamp") from error
-    return _aware_utc(parsed, context)
-
-
-def _identity_text(value: object, context: str) -> str:
-    if not isinstance(value, str) or not value.strip() or value != value.strip():
-        raise LeaseError(f"{context} must be a non-empty trimmed string")
-    if any(character.isspace() and character not in {" "} for character in value):
-        raise LeaseError(f"{context} contains unsupported whitespace")
-    return value
-
-
-def _record_from_json(value: object, context: str) -> LeaseRecord:
-    if not isinstance(value, dict) or set(value) != _RECORD_KEYS:
-        raise LeaseError(f"invalid {context}: expected exact lease record keys")
-    if value.get("schema_version") != LEASE_SCHEMA_VERSION:
-        raise LeaseError(f"invalid {context}: unsupported schema version")
-    if value.get("scope") != _LEASE_SCOPE:
-        raise LeaseError(f"invalid {context}: unsupported lease scope")
-    lease_id = value.get("lease_id")
-    if not isinstance(lease_id, str) or _LEASE_ID.fullmatch(lease_id) is None:
-        raise LeaseError(f"invalid {context}: malformed lease ID")
-    owner = _identity_text(value.get("owner"), f"{context}.owner")
-    task = _identity_text(value.get("task"), f"{context}.task")
-    worktree = _identity_text(value.get("worktree"), f"{context}.worktree")
-    if not Path(worktree).is_absolute():
-        raise LeaseError(f"invalid {context}: worktree must be absolute")
-    acquired_at = _timestamp(value.get("acquired_at"), f"{context}.acquired_at")
-    expires_at = _timestamp(value.get("expires_at"), f"{context}.expires_at")
-    if expires_at <= acquired_at:
-        raise LeaseError(f"invalid {context}: expiry must follow acquisition")
-    return LeaseRecord(
-        schema_version=LEASE_SCHEMA_VERSION,
-        scope=_LEASE_SCOPE,
-        lease_id=lease_id,
-        owner=owner,
-        task=task,
-        worktree=Path(worktree).resolve().as_posix(),
-        acquired_at=acquired_at,
-        expires_at=expires_at,
+        raw = json.loads(path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise LeaseError(f"corrupt lease metadata ({path.name}): {exc}") from exc
+    if not isinstance(raw, dict) or set(raw) != _RECORD_KEYS:
+        raise LeaseError(f"invalid lease keys in {path.name}")
+    ok_hdr = (
+        raw["schema_version"] == LEASE_SCHEMA_VERSION
+        and raw["scope"] == _LEASE_SCOPE
+        and isinstance(lid := raw["lease_id"], str)
+        and bool(_LEASE_ID.fullmatch(lid))
+        and all(
+            isinstance(raw[k], str) and raw[k].strip()
+            for k in ("owner", "task", "worktree")
+        )
     )
-
-
-def _record_json(record: LeaseRecord) -> dict[str, object]:
-    value = asdict(record)
-    value["acquired_at"] = record.acquired_at.isoformat()
-    value["expires_at"] = record.expires_at.isoformat()
-    return value
-
-
-def _read_record(path: Path, context: str, *, optional: bool) -> LeaseRecord | None:
+    if not ok_hdr:
+        raise LeaseError(f"invalid lease fields in {path.name}")
     try:
-        raw: object = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        if optional:
-            return None
-        raise LeaseError(f"missing {context}") from None
-    except (json.JSONDecodeError, OSError) as error:
-        raise LeaseError(f"invalid {context}: {error}") from error
-    return _record_from_json(raw, context)
+        acq = datetime.fromisoformat(str(raw["acquired_at"]))
+        exp = datetime.fromisoformat(str(raw["expires_at"]))
+    except ValueError as exc:
+        raise LeaseError(f"invalid lease timestamp in {path.name}") from exc
+    if acq.tzinfo is None or exp.tzinfo is None or exp <= acq or exp - acq > MAX_TTL:
+        raise LeaseError(f"invalid lease TTL in {path.name}")
+    vals = (
+        LEASE_SCHEMA_VERSION,
+        _LEASE_SCOPE,
+        lid,
+        raw["owner"],
+        raw["task"],
+        raw["worktree"],
+    )
+    return LeaseRecord(*vals, acq.astimezone(_UTC), exp.astimezone(_UTC))
 
 
-def _atomic_write(path: Path, value: dict[str, object]) -> None:
+def _atomic_write(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-    )
-    temporary = Path(temporary_name)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        temporary.chmod(0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(value, stream, ensure_ascii=False, indent=2, sort_keys=True)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, sort_keys=True)
+            fh.write("\n")
+        Path(tmp).replace(path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 @contextmanager
-def _shared_guard(paths: GitLeasePaths) -> Generator[None]:
-    """Lock lease metadata with an OS-owned lock, released even after a crash."""
+def _lease_guard(paths: GitLeasePaths) -> Generator[None]:
+    if (leg := paths.lease_path.with_suffix(".guard")).exists():
+        raise LeaseError(f"legacy lease guard exists: {leg}")
     paths.guard_path.parent.mkdir(parents=True, exist_ok=True)
-    if paths.guard_path.is_dir():
-        raise LeaseError(
-            "legacy lease guard directory exists; stop old lease writers and "
-            + "inspect the guard before migrating all worktrees to this version"
-        )
-    deadline = time.monotonic() + _GUARD_TIMEOUT_SECONDS
-    with paths.guard_path.open("a+b") as guard:
-        if msvcrt is not None and guard.tell() == 0:
-            guard.write(b"0")
-            guard.flush()
+    deadline = time.monotonic() + _GUARD_TIMEOUT
+    with paths.guard_path.open("a+", encoding="utf-8") as fh:
         while True:
             try:
-                if msvcrt is not None:
-                    guard.seek(0)
-                    msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    assert fcntl is not None
-                    fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
-            except OSError as error:
+            except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise LeaseError(
-                        "timed out acquiring the shared lease guard"
-                    ) from error
-                time.sleep(0.01)
+                    raise LeaseError("timed out waiting for lease guard lock") from None
+                time.sleep(0.02)
         try:
             yield
         finally:
-            if msvcrt is not None:
-                guard.seek(0)
-                msvcrt.locking(guard.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                assert fcntl is not None
-                fcntl.flock(guard.fileno(), fcntl.LOCK_UN)
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
-def _validated_ttl(ttl: timedelta) -> timedelta:
-    if ttl <= timedelta(0) or ttl > MAX_TTL:
-        raise LeaseError("lease TTL must be greater than zero and at most four hours")
-    return ttl
-
-
-def _lease_conflict(record: LeaseRecord) -> LeaseConflict:
-    return LeaseConflict(
-        "protected-write lease is held by "
-        + f"owner={record.owner!r}, task={record.task!r}, "
-        + f"worktree={record.worktree!r} until {record.expires_at.isoformat()}"
+def _owns(
+    shared: LeaseRecord,
+    local: LeaseRecord | None,
+    worktree: Path,
+    *,
+    owner: str | None = None,
+    task: str | None = None,
+) -> bool:
+    same_actor = (owner is None or shared.owner == owner) and (
+        task is None or shared.task == task
     )
+    return (
+        local is not None
+        and local.lease_id == shared.lease_id
+        and local.scope == shared.scope
+        and local.worktree == shared.worktree == str(worktree)
+        and same_actor
+    )
+
+
+def _pair(paths: GitLeasePaths) -> tuple[LeaseRecord | None, LeaseRecord | None]:
+    return _parse_record(paths.lease_path), _parse_record(paths.identity_path)
 
 
 def acquire_lease(
@@ -449,137 +263,119 @@ def acquire_lease(
     *,
     owner: str,
     task: str,
-    ttl: timedelta = DEFAULT_TTL,
+    ttl_seconds: int = int(DEFAULT_TTL.total_seconds()),
     now: datetime | None = None,
 ) -> LeaseRecord:
-    """Elect the current worktree as integrator or renew its active lease."""
-    paths = git_lease_paths(root)
-    current_time = _aware_utc(now or datetime.now(_UTC), "now")
-    duration = _validated_ttl(ttl)
-    owner = _identity_text(owner, "owner")
-    task = _identity_text(task, "task")
-    with _shared_guard(paths):
-        existing = _read_record(paths.lease_path, "shared lease", optional=True)
-        same_integrator = (
-            existing is not None
-            and existing.owner == owner
-            and existing.task == task
-            and existing.worktree == paths.worktree.as_posix()
-        )
-        if existing is not None and existing.expires_at > current_time:
-            if not same_integrator:
-                raise _lease_conflict(existing)
-            record = LeaseRecord(
-                schema_version=LEASE_SCHEMA_VERSION,
-                scope=_LEASE_SCOPE,
-                lease_id=existing.lease_id,
-                owner=owner,
-                task=task,
-                worktree=paths.worktree.as_posix(),
-                acquired_at=existing.acquired_at,
-                expires_at=current_time + duration,
-            )
+    if not owner.strip() or not task.strip():
+        raise LeaseError("owner and task must be non-empty")
+    max_s = int(MAX_TTL.total_seconds())
+    if not 0 < ttl_seconds <= max_s:
+        raise LeaseError(f"ttl_seconds must be in 1..{max_s}")
+    paths, ts = lease_paths(root), _utc_now(now)
+    with _lease_guard(paths):
+        shared, local = _pair(paths)
+        own_s, task_s = owner.strip(), task.strip()
+        if shared is not None and not shared.is_expired(ts):
+            if not _owns(shared, local, paths.worktree, owner=own_s, task=task_s):
+                exp_s = shared.expires_at.isoformat()
+                who = f"{shared.owner} ({shared.worktree})"
+                raise LeaseConflict(f"active lease held by {who} until {exp_s}")
+            lid = shared.lease_id
         else:
-            record = LeaseRecord(
-                schema_version=LEASE_SCHEMA_VERSION,
-                scope=_LEASE_SCOPE,
-                lease_id=uuid.uuid4().hex,
-                owner=owner,
-                task=task,
-                worktree=paths.worktree.as_posix(),
-                acquired_at=current_time,
-                expires_at=current_time + duration,
-            )
-        serialized = _record_json(record)
-        _atomic_write(paths.lease_path, serialized)
-        _atomic_write(paths.identity_path, serialized)
-    return record
+            lid = uuid.uuid4().hex
+        vals = (
+            LEASE_SCHEMA_VERSION,
+            _LEASE_SCOPE,
+            lid,
+            own_s,
+            task_s,
+            str(paths.worktree),
+        )
+        rec = LeaseRecord(*vals, ts, ts + timedelta(seconds=ttl_seconds))
+        payload = rec.to_json()
+        _atomic_write(paths.identity_path, payload)
+        _atomic_write(paths.lease_path, payload)
+        return rec
+
+
+def release_lease(root: Path, *, now: datetime | None = None) -> LeaseRecord | None:
+    paths, ts = lease_paths(root), _utc_now(now)
+    with _lease_guard(paths):
+        shared, local = _pair(paths)
+        if shared is None:
+            paths.identity_path.unlink(missing_ok=True)
+            return None
+        if not shared.is_expired(ts) and not _owns(shared, local, paths.worktree):
+            raise LeaseConflict(f"cannot release lease owned by {shared.worktree}")
+        paths.lease_path.unlink(missing_ok=True)
+        paths.identity_path.unlink(missing_ok=True)
+        return shared
+
+
+def read_status(root: Path, *, now: datetime | None = None) -> dict[str, Any]:
+    paths, ts = lease_paths(root), _utc_now(now)
+    shared, local = _pair(paths)
+    active = shared is not None and not shared.is_expired(ts)
+    owned = active and shared is not None and _owns(shared, local, paths.worktree)
+    return {
+        "active": active,
+        "owned_by_this_worktree": owned,
+        "worktree": str(paths.worktree),
+        "lease": shared.to_json() if shared else None,
+        "local_identity": local.to_json() if local else None,
+    }
 
 
 def authorize_paths(
-    root: Path,
-    paths: Sequence[str],
-    *,
-    now: datetime | None = None,
+    root: Path, paths_to_check: Sequence[str], *, now: datetime | None = None
 ) -> LeaseDecision:
-    """Authorize protected paths only for the active integrator worktree."""
-    resources = protected_resources(paths)
-    if not resources:
-        return LeaseDecision(True, "", ())
+    if not (classes := protected_resources(paths_to_check)):
+        return LeaseDecision(True, "no protected paths touched")
     try:
-        metadata = git_lease_paths(root)
-        current_time = _aware_utc(now or datetime.now(_UTC), "now")
-        with _shared_guard(metadata):
-            shared = _read_record(metadata.lease_path, "shared lease", optional=False)
-            if shared is None:
-                raise LeaseError("missing active integrator lease")
-            if shared.expires_at <= current_time:
-                raise LeaseError("integrator lease is expired; acquire a new lease")
-            identity = _read_record(
-                metadata.identity_path, "worktree lease identity", optional=True
-            )
-            if identity is None:
-                raise _lease_conflict(shared)
-            if identity != shared or shared.worktree != metadata.worktree.as_posix():
-                raise _lease_conflict(shared)
-    except (LeaseError, OSError, subprocess.SubprocessError) as error:
-        return LeaseDecision(False, f"Protected write lease denied: {error}", resources)
-    return LeaseDecision(True, "", resources)
-
-
-def release_lease(root: Path) -> LeaseRecord:
-    """Release only the lease bound to the current worktree identity."""
-    paths = git_lease_paths(root)
-    with _shared_guard(paths):
-        shared = _read_record(paths.lease_path, "shared lease", optional=False)
-        identity = _read_record(
-            paths.identity_path, "worktree lease identity", optional=False
+        paths, ts = lease_paths(root), _utc_now(now)
+        with _lease_guard(paths):
+            shared, local = _pair(paths)
+    except LeaseError as exc:
+        return LeaseDecision(False, f"integrator lease error: {exc}", classes)
+    if shared is None:
+        hint = "run `task integrator-lease -- acquire --owner <id> --task <task>`"
+        msg = f"protected ({', '.join(classes)}) require lease; {hint}"
+        return LeaseDecision(False, msg, classes)
+    if shared.is_expired(ts):
+        msg = f"lease expired at {shared.expires_at.isoformat()}; re-acquire"
+        return LeaseDecision(False, msg, classes, shared)
+    if not _owns(shared, local, paths.worktree):
+        msg = (
+            f"lease held by {shared.owner} in {shared.worktree} (not {paths.worktree})"
         )
-        if shared is None or identity is None:
-            raise LeaseError("missing active integrator lease")
-        if shared != identity or shared.worktree != paths.worktree.as_posix():
-            raise _lease_conflict(shared)
-        paths.lease_path.unlink()
-        paths.identity_path.unlink()
-    return shared
+        return LeaseDecision(False, msg, classes, shared)
+    return LeaseDecision(True, "authorized by active integrator lease", classes, shared)
 
 
-def _print_record(record: LeaseRecord) -> None:
-    print(json.dumps(_record_json(record), ensure_ascii=False, sort_keys=True))
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path.cwd())
-    commands = parser.add_subparsers(dest="command", required=True)
-    acquire = commands.add_parser("acquire", help="acquire or renew the lease")
-    acquire.add_argument("--owner", required=True)
-    acquire.add_argument("--task", required=True)
-    acquire.add_argument("--ttl-seconds", type=int, default=1800)
-    commands.add_parser("release", help="release the current worktree lease")
-    commands.add_parser("status", help="show the current shared lease")
-    arguments = parser.parse_args(argv)
+def main(argv: Sequence[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("action", choices=("acquire", "status", "release"))
+    p.add_argument("--owner", default="")
+    p.add_argument("--task", default="")
+    p.add_argument("--ttl-seconds", type=int, default=int(DEFAULT_TTL.total_seconds()))
+    a, root = p.parse_args(argv), Path.cwd()
     try:
-        if arguments.command == "acquire":
-            record = acquire_lease(
-                arguments.root,
-                owner=arguments.owner,
-                task=arguments.task,
-                ttl=timedelta(seconds=arguments.ttl_seconds),
+        if a.action == "acquire":
+            rec = acquire_lease(
+                root, owner=a.owner, task=a.task, ttl_seconds=a.ttl_seconds
             )
-        elif arguments.command == "release":
-            record = release_lease(arguments.root)
+            out: object = rec.to_json()
+        elif a.action == "release":
+            rel = release_lease(root)
+            out = rel.to_json() if rel else {"released": False}
         else:
-            paths = git_lease_paths(arguments.root)
-            record = _read_record(paths.lease_path, "shared lease", optional=False)
-            if record is None:
-                raise LeaseError("missing shared lease")
-    except (LeaseError, OSError, subprocess.SubprocessError) as error:
-        print(f"Integrator lease failed: {error}", file=sys.stderr)
+            out = read_status(root)
+        print(json.dumps(out, sort_keys=True))
+    except LeaseError as exc:
+        print(f"integrator-lease error: {exc}", file=sys.stderr)
         return 1
-    _print_record(record)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

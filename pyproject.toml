@@ -1,55 +1,74 @@
 # pyproject.toml
 
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
 [project]
-name = "ditto-workspace"
+name = "ditto"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
-description = "Local-first quantitative investment workstation monorepo"
+description = "Local-first quantitative investment workstation"
 
 dependencies = [
-    "ditto-application",
-    "ditto-data",
-    "ditto-platform",
-    "ditto-kernel",
-    "ditto-features",
-    "ditto-analysis",
-    "ditto-strategy",
-    "ditto-portfolio",
-    "ditto-risk",
-    "ditto-execution",
-    "ditto-backtest",
-    "ditto-apps",
-    "numpy>=2.0,<3",
-    "polars>=1.9,<2",
+    "cachebox>=5.0,<6",
+    "cvxpy>=1.9,<2",
+    "dishka>=1.8,<2",
     # #609：prefect≥3.8 要求 fastapi≥0.139（0.136 钉住 prefect≤3.7.7→
     # packaging<26.3→virtualenv 修复版不可锁）。取最小解锁跳版 0.139 线。
     "fastapi>=0.139,<0.140",
-    "pydantic>=2.10,<3",
-    "httpx>=0.28,<1",
-    "python-dotenv>=1.0,<2",
-    "loguru>=0.7,<1",
-    "pyyaml>=6.0,<7",
-    "typer==0.27.1",
-    "prefect>=3.6,<4",
-    "lupa>=2.1,<3",
-    "cachebox>=5.0,<6",
-    "granian>=2.0,<3",
-    "orjson>=3.10,<4",
-    "xxhash>=3.5,<4",
     # #609：filelock 3.x 线无补丁（13 条 OSV 公告修复版均在 4.x），
     # FileLockManager 仅用 FileLock(path, timeout=)/Timeout，4.x 兼容。
     "filelock>=4.2,<5",
+    "granian>=2.0,<3",
+    "httpx>=0.28,<1",
+    "jinja2>=3.1,<4",
+    "keyring>=25.0,<26",
+    "limits>=3.5,<6",
+    "loguru>=0.7,<1",
+    "lupa>=2.1,<3",
+    "numpy>=2.0,<3",
     "opentelemetry-api>=1.28,<2",
     "opentelemetry-sdk>=1.28,<2",
-    "tenacity>=9.0,<10",
-    "limits>=3.5,<6",
-    "keyring>=25.0,<26",
-    "dishka>=1.8,<2",
+    "orjson>=3.10,<4",
+    "polars>=1.9,<2",
+    "prefect>=3.6,<4",
+    "pydantic>=2.10,<3",
+    "python-dotenv>=1.0,<2",
+    "pyyaml>=6.0,<7",
+    "rich>=14.0,<15",
     "socksio>=1.0,<2",
+    "starlette>=1.0,<2",
+    "tenacity>=9.0,<10",
+    "typer>=0.27,<1",
+    "xxhash>=3.5,<4",
+]
+
+[project.scripts]
+server = "ditto_apps.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "packages/kernel/src/ditto_kernel",
+    "packages/platform/src/ditto_platform",
+    "packages/data/src/ditto_data",
+    "packages/features/src/ditto_features",
+    "packages/analysis/src/ditto_analysis",
+    "packages/strategy/src/ditto_strategy",
+    "packages/portfolio/src/ditto_portfolio",
+    "packages/risk/src/ditto_risk",
+    "packages/execution/src/ditto_execution",
+    "packages/backtest/src/ditto_backtest",
+    "packages/application/src/ditto_application",
+    "apps/backend/src/ditto_apps",
 ]
 
 [dependency-groups]
+build = [
+    "hatchling>=1.27,<2",
+]
 dev = [
+    { include-group = "build" },
     "ruff==0.15.11",
     "pre-commit>=4.0,<5",
     "pytest>=9.0,<10",
@@ -75,8 +94,7 @@ dev = [
 
 [tool.uv]
 required-version = ">=0.12.7,<0.13"
-package = false
-# uv 0.12 still builds first-party workspace/editable packages; block third-party sdists.
+# uv 0.12 still builds the first-party project wheel; block third-party sdists.
 no-build = true
 environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'",
@@ -92,23 +110,6 @@ python-preference = "only-managed"
 name = "pypi"
 url = "https://pypi.org/simple"
 default = true
-
-[tool.uv.workspace]
-members = ["packages/application", "packages/data", "packages/platform", "packages/kernel", "packages/features", "packages/analysis", "packages/strategy", "packages/portfolio", "packages/risk", "packages/execution", "packages/backtest", "apps/backend"]
-
-[tool.uv.sources]
-ditto-application = { workspace = true }
-ditto-data = { workspace = true }
-ditto-platform = { workspace = true }
-ditto-kernel = { workspace = true }
-ditto-features = { workspace = true }
-ditto-analysis = { workspace = true }
-ditto-strategy = { workspace = true }
-ditto-portfolio = { workspace = true }
-ditto-risk = { workspace = true }
-ditto-execution = { workspace = true }
-ditto-backtest = { workspace = true }
-ditto-apps = { workspace = true }
 
 
 # ===================================================================
@@ -326,6 +327,7 @@ include = [
     "packages/application/src",
     "apps/backend/src",
     "tooling/agent_harness",
+    "tooling/ci",
     "tooling/contracts",
     "tooling/dev",
     "tooling/quality",

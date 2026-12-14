@@ -1,11 +1,16 @@
 name: Setup repository toolchain
-description: Install declared runtimes and locked Bun/Python development workspaces
+description: Install declared runtimes and locked Node 24 + pnpm 10 / Python development workspaces
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/setup-bun
-      id: bun
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       if: ${{ inputs.workspace != 'python' }}
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      if: ${{ inputs.workspace != 'python' }}
+      with:
+        node-version-file: .node-version
+        cache: pnpm
+        cache-dependency-path: pnpm-lock.yaml
     - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       if: ${{ inputs.workspace != 'web' }}
       with:
@@ -14,7 +19,7 @@ runs:
         cache-dependency-glob: |
           uv.lock
           .python-version
-          **/pyproject.toml
+          pyproject.toml
     - name: Resolve Task version
       id: task
       shell: bash
@@ -23,17 +28,9 @@ runs:
       with:
         version: ${{ steps.task.outputs.version }}
         repo-token: ${{ github.token }}
-    - name: Cache Bun install artifacts
-      if: ${{ inputs.workspace != 'python' }}
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.bun/install/cache
-        key: bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-${{ hashFiles('bun.lock') }}
-        restore-keys: |
-          bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-
-    - name: Install locked Bun workspace
+    - name: Install locked pnpm workspace
       shell: bash
-      run: task bun-install
+      run: task pnpm-install
       if: ${{ inputs.workspace != 'python' }}
     - name: Install locked Python workspace
       shell: bash
@@ -46,7 +43,7 @@ runs:
     - name: Validate Web runtime versions
       if: ${{ inputs.workspace == 'web' }}
       shell: bash
-      run: python3 tooling/dev/toolchain.py --workspace web
+      run: python3 tooling/dev/toolchain.py --workspace web --check-install
 inputs:
   workspace:
     description: 'Workspace runtime and dependency preparation: both, python, or web'

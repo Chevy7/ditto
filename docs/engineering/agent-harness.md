@@ -11,8 +11,10 @@ packages/*/AGENTS.md         包级约束
 tooling/agent_harness/       验证、hooks 和测试
   policy.py                  共享命令与路径策略（Py3.9+ stdlib）
   interactive.py             Codex/ZCode 同步 hook 入口（Py3.9+ stdlib）
+  impact_scope.py            原生 tach Python 影响图与 Web depcruise 影响范围
   runner.py                  check-changed 与 affected 阶梯执行器
   lease.py                   common-dir 单写者 lease
+tooling/ci/                  双层 CI 选择器（ci.py）与主干证据（main_evidence.py）
 .codex/hooks.json            Codex 薄适配
 .zcode/config.json           ZCode 薄适配（hooks 嵌套于 hooks.events，且需 enabled: true）
 ```
@@ -24,7 +26,7 @@ tooling/agent_harness/       验证、hooks 和测试
 项目只保留 `ditto-pit-safety`，承载时间可见性与未来哨兵知识。API 兼容规则见
 [OpenAPI 文档](../../contracts/openapi/README.md)，架构和测试规则由根 AGENTS 路由；
 产品、设计和页面合同由 [Web AGENTS](../../apps/web/AGENTS.md) 按任务路由。
-Web 工具位于 `apps/web/scripts/{page-contract,prototype}`，与 Bun 依赖一起运行。
+Web 工具位于 `apps/web/scripts/{page-contract,prototype}`，与 Node 24 / pnpm 依赖一起运行。
 
 编辑 `.agents/skills` 后运行：
 
@@ -76,7 +78,7 @@ task check-changed
   依赖图选出的单测（`vitest run <文件>`，在静态检查结束后执行；`vitest related` 在本项目配置下找不到任何测试）；
   触及 `vitest.config.ts` 的全局 `setupFiles`、`apps/web/src/routes/`、缺少 `routeTree.gen.ts`、
   文件不在依赖图里或巡航失败时运行完整 `check-web`。
-- 后端生产代码与测试：按**模块级导入闭包**选测试（`tooling/agent_harness/module_graph.py`）——
+- 后端生产代码与测试：按**模块级导入闭包**选测试（`tooling/agent_harness/impact_scope.py`，基于原生 Rust `tach.extension.DependentMap`）——
   改动模块的全部（传递）导入方（含测试树内经 `conftest.py` `sys.path` 导入的辅助模块）、
   改动过的测试、`conftest.py` 变动下的整棵子树，以及测试的各级 `conftest.py`（含仓库根
   `conftest.py`）所导入的模块和测试以字符串指名（路径、模块名）或在另起的 Python 进程里
@@ -85,9 +87,8 @@ task check-changed
   `--fast` 调用（10s/用例硬顶，表达式单源维护于 `tooling/quality/test_selection.py`），
   带 `pit` 标记的选中文件另跑快车道之外的 PIT 用例（`-n0`）；`tooling/` 下的选中测试不在
   pytest 默认收集范围内，另走一条串行、不限时的工具链车道（用例范围等于快车道加 PIT 两条车道
-  会选的集合，一个用例都没选中时是合法结果）。静态检查：整仓 lint/format
-  与架构味道及包卫生检查（`arch-smells` + `package-hygiene`），改动模块及其全部导入方的类型检查（测试侧含 `conftest.py`、测试辅助模块与
-  `tests/system/fixtures/*.py`，源文件超过 80 个退回 `type-all`），生产模块的
+  会选的集合，一个用例都没选中时是合法结果）。静态检查：整仓 lint/format、
+  全量类型检查（`task type-all`，Astral `ty` 单次全仓 ~1.7s，不再按文件分片）与架构味道及包卫生检查（`arch-smells` + `package-hygiene`），生产模块的
   import 语句或 `# tach-ignore` 指令有变化时加 `tach-check`。静态检查与 PIT、工具链两条不限时车道同时开始，快车道与
   Web 相关单测在静态检查
   结束后开始（避免争用触发超时硬顶与 `routeTree.gen.ts` 竞态），与仍在跑的不限时车道并存；结尾汇总各步
@@ -120,7 +121,7 @@ enabled/trust 状态；不要使用 bypass 参数代替审阅。官方事件语�
 以下路径只能由当前 integrator worktree 写入：
 
 - `contracts/**` 与 `apps/web/src/api/generated/**`；
-- 根 `bun.lock`、`uv.lock`；
+- 根 `pnpm-lock.yaml`、`pnpm-workspace.yaml`、`uv.lock`；
 - 非 `docs/**` 的 migration 目录或 `migration_*` 源文件；
 - `.redocly.yaml`、`tooling/contracts/**`、Web OpenAPI/routeTree/design-token 生成器脚本及其受管输出（`apps/web/src/routeTree.gen.ts`、`apps/web/dist/tokens/**`）。
 
@@ -140,7 +141,7 @@ task integrator-lease -- release
 ```
 
 持有者应覆盖生成、验证和最终 diff 检查的完整期间，完成后主动 release。PreToolUse
-在 Edit/Write/apply_patch 前阻断非持有者，也识别 OpenAPI `--write`、Bun/uv lock
+在 Edit/Write/apply_patch 前阻断非持有者，也识别 OpenAPI `--write`、pnpm/uv lock
 更新和直接重定向到受保护文件等已知 Bash writer；任意 shell 语义无法被完全可靠解析，
 因此显式 `check-changed` 还会对完整 Git changed set 再做同一 lease 检查。validator 检查两个宿主必要事件的 matcher 覆盖与共享命令（ZCode 事件嵌套于 `hooks.events` 且要求 `enabled: true`，否则视为惰性配置）；允许合法附加配置。
 

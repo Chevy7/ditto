@@ -1,13 +1,12 @@
-"""
-Shared test-selection expressions (single source for every consumer).
+"""Shared test-selection expressions and CI shard count (single source of truth)."""
 
-The fast lane selects by resource and journey cost — slow, serial,
-snapshot, sandbox_live, capacity, e2e — never by the unit/integration
-layer: a genuinely cheap, parallel-safe integration test stays in the
-quick lane when its layer changes (#330 B1). ``scripts/test.py --fast``
-and the harness owner-coverage probe import the same constant.
-"""
-
+DEFAULT_SHARD_COUNT = 6
+SHARD_EXCLUDED_MARKERS: frozenset[str] = frozenset(
+    {"snapshot", "sandbox_live", "capacity"}
+)
+SHARD_LANE_EXPR = " and ".join(
+    f"not {m}" for m in ("snapshot", "sandbox_live", "capacity")
+)
 FAST_LANE_EXPR = (
     "not slow and not serial and not e2e"
     " and not snapshot and not sandbox_live and not capacity"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -35,7 +36,12 @@ def pytest_collection_finish(session: pytest.Session) -> None:
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    """Select final IDs after generated collectors, rejecting any missing proof."""
+    """Apply shard selection and/or dump per-nodeid markers after custom hooks."""
+    if marker_dest := os.environ.get("MARKER_DUMP"):
+        dump = {
+            item.nodeid: sorted({m.name for m in item.iter_markers()}) for item in items
+        }
+        Path(marker_dest).write_text(json.dumps(dump, sort_keys=True), encoding="utf-8")
     source = config.getoption("selection_input")
     if not source:
         return

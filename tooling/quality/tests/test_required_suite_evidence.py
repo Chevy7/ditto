@@ -1,7 +1,8 @@
-"""Required-suite evidence must fail closed on any missing proof (#350)."""
+"""Required-suite evidence fails closed on missing, duplicated, or skipped proof."""
 
 from __future__ import annotations
 
+import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -9,323 +10,173 @@ import pytest
 
 from tooling.quality.required_suite_evidence import (
     EvidenceError,
+    load_marker_dump,
+    main,
     required_from_dump,
     run_checks,
 )
 
+_CONF = "apps/backend/tests/contract/test_conformance.py"
 _DUMP = {
     "a/test_pure.py::test_one": ["unit"],
     "a/test_pit.py::test_pit_edge": ["pit"],
-    # P2：同时带 capacity 的 pit 用例在分片 inventory 的 -m 过滤下缺席，
-    # 必备集必须从无过滤收集推导才不会静默漏掉它。
     "a/test_pit_capacity.py::test_capacity_pit": ["pit", "capacity"],
-    "apps/backend/tests/contract/test_conformance.py::test_conforms[/healthz]": [
-        "integration"
-    ],
+    f"{_CONF}::test_conforms[/healthz]": ["integration"],
     "a/test_serial.py::test_slow_lane": ["integration", "serial"],
 }
+_TINY_XML = (
+    '<testsuites><testsuite tests="1" errors="0" failures="0">'
+    '<testcase classname="x" name="t0"/></testsuite></testsuites>'
+)
 
 
-def _nodeid_to_junit(nodeid: str) -> tuple[str, str]:
+def _to_junit(nodeid: str) -> tuple[str, str]:
     head, sep, param = nodeid.partition("[")
-    file_part, *rest = head.split("::")
-    module = file_part.removesuffix(".py").replace("/", ".")
-    *classes, func = rest
-    classname = ".".join([module, *classes])
-    name = f"{func}{sep}{param}" if sep else func
-    return classname, name
+    fp, *classes, fn = head.split("::")
+    cn = ".".join([fp.removesuffix(".py").replace("/", "."), *classes])
+    return cn, f"{fn}{sep}{param}"
 
 
-def _write_artifacts(tmp_path: Path, *, include_capacity_pit: bool = True) -> None:
-    selected = [
+def _write(tmp: Path, *, include_cap_pit: bool = True) -> None:
+    sel = [
         "a/test_pure.py::test_one",
         "a/test_pit.py::test_pit_edge",
-        "apps/backend/tests/contract/test_conformance.py::test_conforms[/healthz]",
+        f"{_CONF}::test_conforms[/healthz]",
         "a/test_serial.py::test_slow_lane",
     ]
-    if include_capacity_pit:
-        # capacity 慢道另行执行；此处以节点选择文件表达"已在某道执行"
-        selected.insert(2, "a/test_pit_capacity.py::test_capacity_pit")
-    fast_nodes = [n for n in selected if n != "a/test_serial.py::test_slow_lane"]
-    serial_nodes = ["a/test_serial.py::test_slow_lane"]
-    (tmp_path / "nodes-0-False.txt").write_text(
-        "\n".join(fast_nodes) + "\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "nodes-0-True.txt").write_text(
-        "\n".join(serial_nodes) + "\n",
-        encoding="utf-8",
-    )
-    for name, nodes in (
-        ("junit-0-False.xml", fast_nodes),
-        ("junit-0-True.xml", serial_nodes),
-    ):
+    if include_cap_pit:
+        sel.insert(2, "a/test_pit_capacity.py::test_capacity_pit")
+    ser_id = "a/test_serial.py::test_slow_lane"
+    fast, ser = [n for n in sel if n != ser_id], [ser_id]
+    (tmp / "nodes-0-False.txt").write_text("\n".join(fast) + "\n", "utf-8")
+    (tmp / "nodes-0-True.txt").write_text("\n".join(ser) + "\n", "utf-8")
+    for fn, nodes in (("junit-0-False.xml", fast), ("junit-0-True.xml", ser)):
         root = ET.Element("testsuites")
-        suite = ET.SubElement(
-            root,
-            "testsuite",
-            {"tests": str(len(nodes)), "errors": "0", "failures": "0", "skipped": "0"},
-        )
-        for nodeid in nodes:
-            classname, case_name = _nodeid_to_junit(nodeid)
-            ET.SubElement(
-                suite, "testcase", {"classname": classname, "name": case_name}
-            )
-        (tmp_path / name).write_text(ET.tostring(root, encoding="unicode"))
+        attrs = {
+            "tests": str(len(nodes)),
+            "errors": "0",
+            "failures": "0",
+            "skipped": "0",
+        }
+        st = ET.SubElement(root, "testsuite", attrs)
+        for n in nodes:
+            cn, nm = _to_junit(n)
+            ET.SubElement(st, "testcase", {"classname": cn, "name": nm})
+        (tmp / fn).write_text(ET.tostring(root, encoding="unicode"), "utf-8")
 
 
-def _parse_junit(xml_path: Path) -> ET.Element:
-    return ET.parse(xml_path).getroot()  # noqa: S314 - local test fixture XML
-
-
-def _globs(tmp_path: Path) -> dict[str, str]:
+def _globs(tmp: Path) -> dict[str, str]:
     return {
-        "nodes_glob": str(tmp_path / "nodes-*.txt"),
-        "junit_glob": str(tmp_path / "junit-*.xml"),
+        "nodes_glob": str(tmp / "nodes-*.txt"),
+        "junit_glob": str(tmp / "junit-*.xml"),
     }
 
 
-def test_required_from_dump_unions_pit_and_path_and_keeps_capacity_overlap() -> None:
-    """P2：无过滤收集使 pit+capacity 用例进入必备集。"""
-    pit = required_from_dump(_DUMP, pit_marker=True, path=None)
-    assert pit == [
+def test_required_from_dump_selectors_and_load_marker_dump(tmp_path: Path) -> None:
+    assert required_from_dump(_DUMP, pit_marker=True, path=None) == [
         "a/test_pit.py::test_pit_edge",
         "a/test_pit_capacity.py::test_capacity_pit",
     ]
-    conformance = required_from_dump(
-        _DUMP,
-        pit_marker=False,
-        path="apps/backend/tests/contract/test_conformance.py",
-    )
-    assert conformance == [
-        "apps/backend/tests/contract/test_conformance.py::test_conforms[/healthz]"
+    assert required_from_dump(_DUMP, pit_marker=False, path=_CONF) == [
+        f"{_CONF}::test_conforms[/healthz]"
     ]
+    for dump, pit, path, pat in (
+        ({f"{_CONF}::test_ok": ["unit"]}, True, _CONF, "pit selector matched no"),
+        ({"a.py::t": ["pit"]}, True, _CONF, "path selector matched no"),
+        ({"a.py::t": ["pit"]}, False, None, "no selector"),
+    ):
+        with pytest.raises(EvidenceError, match=pat):
+            required_from_dump(dump, pit_marker=pit, path=path)
+
+    valid = tmp_path / "m.json"
+    valid.write_text('{"a/t.py::t": ["pit"]}', "utf-8")
+    assert load_marker_dump(valid) == {"a/t.py::t": ["pit"]}
+    for name, body, pat in (
+        ("b.json", "{bad", "unreadable"),
+        ("l.json", "[1]", "mapping"),
+    ):
+        (tmp_path / name).write_text(body, "utf-8")
+        with pytest.raises(EvidenceError, match=pat):
+            load_marker_dump(tmp_path / name)
+    with pytest.raises(EvidenceError, match="unreadable"):
+        load_marker_dump(tmp_path / "absent.json")
 
 
-def test_each_selector_validated_independently() -> None:
-    """缺清单（#350 评审 P1）：任一请求选择器匹配为空即失败，另一侧非空不能掩盖。"""
-    conf = "apps/backend/tests/contract/test_conformance.py"
-    dump = {f"{conf}::test_ok": ["unit"]}
-    with pytest.raises(EvidenceError, match="pit selector matched no collected test"):
-        required_from_dump(dump, pit_marker=True, path=conf)
-    dump_pit = {"a.py::test_pit": ["pit"]}
-    with pytest.raises(EvidenceError, match="path selector matched no collected test"):
-        required_from_dump(dump_pit, pit_marker=True, path=conf)
-    with pytest.raises(EvidenceError, match="no selector was requested"):
-        required_from_dump(dump_pit, pit_marker=False, path=None)
+def _mut(
+    xp: Path,
+    attr: str | None = None,
+    skip_case: str | None = None,
+    extra_id: str | None = None,
+) -> None:
+    root = ET.parse(xp).getroot()  # noqa: S314 - local test fixture
+    st = root.find("testsuite")
+    assert st is not None
+    if attr:
+        st.set(attr, "1")
+    if skip_case:
+        st.set("skipped", "1")
+        tc = next(c for c in st.findall("testcase") if c.get("name") == skip_case)
+        ET.SubElement(tc, "skipped", {"message": "skip"})
+    if extra_id:
+        st.set("tests", str(int(st.get("tests", "0")) + 1))
+        cn, nm = _to_junit(extra_id)
+        ET.SubElement(st, "testcase", {"classname": cn, "name": nm})
+    xp.write_text(ET.tostring(root, encoding="unicode"), "utf-8")
 
 
-def test_happy_path_proves_exactly_once(tmp_path: Path) -> None:
-    _write_artifacts(tmp_path)
-    required = required_from_dump(_DUMP, pit_marker=True, path=None)
-    result = run_checks(required, **_globs(tmp_path))
-    assert result == {
+def test_run_checks_mutations_skips_and_multi_path_cli(tmp_path: Path) -> None:
+    req, xp = (
+        required_from_dump(_DUMP, pit_marker=True, path=None),
+        tmp_path / "junit-0-False.xml",
+    )
+    _write(tmp_path)
+    assert run_checks(req, **_globs(tmp_path)) == {
         "required": 2,
         "selection": "exactly-once",
         "junit": "lanes-consistent",
     }
 
-
-def test_pit_test_excluded_from_shards_fails_closed(tmp_path: Path) -> None:
-    """P2 反例：pit+capacity 用例若不在任何分片选择中必须失败（暴露而非忽略）。"""
-    _write_artifacts(tmp_path, include_capacity_pit=False)
-    (tmp_path / "junit-0-False.xml").write_text(
-        '<testsuites><testsuite tests="3" errors="0" failures="0">'
-        '<testcase classname="x" name="t0"/><testcase classname="x" name="t1"/>'
-        '<testcase classname="x" name="t2"/></testsuite></testsuites>',
-        encoding="utf-8",
-    )
-    required = required_from_dump(_DUMP, pit_marker=True, path=None)
+    _write(tmp_path, include_cap_pit=False)
     with pytest.raises(EvidenceError, match="missing from shard selection"):
-        run_checks(required, **_globs(tmp_path))
+        run_checks(req, **_globs(tmp_path))
 
-
-def test_duplicated_selection_fails_closed(tmp_path: Path) -> None:
-    """错误身份：同一 nodeid 被两道选择必须失败。"""
-    _write_artifacts(tmp_path)
+    _write(tmp_path)
     (tmp_path / "nodes-1-False.txt").write_text(
-        "a/test_pit.py::test_pit_edge\n", encoding="utf-8"
+        "a/test_pit.py::test_pit_edge\n", "utf-8"
     )
-    (tmp_path / "junit-1-False.xml").write_text(
-        '<testsuites><testsuite tests="1" errors="0" failures="0">'
-        '<testcase classname="x" name="t0"/></testsuite></testsuites>',
-        encoding="utf-8",
-    )
-    required = required_from_dump(_DUMP, pit_marker=True, path=None)
+    (tmp_path / "junit-1-False.xml").write_text(_TINY_XML, "utf-8")
     with pytest.raises(EvidenceError, match="duplicated across shard selection"):
-        run_checks(required, **_globs(tmp_path))
+        run_checks(req, **_globs(tmp_path))
+    for p in ("nodes-1-False.txt", "junit-1-False.xml"):
+        (tmp_path / p).unlink()
 
+    xp.write_text(_TINY_XML, "utf-8")
+    with pytest.raises(EvidenceError, match="junit invalid"):
+        run_checks(req, **_globs(tmp_path))
 
-def test_short_junit_fails_closed(tmp_path: Path) -> None:
-    """失败/取消：junit 计数少于选择数（例未真正执行）必须失败。"""
-    _write_artifacts(tmp_path)
-    (tmp_path / "junit-0-False.xml").write_text(
-        '<testsuites><testsuite tests="1" errors="0" failures="0">'
-        '<testcase classname="x" name="t0"/></testsuite></testsuites>',
-        encoding="utf-8",
-    )
-    required = required_from_dump(_DUMP, pit_marker=True, path=None)
-    with pytest.raises(EvidenceError, match="junit records"):
-        run_checks(required, **_globs(tmp_path))
-
-
-def test_main_rejects_missing_selectors(tmp_path: Path) -> None:
-    from tooling.quality.required_suite_evidence import main
+    for cn, fail in (("test_pit_edge", True), ("test_one", False)):
+        _write(tmp_path)
+        _mut(xp, skip_case=cn)
+        if fail:
+            with pytest.raises(EvidenceError, match="skipped"):
+                run_checks(req, **_globs(tmp_path))
+        else:
+            assert run_checks(req, **_globs(tmp_path))["required"] == 2
+    for attr, pat in (("failures", "junit invalid"), ("skipped", "skipped")):
+        _write(tmp_path)
+        _mut(xp, attr=attr)
+        with pytest.raises(EvidenceError, match=pat):
+            run_checks(req, **_globs(tmp_path))
 
     with pytest.raises(SystemExit):
         main(["--nodes-glob", "x", "--junit-glob", "y"])
-
-
-def test_load_marker_dump_fails_closed_on_garbage(tmp_path: Path) -> None:
-    """#538 --markers 复用路径：不可读/非映射文件必须失败，不静默漏证据。"""
-    from tooling.quality.required_suite_evidence import load_marker_dump
-
-    valid = tmp_path / "markers.json"
-    valid.write_text('{"a/test_pit.py::t": ["pit"]}', encoding="utf-8")
-    assert load_marker_dump(valid) == {"a/test_pit.py::t": ["pit"]}
-
-    broken = tmp_path / "broken.json"
-    broken.write_text("{not json", encoding="utf-8")
-    with pytest.raises(EvidenceError, match="marker dump unreadable"):
-        load_marker_dump(broken)
-
-    not_mapping = tmp_path / "list.json"
-    not_mapping.write_text("[1, 2]", encoding="utf-8")
-    with pytest.raises(EvidenceError, match="mapping"):
-        load_marker_dump(not_mapping)
-
-    missing = tmp_path / "absent.json"
-    with pytest.raises(EvidenceError, match="marker dump unreadable"):
-        load_marker_dump(missing)
-
-
-def test_required_test_skipped_fails_closed(tmp_path: Path) -> None:
-    """PIT/契约必备测试被运行时 skip 时必须 fail-closed."""
-    _write_artifacts(tmp_path)
-    xml_path = tmp_path / "junit-0-False.xml"
-    root = _parse_junit(xml_path)
-    suite = root.find("testsuite")
-    assert suite is not None
-    suite.set("skipped", "1")
-    pit_case = next(
-        tc for tc in suite.findall("testcase") if tc.get("name") == "test_pit_edge"
-    )
-    ET.SubElement(pit_case, "skipped", {"message": "skipped at runtime"})
-    xml_path.write_text(ET.tostring(root, encoding="unicode"), encoding="utf-8")
-
-    required = required_from_dump(_DUMP, pit_marker=True, path=None)
-    with pytest.raises(EvidenceError, match="skipped"):
-        run_checks(required, **_globs(tmp_path))
-
-
-def test_suite_skipped_header_mismatch_and_failures_fail_closed(tmp_path: Path) -> None:
-    """testsuite 报 skipped/failures 时必须 fail-closed."""
-    _write_artifacts(tmp_path)
-    xml_path = tmp_path / "junit-0-False.xml"
-    root = _parse_junit(xml_path)
-    suite = root.find("testsuite")
-    assert suite is not None
-    suite.set("failures", "1")
-    xml_path.write_text(ET.tostring(root, encoding="unicode"), encoding="utf-8")
-
-    required = required_from_dump(_DUMP, pit_marker=True, path=None)
-    with pytest.raises(EvidenceError, match="failures"):
-        run_checks(required, **_globs(tmp_path))
-
-    _write_artifacts(tmp_path)
-    root = _parse_junit(xml_path)
-    suite = root.find("testsuite")
-    assert suite is not None
-    suite.set("skipped", "1")
-    xml_path.write_text(ET.tostring(root, encoding="unicode"), encoding="utf-8")
-    with pytest.raises(EvidenceError, match="skipped"):
-        run_checks(required, **_globs(tmp_path))
-
-
-def test_unrelated_non_required_skip_does_not_fail_required_proof(
-    tmp_path: Path,
-) -> None:
-    """同分片内无关测试按平台/密钥合法 skip 时不误杀已完整执行的必备套件."""
-    _write_artifacts(tmp_path)
-    xml_path = tmp_path / "junit-0-False.xml"
-    root = _parse_junit(xml_path)
-    suite = root.find("testsuite")
-    assert suite is not None
-    suite.set("skipped", "1")
-    unrelated = next(
-        tc for tc in suite.findall("testcase") if tc.get("name") == "test_one"
-    )
-    ET.SubElement(unrelated, "skipped", {"message": "missing live token"})
-    xml_path.write_text(ET.tostring(root, encoding="unicode"), encoding="utf-8")
-
-    required = required_from_dump(_DUMP, pit_marker=True, path=None)
-    result = run_checks(required, **_globs(tmp_path))
-    assert result["required"] == 2
-
-
-def test_multiple_path_selectors_are_supported_and_validated_independently(
-    tmp_path: Path,
-) -> None:
-    """--path 支持多路径且每条路径独立校验非空."""
-    import json
-
-    from tooling.quality.required_suite_evidence import main
-
-    compat_path = "apps/backend/tests/contract/test_validation_error_compatibility.py"
-    compat_nodeid = f"{compat_path}::test_err"
-    dump = {**_DUMP, compat_nodeid: ["integration"]}
-    required = required_from_dump(
-        dump,
-        pit_marker=False,
-        paths=[
-            "apps/backend/tests/contract/test_conformance.py",
-            compat_path,
-        ],
-    )
-    assert required == [
-        "apps/backend/tests/contract/test_conformance.py::test_conforms[/healthz]",
-        compat_nodeid,
-    ]
-    with pytest.raises(EvidenceError, match=r"test_missing\.py"):
-        required_from_dump(
-            dump,
-            pit_marker=False,
-            paths=[
-                "apps/backend/tests/contract/test_conformance.py",
-                "apps/backend/tests/contract/test_missing.py",
-            ],
-        )
-
-    # Also verify CLI accepts repeated --path arguments.
-    markers = tmp_path / "markers.json"
-    markers.write_text(json.dumps(dump), encoding="utf-8")
-    _write_artifacts(tmp_path)
-    nodes_path = tmp_path / "nodes-0-False.txt"
-    nodes_path.write_text(
-        nodes_path.read_text(encoding="utf-8") + f"{compat_nodeid}\n",
-        encoding="utf-8",
-    )
-    xml_path = tmp_path / "junit-0-False.xml"
-    root = _parse_junit(xml_path)
-    suite = root.find("testsuite")
-    assert suite is not None
-    suite.set("tests", str(int(suite.get("tests", "0")) + 1))
-    compat_class = "apps.backend.tests.contract.test_validation_error_compatibility"
-    ET.SubElement(suite, "testcase", {"classname": compat_class, "name": "test_err"})
-    xml_path.write_text(ET.tostring(root, encoding="unicode"), encoding="utf-8")
-    exit_code = main(
-        [
-            "--nodes-glob",
-            str(tmp_path / "nodes-*.txt"),
-            "--junit-glob",
-            str(tmp_path / "junit-*.xml"),
-            "--markers",
-            str(markers),
-            "--pit-marker",
-            "--path",
-            "apps/backend/tests/contract/test_conformance.py",
-            "--path",
-            compat_path,
-        ]
-    )
-    assert exit_code == 0
+    compat = "apps/backend/tests/contract/test_validation_error_compatibility.py"
+    cnid, markers = f"{compat}::test_err", tmp_path / "markers.json"
+    markers.write_text(json.dumps({**_DUMP, cnid: ["integration"]}), "utf-8")
+    _write(tmp_path)
+    np = tmp_path / "nodes-0-False.txt"
+    np.write_text(np.read_text("utf-8") + f"{cnid}\n", "utf-8")
+    _mut(xp, extra_id=cnid)
+    ng, jg = str(tmp_path / "nodes-*.txt"), str(tmp_path / "junit-*.xml")
+    argv = ["--nodes-glob", ng, "--junit-glob", jg, "--markers", str(markers)]
+    assert main([*argv, "--pit-marker", "--path", _CONF, "--path", compat]) == 0

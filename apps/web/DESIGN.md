@@ -128,7 +128,7 @@ motion:
 
 ## Overview
 
-Ditto Workstation v2 uses the **Graphite G** design system (`src/styles/design-tokens/*.css` is the single CSS source of truth, exported to DTCG JSON via `bun run build:tokens:check`). See [PRODUCT.md](PRODUCT.md) for product scope and [Workstation UI/UX v2 Blueprint](../../docs/design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) for architectural background.
+Ditto Workstation v2 uses the **Graphite G** design system (`src/styles/design-tokens/*.css` is the single CSS source of truth, exported to DTCG JSON via `pnpm run build:tokens:check`). See [PRODUCT.md](PRODUCT.md) for product scope and [Workstation UI/UX v2 Blueprint](../../docs/design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) for architectural background.
 
 - **Design Mode — Operate**: Built for fast judgment, dense tabular comparison, and continuous multi-hour keyboard work. Flat surfaces, `1px` crisp borders, monospaced tabular numbers, and stable coordinates replace decorative glassmorphism, radial glows, noise textures, and ambient animations.
 - **Zero "AI-Slop" Rule**: `NoiseLayer`, `useAtmosphere`, `45s` `panel-breathe` animations, frosted-glass `backdrop-blur`, infinite pulse animations, and rainbow per-domain color overrides are permanently removed.
@@ -136,7 +136,7 @@ Ditto Workstation v2 uses the **Graphite G** design system (`src/styles/design-t
 
 ## Graphite G Dark & Light Palette and WCAG 2.2 AA
 
-Both themes are contrast-audited by `bun run audit:tokens:contrast` and verified across all 16 product routes by `@axe-core/playwright`:
+Both themes are contrast-audited by `pnpm run audit:tokens:contrast` and verified across all 16 product routes by `@axe-core/playwright`:
 
 | Surface / Role | Dark Default (`:root`) | Light (`[data-theme="light"]`) | Contrast / Usage Rule |
 |---|---|---|---|

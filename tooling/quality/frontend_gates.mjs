@@ -1,149 +1,113 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 
 import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { findRawColorPrimitives, isCanonicalTokenFile } from "./frontend_color_policy.mjs";
+const RAW_COLOR_PATTERNS = [
+	["hex", /#[0-9a-fA-F]{3,8}\b/gu],
+	["rgb", /\brgba?\s*\(/giu],
+	["hsl", /\bhsla?\s*\(/giu],
+	["oklab", /\boklab\s*\(/giu],
+	["oklch", /\boklch\s*\(/giu],
+];
 
-const REPOSITORY_ROOT = path.resolve(import.meta.dir, "../..");
-const WEB_ROOT = path.join(REPOSITORY_ROOT, "apps/web");
-const SOURCE_EXTENSIONS = new Set([".css", ".js", ".jsx", ".ts", ".tsx"]);
-const TS_EXTENSIONS = new Set([".ts", ".tsx"]);
-const { parseSync: parseSwcSync } = createRequire(path.join(WEB_ROOT, "package.json"))("@swc/core");
-const TEST_MODULE = /\.(?:test|spec)\.(?:js|jsx|ts|tsx)$/u;
-const SUPPRESSION = /@ts-ignore|@ts-expect-error/u;
-const VITE_BASE_URL = /\bVITE_API_BASE_URL\b/u;
-const NETWORK_GLOBAL_NAMES = new Set(["fetch", "EventSource", "XMLHttpRequest", "WebSocket"]);
-const SEND_BEACON = /\bnavigator\??\.sendBeacon\b/u;
-// Comments are stripped before the network matchers run so prose like
-// "// window.fetch is restricted to src/api" cannot trip the gate; string and
-// template tokens are matched first (leftmost alternative wins, so "//" inside a
-// quoted URL is consumed by the string token, not treated as a comment). String
-// and template contents are deliberately KEPT: quoted computed keys such as
-// globalThis["WebSocket"] must stay visible, so prose inside string literals can
-// still trip the gate — a fail-closed false positive, resolved by rewording.
-const CODE_TOKEN = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//gu;
-const NETWORK_CAPABILITY_ZONE = /^src\/(?:api|mocks|test|tests)\//u;
-// src/lib/oklch.ts is the sanctioned color-conversion authority: it parses and
-// emits raw CSS color syntax (oklch()/rgba()/#hex) by design so the chart engine
-// and the token audit share one implementation. Design values still belong in
-// src/styles/design-tokens; this exemption only covers the converter module.
-const COLOR_MATH_ZONE = /^src\/lib\/oklch\.ts$/u;
-// Biome's noRestrictedGlobals only sees bare identifier references. Qualified access
-// (window.fetch, window?.fetch, navigator.sendBeacon) and computed access are caught
-// here. Computed access is folded by stripping quotes/backticks/plus/whitespace from
-// the bracket expression and requiring an exact match against a network capability
-// name, so constant concatenations like globalThis["fet" + "ch"] and globalThis?.[`WebSocket`]
-// are flagged while globalThis["crypto"] is not.
-const QUALIFIED_NETWORK_ACCESS = /\b(?:window|globalThis|self)\??\.(?:fetch|EventSource|XMLHttpRequest|WebSocket)\b/u;
-const COMPUTED_NETWORK_ACCESS = /\b(?:window|globalThis|self|navigator)\??\.?\[\s*([^\]]*)\]/gu;
-
-/**
- * dependency-cruiser's SWC visitor ignores TsImportType (`import("...").Foo` and
- * `typeof import("...")`), so walk the @swc/core AST directly to reject inline
- * import-type queries in production TypeScript without false positives on
- * runtime dynamic `import(...)` expressions.
- */
-function hasTsImportType(source, extension) {
-	if (!TS_EXTENSIONS.has(extension) || !source.includes("import")) return false;
-	const ast = parseSwcSync(source, { syntax: "typescript", tsx: extension === ".tsx" });
-	const stack = [ast];
-	while (stack.length > 0) {
-		const node = stack.pop();
-		if (!node || typeof node !== "object") continue;
-		if (Array.isArray(node)) {
-			for (const item of node) stack.push(item);
-			continue;
-		}
-		if (node.type === "TsImportType") return true;
-		for (const value of Object.values(node)) {
-			if (value && typeof value === "object") stack.push(value);
+export function findRawColorPrimitives(source, filePath) {
+	const searchable = source.replace(/\/\*[\s\S]*?\*\//gu, (c) => c.replace(/[^\n]/gu, " "));
+	const findings = [];
+	for (const [syntax, pattern] of RAW_COLOR_PATTERNS) {
+		pattern.lastIndex = 0;
+		for (const m of searchable.matchAll(pattern)) {
+			const index = m.index ?? 0;
+			findings.push({ filePath, index, line: searchable.slice(0, index).split("\n").length, syntax, value: m[0] });
 		}
 	}
+	return findings.sort((a, b) => a.index - b.index);
+}
+
+export function isCanonicalTokenFile(relativeWebPath) {
+	const n = relativeWebPath.replaceAll("\\", "/");
+	return n.startsWith("src/styles/design-tokens/") && n.endsWith(".css");
+}
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+const WEB_ROOT = path.join(REPO_ROOT, "apps/web");
+const SRC_EXTS = new Set([".css", ".js", ".jsx", ".ts", ".tsx"]);
+const TS_EXTS = new Set([".ts", ".tsx"]);
+const { parseSync: parseSwcSync } = createRequire(path.join(WEB_ROOT, "package.json"))("@swc/core");
+const TEST_MOD = /\.(?:test|spec)\.(?:js|jsx|ts|tsx)$/u;
+const SUPPRESSION = /@ts-ignore|@ts-expect-error/u;
+const VITE_BASE = /\bVITE_API_BASE_URL\b/u;
+const NET_NAMES = new Set(["fetch", "EventSource", "XMLHttpRequest", "WebSocket"]);
+const SEND_BEACON = /\bnavigator\??\.sendBeacon\b/u;
+const CODE_TOK = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//gu;
+const NET_ZONE = /^src\/(?:api|mocks|test|tests)\//u;
+const COLOR_ZONE = /^src\/lib\/oklch\.ts$/u;
+const QUAL_NET = /\b(?:window|globalThis|self)\??\.(?:fetch|EventSource|XMLHttpRequest|WebSocket)\b/u;
+const COMP_NET = /\b(?:window|globalThis|self|navigator)\??\.?\[\s*([^\]]*)\]/gu;
+
+function hasTsImportType(source, ext) {
+	if (!TS_EXTS.has(ext) || !source.includes("import")) return false;
+	const stack = [parseSwcSync(source, { syntax: "typescript", tsx: ext === ".tsx" })];
+	while (stack.length > 0) {
+		const n = stack.pop();
+		if (!n || typeof n !== "object") continue;
+		if (Array.isArray(n)) { stack.push(...n); continue; }
+		if (n.type === "TsImportType") return true;
+		for (const v of Object.values(n)) if (v && typeof v === "object") stack.push(v);
+	}
 	return false;
-}
-
-function stripComments(text) {
-	return text.replace(CODE_TOKEN, (token) => (token.startsWith("/") ? "" : token));
-}
-
-function foldsToNetworkGlobal(fragment) {
-	const folded = fragment.replace(/["'`\s+]/gu, "");
-	return folded === "sendBeacon" || NETWORK_GLOBAL_NAMES.has(folded);
-}
-
-function containsStringLiteral(fragment) {
-	return fragment.includes('"') || fragment.includes("'") || fragment.includes("`");
 }
 
 function reportsQualifiedNetworkAccess(code) {
-	if (QUALIFIED_NETWORK_ACCESS.test(code)) return true;
-	for (const match of code.matchAll(COMPUTED_NETWORK_ACCESS)) {
-		const fragment = match[1] ?? "";
-		if (containsStringLiteral(fragment) && foldsToNetworkGlobal(fragment)) return true;
+	if (QUAL_NET.test(code)) return true;
+	for (const m of code.matchAll(COMP_NET)) {
+		const frag = m[1] ?? "";
+		if (!/["'`]/u.test(frag)) continue;
+		const folded = frag.replace(/["'`\s+]/gu, "");
+		if (folded === "sendBeacon" || NET_NAMES.has(folded)) return true;
 	}
 	return false;
 }
 
-async function sourceFiles(directory) {
+async function sourceFiles(dir) {
 	const files = [];
-	for (const entry of await readdir(directory, { withFileTypes: true })) {
-		const absolute = path.join(directory, entry.name);
-		if (entry.isDirectory()) files.push(...(await sourceFiles(absolute)));
-		else if (entry.isFile() && SOURCE_EXTENSIONS.has(path.extname(entry.name))) files.push(absolute);
+	for (const e of await readdir(dir, { withFileTypes: true })) {
+		const abs = path.join(dir, e.name);
+		if (e.isDirectory()) files.push(...(await sourceFiles(abs)));
+		else if (e.isFile() && SRC_EXTS.has(path.extname(e.name))) files.push(abs);
 	}
 	return files;
 }
 
-/**
- * Regex-level policies that dependency-cruiser (import zones) and Biome
- * (restricted globals) cannot express. Returns one error line per violation.
- */
+/** Regex/AST policies that dependency-cruiser and Biome cannot express. */
 export async function runFrontendGates(webRoot = WEB_ROOT) {
 	const errors = [];
 	for (const file of await sourceFiles(path.join(webRoot, "src"))) {
 		const text = await readFile(file, "utf8");
-		const relativeWebPath = path.relative(webRoot, file).split(path.sep).join("/");
-		const location = path.relative(webRoot, file);
-		if (VITE_BASE_URL.test(text)) {
-			errors.push(`${location}: production API routing must come from runtime config`);
-		}
-		const inNetworkZone = NETWORK_CAPABILITY_ZONE.test(relativeWebPath) || TEST_MODULE.test(file);
-		const codeOnly = stripComments(text);
-		if (SEND_BEACON.test(codeOnly) && !inNetworkZone) {
-			errors.push(`${location}: sendBeacon access is restricted to src/api and test scaffolding`);
-		}
-		if (reportsQualifiedNetworkAccess(codeOnly) && !inNetworkZone) {
-			errors.push(`${location}: qualified network global access is restricted to src/api and test scaffolding`);
-		}
-		if (TEST_MODULE.test(file)) continue;
-		if (SUPPRESSION.test(text)) {
-			errors.push(`${location}: TypeScript suppression is forbidden`);
-		}
+		const loc = path.relative(webRoot, file);
+		const rel = loc.split(path.sep).join("/");
+		if (VITE_BASE.test(text)) errors.push(`${loc}: production API routing must come from runtime config`);
+		const inNet = NET_ZONE.test(rel) || TEST_MOD.test(file);
+		const codeOnly = text.replace(CODE_TOK, (t) => (t.startsWith("/") ? "" : t));
+		if (SEND_BEACON.test(codeOnly) && !inNet) errors.push(`${loc}: sendBeacon access is restricted to src/api and test scaffolding`);
+		if (reportsQualifiedNetworkAccess(codeOnly) && !inNet) errors.push(`${loc}: qualified network global access is restricted to src/api and test scaffolding`);
+		if (TEST_MOD.test(file)) continue;
+		if (SUPPRESSION.test(text)) errors.push(`${loc}: TypeScript suppression is forbidden`);
 		try {
-			if (hasTsImportType(text, path.extname(file))) {
-				errors.push(`${location}: inline import() type queries are forbidden; use top-level import type`);
-			}
-		} catch (error) {
-			const detail = error instanceof Error ? error.message : String(error);
-			errors.push(`${location}: failed to parse TypeScript AST for inline import() check: ${detail}`);
+			if (hasTsImportType(text, path.extname(file))) errors.push(`${loc}: inline import() type queries are forbidden; use top-level import type`);
+		} catch (e) {
+			errors.push(`${loc}: failed to parse TypeScript AST for inline import() check: ${e instanceof Error ? e.message : String(e)}`);
 		}
-		if (isCanonicalTokenFile(relativeWebPath) || COLOR_MATH_ZONE.test(relativeWebPath)) continue;
-		for (const finding of findRawColorPrimitives(text, relativeWebPath)) {
-			errors.push(
-				`${location}:${finding.line}: raw ${finding.syntax} color must be defined in src/styles/design-tokens`,
-			);
-		}
+		if (isCanonicalTokenFile(rel) || COLOR_ZONE.test(rel)) continue;
+		for (const f of findRawColorPrimitives(text, rel)) errors.push(`${loc}:${f.line}: raw ${f.syntax} color must be defined in src/styles/design-tokens`);
 	}
 	return errors;
 }
 
-if (import.meta.main) {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	const errors = await runFrontendGates();
-	if (errors.length > 0) {
-		process.stderr.write(`${errors.join("\n")}\n`);
-		process.exit(1);
-	}
+	if (errors.length > 0) { process.stderr.write(`${errors.join("\n")}\n`); process.exit(1); }
 	process.stdout.write("Frontend regex gates passed.\n");
 }

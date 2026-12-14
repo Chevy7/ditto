@@ -58,8 +58,7 @@ export default defineConfig({
 			},
 		],
 		coverage: {
-			provider: "custom",
-			customProviderModule: "./scripts/vitest-coverage-provider.mjs",
+			provider: "v8",
 			include: ["src/**/*.{ts,tsx}"],
 			exclude: [
 				"src/**/*.test.{ts,tsx}",

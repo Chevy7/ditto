@@ -28,7 +28,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from starlette.requests import Request
 
-ditto_version = importlib.metadata.version("ditto-apps")
+ditto_version = importlib.metadata.version("ditto")
 
 
 def _make_request(*, path: str = "/api/v1/status") -> Request:

@@ -41,14 +41,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |-
-          python3 -m tooling.agent_harness.main_evidence verify             --commit "$GITHUB_SHA" --output "$GITHUB_OUTPUT"
+          python3 -m tooling.ci.main_evidence verify --commit "$GITHUB_SHA" --output "$GITHUB_OUTPUT"
       - name: Select checks from changed scope
         id: scope
         env:
           CHECK_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || steps.evidence.outputs.base_sha }}
           MAIN_EVIDENCE: ${{ steps.evidence.outputs.outcome }}
           DEEP_EVIDENCE: ${{ steps.evidence.outputs.deep_outcome }}
-        run: python3 -m tooling.agent_harness.ci select
+        run: python3 -m tooling.ci.ci select
       - name: Record tested commit
         run: |
           mkdir -p build/evidence

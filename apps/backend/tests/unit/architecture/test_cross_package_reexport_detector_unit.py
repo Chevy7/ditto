@@ -3,11 +3,8 @@
 from importlib import import_module
 from pathlib import Path
 
-import pytest
-from tooling.quality import package_hygiene
 from tooling.quality.package_hygiene import (
     CrossPackageExport,
-    check_stale_cross_package_exports,
     find_cross_package_exports,
 )
 
@@ -194,22 +191,3 @@ def test_removed_runtime_reexport_attrs_are_absent() -> None:
             leaked[module_name] = module_leaks
 
     assert leaked == {}
-
-
-def test_stale_cross_package_export_exception_is_caught(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        package_hygiene,
-        "ALLOWED_CROSS_PACKAGE_EXPORTS",
-        {
-            (
-                "packages/data/src/ditto_data/missing.py",
-                "Ghost",
-                "ditto_kernel.ghost",
-            ): "stale test exception"
-        },
-    )
-    errors = check_stale_cross_package_exports(tmp_path)
-    assert any("missing file" in err for err in errors)

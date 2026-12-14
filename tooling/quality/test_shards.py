@@ -11,180 +11,76 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
-from functools import lru_cache
 from pathlib import Path
 
 from tooling.quality.slow_test_gate import parse_junit
+from tooling.quality.test_selection import DEFAULT_SHARD_COUNT, SHARD_LANE_EXPR
 
-_INVENTORY_FIELD_COUNT = 2
-# 未入清单文件的单例保守计权，锚定实测 p95≈0.43s（#326）：新文件按
-# 0.4s×用例数估重，宁可高估也不让未知重组件打破均衡。
-_DEFAULT_TEST_SECONDS = 0.4
-# run_shard 并行道的 xdist worker 数（串行道 -n 0 全价计）
-_PARALLEL_EFFECTIVE_LANES = 4
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 _DURATION_MANIFEST = Path(__file__).with_name("shard_durations.json")
+_DEF_SEC, _PAR_LANES, _INV_FIELDS = 0.4, 4, 2
+_PYTEST_BASE_S = "-m pytest -o addopts= --import-mode=importlib -q"
+_PYTEST_BASE = _PYTEST_BASE_S.split()
+_PYTEST_RUN_S = (
+    "--dist=loadfile --strict-markers --strict-config --durations=25"
+    " --cov --cov-report="
+)
+_PYTEST_RUN = _PYTEST_RUN_S.split()
 
 
 class ShardError(ValueError):
     """Shard evidence does not prove the complete current test inventory."""
 
 
+def _need(cond: bool, msg: str) -> None:
+    if not cond:
+        raise ShardError(msg)
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def _inventory(value: object) -> list[tuple[str, bool]]:
     if not isinstance(value, list):
         raise ShardError("inventory must be a list")
-    result: list[tuple[str, bool]] = []
+    out: list[tuple[str, bool]] = []
     for item in value:
-        if (
-            not isinstance(item, list)
-            or len(item) != _INVENTORY_FIELD_COUNT
-            or not isinstance(item[0], str)
-            or not isinstance(item[1], bool)
-        ):
-            raise ShardError("malformed test inventory entry")
-        result.append((item[0], item[1]))
-    return result
+        ok = (
+            isinstance(item, list)
+            and len(item) == _INV_FIELDS
+            and isinstance(item[0], str)
+            and isinstance(item[1], bool)
+        )
+        _need(ok, "malformed test inventory entry")
+        out.append((item[0], item[1]))
+    return out
 
 
 def read_duration_manifest(path: Path) -> dict[str, float]:
     """Parse a duration manifest; missing file yields an empty mapping."""
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text("utf-8"))
     except FileNotFoundError:
         return {}
     if not isinstance(raw, dict):
         raise ShardError("duration manifest must be an object") from None
-    result: dict[str, float] = {}
-    for name, seconds in raw.items():
-        if (
-            not isinstance(name, str)
-            or isinstance(seconds, bool)
-            or not isinstance(seconds, int | float)
-            or not math.isfinite(seconds)
-            or seconds < 0.0
-        ):
-            raise ShardError("duration manifest has a malformed entry")
-        result[name] = float(seconds)
-    return result
-
-
-_read_duration_manifest = read_duration_manifest
-
-
-@lru_cache(maxsize=1)
-def _known_file_durations() -> dict[str, float]:
-    """
-    Load the checked-in per-file duration manifest (#326).
-
-    Missing file（新增/改名）走默认估重，缺失或过期清单只影响均衡精度，
-    不影响分配的确定性与完回性。
-    """
-    return read_duration_manifest(_DURATION_MANIFEST)
-
-
-def _file_groups(
-    inventory: Sequence[tuple[str, bool]],
-) -> dict[str, list[tuple[str, bool]]]:
-    """Group inventory records by test file（nodeid 的 :: 前缀）——fixture 亲和单元."""
-    groups: dict[str, list[tuple[str, bool]]] = {}
-    for record in inventory:
-        groups.setdefault(record[0].split("::", 1)[0], []).append(record)
-    return groups
-
-
-def _file_weights(
-    groups: Mapping[str, list[tuple[str, bool]]],
-    durations: Mapping[str, float],
-) -> dict[str, float]:
-    """Per-file weight:清单实测和优先，缺省文件按默认单例×用例数估重."""
-    weights: dict[str, float] = {}
-    for name, records in groups.items():
-        known = durations.get(name)
-        weights[name] = (
-            float(known) if known is not None else _DEFAULT_TEST_SECONDS * len(records)
+    out: dict[str, float] = {}
+    for name, sec in raw.items():
+        ok = (
+            isinstance(name, str)
+            and not isinstance(sec, bool)
+            and isinstance(sec, int | float)
+            and math.isfinite(sec)
+            and sec >= 0.0
         )
-    return weights
+        _need(ok, "duration manifest has a malformed entry")
+        out[name] = float(sec)
+    return out
 
 
-def _lane_wall(
-    serial_sum: float, parallel_sum: float, largest_parallel: float
-) -> float:
-    """
-    车道墙钟模型（#326 评审）：串行道 -n 0 全价 + 并行道 loadfile 墙钟.
-
-    并行道 --dist=loadfile 文件不可分：墙钟 ≈ max(最大并行单元,
-    并行总和/worker 数)——整文件单元不被 /4 低估，小文件仍享并行度。
-    """
-    return serial_sum + max(largest_parallel, parallel_sum / _PARALLEL_EFFECTIVE_LANES)
-
-
-def _bucket_wall(serial_sum: float, parallel_by_file: Mapping[str, float]) -> float:
-    """
-    车道墙钟模型（#326 评审）：串行道 -n 0 全价 + 并行道 loadfile 墙钟.
-
-    loadfile 文件不可分且同文件锁定单 worker：墙钟 ≈ max(最大单文件
-    并行足迹, 并行总和/worker 数)——整文件单元不被 /4 低估，小文件仍
-    享并行度；同文件拆分单元同片堆叠按合并足迹计价。
-    """
-    parallel_sum = sum(parallel_by_file.values())
-    largest = max(parallel_by_file.values(), default=0.0)
-    return serial_sum + max(largest, parallel_sum / _PARALLEL_EFFECTIVE_LANES)
-
-
-def _assign_files(
-    groups: Mapping[str, list[tuple[str, bool]]],
-    weights: Mapping[str, float],
-    count: int,
-) -> list[list[tuple[str, bool]]]:
-    """
-    车道墙钟贪心分配.
-
-    单元（整文件或巨文件拆分块）按秒数降序（同权按首 nodeid 字典序）
-    放入使墙钟最小的片；并列取最小片序号——纯函数，同输入同输出。
-    """
-    total = sum(weights.values())
-    budget = (total / count) * 0.6 if total > 0 else 0.0
-    # (每记录秒, 首 nodeid, 记录, 所属文件)：文件粒度时长摊到记录（均匀近似）
-    units: list[tuple[float, str, list[tuple[str, bool]], str]] = []
-    for name, records in groups.items():
-        per_record = weights[name] / len(records)
-        if weights[name] > budget and len(records) > 1:
-            targets = min(count, len(records))
-            ordered = sorted(records)
-            for shard in range(targets):
-                unit = ordered[shard::targets]
-                units.append((per_record, ordered[0][0] + f"#{shard}", unit, name))
-        else:
-            units.append((per_record, records[0][0], records, name))
-
-    order = sorted(units, key=lambda unit: (-unit[0] * len(unit[2]), unit[1]))
-    serial_sums = [0.0] * count
-    parallel_by_file: list[dict[str, float]] = [{} for _ in range(count)]
-    buckets: list[list[tuple[str, bool]]] = [[] for _ in range(count)]
-    for per_record, _tie, records, origin in order:
-        unit_serial = per_record * sum(1 for _n, is_serial in records if is_serial)
-        unit_parallel = per_record * sum(
-            1 for _n, is_serial in records if not is_serial
-        )
-        best: tuple[float, int] | None = None
-        for shard in range(count):
-            merged_parallel = dict(parallel_by_file[shard])
-            if unit_parallel:
-                merged_parallel[origin] = (
-                    merged_parallel.get(origin, 0.0) + unit_parallel
-                )
-            wall = _bucket_wall(serial_sums[shard] + unit_serial, merged_parallel)
-            if best is None or wall < best[0]:
-                best = (wall, shard)
-        if best is None:  # pragma: no cover - count>=1 时循环至少一次
-            raise ShardError("no shard candidate")
-        target = best[1]
-        serial_sums[target] += unit_serial
-        if unit_parallel:
-            parallel_by_file[target][origin] = (
-                parallel_by_file[target].get(origin, 0.0) + unit_parallel
-            )
-        buckets[target].extend(records)
-    return buckets
+def _wall(ser: float, par: Mapping[str, float]) -> float:
+    return ser + max(max(par.values(), default=0.0), sum(par.values()) / _PAR_LANES)
 
 
 def partition(
@@ -193,270 +89,194 @@ def partition(
     count: int,
     durations: Mapping[str, float] | None = None,
 ) -> list[tuple[str, bool]]:
-    """
-    Distribute every nodeid exactly once, balanced by file duration (#326).
+    """Distribute every nodeid exactly once, balanced by file-affine LPT wall clock."""
+    _need(0 <= index < count and bool(inventory), "invalid shard coords or empty")
+    _need(len({n for n, _ in inventory}) == len(inventory), "duplicate test IDs")
+    known = (
+        read_duration_manifest(_DURATION_MANIFEST) if durations is None else durations
+    )
+    groups: dict[str, list[tuple[str, bool]]] = {}
+    for rec in inventory:
+        groups.setdefault(rec[0].split("::", 1)[0], []).append(rec)
+    w = {
+        k: float(known[k]) if k in known else _DEF_SEC * len(v)
+        for k, v in groups.items()
+    }
+    budget = (sum(w.values()) / count) * 0.6 if w else 0.0
+    units: list[tuple[float, str, list[tuple[str, bool]], str]] = []
+    for name, recs in groups.items():
+        per = w[name] / len(recs)
+        if w[name] > budget and len(recs) > 1:
+            t, ordered = min(count, len(recs)), sorted(recs)
+            units.extend(
+                (per, f"{ordered[0][0]}#{s}", ordered[s::t], name) for s in range(t)
+            )
+        else:
+            units.append((per, recs[0][0], recs, name))
+    ser_s = [0.0] * count
+    par_b: list[dict[str, float]] = [{} for _ in range(count)]
+    bkts: list[list[tuple[str, bool]]] = [[] for _ in range(count)]
+    for per, _tie, recs, orig in sorted(units, key=lambda u: (-u[0] * len(u[2]), u[1])):
+        us = per * sum(1 for _, s in recs if s)
+        up = per * sum(1 for _, s in recs if not s)
 
-    文件为分配单元（fixture 亲和：同文件用例不跨片）；时长来自传入映射
-    或仓库内清单，缺失/过期只降均衡精度，分配始终确定且完整。
-    """
-    if not 0 <= index < count or not inventory:
-        raise ShardError("invalid shard coordinates or empty inventory")
-    names = [item[0] for item in inventory]
-    if len(set(names)) != len(names):
-        raise ShardError("duplicate collected test IDs")
-    known = durations if durations is not None else _known_file_durations()
-    groups = _file_groups(inventory)
-    buckets = _assign_files(groups, _file_weights(groups, known), count)
-    return sorted(buckets[index])
+        def _cost(
+            s: int, _us: float = us, _up: float = up, _o: str = orig
+        ) -> tuple[float, int]:
+            p = {**par_b[s], _o: par_b[s].get(_o, 0.0) + _up} if _up else par_b[s]
+            return _wall(ser_s[s] + _us, p), s
+
+        best = min(range(count), key=_cost)
+        ser_s[best] += us
+        if up:
+            par_b[best][orig] = par_b[best].get(orig, 0.0) + up
+        bkts[best].extend(recs)
+    return sorted(bkts[index])
 
 
 def verify_manifests(directory: Path, commit: str, count: int) -> list[Path]:
     """Reject missing, stale, changed or incomplete shard evidence."""
     manifests = sorted(directory.glob("shard-*.json"))
-    if len(manifests) != count:
-        raise ShardError("missing or extra shard manifests")
-    inventory: list[tuple[str, bool]] | None = None
-    seen: set[int] = set()
-    coverage: list[Path] = []
+    _need(len(manifests) == count, "missing or extra shard manifests")
+    inv: list[tuple[str, bool]] | None = None
+    seen, cov_files = set(), []
     for path in manifests:
-        report = json.loads(path.read_text())
-        index = report["index"]
-        if (
-            report["commit"] != commit
-            or report["count"] != count
-            or report["status"] != "passed"
-            or index in seen
-        ):
-            raise ShardError("failed, duplicate or stale shard")
-        current = _inventory(report["inventory"])
-        if inventory is not None and current != inventory:
-            raise ShardError("shards collected different test inventories")
-        inventory = current
-        if _inventory(report["selected"]) != partition(current, index, count):
-            raise ShardError("shard selection is incomplete or overlapping")
-        seen.add(index)
-        if report["selected"] == []:
-            # 合法空片（文件数少于片数时 LPT 尾片为空）：无执行即无 coverage
+        rep = json.loads(path.read_text("utf-8"))
+        idx = rep["index"]
+        bad = (
+            rep["commit"] != commit
+            or rep["count"] != count
+            or rep["status"] != "passed"
+            or idx in seen
+        )
+        _need(not bad, "failed, duplicate or stale shard")
+        cur = _inventory(rep["inventory"])
+        _need(inv is None or cur == inv, "shards collected different test inventories")
+        inv = cur
+        _need(
+            _inventory(rep["selected"]) == partition(cur, idx, count),
+            "selection mismatch",
+        )
+        seen.add(idx)
+        if not rep["selected"]:
             continue
-        data = directory / f".coverage.shard-{index}"
-        if (
-            not data.is_file()
-            or hashlib.sha256(data.read_bytes()).hexdigest()
-            != report["coverage_sha256"]
-        ):
-            raise ShardError("missing or changed shard coverage")
-        coverage.append(data)
-    if seen != set(range(count)):
-        raise ShardError("shard index set is incomplete")
-    return coverage
+        data = directory / f".coverage.shard-{idx}"
+        ok = data.is_file() and _sha256(data) == rep["coverage_sha256"]
+        _need(ok, "missing or changed shard coverage")
+        cov_files.append(data)
+    _need(seen == set(range(count)), "shard index set is incomplete")
+    return cov_files
 
 
-def _run(*arguments: str) -> None:
-    subprocess.run([sys.executable, *arguments], check=True)  # noqa: S603 - fixed Python modules and test IDs
+def _run(*args: str) -> None:
+    subprocess.run([sys.executable, *args], check=True)  # noqa: S603 - fixed Python
+
+
+def _wjson(path: Path, payload: object, *, indent: int | None = None) -> None:
+    text = json.dumps(payload, indent=indent, separators=(",", ":"), allow_nan=False)
+    path.write_text(text + "\n", encoding="utf-8")
+
+
+def _begin_cov(
+    out: Path, cov: str, rep_n: str, rep: dict[str, object]
+) -> tuple[Path, Path]:
+    out.mkdir(parents=True, exist_ok=True)
+    data = out.resolve() / cov
+    data.unlink(missing_ok=True)
+    os.environ["COVERAGE_FILE"] = str(data)
+    rp = out / rep_n
+    _wjson(rp, rep)
+    return data, rp
 
 
 def run_shard(output: Path, commit: str, index: int, count: int) -> None:
     """Run parallel then serial test lanes within one isolated runner."""
-    output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=f"shard-scratch-{index}-") as scratch_dir:
-        scratch = Path(scratch_dir)
-        inventory_path = scratch / f"inventory-{index}.json"
-        _run(
-            "-m",
-            "pytest",
-            "-o",
-            "addopts=",
-            "-p",
-            "tooling.quality.pytest_inventory",
-            "--inventory-output",
-            str(inventory_path),
-            "--import-mode=importlib",
-            "--collect-only",
-            "-q",
-            "-m",
-            "not snapshot and not sandbox_live and not capacity",
-        )
-        inventory = _inventory(json.loads(inventory_path.read_text()))
-        selected = partition(inventory, index, count)
-        data = output.resolve() / f".coverage.shard-{index}"
-        data.unlink(missing_ok=True)
-        os.environ["COVERAGE_FILE"] = str(data)
-        report = {
+    with tempfile.TemporaryDirectory(prefix=f"shard-scratch-{index}-") as td:
+        scratch, inv_p = Path(td), Path(td) / f"inventory-{index}.json"
+        p_mod = "tooling.quality.pytest_inventory"
+        c_args = ("-p", p_mod, "--inventory-output", str(inv_p), "--collect-only")
+        _run(*_PYTEST_BASE, *c_args, "-m", SHARD_LANE_EXPR)
+        inv = _inventory(json.loads(inv_p.read_text("utf-8")))
+        sel = partition(inv, index, count)
+        rep: dict[str, object] = {
             "commit": commit,
             "index": index,
             "count": count,
-            "inventory": inventory,
-            "selected": selected,
+            "inventory": inv,
+            "selected": sel,
             "status": "failed",
         }
-        report_path = output / f"shard-{index}.json"
-        report_path.write_text(json.dumps(report, separators=(",", ":")) + "\n")
-        executed = False
-        for serial in (False, True):
-            nodeids = [name for name, is_serial in selected if is_serial is serial]
-            if not nodeids:
-                # 该道无选择：清掉复用输出目录里上一轮的陈旧产物，防止
-                # nodes/junit 残留误导产物侧证据核验（#326 评审）
-                for stale in output.glob(f"nodes-{index}-{serial}.txt"):
-                    stale.unlink()
-                for stale in output.glob(f"junit-{index}-{serial}.xml"):
-                    stale.unlink()
-                continue
-            selection = output / f"nodes-{index}-{serial}.txt"
-            selection.write_text("\n".join(nodeids) + "\n")
-            files = scratch / f"files-{index}-{serial}.txt"
-            files.write_text(
-                "\n".join(sorted({name.split("::", 1)[0] for name in nodeids})) + "\n"
-            )
-            command = [
-                "-m",
-                "pytest",
-                "-o",
-                "addopts=",
-                "--import-mode=importlib",
-                "-n",
-                "0" if serial else "4",
-                "--dist=loadfile",
-                "-q",
-                "--strict-markers",
-                "--strict-config",
-                "--durations=25",
-                "--cov",
-                "--cov-report=",
-                "--junitxml=" + str(output / f"junit-{index}-{serial}.xml"),
-                "-p",
-                "tooling.quality.pytest_inventory",
-                "--selection-input",
-                str(selection),
-                "@" + str(files),
-            ]
-            if executed:
-                command.append("--cov-append")
-            _run(*command)
-            executed = True
-        if not selected:
-            # 合法空片：两道产物已由上方逐道清理移除；验证侧按空选择跳过
-            # coverage 数据要求
-            report.update(status="passed")
-            report_path.write_text(json.dumps(report, separators=(",", ":")) + "\n")
-            return
-        if not executed or not data.is_file():
-            raise ShardError("shard produced no coverage")
-        report.update(
-            status="passed",
-            coverage_sha256=hashlib.sha256(data.read_bytes()).hexdigest(),
+        data, rp = _begin_cov(
+            output, f".coverage.shard-{index}", f"shard-{index}.json", rep
         )
-        report_path.write_text(json.dumps(report, separators=(",", ":")) + "\n")
-
-
-def _verify_capacity(directory: Path, commit: str) -> list[Path]:
-    """Require the capacity slow-lane evidence when shard evidence is present."""
-    report_path = directory / "capacity.json"
-    if not report_path.is_file():
-        raise ShardError("missing capacity slow-lane evidence")
-    report = json.loads(report_path.read_text())
-    data = directory / ".coverage.capacity"
-    if (
-        report["commit"] != commit
-        or report["status"] != "passed"
-        or not data.is_file()
-        or hashlib.sha256(data.read_bytes()).hexdigest() != report["coverage_sha256"]
-    ):
-        raise ShardError("capacity slow-lane evidence is stale or changed")
-    return [data]
+        ran = False
+        for serial in (False, True):
+            nids = [n for n, s in sel if s is serial]
+            if not nids:
+                for p in (f"nodes-{index}-{serial}.txt", f"junit-{index}-{serial}.xml"):
+                    (output / p).unlink(missing_ok=True)
+                continue
+            sp, fp = (
+                output / f"nodes-{index}-{serial}.txt",
+                scratch / f"files-{index}-{serial}.txt",
+            )
+            sp.write_text("\n".join(nids) + "\n", encoding="utf-8")
+            files = sorted({n.split("::", 1)[0] for n in nids})
+            fp.write_text("\n".join(files) + "\n", encoding="utf-8")
+            j_arg = f"--junitxml={output / f'junit-{index}-{serial}.xml'}"
+            tail = ["--cov-append"] if ran else []
+            s_args = ("-p", p_mod, "--selection-input", str(sp), f"@{fp}")
+            nw = "0" if serial else "4"
+            _run(*_PYTEST_BASE, "-n", nw, *_PYTEST_RUN, j_arg, *s_args, *tail)
+            ran = True
+        if not sel:
+            rep["status"] = "passed"
+            _wjson(rp, rep)
+            return
+        _need(ran and data.is_file(), "shard produced no coverage")
+        rep.update(status="passed", coverage_sha256=_sha256(data))
+        _wjson(rp, rep)
 
 
 def run_capacity(output: Path, commit: str) -> None:
-    """Run the scheduler-capacity slow lane serially with coverage evidence."""
-    output.mkdir(parents=True, exist_ok=True)
-    data = output.resolve() / ".coverage.capacity"
-    data.unlink(missing_ok=True)
-    os.environ["COVERAGE_FILE"] = str(data)
-    report = {"commit": commit, "status": "failed"}
-    report_path = output / "capacity.json"
-    report_path.write_text(json.dumps(report) + "\n")
-    _run(
-        "-m",
-        "pytest",
-        "-o",
-        "addopts=",
-        "--import-mode=importlib",
-        "-n",
-        "0",
-        "-q",
-        "--strict-markers",
-        "--strict-config",
-        "--durations=25",
-        "-m",
-        "capacity",
-        "--cov",
-        "--cov-report=",
-        "--junitxml=" + str(output / "junit-capacity.xml"),
-    )
-    if not data.is_file():
-        raise ShardError("capacity lane produced no coverage")
-    report.update(
-        status="passed", coverage_sha256=hashlib.sha256(data.read_bytes()).hexdigest()
-    )
-    report_path.write_text(json.dumps(report) + "\n")
+    """Run the capacity slow lane serially with coverage evidence."""
+    rep: dict[str, object] = {"commit": commit, "status": "failed"}
+    data, rp = _begin_cov(output, ".coverage.capacity", "capacity.json", rep)
+    j_arg = f"--junitxml={output / 'junit-capacity.xml'}"
+    _run(*_PYTEST_BASE, "-n", "0", *_PYTEST_RUN[1:], "-m", "capacity", j_arg)
+    _need(data.is_file(), "capacity lane produced no coverage")
+    rep.update(status="passed", coverage_sha256=_sha256(data))
+    _wjson(rp, rep)
 
 
-def _glob_junit(pattern: str) -> list[Path]:
-    """Glob junit paths with the base anchored at the first wildcard-free prefix."""
-    parts = Path(pattern).parts
-    base: list[str] = []
-    rest: list[str] = []
-    for part in parts:
-        if rest or any(ch in part for ch in "*?["):
-            rest.append(part)
-        else:
-            base.append(part)
-    if not rest:
-        return [Path(pattern)]
+def _glob_paths(pattern: str) -> list[Path]:
+    base, rest = [], []
+    for part in Path(pattern).parts:
+        (rest if rest or any(c in part for c in "*?[") else base).append(part)
     root = Path(*base) if base else Path.cwd()
-    return sorted(root.glob(str(Path(*rest))))
+    return sorted(root.glob(str(Path(*rest)))) if rest else [Path(pattern)]
 
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-
-
-def _is_live_repo_module(base: Path, module: str) -> bool:
-    """Return True iff ``module`` is an existing file contained inside ``base``."""
-    candidate_rel = Path(module)
-    if candidate_rel.is_absolute() or ".." in candidate_rel.parts:
-        return False
-    resolved_base = base.resolve()
-    target = base / candidate_rel
-    if not target.is_file():
-        return False
-    return target.resolve().is_relative_to(resolved_base)
+def _live(base: Path, module: str) -> bool:
+    rel = Path(module)
+    ok_r = not rel.is_absolute() and ".." not in rel.parts
+    return (
+        ok_r
+        and (t := base / rel).is_file()
+        and t.resolve().is_relative_to(base.resolve())
+    )
 
 
 def prune_durations(
     manifest: Path, *, root: Path | None = None
 ) -> tuple[dict[str, float], list[str]]:
     """Remove manifest entries whose test files no longer exist under ``root``."""
-    if not manifest.is_file():
-        raise ShardError(f"duration manifest does not exist: {manifest}")
-    base = root or _REPO_ROOT
-    existing = read_duration_manifest(manifest)
-    kept: dict[str, float] = {}
-    removed: list[str] = []
-    for module, seconds in sorted(existing.items()):
-        if _is_live_repo_module(base, module):
-            kept[module] = round(seconds, 3)
-        else:
-            removed.append(module)
-    if existing and not kept:
-        raise ShardError(
-            "prune would remove every entry from the duration manifest — "
-            + f"check --root ({base})"
-        )
-    manifest.write_text(
-        json.dumps(kept, indent=0, separators=(",", ":"), allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
-    return kept, removed
+    _need(manifest.is_file(), f"duration manifest does not exist: {manifest}")
+    base, ex = root or _REPO_ROOT, read_duration_manifest(manifest)
+    kept = {m: round(s, 3) for m, s in sorted(ex.items()) if _live(base, m)}
+    _need(not ex or bool(kept), f"prune would remove every entry ({base})")
+    _wjson(manifest, kept, indent=0)
+    return kept, [m for m in sorted(ex) if m not in kept]
 
 
 def refresh_durations(
@@ -466,99 +286,57 @@ def refresh_durations(
     root: Path | None = None,
     prune: bool = True,
 ) -> dict[str, float]:
-    """
-    Merge per-file totals from junit evidence into the duration manifest (#326).
-
-    复用 slow_test_gate 的 junit 解析（module 定位权威实现）；批内同
-    用例多次观测取最大（parse_junit 既有语义），**本批出现的文件替换
-    旧值**——优化变快或瞬时离群后清单能回落；未在本批出现但仍在磁盘
-    上的文件保留旧值，默认裁剪已删除文件的死条目（`prune=True`）。
-    清单只是均衡权重：缺失/过期仅降精度，不影响分配确定性与完固性。
-    """
-    base = root or _REPO_ROOT
-    merged = read_duration_manifest(manifest)
-    paths: list[Path] = []
-    for pattern in junit_globs:
-        matched = _glob_junit(pattern)
-        if not matched:
-            raise ShardError(f"no junit evidence matches {pattern}")
+    """Merge per-file totals from junit evidence into the duration manifest."""
+    base, merged, paths = root or _REPO_ROOT, read_duration_manifest(manifest), []
+    for pat in junit_globs:
+        matched = _glob_paths(pat)
+        _need(bool(matched), f"no junit evidence matches {pat}")
         paths.extend(matched)
-    # 全部 pattern 的路径聚合后一次解析：跨片/跨车道同模块观测按
-    # parse_junit 既有 per-case max 聚合，结果不依赖参数顺序（#326 评审）。
     parsed = parse_junit(paths, base)
-    if not parsed:
-        raise ShardError(
-            "junit evidence matched but no testcase resolved under the root — "
-            + "wrong working directory or renamed paths?"
-        )
-    for module, cases in parsed.items():
-        merged[module] = sum(cases.values())
+    _need(bool(parsed), "junit matched but no testcase resolved under root")
+    for mod, cases in parsed.items():
+        merged[mod] = sum(cases.values())
     if prune:
-        merged = {
-            module: seconds
-            for module, seconds in merged.items()
-            if _is_live_repo_module(base, module)
-        }
-    payload = {name: round(seconds, 3) for name, seconds in sorted(merged.items())}
-    manifest.write_text(
-        json.dumps(payload, indent=0, separators=(",", ":"), allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
+        merged = {m: s for m, s in merged.items() if _live(base, m)}
+    payload = {m: round(s, 3) for m, s in sorted(merged.items())}
+    _wjson(manifest, payload, indent=0)
     return payload
 
 
 def main() -> int:
-    """Run a shard or combine authenticated complete coverage."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "mode",
-        choices=("run", "combine", "capacity", "refresh-durations", "prune-durations"),
-    )
-    parser.add_argument("--output", type=Path, default=Path("build/test-shards"))
-    parser.add_argument("--commit")
-    parser.add_argument("--count", type=int, default=4)
-    parser.add_argument("--index", type=int, default=0)
-    parser.add_argument("--junit-glob", action="append", default=[])
-    parser.add_argument("--manifest", type=Path, default=_DURATION_MANIFEST)
-    parser.add_argument("--root", type=Path, default=_REPO_ROOT)
-    parser.add_argument("--no-prune", action="store_true")
-    # #538：容量慢车道移深度层后，快速门合并只核分片证据；默认仍要求
-    # capacity 证据（本地全量口径不变），快速门显式声明跳过。
-    parser.add_argument("--skip-capacity", action="store_true")
-    args = parser.parse_args()
+    """Run a shard, capacity slow lane, or combine authenticated coverage."""
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("mode", choices=("run", "combine", "capacity"))
+    p.add_argument("--output", type=Path, default=Path("build/test-shards"))
+    p.add_argument("--commit", required=True)
+    p.add_argument("--count", type=int, default=DEFAULT_SHARD_COUNT)
+    p.add_argument("--index", type=int, default=0)
+    p.add_argument("--skip-capacity", action="store_true")
+    a = p.parse_args()
     os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
     os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
-    if args.mode == "refresh-durations":
-        if not args.junit_glob:
-            parser.error("refresh-durations requires at least one --junit-glob")
-        refresh_durations(
-            args.junit_glob,
-            args.manifest,
-            root=args.root,
-            prune=not args.no_prune,
-        )
-    elif args.mode == "prune-durations":
-        if args.no_prune:
-            parser.error("--no-prune is only valid with refresh-durations")
-        kept, removed = prune_durations(args.manifest, root=args.root)
-        print(
-            f"shard_durations: pruned {len(removed)} dead entries, "
-            + f"{len(kept)} remaining"
-        )
+    if a.mode == "run":
+        run_shard(a.output, a.commit, a.index, a.count)
+    elif a.mode == "capacity":
+        run_capacity(a.output, a.commit)
     else:
-        if not args.commit:
-            parser.error(f"{args.mode} requires --commit")
-        if args.mode == "run":
-            run_shard(args.output, args.commit, args.index, args.count)
-        elif args.mode == "capacity":
-            run_capacity(args.output, args.commit)
-        else:
-            data = verify_manifests(args.output, args.commit, args.count)
-            if not args.skip_capacity:
-                data += _verify_capacity(args.output, args.commit)
-            _run("-m", "coverage", "combine", "--keep", *map(str, data))
-            _run("-m", "coverage", "json", "-o", "coverage.json")
-            _run("-m", "coverage", "xml", "-o", "coverage.xml")
+        cap: list[Path] = []
+        if not a.skip_capacity:
+            rp, cd = a.output / "capacity.json", a.output / ".coverage.capacity"
+            _need(rp.is_file(), "missing capacity slow-lane evidence")
+            crep = json.loads(rp.read_text("utf-8"))
+            ok = (
+                crep["commit"] == a.commit
+                and crep["status"] == "passed"
+                and cd.is_file()
+                and _sha256(cd) == crep["coverage_sha256"]
+            )
+            _need(ok, "capacity slow-lane evidence is stale or changed")
+            cap = [cd]
+        data = verify_manifests(a.output, a.commit, a.count) + cap
+        _run("-m", "coverage", "combine", "--keep", *map(str, data))
+        _run("-m", "coverage", "json", "-o", "coverage.json")
+        _run("-m", "coverage", "xml", "-o", "coverage.xml")
     return 0
 
 

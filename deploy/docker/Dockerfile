@@ -6,26 +6,17 @@ WORKDIR /opt/ditto
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never
 COPY uv.lock pyproject.toml .python-version README.md ./
-COPY packages/analysis/pyproject.toml ./packages/analysis/pyproject.toml
-COPY packages/application/pyproject.toml ./packages/application/pyproject.toml
-COPY packages/backtest/pyproject.toml ./packages/backtest/pyproject.toml
-COPY packages/data/pyproject.toml ./packages/data/pyproject.toml
-COPY packages/execution/pyproject.toml ./packages/execution/pyproject.toml
-COPY packages/features/pyproject.toml ./packages/features/pyproject.toml
-COPY packages/kernel/pyproject.toml ./packages/kernel/pyproject.toml
-COPY packages/platform/pyproject.toml ./packages/platform/pyproject.toml
-COPY packages/portfolio/pyproject.toml ./packages/portfolio/pyproject.toml
-COPY packages/risk/pyproject.toml ./packages/risk/pyproject.toml
-COPY packages/strategy/pyproject.toml ./packages/strategy/pyproject.toml
-COPY apps/backend/pyproject.toml ./apps/backend/pyproject.toml
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --all-packages --no-install-workspace --python /usr/local/bin/python
+    uv sync --locked --no-dev --no-install-project --python /usr/local/bin/python \
+    && UV_PROJECT_ENVIRONMENT=/opt/build-venv \
+       uv sync --locked --only-group build --no-install-project --python /usr/local/bin/python
 COPY packages/ ./packages/
 COPY apps/backend/ ./apps/backend/
-# Workspace packages use Astral's native in-process `uv_build` backend, so stage 2
-# builds all 12 non-editable wheels fully offline with zero setuptools/wheel bootstrap.
+# Build the single first-party wheel offline using locked hatchling (zero PyPI access).
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --all-packages --no-editable --offline --python /usr/local/bin/python \
+    uv build --wheel --offline --no-build-isolation --python /opt/build-venv/bin/python --out-dir /tmp/dist \
+    && uv pip install --offline --no-deps --python /opt/ditto/.venv/bin/python /tmp/dist/ditto-*.whl \
+    && rm -rf /tmp/dist /opt/build-venv \
     && mkdir -p /runtime/var/lib/ditto/state /runtime/var/cache/ditto /runtime/var/log/ditto \
     && chown -R 65532:65532 /runtime/var \
     && rm -rf /usr/local/lib/python3.13/ensurepip \

@@ -7,8 +7,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 
-import type { RawCssToken } from "./types";
-import { layerFromFilename, themeContextFromSelector } from "./types";
+import type { RawCssToken } from "./types.ts";
+import { layerFromFilename, themeContextFromSelector } from "./types.ts";
 
 // ── Constants ────────────────────────────────
 
