@@ -316,21 +316,6 @@ def _validate_hook_target(path: Path, errors: list[str]) -> None:
         errors.append(f"{path.relative_to(ROOT)} does not target the shared hook")
 
 
-def _event_matchers(config: dict[str, object], event: str) -> set[str]:
-    hooks = config.get("hooks")
-    if not isinstance(hooks, dict):
-        return set()
-    entries = hooks.get(event)
-    if not isinstance(entries, list):
-        return set()
-    return {
-        matcher
-        for entry in entries
-        if isinstance(entry, dict)
-        and isinstance((matcher := entry.get("matcher")), str)
-    }
-
-
 def _host_event_entries(hooks: dict[object, object], host: str, event: str) -> object:
     """Resolve per-host event lists; ZCode nests them under hooks.events."""
     container: object = hooks.get("events") if host == "zcode" else hooks
@@ -468,8 +453,6 @@ def _validate_structured_configs(errors: list[str]) -> None:
             tomllib.loads(path.read_text(encoding="utf-8"))
         except (FileNotFoundError, tomllib.TOMLDecodeError) as error:
             errors.append(f"invalid TOML {path.relative_to(ROOT)}: {error}")
-    for path in (ROOT / "package.json", ROOT / "apps" / "web" / "package.json"):
-        _load_json(path, errors)
     root_version = _load_json(ROOT / "package.json", errors)
     web_version = _load_json(ROOT / "apps" / "web" / "package.json", errors)
     if (

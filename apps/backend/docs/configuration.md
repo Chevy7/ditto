@@ -288,12 +288,11 @@ Feature/Factor 产物路径由 Features 层 `FeatureArtifactStoreSettings` 管�
 | `LOG_FORMAT` | str | `console` | 日志格式（`console`/`json`） |
 | `LOG_TO_CONSOLE` | bool | `true` | 输出到控制台 |
 | `LOG_TO_FILE` | bool | `true` | 输出到文件 |
-| `TRACING_ENABLED` | bool | `true` | 启用 Tracing |
-| `TRACING_EXPORTER` | str | `otlp` | Tracing 导出器（`otlp`/`none`） |
+| `TRACING_ENABLED` | bool | `true` | 启用进程内 Tracing |
+| `TRACING_EXPORTER` | str | `none` | Tracing 导出器（仅支持 `none`，远端 OTLP exporter 已按 ADR 0022 下线） |
 | `TRACING_SAMPLE_RATE` | float | `1.0` | 采样率 |
-| `METRICS_ENABLED` | bool | `true` | 启用 Metrics |
-| `METRICS_EXPORTER` | str | `otlp` | Metrics 导出器 |
-| `VM_ENDPOINT` | str | `http://localhost:8428/...` | VictoriaMetrics 端点 |
+| `METRICS_ENABLED` | bool | `true` | 启用进程内 Metrics |
+| `METRICS_EXPORTER` | str | `none` | Metrics 导出器（仅支持 `none`，远端 OTLP exporter 已按 ADR 0022 下线） |
 
 ### 5. dq.env - 数据质量配置
 

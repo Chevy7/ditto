@@ -126,56 +126,13 @@
 		},
 		{
 			"includes": ["scripts/**"],
-			"assist": {
-				"actions": {
-					"source": {
-						"organizeImports": "off"
-					}
-				}
-			},
-			"formatter": {
-				"enabled": false
-			},
 			"linter": {
 				"rules": {
-					"correctness": {
-						"noUnusedVariables": "off"
-					},
 					"style": {
 						"noRestrictedGlobals": "off"
 					},
 					"suspicious": {
-						"noAssignInExpressions": "off"
-					}
-				}
-			}
-		},
-		{
-			"includes": [
-				"scripts/agent_harness/**",
-				"scripts/dependency-cruiser-boundary.test.mjs",
-				"scripts/dependency-cruiser-swc-loader.mjs",
-				"scripts/generate-route-tree.mjs",
-				"scripts/run-dependency-cruise.mjs",
-				"scripts/tsconfig-project-coverage.test.ts"
-			],
-			"assist": {
-				"actions": {
-					"source": {
-						"organizeImports": "on"
-					}
-				}
-			},
-			"formatter": {
-				"enabled": true
-			},
-			"linter": {
-				"rules": {
-					"correctness": {
-						"noUnusedVariables": "error"
-					},
-					"suspicious": {
-						"noAssignInExpressions": "error"
+						"noConsole": "off"
 					}
 				}
 			}

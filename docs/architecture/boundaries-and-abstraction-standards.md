@@ -108,7 +108,7 @@ analysis 当前实现 research dataset control-plane、validation（Walk-Forward
 - 为单个包服务的便利类型。
 - 数据集目录、外部数据源、存储 schema。
 - 策略模板、回测配置、API DTO。
-- 为了绕过 import-linter 而上提的临时类型。
+- 为了绕过 `tach.toml` 边界约束而上提的临时类型。
 
 判断句：如果一个类型只被一个平面需要，它不属于 `kernel`。
 
@@ -331,7 +331,7 @@ application 编排能力包；apps 暴露 application 并负责装配。
 
 不要让实现方定义上游世界观。否则上游会逐步依赖实现层语言。
 
-当前项目中 `ditto_data.provider.DataProvider` 被策略/回测包使用，是一个可运行折中。后续新增跨平面 port 时，应优先放在消费者包内，或放在 `kernel` 的最小共享契约中，并用 import-linter 固化。
+当前项目中 `ditto_data.provider.DataProvider` 被策略/回测包使用，是一个可运行折中。后续新增跨平面 port 时，应优先放在消费者包内，或放在 `kernel` 的最小共享契约中，并用 `tach.toml` 固化。
 
 ### 6.3 领域目录优先于字符串枚举
 
@@ -578,7 +578,7 @@ route 只做薄适配。若 route 中出现超过少量分支的业务计算，�
 1. 沿用 `apps/backend` 唯一 Python composition root；provider 负责 wiring，`application` 负责用例编排。
 2. 将 dataset 语义从 enum/string 迁向 catalog/spec。
 3. 将消费者 port 放回消费者侧，减少实现方定义上游接口。
-4. 给 Features 和各能力包增加包内部 import-linter 合约。
+4. 给 Features 和各能力包增加包内部 `tach.toml` 模块边界合约。
 5. 限制 `Manager`、`helpers`、`utils` 的新增。
 6. 为每个包建立稳定 public API 清单。
 

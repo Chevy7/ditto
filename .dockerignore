@@ -39,6 +39,7 @@ build/
 docs/
 .agents/
 .codex/
+.zcode/
 .github/
 apps/web/
 artifacts/
@@ -67,6 +68,7 @@ docker-compose*.yml
 *.temp
 logs/
 data/
+state/
 
 # OS
 .DS_Store

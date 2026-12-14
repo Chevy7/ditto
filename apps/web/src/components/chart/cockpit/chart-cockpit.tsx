@@ -512,6 +512,8 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		}
 	}, []);
 
+	const hasLeftPriceScale = series.some((spec) => spec.priceScaleId === "left");
+
 	// 图表实例生命周期：主题/rangeId 变化时整体重建；序列数据由下方内容 effect 填充。
 	useEffect(() => {
 		const host = hostRef.current;
@@ -532,9 +534,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			},
 			// 左轴默认不可见（LWC 把显式 left 序列当 overlay 渲染、无刻度）；
 			// 有序列声明左轴时启用，保证数值参照系（12_ditto_data_views_spec §15.3）。
-			...(series.some((spec) => spec.priceScaleId === "left")
-				? { leftPriceScale: { borderColor: theme.axisLine, visible: true } }
-				: {}),
+			...(hasLeftPriceScale ? { leftPriceScale: { borderColor: theme.axisLine, visible: true } } : {}),
 			rightPriceScale: { borderColor: theme.axisLine },
 			timeScale: {
 				borderColor: theme.axisLine,
@@ -642,7 +642,16 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			priceZonesRef.current = null;
 			rightEndLabelsRef.current = null;
 		};
-	}, [theme, rangeId, chartId, applyLinkedCrosshair, publishPaneHeights, timeVisible, showRightEndLabels]);
+	}, [
+		theme,
+		rangeId,
+		chartId,
+		applyLinkedCrosshair,
+		publishPaneHeights,
+		timeVisible,
+		showRightEndLabels,
+		hasLeftPriceScale,
+	]);
 
 	// 内容 effect：序列/水位线/成交量随数据、新鲜度或主题更新。
 	useEffect(() => {

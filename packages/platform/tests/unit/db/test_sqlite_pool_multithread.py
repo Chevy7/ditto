@@ -137,3 +137,24 @@ class TestSQLitePoolCloseAll:
         # close_all should still work without raising
         pool.close_all()
         assert pool._connection_count == 0
+
+    def test_close_removes_connection_from_tracking_list_and_tolerates_close_all(
+        self, tmp_path: Path
+    ) -> None:
+        """SQLitePool.close() must not leak closed connections in _all_connections."""
+        db_path = tmp_path / "test_close_leak.db"
+        pool = SQLitePool(str(db_path))
+
+        for _ in range(5):
+            pool.get_connection()
+            assert len(pool._all_connections) == 1
+            pool.close()
+            assert len(pool._all_connections) == 0
+            assert pool._connection_count == 0
+
+        # Calling close() after close_all() must be safe when thread-local conn is None.
+        pool.get_connection()
+        pool.close_all()
+        pool.close()
+        assert len(pool._all_connections) == 0
+        assert pool._connection_count == 0

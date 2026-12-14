@@ -56,7 +56,7 @@ METAL_CODE_ALIASES: dict[str, str] = {
 
 # FRED 指标代码全集（#432）：sources/fred/indicators.py 注册键 ∪ 已退役
 # 代码（历史上以旧名入库的行同样不得进入决策输入，见 #451 展示-only 裁决）。
-# application 层按 importlinter 契约不得导入 concrete sources，经本模块
+# application 层按 tach.toml 契约不得导入 concrete sources，经本模块
 # 暴露；data 层单测（fred/test_indicators.py）锁定"注册表 ⊆ 镜像，且
 # 镜像多余项恰为已退役清单"。
 # 全球参考展示-only：不得进入策略特征/回测/Paper/Agent 决策输入。

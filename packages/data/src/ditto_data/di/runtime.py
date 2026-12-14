@@ -43,7 +43,7 @@ class RuntimeProvider(Provider):
                 pool.get_connection()
                 yield pool
             finally:
-                pool.close()
+                pool.close_all()
             return
         db_path.parent.mkdir(parents=True, exist_ok=True)
         schema_traversable = files("ditto_data.scripts") / "schema.sql"
@@ -58,7 +58,7 @@ class RuntimeProvider(Provider):
             pool.init_schema()
             yield pool
         finally:
-            pool.close()
+            pool.close_all()
 
     @provide
     def sqlite_client(self, sqlite_pool: SQLitePool) -> SQLiteClient:

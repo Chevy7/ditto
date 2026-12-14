@@ -237,23 +237,46 @@ class TestJsonLogOutput:
         # Verify JSON 结构包含: timestamp, level, message, event, key
 
     def test_json_log_with_exception(self, tmp_path: Path) -> None:
-        """测试带异常的 JSON 日志."""
+        """测试带异常的 JSON 日志写入完整多帧堆栈与 UTC 时间戳."""
+        import json
+
         reset_for_testing()
         config = ObservabilityConfig(
             environment=Environment.PRODUCTION,
             log_dir=str(tmp_path / "logs"),
+            log_to_console=False,
             pytest_running=False,
             verbose_logging=False,
         )
 
         configure_logging(config)
 
-        try:
+        def _inner_boom() -> None:
             raise ValueError("Test exception")
-        except Exception:
-            logger.exception("Error occurred")
 
-        # Verify JSON 包含异常信息
+        def _outer_boom() -> None:
+            _inner_boom()
+
+        try:
+            _outer_boom()
+        except ValueError:
+            logger.exception("Error occurred", message="should-not-clobber")
+
+        records = [
+            json.loads(line)
+            for line in (tmp_path / "logs" / "ditto.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        err = next(r for r in records if r["level"] == "ERROR")
+        assert err["timestamp"].endswith("+00:00")
+        assert err["message"] == "Error occurred"
+        assert err["extra"]["message"] == "should-not-clobber"
+        assert err["exception"]["type"] == "ValueError"
+        assert err["exception"]["value"] == "Test exception"
+        assert "_outer_boom" in err["exception"]["traceback"]
+        assert "_inner_boom" in err["exception"]["traceback"]
+        assert "<traceback object at" not in err["exception"]["traceback"]
 
 
 @pytest.mark.integration

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """分析慢速测试并报告超过阈值的测试（收集驱动）。
 
-不再手工枚举测试根：一次全量运行（排除 slow/capacity/sandbox_live 标记，
+不再手工枚举测试根：一次全量运行（排除 slow/capacity/sandbox_live/serial/snapshot 标记，
 null keyring 隔离个人凭证）解析 junit 证据；阈值、junit 解析与节点归一化
 复用 tooling.quality.slow_test_gate 的单一权威实现。unit/integration 预算
 优先按标记判定，未打标时按测试文件的路径层级兜底。
@@ -24,7 +24,9 @@ from tooling.quality.slow_test_gate import (
     parse_junit,
 )
 
-_EXCLUSION = "not slow and not capacity and not sandbox_live"
+_EXCLUSION = (
+    "not slow and not capacity and not sandbox_live and not serial and not snapshot"
+)
 
 
 def _run_suite(junit: Path) -> int:
@@ -106,7 +108,7 @@ def analyze_slow_tests() -> int:
     )
 
     print("\n" + "=" * 60)
-    print("慢速测试报告(已排除 slow/capacity/sandbox_live 标记)")
+    print("慢速测试报告(已排除 slow/capacity/sandbox_live/serial/snapshot 标记)")
     print("=" * 60)
 
     def _report(items: list[tuple[float, str]], label: str, limit: float) -> None:

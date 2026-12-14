@@ -56,21 +56,18 @@ const COMMENT_RE = /\/\*[\s\S]*?\*\//g;
  * its source layer and theme context.
  */
 export function parseAllTokenFiles(tokensDir: string): RawCssToken[] {
-  const files = readdirSync(tokensDir);
-  const tokenFiles = files.filter(
-    (f) =>
-      f.startsWith(TOKEN_FILE_PREFIX) && f.endsWith(TOKEN_FILE_SUFFIX)
-  );
+	const files = readdirSync(tokensDir);
+	const tokenFiles = files.filter((f) => f.startsWith(TOKEN_FILE_PREFIX) && f.endsWith(TOKEN_FILE_SUFFIX));
 
-  const allTokens: RawCssToken[] = [];
+	const allTokens: RawCssToken[] = [];
 
-  for (const file of tokenFiles) {
-    const filePath = `${tokensDir}/${file}`;
-    const fileTokens = parseCssFile(filePath);
-    allTokens.push(...fileTokens);
-  }
+	for (const file of tokenFiles) {
+		const filePath = `${tokensDir}/${file}`;
+		const fileTokens = parseCssFile(filePath);
+		allTokens.push(...fileTokens);
+	}
 
-  return allTokens;
+	return allTokens;
 }
 
 /**
@@ -81,58 +78,51 @@ export function parseAllTokenFiles(tokensDir: string): RawCssToken[] {
  * @throws If the filename does not match `tokens-{layer}.css`.
  */
 export function parseCssFile(filePath: string): RawCssToken[] {
-  const filename = basename(filePath);
-  const layer = layerFromFilename(filename);
+	const filename = basename(filePath);
+	const layer = layerFromFilename(filename);
 
-  const raw = readFileSync(filePath, "utf-8");
-  // Strip CSS comments before parsing to avoid false matches.
-  const cleaned = raw.replace(COMMENT_RE, "");
+	const raw = readFileSync(filePath, "utf-8");
+	// Strip CSS comments before parsing to avoid false matches.
+	const cleaned = raw.replace(COMMENT_RE, "");
 
-  const tokens: RawCssToken[] = [];
+	const tokens: RawCssToken[] = [];
 
-  // Reset lastIndex since we reuse the global regex.
-  SELECTOR_BLOCK_RE.lastIndex = 0;
-  let blockMatch: RegExpExecArray | null;
+	for (const blockMatch of cleaned.matchAll(SELECTOR_BLOCK_RE)) {
+		const rawSelector = blockMatch[1];
+		const blockBody = blockMatch[2];
+		if (rawSelector === undefined || blockBody === undefined) continue;
+		const selector = rawSelector.trim();
 
-  while ((blockMatch = SELECTOR_BLOCK_RE.exec(cleaned)) !== null) {
-    const rawSelector = blockMatch[1];
-    const blockBody = blockMatch[2];
-    if (rawSelector === undefined || blockBody === undefined) continue;
-    const selector = rawSelector.trim();
+		// Skip non-selector blocks (e.g. media queries, @layer, @theme).
+		if (!isValidTokenSelector(selector)) {
+			continue;
+		}
 
-    // Skip non-selector blocks (e.g. media queries, @layer, @theme).
-    if (!isValidTokenSelector(selector)) {
-      continue;
-    }
+		const context = themeContextFromSelector(selector);
 
-    const context = themeContextFromSelector(selector);
+		for (const declMatch of blockBody.matchAll(DECLARATION_RE)) {
+			const rawName = declMatch[1];
+			const rawValue = declMatch[2];
+			if (rawName === undefined || rawValue === undefined) continue;
 
-    DECLARATION_RE.lastIndex = 0;
-    let declMatch: RegExpExecArray | null;
+			// Strip the `--` prefix from the property name.
+			const name = rawName.slice(2);
+			// Normalize whitespace in multi-line values (collapse runs of whitespace
+			// into single spaces, trim leading/trailing).
+			const value = rawValue.replace(/\s+/g, " ").trim();
 
-    while ((declMatch = DECLARATION_RE.exec(blockBody)) !== null) {
-      const rawName = declMatch[1];
-      const rawValue = declMatch[2];
-      if (rawName === undefined || rawValue === undefined) continue;
+			tokens.push({
+				name,
+				value,
+				sourceFile: filename,
+				selector,
+				layer,
+				context,
+			});
+		}
+	}
 
-      // Strip the `--` prefix from the property name.
-      const name = rawName.slice(2);
-      // Normalize whitespace in multi-line values (collapse runs of whitespace
-      // into single spaces, trim leading/trailing).
-      const value = rawValue.replace(/\s+/g, " ").trim();
-
-      tokens.push({
-        name,
-        value,
-        sourceFile: filename,
-        selector,
-        layer,
-        context,
-      });
-    }
-  }
-
-  return tokens;
+	return tokens;
 }
 
 // ── Internal Helpers ─────────────────────────
@@ -153,12 +143,12 @@ export function parseCssFile(filePath: string): RawCssToken[] {
  * - Element selectors, class selectors, pseudo-elements
  */
 function isValidTokenSelector(selector: string): boolean {
-  // Must be `:root` or start with `[` (attribute selector).
-  if (selector === ":root") return true;
-  if (selector.startsWith("[") && selector.endsWith("]")) return true;
-  // Compound selectors like `[data-theme="light"][data-domain="markets"]`
-  // start with `[` but end with `]` for the last attribute.
-  if (selector.startsWith("[") && /\]\s*$/.test(selector)) return true;
+	// Must be `:root` or start with `[` (attribute selector).
+	if (selector === ":root") return true;
+	if (selector.startsWith("[") && selector.endsWith("]")) return true;
+	// Compound selectors like `[data-theme="light"][data-domain="markets"]`
+	// start with `[` but end with `]` for the last attribute.
+	if (selector.startsWith("[") && /\]\s*$/.test(selector)) return true;
 
-  return false;
+	return false;
 }

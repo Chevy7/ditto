@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 import sys
-from datetime import datetime
+import traceback
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,23 @@ def _resolve_log_dir(config: ObservabilityConfig) -> Path:
     return log_dir
 
 
+_RESERVED_LOG_KEYS = frozenset(
+    {"timestamp", "level", "logger", "function", "line", "message", "exception"}
+)
+
+
+def _format_exception_traceback(exc: Any) -> str:  # noqa: ANN401
+    """Format a loguru RecordException into full multi-frame traceback text."""
+    exc_type = getattr(exc, "type", None)
+    exc_value = getattr(exc, "value", None)
+    exc_tb = getattr(exc, "traceback", None)
+    if exc_type is not None:
+        return "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+    if exc_tb is not None:
+        return "".join(traceback.format_tb(exc_tb))
+    return ""
+
+
 def _build_log_record(record: dict[str, Any]) -> dict[str, Any]:
     """
     从 loguru record wrapper 构建 JSON log entry.
@@ -32,7 +50,9 @@ def _build_log_record(record: dict[str, Any]) -> dict[str, Any]:
     extra = record["extra"]
 
     log_entry: dict[str, Any] = {
-        "timestamp": datetime.fromtimestamp(rec["time"].timestamp()).isoformat(),
+        "timestamp": datetime.fromtimestamp(
+            rec["time"].timestamp(), tz=UTC
+        ).isoformat(),
         "level": rec["level"].name,
         "logger": rec["name"],
         "function": rec["function"],
@@ -40,14 +60,28 @@ def _build_log_record(record: dict[str, Any]) -> dict[str, Any]:
         "message": rec["message"],
     }
 
-    log_entry.update(extra)
+    colliding: dict[str, Any] = {}
+    for key, value in extra.items():
+        if key in _RESERVED_LOG_KEYS:
+            colliding[key] = value
+        else:
+            log_entry[key] = value
+    if colliding:
+        existing_extra = log_entry.get("extra")
+        if isinstance(existing_extra, dict):
+            log_entry["extra"] = {**existing_extra, **colliding}
+        else:
+            log_entry["extra"] = colliding
 
     if rec["exception"]:
         exc = rec["exception"]
+        exc_type = exc.type
         log_entry["exception"] = {
-            "type": exc.type.__name__,
+            "type": (
+                exc_type.__name__ if exc_type is not None else type(exc.value).__name__
+            ),
             "value": str(exc.value),
-            "traceback": str(exc.traceback),
+            "traceback": _format_exception_traceback(exc),
         }
 
     return log_entry

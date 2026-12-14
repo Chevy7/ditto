@@ -7,7 +7,7 @@
 
 Data, features, strategy, portfolio, risk, execution, backtest are **peer capability planes**.
 Analysis is research-only, not imported by production packages.
-`.importlinter` layer ordering is a tooling limitation, not a semantic ranking.
+`tach.toml` enforces module boundaries without imposing a semantic ranking among peer capability planes.
 
 ## Placement Rules
 
@@ -58,7 +58,7 @@ namespaces, not current runtime APIs.
 The comparison fails closed unless all three portfolios share `as_of`, valuation
 snapshot, provider snapshot set, and CNY currency. The Signal Package checksum
 selects Model targets; Paper and Manual are rebuilt from separate append-only
-ledgers. `.importlinter`, `arch-check`, PIT future sentinels, no-side-effect
+ledgers. `tach.toml`, `arch-check`, PIT future sentinels, no-side-effect
 tests, and the static OpenAPI snapshot enforce this boundary.
 
 ## Test Placement

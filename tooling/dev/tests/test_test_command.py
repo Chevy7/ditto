@@ -95,6 +95,14 @@ def test_default_and_unit_modes_exclude_serial_and_capacity(
     for excluded in ("not snapshot", "not sandbox_live", "not serial", "not capacity"):
         assert excluded in unit_expr
 
+    monkeypatch.setattr(sys, "argv", ["test.py", "--integration"])
+    integ_cmd = build_pytest_command()
+    integ_expr = integ_cmd[integ_cmd.index("-m") + 1]
+    assert "integration" in integ_expr
+    for excluded in ("not snapshot", "not capacity", "not sandbox_live"):
+        assert excluded in integ_expr
+    assert integ_cmd[integ_cmd.index("-n") + 1] == "0"
+
 
 def test_quiet_flag_suppresses_default_verbose(
     monkeypatch: pytest.MonkeyPatch,

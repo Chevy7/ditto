@@ -108,7 +108,12 @@ class SQLitePool:
                 # 使用轻量级检查判断连接是否有效
                 self._local.conn.execute("SELECT 1")
             except sqlite3.ProgrammingError:
-                # 连接已关闭，需要创建新连接
+                # 连接已关闭，清理遗留引用并创建新连接
+                stale = self._local.conn
+                with self._all_connections_lock:
+                    self._all_connections = [
+                        c for c in self._all_connections if c is not stale
+                    ]
                 need_new_conn = True
 
         if need_new_conn:
@@ -347,14 +352,20 @@ class SQLitePool:
             return False
 
     def close(self) -> None:
-        """关闭当前线程的连接（减少连接数计数）."""
+        """关闭当前线程的连接（摘除追踪列表并减少连接数计数）."""
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
         if hasattr(self._local, "conn"):
-            self._local.conn.close()
             delattr(self._local, "conn")
+        if conn is not None:
+            conn.close()
+            with self._all_connections_lock:
+                self._all_connections = [
+                    c for c in self._all_connections if c is not conn
+                ]
 
             # 减少连接数计数
             with self._count_lock:
-                self._connection_count -= 1
+                self._connection_count = max(0, self._connection_count - 1)
 
             logger.debug(
                 "SQLite connection closed",

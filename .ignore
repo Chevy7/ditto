@@ -6,7 +6,10 @@ docs/architecture/archive/
 packages/features/docs/design/unified-feature-factor-engine/archive/
 docs/reviews/
 docs/plans/archive/
-docs/evidence/
+docs/evidence/*
+!docs/evidence/734-local-handoff/
+docs/evidence/734-local-handoff/*
+!docs/evidence/734-local-handoff/local-tickets/
 docs/acceptance/*-2026-*.md
 docs/acceptance/wave1-data-readiness.md
 docs/acceptance/wave1a-first-real-use.md

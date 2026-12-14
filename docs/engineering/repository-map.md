@@ -52,7 +52,7 @@
 | `tooling/` | 内部工具包：`agent_harness` / `contracts` / `dev` / `quality`（含 `tach_check.py`、`package_hygiene.py`、`coverage_gate.py`、`test_shards.py`、`shard_durations_refresh.py`）/ `release` | Taskfile 全量；CI 各 job |
 | `scripts/` | 任务图辅助脚本（`type.py`、`test.py`、`analyze_slow_tests.py`、`architecture/`）、运维脚本（`ops/`、`start-prefect-*.sh`）与手动基准（`benchmarks/`） | 见下节 |
 | `config/` | 运行时配置：`default/` DQ 规则与环境 `.env` 域文件 | platform config loader `config/{environment}/*.env` |
-| `deploy/` | `docker/`（Debian 13 distroless + 离线 `uv_build` 阶段 2，单架构 OCI `linux/amd64`）/ `observability/` / `agent-sandbox/` 部署材料 | `artifact_gate.py`；release workflow |
+| `deploy/` | `docker/`（Debian 13 distroless + 离线 `uv_build` 阶段 2，单架构 OCI `linux/amd64`）部署材料 | `artifact_gate.py`；release workflow |
 | `tests/` | 精炼后的根级 Playwright 全栈系统 E2E（11 条旅程 + 6 个隔离夹具，100% 覆盖 16 权威路由与 Dark/Light `@axe-core/playwright`，含 macOS WebKit 烟测） | `task test-system`（`tooling/dev/system_tests.py`） |
 | `artifacts/` | tracked 历史验收证据（r2/r3/rc1 报告），不可当死数据删除 | gitleaks 指纹；pre-commit 排除 |
 | `docs/` | 文档域：`architecture` / `adr` / `design` / `engineering` / `agents` / `evidence` / `plans` + `archive` 历史区 | `.ignore` 隐藏 archive；每周 lychee |
@@ -80,6 +80,7 @@
 
 ## 已退役记录
 
+- **孤儿研究沙箱与独立观测套件（2026-12-14，ADR 0022 / `local-182` Batch 1）**：归档 `deploy/agent-sandbox/`（含其 4 条 Debian OSV 豁免与静态 SBOM）与长期关闭/断连的 `deploy/observability/`（Grafana/VictoriaMetrics/Vector Compose 套件），并卸载前端死依赖 `style-dictionary` 与后端闲置 `opentelemetry-exporter-otlp-proto-http`。
 - **`setuptools` / `wheel` 构建后端（2026-12，local-177 Batch 3D）**：全部 12 个 Python workspace 包统一迁至 Astral 原生 `uv_build>=0.12.7,<0.13` 与 `requires-python = ">=3.13,<3.14"`，Docker 阶段 2 非编辑轮包构建实现零外部 PEP 517 引导与纯离线构建。
 - **`scripts/acceptance/` 与 `scripts/evidence/`（2026-12，local-177 Batch 3D）**：删除 7 个零引用验收脚本与 12 个无引用历史旧层脚本；仍被活测试消费的 6 个测试夹具迁入 `packages/application/tests/fixtures/` 与 `apps/backend/tests/fixtures/`，同步移除 `pyproject.toml` 与 `ty.shadow.toml` 中的过时排除项。
 - **`packages/agent` 与旧并行策略/手工/原型栈（2026-12，ADR 0021 Phase 1–3）**：移除 `packages/agent`、`apps/web/prototype/`、Page-Contract JSON 剧院、`turbo.json`、`ag-grid`/`@radix-ui/react-dialog`/`recharts`、旧 6 套策略抽象与平行 `trade_intents`/`execution_fills` 栈。

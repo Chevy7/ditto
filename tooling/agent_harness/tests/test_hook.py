@@ -399,11 +399,40 @@ class DiffClassificationTests(unittest.TestCase):
                 assert classify_diff([path]) == "root"
 
     def test_harness_change_runs_the_complete_root_check(self) -> None:
-        for path in (".codex/hooks.json", ".zcode/config.json"):
+        for path in (
+            ".codex/hooks.json",
+            ".zcode/config.json",
+            ".zcode/agents/reviewer.md",
+            ".codex/instructions.md",
+            "tooling/agent_harness/README.md",
+        ):
             with self.subTest(path=path):
+                assert classify_diff([path]) == "harness"
                 commands = verification_commands(classify_diff([path]), [path])
 
                 assert [" ".join(command) for command in commands] == ["task check"]
+
+    def test_high_risk_policy_paths_exist_and_cover_v2_v3_surfaces(self) -> None:
+        from tooling.agent_harness import policy as policy_module
+
+        for path in (
+            *policy_module._HIGH_RISK_APPLICATION_PATHS,
+            *policy_module._HIGH_RISK_BACKEND_PATHS,
+        ):
+            assert (_REPO_ROOT / path).is_file(), f"stale high-risk path: {path}"
+        for route_path in (
+            "apps/backend/src/ditto_apps/api/routes/signals_v2_routes.py",
+            "apps/backend/src/ditto_apps/api/routes/risk_v2_routes.py",
+            "apps/backend/src/ditto_apps/api/routes/strategy_v3_routes.py",
+            "apps/backend/src/ditto_apps/api/routes/factor_lab_routes.py",
+        ):
+            assert classify_diff([route_path]) == "contract-high-risk", route_path
+        assert (
+            classify_diff(
+                ["packages/application/src/ditto_application/commands/signals_v2.py"]
+            )
+            == "high-risk"
+        )
 
     def test_contract_producers_are_classified_as_contract_changes(self) -> None:
         paths = (

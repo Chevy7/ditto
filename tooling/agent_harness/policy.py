@@ -1220,30 +1220,51 @@ _HIGH_RISK_APPLICATION_PATHS = frozenset(
     for name in (
         "account_ledger",
         "backtest",
-        "candidate_selection",
-        "experiments",
+        "data_product_operations",
         "ingestion",
+        "manual_attachments",
+        "mutation_idempotency",
         "paper_account",
         "paper_session",
+        "quality_check",
+        "quality_reconciliation",
+        "signals_v2",
         "strategy",
         "universe",
     )
 )
 _HIGH_RISK_BACKEND_PREFIXES = (
+    "apps/backend/src/ditto_apps/api/routes/_strategy_v3_mappers",
     "apps/backend/src/ditto_apps/api/routes/account_ledger",
+    "apps/backend/src/ditto_apps/api/routes/account_review",
     "apps/backend/src/ditto_apps/api/routes/backtest",
+    "apps/backend/src/ditto_apps/api/routes/factor_lab",
+    "apps/backend/src/ditto_apps/api/routes/instrument_risk",
+    "apps/backend/src/ditto_apps/api/routes/markets_v2",
     "apps/backend/src/ditto_apps/api/routes/paper",
     "apps/backend/src/ditto_apps/api/routes/portfolio_",
+    "apps/backend/src/ditto_apps/api/routes/review_cockpit",
+    "apps/backend/src/ditto_apps/api/routes/risk_v2",
+    "apps/backend/src/ditto_apps/api/routes/screener_v2",
+    "apps/backend/src/ditto_apps/api/routes/signals_v2",
     "apps/backend/src/ditto_apps/api/routes/strategy",
+    "apps/backend/src/ditto_apps/api/routes/today",
     "apps/backend/src/ditto_apps/models/account_ledger",
+    "apps/backend/src/ditto_apps/models/account_review",
     "apps/backend/src/ditto_apps/models/backtest",
+    "apps/backend/src/ditto_apps/models/factor_lab",
+    "apps/backend/src/ditto_apps/models/markets_v2",
     "apps/backend/src/ditto_apps/models/paper",
     "apps/backend/src/ditto_apps/models/portfolio_",
+    "apps/backend/src/ditto_apps/models/review_cockpit",
+    "apps/backend/src/ditto_apps/models/signals_v2",
     "apps/backend/src/ditto_apps/models/strategy",
+    "apps/backend/src/ditto_apps/models/today_v2",
 )
 _HIGH_RISK_BACKEND_PATHS = frozenset(
     {
         "apps/backend/src/ditto_apps/jobs/flows/backtest.py",
+        "apps/backend/src/ditto_apps/jobs/flows/backtest_attempt.py",
         "apps/backend/src/ditto_apps/jobs/flows/materialization.py",
         "apps/backend/src/ditto_apps/jobs/paper_eod.py",
     }
@@ -1290,6 +1311,8 @@ def _material_category(path: str) -> str | None:
         (".md", ".rst", ".yaml", ".yml", ".toml", ".json", ".txt")
     ):
         return "skills"
+    if _is_harness(path):
+        return "harness"
     if is_web_input(path):
         return "web"
     if path.startswith("apps/backend/tests/fixtures/contracts/"):

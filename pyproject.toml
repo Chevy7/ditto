@@ -41,7 +41,6 @@ dependencies = [
     "filelock>=4.2,<5",
     "opentelemetry-api>=1.28,<2",
     "opentelemetry-sdk>=1.28,<2",
-    "opentelemetry-exporter-otlp-proto-http>=1.28,<2",
     "tenacity>=9.0,<10",
     "limits>=3.5,<6",
     "keyring>=25.0,<26",
@@ -177,6 +176,7 @@ select = [
     "PT",
     "ANN",
     "S",
+    "T10",
     "T20",
     "TID251",
     "ISC001",
@@ -205,18 +205,12 @@ ignore = [
 unfixable = []
 
 [tool.ruff.lint.per-file-ignores]
-# SignalDelivery - 环境变量名（非实际密钥）是 Bandit S105 已知误报
-"apps/backend/src/ditto_apps/registry/infra/signal_delivery.py" = ["S105"]
 # Prefect 装饰器 mock 包装任意可调用，签名必然 Any（与 stub 文件同理）
 "apps/backend/src/ditto_apps/prefect_mock.py" = ["ANN401"]
-# ResearchDatasetFacade.export() - 表名来自系统 dataset_id，非用户输入
-"apps/backend/src/ditto_apps/services/derived/research.py" = ["S608"]
 # ResearchDatasetExport - dataset_id is validated by _sanitize_table_name
 "packages/analysis/src/ditto_analysis/storage/sqlite/research/export.py" = ["S608"]
 # Protocol 属性用 ``...`` 省略体是标准惯例，D102 不适用
 "packages/portfolio/src/ditto_portfolio/rebalancing/report_views.py" = ["D102"]
-# Protocol 接口方法用 ``...`` 省略体是标准惯例，D102 不适用
-"packages/data/src/ditto_data/storage/base/protocols.py" = ["D102"]
 
 # 测试文件 - 最宽松（所有 tests/ 目录通用）
 "**/tests/**/*.py" = [
@@ -242,15 +236,11 @@ unfixable = []
 "tooling/dev/*.py" = ["T201", "S603", "S607", "D", "ANN"]
 "tooling/quality/*.py" = ["T201"]
 "apps/backend/tests/scripts/**/*.py" = ["T201", "S101", "S603", "S607", "D", "ANN", "RUF001", "PLR0912", "PLR0915", "E501"]
-"**/cli.py" = ["T201"]
 "**/cli/*.py" = ["T201"]
 "**/main.py" = ["T201"]
 
 # __init__.py
 "__init__.py" = ["D104"]
-
-# provider.py - 延迟导入避免循环依赖
-"**/sources/provider.py" = ["PLC0415"]
 
 # 中文 description 中使用全角标点
 "packages/data/src/ditto_data/quality/golden.py" = ["RUF001"]
@@ -397,7 +387,19 @@ pythonpath = [
     "apps/backend/src",
 ]
 
-filterwarnings = ["error", "ignore::UserWarning", "ignore::DeprecationWarning"]
+filterwarnings = [
+    "error",
+    # ResourceWarning / GC finalizers from pre-existing test fixtures and anyio TestClient streams
+    "ignore::ResourceWarning",
+    # Third-party library deprecations and solver warnings (scoped to exact messages because
+    # upstream libraries pass stacklevel > 1, reporting the calling module instead of their own)
+    "ignore:Using `httpx` with `starlette\\.testclient` is deprecated; install `httpx2` instead\\.:starlette.exceptions.StarletteDeprecationWarning",
+    "ignore:In Polars 2\\.0, the default behavior for `empty_as_null` will change to `False`\\.:DeprecationWarning",
+    "ignore:Solution may be inaccurate\\. Try another solver:UserWarning",
+    "ignore:The configuration option \"asyncio_default_fixture_loop_scope\" is unset:pytest.PytestDeprecationWarning:pytest_asyncio\\..*",
+    # Intentional legacy-migration warning emitted when older strategy specs omit required_datasets
+    "ignore:Strategy .* missing required_datasets; using template migration default:UserWarning:ditto_application\\.strategy_spec_deserialization",
+]
 
 markers = [
     "unit: Mark test as a unit test",
@@ -415,6 +417,7 @@ markers = [
 log_cli = true
 log_cli_level = "INFO"
 asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
 
 # pytest-timeout 兜底防挂死；合法慢测试打 slow/capacity 标记进慢车道，不调大此值
 timeout = 600

@@ -16,7 +16,7 @@
    适用本恢复流程。
 1. 找到该 SHA 在 **main 分支**上的精确 push 运行（同 SHA 可能在其他
    分支也有 push 运行，重跑它无法满足发布门）：
-   `gh api "repos/cosmos-arc/ditto/actions/workflows/ci.yml/runs?head_sha=<SHA>&event=push&branch=main" --jq '.workflow_runs[0].id'`
+   `gh api "repos/Chevy7/ditto/actions/workflows/ci.yml/runs?head_sha=<SHA>&event=push&branch=main" --jq '.workflow_runs[0].id'`
 2. **仅当该 push 运行结论不是 success 时**才需要恢复——发布门只看
    结论，不看产物保留期：成功的旧 run 即使产物过期也直接放行，不要
    为过期产物重跑成功运行。
@@ -31,8 +31,8 @@
    任何以 `if: always()` 上传的产物（tested-commit、backend-shard-*、
    backend-coverage-* 等）在同 run_id 重跑对应 job 时会与 v4 不可变
    语义冲突——重跑前删除将被重跑 job 再度上传的产物：
-   `gh api repos/cosmos-arc/ditto/actions/runs/<run-id>/artifacts` 列出，
-   `gh api -X DELETE repos/cosmos-arc/ditto/actions/artifacts/<id>` 删除。
+   `gh api repos/Chevy7/ditto/actions/runs/<run-id>/artifacts` 列出，
+   `gh api -X DELETE repos/Chevy7/ditto/actions/artifacts/<id>` 删除。
    按原结论分派：
    - failure / timed_out：默认 `gh run rerun <run-id> --failed`
      只重跑未成功 job；其中已上传过产物的失败 job（如失败 shard 的

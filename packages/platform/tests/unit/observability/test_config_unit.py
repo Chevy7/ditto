@@ -139,28 +139,24 @@ class TestObservabilityConfig:
         assert hasattr(effective, "tracing_enabled")
         assert hasattr(effective, "tracing_sample_rate")
         assert hasattr(effective, "metrics_enabled")
-        assert hasattr(effective, "vm_endpoint")
+        assert hasattr(effective, "metrics_exporter")
+        assert hasattr(effective, "tracing_exporter")
         assert hasattr(effective, "assertions_enabled")
         assert hasattr(effective, "verbose_logging")
         assert hasattr(effective, "pytest_running")
 
-    def test_get_effective_config_custom_vm_endpoint(self) -> None:
-        """测试自定义 VictoriaMetrics 端点."""
-        custom_endpoint = "http://custom:9090/metrics"
-        config = ObservabilityConfig(
-            environment=Environment.PRODUCTION,
-            vm_endpoint=custom_endpoint,
-        )
-        effective = config.get_effective_config()
-
-        assert effective.vm_endpoint == custom_endpoint
-
-    def test_get_effective_config_default_vm_endpoint(self) -> None:
-        """测试默认 VictoriaMetrics 端点."""
-        config = ObservabilityConfig(environment=Environment.DEVELOPMENT)
-        effective = config.get_effective_config()
-
-        assert effective.vm_endpoint == "http://localhost:8428/opentelemetry/v1/metrics"
+    def test_get_effective_config_defaults_exporters_to_none(self) -> None:
+        """测试远端 OTLP exporter 下线后默认导出器恒为 none."""
+        for environment in (
+            Environment.DEVELOPMENT,
+            Environment.TESTING,
+            Environment.PRODUCTION,
+        ):
+            effective = ObservabilityConfig(
+                environment=environment
+            ).get_effective_config()
+            assert effective.tracing_exporter == "none"
+            assert effective.metrics_exporter == "none"
 
 
 @pytest.mark.unit

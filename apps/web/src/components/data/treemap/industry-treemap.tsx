@@ -104,12 +104,10 @@ function cellFillColor(
 
 function drawHatch(
 	ctx: CanvasRenderingContext2D,
-	x: number,
-	y: number,
-	w: number,
-	h: number,
+	rect: { readonly x: number; readonly y: number; readonly w: number; readonly h: number },
 	strokeColor: string,
 ): void {
+	const { x, y, w, h } = rect;
 	if (w < 6 || h < 6) return;
 	ctx.save();
 	ctx.beginPath();
@@ -233,7 +231,7 @@ export function IndustryTreemap({
 			ctx.fillRect(x, y, w, h);
 
 			if (isMissingMetricCell(cell.node, colorMode)) {
-				drawHatch(ctx, x, y, w, h, hatchColor);
+				drawHatch(ctx, { x, y, w, h }, hatchColor);
 			}
 
 			const isSelected = selectedId !== null && cell.node.id === selectedId;

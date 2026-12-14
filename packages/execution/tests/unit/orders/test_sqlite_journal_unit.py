@@ -296,3 +296,19 @@ class TestSqliteJournalSchemaIdempotent:
 
         SqliteOrderEventJournal(db_path=str(db_file)).close()
         SqliteOrderEventJournal(db_path=str(db_file)).close()
+
+    def test_uses_standard_wal_fk_and_busy_timeout_pragmas(
+        self, tmp_path: object
+    ) -> None:
+        import pathlib
+
+        from ditto_execution.orders.sqlite_journal import SqliteOrderEventJournal
+
+        db_file = pathlib.Path(str(tmp_path)) / "pragmas.db"  # type: ignore[arg-type]
+        with SqliteOrderEventJournal(db_path=str(db_file)) as journal:
+            conn = journal._db
+            assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+            assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+            assert (
+                str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
+            )

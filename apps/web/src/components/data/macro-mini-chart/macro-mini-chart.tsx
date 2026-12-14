@@ -75,10 +75,10 @@ function domainFor(
 function buildPath(
 	values: readonly (number | null)[],
 	count: number,
-	plotW: number,
-	plotH: number,
+	plotSize: { readonly width: number; readonly height: number },
 	[min, max]: [number, number],
 ): { readonly path: string; readonly lastX: number; readonly lastY: number; readonly lastValue: number } | null {
+	const { width: plotW, height: plotH } = plotSize;
 	const span = max - min || 1;
 	const parts: string[] = [];
 	let drawing = false;
@@ -136,7 +136,7 @@ export function MacroMiniChart({
 		const renderedSeries = series
 			.map((s) => {
 				const dom = s.axis === "right" ? rightDomain : leftDomain;
-				const built = buildPath(s.values, dates.length, plotW, plotH, dom);
+				const built = buildPath(s.values, dates.length, { width: plotW, height: plotH }, dom);
 				if (!built) return null;
 				return { spec: s, ...built };
 			})

@@ -7,6 +7,7 @@ from datetime import datetime
 from types import TracebackType
 
 import orjson
+from ditto_platform.foundation import SQLitePool
 
 from ditto_execution.orders.event import OrderEvent
 from ditto_execution.orders.ids import ClientOrderId
@@ -61,24 +62,22 @@ def _deserialize_event(json_str: str) -> OrderEvent:
 
 
 class SqliteOrderEventJournal:
-    """
-    SQLite-backed append-only order event journal.
+    """SQLite-backed append-only order event journal backed by SQLitePool."""
 
-    线程不安全：单连接绑定创建线程，仅适用于单线程场景
-    （回测引擎、测试）。多线程场景应使用 SQLitePool。
-    """
+    _pool: SQLitePool | None
+    _owns_pool: bool
 
-    _conn: sqlite3.Connection | None
-
-    def __init__(self, db_path: str) -> None:
-        self._conn = sqlite3.connect(db_path)
-        # WAL 模式（并发读写性能 + 数据安全）
-        self._conn.execute("PRAGMA journal_mode=WAL;")
-        self._conn.execute("PRAGMA synchronous=NORMAL;")
-        self._conn.execute("PRAGMA busy_timeout=5000;")
-        self._conn.execute(_CREATE_TABLE)
-        self._conn.execute(_CREATE_INDEX)
-        self._conn.commit()
+    def __init__(self, db_path: str | SQLitePool) -> None:
+        if isinstance(db_path, SQLitePool):
+            self._pool = db_path
+            self._owns_pool = False
+        else:
+            self._pool = SQLitePool(db_path)
+            self._owns_pool = True
+        conn = self._pool.get_connection()
+        conn.execute(_CREATE_TABLE)
+        conn.execute(_CREATE_INDEX)
+        conn.commit()
 
     _INSERT_SQL = (
         "INSERT INTO order_events"
@@ -93,10 +92,10 @@ class SqliteOrderEventJournal:
     @property
     def _db(self) -> sqlite3.Connection:
         """获取活跃连接，关闭后访问抛出异常。"""
-        if self._conn is None:
+        if self._pool is None:
             msg = "Journal is closed"
             raise RuntimeError(msg)
-        return self._conn
+        return self._pool.get_connection()
 
     def append(self, event: OrderEvent) -> None:
         """追加事件。"""
@@ -126,9 +125,10 @@ class SqliteOrderEventJournal:
 
     def close(self) -> None:
         """关闭数据库连接（幂等）。"""
-        if self._conn is not None:
-            self._conn.close()
-            self._conn = None
+        if self._pool is not None:
+            if self._owns_pool:
+                self._pool.close_all()
+            self._pool = None
 
     def __enter__(self) -> SqliteOrderEventJournal:
         """进入上下文管理器。"""

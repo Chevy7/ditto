@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -722,6 +723,7 @@ def test_ci_has_explicit_pit_and_supported_platform_gates() -> None:
     assert "--pit-marker" in backend_steps
     assert "--markers" in backend_steps
     assert "test_openapi_conformance.py" in backend_steps
+    assert "test_validation_error_compatibility.py" in backend_steps
     # PIT 红线证据的无过滤收集在并行 marker-dump job（#538 串行 PIT 并行化）。
     marker_job = jobs["marker-dump"]
     assert "--dump-to" in json.dumps(marker_job["steps"])
@@ -906,6 +908,91 @@ def test_security_workflow_covers_both_stacks_and_required_scanners() -> None:
     )
 
 
+_GITLEAKS_FINGERPRINT = re.compile(
+    r"^(?:(?P<sha>[0-9a-f]{40}):)?(?P<path>.+):(?P<rule>[a-z0-9-]+):(?P<line>[1-9][0-9]*)$"
+)
+
+
+def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    git_bin = shutil.which("git")
+    assert git_bin is not None
+    return subprocess.run(  # noqa: S603 - fixed git invocation over local repo
+        [git_bin, *args],
+        cwd=repo_root,
+        capture_output=True,
+        check=False,
+    )
+
+
+def _validate_gitleaksignore_entries(
+    fingerprints: Sequence[str], *, repo_root: Path
+) -> list[str]:
+    """Validate format and live reachability of `.gitleaksignore` fingerprints.
+
+    Tree-level entries (``path:rule:line``) are always checked against the
+    working tree. Commit-level entries (``sha:path:rule:line``) are checked
+    against full git history whenever the checkout is non-shallow.
+    """
+    violations: list[str] = []
+    if len(set(fingerprints)) != len(fingerprints):
+        violations.append("duplicate fingerprint entry")
+
+    shallow_proc = _run_git(repo_root, "rev-parse", "--is-shallow-repository")
+    is_full_history = (
+        shallow_proc.returncode == 0
+        and shallow_proc.stdout.decode("utf-8", errors="replace").strip() == "false"
+    )
+    reachable_commits: set[str] | None = None
+    if is_full_history:
+        rev_proc = _run_git(repo_root, "rev-list", "--all")
+        assert rev_proc.returncode == 0
+        reachable_commits = set(
+            rev_proc.stdout.decode("utf-8", errors="replace").splitlines()
+        )
+
+    blob_line_counts: dict[tuple[str, str], int | None] = {}
+    for entry in fingerprints:
+        match = _GITLEAKS_FINGERPRINT.fullmatch(entry)
+        if match is None:
+            violations.append(f"invalid fingerprint syntax: {entry}")
+            continue
+        sha = match.group("sha")
+        rel_path = match.group("path")
+        line_no = int(match.group("line"))
+        if sha is None:
+            target = repo_root / rel_path
+            if not target.is_file():
+                violations.append(f"missing tree file: {entry}")
+                continue
+            line_count = len(target.read_bytes().splitlines())
+            if not (1 <= line_no <= line_count):
+                violations.append(
+                    f"line {line_no} out of range (1..{line_count}) in tree: {entry}"
+                )
+            continue
+        if reachable_commits is None:
+            continue
+        if sha not in reachable_commits:
+            violations.append(f"unreachable commit: {entry}")
+            continue
+        cache_key = (sha, rel_path)
+        if cache_key not in blob_line_counts:
+            show_proc = _run_git(repo_root, "show", f"{sha}:{rel_path}")
+            blob_line_counts[cache_key] = (
+                len(show_proc.stdout.splitlines())
+                if show_proc.returncode == 0
+                else None
+            )
+        blob_lines = blob_line_counts[cache_key]
+        if blob_lines is None:
+            violations.append(f"missing path at commit: {entry}")
+        elif not (1 <= line_no <= blob_lines):
+            violations.append(
+                f"line {line_no} out of range (1..{blob_lines}) at commit: {entry}"
+            )
+    return violations
+
+
 def test_gitleaks_false_positives_are_individually_fingerprinted() -> None:
     ignore_path = ROOT / ".gitleaksignore"
     assert ignore_path.is_file()
@@ -915,15 +1002,68 @@ def test_gitleaks_false_positives_are_individually_fingerprinted() -> None:
         if line.strip() and not line.lstrip().startswith("#")
     ]
     assert fingerprints
-    assert len(set(fingerprints)) == len(fingerprints)
-    assert all(
-        re.fullmatch(r"(?:[0-9a-f]{40}:)?.+:[a-z0-9-]+:[1-9][0-9]*", fingerprint)
-        for fingerprint in fingerprints
-    )
+    assert _validate_gitleaksignore_entries(fingerprints, repo_root=ROOT) == []
 
     config = (ROOT / ".gitleaks.toml").read_text()
     assert "commits =" not in config
     assert "paths =" not in config
+
+
+def test_gitleaksignore_validator_rejects_stale_and_drifted_entries(
+    tmp_path: Path,
+) -> None:
+    """机器存活门必须拦截孤儿提交、已删文件和行号越界条目."""
+    assert _run_git(tmp_path, "init", "-q").returncode == 0
+    assert (
+        _run_git(tmp_path, "config", "user.email", "policy@example.invalid").returncode
+        == 0
+    )
+    assert _run_git(tmp_path, "config", "user.name", "Policy Test").returncode == 0
+    sample = tmp_path / "sample.txt"
+    sample.write_text("line1\nline2\n", encoding="utf-8")
+    assert _run_git(tmp_path, "add", "sample.txt").returncode == 0
+    assert _run_git(tmp_path, "commit", "-qm", "init").returncode == 0
+    rev_proc = _run_git(tmp_path, "rev-parse", "HEAD")
+    assert rev_proc.returncode == 0
+    live_sha = rev_proc.stdout.decode("utf-8").strip()
+
+    assert (
+        _validate_gitleaksignore_entries(
+            [
+                f"{live_sha}:sample.txt:generic-api-key:2",
+                "sample.txt:generic-api-key:1",
+            ],
+            repo_root=tmp_path,
+        )
+        == []
+    )
+    violations = _validate_gitleaksignore_entries(
+        [
+            f"{'0' * 40}:sample.txt:generic-api-key:1",
+            f"{live_sha}:deleted.txt:generic-api-key:1",
+            f"{live_sha}:sample.txt:generic-api-key:99",
+            "deleted.txt:generic-api-key:1",
+            "sample.txt:generic-api-key:50",
+        ],
+        repo_root=tmp_path,
+    )
+    assert len(violations) == 5
+    assert any("unreachable commit" in v for v in violations)
+    assert any("missing path at commit" in v for v in violations)
+    assert any("out of range" in v and "at commit" in v for v in violations)
+    assert any("missing tree file" in v for v in violations)
+    assert any("out of range" in v and "in tree" in v for v in violations)
+
+
+def test_dockerignore_excludes_local_state_and_agent_metadata() -> None:
+    """容器构建上下文必须排除本地账本 state/ 与代理配置 .zcode/."""
+    lines = {
+        line.strip()
+        for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    assert "state/" in lines
+    assert ".zcode/" in lines
 
 
 def test_ci_gate_calls_and_requires_the_complete_security_workflow() -> None:

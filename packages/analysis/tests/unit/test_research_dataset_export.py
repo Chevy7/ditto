@@ -2,6 +2,7 @@
 
 import csv
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import polars as pl
@@ -32,7 +33,7 @@ def test_sqlite_schema_and_replay(tmp_path: Path, empty: bool) -> None:
         == receipt
     )
     assert (tmp_path / "out.sqlite").read_bytes() == first
-    with sqlite3.connect(tmp_path / "out.sqlite") as connection:
+    with closing(sqlite3.connect(tmp_path / "out.sqlite")) as connection:
         assert connection.execute('SELECT * FROM "test.dataset"').fetchall() == (
             [] if empty else [(10, "x", 1.5), (20, "y", None)]
         )
@@ -59,7 +60,7 @@ def test_sqlite_preserves_nanosecond_timestamps(tmp_path: Path) -> None:
     ResearchArtifactService(
         artifact_root=tmp_path, sqlite_export=sqlite_dataset_bytes
     ).export_dataset("out.sqlite", frame, fmt="sqlite")
-    with sqlite3.connect(tmp_path / "out.sqlite") as connection:
+    with closing(sqlite3.connect(tmp_path / "out.sqlite")) as connection:
         assert connection.execute("SELECT time FROM dataset").fetchone() == (
             "2026-02-02 02:40:00.000000123",
         )
@@ -112,7 +113,7 @@ def test_sqlite_preserves_wide_integers(tmp_path: Path, dtype, values) -> None:
     ResearchArtifactService(
         artifact_root=tmp_path, sqlite_export=sqlite_dataset_bytes
     ).export_dataset("out.sqlite", frame, fmt="sqlite")
-    with sqlite3.connect(tmp_path / "out.sqlite") as connection:
+    with closing(sqlite3.connect(tmp_path / "out.sqlite")) as connection:
         assert connection.execute("SELECT wide FROM dataset").fetchall() == [
             (None if value is None else str(value),) for value in values
         ]

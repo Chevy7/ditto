@@ -6,7 +6,7 @@ JSON Formatter 单元测试.
 
 import json
 import sys
-from datetime import datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 from ditto_platform.foundation.observability.logging import _json_formatter
 
@@ -19,7 +19,7 @@ class TestJSONFormatterBasicFields:
         # [REVIEW] loguru 记录
         record = {
             "record": {
-                "time": datetime(2025, 1, 11, 12, 30, 45),
+                "time": datetime(2025, 1, 11, 12, 30, 45, tzinfo=UTC),
                 "level": type("Level", (), {"name": "INFO"})(),
                 "name": "test.logger",
                 "function": "test_func",
@@ -33,7 +33,7 @@ class TestJSONFormatterBasicFields:
         result = _json_formatter(record)
         log_entry = json.loads(result)
 
-        assert log_entry["timestamp"] == "2025-01-11T12:30:45"
+        assert log_entry["timestamp"] == "2025-01-11T12:30:45+00:00"
         assert log_entry["level"] == "INFO"
         assert log_entry["logger"] == "test.logger"
         assert log_entry["function"] == "test_func"
@@ -41,8 +41,9 @@ class TestJSONFormatterBasicFields:
         assert log_entry["message"] == "Test message"
 
     def test_timestamp_format(self) -> None:
-        """测试时间戳格式化为 ISO 格式."""
-        now = datetime(2025, 6, 15, 14, 30, 45)
+        """测试时间戳格式化为显式 UTC ISO-8601 格式."""
+        shanghai = timezone(timedelta(hours=8))
+        now = datetime(2025, 6, 15, 22, 30, 45, tzinfo=shanghai)
         record = {
             "record": {
                 "time": now,
@@ -59,8 +60,8 @@ class TestJSONFormatterBasicFields:
         result = _json_formatter(record)
         log_entry = json.loads(result)
 
-        # Verify ISO 格式
-        assert log_entry["timestamp"] == "2025-06-15T14:30:45"
+        # Verify UTC ISO-8601 格式
+        assert log_entry["timestamp"] == "2025-06-15T14:30:45+00:00"
 
     def test_output_ends_with_newline(self) -> None:
         """测试输出以换行符结尾."""
@@ -195,21 +196,64 @@ class TestJSONFormatterExtraFields:
         assert "event" not in log_entry
         assert "trace_id" not in log_entry
 
+    def test_extra_cannot_overwrite_reserved_core_fields(self) -> None:
+        """extra 中的核心保留键不得覆盖 timestamp/level/logger/message 等字段."""
+        record = {
+            "record": {
+                "time": datetime(2025, 1, 11, 12, 0, 0, tzinfo=UTC),
+                "level": type("Level", (), {"name": "WARNING"})(),
+                "name": "ditto.core",
+                "function": "run_step",
+                "line": 88,
+                "message": "Real message",
+                "exception": None,
+            },
+            "extra": {
+                "timestamp": "forged-ts",
+                "level": "DEBUG",
+                "logger": "forged.logger",
+                "message": "Forged message",
+                "function": "forged_fn",
+                "line": -1,
+                "event": "safe_event",
+            },
+        }
+
+        result = _json_formatter(record)
+        log_entry = json.loads(result)
+
+        assert log_entry["timestamp"] == "2025-01-11T12:00:00+00:00"
+        assert log_entry["level"] == "WARNING"
+        assert log_entry["logger"] == "ditto.core"
+        assert log_entry["function"] == "run_step"
+        assert log_entry["line"] == 88
+        assert log_entry["message"] == "Real message"
+        assert log_entry["event"] == "safe_event"
+        assert log_entry["extra"]["message"] == "Forged message"
+        assert log_entry["extra"]["level"] == "DEBUG"
+
 
 class TestJSONFormatterException:
     """测试 JSON formatter 异常处理."""
 
     def test_exception_fields(self) -> None:
-        """测试异常信息被正确序列化."""
-        try:
+        """测试异常信息被正确序列化并包含完整多帧格式化堆栈."""
+
+        def _inner_failure() -> None:
             raise ValueError("Test error")
+
+        def _outer_caller() -> None:
+            _inner_failure()
+
+        try:
+            _outer_caller()
         except ValueError:
             exc_info = sys.exc_info()
             exc_type, exc_value, exc_traceback = exc_info
 
             record = {
                 "record": {
-                    "time": datetime(2025, 1, 11, 12, 0, 0),
+                    "time": datetime(2025, 1, 11, 12, 0, 0, tzinfo=UTC),
                     "level": type("Level", (), {"name": "ERROR"})(),
                     "name": "test",
                     "function": "test",
@@ -234,7 +278,11 @@ class TestJSONFormatterException:
         assert "exception" in log_entry
         assert log_entry["exception"]["type"] == "ValueError"
         assert log_entry["exception"]["value"] == "Test error"
-        assert "traceback" in log_entry["exception"]
+        tb_text = log_entry["exception"]["traceback"]
+        assert "<traceback object at" not in tb_text
+        assert "_outer_caller" in tb_text
+        assert "_inner_failure" in tb_text
+        assert "ValueError: Test error" in tb_text
 
     def test_no_exception(self) -> None:
         """测试没有异常时不添加 exception 字段."""

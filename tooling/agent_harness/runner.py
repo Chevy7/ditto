@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Sequence
@@ -617,6 +618,26 @@ def _route_tree_needs_refresh(root: Path) -> bool:
     )
 
 
+def _stale_route_tree_step() -> AffectedStep:
+    """Fail closed without mutating the lease-protected route tree."""
+    return AffectedStep(
+        "web route-tree freshness",
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "sys.stderr.write("
+                "'routeTree.gen.ts is missing or older than apps/web/src/routes/; "
+                "run `task web-type` while holding the integrator lease to "
+                "regenerate it explicitly and retry.\\n'"
+                "); sys.exit(1)"
+            ),
+        ],
+        lane="prep",
+    )
+
+
 def _web_steps(paths: Sequence[str], root: Path) -> list[AffectedStep]:
     """Web checks scoped to ``apps/web/src``; any other Web change owes check-web."""
     web = [
@@ -626,6 +647,8 @@ def _web_steps(paths: Sequence[str], root: Path) -> list[AffectedStep]:
     ]
     if not web:
         return []
+    if _route_tree_needs_refresh(root):
+        return [_stale_route_tree_step()]
     if any(
         not path.startswith("apps/web/src/") or path.startswith("apps/web/src/routes/")
         for path in web
@@ -634,38 +657,26 @@ def _web_steps(paths: Sequence[str], root: Path) -> list[AffectedStep]:
     related = _related_web_tests(root, [path.removeprefix("apps/web/") for path in web])
     if related is None:
         return [AffectedStep("web checks", ["task", "check-web"])]
-    steps: list[AffectedStep] = []
-    if _route_tree_needs_refresh(root):
-        steps.append(
-            AffectedStep(
-                "web-routes-generate",
-                ["bun", "run", "routes:generate"],
-                lane="prep",
-                directory="apps/web",
-            )
-        )
     # Run pure read-only tsc -b during the concurrent check phase so web-type
     # never races against web-lint or web-architecture over routeTree.gen.ts.
-    steps.extend(
-        [
-            AffectedStep("web environment", ["task", "web-environment-check"]),
-            AffectedStep("web lint", ["task", "web-lint"]),
-            AffectedStep(
-                "web types",
-                [
-                    "node",
-                    "--import",
-                    "../../tooling/dev/node-runtime.mjs",
-                    "node_modules/typescript/bin/tsc",
-                    "-b",
-                ],
-                directory="apps/web",
-            ),
-            AffectedStep("web product audit", ["task", "web-product-check"]),
-            AffectedStep("web token audit", ["task", "web-token-check"]),
-            AffectedStep("web architecture", ["task", "web-architecture"]),
-        ]
-    )
+    steps: list[AffectedStep] = [
+        AffectedStep("web environment", ["task", "web-environment-check"]),
+        AffectedStep("web lint", ["task", "web-lint"]),
+        AffectedStep(
+            "web types",
+            [
+                "node",
+                "--import",
+                "../../tooling/dev/node-runtime.mjs",
+                "node_modules/typescript/bin/tsc",
+                "-b",
+            ],
+            directory="apps/web",
+        ),
+        AffectedStep("web product audit", ["task", "web-product-check"]),
+        AffectedStep("web token audit", ["task", "web-token-check"]),
+        AffectedStep("web architecture", ["task", "web-architecture"]),
+    ]
     if related:
         steps.append(
             AffectedStep(
@@ -829,9 +840,10 @@ def _run_steps(
     outcomes: list[StepOutcome] = []
     with ThreadPoolExecutor(max_workers=_AFFECTED_WORKERS) as pool:
         if prep := lanes("prep"):
-            outcomes.extend(
-                _settle(_start_steps(pool, root, prep, environment, junits))
-            )
+            prep_outcomes = _settle(_start_steps(pool, root, prep, environment, junits))
+            outcomes.extend(prep_outcomes)
+            if any(outcome.code != 0 for outcome in prep_outcomes):
+                return outcomes
         uncapped = _start_steps(
             pool, root, [*lanes("pit"), *lanes("tooling")], environment, junits
         )

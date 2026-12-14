@@ -26,10 +26,7 @@ def test_all_bundled_server_entrypoints_are_loopback_only() -> None:
 
 def test_all_compose_published_ports_are_loopback_only() -> None:
     """Container-internal listeners may communicate, but host ports stay local."""
-    compose_paths = (
-        PROJECT_ROOT / "deploy" / "docker" / "docker-compose.yml",
-        PROJECT_ROOT / "deploy" / "observability" / "docker-compose.yml",
-    )
+    compose_paths = (PROJECT_ROOT / "deploy" / "docker" / "docker-compose.yml",)
 
     published_ports: list[str] = []
     for compose_path in compose_paths:

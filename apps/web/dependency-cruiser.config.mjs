@@ -99,7 +99,7 @@ export default {
 			comment: "Shared foundations must not acquire an inward dependency on product features.",
 			severity: "error",
 			from: {
-				path: "^src/(?:api|components|hooks|lib|providers|stores|styles|types)/",
+				path: "^src/(?:api|components|hooks|lib|providers|styles|types)/",
 				pathNot: testModule,
 			},
 			to: { path: "^src/features/" },

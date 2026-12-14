@@ -53,7 +53,7 @@ class _AddWeightStage:
         frame: pl.DataFrame,
         context: StrategyContext,
     ) -> pl.DataFrame:
-        weights_expr = pl.col("instrument_id").replace(
+        weights_expr = pl.col("instrument_id").replace_strict(
             old=list(self._weights.keys()),
             new=list(self._weights.values()),
             default=0.0,

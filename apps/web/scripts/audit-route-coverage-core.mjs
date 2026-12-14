@@ -8,12 +8,7 @@ export function normalizeRoute(route) {
 	return normalized === "" ? "/" : normalized;
 }
 
-export function auditRouteCoverage({
-	expectedRoutes,
-	actualRoutes,
-	allowedNonProductRoutes = [],
-	retiredRoutes = [],
-}) {
+export function auditRouteCoverage({ expectedRoutes, actualRoutes, allowedNonProductRoutes = [], retiredRoutes = [] }) {
 	const expected = new Set(expectedRoutes.map(normalizeRoute));
 	const actual = new Set(actualRoutes.map(normalizeRoute));
 	const allowed = new Set(allowedNonProductRoutes.map(normalizeRoute));

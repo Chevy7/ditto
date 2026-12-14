@@ -456,7 +456,7 @@
     <tr><td>HTTP API / CLI / Prefect Job / DI 注册</td><td><code>apps</code></td></tr>
   </table>
 
-  <h4>硬约束（违反会被 arch-check + importlinter 拦截）</h4>
+  <h4>硬约束（违反会被 arch-check + tach 拦截）</h4>
   <div class="cmd-grid">
     <div class="cmd-card"><code>生产包 ✗ analysis</code><span>研究单向只读消费生产数据</span></div>
     <div class="cmd-card"><code>strategy ✗ execution</code><span>策略不碰交易执行</span></div>
@@ -588,7 +588,7 @@
   <!-- 主线 3 -->
   <div class="principle">
     <h4><span class="pnum">3</span>CQRS 编排（application 层）</h4>
-    <p><code>application</code> 把读写切成四个互斥子域，由 importlinter 的 <b>R8 规则</b>强制：</p>
+    <p><code>application</code> 把读写切成四个互斥子域，由 <code>tach.toml</code> 的 <b>R8 规则</b>强制：</p>
 
     <h4 style="margin-top:16px">图 6 — CQRS 四子域与 R8 互斥规则</h4>
     <div class="card">
@@ -931,7 +931,7 @@
 
   <div class="glos-cat" id="cat-B">
     <h4>B · 架构与软件设计模式 <span class="tag">混合</span></h4>
-    <div class="glos-item"><span class="term">Capability plane（能力平面）<span class="mark">🏠</span></span><div class="def">strategy/portfolio/risk/execution/backtest 是平级的领域能力，没有层级高低。.importlinter 的 layers 顺序只是工具限制。</div></div>
+    <div class="glos-item"><span class="term">Capability plane（能力平面）<span class="mark">🏠</span></span><div class="def">strategy/portfolio/risk/execution/backtest 是平级的领域能力，没有层级高低；<code>tach.toml</code> 仅约束物理边界而非业务层级。</div></div>
     <div class="glos-item"><span class="term">Composition Root <span class="mark">🌐</span></span><div class="def">整个应用唯一的依赖注入装配现场。Ditto 里是 apps/registry/，唯一允许直接 import capability 实现的地方。</div></div>
     <div class="glos-item"><span class="term">CQRS <span class="mark">🌐</span></span><div class="def">Command Query Responsibility Segregation，读写职责分离。Ditto 的 application 分 queries/commands/processes/builders。</div></div>
     <div class="glos-item"><span class="term">DI（Dependency Injection）<span class="mark">🌐</span></span><div class="def">依赖注入。Ditto 用 Dishka 容器，@inject 装配，Protocol 定义契约。</div></div>
@@ -978,7 +978,7 @@
     <div class="glos-item"><span class="term">Account / AccountView <span class="mark">🏠</span></span><div class="def">portfolio 会计：Account 是可变状态唯一 owner，AccountView 是 frozen 只读快照（对外唯一形态）。apply_fill() 先算后赋原子更新。</div></div>
     <div class="glos-item"><span class="term">FillProjector <span class="mark">🏠</span></span><div class="def">从 fill 流可完整重建 PortfolioStateSnapshot（B5 无损恢复基线）。</div></div>
     <div class="glos-item"><span class="term">PreTradeContext <span class="mark">🏠</span></span><div class="def">风控滚动上下文（frozen），with_order_accepted() 返回冻结新实例，批内防超买超卖。</div></div>
-    <div class="glos-item"><span class="term">R8 规则 <span class="mark">🏠</span></span><div class="def">application 层 CQRS 互斥的 importlinter 约束（queries/commands/processes/builders 间的禁向依赖）。</div></div>
+    <div class="glos-item"><span class="term">R8 规则 <span class="mark">🏠</span></span><div class="def">application 层 CQRS 互斥的 <code>tach.toml</code> 约束（queries/commands/processes/builders 间的禁向依赖）。</div></div>
   </div>
 
   <div class="glos-cat" id="cat-D">

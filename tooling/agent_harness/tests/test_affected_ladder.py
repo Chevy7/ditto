@@ -755,6 +755,9 @@ def test_plan_scopes_web_checks_and_keeps_the_system_journey(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _workspace(tmp_path)
+    route_tree = root / "apps/web/src/routeTree.gen.ts"
+    route_tree.parent.mkdir(parents=True, exist_ok=True)
+    route_tree.write_text("export const routeTree = {};\n", encoding="utf-8")
     monkeypatch.setattr(
         runner_module, "_related_web_tests", lambda root, files: ["src/app.test.tsx"]
     )
@@ -774,9 +777,8 @@ def test_plan_scopes_web_checks_and_keeps_the_system_journey(
     assert scoped is not None
     assert "system end-to-end" in _labels(scoped)
     assert inside is not None
-    assert "web-routes-generate" in _labels(inside)
-    prep = next(step for step in inside.steps if step.label == "web-routes-generate")
-    assert prep.lane == "prep"
+    assert "web-routes-generate" not in _labels(inside)
+    assert all("routes:generate" not in " ".join(s.command) for s in inside.steps)
     web_types = next(step for step in inside.steps if step.label == "web types")
     assert "tsc" in " ".join(web_types.command)
     assert "routes:generate" not in " ".join(web_types.command)
@@ -789,6 +791,34 @@ def test_plan_scopes_web_checks_and_keeps_the_system_journey(
     assert _labels(unknown) == ["web checks"]
     assert outside is not None
     assert _labels(outside) == ["web checks"]
+
+
+def test_stale_route_tree_fails_closed_without_mutating_generated_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """只读 check-changed/verify-push 绝不执行 routes:generate 写入 routeTree.gen.ts."""
+    root = _workspace(tmp_path)
+    route_tree = root / "apps/web/src/routeTree.gen.ts"
+    route_tree.parent.mkdir(parents=True, exist_ok=True)
+    original_content = "// original routeTree sentinel\n"
+    route_tree.write_text(original_content, encoding="utf-8")
+    route_file = root / "apps/web/src/routes/index.tsx"
+    route_file.parent.mkdir(parents=True, exist_ok=True)
+    route_file.write_text("export const Route = {};\n", encoding="utf-8")
+    # Force route_file mtime strictly newer than route_tree.
+    old_mtime = route_tree.stat().st_mtime - 60.0
+    os.utime(route_tree, (old_mtime, old_mtime))
+
+    monkeypatch.setattr(
+        runner_module, "_related_web_tests", lambda root, files: ["src/app.test.tsx"]
+    )
+    plan = affected_plan("web", ["apps/web/src/app.tsx"], root=root)
+    assert plan is not None
+    assert all("routes:generate" not in " ".join(step.command) for step in plan.steps)
+    assert any("route-tree" in step.label for step in plan.steps)
+    exit_code = run_affected(root, plan, dict(os.environ))
+    assert exit_code != 0
+    assert route_tree.read_text(encoding="utf-8") == original_content
 
 
 def test_ladder_runs_steps_together_and_reports_each(
@@ -1068,7 +1098,8 @@ class TestRealRepository:
     """
 
     @pytest.fixture(scope="class")
-    def graph(self, tmp_path_factory: pytest.TempPathFactory) -> ModuleGraph:
+    @classmethod
+    def graph(cls, tmp_path_factory: pytest.TempPathFactory) -> ModuleGraph:
         # The real tree is only read; the parse cache goes to the test's.
         return load_module_graph(
             Path(__file__).resolve().parents[3],

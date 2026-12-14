@@ -313,76 +313,12 @@ config = ObservabilityConfig(
     environment=Environment.PRODUCTION,
     log_level="INFO",
     log_dir="logs",
-    vm_endpoint="http://localhost:8428/opentelemetry/v1/metrics",
 )
 ```
 
-## 八、外部依赖部署
+## 八、独立可观测性套件退役说明
 
-### 生产环境部署
-
-在 PRODUCTION/DEVELOPMENT 模式下，需要部署外部可观测性服务来接收日志和指标。
-
-#### 使用 Docker Compose 部署
-
-1. **启动服务**
-   ```powershell
-   # 从项目根目录运行
-   .\scripts\observability\start.ps1
-   ```
-
-2. **验证服务**
-   ```powershell
-   .\scripts\observability\health_check.ps1
-   ```
-
-3. **访问服务**
-   | 服务 | URL | 用途 |
-   |------|-----|------|
-   | Grafana | http://localhost:3000 | 可视化仪表盘 |
-   | VictoriaMetrics | http://localhost:8428 | Metrics 查询 UI |
-   | VictoriaLogs | http://localhost:9428 | Logs 查询 UI |
-
-#### 服务组件
-
-| 组件 | 版本 | 端口 | 内存限制 | 保留期 |
-|------|------|------|----------|--------|
-| VictoriaMetrics | v1.104.0 | 8428 | 256M | 90天 |
-| VictoriaLogs | v0.37.0 | 9428 | 256M | 30天 |
-| Vector | v0.52.0 | 8686 | 128M | - |
-| Grafana | 11.1.0 | 3000 | 256M | - |
-
-**总资源占用**: ~400MB RAM, ~2.6GB 磁盘 (30天)
-
-#### 数据流向
-
-```
-App (Loguru) → logs/ditto.jsonl → Vector → VictoriaLogs
-App (OTel) → OTLP HTTP → VictoriaMetrics
-                                      ↓
-                                  Grafana
-```
-
-#### 停止服务
-
-```powershell
-.\scripts\observability\stop.ps1
-```
-
-详细部署指南请参考：[deploy/observability/README.md](../../../../deploy/observability/README.md)
-
-### 配置端点
-
-默认配置下，应用会向以下端点推送数据：
-
-- **Metrics**: `http://localhost:8428/opentelemetry/v1/metrics`
-- **Logs**: 通过 Vector 采集 `logs/ditto.jsonl`
-
-如需修改端点，更新 `config/{env}/observability.env`：
-
-```env
-VM_ENDPOINT=http://your-vm-endpoint:8428/opentelemetry/v1/metrics
-```
+独立 Grafana / VictoriaMetrics / Vector 监控套件（`deploy/observability/`）与远端 `opentelemetry-exporter-otlp-proto-http` 依赖已按 [ADR 0022](../../../../../docs/adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md)（`local-182` Batch 1）下线。当前仅保留 `ditto_kernel.tracing` 零依赖抽象、进程内 OTel tracing/metrics 桥接与本地结构化 JSONL 日志（`logs/ditto.jsonl`）。
 
 ## 九、内部实现
 

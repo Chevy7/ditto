@@ -57,13 +57,13 @@ uv 管理 Python 解释器和依赖，Task 编排跨栈任务，Bun 安装 Web �
 
 ```bash
 # 克隆项目；后续命令均在仓库根目录运行
-git clone https://github.com/cosmos-arc/ditto.git
+git clone https://github.com/Chevy7/ditto.git
 cd ditto
 
 # 完成上面的固定版本工具链安装后，创建 .venv 并安装锁定的两栈依赖
 task bootstrap
 
-# 准备浏览器测试所需的 Chromium
+# 准备浏览器测试所需的 Chromium 与 WebKit
 task browser-install
 
 # 安装 pre-commit hooks
