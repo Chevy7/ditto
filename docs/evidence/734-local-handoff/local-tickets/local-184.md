@@ -1,4 +1,4 @@
-# local-184 · Batch 3：单进程运行时闭环（去 Prefect 换 APScheduler 3.11 · `--workers 1` · SQLite 迁移 · 3 库统一热备 · `/system` 闭环）
+# local-184 · Batch 3：单进程运行时闭环（去 Prefect 换 APScheduler 3.11 · `--workers 1` · SQLite 迁移 · 分级核心热备 · `/system` 闭环）
 
 - 本地 ID：`local-184`
 - 状态：开放（等待 Batch 2 合并后解锁）
@@ -12,7 +12,7 @@
 
 ## 目标与范围
 
-彻底摘除全栈最大依赖负资产 Prefect 3.x（释放 ~20% `uv.lock` 依赖并解锁 FastAPI/`orjson`），落地面向个人 macOS/Linux 单机工作站的高可靠单进程运行时闭环：嵌入式 APScheduler 3.11 调度器（支持 A 股交易日历与休眠唤醒按水位自动补跑）、`--workers 1` 消除多进程并发碰撞、`PRAGMA user_version` 顺序 SQLite 迁移器、覆盖全部 3 套 SQLite 库与不可重拉附件的统一热备恢复能力，以及 `/system` UI + 即时失败通知的原生可观测性闭环。
+彻底摘除全栈最大依赖负资产 Prefect 3.x（释放 ~20% `uv.lock` 依赖并解锁 FastAPI/`orjson`），落地面向个人 macOS/Linux 单机工作站的高可靠单进程运行时闭环：嵌入式 APScheduler 3.11 调度器（支持 A 股交易日历与休眠唤醒按水位自动补跑）、`--workers 1` 消除多进程并发碰撞、`PRAGMA user_version` 顺序 SQLite 迁移器、兼顾本机有限磁盘成本的分级在线热备/恢复能力（默认仅自动热备核心 `trading.sqlite`，可选开启 `ditto.sqlite` 及按需全量导出），以及 `/system` UI + 即时失败通知的原生可观测性闭环。
 
 ## 细化任务清单
 
@@ -36,12 +36,19 @@
 - [ ] **实现零外部依赖顺序迁移器**：在基础存储层实现轻量迁移运行器，按递增版本号（`PRAGMA user_version`）在事务内顺序执行编号 SQL 迁移脚本，支持幂等重入、启动前自动校验与失败原子回滚（fail-closed，阻止残缺表结构启动）。
 - [ ] **纳管全部 3 套活跃 SQLite 库**：将 `ditto.sqlite`（数据湖控制面）、`metadata.sqlite`（策略/回测/风控）与 `trading.sqlite`（`Manual` + `Paper` 事件溯源账本）的基线 Schema 登记为 `v1` 初始迁移，并补齐后续演进测试（替代“遇 DDL 漂移即拒启手工重建”或“无版本追踪”现状）。
 
-### T3.4 · 统一 3 库 + 不可重拉附件热备/恢复 CLI 与盘后自动备份
-- [ ] **交付单一权威备份与恢复命令**：实现 `ditto ops backup-workstation` 与 `ditto ops restore-workstation`：
-  - 使用 SQLite Online Backup API 逐库在线热备 `ditto.sqlite`、`metadata.sqlite`、`trading.sqlite`，每库均跑 `PRAGMA integrity_check` 与逻辑内容 SHA-256 摘要；
-  - 同步原子打包不可重拉恢复资产（`state/attachments/` 与 `strategy-artifacts/`），统一使用标准库 **`gzip`** 压缩（消除宿主机 `.zst` 在无 shell 容器内无法恢复的断层），写入清单与校验和并支持 30 天滚动留存；
-  - `restore-workstation` 恢复前强制核验归档完整性/校验和，并通过锁探测确认目标状态根**无活跃写入锁**（存在活跃写入连接时 fail-closed 拒绝覆写，严禁暴力删 `-wal/-shm` 覆写活库）。
-- [ ] **接入 Wave 4 每日自动热备**：在 22:15 盘后末波末尾自动触发 `backup-workstation` 并记录最近备份时间、体积与校验状态。
+### T3.4 · 分级存储预算感知热备/恢复 CLI（默认仅开核心 `trading.sqlite`）与盘后自动备份
+- [ ] **交付单一权威分级备份与恢复命令**：实现 `ditto ops backup-workstation` 与 `ditto ops restore-workstation`：
+  - **两档 Profile 与显式库开关**：
+    - `--profile core`（Wave 4 每日自动热备默认档）：**默认仅开启核心不可重拉的 `trading.sqlite`（`Manual` + `Paper` 事件账本）**；支持通过显式配置（如 `DITTO_BACKUP_ENABLED_DBS=trading` 或 `trading,ditto`）按需启用 `ditto.sqlite`（及瘦身后可选的 `metadata.sqlite`），默认关闭大体积 `metadata.sqlite` 与产物日备以保护本机有限存储；
+    - `--profile full`（默认关闭，仅手动按需触发）：支持全量在线备份全部 3 库（`trading.sqlite`、`ditto.sqlite`、`metadata.sqlite`）+ `state/attachments/` + 可选 `--include-artifacts`（`strategy-artifacts/`），并支持 `--dest <外部路径>` 输出至外置盘/网络盘；
+  - **在线一致性与跨平台格式**：对选定 SQLite 库使用 SQLite Online Backup API 逐库快照、执行 `PRAGMA integrity_check` 与逻辑内容 SHA-256 摘要，统一使用标准库 **`gzip`** 压缩（消除宿主机 `.zst` 在无 shell 容器内无法恢复的断层），写入清单与校验和；
+  - **四道本地存储成本防线**：
+    1. **内容哈希去重（Skip-if-Unchanged）**：逻辑 SHA-256 与最新一份有效归档完全一致时（周末/节假日/无变更日）跳过落盘，仅更新巡检时间戳（0 增量）；
+    2. **GFS 精简轮转**：保留最近 **7 份日备 + 4 份周备（最多 11 份）**，替代 30 份无差别全留；
+    3. **备份目录硬空间上限**：默认上限 **`500 MiB`**（可配置），超限时自动淘汰最旧副本且至少保留最新 2 份有效归档；
+    4. **磁盘剩余空间前置熔断**：写入前检测目标卷剩余空间，低于 **`2 GiB`** 或 `< 预估包体 × 2` 时 **fail-closed 拒绝写入并触发告警通知**，严禁写满系统盘；
+  - **安全恢复门禁**：`restore-workstation` 恢复前强制核验归档完整性/校验和，并通过锁探测确认目标状态根**无活跃写入锁**（存在活跃写入连接时 fail-closed 拒绝覆写，严禁暴力删 `-wal/-shm` 覆写活库）。
+- [ ] **接入 Wave 4 每日自动核心热备**：在 22:15 盘后末波末尾自动触发 `backup-workstation --profile core` 并记录最近备份时间、命中/跳过状态、体积与校验摘要。
 - [ ] **同步修复运维 Runbook 与断链保护**：彻底重写过时的 `docs/runbooks/backup-restore.md`、`docs/operations/workstation-backup-recipe.md`、`docs/runbooks/r1-daily-operations.md` 与 `docs/ops-manual.md`（删除全部已删脚本引用），并将 `docs/runbooks/`、`docs/operations/`、`docs/ops-manual.md` 与 `deploy/` 纳入周度 `lychee` 链接扫描范围。
 
 ### T3.5 · 原生 `/system` UI、真实就绪探针与失败通知闭环
@@ -55,6 +62,6 @@
   - **接缝 2（核心主接缝）**：在隔离临时 `state_root` 启动真实单进程服务与 `ditto ops` CLI（不 mock SQLite 与文件锁）：
     1. 时钟注入验证“交易日休眠错过 17:30/20:15 后唤醒自动按序幂等补跑”“节假日跳过”“重任务在子进程执行不阻塞 `/readyz`”“失败触发通知回执”；
     2. 验证旧版 `user_version` 数据库自动按序升级与异常回滚；
-    3. 验证在活跃读连接下执行 `backup-workstation` 生成 `gzip` 归档，清空后 `restore-workstation` 恢复并启动服务读回 3 库与附件 100% 一致，且存在活跃写锁时恢复 fail-closed 拒写。
+    3. 验证在活跃读连接下执行 `backup-workstation --profile core` 默认仅热备 `trading.sqlite`（以及显式开启 `ditto.sqlite` 和 `--profile full --dest` 全量导出的正确行为）、重复无变更时哈希去重跳过落盘、GFS（7 日 + 4 周）与 `500 MiB` 目录上限淘汰、剩余空间 `< 2 GiB` 模拟时 fail-closed 拒写并告警；清空后 `restore-workstation` 恢复并启动服务读回一致，且存在活跃写锁时恢复 fail-closed 拒写。
   - **接缝 1**：`task check`、`task check-contract` 全绿，验证 `uv.lock` ≤ 260 包且零 `prefect`/`lupa` 残留。
 - **退出标准**：全部任务与接缝 2 实测通过、PR `CI gate` 全绿并合入 `main` 后解锁 [local-185](local-185.md)。

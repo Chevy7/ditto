@@ -42,7 +42,7 @@ ADR 记录项目中的重要架构决策，每个 ADR 包含：
 | [0019](0019-data-availability-by-use.md) | 工作台基线按实际用途验收 | Accepted | 2026-12-04 | 单一工作台基线，按用途证明覆盖和可见性，历史缺口按消费影响和证据重开 |
 | [0020](0020-point-in-time-by-business-time-only.md) | 时点只按业务时间，数据不做多版本 | Accepted | 2026-12-08 | 可见性只看记录自带的业务时间，来源改值用最新覆盖；取得时间只用于运维，每晚发布包保留（由 ADR 0021 扩展至全链路双时相 PIT） |
 | [0021](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) | 极简两层数据湖、双时相 PIT 与个人量化平台全栈瘦身架构 | Accepted | 2026-12-10 | 两层存储（Parquet 黄金湖 + <50MB SQLite）、双时相业务时间 PIT、4 波次解耦调度与 3 级 DQ、统一内存因子与双速回测、5 积木策略与 PA/ICT/威科夫复盘闭环，以及单轨 15 路由 Workstation UI v2（部分取代 0003/0016–0019，修订 0009，扩展 0020） |
-| [0022](0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) | A+ 个人量化工程封板：单包原生 tach、单运行时 pnpm 10、嵌入式调度与轻量同构交付 | Accepted | 2026-12-14 | 去 Prefect 换嵌入式 APScheduler 3.11 + `--workers 1`、12 子包收口单一根 `pyproject.toml` 解锁原生 `tach` 并强压 `tooling/ ≤15K`、退 Bun 收敛 `Node 24 + pnpm 10`（生产 0 JS 运行时）、下线独立 Grafana/OTLP、补齐 3 库统一热备与 `PRAGMA user_version` 迁移、单镜像 `amd64+arm64` 推 GHCR 与 CI/Agent 封板（部分取代 0001/0010，修订 0002/0011） |
+| [0022](0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) | A+ 个人量化工程封板：单包原生 tach、单运行时 pnpm 10、嵌入式调度与轻量同构交付 | Accepted | 2026-12-14 | 去 Prefect 换嵌入式 APScheduler 3.11 + `--workers 1`、12 子包收口单一根 `pyproject.toml` 解锁原生 `tach` 并强压 `tooling/ ≤15K`、退 Bun 收敛 `Node 24 + pnpm 10`（生产 0 JS 运行时）、下线独立 Grafana/OTLP、补齐分级热备（默认仅核心 `trading.sqlite` + 空间熔断）与 `PRAGMA user_version` 迁移、单镜像 `amd64+arm64` 推 GHCR 与 CI/Agent 封板（部分取代 0001/0010，修订 0002/0011） |
 
 ## ADR 编号规则
 
