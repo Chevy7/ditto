@@ -154,7 +154,7 @@ async def test_cash_dividends_refuse_incomplete_and_reconcile(
         ],
     )
     etf_base = env.seed_spec_template("seed_etf_industry_rotation")
-    etf_spec = {
+    etf_spec: dict[str, Any] = {
         **etf_base,
         "strategy_id": "etf_dividends_fixture",
         "name": "ETF分红固定样例",
@@ -163,16 +163,17 @@ async def test_cash_dividends_refuse_incomplete_and_reconcile(
         "signal_weights": [1.0],
     }
     etf_spec["params"] = {**etf_spec["params"], "top_k": 1, "rebalance_freq": "daily"}
-    etf_spec["execution"] = {
+    etf_execution: dict[str, Any] = {
         **etf_spec["execution"],
         "frequency": "D",
         "default_order_type": "market",
     }
-    etf_spec["execution"]["cost_model"] = {
-        **etf_spec["execution"]["cost_model"],
+    etf_execution["cost_model"] = {
+        **etf_execution["cost_model"],
         "commission_rate": 0.0003,
         "slippage_bps": 0.0,
     }
+    etf_spec["execution"] = etf_execution
     env.create_and_publish_strategy(
         "etf_dividends_fixture", "ETF分红固定样例", etf_spec
     )
@@ -674,16 +675,17 @@ def _seed_etf_conversion_fixture(env: BacktestAsgiEnv) -> str:
         {"type": "max_weight_per_instrument", "params": {"max_weight": 0.3}},
         {"type": "max_turnover", "params": {"max_turnover": 1.0}},
     ]
-    spec["execution"] = {
+    spec_execution: dict[str, Any] = {
         **spec["execution"],
         "frequency": "D",
         "default_order_type": "market",
     }
-    spec["execution"]["cost_model"] = {
-        **spec["execution"]["cost_model"],
+    spec_execution["cost_model"] = {
+        **spec_execution["cost_model"],
         "commission_rate": 0.0003,
         "slippage_bps": 0.0,
     }
+    spec["execution"] = spec_execution
     env.create_and_publish_strategy(
         "etf_share_conversions_fixture", "ETF折算固定样例", spec
     )

@@ -87,7 +87,7 @@ class TestDerivedSpec:
             "expression": "market.close + 1",
         }
         defaults.update(overrides)
-        return DerivedSpec(**defaults)  # type: ignore[arg-type]
+        return DerivedSpec(**defaults)  # ty: ignore[invalid-argument-type]
 
     def test_required_fields(self) -> None:
         """All required fields are accessible."""
@@ -135,7 +135,7 @@ class TestDerivedSpec:
         """DerivedSpec is frozen."""
         spec = self._make_spec()
         with pytest.raises(AttributeError):
-            spec.id = "other"  # type: ignore[misc]
+            spec.id = "other"  # ty: ignore[invalid-assignment]
 
     def test_all_roles(self) -> None:
         """All DerivedRole values are accepted."""
@@ -191,7 +191,7 @@ class TestICSummaryDataclass:
             mean=0.0, std=0.0, icir=0.0, t_stat=0.0, p_value=1.0, win_rate=0.0
         )
         with pytest.raises(AttributeError):
-            summary.mean = 1.0  # type: ignore[misc]
+            summary.mean = 1.0  # ty: ignore[invalid-assignment]
 
     def test_equality(self) -> None:
         """Equal ICSummaries compare equal."""
@@ -289,7 +289,7 @@ class TestLongShortResultDataclass:
             tail_risk=self._make_tail(),
         )
         with pytest.raises(AttributeError):
-            ls.annual_return = 1.0  # type: ignore[misc]
+            ls.annual_return = 1.0  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -526,7 +526,7 @@ class TestFactorEvaluationReportDataclass:
         """Report is frozen."""
         report = self._make_report()
         with pytest.raises(AttributeError):
-            report.factor_id = "other"  # type: ignore[misc]
+            report.factor_id = "other"  # ty: ignore[invalid-assignment]
 
     def test_with_optional_fields(self) -> None:
         """Report can hold optional analysis results."""

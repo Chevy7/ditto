@@ -1,5 +1,6 @@
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from typing import Any
 
 _SCRIPT = (
     Path(__file__).resolve().parents[5]
@@ -9,7 +10,7 @@ _SCRIPT = (
 )
 
 
-def _load_module() -> object:
+def _load_module() -> Any:
     spec = spec_from_file_location("check_architecture_smells", _SCRIPT)
     if spec is None or spec.loader is None:
         msg = f"Cannot load {_SCRIPT}"
@@ -23,7 +24,7 @@ _MODULE = _load_module()
 
 
 def test_execution_simulation_terms_are_guarded() -> None:
-    terms: tuple[str, ...] = _MODULE.EXECUTION_SIMULATION_OWNERSHIP_TERMS  # type: ignore[attr-defined]
+    terms: tuple[str, ...] = _MODULE.EXECUTION_SIMULATION_OWNERSHIP_TERMS
 
     assert "BacktestBrokerage" in terms
     assert "BrokerageModel" in terms
@@ -32,7 +33,7 @@ def test_execution_simulation_terms_are_guarded() -> None:
 
 
 def test_execution_simulation_guard_reports_backtest_owned_terms() -> None:
-    check = _MODULE.check_execution_no_simulation_ownership  # type: ignore[attr-defined]
+    check = _MODULE.check_execution_no_simulation_ownership
 
     errors = check(
         "class BacktestBrokerage: ...",
@@ -46,7 +47,7 @@ def test_execution_simulation_guard_reports_backtest_owned_terms() -> None:
 
 
 def test_execution_legacy_sqlite_storage_guard_reports_modules() -> None:
-    check = _MODULE.check_execution_sqlite_legacy_not_extension_point  # type: ignore[attr-defined]
+    check = _MODULE.check_execution_sqlite_legacy_not_extension_point
     rel_path = (
         "packages/execution/src/ditto_execution/storage/sqlite/legacy/signal_writer.py"
     )

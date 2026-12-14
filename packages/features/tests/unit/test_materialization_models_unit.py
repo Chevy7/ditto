@@ -184,7 +184,7 @@ class TestDerivedVersion:
         """Version is frozen."""
         version = self._make_version()
         with pytest.raises(AttributeError):
-            version.status = DerivedVersionStatus.DRAFT  # type: ignore[misc]
+            version.status = DerivedVersionStatus.DRAFT  # ty: ignore[invalid-assignment]
 
     def test_is_online_false(self) -> None:
         """is_online can be False."""
@@ -359,7 +359,7 @@ class TestDerivedRun:
         """Run is frozen."""
         run = self._make_run()
         with pytest.raises(AttributeError):
-            run.status = DerivedRunStatus.FAILED  # type: ignore[misc]
+            run.status = DerivedRunStatus.FAILED  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -413,7 +413,7 @@ class TestDerivedPartition:
             written_at="2024-01-01",
         )
         with pytest.raises(AttributeError):
-            partition.row_count = 200  # type: ignore[misc]
+            partition.row_count = 200  # ty: ignore[invalid-assignment]
 
     def test_zero_row_count(self) -> None:
         """Partition can have zero rows."""
@@ -532,7 +532,7 @@ class TestDerivedState:
             updated_at="2024-12-31",
         )
         with pytest.raises(AttributeError):
-            state.total_rows = 200  # type: ignore[misc]
+            state.total_rows = 200  # ty: ignore[invalid-assignment]
 
     def test_running_status(self) -> None:
         """State can track a running job."""

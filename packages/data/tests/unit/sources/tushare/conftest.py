@@ -1,5 +1,7 @@
 """Pytest fixtures for tushare source tests."""
 
+from typing import Any, cast
+
 import pytest
 from ditto_data.config import DataSourceSettings
 from ditto_data.sources.tushare.client import TushareClient
@@ -18,7 +20,9 @@ class NoRetryTushareClient(TushareClient):
     ):
         """直接调用 _query，跳过 @retry 装饰器."""
         # 显式移除 HTTP 页级重试；本夹具仍保持原单页测试语义。
-        data = TushareClient._query.__wrapped__(self, api_name, fields, **params)
+        data = cast(Any, TushareClient._query).__wrapped__(
+            self, api_name, fields, **params
+        )
         # 转换为 DataFrame
         return response_to_dataframe(data)
 

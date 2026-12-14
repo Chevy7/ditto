@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -126,11 +127,9 @@ def test_query_fails_closed_when_source_leg_or_request_identity_drifts() -> None
 
 
 def test_query_rejects_future_sentinel_snapshot_even_if_source_echoes_request() -> None:
-    request = PortfolioComparisonRequest(
-        **{
-            **_request().__dict__,
-            "data_version_ids": ("snapshot:future:2026-09-01",),
-        }
+    request = replace(
+        _request(),
+        data_version_ids=("snapshot:future:2026-09-01",),
     )
     source = _Source(
         PortfolioComparisonSource(

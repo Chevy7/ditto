@@ -267,7 +267,7 @@ class TestConnectGetAccount:
         brokerage = BacktestBrokerage(account=_account(), order_book=_order_book())
 
         with pytest.raises(ValueError, match="counter"):
-            brokerage.restore_fill_counter(counter)  # type: ignore[arg-type]
+            brokerage.restore_fill_counter(counter)  # ty: ignore[invalid-argument-type]
 
 
 # ---------------------------------------------------------------------------

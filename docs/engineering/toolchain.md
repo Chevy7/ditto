@@ -175,10 +175,7 @@ basedpyright 中不展开（仅 `**` 生效）——12 个包 1020 个测试文�
   baseline 曾按 规则+列宽+行数 对齐匹配（不含行号），同文件同规则同列宽的
   「修一增一」交换会被吸收到下轮重生成之前；绿档运行存量缩水时 basedpyright
   会自动改写 baseline（1.39.9 无 CLI 关闭项）。
-- `tooling/quality/tests/test_type_gate_coverage.py` 守卫：tests include 必须与磁盘
-  tests 目录集合完全一致、禁用通配符、生产门必须含 `apps/backend/src`、tests 门
-  不得挂 `baselineFile`（#540 清零后防存量债回潮）——新包/新 tooling tests 目录
-  不登记即红，杜绝静默漏保。
+- `tooling/quality/tests/test_type_gate_coverage.py` 守卫（已随 `local-180` Phase 5B 切换至 `ty.tests.toml` 与 `pyproject.toml [tool.ty]`）：tests include 必须与磁盘 18 个 tests 目录集合完全一致、禁用通配符、生产门必须覆盖全部 workspace 包 `src`/`tooling`/`scripts`、tests 门不得挂任何 baseline——新包/新 tooling tests 目录不登记即红，杜绝静默漏保。
 
 CI 侧（9 次成功全量 PR + 3 次后端 squash push，2026-09-27 取样）：
 
@@ -255,6 +252,15 @@ Batch 0A–0C 对本地与远端 CI 执行了五项结构提速与隔离修复�
 - **消除 5× pytest 重复收集**：`slow_test_gate.py --markers build/marker-dump/markers.json` 直接复用同 run 的 `marker-dump` 工件。
 - **macOS `platform-smoke` 缓存与零争用**：按月槽缓存 Homebrew `libomp`；原并行执行 `check-backend & check-web` 在 3 vCPU `macos-15` runner 上与 `scripts/type.py --all` 并发双跑 `basedpyright` 产生严重 CPU 争用（导致 Vitest 5s 交互测试超时、单次膨胀至 20–24 分钟），改为顺序先 `task check-web` 后 `task check-backend`。
 - **容器构建分层缓存**：`deploy/docker/Dockerfile` 统一 Debian 13 (`slim-trixie` + `distroless/*-debian13`) 并拆分 `--no-install-workspace` 第三方依赖层，接入 BuildKit GHA cache（`--buildx-cache-scope`）。
+
+### 2026-12-14 Phase 5B 原生极速静态工具链切换（`local-180`）
+
+完成三轨静态工具链向 Go/Rust 原生工具的正式切换并退役 Phase 5A 影子套件与陈旧 `win32/AMD64` 锁标记（主机与 `uv` 支持平台收敛为 `Linux x86_64` + `macOS ARM64`，OCI 容器维持单架构 `linux/amd64`，`linux/arm64` 显式延后）：
+
+- **Web（Batch 5B-1，PR #41 `741b9251d`）**：`typescript==7.0.2`（`tsgo`）+ `dependency-cruiser==18.9.1`（`@swc/core`）+ `@typescript/typescript6` 离线 OpenAPI codegen 隔离桥接；`task web-type` 实测 `~3.1s`（热跑，较 TS 6 ~30s 提速 ~9.6×）。
+- **Python 架构边界（Batch 5B-2，PR #42 `30891924b`）**：`tach==0.35.3` + 声明式 `tach.toml`（175 模块 + 13 条接口）+ 统一 12 包硬链接与全 1,076 文件/全深度兄弟 SCC 运行器 `tooling/quality/tach_check.py` + 单遍 `tooling/quality/package_hygiene.py`；退役 `.importlinter` 并将 `check_architecture_smells.py` 从 1,945 行压至 **297 行**；并行 `task arch-check` 中位 `1.90s`（较 ~37–40s 提速 ~20×）。
+- **Python 类型检查（Batch 5B-3 收官）**：Astral `ty==1.4.0` 取代 `basedpyright`（移除 `nodejs-wheel-binaries`、`pyright.tests.json`、9 份陈旧 `typings/` stub 与 `scripts/type.py` macOS 5GB V8 堆补丁）；Ruff 精准开启 `ISC001`/`ISC002`；退役 `.github/workflows/toolchain-shadow.yml` 与 `tooling/quality/shadow/`，常驻 `tooling/quality/tests/test_static_gate_probes.py` 守护故障拦截力。
+- **同机实测（macOS ARM64，2026-12-14）**：Python 全仓静态门（`lint 0.09–0.16s` + `fmt-check 0.09s` + `type-all 1.66–1.70s` + `arch-check 1.90–2.04s`）串行合计 **`3.93–3.94s`**（旧基线 ~75–95s，提速 ~20×）；Web 核心静态门（`web-lint 0.75s` + `web-type 3.13s` + `web-architecture 2.13s`）热跑 **`6.01s`**（完整 `web-static` 含 4 项 token 门与 16 路由门 `10.34s`），双栈并发核心静态门墙钟 **`~6.0s`**。
 
 ## 本次本机证据
 

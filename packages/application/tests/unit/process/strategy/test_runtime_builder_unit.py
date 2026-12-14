@@ -334,12 +334,12 @@ class TestStrategyRuntimeBuilder:
         record = _make_spec_record(spec)
         # 从 spec_json 中移除 slippage_bps，模拟旧数据无此字段
         spec_json: dict[str, object] = dict(record.spec_json)
-        exec_payload: dict[str, object] = dict(
-            spec_json.get("execution", {})  # type: ignore[arg-type]
-        )
-        cost_payload: dict[str, object] = dict(
-            exec_payload.get("cost_model", {})  # type: ignore[arg-type]
-        )
+        raw_exec = spec_json.get("execution", {})
+        assert isinstance(raw_exec, dict)
+        exec_payload: dict[str, object] = dict(raw_exec)
+        raw_cost = exec_payload.get("cost_model", {})
+        assert isinstance(raw_cost, dict)
+        cost_payload: dict[str, object] = dict(raw_cost)
         cost_payload.pop("slippage_bps", None)
         exec_payload["cost_model"] = cost_payload
         spec_json["execution"] = exec_payload

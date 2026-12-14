@@ -104,7 +104,7 @@ class TestRegimeConfig:
         """RegimeConfig 是 frozen dataclass."""
         config = RegimeConfig(indicators=())
         with pytest.raises(AttributeError):
-            config.bull_threshold = 0.5  # type: ignore[misc]
+            config.bull_threshold = 0.5  # ty: ignore[invalid-assignment]
 
     def test_indicators_tuple(self) -> None:
         """indicators 是 tuple，不可变."""
@@ -147,7 +147,7 @@ class TestRegimeResult:
             indicator_values={},
         )
         with pytest.raises(AttributeError):
-            result.score = 60.0  # type: ignore[misc]
+            result.score = 60.0  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -279,7 +279,7 @@ class TestTrendIndicator:
         """frozen dataclass."""
         indicator = TrendIndicator()
         with pytest.raises(AttributeError):
-            indicator.name = "x"  # type: ignore[misc]
+            indicator.name = "x"  # ty: ignore[invalid-assignment]
 
     def test_zero_long_ma(self) -> None:
         """long_ma = 0 → 0.5 (安全处理)."""
@@ -383,7 +383,7 @@ class TestVolatilityIndicator:
         """frozen dataclass."""
         indicator = VolatilityIndicator()
         with pytest.raises(AttributeError):
-            indicator.name = "x"  # type: ignore[misc]
+            indicator.name = "x"  # ty: ignore[invalid-assignment]
 
     def test_exact_low_boundary(self) -> None:
         """vol 恰好等于 low_threshold → 1.0."""
@@ -564,7 +564,7 @@ class TestBreadthIndicator:
         """frozen dataclass."""
         indicator = BreadthIndicator()
         with pytest.raises(AttributeError):
-            indicator.name = "x"  # type: ignore[misc]
+            indicator.name = "x"  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -639,7 +639,7 @@ class TestMomentumIndicator:
         """frozen dataclass."""
         indicator = MomentumIndicator()
         with pytest.raises(AttributeError):
-            indicator.name = "x"  # type: ignore[misc]
+            indicator.name = "x"  # ty: ignore[invalid-assignment]
 
     def test_zero_past_price(self) -> None:
         """过去价格为 0 → 0.5 (安全处理)."""
@@ -823,7 +823,7 @@ class TestRegimeScoreEngine:
         """frozen dataclass."""
         engine = RegimeScoreEngine(config=RegimeConfig(indicators=()))
         with pytest.raises(AttributeError):
-            engine.config = RegimeConfig(indicators=())  # type: ignore[misc]
+            engine.config = RegimeConfig(indicators=())  # ty: ignore[invalid-assignment]
 
     def test_custom_thresholds(self) -> None:
         """自定义阈值."""

@@ -80,7 +80,7 @@ def _make_dataset_snapshot_record(**overrides: object) -> ResearchDatasetSnapsho
         "effective_cutoff": None,
     }
     defaults.update(overrides)
-    return ResearchDatasetSnapshotRecord(**defaults)  # type: ignore[arg-type]
+    return ResearchDatasetSnapshotRecord(**defaults)  # ty: ignore[invalid-argument-type]
 
 
 @pytest.fixture

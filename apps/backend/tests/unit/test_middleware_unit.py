@@ -90,7 +90,7 @@ class TestValidationExceptionHandler:
         ]
         error = ValidationError.from_exception_data(
             "test",
-            line_errors,  # type: ignore[arg-type]
+            line_errors,  # ty: ignore[invalid-argument-type]
         )
         exc = RequestValidationError(error.errors())
 
@@ -245,7 +245,9 @@ class TestDataErrorHandler:
         from ditto_kernel.exceptions import AmbiguousTickerError
 
         request = create_mock_request()
-        matches = [{"source_ticker": "000001.OF", "instrument_id": 1}]
+        matches: list[dict[str, object]] = [
+            {"source_ticker": "000001.OF", "instrument_id": 1}
+        ]
         exc = AmbiguousTickerError("000001", matches)
         response = await data_error_handler(request, exc)
         assert response.status_code == 400

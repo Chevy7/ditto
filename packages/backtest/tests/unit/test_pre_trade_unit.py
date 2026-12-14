@@ -22,6 +22,7 @@ from ditto_portfolio.accounting import (
     CashAccountBuyingPower,
     CashBook,
 )
+from ditto_risk.contracts import PreTradeOrder
 from ditto_risk.errors import RiskConfigurationError
 from ditto_risk.pre_trade import (
     BuyingPowerCheck,
@@ -213,7 +214,7 @@ class TestOrderCheckResult:
             order_id="o-1",
         )
         with pytest.raises(AttributeError):
-            result.decision = Decision.REJECT  # type: ignore[misc]
+            result.decision = Decision.REJECT  # ty: ignore[invalid-assignment]
 
     def test_resize_result(self) -> None:
         result = OrderCheckResult(
@@ -271,7 +272,7 @@ class TestPreTradeContextHelpers:
 
     def test_frozen(self, empty_context: PreTradeContext) -> None:
         with pytest.raises(AttributeError):
-            empty_context.account_view = empty_context.account_view  # type: ignore[misc]
+            empty_context.account_view = empty_context.account_view  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -1055,7 +1056,7 @@ class TestCompositeResize:
 
             def check_order(
                 self,
-                order: Order,
+                order: PreTradeOrder,
                 context: PreTradeContext,
             ) -> OrderCheckResult:
                 return OrderCheckResult(

@@ -42,7 +42,7 @@ class TestStrategyVersion:
             created_at="2026-01-15T10:00:00Z",
         )
         with pytest.raises(FrozenInstanceError):
-            ver.version = 2  # type: ignore[misc]
+            ver.version = 2  # ty: ignore[invalid-assignment]
 
 
 class TestStrategyTemplate:
@@ -105,7 +105,7 @@ class TestStrategyRun:
             end="2025-12-31",
         )
         with pytest.raises(FrozenInstanceError):
-            run.status = "completed"  # type: ignore[misc]
+            run.status = "completed"  # ty: ignore[invalid-assignment]
 
 
 class TestSignalSnapshot:
@@ -136,7 +136,7 @@ class TestSignalSnapshot:
             signals={InstrumentId(10): 0.5},
         )
         with pytest.raises(FrozenInstanceError):
-            snapshot.trade_date = "2026-01-16"  # type: ignore[misc]
+            snapshot.trade_date = "2026-01-16"  # ty: ignore[invalid-assignment]
 
     def test_valid_until_default_none(self) -> None:
         """默认 valid_until 为 None（仅当日有效）。"""
@@ -243,4 +243,4 @@ class TestRebalancePlan:
             run_id="RUN-001",
         )
         with pytest.raises(FrozenInstanceError):
-            plan.executed = True  # type: ignore[misc]
+            plan.executed = True  # ty: ignore[invalid-assignment]

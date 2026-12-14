@@ -97,7 +97,7 @@ def _make_manifest(
         "replay_evidence": replay_evidence,
     }
     values.update(overrides)
-    return RunManifest(**values)  # type: ignore[arg-type]
+    return RunManifest(**values)  # ty: ignore[invalid-argument-type]
 
 
 def _artifact_ref(
@@ -165,7 +165,7 @@ class TestManifestDiff:
             seed_diffs=(),
         )
         with pytest.raises(AttributeError):
-            diff.config_diffs = ()  # type: ignore[misc]
+            diff.config_diffs = ()  # ty: ignore[invalid-assignment]
 
     def test_has_diff_true_when_config_mismatch(self) -> None:
         diff = ManifestDiff(
@@ -373,7 +373,7 @@ class TestNavComparison:
             point_count=10,
         )
         with pytest.raises(AttributeError):
-            comp.correlation = 0.5  # type: ignore[misc]
+            comp.correlation = 0.5  # ty: ignore[invalid-assignment]
 
     def test_identical(self) -> None:
         comp = NavComparison(
@@ -420,7 +420,7 @@ class TestReplayValidationResult:
             input_data_match=True,
         )
         with pytest.raises(AttributeError):
-            result.is_reproducible = False  # type: ignore[misc]
+            result.is_reproducible = False  # ty: ignore[invalid-assignment]
 
     def test_reproducible(self) -> None:
         result = ReplayValidationResult(
@@ -660,7 +660,7 @@ class TestCompareManifests:
         replay_values[field_name] = replay_value
         a = _make_manifest(input_ref_details=(InputRef(**values),))  # type: ignore[arg-type]
         b = _make_manifest(
-            input_ref_details=(InputRef(**replay_values),),  # type: ignore[arg-type]
+            input_ref_details=(InputRef(**replay_values),),  # ty: ignore[invalid-argument-type]
         )
 
         diff = ReplayValidator.compare_manifests(a, b)

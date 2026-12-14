@@ -165,7 +165,7 @@ class TestInitResult:
         )
 
         with pytest.raises(FrozenInstanceError):
-            result.provider = "new_provider"  # type: ignore[misc]
+            result.provider = "new_provider"  # ty: ignore[invalid-assignment]
 
     def test_init_result_with_skipped(self) -> None:
         """InitResult 可以包含 skipped 字段."""

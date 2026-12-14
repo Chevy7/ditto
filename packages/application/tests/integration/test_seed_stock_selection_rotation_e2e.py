@@ -98,7 +98,7 @@ def _make_data_feed(
 
 
 def _make_ctx() -> StepContext:
-    bars = {
+    bars: dict[InstrumentId, Any] = {
         InstrumentId(1): _make_bar(11.0),
         InstrumentId(2): _make_bar(12.0),
         InstrumentId(3): _make_bar(13.0),

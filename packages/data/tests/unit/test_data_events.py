@@ -39,7 +39,7 @@ class TestDataIngested:
             row_count=0,
         )
         with pytest.raises(AttributeError):
-            event.dataset = "changed"  # type: ignore[misc]
+            event.dataset = "changed"  # ty: ignore[invalid-assignment]
 
     def test_inherits_domain_event(self) -> None:
         from ditto_kernel import DomainEvent

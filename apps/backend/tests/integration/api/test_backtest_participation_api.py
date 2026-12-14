@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import date
 from hashlib import sha256
@@ -312,7 +312,7 @@ def _readback_client(
     *,
     lake_market: LakeMarketReader | None = None,
     market: MarketQueryFacade | None = None,
-) -> Iterator[TestClient]:
+) -> Generator[TestClient]:
     facade = BacktestQueryFacade(
         BacktestTradeQueryFacade(artifacts),
         RunReadModel(runs),

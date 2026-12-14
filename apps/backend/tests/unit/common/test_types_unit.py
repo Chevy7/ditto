@@ -48,7 +48,7 @@ def test_ingestion_result_frozen() -> None:
         status="success",
     )
     with pytest.raises(FrozenInstanceError):
-        result.status = "failed"  # type: ignore[misc]
+        result.status = "failed"  # ty: ignore[invalid-assignment]
 
 
 @pytest.mark.unit
@@ -91,4 +91,4 @@ def test_result_counts_frozen() -> None:
     """测试 ResultCounts 不可变。"""
     counts = ResultCounts(success=10, failed=2, skipped=1)
     with pytest.raises(FrozenInstanceError):
-        counts.success = 20  # type: ignore[misc]
+        counts.success = 20  # ty: ignore[invalid-assignment]

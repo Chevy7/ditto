@@ -59,7 +59,7 @@ class TestSpineSpec:
         spec = SpineSpec(
             spine_id="spine.us_stock.default",
             universe_id="universe.us.all",
-            calendar="us_stock",  # type: ignore[reportArgumentType]
+            calendar="us_stock",  # ty: ignore[invalid-argument-type]
         )
 
         with pytest.raises(ResearchDatasetError, match="cn_stock"):

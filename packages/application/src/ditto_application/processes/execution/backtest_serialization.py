@@ -497,10 +497,9 @@ def _require_exact_events[EventT](
 ) -> tuple[EventT, ...]:
     if type(value) is not tuple:
         _invalid_selection_evidence_log()
-    events = cast("tuple[object, ...]", value)
-    if any(type(event) is not event_type for event in events):
+    if any(type(event) is not event_type for event in value):
         _invalid_selection_evidence_log()
-    return cast("tuple[EventT, ...]", events)
+    return cast("tuple[EventT, ...]", value)
 
 
 def _rebuild_selection_evidence_log(

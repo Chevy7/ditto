@@ -165,4 +165,4 @@ class TestAShareSettlementModel:
     def test_frozen(self) -> None:
         model = AShareSettlementModel(trading_calendar=_CALENDAR)
         with pytest.raises(AttributeError):
-            model.trading_calendar = ()  # type: ignore[misc]
+            model.trading_calendar = ()  # ty: ignore[invalid-assignment]

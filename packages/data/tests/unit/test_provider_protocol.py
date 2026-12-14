@@ -30,7 +30,7 @@ class TestBarQuery:
             end="2024-12-31",
         )
         try:
-            query.start = "2023-01-01"  # type: ignore[misc]
+            query.start = "2023-01-01"  # ty: ignore[invalid-assignment]
             msg = "应为 frozen"
             raise AssertionError(msg)
         except AttributeError:
@@ -81,7 +81,7 @@ class TestInstrumentQuery:
         """InstrumentQuery 应为不可变."""
         query = InstrumentQuery(asset_class="etf")
         try:
-            query.asset_class = "stock"  # type: ignore[misc]
+            query.asset_class = "stock"  # ty: ignore[invalid-assignment]
             msg = "应为 frozen"
             raise AssertionError(msg)
         except AttributeError:

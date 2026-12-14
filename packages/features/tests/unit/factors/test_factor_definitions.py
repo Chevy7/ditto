@@ -79,7 +79,7 @@ class TestDetectDependencyCycles:
         with pytest.raises(
             FactorValidationError, match="unsupported expression node"
         ) as exc_info:
-            _measure_expression(expression)  # type: ignore[arg-type]
+            _measure_expression(expression)  # ty: ignore[invalid-argument-type]
 
         assert exc_info.value.details == {
             "reason": "unsupported_expression_node",

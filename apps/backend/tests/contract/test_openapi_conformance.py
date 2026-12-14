@@ -54,7 +54,7 @@ _CONFORMANCE_CHECK_NAMES = frozenset(
 _CONFORMANCE_CHECKS: list[CheckFunction] = [
     cast(CheckFunction, check)
     for check in CHECKS.get_all()
-    if check.__name__ in _CONFORMANCE_CHECK_NAMES
+    if getattr(check, "__name__", None) in _CONFORMANCE_CHECK_NAMES
 ]
 assert len(_CONFORMANCE_CHECKS) == len(_CONFORMANCE_CHECK_NAMES), (
     "Expected all 5 core Schemathesis OpenAPI conformance checks to load"

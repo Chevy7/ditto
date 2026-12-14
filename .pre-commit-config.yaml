@@ -3,7 +3,7 @@
 # 设计原则：
 # - 所有 Python 工具使用 local 模式，通过 uv run --no-sync 调用
 # - 确保 pre-commit、CI、开发环境使用完全相同的工具版本
-# - Pyright 提交时按改动文件本地检查（local-025），全量检查在 CI 阶梯
+# - Astral ty 提交时按改动文件本地检查（local-025/local-180），全量检查在 CI 阶梯
 #
 # 安装: task pre-commit-install
 
@@ -61,23 +61,21 @@ repos:
         require_serial: false
 
       # --------------------------------------------------------
-      # 类型门本地化（local-025）：本地交付模式不推远端，CI-only 的
-      # Pyright 门结构性失效（132 个未推送 commit 期间 91 个类型错误
-      # 无一门拦截）。提交时按改动文件分流 src/tests 两配置；全量检查
-      # 仍在 task type-all（check-backend/CI 阶梯）。
+      # 类型门本地化（local-025 / local-180）：提交时按改动文件分流
+      # src/tests 两套 Astral ty 配置；全量检查仍在 task type-all。
       # --------------------------------------------------------
-      - id: basedpyright-src
-        name: basedpyright (src, changed files)
-        entry: uv run --no-sync basedpyright --warnings
+      - id: ty-src
+        name: ty (src, changed files)
+        entry: uv run --no-sync ty check --error-on-warning --python .venv
         language: system
         types: [python]
         files: ^(?:(?:packages/[^/]+/src|apps/backend/src|tooling/(?:agent_harness|contracts|dev|quality|release)|scripts/architecture)/|scripts/(?:type|test|analyze_slow_tests)\.py$)
         exclude: ^tooling/[^/]+/tests/
         require_serial: true
 
-      - id: basedpyright-tests
-        name: basedpyright (tests, changed files)
-        entry: uv run --no-sync basedpyright --project pyright.tests.json
+      - id: ty-tests
+        name: ty (tests, changed files)
+        entry: uv run --no-sync ty check --config-file ty.tests.toml --error-on-warning --python .venv
         language: system
         types: [python]
         files: ^(packages/[^/]+/tests|apps/backend/tests|tooling/[^/]+/tests|tests)/

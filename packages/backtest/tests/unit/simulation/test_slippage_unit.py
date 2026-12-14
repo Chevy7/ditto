@@ -94,7 +94,7 @@ class TestFixedBpsSlippage:
     def test_frozen(self) -> None:
         model = FixedBpsSlippage(bps=3.0)
         with pytest.raises(AttributeError):
-            model.bps = 10.0  # type: ignore[misc]
+            model.bps = 10.0  # ty: ignore[invalid-assignment]
 
     def test_zero_price(self) -> None:
         model = FixedBpsSlippage(bps=2.0)
@@ -196,4 +196,4 @@ class TestVolumeShareSlippage:
     def test_frozen(self) -> None:
         model = VolumeShareSlippage(base_bps=2.0, impact_factor=0.5)
         with pytest.raises(AttributeError):
-            model.base_bps = 10.0  # type: ignore[misc]
+            model.base_bps = 10.0  # ty: ignore[invalid-assignment]

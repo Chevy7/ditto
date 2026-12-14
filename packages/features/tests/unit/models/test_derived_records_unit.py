@@ -65,7 +65,7 @@ class TestDerivedSpecRecord:
         """Record is frozen."""
         record = self._make_record()
         with pytest.raises(AttributeError):
-            record.derived_id = "other"  # type: ignore[misc]
+            record.derived_id = "other"  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -361,7 +361,7 @@ class TestDerivedCheckpointRecord:
             completed_at=None,
         )
         with pytest.raises(AttributeError):
-            record.status = "DONE"  # type: ignore[misc]
+            record.status = "DONE"  # ty: ignore[invalid-assignment]
 
 
 class TestDerivedDependencyRecord:

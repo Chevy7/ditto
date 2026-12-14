@@ -938,7 +938,7 @@ class TestTushareSourceMacroIndicators:
             }
         )
         mocker.patch.object(
-            source._macro,  # pyright: ignore[reportPrivateUsage]
+            source._macro,
             "fetch_macro_indicators",
             return_value=expected,
         )
@@ -954,7 +954,7 @@ class TestTushareSourceMacroIndicators:
         source = TushareSource(settings=_settings())
         expected = pl.DataFrame({"indicator_code": ["CN_GDP_YOY"]})
         fetch = mocker.patch.object(
-            source._macro,  # pyright: ignore[reportPrivateUsage]
+            source._macro,
             "fetch_indicators",
             return_value=expected,
         )
@@ -992,7 +992,7 @@ class TestTushareSourceDividendRange:
     ) -> None:
         source = TushareSource(settings=_settings())
         fetch = mocker.patch.object(
-            source._fundamental,  # pyright: ignore[reportPrivateUsage]
+            source._fundamental,
             "fetch_dividend",
             side_effect=[
                 pl.DataFrame(
@@ -1034,7 +1034,7 @@ class TestTushareSourceDividendRange:
             }
         )
         fetch = mocker.patch.object(
-            source._fundamental,  # pyright: ignore[reportPrivateUsage]
+            source._fundamental,
             "fetch_dividend",
             side_effect=[SourceRateLimitError("quota", source="tushare"), expected],
         )
@@ -1074,7 +1074,7 @@ class TestTushareSourceDividendRange:
             }
         )
         mocker.patch.object(
-            source._fundamental,  # pyright: ignore[reportPrivateUsage]
+            source._fundamental,
             "fetch_dividend",
             return_value=duplicate,
         )
@@ -1094,7 +1094,7 @@ class TestTushareSourceCorporateActionsRange:
     ) -> None:
         source = TushareSource(settings=_settings())
         fetch = mocker.patch.object(
-            source._fundamental,  # pyright: ignore[reportPrivateUsage]
+            source._fundamental,
             "fetch_corporate_actions",
             side_effect=[
                 pl.DataFrame(
@@ -1136,7 +1136,7 @@ class TestTushareSourceCorporateActionsRange:
             }
         )
         fetch = mocker.patch.object(
-            source._fundamental,  # pyright: ignore[reportPrivateUsage]
+            source._fundamental,
             "fetch_corporate_actions",
             side_effect=[SourceRateLimitError("quota", source="tushare"), expected],
         )
@@ -1188,12 +1188,12 @@ class TestTushareSourceFacadeProperties:
         global_expected = pl.DataFrame({"source_ticker": ["SPX"]})
         industry_expected = pl.DataFrame({"instrument_id": ["000001.SZ"]})
         global_fetch = mocker.patch.object(
-            source._index,  # pyright: ignore[reportPrivateUsage]
+            source._index,
             "fetch_global_daily",
             return_value=global_expected,
         )
         industry_fetch = mocker.patch.object(
-            source._industry,  # pyright: ignore[reportPrivateUsage]
+            source._industry,
             "fetch_sw_industry_concepts",
             return_value=industry_expected,
         )

@@ -117,7 +117,7 @@ class TestTimeSliceFrozen:
             trade_date="2024-06-16",
         )
         with pytest.raises(FrozenInstanceError):
-            ts.time_context = new_tc  # type: ignore[misc]
+            ts.time_context = new_tc  # ty: ignore[invalid-assignment]
 
 
 class TestTimeSliceEquality:

@@ -946,7 +946,7 @@ class TestTrendFilterStage:
         """TrendFilterStage 是 frozen dataclass。"""
         stage = TrendFilterStage(threshold=0.05)
         with pytest.raises(AttributeError):
-            stage.threshold = 0.1  # type: ignore[misc]
+            stage.threshold = 0.1  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -1046,7 +1046,7 @@ class TestFilteringStageBoundary:
             conditions=(FilterCondition(name="t", column="c"),),
         )
         with pytest.raises(AttributeError):
-            stage.conditions = ()  # type: ignore[misc]
+            stage.conditions = ()  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -1181,7 +1181,7 @@ class TestRiskLockFilter:
         """RiskLockFilter 是 frozen dataclass。"""
         stage = RiskLockFilter()
         with pytest.raises(AttributeError):
-            stage.process = lambda *a: pl.DataFrame()  # type: ignore[misc]
+            stage.process = lambda *a: pl.DataFrame()  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------

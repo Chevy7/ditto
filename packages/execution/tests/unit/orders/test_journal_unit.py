@@ -43,7 +43,7 @@ def sample_order(client_order_id: ClientOrderId) -> Order:
 class TestOrder:
     def test_frozen(self, sample_order: Order) -> None:
         with pytest.raises(FrozenInstanceError):
-            sample_order.quantity = 200  # type: ignore[misc]
+            sample_order.quantity = 200  # ty: ignore[invalid-assignment]
 
     def test_market_order_has_no_price(self, client_order_id: ClientOrderId) -> None:
         order = Order(
@@ -77,7 +77,7 @@ class TestOrderEvent:
             fill_quantity=100,
         )
         with pytest.raises(FrozenInstanceError):
-            event.fill_price = 0.0  # type: ignore[misc]
+            event.fill_price = 0.0  # ty: ignore[invalid-assignment]
 
     def test_contains_trigger(self, client_order_id: ClientOrderId) -> None:
         event = OrderEvent(

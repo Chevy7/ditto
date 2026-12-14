@@ -40,7 +40,7 @@ tasks:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - uv run --no-sync python scripts/type.py --all --clean {{.CLI_ARGS}}
+    - uv run --no-sync python scripts/type.py --all {{.CLI_ARGS}}
   arch-smells:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
@@ -116,7 +116,7 @@ tasks:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - uv run --no-sync basedpyright tooling/agent_harness tooling/contracts tooling/dev tooling/quality tooling/release {{.CLI_ARGS}}
+    - uv run --no-sync ty check --error-on-warning --python .venv tooling/agent_harness tooling/contracts tooling/dev tooling/quality tooling/release {{.CLI_ARGS}}
   harness-check:
     cmds:
     - task: python-environment-check

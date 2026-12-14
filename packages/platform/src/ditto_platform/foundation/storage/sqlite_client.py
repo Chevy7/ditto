@@ -200,7 +200,7 @@ class SQLiteClient:
         )
         cursor = self.execute(sql, params)
         row = cursor.fetchone()
-        return cast(dict[str, Any], dict(row)) if row else None
+        return dict(row) if row else None
 
     def fetchall(
         self, sql: str, params: list[Any] | tuple[Any, ...] | None = None
@@ -218,9 +218,7 @@ class SQLiteClient:
         """
         cursor = self.execute(sql, params)
         rows = cursor.fetchall()
-        result: list[dict[str, Any]] = cast(
-            list[dict[str, Any]], [dict(row) for row in rows]
-        )
+        result: list[dict[str, Any]] = [dict(row) for row in rows]
         logger.debug(
             "Query completed",
             event="sql_query_complete",

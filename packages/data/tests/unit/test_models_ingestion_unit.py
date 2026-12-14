@@ -36,7 +36,7 @@ class TestInstrumentIngestParams:
     def test_frozen(self) -> None:
         params = InstrumentIngestParams(start_date="2024-01-01")
         with pytest.raises(AttributeError):
-            params.start_date = "2024-02-01"  # type: ignore[misc]
+            params.start_date = "2024-02-01"  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -83,7 +83,7 @@ class TestIngestionResult:
             status="success",
         )
         with pytest.raises(AttributeError):
-            result.status = "failed"  # type: ignore[misc]
+            result.status = "failed"  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +101,7 @@ class TestResultCounts:
     def test_frozen(self) -> None:
         counts = ResultCounts(success=0, failed=0, skipped=0)
         with pytest.raises(AttributeError):
-            counts.success = 1  # type: ignore[misc]
+            counts.success = 1  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +143,7 @@ class TestBackfillResult:
             results=(),
         )
         with pytest.raises(AttributeError):
-            result.total_dates = 1  # type: ignore[misc]
+            result.total_dates = 1  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +180,7 @@ class TestRetryResult:
             results=(),
         )
         with pytest.raises(AttributeError):
-            result.total_failed = 1  # type: ignore[misc]
+            result.total_failed = 1  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------

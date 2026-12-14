@@ -86,7 +86,7 @@ def test_decision_is_frozen() -> None:
         triggered_at="2024-01-15T10:00:00",
     )
     with pytest.raises(AttributeError):
-        decision.reason = "mutated"  # type: ignore[misc]
+        decision.reason = "mutated"  # ty: ignore[invalid-assignment]
 
 
 def test_decision_level_isinstance_kill_switch_level() -> None:

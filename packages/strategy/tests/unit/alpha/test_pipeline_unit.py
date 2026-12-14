@@ -280,7 +280,7 @@ class TestStrategyInputBundle:
             market_data=sample_market_data,
         )
         with pytest.raises(FrozenInstanceError):
-            bundle.trade_date = "2026-02-01"  # type: ignore[misc]
+            bundle.trade_date = "2026-02-01"  # ty: ignore[invalid-assignment]
 
     def test_frozen_with_empty_parameters(
         self,

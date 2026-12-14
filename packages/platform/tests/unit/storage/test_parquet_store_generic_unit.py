@@ -32,10 +32,10 @@ def test_parquet_store_rejects_removed_domain_specific_kwargs(tmp_path):
     store = ParquetStore(data_root=tmp_path)
 
     with pytest.raises(TypeError):
-        store.read("dataset", instrument_ids=[1])  # type: ignore[call-arg]
+        store.read("dataset", instrument_ids=[1])  # ty: ignore[unknown-argument]
 
     with pytest.raises(TypeError):
-        store.delete("dataset", instrument_ids=[1])  # type: ignore[call-arg]
+        store.delete("dataset", instrument_ids=[1])  # ty: ignore[unknown-argument]
 
 
 def test_delete_combines_filters_and_date_range_as_intersection(tmp_path):

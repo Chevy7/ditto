@@ -209,7 +209,7 @@ class TestEngineResultFrozen:
             period=("2026-01-01", "2026-01-31"),
         )
         with pytest.raises(FrozenInstanceError):
-            result.final_nav = 999.0  # type: ignore[misc]
+            result.final_nav = 999.0  # ty: ignore[invalid-assignment]
 
     def test_frozen_assign_run_id_raises(self) -> None:
         result = EngineResult(
@@ -217,7 +217,7 @@ class TestEngineResultFrozen:
             period=("2026-01-01", "2026-01-31"),
         )
         with pytest.raises(FrozenInstanceError):
-            result.run_id = "other"  # type: ignore[misc]
+            result.run_id = "other"  # ty: ignore[invalid-assignment]
 
     def test_frozen_assign_cancelled_raises(self) -> None:
         result = EngineResult(
@@ -225,7 +225,7 @@ class TestEngineResultFrozen:
             period=("2026-01-01", "2026-01-31"),
         )
         with pytest.raises(FrozenInstanceError):
-            result.cancelled = True  # type: ignore[misc]
+            result.cancelled = True  # ty: ignore[invalid-assignment]
 
     def test_orders_is_tuple(self) -> None:
         """orders 字段必须是 tuple，不可变容器。"""
@@ -829,7 +829,7 @@ class TestEngineResultBuilder:
         )
         assert isinstance(result, EngineResult)
         with pytest.raises(FrozenInstanceError):
-            result.final_nav = 0.0  # type: ignore[misc]
+            result.final_nav = 0.0  # ty: ignore[invalid-assignment]
 
     def test_build_orders_as_tuple(self) -> None:
         builder = EngineResultBuilder()
@@ -984,7 +984,7 @@ class TestAssembleEngineResult:
             )
         )
         with pytest.raises(FrozenInstanceError):
-            result.final_nav = 0.0  # type: ignore[misc]
+            result.final_nav = 0.0  # ty: ignore[invalid-assignment]
 
     def test_accepts_assembly_context_object(self) -> None:
         from ditto_backtest.engine_steps import (

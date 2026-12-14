@@ -274,8 +274,8 @@ class BacktestServiceConfig(BacktestCatalogRequestConfig):
     sample_pool: dict[str, object] | None = None
     requested_start_date: str | None = None
     requested_end_date: str | None = None
-    research_snapshot_id: str | None = field(kw_only=True)  # pyright: ignore[reportGeneralTypeIssues]
-    research_snapshot_manifest_hash: str | None = field(kw_only=True)  # pyright: ignore[reportGeneralTypeIssues]
+    research_snapshot_id: str | None = field(kw_only=True)
+    research_snapshot_manifest_hash: str | None = field(kw_only=True)
 
     def __post_init__(self) -> None:
         """Reject unresolved or non-canonical strategy identity at construction."""

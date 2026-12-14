@@ -147,7 +147,7 @@ class TestEngineOptionsAssembly:
 
         options = EngineOptions()
         with pytest.raises(FrozenInstanceError):
-            options.event_bus = SimpleEventBus()  # type: ignore[misc]
+            options.event_bus = SimpleEventBus()  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------

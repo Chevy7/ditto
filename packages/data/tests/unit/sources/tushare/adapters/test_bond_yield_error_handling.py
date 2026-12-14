@@ -15,7 +15,7 @@ class TestBondYieldErrorHandling:
         """Rows with non-numeric curve_term should be skipped, not defaulted to 0.0."""
         adapter = BondYieldTushareAdapter.__new__(BondYieldTushareAdapter)
 
-        row = {
+        row: dict[str, object] = {
             "curve_term": "--",  # Invalid
             "trade_date": "20240101",
             "yield": 2.5,
@@ -33,7 +33,7 @@ class TestBondYieldErrorHandling:
         """Rows with non-numeric yield should be skipped, not defaulted to 0.0."""
         adapter = BondYieldTushareAdapter.__new__(BondYieldTushareAdapter)
 
-        row = {
+        row: dict[str, object] = {
             "curve_term": 1.0,
             "trade_date": "20240101",
             "yield": "--",  # Invalid
@@ -50,7 +50,7 @@ class TestBondYieldErrorHandling:
         """Valid data should be parsed correctly."""
         adapter = BondYieldTushareAdapter.__new__(BondYieldTushareAdapter)
 
-        row = {
+        row: dict[str, object] = {
             "curve_term": 1.0,
             "trade_date": "20240101",
             "yield": 2.5,
@@ -71,7 +71,7 @@ class TestBondYieldErrorHandling:
         """Rows with None curve_term should be skipped."""
         adapter = BondYieldTushareAdapter.__new__(BondYieldTushareAdapter)
 
-        row = {
+        row: dict[str, object] = {
             "curve_term": None,
             "trade_date": "20240101",
             "yield": 2.5,
@@ -88,7 +88,7 @@ class TestBondYieldErrorHandling:
         """Rows with None yield should be skipped."""
         adapter = BondYieldTushareAdapter.__new__(BondYieldTushareAdapter)
 
-        row = {
+        row: dict[str, object] = {
             "curve_term": 1.0,
             "trade_date": "20240101",
             "yield": None,
@@ -105,7 +105,7 @@ class TestBondYieldErrorHandling:
         """Rows with invalid trade_date should be skipped."""
         adapter = BondYieldTushareAdapter.__new__(BondYieldTushareAdapter)
 
-        row = {
+        row: dict[str, object] = {
             "curve_term": 1.0,
             "trade_date": "invalid",
             "yield": 2.5,
@@ -122,7 +122,7 @@ class TestBondYieldErrorHandling:
         """Rows with curve_term not in mapping should be skipped."""
         adapter = BondYieldTushareAdapter.__new__(BondYieldTushareAdapter)
 
-        row = {
+        row: dict[str, object] = {
             "curve_term": 99.0,  # Not in mapping
             "trade_date": "20240101",
             "yield": 2.5,

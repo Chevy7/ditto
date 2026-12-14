@@ -208,7 +208,7 @@ class TestRegimeStage:
         """RegimeStage 是 frozen dataclass，不可修改属性。"""
         stage = RegimeStage()
         with pytest.raises(AttributeError):
-            stage.method = RegimeMethod.VOLATILITY_THRESHOLD  # type: ignore[misc]
+            stage.method = RegimeMethod.VOLATILITY_THRESHOLD  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------

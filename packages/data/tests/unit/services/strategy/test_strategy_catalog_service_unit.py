@@ -71,7 +71,7 @@ class TestStrategySpecRecord:
         """frozen=True 不可变."""
         record = _make_spec()
         with pytest.raises(FrozenInstanceError):
-            record.name = "changed"  # type: ignore[misc]
+            record.name = "changed"  # ty: ignore[invalid-assignment]
 
 
 # ── Service Tests ────────────────────────────────────────────────────────────

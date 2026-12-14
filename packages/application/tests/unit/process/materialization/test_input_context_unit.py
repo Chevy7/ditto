@@ -43,7 +43,7 @@ def _make_spec(**overrides: object) -> DerivedSpec:
         "expression": "close",
     }
     defaults.update(overrides)
-    return DerivedSpec(**defaults)  # type: ignore[arg-type]
+    return DerivedSpec(**defaults)  # ty: ignore[invalid-argument-type]
 
 
 def _make_request(**overrides: object) -> DerivedMaterializationRequest:
@@ -57,7 +57,7 @@ def _make_request(**overrides: object) -> DerivedMaterializationRequest:
         "source_snapshot_id": None,
     }
     defaults.update(overrides)
-    return DerivedMaterializationRequest(**defaults)  # type: ignore[arg-type]
+    return DerivedMaterializationRequest(**defaults)  # ty: ignore[invalid-argument-type]
 
 
 def _make_plan(**overrides: object) -> DerivedExecutionPlan:
@@ -114,7 +114,7 @@ class TestInputContext:
         assert dataclasses.is_dataclass(type(ctx))
         # Frozen dataclasses raise AttributeError on assignment
         with pytest.raises(AttributeError):
-            ctx.spec = _make_spec()  # type: ignore[misc]
+            ctx.spec = _make_spec()  # ty: ignore[invalid-assignment]
 
     def test_stores_all_fields(self) -> None:
         """InputContext should store spec, request, plan, and dependencies."""

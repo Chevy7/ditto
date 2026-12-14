@@ -44,7 +44,7 @@ class TestNormalizeDate:
     def test_normalize_date_with_unsupported_type(self) -> None:
         """Test normalize_date raises TypeError for unsupported type."""
         with pytest.raises(TypeError, match="Unsupported date type"):
-            normalize_date(20240115)  # type: ignore[arg-type]
+            normalize_date(20240115)  # ty: ignore[invalid-argument-type]
 
     def test_normalize_date_with_datetime_midnight(self) -> None:
         """Test normalize_date with datetime at midnight."""

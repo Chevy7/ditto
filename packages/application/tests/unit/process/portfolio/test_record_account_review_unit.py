@@ -171,7 +171,7 @@ def _request(**overrides: object) -> RecordAccountPeriodReviewRequest:
         "evidence_ids": ("paper-history:sha256:" + "a" * 64,),
         "session_id": "cmp-live-paper-main-session",
     }
-    return RecordAccountPeriodReviewRequest(**{**baseline, **overrides})  # type: ignore[arg-type]
+    return RecordAccountPeriodReviewRequest(**{**baseline, **overrides})  # ty: ignore[invalid-argument-type]
 
 
 def _process(

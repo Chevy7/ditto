@@ -399,7 +399,7 @@ class ParameterDefinition:
                 aligned = (cast(int, numeric) - cast(int, origin)) % int(self.step) == 0
             else:
                 aligned = _is_decimal_step_aligned(
-                    cast(float, numeric),
+                    numeric,
                     origin=origin,
                     step=self.step,
                 )

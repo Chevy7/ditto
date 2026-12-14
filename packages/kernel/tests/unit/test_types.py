@@ -72,19 +72,19 @@ class TestInstrumentIngestParamsFrozen:
         """frozen dataclass 不可变."""
         params = InstrumentIngestParams(instrument_id=1)
         with pytest.raises(AttributeError):
-            params.instrument_id = 2  # type: ignore[misc]
+            params.instrument_id = 2  # ty: ignore[invalid-assignment]
 
     def test_frozen_ticker(self) -> None:
         """ticker 字段也不可变."""
         params = InstrumentIngestParams(ticker="000001")
         with pytest.raises(AttributeError):
-            params.ticker = "changed"  # type: ignore[misc]
+            params.ticker = "changed"  # ty: ignore[invalid-assignment]
 
     def test_frozen_start_date(self) -> None:
         """start_date 字段也不可变."""
         params = InstrumentIngestParams()
         with pytest.raises(AttributeError):
-            params.start_date = "2025-01-01"  # type: ignore[misc]
+            params.start_date = "2025-01-01"  # ty: ignore[invalid-assignment]
 
 
 class TestInstrumentIngestParamsEquality:

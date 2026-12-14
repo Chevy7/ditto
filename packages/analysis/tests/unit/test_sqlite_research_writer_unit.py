@@ -83,7 +83,7 @@ def _make_dataset_snapshot_record(**overrides: object) -> ResearchDatasetSnapsho
         "created_at": "2026-03-14T12:00:00+08:00",
     }
     defaults.update(overrides)
-    return ResearchDatasetSnapshotRecord(**defaults)  # type: ignore[arg-type]
+    return ResearchDatasetSnapshotRecord(**defaults)  # ty: ignore[invalid-argument-type]
 
 
 @pytest.fixture

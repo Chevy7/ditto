@@ -34,7 +34,7 @@ import sys
 import tempfile
 import tomllib
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -253,7 +253,7 @@ def _resolve_stage_parent(project_root: Path) -> Path | None:
 def _workspace_stage(
     project_root: Path,
     config_path: Path,
-) -> Iterator[tuple[Path, dict[str, Any]]]:
+) -> Generator[tuple[Path, dict[str, Any]]]:
     raw_config = config_path.read_text(encoding="utf-8")
     parsed = tomllib.loads(raw_config)
     raw_roots = parsed.get("source_roots", ["."])

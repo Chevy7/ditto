@@ -65,7 +65,7 @@ class TestDrawdownStateSnapshot:
         snap = DrawdownStateSnapshot(peak_nav=100.0)
         mutated = False
         try:
-            snap.peak_nav = 200.0  # type: ignore[misc]
+            snap.peak_nav = 200.0  # ty: ignore[invalid-assignment]
         except AttributeError:
             mutated = True
         assert mutated, "frozen dataclass 不允许属性赋值"

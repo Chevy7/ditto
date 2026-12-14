@@ -248,9 +248,9 @@ def test_diagnostics_projection_is_deeply_immutable_and_defensively_copied() -> 
     assert _obj(projection.values["factor_contribution"])["momentum"] == 0.3
     assert _obj(_obj(projection.values["exposure"])["industry"])["bank"] == 0.2
     with pytest.raises(TypeError):
-        projection.values["new"] = 1.0  # type: ignore[index]
+        projection.values["new"] = 1.0  # ty: ignore[invalid-assignment]
     with pytest.raises(TypeError):
-        projection.values["exposure"]["industry"]["bank"] = 1.0  # type: ignore[index]
+        projection.values["exposure"]["industry"]["bank"] = 1.0  # ty: ignore[not-subscriptable]
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +296,7 @@ class TestEvaluationConfig:
         """EvaluationConfig is frozen (immutable)."""
         config = EvaluationConfig()
         with pytest.raises(AttributeError):
-            config.holding_period = 99  # type: ignore[misc]
+            config.holding_period = 99  # ty: ignore[invalid-assignment]
 
     def test_all_flags_off_by_default(self) -> None:
         """All optional analysis flags are off by default."""

@@ -132,10 +132,10 @@ jobs:
           test -f /opt/homebrew/opt/libomp/lib/libomp.dylib
       - name: Native wheel behavior
         run: task platform-native-test
-      # macOS-15 标准 runner 为 3 vCPU；Batch 0A 起 backend type-all 并发双跑 basedpyright
-      # 且 test-fast 启动多 worker，与 Vitest (5s 严格超时) 并行会造成严重 CPU 争用导致交互测试超时
-      # （实证 8/8 连续失败且墙钟膨胀至 20–24 分钟）。按 testing.md 资源隔离约定改为顺序执行：
-      # 先跑更快的 Web 门禁，再独占 CPU 跑后端门禁，兼顾零争用与更短总耗时。
+      # macOS-15 标准 runner 为 3 vCPU；backend test-fast 启动多 worker，与 Vitest
+      # (5s 严格超时) 并行会造成严重 CPU 争用导致交互测试超时（实证 8/8 连续失败且墙钟
+      # 膨胀至 20–24 分钟）。按 testing.md 资源隔离约定改为顺序执行：先跑更快的 Web 门禁，
+      # 再独占 CPU 跑后端门禁，兼顾零争用与更短总耗时。
       - name: macOS Web gate
         if: ${{ (needs.repository-policy.outputs.full == 'true' || github.event_name == 'push') }}
         run: task check-web

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from typing import Any
 
 _SCRIPT = (
     Path(__file__).resolve().parents[5]
@@ -13,7 +14,7 @@ _SCRIPT = (
 )
 
 
-def _load_module() -> object:
+def _load_module() -> Any:
     spec = spec_from_file_location("check_architecture_smells", _SCRIPT)
     if spec is None or spec.loader is None:
         msg = f"Cannot load {_SCRIPT}"
@@ -32,7 +33,7 @@ def _write_init(path: Path, body: str) -> None:
 
 
 def test_flags_init_without_dunder_all(tmp_path: Path) -> None:
-    check = _MODULE.check_missing_dunder_all  # type: ignore[attr-defined]
+    check = _MODULE.check_missing_dunder_all
     _write_init(
         tmp_path / "packages" / "demo" / "src" / "demo_pkg" / "__init__.py",
         '"""Demo package without explicit surface."""\n',
@@ -44,7 +45,7 @@ def test_flags_init_without_dunder_all(tmp_path: Path) -> None:
 
 
 def test_accepts_init_with_assign_dunder_all(tmp_path: Path) -> None:
-    check = _MODULE.check_missing_dunder_all  # type: ignore[attr-defined]
+    check = _MODULE.check_missing_dunder_all
     _write_init(
         tmp_path / "packages" / "demo" / "src" / "demo_pkg" / "__init__.py",
         '"""Demo."""\n\n__all__ = ["Thing"]\n',
@@ -54,7 +55,7 @@ def test_accepts_init_with_assign_dunder_all(tmp_path: Path) -> None:
 
 
 def test_accepts_init_with_annotated_dunder_all(tmp_path: Path) -> None:
-    check = _MODULE.check_missing_dunder_all  # type: ignore[attr-defined]
+    check = _MODULE.check_missing_dunder_all
     _write_init(
         tmp_path / "packages" / "demo" / "src" / "demo_pkg" / "__init__.py",
         '"""Demo."""\n\n__all__: list[str] = []\n',
@@ -64,7 +65,7 @@ def test_accepts_init_with_annotated_dunder_all(tmp_path: Path) -> None:
 
 
 def test_flags_apps_backend_init_without_dunder_all(tmp_path: Path) -> None:
-    check = _MODULE.check_missing_dunder_all  # type: ignore[attr-defined]
+    check = _MODULE.check_missing_dunder_all
     _write_init(
         tmp_path / "apps" / "backend" / "src" / "ditto_apps" / "__init__.py",
         '"""Apps package without explicit surface."""\n',
@@ -77,6 +78,6 @@ def test_flags_apps_backend_init_without_dunder_all(tmp_path: Path) -> None:
 
 def test_real_repo_has_full_dunder_all_coverage() -> None:
     """Baseline guard: every src ``__init__.py`` declares ``__all__``."""
-    check = _MODULE.check_missing_dunder_all  # type: ignore[attr-defined]
+    check = _MODULE.check_missing_dunder_all
 
     assert check() == []

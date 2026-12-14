@@ -5,7 +5,7 @@
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：无（总纲规格）
-- 子票：[local-179](local-179.md)（Phase 0 工程底座止血/双层 CI 与发布活雷清零/双栈护栏闭环） · [local-174](local-174.md)（Phase 1A 数据层 v2 地基 + UI 壳层重置/Graphite G/System v2/`local-129` + 退役幽灵 Turbo 与原型车道） · [local-175](local-175.md)（Phase 1B PIT 财务 TTM/旧层清理/因子 P0 + Today v2/宏观板/行业热力 + `conftest`/PIT 并行/架构门收口） · [local-176](local-176.md)（Phase 2 秒级内存因子/双速回测/瘦身防过拟合 + 因子 IDE/2D 热图/12-03 对比 + 回测 E2E 下沉/双速 Oracle/全量契约） · [local-177](local-177.md)（Phase 3 策略 5 积木/单账本/四腿 Alpha + 5 积木 Studio/信号否决/复盘驾驶舱/全站终审 + 账本属性测试/`uv_build`/4–6 均衡分片） · [local-178](local-178.md)（Phase 4 按需盘中分钟缓存 + K 线分钟下钻） · [local-180](local-180.md)（Phase 5 2026 原生极速工具链 `tsgo`/`ty`/`tach` 与多架构容器跃迁）
+- 子票：[local-179](local-179.md)（Phase 0 工程底座止血/双层 CI 与发布活雷清零/双栈护栏闭环） · [local-174](local-174.md)（Phase 1A 数据层 v2 地基 + UI 壳层重置/Graphite G/System v2/`local-129` + 退役幽灵 Turbo 与原型车道） · [local-175](local-175.md)（Phase 1B PIT 财务 TTM/旧层清理/因子 P0 + Today v2/宏观板/行业热力 + `conftest`/PIT 并行/架构门收口） · [local-176](local-176.md)（Phase 2 秒级内存因子/双速回测/瘦身防过拟合 + 因子 IDE/2D 热图/12-03 对比 + 回测 E2E 下沉/双速 Oracle/全量契约） · [local-177](local-177.md)（Phase 3 策略 5 积木/单账本/四腿 Alpha + 5 积木 Studio/信号否决/复盘驾驶舱/全站终审 + 账本属性测试/`uv_build`/4–6 均衡分片） · [local-178](local-178.md)（Phase 4 按需盘中分钟缓存 + K 线分钟下钻） · [local-180](local-180.md)（Phase 5 2026 原生极速静态工具链 `tsgo`/`ty`/`tach` 与平台收口；`linux/arm64` 2026-12-14 裁定延后）
 - 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [ADR 0010](../../../adr/0010-polyglot-monorepo.md) · [ADR 0011](../../../adr/0011-ci-verification-scope.md) · [ADR 0015](../../../adr/0015-main-push-evidence-verification.md) · [ADR 0020](../../../adr/0020-point-in-time-by-business-time-only.md) · [local-058](local-058.md)（已合流） · [local-129](local-129.md) · [local-138](local-138.md) · [local-152](local-152.md) · [local-154](local-154.md) · [local-161](local-161.md) · [local-162](local-162.md)
 - Blocked by：无
 - 创建：2026-12-10 · 更新：2026-12-11
@@ -253,7 +253,7 @@ flowchart LR
     P2 --> P3["local-177 · Phase 3\n后端: 5积木策略/3态Paper/单账本/四腿Alpha\n前端: 选股转策略/5积木Studio/信号否决/三账户/复盘驾驶舱/终审\n工程: 账本属性测/精炼8-12条E2E+WebKit/uv_build/4-6均衡分片"]
     P1A --> P4["local-178 · Phase 4\n后端: 按需自选/持仓 15m/60m 分钟缓存\n前端: 标的与复盘图 周/日/60m/15m 下钻"]
     P3 --> P4
-    P3 --> P5["local-180 · Phase 5\n原生极速工具链: TypeScript 7.0(tsgo)/Astral ty 1.0影子切换\n+ Tach(Rust)模块边界瘦身/容器linux/arm64多架构"]
+    P3 --> P5["local-180 · Phase 5\n原生极速工具链: TypeScript 7.0(tsgo)/Astral ty 1.4\n+ Tach(Rust)模块边界瘦身/平台收口(linux/arm64延后)"]
     P0 -. "可提前并行影子评测" .-> P5
 ```
 

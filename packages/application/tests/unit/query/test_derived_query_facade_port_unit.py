@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Any
 
 import polars as pl
 import pytest
@@ -125,16 +126,15 @@ class TestDerivedQueryFacade:
 
     def test_compare_request_rejects_research_dataset_arguments(self) -> None:
         """Compare requests should not accept research dataset semantics."""
+        payload: dict[str, Any] = {
+            "derived_ids": ("factor.momentum_20d",),
+            "instrument_ids": (1,),
+            "start": date(2026, 3, 1),
+            "end": date(2026, 3, 13),
+            "dataset_snapshot_id": "snapshot-001",
+        }
         with pytest.raises(TypeError) as exc_info:
-            SourceCompareRequest(
-                **{
-                    "derived_ids": ("factor.momentum_20d",),
-                    "instrument_ids": (1,),
-                    "start": date(2026, 3, 1),
-                    "end": date(2026, 3, 13),
-                    "dataset_snapshot_id": "snapshot-001",
-                }
-            )
+            SourceCompareRequest(**payload)
         assert "dataset_snapshot_id" in str(exc_info.value)
 
 

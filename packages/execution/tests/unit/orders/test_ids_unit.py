@@ -25,7 +25,7 @@ class TestClientOrderId:
     def test_frozen_immutability(self) -> None:
         id_ = ClientOrderId.generate()
         with pytest.raises(FrozenInstanceError):
-            id_.value = "hacked"  # type: ignore[misc]
+            id_.value = "hacked"  # ty: ignore[invalid-assignment]
 
     def test_from_known_value(self) -> None:
         id_ = ClientOrderId(value="test-123")
@@ -42,7 +42,7 @@ class TestBrokerOrderId:
     def test_frozen_immutability(self) -> None:
         id_ = BrokerOrderId(value="broker-abc")
         with pytest.raises(FrozenInstanceError):
-            id_.value = "hacked"  # type: ignore[misc]
+            id_.value = "hacked"  # ty: ignore[invalid-assignment]
 
     def test_equality(self) -> None:
         a = BrokerOrderId(value="same")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
-from typing import get_type_hints
+from typing import Any, cast, get_type_hints
 from unittest.mock import MagicMock
 
 import polars as pl
@@ -160,7 +160,7 @@ class TestFactorAwareBundleBuilder:
             2: [20.0] * 20 + [25.0],
             3: [1.0] + [30.0] * 19,
         }
-        observations = [
+        observations: list[dict[str, object]] = [
             {
                 "instrument_id": iid,
                 "trade_date": (start + timedelta(days=offset)).isoformat(),
@@ -382,7 +382,7 @@ class TestFactorAwareBundleBuilder:
                 trade_date="2026-04-10",
             ),
             is_rebalance_day=True,
-            bars=slice_.bars,
+            bars=cast(Any, slice_.bars),
             slice_=slice_,
         )
 

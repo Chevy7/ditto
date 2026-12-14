@@ -120,7 +120,7 @@ class TestMetricsDelta:
             total_trades=5,
         )
         with pytest.raises(AttributeError):
-            delta.annualized_return = 2.0  # type: ignore[misc]
+            delta.annualized_return = 2.0  # ty: ignore[invalid-assignment]
 
     def test_default_construction(self) -> None:
         delta = MetricsDelta(
@@ -164,7 +164,7 @@ class TestStrategyComparisonReport:
             degraded=(),
         )
         with pytest.raises(AttributeError):
-            report.baseline_run_id = "run-x"  # type: ignore[misc]
+            report.baseline_run_id = "run-x"  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------

@@ -176,7 +176,7 @@ class TestRegimeAwareAllocationStage:
         """frozen dataclass."""
         stage = RegimeAwareAllocationStage()
         with pytest.raises(AttributeError):
-            stage.bear_cutoff = 30.0  # type: ignore[misc]
+            stage.bear_cutoff = 30.0  # ty: ignore[invalid-assignment]
 
     def test_mixed_regime_labels(self, empty_context: StrategyContext) -> None:
         """混合 regime label → 分别处理."""

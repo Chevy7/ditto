@@ -358,4 +358,4 @@ class TestRegimeScoringStepFrozen:
         """frozen dataclass 不可修改属性."""
         step = RegimeScoringStep(config=bull_config)
         with pytest.raises(AttributeError):
-            step.config = RegimeConfig(indicators=())  # type: ignore[misc]
+            step.config = RegimeConfig(indicators=())  # ty: ignore[invalid-assignment]

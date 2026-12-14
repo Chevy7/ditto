@@ -60,8 +60,9 @@ def shutdown() -> None:
             otel_trace.get_tracer_provider(),
             otel_metrics.get_meter_provider(),
         ]:
-            if hasattr(provider, "shutdown"):
-                provider.shutdown()
+            shutdown_fn = getattr(provider, "shutdown", None)
+            if callable(shutdown_fn):
+                shutdown_fn()
     except Exception as e:
         logger.debug(
             "Graceful shutdown completed with warnings",

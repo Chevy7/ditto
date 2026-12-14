@@ -240,7 +240,7 @@ class TestDiffContextFrozen:
     def test_immutable(self) -> None:
         ctx = _ctx()
         with pytest.raises(AttributeError):
-            ctx.default_lot_size = 200  # type: ignore[misc]
+            ctx.default_lot_size = 200  # ty: ignore[invalid-assignment]
 
     def test_is_frozen_dataclass(self) -> None:
         import dataclasses

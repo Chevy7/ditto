@@ -12,11 +12,12 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
+from typing import TypedDict
 
 if sys.platform == "win32":
     import msvcrt
@@ -39,8 +40,23 @@ _PROTECTED_RESOURCE_ORDER = (
     "lockfile",
     "migration",
 )
+
+
+class _GeneratorPathEntry(TypedDict):
+    name: str
+    paths: frozenset[str]
+    prefixes: tuple[str, ...]
+
+
+class _GeneratorCommandEntry(TypedDict):
+    markers: frozenset[str]
+    requires_write_flag: bool
+    help_flag_is_readonly: bool
+    targets: tuple[str, ...]
+
+
 _LOCKFILES = frozenset({"bun.lock", "uv.lock"})
-_GENERATOR_PATH_REGISTRY = (
+_GENERATOR_PATH_REGISTRY: tuple[_GeneratorPathEntry, ...] = (
     {
         "name": "api-contract",
         "paths": frozenset({".redocly.yaml"}),
@@ -70,7 +86,7 @@ _GENERATOR_PATH_REGISTRY = (
         ),
     },
 )
-_GENERATOR_COMMAND_REGISTRY = (
+_GENERATOR_COMMAND_REGISTRY: tuple[_GeneratorCommandEntry, ...] = (
     {
         "markers": frozenset(
             {
@@ -375,7 +391,7 @@ def _atomic_write(path: Path, value: dict[str, object]) -> None:
 
 
 @contextmanager
-def _shared_guard(paths: GitLeasePaths) -> Iterator[None]:
+def _shared_guard(paths: GitLeasePaths) -> Generator[None]:
     """Lock lease metadata with an OS-owned lock, released even after a crash."""
     paths.guard_path.parent.mkdir(parents=True, exist_ok=True)
     if paths.guard_path.is_dir():

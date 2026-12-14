@@ -481,7 +481,7 @@ class TestFrozenDataclasses:
         """StrategyRunServiceConfig 是 frozen 的。"""
         config = StrategyRunServiceConfig(strategy_id="test")
         with pytest.raises(FrozenInstanceError):
-            config.strategy_id = "changed"  # type: ignore[misc]
+            config.strategy_id = "changed"  # ty: ignore[invalid-assignment]
 
     def test_frozen_result(self) -> None:
         """StrategyRunResult 是 frozen 的。"""
@@ -493,7 +493,7 @@ class TestFrozenDataclasses:
             mode=StrategyRunMode.RESEARCH,
         )
         with pytest.raises(FrozenInstanceError):
-            result.run_id = "changed"  # type: ignore[misc]
+            result.run_id = "changed"  # ty: ignore[invalid-assignment]
 
 
 class TestEnumAndProperty:

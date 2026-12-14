@@ -44,8 +44,8 @@ def _session(**changes: object) -> PaperSession:
         trade_date=cast(str, values["trade_date"]),
         status=cast(PaperSessionStatus, values["status"]),
         revision=cast(int, values["revision"]),
-        created_at=cast(datetime, values["created_at"]),
-        updated_at=cast(datetime, values["updated_at"]),
+        created_at=values["created_at"],
+        updated_at=values["updated_at"],
     )
 
 

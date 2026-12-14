@@ -28,7 +28,7 @@ class TestDomainEvent:
             payload={},
         )
         with pytest.raises(AttributeError):
-            event.event_type = "changed"  # type: ignore[misc]
+            event.event_type = "changed"  # ty: ignore[invalid-assignment]
 
     def test_default_payload(self) -> None:
         """payload 默认为空 dict."""

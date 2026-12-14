@@ -211,7 +211,7 @@ class TestRuleRefFrozen:
             fee_schedule_effective_to="",
         )
         with pytest.raises(AttributeError):
-            ref.instrument_id = InstrumentId(2)  # type: ignore[misc]
+            ref.instrument_id = InstrumentId(2)  # ty: ignore[invalid-assignment]
 
     def test_equality(self) -> None:
         r1 = RuleRef(
@@ -239,7 +239,7 @@ class TestRunManifestFrozen:
     def test_frozen(self) -> None:
         manifest = _make_manifest()
         with pytest.raises(AttributeError):
-            manifest.run_id = "run-002"  # type: ignore[misc]
+            manifest.run_id = "run-002"  # ty: ignore[invalid-assignment]
 
     def test_defaults(self) -> None:
         manifest = RunManifest(
@@ -390,7 +390,7 @@ class TestRunManifestInputEvidence:
         )
 
         with pytest.raises(AttributeError):
-            evidence.input_instruments = {InstrumentId(1)}  # type: ignore[misc]
+            evidence.input_instruments = {InstrumentId(1)}  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -727,7 +727,7 @@ class TestInputRef:
             source="parquet://data/bars/1",
         )
         with pytest.raises(AttributeError):
-            ref.data_hash = "changed"  # type: ignore[misc]
+            ref.data_hash = "changed"  # ty: ignore[invalid-assignment]
 
     def test_all_fields(self) -> None:
         """所有字段正确赋值."""

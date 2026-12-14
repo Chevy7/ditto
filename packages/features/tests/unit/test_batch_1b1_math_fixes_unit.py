@@ -396,7 +396,7 @@ class TestBatch1B1All13MathFixes:
         factor_df = pl.DataFrame(
             factor_rows, schema=["trade_date", "instrument_id", "value"], orient="row"
         )
-        evaluator = FactorEvaluator(forward_return_provider=_StubFR())  # type: ignore[arg-type]
+        evaluator = FactorEvaluator(forward_return_provider=_StubFR())  # ty: ignore[invalid-argument-type]
         report = evaluator.evaluate(
             factor_df,
             EvaluationConfig(

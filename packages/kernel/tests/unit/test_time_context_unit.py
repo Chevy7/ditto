@@ -44,7 +44,7 @@ class TestTimeContextFrozen:
             trade_date="2024-01-01",
         )
         with pytest.raises(FrozenInstanceError):
-            tc.trade_date = "2024-12-31"  # type: ignore[misc]
+            tc.trade_date = "2024-12-31"  # ty: ignore[invalid-assignment]
 
     def test_frozen_prevents_decision_time_assignment(self) -> None:
         """frozen dataclass 不允许修改 decision_time."""
@@ -54,7 +54,7 @@ class TestTimeContextFrozen:
             trade_date="2024-01-01",
         )
         with pytest.raises(FrozenInstanceError):
-            tc.decision_time = datetime(2025, 1, 1)  # type: ignore[misc]
+            tc.decision_time = datetime(2025, 1, 1)  # ty: ignore[invalid-assignment]
 
 
 class TestPitCutoff:

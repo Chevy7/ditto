@@ -69,7 +69,7 @@ class TestFinancialQuery:
         from ditto_apps.models.fundamental import FinancialQuery
 
         with pytest.raises(ValidationError) as exc_info:
-            FinancialQuery(as_of_date=date(2024, 1, 1))  # type: ignore[call-arg]
+            FinancialQuery(as_of_date=date(2024, 1, 1))  # ty: ignore[missing-argument]
         assert "instrument_id" in str(exc_info.value)
 
     def test_as_of_date_required(self) -> None:
@@ -77,7 +77,7 @@ class TestFinancialQuery:
         from ditto_apps.models.fundamental import FinancialQuery
 
         with pytest.raises(ValidationError) as exc_info:
-            FinancialQuery(instrument_id="1")  # type: ignore[call-arg]
+            FinancialQuery(instrument_id="1")  # ty: ignore[invalid-argument-type, missing-argument]
         assert "as_of_date" in str(exc_info.value)
 
 
@@ -190,7 +190,7 @@ class TestDividendQuery:
         from ditto_apps.models.fundamental import DividendQuery
 
         with pytest.raises(ValidationError) as exc_info:
-            DividendQuery(as_of_date=date(2024, 1, 1))  # type: ignore[call-arg]
+            DividendQuery(as_of_date=date(2024, 1, 1))  # ty: ignore[missing-argument]
         assert "instrument_id" in str(exc_info.value)
 
 
@@ -322,7 +322,7 @@ class TestCorporateActionsQuery:
         from ditto_apps.models.fundamental import CorporateActionsQuery
 
         with pytest.raises(ValidationError) as exc_info:
-            CorporateActionsQuery(  # type: ignore[call-arg]
+            CorporateActionsQuery(  # ty: ignore[missing-argument]
                 start_date=date(2024, 1, 1),
                 end_date=date(2024, 3, 31),
             )

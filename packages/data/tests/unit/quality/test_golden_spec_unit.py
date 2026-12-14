@@ -34,7 +34,7 @@ class TestGoldenDatasetSpecValidation:
     def test_tickers_rejects_int_scalar(self) -> None:
         """拒绝整数标量."""
         with pytest.raises(ValidationError) as exc_info:
-            GoldenDatasetSpec(tickers=600519)  # type: ignore[arg-type]
+            GoldenDatasetSpec(tickers=600519)  # ty: ignore[invalid-argument-type]
 
         error_msg = str(exc_info.value).lower()
         assert "tickers" in error_msg
@@ -56,7 +56,7 @@ class TestGoldenDatasetSpecValidation:
 
     def test_tickers_none_allowed(self) -> None:
         """允许 None 值."""
-        spec = GoldenDatasetSpec(tickers=None)  # type: ignore[arg-type]
+        spec = GoldenDatasetSpec(tickers=None)  # ty: ignore[invalid-argument-type]
 
         assert spec.tickers == []
 

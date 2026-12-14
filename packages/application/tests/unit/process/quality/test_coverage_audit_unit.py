@@ -181,8 +181,8 @@ def _service(
     market = _MarketStub(asset_class=asset_class)
     metadata = _MetadataStub(_days(), asset_class)
     service = PriceCoverageAuditService(
-        market=market,  # type: ignore[arg-type]
-        metadata=metadata,  # type: ignore[arg-type]
+        market=market,  # ty: ignore[invalid-argument-type]
+        metadata=metadata,  # ty: ignore[invalid-argument-type]
     )
     return service, market, metadata.instrument
 
@@ -231,8 +231,8 @@ class TestPriceCoverageAuditService:
         market = _PreEraMarket()
         metadata = _MetadataStub(_days(), "stock")
         service = PriceCoverageAuditService(
-            market=market,  # type: ignore[arg-type]
-            metadata=metadata,  # type: ignore[arg-type]
+            market=market,  # ty: ignore[invalid-argument-type]
+            metadata=metadata,  # ty: ignore[invalid-argument-type]
         )
         report = service.run(
             PriceCoverageAuditRequest("2024-01-01", "2024-01-05", "stock")
@@ -297,8 +297,8 @@ class TestPriceCoverageAuditService:
         market = _LeadingHoleMarket()
         metadata = _MetadataStub(_days(), "stock")
         service = PriceCoverageAuditService(
-            market=market,  # type: ignore[arg-type]
-            metadata=metadata,  # type: ignore[arg-type]
+            market=market,  # ty: ignore[invalid-argument-type]
+            metadata=metadata,  # ty: ignore[invalid-argument-type]
         )
         report = service.run(
             PriceCoverageAuditRequest("2024-01-01", "2024-01-05", "stock")
@@ -320,8 +320,8 @@ class TestPriceCoverageAuditService:
         market = _SchemalessAllMarket()
         metadata = _MetadataStub(_days(), "stock")
         service = PriceCoverageAuditService(
-            market=market,  # type: ignore[arg-type]
-            metadata=metadata,  # type: ignore[arg-type]
+            market=market,  # ty: ignore[invalid-argument-type]
+            metadata=metadata,  # ty: ignore[invalid-argument-type]
         )
         report = service.run(
             PriceCoverageAuditRequest("2024-01-01", "2024-01-05", "stock")
@@ -383,9 +383,9 @@ class TestCapitalDatasetAudit:
         metadata = _MetadataStub(_days(), "stock")
         capital = _CapitalStub()
         service = PriceCoverageAuditService(
-            market=market,  # type: ignore[arg-type]
-            metadata=metadata,  # type: ignore[arg-type]
-            capital=capital,  # type: ignore[arg-type]
+            market=market,  # ty: ignore[invalid-argument-type]
+            metadata=metadata,  # ty: ignore[invalid-argument-type]
+            capital=capital,  # ty: ignore[invalid-argument-type]
         )
 
         report = service.run(
@@ -416,8 +416,8 @@ class TestCapitalDatasetAudit:
         market = _MarketStub(asset_class="etf")
         metadata = _MetadataStub(_days(), "etf")
         service = PriceCoverageAuditService(
-            market=market,  # type: ignore[arg-type]
-            metadata=metadata,  # type: ignore[arg-type]
+            market=market,  # ty: ignore[invalid-argument-type]
+            metadata=metadata,  # ty: ignore[invalid-argument-type]
         )
 
         report = service.run(
@@ -452,8 +452,8 @@ class TestCapitalDatasetAudit:
         market = _MarketStub(asset_class="stock")
         metadata = _MetadataStub(_days(), "stock")
         service = PriceCoverageAuditService(
-            market=market,  # type: ignore[arg-type]
-            metadata=metadata,  # type: ignore[arg-type]
+            market=market,  # ty: ignore[invalid-argument-type]
+            metadata=metadata,  # ty: ignore[invalid-argument-type]
         )
         report = service.run(
             PriceCoverageAuditRequest("2024-01-01", "2024-01-05", "stock")

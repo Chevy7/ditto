@@ -30,11 +30,11 @@ from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactWriter,
 )
 
-_INTERVALS = [
+_INTERVALS: list[dict[str, object]] = [
     {"instrument_id": 2000001, "effective_from": "2014-01-01", "effective_to": None},
     {"instrument_id": 2000002, "effective_from": "2014-10-20", "effective_to": None},
 ]
-_ROSTER = [
+_ROSTER: list[dict[str, object]] = [
     {
         "instrument_id": 2000001,
         "list_date": "2012-05-28",

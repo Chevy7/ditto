@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 from typing import Any, cast
 
 import orjson
@@ -141,7 +142,7 @@ class BrokerEventReader:
         fill_id: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
-    ) -> list[BrokerEventRecord]:
+    ) -> builtins.list[BrokerEventRecord]:
         """Return broker events matching run, link-key and date filters."""
         rows = self._client.fetchall(
             _LIST_BROKER_EVENTS,
@@ -252,7 +253,7 @@ class SqliteBrokerEventStore:
         fill_id: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
-    ) -> list[BrokerEventRecord]:
+    ) -> builtins.list[BrokerEventRecord]:
         """Return broker events matching run, link-key, and date filters."""
         return self._reader.list(
             run_id,

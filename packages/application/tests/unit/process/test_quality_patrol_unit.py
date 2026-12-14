@@ -260,7 +260,7 @@ class TestQualityPatrolServiceContract:
         result = service.check_dataset(
             dataset=dataset,
             trade_date="2026-07-16",
-            asset_class=asset_class,  # type: ignore[arg-type]
+            asset_class=asset_class,  # ty: ignore[invalid-argument-type]
             market_wide=True,
         )
 

@@ -241,7 +241,7 @@ def _loop(
         pre_trade_check=CompositePreTradeCheck(checks=()),
         data_feed=feed,  # type: ignore[arg-type]
         synchronizer=BacktestSynchronizer(
-            data_feed=feed,  # type: ignore[arg-type]
+            data_feed=feed,  # ty: ignore[invalid-argument-type]
             clock=clock,
             start_date=start_date,
         ),

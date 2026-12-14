@@ -5,6 +5,7 @@ from __future__ import annotations
 import tomllib
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from typing import Any
 
 from tooling.quality.tach_check import run_tach_check
 
@@ -13,7 +14,7 @@ _SCRIPT = _REPO_ROOT / "scripts" / "architecture" / "check_architecture_smells.p
 _TACH_TOML = _REPO_ROOT / "tach.toml"
 
 
-def _load_checker() -> object:
+def _load_checker() -> Any:
     spec = spec_from_file_location("check_architecture_smells", _SCRIPT)
     if spec is None or spec.loader is None:
         msg = f"Cannot load {_SCRIPT}"
@@ -28,7 +29,7 @@ _MOD = _load_checker()
 
 def test_task8_process_provider_forbids_behavior_adapters() -> None:
     assert hasattr(_MOD, "check_process_provider_wiring_only")
-    checker = _MOD.check_process_provider_wiring_only  # type: ignore[attr-defined]
+    checker = _MOD.check_process_provider_wiring_only
 
     errors = checker(
         "class DataReadinessCertificationProbe:\n    def assess(self): ...\n",

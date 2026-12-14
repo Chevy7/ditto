@@ -68,13 +68,13 @@ class TestNotification:
         # Frozen dataclass raises TypeError on attribute assignment
         # Testing with a valid exception type
         with pytest.raises((TypeError, Exception)):
-            message.template = "new_template"  # type: ignore[misc]
+            message.template = "new_template"  # ty: ignore[invalid-assignment]
 
     def test_context_with_none_default(self) -> None:
         """Test context handling."""
         message = Notification(
             template="test",
-            context=None,  # type: ignore[arg-type]
+            context=None,  # ty: ignore[invalid-argument-type]
             level=NotificationLevel.INFO,
         )
         # Message is frozen, context should be None or set in __post_init__

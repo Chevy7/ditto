@@ -131,7 +131,7 @@ class TestNormalizationConfig:
         # frozen dataclass 会抛出 FrozenInstanceError
         # 注意: basedpyright 会在这里报错，但这是预期的测试行为
         try:
-            config.amount_multiplier = 2.0  # type: ignore[misc]
+            config.amount_multiplier = 2.0  # ty: ignore[invalid-assignment]
             pytest.fail("Expected FrozenInstanceError")
         except FrozenInstanceError:
             pass  # 预期的异常

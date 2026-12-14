@@ -27,7 +27,7 @@ class TestBacktestTrigger:
             end_date=date(2025, 3, 31),
         )
         with pytest.raises(AttributeError):
-            t.strategy_id = "new_id"  # type: ignore[misc]
+            t.strategy_id = "new_id"  # ty: ignore[invalid-assignment]
 
 
 class TestStrategySliceTrigger:
@@ -45,4 +45,4 @@ class TestStrategySliceTrigger:
             trade_date=date(2025, 1, 15),
         )
         with pytest.raises(AttributeError):
-            t.strategy_id = "new_id"  # type: ignore[misc]
+            t.strategy_id = "new_id"  # ty: ignore[invalid-assignment]

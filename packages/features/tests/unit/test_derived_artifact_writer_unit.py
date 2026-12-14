@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -221,5 +222,4 @@ def test_overlapping_runs_never_tear_each_other(
 
 
 def _spec_record_with_version(version: int) -> DerivedSpecRecord:
-    record = _spec_record()
-    return record.__class__(**{**record.__dict__, "version": version})
+    return replace(_spec_record(), version=version)

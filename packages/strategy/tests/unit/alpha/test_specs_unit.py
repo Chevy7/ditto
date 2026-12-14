@@ -166,7 +166,7 @@ class TestParamConstraint:
 
         param = ParamConstraint(name="k", dtype="int", min_value=1, max_value=10)
         with pytest.raises(FrozenInstanceError):
-            param.max_value = 100  # type: ignore[misc]
+            param.max_value = 100  # ty: ignore[invalid-assignment]
 
     @pytest.mark.parametrize("field_name", ["min_value", "max_value", "step"])
     @pytest.mark.parametrize(
@@ -304,7 +304,7 @@ class TestExecutionSpec:
 
         spec = ExecutionSpec(frequency="M", method="calendar")
         with pytest.raises(FrozenInstanceError):
-            spec.frequency = "W"  # type: ignore[misc]
+            spec.frequency = "W"  # ty: ignore[invalid-assignment]
 
 
 class TestConstraintSpec:
@@ -424,7 +424,7 @@ class TestStrategySpec:
             asset_class="etf",
         )
         with pytest.raises(FrozenInstanceError):
-            spec.name = "Changed"  # type: ignore[misc]
+            spec.name = "Changed"  # ty: ignore[invalid-assignment]
 
 
 class TestStrategySpecValidation:

@@ -32,7 +32,7 @@ class TestFactorContext:
         """FactorContext should be immutable."""
         ctx = FactorContext()
         with pytest.raises(AttributeError):
-            ctx.is_special = True  # type: ignore[misc]
+            ctx.is_special = True  # ty: ignore[invalid-assignment]
 
     def test_context_equality(self) -> None:
         """Two FactorContexts with same values should be equal."""
@@ -83,7 +83,7 @@ class TestFactorSpecWithContext:
         ctx = FactorContext(is_special=True)
         spec = FactorSpec(id="test", expression="close", calendar_context=ctx)
         with pytest.raises(AttributeError):
-            spec.calendar_context = FactorContext()  # type: ignore[misc]
+            spec.calendar_context = FactorContext()  # ty: ignore[invalid-assignment]
 
 
 class TestFactorContextInRegistry:

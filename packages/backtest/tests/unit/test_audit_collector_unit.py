@@ -436,34 +436,36 @@ class TestPortfolioStatisticsWithCashRatio:
 
     def test_frozen(self) -> None:
         """PortfolioStatistics is frozen."""
+        stats = PortfolioStatistics(
+            trade_date="2026-01-01",
+            nav=100_000.0,
+            daily_return=0.0,
+            cumulative_return=0.0,
+            drawdown=0.0,
+            max_drawdown=0.0,
+            exposure=0.0,
+            cash_ratio=100.0,
+            position_count=0,
+        )
         with pytest.raises(AttributeError):
-            PortfolioStatistics(
-                trade_date="2026-01-01",
-                nav=100_000.0,
-                daily_return=0.0,
-                cumulative_return=0.0,
-                drawdown=0.0,
-                max_drawdown=0.0,
-                exposure=0.0,
-                cash_ratio=100.0,
-                position_count=0,
-            ).nav = 200_000.0  # type: ignore[misc]
+            stats.nav = 200_000.0  # ty: ignore[invalid-assignment]
 
     def test_trade_statistics_frozen(self) -> None:
         """TradeStatistics is frozen."""
+        stats = TradeStatistics(
+            trade_id="t-1",
+            instrument_id=InstrumentId(1),
+            direction="buy",
+            entry_date="2026-01-01",
+            exit_date=None,
+            holding_days=None,
+            return_pct=None,
+            gross_pnl=None,
+            net_pnl=None,
+            fees=0.0,
+        )
         with pytest.raises(AttributeError):
-            TradeStatistics(
-                trade_id="t-1",
-                instrument_id=InstrumentId(1),
-                direction="buy",
-                entry_date="2026-01-01",
-                exit_date=None,
-                holding_days=None,
-                return_pct=None,
-                gross_pnl=None,
-                net_pnl=None,
-                fees=0.0,
-            ).fees = 99.0  # type: ignore[misc]
+            stats.fees = 99.0  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -631,7 +633,7 @@ class TestAggregatedTradeStatistics:
             avg_trade_return_pct=0.0,
         )
         with pytest.raises(AttributeError):
-            stats.total_trades = 5  # type: ignore[misc]
+            stats.total_trades = 5  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -819,7 +821,7 @@ class TestAlphaStatistics:
             cost_drag=0.0,
         )
         with pytest.raises(AttributeError):
-            alpha.sharpe_ratio = 99.0  # type: ignore[misc]
+            alpha.sharpe_ratio = 99.0  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -969,7 +971,7 @@ class TestBacktestReport:
             pre_trade_log=(),
         )
         with pytest.raises(AttributeError):
-            report.run_id = "changed"  # type: ignore[misc]
+            report.run_id = "changed"  # ty: ignore[invalid-assignment]
 
     def test_report_includes_risk_log(self) -> None:
         """build_report fills risk_log from recorded risk scans."""
@@ -1034,7 +1036,7 @@ class TestRiskScanRecord:
             threshold=0.20,
         )
         with pytest.raises(AttributeError):
-            record.detail = "changed"  # type: ignore[misc]
+            record.detail = "changed"  # ty: ignore[invalid-assignment]
 
     def test_default_fields(self) -> None:
         record = RiskScanRecord(
@@ -1151,7 +1153,7 @@ class TestPreTradeDecisionRecord:
             check_sequence=(),
         )
         with pytest.raises(AttributeError):
-            record.decision = "rejected"  # type: ignore[misc]
+            record.decision = "rejected"  # ty: ignore[invalid-assignment]
 
     def test_default_check_sequence(self) -> None:
         record = PreTradeDecisionRecord(

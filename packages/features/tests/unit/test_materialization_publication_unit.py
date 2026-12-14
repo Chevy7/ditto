@@ -24,7 +24,7 @@ def _manifest(**overrides: object) -> CompatibilityManifest:
         "timezone": "Asia/Shanghai",
         "time_semantics_version": "time-v1",
     }
-    return CompatibilityManifest(**{**defaults, **overrides})  # type: ignore[arg-type]
+    return CompatibilityManifest(**{**defaults, **overrides})  # ty: ignore[invalid-argument-type]
 
 
 class TestCompatibilityManifest:

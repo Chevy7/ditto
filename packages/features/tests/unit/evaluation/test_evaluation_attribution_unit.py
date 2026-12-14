@@ -153,7 +153,7 @@ class TestPerformanceAttribution:
         assert isinstance(result, PerformanceAttributionResult)
         # Verify frozen
         with pytest.raises(AttributeError):
-            result.total_return = 99.0  # type: ignore[misc]
+            result.total_return = 99.0  # ty: ignore[invalid-assignment]
 
     def test_mixed_positive_negative_returns(self) -> None:
         """With mixed returns, win_rate should be between 0 and 1."""

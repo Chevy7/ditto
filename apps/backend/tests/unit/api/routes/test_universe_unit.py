@@ -65,7 +65,7 @@ class TestCreateUniverseRequest:
 
     def test_extra_fields_ignored(self) -> None:
         """extra='ignore' 忽略多余字段."""
-        body = CreateUniverseRequest(universe_id="u", name="N", unknown="x")  # type: ignore[call-arg]
+        body = CreateUniverseRequest(universe_id="u", name="N", unknown="x")  # ty: ignore[pydantic-discarded-extra-argument]
         assert body.universe_id == "u"
 
 
@@ -220,7 +220,7 @@ class TestMemberResponse:
 
     def test_extra_fields_ignored(self) -> None:
         """extra='ignore' 忽略多余字段."""
-        resp = MemberResponse(instrument_id=1, extra="ignored")  # type: ignore[call-arg]
+        resp = MemberResponse(instrument_id=1, extra="ignored")  # ty: ignore[pydantic-discarded-extra-argument]
         assert resp.instrument_id == 1
 
 
@@ -326,7 +326,7 @@ class TestErrorHandlerMapping:
                 )
 
         body = UpdateUniverseRequest(name="Custom", members=["abc"])
-        update_route = update_universe.__dishka_orig_func__  # type: ignore[attr-defined]
+        update_route = update_universe.__dishka_orig_func__  # ty: ignore[missing-attribute]
 
         with pytest.raises(BadRequestError) as exc_info:
             await update_route(
@@ -351,7 +351,7 @@ class TestErrorHandlerMapping:
                 )
 
         body = UpdateUniverseRequest(name="Missing")
-        update_route = update_universe.__dishka_orig_func__  # type: ignore[attr-defined]
+        update_route = update_universe.__dishka_orig_func__  # ty: ignore[missing-attribute]
 
         with pytest.raises(NotFoundError) as exc_info:
             await update_route(
@@ -378,7 +378,7 @@ class TestErrorHandlerMapping:
                 )
 
         body = UpdateUniverseRequest(name="Protected")
-        update_route = update_universe.__dishka_orig_func__  # type: ignore[attr-defined]
+        update_route = update_universe.__dishka_orig_func__  # ty: ignore[missing-attribute]
 
         with pytest.raises(ForbiddenError) as exc_info:
             await update_route(
@@ -404,7 +404,7 @@ class TestErrorHandlerMapping:
                     operation="delete",
                 )
 
-        delete_route = delete_universe.__dishka_orig_func__  # type: ignore[attr-defined]
+        delete_route = delete_universe.__dishka_orig_func__  # ty: ignore[missing-attribute]
 
         with pytest.raises(ForbiddenError) as exc_info:
             await delete_route(
@@ -427,7 +427,7 @@ class TestErrorHandlerMapping:
                     reason="not_found",
                 )
 
-        delete_route = delete_universe.__dishka_orig_func__  # type: ignore[attr-defined]
+        delete_route = delete_universe.__dishka_orig_func__  # ty: ignore[missing-attribute]
 
         with pytest.raises(NotFoundError) as exc_info:
             await delete_route(
@@ -450,7 +450,7 @@ class TestErrorHandlerMapping:
                     reason="validation_failed",
                 )
 
-        delete_route = delete_universe.__dishka_orig_func__  # type: ignore[attr-defined]
+        delete_route = delete_universe.__dishka_orig_func__  # ty: ignore[missing-attribute]
 
         with pytest.raises(BadRequestError) as exc_info:
             await delete_route(

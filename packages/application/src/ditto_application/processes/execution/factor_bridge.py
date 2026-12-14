@@ -352,7 +352,7 @@ def compiled_expressions_execution_hash(
             )
         payload["compiled"] = {
             "expressions": expressions,
-            "weights_hex": [weight.hex() for weight in compiled.weights],
+            "weights_hex": [float(weight).hex() for weight in compiled.weights],
         }
     return hashlib.sha256(
         orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)

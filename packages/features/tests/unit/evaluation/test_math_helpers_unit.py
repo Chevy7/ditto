@@ -309,4 +309,4 @@ class TestEvaluationColumns:
         """EvaluationColumns is frozen."""
         cols = EvaluationColumns()
         with pytest.raises(AttributeError):
-            cols.date = "other"  # type: ignore[misc]
+            cols.date = "other"  # ty: ignore[invalid-assignment]

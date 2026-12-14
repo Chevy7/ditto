@@ -295,6 +295,10 @@ class ParameterSweepResponse(BaseModel):
     pbo: CscvPboResponse | None = None
 
 
+def _default_walk_forward_param_values() -> list[SweepParamValue]:
+    return [10, 20, 30]
+
+
 class WalkForwardRequestBody(BaseModel):
     """Flexible Walk-Forward Purge/Embargo request (zero 96m/37m hard gates)."""
 
@@ -306,7 +310,7 @@ class WalkForwardRequestBody(BaseModel):
     as_of_date: date | None = None
     param_name: str = Field(default="top_k", min_length=1, max_length=64)
     param_values: list[SweepParamValue] = Field(
-        default_factory=lambda: [10, 20, 30], min_length=1, max_length=15
+        default_factory=_default_walk_forward_param_values, min_length=1, max_length=15
     )
     asset_class: AssetClassParam = "stock"
     strategy_family: str = Field(

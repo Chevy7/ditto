@@ -90,7 +90,7 @@ class TestTradeFillPayload:
         """TradeFillPayload should be frozen (immutable)."""
         payload = _make_trade_fill_payload()
         with pytest.raises(FrozenInstanceError):
-            payload.fill_id = "FILL-CHANGED"  # type: ignore[misc]
+            payload.fill_id = "FILL-CHANGED"  # ty: ignore[invalid-assignment]
 
     def test_field_values(self) -> None:
         """TradeFillPayload should store all field values correctly."""
