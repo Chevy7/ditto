@@ -16,51 +16,48 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
+from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from tooling.release.environment_identity import environment_identity
-from tooling.release.trivy_ignore import assert_suppressions_current
 
 _SYFT = "ghcr.io/anchore/syft:v1.51.1@sha256:95fe0835e5bebc6f8b1f8acef68d47d63d594ef4c0f25c097ff853b23cbac74c"  # noqa: E501
 _TRIVY = "ghcr.io/aquasecurity/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969"  # noqa: E501
-_BUILDX_CACHE_SCOPE_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
-_WEB_SBOM_CONTAINER_PATH = "/work/ditto-web.spdx.json"
-_TEMPORARY_REPORT_FILENAMES = (
-    "image-id.txt",
-    "ditto-backend.syft.json",
-    "trivy-backend.json",
-    "trivy-web.json",
+_CACHE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_WEB_SBOM, _WEB_META = "/work/ditto-web.spdx.json", "ditto-build-metadata.json"
+_WEB_ID = "SPDXRef-Ditto-Web-Artifact"
+_GIT_SHA_LEN, _HTTP_OK, _WEB_MAX = 40, 200, 64 * 1024
+_T_PROBE, _T_CTRL, _T_BUILD, _T_EXPORT, _T_SCAN = 30, 60, 1800, 600, 1200
+
+
+def _tok(s: str) -> list[str]:
+    return s.split()
+
+
+_TEMPS = tuple(
+    _tok("image-id.txt ditto-backend.syft.json trivy-backend.json trivy-web.json")
 )
-_MANAGED_OUTPUT_FILENAMES = (
-    "SHA256SUMS",
-    "ditto-image.tar",
-    "ditto-web.tar",
-    "ditto-backend.spdx.json",
+_OUTS = (
+    *_tok("SHA256SUMS ditto-image.tar ditto-web.tar ditto-backend.spdx.json"),
     "ditto-web.spdx.json",
-    *_TEMPORARY_REPORT_FILENAMES,
+    *_TEMPS,
 )
-_GIT_SHA_LENGTH = 40
-_HTTP_OK = 200
-_OFFLINE_READINESS_VALUE = "ci-smoke-offline-credential"
-_DOCKER_PROBE_TIMEOUT_SECONDS = 30
-_GIT_TIMEOUT_SECONDS = 30
-_DOCKER_BUILD_TIMEOUT_SECONDS = 30 * 60
-_DOCKER_EXPORT_TIMEOUT_SECONDS = 10 * 60
-_SCANNER_TIMEOUT_SECONDS = 20 * 60
-_DOCKER_CONTROL_TIMEOUT_SECONDS = 60
-_WEB_METADATA_MAX_BYTES = 64 * 1024
-_WEB_METADATA_FILENAME = "ditto-build-metadata.json"
-_WEB_ARTIFACT_SPDX_ID = "SPDXRef-Ditto-Web-Artifact"
+_META_REQ = frozenset(
+    _tok(
+        "apiContractSha256 apiContractVersion gitSha productVersion"
+        " schema schemaVersion"
+    )
+)
 
 
 class ArtifactGateError(RuntimeError):
     """Raised when an artifact cannot be built or independently verified."""
 
 
-@dataclass(frozen=True, slots=True)
-class ReleaseCoordinates:
+class ReleaseCoordinates(NamedTuple):
     """Identity shared by every independently deployable release artifact."""
 
     product_version: str
@@ -69,222 +66,198 @@ class ReleaseCoordinates:
     api_contract_sha256: str
 
 
-def _executable(name: str) -> str:
-    executable = shutil.which(name)
-    if executable is None:
-        raise ArtifactGateError(f"required executable is unavailable: {name}")
-    return executable
+def _need(cond: bool, msg: str) -> None:
+    if not cond:
+        raise ArtifactGateError(msg)
 
 
-def _run(
-    command: list[str],
-    *,
-    cwd: Path,
-    timeout_seconds: int,
-    capture_output: bool = False,
-) -> str:
+def _exe(name: str) -> str:
+    if (path := shutil.which(name)) is None:
+        raise ArtifactGateError(f"missing executable: {name}")
+    return path
+
+
+def _sha256(path: Path) -> str:
+    with path.open("rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
+
+
+def _run(cmd: list[str], *, cwd: Path, timeout: int, capture: bool = False) -> str:
     try:
-        result = subprocess.run(  # noqa: S603
-            command,
+        res = subprocess.run(  # noqa: S603 - pinned docker/git commands
+            cmd,
             cwd=cwd,
             check=False,
-            capture_output=capture_output,
-            text=capture_output,
-            timeout=timeout_seconds,
+            capture_output=capture,
+            text=capture,
+            timeout=timeout,
         )
-    except subprocess.TimeoutExpired as error:
-        raise ArtifactGateError(
-            f"artifact command timed out after {timeout_seconds}s: "
-            + shlex.join(command)
-        ) from error
-    if result.returncode != 0:
-        details = result.stderr.strip() if capture_output else ""
-        raise ArtifactGateError(
-            f"artifact command failed ({result.returncode}): {shlex.join(command)}"
-            + (f"\n{details}" if details else "")
-        )
-    return result.stdout.strip() if capture_output else ""
+    except subprocess.TimeoutExpired as err:
+        raise ArtifactGateError(f"timed out ({timeout}s): {shlex.join(cmd)}") from err
+    if res.returncode != 0:
+        tail = f"\n{res.stderr.strip()}" if capture and res.stderr.strip() else ""
+        raise ArtifactGateError(f"failed ({res.returncode}): {shlex.join(cmd)}{tail}")
+    return res.stdout.strip() if capture else ""
 
 
-def _container_name(root: Path, purpose: str) -> str:
-    workspace_digest = hashlib.sha256(str(root).encode()).hexdigest()[:12]
-    return f"ditto-{purpose}-{workspace_digest}"
+def parse_suppression_expiries(path: Path) -> dict[str, date | None]:
+    """Map each suppressed CVE id in `.trivyignore` to its `# exp:` date."""
+    expiries: dict[str, date | None] = {}
+    pending: date | None = None
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if not (ln := raw.strip()):
+            continue
+        if ln.startswith("#"):
+            if (m := ln.removeprefix("#").strip().lower()).startswith("exp:"):
+                pending = date.fromisoformat(m.removeprefix("exp:").strip())
+            continue
+        expiries.setdefault(ln, pending)
+        pending = None
+    return expiries
 
 
-def _remove_container(docker: str, root: Path, name: str) -> None:
+def assert_suppressions_current(path: Path, *, today: date | None = None) -> None:
+    """Fail closed when any `.trivyignore` suppression lacks or passed `# exp:`."""
+    cur, exps = today or datetime.now(UTC).date(), parse_suppression_expiries(path)
+    if exp := sorted(c for c, d in exps.items() if d and d < cur):
+        raise SystemExit(f"temporary trivy suppressions expired ({', '.join(exp)})")
+    if un := sorted(c for c, d in exps.items() if d is None):
+        raise SystemExit(f".trivyignore entries missing '# exp:' ({', '.join(un)})")
+
+
+def _rm_ctr(docker: str, root: Path, name: str) -> None:
     try:
-        _run(
-            [docker, "rm", "--force", name],
-            cwd=root,
-            capture_output=True,
-            timeout_seconds=_DOCKER_CONTROL_TIMEOUT_SECONDS,
-        )
-    except ArtifactGateError as error:
-        if "No such container" not in str(error):
+        _run([docker, "rm", "--force", name], cwd=root, timeout=_T_CTRL, capture=True)
+    except ArtifactGateError as err:
+        if "No such container" not in str(err):
             raise
 
 
-def _run_ephemeral_container(
-    docker: str,
-    root: Path,
-    *,
-    purpose: str,
-    arguments: Sequence[str],
-    timeout_seconds: int,
-) -> None:
-    name = _container_name(root, purpose)
-    _remove_container(docker, root, name)
-    primary_error: BaseException | None = None
-    with tempfile.TemporaryDirectory(prefix=f"{name}-") as temporary:
-        cidfile = Path(temporary) / "container.cid"
+@contextmanager
+def _ctr(docker: str, root: Path, tag: str) -> Generator[tuple[str, Path]]:
+    name = f"ditto-{tag}-{hashlib.sha256(str(root).encode()).hexdigest()[:12]}"
+    _rm_ctr(docker, root, name)
+    primary: BaseException | None = None
+    with tempfile.TemporaryDirectory(prefix=f"{name}-") as tmp:
         try:
-            _run(
-                [
-                    docker,
-                    "run",
-                    "--name",
-                    name,
-                    "--cidfile",
-                    str(cidfile),
-                    *arguments,
-                ],
-                cwd=root,
-                timeout_seconds=timeout_seconds,
-            )
-        except BaseException as error:
-            primary_error = error
+            yield name, Path(tmp) / "container.cid"
+        except BaseException as err:
+            primary = err
             raise
         finally:
-            _cleanup_after_container(
-                docker,
-                root,
-                name,
-                primary_error=primary_error,
-            )
+            try:
+                _rm_ctr(docker, root, name)
+            except ArtifactGateError as ce:
+                if primary is None:
+                    raise
+                primary.add_note(f"cleanup failed: {ce}")
 
 
-def _docker_user_arguments() -> list[str]:
-    if not hasattr(os, "getuid") or not hasattr(os, "getgid"):
-        return []
-    return ["--user", f"{os.getuid()}:{os.getgid()}"]
+def _ephemeral(docker: str, root: Path, tag: str, args: Sequence[str]) -> None:
+    with _ctr(docker, root, tag) as (name, cid):
+        _run(
+            [docker, "run", "--name", name, "--cidfile", str(cid), *args],
+            cwd=root,
+            timeout=_T_SCAN,
+        )
 
 
 def _syft_sandbox_arguments() -> list[str]:
-    """Keep offline scans unprivileged with disposable extraction/cache space."""
-    return [
-        "--network",
-        "none",
-        *_docker_user_arguments(),
-        "--tmpfs",
-        "/scratch:rw,nosuid,nodev,mode=1777",
-        "--env",
-        "TMPDIR=/scratch",
-        "--env",
-        "HOME=/scratch",
-        "--env",
-        "XDG_CACHE_HOME=/scratch/.cache",
-        "--env",
-        "SYFT_CHECK_FOR_APP_UPDATE=false",
-    ]
+    base = _tok(
+        "--network none --tmpfs /scratch:rw,nosuid,nodev,mode=1777"
+        " --env TMPDIR=/scratch --env HOME=/scratch"
+        " --env XDG_CACHE_HOME=/scratch/.cache --env SYFT_CHECK_FOR_APP_UPDATE=false"
+    )
+    ids = ["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
+    return [*base, *ids]
 
 
-def _trivy_arguments(
-    output: Path,
-    workspace: Path,
-    *,
-    subcommand: str,
-    report_filename: str,
-    target_args: Sequence[str],
-) -> list[str]:
-    """
-    Gate only on fixable HIGH/CRITICAL findings.
-
-    `--ignore-unfixed` 是业界标准做法：发行版暂无修复版本的系统包 CVE
-    会在修复发布后随基础镜像 digest 重 pin 重新进入门禁；对无修复项
-    硬性 exit 1 会让门禁在 Debian 修复窗口内对所有构建不可通过（PR #373）。
-    仓库根 `.trivyignore` 只放带 `# exp:` 过期注释的用户批准临时抑制（#378）；
-    上游就绪或过期后条目必须移除，门禁即自动恢复。
-    """
-    return [
-        "--volume",
+def _trivy_args(out: Path, ws: Path, sub: str, rep: str, *tgt: str) -> list[str]:
+    flags = _tok(
+        "--format json --exit-code 1 --severity HIGH,CRITICAL"
+        " --ignore-unfixed --ignorefile /work/.trivyignore"
+    )
+    vols = (
         "ditto-trivy-cache:/root/.cache/trivy",
-        "--volume",
-        f"{output}:/work",
-        "--volume",
-        f"{workspace / '.trivyignore'}:/work/.trivyignore:ro",
-        _TRIVY,
-        subcommand,
-        "--format",
-        "json",
-        "--output",
-        f"/work/{report_filename}",
-        "--exit-code",
-        "1",
-        "--severity",
-        "HIGH,CRITICAL",
-        "--ignore-unfixed",
-        "--ignorefile",
-        "/work/.trivyignore",
-        *target_args,
-    ]
+        f"{out}:/work",
+        f"{ws / '.trivyignore'}:/work/.trivyignore:ro",
+    )
+    v = [x for m in vols for x in ("--volume", m)]
+    return [*v, _TRIVY, sub, *flags, "--output", f"/work/{rep}", *tgt]
 
 
 def _trivy_backend_arguments(output: Path, workspace: Path) -> list[str]:
-    """Scan the exported backend OCI image archive for fixable HIGH/CRITICAL CVEs."""
-    return _trivy_arguments(
+    return _trivy_args(
         output,
         workspace,
-        subcommand="image",
-        report_filename="trivy-backend.json",
-        target_args=("--input", "/work/ditto-image.tar"),
+        "image",
+        "trivy-backend.json",
+        "--input",
+        "/work/ditto-image.tar",
     )
 
 
 def _trivy_web_sbom_arguments(output: Path, workspace: Path) -> list[str]:
-    """Scan the bound Web SPDX SBOM for fixable HIGH/CRITICAL vulnerabilities."""
-    return _trivy_arguments(
-        output,
-        workspace,
-        subcommand="sbom",
-        report_filename="trivy-web.json",
-        target_args=("--list-all-pkgs", _WEB_SBOM_CONTAINER_PATH),
+    return _trivy_args(
+        output, workspace, "sbom", "trivy-web.json", "--list-all-pkgs", _WEB_SBOM
     )
+
+
+def _json_obj(payload: bytes, label: str) -> dict[str, object]:
+    try:
+        val = json.loads(payload)
+    except (json.JSONDecodeError, UnicodeDecodeError) as err:
+        raise ArtifactGateError(f"{label} invalid UTF-8 JSON") from err
+    if not isinstance(val, dict):
+        raise ArtifactGateError(f"{label} must be a JSON object")
+    return val
+
+
+def _load_spdx(path: Path, label: str) -> tuple[dict[str, object], list[object]]:
+    doc = _json_obj(path.read_bytes(), label)
+    ver, pkgs = doc.get("spdxVersion"), doc.get("packages")
+    ok = isinstance(ver, str) and ver.startswith("SPDX-2.") and isinstance(pkgs, list)
+    if not (ok and pkgs):
+        raise ArtifactGateError(f"{label} must be non-empty SPDX 2.x JSON")
+    return doc, pkgs
+
+
+def _web_pkg_meta(manifest: Path) -> tuple[str, str, set[str]]:
+    m = _json_obj(manifest.read_bytes(), "Web package manifest")
+    deps = m.get("dependencies")
+    if not isinstance(deps, dict) or not deps:
+        raise ArtifactGateError("Web package dependencies must be non-empty")
+    direct = {
+        k
+        for k, v in deps.items()
+        if isinstance(k, str) and k and isinstance(v, str) and v
+    }
+    _need(direct == set(deps), "Web package direct dependencies invalid")
+    name, ver = m.get("name"), m.get("version")
+    if not (isinstance(name, str) and name and isinstance(ver, str) and ver):
+        raise ArtifactGateError("Web package name and version required")
+    return name, ver, direct
 
 
 def _verify_web_trivy_report(path: Path, *, package_manifest: Path) -> None:
-    report = _json_object(path.read_bytes(), label="trivy web report")
-    artifact_name = report.get("ArtifactName")
-    artifact_type = report.get("ArtifactType")
-    if artifact_name != _WEB_SBOM_CONTAINER_PATH or artifact_type != "spdx":
+    rep = _json_obj(path.read_bytes(), "trivy web report")
+    ok = rep.get("ArtifactName") == _WEB_SBOM and rep.get("ArtifactType") == "spdx"
+    _need(ok, f"trivy web subject invalid: {rep.get('ArtifactName')!r}")
+    res = rep.get("Results")
+    if not isinstance(res, list) or not res:
+        raise ArtifactGateError("trivy web report has zero SBOM results")
+    scanned = {
+        pkg["Name"]
+        for e in res
+        if isinstance(e, dict) and isinstance(e.get("Packages"), list)
+        for pkg in e["Packages"]
+        if isinstance(pkg, dict) and isinstance(pkg.get("Name"), str)
+    }
+    if miss := sorted(_web_pkg_meta(package_manifest)[2] - scanned):
         raise ArtifactGateError(
-            "trivy web report subject is invalid: "
-            + f"ArtifactName={artifact_name!r}, ArtifactType={artifact_type!r}"
+            f"trivy web missed direct runtime deps: {', '.join(miss)}"
         )
-    results = report.get("Results")
-    if not isinstance(results, list) or not results:
-        raise ArtifactGateError(
-            "trivy web report decoded zero SBOM results; refusing vacuous pass"
-        )
-    scanned_packages: set[str] = set()
-    for entry in results:
-        if not isinstance(entry, dict):
-            continue
-        packages = entry.get("Packages")
-        if not isinstance(packages, list):
-            continue
-        for package in packages:
-            if isinstance(package, dict) and isinstance(package.get("Name"), str):
-                scanned_packages.add(package["Name"])
-    _, _, direct_dependencies = _web_package_metadata(package_manifest)
-    missing = sorted(direct_dependencies.difference(scanned_packages))
-    if missing:
-        raise ArtifactGateError(
-            "trivy web report did not scan direct runtime dependencies: "
-            + ", ".join(missing)
-        )
-    sys.stdout.write(
-        f"trivy web sbom verified: {artifact_name} ({len(scanned_packages)} packages)\n"
-    )
+    sys.stdout.write(f"trivy web sbom verified: {_WEB_SBOM} ({len(scanned)})\n")
 
 
 def _docker_build_arguments(
@@ -296,674 +269,279 @@ def _docker_build_arguments(
     environment_lock_sha: str,
     buildx_cache_scope: str | None,
 ) -> list[str]:
-    if not image_tag or any(char.isspace() for char in image_tag):
-        raise ArtifactGateError(f"invalid image tag: {image_tag!r}")
-    command = [docker]
+    _need(bool(image_tag) and not any(c.isspace() for c in image_tag), "invalid tag")
     if buildx_cache_scope is not None:
-        if _BUILDX_CACHE_SCOPE_PATTERN.fullmatch(buildx_cache_scope) is None:
-            raise ArtifactGateError(
-                f"invalid buildx cache scope: {buildx_cache_scope!r}"
-            )
-        command.extend(
-            [
-                "buildx",
-                "build",
-                "--platform",
-                "linux/amd64",
-                "--pull",
-                "--load",
-                "--provenance=false",
-                "--sbom=false",
-                "--cache-from",
-                f"type=gha,scope={buildx_cache_scope}",
-                "--cache-to",
-                f"type=gha,mode=max,scope={buildx_cache_scope}",
-            ]
+        _need(bool(_CACHE_RE.fullmatch(buildx_cache_scope)), "invalid cache scope")
+        s = buildx_cache_scope
+        head = _tok(
+            "buildx build --platform linux/amd64 --pull --load --provenance=false"
+            f" --sbom=false --cache-from type=gha,scope={s}"
+            f" --cache-to type=gha,mode=max,scope={s}"
         )
     else:
-        command.extend(["build", "--platform", "linux/amd64", "--pull"])
-    command.extend(
-        [
-            "--iidfile",
-            str(image_id_file),
-            "--file",
-            "deploy/docker/Dockerfile",
-            "--tag",
-            image_tag,
-            "--build-arg",
-            f"DITTO_PRODUCT_VERSION={release.product_version}",
-            "--build-arg",
-            f"DITTO_GIT_SHA={release.git_sha}",
-            "--build-arg",
-            f"DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH={environment_lock_sha}",
-            "--build-arg",
-            f"DITTO_API_CONTRACT_VERSION={release.api_contract_version}",
-            "--build-arg",
-            f"DITTO_API_CONTRACT_SHA256={release.api_contract_sha256}",
-            ".",
-        ]
-    )
-    return command
-
-
-def _resolve_output_dir(workspace: Path, output_dir: Path | None) -> Path:
-    if output_dir is None:
-        return workspace / "dist"
-    expanded = output_dir.expanduser()
-    if expanded.is_absolute():
-        return expanded.resolve()
-    return (workspace / expanded).resolve()
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _copy_release_input(source: Path, destination: Path) -> None:
-    if source.is_symlink():
-        raise ArtifactGateError(f"release input cannot be a symlink: {source}")
-    try:
-        resolved_source = source.resolve(strict=True)
-    except OSError as error:
-        raise ArtifactGateError(f"release input is unavailable: {source}") from error
-    if not resolved_source.is_file():
-        raise ArtifactGateError(f"release input must be a regular file: {source}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    current = destination.parent
-    while current != current.parent:
-        if current.is_symlink():
-            raise ArtifactGateError(
-                f"release input destination cannot contain a symlink: {destination}"
-            )
-        current = current.parent
-    if destination.is_symlink():
-        raise ArtifactGateError(
-            f"release input destination cannot be a symlink: {destination}"
-        )
-    shutil.copyfile(resolved_source, destination)
+        head = _tok("build --platform linux/amd64 --pull")
+    bargs = {
+        "DITTO_PRODUCT_VERSION": release.product_version,
+        "DITTO_GIT_SHA": release.git_sha,
+        "DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH": environment_lock_sha,
+        "DITTO_API_CONTRACT_VERSION": release.api_contract_version,
+        "DITTO_API_CONTRACT_SHA256": release.api_contract_sha256,
+    }
+    bf = [x for k, v in bargs.items() for x in ("--build-arg", f"{k}={v}")]
+    base = [
+        "--iidfile",
+        str(image_id_file),
+        *_tok("--file deploy/docker/Dockerfile --tag"),
+        image_tag,
+    ]
+    return [docker, *head, *base, *bf, "."]
 
 
 def _release_identity(root: Path) -> tuple[str, str, str]:
-    git = _executable("git")
-    dirty = _run(
-        [git, "status", "--porcelain=v1", "--untracked-files=all"],
-        cwd=root,
-        capture_output=True,
-        timeout_seconds=_GIT_TIMEOUT_SECONDS,
-    )
-    if dirty:
-        raise ArtifactGateError(
-            "release source tree is dirty; commit or remove tracked/untracked changes"
-        )
-    workspace = json.loads((root / "package.json").read_text(encoding="utf-8"))
-    if not isinstance(workspace, dict) or not isinstance(workspace.get("version"), str):
-        raise ArtifactGateError("root package.json must declare a string version")
-    git_sha = _run(
-        [git, "rev-parse", "HEAD"],
-        cwd=root,
-        capture_output=True,
-        timeout_seconds=_GIT_TIMEOUT_SECONDS,
-    )
-    if len(git_sha) != _GIT_SHA_LENGTH or any(
-        character not in "0123456789abcdef" for character in git_sha
-    ):
-        raise ArtifactGateError("Git HEAD is not a full lowercase SHA-1")
-    contract_sha = _sha256(root / "contracts" / "openapi" / "v1.json")
-    return workspace["version"], git_sha, contract_sha
+    git = _exe("git")
+    st_cmd = [git, "status", "--porcelain=v1", "--untracked-files=all"]
+    _need(not _run(st_cmd, cwd=root, timeout=_T_PROBE, capture=True), "tree is dirty")
+    ver = _json_obj((root / "package.json").read_bytes(), "package.json").get("version")
+    if not isinstance(ver, str) or not ver:
+        raise ArtifactGateError("root package.json requires string version")
+    sha = _run([git, "rev-parse", "HEAD"], cwd=root, timeout=_T_PROBE, capture=True)
+    ok = len(sha) == _GIT_SHA_LEN and set(sha) <= set("0123456789abcdef")
+    _need(ok, "Git HEAD is not a full lowercase SHA-1")
+    return ver, sha, _sha256(root / "contracts/openapi/v1.json")
 
 
 def _normalized_web_tar(web_dist: Path, output: Path, *, timestamp: int) -> None:
-    if not web_dist.is_dir():
-        raise ArtifactGateError("Web production build is unavailable")
+    _need(web_dist.is_dir(), "Web production build unavailable")
 
-    def normalize(info: tarfile.TarInfo) -> tarfile.TarInfo:
-        info.uid = 0
-        info.gid = 0
-        info.uname = ""
-        info.gname = ""
-        info.mtime = timestamp
+    def norm(info: tarfile.TarInfo) -> tarfile.TarInfo:
+        info.uid, info.gid, info.uname, info.gname, info.mtime = 0, 0, "", "", timestamp
         return info
 
-    with tarfile.open(output, mode="w", format=tarfile.GNU_FORMAT) as archive:
-        for path in sorted(web_dist.rglob("*")):
-            archive.add(
-                path,
-                arcname=path.relative_to(web_dist).as_posix(),
-                recursive=False,
-                filter=normalize,
-            )
+    with tarfile.open(output, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        for p in sorted(web_dist.rglob("*")):
+            arc = p.relative_to(web_dist).as_posix()
+            tar.add(p, arcname=arc, recursive=False, filter=norm)
 
 
-def _json_object(payload: bytes, *, label: str) -> dict[str, object]:
-    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ArtifactGateError(f"{label} contains duplicate field: {key}")
-            result[key] = value
-        return result
-
-    try:
-        value = json.loads(payload, object_pairs_hook=unique_object)
-    except (json.JSONDecodeError, UnicodeDecodeError) as error:
-        raise ArtifactGateError(f"{label} is not valid UTF-8 JSON") from error
-    if not isinstance(value, dict):
-        raise ArtifactGateError(f"{label} must be a JSON object")
-    return value
-
-
-def _expected_web_identity(release: ReleaseCoordinates) -> dict[str, str]:
-    return {
-        "apiContractSha256": release.api_contract_sha256,
-        "apiContractVersion": release.api_contract_version,
-        "gitSha": release.git_sha,
-        "productVersion": release.product_version,
-    }
+def _check_fields(
+    doc: Mapping[str, object], pairs: Sequence[tuple[str, str]], lbl: str
+) -> None:
+    for k, exp in pairs:
+        _need(doc.get(k) == exp, f"{lbl} {k} mismatch")
 
 
 def _verify_web_artifact_metadata(
-    web_tar: Path,
-    *,
-    release: ReleaseCoordinates,
+    web_tar: Path, *, release: ReleaseCoordinates
 ) -> None:
     try:
-        with tarfile.open(web_tar, mode="r:") as archive:
-            matches = [
-                member
-                for member in archive.getmembers()
-                if member.name == _WEB_METADATA_FILENAME
-            ]
-            if len(matches) != 1:
-                qualifier = "missing" if not matches else "duplicate"
-                raise ArtifactGateError(
-                    f"Web artifact build metadata is {qualifier}: "
-                    + _WEB_METADATA_FILENAME
-                )
-            member = matches[0]
-            if not member.isfile() or member.size > _WEB_METADATA_MAX_BYTES:
-                raise ArtifactGateError(
-                    "Web artifact build metadata must be a bounded regular file"
-                )
-            stream = archive.extractfile(member)
-            if stream is None:
-                raise ArtifactGateError("Web artifact build metadata is unreadable")
-            payload = stream.read(_WEB_METADATA_MAX_BYTES + 1)
-    except (OSError, tarfile.TarError) as error:
-        raise ArtifactGateError("Web artifact tar is unreadable") from error
-
-    document = _json_object(payload, label="Web artifact build metadata")
-    required_fields = {
-        "apiContractSha256",
-        "apiContractVersion",
-        "gitSha",
-        "productVersion",
-        "schema",
-        "schemaVersion",
-    }
-    optional_fields = {"compatibilityPolicy"}
-    actual_fields = set(document)
-    if not required_fields.issubset(actual_fields) or not actual_fields.issubset(
-        required_fields | optional_fields
-    ):
-        raise ArtifactGateError("Web artifact build metadata fields are invalid")
-    if document["schema"] != "ditto.web-build-metadata":
-        raise ArtifactGateError("Web artifact build metadata schema is invalid")
-    if type(document["schemaVersion"]) is not int or document["schemaVersion"] != 1:
-        raise ArtifactGateError("Web artifact build metadata schema version is invalid")
-    for field, expected in _expected_web_identity(release).items():
-        if document[field] != expected:
-            raise ArtifactGateError(
-                f"Web artifact build metadata {field} does not match release identity"
-            )
-
-
-def _stage_web_dependency_metadata(workspace: Path, destination: Path) -> None:
-    for relative in ("package.json", "apps/web/package.json", "bun.lock"):
-        _copy_release_input(workspace / relative, destination / relative)
-
-
-def _canonicalize_spdx_sbom(sbom_path: Path, *, label: str) -> None:
-    document = _json_object(sbom_path.read_bytes(), label=label)
-    spdx_version = document.get("spdxVersion")
-    packages = document.get("packages")
-    if (
-        not isinstance(spdx_version, str)
-        or not spdx_version.startswith("SPDX-2.")
-        or not isinstance(packages, list)
-        or not packages
-    ):
-        raise ArtifactGateError(f"{label} must be a non-empty SPDX 2.x document")
-    sbom_path.write_text(
-        json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+        with tarfile.open(web_tar, mode="r:") as tar:
+            ms = [m for m in tar.getmembers() if m.name == _WEB_META]
+            _need(len(ms) == 1, f"Web metadata missing/duplicate: {_WEB_META}")
+            m = ms[0]
+            if (
+                not m.isfile()
+                or m.size > _WEB_MAX
+                or (fh := tar.extractfile(m)) is None
+            ):
+                raise ArtifactGateError("Web metadata unreadable or oversized")
+            payload = fh.read(_WEB_MAX + 1)
+    except (OSError, tarfile.TarError) as err:
+        raise ArtifactGateError("Web artifact tar unreadable") from err
+    doc = _json_obj(payload, "Web build metadata")
+    ok = (
+        _META_REQ <= set(doc) <= (_META_REQ | {"compatibilityPolicy"})
+        and doc["schema"] == "ditto.web-build-metadata"
+        and type(doc["schemaVersion"]) is int
+        and doc["schemaVersion"] == 1
+    )
+    _need(ok, "Web build metadata schema invalid")
+    _check_fields(
+        doc,
+        (
+            ("apiContractSha256", release.api_contract_sha256),
+            ("apiContractVersion", release.api_contract_version),
+            ("gitSha", release.git_sha),
+            ("productVersion", release.product_version),
+        ),
+        "Web build metadata",
     )
 
 
-def _web_package_metadata(package_manifest: Path) -> tuple[str, str, set[str]]:
-    manifest = _json_object(
-        package_manifest.read_bytes(),
-        label="Web package manifest",
+def _wjson(path: Path, doc: object) -> None:
+    path.write_text(
+        json.dumps(doc, ensure_ascii=False, indent=2, sort_keys=True) + "\n", "utf-8"
     )
-    dependencies = manifest.get("dependencies")
-    if not isinstance(dependencies, dict) or not dependencies:
-        raise ArtifactGateError("Web package manifest dependencies must be non-empty")
-    direct_dependencies = {
-        name
-        for name, constraint in dependencies.items()
-        if isinstance(name, str) and name and isinstance(constraint, str) and constraint
-    }
-    if direct_dependencies != set(dependencies):
-        raise ArtifactGateError("Web package manifest direct dependencies are invalid")
-    package_name = manifest.get("name")
-    package_version = manifest.get("version")
-    if not isinstance(package_name, str) or not package_name:
-        raise ArtifactGateError("Web package manifest name must be non-empty")
-    if not isinstance(package_version, str) or not package_version:
-        raise ArtifactGateError("Web package manifest version must be non-empty")
-    return package_name, package_version, direct_dependencies
-
-
-def _web_dependency_ids(
-    packages: list[object], direct_dependencies: set[str]
-) -> dict[str, str]:
-    dependency_ids: dict[str, str] = {}
-    existing_ids: set[str] = set()
-    for index, package in enumerate(packages):
-        if not isinstance(package, dict):
-            raise ArtifactGateError(f"Web SBOM package[{index}] must be an object")
-        name = package.get("name")
-        spdx_id = package.get("SPDXID")
-        if not isinstance(name, str) or not isinstance(spdx_id, str):
-            raise ArtifactGateError(
-                f"Web SBOM package[{index}] requires name and SPDXID"
-            )
-        if spdx_id in existing_ids:
-            raise ArtifactGateError(f"Web SBOM contains duplicate SPDXID: {spdx_id}")
-        existing_ids.add(spdx_id)
-        if name in direct_dependencies and name not in dependency_ids:
-            dependency_ids[name] = spdx_id
-    missing = sorted(direct_dependencies.difference(dependency_ids))
-    if missing:
-        raise ArtifactGateError(
-            "Web SBOM is missing direct runtime dependencies: " + ", ".join(missing)
-        )
-    if _WEB_ARTIFACT_SPDX_ID in existing_ids:
-        raise ArtifactGateError("Web SBOM already contains reserved artifact SPDXID")
-    return dependency_ids
-
-
-def _web_artifact_package(
-    *, web_tar: Path, package_name: str, package_version: str
-) -> dict[str, object]:
-    return {
-        "SPDXID": _WEB_ARTIFACT_SPDX_ID,
-        "checksums": [
-            {
-                "algorithm": "SHA256",
-                "checksumValue": _sha256(web_tar),
-            }
-        ],
-        "copyrightText": "NOASSERTION",
-        "downloadLocation": "NOASSERTION",
-        "filesAnalyzed": False,
-        "licenseConcluded": "NOASSERTION",
-        "licenseDeclared": "NOASSERTION",
-        "name": f"{package_name}-artifact",
-        "versionInfo": package_version,
-    }
 
 
 def _bind_and_verify_web_sbom(
-    sbom_path: Path,
-    *,
-    web_tar: Path,
-    package_manifest: Path,
+    sbom: Path, *, web_tar: Path, package_manifest: Path
 ) -> None:
-    document = _json_object(
-        sbom_path.read_bytes(),
-        label="Web SPDX SBOM",
+    doc, pkgs = _load_spdx(sbom, "Web SPDX SBOM")
+    pkg_name, pkg_ver, direct = _web_pkg_meta(package_manifest)
+    dep_ids, seen = {}, set()
+    for i, pkg in enumerate(pkgs):
+        if (
+            not isinstance(pkg, dict)
+            or not isinstance(n := pkg.get("name"), str)
+            or not isinstance(sid := pkg.get("SPDXID"), str)
+        ):
+            raise ArtifactGateError(f"Web SBOM package[{i}] invalid")
+        _need(sid not in seen, f"duplicate SPDXID: {sid}")
+        seen.add(sid)
+        if n in direct and n not in dep_ids:
+            dep_ids[n] = sid
+    _need(
+        direct <= set(dep_ids),
+        f"Web SBOM missing direct deps: {sorted(direct - set(dep_ids))}",
     )
-    spdx_version = document.get("spdxVersion")
-    if not isinstance(spdx_version, str) or not spdx_version.startswith("SPDX-2."):
-        raise ArtifactGateError("Web SBOM must be an SPDX 2.x JSON document")
-    packages = document.get("packages")
-    if not isinstance(packages, list) or not packages:
-        raise ArtifactGateError("Web SBOM packages must be non-empty")
-    package_name, package_version, direct_dependencies = _web_package_metadata(
-        package_manifest
-    )
-    dependency_ids = _web_dependency_ids(packages, direct_dependencies)
-    packages.append(
-        _web_artifact_package(
-            web_tar=web_tar,
-            package_name=package_name,
-            package_version=package_version,
-        )
-    )
-    document["documentDescribes"] = [_WEB_ARTIFACT_SPDX_ID]
-    relationships = document.get("relationships")
-    if relationships is None:
-        relationships = []
-        document["relationships"] = relationships
-    if not isinstance(relationships, list):
-        raise ArtifactGateError("Web SBOM relationships must be an array")
-    relationships.extend(
+    _need(_WEB_ID not in seen, "Web SBOM has reserved artifact SPDXID")
+    pkgs.append(
         {
-            "relatedSpdxElement": dependency_ids[name],
-            "relationshipType": "DEPENDS_ON",
-            "spdxElementId": _WEB_ARTIFACT_SPDX_ID,
+            **dict.fromkeys(
+                (
+                    "copyrightText",
+                    "downloadLocation",
+                    "licenseConcluded",
+                    "licenseDeclared",
+                ),
+                "NOASSERTION",
+            ),
+            "SPDXID": _WEB_ID,
+            "checksums": [{"algorithm": "SHA256", "checksumValue": _sha256(web_tar)}],
+            "filesAnalyzed": False,
+            "name": f"{pkg_name}-artifact",
+            "versionInfo": pkg_ver,
         }
-        for name in sorted(dependency_ids)
     )
-    sbom_path.write_text(
-        json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+    doc["documentDescribes"] = [_WEB_ID]
+    rels = doc.setdefault("relationships", [])
+    if not isinstance(rels, list):
+        raise ArtifactGateError("Web SBOM relationships must be an array")
+    rels.extend(
+        {
+            "relatedSpdxElement": dep_ids[n],
+            "relationshipType": "DEPENDS_ON",
+            "spdxElementId": _WEB_ID,
+        }
+        for n in sorted(dep_ids)
     )
+    _wjson(sbom, doc)
 
 
-def _verify_live_runtime_config(web_dist: Path) -> None:
-    raw = json.loads(
-        (web_dist / "ditto-runtime-config.json").read_text(encoding="utf-8")
-    )
-    if raw != {
-        "schemaVersion": 1,
-        "runtime": "live",
-        "apiOrigin": "http://127.0.0.1:8000",
-    }:
-        raise ArtifactGateError(
-            "Web release runtime config is not the safe live default"
-        )
-
-
-def _start_smoke_container(
-    docker: str,
-    root: Path,
-    *,
-    name: str,
-    cidfile: Path,
-    image: str,
+def _probe_http(
+    docker: str, root: Path, name: str, port: int, rel: ReleaseCoordinates
 ) -> None:
-    container_id = _run(
-        [
-            docker,
-            "run",
-            "--detach",
-            "--name",
-            name,
-            "--cidfile",
-            str(cidfile),
-            "--env",
-            f"TUSHARE_TOKEN={_OFFLINE_READINESS_VALUE}",
-            "--publish",
-            "127.0.0.1::8000",
-            image,
-        ],
-        cwd=root,
-        capture_output=True,
-        timeout_seconds=_DOCKER_CONTROL_TIMEOUT_SECONDS,
-    )
-    if not cidfile.is_file():
-        raise ArtifactGateError("container runtime did not materialize cidfile")
-    recorded_id = cidfile.read_text(encoding="utf-8").strip()
-    if not recorded_id or recorded_id != container_id:
-        raise ArtifactGateError("container stdout and cidfile identity disagree")
-
-
-def _published_smoke_port(docker: str, root: Path, name: str) -> int:
-    mapping = _run(
-        [docker, "port", name, "8000/tcp"],
-        cwd=root,
-        capture_output=True,
-        timeout_seconds=_DOCKER_CONTROL_TIMEOUT_SECONDS,
-    )
-    try:
-        return int(mapping.rsplit(":", maxsplit=1)[1])
-    except (IndexError, ValueError) as error:
-        raise ArtifactGateError(
-            f"container published an invalid port mapping: {mapping!r}"
-        ) from error
-
-
-def _wait_for_container_readiness(
-    docker: str,
-    root: Path,
-    *,
-    name: str,
-    port: int,
-) -> None:
-    deadline = time.monotonic() + 60
-    last_error: BaseException | None = None
+    deadline, last_err = time.monotonic() + 60, None
     while time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(
-                f"http://127.0.0.1:{port}/readyz",
-                timeout=2,
-            ) as response:
-                if response.status == _HTTP_OK:
-                    return
-        except (OSError, urllib.error.URLError) as error:
-            last_error = error
+                f"http://127.0.0.1:{port}/readyz", timeout=2
+            ) as r:
+                if r.status == _HTTP_OK:
+                    break
+        except (OSError, urllib.error.URLError) as err:
+            last_err = err
         time.sleep(1)
-    logs = _run(
-        [docker, "logs", name],
-        cwd=root,
-        capture_output=True,
-        timeout_seconds=_DOCKER_CONTROL_TIMEOUT_SECONDS,
-    )
-    raise ArtifactGateError(
-        f"container readiness timed out: {last_error}; logs={logs[-2000:]}"
-    )
-
-
-def _verify_container_release_identity(
-    *,
-    port: int,
-    release: ReleaseCoordinates,
-) -> None:
+    else:
+        logs = _run([docker, "logs", name], cwd=root, timeout=_T_CTRL, capture=True)
+        raise ArtifactGateError(f"readiness timed out: {last_err}; logs={logs[-2000:]}")
     try:
         with urllib.request.urlopen(
-            f"http://127.0.0.1:{port}/api/v1/status",
-            timeout=5,
-        ) as response:
-            if response.status != _HTTP_OK:
-                raise ArtifactGateError(
-                    "container status endpoint did not return HTTP 200"
-                )
-            status_payload = response.read()
-    except (OSError, urllib.error.URLError) as error:
-        raise ArtifactGateError("container status identity request failed") from error
-    status = _json_object(status_payload, label="container status response")
-    expected_status = {
-        "product_version": release.product_version,
-        "git_sha": release.git_sha,
-        "api_contract_version": release.api_contract_version,
-        "api_contract_sha256": release.api_contract_sha256,
-    }
-    for field, expected in expected_status.items():
-        if status.get(field) != expected:
-            raise ArtifactGateError(
-                f"container status {field} does not match release identity"
-            )
-
-
-def _cleanup_after_container(
-    docker: str,
-    root: Path,
-    name: str,
-    *,
-    primary_error: BaseException | None,
-) -> None:
-    try:
-        _remove_container(docker, root, name)
-    except ArtifactGateError as cleanup_error:
-        if primary_error is None:
-            raise
-        primary_error.add_note(f"container cleanup also failed: {cleanup_error}")
+            f"http://127.0.0.1:{port}/api/v1/status", timeout=5
+        ) as r:
+            _need(r.status == _HTTP_OK, "status endpoint did not return HTTP 200")
+            st = _json_obj(r.read(), "container status")
+    except (OSError, urllib.error.URLError) as err:
+        raise ArtifactGateError("container status request failed") from err
+    _check_fields(st, list(rel._asdict().items()), "container status")
 
 
 def _smoke_container(
-    docker: str,
-    root: Path,
-    image: str,
-    *,
-    release: ReleaseCoordinates,
+    docker: str, root: Path, image: str, *, release: ReleaseCoordinates
 ) -> None:
-    configured_user = _run(
-        [docker, "image", "inspect", "--format", "{{.Config.User}}", image],
-        cwd=root,
-        capture_output=True,
-        timeout_seconds=_DOCKER_PROBE_TIMEOUT_SECONDS,
+    insp = [docker, "image", "inspect", "--format", "{{.Config.User}}", image]
+    user = _run(insp, cwd=root, timeout=_T_PROBE, capture=True)
+    _need(user == "65532:65532", f"container user not non-root: {user!r}")
+    smoke_t = _tok(
+        "--env TUSHARE_TOKEN=ci-smoke-offline-credential --publish 127.0.0.1::8000"
     )
-    if configured_user != "65532:65532":
-        raise ArtifactGateError(f"container user is not non-root: {configured_user!r}")
-
-    name = _container_name(root, "backend-smoke")
-    _remove_container(docker, root, name)
-    primary_error: BaseException | None = None
-    with tempfile.TemporaryDirectory(prefix=f"{name}-") as temporary:
-        cidfile = Path(temporary) / "container.cid"
+    with _ctr(docker, root, "backend-smoke") as (name, cidfile):
+        cmd = [docker, "run", "--detach", "--name", name, "--cidfile", str(cidfile)]
+        cid = _run([*cmd, *smoke_t, image], cwd=root, timeout=_T_CTRL, capture=True)
+        ok_cid = cidfile.is_file() and cidfile.read_text("utf-8").strip() == cid
+        _need(ok_cid, "cidfile mismatch")
+        p_out = _run(
+            [docker, "port", name, "8000/tcp"], cwd=root, timeout=_T_CTRL, capture=True
+        )
         try:
-            _start_smoke_container(
-                docker,
-                root,
-                name=name,
-                cidfile=cidfile,
-                image=image,
-            )
-            port = _published_smoke_port(docker, root, name)
-            _wait_for_container_readiness(
-                docker,
-                root,
-                name=name,
-                port=port,
-            )
-            _verify_container_release_identity(port=port, release=release)
-        except BaseException as error:
-            primary_error = error
-            raise
-        finally:
-            _cleanup_after_container(
-                docker,
-                root,
-                name,
-                primary_error=primary_error,
-            )
+            port = int(p_out.rsplit(":", maxsplit=1)[1])
+        except (IndexError, ValueError) as err:
+            raise ArtifactGateError(f"invalid port mapping: {p_out!r}") from err
+        _probe_http(docker, root, name, port, release)
 
 
 def _archive_image_config(path: Path) -> str:
-    """Resolve Docker's exported config digest (distinct from OCI index IDs)."""
-    with tarfile.open(path) as archive:
-        manifest_file = archive.extractfile("manifest.json")
-        if manifest_file is None:
+    with tarfile.open(path) as tar:
+        if (mf := tar.extractfile("manifest.json")) is None:
             raise ArtifactGateError("image archive has no manifest")
-        manifests = json.load(manifest_file)
-        if (
-            not isinstance(manifests, list)
-            or len(manifests) != 1
-            or not isinstance(manifests[0], dict)
-        ):
-            raise ArtifactGateError("image archive must contain one image subject")
-        config = manifests[0].get("Config")
-        if not isinstance(config, str):
-            raise ArtifactGateError("image archive has no config subject")
-        config_file = archive.extractfile(config)
-        if config_file is None:
-            raise ArtifactGateError("image archive config is not a file")
-        return "sha256:" + hashlib.sha256(config_file.read()).hexdigest()
+        ms = json.load(mf)
+        if not isinstance(ms, list) or len(ms) != 1 or not isinstance(ms[0], dict):
+            raise ArtifactGateError("image archive must contain one image")
+        cfg = ms[0].get("Config")
+        if not isinstance(cfg, str) or (cf := tar.extractfile(cfg)) is None:
+            raise ArtifactGateError("image archive has no valid config")
+        return "sha256:" + hashlib.sha256(cf.read()).hexdigest()
 
 
 def _verify_scanner_subject(path: Path, *, image: str, scanner: str) -> None:
-    report = _json_object(path.read_bytes(), label=f"{scanner} report")
-    source = report.get("source") if scanner == "syft" else report
-    metadata = (
-        source.get("metadata" if scanner == "syft" else "Metadata")
-        if isinstance(source, dict)
-        else None
-    )
-    actual = (
-        metadata.get("imageID" if scanner == "syft" else "ImageID")
-        if isinstance(metadata, dict)
-        else None
-    )
-    if actual != image:
-        raise ArtifactGateError(
-            f"{scanner} subject does not match build output: {actual!r} != {image}"
-        )
+    rep = _json_obj(path.read_bytes(), f"{scanner} report")
+    src = rep.get("source") if scanner == "syft" else rep
+    mk, ik = ("metadata", "imageID") if scanner == "syft" else ("Metadata", "ImageID")
+    meta = src.get(mk) if isinstance(src, dict) else None
+    actual = meta.get(ik) if isinstance(meta, dict) else None
+    _need(actual == image, f"{scanner} subject mismatch: {actual!r} != {image}")
     sys.stdout.write(f"{scanner} subject verified: {image}\n")
 
 
 def _generate_and_scan_sboms(
-    docker: str,
-    workspace: Path,
-    output: Path,
-    *,
-    config_digest: str,
-    web_tar: Path,
+    docker: str, ws: Path, out: Path, *, config_digest: str, web_tar: Path
 ) -> None:
-    _run_ephemeral_container(
+    be_t = _tok(
+        "docker-archive:/work/ditto-image.tar"
+        " --output spdx-json=/work/ditto-backend.spdx.json"
+        " --output syft-json=/work/ditto-backend.syft.json"
+    )
+    _ephemeral(
         docker,
-        workspace,
-        purpose="syft-backend",
-        arguments=[
-            *_syft_sandbox_arguments(),
-            "--volume",
-            f"{output}:/work",
-            _SYFT,
-            "docker-archive:/work/ditto-image.tar",
-            "--output",
-            "spdx-json=/work/ditto-backend.spdx.json",
-            "--output",
-            "syft-json=/work/ditto-backend.syft.json",
-        ],
-        timeout_seconds=_SCANNER_TIMEOUT_SECONDS,
+        ws,
+        "syft-backend",
+        [*_syft_sandbox_arguments(), "--volume", f"{out}:/work", _SYFT, *be_t],
     )
     _verify_scanner_subject(
-        output / "ditto-backend.syft.json", image=config_digest, scanner="syft"
+        out / "ditto-backend.syft.json", image=config_digest, scanner="syft"
     )
-    _canonicalize_spdx_sbom(
-        output / "ditto-backend.spdx.json",
-        label="backend SPDX SBOM",
-    )
-    with tempfile.TemporaryDirectory(prefix="ditto-web-sbom-") as temporary:
-        sbom_source = Path(temporary).resolve(strict=True)
-        _stage_web_dependency_metadata(workspace, sbom_source)
-        _run_ephemeral_container(
-            docker,
-            workspace,
-            purpose="syft-web",
-            arguments=[
-                *_syft_sandbox_arguments(),
-                "--volume",
-                f"{sbom_source}:/web-source:ro",
-                "--volume",
-                f"{output}:/work",
-                _SYFT,
-                "dir:/web-source",
-                "--output",
-                "spdx-json=/work/ditto-web.spdx.json",
-            ],
-            timeout_seconds=_SCANNER_TIMEOUT_SECONDS,
-        )
+    bdoc, _ = _load_spdx(out / "ditto-backend.spdx.json", "backend SPDX SBOM")
+    _wjson(out / "ditto-backend.spdx.json", bdoc)
+    with tempfile.TemporaryDirectory(prefix="ditto-web-sbom-") as tmp:
+        src = Path(tmp).resolve(strict=True)
+        for rel in ("package.json", "apps/web/package.json", "pnpm-lock.yaml"):
+            s_p = ws / rel
+            _need(not s_p.is_symlink() and s_p.is_file(), f"invalid input: {s_p}")
+            (src / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(s_p.resolve(strict=True), src / rel)
+        s_web = [
+            *_syft_sandbox_arguments(),
+            *_tok(f"--volume {src}:/web-source:ro --volume {out}:/work"),
+            _SYFT,
+            *_tok("dir:/web-source --output spdx-json=/work/ditto-web.spdx.json"),
+        ]
+        _ephemeral(docker, ws, "syft-web", s_web)
+    pkg = ws / "apps/web/package.json"
     _bind_and_verify_web_sbom(
-        output / "ditto-web.spdx.json",
-        web_tar=web_tar,
-        package_manifest=workspace / "apps" / "web" / "package.json",
+        out / "ditto-web.spdx.json", web_tar=web_tar, package_manifest=pkg
     )
-    _run_ephemeral_container(
-        docker,
-        workspace,
-        purpose="trivy-web",
-        arguments=_trivy_web_sbom_arguments(output, workspace),
-        timeout_seconds=_SCANNER_TIMEOUT_SECONDS,
-    )
-    _verify_web_trivy_report(
-        output / "trivy-web.json",
-        package_manifest=workspace / "apps" / "web" / "package.json",
-    )
+    _ephemeral(docker, ws, "trivy-web", _trivy_web_sbom_arguments(out, ws))
+    _verify_web_trivy_report(out / "trivy-web.json", package_manifest=pkg)
 
 
 def run_artifact_gate(
@@ -976,169 +554,95 @@ def run_artifact_gate(
     prune_scanner_reports: bool = False,
 ) -> None:
     """Build both artifacts, generate SBOMs, scan, and prove readiness."""
-    workspace = root.expanduser().resolve(strict=True)
-    if not (workspace / ".trivyignore").is_file():
-        raise ArtifactGateError(
-            ".trivyignore is missing; the trivy gate mounts it explicitly (#378)"
-        )
-    assert_suppressions_current(workspace / ".trivyignore")
-    docker = _executable("docker")
+    ws = root.expanduser().resolve(strict=True)
+    _need((ws / ".trivyignore").is_file(), ".trivyignore is missing (#378)")
+    assert_suppressions_current(ws / ".trivyignore")
+    docker = _exe("docker")
     _run(
-        [docker, "version", "--format", "{{.Server.Version}}"],
-        cwd=workspace,
-        timeout_seconds=_DOCKER_PROBE_TIMEOUT_SECONDS,
+        [docker, "version", "--format", "{{.Server.Version}}"], cwd=ws, timeout=_T_PROBE
     )
-    version, git_sha, contract_sha = _release_identity(workspace)
+    ver, sha, csha = _release_identity(ws)
     if expected_version is not None:
-        if not expected_version.strip():
-            raise ArtifactGateError("expected version must be a non-empty string")
-        if version != expected_version:
-            raise ArtifactGateError(
-                f"expected version {expected_version!r} does not match "
-                + f"package.json version {version!r}"
-            )
-    release = ReleaseCoordinates(
-        product_version=version,
-        git_sha=git_sha,
-        api_contract_version="v1",
-        api_contract_sha256=contract_sha,
+        ok_v = bool(expected_version.strip()) and ver == expected_version
+        _need(ok_v, f"expected version {expected_version!r} != {ver!r}")
+    rel, web_dist = ReleaseCoordinates(ver, sha, "v1", csha), ws / "apps/web/dist"
+    rt = _json_obj((web_dist / "ditto-runtime-config.json").read_bytes(), "Web config")
+    exp_rt = {
+        "schemaVersion": 1,
+        "runtime": "live",
+        "apiOrigin": "http://127.0.0.1:8000",
+    }
+    _need(rt == exp_rt, "unsafe Web runtime config")
+    out = (ws / output_dir.expanduser()).resolve() if output_dir else ws / "dist"
+    out.mkdir(parents=True, exist_ok=True)
+    for fn in _OUTS:
+        (out / fn).unlink(missing_ok=True)
+    iid = out / "image-id.txt"
+    bcmd = _docker_build_arguments(
+        docker,
+        image_tag=image_tag or f"ditto-ci:{sha[:12]}",
+        image_id_file=iid,
+        release=rel,
+        environment_lock_sha=environment_identity(ws),
+        buildx_cache_scope=buildx_cache_scope,
     )
-    environment_lock_sha = environment_identity(workspace)
-    web_dist = workspace / "apps" / "web" / "dist"
-    _verify_live_runtime_config(web_dist)
-    output = _resolve_output_dir(workspace, output_dir)
-    output.mkdir(parents=True, exist_ok=True)
-    for filename in _MANAGED_OUTPUT_FILENAMES:
-        (output / filename).unlink(missing_ok=True)
-    resolved_tag = f"ditto-ci:{git_sha[:12]}" if image_tag is None else image_tag
-    image_id_file = output / "image-id.txt"
-    _run(
-        _docker_build_arguments(
-            docker,
-            image_tag=resolved_tag,
-            image_id_file=image_id_file,
-            release=release,
-            environment_lock_sha=environment_lock_sha,
-            buildx_cache_scope=buildx_cache_scope,
-        ),
-        cwd=workspace,
-        timeout_seconds=_DOCKER_BUILD_TIMEOUT_SECONDS,
-    )
-    image = image_id_file.read_text(encoding="utf-8").strip()
-    if re.fullmatch(r"sha256:[0-9a-f]{64}", image) is None:
+    _run(bcmd, cwd=ws, timeout=_T_BUILD)
+    image = iid.read_text("utf-8").strip()
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
         raise ValueError("Docker build did not produce an immutable image ID")
     sys.stdout.write(f"Artifact subject: {image}\n")
-    sys.stdout.flush()
-    image_tar = output / "ditto-image.tar"
-    web_tar = output / "ditto-web.tar"
-    _run(
-        [docker, "save", "--output", str(image_tar), image],
-        cwd=workspace,
-        timeout_seconds=_DOCKER_EXPORT_TIMEOUT_SECONDS,
-    )
-    config_digest = _archive_image_config(image_tar)
-    sys.stdout.write(f"Exported config subject: {config_digest}\n")
-    git = _executable("git")
-    commit_timestamp = int(
+    image_tar, web_tar = out / "ditto-image.tar", out / "ditto-web.tar"
+    _run([docker, "save", "--output", str(image_tar), image], cwd=ws, timeout=_T_EXPORT)
+    cfg_digest = _archive_image_config(image_tar)
+    ts = int(
         _run(
-            [git, "show", "-s", "--format=%ct", git_sha],
-            cwd=workspace,
-            capture_output=True,
-            timeout_seconds=_GIT_TIMEOUT_SECONDS,
+            [_exe("git"), "show", "-s", "--format=%ct", sha],
+            cwd=ws,
+            timeout=_T_PROBE,
+            capture=True,
         )
     )
-    _normalized_web_tar(web_dist, web_tar, timestamp=commit_timestamp)
-    _verify_web_artifact_metadata(web_tar, release=release)
-    _generate_and_scan_sboms(
-        docker,
-        workspace,
-        output,
-        config_digest=config_digest,
-        web_tar=web_tar,
-    )
-    _smoke_container(docker, workspace, image, release=release)
-    _run_ephemeral_container(
-        docker,
-        workspace,
-        purpose="trivy-backend",
-        arguments=_trivy_backend_arguments(output, workspace),
-        timeout_seconds=_SCANNER_TIMEOUT_SECONDS,
-    )
+    _normalized_web_tar(web_dist, web_tar, timestamp=ts)
+    _verify_web_artifact_metadata(web_tar, release=rel)
+    _generate_and_scan_sboms(docker, ws, out, config_digest=cfg_digest, web_tar=web_tar)
+    _smoke_container(docker, ws, image, release=rel)
+    _ephemeral(docker, ws, "trivy-backend", _trivy_backend_arguments(out, ws))
     _verify_scanner_subject(
-        output / "trivy-backend.json", image=config_digest, scanner="trivy"
+        out / "trivy-backend.json", image=cfg_digest, scanner="trivy"
     )
-    evidence_paths = (
+    ev = (
         image_tar,
         web_tar,
-        output / "ditto-backend.spdx.json",
-        output / "ditto-web.spdx.json",
+        out / "ditto-backend.spdx.json",
+        out / "ditto-web.spdx.json",
     )
-    (output / "SHA256SUMS").write_text(
-        "".join(f"{_sha256(path)}  {path.name}\n" for path in evidence_paths),
-        encoding="utf-8",
+    (out / "SHA256SUMS").write_text(
+        "".join(f"{_sha256(p)}  {p.name}\n" for p in ev), "utf-8"
     )
     if prune_scanner_reports:
-        for filename in _TEMPORARY_REPORT_FILENAMES:
-            (output / filename).unlink(missing_ok=True)
-
-
-def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        prog="python -m tooling.release.artifact_gate",
-        description=(
-            "Build, scan, smoke, and checksum the backend OCI image and Web "
-            "release artifact."
-        ),
-    )
-    parser.add_argument(
-        "--expected-version",
-        default=None,
-        help="Require root package.json version to match this exact release version.",
-    )
-    parser.add_argument(
-        "--output",
-        type=Path,
-        default=None,
-        help="Artifact output directory (defaults to <repo>/dist).",
-    )
-    parser.add_argument(
-        "--image-tag",
-        default=None,
-        help="OCI image tag for docker build (defaults to ditto-ci:<sha12>).",
-    )
-    parser.add_argument(
-        "--buildx-cache-scope",
-        default=None,
-        help="Enable docker buildx --load with GitHub Actions cache scope.",
-    )
-    parser.add_argument(
-        "--prune-scanner-reports",
-        action="store_true",
-        help="Remove temporary scanner/build reports after verification succeeds.",
-    )
-    return parser.parse_args(list(argv) if argv is not None else None)
+        for fn in _TEMPS:
+            (out / fn).unlink(missing_ok=True)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the root-local or release-configured artifact gate."""
-    args = _parse_args(argv)
-    root = Path(__file__).resolve().parents[2]
+    p = argparse.ArgumentParser(prog="python -m tooling.release.artifact_gate")
+    for f in ("--expected-version", "--image-tag", "--buildx-cache-scope"):
+        p.add_argument(f, default=None)
+    p.add_argument("--output", type=Path, default=None)
+    p.add_argument("--prune-scanner-reports", action="store_true")
+    a = p.parse_args(list(argv) if argv is not None else None)
     try:
         run_artifact_gate(
-            root,
-            expected_version=args.expected_version,
-            output_dir=args.output,
-            image_tag=args.image_tag,
-            buildx_cache_scope=args.buildx_cache_scope,
-            prune_scanner_reports=bool(args.prune_scanner_reports),
+            Path(__file__).resolve().parents[2],
+            expected_version=a.expected_version,
+            output_dir=a.output,
+            image_tag=a.image_tag,
+            buildx_cache_scope=a.buildx_cache_scope,
+            prune_scanner_reports=bool(a.prune_scanner_reports),
         )
-    except (
-        ArtifactGateError,
-        OSError,
-        ValueError,
-        json.JSONDecodeError,
-    ) as error:
-        sys.stderr.write(f"artifact-gate: FAIL: {error}\n")
+    except (ArtifactGateError, OSError, ValueError, json.JSONDecodeError) as err:
+        sys.stderr.write(f"artifact-gate: FAIL: {err}\n")
         return 1
     sys.stdout.write("artifact-gate: PASS\n")
     return 0

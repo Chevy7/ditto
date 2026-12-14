@@ -10,7 +10,6 @@
     "github-actions",
     "npm",
     "pep621",
-    "bun",
     "nodenv",
     "pyenv",
     "pre-commit",
@@ -72,8 +71,7 @@
     {
       "description": "Group Web patch and minor updates",
       "matchManagers": [
-        "npm",
-        "bun"
+        "npm"
       ],
       "matchUpdateTypes": [
         "minor",

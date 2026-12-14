@@ -9,60 +9,50 @@ from pathlib import Path
 import yaml
 
 
-def test_artifact_dag_builds_before_consumption_and_propagates_failure(
-    tmp_path: Path,
-) -> None:
+def test_artifact_dag_and_readonly_env_guard(tmp_path: Path) -> None:
     task = shutil.which("task")
-    assert task is not None, "Install the Task version in .task-version"
+    assert task is not None
     root = Path(__file__).resolve().parents[3]
-    document = yaml.safe_load((root / "Taskfile.yml").read_text())
-    leaf = tmp_path / "leaf.py"
-    leaf.write_text(
-        "import sys\nfrom pathlib import Path\n"
-        "name = sys.argv[1]\n"
-        "with Path('order').open('a') as log: log.write(name + '\\n')\n"
-        "if name == 'web-build': Path('built').touch()\n"
-        "if name == 'artifact-gate': assert Path('built').is_file()\n"
-        "if Path('fail').exists() and name == 'web-lint': sys.exit(17)\n"
+    doc = yaml.safe_load((root / "Taskfile.yml").read_text())
+    (tmp_path / "leaf.py").write_text(
+        "import sys\nfrom pathlib import Path\nn = sys.argv[1]\n"
+        "with Path('order').open('a') as f: f.write(n + '\\n')\n"
+        "if n == 'web-build': Path('built').touch()\n"
+        "if n == 'artifact-gate': assert Path('built').is_file()\n"
+        "if Path('fail').exists() and n == 'web-lint': sys.exit(17)\n"
     )
-    for name, definition in document["tasks"].items():
-        definition.pop("dir", None)
-        definition.pop("preconditions", None)
-        definition["cmds"] = [
-            command
-            if isinstance(command, dict)
-            else f"{json.dumps(sys.executable)} leaf.py {name}"
-            for command in definition["cmds"]
+    for nm, defn in doc["tasks"].items():
+        defn.pop("dir", None)
+        defn.pop("preconditions", None)
+        defn["cmds"] = [
+            c if isinstance(c, dict) else f"{json.dumps(sys.executable)} leaf.py {nm}"
+            for c in defn["cmds"]
         ]
-    (tmp_path / "Taskfile.yml").write_text(yaml.safe_dump(document))
+    (tmp_path / "Taskfile.yml").write_text(yaml.safe_dump(doc))
     for fails in (True, False, False):
-        if fails:
-            (tmp_path / "fail").touch()
-        else:
-            (tmp_path / "fail").unlink(missing_ok=True)
+        (tmp_path / "fail").touch() if fails else (tmp_path / "fail").unlink(
+            missing_ok=True
+        )
         (tmp_path / "order").unlink(missing_ok=True)
-        result = subprocess.run(
+        res = subprocess.run(
             [task, "artifact-gate"], cwd=tmp_path, capture_output=True, check=False
         )
         order = (tmp_path / "order").read_text().splitlines()
         if fails:
-            assert result.returncode != 0
+            assert res.returncode != 0
             assert "web-build" not in order
             assert "artifact-gate" not in order
         else:
-            assert result.returncode == 0, result.stderr
+            assert res.returncode == 0, res.stderr
             assert order.index("web-build") < order.index("artifact-gate")
 
-
-def test_readonly_tasks_reject_an_unprepared_environment(tmp_path: Path) -> None:
-    task = shutil.which("task")
-    assert task is not None
-    root = Path(__file__).resolve().parents[3]
-    shutil.copyfile(root / "Taskfile.yml", tmp_path / "Taskfile.yml")
-    for name in ("check", "toolchain-check", "lint", "python-environment-check"):
-        result = subprocess.run(
-            [task, name], cwd=tmp_path, capture_output=True, text=True, check=False
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    shutil.copyfile(root / "Taskfile.yml", ro / "Taskfile.yml")
+    for nm in ("check", "toolchain-check", "lint", "python-environment-check"):
+        r = subprocess.run(
+            [task, nm], cwd=ro, capture_output=True, text=True, check=False
         )
-        assert result.returncode != 0
-        assert "Python environment is missing" in result.stderr
-        assert not (tmp_path / ".venv").exists()
+        assert r.returncode != 0
+        assert "Python environment is missing" in r.stderr
+        assert not (ro / ".venv").exists()

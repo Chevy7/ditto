@@ -76,7 +76,7 @@ platform-smoke 从每次 push 移到"PR 原生 + 周度 cron"的最终开关，
 机检命令（--since 取证据机制**上线时间戳**——整日会把上线前的同日 run 计为 unexplained）：
 
 ```
-GH_TOKEN=... python -m tooling.agent_harness.main_evidence observe \
+GH_TOKEN=... python -m tooling.ci.main_evidence observe \
   --limit 30 --since 2026-09-29T13:44
 ```
 

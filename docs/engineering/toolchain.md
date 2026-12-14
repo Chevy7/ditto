@@ -1,13 +1,13 @@
 # 开发与发布工具链
 
-Task 是根任务图；uv 管理 12 个 Python workspace 包；Bun 保留 Web 安装与专用 API，Node 执行 Node CLI。版本声明分别在 `.task-version`、`pyproject.toml` 的 `tool.uv.required-version`、`.python-version`、`package.json` 的 `packageManager` 和 `.node-version`。uv 为范围声明 `>=0.12.7,<0.13`：下界由 Renovate 跟进，上界是主版本闸门（uv 0.13 发布时人工评估抬升）；本机任意满足范围的 uv（含 Homebrew 安装）均可工作，`.cache/toolchains/bin` 保留 0.12.7 精确入口；CI 经 setup-uv 的 `resolution-strategy: highest` 在范围内取最高版；Docker 构建镜像继续按 digest 固定。
+Task 是根任务图；uv 管理单包 Python 工程（根 `pyproject.toml` + `hatchling`，装配 12 个逻辑能力目录，边界由原生 `tach` 守卫）；Node 24 + pnpm 10 统一 Web 依赖、构建与全部前端脚本。版本声明分别在 `.task-version`、`pyproject.toml` 的 `tool.uv.required-version`、`.python-version`、`package.json` 的 `packageManager` 和 `.node-version`。uv 为范围声明 `>=0.12.7,<0.13`：下界由 Renovate 跟进，上界是主版本闸门（uv 0.13 发布时人工评估抬升）；本机任意满足范围的 uv（含 Homebrew 安装）均可工作，`.cache/toolchains/bin` 保留 0.12.7 精确入口；CI 经 setup-uv 的 `resolution-strategy: highest` 在范围内取最高版；Docker 构建镜像继续按 digest 固定。
 
 ## 准备与只读检查
 
-工具来源为 [uv release](https://github.com/astral-sh/uv/releases/tag/0.12.7)、[Task release](https://github.com/go-task/task/releases/tag/v3.53.1)、[Node 官方归档](https://nodejs.org/dist/v24.20.0/) 和 [Bun release](https://github.com/oven-sh/bun/releases/tag/bun-v1.3.14)。使用对应平台归档及发布校验和安装声明版本，再将可执行文件加入 PATH。CI 的 `setup-toolchain` action 从相同声明按需安装，并通过 `tooling/dev/toolchain.py --workspace python|web|both`（纯 stdlib）做按栈隔离校验：Python-only job 不再安装 Node/Bun，Web-only job 不再安装 `uv` 或构建空 `.venv`（直接用系统 `python3` 运行 `toolchain.py --workspace web` 与 `coverage_gate.py`）。
+工具来源为 [uv release](https://github.com/astral-sh/uv/releases/tag/0.12.7)、[Task release](https://github.com/go-task/task/releases/tag/v3.53.1)、[Node 官方归档](https://nodejs.org/dist/v24.20.0/) 和 [pnpm release](https://github.com/pnpm/pnpm/releases/tag/v10.34.10)。使用对应平台归档及发布校验和安装声明版本，再将可执行文件加入 PATH。CI 的 `setup-toolchain` action 从相同声明按需安装，并通过 `tooling/dev/toolchain.py --workspace python|web|both`（纯 stdlib）做按栈隔离校验：Python-only job 不再安装 Node/pnpm，Web-only job 不再安装 `uv` 或构建空 `.venv`（直接用系统 `python3` 运行 `toolchain.py --workspace web` 与 `coverage_gate.py`）。
 
 ```bash
-task bootstrap                 # uv locked sync、Bun frozen install、oasdiff 准备
+task bootstrap                 # uv locked sync、pnpm frozen install、oasdiff 准备
 task browser-install           # 已安装 Playwright 的 Chromium 与 WebKit 资产
 task dev
 task check
@@ -16,11 +16,11 @@ task test -- --fast
 uv run --no-sync pytest path/to/test.py -q -n 0
 ```
 
-普通验证使用 `uv lock --check --offline` 和 `uv sync --check --locked --offline --all-packages`。后续命令使用 `uv run --no-sync`，缺环境、锁漂移或缺包均失败，不自动同步。Bun 检查比 frozen 安装多一步：比较根与 Web manifest、锁中的 workspace 声明及已安装直接依赖的精确版本。Node CLI 通过预加载检查固定运行时与准备状态；没有 bunx/npx 下载回退。
+普通验证使用 `uv lock --check --offline` 和 `uv sync --check --locked --offline`。后续命令使用 `uv run --no-sync`，缺环境、锁漂移或缺包均失败，不自动同步。Web 依赖由根 `pnpm-lock.yaml` 与 `pnpm-workspace.yaml` 锁定，pnpm 严格依赖隔离模式阻断未声明幽灵依赖；Node 24 直接执行 Vite、Vitest、Playwright、契约 CLI 与前端脚本，无 `bunx`/`npx` 下载回退。
 
-Bun 安装显式指定 npmjs registry，避免宿主 `.npmrc` 镜像覆盖仓库配置；保留 isolated、空提升、空 `trustedDependencies`。只有显式安装流程下载依赖和浏览器。Ruff hook 直接调用本 worktree `.venv` 中已安装的工具；Stop 不查询版本、运行项目工具或写收据。
+pnpm 安装通过根 `pnpm-workspace.yaml` 显式固化策略（`onlyBuiltDependencies: []` 零 postinstall 脚本执行、严格隔离与无隐式提升）。只有显式安装流程下载依赖和浏览器。Ruff hook 直接调用本 worktree `.venv` 中已安装的工具；Stop 不查询版本、运行项目工具或写收据。
 
-Task 的组合任务顺序调用前置任务，失败立即传播；构建完成后才能消费其输出。验证没有结果缓存。`.venv`、`.cache` 和构建输出属于各自 worktree；uv/Bun 下载缓存和校验后的 oasdiff 归档可共享。
+Task 的组合任务顺序调用前置任务，失败立即传播；构建完成后才能消费其输出。验证没有结果缓存。`.venv`、`.cache` 和构建输出属于各自 worktree；uv/pnpm 下载缓存和校验后的 oasdiff 归档可共享。
 
 ## Python 迁移记录
 
@@ -30,15 +30,15 @@ Task 的组合任务顺序调用前置任务，失败立即传播；构建完成
 
 开发解释器使用固定 uv 版本所分发的 python-build-standalone CPython 3.13.14；项目只接受 uv managed Python。生产容器在固定 digest 的 distroless Debian 13 base 上运行 CPython 3.13.14，并把构建阶段的 uv、pip 和源码 checkout 排除在最终镜像外；显式禁止解释器下载。两者来源不同，不能仅凭同一 Python 版本宣称原生 ABI 相同。
 
-Conda 的 NumPy/BLAS、DuckDB、Polars、Lupa 由 PyPI wheel 提供；Conda 引入的 Lua、Graphviz/GTK 等系统组件不作为独立 Python 依赖复制；实际 Prefect 内存队列的 Lua 能力由 Lupa wheel 验收。`no-build` 禁止第三方源码编译；本地 workspace 包经 `uv_build` 离线构建。`uv.lock` 支持范围已于 2026-12-14（`local-180` Phase 5B）移除退役的 `win32/AMD64` 标记，收敛为 **Linux x86_64** 与 **macOS ARM64**（OCI 容器镜像维持单架构 `linux/amd64`），锁定解析不替代各平台的真实执行证据。
+Conda 的 NumPy/BLAS、DuckDB、Polars、Lupa 由 PyPI wheel 提供；Conda 引入的 Lua、Graphviz/GTK 等系统组件不作为独立 Python 依赖复制；实际 Prefect 内存队列的 Lua 能力由 Lupa wheel 验收。`no-build` 禁止第三方源码编译；本地单包 `ditto` 经 `hatchling` 离线构建。`uv.lock` 支持范围已于 2026-12-14（`local-180` Phase 5B）移除退役的 `win32/AMD64` 标记，收敛为 **Linux x86_64** 与 **macOS ARM64**（OCI 容器镜像维持单架构 `linux/amd64`），锁定解析不替代各平台的真实执行证据。
 
 ```bash
 # 显式准备独立生产环境，不修改开发 .venv
 UV_PROJECT_ENVIRONMENT="$PWD/.cache/production-venv" \
-  uv sync --locked --all-packages --no-dev --no-editable
+  uv sync --locked --no-dev --no-editable
 ```
 
-生产容器仅复制非 editable 环境、固定 Python 运行时、必要系统库与配置，不复制源码 checkout、uv 或 Bun。当前发布按 [.github/workflows/release.yml](../../.github/workflows/release.yml) 和 [artifact gate](../../tooling/release/artifact_gate.py) 验证镜像/Web 制品身份、扫描对象、SPDX SBOM 绑定与 checksum。环境摘要的输入由 [environment_identity.py](../../tooling/release/environment_identity.py) 定义。
+生产容器仅复制非 editable 环境、固定 Python 运行时、必要系统库与配置，不复制源码 checkout、uv 或 pnpm。当前发布按 [.github/workflows/release.yml](../../.github/workflows/release.yml) 和 [artifact gate](../../tooling/release/artifact_gate.py) 验证镜像/Web 制品身份、扫描对象、SPDX SBOM 绑定与 checksum。环境摘要的输入由 [environment_identity.py](../../tooling/release/environment_identity.py) 定义。
 
 release-cohort 注册链、copied-library source provenance SPDX、release inputs 和 bundle stdlib verifier 已退役，历史 cohort 与其自带 verifier 保留原提交语境。活跃的 [Web/API 兼容策略](../../contracts/openapi/README.md) 仍校验 allowlist 字节身份，要求精确匹配并拒绝隐式兼容。
 
@@ -175,7 +175,7 @@ basedpyright 中不展开（仅 `**` 生效）——12 个包 1020 个测试文�
   baseline 曾按 规则+列宽+行数 对齐匹配（不含行号），同文件同规则同列宽的
   「修一增一」交换会被吸收到下轮重生成之前；绿档运行存量缩水时 basedpyright
   会自动改写 baseline（1.39.9 无 CLI 关闭项）。
-- `tooling/quality/tests/test_type_gate_coverage.py` 守卫（已随 `local-180` Phase 5B 切换至 `ty.tests.toml` 与 `pyproject.toml [tool.ty]`）：tests include 必须与磁盘 18 个 tests 目录集合完全一致、禁用通配符、生产门必须覆盖全部 workspace 包 `src`/`tooling`/`scripts`、tests 门不得挂任何 baseline——新包/新 tooling tests 目录不登记即红，杜绝静默漏保。
+- `tooling/quality/tests/test_type_gate_coverage.py` 守卫（已随 `local-180` Phase 5B 切换至 `ty.tests.toml` 与 `pyproject.toml [tool.ty]`）：tests include 必须与磁盘 19 个 tests 目录集合完全一致、禁用通配符、生产门必须覆盖全部 12 个能力目录 `src`/`tooling`/`scripts`、tests 门不得挂任何 baseline——新目录/新 tooling tests 目录不登记即红，杜绝静默漏保。
 
 CI 侧（9 次成功全量 PR + 3 次后端 squash push，2026-09-27 取样）：
 
@@ -262,6 +262,14 @@ Batch 0A–0C 对本地与远端 CI 执行了五项结构提速与隔离修复�
 - **Python 类型检查（Batch 5B-3 收官）**：Astral `ty==1.4.0` 取代 `basedpyright`（移除 `nodejs-wheel-binaries`、`pyright.tests.json`、9 份陈旧 `typings/` stub 与 `scripts/type.py` macOS 5GB V8 堆补丁）；Ruff 精准开启 `ISC001`/`ISC002`；退役 `.github/workflows/toolchain-shadow.yml` 与 `tooling/quality/shadow/`，常驻 `tooling/quality/tests/test_static_gate_probes.py` 守护故障拦截力。
 - **同机实测（macOS ARM64，2026-12-14）**：Python 全仓静态门（`lint 0.09–0.16s` + `fmt-check 0.09s` + `type-all 1.66–1.70s` + `arch-check 1.90–2.04s`）串行合计 **`3.93–3.94s`**（旧基线 ~75–95s，提速 ~20×）；Web 核心静态门（`web-lint 0.75s` + `web-type 3.13s` + `web-architecture 2.13s`）热跑 **`6.01s`**（完整 `web-static` 含 4 项 token 门与 16 路由门 `10.34s`），双栈并发核心静态门墙钟 **`~6.0s`**；受影响阶梯 `verify-push` 叶子改动（含 import 变动，19 测试文件）静态门并行 `2.1s`、全阶梯 **`28.87s`**（高影响 84–93 测试含 PIT 改动静态门 `1.4–2.4s`、全阶梯 `81.6–82.5s`，较旧基线 `219–323s` 提速 ~3–4×）。
 
+### 2026-12-14 工程收口 Batch 2：Python 单包化 + 原生 `tach` + Node 24 / pnpm 10（`local-183` / ADR 0022）
+
+收束双栈工具链与 `tooling/` 复杂度（零放松任何边界与覆盖率红线）：
+
+- **Python 单包工程（T2.1）**：删除全部 12 份子包 `pyproject.toml`，统一至根 `pyproject.toml`（`name = "ditto"`，`hatchling` 后端装配 12 个逻辑能力目录），`package_hygiene.py` 精简为纯 AST 守卫（`ditto_kernel` 零第三方依赖、`cvxpy` 仅限 `ditto_portfolio`、零跨包公开 re-export）。
+- **原生 `tach` 与统一影响图（T2.2）**：退役 `.tach/stage-*` 硬链接暂存目录，`tach_check.py` 与 `impact_scope.py` 直接消费原生 Rust `tach`（`tach.extension.DependentMap`）；`ci.py`/`main_evidence.py` 归位 `tooling/ci/`；`runner.py` 统一调用 `task type-all`；`tooling/` 格式化代码总量收口至 `≤ 15,000 LOC`（生产代码 `≤ 8,500 LOC`）。
+- **Web 全面迁至 Node 24 + pnpm 10（T2.3）**：退出 Bun，删除 `bun.lock`、`bunfig.toml`、`.github/actions/setup-bun/` 与 5 份双运行时/覆盖率/SWC 胶水脚本；启用根 `pnpm-workspace.yaml`（`onlyBuiltDependencies: []` + 严格隔离）与 `pnpm-lock.yaml`，采用原生 `@vitest/coverage-v8`、原生 `dependency-cruiser` CLI、Node 24 原生 TS 执行（`export-tokens.ts`）与 `node --test`；仅保留带 TS7 退役条件的 `tooling/contracts/openapi-typescript-compat-loader.mjs`。
+
 ## 本次本机证据
 
 2026-09-07 在同一 macOS ARM64 主机上比较迁移前后 Bun 效率。两侧均为独立临时 worktree、Bun 1.3.14、独立空安装缓存；冷安装执行一次 `bun ci --frozen-lockfile`，热安装立即用同一缓存重复执行。常用根检查在已准备环境上分别执行各自的 `web-type` 入口。
@@ -278,5 +286,5 @@ Batch 0A–0C 对本地与远端 CI 执行了五项结构提速与隔离修复�
 工具归档可解压到当前 checkout 的 `.cache/toolchains/`，入口放到其中的 `bin/`；
 入口应解析到本 checkout 内的固定版本工具，不能指向已合并分支的其他 worktree。
 从根目录设置 `export PATH="$PWD/.cache/toolchains/bin:$PATH"` 后运行 `task toolchain-check`。
-这只影响当前 shell，不改写全局 Node/Bun/uv 设置。旧 Pixi 环境的处置依据见
+这只影响当前 shell，不改写全局 Node/pnpm/uv 设置。旧 Pixi 环境的处置依据见
 [本地处置规则](knowledge-lifecycle.md#本地处置)；安装依赖不是删除真实状态的理由。

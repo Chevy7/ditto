@@ -11,10 +11,10 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股个股与 ETF 决
 
 Python 依赖由 [pyproject.toml](pyproject.toml) 与 [uv.lock](uv.lock) 固定；
 解释器、Node 和 Task 的版本分别见 `.python-version`、`.node-version`、`.task-version`。
-Bun 由根 [package.json](package.json) 的 `packageManager` 固定。
+pnpm 由根 [package.json](package.json) 的 `packageManager` 固定。
 
-根 [Taskfile.yml](Taskfile.yml) 是唯一跨栈任务图。uv 管理 Python workspace；
-Bun 管理 Web 依赖和专用脚本，固定 Node 执行 Vite、Vitest、Playwright 与契约 CLI。
+根 [Taskfile.yml](Taskfile.yml) 是唯一跨栈任务图。uv 管理单包 Python 工程；
+pnpm 管理 Web 依赖和叶子脚本，固定 Node 24 执行 Vite、Vitest、Playwright、契约 CLI 与前端脚本。
 
 ## 仓库地图
 
@@ -37,28 +37,29 @@ ditto/
 │   └── application/             # CQRS 与跨能力编排
 ├── contracts/openapi/v1.json   # 跨语言 API 语义快照
 ├── tests/system/                # production Web + real API E2E
-├── tooling/                     # contracts / harness / quality / dev / release
+├── tooling/                     # contracts / ci / harness / quality / dev / release
 ├── deploy/                      # 独立制品定义
 └── docs/                        # 当前架构、ADR、runbook 与迁移证据
 ```
 
-Python 的 12 个 workspace 包使用同一产品版本但不独立发布。包依赖方向由
-`tach.toml`（经 `tooling/quality/tach_check.py` 统一工作区检查）机器强制；
-目录合并没有放宽 `kernel`、`platform`、`application` 或 composition root 的边界。
+Python 以单一根 `pyproject.toml`（`name = "ditto"`，`hatchling` 后端）装配全部 12 个
+逻辑能力目录（`apps/backend` + 11 个 `packages/*`）。模块依赖方向与公开接口由原生
+`tach`（`tach.toml` 经 `tooling/quality/tach_check.py` 校验）机器强制；
+单包合并没有放宽 `kernel`、`platform`、`application` 或 composition root 的边界。
 
 根级配置文件速查（完整作用与引用关系见 [仓库文件地图](docs/engineering/repository-map.md)）：
 
 | 文件 | 作用 |
 | --- | --- |
-| `pyproject.toml` + `uv.lock` | Python workspace（`Linux x86_64` + `macOS ARM64`）、Ruff / Astral `ty` / pytest 配置与环境锁 |
-| `package.json` + `bun.lock` + `bunfig.toml` | Bun workspace、TypeScript 7.0 (`tsgo`)、版本钉死与安装策略 |
+| `pyproject.toml` + `uv.lock` | Python 单包工程（`hatchling`，`Linux x86_64` + `macOS ARM64`）、Ruff / Astral `ty` / pytest 配置与环境锁 |
+| `package.json` + `pnpm-workspace.yaml` + `pnpm-lock.yaml` | pnpm 10 workspace（严格隔离 + `onlyBuiltDependencies: []`）、TypeScript 7.0 (`tsgo`)、版本钉死与安装策略 |
 | `Taskfile.yml` | 唯一跨栈任务 DAG |
 | `.github/codecov.yml` | Codecov 覆盖率忽略同源配置（权威门禁在 `tooling/quality/coverage_gate.py`） |
 | `tach.toml` / `.pre-commit-config.yaml` | Rust 依赖边界契约 / 提交前质量钩子（Ruff / `ty` / Biome / gitleaks） |
 | `.gitleaks.toml` + `.gitleaksignore` | 秘密扫描配置与已审计误报指纹 |
 | `.knowledge-policy.toml` / `.large-files.toml` / `.redocly.yaml` | 活跃文档哨兵 / 文件大小门 / OpenAPI lint |
 | `.python-version` / `.node-version` / `.task-version` | 解释器与工具版本钉死 |
-| `ty.tests.toml` | 测试代码独立 Astral `ty` 类型检查配置（18 个字面目录，零 baseline） |
+| `ty.tests.toml` | 测试代码独立 Astral `ty` 类型检查配置（19 个字面目录，零 baseline） |
 | `.agents` / `.codex` / `.zcode` | 技能源与 Codex/ZCode 宿主 hook 适配 |
 
 Web 依赖方向由 alias-aware dependency graph 强制：
@@ -70,7 +71,7 @@ feature api adapters → typed src/api → contracts/openapi/v1.json
 
 ## 快速开始
 
-先安装上述声明版本的 uv、Task、Node 和 Bun（来源与迁移映射见
+先安装上述声明版本的 uv、Task、Node 24 和 pnpm 10（来源与迁移映射见
 [工具链说明](docs/engineering/toolchain.md)）。`task bootstrap` 显式安装锁定依赖，
 `task browser-install` 显式准备 Playwright Chromium 与 WebKit。普通检查不会安装依赖或修改锁。
 
@@ -101,7 +102,7 @@ readiness，并在 Ctrl-C、异常退出或超时后回收子进程。默认 pro
 | `task check-changed` | Agent 本地反馈；按模块级影响范围选测试，未知路径 fail closed |
 | `task verify-push` | 送审前对提交范围显式验证；默认按影响范围，`--full` 跑完整阶梯 |
 
-Web 目录中的 Bun scripts 是叶子开发入口，不定义另一套跨栈 `check/ci` DAG。
+Web 目录中的 pnpm scripts 是叶子开发入口，不定义另一套跨栈 `check/ci` DAG。
 完整 `ci` 还会通过固定 digest 的 scanner image 构建、扫描并 smoke 后端容器，
 因此本地执行需要可用的 Docker daemon；daemon 不可用时任务会 fail closed。
 

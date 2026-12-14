@@ -6,11 +6,11 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseAllTokenFiles } from "./css-parser";
-import { writeDtcgFiles } from "./dtcg-writer";
-import { resolveAllTokens, resolveThemeOverrides } from "./reference-resolver";
-import type { DtcgToken, ExportConfig, RawCssToken, TokenLayer } from "./types";
-import { TOKEN_LAYERS } from "./types";
+import { parseAllTokenFiles } from "./css-parser.ts";
+import { writeDtcgFiles } from "./dtcg-writer.ts";
+import { resolveAllTokens, resolveThemeOverrides } from "./reference-resolver.ts";
+import type { DtcgToken, ExportConfig, RawCssToken, TokenLayer } from "./types.ts";
+import { TOKEN_LAYERS } from "./types.ts";
 
 // ── Result Types ─────────────────────────────
 

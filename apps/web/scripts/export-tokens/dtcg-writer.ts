@@ -6,10 +6,10 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { oklchToHex, parseOklchString } from "./oklch-converter";
-import { parseTokenValue } from "./reference-resolver";
-import type { DtcgToken, RawCssToken, TokenLayer } from "./types";
-import { TOKEN_LAYERS } from "./types";
+import { oklchToHex, parseOklchString } from "./oklch-converter.ts";
+import { parseTokenValue } from "./reference-resolver.ts";
+import type { DtcgToken, RawCssToken, TokenLayer } from "./types.ts";
+import { TOKEN_LAYERS } from "./types.ts";
 
 // ── Constants ────────────────────────────────
 

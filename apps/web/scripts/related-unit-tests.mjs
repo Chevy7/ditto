@@ -1,3 +1,10 @@
+#!/usr/bin/env node
+
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 /**
  * Extract Vitest `setupFiles` paths from `vitest.config.ts`.
  *
@@ -45,4 +52,56 @@ export function relatedUnitTests(modules, changed, setupFiles = []) {
 	}
 	const touched = new Set([...changed, ...reached]);
 	return [...touched].filter((file) => /\.(?:test\.tsx?|type-test\.ts)$/.test(file)).sort();
+}
+
+function runCli() {
+	const webRoot = path.resolve(import.meta.dirname, "..");
+	const depcruise = path.join(webRoot, "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs");
+	const cruise = spawnSync(
+		process.execPath,
+		[depcruise, "--config", "dependency-cruiser.config.mjs", "--output-type", "json", "src"],
+		{ cwd: webRoot, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+	);
+	let result;
+	try {
+		result = JSON.parse(cruise.stdout ?? "");
+	} catch {
+		const raw = `${cruise.stdout ?? ""}${cruise.stderr ?? ""}`.trim();
+		process.stderr.write(`${raw}\n`);
+		process.exit(1);
+	}
+	const swc = result.summary?.environment?.transpilersFound?.find((t) => t.name === "swc");
+	const violations = (result.summary?.violations ?? []).filter((v) => v.rule?.severity === "error");
+	if (
+		(result.summary?.totalCruised ?? 0) === 0 ||
+		!swc?.available ||
+		!String(swc.currentVersion ?? "").startsWith("@swc/core@") ||
+		(result.summary?.environment?.issues ?? []).length > 0 ||
+		violations.length > 0
+	) {
+		for (const v of violations) process.stderr.write(`${v.rule.name}: ${v.from} -> ${v.to}\n`);
+		if (!swc?.available) process.stderr.write("dependency-cruiser did not load SWC\n");
+		process.exit(1);
+	}
+	const changed = process.argv[2] === "--related" ? process.argv.slice(3) : process.argv.slice(2);
+	let setupFiles = null;
+	try {
+		setupFiles = parseVitestSetupFiles(readFileSync(path.join(webRoot, "vitest.config.ts"), "utf8"));
+	} catch {
+		setupFiles = null;
+	}
+	if (setupFiles === null) {
+		process.stderr.write("cannot statically read vitest setupFiles\n");
+		process.exit(3);
+	}
+	const related = relatedUnitTests(result.modules, changed, setupFiles);
+	if (related === null) {
+		process.stderr.write("a changed file is outside the dependency graph or reaches vitest setupFiles\n");
+		process.exit(3);
+	}
+	process.stdout.write(`${related.join("\n")}\n`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	runCli();
 }

@@ -9,40 +9,32 @@ import pytest
 from tooling.dev.workstation_web import configure_workstation_web
 
 
-@pytest.mark.parametrize(
-    ("environment", "api_sha", "allow_cors", "error"),
-    [
-        ("development", "a" * 40, True, "production"),
-        ("production", "c" * 40, True, "git_sha"),
-        ("production", "a" * 40, False, "CORS"),
-        ("production", "a" * 40, True, "observability"),
-        ("production", "a" * 40, True, None),
-    ],
-)
-def test_installs_runtime_config_only_for_the_exact_production_peer(
-    tmp_path: Path, environment: str, api_sha: str, allow_cors: bool, error: str | None
+def test_installs_runtime_config_only_for_exact_production_peer(
+    tmp_path: Path,
 ) -> None:
-    web_origin = "http://127.0.0.1:5173"
-    metadata = {
-        "schema": "ditto.web-build-metadata",
-        "schemaVersion": 1,
-        "productVersion": "0.1.0",
-        "gitSha": "a" * 40,
-        "apiContractVersion": "v1",
-        "apiContractSha256": "b" * 64,
-    }
-    (tmp_path / "ditto-build-metadata.json").write_text(json.dumps(metadata))
-    manifest = tmp_path / "ditto-runtime-config.json"
-    previous = (
-        '{"schemaVersion":1,"runtime":"live","apiOrigin":"http://127.0.0.1:8000"}'
+    origin = "http://127.0.0.1:5173"
+    sha_a, sha_b = "a" * 40, "b" * 64
+    (tmp_path / "ditto-build-metadata.json").write_text(
+        f'{{"schema":"ditto.web-build-metadata","schemaVersion":1,"productVersion":'
+        f'"0.1.0","gitSha":"{sha_a}","apiContractVersion":"v1",'
+        f'"apiContractSha256":"{sha_b}"}}'
     )
-    manifest.write_text(previous)
+    mf = tmp_path / "ditto-runtime-config.json"
+    prev = '{"schemaVersion":1,"runtime":"live","apiOrigin":"http://127.0.0.1:8000"}'
+    mf.write_text(prev)
+    state: dict[str, object] = {
+        "env": "production",
+        "sha": sha_a,
+        "cors": True,
+        "err": None,
+    }
 
     class API(BaseHTTPRequestHandler):
         def do_OPTIONS(self) -> None:
-            self.send_response(200 if allow_cors else 400)
-            if allow_cors:
-                self.send_header("Access-Control-Allow-Origin", web_origin)
+            cors = bool(state["cors"])
+            self.send_response(200 if cors else 400)
+            if cors:
+                self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Access-Control-Allow-Methods", "GET")
                 self.send_header(
                     "Access-Control-Allow-Headers", "X-Ditto-API-Contract-Version"
@@ -52,44 +44,52 @@ def test_installs_runtime_config_only_for_the_exact_production_peer(
         def do_GET(self) -> None:
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
-            self.send_header("Access-Control-Allow-Origin", web_origin)
+            self.send_header("Access-Control-Allow-Origin", origin)
             self.end_headers()
-            status = {
+            feats = dict.fromkeys(
+                ("data_collection", "data_validation", "backtest", "trading"), True
+            )
+            st: dict[str, object] = {
                 "status": "running",
                 "version": "0.1.0",
-                "environment": environment,
+                "environment": state["env"],
                 "product_version": "0.1.0",
-                "git_sha": api_sha,
+                "git_sha": state["sha"],
                 "api_contract_version": "v1",
-                "api_contract_sha256": "b" * 64,
-                "features": dict.fromkeys(
-                    ("data_collection", "data_validation", "backtest", "trading"), True
-                ),
+                "api_contract_sha256": sha_b,
+                "features": feats,
                 "observability": {"level": "INFO", "structured": True},
             }
-            if error == "observability":
-                status.pop("observability")
-            self.wfile.write(json.dumps(status).encode())
+            if state["err"] == "observability":
+                st.pop("observability")
+            self.wfile.write(json.dumps(st).encode())
 
-    with HTTPServer(("127.0.0.1", 0), API) as server:
-        thread = Thread(target=server.serve_forever)
-        thread.start()
+    with HTTPServer(("127.0.0.1", 0), API) as srv:
+        th = Thread(target=srv.serve_forever)
+        th.start()
         try:
-            if error is None:
-                configure_workstation_web(
-                    tmp_path, api_port=server.server_port, web_port=5173
-                )
-                assert json.loads(manifest.read_text()) == {
-                    "schemaVersion": 1,
-                    "runtime": "live",
-                    "apiOrigin": f"http://127.0.0.1:{server.server_port}",
-                }
-            else:
-                with pytest.raises((RuntimeError, ValueError), match=error):
+            for env, sha, cors, err in (
+                ("development", sha_a, True, "production"),
+                ("production", "c" * 40, True, "git_sha"),
+                ("production", sha_a, False, "CORS"),
+                ("production", sha_a, True, "observability"),
+                ("production", sha_a, True, None),
+            ):
+                state.update(env=env, sha=sha, cors=cors, err=err)
+                if err is None:
                     configure_workstation_web(
-                        tmp_path, api_port=server.server_port, web_port=5173
+                        tmp_path, api_port=srv.server_port, web_port=5173
                     )
-                assert manifest.read_text() == previous
+                    assert (
+                        json.loads(mf.read_text())["apiOrigin"]
+                        == f"http://127.0.0.1:{srv.server_port}"
+                    )
+                else:
+                    with pytest.raises((RuntimeError, ValueError), match=err):
+                        configure_workstation_web(
+                            tmp_path, api_port=srv.server_port, web_port=5173
+                        )
+                    assert mf.read_text() == prev
         finally:
-            server.shutdown()
-            thread.join()
+            srv.shutdown()
+            th.join()

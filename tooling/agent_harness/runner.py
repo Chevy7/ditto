@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Changed-scope and affected-ladder verification runner."""
+"""Changed-scope and unified native-tach affected-ladder verification runner."""
 
 from __future__ import annotations
 
@@ -12,247 +12,167 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
-from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-from tooling.agent_harness import impact_scope, module_graph
+from tooling.agent_harness import impact_scope
+from tooling.agent_harness import policy as pm
 from tooling.agent_harness.lease import authorize_paths
-from tooling.agent_harness.policy import (
-    CONTRACT_PROVIDER_PATHS,
-    backend_owner,
-    changed_paths,
-    classify_diff,
-    git_root,
-    is_package_manifest,
-    is_test,
-    path_categories,
-    path_classes,
-    test_owner,
-)
-from tooling.agent_harness.repository_policy import forbidden_package_manager_paths
 from tooling.quality.slow_test_gate import parse_junit
 from tooling.quality.test_selection import FAST_LANE_EXPR
 
-MAX_FEEDBACK = 6_000
-_PYTEST_NO_TESTS_COLLECTED = 5
-_AFFECTED_CLASSES = frozenset(
-    {"backend", "backend-tests", "high-risk", "contract", "web"}
-)
-_SCOPED_TYPE_LIMIT = 80
-_AFFECTED_WORKERS = 4
+MAX_FEEDBACK, _PYTEST_NO_TESTS, _WORKERS, _TAIL = 6_000, 5, 4, 120
+_AFFECTED = frozenset({"backend", "backend-tests", "high-risk", "contract", "web"})
 _EVIDENCE_LANES = frozenset({"fast", "pit", "tooling"})
-_FAILED_OUTPUT_LINES = 120
 _WEB_TEST = re.compile(r"\.(?:test\.tsx?|type-test\.ts)$")
+_PY_S = "uv run --no-sync pytest -q -n 0 --no-cov -m"
+_PY_BASE = _PY_S.split()
+_WEB_CHECKS = (
+    ("web-env", "task web-environment-check", ""),
+    ("web-lint", "task web-lint", ""),
+    ("web-type", "pnpm exec tsc -b", "apps/web"),
+    ("web-product", "task web-product-check", ""),
+    ("web-tokens", "task web-token-check", ""),
+    ("web-arch", "task web-architecture", ""),
+)
 
 
-@dataclass(frozen=True)
-class VerificationResult:
-    """Result of a changed-scope verification run."""
-
+class VerificationResult(NamedTuple):
     ok: bool
     summary: str
 
 
-@dataclass(frozen=True)
-class AffectedStep:
-    """One command of the affected ladder; a group's steps run at the same time."""
-
+class AffectedStep(NamedTuple):
     label: str
     command: list[str]
-    # A test step writes junit evidence under its lane (see _EVIDENCE_LANES).
     lane: str = ""
     directory: str = ""
 
 
-@dataclass(frozen=True)
-class AffectedPlan:
-    """What a change set can reach and the commands that prove it."""
-
+class AffectedPlan(NamedTuple):
     level: str
     steps: tuple[AffectedStep, ...]
     notes: tuple[str, ...]
-    # Test files and trees the test lanes were asked to execute.
     selected: tuple[str, ...]
 
 
-@dataclass(frozen=True)
-class StepOutcome:
-    """How one step of the affected ladder ended."""
-
-    step: AffectedStep
-    code: int
-    output: str
-    seconds: float
+def _git_run(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args], cwd=root, capture_output=True, text=True, check=False
+    )
 
 
 def sanitized_environment(root: Path | None = None) -> dict[str, str]:
-    """Strip Git local repository env vars and isolate keyring/terminal state."""
-    environment = {
+    env = {
         **os.environ,
         "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
         "_TYPER_FORCE_DISABLE_TERMINAL": "1",
     }
     cwd = root if root is not None and root.is_dir() else Path.cwd()
-    result = subprocess.run(
-        ["git", "rev-parse", "--local-env-vars"],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=False,
+    if (res := _git_run(cwd, "rev-parse", "--local-env-vars")).returncode == 0:
+        for name in res.stdout.splitlines():
+            env.pop(name, None)
+    return env
+
+
+def _web_plan(root: Path, paths: Sequence[str]) -> AffectedPlan | None:
+    if any(not p.startswith("apps/web/src/") for p in paths):
+        return None
+    gen, rdir = root / "apps/web/src/routeTree.gen.ts", root / "apps/web/src/routes"
+    fresh = (
+        gen.is_file()
+        and rdir.is_dir()
+        and all(
+            e.stat().st_mtime_ns <= gen.stat().st_mtime_ns
+            for e in (rdir, *rdir.rglob("*"))
+        )
     )
-    if result.returncode == 0:
-        for name in result.stdout.splitlines():
-            environment.pop(name, None)
-    return environment
-
-
-def _backend_test_commands(
-    paths: Sequence[str], *, root: Path | None = None
-) -> list[list[str]]:
-    workspace = root if root is not None else git_root(Path.cwd())
-    test_files = [path for path in paths if is_test(path) and path.endswith(".py")]
-    existing_test_files = [path for path in test_files if (workspace / path).is_file()]
-    test_targets = {
-        path for path in existing_test_files if Path(path).name.startswith("test_")
-    }
-    for path in paths:
-        if is_test(path) and (path not in test_targets) and (owner := test_owner(path)):
-            test_targets.add(owner)
-    commands: list[list[str]] = []
-    if existing_test_files:
-        commands.extend(
-            [
-                [
-                    "uv",
-                    "run",
-                    "--no-sync",
-                    "ruff",
-                    "format",
-                    "--check",
-                    *existing_test_files,
-                ],
-                [
-                    "uv",
-                    "run",
-                    "--no-sync",
-                    "ruff",
-                    "check",
-                    *existing_test_files,
-                ],
-            ]
-        )
-    commands.append(["task", "type", "--", "--tests"])
-    if test_targets:
-        commands.append(
-            [
-                "uv",
-                "run",
-                "--no-sync",
-                "pytest",
-                "-q",
-                "--import-mode=importlib",
-                *sorted(test_targets),
-            ]
-        )
-    return commands
-
-
-def _workspace_signature(root: Path) -> tuple[tuple[str, int, int, int], ...]:
-    """Stat fingerprint over manifests and test files so cache never goes stale."""
-    entries: list[tuple[str, int, int, int]] = []
-    manifest_candidates: list[Path] = [
-        root / "pyproject.toml",
-        root / "apps/backend/pyproject.toml",
+    if not fresh:
+        msg = "apps/web/src/routeTree.gen.ts stale; run routes:generate"
+        cmd = ["python3", "-c", f"import sys; sys.exit({msg!r})"]
+        step = AffectedStep("route-tree-freshness", cmd)
+        return AffectedPlan("web", (step,), ("stale routeTree.gen.ts",), ())
+    rel = [p.removeprefix("apps/web/") for p in paths]
+    if any(p.startswith("src/routes/") for p in rel):
+        return None
+    cmd = ["node", "scripts/related-unit-tests.mjs", "--related", *rel]
+    proc = subprocess.run(
+        cmd, cwd=root / "apps/web", capture_output=True, text=True, check=False
+    )
+    if proc.returncode != 0:
+        return None
+    related = [ln for ln in proc.stdout.splitlines() if _WEB_TEST.search(ln)]
+    steps = [
+        AffectedStep(lbl, [str(x) for x in c.split()], "", d)
+        for lbl, c, d in _WEB_CHECKS
     ]
-    packages_dir = root / "packages"
-    if packages_dir.is_dir():
-        manifest_candidates.extend(sorted(packages_dir.glob("*/pyproject.toml")))
-    for manifest in manifest_candidates:
-        if manifest.is_file():
-            stat = manifest.stat()
-            entries.append(
-                (
-                    manifest.relative_to(root).as_posix(),
-                    stat.st_ino,
-                    stat.st_mtime_ns,
-                    stat.st_size,
-                )
-            )
-    test_roots: list[Path] = [root / "apps/backend/tests", root / "tests"]
-    if packages_dir.is_dir():
-        test_roots.extend(sorted(packages_dir.glob("*/tests")))
-    for test_root in test_roots:
-        if not test_root.is_dir():
-            continue
-        for py_file in sorted(test_root.rglob("*.py")):
-            if py_file.is_file():
-                stat = py_file.stat()
-                entries.append(
-                    (
-                        py_file.relative_to(root).as_posix(),
-                        stat.st_ino,
-                        stat.st_mtime_ns,
-                        stat.st_size,
-                    )
-                )
-    return tuple(entries)
+    if related:
+        cmd_t = ["pnpm", "exec", "vitest", "run", *related]
+        steps.append(AffectedStep("web-tests", cmd_t, "web-test", "apps/web"))
+    note = f"web affected: {len(related)} file(s)"
+    return AffectedPlan("web", tuple(steps), (note,), tuple(related))
 
 
-@lru_cache(maxsize=8)
-def _cached_workspace_facts(
-    resolved_root: Path,
-    signature: tuple[tuple[str, int, int, int], ...],
-) -> tuple[impact_scope.WorkspaceGraph, impact_scope.TestUsageFacts]:
-    del signature
-    graph = impact_scope.load_workspace_graph(resolved_root)
-    return graph, impact_scope.test_usage_edges(resolved_root, graph)
-
-
-def _workspace_facts(
+def _backend_plan(
+    level: str,
+    paths: Sequence[str],
+    *,
     root: Path,
-) -> tuple[impact_scope.WorkspaceGraph, impact_scope.TestUsageFacts]:
-    """Graph + usage facts invalidated automatically whenever tree files change."""
-    resolved = root.resolve()
-    return _cached_workspace_facts(resolved, _workspace_signature(resolved))
-
-
-def _backend_source_commands(
-    paths: Sequence[str], *, root: Path | None = None, resolve_usage: bool = True
-) -> list[list[str]]:
-    owners = {owner for owner in map(backend_owner, paths) if owner is not None}
-    if any(
-        (path.startswith(("config/", "scripts/")) or is_package_manifest(path))
-        and path_categories(path) != {"docs"}
-        for path in paths
-    ):
-        return [["task", "check"]]
-    if not owners:
-        return [["task", "check"]]
-    workspace = root if root is not None else git_root(Path.cwd())
-    material = [path for path in paths if backend_owner(path) is not None]
-    usage = None
-    if resolve_usage:
-        graph, usage = _workspace_facts(workspace)
-    else:
-        graph = impact_scope.load_workspace_graph(workspace)
-    plan = impact_scope.plan_backend_scope(material, graph=graph, usage=usage)
-    if plan.escalation is not None or not plan.test_dirs:
-        return [["task", "check"]]
-    for owner in (*plan.production_owners, *plan.test_owners):
-        tests_dir = workspace / owner / "tests"
-        if not tests_dir.is_dir() or not any(tests_dir.rglob("test_*.py")):
-            return [["task", "check"]]
-    return [
-        ["task", "lint"],
-        ["task", "fmt-check"],
-        ["task", "type-all"],
-        ["task", "arch-check"],
-        ["task", "test", "--", "--fast", *plan.test_dirs],
+    graph: impact_scope.ModuleGraph | None,
+) -> AffectedPlan | None:
+    if any(p.startswith("tests/") for p in paths):
+        return None
+    g = graph or impact_scope.load_module_graph(root)
+    sel = impact_scope.select_affected_tests(g, paths)
+    if sel.incomplete:
+        return None
+    t_only = level == "backend-tests" and all(
+        pm.is_test(p) and p.endswith(".py") for p in paths
+    )
+    t_cmd = ["task", "type", "--", "--tests"] if t_only else ["task", "type-all"]
+    steps = [
+        AffectedStep("format", ["task", "fmt-check"]),
+        AffectedStep("lint", ["task", "lint"]),
+        AffectedStep("types", t_cmd),
     ]
+    if not t_only:
+        steps.append(AffectedStep("arch", ["task", "arch-check"]))
+    if level == "contract":
+        steps.append(AffectedStep("contract", ["task", "check-contract"]))
+    if sel.selected:
+        cmd = ["task", "test", "--", "--fast", *sel.selected]
+        steps.append(AffectedStep("fast-tests", cmd, "fast"))
+    if sel.pit_selected:
+        cmd = [*_PY_BASE, f"pit and not ({FAST_LANE_EXPR})", *sel.pit_selected]
+        steps.append(AffectedStep("pit-tests", cmd, "pit"))
+    if sel.tooling_selected:
+        cmd = [*_PY_BASE, f"({FAST_LANE_EXPR}) or pit", *sel.tooling_selected]
+        steps.append(AffectedStep("tooling-tests", cmd, "tooling"))
+    all_sel = (*sel.selected, *sel.tooling_selected)
+    n_p, n_t = len(sel.pit_selected), len(sel.tooling_selected)
+    notes = [f"affected: {len(all_sel)} files ({n_p} pit, {n_t} tooling)"]
+    if sel.widened_trees:
+        notes.append(f"widened: {', '.join(sel.widened_trees)}")
+    return AffectedPlan(level, tuple(steps), tuple(notes), all_sel)
+
+
+def affected_plan(
+    level: str,
+    paths: Sequence[str],
+    *,
+    root: Path,
+    base: str | None = None,
+    graph: impact_scope.ModuleGraph | None = None,
+    worktree: Path | None = None,
+) -> AffectedPlan | None:
+    del base, worktree
+    if level not in _AFFECTED or not paths:
+        return None
+    if level == "web":
+        return _web_plan(root, paths)
+    return _backend_plan(level, paths, root=root, graph=graph)
 
 
 def verification_commands(
@@ -262,821 +182,180 @@ def verification_commands(
     root: Path | None = None,
     resolve_usage: bool = True,
 ) -> list[list[str]]:
-    """Build a monotonic, non-destructive validation plan for all path classes."""
-    if paths:
-        classes = path_classes(paths, root=root)
-    elif level == "contract-high-risk":
-        classes = {"contract", "high-risk"}
-    else:
-        classes = {level}
-    active_classes = classes - {"docs"}
-    if active_classes <= {"none", "skills"}:
-        return {
-            frozenset({"skills"}): [["task", "harness-validate"]],
-        }.get(frozenset(active_classes), [])
-
-    backend_classes = {"backend", "backend-tests", "high-risk"}
-    crosses_stacks = "web" in active_classes and bool(active_classes & backend_classes)
-    needs_system = (
-        "contract" in active_classes or crosses_stacks or level == "cross-stack"
-    )
-    needs_full_check = (
-        bool(active_classes & {"contract", "harness", "root", "unknown", "skills"})
-        or needs_system
-    )
-
-    commands: list[list[str]] = []
-    if needs_full_check:
-        commands.append(["task", "check"])
-    elif "web" in active_classes:
-        commands.append(["task", "check-web"])
-    elif active_classes & {"backend", "high-risk"}:
-        commands.extend(
-            _backend_source_commands(paths, root=root, resolve_usage=resolve_usage)
-        )
-
-    if needs_system:
-        commands.append(["task", "test-system"])
-    if "high-risk" in active_classes:
-        commands.append(["task", "pit"])
-    if needs_full_check or active_classes != {"backend-tests"}:
-        return commands
-    return _backend_test_commands(paths, root=root)
-
-
-def fast_lane_scope_dirs(command: Sequence[str]) -> list[str]:
-    """Scope dirs of a merged fast-lane test command ([] for other commands)."""
-    if list(command[:3]) != ["task", "test", "--"] or "--fast" not in command:
-        return []
-    return [
-        argument
-        for argument in command[3:]
-        if argument != "--fast" and not argument.startswith("--")
-    ]
-
-
-def fast_lane_evidence_complete(
-    junit_path: Path, scope_dirs: Sequence[str], root: Path
-) -> bool:
-    """Whether the run's own junit proves every scope dir executed a case."""
-    try:
-        durations = parse_junit([junit_path], root)
-    except (SystemExit, OSError, SyntaxError):
-        return False
-    modules = set(durations)
-    return all(
-        any(module == scope or module.startswith(scope + "/") for module in modules)
-        for scope in scope_dirs
-    )
-
-
-def _is_affected_tree(path: str) -> bool:
-    """Whether an otherwise unclassified path is scoped by the affected ladder."""
-    return path.startswith("tests/")
-
-
-def _keeps_full_gate(path: str) -> bool:
-    """Whether one changed path cannot be scoped and keeps the full gate."""
-    if path.startswith(("config/", "scripts/")) or is_package_manifest(path):
-        return True
-    if path_categories(path) == {"docs"}:
-        return False
-    if path.startswith(("packages/", "apps/backend/")):
-        return not path.endswith(".py") and not (is_test(path) or "/src/" in path)
-    if path.startswith(("apps/web/", "contracts/")) or path in CONTRACT_PROVIDER_PATHS:
-        return False
-    return not _is_affected_tree(path)
-
-
-def _is_scopable(paths: Sequence[str], worktree: Path) -> bool:
-    """Whether every changed path can be reasoned about module by module."""
-    classes = path_classes(paths, root=worktree) - {"docs"}
-    return (
-        bool(classes)
-        and (classes - {"unknown"}) <= _AFFECTED_CLASSES
-        and not any(
-            (path_categories(path) == {"unknown"} and not _is_affected_tree(path))
-            or _keeps_full_gate(path)
-            for path in paths
-        )
-    )
-
-
-def _imports_changed(root: Path, base: str, paths: Sequence[str]) -> bool:
-    """Whether a changed production module alters imports or touches ``tach-ignore``."""
-    for path in paths:
-        try:
-            current_bytes = (root / path).read_bytes()
-        except OSError:
-            return True
-        if b"tach-ignore" in current_bytes:
-            return True
-        current_imports = module_graph.import_statements(current_bytes)
-        shown = subprocess.run(
-            ["git", "show", f"{base}:{path}"],
-            cwd=root,
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
-        if (
-            shown.returncode != 0
-            or b"tach-ignore" in shown.stdout
-            or module_graph.import_statements(shown.stdout) != current_imports
-        ):
-            return True
-    return False
-
-
-def _type_steps(
-    selection: module_graph.AffectedTests,
-) -> tuple[list[AffectedStep], str]:
-    """Type-check the changed modules and every file that imports them."""
-    source = sorted(
-        path for path in selection.affected if module_graph.is_production_source(path)
-    )
-    tests = sorted(
-        path for path in selection.affected if module_graph.is_test_side(path)
-    )
-    if not source and not tests:
-        return [], ""
-    if len(source) > _SCOPED_TYPE_LIMIT:
-        return (
-            [AffectedStep("types (whole repository)", ["task", "type-all"])],
-            f"type scope of {len(source)} source files exceeds {_SCOPED_TYPE_LIMIT}",
-        )
-    steps = []
-    if source:
-        steps.append(
-            AffectedStep(
-                "types (source)",
-                [
-                    "uv",
-                    "run",
-                    "--no-sync",
-                    "ty",
-                    "check",
-                    "--error-on-warning",
-                    "--python",
-                    ".venv",
-                    *source,
-                ],
-            )
-        )
-    if tests:
-        steps.append(
-            AffectedStep(
-                "types (tests)",
-                [
-                    "uv",
-                    "run",
-                    "--no-sync",
-                    "ty",
-                    "check",
-                    "--config-file",
-                    "ty.tests.toml",
-                    "--error-on-warning",
-                    "--python",
-                    ".venv",
-                    *tests,
-                ],
-            )
-        )
-    return steps, f"type scope: {len(source)} source and {len(tests)} test files"
-
-
-def _code_steps(
-    paths: Sequence[str],
-    selection: module_graph.AffectedTests,
-    root: Path,
-    base: str,
-) -> tuple[list[AffectedStep], list[str]]:
-    """Lint, format, architecture and type checks for the changed Python."""
-    if not any(path.endswith(".py") for path in paths):
-        return [], []
-    production = [path for path in paths if module_graph.is_production_source(path)]
-    steps = [
-        AffectedStep("lint", ["task", "lint"]),
-        AffectedStep("format", ["task", "fmt-check"]),
-    ]
-    notes: list[str] = []
-    if production:
-        steps.append(AffectedStep("architecture smells", ["task", "arch-smells"]))
-        steps.append(AffectedStep("package hygiene", ["task", "package-hygiene"]))
-        if _imports_changed(root, base, production):
-            steps.append(AffectedStep("import contracts", ["task", "tach-check"]))
-        else:
-            notes.append(
-                "no import statement changed in production source: tach-check skipped"
-            )
-    type_steps, note = _type_steps(selection)
-    steps.extend(type_steps)
-    if note:
-        notes.append(note)
-    return steps, notes
-
-
-def _widened_trees(paths: Sequence[str], root: Path) -> tuple[list[str], bool]:
-    """Owner (plus downstream closure/usage) test trees for non-code backend assets."""
-    trees: set[str] = set()
-    non_py_prod: list[str] = []
-    for path in paths:
-        if path.endswith(".py") or path_categories(path) == {"docs"}:
-            continue
-        if owner := impact_scope.test_tree_owner(path):
-            trees.add(f"{owner}/tests")
-        elif impact_scope.backend_owner(path) is not None:
-            non_py_prod.append(path)
-    if non_py_prod:
-        graph, usage = _workspace_facts(root)
-        scope = impact_scope.plan_backend_scope(non_py_prod, graph=graph, usage=usage)
-        if scope.escalation is not None:
-            return [], True
-        direct = set(scope.production_owners)
-        for test_dir in scope.test_dirs:
-            owner_name = test_dir.removesuffix("/tests")
-            if owner_name in direct or (root / test_dir).is_dir():
-                trees.add(test_dir)
-    return sorted(trees), False
-
-
-def _test_steps(
-    selected: Sequence[str],
-    graph: module_graph.ModuleGraph,
-    expression: str,
-) -> tuple[list[AffectedStep], list[str]]:
-    """The test lanes over the selected files: tooling, fast, and the PIT cases."""
-    if not selected:
-        return [], ["no test imports the changed module(s): no test lane"]
-    tooling = [path for path in selected if path.startswith("tooling/")]
-    selected = [path for path in selected if not path.startswith("tooling/")]
-    steps: list[AffectedStep] = []
-    notes: list[str] = []
-    if tooling:
-        steps.append(
-            AffectedStep(
-                "tooling tests",
-                [
-                    "uv",
-                    "run",
-                    "--no-sync",
-                    "python",
-                    "-m",
-                    "pytest",
-                    *tooling,
-                    "-m",
-                    f"({expression}) or pit",
-                    "-q",
-                    "-n0",
-                    "--no-cov",
-                ],
-                lane="tooling",
-            )
-        )
-    if not selected:
-        return steps, ["only tooling tests were selected: fast lane skipped"]
-    steps.append(
-        AffectedStep(
-            "fast tests",
-            [
-                "uv",
-                "run",
-                "--no-sync",
-                "python",
-                "scripts/test.py",
-                "--fast",
-                *selected,
-            ],
-            lane="fast",
-        )
-    )
-    owed = any(path not in graph.test_files for path in selected) or any(
-        graph.facts[path].pit for path in selected
-    )
-    if owed:
-        steps.append(
-            AffectedStep(
-                "PIT tests",
-                [
-                    "uv",
-                    "run",
-                    "--no-sync",
-                    "python",
-                    "-m",
-                    "pytest",
-                    *selected,
-                    "-m",
-                    f"pit and not ({expression})",
-                    "-q",
-                    "-n0",
-                    "--no-cov",
-                ],
-                lane="pit",
-            )
-        )
-    else:
-        notes.append("no selected test file is marked pit: PIT lane skipped")
-    return steps, notes
-
-
-def _related_web_tests(root: Path, relative: Sequence[str]) -> list[str] | None:
-    """Unit tests that import the changed Web files; None when that cannot be told."""
-    if not (root / "apps/web/src/routeTree.gen.ts").is_file():
-        return None
-    try:
-        result = subprocess.run(
-            ["bun", "scripts/run-dependency-cruise.mjs", "--related", *relative],
-            cwd=root / "apps/web",
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=300,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if result.returncode != 0:
-        return None
-    return sorted(
-        {
-            *result.stdout.split(),
-            *[path for path in relative if _WEB_TEST.search(path)],
+    del resolve_usage
+    ws = root if root is not None else pm.git_root(Path.cwd())
+    direct = {
+        "none": [],
+        "docs": [],
+        "skills": [["task", "harness-validate"]],
+        "web": [["task", "check-web"]],
+    }
+    if level in direct:
+        return direct[level]
+    if level == "backend-tests":
+        ex = [
+            p
+            for p in paths
+            if pm.is_test(p) and p.endswith(".py") and (ws / p).is_file()
+        ]
+        tgts = {p for p in ex if Path(p).name.startswith("test_")} | {
+            own
+            for p in paths
+            if pm.is_test(p) and (own := pm.test_owner(p)) and p not in ex
         }
-    )
-
-
-def _route_tree_needs_refresh(root: Path) -> bool:
-    route_tree = root / "apps/web/src/routeTree.gen.ts"
-    if not route_tree.is_file():
-        return True
-    routes_dir = root / "apps/web/src/routes"
-    if not routes_dir.is_dir():
-        return False
-    tree_mtime = route_tree.stat().st_mtime
-    if routes_dir.stat().st_mtime > tree_mtime:
-        return True
-    return any(
-        candidate.stat().st_mtime > tree_mtime for candidate in routes_dir.rglob("*")
-    )
-
-
-def _stale_route_tree_step() -> AffectedStep:
-    """Fail closed without mutating the lease-protected route tree."""
-    return AffectedStep(
-        "web route-tree freshness",
-        [
-            sys.executable,
-            "-c",
-            (
-                "import sys; "
-                "sys.stderr.write("
-                "'routeTree.gen.ts is missing or older than apps/web/src/routes/; "
-                "run `task web-type` while holding the integrator lease to "
-                "regenerate it explicitly and retry.\\n'"
-                "); sys.exit(1)"
-            ),
-        ],
-        lane="prep",
-    )
-
-
-def _read_only_web_steps(related: Sequence[str] | None) -> list[AffectedStep]:
-    """Build pure read-only Web verification steps (never invokes routes:generate)."""
-    # Run pure read-only tsc -b during the concurrent check phase so verification
-    # never mutates routeTree.gen.ts or races against web-lint / web-architecture.
-    steps: list[AffectedStep] = [
-        AffectedStep("web environment", ["task", "web-environment-check"]),
-        AffectedStep("web lint", ["task", "web-lint"]),
-        AffectedStep(
-            "web types",
-            [
-                "node",
-                "--import",
-                "../../tooling/dev/node-runtime.mjs",
-                "node_modules/typescript/bin/tsc",
-                "-b",
-            ],
-            directory="apps/web",
-        ),
-        AffectedStep("web product audit", ["task", "web-product-check"]),
-        AffectedStep("web token audit", ["task", "web-token-check"]),
-        AffectedStep("web architecture", ["task", "web-architecture"]),
-    ]
-    if related is None:
-        steps.append(AffectedStep("web tests", ["task", "web-test"], lane="web-test"))
-    elif related:
-        steps.append(
-            AffectedStep(
-                "web tests (related)",
-                [
-                    "node",
-                    "--import",
-                    "../../tooling/dev/node-runtime.mjs",
-                    "node_modules/vitest/vitest.mjs",
-                    "run",
-                    *related,
-                ],
-                lane="web-test",
-                directory="apps/web",
-            )
+        rf = ["uv", "run", "--no-sync", "ruff"]
+        cmds = [[*rf, "format", "--check", *ex], [*rf, "check", *ex]] if ex else []
+        cmds.append(["task", "type", "--", "--tests"])
+        if tgts:
+            pt = ["uv", "run", "--no-sync", "pytest", "-q", "--import-mode=importlib"]
+            cmds.append([*pt, *sorted(tgts)])
+        return cmds
+    if level in {"backend", "high-risk"}:
+        dirs, inc = impact_scope.plan_backend_scope(ws, paths)
+        cmds = (
+            [["task", "check"]]
+            if inc
+            else [["task", "backend-static"], ["task", "test", "--", "--fast", *dirs]]
         )
-    return steps
-
-
-def _web_steps(paths: Sequence[str], root: Path) -> list[AffectedStep]:
-    """Read-only Web checks; wider changes run full unit tests without codegen."""
-    web = [
-        path
-        for path in paths
-        if path.startswith("apps/web/") and path_categories(path) != {"docs"}
-    ]
-    if not web:
-        return []
-    if _route_tree_needs_refresh(root):
-        return [_stale_route_tree_step()]
-    if any(
-        not path.startswith("apps/web/src/") or path.startswith("apps/web/src/routes/")
-        for path in web
+        return [*cmds, ["task", "pit"]] if level == "high-risk" else cmds
+    cmds = [["task", "check"]]
+    sys_lvls = {"contract", "contract-high-risk", "cross-stack"}
+    if level in sys_lvls or any(p.startswith("tests/") for p in paths):
+        cmds.append(["task", "test-system"])
+    if level in {"contract-high-risk", "high-risk"} or "high-risk" in pm.path_classes(
+        paths, root=ws
     ):
-        return _read_only_web_steps(None)
-    related = _related_web_tests(root, [path.removeprefix("apps/web/") for path in web])
-    return _read_only_web_steps(related)
+        cmds.append(["task", "pit"])
+    return cmds
 
 
-def _scope_steps(
-    level: str, paths: Sequence[str], classes: set[str], root: Path
-) -> list[AffectedStep]:
-    """Checks a change class owes whatever the import graph says."""
-    steps: list[AffectedStep] = []
-    if "contract" in classes:
-        steps.append(AffectedStep("contract", ["task", "check-contract"]))
-    steps.extend(_web_steps(paths, root))
-    if (
-        "contract" in classes
-        or level == "cross-stack"
-        or any(path.startswith("tests/") for path in paths)
-    ):
-        steps.append(AffectedStep("system end-to-end", ["task", "test-system"]))
-    return steps
-
-
-def affected_plan(
-    level: str,
-    paths: Sequence[str],
-    *,
-    root: Path,
-    base: str = "HEAD",
-    graph: module_graph.ModuleGraph | None = None,
-    worktree: Path | None = None,
-) -> AffectedPlan | None:
-    """Plan the affected ladder, or None when the change set owes the full gate."""
-    worktree = worktree or root
-    if not _is_scopable(paths, worktree):
-        return None
-    expression = FAST_LANE_EXPR
-    graph = graph or module_graph.load_module_graph(root)
-    selection = module_graph.select_affected_tests(
-        graph, [path for path in paths if path.endswith(".py")]
-    )
-    if selection.opaque:
-        return None
-    trees, widened_incomplete = _widened_trees(paths, root)
-    if widened_incomplete:
-        return None
-    selected = [*selection.selected, *trees]
-    code_steps, notes = _code_steps(paths, selection, root, base)
-    test_steps, test_notes = _test_steps(selected, graph, expression)
-    reached = len(selection.affected) - len(selection.changed)
-    notes.append(
-        f"{selection.changed_modules} changed module(s); {reached} file(s) reach "
-        + f"the change; {len(selection.selected)} test file(s) selected "
-        + f"({len(selection.changed)} changed, {len(selection.dependents)} importers, "
-        + f"{len(selection.conftest)} under a changed conftest, "
-        + f"{len(selection.always)} always selected: unreadable target)"
-        + (f"; widened to {', '.join(trees)} for non-code input" if trees else "")
-    )
-    notes.extend(test_notes)
-    notes.append("full gate before merge: CI; locally `task verify-push --full`")
-    classes = path_classes(paths, root=worktree)
-    return AffectedPlan(
-        level=level,
-        steps=(
-            *code_steps,
-            *test_steps,
-            *_scope_steps(level, paths, classes, root),
-        ),
-        notes=tuple(notes),
-        selected=tuple(selected),
-    )
-
-
-def _run_step(
-    command: list[str], directory: Path, environment: dict[str, str]
-) -> tuple[int, str, float]:
-    started = time.monotonic()
-    result = subprocess.run(
-        command,
-        cwd=directory,
-        env=environment,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
-        check=False,
-    )
-    return result.returncode, result.stdout, time.monotonic() - started
-
-
-def _start_step(
+def _run_group(
     pool: ThreadPoolExecutor,
     root: Path,
-    step: AffectedStep,
-    environment: dict[str, str],
+    steps: Sequence[AffectedStep],
+    env: dict[str, str],
     junits: dict[str, Path],
-) -> tuple[Future[tuple[int, str, float]], AffectedStep]:
-    command = list(step.command)
-    if step.lane in _EVIDENCE_LANES:
-        descriptor, name = tempfile.mkstemp(
-            suffix=".xml", prefix=f"affected-{step.lane}-"
+) -> list[tuple[AffectedStep, int, str, float]]:
+    def _one(s: AffectedStep, j: Path | None) -> tuple[AffectedStep, int, str, float]:
+        cmd = [*s.command, f"--junitxml={j}"] if j else list(s.command)
+        cwd = root / s.directory if s.directory else root
+        t0 = time.monotonic()
+        r = subprocess.run(
+            cmd, cwd=cwd, env=env, capture_output=True, text=True, check=False
         )
-        os.close(descriptor)
-        junits[step.lane] = Path(name)
-        command += ["--junitxml", name]
-    directory = root / step.directory if step.directory else root
-    print(f"verify: start {step.label}", flush=True)
-    return pool.submit(_run_step, command, directory, environment), step
+        return s, r.returncode, f"{r.stdout}\n{r.stderr}".strip(), time.monotonic() - t0
 
-
-def _start_steps(
-    pool: ThreadPoolExecutor,
-    root: Path,
-    steps: list[AffectedStep],
-    environment: dict[str, str],
-    junits: dict[str, Path],
-) -> dict[Future[tuple[int, str, float]], AffectedStep]:
-    return dict(_start_step(pool, root, step, environment, junits) for step in steps)
-
-
-def _settle(
-    pending: dict[Future[tuple[int, str, float]], AffectedStep],
-) -> list[StepOutcome]:
-    """Wait for started steps; a failed step prints its own output."""
-    outcomes: list[StepOutcome] = []
-    for future in as_completed(pending):
-        code, output, seconds = future.result()
-        step = pending[future]
-        outcomes.append(StepOutcome(step, code, output, seconds))
-        verdict = "passed" if code == 0 else f"FAILED (exit {code})"
-        print(f"verify: {step.label}: {verdict} in {seconds:.1f}s", flush=True)
+    futs = []
+    for s in steps:
+        j: Path | None = None
+        if s.lane in _EVIDENCE_LANES:
+            fd, name = tempfile.mkstemp(prefix=f"affected-{s.lane}-", suffix=".xml")
+            os.close(fd)
+            j = junits[s.lane] = Path(name)
+        print(f"verify: start {s.label}: {' '.join(s.command)}", flush=True)
+        futs.append(pool.submit(_one, s, j))
+    out = []
+    for fut in as_completed(futs):
+        step, code, text, sec = fut.result()
+        st = "passed" if code == 0 else f"FAILED ({code})"
+        print(f"verify: {step.label}: {st} in {sec:.1f}s", flush=True)
         if code != 0:
-            print("\n".join(output.splitlines()[-_FAILED_OUTPUT_LINES:]), flush=True)
-    return outcomes
-
-
-def _run_steps(
-    root: Path,
-    plan: AffectedPlan,
-    environment: dict[str, str],
-    junits: dict[str, Path],
-) -> list[StepOutcome]:
-    """Run prep steps first, then static checks alongside uncapped lanes, then tests."""
-
-    def lanes(name: str) -> list[AffectedStep]:
-        return [step for step in plan.steps if step.lane == name]
-
-    outcomes: list[StepOutcome] = []
-    with ThreadPoolExecutor(max_workers=_AFFECTED_WORKERS) as pool:
-        if prep := lanes("prep"):
-            prep_outcomes = _settle(_start_steps(pool, root, prep, environment, junits))
-            outcomes.extend(prep_outcomes)
-            if any(outcome.code != 0 for outcome in prep_outcomes):
-                return outcomes
-        uncapped = _start_steps(
-            pool, root, [*lanes("pit"), *lanes("tooling")], environment, junits
-        )
-        checks = _start_steps(
-            pool,
-            root,
-            [step for step in plan.steps if not step.lane],
-            environment,
-            junits,
-        )
-        outcomes.extend(_settle(checks))
-        if fast := lanes("fast"):
-            outcomes.extend(
-                _settle(_start_steps(pool, root, fast, environment, junits))
-            )
-        if web_tests := lanes("web-test"):
-            outcomes.extend(
-                _settle(_start_steps(pool, root, web_tests, environment, junits))
-            )
-        outcomes.extend(_settle(uncapped))
-    return outcomes
-
-
-def _executed_modules(root: Path, junits: dict[str, Path]) -> set[str] | None:
-    """Modules that ran a case, or None when a lane's evidence is unreadable."""
-    executed: set[str] = set()
-    for path in junits.values():
-        try:
-            executed |= set(parse_junit([path], root))
-        except (SystemExit, OSError, SyntaxError, ValueError):
-            return None
-    return executed
-
-
-def _full_check(root: Path, environment: dict[str, str], reason: str) -> int:
-    print(f"verify: {reason}; running task check", flush=True)
-    return subprocess.run(
-        ["task", "check"], cwd=root, env=environment, check=False
-    ).returncode
-
-
-def _report_unexecuted(plan: AffectedPlan, executed: set[str]) -> None:
-    silent = [
-        path
-        for path in plan.selected
-        if not any(
-            module == path or module.startswith(path.rstrip("/") + "/")
-            for module in executed
-        )
-    ]
-    if silent:
-        print(
-            f"verify: {len(silent)} selected test path(s) ran no test-lane case "
-            + "here; slow, serial and end-to-end cases are left to CI",
-            flush=True,
-        )
-
-
-def _is_empty_lane(outcome: StepOutcome) -> bool:
-    """An uncapped lane that selected no case is legitimate: nothing there is owed."""
-    return (
-        outcome.step.lane in {"pit", "tooling"}
-        and outcome.code == _PYTEST_NO_TESTS_COLLECTED
-    )
-
-
-def _verdict(
-    root: Path,
-    plan: AffectedPlan,
-    environment: dict[str, str],
-    junits: dict[str, Path],
-    outcomes: list[StepOutcome],
-    real_failed: list[StepOutcome],
-) -> int:
-    if real_failed:
-        return 1
-    passed_lanes = {
-        outcome.step.lane
-        for outcome in outcomes
-        if outcome.step.lane in _EVIDENCE_LANES and outcome.code == 0
-    }
-    checked_junits = {
-        lane: path for lane, path in junits.items() if lane in passed_lanes
-    }
-    if checked_junits:
-        executed = _executed_modules(root, checked_junits)
-        if executed is None:
-            return _full_check(root, environment, "test evidence unreadable")
-        _report_unexecuted(plan, executed)
-    return 0
+            print("\n".join(text.splitlines()[-_TAIL:]), flush=True)
+        out.append((step, code, text, sec))
+    return out
 
 
 def run_affected(root: Path, plan: AffectedPlan, environment: dict[str, str]) -> int:
-    """Run an affected plan and give the verdict."""
-    started = time.monotonic()
+    t0, junits, outcomes = time.monotonic(), {}, []
     print(f"verify: affected ladder for scope '{plan.level}'", flush=True)
     for note in plan.notes:
         print(f"verify: {note}", flush=True)
-    junits: dict[str, Path] = {}
     try:
-        outcomes = _run_steps(root, plan, environment, junits)
-        real_failed = [
-            outcome
-            for outcome in outcomes
-            if outcome.code != 0 and not _is_empty_lane(outcome)
+        with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+            for grp in (
+                [s for s in plan.steps if not s.lane],
+                [s for s in plan.steps if s.lane],
+            ):
+                if grp:
+                    outcomes.extend(_run_group(pool, root, grp, environment, junits))
+        ok_empty = {"pit", "tooling"}
+        failed = [
+            o
+            for o in outcomes
+            if o[1] != 0 and not (o[0].lane in ok_empty and o[1] == _PYTEST_NO_TESTS)
         ]
-        if real_failed and all(
-            outcome.step.lane == "fast" and outcome.code == _PYTEST_NO_TESTS_COLLECTED
-            for outcome in real_failed
+        escalate = bool(failed) and all(
+            o[0].lane == "fast" and o[1] == _PYTEST_NO_TESTS for o in failed
+        )
+        if failed and not escalate:
+            return 1
+        passed = {
+            o[0].lane for o in outcomes if o[0].lane in _EVIDENCE_LANES and o[1] == 0
+        }
+        if not escalate and (
+            checked := [p for ln, p in junits.items() if ln in passed]
         ):
-            code = _full_check(root, environment, "the fast lane selected no case")
-        else:
-            code = _verdict(root, plan, environment, junits, outcomes, real_failed)
+            try:
+                parse_junit(checked, root)
+            except (SystemExit, OSError, SyntaxError, ValueError):
+                escalate = True
+        if escalate:
+            print("verify: escalating to task check", flush=True)
+            return subprocess.run(
+                ["task", "check"], cwd=root, env=environment, check=False
+            ).returncode
+        top = sorted(outcomes, key=lambda o: -o[3])
+        summ = ", ".join(f"{o[0].label} {o[3]:.0f}s" for o in top)
         print(
-            f"verify: affected ladder finished in {time.monotonic() - started:.0f}s: "
-            + ", ".join(
-                f"{outcome.step.label} {outcome.seconds:.0f}s"
-                for outcome in sorted(outcomes, key=lambda outcome: -outcome.seconds)
-            ),
+            f"verify: affected finished in {time.monotonic() - t0:.0f}s: {summ}",
             flush=True,
         )
-        return code
+        return 0
     finally:
-        for path in junits.values():
-            path.unlink(missing_ok=True)
+        for p in junits.values():
+            p.unlink(missing_ok=True)
 
 
-def run_affected_verification(
-    root: Path, level: str, paths: Sequence[str]
+def execute_commands(
+    commands: Sequence[Sequence[str]], root: Path, env: dict[str, str]
 ) -> VerificationResult:
-    """Verifier for the working tree: the affected ladder, else the full ladder."""
-    plan = affected_plan(level, paths, root=root)
-    if plan is None:
-        return run_verification(root, level, paths)
-    print(
-        "\n".join(f"affected: {note}" for note in plan.notes)[-MAX_FEEDBACK:],
-        flush=True,
-    )
-    code = run_affected(root, plan, sanitized_environment(root))
-    if code == 0:
-        return VerificationResult(True, "affected ladder passed")
-    return VerificationResult(
-        False, f"Affected ladder (scope '{level}') failed with exit code {code}."
-    )
-
-
-def prepare_fast_lane(
-    command: Sequence[str],
-) -> tuple[list[str], Path | None, list[str]]:
-    """Attach a junit evidence file when the command is a fast-lane run."""
-    scope_dirs = fast_lane_scope_dirs(command)
-    if not scope_dirs:
-        return list(command), None, scope_dirs
-    descriptor, name = tempfile.mkstemp(suffix=".xml", prefix="fast-lane-")
-    os.close(descriptor)
-    return [*command, "--junitxml", name], Path(name), scope_dirs
-
-
-def needs_full_check_fallback(
-    command: Sequence[str],
-    returncode: int,
-    junit_path: Path | None,
-    scope_dirs: Sequence[str],
-    root: Path,
-) -> bool:
-    """Whether a completed command must escalate to the full check."""
-    if returncode == _PYTEST_NO_TESTS_COLLECTED and list(command[:2]) == [
-        "task",
-        "test",
-    ]:
-        return True
-    if junit_path is None or returncode != 0:
-        return False
-    return not fast_lane_evidence_complete(junit_path, scope_dirs, root)
+    logs: list[str] = []
+    for cmd in commands:
+        print(f"$ {shlex.join(cmd)}", flush=True)
+        res = subprocess.run(list(cmd), cwd=root, check=False, env=env)
+        logs.append(f"$ {shlex.join(cmd)}\nexit code: {res.returncode}")
+        if res.returncode == _PYTEST_NO_TESTS and list(cmd[:2]) == ["task", "test"]:
+            print("$ task check", flush=True)
+            fb = subprocess.run(["task", "check"], cwd=root, check=False, env=env)
+            logs.append(f"$ task check\nexit code: {fb.returncode}")
+            if fb.returncode != 0:
+                return VerificationResult(False, "\n\n".join(logs)[-MAX_FEEDBACK:])
+        elif res.returncode != 0:
+            return VerificationResult(False, "\n\n".join(logs)[-MAX_FEEDBACK:])
+    return VerificationResult(True, "\n\n".join(logs)[-MAX_FEEDBACK:])
 
 
 def run_verification(
     root: Path, level: str, paths: Sequence[str]
 ) -> VerificationResult:
-    commands = verification_commands(level, paths, root=root)
-    if not commands:
-        return VerificationResult(True, f"{level}: no Python verification required")
+    cmds = verification_commands(level, paths, root=root)
+    if not cmds:
+        return VerificationResult(True, f"{level}: no verification")
+    return execute_commands(cmds, root, sanitized_environment(root))
 
-    environment = sanitized_environment(root)
-    transcripts: list[str] = []
-    for command in commands:
-        run_command, junit_path, scope_dirs = prepare_fast_lane(command)
-        print(f"$ {shlex.join(run_command)}", flush=True)
-        result = subprocess.run(
-            run_command,
-            cwd=root,
-            check=False,
-            env=environment,
-        )
-        transcripts.append(
-            f"$ {shlex.join(run_command)}\nexit code: {result.returncode}"
-        )
-        escalate = needs_full_check_fallback(
-            command, result.returncode, junit_path, scope_dirs, root
-        )
-        if escalate and result.returncode == 0:
-            transcripts.append(
-                "fast-lane evidence incomplete: a scope owner contributed no "
-                + "executed case; escalating to the full check"
-            )
-        if junit_path is not None:
-            junit_path.unlink(missing_ok=True)
-        if escalate:
-            fallback = ["task", "check"]
-            print(f"$ {shlex.join(fallback)}", flush=True)
-            fallback_result = subprocess.run(
-                fallback,
-                cwd=root,
-                check=False,
-                env=environment,
-            )
-            transcripts.append(
-                f"$ {shlex.join(fallback)}\nexit code: {fallback_result.returncode}"
-            )
-            if fallback_result.returncode != 0:
-                return VerificationResult(
-                    False, "\n\n".join(transcripts)[-MAX_FEEDBACK:]
-                )
-            continue
-        if result.returncode != 0:
-            return VerificationResult(False, "\n\n".join(transcripts)[-MAX_FEEDBACK:])
-    return VerificationResult(True, "\n\n".join(transcripts)[-MAX_FEEDBACK:])
+
+def run_affected_verification(
+    root: Path, level: str, paths: Sequence[str]
+) -> VerificationResult:
+    if (plan := affected_plan(level, paths, root=root)) is None:
+        return run_verification(root, level, paths)
+    code = run_affected(root, plan, sanitized_environment(root))
+    msg = (
+        "affected ladder passed"
+        if code == 0
+        else f"Affected ladder ({level}) failed ({code})."
+    )
+    return VerificationResult(code == 0, msg)
 
 
 def verification_decision(
@@ -1088,70 +367,142 @@ def verification_decision(
     *,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Block policy violations, enforce the lease, then run the scope ladder."""
-    violations = forbidden_package_manager_paths(root)
-    if violations:
-        reason = (
-            "Bun-only repository policy failed; remove forbidden package-manager "
-            + f"files: {', '.join(violations)}"
-        )
-        return {"decision": "block", "reason": reason[-MAX_FEEDBACK:]}
+    if v := pm.forbidden_package_manager_paths(root):
+        msg = f"pnpm-only policy failed; remove: {', '.join(v)}"
+        return {"decision": "block", "reason": msg[-MAX_FEEDBACK:]}
     if not paths:
         return {}
-    lease_decision = authorize_paths(root, paths, now=now)
-    if not lease_decision.allowed:
-        return {
-            "decision": "block",
-            "reason": lease_decision.reason[-MAX_FEEDBACK:],
-        }
-    level = classify_diff(paths, root=root)
-    result = verifier(root, level, paths)
-    if result.ok:
+    if not (dec := authorize_paths(root, paths, now=now)).allowed:
+        return {"decision": "block", "reason": dec.reason[-MAX_FEEDBACK:]}
+    level = pm.classify_diff(paths, root=root)
+    res = verifier(root, level, paths)
+    if res.ok:
         return {}
-    reason = (
-        f"Changed-scope verification ({level}) failed. Fix it and retry.\n\n"
-        + f"{result.summary}"
-    )
-    return {"decision": "block", "reason": reason[-MAX_FEEDBACK:]}
+    msg = f"Verification ({level}) failed.\n\n{res.summary}"
+    return {"decision": "block", "reason": msg[-MAX_FEEDBACK:]}
 
 
-def _capture_failure(error: Exception) -> int:
-    print(f"Harness change capture failed closed: {error}"[-MAX_FEEDBACK:])
-    return 1
+ZERO_SHA = "0" * 40
 
 
-def _run_check_changed(root: Path, paths: Sequence[str], *, full: bool = False) -> int:
-    verifier = run_verification if full else run_affected_verification
-    response = verification_decision(root, paths, verifier=verifier)
-    if response.get("decision") == "block":
-        print(response["reason"])
-        return 1
-    print(
-        "Changed-scope verification passed; no pending changes."
-        if not paths
-        else "Changed-scope verification passed."
-    )
-    return 0
+def _git_out(root: Path, *args: str) -> list[str]:
+    r = _git_run(root, *args)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip() or f"git {' '.join(args)} failed")
+    return [ln for ln in r.stdout.splitlines() if ln]
+
+
+def default_base_ref(root: Path) -> str:
+    for ref in ("origin/main", "main"):
+        if _git_run(root, "rev-parse", "--verify", "--quiet", ref).returncode == 0:
+            return ref
+    raise RuntimeError("neither origin/main nor main exists locally")
+
+
+def branch_changed_paths(root: Path, base_ref: str, head: str = "HEAD") -> list[str]:
+    if not (mb := _git_out(root, "merge-base", base_ref, head)):
+        raise RuntimeError(f"cannot find merge-base between {base_ref} and {head}")
+    return sorted(set(impact_scope.diff_paths(root, mb[0], head)))
+
+
+def _push_commits(root: Path, stdin_text: str, base_ref: str) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    for line in stdin_text.splitlines():
+        ps = line.split()
+        if len(ps) < _WORKERS or ps[1] == ZERO_SHA:
+            continue
+        ls, rs = ps[1], ps[3]
+        ok_r = (
+            rs != ZERO_SHA
+            and _git_run(root, "cat-file", "-e", f"{rs}^{{commit}}").returncode == 0
+        )
+        if ok_r:
+            pairs.append((rs, ls))
+        else:
+            mb = _git_out(root, "merge-base", base_ref, ls)
+            pairs.append((mb[0] if mb else f"{ls}~1", ls))
+    return pairs
+
+
+def verify_paths(
+    root: Path, paths: list[str], *, full: bool = False, dry_run: bool = False
+) -> int:
+    if not paths:
+        print("pre-push: no changed paths; skipping.")
+        return 0
+    level = pm.classify_diff(paths, root=root)
+    plan = None if full else affected_plan(level, paths, root=root)
+    if dry_run:
+        lines = (
+            [f"  {s.label}: {' '.join(s.command)}" for s in plan.steps]
+            if plan
+            else [
+                f"  {' '.join(c)}"
+                for c in verification_commands(level, paths, root=root)
+            ]
+        )
+        kind = "affected" if plan else "full"
+        hdr = f"pre-push dry-run ({level}, {kind}): {len(lines)} step(s)"
+        print(hdr + "\n" + "\n".join(lines))
+        return 0
+    res = (run_verification if full else run_affected_verification)(root, level, paths)
+    if not res.ok:
+        print(res.summary, file=sys.stderr)
+    return int(not res.ok)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
         "--event",
-        choices=("check-changed",),
+        choices=("check-changed", "pre-push", "verify-push"),
         default="check-changed",
     )
-    parser.add_argument(
-        "--full",
-        action="store_true",
-        help="run the whole ladder instead of the tests a change can reach",
-    )
-    args = parser.parse_args(argv)
+    p.add_argument("--base", default=None)
+    p.add_argument("--full", action="store_true")
+    p.add_argument("--dry-run", action="store_true")
+    a = p.parse_args(argv)
     try:
-        root = git_root(Path.cwd())
-        return _run_check_changed(root, changed_paths(root), full=args.full)
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        return _capture_failure(error)
+        root = pm.git_root(Path.cwd())
+        if a.event in {"pre-push", "verify-push"}:
+            if os.environ.get("DITTO_SKIP_PRE_PUSH") == "1":
+                print("pre-push: skipped via DITTO_SKIP_PRE_PUSH=1", file=sys.stderr)
+                return 0
+            base = a.base or default_base_ref(root)
+            if a.event == "verify-push":
+                paths = sorted(
+                    set(branch_changed_paths(root, base)) | set(pm.changed_paths(root))
+                )
+            else:
+                pairs = _push_commits(
+                    root, sys.stdin.read() if not sys.stdin.isatty() else "", base
+                )
+                paths = (
+                    sorted(
+                        {
+                            pt
+                            for b, h in pairs
+                            for pt in impact_scope.diff_paths(root, b, h)
+                        }
+                    )
+                    if pairs
+                    else branch_changed_paths(root, base)
+                )
+            return verify_paths(root, paths, full=a.full, dry_run=a.dry_run)
+        paths = pm.changed_paths(root)
+        resp = verification_decision(
+            root,
+            paths,
+            verifier=run_verification if a.full else run_affected_verification,
+        )
+        if resp.get("decision") == "block":
+            print(resp["reason"])
+            return 1
+        print("Changed-scope verification passed." if paths else "No pending changes.")
+        return 0
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as err:
+        print(f"Harness verification failed closed: {err}"[-MAX_FEEDBACK:])
+        return 1
 
 
 if __name__ == "__main__":

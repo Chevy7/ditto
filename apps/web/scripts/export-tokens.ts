@@ -36,7 +36,7 @@ function parseArgs(argv: string[]): CliMode {
 
 function printUsage(): void {
 	const lines = [
-		"Usage: bun scripts/export-tokens.ts [options]",
+		"Usage: node scripts/export-tokens.ts [options]",
 		"",
 		"Options:",
 		"  (none)          Run pipeline and print summary",

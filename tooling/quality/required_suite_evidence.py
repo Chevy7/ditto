@@ -1,13 +1,4 @@
-"""
-Fail-closed proof that required suites executed exactly once in shards.
-
-Replaces blind re-execution of deduplicated suites (#350): the pit-marked
-suite and the OpenAPI conformance file keep their CI guarantee by proving
-that every required nodeid was selected exactly once by the shards and every
-selected lane produced a matching junit report. The required set comes from
-an UNFILTERED live marker collection, so a pit-marked test that also carries
-snapshot/sandbox_live/capacity cannot silently fall out of the proof.
-"""
+"""Fail-closed proof that required suites executed and passed exactly once in shards."""
 
 from __future__ import annotations
 
@@ -23,63 +14,56 @@ from collections.abc import Sequence
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+_DUMP_ARGS_S = (
+    "-m pytest -o addopts= --import-mode=importlib"
+    " -p tooling.quality.pytest_inventory --collect-only -q --no-header"
+)
+_DUMP_ARGS = _DUMP_ARGS_S.split()
 
 
 class EvidenceError(ValueError):
-    """Required-suite evidence is missing, duplicated or inconsistent."""
+    """Required-suite evidence is missing, duplicated, skipped, or inconsistent."""
 
 
 def load_marker_dump(path: Path) -> dict[str, list[str]]:
-    """Load a pre-collected marker dump; malformed files fail closed (#538)."""
+    """Load a pre-collected marker dump; malformed files fail closed."""
     try:
-        dump = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise EvidenceError(f"marker dump unreadable: {error}") from error
-    if not isinstance(dump, dict) or not all(
-        isinstance(nodeid, str)
-        and isinstance(markers, list)
-        and all(isinstance(marker, str) for marker in markers)
-        for nodeid, markers in dump.items()
-    ):
+        dump = json.loads(path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as err:
+        raise EvidenceError(f"marker dump unreadable: {err}") from err
+    ok = isinstance(dump, dict) and all(
+        isinstance(k, str)
+        and isinstance(v, list)
+        and all(isinstance(m, str) for m in v)
+        for k, v in dump.items()
+    )
+    if not ok:
         raise EvidenceError("marker dump is not a {nodeid: [str]} mapping")
     return dump
 
 
 def collect_marker_dump(dump_path: Path) -> dict[str, list[str]]:
-    """Collect the unfiltered marker dump for this working tree (#350 P2)."""
-    environment = {
+    """Collect the unfiltered marker dump for this working tree."""
+    env = {
         **os.environ,
         "PYTHONPATH": str(_REPO_ROOT),
         "MARKER_DUMP": str(dump_path),
-        # 与 task pit / 分片 runner 同语义：收集期 fred/tushare 的 skipif
-        # 会立刻读 keyring，宿主后端在 CI 不可用（#350 评审 P2）。
         "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
     }
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-o",
-            "addopts=",
-            "--import-mode=importlib",
-            "-p",
-            "tooling.quality.pytest_marker_dump",
-            "--collect-only",
-            "-q",
-            "--no-header",
-        ],
+    cmd = [sys.executable, *_DUMP_ARGS]
+    proc = subprocess.run(  # noqa: S603 - fixed pytest invocation
+        cmd,
         cwd=_REPO_ROOT,
-        env=environment,
+        env=env,
         capture_output=True,
         text=True,
         timeout=600,
         check=False,
     )
     if proc.returncode != 0 or not dump_path.is_file():
-        detail = f"{proc.stdout[-2000:]}\n{proc.stderr[-2000:]}"
-        raise EvidenceError(f"unfiltered marker collection failed:\n{detail}")
-    return json.loads(dump_path.read_text(encoding="utf-8"))
+        tail = f"{proc.stdout[-2000:]}\n{proc.stderr[-2000:]}"
+        raise EvidenceError(f"unfiltered marker collection failed:\n{tail}")
+    return load_marker_dump(dump_path)
 
 
 def required_from_dump(
@@ -89,64 +73,31 @@ def required_from_dump(
     path: str | None = None,
     paths: Sequence[str] = (),
 ) -> list[str]:
-    """
-    Derive the required nodeids, validating every selector independently.
-
-    A requested selector that matches nothing is a disappeared required suite
-    (#350 评审 P1)——union 的另一侧非空不能掩盖它。
-    """
+    """Derive required nodeids, validating every selector independently."""
     parts: list[list[str]] = []
     if pit_marker:
-        pit = [nodeid for nodeid, markers in dump.items() if "pit" in markers]
-        if not pit:
+        if not (pit := [n for n, ms in dump.items() if "pit" in ms]):
             raise EvidenceError("pit selector matched no collected test")
         parts.append(pit)
-    all_paths: list[str] = []
-    if path is not None:
-        all_paths.append(path)
-    all_paths.extend(paths)
-    for selector_path in all_paths:
-        by_path = [nodeid for nodeid in dump if nodeid.startswith(selector_path + "::")]
-        if not by_path:
-            raise EvidenceError(
-                f"path selector matched no collected test: {selector_path}"
-            )
+    for sel in ([path] if path is not None else []) + list(paths):
+        if not (by_path := [n for n in dump if n.startswith(sel + "::")]):
+            raise EvidenceError(f"path selector matched no collected test: {sel}")
         parts.append(by_path)
     if not parts:
         raise EvidenceError("no selector was requested")
-    return list(dict.fromkeys(nodeid for part in parts for nodeid in part))
+    return list(dict.fromkeys(n for part in parts for n in part))
 
 
 def _glob(pattern: str) -> list[Path]:
-    """Glob with the base anchored at the first wildcard-free prefix."""
-    parts = Path(pattern).parts
-    base: list[str] = []
-    rest: list[str] = []
-    for part in parts:
-        if rest or any(ch in part for ch in "*?["):
-            rest.append(part)
-        else:
-            base.append(part)
+    base, rest = [], []
+    for part in Path(pattern).parts:
+        (rest if rest or any(c in part for c in "*?[") else base).append(part)
     if not rest:
         raise EvidenceError(f"pattern has no wildcard component: {pattern}")
-    root = Path(*base) if base else Path.cwd()
-    return sorted(root.glob(str(Path(*rest))))
+    return sorted((Path(*base) if base else Path.cwd()).glob(str(Path(*rest))))
 
 
-def _selected_counts(pattern: str) -> Counter[str]:
-    paths = _glob(pattern)
-    if not paths:
-        raise EvidenceError(f"no selection artifacts match {pattern}")
-    counts: Counter[str] = Counter()
-    for path in paths:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line:
-                counts[line] += 1
-    return counts
-
-
-def _nodeid_to_junit_key(nodeid: str) -> tuple[str, str]:
-    """Mirror pytest's JUnit classname/name mangling for exact case matching."""
+def _jkey(nodeid: str) -> tuple[str, str]:
     head, sep, params = nodeid.partition("[")
     names = head.split("::")
     names[0] = names[0].removesuffix(".py").replace("/", ".")
@@ -154,134 +105,81 @@ def _nodeid_to_junit_key(nodeid: str) -> tuple[str, str]:
     return ".".join(names[:-1]), names[-1]
 
 
-def _record_lane_junit(
-    lane: str,
-    junit_path: Path,
-    expected: int,
-    outcomes: dict[tuple[str, str], list[str]],
-) -> None:
-    root = ET.parse(junit_path).getroot()  # noqa: S314 - junit 来自本仓 CI 工件
-    suites = list(root.iter("testsuite"))
-    total = sum(int(suite.get("tests", 0)) for suite in suites)
-    errors = sum(int(suite.get("errors", 0)) for suite in suites)
-    failures = sum(int(suite.get("failures", 0)) for suite in suites)
-    header_skipped = sum(int(suite.get("skipped", 0)) for suite in suites)
-    if errors:
-        raise EvidenceError(f"lane {lane} junit reports {errors} collection errors")
-    if failures:
-        raise EvidenceError(f"lane {lane} junit reports {failures} test failures")
-    if total != expected:
-        raise EvidenceError(
-            f"lane {lane} junit records {total} tests but {expected} were selected"
-        )
-    actual_skipped = 0
-    for case in root.iter("testcase"):
-        status = _testcase_status(case)
-        if status == "skipped":
-            actual_skipped += 1
-        outcomes.setdefault(
-            (case.get("classname", ""), case.get("name", "")), []
-        ).append(status)
-    if header_skipped != actual_skipped:
-        raise EvidenceError(
-            f"lane {lane} junit skipped header ({header_skipped}) disagrees with "
-            f"skipped testcases ({actual_skipped})"
-        )
-
-
-def _testcase_status(case: ET.Element) -> str:
-    if case.find("error") is not None:
-        return "error"
-    if case.find("failure") is not None:
-        return "failure"
-    if case.find("skipped") is not None:
-        return "skipped"
-    return "passed"
-
-
-def _verify_junit_matches_selection(
-    junit_pattern: str, nodes_pattern: str
-) -> dict[tuple[str, str], list[str]]:
-    """
-    Verify shard JUnit integrity and return per-case outcomes across lanes.
-
-    Shared shards may contain unrelated platform/token-gated ``skipif`` tests,
-    so suite-level checks verify header/element consistency and fail closed on
-    any collection error or test failure, while per-case outcomes let
-    ``run_checks`` enforce zero skips/failures for every required nodeid.
-    """
-    junit_paths = _glob(junit_pattern)
-    if not junit_paths:
-        raise EvidenceError(f"no junit artifacts match {junit_pattern}")
-    nodes_paths = _glob(nodes_pattern)
-    junit_by_lane = {
-        p.name.removeprefix("junit-").removesuffix(".xml"): p for p in junit_paths
-    }
-    nodes_by_lane = {
-        p.name.removeprefix("nodes-").removesuffix(".txt"): p for p in nodes_paths
-    }
+def _verify_junit(junit_pat: str, nodes_pat: str) -> dict[tuple[str, str], list[str]]:
+    junits, nodes = _glob(junit_pat), _glob(nodes_pat)
+    if not junits:
+        raise EvidenceError(f"no junit artifacts match {junit_pat}")
+    jmap = {p.name.removeprefix("junit-").removesuffix(".xml"): p for p in junits}
     outcomes: dict[tuple[str, str], list[str]] = {}
-    for lane, nodes_path in nodes_by_lane.items():
-        junit_path = junit_by_lane.get(lane)
-        if junit_path is None:
+    for np in nodes:
+        lane = np.name.removeprefix("nodes-").removesuffix(".txt")
+        if (jp := jmap.get(lane)) is None:
             raise EvidenceError(f"lane {lane} has selection but no junit report")
-        expected = sum(
-            1 for line in nodes_path.read_text(encoding="utf-8").splitlines() if line
-        )
-        _record_lane_junit(lane, junit_path, expected, outcomes)
+        exp = sum(1 for ln in np.read_text("utf-8").splitlines() if ln)
+        root = ET.parse(jp).getroot()  # noqa: S314 - internal CI junit artifact
+        suites = list(root.iter("testsuite"))
+        ks = ("tests", "errors", "failures", "skipped")
+        tot, errs, fails, hskip = (sum(int(s.get(k, 0)) for s in suites) for k in ks)
+        if errs or fails or tot != exp:
+            msg = f"lane {lane} junit invalid ({tot}/{exp}, e={errs}, f={fails})"
+            raise EvidenceError(msg)
+        askip = 0
+        for c in root.iter("testcase"):
+            tags = ("error", "failure", "skipped")
+            st = next((t for t in tags if c.find(t) is not None), "passed")
+            askip += st == "skipped"
+            k = (c.get("classname", ""), c.get("name", ""))
+            outcomes.setdefault(k, []).append(st)
+        if hskip != askip:
+            raise EvidenceError(
+                f"lane {lane} skipped header ({hskip}) != cases ({askip})"
+            )
     return outcomes
 
 
-def _verify_required_outcomes(
-    required: list[str], outcomes: dict[tuple[str, str], list[str]]
-) -> None:
-    buckets: dict[str, list[str]] = {
-        "missing from junit evidence": [],
-        "required test(s) skipped in junit": [],
-        "required test(s) failed/errored in junit": [],
-    }
-    for nodeid in required:
-        case_outcomes = outcomes.get(_nodeid_to_junit_key(nodeid))
-        if not case_outcomes:
-            buckets["missing from junit evidence"].append(nodeid)
-        elif "skipped" in case_outcomes:
-            buckets["required test(s) skipped in junit"].append(nodeid)
-        elif any(status != "passed" for status in case_outcomes):
-            buckets["required test(s) failed/errored in junit"].append(nodeid)
-
-    details: list[str] = []
-    for label, items in buckets.items():
-        if items:
-            details.append(f"{label} ({len(items)}):")
-            details.extend(f"  {nodeid}" for nodeid in items[:20])
-    if details:
-        raise EvidenceError("\n".join(details))
+def _check_buckets(buckets: dict[str, list[str]]) -> None:
+    if any(buckets.values()):
+        msg = "\n".join(
+            f"{k} ({len(v)}):\n" + "\n".join(f"  {n}" for n in v[:20])
+            for k, v in buckets.items()
+            if v
+        )
+        raise EvidenceError(msg)
 
 
 def run_checks(
-    required: list[str],
-    *,
-    nodes_glob: str,
-    junit_glob: str,
+    required: list[str], *, nodes_glob: str, junit_glob: str
 ) -> dict[str, object]:
-    """Prove the required suite executed and passed exactly once; raise on any gap."""
-    selected = _selected_counts(nodes_glob)
-    outcomes = _verify_junit_matches_selection(junit_glob, nodes_glob)
-
-    missing = [nodeid for nodeid in required if selected[nodeid] == 0]
-    duplicated = [nodeid for nodeid in required if selected[nodeid] > 1]
-    if missing or duplicated:
-        details = []
-        if missing:
-            details.append(f"missing from shard selection ({len(missing)}):")
-            details.extend(f"  {nodeid}" for nodeid in missing[:20])
-        if duplicated:
-            details.append(f"duplicated across shard selection ({len(duplicated)}):")
-            details.extend(f"  {nodeid}" for nodeid in duplicated[:20])
-        raise EvidenceError("\n".join(details))
-
-    _verify_required_outcomes(required, outcomes)
-
+    """Prove every required nodeid ran and passed exactly once."""
+    if not (node_paths := _glob(nodes_glob)):
+        raise EvidenceError(f"no selection artifacts match {nodes_glob}")
+    sel = Counter(
+        ln for p in node_paths for ln in p.read_text("utf-8").splitlines() if ln
+    )
+    out = _verify_junit(junit_glob, nodes_glob)
+    _check_buckets(
+        {
+            "missing from shard selection": [n for n in required if sel[n] == 0],
+            "duplicated across shard selection": [n for n in required if sel[n] > 1],
+        }
+    )
+    _check_buckets(
+        {
+            "missing from junit evidence": [
+                n for n in required if not out.get(_jkey(n))
+            ],
+            "required test(s) skipped in junit": [
+                n for n in required if "skipped" in (out.get(_jkey(n)) or ())
+            ],
+            "required test(s) failed/errored in junit": [
+                n
+                for n in required
+                if (o := out.get(_jkey(n)))
+                and "skipped" not in o
+                and any(s != "passed" for s in o)
+            ],
+        }
+    )
     return {
         "required": len(required),
         "selection": "exactly-once",
@@ -290,50 +188,41 @@ def run_checks(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Collect markers live or from the parallel dump job, then verify fail-closed."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--nodes-glob")
-    parser.add_argument("--junit-glob")
-    # #538 串行 PIT 并行化：marker 收集可由独立并行 job 预先产出
-    # （--dump-to），合并 job 用 --markers 复用，收集不再坐在关键路径尾部。
-    parser.add_argument("--dump-to", type=Path)
-    parser.add_argument("--markers", type=Path)
-    selectors = parser.add_argument_group("required suite selectors (union)")
-    selectors.add_argument("--pit-marker", action="store_true")
-    selectors.add_argument("--path", action="append", default=[])
-    args = parser.parse_args(argv)
-    if args.dump_to:
-        if args.nodes_glob or args.junit_glob or args.markers:
-            parser.error("--dump-to runs alone")
-        args.dump_to.parent.mkdir(parents=True, exist_ok=True)
-        dump = collect_marker_dump(args.dump_to)
-        sys.stdout.write(json.dumps({"dumped": len(dump)}) + "\n")
+    """Collect markers live or from ``--markers``, then verify fail-closed."""
+    p = argparse.ArgumentParser(description=__doc__)
+    for f in ("--nodes-glob", "--junit-glob"):
+        p.add_argument(f)
+    for f in ("--dump-to", "--markers"):
+        p.add_argument(f, type=Path)
+    p.add_argument("--pit-marker", action="store_true")
+    p.add_argument("--path", action="append", default=[])
+    a = p.parse_args(argv)
+    if a.dump_to:
+        if a.nodes_glob or a.junit_glob or a.markers:
+            p.error("--dump-to runs alone")
+        a.dump_to.parent.mkdir(parents=True, exist_ok=True)
+        n = len(collect_marker_dump(a.dump_to))
+        sys.stdout.write(json.dumps({"dumped": n}) + "\n")
         return 0
-    if not (args.pit_marker or args.path):
-        parser.error("at least one selector (--pit-marker or --path) is required")
-    if not (args.nodes_glob and args.junit_glob):
-        parser.error("--nodes-glob and --junit-glob are required for verification")
-
-    if args.markers is not None:
-        dump = load_marker_dump(args.markers)
+    if not (a.pit_marker or a.path):
+        p.error("at least one selector (--pit-marker or --path) is required")
+    if not (a.nodes_glob and a.junit_glob):
+        p.error("--nodes-glob and --junit-glob are required for verification")
+    if a.markers is not None:
+        dump = load_marker_dump(a.markers)
     else:
-        with tempfile.TemporaryDirectory() as tmp:
-            dump = collect_marker_dump(Path(tmp) / "markers.json")
-    required = required_from_dump(dump, pit_marker=args.pit_marker, paths=args.path)
-    result = run_checks(
-        required, nodes_glob=args.nodes_glob, junit_glob=args.junit_glob
-    )
-    result["suites"] = [
-        *(["pit"] if args.pit_marker else []),
-        *args.path,
-    ]
-    sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
+        with tempfile.TemporaryDirectory() as td:
+            dump = collect_marker_dump(Path(td) / "markers.json")
+    req = required_from_dump(dump, pit_marker=a.pit_marker, paths=a.path)
+    res = run_checks(req, nodes_glob=a.nodes_glob, junit_glob=a.junit_glob)
+    res["suites"] = [*(["pit"] if a.pit_marker else []), *a.path]
+    sys.stdout.write(json.dumps(res, sort_keys=True) + "\n")
     return 0
 
 
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except EvidenceError as error:
-        sys.stderr.write(f"required-suite evidence failed: {error}\n")
-        raise SystemExit(1) from error
+    except EvidenceError as err:
+        sys.stderr.write(f"required-suite evidence failed: {err}\n")
+        raise SystemExit(1) from err

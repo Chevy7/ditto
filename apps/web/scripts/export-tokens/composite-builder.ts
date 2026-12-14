@@ -4,7 +4,7 @@
 //   shadow, border, transition, and shorthand patterns.
 // ─────────────────────────────────────────────
 
-import { isOklch, oklchToHex, parseOklchString } from "./oklch-converter";
+import { isOklch, oklchToHex, parseOklchString } from "./oklch-converter.ts";
 
 import type {
 	DtcgBorderValue,
@@ -16,7 +16,7 @@ import type {
 	ParsedCompositeShorthand,
 	ParsedCompositeTransition,
 	ParsedValue,
-} from "./types";
+} from "./types.ts";
 
 // ── Type Predicate ───────────────────────────
 

@@ -1,7 +1,7 @@
 # 仓库文件地图
 
 根级每个文件与目录的作用、机器引用和处置边界。面向维护者；外部读者看 [README](../../README.md) 的简表。
-基线为 2026-12 Phase 5B 收官（[ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)、`local-177` 12 包 `uv_build`/6 分片 + `local-180` 原生极速工具链 TypeScript 7.0 `tsgo` / `tach` / `ty`）后的实盘状态。
+基线为 2026-12 工程收口 Batch 2（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / `local-183`：单包 Python `hatchling` + 原生 `tach` + Node 24 / `pnpm 10` + `tooling/` 收口至 `≤15K LOC`）后的实盘状态。
 
 引用以机制（配置键、函数、task 名）描述，不绑定行号；行号随代码漂移，机制相对稳定。
 
@@ -16,13 +16,13 @@
 | `SECURITY.md` | 安全策略与 agent 会话边界 | GitHub 门面惯例，无机器引用 |
 | `LICENSE` | 许可证 | 法律必需 |
 | `Taskfile.yml` | 唯一跨栈任务 DAG；所有 `task` 入口 | CI workflows 全量调用；hook `_is_harness` |
-| `pyproject.toml` | uv workspace 根（12 个 Python 包，`uv_build>=0.12.7,<0.13`，`requires-python = ">=3.13,<3.14"`，锁 `Linux x86_64` + `macOS ARM64`）+ Ruff / Astral `ty` / pytest 全家配置 | `task type/lint/test`；`tooling/release/tests/test_repository_policy.py` |
+| `pyproject.toml` | 单包 Python 工程根（`name = "ditto"`，`hatchling` 装配 12 个逻辑能力目录，`requires-python = ">=3.13,<3.14"`，锁 `Linux x86_64` + `macOS ARM64`）+ Ruff / Astral `ty` / pytest 全家配置 | `task type/lint/test`；`tooling/release/tests/test_repository_policy.py` |
 | `uv.lock` | Python 环境锁（uv） | `task python-install --locked`；Dockerfile 构建输入 |
-| `bun.lock` | Web 依赖唯一锁文件 | `task bun-install --frozen-lockfile`；repository_policy Bun-only 断言 |
-| `bunfig.toml` | Bun 安装策略（isolated linker、禁 hoist、registry） | validate `_validate_structured_configs`；release 策略测试 |
-| `package.json` | Bun workspace manifest，`packageManager` 钉死 Bun 版本 | `.github/actions/setup-bun` 解析 packageManager；release 版本比对 |
+| `pnpm-lock.yaml` | Web 依赖唯一锁文件 | `task web-install`；`test_validation.py` pnpm-only 断言 |
+| `pnpm-workspace.yaml` | pnpm 10 workspace 与安全安装策略（`onlyBuiltDependencies: []`、严格隔离） | `pnpm install --frozen-lockfile`；`test_repository_policy.py` |
+| `package.json` | 根 JS manifest，`packageManager` 钉死 pnpm 10 版本 | `.github/actions/setup-toolchain` 解析 `packageManager`；`toolchain.py` 版本比对 |
 | `.github/codecov.yml` | 覆盖率忽略规则同源配置（权威 4 红线门禁由本地 `tooling/quality/coverage_gate.py` 执行，Codecov 上传为可选展示） | `tooling/quality/coverage_gate.py`；`tooling/release/tests/test_codecov_policy.py` |
-| `ty.tests.toml` | 测试代码独立 Astral `ty` 配置（18 个字面测试目录 `include` + `extra-paths`，零 baseline） | `scripts/type.py` 与 `.pre-commit-config.yaml`；`tooling/quality/tests/test_type_gate_coverage.py` |
+| `ty.tests.toml` | 测试代码独立 Astral `ty` 配置（19 个字面测试目录 `include` + `extra-paths`，零 baseline） | `scripts/type.py` 与 `.pre-commit-config.yaml`；`tooling/quality/tests/test_type_gate_coverage.py` |
 | `tach.toml` | Rust `tach` 架构契约（175 模块 + 13 条 `[[interfaces]]`、`exact = true`、跨包 `_private` 封装）：依赖边界的机器权威 | `task tach-check`（`tooling/quality/tach_check.py`） |
 | `.pre-commit-config.yaml` | pre-commit 钩子：ruff、`ty`（src/tests）、biome、gitleaks、conventional commits、pre-push | `task pre-commit-install/run/update` |
 | `.gitleaks.toml` | gitleaks 配置（extend 默认规则集） | security workflow 单版本容器扫描；pre-commit gitleaks hook |
@@ -33,11 +33,11 @@
 | `.gitattributes` | 生成物标记：eol=lf + linguist-generated（契约、schema 等） | 契约配置测试；hook `_ROOT_GATE_PATHS` |
 | `.gitignore` | 忽略规则总表 | git 本身 |
 | `.dockerignore` | docker build context 过滤 | `tooling/release/artifact_gate.py`（context: `.`） |
-| `.node-version` / `.python-version` / `.task-version` | Node、Python、go-task 精确版本钉死 | setup-bun/setup-toolchain composite actions；`toolchain.py`；renovate |
+| `.node-version` / `.python-version` / `.task-version` | Node 24、Python、go-task 精确版本钉死 | `setup-toolchain` composite action；`toolchain.py`；renovate |
 
 ### `ty.tests.toml` 为何保留独立文件
 
-生产源码检查用 `pyproject.toml` 的 `[tool.ty]`（含 `unused-ignore-comment = "error"`、`blanket-ignore-comment = "error"` 与 `packages/*/src/**` 严格覆盖）；测试检查用本文件（18 个字面测试目录 `include` + `extra-paths`，同样启用 `unused-ignore-comment = "error"` / `blanket-ignore-comment = "error"`）由 `scripts/type.py` 与 `pre-commit` 显式经 `--config-file ty.tests.toml` 驱动，并由 `test_type_gate_coverage.py` 守卫与磁盘测试树完全一致且零 baseline。
+生产源码检查用 `pyproject.toml` 的 `[tool.ty]`（含 `unused-ignore-comment = "error"`、`blanket-ignore-comment = "error"` 与 `packages/*/src/**` 严格覆盖）；测试检查用本文件（19 个字面测试目录 `include` + `extra-paths`，同样启用 `unused-ignore-comment = "error"` / `blanket-ignore-comment = "error"`）由 `scripts/type.py` 与 `pre-commit` 显式经 `--config-file ty.tests.toml` 驱动，并由 `test_type_gate_coverage.py` 守卫与磁盘测试树完全一致且零 baseline。
 
 ## 根级目录
 
@@ -46,13 +46,13 @@
 | `.agents/` | 宿主无关 skill 唯一编辑源：`skills/ditto-pit-safety/` + `skills/registry.toml` | validator `SKILL_REGISTRY`；Codex/ZCode 直读；CI `skill-validation` |
 | `.codex/` | Codex 宿主薄适配：hooks 接共享 `tooling/agent_harness/interactive.py --host codex` | validator `_validate_host_configs` |
 | `.zcode/` | ZCode 宿主薄适配：hooks 嵌套 `hooks.events` 且要求 `enabled: true` | validator `_validate_host_configs` |
-| `packages/` | **11 个**能力包（`kernel` 零依赖核心 → `platform`/`data`/`features`/`analysis`/`strategy`/`portfolio`/`risk`/`execution`/`backtest` → `application` 编排），统一采用 `uv_build` 构建，各含 `AGENTS.md` | `tach.toml` 契约；pytest testpaths；`test_repository_policy.py` |
-| `apps/` | `backend`（第 12 个 Python workspace 包，唯一 Python composition root，FastAPI/CLI/Jobs，`uv_build` 构建）与 `web`（React/TypeScript 7.0/Bun SPA，16 条权威产品路由，Graphite G 令牌体系） | Taskfile、release workflow、`audit:routes` |
+| `packages/` | **11 个**逻辑能力目录（`kernel` 零依赖核心 → `platform`/`data`/`features`/`analysis`/`strategy`/`portfolio`/`risk`/`execution`/`backtest` → `application` 编排），由根 `pyproject.toml`（`hatchling`）统一装配，各含 `AGENTS.md` | `tach.toml` 契约；pytest testpaths；`test_repository_policy.py` |
+| `apps/` | `backend`（第 12 个 Python 逻辑能力目录，唯一 Python composition root，FastAPI/CLI/Jobs）与 `web`（React/TypeScript 7.0/Node 24 + pnpm 10 SPA，16 条权威产品路由，Graphite G 令牌体系） | Taskfile、release workflow、`audit:routes` |
 | `contracts/` | 跨栈契约：`openapi/v1.json` 快照、`approved-breaks.yaml`、`cohorts/` 兼容策略 | `task check-contract`；Web 构建内嵌 policy |
-| `tooling/` | 内部工具包：`agent_harness` / `contracts` / `dev` / `quality`（含 `tach_check.py`、`package_hygiene.py`、`coverage_gate.py`、`test_shards.py`、`shard_durations_refresh.py`）/ `release` | Taskfile 全量；CI 各 job |
+| `tooling/` | 内部工具包：`agent_harness` / `ci` / `contracts` / `dev` / `quality`（含 `tach_check.py`、`package_hygiene.py`、`coverage_gate.py`、`test_shards.py`、`shard_durations_refresh.py`）/ `release` | Taskfile 全量；CI 各 job |
 | `scripts/` | 任务图辅助脚本（`type.py`、`test.py`、`analyze_slow_tests.py`、`architecture/`）、运维脚本（`ops/`、`start-prefect-*.sh`）与手动基准（`benchmarks/`） | 见下节 |
 | `config/` | 运行时配置：`default/` DQ 规则与环境 `.env` 域文件 | platform config loader `config/{environment}/*.env` |
-| `deploy/` | `docker/`（Debian 13 distroless + 离线 `uv_build` 阶段 2，单架构 OCI `linux/amd64`）部署材料 | `artifact_gate.py`；release workflow |
+| `deploy/` | `docker/`（Debian 13 distroless + 离线单包 `ditto` 非编辑轮包构建，单架构 OCI `linux/amd64`）部署材料 | `artifact_gate.py`；release workflow |
 | `tests/` | 精炼后的根级 Playwright 全栈系统 E2E（11 条旅程 + 6 个隔离夹具，100% 覆盖 16 权威路由与 Dark/Light `@axe-core/playwright`，含 macOS WebKit 烟测） | `task test-system`（`tooling/dev/system_tests.py`） |
 | `artifacts/` | tracked 历史验收证据（r2/r3/rc1 报告），不可当死数据删除 | gitleaks 指纹；pre-commit 排除 |
 | `docs/` | 文档域：`architecture` / `adr` / `design` / `engineering` / `agents` / `evidence` / `plans` + `archive` 历史区 | `.ignore` 隐藏 archive；每周 lychee |
@@ -76,9 +76,11 @@
 | `.tmp/` | 本地临时工作区 | 删除前甄别个人 scratch |
 | `.pixi/` | 无（工具链已统一 uv） | 已退役；忽略规则保留防旧 worktree 残留进 untracked |
 | `data/` | 行情 Parquet 可重拉；**`state/` 与 `state/attachments/` 不可再生** | **不可随手删**：含账本 SQLite、本地盘面快照与签名密钥 |
-| `node_modules/`、`.venv/` | `task bun-install` / `task python-install` | 可再生，重装耗时 |
+| `node_modules/`、`.venv/` | `task web-install` / `task python-install` | 可再生，重装耗时 |
 
 ## 已退役记录
+
+- **双栈工具链统一（2026-12-14，ADR 0022 / `local-183` Batch 2）**：移除全部 12 份嵌套子包 `pyproject.toml` 改为单根 `pyproject.toml`（`hatchling`）+ 原生 `tach`（退役 `.tach/stage-*` 硬链接暂存与 `module_graph.py` 重复影响图）；全面退出 Bun（删除 `bun.lock`、`bunfig.toml`、`.github/actions/setup-bun/` 与 5 份双运行时/覆盖率/SWC 胶水脚本），切换至 Node 24 + pnpm 10 + 原生 `@vitest/coverage-v8` + 原生 `dependency-cruiser`；`ci.py`/`main_evidence.py` 移入 `tooling/ci/`，`tooling/` 收口至 `≤15K LOC`（生产 `≤8.5K`）。
 
 - **孤儿研究沙箱与独立观测套件（2026-12-14，ADR 0022 / `local-182` Batch 1）**：归档 `deploy/agent-sandbox/`（含其 4 条 Debian OSV 豁免与静态 SBOM）与长期关闭/断连的 `deploy/observability/`（Grafana/VictoriaMetrics/Vector Compose 套件），并卸载前端死依赖 `style-dictionary` 与后端闲置 `opentelemetry-exporter-otlp-proto-http`。
 - **`setuptools` / `wheel` 构建后端（2026-12，local-177 Batch 3D）**：全部 12 个 Python workspace 包统一迁至 Astral 原生 `uv_build>=0.12.7,<0.13` 与 `requires-python = ">=3.13,<3.14"`，Docker 阶段 2 非编辑轮包构建实现零外部 PEP 517 引导与纯离线构建。

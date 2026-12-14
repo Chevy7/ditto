@@ -71,14 +71,6 @@ def test_tach_toml_restricts_application_analysis_imports_to_exact_five_modules(
 def test_tach_probe_rejects_unapproved_application_query_importing_analysis(
     tmp_path: Path,
 ) -> None:
-    for pkg in ("analysis", "application"):
-        pkg_dir = tmp_path / "packages" / pkg
-        pkg_dir.mkdir(parents=True, exist_ok=True)
-        (pkg_dir / "pyproject.toml").write_text(
-            f'[project]\nname = "ditto-{pkg}"\nversion = "0.1.0"\n',
-            encoding="utf-8",
-        )
-
     files = {
         "packages/analysis/src/ditto_analysis/__init__.py": "SERVICE = 1\n",
         "packages/application/src/ditto_application/__init__.py": "APP = 1\n",

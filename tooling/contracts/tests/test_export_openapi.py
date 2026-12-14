@@ -1,4 +1,4 @@
-"""Contract tests for the pure canonical OpenAPI exporter."""
+"""Contract tests for pure OpenAPI exporter and checked-in contract config."""
 
 from __future__ import annotations
 
@@ -7,43 +7,46 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 from tooling.contracts import export_openapi
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+_ROOT = Path(__file__).resolve().parents[3]
 
 
-def test_importing_exporter_does_not_import_runtime_composition_root() -> None:
-    """Schema generation must not construct the production application."""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "import sys; "
-                "import tooling.contracts.export_openapi; "
-                "assert 'ditto_apps.main' not in sys.modules"
-            ),
-        ],
-        cwd=_REPO_ROOT,
+def test_exporter_isolation_snapshot_and_contract_configuration(tmp_path: Path) -> None:
+    code = (
+        "import sys, tooling.contracts.export_openapi; "
+        "assert 'ditto_apps.main' not in sys.modules"
+    )
+    res = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        cwd=_ROOT,
         check=False,
         capture_output=True,
         text=True,
     )
+    assert res.returncode == 0, res.stderr
 
-    assert result.returncode == 0, result.stderr
-
-
-def test_check_snapshot_is_byte_exact_and_never_rewrites(
-    tmp_path: Path,
-) -> None:
-    snapshot = tmp_path / "v1.json"
-    canonical = b'{\n  "openapi": "3.1.0"\n}\n'
-    snapshot.write_bytes(canonical)
-
-    export_openapi.check_snapshot(snapshot, canonical)
-
+    snap, canonical = tmp_path / "v1.json", b'{\n  "openapi": "3.1.0"\n}\n'
+    snap.write_bytes(canonical)
+    export_openapi.check_snapshot(snap, canonical)
     stale = b'{"openapi":"3.1.0"}\n'
-    snapshot.write_bytes(stale)
-    with pytest.raises(export_openapi.SnapshotMismatchError, match="byte-identical"):
-        export_openapi.check_snapshot(snapshot, canonical)
-    assert snapshot.read_bytes() == stale
+    snap.write_bytes(stale)
+    with pytest.raises(export_openapi.SnapshotMismatchError, match="snapshot mismatch"):
+        export_openapi.check_snapshot(snap, canonical)
+    assert snap.read_bytes() == stale
+
+    cfg = yaml.safe_load((_ROOT / ".redocly.yaml").read_text("utf-8"))
+    assert cfg["extends"] == ["recommended-strict"]
+    assert cfg["apis"]["ditto@v1"]["root"] == "./contracts/openapi/v1.json"
+    assert "rules" not in cfg
+    attrs = (_ROOT / ".gitattributes").read_text("utf-8")
+    assert "contracts/openapi/v1.json text eol=lf linguist-generated=true" in attrs
+    assert (
+        "apps/web/src/api/generated/schema.d.ts text eol=lf linguist-generated=true"
+        in attrs
+    )
+    script = (_ROOT / "apps/web/scripts/gen-api.sh").read_text("utf-8")
+    assert "uv run --no-sync python -m tooling.contracts.generate_web_schema" in script
+    assert "curl" not in script
+    assert "bunx" not in script

@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // ─────────────────────────────────────────────
 // Ditto Token Version Diff
 // Generates a summary report of token changes between git refs

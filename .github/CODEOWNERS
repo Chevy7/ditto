@@ -9,7 +9,8 @@
 /Taskfile.yml @Chevy7
 /uv.lock @Chevy7
 /package.json @Chevy7
-/bun.lock @Chevy7
+/pnpm-lock.yaml @Chevy7
+/pnpm-workspace.yaml @Chevy7
 
 # Cross-stack API contracts require both provider and consumer review.
 /contracts/ @Chevy7

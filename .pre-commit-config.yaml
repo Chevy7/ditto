@@ -69,7 +69,7 @@ repos:
         entry: uv run --no-sync ty check --error-on-warning --python .venv
         language: system
         types: [python]
-        files: ^(?:(?:packages/[^/]+/src|apps/backend/src|tooling/(?:agent_harness|contracts|dev|quality|release)|scripts/architecture)/|scripts/(?:type|test|analyze_slow_tests)\.py$)
+        files: ^(?:(?:packages/[^/]+/src|apps/backend/src|tooling/(?:agent_harness|ci|contracts|dev|quality|release)|scripts/architecture)/|scripts/(?:type|test|analyze_slow_tests)\.py$)
         exclude: ^tooling/[^/]+/tests/
         require_serial: true
 
@@ -98,7 +98,7 @@ repos:
       # --------------------------------------------------------
       - id: pytest-fast
         name: verify push identity and scope
-        entry: uv run --no-sync python -m tooling.agent_harness.pre_push
+        entry: uv run --no-sync python -m tooling.agent_harness.runner --event pre-push
         language: system
         pass_filenames: false
         always_run: true

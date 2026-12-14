@@ -1,14 +1,4 @@
-"""
-Local fail-closed coverage gate for backend and web suites.
-
-Pure Python stdlib (no third-party packages) so both Python CI jobs and
-Python-venv-free Web CI jobs can enforce identical coverage floors locally:
-
-1. Backend total line coverage >= line floor (default 90%).
-2. Backend branch coverage >= ratchet baseline (when baseline is provided).
-3. Backend critical packages (backtest/execution/portfolio/risk) >= 90%.
-4. Dual-stack PR patch coverage >= 90% over executable changed lines.
-"""
+"""Local fail-closed coverage gate for backend and web suites (pure stdlib)."""
 
 from __future__ import annotations
 
@@ -19,8 +9,8 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 CRITICAL_PREFIXES = (
     "packages/backtest/src/",
@@ -28,21 +18,22 @@ CRITICAL_PREFIXES = (
     "packages/portfolio/src/",
     "packages/risk/src/",
 )
-_MIN_PACKAGE_SRC_PARTS = 4
-_WEB_PREFIX = "apps/web/src/"
-_WEB_EXTENSIONS = (".ts", ".tsx")
-_WEB_TEST_SUFFIXES = (".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx")
-_HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-_MAX_UNCOVERED_LINES_PER_CHECK = 50
-_PCT_SCALE = 100.0
+_WEB_EXTS = (".ts", ".tsx")
+_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_IGN_PREF = ("tests/", "apps/web/src/api/generated/", "apps/web/src/test/")
+_IGN_EXACT = {"conftest.py", "apps/web/src/routeTree.gen.ts", "apps/web/src/main.tsx"}
+_IGN_SFX_S = "/conftest.py,.type-test.ts,.d.ts,.test.ts,.test.tsx,.spec.ts,.spec.tsx"
+_IGN_SFX = tuple(_IGN_SFX_S.split(","))
+_DIFF_S = "-c core.quotepath=false diff --unified=0 --no-renames"
+_DIFF_FLAGS = _DIFF_S.split()
+_MAX_UNCOV, _MIN_PKG_PARTS, _PCT_MAX = 50, 4, 100.0
 
 
 class CoverageGateError(RuntimeError):
     """Raised when coverage input or git diff cannot be validated fail-closed."""
 
 
-@dataclass(frozen=True)
-class GateFloors:
+class GateFloors(NamedTuple):
     """Numeric floor ratios in (0, 1] enforced by the coverage gate."""
 
     line: float = 0.90
@@ -50,8 +41,7 @@ class GateFloors:
     patch: float = 0.90
 
 
-@dataclass(frozen=True)
-class GateCheck:
+class GateCheck(NamedTuple):
     """Outcome of a single coverage red-line check."""
 
     name: str
@@ -60,8 +50,7 @@ class GateCheck:
     uncovered: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class GateReport:
+class GateReport(NamedTuple):
     """Aggregated result of all evaluated coverage red lines."""
 
     checks: tuple[GateCheck, ...]
@@ -69,438 +58,270 @@ class GateReport:
     @property
     def passed(self) -> bool:
         """Return True iff every evaluated check passed."""
-        return all(check.passed for check in self.checks)
+        return all(c.passed for c in self.checks)
 
 
-def _strip_leading_dot_slash(path: str) -> str:
-    """Strip leading ``./`` prefixes without mangling dotfiles like ``.github/...``."""
+def _need(cond: bool, msg: str) -> None:
+    if not cond:
+        raise CoverageGateError(msg)
+
+
+def _strip_dot(path: str) -> str:
     return re.sub(r"^(?:\./+)+", "", path.replace("\\", "/"))
 
 
 def is_ignored_path(path: str) -> bool:
     """Return True when a repo-relative path matches Codecov/Vitest exclusions."""
-    normalized = _strip_leading_dot_slash(path)
-    if "/tests/" in normalized or normalized.startswith("tests/"):
-        return True
-    if normalized == "conftest.py" or normalized.endswith("/conftest.py"):
-        return True
-    if normalized.startswith(
-        ("apps/web/src/api/generated/", "apps/web/src/test/")
-    ) or normalized in {"apps/web/src/routeTree.gen.ts", "apps/web/src/main.tsx"}:
-        return True
-    return normalized.endswith((".type-test.ts", ".d.ts", *_WEB_TEST_SUFFIXES))
+    norm = _strip_dot(path)
+    return (
+        "/tests/" in norm
+        or norm.startswith(_IGN_PREF)
+        or norm in _IGN_EXACT
+        or norm.endswith(_IGN_SFX)
+    )
 
 
 def normalize_repo_path(raw: str, root: Path) -> str:
-    """Normalize a coverage file key (relative or absolute) to repo-relative POSIX."""
+    """Normalize a coverage file key to repo-relative POSIX."""
     cleaned = raw.replace("\\", "/")
-    candidate = Path(cleaned)
-    if candidate.is_absolute():
-        resolved_root = root.resolve()
+    if Path(cleaned).is_absolute():
         try:
-            return candidate.resolve().relative_to(resolved_root).as_posix()
+            return Path(cleaned).resolve().relative_to(root.resolve()).as_posix()
         except ValueError:
-            pass
-        for anchor in ("apps/web/src/", "apps/backend/src/", "packages/"):
-            marker = f"/{anchor}"
-            if marker in cleaned:
-                return cleaned[cleaned.index(marker) + 1 :]
-    return _strip_leading_dot_slash(cleaned)
-
-
-def _is_backend_source_path(path: str) -> bool:
-    """Return True when ``path`` is a measured backend production Python source."""
-    if not path.endswith(".py") or is_ignored_path(path):
-        return False
-    if path.startswith("apps/backend/src/"):
-        return True
-    parts = path.split("/")
-    return (
-        len(parts) >= _MIN_PACKAGE_SRC_PARTS
-        and parts[0] == "packages"
-        and parts[2] == "src"
-    )
-
-
-def _is_web_source_path(path: str) -> bool:
-    """Return True when ``path`` is a measured Web production source."""
-    return (
-        not is_ignored_path(path)
-        and path.startswith(_WEB_PREFIX)
-        and path.endswith(_WEB_EXTENSIONS)
-    )
-
-
-def _advance_hunk_counters(line: str, old_rem: int, new_rem: int) -> tuple[int, int]:
-    if line.startswith(" "):
-        return max(0, old_rem - 1), max(0, new_rem - 1)
-    if line.startswith("-"):
-        return max(0, old_rem - 1), new_rem
-    if line.startswith("+"):
-        return old_rem, max(0, new_rem - 1)
-    return old_rem, new_rem
-
-
-def _parse_plus_header(line: str) -> str | None:
-    target = line[4:].strip()
-    if target == "/dev/null":
-        return None
-    return target.removeprefix("b/").replace("\\", "/")
+            for anc in ("apps/web/src/", "apps/backend/src/", "packages/"):
+                if f"/{anc}" in cleaned:
+                    return cleaned[cleaned.index(f"/{anc}") + 1 :]
+    return _strip_dot(cleaned)
 
 
 def parse_unified_diff(diff_text: str) -> dict[str, set[int]]:
-    """Extract added or modified 1-based line numbers per file from unified=0 diff."""
+    """Extract added/modified 1-based line numbers per file from unified=0 diff."""
     changed: dict[str, set[int]] = {}
-    current_path: str | None = None
-    awaiting_plus = False
-    old_rem = 0
-    new_rem = 0
+    cur: str | None = None
+    awaiting, old_r, new_r = False, 0, 0
     for line in diff_text.splitlines():
-        if old_rem > 0 or new_rem > 0:
-            old_rem, new_rem = _advance_hunk_counters(line, old_rem, new_rem)
+        if old_r or new_r:
+            old_r -= line.startswith((" ", "-")) and old_r > 0
+            new_r -= line.startswith((" ", "+")) and new_r > 0
             continue
         if line.startswith("diff --git "):
-            current_path, awaiting_plus = None, False
-            continue
-        if line.startswith("--- "):
-            awaiting_plus = True
-            continue
-        if awaiting_plus and line.startswith("+++ "):
-            current_path, awaiting_plus = _parse_plus_header(line), False
-            continue
-        awaiting_plus = False
-        if current_path is None or not line.startswith("@@ "):
-            continue
-        match = _HUNK_HEADER.match(line)
-        if match is None:
-            continue
-        old_rem = int(match.group(2)) if match.group(2) is not None else 1
-        start = int(match.group(3))
-        new_rem = int(match.group(4)) if match.group(4) is not None else 1
-        if new_rem > 0:
-            changed.setdefault(current_path, set()).update(
-                range(start, start + new_rem)
+            cur, awaiting = None, False
+        elif line.startswith("--- "):
+            awaiting = True
+        elif awaiting and line.startswith("+++ "):
+            tgt = line[4:].strip()
+            cur = (
+                None
+                if tgt == "/dev/null"
+                else tgt.removeprefix("b/").replace("\\", "/")
             )
+            awaiting = False
+        else:
+            awaiting = False
+            if cur and line.startswith("@@ ") and (m := _HUNK_RE.match(line)):
+                old_r = int(m.group(2)) if m.group(2) is not None else 1
+                start = int(m.group(3))
+                new_r = int(m.group(4)) if m.group(4) is not None else 1
+                if new_r > 0:
+                    changed.setdefault(cur, set()).update(range(start, start + new_r))
     return changed
 
 
 def collect_diff_lines(base: str, root: Path) -> dict[str, set[int]]:
     """Collect added/modified line numbers between ``base`` and ``HEAD``."""
-    base_ref = base.strip()
-    if not base_ref or base_ref.startswith("-"):
-        raise CoverageGateError(
-            "invalid --base git ref: must be non-empty and must not start with '-'"
-        )
-    git_bin = shutil.which("git")
-    if git_bin is None:
+    ref = base.strip()
+    _need(bool(ref) and not ref.startswith("-"), "invalid --base git ref")
+    if (git := shutil.which("git")) is None:
         raise CoverageGateError("git executable not found on PATH")
-    command = [
-        git_bin,
-        "-c",
-        "core.quotepath=false",
-        "diff",
-        "--unified=0",
-        "--no-renames",
-        f"{base_ref}...HEAD",
-    ]
+    cmd = [git, *_DIFF_FLAGS, f"{ref}...HEAD"]
     try:
-        result = subprocess.run(  # noqa: S603 - fixed git diff command with explicit args
-            command,
-            cwd=root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
+        res = subprocess.run(  # noqa: S603 - fixed git diff flags
+            cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", check=False
         )
-    except OSError as error:
-        raise CoverageGateError(f"failed to invoke git diff: {error}") from error
-    if result.returncode != 0:
-        detail = result.stderr.strip() or f"exit status {result.returncode}"
-        raise CoverageGateError(f"git diff {base_ref}...HEAD failed: {detail}")
-    return parse_unified_diff(result.stdout)
+    except OSError as err:
+        raise CoverageGateError(f"failed to invoke git diff: {err}") from err
+    _need(
+        res.returncode == 0, f"git diff failed: {res.stderr.strip() or res.returncode}"
+    )
+    return parse_unified_diff(res.stdout)
 
 
-def _load_json_object(path: Path, label: str) -> dict[str, object]:
-    if not path.is_file():
-        raise CoverageGateError(f"{label} file not found: {path}")
+def _req_dict(val: object, msg: str) -> dict[str, object]:
+    if not isinstance(val, dict):
+        raise CoverageGateError(msg)
+    return val
+
+
+def _load_json(path: Path, label: str) -> dict[str, object]:
+    _need(path.is_file(), f"{label} file not found: {path}")
     try:
-        loaded: object = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise CoverageGateError(f"{label} is not valid JSON ({path}): {error}") from (
-            error
-        )
-    if not isinstance(loaded, dict):
-        raise CoverageGateError(f"{label} root must be a JSON object: {path}")
-    return loaded
+        data: object = json.loads(path.read_text("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+        raise CoverageGateError(f"{label} invalid JSON ({path}): {err}") from err
+    return _req_dict(data, f"{label} root must be a JSON object: {path}")
 
 
-def _require_non_negative_int(
-    mapping: Mapping[str, object], key: str, context: str
-) -> int:
-    value = mapping.get(key)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise CoverageGateError(f"{context}.{key} must be a non-negative integer")
-    return value
+def _req_int(m: Mapping[str, object], key: str, ctx: str) -> int:
+    v = m.get(key)
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        raise CoverageGateError(f"{ctx}.{key} must be a non-negative integer")
+    return v
 
 
-def _require_int_list(
-    mapping: Mapping[str, object], key: str, context: str
-) -> list[int]:
-    value = mapping.get(key)
-    if not isinstance(value, list) or not all(
-        isinstance(item, int) and not isinstance(item, bool) for item in value
+def _req_ints(m: Mapping[str, object], key: str, ctx: str) -> list[int]:
+    v = m.get(key)
+    if not isinstance(v, list) or not all(
+        isinstance(i, int) and not isinstance(i, bool) for i in v
     ):
-        raise CoverageGateError(f"{context}.{key} must be a list of integers")
-    return list(value)
+        raise CoverageGateError(f"{ctx}.{key} must be a list of integers")
+    return list(v)
 
 
-def _require_floor(value: float, name: str) -> float:
-    if not (0.0 < value <= 1.0):
-        raise CoverageGateError(f"{name} must be in (0, 1], got {value}")
-    return value
-
-
-def _load_branch_baseline(path: Path) -> float:
-    data = _load_json_object(path, "branch baseline")
-    raw = data.get("backend_branch_pct")
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-        raise CoverageGateError("branch baseline backend_branch_pct must be a number")
-    baseline = float(raw)
-    if not (0.0 < baseline <= _PCT_SCALE):
-        raise CoverageGateError(
-            f"branch baseline backend_branch_pct must be in (0, 100], got {baseline}"
-        )
-    return baseline
-
-
-def _normalized_backend_files(
-    backend_data: Mapping[str, object], root: Path
-) -> dict[str, dict[str, object]]:
-    files = backend_data.get("files")
-    if not isinstance(files, dict):
-        raise CoverageGateError("backend coverage JSON is missing 'files' object")
-    normalized: dict[str, dict[str, object]] = {}
-    for raw_path, entry in files.items():
-        if not isinstance(raw_path, str) or not isinstance(entry, dict):
-            raise CoverageGateError("backend coverage 'files' contains invalid entry")
-        normalized[normalize_repo_path(raw_path, root)] = entry
-    return normalized
-
-
-def _check_backend_line_floor(
-    totals: Mapping[str, object], line_floor: float
+def _ratio(
+    name: str, cov: int, tot: int, floor: float, uncov: Sequence[str] = ()
 ) -> GateCheck:
-    covered = _require_non_negative_int(totals, "covered_lines", "totals")
-    statements = _require_non_negative_int(totals, "num_statements", "totals")
-    if statements == 0:
-        raise CoverageGateError("backend totals.num_statements is 0; refusing to pass")
-    ratio = covered / statements
-    passed = ratio >= line_floor
-    return GateCheck(
-        name="backend-line",
-        passed=passed,
-        summary=(
-            f"backend-line: {ratio:.2%} ({covered}/{statements}) "
-            + f"{'>=' if passed else '<'} {line_floor:.2%}"
-        ),
-    )
+    _need(tot > 0, f"{name} matched 0 statements; refusing to pass")
+    ratio = cov / tot
+    ok = ratio >= floor
+    op = ">=" if ok else "<"
+    msg = f"{name}: {ratio:.2%} ({cov}/{tot}) {op} {floor:.2%}"
+    return GateCheck(name, ok, msg, () if ok else tuple(uncov[:_MAX_UNCOV]))
 
 
-def _check_backend_branch_ratchet(
-    totals: Mapping[str, object], baseline_pct: float
-) -> GateCheck:
-    covered = _require_non_negative_int(totals, "covered_branches", "totals")
-    branches = _require_non_negative_int(totals, "num_branches", "totals")
-    if branches == 0:
-        raise CoverageGateError("backend totals.num_branches is 0; refusing to pass")
-    actual_pct = (covered / branches) * _PCT_SCALE
-    passed = actual_pct >= baseline_pct
-    return GateCheck(
-        name="backend-branch",
-        passed=passed,
-        summary=(
-            f"backend-branch: {actual_pct:.2f}% ({covered}/{branches}) "
-            + f"{'>=' if passed else '<'} baseline {baseline_pct:.1f}%"
-        ),
-    )
-
-
-def _check_backend_critical_floor(
-    files: Mapping[str, Mapping[str, object]], critical_floor: float
-) -> GateCheck:
-    covered = 0
-    statements = 0
-    uncovered: list[str] = []
-    for path in sorted(files):
-        if is_ignored_path(path) or not path.startswith(CRITICAL_PREFIXES):
-            continue
-        entry = files[path]
-        summary = entry.get("summary")
-        if not isinstance(summary, dict):
-            raise CoverageGateError(f"backend file {path} missing 'summary' object")
-        covered += _require_non_negative_int(summary, "covered_lines", path)
-        statements += _require_non_negative_int(summary, "num_statements", path)
-        missing = _require_int_list(entry, "missing_lines", path)
-        uncovered.extend(f"{path}:{line}" for line in missing)
-    if statements == 0:
-        raise CoverageGateError(
-            "backend-critical matched 0 statements; refusing to pass"
-        )
-    ratio = covered / statements
-    passed = ratio >= critical_floor
-    return GateCheck(
-        name="backend-critical",
-        passed=passed,
-        summary=(
-            f"backend-critical: {ratio:.2%} ({covered}/{statements}) "
-            + f"{'>=' if passed else '<'} {critical_floor:.2%}"
-        ),
-        uncovered=() if passed else tuple(uncovered[:_MAX_UNCOVERED_LINES_PER_CHECK]),
-    )
-
-
-def _check_patch_floor(
-    *,
+def _patch(
     name: str,
-    file_line_states: Mapping[str, tuple[set[int], set[int]]],
-    diff_lines: Mapping[str, set[int]],
+    states: Mapping[str, tuple[set[int], set[int]]],
+    diff: Mapping[str, set[int]],
     is_target: Callable[[str], bool],
-    patch_floor: float,
+    floor: float,
 ) -> GateCheck:
-    """Evaluate PR patch line coverage fail-closed across changed source files."""
-    executable_total = 0
-    covered_total = 0
-    uncovered: list[str] = []
-    unmeasured: list[str] = []
-    for path in sorted(diff_lines):
+    ex_tot, cov_tot, uncov, unm = 0, 0, [], []
+    for path in sorted(diff):
         if not is_target(path):
             continue
-        line_state = file_line_states.get(path)
-        if line_state is None:
-            unmeasured.append(path)
+        if (state := states.get(path)) is None:
+            unm.append(path)
             continue
-        executable, executed = line_state
-        changed_exec = diff_lines[path] & executable
-        if not changed_exec:
+        if not (cex := diff[path] & state[0]):
             continue
-        changed_cov = changed_exec & executed
-        executable_total += len(changed_exec)
-        covered_total += len(changed_cov)
-        uncovered.extend(
-            f"{path}:{line}" for line in sorted(changed_exec - changed_cov)
-        )
-    if unmeasured:
-        missing_details = tuple(
-            f"{path} (missing from coverage report)"
-            for path in unmeasured[:_MAX_UNCOVERED_LINES_PER_CHECK]
-        )
-        return GateCheck(
-            name=name,
-            passed=False,
-            summary=(
-                f"{name}: FAIL ({len(unmeasured)} changed source file(s) "
-                + "missing from coverage report)"
-            ),
-            uncovered=missing_details,
-        )
-    if executable_total == 0:
-        return GateCheck(
-            name=name,
-            passed=True,
-            summary=f"{name}: n/a (0 executable lines)",
-        )
-    ratio = covered_total / executable_total
-    passed = ratio >= patch_floor
-    return GateCheck(
-        name=name,
-        passed=passed,
-        summary=(
-            f"{name}: {ratio:.2%} ({covered_total}/{executable_total}) "
-            + f"{'>=' if passed else '<'} {patch_floor:.2%}"
-        ),
-        uncovered=() if passed else tuple(uncovered[:_MAX_UNCOVERED_LINES_PER_CHECK]),
+        ccov = cex & state[1]
+        ex_tot += len(cex)
+        cov_tot += len(ccov)
+        uncov.extend(f"{path}:{ln}" for ln in sorted(cex - ccov))
+    if unm:
+        miss = tuple(f"{p} (missing from coverage report)" for p in unm[:_MAX_UNCOV])
+        return GateCheck(name, False, f"{name}: FAIL ({len(unm)} missing)", miss)
+    if ex_tot == 0:
+        return GateCheck(name, True, f"{name}: n/a (0 executable lines)")
+    return _ratio(name, cov_tot, ex_tot, floor, uncov)
+
+
+def _is_backend_src(p: str) -> bool:
+    ps = p.split("/")
+    in_pkg = len(ps) >= _MIN_PKG_PARTS and ps[0] == "packages" and ps[2] == "src"
+    return (
+        p.endswith(".py")
+        and not is_ignored_path(p)
+        and (p.startswith("apps/backend/src/") or in_pkg)
     )
 
 
-def _check_backend_patch_floor(
-    files: Mapping[str, Mapping[str, object]],
-    diff_lines: Mapping[str, set[int]],
-    patch_floor: float,
-) -> GateCheck:
-    states: dict[str, tuple[set[int], set[int]]] = {}
-    for path in diff_lines:
-        entry = files.get(path)
-        if entry is None:
-            continue
-        executed = set(_require_int_list(entry, "executed_lines", path))
-        missing = set(_require_int_list(entry, "missing_lines", path))
-        states[path] = (executed | missing, executed)
-    return _check_patch_floor(
-        name="backend-patch",
-        file_line_states=states,
-        diff_lines=diff_lines,
-        is_target=_is_backend_source_path,
-        patch_floor=patch_floor,
+def _is_web_src(p: str) -> bool:
+    return (
+        not is_ignored_path(p)
+        and p.startswith("apps/web/src/")
+        and p.endswith(_WEB_EXTS)
     )
 
 
-def _istanbul_line_hits(entry: Mapping[str, object], path: str) -> dict[int, int]:
-    """Compute Istanbul line hit counts from ``statementMap`` and ``s``."""
-    statement_map = entry.get("statementMap")
-    counts = entry.get("s")
-    if not isinstance(statement_map, dict) or not isinstance(counts, dict):
-        raise CoverageGateError(
-            f"web coverage entry for {path} missing 'statementMap' or 's'"
-        )
-    line_hits: dict[int, int] = {}
-    for stmt_id, location in statement_map.items():
-        if not isinstance(location, dict):
-            raise CoverageGateError(f"invalid statementMap location in {path}")
-        start = location.get("start")
-        if not isinstance(start, dict):
-            raise CoverageGateError(f"invalid statementMap start in {path}")
-        line_no = start.get("line")
-        if isinstance(line_no, bool) or not isinstance(line_no, int):
-            raise CoverageGateError(f"invalid statement start line in {path}")
-        raw_hit = counts.get(stmt_id, 0)
-        if isinstance(raw_hit, bool) or not isinstance(raw_hit, int) or raw_hit < 0:
-            raise CoverageGateError(f"invalid statement hit count in {path}")
-        previous = line_hits.get(line_no)
-        if previous is None or raw_hit > previous:
-            line_hits[line_no] = raw_hit
-    return line_hits
+def _eval_branch(totals: Mapping[str, object], baseline: Path) -> GateCheck:
+    raw = _load_json(baseline, "branch baseline").get("backend_branch_pct")
+    if isinstance(raw, bool) or not isinstance(raw, int | float):
+        raise CoverageGateError("backend_branch_pct must be numeric")
+    bp = float(raw)
+    _need(0.0 < bp <= _PCT_MAX, "backend_branch_pct must be in (0, 100]")
+    cb = _req_int(totals, "covered_branches", "totals")
+    nb = _req_int(totals, "num_branches", "totals")
+    _need(nb > 0, "backend totals.num_branches is 0")
+    pct = (cb / nb) * _PCT_MAX
+    ok = pct >= bp
+    op = ">=" if ok else "<"
+    msg = f"backend-branch: {pct:.2f}% ({cb}/{nb}) {op} baseline {bp:.1f}%"
+    return GateCheck("backend-branch", ok, msg)
 
 
-def _normalized_web_files(
-    web_data: Mapping[str, object], root: Path
-) -> dict[str, dict[int, int]]:
-    if not web_data:
-        raise CoverageGateError("web coverage JSON contains no file entries")
-    normalized: dict[str, dict[int, int]] = {}
-    for raw_path, entry in web_data.items():
-        if not isinstance(raw_path, str) or not isinstance(entry, dict):
-            raise CoverageGateError("web coverage JSON contains invalid file entry")
-        rel_path = normalize_repo_path(raw_path, root)
-        normalized[rel_path] = _istanbul_line_hits(entry, rel_path)
-    return normalized
-
-
-def _check_web_patch_floor(
-    web_files: Mapping[str, Mapping[int, int]],
-    diff_lines: Mapping[str, set[int]],
-    patch_floor: float,
-) -> GateCheck:
-    states = {
-        path: (set(hits), {line for line, count in hits.items() if count > 0})
-        for path, hits in web_files.items()
+def _eval_backend(
+    backend_json: Path,
+    root: Path,
+    baseline: Path | None,
+    diff: Mapping[str, set[int]] | None,
+    floors: GateFloors,
+) -> list[GateCheck]:
+    bdata = _load_json(backend_json, "backend coverage")
+    totals = _req_dict(bdata.get("totals"), "backend coverage missing 'totals'")
+    raw_files = _req_dict(bdata.get("files"), "backend coverage missing 'files'")
+    bfiles = {
+        normalize_repo_path(k, root): _req_dict(v, "invalid backend coverage entry")
+        for k, v in raw_files.items()
     }
-    return _check_patch_floor(
-        name="web-patch",
-        file_line_states=states,
-        diff_lines=diff_lines,
-        is_target=_is_web_source_path,
-        patch_floor=patch_floor,
+    cov, stm = (
+        _req_int(totals, "covered_lines", "totals"),
+        _req_int(totals, "num_statements", "totals"),
     )
+    checks = [_ratio("backend-line", cov, stm, floors.line)]
+    if baseline is not None:
+        checks.append(_eval_branch(totals, baseline))
+    ccov, cstmts, cuncov = 0, 0, []
+    for p in sorted(bfiles):
+        if is_ignored_path(p) or not p.startswith(CRITICAL_PREFIXES):
+            continue
+        summ = _req_dict(bfiles[p].get("summary"), f"backend file {p} missing summary")
+        ccov += _req_int(summ, "covered_lines", p)
+        cstmts += _req_int(summ, "num_statements", p)
+        cuncov.extend(f"{p}:{ln}" for ln in _req_ints(bfiles[p], "missing_lines", p))
+    checks.append(_ratio("backend-critical", ccov, cstmts, floors.critical, cuncov))
+    if diff is not None:
+        bstates = {
+            p: (
+                set(ex := _req_ints(bfiles[p], "executed_lines", p))
+                | set(_req_ints(bfiles[p], "missing_lines", p)),
+                set(ex),
+            )
+            for p in diff
+            if p in bfiles
+        }
+        checks.append(
+            _patch("backend-patch", bstates, diff, _is_backend_src, floors.patch)
+        )
+    return checks
+
+
+def _eval_web(
+    web_json: Path, root: Path, diff: Mapping[str, set[int]] | None, patch_floor: float
+) -> GateCheck:
+    wdata = _load_json(web_json, "web coverage")
+    _need(bool(wdata), "web coverage JSON contains no file entries")
+    wstates: dict[str, tuple[set[int], set[int]]] = {}
+    for k, raw in wdata.items():
+        rel = normalize_repo_path(k, root)
+        v = _req_dict(raw, "web coverage JSON contains invalid file entry")
+        smap = _req_dict(v.get("statementMap"), f"web entry {rel} missing statementMap")
+        counts = _req_dict(v.get("s"), f"web entry {rel} missing 's'")
+        hits: dict[int, int] = {}
+        for sid, loc in smap.items():
+            st = _req_dict(
+                _req_dict(loc, f"invalid statementMap in {rel}").get("start"),
+                f"invalid statementMap in {rel}",
+            )
+            ln, hit = st.get("line"), counts.get(sid, 0)
+            bad = isinstance(ln, bool) or not isinstance(ln, int)
+            if bad or isinstance(hit, bool) or not isinstance(hit, int) or hit < 0:
+                raise CoverageGateError(f"invalid statement line/hit in {rel}")
+            hits[ln] = max(hits.get(ln, -1), hit)
+        wstates[rel] = (set(hits), {ln for ln, cnt in hits.items() if cnt > 0})
+    if diff is None:
+        return GateCheck("web-patch", True, "web-patch: skipped (no --base provided)")
+    return _patch("web-patch", wstates, diff, _is_web_src, patch_floor)
 
 
 def evaluate_gate(
@@ -514,102 +335,56 @@ def evaluate_gate(
     diff_lines: Mapping[str, set[int]] | None = None,
 ) -> GateReport:
     """Evaluate all requested coverage red lines fail-closed."""
-    if backend_json is None and web_json is None:
-        raise CoverageGateError("provide at least one of --backend-json or --web-json")
-    _require_floor(floors.line, "--line-floor")
-    _require_floor(floors.critical, "--critical-floor")
-    _require_floor(floors.patch, "--patch-floor")
-
-    resolved_diff: Mapping[str, set[int]] | None = diff_lines
-    if resolved_diff is None and base is not None:
-        resolved_diff = collect_diff_lines(base, root)
-
+    _need(
+        backend_json is not None or web_json is not None, "provide backend or web json"
+    )
+    for lbl, val in (
+        ("--line-floor", floors.line),
+        ("--critical-floor", floors.critical),
+        ("--patch-floor", floors.patch),
+    ):
+        _need(0.0 < val <= 1.0, f"{lbl} must be in (0, 1], got {val}")
+    diff = (
+        diff_lines
+        if diff_lines is not None
+        else (collect_diff_lines(base, root) if base else None)
+    )
     checks: list[GateCheck] = []
     if backend_json is not None:
-        backend_data = _load_json_object(backend_json, "backend coverage")
-        totals = backend_data.get("totals")
-        if not isinstance(totals, dict):
-            raise CoverageGateError("backend coverage JSON is missing 'totals' object")
-        backend_files = _normalized_backend_files(backend_data, root)
-        checks.append(_check_backend_line_floor(totals, floors.line))
-        if branch_baseline is not None:
-            baseline_pct = _load_branch_baseline(branch_baseline)
-            checks.append(_check_backend_branch_ratchet(totals, baseline_pct))
-        checks.append(_check_backend_critical_floor(backend_files, floors.critical))
-        if resolved_diff is not None:
-            checks.append(
-                _check_backend_patch_floor(backend_files, resolved_diff, floors.patch)
-            )
-
+        checks.extend(_eval_backend(backend_json, root, branch_baseline, diff, floors))
     if web_json is not None:
-        web_data = _load_json_object(web_json, "web coverage")
-        web_files = _normalized_web_files(web_data, root)
-        if resolved_diff is not None:
-            checks.append(
-                _check_web_patch_floor(web_files, resolved_diff, floors.patch)
-            )
-        else:
-            checks.append(
-                GateCheck(
-                    name="web-patch",
-                    passed=True,
-                    summary="web-patch: skipped (no --base provided)",
-                )
-            )
-
-    return GateReport(checks=tuple(checks))
-
-
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend-json", type=Path, help="Path to coverage.json")
-    parser.add_argument(
-        "--web-json", type=Path, help="Path to Istanbul coverage-final.json"
-    )
-    parser.add_argument(
-        "--branch-baseline",
-        type=Path,
-        help="Path to coverage_baseline.json with backend_branch_pct",
-    )
-    parser.add_argument("--base", help="Git ref base for PR patch coverage diff")
-    parser.add_argument("--line-floor", type=float, default=0.90)
-    parser.add_argument("--critical-floor", type=float, default=0.90)
-    parser.add_argument("--patch-floor", type=float, default=0.90)
-    parser.add_argument("--root", type=Path, default=Path.cwd())
-    return parser
-
-
-def _print_report(report: GateReport) -> None:
-    for check in report.checks:
-        status = "PASS" if check.passed else "FAIL"
-        print(f"[coverage-gate] {status} {check.summary}")
-        if check.uncovered:
-            print(f"[coverage-gate]   uncovered ({check.name}):")
-            for location in check.uncovered:
-                print(f"    {location}")
+        checks.append(_eval_web(web_json, root, diff, floors.patch))
+    return GateReport(tuple(checks))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint; exits 0 when all red lines pass, 1 on any failure."""
-    args = _parser().parse_args(argv)
+    p = argparse.ArgumentParser(description=__doc__)
+    for f in ("--backend-json", "--web-json", "--branch-baseline"):
+        p.add_argument(f, type=Path)
+    p.add_argument("--base")
+    for f in ("--line-floor", "--critical-floor", "--patch-floor"):
+        p.add_argument(f, type=float, default=0.90)
+    p.add_argument("--root", type=Path, default=Path.cwd())
+    a = p.parse_args(argv)
     try:
-        report = evaluate_gate(
-            root=args.root.resolve(),
-            backend_json=args.backend_json,
-            web_json=args.web_json,
-            branch_baseline=args.branch_baseline,
-            base=args.base,
-            floors=GateFloors(
-                line=args.line_floor,
-                critical=args.critical_floor,
-                patch=args.patch_floor,
-            ),
+        rep = evaluate_gate(
+            root=a.root.resolve(),
+            backend_json=a.backend_json,
+            web_json=a.web_json,
+            branch_baseline=a.branch_baseline,
+            base=a.base,
+            floors=GateFloors(a.line_floor, a.critical_floor, a.patch_floor),
         )
-    except CoverageGateError as error:
-        print(f"[coverage-gate] ERROR: {error}", file=sys.stderr)
+    except CoverageGateError as err:
+        print(f"[coverage-gate] ERROR: {err}", file=sys.stderr)
         return 1
-    _print_report(report)
-    return 0 if report.passed else 1
+    for c in rep.checks:
+        print(f"[coverage-gate] {'PASS' if c.passed else 'FAIL'} {c.summary}")
+        if c.uncovered:
+            body = "\n".join(f"    {u}" for u in c.uncovered)
+            print(f"[coverage-gate]   uncovered ({c.name}):\n{body}")
+    return 0 if rep.passed else 1
 
 
 if __name__ == "__main__":

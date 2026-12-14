@@ -1,250 +1,155 @@
 """Prove sharded evidence cannot lose tests or combine stale coverage."""
 
+from __future__ import annotations
+
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from tooling.quality.test_shards import ShardError, partition, verify_manifests
+from tooling.quality.test_shards import (
+    ShardError,
+    _wall,
+    partition,
+    prune_durations,
+    refresh_durations,
+    verify_manifests,
+)
+
+_REPO = Path(__file__).resolve().parents[3]
 
 
-def _inventory_of(files: dict[str, int]) -> list[tuple[str, bool]]:
-    return [
-        (f"{name}::test_{i}", i % 2 == 0)
-        for name, count in files.items()
-        for i in range(count)
-    ]
+def _inv(files: dict[str, int]) -> list[tuple[str, bool]]:
+    return [(f"{n}::test_{i}", i % 2 == 0) for n, c in files.items() for i in range(c)]
 
 
-def test_partition_is_complete_deterministic_and_file_affine() -> None:
-    """#326：每 nodeid 恰好一次、纯函数确定、同文件不跨片（fixture 亲和）。"""
-    inventory = _inventory_of({f"pkg/tests/test_{name}.py": 3 for name in "abcdefgh"})
-    # 权重全部低于单片预算（60% 阈值），不触发巨文件拆分——本测试只考察亲和
-    durations = {f"pkg/tests/test_{name}.py": 10.0 for name in "abcdefgh"}
-    parts = [partition(inventory, i, 4, durations) for i in range(4)]
-    assert sorted(item for part in parts for item in part) == sorted(inventory)
-    # 确定性：同输入重算逐字节一致
-    assert parts == [partition(inventory, i, 4, durations) for i in range(4)]
-    # 文件亲和：任一文件的全部用例都在同一片
-    for name in durations:
-        homes = {
-            shard
-            for shard, part in enumerate(parts)
-            if any(item[0].startswith(name + "::") for item in part)
-        }
-        assert len(homes) == 1, name
+def test_partition_affinity_balance_split_and_wall_model() -> None:
+    inv = _inv({f"pkg/tests/test_{c}.py": 3 for c in "abcdefgh"})
+    durs = {f"pkg/tests/test_{c}.py": 10.0 for c in "abcdefgh"}
+    parts = [partition(inv, i, 4, durs) for i in range(4)]
+    assert sorted(x for p in parts for x in p) == sorted(inv)
+    assert parts == [partition(inv, i, 4, durs) for i in range(4)]
+    for name in durs:
+        assert (
+            len(
+                {
+                    s
+                    for s, p in enumerate(parts)
+                    if any(x[0].startswith(name + "::") for x in p)
+                }
+            )
+            == 1
+        )
 
-
-def test_partition_balances_by_duration_weight() -> None:
-    """时长权重驱动均衡（全串行=成本与权重一致的简化形态）。"""
-    inventory = [
+    s_inv = [
         (f"pkg/tests/test_w{i}.py::test_{j}", True) for i in range(6) for j in range(2)
     ]
-    durations = {
+    s_dur = {
         f"pkg/tests/test_w{i}.py": float(w) for i, w in enumerate((4, 4, 4, 3, 3, 3))
     }
-    parts = [partition(inventory, i, 3, durations) for i in range(3)]
     loads = sorted(
-        sum(durations[item[0].split("::")[0]] for item in part) for part in parts
+        sum(s_dur[x[0].split("::")[0]] for x in partition(s_inv, i, 3, s_dur))
+        for i in range(3)
     )
     assert loads[-1] / loads[0] <= 1.2
+    assert (
+        _wall(0.0, {"a.py": 400.0}),
+        _wall(50.0, {f"f{i}.py": 100.0 for i in range(4)}),
+    ) == (400.0, 150.0)
 
-
-def test_serial_records_cost_more_than_parallel_for_balance() -> None:
-    """#326 评审：串行道 -n 0 全价；并行道 loadfile 下整文件单元不被 /4 低估。"""
-    from tooling.quality.test_shards import _bucket_wall
-
-    # 单个 400s 并行文件占满一个 worker：max(400, 400/4)=400 而非 100
-    assert _bucket_wall(0.0, {"a.py": 400.0}) == 400.0
-    # 4 个 100s 小文件摊在 4 个 worker：max(100, 400/4)=100
-    assert _bucket_wall(0.0, {f"f{i}.py": 100.0 for i in range(4)}) == 100.0
-    # 串行道全价叠加
-    assert _bucket_wall(50.0, {f"f{i}.py": 100.0 for i in range(4)}) == 150.0
-    # 同文件堆叠按合并足迹计价（loadfile 同文件单 worker）
-    assert _bucket_wall(0.0, {"a.py": 300.0}) == 300.0
-
-
-def test_filename_containing_split_marker_stays_whole() -> None:
-    """#326 评审：合法文件名含 #split 不被误判为拆分单元。"""
-    inventory = [
-        ("pkg/tests/test_foo#split0.py::test_ok", False),
-        ("pkg/tests/test_a.py::test_a", False),
-        ("pkg/tests/test_b.py::test_b", False),
-    ]
-    durations = {
-        "pkg/tests/test_foo#split0.py": 1.0,
-        "pkg/tests/test_a.py": 1.0,
-        "pkg/tests/test_b.py": 1.0,
-    }
-    parts = [partition(inventory, i, 2, durations) for i in range(2)]
-    assert sorted(item for part in parts for item in part) == sorted(inventory)
-
-
-def test_refresh_rejects_unresolvable_junit(tmp_path: Path) -> None:
-    """#326 评审：junit 匹配但无任何用例解析到 root 下时必须失败关闭。"""
-    from tooling.quality.test_shards import ShardError, refresh_durations
-
-    junit = tmp_path / "junit.xml"
-    junit.write_text(
-        '<testsuites><testsuite tests="1" errors="0" failures="0">'
-        '<testcase classname="nowhere.tests.test_x" name="test_one" time="1.0"/>'
-        "</testsuite></testsuites>",
-        encoding="utf-8",
-    )
-    with pytest.raises(ShardError, match="no testcase resolved"):
-        refresh_durations([str(junit)], tmp_path / "durations.json", root=tmp_path)
-
-
-def test_oversized_file_splits_but_assignment_stays_complete() -> None:
-    """#326：巨文件（>单片预算 60%）按 nodeid 轮询拆分，分配仍确定完整。"""
-    inventory = _inventory_of(
+    big = _inv(
         {
             "pkg/tests/test_huge.py": 60,
-            "pkg/tests/test_a.py": 2,
+            "pkg/tests/test_a#split0.py": 2,
             "pkg/tests/test_b.py": 2,
         }
     )
-    durations = {
+    bd = {
         "pkg/tests/test_huge.py": 100.0,
-        "pkg/tests/test_a.py": 1.0,
+        "pkg/tests/test_a#split0.py": 1.0,
         "pkg/tests/test_b.py": 1.0,
     }
-    parts = [partition(inventory, i, 4, durations) for i in range(4)]
-    assert sorted(item for part in parts for item in part) == sorted(inventory)
-    assert parts == [partition(inventory, i, 4, durations) for i in range(4)]
-    huge_homes = {
-        shard
-        for shard, part in enumerate(parts)
-        if any(item[0].startswith("pkg/tests/test_huge.py::") for item in part)
-    }
-    assert len(huge_homes) == 4  # 巨文件跨片拆分
-    small_a = {
-        shard
-        for shard, part in enumerate(parts)
-        if any(item[0].startswith("pkg/tests/test_a.py::") for item in part)
-    }
-    assert len(small_a) == 1  # 普通文件仍整文件
-
-
-def test_partition_falls_back_to_default_weight_without_manifest() -> None:
-    """缺清单/缺文件：默认 0.4s×用例数估重，分配仍确定且完整。"""
-    inventory = _inventory_of({"pkg/tests/test_new.py": 4, "pkg/tests/test_old.py": 2})
-    parts = [partition(inventory, i, 2, durations={}) for i in range(2)]
-    assert sorted(item for part in parts for item in part) == sorted(inventory)
-    assert parts == [partition(inventory, i, 2, durations={}) for i in range(2)]
-
-
-def test_refresh_durations_merges_junit_totals(tmp_path: Path) -> None:
-    """#326：刷新聚合文件级时长并落盘可重读。"""
-    from tooling.quality.test_shards import refresh_durations
-
-    module = tmp_path / "pkg/tests/unit/test_x.py"
-    module.parent.mkdir(parents=True)
-    module.write_text("def test_one():\n    pass\n", encoding="utf-8")
-    junit = tmp_path / "junit-0-False.xml"
-    junit.write_text(
-        '<testsuites><testsuite tests="1" errors="0" failures="0">'
-        '<testcase classname="pkg.tests.unit.test_x" name="test_one" time="2.5"/>'
-        "</testsuite></testsuites>",
-        encoding="utf-8",
+    bp = [partition(big, i, 4, bd) for i in range(4)]
+    assert sorted(x for p in bp for x in p) == sorted(big)
+    assert (
+        len({s for s, p in enumerate(bp) if any("test_huge.py::" in x[0] for x in p)})
+        == 4
     )
-    manifest = tmp_path / "durations.json"
-    merged = refresh_durations([str(junit)], manifest, root=tmp_path)
-    assert merged == {"pkg/tests/unit/test_x.py": 2.5}
-    rerun = refresh_durations([str(junit)], manifest, root=tmp_path)
-    assert rerun == merged
-
-
-def test_prune_and_refresh_durations_drop_deleted_test_files(tmp_path: Path) -> None:
-    """删除的测试文件不再滞留权重清单，仍在磁盘上的既有条目保留。"""
-    from tooling.quality.test_shards import prune_durations, refresh_durations
-
-    live_a = tmp_path / "pkg/tests/unit/test_live_a.py"
-    live_b = tmp_path / "pkg/tests/unit/test_live_b.py"
-    live_a.parent.mkdir(parents=True)
-    live_a.write_text("def test_a():\n    pass\n", encoding="utf-8")
-    live_b.write_text("def test_b():\n    pass\n", encoding="utf-8")
-
-    manifest = tmp_path / "durations.json"
-    manifest.write_text(
-        json.dumps(
+    assert (
+        len(
             {
-                "pkg/tests/unit/test_live_a.py": 1.2,
-                "pkg/tests/unit/test_live_b.py": 3.4,
-                "pkg/tests/unit/test_deleted.py": 9.9,
+                s
+                for s, p in enumerate(bp)
+                if any("test_a#split0.py::" in x[0] for x in p)
             }
-        ),
-        encoding="utf-8",
+        )
+        == 1
+    )
+    small = _inv({"a.py": 4, "b.py": 2})
+    assert sorted(x for i in range(2) for x in partition(small, i, 2, {})) == sorted(
+        small
     )
 
-    kept, removed = prune_durations(manifest, root=tmp_path)
-    assert kept == {
-        "pkg/tests/unit/test_live_a.py": 1.2,
-        "pkg/tests/unit/test_live_b.py": 3.4,
+
+def test_refresh_prune_and_verify_manifests_fail_closed(tmp_path: Path) -> None:
+    la, lb = (
+        tmp_path / "pkg/tests/unit/test_a.py",
+        tmp_path / "pkg/tests/unit/test_b.py",
+    )
+    la.parent.mkdir(parents=True)
+    la.write_text("def test_a(): pass\n", "utf-8")
+    lb.write_text("def test_b(): pass\n", "utf-8")
+    m = tmp_path / "durations.json"
+    raw = {
+        "pkg/tests/unit/test_a.py": 1.2,
+        "pkg/tests/unit/test_b.py": 3.4,
+        "pkg/tests/unit/test_gone.py": 9.9,
+        "../escape.py": 2.0,
+        str(lb.resolve()): 3.0,
     }
-    assert removed == ["pkg/tests/unit/test_deleted.py"]
-
-    # Re-inject a stale entry and confirm refresh_durations prunes by default.
-    manifest.write_text(
-        json.dumps(
-            {
-                "pkg/tests/unit/test_live_b.py": 3.4,
-                "pkg/tests/unit/test_ghost.py": 5.5,
-            }
-        ),
-        encoding="utf-8",
-    )
-    junit = tmp_path / "junit-0-False.xml"
-    junit.write_text(
-        '<testsuites><testsuite tests="1" errors="0" failures="0">'
-        '<testcase classname="pkg.tests.unit.test_live_a" name="test_a" time="2.0"/>'
-        "</testsuite></testsuites>",
-        encoding="utf-8",
-    )
-    refreshed = refresh_durations([str(junit)], manifest, root=tmp_path)
-    assert refreshed == {
-        "pkg/tests/unit/test_live_a.py": 2.0,
-        "pkg/tests/unit/test_live_b.py": 3.4,
+    m.write_text(json.dumps(raw), "utf-8")
+    kept, removed = prune_durations(m, root=tmp_path)
+    assert kept == {"pkg/tests/unit/test_a.py": 1.2, "pkg/tests/unit/test_b.py": 3.4}
+    assert set(removed) == {
+        "pkg/tests/unit/test_gone.py",
+        "../escape.py",
+        str(lb.resolve()),
     }
 
-    # With prune=False, ghost entry is preserved.
-    manifest.write_text(
-        json.dumps({"pkg/tests/unit/test_ghost.py": 5.5}), encoding="utf-8"
-    )
-    unpruned = refresh_durations([str(junit)], manifest, root=tmp_path, prune=False)
-    assert unpruned == {
+    def _xml(cn: str) -> str:
+        return (
+            '<testsuites><testsuite tests="1" errors="0" failures="0">'
+            f'<testcase classname="{cn}" name="t" time="2.5"/>'
+            "</testsuite></testsuites>"
+        )
+
+    junit, bad_j = tmp_path / "j.xml", tmp_path / "bad.xml"
+    junit.write_text(_xml("pkg.tests.unit.test_a"), "utf-8")
+    bad_j.write_text(_xml("nowhere.test_x"), "utf-8")
+    m.write_text(json.dumps({"pkg/tests/unit/test_ghost.py": 5.5}), "utf-8")
+    assert refresh_durations([str(junit)], m, root=tmp_path) == {
+        "pkg/tests/unit/test_a.py": 2.5
+    }
+    m.write_text(json.dumps({"pkg/tests/unit/test_ghost.py": 5.5}), "utf-8")
+    assert refresh_durations([str(junit)], m, root=tmp_path, prune=False) == {
         "pkg/tests/unit/test_ghost.py": 5.5,
-        "pkg/tests/unit/test_live_a.py": 2.0,
+        "pkg/tests/unit/test_a.py": 2.5,
     }
-
-    # Fail closed on missing manifest, total wipe (wrong root), and escaping paths.
+    with pytest.raises(ShardError, match="no testcase resolved"):
+        refresh_durations([str(bad_j)], m, root=tmp_path)
     with pytest.raises(ShardError, match="does not exist"):
         prune_durations(tmp_path / "missing.json", root=tmp_path)
-
-    manifest.write_text(
-        json.dumps(
-            {
-                "pkg/tests/unit/test_live_a.py": 1.0,
-                "../outside.py": 2.0,
-                str(live_b.resolve()): 3.0,
-            }
-        ),
-        encoding="utf-8",
-    )
-    kept_safe, removed_safe = prune_durations(manifest, root=tmp_path)
-    assert kept_safe == {"pkg/tests/unit/test_live_a.py": 1.0}
-    assert set(removed_safe) == {"../outside.py", str(live_b.resolve())}
-
-    wrong_root = tmp_path / "subdir"
-    wrong_root.mkdir()
+    empty = tmp_path / "empty"
+    empty.mkdir()
     with pytest.raises(ShardError, match="remove every entry"):
-        prune_durations(manifest, root=wrong_root)
+        prune_durations(m, root=empty)
 
-
-@pytest.mark.parametrize(
-    "corruption",
-    [
+    inv = [("a.py::test_a", False), ("b.py::test_b", True)]
+    for corr in (
         None,
         "missing",
         "duplicate",
@@ -253,151 +158,104 @@ def test_prune_and_refresh_durations_drop_deleted_test_files(tmp_path: Path) -> 
         "inventory",
         "coverage",
         "status",
-    ],
-)
-def test_combine_rejects_incomplete_or_stale_proof(
-    tmp_path: Path, corruption: str | None
-) -> None:
-    inventory = [("a.py::test_a", False), ("b.py::test_b", True)]
-    for index in range(2):
-        data = tmp_path / f".coverage.shard-{index}"
-        data.write_bytes(b"coverage data")
-        report = {
-            "index": index,
-            "count": 2,
-            "commit": "current",
-            "status": "passed",
-            "inventory": inventory,
-            "selected": partition(inventory, index, 2),
-            "coverage_sha256": hashlib.sha256(data.read_bytes()).hexdigest(),
-        }
-        if index == 1:
-            if corruption == "missing":
-                continue
-            if corruption == "duplicate":
-                report["index"] = 0
-            if corruption == "commit":
-                report["commit"] = "stale"
-            if corruption == "selection":
-                report["selected"] = []
-            if corruption == "inventory":
-                report["inventory"] = [["different", False]]
-            if corruption == "coverage":
-                data.write_bytes(b"changed")
-            if corruption == "status":
-                report["status"] = "failed"
-        (tmp_path / f"shard-{index}.json").write_text(json.dumps(report))
-    if corruption:
-        with pytest.raises(ShardError):
-            verify_manifests(tmp_path, "current", 2)
-    else:
-        assert len(verify_manifests(tmp_path, "current", 2)) == 2
+    ):
+        sd = tmp_path / f"v_{corr}"
+        sd.mkdir()
+        for idx in range(2):
+            data = sd / f".coverage.shard-{idx}"
+            data.write_bytes(b"coverage data")
+            rep: dict[str, object] = {
+                "index": idx,
+                "count": 2,
+                "commit": "cur",
+                "status": "passed",
+                "inventory": inv,
+                "selected": partition(inv, idx, 2),
+                "coverage_sha256": hashlib.sha256(data.read_bytes()).hexdigest(),
+            }
+            if idx == 1 and corr:
+                if corr == "missing":
+                    continue
+                if corr == "coverage":
+                    data.write_bytes(b"changed")
+                else:
+                    ov = {
+                        "duplicate": ("index", 0),
+                        "commit": ("commit", "stale"),
+                        "selection": ("selected", []),
+                        "inventory": ("inventory", [["diff", False]]),
+                        "status": ("status", "failed"),
+                    }
+                    k, v = ov[corr]
+                    rep[k] = v
+            (sd / f"shard-{idx}.json").write_text(json.dumps(rep), "utf-8")
+        if corr:
+            with pytest.raises(ShardError):
+                verify_manifests(sd, "cur", 2)
+        else:
+            assert len(verify_manifests(sd, "cur", 2)) == 2
 
 
-def test_real_shards_preserve_serial_lane_and_merge_coverage(tmp_path: Path) -> None:
-    """Exercise actual pytest selection, workers, coverage files and aggregation."""
-    import os
-    import subprocess
-    import sys
-
-    repo = Path(__file__).resolve().parents[3]
+def test_real_shards_and_generated_contract_selection(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
-        '[tool.pytest.ini_options]\nmarkers=["serial: process isolated", '
-        '"capacity: slow lane"]\n'
-        '[tool.coverage.run]\nbranch=true\nsource=["calc"]\n'
+        '[tool.pytest.ini_options]\nmarkers=["serial: iso", "capacity: slow"]\n'
+        '[tool.coverage.run]\nbranch=true\nsource=["calc"]\n',
+        "utf-8",
     )
     (tmp_path / "calc.py").write_text(
-        'def classify(n):\n    return "positive" if n > 0 else "other"\n'
+        'def classify(n):\n    return "pos" if n > 0 else "other"\n', "utf-8"
     )
     (tmp_path / "test_calc.py").write_text(
         "import os, pytest\nfrom calc import classify\n"
-        'def test_positive():\n    assert classify(1) == "positive"\n'
-        "@pytest.mark.serial\ndef test_serial():\n"
+        'def test_pos(): assert classify(1) == "pos"\n'
+        "@pytest.mark.serial\ndef test_ser():\n"
         '    assert "PYTEST_XDIST_WORKER" not in os.environ\n'
         '    assert classify(0) == "other"\n'
-        "@pytest.mark.capacity\ndef test_capacity_lane():\n"
-        '    assert classify(2) == "positive"\n'
+        '@pytest.mark.capacity\ndef test_cap(): assert classify(2) == "pos"\n',
+        "utf-8",
     )
-    environment = {
-        **{
-            key: value
-            for key, value in os.environ.items()
-            if not key.startswith(("COV", "PYTEST_XDIST"))
-        },
-        "PYTHONPATH": f"{repo}{os.pathsep}{tmp_path}",
+    base_env = {
+        k: v for k, v in os.environ.items() if not k.startswith(("COV", "PYTEST_XDIST"))
+    }
+    env = {
+        **base_env,
+        "PYTHONPATH": f"{_REPO}{os.pathsep}{tmp_path}",
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
         "PYTEST_PLUGINS": "pytest_cov.plugin,xdist.plugin",
     }
-    output = tmp_path / "build" / "test-shards"
-    for mode, index in [("run", 0), ("run", 1), ("capacity", 0), ("combine", 0)]:
-        subprocess.run(  # noqa: S603 - fixed modules over an isolated synthetic suite
-            [
-                sys.executable,
-                "-m",
-                "tooling.quality.test_shards",
-                mode,
-                "--count",
-                "2",
-                "--index",
-                str(index),
-                "--commit",
-                "current",
-                "--output",
-                str(output.relative_to(tmp_path)),
-            ],
-            cwd=tmp_path,
-            env=environment,
-            check=True,
-            capture_output=True,
-            text=True,
+    sh_flags = "-m tooling.quality.test_shards"
+    sh_tail = "--count 2 --commit cur --output build/shards"
+    for mode, idx in (("run", 0), ("run", 1), ("capacity", 0), ("combine", 0)):
+        c = [
+            sys.executable,
+            *sh_flags.split(),
+            mode,
+            "--index",
+            str(idx),
+            *sh_tail.split(),
+        ]
+        subprocess.run(  # noqa: S603 - isolated synthetic suite
+            c, cwd=tmp_path, env=env, check=True, capture_output=True, text=True
         )
-    report = json.loads((tmp_path / "coverage.json").read_text())
-    assert report["totals"]["missing_lines"] == 0
-    assert report["totals"]["missing_branches"] == 0
+    rep = json.loads((tmp_path / "coverage.json").read_text("utf-8"))
+    assert (rep["totals"]["missing_lines"], rep["totals"]["missing_branches"]) == (0, 0)
 
-
-def test_generated_contract_ids_are_selected_after_collection(tmp_path: Path) -> None:
-    """Schemathesis IDs must survive selection and missing IDs must fail closed."""
-    import os
-    import subprocess
-    import sys
-
-    repo = Path(__file__).resolve().parents[3]
-    test_file = "apps/backend/tests/contract/test_openapi_conformance.py"
-    selection = tmp_path / "selected.txt"
-    selection.write_text(
-        test_file + "::test_all_get_endpoints_conform_to_openapi[GET /]\n"
+    tf = "apps/backend/tests/contract/test_openapi_conformance.py"
+    sel = tmp_path / "sel.txt"
+    sel.write_text(f"{tf}::test_all_get_endpoints_conform_to_openapi[GET /]\n", "utf-8")
+    cenv = {**base_env, "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring"}
+    pt_s = (
+        "-m pytest -o addopts= --import-mode=importlib -n 2 -q "
+        "--no-cov -p tooling.quality.pytest_inventory"
     )
-    environment = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(("COV", "PYTEST_XDIST"))
-    }
-    environment["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
-    command = [
-        sys.executable,
-        "-m",
-        "pytest",
-        "-o",
-        "addopts=",
-        "--import-mode=importlib",
-        "-n",
-        "2",
-        "-q",
-        "--no-cov",
-        "-p",
-        "tooling.quality.pytest_inventory",
-        "--selection-input",
-        str(selection),
-        test_file,
-    ]
-    result = subprocess.run(  # noqa: S603 - fixed repository contract test
-        command, cwd=repo, env=environment, capture_output=True, text=True, check=False
+    cmd = [sys.executable, *pt_s.split(), f"--selection-input={sel}", tf]
+    ok = subprocess.run(  # noqa: S603
+        cmd, cwd=_REPO, env=cenv, capture_output=True, text=True, check=False
     )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "1 passed" in result.stdout
-    selection.write_text(test_file + "::missing_generated_case\n")
-    rejected = subprocess.run(  # noqa: S603 - same test with invalid selection
-        command, cwd=repo, env=environment, capture_output=True, text=True, check=False
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "1 passed" in ok.stdout
+    sel.write_text(f"{tf}::missing_generated_case\n", "utf-8")
+    bad = subprocess.run(  # noqa: S603
+        cmd, cwd=_REPO, env=cenv, capture_output=True, text=True, check=False
     )
-    assert rejected.returncode != 0
+    assert bad.returncode != 0

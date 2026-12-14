@@ -2,37 +2,22 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 
 const webRoot = fileURLToPath(new URL("..", import.meta.url));
-const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const dependencyCruiserBin = join(webRoot, "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs");
 const dependencyCruiserConfig = join(webRoot, "dependency-cruiser.config.mjs");
-const nodeRuntimeUrl = pathToFileURL(join(repoRoot, "tooling/dev/node-runtime.mjs")).href;
-const swcLoaderUrl = pathToFileURL(join(webRoot, "scripts/dependency-cruiser-swc-loader.mjs")).href;
 
 const dependencyCruiserTestTimeoutMs = 30_000;
 
 function cruiseFixture(root) {
 	const result = spawnSync(
 		"node",
-		[
-			"--import",
-			nodeRuntimeUrl,
-			"--import",
-			swcLoaderUrl,
-			dependencyCruiserBin,
-			"--config",
-			dependencyCruiserConfig,
-			"--output-type",
-			"json",
-			"src",
-		],
+		[dependencyCruiserBin, "--config", dependencyCruiserConfig, "--output-type", "json", "src"],
 		{
 			cwd: root,
 			encoding: "utf8",
-			env: { ...process.env, NODE_PATH: join(webRoot, "node_modules") },
 		},
 	);
 	expect(result.status, result.stderr || result.stdout).toBe(0);
@@ -129,11 +114,11 @@ test(
 );
 
 test(
-	"run-dependency-cruise.mjs --related resolves TSX @/* aliases and escalates export-type chains reaching setupFiles",
+	"related-unit-tests.mjs --related resolves TSX @/* aliases and escalates export-type chains reaching setupFiles",
 	() => {
 		const buttonResult = spawnSync(
-			"bun",
-			["scripts/run-dependency-cruise.mjs", "--related", "src/components/ui/button.tsx"],
+			"node",
+			["scripts/related-unit-tests.mjs", "--related", "src/components/ui/button.tsx"],
 			{
 				cwd: webRoot,
 				encoding: "utf8",
@@ -151,8 +136,8 @@ test(
 		// src/types/portfolio.ts is re-exported via `export type *` from src/types/index.ts,
 		// which reaches vitest setupFiles and must fail-closed with exit code 3.
 		const setupReachResult = spawnSync(
-			"bun",
-			["scripts/run-dependency-cruise.mjs", "--related", "src/types/portfolio.ts"],
+			"node",
+			["scripts/related-unit-tests.mjs", "--related", "src/types/portfolio.ts"],
 			{
 				cwd: webRoot,
 				encoding: "utf8",

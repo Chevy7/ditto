@@ -46,16 +46,15 @@ Instrument 分析保留精确来源与 PIT 约束。Home 继续消费 Markets �
 
 ## 样式与 Tokens
 
-`src/styles/design-tokens/` 是静态视觉值的唯一源。主题映射应完整，语义命名优先于页面名或裸色名。机器门会扫描生产 CSS、JavaScript 和 TypeScript 中的 hex、RGB/HSL、OKLab 与 OKLCH 原语；只有 `src/styles/design-tokens/*.css` 可以定义颜色，`globals.css`、light/dark 主题、SVG 属性和 Tailwind arbitrary value 都只能消费命名 token。扫描器忽略注释、报告精确行号，其回归测试属于 `bun run arch:check`。
+`src/styles/design-tokens/` 是静态视觉值的唯一源。主题映射应完整，语义命名优先于页面名或裸色名。机器门会扫描生产 CSS、JavaScript 和 TypeScript 中的 hex、RGB/HSL、OKLab 与 OKLCH 原语；只有 `src/styles/design-tokens/*.css` 可以定义颜色，`globals.css`、light/dark 主题、SVG 属性和 Tailwind arbitrary value 都只能消费命名 token。扫描器忽略注释、报告精确行号，其回归测试属于 `pnpm run arch:check`。
 
 Inline style 不是一律禁止：图表坐标、虚拟列表尺寸、拖拽位移等运行时几何可以使用，但静态颜色、字号、间距、圆角和阴影应来自 Tailwind/token。检查 light/dark、compact/comfortable、色觉无障碍与非颜色编码。
 
 ## 机器门禁布局
 
-Web 静态架构门禁由三层分工组成（自定义 TS-AST 网络扫描器、leaf-dependency 与 visual-audit 已随 #155 退役）；`bun run arch:check` 执行 dependency-cruiser 与正则/令牌门，Biome 静态规则由 `bun run lint`（`task web-lint` / `task web-static` / `task check-web`）独立执行，避免重复运行 Biome：
+Web 静态架构门禁由三层分工组成（自定义 TS-AST 网络扫描器、leaf-dependency 与 visual-audit 已随 #155 退役）；`pnpm run arch:check` 执行原生 dependency-cruiser 与正则/令牌门，Biome 静态规则由 `pnpm run lint`（`task web-lint` / `task web-static` / `task check-web`）独立执行，避免重复运行 Biome：
 
-- `bun run deps:check`（`scripts/run-dependency-cruise.mjs`，`arch:check`）：运行 dependency-cruiser 并校验
-  汇总——巡航必须覆盖源码、SWC parser 必须加载、不允许 error 级违规。zone 规则除
+- `pnpm run deps:check`（原生 `dependency-cruiser` CLI + `dependency-cruiser.config.mjs`，`arch:check`）：直接运行 dependency-cruiser（启用 `@swc/core` parser）并禁止任何 error 级违规。zone 规则除
   feature/workflow 隔离（见上）外，还包括 `transport-implementation-is-confined-to-core-api`
   （openapi-fetch 只能出现在 `src/api`）、`core-api-client-surface-stays-in-transport-zones`
   （真实 `src/api/transport` 及重建的 `src/api/index` 只允许 core API、feature API adapters 和测试消费；
@@ -63,7 +62,7 @@ Web 静态架构门禁由三层分工组成（自定义 TS-AST 网络扫描器�
   启动经 `bootstrap`，配置来自 `runtime-config`；type-contract 模块如 `market-contract.ts` 保持可达。
   其余规则为 `generated-schema-imports-stay-in-transport-zones`、
   `generated-runtime-contracts-stay-in-core-api` 与 `legacy-api-client-is-forbidden`。
-- Biome（`bun run lint` / `task web-lint`）：`correctness/noUndeclaredDependencies` 禁止使用未在 `package.json` 声明的依赖，覆盖
+- Biome（`pnpm run lint` / `task web-lint`）：`correctness/noUndeclaredDependencies` 禁止使用未在 `package.json` 声明的依赖，覆盖
   `src` 与全部 `scripts`（遗留脚本豁免
   formatting/organizeImports 等既有积压，声明检查不豁免；`scripts/agent_harness/**` 与关键门禁
   脚本保持完整 lint）；`style/noRestrictedGlobals` 禁止 `fetch`/`EventSource`/
@@ -73,8 +72,7 @@ Web 静态架构门禁由三层分工组成（自定义 TS-AST 网络扫描器�
   runtime config）、`navigator.sendBeacon` 越区（含计算访问）、`window.`/`globalThis[]` 等
   限定、可选链或常量折叠计算形式的网络全局访问（Biome 只识别裸标识符；匹配前剥离注释，
   字符串字面量保留以维持带引号计算键可见，正文误报按 fail-closed 处理；非静态可解析的
-  计算访问不在范围内）、`@ts-ignore`/`@ts-expect-error`、生产内联 `import(...)` 类型查询（防绕过 SWC 依赖图），以及复用
-  `frontend_color_policy.mjs` 的裸色原语扫描；回归测试位于
+  计算访问不在范围内）、`@ts-ignore`/`@ts-expect-error`、生产内联 `import(...)` 类型查询（防绕过 SWC 依赖图），以及内置的裸色原语扫描；回归测试位于
   `tooling/quality/tests/frontend_gates.test.mjs`。
 
 ## 审查清单
@@ -86,7 +84,7 @@ Web 静态架构门禁由三层分工组成（自定义 TS-AST 网络扫描器�
 - token、主题、对比度、focus、键盘操作和响应式是否有证据。
 - 高风险发现是否带具体文件位置、影响、复现和最低修复建议。
 
-机器入口是 `bun run arch:check`；全库只读评审还应结合 `bun run check`、coverage、token audit 与针对性的源码检查，不自动写审计报告。
+机器入口是 `pnpm run arch:check`；全库只读评审还应结合 `task check-web`、coverage、token audit 与针对性的源码检查，不自动写审计报告。
 
 ## 证据标识展示
 

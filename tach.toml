@@ -1,9 +1,9 @@
 # Ditto Python Architecture Boundaries (tach 0.35.3)
 #
 # Enforced via `task arch-check` / `task tach-check` (`python -m tooling.quality.tach_check`).
-# Unified across all 12 uv workspace packages (exact = true, forbid_circular_dependencies = true,
-# ignore_type_checking_imports = false, file+sibling Tarjan SCC acyclic check,
-# strict [[interfaces]] blocking cross-package _private imports).
+# Unified across all 12 logical capability directories under single root pyproject.toml
+# (exact = true, forbid_circular_dependencies = true, ignore_type_checking_imports = false,
+# file+sibling Tarjan SCC acyclic check, strict [[interfaces]] blocking cross-package _private).
 #
 # Phase 4 / local-178 reservation:
 #   Any future `ditto_data.intraday_cache` module MUST remain excluded from
