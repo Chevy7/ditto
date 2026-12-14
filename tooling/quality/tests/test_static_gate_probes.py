@@ -13,13 +13,13 @@ Complementary Seam 4 probes live in:
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import tomllib
 from pathlib import Path
 
 import pytest
-import tomli_w
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PYPROJECT = _REPO_ROOT / "pyproject.toml"
@@ -35,27 +35,45 @@ def _tool_bin(name: str) -> str:
     return resolved
 
 
+def _toml_literal(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_literal(item) for item in value) + "]"
+    msg = f"Unsupported TOML probe value: {value!r}"
+    raise TypeError(msg)
+
+
 def _write_probe_pyproject(project_dir: Path) -> None:
     """Copy repo [tool.ty] verbatim (env, rules, overrides) into an isolated project."""
     with _PYPROJECT.open("rb") as handle:
         pyproject = tomllib.load(handle)
     ty_cfg = dict(pyproject["tool"]["ty"])
-    env_cfg = {
-        key: value
-        for key, value in ty_cfg.get("environment", {}).items()
-        if key != "extra-paths"
-    }
-    probe_ty: dict[str, object] = {
-        "environment": env_cfg,
-        "rules": ty_cfg.get("rules", {}),
-    }
-    if "overrides" in ty_cfg:
-        probe_ty["overrides"] = ty_cfg["overrides"]
-    payload = {"tool": {"ty": probe_ty}}
-    (project_dir / "pyproject.toml").write_text(
-        tomli_w.dumps(payload),
-        encoding="utf-8",
-    )
+    lines: list[str] = ["[tool.ty.environment]"]
+    for key, value in ty_cfg.get("environment", {}).items():
+        if key != "extra-paths":
+            lines.append(f"{key} = {_toml_literal(value)}")
+    lines.append("")
+    lines.append("[tool.ty.rules]")
+    for key, value in ty_cfg.get("rules", {}).items():
+        lines.append(f"{key} = {_toml_literal(value)}")
+    for override in ty_cfg.get("overrides", []):
+        lines.append("")
+        lines.append("[[tool.ty.overrides]]")
+        for key, value in override.items():
+            if key != "rules":
+                lines.append(f"{key} = {_toml_literal(value)}")
+        if "rules" in override:
+            lines.append("")
+            lines.append("[tool.ty.overrides.rules]")
+            for r_key, r_value in override["rules"].items():
+                lines.append(f"{r_key} = {_toml_literal(r_value)}")
+    lines.append("")
+    (project_dir / "pyproject.toml").write_text("\n".join(lines), encoding="utf-8")
 
 
 # (probe_id, rel_path_in_probe_project, expected_rule, source)

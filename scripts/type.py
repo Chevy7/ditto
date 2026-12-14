@@ -28,7 +28,7 @@ def _ty_binary() -> str:
     """Resolve the repo-pinned ty binary even when .venv/bin is not on PATH."""
     exe_name = "ty.exe" if sys.platform == "win32" else "ty"
     for candidate in (
-        Path(sys.executable).resolve().parent / exe_name,
+        Path(sys.executable).parent / exe_name,
         _VENV_PATH / ("Scripts" if sys.platform == "win32" else "bin") / exe_name,
     ):
         if candidate.is_file():

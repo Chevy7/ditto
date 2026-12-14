@@ -16,10 +16,15 @@ class _FakeCompleted:
 def test_ty_binary_prefers_interpreter_sibling_without_path(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
+    real_dir = tmp_path / "base_python"
+    real_dir.mkdir()
+    real_python = real_dir / "python3.13"
+    real_python.write_text("", encoding="utf-8")
+
+    bin_dir = tmp_path / "alt-venv" / "bin"
+    bin_dir.mkdir(parents=True)
     fake_python = bin_dir / "python"
-    fake_python.write_text("", encoding="utf-8")
+    fake_python.symlink_to(real_python)
     fake_ty = bin_dir / "ty"
     fake_ty.write_text("", encoding="utf-8")
 
@@ -27,7 +32,7 @@ def test_ty_binary_prefers_interpreter_sibling_without_path(
     monkeypatch.setattr(type_script.sys, "executable", str(fake_python))
     monkeypatch.setattr(type_script.shutil, "which", lambda _name: None)
 
-    assert type_script._ty_binary() == str(fake_ty.resolve())
+    assert type_script._ty_binary() == str(fake_ty)
 
 
 def test_type_script_forwards_extra_args(monkeypatch: pytest.MonkeyPatch) -> None:
