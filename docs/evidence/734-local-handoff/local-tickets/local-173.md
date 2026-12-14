@@ -8,7 +8,7 @@
 - 子票：[local-179](local-179.md)（Phase 0 工程底座止血/双层 CI 与发布活雷清零/双栈护栏闭环） · [local-174](local-174.md)（Phase 1A 数据层 v2 地基 + UI 壳层重置/Graphite G/System v2/`local-129` + 退役幽灵 Turbo 与原型车道） · [local-175](local-175.md)（Phase 1B PIT 财务 TTM/旧层清理/因子 P0 + Today v2/宏观板/行业热力 + `conftest`/PIT 并行/架构门收口） · [local-176](local-176.md)（Phase 2 秒级内存因子/双速回测/瘦身防过拟合 + 因子 IDE/2D 热图/12-03 对比 + 回测 E2E 下沉/双速 Oracle/全量契约） · [local-177](local-177.md)（Phase 3 策略 5 积木/单账本/四腿 Alpha + 5 积木 Studio/信号否决/复盘驾驶舱/全站终审 + 账本属性测试/`uv_build`/4–6 均衡分片） · [local-178](local-178.md)（Phase 4 按需盘中分钟缓存 + K 线分钟下钻） · [local-180](local-180.md)（Phase 5 2026 原生极速静态工具链 `tsgo`/`ty`/`tach` 与平台收口；`linux/arm64` 2026-12-14 裁定延后）
 - 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [ADR 0010](../../../adr/0010-polyglot-monorepo.md) · [ADR 0011](../../../adr/0011-ci-verification-scope.md) · [ADR 0015](../../../adr/0015-main-push-evidence-verification.md) · [ADR 0020](../../../adr/0020-point-in-time-by-business-time-only.md) · [local-058](local-058.md)（已合流） · [local-129](local-129.md) · [local-138](local-138.md) · [local-152](local-152.md) · [local-154](local-154.md) · [local-161](local-161.md) · [local-162](local-162.md)
 - Blocked by：无
-- 创建：2026-12-10 · 更新：2026-12-11
+- 创建：2026-12-10 · 更新：2026-12-14
 - GitHub 同步：未同步；URL：无
 
 ## Problem Statement
@@ -200,7 +200,7 @@
                                            ├─ 任一红 ──► 实时置位 DEEP_LAYER_MERGE_FREEZE
                                            └─ 全绿   ──► 校验全部历史红车道已复绿后清冻结 ──► Release 允许切包
      ```
-     按工作区隔离 CI 运行时准备（Python 任务不装 Node/Bun，Web 任务不装 Python 环境）；移除纯后端 PR 无消费者的前端构建；深度层内单次构建前端供 E2E 与容器烟测共享；快速门密钥扫描改为 PR 增量区间（全史保留在周度安全全检）；慢测试报告直接复用同任务已收集的标记清单消除重复收集；发布工作流彻底删除内联脚本副本，统一委托制品门禁公共 CLI 执行（保证无 `./` 前缀差异、强制校验深度层绿灯/无冻结/生产运行时配置/双栈 SBOM 漏洞扫描/全制品签名证明）；容器基础镜像统一至同一发行版基座并拆分依赖缓存层，支持 `linux/arm64`，调度容器改用 Python 入口摆脱对无 Shell Distroless 镜像 `/bin/sh` 的依赖；Renovate 扩展覆盖 pre-commit 钩子与工作流内钉死摘要的安全镜像。
+     按工作区隔离 CI 运行时准备（Python 任务不装 Node/Bun，Web 任务不装 Python 环境）；移除纯后端 PR 无消费者的前端构建；深度层内单次构建前端供 E2E 与容器烟测共享；快速门密钥扫描改为 PR 增量区间（全史保留在周度安全全检）；慢测试报告直接复用同任务已收集的标记清单消除重复收集；发布工作流彻底删除内联脚本副本，统一委托制品门禁公共 CLI 执行（保证无 `./` 前缀差异、强制校验深度层绿灯/无冻结/生产运行时配置/双栈 SBOM 漏洞扫描/全制品签名证明）；容器基础镜像统一至同一发行版基座并拆分依赖缓存层（2026-12-14 裁定延后 `linux/arm64` 双架构改造，维持 `Linux x86_64` / OCI `linux/amd64` 单轨容器与 `macOS ARM64` 本机原生开发），调度容器改用 Python 入口摆脱对无 Shell Distroless 镜像 `/bin/sh` 的依赖；Renovate 扩展覆盖 pre-commit 钩子与工作流内钉死摘要的安全镜像。
    - **测试金字塔重构、本地权威覆盖率与量化属性测试**：落地无外部 SaaS 依赖的本地+CI 权威覆盖率门禁（同时阻断总行 ≥90%、分支棘轮基线、高危金融包 ≥90% 与双栈 PR Patch ≥90%）；修复内联快照参数并将其纳入 CI 常规证明；修正测试包装器并发与过滤语义；把前端类型测试纳入测试执行并移出覆盖率与浏览器编译图；对包级测试夹具去重以压低受影响选测中位数至 <100 文件，对 PIT 套件做资源隔离审计并解除安全子集的强制串行；补齐三大核心 Hypothesis 属性测试（双时相 `QueryClock` 未来哨兵、双速回测零摩擦数值等价 Oracle、事件溯源账本守恒与冲正幂等）；将 16 个纯后端回测口径系统 E2E 下沉为快速接口集成测试，系统 E2E 精炼至 8–12 条全量无障碍覆盖的核心旅程，并把后端分片随瘦身重校为 4–6 片配自动耗时清单刷新；契约模糊校验扩展覆盖全量只读与 422 路由。
    - **静态门全覆与 2026 原生极速工具链跃迁**：先将全部内部工程工具与脚本纳入静态类型检查清零存量错误、启用 ruff 禁导规则与完整 `extraPaths`/`pythonpath`、为架构白名单增加“零闲置强校验”并接入前端 WCAG 对比度与令牌导出校验；随后在 Phase 5 以影子验证平滑切换至 TypeScript 7.0 原生编译器、Astral `ty` 1.0（Python 类型）与 `tach`（Rust 模块边界），将全仓静态固定税压至 5 秒以内并将手写架构嗅探脚本瘦身至 300 行以内。
 

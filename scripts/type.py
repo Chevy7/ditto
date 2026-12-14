@@ -12,37 +12,62 @@ task type 命令包装脚本（Astral ty Rust 类型检查）
 from __future__ import annotations
 
 import contextlib
+import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from typing import IO
 
-_TY_PYTHON = ".venv"
-_TY_TESTS_CONFIG = "ty.tests.toml"
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_VENV_PATH = _REPO_ROOT / ".venv"
+_TY_TESTS_CONFIG = _REPO_ROOT / "ty.tests.toml"
 
 
-def _src_command(extra_args: list[str]) -> list[str]:
-    return [
-        "ty",
+def _ty_binary() -> str:
+    """Resolve the repo-pinned ty binary even when .venv/bin is not on PATH."""
+    exe_name = "ty.exe" if sys.platform == "win32" else "ty"
+    for candidate in (
+        Path(sys.executable).resolve().parent / exe_name,
+        _VENV_PATH / ("Scripts" if sys.platform == "win32" else "bin") / exe_name,
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which("ty") or "ty"
+
+
+def _src_command(extra_args: list[str], *, force_exclude: bool = False) -> list[str]:
+    cmd = [
+        _ty_binary(),
         "check",
+        "--project",
+        str(_REPO_ROOT),
         "--error-on-warning",
         "--python",
-        _TY_PYTHON,
-        *extra_args,
+        str(_VENV_PATH),
     ]
+    if force_exclude:
+        cmd.append("--force-exclude")
+    cmd.extend(extra_args)
+    return cmd
 
 
-def _tests_command(extra_args: list[str]) -> list[str]:
-    return [
-        "ty",
+def _tests_command(extra_args: list[str], *, force_exclude: bool = False) -> list[str]:
+    cmd = [
+        _ty_binary(),
         "check",
+        "--project",
+        str(_REPO_ROOT),
         "--config-file",
-        _TY_TESTS_CONFIG,
+        str(_TY_TESTS_CONFIG),
         "--error-on-warning",
         "--python",
-        _TY_PYTHON,
-        *extra_args,
+        str(_VENV_PATH),
     ]
+    if force_exclude:
+        cmd.append("--force-exclude")
+    cmd.extend(extra_args)
+    return cmd
 
 
 def _reap_process(process: subprocess.Popen[str]) -> None:
@@ -105,8 +130,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if has_all:
         commands = [
-            ("src", _src_command(extra_args)),
-            ("tests", _tests_command(extra_args)),
+            ("src", _src_command(extra_args, force_exclude=True)),
+            ("tests", _tests_command(extra_args, force_exclude=True)),
         ]
         return _run_parallel(commands)
     if has_tests:

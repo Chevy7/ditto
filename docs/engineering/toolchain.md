@@ -1,6 +1,6 @@
 # 开发与发布工具链
 
-Task 是根任务图；uv 管理 13 个 Python distribution；Bun 保留 Web 安装与专用 API，Node 执行 Node CLI。版本声明分别在 `.task-version`、`pyproject.toml` 的 `tool.uv.required-version`、`.python-version`、`package.json` 的 `packageManager` 和 `.node-version`。uv 为范围声明 `>=0.12.7,<0.13`：下界由 Renovate 跟进，上界是主版本闸门（uv 0.13 发布时人工评估抬升）；本机任意满足范围的 uv（含 Homebrew 安装）均可工作，`.cache/toolchains/bin` 保留 0.12.7 精确入口；CI 经 setup-uv 的 `resolution-strategy: highest` 在范围内取最高版；Docker 构建镜像继续按 digest 固定。
+Task 是根任务图；uv 管理 12 个 Python workspace 包；Bun 保留 Web 安装与专用 API，Node 执行 Node CLI。版本声明分别在 `.task-version`、`pyproject.toml` 的 `tool.uv.required-version`、`.python-version`、`package.json` 的 `packageManager` 和 `.node-version`。uv 为范围声明 `>=0.12.7,<0.13`：下界由 Renovate 跟进，上界是主版本闸门（uv 0.13 发布时人工评估抬升）；本机任意满足范围的 uv（含 Homebrew 安装）均可工作，`.cache/toolchains/bin` 保留 0.12.7 精确入口；CI 经 setup-uv 的 `resolution-strategy: highest` 在范围内取最高版；Docker 构建镜像继续按 digest 固定。
 
 ## 准备与只读检查
 
@@ -30,7 +30,7 @@ Task 的组合任务顺序调用前置任务，失败立即传播；构建完成
 
 开发解释器使用固定 uv 版本所分发的 python-build-standalone CPython 3.13.14；项目只接受 uv managed Python。生产容器在固定 digest 的 distroless Debian 13 base 上运行 CPython 3.13.14，并把构建阶段的 uv、pip 和源码 checkout 排除在最终镜像外；显式禁止解释器下载。两者来源不同，不能仅凭同一 Python 版本宣称原生 ABI 相同。
 
-Conda 的 NumPy/BLAS、DuckDB、Polars、Lupa 由 PyPI wheel 提供；Windows 原 MKL 与新 wheel 的数学库差异通过原有数值容差验证。Conda 引入的 Lua、Graphviz/GTK 等系统组件不作为独立 Python 依赖复制；实际 Prefect 内存队列的 Lua 能力由 Lupa wheel 验收。`no-build` 禁止第三方源码编译；本地 setuptools 包正常构建。支持范围保持 Linux x86_64、macOS ARM64、Windows x64（Windows 自 2026-12 起不再有 CI 冒烟，锁仍为其解析），锁定解析不替代各平台的真实执行证据。
+Conda 的 NumPy/BLAS、DuckDB、Polars、Lupa 由 PyPI wheel 提供；Conda 引入的 Lua、Graphviz/GTK 等系统组件不作为独立 Python 依赖复制；实际 Prefect 内存队列的 Lua 能力由 Lupa wheel 验收。`no-build` 禁止第三方源码编译；本地 workspace 包经 `uv_build` 离线构建。`uv.lock` 支持范围已于 2026-12-14（`local-180` Phase 5B）移除退役的 `win32/AMD64` 标记，收敛为 **Linux x86_64** 与 **macOS ARM64**（OCI 容器镜像维持单架构 `linux/amd64`），锁定解析不替代各平台的真实执行证据。
 
 ```bash
 # 显式准备独立生产环境，不修改开发 .venv
@@ -260,7 +260,7 @@ Batch 0A–0C 对本地与远端 CI 执行了五项结构提速与隔离修复�
 - **Web（Batch 5B-1，PR #41 `741b9251d`）**：`typescript==7.0.2`（`tsgo`）+ `dependency-cruiser==18.9.1`（`@swc/core`）+ `@typescript/typescript6` 离线 OpenAPI codegen 隔离桥接；`task web-type` 实测 `~3.1s`（热跑，较 TS 6 ~30s 提速 ~9.6×）。
 - **Python 架构边界（Batch 5B-2，PR #42 `30891924b`）**：`tach==0.35.3` + 声明式 `tach.toml`（175 模块 + 13 条接口）+ 统一 12 包硬链接与全 1,076 文件/全深度兄弟 SCC 运行器 `tooling/quality/tach_check.py` + 单遍 `tooling/quality/package_hygiene.py`；退役 `.importlinter` 并将 `check_architecture_smells.py` 从 1,945 行压至 **297 行**；并行 `task arch-check` 中位 `1.90s`（较 ~37–40s 提速 ~20×）。
 - **Python 类型检查（Batch 5B-3 收官）**：Astral `ty==1.4.0` 取代 `basedpyright`（移除 `nodejs-wheel-binaries`、`pyright.tests.json`、9 份陈旧 `typings/` stub 与 `scripts/type.py` macOS 5GB V8 堆补丁）；Ruff 精准开启 `ISC001`/`ISC002`；退役 `.github/workflows/toolchain-shadow.yml` 与 `tooling/quality/shadow/`，常驻 `tooling/quality/tests/test_static_gate_probes.py` 守护故障拦截力。
-- **同机实测（macOS ARM64，2026-12-14）**：Python 全仓静态门（`lint 0.09–0.16s` + `fmt-check 0.09s` + `type-all 1.66–1.70s` + `arch-check 1.90–2.04s`）串行合计 **`3.93–3.94s`**（旧基线 ~75–95s，提速 ~20×）；Web 核心静态门（`web-lint 0.75s` + `web-type 3.13s` + `web-architecture 2.13s`）热跑 **`6.01s`**（完整 `web-static` 含 4 项 token 门与 16 路由门 `10.34s`），双栈并发核心静态门墙钟 **`~6.0s`**。
+- **同机实测（macOS ARM64，2026-12-14）**：Python 全仓静态门（`lint 0.09–0.16s` + `fmt-check 0.09s` + `type-all 1.66–1.70s` + `arch-check 1.90–2.04s`）串行合计 **`3.93–3.94s`**（旧基线 ~75–95s，提速 ~20×）；Web 核心静态门（`web-lint 0.75s` + `web-type 3.13s` + `web-architecture 2.13s`）热跑 **`6.01s`**（完整 `web-static` 含 4 项 token 门与 16 路由门 `10.34s`），双栈并发核心静态门墙钟 **`~6.0s`**；受影响阶梯 `verify-push` 叶子改动（含 import 变动，19 测试文件）静态门并行 `2.1s`、全阶梯 **`28.87s`**（高影响 84–93 测试含 PIT 改动静态门 `1.4–2.4s`、全阶梯 `81.6–82.5s`，较旧基线 `219–323s` 提速 ~3–4×）。
 
 ## 本次本机证据
 

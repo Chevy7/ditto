@@ -164,6 +164,13 @@ def test_prod_ty_strict_rules_and_ruff_isc_parity() -> None:
     assert {"ISC001", "ISC002"} <= ruff_select
     assert "ISC" not in ruff_select
 
+    tests_cfg = _load_tests_config()
+    tests_rules = tests_cfg["rules"]
+    assert isinstance(tests_rules, dict)
+    assert tests_rules["unused-ignore-comment"] == "error"
+    assert tests_rules["unused-type-ignore-comment"] == "error"
+    assert tests_rules["blanket-ignore-comment"] == "error"
+
 
 def test_retired_pyright_typings_shadow_and_win32_never_return() -> None:
     """已退役的 pyright、陈旧 typings/、影子套件与 win32 锁标记不得回潮."""

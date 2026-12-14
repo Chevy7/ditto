@@ -1,8 +1,9 @@
 """Seam 4 permanent synthetic fault probes for Python static gates (ty + Ruff ISC).
 
 Replaces the temporary Phase 5A shadow suite with fast, permanent regression
-probes verifying that Astral ``ty`` and Ruff ``ISC001``/``ISC002`` continue to
-catch every required fault class without silent degradation.
+probes verifying that Astral ``ty`` (including real ``[[tool.ty.overrides]]``
+glob matching on ``packages/*/src/**``) and Ruff ``ISC001``/``ISC002`` continue
+to catch every required fault class without silent degradation.
 
 Complementary Seam 4 probes live in:
 - ``tooling/quality/tests/test_tach_check.py`` (Python architecture boundaries)
@@ -18,6 +19,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import tomli_w
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PYPROJECT = _REPO_ROOT / "pyproject.toml"
@@ -33,31 +35,34 @@ def _tool_bin(name: str) -> str:
     return resolved
 
 
-def _repo_strict_ty_toml() -> str:
-    """Build a standalone ty.toml mirroring pyproject.toml strict production rules."""
+def _write_probe_pyproject(project_dir: Path) -> None:
+    """Copy repo [tool.ty] verbatim (env, rules, overrides) into an isolated project."""
     with _PYPROJECT.open("rb") as handle:
         pyproject = tomllib.load(handle)
-    ty_cfg = pyproject["tool"]["ty"]
-    rules: dict[str, str] = dict(ty_cfg.get("rules", {}))
-    for override in ty_cfg.get("overrides", []):
-        if "packages/*/src/**" in override.get("include", []):
-            rules.update(override.get("rules", {}))
-    lines = [
-        "[environment]",
-        'python-version = "3.13"',
-        'python-platform = "all"',
-        "",
-        "[rules]",
-    ]
-    for key, value in sorted(rules.items()):
-        lines.append(f'{key} = "{value}"')
-    lines.append("")
-    return "\n".join(lines)
+    ty_cfg = dict(pyproject["tool"]["ty"])
+    env_cfg = {
+        key: value
+        for key, value in ty_cfg.get("environment", {}).items()
+        if key != "extra-paths"
+    }
+    probe_ty: dict[str, object] = {
+        "environment": env_cfg,
+        "rules": ty_cfg.get("rules", {}),
+    }
+    if "overrides" in ty_cfg:
+        probe_ty["overrides"] = ty_cfg["overrides"]
+    payload = {"tool": {"ty": probe_ty}}
+    (project_dir / "pyproject.toml").write_text(
+        tomli_w.dumps(payload),
+        encoding="utf-8",
+    )
 
 
-_TY_PROBES: tuple[tuple[str, str, str], ...] = (
+# (probe_id, rel_path_in_probe_project, expected_rule, source)
+_TY_PROBES: tuple[tuple[str, str, str, str], ...] = (
     (
         "protocol_mismatch",
+        "apps/backend/src/protocol_mismatch.py",
         "invalid-argument-type",
         "\n".join(
             [
@@ -80,6 +85,7 @@ _TY_PROBES: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "strict_none_narrowing",
+        "packages/probe_pkg/src/strict_none_narrowing.py",
         "unsupported-operator",
         "\n".join(
             [
@@ -93,6 +99,7 @@ _TY_PROBES: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "strict_generic_invariance",
+        "packages/probe_pkg/src/strict_generic_invariance.py",
         "invalid-argument-type",
         "\n".join(
             [
@@ -108,6 +115,7 @@ _TY_PROBES: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "tooling_type_error",
+        "tooling/probe_tool/tooling_type_error.py",
         "invalid-argument-type",
         "\n".join(
             [
@@ -121,50 +129,67 @@ _TY_PROBES: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "unused_type_ignore",
+        "apps/backend/src/unused_type_ignore.py",
         "unused-type-ignore-comment",
         "x: int = 1  # type: ignore\n",
     ),
     (
+        "unused_ty_ignore",
+        "apps/backend/src/unused_ty_ignore.py",
+        "unused-ignore-comment",
+        "x: int = 1  # ty: ignore[invalid-assignment]\n",
+    ),
+    (
         "blanket_ty_ignore",
+        "apps/backend/src/blanket_ty_ignore.py",
         "blanket-ignore-comment",
         "def f(x: int) -> str:\n    return x  # ty: ignore\n",
     ),
     (
         "packages_strict_redundant_cast",
+        "packages/probe_pkg/src/packages_strict_redundant_cast.py",
         "redundant-cast",
         "from typing import cast\ndef f(x: int) -> int:\n    return cast(int, x)\n",
     ),
     (
         "packages_strict_possibly_unresolved",
+        "packages/probe_pkg/src/packages_strict_possibly_unresolved.py",
         "possibly-unresolved-reference",
         "def f(flag: bool) -> int:\n    if flag:\n        val = 1\n    return val\n",
+    ),
+    (
+        "packages_strict_missing_type_argument",
+        "packages/probe_pkg/src/packages_strict_missing_type_argument.py",
+        "missing-type-argument",
+        "def f(items: list) -> int:\n    return len(items)\n",
     ),
 )
 
 
 @pytest.mark.parametrize(
-    ("probe_id", "expected_rule", "source"),
+    ("probe_id", "rel_path", "expected_rule", "source"),
     _TY_PROBES,
     ids=[item[0] for item in _TY_PROBES],
 )
 def test_ty_catches_synthetic_type_violation(
     tmp_path: Path,
     probe_id: str,
+    rel_path: str,
     expected_rule: str,
     source: str,
 ) -> None:
-    """Astral ty must reject each synthetic fault class under repository rules."""
-    cfg_path = tmp_path / "ty.toml"
-    cfg_path.write_text(_repo_strict_ty_toml(), encoding="utf-8")
-    probe_file = tmp_path / f"{probe_id}.py"
+    """Astral ty must reject each fault under verbatim repo pyproject rules."""
+    _write_probe_pyproject(tmp_path)
+    probe_file = tmp_path / rel_path
+    probe_file.parent.mkdir(parents=True, exist_ok=True)
     probe_file.write_text(source, encoding="utf-8")
 
     result = subprocess.run(  # noqa: S603 -- repo-pinned ty binary
         [
             _tool_bin("ty"),
             "check",
-            "--config-file",
-            str(cfg_path),
+            "--project",
+            str(tmp_path),
             "--error-on-warning",
             "--python",
             str(_REPO_ROOT / ".venv"),

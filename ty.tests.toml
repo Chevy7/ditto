@@ -44,9 +44,12 @@ include = [
 exclude = [
     "**/__pycache__",
     ".venv",
+    "packages/*/src",
+    "apps/backend/src",
 ]
 
 [rules]
-# Mirrors previous pyright.tests.json reportUnnecessaryTypeIgnoreComment = "none".
-unused-ignore-comment = "ignore"
-unused-type-ignore-comment = "ignore"
+# Tests are clean under ty 1.4.0: forbid dead and blanket ignore directives.
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+blanket-ignore-comment = "error"

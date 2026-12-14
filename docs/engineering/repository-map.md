@@ -37,7 +37,7 @@
 
 ### `ty.tests.toml` 为何保留独立文件
 
-生产源码检查用 `pyproject.toml` 的 `[tool.ty]`（含 `unused-ignore-comment = "error"`、`blanket-ignore-comment = "error"` 与 `packages/*/src/**` 严格覆盖）；测试检查用本文件（18 个字面测试目录 `include` + `extra-paths`，保持 `unused-ignore-comment = "ignore"` 以兼容历史测试忽略注释）由 `scripts/type.py` 与 `pre-commit` 显式经 `--config-file ty.tests.toml` 驱动，并由 `test_type_gate_coverage.py` 守卫与磁盘测试树完全一致且零 baseline。
+生产源码检查用 `pyproject.toml` 的 `[tool.ty]`（含 `unused-ignore-comment = "error"`、`blanket-ignore-comment = "error"` 与 `packages/*/src/**` 严格覆盖）；测试检查用本文件（18 个字面测试目录 `include` + `extra-paths`，同样启用 `unused-ignore-comment = "error"` / `blanket-ignore-comment = "error"`）由 `scripts/type.py` 与 `pre-commit` 显式经 `--config-file ty.tests.toml` 驱动，并由 `test_type_gate_coverage.py` 守卫与磁盘测试树完全一致且零 baseline。
 
 ## 根级目录
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import IO
 
 import pytest
@@ -12,6 +13,23 @@ class _FakeCompleted:
     returncode = 0
 
 
+def test_ty_binary_prefers_interpreter_sibling_without_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_python = bin_dir / "python"
+    fake_python.write_text("", encoding="utf-8")
+    fake_ty = bin_dir / "ty"
+    fake_ty.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(type_script.sys, "platform", "darwin")
+    monkeypatch.setattr(type_script.sys, "executable", str(fake_python))
+    monkeypatch.setattr(type_script.shutil, "which", lambda _name: None)
+
+    assert type_script._ty_binary() == str(fake_ty.resolve())
+
+
 def test_type_script_forwards_extra_args(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[list[str]] = []
 
@@ -19,15 +37,22 @@ def test_type_script_forwards_extra_args(monkeypatch: pytest.MonkeyPatch) -> Non
         seen.append(list(cmd))
         return _FakeCompleted()
 
+    monkeypatch.setattr(type_script, "_ty_binary", lambda: "/venv/bin/ty")
     monkeypatch.setattr(type_script.subprocess, "run", _fake_run)
+    root = str(type_script._REPO_ROOT)
+    venv = str(type_script._VENV_PATH)
+    tests_cfg = str(type_script._TY_TESTS_CONFIG)
+
     assert type_script.main(["packages/kernel/src/ditto_kernel/identity.py"]) == 0
     assert seen == [
         [
-            "ty",
+            "/venv/bin/ty",
             "check",
+            "--project",
+            root,
             "--error-on-warning",
             "--python",
-            ".venv",
+            venv,
             "packages/kernel/src/ditto_kernel/identity.py",
         ]
     ]
@@ -36,28 +61,44 @@ def test_type_script_forwards_extra_args(monkeypatch: pytest.MonkeyPatch) -> Non
     assert type_script.main(["--tests", "packages/kernel/tests"]) == 0
     assert seen == [
         [
-            "ty",
+            "/venv/bin/ty",
             "check",
+            "--project",
+            root,
             "--config-file",
-            "ty.tests.toml",
+            tests_cfg,
             "--error-on-warning",
             "--python",
-            ".venv",
+            venv,
             "packages/kernel/tests",
         ]
     ]
 
     seen.clear()
     assert type_script.main(["--clean"]) == 0
-    assert seen == [["ty", "check", "--error-on-warning", "--python", ".venv"]]
+    assert seen == [
+        [
+            "/venv/bin/ty",
+            "check",
+            "--project",
+            root,
+            "--error-on-warning",
+            "--python",
+            venv,
+        ]
+    ]
 
 
 def test_type_script_runs_all_in_parallel_via_tempfiles(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(type_script, "_ty_binary", lambda: "/venv/bin/ty")
     monkeypatch.setattr(type_script.sys, "platform", "darwin")
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     parallel_cmds: list[list[str]] = []
+    root = str(type_script._REPO_ROOT)
+    venv = str(type_script._VENV_PATH)
+    tests_cfg = str(type_script._TY_TESTS_CONFIG)
 
     class _FakePopen:
         def __init__(
@@ -88,15 +129,27 @@ def test_type_script_runs_all_in_parallel_via_tempfiles(
     monkeypatch.setattr(type_script.subprocess, "Popen", _FakePopen)
     assert type_script.main(["--all", "--clean"]) == 0
     assert parallel_cmds == [
-        ["ty", "check", "--error-on-warning", "--python", ".venv"],
         [
-            "ty",
+            "/venv/bin/ty",
             "check",
-            "--config-file",
-            "ty.tests.toml",
+            "--project",
+            root,
             "--error-on-warning",
             "--python",
-            ".venv",
+            venv,
+            "--force-exclude",
+        ],
+        [
+            "/venv/bin/ty",
+            "check",
+            "--project",
+            root,
+            "--config-file",
+            tests_cfg,
+            "--error-on-warning",
+            "--python",
+            venv,
+            "--force-exclude",
         ],
     ]
 

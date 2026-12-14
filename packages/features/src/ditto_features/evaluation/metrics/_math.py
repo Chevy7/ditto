@@ -51,7 +51,7 @@ def scalar_to_float(
     Safely convert a polars scalar to float.
 
     Polars ``.mean()``, ``.std()``, ``.min()`` return ``PythonLiteral | None``
-    which basedpyright cannot narrow.  This helper bridges that gap.
+    which static type checkers cannot narrow.  This helper bridges that gap.
     """
     if value is None:
         return default

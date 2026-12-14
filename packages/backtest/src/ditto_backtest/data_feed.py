@@ -954,12 +954,12 @@ class ProviderBackedDataFeed:
                 "source snapshot lineage is incomplete for instruments: " + rendered
             )
 
-    @overload
     @staticmethod
+    @overload
     def _ensure_prev_close(df: pl.DataFrame) -> pl.DataFrame: ...
 
-    @overload
     @staticmethod
+    @overload
     def _ensure_prev_close(df: pl.LazyFrame) -> pl.LazyFrame: ...
 
     @staticmethod
