@@ -17,6 +17,8 @@ from ditto_platform.foundation import Environment
 
 __all__ = [
     "DEFAULT_WORKSTATION_PORT",
+    "MAX_WORKSTATION_PORT",
+    "MIN_WORKSTATION_PORT",
     "ReadinessCheck",
     "RuntimeConfigurationError",
     "RuntimePaths",
@@ -35,8 +37,8 @@ __all__ = [
 ]
 
 DEFAULT_WORKSTATION_PORT: Final = 8100
-_MIN_PORT: Final = 1
-_MAX_PORT: Final = 65535
+MIN_WORKSTATION_PORT: Final = 1
+MAX_WORKSTATION_PORT: Final = 65535
 
 _STATE_ROOT_OVERRIDE: ContextVar[Path | None] = ContextVar(
     "ditto_state_root_override",
@@ -201,11 +203,14 @@ def resolve_workstation_port(
         port = int(raw.strip())
     except ValueError as exc:
         raise RuntimeConfigurationError(
-            f"Invalid DITTO_PORT: {raw!r} (expected integer 1..65535)"
+            f"Invalid DITTO_PORT: {raw!r} "
+            f"(DITTO_PORT must be between {MIN_WORKSTATION_PORT} and "
+            f"{MAX_WORKSTATION_PORT})"
         ) from exc
-    if not _MIN_PORT <= port <= _MAX_PORT:
+    if not MIN_WORKSTATION_PORT <= port <= MAX_WORKSTATION_PORT:
         raise RuntimeConfigurationError(
-            f"Invalid DITTO_PORT: {port} (expected integer {_MIN_PORT}..{_MAX_PORT})"
+            f"DITTO_PORT must be between {MIN_WORKSTATION_PORT} and "
+            f"{MAX_WORKSTATION_PORT} (got {port})"
         )
     return port
 

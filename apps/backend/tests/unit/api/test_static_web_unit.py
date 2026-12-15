@@ -213,11 +213,20 @@ def test_static_web_does_not_double_decode_or_leak_disk_runtime_config(
     assert double_slash.status_code == 404
     assert "127.0.0.1:8000" not in double_slash.text
 
+    # Case-variant and symlink aliases to runtime config must never leak the disk file
+    (dist / "runtime-alias.json").symlink_to(dist / "ditto-runtime-config.json")
+    for leaked_path in ("/Ditto-Runtime-Config.json", "/runtime-alias.json"):
+        cfg_resp = client.get(leaked_path, follow_redirects=False)
+        assert cfg_resp.status_code == 404, (leaked_path, cfg_resp.status_code)
+        assert "127.0.0.1:8000" not in cfg_resp.text
+        assert "apiOrigin" not in cfg_resp.text
+
     # Test raw ASGI scope paths directly (matching real Granian single-decode semantics)
     middleware = StaticWebMiddleware(app, web_dist_dir=dist)
     for raw_asgi_path in (
         "//ditto-runtime-config.json",
         "/%64itto-runtime-config.json",
+        "/Ditto-Runtime-Config.json",
     ):
         resp = middleware._resolve_response(raw_asgi_path)
         assert resp.status_code == 404, raw_asgi_path
@@ -234,7 +243,8 @@ def test_static_web_reserves_oauth2_redirect_and_returns_404_for_probe_subpaths(
     (dist / "healthz").mkdir()
     (dist / "healthz" / "index.html").write_text("<html>fake</html>", encoding="utf-8")
 
-    client = TestClient(_make_hosted_app(dist), base_url="http://127.0.0.1:18080")
+    app = _make_hosted_app(dist)
+    client = TestClient(app, base_url="http://127.0.0.1:18080")
 
     oauth2 = client.get("/docs/oauth2-redirect", follow_redirects=False)
     assert oauth2.status_code == 200
@@ -255,6 +265,11 @@ def test_static_web_reserves_oauth2_redirect_and_returns_404_for_probe_subpaths(
         "/healthz/extra",
         "/readyz/extra",
         "/healthz/index.html",
+        "/Healthz/",
+        "/Readyz/",
+        "/Healthz/index.html",
+        "http://127.0.0.1:18080//healthz/",
+        "http://127.0.0.1:18080//readyz/",
     ):
         get_resp = client.get(probe_subpath, follow_redirects=False)
         assert get_resp.status_code == 404, (probe_subpath, get_resp.status_code)
@@ -263,3 +278,13 @@ def test_static_web_reserves_oauth2_redirect_and_returns_404_for_probe_subpaths(
 
         head_resp = client.head(probe_subpath, follow_redirects=False)
         assert head_resp.status_code == 404, (probe_subpath, head_resp.status_code)
+
+    middleware = StaticWebMiddleware(app, web_dist_dir=dist)
+    for raw_probe_path in (
+        "//healthz/index.html",
+        "/./healthz/",
+        "/./Readyz/",
+        "//Healthz/index.html",
+    ):
+        raw_resp = middleware._resolve_response(raw_probe_path)
+        assert raw_resp.status_code == 404, (raw_probe_path, raw_resp.status_code)

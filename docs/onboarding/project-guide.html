@@ -813,7 +813,7 @@
         <details><summary>子模块与上手</summary><div class="inner">
           <b>api/routes/：</b>30 路由 / 14 prefix，注入 x-ditto-maturity，route 只做 DTO 映射
           <br><b>cli/：</b>ditto {init|ingest|backfill|query|strategy|experiment|research|ops|data-products}
-          <br><b>scheduler/：</b>嵌入式 APScheduler 3.11 四波次调度与休眠唤醒补跑（原外部编排服务已按 ADR 0022 下线）
+          <br><b>jobs/：</b>嵌入式 APScheduler 3.11 四波次调度与休眠唤醒补跑（原外部编排服务已按 ADR 0022 下线）
           <br><b>registry/：</b>container + contexts(领域 bundle) + infra(平台 Provider) + live(R2/R3 验收 root)
           <br><b>三层环境：</b>uv(runtime/dev) × ENVIRONMENT(dev/test/prod) × config/{env}/{name}.env
           <br><b>上手：</b>CLAUDE.md → main.py → registry/container → 跑 ditto query / ditto ops status

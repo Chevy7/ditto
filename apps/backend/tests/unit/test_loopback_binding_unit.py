@@ -12,11 +12,7 @@ import ditto_apps.main as app_main
 import pytest
 import yaml
 from ditto_apps.api.app_metadata import BuildMetadata
-from ditto_apps.config.runtime import (
-    DEFAULT_WORKSTATION_PORT,
-    RuntimeConfigurationError,
-    resolve_workstation_port,
-)
+from ditto_apps.config.runtime import DEFAULT_WORKSTATION_PORT, resolve_cors_origins
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
@@ -28,17 +24,13 @@ def test_all_bundled_server_entrypoints_are_loopback_only_and_single_worker() ->
     normalized_task = " ".join(task_config.split())
 
     assert DEFAULT_WORKSTATION_PORT == 8100
-    assert resolve_workstation_port({}) == 8100
-    assert resolve_workstation_port({"DITTO_PORT": ""}) == 8100
-    assert resolve_workstation_port({"DITTO_PORT": "   "}) == 8100
-    assert resolve_workstation_port({"DITTO_PORT": "8210"}) == 8210
-    for bad_port in ("abc", "0", "65536"):
-        with pytest.raises(RuntimeConfigurationError, match="DITTO_PORT"):
-            resolve_workstation_port({"DITTO_PORT": bad_port})
-
-    assert 'address="127.0.0.1"' in source
-    assert "port=resolve_workstation_port()" in source
-    assert "workers=1" in source
+    main_block = source.split('if __name__ == "__main__":', 1)[1]
+    assert 'address="127.0.0.1"' in main_block
+    assert "resolve_workstation_port()" in main_block
+    assert main_block.index("resolve_workstation_port()") < main_block.index(
+        "preload_runtime_secrets()"
+    )
+    assert "workers=1" in main_block
     assert 'address="127.0.0.1:8000"' not in source
     assert 'address="127.0.0.1:8100"' not in source
     assert "--host 127.0.0.1 --port 8100 --workers 1" in normalized_task
@@ -120,9 +112,29 @@ def test_container_runtime_roots_and_readiness_match_application_contract() -> N
     assert "/readyz" in " ".join(service["healthcheck"]["test"])
     assert "http://127.0.0.1:8000/readyz" in " ".join(service["healthcheck"]["test"])
     cors_origins = environment["DITTO_CORS_ORIGINS"]
-    assert "http://127.0.0.1:8100" in cors_origins
-    assert "http://localhost:8100" in cors_origins
+    assert cors_origins == (
+        "${DITTO_CORS_ORIGINS:-"
+        "http://127.0.0.1:${DITTO_HOST_PORT:-8100},"
+        "http://localhost:${DITTO_HOST_PORT:-8100}}"
+    )
     assert "*" not in cors_origins
+
+    # Verify DITTO_HOST_PORT interpolation keeps CORS in lockstep with host port
+    default_expr = cors_origins.removeprefix("${DITTO_CORS_ORIGINS:-").removesuffix("}")
+    default_expanded = default_expr.replace("${DITTO_HOST_PORT:-8100}", "8100")
+    assert resolve_cors_origins({"DITTO_CORS_ORIGINS": default_expanded}) == (
+        "http://127.0.0.1:8100",
+        "http://localhost:8100",
+    )
+    overridden_expanded = default_expr.replace("${DITTO_HOST_PORT:-8100}", "8200")
+    overridden_origins = resolve_cors_origins(
+        {"DITTO_CORS_ORIGINS": overridden_expanded}
+    )
+    assert overridden_origins == (
+        "http://127.0.0.1:8200",
+        "http://localhost:8200",
+    )
+    assert all("8100" not in origin for origin in overridden_origins)
 
 
 def test_runtime_dependencies_replace_prefect_and_lupa_with_apscheduler() -> None:

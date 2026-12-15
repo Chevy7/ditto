@@ -344,11 +344,12 @@ if __name__ == "__main__":
 
     from ditto_apps.registry.infra.config import preload_runtime_secrets
 
+    listen_port = resolve_workstation_port()
     preload_runtime_secrets()
     granian.Granian(
         "ditto_apps.main:app",
         address="127.0.0.1",
-        port=resolve_workstation_port(),
+        port=listen_port,
         interface=Interfaces.ASGI,  # FastAPI 需要 ASGI 接口
         workers=1,
     ).serve()
