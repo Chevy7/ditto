@@ -1,0 +1,19 @@
+diff --git a/packages/application/src/ditto_application/processes/ingestion/wave_catchup.py b/packages/application/src/ditto_application/processes/ingestion/wave_catchup.py
+index 111111111..222222222 100644
+--- a/packages/application/src/ditto_application/processes/ingestion/wave_catchup.py
++++ b/packages/application/src/ditto_application/processes/ingestion/wave_catchup.py
+@@ -184,14 +184,6 @@ class WaveCatchupProbe:
+                 due_waves=(),
+                 missing_waves=(),
+             )
+-        if not trading:
+-            return WaveCatchupPlan(
+-                target_date=today,
+-                is_trading_day=False,
+-                calendar_seeded=True,
+-                due_waves=(),
+-                missing_waves=(),
+-            )
+
+         due: list[WaveName] = []
+         missing: list[WaveName] = []

@@ -1,0 +1,38 @@
+diff --git a/contracts/openapi/v1.json b/contracts/openapi/v1.json
+index 111111111..222222222 100644
+--- a/contracts/openapi/v1.json
++++ b/contracts/openapi/v1.json
+@@ -29001,18 +29001,18 @@
+             "title": "As Of Date",
+             "type": "string"
+           },
+-          "phase": {
++          "phase_stale": {
+             "enum": [
+               "PRE_OPEN",
+               "POST_CLOSE"
+             ],
+             "title": "Phase",
+             "type": "string"
+           }
+         },
+         "required": [
+           "as_of_date",
+-          "phase"
++          "phase_stale"
+         ],
+         "title": "QueryClockBoundaryResponse",
+         "type": "object"
+diff --git a/apps/web/src/api/generated/schema.d.ts b/apps/web/src/api/generated/schema.d.ts
+index 111111111..222222222 100644
+--- a/apps/web/src/api/generated/schema.d.ts
++++ b/apps/web/src/api/generated/schema.d.ts
+@@ -15333,7 +15333,7 @@
+              * Phase
+              * @enum {string}
+              */
+-            phase: "PRE_OPEN" | "POST_CLOSE";
++            phase_stale: "PRE_OPEN" | "POST_CLOSE";
+         };
+         /** @enum {string} */
+         QueryPhase: "PRE_OPEN" | "POST_CLOSE";

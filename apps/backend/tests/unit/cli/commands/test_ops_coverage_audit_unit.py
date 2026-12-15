@@ -8,9 +8,12 @@ from unittest.mock import MagicMock
 
 import orjson
 import pytest
+import typer
 from ditto_apps.cli.commands import ops as ops_module
-from ditto_apps.cli.main import app as root_app
 from typer.testing import CliRunner
+
+root_app = typer.Typer()
+root_app.add_typer(ops_module.app, name="ops")
 
 runner = CliRunner()
 

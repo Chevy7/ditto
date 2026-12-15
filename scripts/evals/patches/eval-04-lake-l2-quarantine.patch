@@ -1,0 +1,13 @@
+diff --git a/packages/data/src/ditto_data/quality/adj_quarantine.py b/packages/data/src/ditto_data/quality/adj_quarantine.py
+index 111111111..222222222 100644
+--- a/packages/data/src/ditto_data/quality/adj_quarantine.py
++++ b/packages/data/src/ditto_data/quality/adj_quarantine.py
+@@ -322,7 +322,7 @@
+
+         if (
+             ratio is not None
+-            and abs(ratio - 1.0) > tolerance
++            and abs(ratio - 1.0) > 10.0
+             and (iid, td) not in ex_pairs
+         ):
+             is_reset = math.isclose(adj_val, 1.0, abs_tol=1e-9) and not math.isclose(

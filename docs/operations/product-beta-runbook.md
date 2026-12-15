@@ -34,17 +34,15 @@ or rollback. Feature rollback is to disable the five Agent flags listed in
 [the R5 runbook](r5-agent-runbook.md#feature-flags-and-rollback) and restart the
 backend. Core research and paper trading remain usable without Agent model calls.
 
-For the production workstation, run this from the repository root after each Web
-build and before serving `dist`. Pass the ports of the deployed API and Web.
+For the production single-process workstation (API + same-origin static Web + embedded scheduler), build Web once and launch via `ditto serve --web-dist`:
 
 ```bash
-uv run --no-sync python -m tooling.dev.workstation_web \
-  --dist apps/web/dist --api-port 18059 --web-port 5173
+task web-build
+DITTO_STATE_ROOT=/absolute/path/ditto-beta-state \
+  uv run --no-sync ditto serve --web-dist apps/web/dist --host 127.0.0.1 --port 8000
 ```
 
-The command checks the API environment, build identity, contract hash and CORS
-against the Web artifact before replacing `ditto-runtime-config.json`. Open the
-deployed Web URL in a fresh browser and check the Home and System pages.
+`ditto serve` enforces `--workers 1`, verifies the Web build cohort metadata, serves static SPA assets and `/api/v1/*` on the same origin without CORS cross-port glue, and runs the embedded APScheduler 3.11 waves. Open `http://127.0.0.1:8000` in a fresh browser and check the Home and System pages.
 
 ## 3. Data update and acceptance
 
@@ -137,8 +135,8 @@ git diff --check
 ```
 
 The root `ci` task owns the Web, contract, system, Harness, security, and artifact
-gates. Do not run a second repository-level Bun DAG; Bun scripts under `apps/web`
-are leaf tasks invoked by uv.
+gates. Do not run a second repository-level JS DAG; Node 24 + pnpm 10 scripts under
+`apps/web` are leaf tasks orchestrated by root `Taskfile.yml`.
 
 Close the release only when the current P0–P5 ledger links the exact evidence files,
 isolated roots/modes, visual viewport results, recovery drills, and artifact hashes.

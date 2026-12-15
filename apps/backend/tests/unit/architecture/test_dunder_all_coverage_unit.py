@@ -2,29 +2,11 @@
 
 from __future__ import annotations
 
-from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import Any
 
-_SCRIPT = (
-    Path(__file__).resolve().parents[5]
-    / "scripts"
-    / "architecture"
-    / "check_architecture_smells.py"
-)
+from scripts.architecture import check_architecture_smells as _module
 
-
-def _load_module() -> Any:
-    spec = spec_from_file_location("check_architecture_smells", _SCRIPT)
-    if spec is None or spec.loader is None:
-        msg = f"Cannot load {_SCRIPT}"
-        raise ImportError(msg)
-    module = module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-_MODULE = _load_module()
+_MODULE = _module
 
 
 def _write_init(path: Path, body: str) -> None:

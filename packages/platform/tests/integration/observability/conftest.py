@@ -20,8 +20,7 @@ from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, V
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.trace import TracerProvider
 
-# serial 由根 layering 规则按 tests/integration 目录赋予；conftest 的
-# pytestmark 声明从不生效，已删除该 no-op（#330 B1）。
+from ._metric_helpers import MetricReaderWrapper
 
 
 class _OnceFlag(Protocol):
@@ -105,7 +104,7 @@ def reset_observability_state() -> Iterator[None]:
     只在测试前重置会让树内最后一条用例的脏状态泄漏给同进程后续 owner
     的用例（串行道为单进程），因此 teardown 侧同样重置.
     """
-    from ditto_platform.foundation import reset_for_testing
+    from ditto_platform.foundation.observability.testing import reset_for_testing
 
     snapshot = _snapshot_otel_api_globals()
     try:
@@ -115,56 +114,6 @@ def reset_observability_state() -> Iterator[None]:
     finally:
         reset_for_testing()
         _restore_otel_api_globals(snapshot)
-
-
-class MetricReaderWrapper:
-    """
-    InMemoryMetricReader 包装器，提供便捷的查询接口.
-    """
-
-    def __init__(self, reader: InMemoryMetricReader) -> None:
-        """初始化包装器."""
-        self._reader = reader
-
-    def get_metrics_by_name(self, name: str) -> list:
-        """
-        按指标名称查询已导出的指标.
-
-        Args:
-            name: 指标名称
-
-        Returns:
-            list: 匹配的指标对象列表
-        """
-        metrics_data = self._reader.get_metrics_data()
-        if not metrics_data:
-            return []
-
-        results = []
-        for resource_metric in metrics_data.resource_metrics:
-            for scope_metric in resource_metric.scope_metrics:
-                for metric in scope_metric.metrics:
-                    if metric.name == name:
-                        results.append(metric)
-        return results
-
-    def get_all_metrics(self) -> list:
-        """
-        获取所有已导出的指标.
-
-        Returns:
-            list: 所有指标对象
-        """
-        metrics_data = self._reader.get_metrics_data()
-        if not metrics_data:
-            return []
-
-        results = []
-        for resource_metric in metrics_data.resource_metrics:
-            for scope_metric in resource_metric.scope_metrics:
-                for metric in scope_metric.metrics:
-                    results.append(metric)
-        return results
 
 
 @pytest.fixture

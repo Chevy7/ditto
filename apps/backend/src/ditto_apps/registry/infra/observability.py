@@ -18,14 +18,14 @@ from ditto_execution.observability.metrics import (
 )
 from ditto_features.observability.metrics import METRIC_DEFINITIONS as FEATURE_METRICS
 from ditto_kernel.tracing import install_trace_handler, reset_trace_handler
-from ditto_platform.foundation import (
+from ditto_platform.foundation import Settings
+from ditto_platform.foundation.observability import (
     ObservabilityConfig,
-    Settings,
     init,
     register_metric_definitions,
     shutdown,
 )
-from ditto_platform.foundation import (
+from ditto_platform.foundation.observability import (
     traced as infra_traced,
 )
 from ditto_portfolio.observability import (

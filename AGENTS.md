@@ -7,7 +7,7 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 机器约束、源码/测试、架构文档、本文件依次优先；改动位置的近端 AGENTS 补充局部约束。命令以根 `Taskfile.yml` 与 CI 为准，依赖边界以 `tach.toml` 和 Web dependency graph 为准。
 
 - 涉及跨包、公共 API、DI 或目录归属：读 [架构快速参考](docs/architecture/agent-context-pack.md)；新增概念或调整抽象时读 [边界标准](docs/architecture/boundaries-and-abstraction-standards.md)。
-- 涉及 HTTP DTO、OpenAPI 或 Web transport：读 [契约指南](contracts/AGENTS.md) 与 [兼容性](contracts/openapi/README.md)。
+- 涉及 HTTP DTO、OpenAPI 或 Web transport：读 [契约指南](contracts/AGENTS.md) 与 [兼容性](contracts/openapi/README.md)，按需加载 `ditto-contract-pipeline` 技能。
 - 涉及 Bug、行为变化或验证安排：读 [测试指南](docs/engineering/testing.md)。
 - 涉及宿主 hooks、scope 或共享写入：读 [Harness 说明](docs/engineering/agent-harness.md)。
 - 涉及实现交付、PR/CR 审查与修复、通用 skill 适配或跨会话接手：读 [交付约定](docs/engineering/development-workflow.md)。
@@ -23,7 +23,7 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 - 跨栈方向为 FastAPI → 本地 OpenAPI snapshot → generated types/runtime metadata → typed transport → feature adapter → UI。生成物通过生成器更新，组件使用 view model。
 - 消费者从定义符号的源包/叶模块导入；循环依赖通过修正边界解决，不能用 re-export、TYPE_CHECKING 或延迟导入掩盖。
 - 运行时 config/state/cache 显式定位；`workspace_root` 仅用于开发工具与测试。
-- PIT 查询 fail closed，knowledge date、publication cutoff 和 source snapshot 必须传播。涉及查询、窗口、join、修订、因子或回测时间语义时使用 `ditto-pit-safety`。
+- PIT 查询 fail closed，knowledge date、publication cutoff 和 source snapshot 必须传播。涉及查询、窗口、join、修订、因子或回测时间语义时使用 `ditto-pit-safety`；涉及两层数据湖四波次、嵌入式调度补跑、SQLite 迁移/分级热备或三账户事件账本时使用 `ditto-data-lake-v2`。
 - 不通过 type ignore、宽泛 noqa、跳过 hooks 或 no-verify 规避有效质量门；只报告实际运行结果。
 
 ## 简洁与必要性

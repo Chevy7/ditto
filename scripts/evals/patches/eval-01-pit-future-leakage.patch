@@ -1,0 +1,13 @@
+diff --git a/packages/data/src/ditto_data/lake/query_service.py b/packages/data/src/ditto_data/lake/query_service.py
+index 111111111..222222222 100644
+--- a/packages/data/src/ditto_data/lake/query_service.py
++++ b/packages/data/src/ditto_data/lake/query_service.py
+@@ -211,7 +211,7 @@ class LakeQueryService:
+         clock: QueryClock,
+     ) -> pl.DataFrame:
+         if clock.phase == POST_CLOSE:
+             return frame.filter(pl.col(date_col) <= clock.as_of_date)
+-        return frame.filter(pl.col(date_col) < clock.as_of_date)
++        return frame.filter(pl.col(date_col) <= clock.as_of_date)
+
+     def _apply_next_pre_open_filter(

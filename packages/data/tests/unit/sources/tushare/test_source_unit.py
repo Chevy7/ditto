@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, date, datetime
+from typing import Any, cast
 
 import httpx
 import orjson
@@ -13,10 +14,62 @@ from ditto_data.sources.base import (
     SourceFetchError,
     SourceRateLimitError,
 )
+from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.processors.error_handler import (
     tushare_fetch_error_handler,
 )
 from ditto_data.sources.tushare.tushare_source import TushareSource
+from ditto_data.sources.tushare.utils.http_utils import response_to_dataframe
+
+
+class NoRetryTushareClient(TushareClient):
+    """禁用重试的 TushareClient（用于测试加速）."""
+
+    def query(
+        self,
+        api_name: str,
+        fields: str,
+        **params: str | int,
+    ):
+        """直接调用 _query，跳过 @retry 装饰器."""
+        data = cast(Any, TushareClient._query).__wrapped__(
+            self, api_name, fields, **params
+        )
+        return response_to_dataframe(data)
+
+
+class NoRetryTushareSource(TushareSource):
+    """使用 NoRetryTushareClient 的 TushareSource (组合模式)."""
+
+    def __init__(self, token: str | None = None) -> None:
+        from ditto_data.sources.tushare.adapters.calendar import (
+            CalendarTushareAdapter,
+        )
+        from ditto_data.sources.tushare.adapters.etf import ETFTushareAdapter
+        from ditto_data.sources.tushare.adapters.stock import StockTushareAdapter
+
+        settings = DataSourceSettings(tushare_token=token or "")
+        self._calendar = CalendarTushareAdapter(token=token, settings=settings)
+        self._stock = StockTushareAdapter(token=token, settings=settings)
+        self._etf = ETFTushareAdapter(token=token, settings=settings)
+        self._calendar._client = NoRetryTushareClient(
+            token=self._calendar._client._token,
+            settings=settings,
+        )
+        self._stock._client = NoRetryTushareClient(
+            token=self._stock._client._token,
+            settings=settings,
+        )
+        self._etf._client = NoRetryTushareClient(
+            token=self._etf._client._token,
+            settings=settings,
+        )
+
+
+@pytest.fixture
+def tushare_source() -> NoRetryTushareSource:
+    """提供无重试延迟的 TushareSource 实例（测试加速）."""
+    return NoRetryTushareSource(token="test_token")
 
 
 def _settings(token: str | None = None) -> DataSourceSettings:

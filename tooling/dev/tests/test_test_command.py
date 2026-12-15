@@ -144,10 +144,22 @@ def test_discover_pit_file_groups_handles_opt_out_dynamic_and_ancestors(
     files = {
         "packages/data/tests/unit/test_pit_u.py": pit,
         "packages/data/tests/unit/test_dyn.py": "from h import M\npytestmark = M\n",
+        "packages/data/tests/unit/test_alias_pit.py": (
+            "from pytest import mark as m\n@m.pit\ndef test_a(): pass\n"
+        ),
+        "packages/data/tests/unit/test_getattr_ser.py": (
+            "import pytest\n@pytest.mark.pit\n"
+            '@getattr(pytest.mark, "serial")\ndef test_g(): pass\n'
+        ),
         "packages/data/tests/unit/test_no.py": (
             "import pytest\npytestmark = [pytest.mark.unit]\n"
         ),
         "packages/application/tests/integration/test_opt.py": pit,
+        "packages/application/tests/integration/conftest.py": "# serial comment only\n",
+        "packages/data/tests/unit/hooked/conftest.py": (
+            "def pytest_collection_modifyitems(items):\n    helper(items)\n"
+        ),
+        "packages/data/tests/unit/hooked/test_h.py": "def test_h(): pass\n",
         "apps/backend/tests/integration/test_ser.py": pit,
         "integration/suite/test_out.py": pit,
         "packages/integration/tests/unit/test_above.py": pit,
@@ -160,9 +172,17 @@ def test_discover_pit_file_groups_handles_opt_out_dynamic_and_ancestors(
         [
             "integration/suite/test_out.py",
             "packages/application/tests/integration/test_opt.py",
+            "packages/data/tests/unit/hooked/test_h.py",
+            "packages/data/tests/unit/test_alias_pit.py",
             "packages/data/tests/unit/test_dyn.py",
+            "packages/data/tests/unit/test_getattr_ser.py",
             "packages/data/tests/unit/test_pit_u.py",
             "packages/integration/tests/unit/test_above.py",
         ],
-        ["apps/backend/tests/integration/test_ser.py"],
+        [
+            "apps/backend/tests/integration/test_ser.py",
+            "packages/data/tests/unit/hooked/test_h.py",
+            "packages/data/tests/unit/test_dyn.py",
+            "packages/data/tests/unit/test_getattr_ser.py",
+        ],
     )

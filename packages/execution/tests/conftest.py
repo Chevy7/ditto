@@ -3,14 +3,14 @@
 from collections.abc import Generator
 
 import pytest
-from ditto_platform.foundation import (
-    Environment,
+from ditto_platform.foundation.config.environment import Environment
+from ditto_platform.foundation.db.sqlite_pool import SQLitePool
+from ditto_platform.foundation.observability import (
     ObservabilityConfig,
-    SQLiteClient,
-    SQLitePool,
     init,
     reset_for_testing,
 )
+from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 
 
 @pytest.fixture(autouse=True)

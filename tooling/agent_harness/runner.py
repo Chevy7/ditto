@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shlex
@@ -14,22 +15,34 @@ import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from tooling.agent_harness import impact_scope
 from tooling.agent_harness import policy as pm
 from tooling.agent_harness.lease import authorize_paths
-from tooling.quality.slow_test_gate import parse_junit
 from tooling.quality.test_selection import FAST_LANE_EXPR
+from tooling.quality.test_shards import parse_junit
 
-MAX_FEEDBACK, _PYTEST_NO_TESTS, _WORKERS, _TAIL = 6_000, 5, 4, 120
+MAX_FEEDBACK, _PYTEST_NO_TESTS, _WORKERS, _TAIL = 6_000, 5, 4, 16
+_PYTEST_FAIL_RE = re.compile(
+    r"^(?:FAILED|ERROR)\s+(?:collecting\s+)?"
+    r"([^\s:]+\.py(?:::(?:[^\[\s]+(?:\[[^\]]*\])?))?)"
+)
+_STATIC_LOC_RE = re.compile(
+    r"(?:^-->\s*|^)([A-Za-z0-9_./-]+\.(?:py|ts|tsx|js|mjs|json|toml|md):\d+(?::\d+)?)"
+)
+_ROOT_CAUSE_RE = re.compile(
+    r"^(?:E\s{2,}\S.*|error\[[^\]]+\]:.*|Found \d+ diagnostic.*|"
+    r".*(?:Error|Exception):.*)"
+)
 _PRE_PUSH_REF_FIELDS = 4
 _AFFECTED = frozenset({"backend", "backend-tests", "high-risk", "web"})
 _EVIDENCE_LANES = frozenset({"fast", "pit", "tooling"})
+_OPTIONAL_LANES = frozenset({"pit", "tooling"})
 _WEB_TEST = re.compile(r"\.(?:test\.tsx?|type-test\.ts)$")
-_PY_S = "uv run --no-sync pytest -q -n 0 --no-cov -m"
-_PY_BASE = _PY_S.split()
+_PY_BASE = ["uv", "run", "--no-sync", "pytest", "-q", "-n", "0", "--no-cov", "-m"]
 _WEB_CHECKS = (
     ("web-env", "task web-environment-check", ""),
     ("web-lint", "task web-lint", ""),
@@ -43,6 +56,11 @@ _WEB_CHECKS = (
 class VerificationResult(NamedTuple):
     ok: bool
     summary: str
+    failures: tuple[dict[str, Any], ...] = ()
+    scope: str = ""
+    duration_s: float = 0.0
+    selected_count: int = 0
+    total_tests: int = 0
 
 
 class AffectedStep(NamedTuple):
@@ -57,6 +75,10 @@ class AffectedPlan(NamedTuple):
     steps: tuple[AffectedStep, ...]
     notes: tuple[str, ...]
     selected: tuple[str, ...]
+    total_tests: int = 0
+
+
+_Outcome = tuple[AffectedStep, int, str, float]
 
 
 def _git_run(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -104,18 +126,14 @@ def _web_plan(root: Path, paths: Sequence[str]) -> AffectedPlan | None:
     related = [ln for ln in proc.stdout.splitlines() if _WEB_TEST.search(ln)]
     steps = [AffectedStep(lbl, c.split(), "", d) for lbl, c, d in _WEB_CHECKS]
     if related:
-        tcmd = ["pnpm", "exec", "vitest", "run", *related]
-        steps.append(AffectedStep("web-tests", tcmd, "web-test", "apps/web"))
+        vcmd = ["pnpm", "exec", "vitest", "run", *related]
+        steps.append(AffectedStep("web-tests", vcmd, "web-test", "apps/web"))
     note = f"web affected: {len(related)} file(s)"
     return AffectedPlan("web", tuple(steps), (note,), tuple(related))
 
 
 def _backend_plan(
-    level: str,
-    paths: Sequence[str],
-    *,
-    root: Path,
-    graph: impact_scope.ModuleGraph | None,
+    level: str, paths: Sequence[str], root: Path, graph: impact_scope.ModuleGraph | None
 ) -> AffectedPlan | None:
     ok_p = ("packages/", "apps/backend/")
     if any(not (p.startswith(ok_p) or p.endswith((".md", ".rst"))) for p in paths):
@@ -135,20 +153,22 @@ def _backend_plan(
         *([] if t_only else [AffectedStep("arch", ["task", "arch-check"])]),
     ]
     pit_e, tool_e = f"pit and not ({FAST_LANE_EXPR})", f"({FAST_LANE_EXPR}) or pit"
+    f_cmd = ["task", "test", "--", "--fast", "--dist=worksteal"]
     lanes = (
-        ("fast-tests", "fast", ["task", "test", "--", "--fast"], sel.selected),
+        ("fast-tests", "fast", f_cmd, sel.selected),
         ("pit-tests", "pit", [*_PY_BASE, pit_e], sel.pit_selected),
         ("tooling-tests", "tooling", [*_PY_BASE, tool_e], sel.tooling_selected),
     )
-    for lbl, lane, base_cmd, items in lanes:
+    for lbl, lane, base, items in lanes:
         if items:
-            steps.append(AffectedStep(lbl, [*base_cmd, *items], lane))
+            steps.append(AffectedStep(lbl, [*base, *items], lane))
     all_sel = (*sel.selected, *sel.tooling_selected)
+    total_t = sum(1 for f in g.files if impact_scope.is_test_path(f))
     np, nt = len(sel.pit_selected), len(sel.tooling_selected)
     notes = [f"affected: {len(all_sel)} files ({np} pit, {nt} tooling)"]
     if sel.widened_trees:
         notes.append(f"widened: {', '.join(sel.widened_trees)}")
-    return AffectedPlan(level, tuple(steps), tuple(notes), all_sel)
+    return AffectedPlan(level, tuple(steps), tuple(notes), all_sel, total_t)
 
 
 def affected_plan(
@@ -162,14 +182,11 @@ def affected_plan(
         return None
     if level == "web":
         return _web_plan(root, paths)
-    return _backend_plan(level, paths, root=root, graph=graph)
+    return _backend_plan(level, paths, root, graph)
 
 
 def verification_commands(
-    level: str,
-    paths: Sequence[str],
-    *,
-    root: Path | None = None,
+    level: str, paths: Sequence[str], *, root: Path | None = None
 ) -> list[list[str]]:
     ws = root if root is not None else pm.git_root(Path.cwd())
     direct = {
@@ -186,26 +203,26 @@ def verification_commands(
             for p in paths
             if pm.is_test(p) and p.endswith(".py") and (ws / p).is_file()
         ]
+        ex_set = set(ex)
         tgts = {p for p in ex if Path(p).name.startswith("test_")} | {
             own
             for p in paths
-            if pm.is_test(p) and (own := pm.test_owner(p)) and p not in ex
+            if pm.is_test(p) and p not in ex_set and (own := pm.test_owner(p))
         }
         rf = ["uv", "run", "--no-sync", "ruff"]
         cmds = [[*rf, "format", "--check", *ex], [*rf, "check", *ex]] if ex else []
         cmds.append(["task", "type", "--", "--tests"])
         if tgts:
-            pt = [*_PY_BASE[:5], "--import-mode=importlib"]
-            cmds.append([*pt, *sorted(tgts)])
+            cmds.append([*_PY_BASE[:5], "--import-mode=importlib", *sorted(tgts)])
         return cmds
     if level in {"backend", "high-risk"}:
         dirs, inc = impact_scope.plan_backend_scope(ws, paths)
-        cmds = (
+        base = (
             [["task", "check"]]
             if inc
             else [["task", "backend-static"], ["task", "test", "--", "--fast", *dirs]]
         )
-        return [*cmds, ["task", "pit"]] if level == "high-risk" else cmds
+        return [*base, ["task", "pit"]] if level == "high-risk" else base
     cmds = [["task", "check"]]
     if level in {"contract", "contract-high-risk", "cross-stack"} or any(
         p.startswith("tests/") for p in paths
@@ -218,21 +235,96 @@ def verification_commands(
     return cmds
 
 
+def summarize_failure(step: AffectedStep, code: int, text: str) -> dict[str, Any]:
+    """Extract failure targets, root cause, and minimal repro command."""
+    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    py_ids, locs, cause = [], [], ""
+    for line in (ln.strip() for ln in lines):
+        if (m := _PYTEST_FAIL_RE.match(line)) and m.group(1) not in py_ids:
+            py_ids.append(m.group(1))
+        elif (m := _STATIC_LOC_RE.search(line)) and m.group(1) not in locs:
+            locs.append(m.group(1))
+        if not cause and _ROOT_CAUSE_RE.match(line):
+            cause = line[:240]
+    targets = (py_ids or locs)[:12]
+    base = shlex.join([*_PY_BASE[:-1], *py_ids[:5]] if py_ids else step.command)
+    repro = (
+        f"cd {shlex.quote(step.directory)} && {base}"
+        if not py_ids and step.directory
+        else base
+    )
+    cause = cause or (lines[-1].strip()[:240] if lines else "")
+    excerpt = lines[-min(_TAIL, 6 if targets else _TAIL) :]
+    head = {"step": step.label, "exit_code": code, "targets": targets}
+    return head | {"root_cause": cause, "repro_cmd": repro, "excerpt": excerpt}
+
+
+def format_failure_summary(summary: dict[str, Any]) -> str:
+    """Render a compact terminal failure summary."""
+    out = [f"verify: FAILURE [{summary['step']}] (exit {summary['exit_code']})"]
+    if summary["targets"]:
+        out.append("  targets: " + ", ".join(summary["targets"][:6]))
+    if summary["root_cause"]:
+        out.append(f"  cause: {summary['root_cause']}")
+    out.append(f"  repro: {summary['repro_cmd']}")
+    if not summary["targets"]:
+        out.extend(f"  | {ln}" for ln in summary["excerpt"][-6:])
+    return "\n".join(out)
+
+
+def _emit(
+    fmt: str, payload: dict[str, Any], text: str = "", stderr: bool = False
+) -> None:
+    if fmt == "json":
+        print(json.dumps(payload, ensure_ascii=False))
+    elif text:
+        print(text, file=sys.stderr if stderr else sys.stdout)
+
+
+def _emit_res(
+    fmt: str, event: str, res: VerificationResult, text: str = "", **kw: Any
+) -> None:
+    data = {k: v for k, v in res._asdict().items() if k != "summary"}
+    data.update(event=event, scope=res.scope or "none", failures=list(res.failures))
+    if kw.get("reason") and not res.ok:
+        data["reason"] = str(kw["reason"])[:MAX_FEEDBACK]
+    _emit(fmt, data, text, bool(kw.get("stderr")))
+
+
+def _log_telemetry(
+    root: Path, entry: dict[str, Any], t0: float, plan: AffectedPlan | None = None
+) -> None:
+    ms = round((time.monotonic() - t0) * 1000)
+    rec = {"source": "runner", "duration_ms": ms, **entry}
+    if plan is not None:
+        sel, tot = len(plan.selected), plan.total_tests
+        ratio = round(sel / tot, 4) if tot else None
+        rec.update(selected_count=sel, total_tests=tot or None, selection_ratio=ratio)
+    pm.record_telemetry(root, rec)
+
+
+def _run_cmd(
+    cmd: Sequence[str], root: Path, env: dict[str, str], cap: bool
+) -> tuple[int, str]:
+    p = subprocess.run(
+        list(cmd), cwd=root, env=env, capture_output=cap, text=cap, check=False
+    )
+    return p.returncode, f"{p.stdout or ''}\n{p.stderr or ''}".strip()
+
+
 def _run_group(
     pool: ThreadPoolExecutor,
     root: Path,
     steps: Sequence[AffectedStep],
     env: dict[str, str],
     junits: dict[str, Path],
-) -> list[tuple[AffectedStep, int, str, float]]:
-    def _one(s: AffectedStep, j: Path | None) -> tuple[AffectedStep, int, str, float]:
+    out_s: Any,
+) -> list[_Outcome]:
+    def _one(s: AffectedStep, j: Path | None) -> _Outcome:
         cmd = [*s.command, f"--junitxml={j}"] if j else list(s.command)
-        cwd = root / s.directory if s.directory else root
-        t0 = time.monotonic()
-        r = subprocess.run(
-            cmd, cwd=cwd, env=env, capture_output=True, text=True, check=False
-        )
-        return s, r.returncode, f"{r.stdout}\n{r.stderr}".strip(), time.monotonic() - t0
+        t0, cwd = time.monotonic(), root / s.directory if s.directory else root
+        code, text = _run_cmd(cmd, cwd, env, True)
+        return s, code, text, time.monotonic() - t0
 
     futs = []
     for s in steps:
@@ -241,107 +333,163 @@ def _run_group(
             fd, name = tempfile.mkstemp(prefix=f"affected-{s.lane}-", suffix=".xml")
             os.close(fd)
             j = junits[s.lane] = Path(name)
-        print(f"verify: start {s.label}: {' '.join(s.command)}", flush=True)
+        print(f"verify: start {s.label}: {' '.join(s.command)}", file=out_s, flush=True)
         futs.append(pool.submit(_one, s, j))
     out = []
     for fut in as_completed(futs):
         step, code, text, sec = fut.result()
         st = "passed" if code == 0 else f"FAILED ({code})"
-        print(f"verify: {step.label}: {st} in {sec:.1f}s", flush=True)
-        if code != 0:
-            print("\n".join(text.splitlines()[-_TAIL:]), flush=True)
+        print(f"verify: {step.label}: {st} in {sec:.1f}s", file=out_s, flush=True)
+        if code and not (step.lane in _OPTIONAL_LANES and code == _PYTEST_NO_TESTS):
+            msg = format_failure_summary(summarize_failure(step, code, text))
+            print(msg, file=out_s, flush=True)
         out.append((step, code, text, sec))
     return out
 
 
-def run_affected(root: Path, plan: AffectedPlan, environment: dict[str, str]) -> int:
-    t0, junits, outcomes = time.monotonic(), {}, []
-    print(f"verify: affected ladder for scope '{plan.level}'", flush=True)
-    for note in plan.notes:
-        print(f"verify: {note}", flush=True)
+def _needs_escalation(
+    outcomes: list[_Outcome], junits: dict[str, Path], root: Path
+) -> tuple[bool, list[_Outcome]]:
+    no_t = _PYTEST_NO_TESTS
+    failed = [
+        o
+        for o in outcomes
+        if o[1] and not (o[0].lane in _OPTIONAL_LANES and o[1] == no_t)
+    ]
+    if failed:
+        return all(o[0].lane == "fast" and o[1] == no_t for o in failed), failed
+    passed = {o[0].lane for o in outcomes if o[0].lane in _EVIDENCE_LANES and o[1] == 0}
+    if chk := [p for lane, p in junits.items() if lane in passed]:
+        try:
+            parse_junit(chk, root)
+        except (SystemExit, OSError, SyntaxError, ValueError):
+            return True, []
+    return False, []
+
+
+def run_affected(
+    root: Path,
+    plan: AffectedPlan,
+    env: dict[str, str],
+    *,
+    out_format: str = "text",
+    event: str = "affected",
+    failures_out: list[dict[str, Any]] | None = None,
+) -> int:
+    t0, junits, outcomes, rc_final = time.monotonic(), {}, [], 1
+    log_to = sys.stderr if out_format == "json" else sys.stdout
+    for line in (f"affected ladder for scope '{plan.level}'", *plan.notes):
+        print(f"verify: {line}", file=log_to, flush=True)
     try:
         with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
-            s_grp = [s for s in plan.steps if not s.lane]
-            t_grp = [s for s in plan.steps if s.lane]
-            for grp in (s_grp, t_grp):
-                if grp:
-                    outcomes.extend(_run_group(pool, root, grp, environment, junits))
-        ok_empty = {"pit", "tooling"}
-        failed = [
-            o
-            for o in outcomes
-            if o[1] != 0 and not (o[0].lane in ok_empty and o[1] == _PYTEST_NO_TESTS)
-        ]
-        escalate = bool(failed) and all(
-            o[0].lane == "fast" and o[1] == _PYTEST_NO_TESTS for o in failed
-        )
+            for has_lane in (False, True):
+                if grp := [s for s in plan.steps if bool(s.lane) is has_lane]:
+                    outcomes.extend(_run_group(pool, root, grp, env, junits, log_to))
+        escalate, failed = _needs_escalation(outcomes, junits, root)
         if failed and not escalate:
+            if failures_out is not None:
+                failures_out.extend(summarize_failure(o[0], o[1], o[2]) for o in failed)
             return 1
-        passed = {
-            o[0].lane for o in outcomes if o[0].lane in _EVIDENCE_LANES and o[1] == 0
-        }
-        if not escalate and (chk := [p for ln, p in junits.items() if ln in passed]):
-            try:
-                parse_junit(chk, root)
-            except (SystemExit, OSError, SyntaxError, ValueError):
-                escalate = True
         if escalate:
-            print("verify: escalating to task check", flush=True)
-            rc = subprocess.run(
-                ["task", "check"], cwd=root, env=environment, check=False
-            )
-            return rc.returncode
-        summ = ", ".join(
-            f"{o[0].label} {o[3]:.0f}s" for o in sorted(outcomes, key=lambda o: -o[3])
-        )
+            print("verify: escalating to task check", file=log_to, flush=True)
+            chk = AffectedStep("check", ["task", "check"])
+            rc_final, text = _run_cmd(chk.command, root, env, out_format == "json")
+            if rc_final != 0 and failures_out is not None:
+                failures_out.append(summarize_failure(chk, rc_final, text))
+            return rc_final
+        top = sorted(outcomes, key=lambda o: -o[3])
+        summ = ", ".join(f"{o[0].label} {o[3]:.0f}s" for o in top)
         dt = time.monotonic() - t0
-        print(f"verify: affected finished in {dt:.0f}s: {summ}", flush=True)
+        print(
+            f"verify: affected finished in {dt:.0f}s: {summ}", file=log_to, flush=True
+        )
+        rc_final = 0
         return 0
     finally:
         for p in junits.values():
             p.unlink(missing_ok=True)
+        rec = {
+            "event": event,
+            "rule": plan.level,
+            "outcome": "ok" if rc_final == 0 else "fail",
+        }
+        _log_telemetry(root, rec, t0, plan)
 
 
 def execute_commands(
-    commands: Sequence[Sequence[str]], root: Path, env: dict[str, str]
+    commands: Sequence[Sequence[str]],
+    root: Path,
+    env: dict[str, str],
+    *,
+    out_format: str = "text",
 ) -> VerificationResult:
-    logs: list[str] = []
+    logs, t0, cap = [], time.monotonic(), out_format == "json"
+    log_to = sys.stderr if cap else sys.stdout
     for cmd in commands:
-        print(f"$ {shlex.join(cmd)}", flush=True)
-        res = subprocess.run(list(cmd), cwd=root, check=False, env=env)
-        logs.append(f"$ {shlex.join(cmd)}\nexit code: {res.returncode}")
-        if res.returncode == _PYTEST_NO_TESTS and list(cmd[:2]) == ["task", "test"]:
-            print("$ task check", flush=True)
-            fb = subprocess.run(["task", "check"], cwd=root, check=False, env=env)
-            logs.append(f"$ task check\nexit code: {fb.returncode}")
-            if fb.returncode != 0:
-                return VerificationResult(False, "\n\n".join(logs)[-MAX_FEEDBACK:])
-        elif res.returncode != 0:
-            return VerificationResult(False, "\n\n".join(logs)[-MAX_FEEDBACK:])
-    return VerificationResult(True, "\n\n".join(logs)[-MAX_FEEDBACK:])
+        active = cmd
+        for _ in range(2):
+            label = shlex.join(active)
+            print(f"$ {label}", file=log_to, flush=True)
+            code, text = _run_cmd(active, root, env, cap)
+            logs.append(f"$ {label}\nexit code: {code}")
+            if not (code == _PYTEST_NO_TESTS and list(active[:2]) == ["task", "test"]):
+                break
+            active = ["task", "check"]
+        if code != 0:
+            fail = summarize_failure(AffectedStep(label, active), code, text)
+            msg = format_failure_summary(fail) if cap else "\n\n".join(logs)
+            dur = round(time.monotonic() - t0, 2)
+            return VerificationResult(False, msg[-MAX_FEEDBACK:], (fail,), "", dur)
+    dur = round(time.monotonic() - t0, 2)
+    return VerificationResult(True, "\n\n".join(logs)[-MAX_FEEDBACK:], (), "", dur)
 
 
 def run_verification(
-    root: Path, level: str, paths: Sequence[str]
+    root: Path,
+    level: str,
+    paths: Sequence[str],
+    *,
+    out_format: str = "text",
+    event: str = "verify",
 ) -> VerificationResult:
-    cmds = verification_commands(level, paths, root=root)
-    if not cmds:
-        return VerificationResult(True, f"{level}: no verification")
-    return execute_commands(cmds, root, sanitized_environment(root))
+    t0, ok = time.monotonic(), False
+    try:
+        if not (cmds := verification_commands(level, paths, root=root)):
+            ok = True
+            return VerificationResult(True, f"{level}: no verification", (), level)
+        env = sanitized_environment(root)
+        res = execute_commands(cmds, root, env, out_format=out_format)
+        ok = res.ok
+        return res._replace(scope=level)
+    finally:
+        outcome = "ok" if ok else "fail"
+        _log_telemetry(root, {"event": event, "rule": level, "outcome": outcome}, t0)
 
 
 def run_affected_verification(
-    root: Path, level: str, paths: Sequence[str]
+    root: Path,
+    level: str,
+    paths: Sequence[str],
+    *,
+    out_format: str = "text",
+    event: str = "check-changed",
 ) -> VerificationResult:
     if (plan := affected_plan(level, paths, root=root)) is None:
-        return run_verification(root, level, paths)
-    code = run_affected(root, plan, sanitized_environment(root))
+        return run_verification(root, level, paths, out_format=out_format, event=event)
+    fails, t0, env = [], time.monotonic(), sanitized_environment(root)
+    code = run_affected(
+        root, plan, env, out_format=out_format, event=event, failures_out=fails
+    )
+    err = "\n".join(format_failure_summary(f) for f in fails)
     msg = (
         "affected ladder passed"
         if code == 0
-        else f"Affected ladder ({level}) failed ({code})."
+        else (err or f"Affected ({level}) failed ({code}).")
     )
-    return VerificationResult(code == 0, msg)
+    dur = round(time.monotonic() - t0, 2)
+    return VerificationResult(
+        code == 0, msg, tuple(fails), level, dur, len(plan.selected), plan.total_tests
+    )
 
 
 def verification_decision(
@@ -395,33 +543,26 @@ def _push_pairs(
     root: Path, stdin_text: str, base_ref: str
 ) -> tuple[list[tuple[str, str]], bool]:
     pairs, saw_ref = [], False
-    for line in stdin_text.splitlines():
-        ps = line.split()
+    for ps in (ln.split() for ln in stdin_text.splitlines()):
         if len(ps) < _PRE_PUSH_REF_FIELDS:
             continue
-        saw_ref = True
-        ls, rs = ps[1], ps[3]
+        saw_ref, ls, rs = True, ps[1], ps[3]
         if ls == ZERO_SHA:
             continue
-        ok_r = (
+        has_r = (
             rs != ZERO_SHA
             and _git_run(root, "cat-file", "-e", f"{rs}^{{commit}}").returncode == 0
         )
-        if ok_r:
-            pairs.append((rs, ls))
-        else:
-            mb = _git_out(root, "merge-base", base_ref, ls)
-            pairs.append((mb[0] if mb else f"{ls}~1", ls))
+        mb = () if has_r else _git_out(root, "merge-base", base_ref, ls)
+        pairs.append((rs if has_r else (mb[0] if mb else f"{ls}~1"), ls))
     return pairs, saw_ref
 
 
 def _resolve_pre_push_pairs(
     root: Path, stdin_text: str, base_ref: str, head_sha: str
 ) -> tuple[list[tuple[str, str]], list[str], bool]:
-    from_ref, to_ref, local_br = (
-        os.environ.get(k, "").strip()
-        for k in ("PRE_COMMIT_FROM_REF", "PRE_COMMIT_TO_REF", "PRE_COMMIT_LOCAL_BRANCH")
-    )
+    ks = ("PRE_COMMIT_FROM_REF", "PRE_COMMIT_TO_REF", "PRE_COMMIT_LOCAL_BRANCH")
+    from_ref, to_ref, local_br = (os.environ.get(k, "").strip() for k in ks)
     if from_ref or to_ref or local_br:
         if to_ref == ZERO_SHA:
             return [], [], True
@@ -499,32 +640,54 @@ def _run_pre_push(root: Path, stdin_text: str, base_ref: str) -> int:
 
 
 def verify_paths(
-    root: Path, paths: list[str], *, full: bool = False, dry_run: bool = False
+    root: Path,
+    paths: list[str],
+    *,
+    full: bool = False,
+    dry_run: bool = False,
+    out_format: str = "text",
 ) -> int:
     if not paths:
-        print("pre-push: no changed paths; skipping.")
-        return 0
-    level = pm.classify_diff(paths, root=root)
-    plan = None if full else affected_plan(level, paths, root=root)
-    if dry_run:
-        if plan:
-            lines = [f"  {s.label}: {' '.join(s.command)}" for s in plan.steps]
-        else:
-            lines = [
-                f"  {' '.join(c)}"
-                for c in verification_commands(level, paths, root=root)
-            ]
-        kind = "affected" if plan else "full"
-        print(
-            "\n".join(
-                [f"pre-push dry-run ({level}, {kind}): {len(lines)} step(s)", *lines]
-            )
+        res = VerificationResult(True, "", (), "none")
+        _emit_res(
+            out_format, "verify-push", res, "pre-push: no changed paths; skipping."
         )
         return 0
-    res = (run_verification if full else run_affected_verification)(root, level, paths)
-    if not res.ok:
-        print(res.summary, file=sys.stderr)
+    level = pm.classify_diff(paths, root=root)
+    if dry_run:
+        plan = None if full else affected_plan(level, paths, root=root)
+        cmds = (
+            [(s.label, s.command) for s in plan.steps]
+            if plan
+            else [("", c) for c in verification_commands(level, paths, root=root)]
+        )
+        mode = "affected" if plan else "full"
+        steps = [{"label": lb, "command": list(c)} for lb, c in cmds]
+        head: dict[str, Any] = {"ok": True, "event": "verify-push", "dry_run": True}
+        payload = head | {"scope": level, "mode": mode, "steps": steps, "failures": []}
+        lines = [f"  {f'{lb}: ' if lb else ''}{' '.join(c)}" for lb, c in cmds]
+        hdr = f"pre-push dry-run ({level}, {mode}): {len(lines)} step(s)"
+        _emit(out_format, payload, "\n".join([hdr, *lines]))
+        return 0
+    fn = run_verification if full else run_affected_verification
+    res = fn(root, level, paths, out_format=out_format, event="verify-push")
+    msg = "" if res.ok else res.summary
+    _emit_res(out_format, "verify-push", res, msg, stderr=not res.ok)
     return int(not res.ok)
+
+
+def _main_push(root: Path, args: argparse.Namespace) -> int:
+    if os.environ.get("DITTO_SKIP_PRE_PUSH") == "1":
+        payload = {"ok": True, "event": args.event, "skipped": True, "failures": []}
+        _emit(args.format, payload, "pre-push: skipped via DITTO_SKIP_PRE_PUSH=1", True)
+        return 0
+    base = args.base or default_base_ref(root)
+    if args.event == "pre-push":
+        return _run_pre_push(root, "" if sys.stdin.isatty() else sys.stdin.read(), base)
+    paths = sorted(set(branch_changed_paths(root, base)) | set(pm.changed_paths(root)))
+    return verify_paths(
+        root, paths, full=args.full, dry_run=args.dry_run, out_format=args.format
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -534,29 +697,41 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--base", default=None)
     p.add_argument("--full", action="store_true")
     p.add_argument("--dry-run", action="store_true")
-    a = p.parse_args(argv)
+    p.add_argument("--format", choices=("text", "json"), default="text")
+    args = p.parse_args(argv)
     try:
         root = pm.git_root(Path.cwd())
-        if a.event in {"pre-push", "verify-push"}:
-            if os.environ.get("DITTO_SKIP_PRE_PUSH") == "1":
-                print("pre-push: skipped via DITTO_SKIP_PRE_PUSH=1", file=sys.stderr)
-                return 0
-            base = a.base or default_base_ref(root)
-            if a.event == "pre-push":
-                stdin_t = sys.stdin.read() if not sys.stdin.isatty() else ""
-                return _run_pre_push(root, stdin_t, base)
-            all_p = set(branch_changed_paths(root, base)) | set(pm.changed_paths(root))
-            return verify_paths(root, sorted(all_p), full=a.full, dry_run=a.dry_run)
+        if args.event in {"pre-push", "verify-push"}:
+            return _main_push(root, args)
         paths = pm.changed_paths(root)
-        fn = run_verification if a.full else run_affected_verification
-        resp = verification_decision(root, paths, verifier=fn)
-        if resp.get("decision") == "block":
-            print(resp["reason"])
-            return 1
-        print("Changed-scope verification passed." if paths else "No pending changes.")
-        return 0
+        target_fn = run_verification if args.full else run_affected_verification
+        inner = partial(target_fn, out_format=args.format, event="check-changed")
+        captured: list[VerificationResult] = []
+
+        def _capture(r: Path, lv: str, ps: Sequence[str]) -> VerificationResult:
+            captured.append(res := inner(r, lv, ps))
+            return res
+
+        _capture.__name__ = target_fn.__name__
+        resp = verification_decision(root, paths, verifier=_capture)
+        blocked = resp.get("decision") == "block"
+        if blocked:
+            msg = resp["reason"]
+            fail = summarize_failure(AffectedStep("check-changed", []), 1, msg)
+            fallback = VerificationResult(False, msg, (fail,))
+        else:
+            msg = (
+                "Changed-scope verification passed." if paths else "No pending changes."
+            )
+            fallback = VerificationResult(True, "", (), "none")
+        res = captured[-1] if captured else fallback
+        _emit_res(args.format, "check-changed", res, msg, reason=msg if blocked else "")
+        return int(blocked)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as err:
-        print(f"Harness verification failed closed: {err}"[-MAX_FEEDBACK:])
+        msg = f"Harness verification failed closed: {err}"[-MAX_FEEDBACK:]
+        fail = summarize_failure(AffectedStep(args.event, []), 1, str(err))
+        err_doc = {"ok": False, "event": args.event, "error": msg, "failures": [fail]}
+        _emit(args.format, err_doc, msg)
         return 1
 
 

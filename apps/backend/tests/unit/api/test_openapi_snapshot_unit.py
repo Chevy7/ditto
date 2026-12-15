@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
-from types import ModuleType
 from typing import Any, cast
 
 import httpx
@@ -14,23 +12,11 @@ from ditto_apps.openapi_contract import (
     iter_api_routes,
 )
 from fastapi import FastAPI
+from tooling.contracts import export_openapi as exporter
 
 _REPO_ROOT = Path(__file__).resolve().parents[5]
 _SNAPSHOT_PATH = _REPO_ROOT / "contracts/openapi/v1.json"
 _DEBUG_PATH = "/api/v1/logs/test"
-
-
-def _load_exporter() -> ModuleType:
-    exporter_path = _REPO_ROOT / "tooling/contracts/export_openapi.py"
-    spec = importlib.util.spec_from_file_location("ditto_export_openapi", exporter_path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-exporter = _load_exporter()
 
 
 def _operation_signatures(app: FastAPI) -> set[tuple[str, str, str]]:

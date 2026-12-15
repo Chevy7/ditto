@@ -30,26 +30,32 @@ def _write_skill(d: Path, name: str, *, desc: str, lines: int = 3) -> None:
 
 def _copy_fixture(root: Path) -> None:
     rel_s = (
-        "AGENTS.md pyproject.toml pnpm-workspace.yaml package.json "
-        "apps/web/package.json .codex/hooks.json .zcode/config.json "
-        "apps/backend/AGENTS.md apps/web/AGENTS.md contracts/AGENTS.md"
+        "pyproject.toml pnpm-workspace.yaml package.json "
+        "apps/web/package.json .codex/hooks.json .zcode/config.json"
     )
-    files = [
-        *rel_s.split(),
-        *(
-            p.relative_to(ROOT).as_posix()
-            for p in (ROOT / "packages").glob("*/AGENTS.md")
-        ),
-    ]
-    for rel in files:
-        t = root / rel
-        t.parent.mkdir(parents=True, exist_ok=True)
+    for rel in rel_s.split():
+        (t := root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / rel, t)
+    guides = (
+        "AGENTS.md",
+        *(f"{d}/AGENTS.md" for d in vm._LOCAL_GUIDE_DIRS),
+        *(f"packages/{c}/AGENTS.md" for c in vm.EXPECTED_CAPABILITIES),
+    )
+    for rel in guides:
+        (t := root / rel).parent.mkdir(parents=True, exist_ok=True)
+        t.write_text("# Guide\n\n## Section\n", "utf-8")
     (root / ".knowledge-policy.toml").write_text(
         'schema_version = 1\nmachine_inputs = ["AGENTS.md"]\n', "utf-8"
     )
-    for rel in ("tooling/agent_harness", ".agents/skills"):
-        shutil.copytree(ROOT / rel, root / rel)
+    shutil.copytree(ROOT / "tooling/agent_harness", root / "tooling/agent_harness")
+    _write_skill(sk := root / ".agents/skills", "ditto-pit-safety", desc="PIT checks.")
+    reg = 'schema_version = 1\n[[skills]]\nname = "ditto-pit-safety"\nowner = "backend"'
+    (sk / "registry.toml").write_text(f"{reg}\n", "utf-8")
+    exact, prefixes = vm.policy_liveness_targets()
+    for p in (*exact, *(f"{pr}stub.py" for pr in prefixes)):
+        if not (fp := root / p).exists():
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text("# stub\n", "utf-8")
 
 
 def test_skill_compliance_and_registry_source_of_truth(tmp_path: Path) -> None:
@@ -68,27 +74,22 @@ def test_skill_compliance_and_registry_source_of_truth(tmp_path: Path) -> None:
     assert any("description" in m for m in _chk("desc", "ok-skill", desc="x" * 1025))
     assert any("500 lines" in m for m in _chk("body", "ok-body", lines=510))
 
-    reg = vm.load_skill_registry(ROOT / ".agents/skills/registry.toml")
-    assert set(reg) == {
-        p.parent.name for p in (ROOT / ".agents/skills").glob("*/SKILL.md")
+    skills_dir = ROOT / ".agents/skills"
+    reg = vm.load_skill_registry(skills_dir / "registry.toml")
+    assert set(reg) == {p.parent.name for p in skills_dir.glob("*/SKILL.md")}
+    assert reg == {
+        "ditto-pit-safety": "backend",
+        "ditto-contract-pipeline": "cross-stack",
+        "ditto-data-lake-v2": "backend",
     }
-    assert reg["ditto-pit-safety"] == "backend"
-    assert (
-        vm.parse_frontmatter(ROOT / ".agents/skills/ditto-pit-safety/SKILL.md")["name"]
-        == "ditto-pit-safety"
-    )
+    pit_fm = vm.parse_frontmatter(skills_dir / "ditto-pit-safety/SKILL.md")
+    assert pit_fm["name"] == "ditto-pit-safety"
 
 
 def test_repo_validate_cli_host_hooks_and_legacy_checks(tmp_path: Path) -> None:
     assert vm.validate() == []
-    r = subprocess.run(
-        ["git", "check-ignore", "--no-index", "package.json"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert r.returncode == 1
+    chk_cmd = ["git", "check-ignore", "--no-index", "package.json"]
+    assert subprocess.run(chk_cmd, cwd=ROOT, check=False).returncode == 1
 
     fx = tmp_path / "fx"
     _copy_fixture(fx)
@@ -96,15 +97,17 @@ def test_repo_validate_cli_host_hooks_and_legacy_checks(tmp_path: Path) -> None:
     (fx / "docs/research/history.md").write_text(
         "Historical super" + "powers: note.\n", "utf-8"
     )
+    v_cmd = [sys.executable, str(fx / "tooling/agent_harness/validate.py")]
 
     def run_v() -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(fx / "tooling/agent_harness/validate.py")],
-            cwd=fx,
-            capture_output=True,
-            text=True,
-            check=False,
+            v_cmd, cwd=fx, capture_output=True, text=True, check=False
         )
+
+    def assert_fails(expected: str) -> None:
+        r = run_v()
+        assert r.returncode != 0
+        assert expected in r.stdout
 
     res = run_v()
     assert res.returncode == 0, res.stdout + res.stderr
@@ -112,9 +115,7 @@ def test_repo_validate_cli_host_hooks_and_legacy_checks(tmp_path: Path) -> None:
     ag = fx / "AGENTS.md"
     orig_ag = ag.read_text("utf-8")
     ag.write_text(orig_ag + "\nUse super" + "powers:run\n", "utf-8")
-    bad = run_v()
-    assert bad.returncode != 0
-    assert "legacy workflow dependency in AGENTS.md" in bad.stdout
+    assert_fails("legacy workflow dependency in AGENTS.md")
     ag.write_text(orig_ag, "utf-8")
 
     nested = fx / "packages/kernel/pyproject.toml"
@@ -124,11 +125,7 @@ def test_repo_validate_cli_host_hooks_and_legacy_checks(tmp_path: Path) -> None:
     pyp_f = fx / "pyproject.toml"
     orig_pyp = pyp_f.read_text("utf-8")
     pyp_f.write_text(orig_pyp.replace('version = "', 'version = "9.', 1), "utf-8")
-    ver_r = run_v()
-    assert (ver_r.returncode != 0, "versions must match" in ver_r.stdout) == (
-        True,
-        True,
-    )
+    assert_fails("versions must match")
     pyp_f.write_text(orig_pyp, "utf-8")
 
     for rel in (".codex/hooks.json", ".zcode/config.json"):
@@ -140,6 +137,23 @@ def test_repo_validate_cli_host_hooks_and_legacy_checks(tmp_path: Path) -> None:
         cp.write_text(json.dumps(doc), "utf-8")
         assert run_v().returncode != 0
         cp.write_text(orig, "utf-8")
+
+    for suffix, expected in (
+        ("\nSee [dead](docs/missing-file.md)\n", "broken doc link in AGENTS.md"),
+        ("\nSee [`dead.py`](docs/missing-file.md)\n", "broken doc link in AGENTS.md"),
+        ("\nSee [bad](AGENTS.md#no-such-heading)\n", "broken doc anchor in AGENTS.md"),
+        (
+            "\nSee [`bad`](AGENTS.md#no-such-heading)\n",
+            "broken doc anchor in AGENTS.md",
+        ),
+    ):
+        ag.write_text(orig_ag + suffix, "utf-8")
+        assert_fails(expected)
+    ag.write_text(orig_ag + "\nExample: `[ignored](docs/missing-file.md)`\n", "utf-8")
+    assert run_v().returncode == 0
+    ag.write_text(orig_ag, "utf-8")
+    (fx / ".redocly.yaml").unlink()
+    assert_fails("dead policy exact path: .redocly.yaml")
 
 
 def test_validate_host_and_git_legacy_helpers(tmp_path: Path) -> None:
@@ -154,16 +168,10 @@ def test_validate_host_and_git_legacy_helpers(tmp_path: Path) -> None:
         vm._validate_hosts(z_err)
     assert any("enabled" in e for e in z_err)
 
+    bad_h = {"type": "command", "command": "echo interactive.py", "timeout": 0}
     inert: dict[object, object] = {
         "PreToolUse": [],
-        "PostToolUse": [
-            {
-                "matcher": "Edit",
-                "hooks": [
-                    {"type": "command", "command": "echo interactive.py", "timeout": 0}
-                ],
-            }
-        ],
+        "PostToolUse": [{"matcher": "Edit", "hooks": [bad_h]}],
         "Stop": [],
     }
     i_err: list[str] = []
@@ -210,6 +218,28 @@ def test_pnpm_only_package_manager_policy(tmp_path: Path) -> None:
     assert forbidden_package_manager_paths(gr) == ()
 
 
+def _check_py39_node(rel: str, n: ast.AST, guarded: set[int]) -> None:
+    loc = f"{rel}:{getattr(n, 'lineno', 0)}"
+    if isinstance(n, ast.Call):
+        fn = (
+            n.func.id if isinstance(n.func, ast.Name) else getattr(n.func, "attr", None)
+        )
+        if fn in {"isinstance", "issubclass"} and len(n.args) >= 2:
+            assert not any(
+                isinstance(c, ast.BinOp) and isinstance(c.op, ast.BitOr)
+                for c in ast.walk(n.args[1])
+            ), loc
+        if fn == "zip":
+            assert not any(kw.arg == "strict" for kw in n.keywords), loc
+    elif isinstance(n, (ast.Import, ast.ImportFrom)) and id(n) not in guarded:
+        if isinstance(n, ast.Import):
+            assert all(a.name != "tomllib" for a in n.names), loc
+        else:
+            assert n.module != "tomllib", loc
+            is_utc = n.module == "datetime" and any(a.name == "UTC" for a in n.names)
+            assert not is_utc, loc
+
+
 def test_interactive_hook_modules_stay_python39_stdlib_compatible() -> None:
     mods = tuple(
         f"tooling/agent_harness/{n}.py" for n in ("interactive", "policy", "lease")
@@ -219,55 +249,30 @@ def test_interactive_hook_modules_stay_python39_stdlib_compatible() -> None:
         tree = ast.parse(
             (ROOT / rel).read_text("utf-8"), filename=rel, feature_version=(3, 9)
         )
-        assert any(
+        has_future = any(
             isinstance(n, ast.ImportFrom)
             and n.module == "__future__"
             and any(a.name == "annotations" for a in n.names)
             for n in tree.body
-        ), rel
-        guarded = {
-            id(st)
-            for n in ast.walk(tree)
-            if isinstance(n, ast.Try)
-            and any(
+        )
+        assert has_future, rel
+        guarded: set[int] = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Try) and any(
                 h.type is None
                 or any(
                     isinstance(c, ast.Name) and c.id in exc_names
                     for c in ast.walk(h.type)
                 )
                 for h in n.handlers
-            )
-            for st in n.body
-            if isinstance(st, (ast.Import, ast.ImportFrom))
-        }
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Call):
-                fn = (
-                    n.func.id
-                    if isinstance(n.func, ast.Name)
-                    else getattr(n.func, "attr", None)
+            ):
+                guarded.update(
+                    id(st)
+                    for st in n.body
+                    if isinstance(st, (ast.Import, ast.ImportFrom))
                 )
-                if fn in {"isinstance", "issubclass"} and len(n.args) >= 2:
-                    has_or = any(
-                        isinstance(c, ast.BinOp) and isinstance(c.op, ast.BitOr)
-                        for c in ast.walk(n.args[1])
-                    )
-                    assert not has_or, f"{rel}:{n.lineno}"
-                if fn == "zip":
-                    assert not any(kw.arg == "strict" for kw in n.keywords), (
-                        f"{rel}:{n.lineno}"
-                    )
-            elif isinstance(n, (ast.Import, ast.ImportFrom)) and id(n) not in guarded:
-                if isinstance(n, ast.Import):
-                    assert all(a.name != "tomllib" for a in n.names), (
-                        f"{rel}:{n.lineno}"
-                    )
-                else:
-                    assert n.module != "tomllib", f"{rel}:{n.lineno}"
-                    is_utc = n.module == "datetime" and any(
-                        a.name == "UTC" for a in n.names
-                    )
-                    assert not is_utc, f"{rel}:{n.lineno}"
+        for n in ast.walk(tree):
+            _check_py39_node(rel, n, guarded)
 
     sys_py = Path("/usr/bin/python3")
     if not sys_py.is_file():

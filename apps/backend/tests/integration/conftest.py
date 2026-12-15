@@ -72,9 +72,8 @@ def configure_observability_for_testing() -> Generator[None]:
 
     参考: https://github.com/pallets/click/issues/2156
     """
-    from ditto_apps.registry.infra.observability import register_app_metric_definitions
-    from ditto_platform.foundation import (
-        Environment,
+    from ditto_platform.foundation.config.environment import Environment
+    from ditto_platform.foundation.observability import (
         ObservabilityConfig,
         init,
         reset_for_testing,
@@ -82,7 +81,6 @@ def configure_observability_for_testing() -> Generator[None]:
 
     reset_for_testing()
     try:
-        register_app_metric_definitions()
         config = ObservabilityConfig(
             environment=Environment.TESTING,
             pytest_running=True,  # 关键：跳过 stdout handler 配置

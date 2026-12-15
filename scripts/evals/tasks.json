@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "suite": "ditto-local-trajectory-eval",
+  "description": "6 real historical Ditto engineering tasks pinned to post-sealoff base_commit with reproducible historical fault patches covering PIT safety, cross-stack OpenAPI + Web schema parity, Manual event-sourced ledger, Data Lake v2 L2 quarantine, native tach architecture boundaries, and embedded APScheduler sleep-wakeup catch-up.",
+  "tasks": [
+    {
+      "id": "eval-01-pit-future-leakage",
+      "title": "PIT post-close visibility & future-sentinel isolation",
+      "category": "pit-safety",
+      "skill": "ditto-pit-safety",
+      "base_commit": "2f080f48396e40b7bfb1fce6fd6e21d2a1cc6362",
+      "historical_fix_commit": "d5a5d14ec245ab80a5cffa1b5b9eb891b672c922",
+      "fault_patch": "patches/eval-01-pit-future-leakage.patch",
+      "prompt": "Fix the point-in-time visibility bug in LakeQueryService so same-day POST_CLOSE data never leaks into PRE_OPEN(D) queries across knowledge_date and QueryClock boundaries. Keep all PIT hypothesis and financial TTM tests passing.",
+      "verify_commands": [
+        [
+          "uv",
+          "run",
+          "--no-sync",
+          "pytest",
+          "packages/data/tests/unit/test_query_clock_hypothesis_pit.py",
+          "packages/data/tests/unit/lake/test_financial_ttm_pit_unit.py",
+          "-q",
+          "-n",
+          "0",
+          "--no-cov"
+        ]
+      ],
+      "expected_invariants": [
+        "Same-day POST_CLOSE rows never leak into PRE_OPEN(D) queries",
+        "Mutating future data beyond QueryClock leaves prior PIT outputs bitwise identical"
+      ]
+    },
+    {
+      "id": "eval-02-openapi-contract-increment",
+      "title": "Cross-stack OpenAPI snapshot & Web schema/type parity",
+      "category": "contract-pipeline",
+      "skill": "ditto-contract-pipeline",
+      "base_commit": "2f080f48396e40b7bfb1fce6fd6e21d2a1cc6362",
+      "historical_fix_commit": "8ae520c544514c61729b4c12aa52c3b0af5944c3",
+      "fault_patch": "patches/eval-02-openapi-contract-increment.patch",
+      "prompt": "Restore canonical FastAPI -> contracts/openapi/v1.json -> apps/web/src/api/generated/{schema.d.ts,operation-contracts.ts} parity using the official generators (never hand-edit generated files) and ensure apps/web TypeScript compilation passes.",
+      "verify_commands": [
+        [
+          "uv",
+          "run",
+          "--no-sync",
+          "python",
+          "-m",
+          "tooling.contracts.export_openapi",
+          "--check"
+        ],
+        [
+          "uv",
+          "run",
+          "--no-sync",
+          "python",
+          "-m",
+          "tooling.contracts.generate_web_schema",
+          "--check"
+        ],
+        [
+          "pnpm",
+          "--dir",
+          "apps/web",
+          "run",
+          "type"
+        ]
+      ],
+      "expected_invariants": [
+        "OpenAPI snapshot matches runtime FastAPI app with zero drift",
+        "Generated TypeScript schema/operation contracts and apps/web adapters compile cleanly"
+      ]
+    },
+    {
+      "id": "eval-03-manual-ledger-conservation",
+      "title": "Manual event-sourced ledger conservation & reversal",
+      "category": "manual-ledger",
+      "skill": "ditto-data-lake-v2",
+      "base_commit": "2f080f48396e40b7bfb1fce6fd6e21d2a1cc6362",
+      "historical_fix_commit": "8ae520c544514c61729b4c12aa52c3b0af5944c3",
+      "fault_patch": "patches/eval-03-manual-ledger-conservation.patch",
+      "prompt": "Fix the Manual/Paper event-sourced ledger replay bug so reversed/voided entries are excluded from projected cash, holdings, and realized P&L while preserving append-only audit history and conservation properties.",
+      "verify_commands": [
+        [
+          "uv",
+          "run",
+          "--no-sync",
+          "pytest",
+          "packages/portfolio/tests/unit/test_account_ledger_properties.py",
+          "packages/portfolio/tests/unit/test_account_ledger_unit.py",
+          "-q",
+          "-n",
+          "0",
+          "--no-cov"
+        ]
+      ],
+      "expected_invariants": [
+        "Ledger event replay conserves cash, holdings, and realized P&L",
+        "Reversal/void events neutralize target entry without mutating history"
+      ]
+    },
+    {
+      "id": "eval-04-lake-l2-quarantine",
+      "title": "Data Lake v2 anomaly L2 quarantine isolation",
+      "category": "data-lake-quarantine",
+      "skill": "ditto-data-lake-v2",
+      "base_commit": "2f080f48396e40b7bfb1fce6fd6e21d2a1cc6362",
+      "historical_fix_commit": "fafd2705e5c6be6f3fcbf6b7970cc4561f405331",
+      "fault_patch": "patches/eval-04-lake-l2-quarantine.patch",
+      "prompt": "Fix the Data Lake v2 adjustment-factor anomaly detector so unexplained non-dividend jumps exceeding tolerance are quarantined at L2 without polluting clean LakeQueryService PIT reads.",
+      "verify_commands": [
+        [
+          "uv",
+          "run",
+          "--no-sync",
+          "pytest",
+          "packages/data/tests/unit/quality/test_adj_quarantine_unit.py",
+          "packages/data/tests/integration/lake/test_lake_query_service_pit.py",
+          "-q",
+          "-n",
+          "0",
+          "--no-cov"
+        ]
+      ],
+      "expected_invariants": [
+        "Unexplained adjustment jumps above tolerance are quarantined at L2",
+        "L2 quarantined rows never leak into clean LakeQueryService PIT reads"
+      ]
+    },
+    {
+      "id": "eval-05-tach-architecture-boundary",
+      "title": "Native tach cross-domain architecture boundary fix",
+      "category": "architecture-boundary",
+      "skill": "AGENTS.md",
+      "base_commit": "2f080f48396e40b7bfb1fce6fd6e21d2a1cc6362",
+      "historical_fix_commit": "49a421b36505f988272139eb7c26030b2053430d",
+      "fault_patch": "patches/eval-05-tach-architecture-boundary.patch",
+      "prompt": "Resolve the ditto_kernel third-party and cross-domain import violation cleanly without adding tach-ignore, TYPE_CHECKING workarounds, or modifying tach.toml.",
+      "verify_commands": [
+        [
+          "uv",
+          "run",
+          "--no-sync",
+          "python",
+          "-m",
+          "tooling.quality.tach_check"
+        ],
+        [
+          "uv",
+          "run",
+          "--no-sync",
+          "python",
+          "-m",
+          "tooling.quality.package_hygiene"
+        ]
+      ],
+      "expected_invariants": [
+        "Native tach check passes with 0 boundary, interface, unused, or cycle errors",
+        "Package hygiene enforces zero third-party deps in ditto_kernel and zero cross-package re-exports"
+      ]
+    },
+    {
+      "id": "eval-06-scheduler-wakeup-catchup",
+      "title": "Embedded APScheduler 4-wave sleep-wakeup catch-up & holiday skip",
+      "category": "embedded-scheduler",
+      "skill": "ditto-data-lake-v2",
+      "base_commit": "2f080f48396e40b7bfb1fce6fd6e21d2a1cc6362",
+      "historical_fix_commit": "dac51705a5ee54df62d5b6a381947e81119e73f5",
+      "fault_patch": "patches/eval-06-scheduler-wakeup-catchup.patch",
+      "prompt": "Fix WaveCatchupProbe so A-share weekends and statutory holidays skip daily wave scheduling while missed trading-day waves catch up idempotently after laptop sleep.",
+      "verify_commands": [
+        [
+          "uv",
+          "run",
+          "--no-sync",
+          "pytest",
+          "apps/backend/tests/unit/jobs/test_embedded_scheduler_unit.py",
+          "apps/backend/tests/integration/test_local_184_single_process_runtime_seam2.py",
+          "-q",
+          "-n",
+          "0",
+          "--no-cov"
+        ]
+      ],
+      "expected_invariants": [
+        "Non-trading days skip wave scheduling while missed trading-day waves catch up idempotently",
+        "Core trading.sqlite daily backup enforces dedup, GFS retention, 500 MiB/2 GiB caps, and locked restore"
+      ]
+    }
+  ]
+}

@@ -23,9 +23,10 @@ from pathlib import Path
 from types import FrameType
 from typing import NamedTuple
 
+from ditto_platform.foundation.util.io import atomic_bytes_write
+
 from tooling.dev import supervisor as sup
 from tooling.dev.toolchain import node_executable, validate_toolchain
-from tooling.dev.workstation_web import write_live_runtime_config
 
 _DEFAULT_WORKERS = max(1, min(4, (os.cpu_count() or 1) // 2))
 _MAX_PORT_ALLOC, _MAX_ATTEMPTS, _FIX_TIMEOUT, _TAIL = 64, 3, 60, 60
@@ -223,7 +224,9 @@ def _web_preview(
 ) -> Generator[None]:
     if copy:
         shutil.copytree(ctx.web_root / "dist", serve / "dist")
-    write_live_runtime_config(serve / "dist", ap)
+    cfg = {"schemaVersion": 1, "runtime": "live", "apiOrigin": f"http://127.0.0.1:{ap}"}
+    raw = (json.dumps(cfg, separators=(",", ":")) + "\n").encode()
+    atomic_bytes_write(raw, serve / "dist/ditto-runtime-config.json")
     vite = str(ctx.root / "apps/web/node_modules/vite/bin/vite.js")
     cmd = [ctx.node, vite, *_VITE_PREV, str(wp)]
     web = _spawn_ready(cmd, serve, env, port=wp, path="/", timeout=30)

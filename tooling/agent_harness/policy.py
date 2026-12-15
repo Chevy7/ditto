@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import fcntl
+import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -34,18 +37,19 @@ _WEB_SKIP = frozenset({"apps/web/src/routeTree.gen.ts", "apps/web/src/types/api.
 _WEB_SKIP_PREF = tuple(
     f"apps/web/{p}" for p in ("src/api/generated/", "dist/", "node_modules/")
 )
-_PY_MUT = {
-    "pixi": frozenset({"add", "install", "lock", "remove", "run", "update", "upgrade"}),
-    "poetry": frozenset({"add", "remove", "install", "update"}),
-    "conda": frozenset({"install", "create", "remove", "update"}),
-    "mamba": frozenset({"install", "create", "remove", "update"}),
-}
-_JS_MUT_S = "add,ci,dlx,exec,install,remove,rm,uninstall,update,upgrade"
-_JS_MUT = frozenset(_JS_MUT_S.split(","))
 
 
 def _csv(text: str, pref: str = "", sfx: str = "") -> tuple[str, ...]:
     return tuple(f"{pref}{item}{sfx}" for item in text.split(","))
+
+
+_PY_MUT = {
+    "pixi": frozenset(_csv("add,install,lock,remove,run,update,upgrade")),
+    "poetry": frozenset(_csv("add,remove,install,update")),
+    "conda": frozenset(_csv("install,create,remove,update")),
+    "mamba": frozenset(_csv("install,create,remove,update")),
+}
+_JS_MUT = frozenset(_csv("add,ci,dlx,exec,install,remove,rm,uninstall,update,upgrade"))
 
 
 _D_APP = "packages/application/src/ditto_application/"
@@ -447,24 +451,20 @@ def extract_python_paths(payload: dict[str, Any], root: Path) -> list[Path]:
 
 
 def is_web_format_target(p: str) -> bool:
-    return (
-        p.startswith("apps/web/")
-        and Path(p).suffix in _WEB_EXTS
-        and p not in _WEB_SKIP
-        and not p.startswith(_WEB_SKIP_PREF)
-    )
+    ok = p.startswith("apps/web/") and Path(p).suffix in _WEB_EXTS
+    return ok and p not in _WEB_SKIP and not p.startswith(_WEB_SKIP_PREF)
 
 
 def extract_web_format_paths(payload: dict[str, Any], root: Path) -> list[Path]:
-    res: list[Path] = []
+    out: list[Path] = []
     for p in extract_edited_paths(payload, root):
         if is_web_format_target(p):
-            res.append(root / p)
+            out.append(root / p)
         elif (
             Path(p).is_absolute() and Path(p).suffix in _WEB_EXTS and "/apps/web/" in p
         ):
-            res.append(Path(p))
-    return res
+            out.append(Path(p))
+    return out
 
 
 def group_targets(paths: Sequence[str], root: Path) -> dict[Path, list[str]]:
@@ -622,9 +622,62 @@ def is_forbidden_package_manager_path(path: str) -> bool:
     )
 
 
+def policy_liveness_targets() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return (exact_files, prefixes) referenced by high-risk/root/contract policy."""
+    ex = tuple(sorted(_ROOT_GATE_PATHS | _HR_EXACT | CONTRACT_PROVIDER_PATHS))
+    return ex, tuple(sorted((*_HR_PREFIXES, *_CONTRACT_PREFIXES)))
+
+
 def forbidden_package_manager_paths(root: Path) -> tuple[str, ...]:
-    return tuple(
-        sorted(
-            p for p in repository_paths(root) if is_forbidden_package_manager_path(p)
-        )
+    ps = repository_paths(root)
+    return tuple(sorted(p for p in ps if is_forbidden_package_manager_path(p)))
+
+
+TELEMETRY_REL = ".cache/ditto-agent-harness/telemetry.jsonl"
+_TEL_K = frozenset(
+    _csv(
+        "duration_ms,event,host,outcome,rule,"
+        "selected_count,selection_ratio,source,total_tests"
     )
+)
+
+
+def _compact_lines(lines: list[str], max_lines: int, max_bytes: int) -> list[str]:
+    limit = max(1, max_lines // 2) if max_lines > 0 else len(lines)
+    kept, used = [], 0
+    for raw in reversed(lines):
+        size = len(raw.encode("utf-8")) + 1
+        if kept and (len(kept) >= limit or used + size > max_bytes):
+            break
+        if size > max_bytes:
+            continue
+        kept.append(raw)
+        used += size
+    kept.reverse()
+    return kept
+
+
+def record_telemetry(
+    root: Path, entry: dict[str, Any], *, max_lines: int = 400, max_bytes: int = 131_072
+) -> None:
+    """Append one sanitized local-only telemetry event with locked compaction."""
+    if os.environ.get("DITTO_HARNESS_TELEMETRY") == "0":
+        return
+    record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    record.update({k: entry[k] for k in sorted(_TEL_K) if entry.get(k) is not None})
+    path = root / TELEMETRY_REL
+    try:
+        line = json.dumps(record, ensure_ascii=False, default=str) + "\n"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.with_suffix(".lock").open("a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(line)
+            lines = path.read_text("utf-8", errors="ignore").splitlines()
+            if path.stat().st_size > max_bytes or (0 < max_lines < len(lines)):
+                kept = _compact_lines(lines, max_lines, max_bytes)
+                tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+                tmp.write_text(("\n".join(kept) + "\n") if kept else "", "utf-8")
+                tmp.replace(path)
+    except (OSError, ValueError, TypeError):
+        return

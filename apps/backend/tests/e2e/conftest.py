@@ -38,7 +38,7 @@ def register_e2e_metrics() -> Generator[None]:
     session-scoped registration can disappear before a later E2E source call.
     """
     from ditto_data.observability import register_metrics
-    from ditto_platform.foundation import reset_for_testing
+    from ditto_platform.foundation.observability.testing import reset_for_testing
 
     reset_for_testing()
     try:

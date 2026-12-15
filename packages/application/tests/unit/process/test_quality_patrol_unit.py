@@ -9,6 +9,34 @@ from ditto_application.processes.quality.types import L3CheckResult
 from ditto_data.quality.quality_types import DQIssue, DQLevel, DQResult, DQSeverity
 
 
+@pytest.fixture
+def mock_statistical_engine() -> MagicMock:
+    """Mock QualityEngine configured for statistical checks."""
+    engine = MagicMock()
+    engine.check_statistical.return_value = DQResult(
+        dataset="stock_daily",
+        passed=True,
+        issues=[],
+    )
+    return engine
+
+
+@pytest.fixture
+def mock_market_service() -> MagicMock:
+    """Mock MarketService."""
+    service = MagicMock()
+    service.find_bars.return_value = pl.DataFrame()
+    return service
+
+
+@pytest.fixture
+def mock_metadata_service() -> MagicMock:
+    """Mock MetadataService."""
+    service = MagicMock()
+    service.calendar.list_calendar_range.return_value = pl.DataFrame()
+    return service
+
+
 @pytest.mark.unit
 class TestQualityPatrolServiceContract:
     """QualityPatrolService 返回契约测试."""

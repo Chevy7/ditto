@@ -1,13 +1,13 @@
 # local-186 · Batch 5：AI Agent 极速闭环（`conftest`/PIT 提速 · 结构化反馈 · 2 新 Skill · 轨迹 Eval）与 A+ 全量封板验收
 
 - 本地 ID：`local-186`
-- 状态：开放（等待 Batch 4 合并后解锁 — 最终封板批次）
-- 标签：`ready-for-agent`
-- 负责人：未认领
+- 状态：已完成待合入（分支 `codex/local-186-batch5-agent-loop-and-sealoff` 全部任务与本地硬红线实测达标，待 PR 审查合入 `main` 与维护者确认触发 `v0.1.0` tag）
+- 标签：`ready-for-review`
+- 负责人：antigravity
 - 父票：[local-181](local-181.md)
 - 关联：[ADR 0022](../../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) · [local-185](local-185.md)
-- Blocked by：[local-185](local-185.md)
-- 创建：2026-12-14 · 更新：2026-12-14
+- Blocked by：[local-185](local-185.md)（主体已合入 `main`；待 `v0.1.0` tag 实发验真）
+- 创建：2026-12-14 · 更新：2026-12-15
 - GitHub 同步：未同步；URL：无
 
 ## 目标与范围
@@ -17,30 +17,30 @@
 ## 细化任务清单
 
 ### T5.1 · 压降测试延迟：`conftest.py` 解耦、PIT 并行化与量化属性测试补强
-- [ ] **拆分重型包级 `conftest.py`**：审计全仓各包 `conftest.py` 顶层生产模块导入，将非通用夹具改为函数内按需导入或下沉至测试子目录，使单次常规改动经原生 `tach map` 选出的中位测试文件数从 ~37%（531/1,432）降至 **< 10%**，本地高影响 `task verify-push` 降至 **< 45 秒**。
-- [ ] **并行化安全 PIT 套件**：对全部 `@pytest.mark.pit` 测试文件完成进程隔离审计（纯内存 Polars / 独立 `tmp_path` SQLite 释放为 `-n auto` 并行，仅确有进程级全局状态的保留 `@pytest.mark.serial`），将本地 `task pit` 全量耗时压降至 **< 45 秒**。
-- [ ] **补齐关键量化域属性测试**：在 `portfolio`（Brinson 闭合与 1R 分母守恒）、`risk`（风控限额边界）与 `features`（表达式横截面/时序边界）补齐高杠杆 Hypothesis 属性测试，消除当前属性测试过度集中于 `backtest` 的偏科。
+- [x] **拆分重型包级 `conftest.py`**：审计全仓各包 `conftest.py` 顶层生产模块导入，将非通用夹具改为函数内按需导入或下沉至测试子目录，并解耦高扇入 CLI/基准单测、`impact_scope.py` 与 `runner.py` 重复建图/`--dist=worksteal` 调度，使单次常规改动经原生 `tach map` 选出的中位测试文件数降至 **9.59%（85.0/886 全部测试；非 tooling 为 9.70%，83.0/856，均 `< 10%`）**，高风险 `task verify-push` 端到端实测 **43.42s（`< 45s`）**。
+- [x] **并行化安全 PIT 套件**：对全部 `@pytest.mark.pit` 测试文件完成 fail-closed AST 并发安全分流（`scripts/test.py` 识别 `@pytest.mark.serial`/别名/`getattr`/`conftest.py` 动态钩子文件串行，其余纯内存/隔离 `tmp_path` 用例 `-n auto` 并行，并补单测回归），将本地 `task pit` 全量耗时压降至 **32.50s（367 并行 20.06s + 19 串行 12.44s，0 skipped，`< 45s`）**。
+- [x] **补齐关键量化域属性测试**：新增 4 套 Hypothesis 属性测试套件覆盖 `portfolio`（`test_position_sizing_properties.py`）、`analysis`（`test_brinson_and_1r_properties.py`，Brinson 闭合与 1R 分母守恒）、`risk`（`test_risk_limits_properties.py`）与 `features`（`test_expression_properties.py`）。
 
 ### T5.2 · 面向 AI Agent 的结构化反馈、本地遥测与多宿主一致化
-- [ ] **结构化紧凑失败摘要**：改造 `tooling/agent_harness/runner.py` 失败输出，取代粗暴截断最后 120 行原始日志，提供结构化紧凑摘要（支持 `--format json` 与终端精简视图：失败测试 nodeid / 静态门违规文件:行号 + 首条根因异常 + 最小定向复现命令）。
-- [ ] **轻量本地 Harness 遥测**：在 `interactive.py` 与 `runner.py` 增加纯本地 JSONL 轻量遥测（记录至 `.cache/ditto-agent-harness/telemetry.jsonl`，自动截断上限，仅记时间戳、事件类型、命中规则、选测比例与耗时，零敏感信息与零外传），为周期性摩擦复盘提供实证依据。
-- [ ] **多宿主一致性修补**：统一 `.zcode/config.json` 改用 `/usr/bin/env python3`（与 `.codex/hooks.json` 对齐，修复未装 `.venv` 的新 worktree 崩溃）并补齐 `apply_patch` matcher；清理 `interactive.py` 中未使用的 `--host` 死参数或真实路由宿主差异，并在 `docs/engineering/agent-harness.md` 明确通用跨宿主（含 Antigravity/Gemini/Codex/ZCode）底线策略。
+- [x] **结构化紧凑失败摘要**：改造 `tooling/agent_harness/runner.py` 失败输出，提供 `summarize_failure`/`format_failure_summary` 与 `--format json` 精简结构化摘要（精确失败测试 nodeid / 静态门违规 `file:line` + 首条根因异常 + 最小定向复现命令）。
+- [x] **轻量本地 Harness 遥测**：在 `interactive.py` 与 `runner.py` 增加纯本地 JSONL 轻量遥测（写入 `.cache/ditto-agent-harness/telemetry.jsonl`，有界截断、零敏感字段、`DITTO_HARNESS_TELEMETRY=0` 可关闭）。
+- [x] **多宿主一致性修补**：统一 `.zcode/config.json` 改用 `/usr/bin/env python3 "${ZCODE_PROJECT_DIR}/tooling/agent_harness/interactive.py"` 并补齐 `apply_patch` matcher；让 `interactive.py` `--host` 真实记入遥测并与 `docs/engineering/agent-harness.md` 跨宿主底线策略对齐。
 
 ### T5.3 · 自动化文档保活门禁与新增 2 项高价值按需 Skill
-- [ ] **落地文档引用与锚点保活校验**：在 `tooling/agent_harness/validate.py` 中新增轻量校验器（≤80 LOC），自动核查 `AGENTS.md`、`.agents/skills/**/SKILL.md` 与 `policy.py` 高风险路径列表中引用的仓内文件路径与本地 Markdown 章节锚点均真实存在，永久根治上下文腐烂。
-- [ ] **沉淀 2 项高复用按需项目 Skill**（均严守 `agentskills.io` 规范、精简渐进披露并接入 `validate.py`）：
-  1. `.agents/skills/ditto-contract-pipeline/`：沉淀跨栈 OpenAPI 无副作用导出 → Redocly/`oasdiff` → `openapi-typescript` → typed transport/adapter → integrator 单写租约协奏的精确步骤与防踩坑清单；
-  2. `.agents/skills/ditto-data-lake-v2/`：沉淀两层数据湖四波次摄取、分级 DQ 隔离、`QueryClock` 水位补跑与三账户单事件溯源账本不变量。
+- [x] **落地文档引用与锚点保活校验**：在 `tooling/agent_harness/validate.py` 中新增 `_md_heading_slugs` / `_validate_doc_and_policy_refs`，自动校验 `AGENTS.md`、`.agents/skills/**/SKILL.md` 仓内文件路径与 GFM 章节锚点及 `policy.py` 高风险路径列表，并顺手修复 `.agents/skills/ditto-pit-safety/references/pit-contract.md` 断链。
+- [x] **沉淀 2 项高复用按需项目 Skill**（严守 `agentskills.io` 规范并登记至 `.agents/skills/registry.toml`、接入 `validate.py` 与 `AGENTS.md`）：
+  1. `.agents/skills/ditto-contract-pipeline/`（含 `references/pipeline-checklist.md`）；
+  2. `.agents/skills/ditto-data-lake-v2/`（含 `references/lake-and-ledger-invariants.md`）。
 
 ### T5.4 · 落地 5–8 条真实历史任务轨迹级 Agent Eval 回归集与 A+ 全量封板验收
-- [ ] **构建轻量本地轨迹级 Agent Eval 套件**：从 Ditto 真实历史提交/缺陷中精选 **5–8 条高代表性任务**（覆盖：① PIT 未来数据泄漏修复；② 跨栈 OpenAPI 契约增量与前端适配；③ `Manual` 事件账本守恒与冲正；④ 数据湖异常行 L2 隔离；⑤ `tach` 跨能力域架构越界修复；⑥ 定时波次休眠补跑边界），每条任务包含固定起始 commit、任务提示词、只读机器验收脚本（复用仓库真实测试与门禁）及基线指标（Pass@1、回合数、验证耗时、Token 成本，可本地一键运行与汇总 Markdown/JSON 报告，绝不入阻断 CI、不引入重型云平台）。
-- [ ] **执行 A+ 封板全量验收清单**：逐项核验并向 [local-181](local-181.md) 写入实测证据：
-  - `tooling/` 总行数 ≤ 15,000 LOC（prod ≤ 8,500 LOC）；
-  - `uv.lock` ≤ 260 包、0 条死依赖 OSV 豁免；
-  - `verify-push` < 45s（中位选测 < 10%）、`task pit` < 45s、历史提交 `replay` 100% 覆盖；
-  - 本机 `ditto serve` 与 `v0.1.0` 双架构 GHCR 镜像实测通过、核心账本每日自动热备（含哈希去重与空间熔断）与恢复演练通过；
-  - 3 个零冲突 Skill + 文档保活绿灯 + 5–8 条轨迹 Eval 首轮基线归档；
-  - 关闭 `local-182`–`local-186` 与总纲 `local-181`，正式进入量化策略、因子与交易复盘主业！
+- [x] **构建轻量本地轨迹级 Agent Eval 套件**：落地 `scripts/evals/{tasks.json,agent_trajectory_eval.py,README.md,patches/eval-01..06.patch}`（纯标准库、独立 `git worktree` + `sitecustomize.py` 清除主仓 editable `.pth` 泄漏 + 验收测试与 `tooling.*` 判分模块防篡改还原，不入阻断 CI），涵盖全部 6 类真实历史缺陷复现任务（`eval-02` 同时校验 OpenAPI snapshot、Web schema 与 `pnpm --dir apps/web run type`）；首轮套件完备性基线实测 **Suite Integrity 6/6（`faulty_fail=6/6`，`gold_pass=6/6`，总耗时 65.81s；防篡改探针 `0/1`；Live Agent `Pass@1` 由 `--run-cmd` 接入外部模型实跑产出）**，已归档至 [local-186-trajectory-eval-baseline.md](../local-186-trajectory-eval-baseline.md) 与 [local-186-trajectory-eval-baseline.json](../local-186-trajectory-eval-baseline.json)。
+- [x] **执行 A+ 封板全量验收清单**（已回填实测证据至 [local-181](local-181.md)；其余 2 项人工门禁明确留待维护者执行）：
+  - `tooling/` 总行数 **14,997 LOC**（prod **8,491** / test **6,506**，严格满足 ≤ 15,000 / ≤ 8,500；退役被取代的 `tooling/dev/workstation_web.py`、`tooling/quality/slow_test_gate.py` 与 `tooling/quality/pytest_layering.py` 废弃 Prefect 挂钩）；
+  - `uv.lock` **245 包**（≤ 260）、**0 条**死依赖 OSV 豁免（仅 3 条上游 `orjson` 30 天有界豁免至 `2027-01-10`）；
+  - `verify-push` **43.42s**（中位选测 **9.59%**）、`task pit` **32.50s**（386 passed，0 skipped）、历史提交 `replay --since 639e8de99~10` **0/298 unreached（100% 覆盖）**；
+  - 单进程 Seam 2 + `ditto serve` 集成套件 **9/9 通过（24.10s）**；`task check && task harness-check`（4m15s）与 `task web-ci`（1m43s，纯 Node 24 + pnpm 10）全绿；当前 macOS 宿主机无 `docker` CLI，`task artifact-gate` 与 `v0.1.0` GHCR 双架构实发待 PR CI 及维护者确认推送 `v0.1.0` tag 完成；
+  - 3 个零冲突 Skill + 文档/锚点/策略保活门绿灯 + 6 条轨迹 Eval 基线归档，并同步清理 `repository-map.md`、`testing.md` 与 `product-beta-runbook.md` 过时引用；
+  - 待维护者审查合入本分支 PR 并确认触发 `v0.1.0` tag 后正式关闭 `local-185`/`local-186` 与总纲 `local-181`。
 
 ## 授权边界与验证接缝
 

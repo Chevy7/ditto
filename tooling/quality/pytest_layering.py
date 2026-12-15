@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -18,14 +17,6 @@ _OPT_OUT_PKGS = "application,backtest,data,execution,platform,strategy"
 _SERIAL_OPT_OUT = frozenset(
     ("packages", p, "tests", "integration") for p in _OPT_OUT_PKGS.split(",")
 )
-_import_brackets: list[tuple[Path, Callable[[], None], Callable[[], None]]] = []
-
-
-def register_import_bracket(
-    scope: Path, apply: Callable[[], None], restore: Callable[[], None]
-) -> None:
-    """Scope an import-time replacement to one test tree."""
-    _import_brackets.append((scope.resolve(), apply, restore))
 
 
 def layer_markers_for(path: Path, root: Path) -> tuple[str, ...]:
@@ -74,19 +65,3 @@ def pytest_collection_modifyitems(
     for item in items:
         for name in layer_markers_for(item.path, root):
             item.add_marker(getattr(pytest.mark, name))
-
-
-def pytest_collectstart(collector: pytest.Collector) -> None:
-    """Apply tree-scoped import brackets around each collector's import phase."""
-    if not _import_brackets or (path := getattr(collector, "path", None)) is None:
-        return
-    resolved = Path(path).resolve()
-    for scope, apply, restore in _import_brackets:
-        (apply if scope in resolved.parents else restore)()
-
-
-def pytest_collection_finish(session: pytest.Session) -> None:
-    """Restore every registered import replacement after collection."""
-    _ = session
-    for _scope, _apply, restore in _import_brackets:
-        restore()

@@ -3,3 +3,11 @@ schema_version = 1
 [[skills]]
 name = "ditto-pit-safety"
 owner = "backend"
+
+[[skills]]
+name = "ditto-contract-pipeline"
+owner = "cross-stack"
+
+[[skills]]
+name = "ditto-data-lake-v2"
+owner = "backend"

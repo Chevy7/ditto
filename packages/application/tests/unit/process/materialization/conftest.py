@@ -4,7 +4,8 @@ from collections.abc import Generator
 from pathlib import Path
 
 import pytest
-from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_platform.foundation.db.sqlite_pool import SQLitePool
+from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 
 
 @pytest.fixture
