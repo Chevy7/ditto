@@ -1,6 +1,6 @@
 # Ditto macOS 原生常驻部署（`launchd`）
 
-本目录提供单条 `LaunchAgent` 模板，通过单一 `ditto serve` 进程在本机 `127.0.0.1:8000` 同时托管 FastAPI 后端、嵌入式 APScheduler 3.11 调度器与预构建的静态前端产物（零独立前端进程、零 CORS 跨域）。
+本目录提供单条 `LaunchAgent` 模板，通过单一 `ditto serve` 进程在本机 `127.0.0.1:8100` 同时托管 FastAPI 后端、嵌入式 APScheduler 3.11 调度器与预构建的静态前端产物（零独立前端进程、零 CORS 跨域；默认端口 `8100` 避让同机 `8000` 端口，可通过 `--port` 或 `DITTO_PORT` 覆写）。
 
 ## 前置准备
 
@@ -53,9 +53,9 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/org.ditto.workstation.
 
 ```bash
 # 验证后端就绪与同源工作台首页
-curl --fail http://127.0.0.1:8000/readyz
-curl --fail http://127.0.0.1:8000/api/v1/status
-open http://127.0.0.1:8000
+curl --fail http://127.0.0.1:8100/readyz
+curl --fail http://127.0.0.1:8100/api/v1/status
+open http://127.0.0.1:8100
 
 # 查看日志
 tail -f ~/.local/state/ditto/logs/launchd-stderr.log

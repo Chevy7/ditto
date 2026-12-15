@@ -60,7 +60,7 @@ task web-quality
 |---|---|
 | `task dev` | 受监督启动隔离后端 API（Granian 无热重载）+ Vite Web（HMR）开发对，自动分配隔离端口与临时状态目录 |
 | `ditto serve` | 单进程启动工作台（Granian `--workers 1` + 嵌入式调度器；传入 `--web-dist` 时同源托管静态前端） |
-| `task server` | 单进程启动后端 API（Granian `--workers 1`，`127.0.0.1:8000`） |
+| `task server` | 单进程启动后端 API（Granian `--workers 1`，`127.0.0.1:8100`） |
 | `task check` | 全栈快速检查门禁 |
 | `task check-contract` | 跨栈 OpenAPI + Web TypeScript 契约一致性检查 |
 | `task arch-check` | `tach` 模块边界 + 包卫生 + 架构异味检查 |
@@ -98,9 +98,9 @@ DITTO_IMAGE='ghcr.io/chevy7/ditto:v0.1.0@sha256:<digest>' \
 ### 2.3 验证与日常管理
 
 ```bash
-curl --fail http://127.0.0.1:8000/healthz
-curl --fail http://127.0.0.1:8000/readyz
-curl --fail http://127.0.0.1:8000/
+curl --fail http://127.0.0.1:8100/healthz
+curl --fail http://127.0.0.1:8100/readyz
+curl --fail http://127.0.0.1:8100/
 docker compose -f deploy/docker/docker-compose.yml logs -f ditto
 docker compose -f deploy/docker/docker-compose.yml restart ditto
 docker compose -f deploy/docker/docker-compose.yml down
@@ -114,7 +114,7 @@ docker compose -f deploy/docker/docker-compose.yml down
 
 ```text
 ┌────────────────────────────────────────────────────────────────────┐
-│  ditto-api (Granian ASGI, --workers 1, 127.0.0.1:8000)             │
+│  ditto-api (Granian ASGI, --workers 1, 127.0.0.1:8100)             │
 │  ├── FastAPI REST API + /healthz + /readyz + /api/v1/system/*      │
 │  ├── Embedded APScheduler 3.11 (纯内存 JobStore, Asia/Shanghai)     │
 │  └── BoundedSubprocessExecutor (spawn 进程池, 隔离回测与波次摄取)   │
@@ -133,7 +133,7 @@ docker compose -f deploy/docker/docker-compose.yml down
 
 | 端口 | 绑定地址 | 用途 |
 |---|---|---|
-| `8000` | `127.0.0.1` | FastAPI API 与 `/readyz` / `/healthz` |
+| `8100` | `127.0.0.1` | FastAPI API 与 `/readyz` / `/healthz`（可通过 `--port` / `DITTO_PORT` 覆写；Docker 宿主机默认通过 `DITTO_HOST_PORT:-8100` 映射至容器内 `8000`） |
 
 ### 3.2 配置与密钥管理
 
@@ -142,6 +142,7 @@ docker compose -f deploy/docker/docker-compose.yml down
 | 环境变量 | 说明 |
 |---|---|
 | `DITTO_CONFIG_ROOT` / `DITTO_STATE_ROOT` / `DITTO_CACHE_ROOT` | 显式配置、状态与缓存根目录 |
+| `DITTO_PORT` / `DITTO_HOST_PORT` | 本机默认监听端口（默认 `8100`，`ditto serve` 与 `main.py` 生效）与 Docker Compose 宿主机映射端口（默认 `8100` → 容器内 `8000`） |
 | `TUSHARE_TOKEN` / `FRED_API_KEY` / `FUYAO_API_KEY` | 上游数据源凭证 |
 | `DITTO_WEBHOOK_URL`（或 `WEBHOOK_URL`） | 失败告警通用 HTTP Webhook |
 | `DITTO_TELEGRAM_BOT_TOKEN` + `DITTO_TELEGRAM_CHAT_ID` | Telegram 失败通知 |

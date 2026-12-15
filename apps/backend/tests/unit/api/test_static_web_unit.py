@@ -46,6 +46,10 @@ def _make_hosted_app(dist: Path) -> FastAPI:
     async def api_root() -> dict[str, str]:
         return {"message": "Ditto Quant API"}
 
+    @app.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        return {"status": "healthy"}
+
     @app.get("/readyz")
     async def readyz() -> dict[str, str]:
         return {"status": "ready"}
@@ -209,11 +213,20 @@ def test_static_web_does_not_double_decode_or_leak_disk_runtime_config(
     assert double_slash.status_code == 404
     assert "127.0.0.1:8000" not in double_slash.text
 
+    # Case-variant and symlink aliases to runtime config must never leak the disk file
+    (dist / "runtime-alias.json").symlink_to(dist / "ditto-runtime-config.json")
+    for leaked_path in ("/Ditto-Runtime-Config.json", "/runtime-alias.json"):
+        cfg_resp = client.get(leaked_path, follow_redirects=False)
+        assert cfg_resp.status_code == 404, (leaked_path, cfg_resp.status_code)
+        assert "127.0.0.1:8000" not in cfg_resp.text
+        assert "apiOrigin" not in cfg_resp.text
+
     # Test raw ASGI scope paths directly (matching real Granian single-decode semantics)
     middleware = StaticWebMiddleware(app, web_dist_dir=dist)
     for raw_asgi_path in (
         "//ditto-runtime-config.json",
         "/%64itto-runtime-config.json",
+        "/Ditto-Runtime-Config.json",
     ):
         resp = middleware._resolve_response(raw_asgi_path)
         assert resp.status_code == 404, raw_asgi_path
@@ -221,3 +234,57 @@ def test_static_web_does_not_double_decode_or_leak_disk_runtime_config(
     literal = middleware._resolve_response("/foo%20bar.txt")
     assert literal.status_code == 200
     assert Path(str(getattr(literal, "path", ""))).name == "foo%20bar.txt"
+
+
+def test_static_web_reserves_oauth2_redirect_and_returns_404_for_probe_subpaths(
+    tmp_path: Path,
+) -> None:
+    dist = _make_web_dist(tmp_path)
+    (dist / "healthz").mkdir()
+    (dist / "healthz" / "index.html").write_text("<html>fake</html>", encoding="utf-8")
+
+    app = _make_hosted_app(dist)
+    client = TestClient(app, base_url="http://127.0.0.1:18080")
+
+    oauth2 = client.get("/docs/oauth2-redirect", follow_redirects=False)
+    assert oauth2.status_code == 200
+    assert "swaggerUIRedirectOauth2" in oauth2.text
+    assert '<div id="root">Ditto</div>' not in oauth2.text
+
+    healthz = client.get("/healthz", follow_redirects=False)
+    assert healthz.status_code == 200
+    assert healthz.json() == {"status": "healthy"}
+
+    readyz = client.get("/readyz", follow_redirects=False)
+    assert readyz.status_code == 200
+    assert readyz.json() == {"status": "ready"}
+
+    for probe_subpath in (
+        "/healthz/",
+        "/readyz/",
+        "/healthz/extra",
+        "/readyz/extra",
+        "/healthz/index.html",
+        "/Healthz/",
+        "/Readyz/",
+        "/Healthz/index.html",
+        "http://127.0.0.1:18080//healthz/",
+        "http://127.0.0.1:18080//readyz/",
+    ):
+        get_resp = client.get(probe_subpath, follow_redirects=False)
+        assert get_resp.status_code == 404, (probe_subpath, get_resp.status_code)
+        assert "Ditto" not in get_resp.text
+        assert "fake" not in get_resp.text
+
+        head_resp = client.head(probe_subpath, follow_redirects=False)
+        assert head_resp.status_code == 404, (probe_subpath, head_resp.status_code)
+
+    middleware = StaticWebMiddleware(app, web_dist_dir=dist)
+    for raw_probe_path in (
+        "//healthz/index.html",
+        "/./healthz/",
+        "/./Readyz/",
+        "//Healthz/index.html",
+    ):
+        raw_resp = middleware._resolve_response(raw_probe_path)
+        assert raw_resp.status_code == 404, (raw_probe_path, raw_resp.status_code)

@@ -24,13 +24,13 @@
 task dev
 
 # 单进程启动完整工作台（可选 --web-dist apps/web/dist 同源托管静态前端）
-uv run --no-sync ditto serve --host 127.0.0.1 --port 8000
+uv run --no-sync ditto serve --host 127.0.0.1 --port 8100
 
 # 仅启动单进程后端（Granian --workers 1）
 task server
 
 # 健康检查
-curl http://localhost:8000/healthz
+curl http://localhost:8100/healthz
 ```
 
 ## 相关文档

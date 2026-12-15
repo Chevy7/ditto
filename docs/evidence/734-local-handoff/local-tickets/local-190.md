@@ -1,12 +1,12 @@
 # local-190 · 收尾 3（P0）：专属端口避让、跨平台 `uv.lock` 统一瘦身与本机真机平稳升级演练
 
 - 本地 ID：`local-190`
-- 状态：开放（等待收尾 2 合并后解锁）
-- 标签：`ready-for-agent`
-- 负责人：未认领
+- 状态：T3.1–T3.2 已完成待合入；T3.3 真机切换演练待维护者当次确认停机窗口后执行
+- 标签：`ready-for-review`
+- 负责人：antigravity
 - 父票：[local-187](local-187.md)
 - 关联：[ADR 0023](../../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [local-189](local-189.md) · [local-191](local-191.md)（下游）
-- Blocked by：[local-189](local-189.md)
+- Blocked by：[local-189](local-189.md)（已通过 PR #56 合入 `main` 并完成远端 Ruleset/Code Scanning 验真）
 - 创建：2026-12-15 · 更新：2026-12-15
 - GitHub 同步：未同步；URL：无
 
@@ -17,18 +17,18 @@
 ## 细化任务清单
 
 ### T3.1 · 统一 `uv.lock` 跨架构版本分裂与清理无用依赖
-- [ ] **拉齐 `uv.lock` 47 个跨平台分裂包**：针对当前 `uv.lock` 在 `linux/x86_64` 与 `linux/aarch64`/`darwin/arm64` 间分裂的 47 个包（含 `polars` `1.40.0` vs `1.43.2`、`numpy` `2.4.3` vs `2.5.1`、`granian` `2.7.4` vs `2.8.1`、`orjson` `3.11.8` vs `3.11.9`、`pydantic` `2.13.3` vs `2.13.4`、`hypothesis`、`coverage` 等），执行统一锁定并新增单测/策略校验防止核心生产与测试依赖再次出现跨架构双版本分裂。
-- [ ] **将零使用的 `jupyter`/`ipykernel` 移出默认 `dev` 组**：将 `pyproject.toml:84-85` 的 `ipykernel` 与 `jupyter`（全仓 0 `.ipynb` / 0 导入，占默认开发树 56.5% / 74 个独占包）移至按需可选 `[dependency-groups] notebook` 或直接移除，大幅压缩 `uv.lock` 唯一包数（预计 198 → ~124）与 CI/本地安装耗时。
-- [ ] **清除全部残留死依赖与小尾巴**：
-  - 删除 `pyproject.toml:83,86` 的 `types-python-dateutil` 与 `keyrings.alt`（全仓 0 导入）；删除 `pyproject.toml:242` 失效规则 `"__init__.py" = ["D104"]` 与 `L401-402` 陈旧 `test_prefect_mock_bracket.py` 注释及确认移除对应过时 `filterwarnings`；为 `socksio` 补 1 行用途说明；
-  - 删除 `apps/web/package.json:63` 零使用的 `ajv`、`apps/web/package.json:68` 重复声明的 `playwright` 与 `pnpm-workspace.yaml:17` 孤立 `qs` override，刷新 `pnpm-lock.yaml`；
-  - 删除 `scripts/architecture/check_architecture_smells.py:242-251` 已失效的 `[tool.commitizen]` 检查；清理 `apps/web/src/features/home/api/close-readiness.ts:35` 残留的 `PREFECT_UNREACHABLE`、`apps/web/scripts/convert-hex-to-oklch.mts:4` 残留的 `bun` 注释、`docs/onboarding/project-guide.html` 与 `docs/operations/*` 残留的 Prefect/Bun 过时叙述；
-  - 修复 `apps/backend/src/ditto_apps/api/static_web.py:19-21` 补入 `/docs/oauth2-redirect` 保留路径并让 `/healthz/`、`/readyz/` 返回 404 而非 SPA HTML；
-  - 在 `tooling/quality/package_hygiene.py` 为 `ditto_kernel` 增加标准库 I/O 黑名单（`os`/`pathlib`/`sqlite3`/`socket`/`subprocess`/`urllib`/`http`），把“内核零 I/O”升级为机器强约束。
+- [x] **拉齐 `uv.lock` 47 个跨平台分裂包**：通过定向 `uv lock -P <pkg>==<arm64_ver>` 统一全部 30 个活跃跨平台分裂包至已测试版本（保持 `orjson==3.11.9` 零新增 OSV 告警），并新增 `test_uv_lock_has_no_cross_platform_version_splits` 机器防回退校验（实测 `uv.lock` 从 245 条目 / 198 唯一包 / 47 分裂降至 **122 条目 / 122 唯一包 / 0 分裂**）。
+- [x] **移除零使用的 `jupyter`/`ipykernel`**：直接从 `pyproject.toml` 移除零使用的 `ipykernel`、`jupyter`（避免保留在可选组中仍被 `uv lock` 全量锁定并进入 OSV 扫描面），同步瘦身 76 个无用开发包。
+- [x] **清除全部残留死依赖与小尾巴**：
+  - 删除 `pyproject.toml` 的 `types-python-dateutil`、`keyrings.alt`、失效 `"__init__.py" = ["D104"]` 规则与陈旧 `test_prefect_mock_bracket.py` 注释及过时 `filterwarnings`，为 `socksio` 补充 1 行用途说明；
+  - 删除 `apps/web/package.json` 的 `ajv` 与重复 `playwright`、以及 `pnpm-workspace.yaml` 的孤立 `qs` 与随之孤立的 `fast-uri` override，刷新 `pnpm-lock.yaml`；
+  - 删除 `scripts/architecture/check_architecture_smells.py` 失效的 `[tool.commitizen]` 检查及未使用 `tomllib`；清理 `close-readiness.ts` `PREFECT_UNREACHABLE`、`convert-hex-to-oklch.mts` `bun` 注释、`docs/onboarding/project-guide.html` 与 `docs/operations/*` 残留的 Prefect/Bun 过时叙述；
+  - 修复 `apps/backend/src/ditto_apps/api/static_web.py`：补入 `/docs/oauth2-redirect` 保留路径，显式对 `/healthz/...` 与 `/readyz/...`（含大小写与 `//`/`/./` 非规范路径）返回 `404`（规避 FastAPI `307` 与 SPA HTML），并对 `ditto-runtime-config.json` 补齐大小写无关与 `samefile` 防泄漏守卫；
+  - 在 `tooling/quality/package_hygiene.py` 将 `ditto_kernel` 升级为 fail-closed 纯标准库白名单 + `open()`/`__import__()` AST 阻断，并补齐完整合成探针单测。
 
 ### T3.2 · 解决 8000 端口冲突并对齐本机 `pnpm` 工具链
-- [ ] **为 Ditto 分配独立专属本机工作站端口**：鉴于 `127.0.0.1:8000` 已被本机 GoalX 常驻占用（实测 PID `85449`/`85451`），将 `deploy/macos/org.ditto.workstation.plist.template`、`deploy/macos/README.md`、`ditto serve` 默认端口（或环境变量 `DITTO_PORT`，如默认 `8100`，并保持 `--port` 与 `DITTO_PORT` 随时覆写）以及相关运维文档统一收敛到专属无冲突端口，避免与同机服务争抢（`docker-compose.yml` 宿主机映射同步支持 `${DITTO_HOST_PORT:-8100}:8000`）。
-- [ ] **确认本机 `mise.toml` 工具链对齐**：核实本机默认全局 `pnpm` 为 `11.25.0` 与仓内声明 `10.34.10` 的版本差，通过 `mise install` / 目录级 shim 验证 `task toolchain-check` 在正常 shell 环境下无需手工临时改 `PATH` 即可开箱全绿。
+- [x] **为 Ditto 分配独立专属本机工作站端口（`8100`）**：在 `apps/backend/src/ditto_apps/config/runtime.py` 新增单源 `DEFAULT_WORKSTATION_PORT = 8100` 与 `resolve_workstation_port()`，`ditto serve`、`main.py`、`deploy/macos/org.ditto.workstation.plist.template`、`deploy/macos/README.md`、`Taskfile.yml`、`apps/web/vite.config.ts`、`apps/web/public/ditto-runtime-config.json`、`tooling/release/artifact_gate.py` 与运维文档统一收敛到 `8100`（支持 `--port` 与 `DITTO_PORT` 覆写）；`deploy/docker/docker-compose.yml` 保持容器内 `8000`，宿主机映射为 `"127.0.0.1:${DITTO_HOST_PORT:-8100}:8000"` 且 `DITTO_CORS_ORIGINS` 动态联动 `DITTO_HOST_PORT`。
+- [x] **确认本机工具链对齐**：启用 Node `v24.20.0` Corepack `pnpm` shim（`10.34.10`），验证 `task toolchain-check` 在正常 shell 环境下无需手工临时改 `PATH` 开箱全绿（`node=v24.20.0, pnpm=10.34.10, python=3.13.14, task=3.53.1, uv=0.12.13`）。
 
 ### T3.3 · 本机真机工作站切换、迁移、热备与沙箱恢复演练（需维护者确认执行）
 > [!IMPORTANT]
@@ -50,3 +50,10 @@
   - `task toolchain-check`、`task check`、`task check-contract` 全绿；
   - 本机专属端口实盘升级 + `/readyz` + 首页同源读回 + 核心热备 + 独立沙箱恢复演练全部通过并归档实测证据。
 - **退出标准**：T3.1–T3.2 PR 双门绿灯合入 `main` 且 T3.3 真机切换验收通过后，本机日常使用即全面进入高可靠状态，并解锁 [local-191](local-191.md)。
+
+## 交付与验证记录（2026-12-15）
+
+- 分支：`codex/local-190-lock-deps-port-isolation`（基线 `e1027c1f7`，实现提交 `89c92bb3e` + 三轴审查修复 `5ee37064e`）。
+- 三轴审查与复审：首审闭合 6 项发现（macOS APFS 大小写绕过与非规范 `//healthz/` 探针路径、`ditto serve` 空白 `DITTO_PORT` 分叉、`docker-compose.yml` `DITTO_HOST_PORT`/`DITTO_CORS_ORIGINS` 联动、随 `ajv` 孤立的 `fast-uri` override、`project-guide.html` `jobs/` 路径笔误、`ditto_kernel` 纯标准库白名单 + `open`/`__import__` AST 守卫）；复审结论 **PASS（0 blocking）**。
+- 本地验证（`5ee37064e`）：`uv lock --check --offline && uv sync --check --locked --offline`（122 唯一包 / 0 分裂）、`pnpm install --frozen-lockfile`、`task toolchain-check`、`task web-quality`（179 files / 1466 tests）、`task check-contract`（384 passed）、`task pit`（386 passed）、`task verify-push -- --base main`（`10601 passed, 17 skipped`）全绿。
+- 剩余人工确认项：T3.3（停旧版 `7f221adc9` LaunchAgents、实盘库冷快照与新端口切换演练）严格等待维护者当次明确确认停机窗口后执行。

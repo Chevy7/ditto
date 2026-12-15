@@ -11,10 +11,10 @@ task web-build
 docker build --pull -f deploy/docker/Dockerfile -t ditto:dev .
 docker run --rm \
   --env TUSHARE_TOKEN='<runtime-token>' \
-  -p 127.0.0.1:8000:8000 \
+  -p 127.0.0.1:8100:8000 \
   ditto:dev
-curl --fail http://127.0.0.1:8000/readyz
-curl --fail http://127.0.0.1:8000/
+curl --fail http://127.0.0.1:8100/readyz
+curl --fail http://127.0.0.1:8100/
 ```
 
 默认本地构建使用 `ARG ENVIRONMENT=development` 以便零构建参数快速验真；正式发布与 `task artifact-gate` 显式传入 `--build-arg ENVIRONMENT=production` 与完整 cohort 身份元数据。镜像使用固定 digest 的多架构 builder/runtime base，最终进程以 `65532:65532` 运行，容器内不含 `uv`、Node 或 shell。
@@ -38,7 +38,7 @@ DITTO_IMAGE='ghcr.io/chevy7/ditto:v0.1.0@sha256:<digest>' \
   docker compose -f deploy/docker/docker-compose.yml up -d
 ```
 
-宿主端口只绑定 `127.0.0.1:8000`，浏览器直接访问 `http://127.0.0.1:8000` 即可同源使用完整工作台。
+宿主端口默认只绑定 `127.0.0.1:8100`（容器内部监听 `8000`，可通过 `DITTO_HOST_PORT` 覆写宿主机映射端口），浏览器直接访问 `http://127.0.0.1:8100` 即可同源使用完整工作台。
 
 ## 运行时目录契约
 
@@ -66,5 +66,5 @@ DITTO_IMAGE='ghcr.io/chevy7/ditto:v0.1.0@sha256:<digest>' \
 DITTO_IMAGE='ghcr.io/chevy7/ditto:v0.1.0@sha256:<digest>' \
   TUSHARE_TOKEN='<runtime-token>' \
   docker compose -f deploy/docker/docker-compose.yml ps
-curl --fail http://127.0.0.1:8000/readyz
+curl --fail http://127.0.0.1:8100/readyz
 ```

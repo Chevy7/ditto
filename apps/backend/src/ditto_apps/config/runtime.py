@@ -10,11 +10,15 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Final
 from urllib.parse import urlsplit
 
 from ditto_platform.foundation import Environment
 
 __all__ = [
+    "DEFAULT_WORKSTATION_PORT",
+    "MAX_WORKSTATION_PORT",
+    "MIN_WORKSTATION_PORT",
     "ReadinessCheck",
     "RuntimeConfigurationError",
     "RuntimePaths",
@@ -28,8 +32,13 @@ __all__ = [
     "resolve_cors_origins",
     "resolve_runtime_paths",
     "resolve_web_dist_dir",
+    "resolve_workstation_port",
     "state_root_matches",
 ]
+
+DEFAULT_WORKSTATION_PORT: Final = 8100
+MIN_WORKSTATION_PORT: Final = 1
+MAX_WORKSTATION_PORT: Final = 65535
 
 _STATE_ROOT_OVERRIDE: ContextVar[Path | None] = ContextVar(
     "ditto_state_root_override",
@@ -180,6 +189,30 @@ def resolve_web_dist_dir(
             f"DITTO_WEB_DIST_DIR must contain index.html: {resolved}"
         )
     return resolved
+
+
+def resolve_workstation_port(
+    environ: Mapping[str, str] | None = None,
+) -> int:
+    """Resolve local workstation listen port from ``DITTO_PORT`` or default ``8100``."""
+    values = os.environ if environ is None else environ
+    raw = values.get("DITTO_PORT")
+    if raw is None or not raw.strip():
+        return DEFAULT_WORKSTATION_PORT
+    try:
+        port = int(raw.strip())
+    except ValueError as exc:
+        raise RuntimeConfigurationError(
+            f"Invalid DITTO_PORT: {raw!r} "
+            f"(DITTO_PORT must be between {MIN_WORKSTATION_PORT} and "
+            f"{MAX_WORKSTATION_PORT})"
+        ) from exc
+    if not MIN_WORKSTATION_PORT <= port <= MAX_WORKSTATION_PORT:
+        raise RuntimeConfigurationError(
+            f"DITTO_PORT must be between {MIN_WORKSTATION_PORT} and "
+            f"{MAX_WORKSTATION_PORT} (got {port})"
+        )
+    return port
 
 
 def state_root_matches(expected: Path) -> bool:

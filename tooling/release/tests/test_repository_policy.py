@@ -772,7 +772,7 @@ def test_mise_launchd_and_release_docker_build_args() -> None:
         True,
         True,
     )
-    args_exp = ["serve", "--host", "127.0.0.1", "--port", "8000", "--workers", "1"]
+    args_exp = ["serve", "--host", "127.0.0.1", "--port", "8100", "--workers", "1"]
     assert pl["ProgramArguments"][1:8] == args_exp
     rc = artifact_gate.ReleaseCoordinates("1.2.3", "a" * 40, "v1", "b" * 64)
     bargs = artifact_gate._docker_build_arguments(
@@ -784,3 +784,21 @@ def test_mise_launchd_and_release_docker_build_args() -> None:
         buildx_cache=artifact_gate.BuildxCache("ditto-ci"),
     )
     assert f"DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH={'e' * 64}" in bargs
+
+
+def test_uv_lock_has_no_cross_platform_version_splits() -> None:
+    lock = tomllib.loads((ROOT / "uv.lock").read_text("utf-8"))
+    required_markers = lock.get("required-markers", [])
+    assert len(required_markers) == 3
+    assert any("linux" in m and "x86_64" in m for m in required_markers)
+    assert any("linux" in m and "aarch64" in m for m in required_markers)
+    assert any("darwin" in m and "arm64" in m for m in required_markers)
+
+    by_name: dict[str, list[str]] = {}
+    for pkg in lock["package"]:
+        by_name.setdefault(str(pkg["name"]), []).append(str(pkg.get("version", "")))
+
+    splits = {name: versions for name, versions in by_name.items() if len(versions) > 1}
+    assert splits == {}, (
+        f"uv.lock must not split package versions across platforms: {splits!r}"
+    )

@@ -12,6 +12,7 @@ import ditto_apps.main as app_main
 import pytest
 import yaml
 from ditto_apps.api.app_metadata import BuildMetadata
+from ditto_apps.config.runtime import DEFAULT_WORKSTATION_PORT, resolve_cors_origins
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
@@ -22,11 +23,17 @@ def test_all_bundled_server_entrypoints_are_loopback_only_and_single_worker() ->
     task_config = (PROJECT_ROOT / "Taskfile.yml").read_text(encoding="utf-8")
     normalized_task = " ".join(task_config.split())
 
-    assert 'address="127.0.0.1"' in source
-    assert "port=8000" in source
-    assert "workers=1" in source
+    assert DEFAULT_WORKSTATION_PORT == 8100
+    main_block = source.split('if __name__ == "__main__":', 1)[1]
+    assert 'address="127.0.0.1"' in main_block
+    assert "resolve_workstation_port()" in main_block
+    assert main_block.index("resolve_workstation_port()") < main_block.index(
+        "preload_runtime_secrets()"
+    )
+    assert "workers=1" in main_block
     assert 'address="127.0.0.1:8000"' not in source
-    assert "--host 127.0.0.1 --port 8000 --workers 1" in normalized_task
+    assert 'address="127.0.0.1:8100"' not in source
+    assert "--host 127.0.0.1 --port 8100 --workers 1" in normalized_task
     assert "--workers 4" not in normalized_task
     assert "0.0.0.0" not in source  # noqa: S104 - forbidden bind assertion
     assert "0.0.0.0" not in task_config  # noqa: S104 - forbidden bind assertion
@@ -44,6 +51,7 @@ def test_all_compose_published_ports_are_loopback_only() -> None:
 
     assert published_ports
     assert all(port.startswith("127.0.0.1:") for port in published_ports)
+    assert "127.0.0.1:${DITTO_HOST_PORT:-8100}:8000" in published_ports
 
 
 def test_container_runtime_uses_single_worker_embedded_scheduler() -> None:
@@ -102,10 +110,31 @@ def test_container_runtime_roots_and_readiness_match_application_contract() -> N
     assert "DITTO_DATA_ROOT" not in environment
     assert "PREFECT_API_URL" not in environment
     assert "/readyz" in " ".join(service["healthcheck"]["test"])
+    assert "http://127.0.0.1:8000/readyz" in " ".join(service["healthcheck"]["test"])
     cors_origins = environment["DITTO_CORS_ORIGINS"]
-    assert "http://127.0.0.1:8000" in cors_origins
-    assert "http://localhost:8000" in cors_origins
+    assert cors_origins == (
+        "${DITTO_CORS_ORIGINS:-"
+        "http://127.0.0.1:${DITTO_HOST_PORT:-8100},"
+        "http://localhost:${DITTO_HOST_PORT:-8100}}"
+    )
     assert "*" not in cors_origins
+
+    # Verify DITTO_HOST_PORT interpolation keeps CORS in lockstep with host port
+    default_expr = cors_origins.removeprefix("${DITTO_CORS_ORIGINS:-").removesuffix("}")
+    default_expanded = default_expr.replace("${DITTO_HOST_PORT:-8100}", "8100")
+    assert resolve_cors_origins({"DITTO_CORS_ORIGINS": default_expanded}) == (
+        "http://127.0.0.1:8100",
+        "http://localhost:8100",
+    )
+    overridden_expanded = default_expr.replace("${DITTO_HOST_PORT:-8100}", "8200")
+    overridden_origins = resolve_cors_origins(
+        {"DITTO_CORS_ORIGINS": overridden_expanded}
+    )
+    assert overridden_origins == (
+        "http://127.0.0.1:8200",
+        "http://localhost:8200",
+    )
+    assert all("8100" not in origin for origin in overridden_origins)
 
 
 def test_runtime_dependencies_replace_prefect_and_lupa_with_apscheduler() -> None:

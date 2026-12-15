@@ -45,3 +45,71 @@ def test_catches_cross_package_reexport_and_unparseable_file(tmp_path: Path) -> 
 
     assert any("re-exports 'Money'" in e for e in check_cross_package_exports(tmp_path))
     assert any("unparseable" in e for e in check_dependency_isolation(tmp_path))
+
+
+def test_catches_kernel_forbidden_stdlib_io_imports_and_builtin_calls(
+    tmp_path: Path,
+) -> None:
+    kernel_dir = tmp_path / "packages" / "kernel" / "src" / "ditto_kernel"
+    kernel_dir.mkdir(parents=True)
+    import_probes = (
+        ("use_os.py", "import os\n", "os"),
+        ("use_os_path.py", "from os.path import join\n", "os"),
+        ("use_pathlib.py", "from pathlib import Path\n", "pathlib"),
+        ("use_sqlite3.py", "import sqlite3\n", "sqlite3"),
+        ("use_socket.py", "import socket\n", "socket"),
+        ("use_subprocess.py", "import subprocess\n", "subprocess"),
+        ("use_urllib.py", "import urllib.request\n", "urllib"),
+        ("use_http.py", "from http.client import HTTPConnection\n", "http"),
+        ("use_shutil.py", "import shutil\n", "shutil"),
+        ("use_tempfile.py", "import tempfile\n", "tempfile"),
+        ("use_io.py", "import io\n", "io"),
+        ("use_glob.py", "import glob\n", "glob"),
+        ("use_fcntl.py", "import fcntl\n", "fcntl"),
+        ("use_ssl.py", "import ssl\n", "ssl"),
+        ("use_asyncio.py", "import asyncio\n", "asyncio"),
+        ("use_multiprocessing.py", "import multiprocessing\n", "multiprocessing"),
+        ("use_dbm.py", "import dbm\n", "dbm"),
+        ("use_shelve.py", "import shelve\n", "shelve"),
+        ("use_importlib.py", "import importlib\n", "importlib"),
+        ("use_posix.py", "import posix\n", "posix"),
+        ("use_raw_sqlite3.py", "import _sqlite3\n", "_sqlite3"),
+        ("use_raw_socket.py", "import _socket\n", "_socket"),
+        ("use_ctypes.py", "import ctypes\n", "ctypes"),
+        ("use_logging.py", "import logging\n", "logging"),
+        ("use_sys.py", "import sys\n", "sys"),
+        ("use_builtins.py", "import builtins\n", "builtins"),
+    )
+    call_probes = (
+        ("call_open.py", 'open("x")\n', "open"),
+        ("call_dunder_import.py", '__import__("os")\n', "__import__"),
+        ("call_builtins_open.py", '__builtins__.open("x")\n', "open"),
+    )
+    for filename, source, _ in (*import_probes, *call_probes):
+        (kernel_dir / filename).write_text(source, encoding="utf-8")
+
+    # Pure allowlisted stdlib + domain field named `open` must pass cleanly
+    (kernel_dir / "pure_ok.py").write_text(
+        "from __future__ import annotations\n"
+        "from dataclasses import dataclass\n"
+        "from datetime import date\n"
+        "from decimal import Decimal\n"
+        "@dataclass(frozen=True)\n"
+        "class Bar:\n"
+        "    trade_date: date\n"
+        "    open: Decimal\n",
+        encoding="utf-8",
+    )
+
+    errors = check_dependency_isolation(tmp_path)
+    for filename, _, module_name in import_probes:
+        assert any(
+            filename in err and "ditto_kernel" in err and repr(module_name) in err
+            for err in errors
+        ), f"expected {filename} ({module_name}) to be rejected, got {errors!r}"
+    for filename, _, call_name in call_probes:
+        assert any(
+            filename in err and "ditto_kernel" in err and repr(call_name) in err
+            for err in errors
+        ), f"expected {filename} ({call_name}) to be rejected, got {errors!r}"
+    assert not any("pure_ok.py" in err for err in errors)

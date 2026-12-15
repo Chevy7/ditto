@@ -39,10 +39,10 @@ For the production single-process workstation (API + same-origin static Web + em
 ```bash
 task web-build
 DITTO_STATE_ROOT=/absolute/path/ditto-beta-state \
-  uv run --no-sync ditto serve --web-dist apps/web/dist --host 127.0.0.1 --port 8000
+  uv run --no-sync ditto serve --web-dist apps/web/dist --host 127.0.0.1 --port 8100
 ```
 
-`ditto serve` enforces `--workers 1`, verifies the Web build cohort metadata, serves static SPA assets and `/api/v1/*` on the same origin without CORS cross-port glue, and runs the embedded APScheduler 3.11 waves. Open `http://127.0.0.1:8000` in a fresh browser and check the Home and System pages.
+`ditto serve` enforces `--workers 1`, verifies the Web build cohort metadata, serves static SPA assets and `/api/v1/*` on the same origin without CORS cross-port glue, and runs the embedded APScheduler 3.11 waves. Open `http://127.0.0.1:8100` in a fresh browser and check the Home and System pages.
 
 ## 3. Data update and acceptance
 

@@ -14,14 +14,14 @@ services:
     image: ${DITTO_IMAGE:?Set DITTO_IMAGE to an immutable image reference}
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${DITTO_HOST_PORT:-8100}:8000"
     environment:
       DITTO_CONFIG_ROOT: /opt/ditto
       DITTO_STATE_ROOT: /var/lib/ditto
       DITTO_CACHE_ROOT: /var/cache/ditto
       DITTO_LOG_DIR: /var/log/ditto
       DITTO_WEB_DIST_DIR: /opt/ditto/web
-      DITTO_CORS_ORIGINS: ${DITTO_CORS_ORIGINS:-http://127.0.0.1:8000,http://localhost:8000}
+      DITTO_CORS_ORIGINS: "${DITTO_CORS_ORIGINS:-http://127.0.0.1:${DITTO_HOST_PORT:-8100},http://localhost:${DITTO_HOST_PORT:-8100}}"
       ENVIRONMENT: production
       TUSHARE_TOKEN: "${TUSHARE_TOKEN:?Set a non-placeholder TUSHARE_TOKEN}"
     volumes:

@@ -4,16 +4,9 @@
 
 ## 每日调度与职责
 
-所有时间使用 `Asia/Shanghai`。工作日 19:45 由 data 阶段启动，成功后依次解锁 Selection、Paper，最后运行 EOD 证据聚合。任何上游阶段失败，下游不得启动。
+> 注：外部独立编排进程已按 [ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) 下线；现行单进程嵌入式 APScheduler 3.11 四波次（`wave4` 08:45 / `wave1` 17:30 / `wave2` 20:15 / `wave3` 22:15）与休眠唤醒补跑以 [运维手册](../ops-manual.md) 与 [R1 日常运营手册](../runbooks/r1-daily-operations.md) 为准。
 
-| 阶段 | 触发 | 前置 | 责任模块 | 失败动作 |
-|---|---|---|---|---|
-| data | 工作日 19:45 cron | 无 | `ditto_apps.jobs.flows.eod` | 冻结 Selection/Paper/EOD |
-| Selection | data success | data | `ditto_apps.jobs.flows.eod` | 冻结 Paper/EOD |
-| Paper | Selection success | Selection | `ditto_apps.jobs.paper_eod` | 冻结 EOD，保留原账本 |
-| EOD | after success | data、Selection、Paper | `ditto_apps.jobs.eod_evidence` | 本日不得标记完成 |
-
-机器合同在 `ditto_apps.jobs.workstation_schedule.WORKSTATION_SCHEDULE`。操作员同时检查 freshness、DQ、run、Paper、Agent 和 E2E 六组 dashboard 信号；缺少任一信号按不完整运行处理。
+所有时间使用 `Asia/Shanghai`。每个交易日按上游数据、信号/Paper 与夜间热备依次推进；任何上游波次或阶段失败，下游不得静默放行，操作员在工作台 `/system` 检查 freshness、DQ、run、Paper 与回执信号。
 
 ## Data outage
 
@@ -157,24 +150,8 @@ uv run --no-sync python -m ditto_apps.scripts.q5_live_portfolio_diagnostic \
 
 ## 收盘独立值守与两融排程切换
 
-经当次工作站切换授权后，在固定检出的终端或外部进程管理器中使用
-`python -m ditto_apps.scripts.close_watchdog --checkout <固定检出> --api-port <API 端口> --prefect-port <Prefect 端口>`。
-沿用候选的 `ENVIRONMENT`、`DITTO_CONFIG_ROOT`、`DITTO_STATE_ROOT`、`DITTO_CACHE_ROOT`、
-`DITTO_GIT_SHA` 和工作池 `ditto-data-pool`。启动前核对 Prefect Home 归属，
-直接接续既有目录时显式传入 `PREFECT_HOME`。服务由启动脚本引导。
-若管理者有独立的 worker 环境配置，先将配置加载到值守进程，再由它传给子进程。
+> 历史记录说明：原外部独立调度/值守入口与旧调度目录环境变量已随 [ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) 退役。现行单进程工作站由 `ditto serve` 内嵌的 APScheduler 3.11 承担交易日四波次调度、60 秒休眠唤醒补跑与盘后自动核心热备，详见 [运维手册](../ops-manual.md#35-嵌入式调度器与休眠唤醒补跑) 与 [R1 日常运营手册](../runbooks/r1-daily-operations.md)。
 
-21:45 至次日 02:30 的观察按原计划日留存。21:55 后一分至 30 分钟内，原队列可用时继续消费原运行。
-遇到确认漏排、失败或本机执行进程已退出时，补排一次并带原业务日；其余交由 02:00 近窗修补，
-先处理最近业务日。30 分钟预算限制发起新的修补，已发起的原子写入完成后退出该步。
-领取后超过一分钟仍缺进程 ID 时，记录领取缺证并保留原运行，供近窗修补和人工核对。
-发现监听仍占用但健康检查未通过时，回执保留具体服务及版本缺口，由值守人核对进程归属。
-工作台在收盘详情展示计划、领取及运行事实。健康检查和补排回执保存在
-`<state-root>/operations/close-session/schedule`。
+工作台在收盘详情展示计划、波次状态及运行事实，健康检查与波次状态保存在 `<state-root>/state/scheduler_state.json` 及 `<state-root>/operations/close-session/schedule`。两融首抓生效日可通过 `DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON=YYYY-MM-DD` 显式配置；首抓及晚拍按业务日和时段留首次回执，旧 09:15 留证沿原可知截止读回。
 
-两融调整使用 `DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON=YYYY-MM-DD`。在正式生效日或前一天旧晨窗结束后登记，
-API、worker 和部署进程使用相同值。用固定候选的 `DITTO_GIT_SHA` 执行现有 Prefect deploy 入口，
-确认 09:50 的版本和 schedule 后暂停四个旧晨窗。用交易日历核对下一实际开市日的 09:50 和 21:55 队列。
-首抓及晚拍按业务日和时段留首次回执，旧 09:15 留证沿原可知截止读回。
-
-`--notify` 由 T3/T4、获准收件人和受控到件验证决定。外部值守复用原业务日去重凭据。
+`--notify` 与告警推送由 `DITTO_WEBHOOK_URL` / Telegram 通道及获准收件人配置控制，避免重复通知风暴。

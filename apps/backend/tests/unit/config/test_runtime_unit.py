@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from ditto_apps.config.runtime import (
+    DEFAULT_WORKSTATION_PORT,
     RuntimeConfigurationError,
     RuntimePaths,
     configured_config_root,
@@ -14,6 +15,7 @@ from ditto_apps.config.runtime import (
     load_runtime_paths,
     override_state_root,
     resolve_runtime_paths,
+    resolve_workstation_port,
 )
 from ditto_apps.registry.container import make_app_container
 from ditto_data.config.data_store import DataStoreSettings
@@ -246,3 +248,27 @@ def test_override_state_root_propagates_through_resolve_load_and_container(
         assert os.environ.get("DITTO_STATE_ROOT") == expected_env
 
     assert os.environ.get("DITTO_STATE_ROOT") == expected_env
+
+
+def test_resolve_workstation_port_defaults_trims_and_validates_bounds() -> None:
+    """DITTO_PORT trims whitespace, defaults to 8100 when blank, and bounds 1..65535."""
+    assert DEFAULT_WORKSTATION_PORT == 8100
+    assert resolve_workstation_port({}) == 8100
+    assert resolve_workstation_port({"DITTO_PORT": ""}) == 8100
+    assert resolve_workstation_port({"DITTO_PORT": "   "}) == 8100
+    assert resolve_workstation_port({"DITTO_PORT": "8210"}) == 8210
+    assert resolve_workstation_port({"DITTO_PORT": " 8210 "}) == 8210
+    assert resolve_workstation_port({"DITTO_PORT": "1"}) == 1
+    assert resolve_workstation_port({"DITTO_PORT": "65535"}) == 65535
+
+    with pytest.raises(
+        RuntimeConfigurationError,
+        match="DITTO_PORT must be between 1 and 65535",
+    ):
+        resolve_workstation_port({"DITTO_PORT": "abc"})
+    for out_of_range in ("0", "-1", "65536"):
+        with pytest.raises(
+            RuntimeConfigurationError,
+            match="DITTO_PORT must be between 1 and 65535",
+        ):
+            resolve_workstation_port({"DITTO_PORT": out_of_range})

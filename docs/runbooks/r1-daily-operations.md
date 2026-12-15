@@ -4,15 +4,15 @@
 
 ## 1. 每日启动前检查（Preflight）
 
-1. 确认仅运行单进程服务（`--workers 1`），监听地址为 `http://127.0.0.1:8000`：
+1. 确认仅运行单进程服务（`--workers 1`），监听地址为 `http://127.0.0.1:8100`：
    ```bash
    task server
    ```
 2. 检查探针与运行时状态：
    ```bash
-   curl --fail http://127.0.0.1:8000/healthz
-   curl --fail http://127.0.0.1:8000/readyz
-   curl --fail http://127.0.0.1:8000/api/v1/status
+   curl --fail http://127.0.0.1:8100/healthz
+   curl --fail http://127.0.0.1:8100/readyz
+   curl --fail http://127.0.0.1:8100/api/v1/status
    ```
    `/readyz` 会真实核验 3 套 SQLite 数据库（`metadata.sqlite`、`trading.sqlite`、`ditto.sqlite`）连通性与嵌入式 APScheduler 心跳，任一项异常返回 HTTP `503`。
 3. 核对磁盘剩余空间充足（`≥ 2 GiB`，低于阈值将触发每日核心热备前置熔断并推送告警）。

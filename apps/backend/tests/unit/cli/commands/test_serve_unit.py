@@ -39,28 +39,49 @@ def test_retired_dead_subcommands_are_not_registered() -> None:
     assert "No such command" in (ops_factor_ic.stdout + ops_factor_ic.stderr)
 
 
-def test_serve_validates_web_dist_workers_and_launches_single_worker_granian(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+class _ServeSpy:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, Any]] = []
+
+    @property
+    def ports(self) -> list[int]:
+        return [
+            int(payload[1]["port"]) for kind, payload in self.events if kind == "init"
+        ]
+
+    @property
+    def served_web_dist_envs(self) -> list[str | None]:
+        return [payload for kind, payload in self.events if kind == "serve"]
+
+
+def _install_serve_stubs(monkeypatch: pytest.MonkeyPatch) -> _ServeSpy:
     from ditto_apps.cli.commands import serve as serve_mod
 
-    events: list[tuple[str, Any]] = []
+    spy = _ServeSpy()
 
     class FakeGranian:
         def __init__(self, target: str, **kwargs: Any) -> None:
-            events.append(("init", (target, kwargs)))
+            spy.events.append(("init", (target, kwargs)))
 
         def serve(self) -> None:
-            events.append(("serve", os.environ.get("DITTO_WEB_DIST_DIR")))
+            spy.events.append(("serve", os.environ.get("DITTO_WEB_DIST_DIR")))
 
     monkeypatch.setattr(
         serve_mod,
         "preload_runtime_secrets",
-        lambda: events.append(("preload", None)),
+        lambda: spy.events.append(("preload", None)),
     )
     monkeypatch.setattr(serve_mod.granian, "Granian", FakeGranian)
+    return spy
+
+
+def test_serve_validates_web_dist_workers_and_launches_single_worker_granian(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spy = _install_serve_stubs(monkeypatch)
     monkeypatch.delenv("DITTO_WEB_DIST_DIR", raising=False)
+    monkeypatch.delenv("DITTO_PORT", raising=False)
 
     # Reject multi-worker invocations fail-closed
     multi = runner.invoke(app, ["serve", "--workers", "2"])
@@ -92,44 +113,33 @@ def test_serve_validates_web_dist_workers_and_launches_single_worker_granian(
         ],
     )
     assert ok.exit_code == 0, ok.stdout + ok.stderr
-    assert events[0] == ("preload", None)
-    assert events[1][0] == "init"
-    target, kwargs = events[1][1]
+    assert spy.events[0] == ("preload", None)
+    assert spy.events[1][0] == "init"
+    target, kwargs = spy.events[1][1]
     assert target == "ditto_apps.main:app"
     assert kwargs["address"] == "127.0.0.1"
     assert kwargs["port"] == 18088
     assert kwargs["workers"] == 1
-    assert events[2] == ("serve", str(web_dist.resolve()))
+    assert spy.events[2] == ("serve", str(web_dist.resolve()))
 
 
 def test_serve_blank_web_dist_never_exposes_cwd_and_rejects_relative_env(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ditto_apps.cli.commands import serve as serve_mod
-
     cwd_with_index = tmp_path / "cwd-danger"
     cwd_with_index.mkdir()
     (cwd_with_index / "index.html").write_text("<html>CWD</html>", encoding="utf-8")
     monkeypatch.chdir(cwd_with_index)
+    monkeypatch.delenv("DITTO_PORT", raising=False)
 
-    seen_env: list[str | None] = []
-
-    class FakeGranian:
-        def __init__(self, _target: str, **_kwargs: Any) -> None:
-            pass
-
-        def serve(self) -> None:
-            seen_env.append(os.environ.get("DITTO_WEB_DIST_DIR"))
-
-    monkeypatch.setattr(serve_mod, "preload_runtime_secrets", lambda: None)
-    monkeypatch.setattr(serve_mod.granian, "Granian", FakeGranian)
+    spy = _install_serve_stubs(monkeypatch)
 
     # Whitespace DITTO_WEB_DIST_DIR leaves static hosting disabled (never mounts CWD)
     monkeypatch.setenv("DITTO_WEB_DIST_DIR", "   ")
     ws_env = runner.invoke(app, ["serve"])
     assert ws_env.exit_code == 0, ws_env.stdout + ws_env.stderr
-    assert seen_env == ["   "]
+    assert spy.served_web_dist_envs == ["   "]
 
     # Relative DITTO_WEB_DIST_DIR fails closed
     monkeypatch.setenv("DITTO_WEB_DIST_DIR", "apps/web/dist")
@@ -143,3 +153,46 @@ def test_serve_blank_web_dist_never_exposes_cwd_and_rejects_relative_env(
         res = runner.invoke(app, ["serve", "--web-dist", blank])
         assert res.exit_code == 2
         assert "blank" in (res.stdout + res.stderr).lower()
+
+
+def test_serve_defaults_to_port_8100_and_honors_env_and_flag_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spy = _install_serve_stubs(monkeypatch)
+    monkeypatch.delenv("DITTO_WEB_DIST_DIR", raising=False)
+    monkeypatch.delenv("DITTO_PORT", raising=False)
+
+    # Default port is 8100 (dedicated workstation port avoiding GoalX on 8000)
+    default_res = runner.invoke(app, ["serve"])
+    assert default_res.exit_code == 0, default_res.stdout + default_res.stderr
+    assert spy.ports == [8100]
+
+    # DITTO_PORT overrides the default port
+    monkeypatch.setenv("DITTO_PORT", "8250")
+    env_res = runner.invoke(app, ["serve"])
+    assert env_res.exit_code == 0, env_res.stdout + env_res.stderr
+    assert spy.ports == [8100, 8250]
+
+    # Empty and whitespace-only DITTO_PORT fall back to default 8100
+    for blank_port in ("", "   "):
+        monkeypatch.setenv("DITTO_PORT", blank_port)
+        blank_res = runner.invoke(app, ["serve"])
+        assert blank_res.exit_code == 0, (
+            blank_port,
+            blank_res.stdout + blank_res.stderr,
+        )
+    assert spy.ports == [8100, 8250, 8100, 8100]
+
+    # Invalid or out-of-range DITTO_PORT fails closed before Keychain or Granian
+    events_before_invalid = len(spy.events)
+    for bad_port in ("abc", "0", "65536"):
+        monkeypatch.setenv("DITTO_PORT", bad_port)
+        bad_res = runner.invoke(app, ["serve"])
+        assert bad_res.exit_code == 2, (bad_port, bad_res.exit_code)
+    assert len(spy.events) == events_before_invalid
+
+    # Explicit --port overrides even an invalid DITTO_PORT
+    monkeypatch.setenv("DITTO_PORT", "not-a-port")
+    flag_res = runner.invoke(app, ["serve", "--port", "8350"])
+    assert flag_res.exit_code == 0, flag_res.stdout + flag_res.stderr
+    assert spy.ports == [8100, 8250, 8100, 8100, 8350]
