@@ -23,6 +23,7 @@ def test_main_help() -> None:
     assert "data" in result.stdout
     assert "query" in result.stdout
     assert "ops" in result.stdout
+    assert "serve" in result.stdout
     assert "version" in result.stdout
 
 
@@ -45,8 +46,8 @@ def test_init_help() -> None:
     result = runner.invoke(app, ["init", "--help"])
     assert result.exit_code == 0
     assert "config" in result.stdout
-    assert "dq" in result.stdout
     assert "db" in result.stdout
+    assert "dq" not in result.stdout
 
 
 def test_data_help() -> None:

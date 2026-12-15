@@ -193,9 +193,7 @@ def _assert_ci_quick_and_deep_hygiene(
 ) -> None:
     assert jobs["security-quick"]["permissions"] == {"contents": "read"}
     assert "upload-artifact" not in str(jobs["web-build"]["steps"])
-    assert "${{ github.event_name == 'pull_request' && 0 || 1 }}" in str(
-        jobs["web-quality"]["steps"]
-    )
+    assert jobs["web-quality"]["steps"][0]["with"]["fetch-depth"] == 0
     assert 'git diff --check "$base" "$GITHUB_SHA"' in str(
         jobs["repository-policy"]["steps"]
     )
