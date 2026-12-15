@@ -20,6 +20,9 @@ from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import StateControlStore
 from ditto_execution.paper.session import PaperSessionStorePort
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupService,
+)
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.spec_v3.store import (
@@ -53,6 +56,7 @@ from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
 from ditto_application.processes.ingestion.system_v2_actions import (
     SystemV2OperatorActions,
 )
+from ditto_application.processes.ingestion.wave_catchup import WaveCatchupProbe
 from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveTaskPayload,
@@ -132,6 +136,14 @@ class AppLakeV2Provider(Provider):
         )
 
     @provide
+    def wave_catchup_probe(
+        self,
+        store: StateControlStore,
+    ) -> WaveCatchupProbe:
+        """Provide read-only trading-calendar & watermark wave catch-up probe."""
+        return WaveCatchupProbe(control_store=store)
+
+    @provide
     def data_lake_wave_scheduler(
         self,
         store: StateControlStore,
@@ -152,11 +164,16 @@ class AppLakeV2Provider(Provider):
         def _on_eod_signal_ready(target_date: date) -> None:
             eod_signal_automation.on_eod_signal_ready(target_date)
 
+        workstation_backup = WorkstationBackupService(
+            state_root=store.db_path.parent.parent
+        )
+        del backup
+
         return DataLakeWaveScheduler(
             control_store=store,
             lake_writer=writer,
             lake_reader=lake_reader,
-            backup_service=backup,
+            backup_service=lambda: workstation_backup.backup(profile="core"),
             task_handlers={
                 key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
             },

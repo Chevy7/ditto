@@ -204,30 +204,24 @@ class TestFileLockManager:
         call_args = mock_filelock_class.call_args
         assert call_args[0][0].name == "test_lock.lock"
 
-    def test_acquire_with_special_characters_in_name(
-        self, lock_dir: Path, mocker: MockerFixture
+    @pytest.mark.parametrize(
+        "bad_name",
+        [
+            "",
+            "   ",
+            ".",
+            "..",
+            "../escape",
+            "data/ingestion/stock",
+            "data\\ingestion\\stock",
+            "bad\x00name",
+        ],
+    )
+    def test_acquire_rejects_path_traversal_and_separators(
+        self, lock_dir: Path, bad_name: str
     ) -> None:
-        """Test acquire with special characters in lock name."""
+        """Lock names containing separators, NULs, or traversal fail closed."""
         manager = FileLockManager(lock_dir=lock_dir)
-
-        mock_lock = mocker.Mock()
-        mock_lock.__enter__ = mocker.Mock(return_value=None)
-        mock_lock.__exit__ = mocker.Mock(return_value=None)
-
-        mock_filelock_class = mocker.patch(
-            "ditto_platform.foundation.concurrency.filelock.FileLock"
-        )
-        mock_filelock_class.return_value = mock_lock
-
-        # Lock names with path separators or special chars
-        with manager.acquire("data/ingestion/stock"):
-            mock_lock.__enter__.assert_called_once()
-
-        call_args = mock_filelock_class.call_args
-        # The name should be used as-is with .lock suffix
-        # Use Path.name to get just the filename without path
-        lock_path_str = str(call_args[0][0])
-        # Normalize path separators for comparison
-        assert "data" in lock_path_str
-        assert "ingestion" in lock_path_str
-        assert "stock.lock" in lock_path_str
+        with pytest.raises(ValueError, match="Invalid lock name"):
+            with manager.acquire(bad_name):
+                pass

@@ -15,9 +15,7 @@ from ditto_platform.foundation.observability import logger
 try:
     from filelock import FileLock, Timeout
 except ImportError as e:
-    raise ImportError(
-        "The 'filelock' package is required. Install with: pixi add filelock"
-    ) from e
+    raise ImportError("The 'filelock' package is required.") from e
 
 
 __all__ = ["FileLockManager", "LockAcquisitionError"]
@@ -79,20 +77,40 @@ class FileLockManager:
             lock_dir=str(self.lock_dir),
         )
 
+    def _resolve_lock_path(self, name: str) -> Path:
+        """Validate lock name to prevent path traversal outside ``lock_dir``."""
+        if (
+            not name
+            or not name.strip()
+            or name in {".", ".."}
+            or "/" in name
+            or "\\" in name
+            or "\x00" in name
+        ):
+            msg = f"Invalid lock name (must be a single filename segment): {name!r}"
+            raise ValueError(msg)
+        base_dir = self.lock_dir.resolve()
+        candidate = (base_dir / f"{name}.lock").resolve()
+        if candidate.parent != base_dir:
+            msg = f"Lock name escapes lock_dir: {name!r}"
+            raise ValueError(msg)
+        return candidate
+
     @contextmanager
     def acquire(self, name: str, timeout: float = 30.0) -> Generator[None]:
         """
         获取文件锁的上下文管理器.
 
         Args:
-            name: 锁名称
+            name: 锁名称（单段文件名，禁止路径分隔符与目录穿越）
             timeout: 超时时间(秒)
 
         Raises:
+            ValueError: 锁名称非法或尝试路径穿越
             LockAcquisitionError: 获取锁超时
 
         """
-        lock_path = self.lock_dir / f"{name}.lock"
+        lock_path = self._resolve_lock_path(name)
         lock = FileLock(lock_path, timeout=timeout)
 
         logger.debug(

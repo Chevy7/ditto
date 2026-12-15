@@ -7,6 +7,7 @@ Ditto FastAPI 主应用.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -50,6 +51,8 @@ from ditto_apps.api.routes.system import (
 )
 from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.jobs.flows.backtest import recover_workbench_backtests
+from ditto_apps.jobs.scheduler import EmbeddedWaveScheduler, SchedulerOptions
+from ditto_apps.jobs.subprocess_executor import shutdown_subprocess_executor
 from ditto_apps.middleware import (
     HTTPObservabilityMiddleware,
     configure_exception_handlers,
@@ -63,6 +66,7 @@ from ditto_apps.openapi_contract import (
 from ditto_apps.registry.container import make_async_app_container
 from ditto_apps.registry.infra.config import data_store_settings_type
 from ditto_apps.registry.infra.observability import ObservabilityLifecycle
+from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
 
 T = TypeVar("T")
 
@@ -109,6 +113,33 @@ class ORJSONResponse(JSONResponse):
         Metrics.json_bytes_total.add(len(result))
 
         return result
+
+
+def _resolve_scheduler_auto_catchup(*, is_testing: bool) -> bool:
+    raw = os.getenv("DITTO_SCHEDULER_AUTO_CATCHUP", "").strip().lower()
+    if raw in {"1", "true", "yes"}:
+        return True
+    if raw in {"0", "false", "no"}:
+        return False
+    return not is_testing
+
+
+def _start_embedded_scheduler(
+    *,
+    runtime_paths: RuntimePaths,
+    runtime_handles: RuntimeDatabaseHandles,
+    is_testing: bool,
+) -> EmbeddedWaveScheduler:
+    scheduler = EmbeddedWaveScheduler(
+        state_root=runtime_paths.state_root,
+        catchup_probe=runtime_handles.catchup_probe,
+        alert_manager=runtime_handles.alert_manager,
+        options=SchedulerOptions(
+            auto_catchup=_resolve_scheduler_auto_catchup(is_testing=is_testing)
+        ),
+    )
+    scheduler.start()
+    return scheduler
 
 
 @asynccontextmanager
@@ -169,8 +200,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             generated_contract_sha256=canonical_contract_sha256(),
             production=app.state.settings.is_production,
         )
-        # Complete schema validation before reporting readiness.
+        # Complete schema validation & migrations across all 3 SQLite databases
+        # and start the embedded APScheduler 3.11 before reporting readiness.
         await typed_container.get(SQLitePool)
+        runtime_handles = await typed_container.get(RuntimeDatabaseHandles)
+        app.state.runtime_handles = runtime_handles
+        app.state.wave_scheduler = _start_embedded_scheduler(
+            runtime_paths=runtime_paths,
+            runtime_handles=runtime_handles,
+            is_testing=app.state.settings.is_testing,
+        )
+
         asyncio.get_running_loop().run_in_executor(None, recover_workbench_backtests)
         app.state.runtime_initialized = True
 
@@ -186,6 +226,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         raise
     finally:
         app.state.runtime_initialized = False
+        active_scheduler = getattr(app.state, "wave_scheduler", None)
+        if isinstance(active_scheduler, EmbeddedWaveScheduler):
+            active_scheduler.shutdown(wait=False)
+        app.state.wave_scheduler = None
+        app.state.runtime_handles = None
+        shutdown_subprocess_executor(wait=False)
         # 关闭容器（自动清理所有资源）
         logger.info("Shutting down Ditto API server", event="server_shutdown")
         await typed_container.close()
@@ -205,6 +251,15 @@ app = FastAPI(
     generate_unique_id_function=_generate_stable_operation_id,
     responses=standard_error_responses(),
     default_response_class=ORJSONResponse,  # 使用 orjson 提升性能
+    # Ditto's HTTPObservabilityMiddleware owns bounded HTTP spans/metrics/logs;
+    # disable FastAPI 0.168+ native OTel middleware to avoid duplicate spans
+    # and unsampled parent-span leakage.
+    telemetry={
+        "tracing": False,
+        "metrics": False,
+        "logs": False,
+        "operation_spans": False,
+    },
 )
 
 configure_openapi(app)

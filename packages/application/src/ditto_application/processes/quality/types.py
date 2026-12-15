@@ -128,7 +128,7 @@ class QualityCompletenessResult:
         return not self.missing_sids
 
     def to_dict(self) -> dict[str, object]:
-        """Serialize the stable Prefect transport shape."""
+        """Serialize the stable job transport shape."""
         return {
             "trade_date": self.trade_date,
             "dataset": self.dataset,

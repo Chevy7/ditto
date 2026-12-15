@@ -5,14 +5,25 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from dishka import Provider, Scope, provide
-from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_platform.foundation import (
+    SQLiteClient,
+    SQLiteMigration,
+    SQLitePool,
+    run_sqlite_migrations,
+)
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 
-from ditto_execution.audit import ExecutionAuditService
+from ditto_execution.audit import EXECUTION_AUDIT_DDL, ExecutionAuditService
 from ditto_execution.contracts import BrokerEventDataPort
 from ditto_execution.paper.session import PaperSessionStorePort
-from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
-from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.paper.sqlite_store import (
+    PAPER_SESSION_DDL,
+    SqlitePaperSessionStore,
+)
+from ditto_execution.storage.sqlite.account_journal import (
+    ACCOUNT_JOURNAL_DDL,
+    SqliteAccountEventJournal,
+)
 from ditto_execution.storage.sqlite.broker_events import (
     BROKER_EVENTS_DDL,
     SqliteBrokerEventStore,
@@ -23,11 +34,26 @@ from ditto_execution.storage.sqlite.reconciliation import (
 )
 
 __all__ = [
+    "TRADING_SQLITE_MIGRATIONS",
     "ExecutionDatabase",
     "ExecutionSQLiteClient",
     "ExecutionStorageProvider",
     "initialize_execution_storage",
 ]
+
+TRADING_SQLITE_MIGRATIONS: tuple[SQLiteMigration, ...] = (
+    SQLiteMigration(
+        version=1,
+        name="initial_trading_ledger_v1",
+        sql=(
+            EXECUTION_AUDIT_DDL
+            + BROKER_EVENTS_DDL
+            + REPAIR_WORKFLOW_DDL
+            + ACCOUNT_JOURNAL_DDL
+            + PAPER_SESSION_DDL
+        ),
+    ),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,14 +68,9 @@ class ExecutionSQLiteClient(SQLiteClient):
 
 
 def initialize_execution_storage(pool: SQLitePool) -> None:
-    """Create every fresh execution-owned schema in one SQLite database."""
-    audit_service = ExecutionAuditService(pool)
-    audit_service.init_schema()
-    client = SQLiteClient(pool)
-    client.executescript(BROKER_EVENTS_DDL + REPAIR_WORKFLOW_DDL)
-    SqliteAccountEventJournal(client)
-    SqlitePaperSessionStore(client)
-    client.commit()
+    """Apply ordered PRAGMA user_version migrations to ``trading.sqlite``."""
+    run_sqlite_migrations(pool.get_connection(), TRADING_SQLITE_MIGRATIONS)
+    ExecutionAuditService(pool).init_schema()
 
 
 class ExecutionStorageProvider(Provider):

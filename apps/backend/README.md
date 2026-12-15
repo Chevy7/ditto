@@ -6,7 +6,7 @@
 
 ## 概要
 
-应用边界层（Application Boundary Layer）— Ditto 系统的唯一入口。提供 HTTP API、CLI 命令、Prefect 任务调度和 DI 容器组装，不含业务逻辑（业务逻辑在 `ditto_application` 包中）。
+应用边界层（Application Boundary Layer）— Ditto 系统的唯一入口。提供 HTTP API、CLI 命令、嵌入式 APScheduler 调度和 DI 容器组装，不含业务逻辑（业务逻辑在 `ditto_application` 包中）。
 
 ## 核心功能
 
@@ -14,7 +14,7 @@
 |------|------|------|
 | REST API | FastAPI | CORS / ORJSON / Dishka DI |
 | CLI 命令 | Typer | `ditto init / ingest / backfill / query` |
-| 任务调度 | Prefect 3 | Flows / Tasks |
+| 任务调度 | APScheduler 3.11 | 进程内 4 波次调度 + 有界子进程隔离 |
 | DI 容器 | Dishka | Composition Root（container.py） |
 
 ## 快速开始
@@ -23,7 +23,7 @@
 # 开发模式（热重载）
 task dev
 
-# 生产模式（4 workers）
+# 生产模式（单进程 --workers 1）
 task server
 
 # 健康检查

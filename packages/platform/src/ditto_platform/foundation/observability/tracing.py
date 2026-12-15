@@ -166,8 +166,9 @@ def configure_tracing(config: ObservabilityConfig) -> trace.Tracer:
             TracerProvider(resource=resource),
             ParentBased(TraceIdRatioBased(0.0)),
         )
-        trace.set_tracer_provider(provider)
-        _state.tracer = trace.get_tracer(config.service_name)
+        if not (config.environment.is_testing or effective.pytest_running):
+            trace.set_tracer_provider(provider)
+        _state.tracer = provider.get_tracer(config.service_name)
         return _state.tracer
 
     if effective.pytest_running and not effective.assertions_enabled:

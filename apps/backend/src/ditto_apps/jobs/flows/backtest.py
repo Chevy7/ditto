@@ -1,8 +1,8 @@
 """
-异步回测 Flow — Prefect 编排.
+本地异步回测执行服务 — 基于 metadata.sqlite 持久状态与有界子进程隔离.
 
-通过 Prefect Worker 执行回测，委托 BacktestService 管理状态机
-PENDING→RUNNING→COMPLETED/FAILED，支持自动重试。
+通过有界子进程池与进程级文件锁执行工作台回测，委托 BacktestService 管理状态机
+PENDING→RUNNING→COMPLETED/FAILED，并在 API 启动期原子恢复中断运行。
 """
 
 from __future__ import annotations
@@ -41,13 +41,11 @@ from ditto_platform.foundation.concurrency.filelock import (
     LockAcquisitionError,
 )
 from loguru import logger
-from prefect import flow
-from prefect.context import FlowRunContext
 
 from ditto_apps.jobs.flows.backtest_attempt import (
-    claim_backtest_job,
     claim_workbench_job,
 )
+from ditto_apps.jobs.subprocess_executor import get_subprocess_executor
 from ditto_apps.registry.contexts.bundle import StrategyBundle
 from ditto_apps.registry.contexts.strategy import (
     create_strategy_bundle,
@@ -90,7 +88,7 @@ class BacktestFlowRequest:
 
     @classmethod
     def from_mapping(cls, params: Mapping[str, object]) -> BacktestFlowRequest:
-        """Build a request from Prefect/API wire parameters."""
+        """Build a request from API/job wire parameters."""
         return cls(
             run_id=_required_str(params, "run_id"),
             strategy_id=_required_str(params, "strategy_id"),
@@ -165,18 +163,12 @@ def _status_str(status: RunStatus) -> str:
     return status.value
 
 
-@flow(
-    name="run-backtest",
-    description="异步回测执行 — BacktestService 状态机管理",
-    retries=1,
-    retry_delay_seconds=10,
-)
 def run_backtest_flow(
     request: BacktestFlowInput = None,
     **wire_params: object,
 ) -> dict[str, object]:
     """
-    异步执行回测.
+    本地执行回测请求.
 
     BacktestService 内部管理状态机: PENDING → RUNNING → COMPLETED / FAILED.
     run_service 通过 BacktestServiceOptions 传递给 BacktestService。
@@ -194,13 +186,21 @@ def run_backtest_flow(
         return _execute_backtest(flow_request, bundle)
 
 
-def recover_workbench_backtests() -> None:
+def recover_workbench_backtests(*, use_subprocess: bool = True) -> list[str]:
     """Re-dispatch accepted workbench requests after the API restarts."""
+    dispatched: list[str] = []
     try:
-        for run_id in unfinished_workbench_backtests():
-            execute_workbench_backtest(run_id)
+        unfinished = unfinished_workbench_backtests()
     except Exception:
         logger.exception("Could not read unfinished workbench backtests")
+        return dispatched
+    for run_id in unfinished:
+        dispatched.append(run_id)
+        if use_subprocess:
+            get_subprocess_executor().submit(execute_workbench_backtest, run_id)
+        else:
+            execute_workbench_backtest(run_id)
+    return dispatched
 
 
 def execute_workbench_backtest(run_id: str) -> None:
@@ -335,7 +335,6 @@ def _execute_backtest(
                 initial_cash=recovered.initial_cash, final_nav=recovered.final_nav
             ),
         }
-    context = FlowRunContext.get()
     replay_frozen_inputs = False
     if workbench:
         replay_frozen_inputs = claim_workbench_job(
@@ -343,20 +342,6 @@ def _execute_backtest(
             config,
             request=request_bytes,
             matches_saved_request=partial(_matches_saved_request, flow_request),
-        )
-    elif (
-        context is not None
-        and context.flow is not None
-        and context.flow.name == "run-backtest"
-    ):
-        replay_frozen_inputs = claim_backtest_job(
-            bundle,
-            context,
-            config,
-            request=request_bytes,
-            matches_saved_request=partial(
-                _matches_saved_request, flow_request, workbench=False
-            ),
         )
 
     try:
@@ -447,7 +432,7 @@ def _normalize_flow_request(
     request: BacktestFlowInput,
     wire_params: Mapping[str, object],
 ) -> BacktestFlowRequest:
-    """Normalize typed and legacy Prefect/API inputs into one request."""
+    """Normalize typed and legacy API wire inputs into one request."""
     if isinstance(request, BacktestFlowRequest):
         if wire_params:
             msg = "BacktestFlowRequest cannot be combined with keyword wire params"

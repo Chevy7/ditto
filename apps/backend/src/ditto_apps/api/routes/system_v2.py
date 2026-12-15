@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -13,12 +13,18 @@ from ditto_application.processes.ingestion.system_v2_actions import (
     SystemV2OperatorActions,
 )
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
-from fastapi import APIRouter
+from ditto_platform.foundation.storage.workstation_backup import (
+    latest_workstation_backup_receipt,
+)
+from fastapi import APIRouter, Request
 
 from ditto_apps.api.errors import UnprocessableEntityError
+from ditto_apps.config.runtime import RuntimePaths
+from ditto_apps.jobs.scheduler import EmbeddedWaveScheduler
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.system_v2 import (
     BackupSqliteReceiptResponse,
+    DatabaseHealthSummaryResponse,
     DatasetHealthEntryResponse,
     DoctorActionReceiptResponse,
     DoctorCheckItemResponse,
@@ -29,14 +35,120 @@ from ditto_apps.models.system_v2 import (
     QueryClockBoundaryResponse,
     RefetchActionReceiptResponse,
     RefetchActionRequest,
+    SchedulerHealthResponse,
     SystemDataHealthResponse,
+    TriggerWaveActionReceiptResponse,
+    TriggerWaveActionRequest,
     UpstreamSourceStatusResponse,
     WaveHealthSummaryResponse,
+    WorkstationBackupSummaryResponse,
 )
+from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
 
 __all__ = ["router"]
 
 router = APIRouter(prefix="/system", tags=["system"])
+
+
+def _build_scheduler_health(
+    request: Request,
+) -> tuple[SchedulerHealthResponse | None, dict[str, str | None]]:
+    scheduler = getattr(request.app.state, "wave_scheduler", None)
+    if not isinstance(scheduler, EmbeddedWaveScheduler):
+        return None, {}
+    snap = scheduler.snapshot()
+    last_alert = snap.last_alert
+    return (
+        SchedulerHealthResponse(
+            running=snap.running,
+            alive=snap.alive,
+            timezone=snap.timezone,
+            heartbeat_at=snap.heartbeat_at,
+            started_at=snap.started_at,
+            active_wave=snap.active_wave,
+            last_catchup_at=snap.last_catchup_at,
+            last_catchup_waves=list(snap.last_catchup_waves),
+            last_wakeup_jump_seconds=snap.last_wakeup_jump_seconds,
+            last_alert_summary=(
+                str(last_alert["summary"])
+                if isinstance(last_alert, dict) and last_alert.get("summary")
+                else None
+            ),
+            last_alert_at=(
+                str(last_alert["sent_at"])
+                if isinstance(last_alert, dict) and last_alert.get("sent_at")
+                else None
+            ),
+        ),
+        dict(snap.next_run_by_wave),
+    )
+
+
+def _build_latest_backup_summary(
+    request: Request,
+) -> WorkstationBackupSummaryResponse | None:
+    paths = getattr(request.app.state, "runtime_paths", None)
+    if not isinstance(paths, RuntimePaths):
+        return None
+    receipt = latest_workstation_backup_receipt(paths.state_root)
+    if receipt is None:
+        return WorkstationBackupSummaryResponse(status="never_run")
+    raw_status = str(receipt.get("status", "never_run"))
+    status: Literal["completed", "skipped_unchanged", "failed", "never_run"] = (
+        "completed"
+        if raw_status == "completed"
+        else "skipped_unchanged"
+        if raw_status == "skipped_unchanged"
+        else "failed"
+        if raw_status == "failed"
+        else "never_run"
+    )
+    raw_dbs = receipt.get("included_dbs")
+    included_dbs = [str(item) for item in raw_dbs] if isinstance(raw_dbs, list) else []
+    raw_compressed = receipt.get("compressed_bytes")
+    raw_retained = receipt.get("retained_archives")
+    raw_dir_bytes = receipt.get("dir_total_bytes")
+    return WorkstationBackupSummaryResponse(
+        status=status,
+        profile=str(receipt["profile"]) if receipt.get("profile") else None,
+        included_dbs=included_dbs,
+        archive_path=(
+            str(receipt["archive_path"]) if receipt.get("archive_path") else None
+        ),
+        compressed_bytes=int(raw_compressed)
+        if isinstance(raw_compressed, int)
+        else None,
+        combined_logical_sha256=(
+            str(receipt["combined_logical_sha256"])
+            if receipt.get("combined_logical_sha256")
+            else None
+        ),
+        skipped_unchanged=bool(receipt.get("skipped_unchanged", False)),
+        retained_archives=int(raw_retained) if isinstance(raw_retained, int) else 0,
+        dir_total_bytes=int(raw_dir_bytes) if isinstance(raw_dir_bytes, int) else 0,
+        created_at=str(receipt["created_at"]) if receipt.get("created_at") else None,
+        checked_at=str(receipt["checked_at"]) if receipt.get("checked_at") else None,
+        error=str(receipt["error"]) if receipt.get("error") else None,
+    )
+
+
+async def _build_database_summaries(
+    request: Request,
+) -> list[DatabaseHealthSummaryResponse]:
+    handles = getattr(request.app.state, "runtime_handles", None)
+    if not isinstance(handles, RuntimeDatabaseHandles):
+        return []
+    summaries = await asyncio.to_thread(handles.database_summaries)
+    return [
+        DatabaseHealthSummaryResponse(
+            name=item.name,
+            ok=item.ok,
+            user_version=item.user_version,
+            size_bytes=item.size_bytes,
+            detail=item.detail,
+        )
+        for item in summaries
+    ]
 
 
 @router.get(
@@ -46,10 +158,15 @@ router = APIRouter(prefix="/system", tags=["system"])
 )
 @inject
 async def get_system_data_health(
+    request: Request,
     service: Annotated[SystemDataHealthQueryService, FromComponent()],
 ) -> APIResponse[SystemDataHealthResponse]:
-    """Read Data Layer v2 health: affected uses, waves, 26 datasets, DQ & drift."""
+    """Read Data Layer v2 health: scheduler, 3 DBs, backup receipt, waves & DQ."""
     view = await asyncio.to_thread(service.get_data_health)
+    scheduler_health, next_run_by_wave = _build_scheduler_health(request)
+    latest_backup = _build_latest_backup_summary(request)
+    databases = await _build_database_summaries(request)
+
     return APIResponse(
         data=SystemDataHealthResponse(
             overall_status=view.overall_status,
@@ -70,6 +187,7 @@ async def get_system_data_health(
                     ready_datasets=w.ready_datasets,
                     total_datasets=w.total_datasets,
                     failed_datasets=list(w.failed_datasets),
+                    next_run_at=next_run_by_wave.get(w.wave),
                 )
                 for w in view.waves
             ],
@@ -145,6 +263,74 @@ async def get_system_data_health(
                 )
                 for s in view.upstream_sources
             ],
+            scheduler=scheduler_health,
+            latest_backup=latest_backup,
+            databases=databases,
+        )
+    )
+
+
+@router.post(
+    "/actions/trigger-wave",
+    response_model=APIResponse[TriggerWaveActionReceiptResponse],
+    operation_id="system_action_trigger_wave",
+)
+@inject
+async def action_trigger_wave(
+    request: Request,
+    body: TriggerWaveActionRequest,
+    actions: Annotated[SystemV2OperatorActions, FromComponent()],
+) -> APIResponse[TriggerWaveActionReceiptResponse]:
+    """Manually trigger one Data Layer v2 wave on demand and return receipt."""
+    scheduler = getattr(request.app.state, "wave_scheduler", None)
+    if isinstance(scheduler, EmbeddedWaveScheduler):
+        outcome = await scheduler.trigger_wave(
+            body.wave,
+            target_date=body.target_date,
+        )
+        return APIResponse(
+            data=TriggerWaveActionReceiptResponse(
+                ok=outcome.status in {"success", "degraded"},
+                wave=outcome.wave,
+                target_date=outcome.target_date,
+                status=outcome.status,
+                failed_datasets=list(outcome.failed_datasets),
+                skipped_datasets=list(outcome.skipped_datasets),
+                triggered_downstream_signal=outcome.triggered_downstream_signal,
+                backup_created=outcome.backup_created,
+                backup_status=outcome.backup_status,
+                backup_path=outcome.backup_path,
+                duration_ms=round(outcome.duration_ms, 2),
+                detail=outcome.error_message,
+            )
+        )
+
+    target = body.target_date or date.today()
+    report = await asyncio.to_thread(
+        actions.trigger_wave,
+        body.wave,
+        target_date=target,
+    )
+    if report.failed_datasets or report.backup_status == "failed":
+        status = "failed"
+    elif any(item.status == "degraded" for item in report.outcomes):
+        status = "degraded"
+    else:
+        status = "success"
+    return APIResponse(
+        data=TriggerWaveActionReceiptResponse(
+            ok=status in {"success", "degraded"},
+            wave=report.wave,
+            target_date=report.target_date.isoformat(),
+            status=status,
+            failed_datasets=list(report.failed_datasets),
+            skipped_datasets=list(report.skipped_datasets),
+            triggered_downstream_signal=report.triggered_downstream_signal,
+            backup_created=report.backup_created,
+            backup_status=report.backup_status,
+            backup_path=report.backup_path,
+            duration_ms=round(report.duration_ms, 2),
+            detail=report.backup_error,
         )
     )
 

@@ -30,6 +30,7 @@ from apps.backend.tests.fixtures.lake_v2_seed import (
 from dishka.integrations.fastapi import setup_dishka
 from ditto_apps.api.app_metadata import BuildMetadata
 from ditto_apps.config.runtime import RuntimePaths
+from ditto_apps.jobs.scheduler import EmbeddedWaveScheduler, SchedulerOptions
 from ditto_apps.openapi_contract import (
     canonical_openapi_bytes,
     create_openapi_app,
@@ -37,6 +38,7 @@ from ditto_apps.openapi_contract import (
 from ditto_apps.registry.container import make_async_app_container
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
+from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
 from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.state.universe_store import UniverseWriter
 from ditto_platform.foundation import (
@@ -333,10 +335,26 @@ def open_seeded_contract_env(root: Path) -> Iterator[SeededContractEnv]:
         container = make_async_app_container()
 
         @asynccontextmanager
-        async def _lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        async def _lifespan(target_app: FastAPI) -> AsyncGenerator[None]:
+            handles = await container.get(RuntimeDatabaseHandles)
+            scheduler = EmbeddedWaveScheduler(
+                state_root=state,
+                catchup_probe=handles.catchup_probe,
+                alert_manager=handles.alert_manager,
+                options=SchedulerOptions(
+                    auto_catchup=False,
+                    run_in_subprocess=False,
+                ),
+            )
+            scheduler.start()
+            target_app.state.runtime_handles = handles
+            target_app.state.wave_scheduler = scheduler
             try:
                 yield
             finally:
+                scheduler.shutdown(wait=False)
+                target_app.state.wave_scheduler = None
+                target_app.state.runtime_handles = None
                 await container.close()
 
         app = create_openapi_app(include_debug=False)

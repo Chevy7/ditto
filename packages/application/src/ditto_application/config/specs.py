@@ -73,7 +73,7 @@ class DatasetSpec(BaseModel):
         timeout_seconds: Task timeout in seconds
         quality_checks_enabled: Whether to run quality checks
         critical_fields: Critical fields for quality validation
-        task_name: Prefect task name to execute
+        task_name: Scheduled task name to execute
         requires_trade_date: Whether task needs trade_date parameter
 
     """
@@ -110,7 +110,7 @@ class DatasetSpec(BaseModel):
     )
 
     # Extended fields
-    task_name: str = Field(..., description="Prefect task name")
+    task_name: str = Field(..., description="Scheduled task name")
     requires_trade_date: bool = Field(
         default=False,
         description="Whether task requires trade_date parameter",
@@ -133,7 +133,7 @@ class T1ConfigSpec(BaseModel):
         typical_available_time: 数据典型可用时间
         depends_on: 依赖的数据集列表
         critical_fields: 质量验证的关键字段
-        task_name: Prefect 任务名称
+        task_name: 调度任务名称
         priority: 执行优先级（默认 20）
         timeout_seconds: 任务超时时间（默认 300）
 
@@ -153,7 +153,7 @@ class T1ConfigSpec(BaseModel):
         list[str],
         Field(default_factory=list, description="质量验证的关键字段"),
     ]
-    task_name: str = Field(..., description="Prefect 任务名称")
+    task_name: str = Field(..., description="调度任务名称")
     priority: int = Field(
         default=20,
         description="执行优先级(数字越小优先级越高)",
@@ -191,7 +191,7 @@ def create_t0_config(
         description: Human-readable description
         typical_available_time: Typical time when data is available
         critical_fields: Critical fields for quality validation
-        task_name: Prefect task name to execute
+        task_name: Scheduled task name to execute
         timeout_seconds: Task timeout in seconds (default: 300)
         depends_on: Upstream metadata datasets required before this task
 

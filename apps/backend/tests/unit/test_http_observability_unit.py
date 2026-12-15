@@ -26,6 +26,18 @@ from fastapi import FastAPI
 from opentelemetry.trace.status import StatusCode
 
 
+def _make_test_app() -> FastAPI:
+    """Create a synthetic FastAPI app with native OTel disabled like main.py."""
+    return FastAPI(
+        telemetry={
+            "tracing": False,
+            "metrics": False,
+            "logs": False,
+            "operation_spans": False,
+        }
+    )
+
+
 @pytest.fixture(autouse=True)
 def _recording_observability() -> Generator[None]:
     """Give each middleware test isolated, recording OTel providers."""
@@ -149,7 +161,7 @@ async def test_dynamic_and_unmatched_paths_never_become_metric_dimensions(
         "add",
         lambda _amount, attributes=None: records.append(attributes or {}),
     )
-    test_app = FastAPI()
+    test_app = _make_test_app()
     test_app.add_middleware(HTTPObservabilityMiddleware)
 
     @test_app.get("/items/{item_id}")
@@ -178,7 +190,7 @@ async def test_request_context_is_bound_to_nested_logs_and_cleared_afterward() -
     """Route logs inherit correlation values without leaking into later work."""
     records: list[dict[str, object]] = []
     sink_id = logger.add(lambda message: records.append(dict(message.record["extra"])))
-    test_app = FastAPI()
+    test_app = _make_test_app()
     test_app.add_middleware(HTTPObservabilityMiddleware)
 
     @test_app.get("/logged")
@@ -224,7 +236,7 @@ async def test_unhandled_failure_returns_correlated_500_and_closes_scope(
         "add",
         lambda _amount, attributes=None: records.append(attributes or {}),
     )
-    test_app = FastAPI()
+    test_app = _make_test_app()
     test_app.add_middleware(HTTPObservabilityMiddleware)
 
     @test_app.get("/fail")
@@ -268,7 +280,7 @@ async def test_cancellation_propagates_after_closing_observability_scope(
         "add",
         lambda _amount, attributes=None: records.append(attributes or {}),
     )
-    test_app = FastAPI()
+    test_app = _make_test_app()
     test_app.add_middleware(HTTPObservabilityMiddleware)
 
     @test_app.get("/cancel")
@@ -307,7 +319,7 @@ async def test_unknown_method_is_bounded_in_metrics_logs_and_spans(
     sink_id = logger.add(
         lambda message: log_records.append(dict(message.record["extra"]))
     )
-    test_app = FastAPI()
+    test_app = _make_test_app()
     configure_exception_handlers(test_app)
     test_app.add_middleware(HTTPObservabilityMiddleware)
 
@@ -362,7 +374,7 @@ async def test_duration_covers_stream_completion(
         "record",
         lambda amount, _attributes=None: durations.append(amount),
     )
-    test_app = FastAPI()
+    test_app = _make_test_app()
     test_app.add_middleware(HTTPObservabilityMiddleware, monotonic=_clock)
 
     async def _body():

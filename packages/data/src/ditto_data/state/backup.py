@@ -3,8 +3,8 @@ Online hot-backup and read-only integrity verification for ``ditto.sqlite``.
 
 Uses Python's stdlib SQLite Online Backup API (safe under concurrent WAL
 readers/writers), verifies ``PRAGMA integrity_check`` on the snapshot before
-atomic compression, compresses with Zstd when available (falling back cleanly
-to stdlib Gzip without extra production dependencies), and enforces 30-day
+atomic compression, compresses exclusively with stdlib Gzip (100% restorable
+inside shell-less distroless containers without external binaries), and enforces
 rolling retention.
 """
 
@@ -84,21 +84,6 @@ def _compress_file(
     dest_dir: Path,
     stem: str,
 ) -> tuple[Path, BackupCompression]:
-    zstd_bin = _detect_zstd_binary()
-    if zstd_bin is not None:
-        final_path = dest_dir / f"{stem}.sqlite.zst"
-        tmp_path = dest_dir / f".{stem}.sqlite.zst.tmp"
-        try:
-            subprocess.run(  # noqa: S603 - fixed local zstd invocation
-                [zstd_bin, "-3", "-q", "-f", "-o", str(tmp_path), str(raw_path)],
-                check=True,
-                capture_output=True,
-            )
-            tmp_path.replace(final_path)
-            return final_path, "zstd"
-        finally:
-            tmp_path.unlink(missing_ok=True)
-
     final_path = dest_dir / f"{stem}.sqlite.gz"
     tmp_path = dest_dir / f".{stem}.sqlite.gz.tmp"
     try:
@@ -220,8 +205,23 @@ class SQLiteBackupService:
                 return False
 
     def restore_backup(self, backup_path: Path, target_db_path: Path) -> Path:
-        """Restore a verified backup archive atomically, clearing stale WAL sidecars."""
+        """Restore a verified backup archive atomically, refusing live write locks."""
         target_db_path.parent.mkdir(parents=True, exist_ok=True)
+        if target_db_path.is_file():
+            probe = sqlite3.connect(
+                str(target_db_path), timeout=0.0, isolation_level=None
+            )
+            try:
+                probe.execute("BEGIN IMMEDIATE")
+                probe.execute("ROLLBACK")
+            except sqlite3.OperationalError as exc:
+                msg = (
+                    "Refusing restore: target SQLite database has an active write "
+                    f"lock ({target_db_path})"
+                )
+                raise RuntimeError(msg) from exc
+            finally:
+                probe.close()
         fd, tmp_name = tempfile.mkstemp(
             dir=target_db_path.parent,
             prefix=f".{target_db_path.name}.restore.",

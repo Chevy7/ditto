@@ -1,4 +1,4 @@
-"""Prefect flows for backtest, materialization, and research execution."""
+"""Local backtest execution and recovery flows."""
 
 from __future__ import annotations
 

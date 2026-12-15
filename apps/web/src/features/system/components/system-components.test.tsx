@@ -35,9 +35,23 @@ describe("SystemPage v2", () => {
 		expect(await screen.findByTestId("system-affected-banner")).toHaveTextContent("ETF 盘后净值与情绪待 Wave 2/3 同步");
 		expect(screen.getByTestId("system-waves-timeline")).toHaveTextContent("Wave 1 · 盘后行情");
 		expect(screen.getByTestId("system-wave-wave4")).toHaveTextContent("08:45");
+		expect(screen.getByTestId("system-scheduler-card")).toHaveTextContent("Asia/Shanghai");
+		expect(screen.getByTestId("system-backup-card")).toHaveTextContent("trading");
+		expect(screen.getByTestId("system-databases-card")).toHaveTextContent("trading.sqlite (v1)");
 		expect(screen.getByTestId("system-watermarks-table")).toHaveTextContent("equity_daily");
 		expect(screen.getByTestId("system-anomalies-table")).toHaveTextContent("ADJ_SUSPECT_JUMP");
 		expect(screen.getByTestId("system-drift-panel")).toHaveTextContent("macro_fred_alfred");
+	});
+
+	it("triggers a manual wave run from the 4-wave timeline and displays its receipt", async () => {
+		render(<SystemPage />, { wrapper: createWrapper() });
+		await screen.findByTestId("system-waves-timeline");
+
+		fireEvent.click(screen.getByTestId("system-trigger-wave-wave3"));
+		await waitFor(() => {
+			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("手动触发波次回执 · wave3");
+		});
+		expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("热备 completed");
 	});
 
 	it("executes real backend refetch, doctor, backup-sqlite, and fallback-source actions and displays receipts", async () => {

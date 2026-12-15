@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class HealthFeatures(BaseModel):
-    """Process-level capabilities reported by liveness."""
+    """Live runtime capabilities reported by liveness."""
 
-    prefect: bool
-    observability: bool
+    scheduler: bool
+    backup: bool
 
 
 class HealthResponse(BaseModel):
@@ -54,6 +54,28 @@ class ObservabilityStatus(BaseModel):
     structured: bool
 
 
+class SchedulerStatusSummary(BaseModel):
+    """Live embedded APScheduler status surfaced on ``/api/v1/status``."""
+
+    running: bool
+    alive: bool
+    timezone: str
+    heartbeat_at: str | None = None
+    active_wave: str | None = None
+
+
+class BackupStatusSummary(BaseModel):
+    """Latest workstation backup status surfaced on ``/api/v1/status``."""
+
+    status: Literal["completed", "skipped_unchanged", "failed", "never_run"]
+    profile: str | None = None
+    last_backup_at: str | None = None
+    checked_at: str | None = None
+    compressed_bytes: int | None = None
+    included_dbs: list[str] = Field(default_factory=list)
+    error: str | None = None
+
+
 class SystemStatusResponse(BaseModel):
     """Product runtime and deployable contract identity."""
 
@@ -66,3 +88,5 @@ class SystemStatusResponse(BaseModel):
     environment: str
     features: SystemFeatures
     observability: ObservabilityStatus
+    scheduler: SchedulerStatusSummary
+    backup: BackupStatusSummary

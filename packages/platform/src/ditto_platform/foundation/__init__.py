@@ -23,7 +23,14 @@ from ditto_platform.foundation.config import (
     get_environment,
 )
 from ditto_platform.foundation.config.providers import DataRootInitProvider
-from ditto_platform.foundation.db import SQLitePool
+from ditto_platform.foundation.db import (
+    SQLiteMigration,
+    SQLiteMigrationError,
+    SQLiteMigrationResult,
+    SQLitePool,
+    read_sqlite_user_version,
+    run_sqlite_migrations,
+)
 from ditto_platform.foundation.json_types import (
     JsonDict,
     JsonPrimitive,
@@ -107,6 +114,9 @@ __all__ = [
     "PartitionStrategy",
     "PathResolver",
     "SQLiteClient",
+    "SQLiteMigration",
+    "SQLiteMigrationError",
+    "SQLiteMigrationResult",
     "SQLitePool",
     "SafeCounter",
     "SafeGauge",
@@ -132,12 +142,14 @@ __all__ = [
     "init",
     "logger",
     "normalize_date",
+    "read_sqlite_user_version",
     "register_metric_definitions",
     "require_bool",
     "require_int",
     "require_payload",
     "require_str",
     "reset_for_testing",
+    "run_sqlite_migrations",
     "shutdown",
     "span",
     "traced",

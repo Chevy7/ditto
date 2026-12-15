@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 3c0b0fcb39abe2700f1171d2d3a292a30dbfc34bf40bdeaedc1422f9b9defb71
+ * Schema SHA-256: e61716cfae7281bc51b1045499b0a522e0453c997aee4c4b70da48fbd4ddfe02
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -2963,7 +2963,7 @@ export interface paths {
         };
         /**
          * Get Status
-         * @description 获取系统状态.
+         * @description 获取系统状态（含真实调度器与热备状态）。
          *
          *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
          */
@@ -3418,6 +3418,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/actions/trigger-wave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Action Trigger Wave
+         * @description Manually trigger one Data Layer v2 wave on demand and return receipt.
+         *
+         *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
+         */
+        post: operations["system_action_trigger_wave"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/data-health": {
         parameters: {
             query?: never;
@@ -3427,7 +3449,7 @@ export interface paths {
         };
         /**
          * Get System Data Health
-         * @description Read Data Layer v2 health: affected uses, waves, 26 datasets, DQ & drift.
+         * @description Read Data Layer v2 health: scheduler, 3 DBs, backup receipt, waves & DQ.
          *
          *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
          */
@@ -3599,7 +3621,7 @@ export interface paths {
         };
         /**
          * Health Check
-         * @description Report process liveness without consulting downstream dependencies.
+         * @description Report process liveness with real scheduler & backup status.
          *
          *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
          */
@@ -3621,7 +3643,7 @@ export interface paths {
         };
         /**
          * Readiness Check
-         * @description Report whether startup completed and required filesystem roots are usable.
+         * @description Verify startup, filesystem roots, all 3 SQLite DBs, and scheduler heartbeat.
          *
          *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
          */
@@ -4854,6 +4876,18 @@ export interface components {
         APIResponse_TodaySummaryResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["TodaySummaryResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[TriggerWaveActionReceiptResponse] */
+        APIResponse_TriggerWaveActionReceiptResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["TriggerWaveActionReceiptResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -6644,6 +6678,29 @@ export interface components {
             raw_bytes: number;
             /** Sha256 */
             sha256: string;
+        };
+        /**
+         * BackupStatusSummary
+         * @description Latest workstation backup status surfaced on ``/api/v1/status``.
+         */
+        BackupStatusSummary: {
+            /** Checked At */
+            checked_at?: string | null;
+            /** Compressed Bytes */
+            compressed_bytes?: number | null;
+            /** Error */
+            error?: string | null;
+            /** Included Dbs */
+            included_dbs?: string[];
+            /** Last Backup At */
+            last_backup_at?: string | null;
+            /** Profile */
+            profile?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "skipped_unchanged" | "failed" | "never_run";
         };
         /**
          * Bar
@@ -9235,6 +9292,22 @@ export interface components {
             run_id: string;
         };
         /**
+         * DatabaseHealthSummaryResponse
+         * @description Connectivity, schema version, and size for one active SQLite database.
+         */
+        DatabaseHealthSummaryResponse: {
+            /** Detail */
+            detail: string;
+            /** Name */
+            name: string;
+            /** Ok */
+            ok: boolean;
+            /** Size Bytes */
+            size_bytes: number;
+            /** User Version */
+            user_version: number;
+        };
+        /**
          * DatasetHealthEntryResponse
          * @description Watermark and storage status for one physical Tier 1 lake dataset.
          */
@@ -11474,13 +11547,13 @@ export interface components {
         };
         /**
          * HealthFeatures
-         * @description Process-level capabilities reported by liveness.
+         * @description Live runtime capabilities reported by liveness.
          */
         HealthFeatures: {
-            /** Observability */
-            observability: boolean;
-            /** Prefect */
-            prefect: boolean;
+            /** Backup */
+            backup: boolean;
+            /** Scheduler */
+            scheduler: boolean;
         };
         /**
          * HealthResponse
@@ -16215,6 +16288,50 @@ export interface components {
             valuation_snapshot_id: string;
         };
         /**
+         * SchedulerHealthResponse
+         * @description Embedded APScheduler 3.11 heartbeat and catch-up status.
+         */
+        SchedulerHealthResponse: {
+            /** Active Wave */
+            active_wave?: string | null;
+            /** Alive */
+            alive: boolean;
+            /** Heartbeat At */
+            heartbeat_at?: string | null;
+            /** Last Alert At */
+            last_alert_at?: string | null;
+            /** Last Alert Summary */
+            last_alert_summary?: string | null;
+            /** Last Catchup At */
+            last_catchup_at?: string | null;
+            /** Last Catchup Waves */
+            last_catchup_waves?: string[];
+            /** Last Wakeup Jump Seconds */
+            last_wakeup_jump_seconds?: number | null;
+            /** Running */
+            running: boolean;
+            /** Started At */
+            started_at?: string | null;
+            /** Timezone */
+            timezone: string;
+        };
+        /**
+         * SchedulerStatusSummary
+         * @description Live embedded APScheduler status surfaced on ``/api/v1/status``.
+         */
+        SchedulerStatusSummary: {
+            /** Active Wave */
+            active_wave?: string | null;
+            /** Alive */
+            alive: boolean;
+            /** Heartbeat At */
+            heartbeat_at?: string | null;
+            /** Running */
+            running: boolean;
+            /** Timezone */
+            timezone: string;
+        };
+        /**
          * SchemaFieldDocResponse
          * @description Single Lake v2 field reference entry.
          */
@@ -16919,15 +17036,19 @@ export interface components {
             /** Anomalies */
             anomalies: components["schemas"]["DQAnomalyResponse"][];
             current_clock: components["schemas"]["QueryClockBoundaryResponse"];
+            /** Databases */
+            databases?: components["schemas"]["DatabaseHealthSummaryResponse"][];
             /** Datasets */
             datasets: components["schemas"]["DatasetHealthEntryResponse"][];
             /** Drift Logs */
             drift_logs: components["schemas"]["HistoricalDriftResponse"][];
+            latest_backup?: components["schemas"]["WorkstationBackupSummaryResponse"] | null;
             /**
              * Overall Status
              * @enum {string}
              */
             overall_status: "healthy" | "degraded" | "critical";
+            scheduler?: components["schemas"]["SchedulerHealthResponse"] | null;
             /** Sqlite Budget Bytes */
             sqlite_budget_bytes: number;
             /** Sqlite Size Bytes */
@@ -16962,6 +17083,7 @@ export interface components {
             api_contract_sha256: string;
             /** Api Contract Version */
             api_contract_version: string;
+            backup: components["schemas"]["BackupStatusSummary"];
             /** Environment */
             environment: string;
             features: components["schemas"]["SystemFeatures"];
@@ -16970,6 +17092,7 @@ export interface components {
             observability: components["schemas"]["ObservabilityStatus"];
             /** Product Version */
             product_version: string;
+            scheduler: components["schemas"]["SchedulerStatusSummary"];
             /**
              * Status
              * @constant
@@ -17832,6 +17955,65 @@ export interface components {
             transfer_fee?: number | null;
         };
         /**
+         * TriggerWaveActionReceiptResponse
+         * @description Execution receipt returned by ``POST /api/v1/system/actions/trigger-wave``.
+         */
+        TriggerWaveActionReceiptResponse: {
+            /**
+             * Action
+             * @default trigger_wave
+             * @constant
+             */
+            action: "trigger_wave";
+            /**
+             * Backup Created
+             * @default false
+             */
+            backup_created: boolean;
+            /** Backup Path */
+            backup_path?: string | null;
+            /** Backup Status */
+            backup_status?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Failed Datasets */
+            failed_datasets?: string[];
+            /** Ok */
+            ok: boolean;
+            /** Skipped Datasets */
+            skipped_datasets?: string[];
+            /** Status */
+            status: string;
+            /** Target Date */
+            target_date: string;
+            /**
+             * Triggered Downstream Signal
+             * @default false
+             */
+            triggered_downstream_signal: boolean;
+            /** Wave */
+            wave: string;
+        };
+        /**
+         * TriggerWaveActionRequest
+         * @description Request body for ``POST /api/v1/system/actions/trigger-wave``.
+         */
+        TriggerWaveActionRequest: {
+            /**
+             * Target Date
+             * @description Target business date (defaults to today)
+             */
+            target_date?: string | null;
+            /**
+             * Wave
+             * @description Target Data Layer v2 wave to trigger immediately
+             * @enum {string}
+             */
+            wave: "wave4" | "wave1" | "wave2" | "wave3" | "weekly" | "monthly";
+        };
+        /**
          * UniverseMaskBlockBody
          * @description Block 1 · Universe & Mask request payload.
          */
@@ -18392,6 +18574,8 @@ export interface components {
             last_run_at?: string | null;
             /** Latest Status */
             latest_status: string;
+            /** Next Run At */
+            next_run_at?: string | null;
             /** Ready Datasets */
             ready_datasets: number;
             /** Schedule Time Shanghai */
@@ -18400,6 +18584,48 @@ export interface components {
             total_datasets: number;
             /** Wave */
             wave: string;
+        };
+        /**
+         * WorkstationBackupSummaryResponse
+         * @description Latest tiered workstation hot-backup receipt for ``/system``.
+         */
+        WorkstationBackupSummaryResponse: {
+            /** Archive Path */
+            archive_path?: string | null;
+            /** Checked At */
+            checked_at?: string | null;
+            /** Combined Logical Sha256 */
+            combined_logical_sha256?: string | null;
+            /** Compressed Bytes */
+            compressed_bytes?: number | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Dir Total Bytes
+             * @default 0
+             */
+            dir_total_bytes: number;
+            /** Error */
+            error?: string | null;
+            /** Included Dbs */
+            included_dbs?: string[];
+            /** Profile */
+            profile?: string | null;
+            /**
+             * Retained Archives
+             * @default 0
+             */
+            retained_archives: number;
+            /**
+             * Skipped Unchanged
+             * @default false
+             */
+            skipped_unchanged: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "skipped_unchanged" | "failed" | "never_run";
         };
         /**
          * WorkstationBaselineStatus
@@ -32471,6 +32697,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_RefetchActionReceiptResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    system_action_trigger_wave: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TriggerWaveActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_TriggerWaveActionReceiptResponse_"];
                 };
             };
             /** @description Bad request */

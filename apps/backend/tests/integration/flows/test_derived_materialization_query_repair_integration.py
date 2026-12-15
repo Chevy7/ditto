@@ -19,7 +19,6 @@ from ditto_application.processes.materialization.orchestrator import (
 )
 from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
 from ditto_application.queries.research import ResearchDatasetQuery
-from ditto_apps.jobs.flows.materialization import daily_materialization_flow
 from ditto_apps.registry.contexts.bundle import MaterializationBundle
 from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_data.lake.writer import LakePartitionWriter
@@ -87,9 +86,28 @@ def _materialization_bundle_context():
         container.close()
 
 
-def _invoke_flow(flow_entrypoint: Any, **kwargs: Any) -> dict[str, Any]:
-    runner: Any = getattr(flow_entrypoint, "fn", flow_entrypoint)
-    return runner(**kwargs)
+def _run_daily_materialization(
+    *,
+    trade_date: str,
+    mode: str = "incremental",
+    derived_ids: list[str] | None = None,
+    data_version_id: str | None = None,
+) -> dict[str, Any]:
+    with _materialization_bundle_context() as bundle:
+        results = bundle.materialization_service.materialize_daily(
+            trade_date=trade_date,
+            mode=mode,
+            derived_ids=derived_ids,
+            data_version_id=data_version_id,
+        )
+    return {
+        "trade_date": trade_date,
+        "results": [asdict(item) for item in results],
+        "summary": {
+            "trade_date": trade_date,
+            "materialized_count": len(results),
+        },
+    }
 
 
 def _publish_lake_market(container, *, close_values: list[float]) -> str:
@@ -185,13 +203,7 @@ class TestDerivedMaterializationQueryRepairIntegration:
         finally:
             seed_container.close()
 
-        mocker.patch(
-            "ditto_apps.jobs.flows.materialization.create_materialization_bundle",
-            side_effect=_materialization_bundle_context,
-        )
-
-        materialize_result = _invoke_flow(
-            daily_materialization_flow,
+        materialize_result = _run_daily_materialization(
             trade_date="2026-03-11",
             mode="full",
             derived_ids=["factor.alpha_repair"],
@@ -216,8 +228,7 @@ class TestDerivedMaterializationQueryRepairIntegration:
         finally:
             before_container.close()
 
-        rerun_result = _invoke_flow(
-            daily_materialization_flow,
+        rerun_result = _run_daily_materialization(
             trade_date="2026-03-11",
             mode="full",
             derived_ids=["factor.alpha_repair"],

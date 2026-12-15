@@ -9,9 +9,15 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
+from ditto_platform.foundation.db.sqlite_migrator import (
+    SQLiteMigration,
+    read_sqlite_user_version,
+    run_sqlite_migrations,
+)
 from ditto_platform.foundation.observability import logger, span, traced
 
 # 标识符引号（"name"）与标点旁空格不是结构差异（DDL 书写差异）
@@ -49,6 +55,7 @@ class SQLitePool:
         db_path: str,
         schema_path: Path | None = None,
         *,
+        migrations: Sequence[SQLiteMigration] | None = None,
         read_only: bool = False,
         validate_schema_shape: bool = False,
         schema_drift_allowlist: frozenset[str] = frozenset(),
@@ -58,9 +65,10 @@ class SQLitePool:
 
         Args:
             db_path: 数据库文件路径
-            read_only: 通过 SQLite mode=ro 打开既有数据库。
             schema_path: 可选的 Schema 文件路径。如果提供，init_schema() 将使用该文件
                         初始化数据库结构。如果为 None，init_schema() 将不执行任何操作。
+            migrations: 可选编号 SQLite 迁移序列（按 PRAGMA user_version 执行）。
+            read_only: 通过 SQLite mode=ro 打开既有数据库。
             validate_schema_shape: init_schema() 是否做影子库结构漂移校验（响亮
                         失败）。默认关闭——共享 schema 的域可能有自己的惰性迁移
                         （如 strategy_run，init 须容忍直至域迁移执行）；由知道
@@ -71,6 +79,7 @@ class SQLitePool:
         """
         self._db_path = Path(db_path)
         self._schema_path = schema_path
+        self._migrations = tuple(migrations) if migrations is not None else None
         self._read_only = read_only
         self._validate_schema_shape_enabled = validate_schema_shape
         self._schema_drift_allowlist = schema_drift_allowlist
@@ -84,8 +93,17 @@ class SQLitePool:
             "SQLite pool initialized",
             event="pool_init_complete",
             db_path=str(self._db_path),
-            has_schema=schema_path is not None,
+            has_schema=schema_path is not None or self._migrations is not None,
         )
+
+    @property
+    def db_path(self) -> Path:
+        """返回底层 SQLite 数据库路径."""
+        return self._db_path
+
+    def user_version(self) -> int:
+        """返回数据库当前 PRAGMA user_version."""
+        return read_sqlite_user_version(self.get_connection())
 
     def get_connection(self) -> sqlite3.Connection:
         """
@@ -215,7 +233,7 @@ class SQLitePool:
             sqlite3.Error: 如果 SQL 执行失败
 
         """
-        if self._schema_path is None:
+        if self._migrations is None and self._schema_path is None:
             logger.warning(
                 "No schema path provided, skipping schema initialization",
                 event="schema_init_skipped",
@@ -227,30 +245,43 @@ class SQLitePool:
             "Initializing database schema",
             event="schema_init_start",
             db_path=str(self._db_path),
-            schema_path=str(self._schema_path),
+            schema_path=str(self._schema_path) if self._schema_path else None,
         )
 
-        schema = self._get_schema()
-        if not schema:
-            logger.warning(
-                "Schema is empty, skipping initialization",
-                event="schema_init_empty",
-                schema_path=str(self._schema_path),
-            )
-            return
-
         conn = self.get_connection()
-        # 先校验后建：漂移拒绝启动时库保持原状（correctness F5——executescript
-        # 的 DDL 是 autocommit，先建后拒会留下「新增对象已落库」的部分迁移态）
-        if self._validate_schema_shape_enabled:
-            self._validate_schema_shape(conn, schema)
-        conn.executescript(schema)
-        conn.commit()
+        if self._migrations is not None:
+            if (
+                self._validate_schema_shape_enabled
+                and self._schema_path is not None
+                and read_sqlite_user_version(conn) == 0
+            ):
+                self._validate_schema_shape(conn, self._get_schema())
+            run_sqlite_migrations(conn, self._migrations)
+        else:
+            schema = self._get_schema()
+            if not schema:
+                logger.warning(
+                    "Schema is empty, skipping initialization",
+                    event="schema_init_empty",
+                    schema_path=str(self._schema_path),
+                )
+                return
+            # 先校验后建：漂移拒绝启动时库保持原状
+            if self._validate_schema_shape_enabled:
+                self._validate_schema_shape(conn, schema)
+            migration_name = (
+                self._schema_path.stem if self._schema_path is not None else "baseline"
+            )
+            run_sqlite_migrations(
+                conn,
+                (SQLiteMigration(version=1, name=migration_name, sql=schema),),
+            )
 
         logger.info(
             "Database schema initialized successfully",
             event="schema_init_complete",
             status="success",
+            user_version=read_sqlite_user_version(conn),
         )
 
     def _validate_schema_shape(self, conn: sqlite3.Connection, schema: str) -> None:

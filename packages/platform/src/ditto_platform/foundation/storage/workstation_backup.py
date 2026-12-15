@@ -1,0 +1,1512 @@
+"""
+Tiered storage-budget workstation hot backup & fail-closed restore service.
+
+Implements ADR 0022 / local-184 T3.4:
+- ``core`` profile (default): backs up ``trading.sqlite`` only by default;
+  additional DBs (``ditto``, ``metadata``) can be enabled via ``--dbs`` or
+  ``DITTO_BACKUP_ENABLED_DBS``.
+- ``full`` profile (manual on-demand): backs up all 3 active SQLite DBs +
+  ``state/attachments/`` + optional ``--include-artifacts`` (``strategy-artifacts/``),
+  and supports ``--dest <external_path>``.
+- Online consistency via SQLite Online Backup API + ``PRAGMA integrity_check`` +
+  logical content SHA-256 + stdlib ``tarfile`` + ``gzip`` (100% restorable inside
+  shell-less distroless containers).
+- Four local storage guardrails:
+  1. Content-hash dedup (skip-if-unchanged -> 0 incremental bytes).
+  2. GFS slim rotation (last 7 daily + last 4 ISO weekly, max 11 archives).
+  3. Hard backup directory space cap (default 500 MiB, always keeping >= 2 archives).
+  4. Free-space pre-flight circuit breaker (< 2 GiB or < 2x estimated -> fail-closed
+     + alert callback).
+- Safe restore gate: verifies sidecar checksum + manifest + per-DB integrity &
+  logical SHA-256, and probes active SQLite write locks / runtime locks before
+  touching target files (never unlinks ``-wal``/``-shm`` over an active writer).
+"""
+
+from __future__ import annotations
+
+import fcntl
+import gzip
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import sqlite3
+import tarfile
+import tempfile
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Final, Literal
+
+from ditto_platform.foundation.observability import logger
+from ditto_platform.foundation.storage.sqlite_backup import (
+    _integrity_and_row_counts,
+    _logical_sha256,
+    _sha256,
+)
+
+__all__ = [
+    "ALL_WORKSTATION_DBS",
+    "DEFAULT_CORE_DBS",
+    "DEFAULT_GFS_DAILY_KEEP",
+    "DEFAULT_GFS_WEEKLY_KEEP",
+    "DEFAULT_MAX_DIR_BYTES",
+    "DEFAULT_MIN_FREE_BYTES",
+    "DEFAULT_MIN_KEEP_ARCHIVES",
+    "BackupProfile",
+    "DatabaseBackupEntry",
+    "WorkstationBackupError",
+    "WorkstationBackupPolicy",
+    "WorkstationBackupReceipt",
+    "WorkstationBackupService",
+    "WorkstationBackupSpaceError",
+    "WorkstationDbName",
+    "WorkstationRestoreLockError",
+    "WorkstationRestoreReceipt",
+    "latest_workstation_backup_receipt",
+    "resolve_enabled_dbs",
+]
+
+type BackupProfile = Literal["core", "full"]
+type WorkstationDbName = Literal["trading", "ditto", "metadata"]
+
+ALL_WORKSTATION_DBS: Final[tuple[WorkstationDbName, ...]] = (
+    "trading",
+    "ditto",
+    "metadata",
+)
+DEFAULT_CORE_DBS: Final[tuple[WorkstationDbName, ...]] = ("trading",)
+DEFAULT_GFS_DAILY_KEEP: Final[int] = 7
+DEFAULT_GFS_WEEKLY_KEEP: Final[int] = 4
+DEFAULT_MAX_DIR_BYTES: Final[int] = 500 * 1024 * 1024  # 500 MiB
+DEFAULT_MIN_FREE_BYTES: Final[int] = 2 * 1024 * 1024 * 1024  # 2 GiB
+DEFAULT_MIN_KEEP_ARCHIVES: Final[int] = 2
+_MANIFEST_SCHEMA_VERSION: Final[int] = 1
+_RECEIPT_FILENAME: Final[str] = "latest-receipt.json"
+_SHA256_HEX_LENGTH: Final[int] = 64
+_ARCHIVE_RE = re.compile(
+    r"^ditto-(?P<profile>core|full)-(?P<stamp>\d{8}T\d{6}(?:\d{6})?Z)\.tar\.gz$"
+)
+
+_DB_RELATIVE_PATHS: Final[dict[WorkstationDbName, Path]] = {
+    "trading": Path("trading/trading.sqlite"),
+    "ditto": Path("state/ditto.sqlite"),
+    "metadata": Path("metadata/metadata.sqlite"),
+}
+
+
+class WorkstationBackupError(RuntimeError):
+    """Base fail-closed error for workstation backup/restore operations."""
+
+
+class WorkstationBackupSpaceError(WorkstationBackupError):
+    """Raised when target volume free space breaches the pre-flight breaker."""
+
+
+class WorkstationRestoreLockError(WorkstationBackupError):
+    """Raised when an active write lock prevents safe workstation restore."""
+
+
+type DiskUsageFn = Callable[[Path], Any]
+type AlertCallback = Callable[[str, str], object]
+
+
+@dataclass(frozen=True, slots=True)
+class WorkstationBackupPolicy:
+    """Retention and storage-budget guardrails for workstation backups."""
+
+    max_dir_bytes: int | None = None
+    min_free_bytes: int | None = None
+    gfs_daily_keep: int = DEFAULT_GFS_DAILY_KEEP
+    gfs_weekly_keep: int = DEFAULT_GFS_WEEKLY_KEEP
+    min_keep_archives: int = DEFAULT_MIN_KEEP_ARCHIVES
+
+
+def _as_workstation_db_name(name: str) -> WorkstationDbName:
+    if name == "trading":
+        return "trading"
+    if name == "ditto":
+        return "ditto"
+    if name == "metadata":
+        return "metadata"
+    raise WorkstationBackupError(f"Unknown DB in manifest: {name!r}")
+
+
+@dataclass(frozen=True, slots=True)
+class DatabaseBackupEntry:
+    """Integrity and logical identity for one backed-up SQLite database."""
+
+    name: WorkstationDbName
+    relative_path: str
+    archive_member: str
+    raw_bytes: int
+    file_sha256: str
+    logical_sha256: str
+    integrity_check: str
+    table_row_counts: dict[str, int]
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize entry into a JSON-compatible manifest dictionary."""
+        return {
+            "name": self.name,
+            "relative_path": self.relative_path,
+            "archive_member": self.archive_member,
+            "raw_bytes": self.raw_bytes,
+            "file_sha256": self.file_sha256,
+            "logical_sha256": self.logical_sha256,
+            "integrity_check": self.integrity_check,
+            "table_row_counts": dict(self.table_row_counts),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class WorkstationBackupReceipt:
+    """Structured receipt emitted by ``backup_workstation``."""
+
+    status: Literal["completed", "skipped_unchanged", "failed"]
+    profile: BackupProfile
+    included_dbs: tuple[WorkstationDbName, ...]
+    archive_path: Path | None
+    checksum_path: Path | None
+    compression: Literal["gzip"]
+    raw_bytes: int
+    compressed_bytes: int
+    combined_logical_sha256: str
+    archive_sha256: str | None
+    skipped_unchanged: bool
+    attachments_count: int
+    artifacts_count: int
+    pruned_archives: tuple[str, ...]
+    retained_archives: int
+    dir_total_bytes: int
+    free_bytes_before: int
+    duration_ms: float
+    created_at: str
+    checked_at: str
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize receipt into a JSON-compatible dictionary."""
+        return {
+            "status": self.status,
+            "profile": self.profile,
+            "included_dbs": list(self.included_dbs),
+            "archive_path": str(self.archive_path) if self.archive_path else None,
+            "checksum_path": str(self.checksum_path) if self.checksum_path else None,
+            "compression": self.compression,
+            "raw_bytes": self.raw_bytes,
+            "compressed_bytes": self.compressed_bytes,
+            "combined_logical_sha256": self.combined_logical_sha256,
+            "archive_sha256": self.archive_sha256,
+            "skipped_unchanged": self.skipped_unchanged,
+            "attachments_count": self.attachments_count,
+            "artifacts_count": self.artifacts_count,
+            "pruned_archives": list(self.pruned_archives),
+            "retained_archives": self.retained_archives,
+            "dir_total_bytes": self.dir_total_bytes,
+            "free_bytes_before": self.free_bytes_before,
+            "duration_ms": round(self.duration_ms, 2),
+            "created_at": self.created_at,
+            "checked_at": self.checked_at,
+            "error": self.error,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class WorkstationRestoreReceipt:
+    """Structured receipt emitted by ``restore_workstation``."""
+
+    status: Literal["completed"]
+    profile: str
+    archive_path: Path
+    state_root: Path
+    restored_dbs: tuple[str, ...]
+    logical_hashes: dict[str, str]
+    attachments_restored: int
+    artifacts_restored: int
+    duration_ms: float
+    restored_at: str
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize restore receipt into a JSON-compatible dictionary."""
+        return {
+            "status": self.status,
+            "profile": self.profile,
+            "archive_path": str(self.archive_path),
+            "state_root": str(self.state_root),
+            "restored_dbs": list(self.restored_dbs),
+            "logical_hashes": dict(self.logical_hashes),
+            "attachments_restored": self.attachments_restored,
+            "artifacts_restored": self.artifacts_restored,
+            "duration_ms": round(self.duration_ms, 2),
+            "restored_at": self.restored_at,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class _StagedBackupPayload:
+    db_entries: tuple[DatabaseBackupEntry, ...]
+    missing_dbs: tuple[WorkstationDbName, ...]
+    attachment_entries: tuple[dict[str, object], ...]
+    attachment_files: tuple[tuple[str, Path], ...]
+    artifact_entries: tuple[dict[str, object], ...]
+    artifact_files: tuple[tuple[str, Path], ...]
+    raw_bytes_total: int
+    combined_logical_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class _VerifiedRestorePlan:
+    profile: str
+    staged_dbs: tuple[tuple[WorkstationDbName, Path, Path, str], ...]
+    manifest_attachments: tuple[dict[str, object], ...]
+    manifest_artifacts: tuple[dict[str, object], ...]
+
+
+def resolve_enabled_dbs(
+    profile: BackupProfile,
+    *,
+    dbs: Sequence[str] | None = None,
+    env_enabled_dbs: str | None = None,
+) -> tuple[WorkstationDbName, ...]:
+    """Resolve and validate the ordered SQLite database set for ``profile``."""
+    raw_items: list[str]
+    if dbs is not None:
+        raw_items = [
+            token.strip().lower()
+            for entry in dbs
+            for token in entry.split(",")
+            if token.strip()
+        ]
+    elif profile == "full":
+        return ALL_WORKSTATION_DBS
+    else:
+        raw_env = (
+            env_enabled_dbs
+            if env_enabled_dbs is not None
+            else os.getenv("DITTO_BACKUP_ENABLED_DBS", "")
+        )
+        raw_items = [
+            token.strip().lower() for token in raw_env.split(",") if token.strip()
+        ]
+        if not raw_items:
+            return DEFAULT_CORE_DBS
+
+    if not raw_items:
+        raise WorkstationBackupError("At least one database must be enabled for backup")
+
+    unknown = [name for name in raw_items if name not in ALL_WORKSTATION_DBS]
+    if unknown:
+        allowed = ", ".join(ALL_WORKSTATION_DBS)
+        raise WorkstationBackupError(
+            f"Unknown backup database(s): {', '.join(unknown)} (allowed: {allowed})"
+        )
+
+    selected = set(raw_items)
+    return tuple(name for name in ALL_WORKSTATION_DBS if name in selected)
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return default
+    return parsed if parsed >= 0 else default
+
+
+def _default_backup_dir(state_root: Path) -> Path:
+    return state_root / "backups" / "workstation"
+
+
+def latest_workstation_backup_receipt(state_root: Path) -> dict[str, Any] | None:
+    """Read the persisted ``latest-receipt.json`` for ``state_root`` if present."""
+    path = (
+        _default_backup_dir(state_root.expanduser().resolve(strict=False))
+        / _RECEIPT_FILENAME
+    )
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+class WorkstationBackupService:
+    """Tiered workstation hot-backup and fail-closed restore coordinator."""
+
+    def __init__(
+        self,
+        state_root: Path,
+        *,
+        backup_dir: Path | None = None,
+        policy: WorkstationBackupPolicy | None = None,
+        disk_usage_fn: DiskUsageFn | None = None,
+        clock: Callable[[], datetime] | None = None,
+        on_failure_alert: AlertCallback | None = None,
+    ) -> None:
+        cfg = policy or WorkstationBackupPolicy()
+        self._state_root = state_root.expanduser().resolve(strict=False)
+        self._default_backup_dir = (
+            backup_dir.expanduser().resolve(strict=False)
+            if backup_dir is not None
+            else _default_backup_dir(self._state_root)
+        )
+        self._max_dir_bytes = (
+            _env_int("DITTO_BACKUP_MAX_DIR_BYTES", DEFAULT_MAX_DIR_BYTES)
+            if cfg.max_dir_bytes is None
+            else cfg.max_dir_bytes
+        )
+        self._min_free_bytes = (
+            _env_int("DITTO_BACKUP_MIN_FREE_BYTES", DEFAULT_MIN_FREE_BYTES)
+            if cfg.min_free_bytes is None
+            else cfg.min_free_bytes
+        )
+        self._gfs_daily_keep = max(1, cfg.gfs_daily_keep)
+        self._gfs_weekly_keep = max(0, cfg.gfs_weekly_keep)
+        self._min_keep_archives = max(1, cfg.min_keep_archives)
+        self._disk_usage_fn: DiskUsageFn = disk_usage_fn or shutil.disk_usage
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._on_failure_alert = on_failure_alert
+
+    @property
+    def state_root(self) -> Path:
+        """Return resolved workstation state root directory."""
+        return self._state_root
+
+    @property
+    def backup_dir(self) -> Path:
+        """Return default local workstation backup archive directory."""
+        return self._default_backup_dir
+
+    def backup(
+        self,
+        *,
+        profile: BackupProfile = "core",
+        dbs: Sequence[str] | None = None,
+        dest: Path | None = None,
+        include_artifacts: bool = False,
+        force: bool = False,
+        max_dir_bytes: int | None = None,
+        min_free_bytes: int | None = None,
+    ) -> WorkstationBackupReceipt:
+        """Create a verified tiered hot backup subject to all 4 storage guardrails."""
+        if profile not in {"core", "full"}:
+            raise WorkstationBackupError(
+                f"Unsupported backup profile: {profile!r} (expected 'core' or 'full')"
+            )
+
+        started = time.perf_counter()
+        now = self._clock().astimezone(UTC)
+        now_iso = now.isoformat()
+        target_dir = (
+            dest.expanduser().resolve(strict=False)
+            if dest is not None
+            else self._default_backup_dir
+        )
+        target_dir.mkdir(parents=True, exist_ok=True)
+        effective_max_dir = (
+            self._max_dir_bytes if max_dir_bytes is None else max_dir_bytes
+        )
+        effective_min_free = (
+            self._min_free_bytes if min_free_bytes is None else min_free_bytes
+        )
+
+        selected_dbs = resolve_enabled_dbs(profile, dbs=dbs)
+        db_sources, missing_dbs = self._resolve_source_dbs(
+            profile=profile,
+            selected_dbs=selected_dbs,
+            explicit_dbs=dbs is not None,
+            target_dir=target_dir,
+            now_iso=now_iso,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="ditto-workstation-backup-") as tmp:
+            db_stage_dir = Path(tmp) / "dbs"
+            db_stage_dir.mkdir(parents=True, exist_ok=True)
+            staged = self._stage_backup_payload(
+                profile=profile,
+                db_sources=db_sources,
+                missing_dbs=missing_dbs,
+                db_stage_dir=db_stage_dir,
+                include_artifacts=include_artifacts and profile == "full",
+            )
+            included_names = tuple(entry.name for entry in staged.db_entries)
+
+            if not force:
+                skipped = self._try_skip_unchanged(
+                    target_dir=target_dir,
+                    profile=profile,
+                    staged=staged,
+                    started=started,
+                    now_iso=now_iso,
+                )
+                if skipped is not None:
+                    return skipped
+
+            free_bytes = self._check_free_space_breaker(
+                target_dir=target_dir,
+                profile=profile,
+                included_dbs=included_names,
+                raw_bytes_total=staged.raw_bytes_total,
+                min_free_bytes=effective_min_free,
+                now_iso=now_iso,
+            )
+            archive_path, checksum_path, archive_sha = _write_tar_gz_archive(
+                target_dir=target_dir,
+                profile=profile,
+                now=now,
+                staged=staged,
+                db_stage_dir=db_stage_dir,
+            )
+
+        pruned = self._enforce_retention(
+            target_dir=target_dir,
+            profile=profile,
+            max_dir_bytes=effective_max_dir,
+            newest_archive=archive_path,
+        )
+        retained = self._list_profile_archives(target_dir, profile)
+        receipt = WorkstationBackupReceipt(
+            status="completed",
+            profile=profile,
+            included_dbs=included_names,
+            archive_path=archive_path,
+            checksum_path=checksum_path,
+            compression="gzip",
+            raw_bytes=staged.raw_bytes_total,
+            compressed_bytes=archive_path.stat().st_size,
+            combined_logical_sha256=staged.combined_logical_sha256,
+            archive_sha256=archive_sha,
+            skipped_unchanged=False,
+            attachments_count=len(staged.attachment_entries),
+            artifacts_count=len(staged.artifact_entries),
+            pruned_archives=tuple(pruned),
+            retained_archives=len(retained),
+            dir_total_bytes=_archives_total_bytes(retained),
+            free_bytes_before=free_bytes,
+            duration_ms=(time.perf_counter() - started) * 1000.0,
+            created_at=now_iso,
+            checked_at=now_iso,
+        )
+        self._write_latest_receipt(target_dir, receipt)
+        logger.info(
+            "Workstation hot backup completed",
+            event="workstation_backup_completed",
+            profile=profile,
+            dbs=list(included_names),
+            archive=str(archive_path),
+            compressed_bytes=receipt.compressed_bytes,
+            pruned_count=len(pruned),
+        )
+        return receipt
+
+    def restore(
+        self,
+        archive_path: Path,
+        *,
+        dbs: Sequence[str] | None = None,
+        include_attachments: bool = True,
+        include_artifacts: bool = True,
+        require_sidecar: bool = True,
+    ) -> WorkstationRestoreReceipt:
+        """Verify checksum/integrity, enforce write-lock safety gate, and restore."""
+        started = time.perf_counter()
+        resolved_archive = archive_path.expanduser().resolve(strict=False)
+        _verify_archive_sidecar(resolved_archive, require_sidecar=require_sidecar)
+
+        requested_db_filter = (
+            set(resolve_enabled_dbs("full", dbs=dbs)) if dbs is not None else None
+        )
+
+        with tempfile.TemporaryDirectory(prefix="ditto-workstation-restore-") as tmp:
+            staging = Path(tmp)
+            _safe_extract_tar_gz(resolved_archive, staging)
+            plan = self._verify_staged_restore_plan(
+                staging=staging,
+                requested_db_filter=requested_db_filter,
+            )
+
+            self._assert_no_active_write_locks(
+                [target for _, _, target, _ in plan.staged_dbs]
+            )
+
+            restored_names: list[str] = []
+            logical_hashes: dict[str, str] = {}
+            for db_name, staged_path, target_path, expected_logical in plan.staged_dbs:
+                self._atomic_replace_sqlite(
+                    staged_path=staged_path,
+                    target_path=target_path,
+                    expected_logical_sha256=expected_logical,
+                )
+                restored_names.append(db_name)
+                logical_hashes[db_name] = expected_logical
+
+            attachments_restored = (
+                _restore_extra_tree(
+                    staging,
+                    self._state_root / "state" / "attachments",
+                    plan.manifest_attachments,
+                )
+                if include_attachments
+                else 0
+            )
+            artifacts_restored = (
+                _restore_extra_tree(
+                    staging,
+                    self._state_root / "strategy-artifacts",
+                    plan.manifest_artifacts,
+                )
+                if include_artifacts
+                else 0
+            )
+
+        restored_at = self._clock().astimezone(UTC).isoformat()
+        logger.info(
+            "Workstation restore completed",
+            event="workstation_restore_completed",
+            archive=str(resolved_archive),
+            state_root=str(self._state_root),
+            restored_dbs=restored_names,
+        )
+        return WorkstationRestoreReceipt(
+            status="completed",
+            profile=plan.profile,
+            archive_path=resolved_archive,
+            state_root=self._state_root,
+            restored_dbs=tuple(restored_names),
+            logical_hashes=logical_hashes,
+            attachments_restored=attachments_restored,
+            artifacts_restored=artifacts_restored,
+            duration_ms=(time.perf_counter() - started) * 1000.0,
+            restored_at=restored_at,
+        )
+
+    def _resolve_source_dbs(
+        self,
+        *,
+        profile: BackupProfile,
+        selected_dbs: tuple[WorkstationDbName, ...],
+        explicit_dbs: bool,
+        target_dir: Path,
+        now_iso: str,
+    ) -> tuple[list[tuple[WorkstationDbName, Path]], tuple[WorkstationDbName, ...]]:
+        db_sources: list[tuple[WorkstationDbName, Path]] = []
+        missing_dbs: list[WorkstationDbName] = []
+        for db_name in selected_dbs:
+            src_path = self._state_root / _DB_RELATIVE_PATHS[db_name]
+            if src_path.is_file():
+                db_sources.append((db_name, src_path))
+            else:
+                missing_dbs.append(db_name)
+
+        if missing_dbs and (profile == "core" or explicit_dbs):
+            detail = "Required SQLite database(s) missing for backup: " + ", ".join(
+                f"{name} ({self._state_root / _DB_RELATIVE_PATHS[name]})"
+                for name in missing_dbs
+            )
+            self._record_failure(
+                target_dir=target_dir,
+                profile=profile,
+                selected_dbs=selected_dbs,
+                now_iso=now_iso,
+                error=detail,
+            )
+            raise WorkstationBackupError(detail)
+
+        if not db_sources:
+            detail = f"No SQLite databases found under state_root={self._state_root}"
+            self._record_failure(
+                target_dir=target_dir,
+                profile=profile,
+                selected_dbs=selected_dbs,
+                now_iso=now_iso,
+                error=detail,
+            )
+            raise WorkstationBackupError(detail)
+
+        return db_sources, tuple(missing_dbs)
+
+    def _stage_backup_payload(
+        self,
+        *,
+        profile: BackupProfile,
+        db_sources: Sequence[tuple[WorkstationDbName, Path]],
+        missing_dbs: tuple[WorkstationDbName, ...],
+        db_stage_dir: Path,
+        include_artifacts: bool,
+    ) -> _StagedBackupPayload:
+        db_entries: list[DatabaseBackupEntry] = []
+        raw_bytes_total = 0
+        for db_name, src_path in db_sources:
+            entry = self._snapshot_one_db(db_name, src_path, db_stage_dir)
+            db_entries.append(entry)
+            raw_bytes_total += entry.raw_bytes
+
+        att_entries: list[dict[str, object]] = []
+        att_files: list[tuple[str, Path]] = []
+        if profile == "full":
+            att_entries, att_files, att_bytes = _collect_extra_tree(
+                self._state_root / "state" / "attachments",
+                member_prefix="attachments",
+            )
+            raw_bytes_total += att_bytes
+
+        art_entries: list[dict[str, object]] = []
+        art_files: list[tuple[str, Path]] = []
+        if include_artifacts:
+            art_entries, art_files, art_bytes = _collect_extra_tree(
+                self._state_root / "strategy-artifacts",
+                member_prefix="strategy-artifacts",
+            )
+            raw_bytes_total += art_bytes
+
+        combined = _compute_combined_logical_sha256(
+            profile=profile,
+            db_entries=db_entries,
+            attachment_entries=att_entries,
+            artifact_entries=art_entries,
+        )
+        return _StagedBackupPayload(
+            db_entries=tuple(db_entries),
+            missing_dbs=missing_dbs,
+            attachment_entries=tuple(att_entries),
+            attachment_files=tuple(att_files),
+            artifact_entries=tuple(art_entries),
+            artifact_files=tuple(art_files),
+            raw_bytes_total=raw_bytes_total,
+            combined_logical_sha256=combined,
+        )
+
+    def _try_skip_unchanged(
+        self,
+        *,
+        target_dir: Path,
+        profile: BackupProfile,
+        staged: _StagedBackupPayload,
+        started: float,
+        now_iso: str,
+    ) -> WorkstationBackupReceipt | None:
+        included_names = tuple(entry.name for entry in staged.db_entries)
+        unchanged = self._match_unchanged_archive(
+            target_dir=target_dir,
+            profile=profile,
+            included_dbs=included_names,
+            combined_logical_sha256=staged.combined_logical_sha256,
+        )
+        if unchanged is None:
+            return None
+
+        existing_archive, existing_sha = unchanged
+        existing_checksum = Path(f"{existing_archive}.sha256")
+        retained = self._list_profile_archives(target_dir, profile)
+        free_bytes = int(self._disk_usage_fn(target_dir).free)
+        receipt = WorkstationBackupReceipt(
+            status="skipped_unchanged",
+            profile=profile,
+            included_dbs=included_names,
+            archive_path=existing_archive,
+            checksum_path=existing_checksum if existing_checksum.is_file() else None,
+            compression="gzip",
+            raw_bytes=staged.raw_bytes_total,
+            compressed_bytes=existing_archive.stat().st_size,
+            combined_logical_sha256=staged.combined_logical_sha256,
+            archive_sha256=existing_sha,
+            skipped_unchanged=True,
+            attachments_count=len(staged.attachment_entries),
+            artifacts_count=len(staged.artifact_entries),
+            pruned_archives=(),
+            retained_archives=len(retained),
+            dir_total_bytes=_archives_total_bytes(retained),
+            free_bytes_before=free_bytes,
+            duration_ms=(time.perf_counter() - started) * 1000.0,
+            created_at=_extract_archive_iso(existing_archive) or now_iso,
+            checked_at=now_iso,
+        )
+        self._write_latest_receipt(target_dir, receipt)
+        return receipt
+
+    def _check_free_space_breaker(
+        self,
+        *,
+        target_dir: Path,
+        profile: BackupProfile,
+        included_dbs: tuple[WorkstationDbName, ...],
+        raw_bytes_total: int,
+        min_free_bytes: int,
+        now_iso: str,
+    ) -> int:
+        free_bytes = int(self._disk_usage_fn(target_dir).free)
+        required_free = max(min_free_bytes, raw_bytes_total * 2)
+        if free_bytes >= required_free:
+            return free_bytes
+        detail = (
+            f"Backup aborted (fail-closed): free space {free_bytes} bytes "
+            f"is below required threshold {required_free} bytes "
+            f"(min_free={min_free_bytes}, 2x_estimated={raw_bytes_total * 2})"
+        )
+        self._record_failure(
+            target_dir=target_dir,
+            profile=profile,
+            selected_dbs=included_dbs,
+            now_iso=now_iso,
+            error=detail,
+            free_bytes=free_bytes,
+        )
+        raise WorkstationBackupSpaceError(detail)
+
+    def _verify_staged_restore_plan(
+        self,
+        *,
+        staging: Path,
+        requested_db_filter: set[WorkstationDbName] | None,
+    ) -> _VerifiedRestorePlan:
+        manifest = _load_staged_manifest(staging)
+        raw_dbs = manifest.get("databases")
+        if not isinstance(raw_dbs, list) or not raw_dbs:
+            raise WorkstationBackupError("Archive manifest contains no databases")
+
+        verified_entries: list[DatabaseBackupEntry] = []
+        staged_dbs: list[tuple[WorkstationDbName, Path, Path, str]] = []
+        for item in raw_dbs:
+            entry, member_path = _verify_one_staged_db(staging, item)
+            verified_entries.append(entry)
+            if requested_db_filter is None or entry.name in requested_db_filter:
+                target_path = self._state_root / _DB_RELATIVE_PATHS[entry.name]
+                staged_dbs.append(
+                    (entry.name, member_path, target_path, entry.logical_sha256)
+                )
+
+        if requested_db_filter is not None and not staged_dbs:
+            raise WorkstationBackupError(
+                "None of the requested databases are present in archive"
+            )
+
+        manifest_attachments = tuple(manifest.get("attachments") or ())
+        manifest_artifacts = tuple(manifest.get("artifacts") or ())
+        _verify_staged_extra_entries(
+            staging, (*manifest_attachments, *manifest_artifacts)
+        )
+
+        profile = str(manifest.get("profile", "core"))
+        expected_combined = _compute_combined_logical_sha256(
+            profile=profile,
+            db_entries=verified_entries,
+            attachment_entries=manifest_attachments,
+            artifact_entries=manifest_artifacts,
+        )
+        if expected_combined != manifest.get("combined_logical_sha256"):
+            raise WorkstationBackupError("Archive combined logical SHA-256 mismatch")
+
+        return _VerifiedRestorePlan(
+            profile=profile,
+            staged_dbs=tuple(staged_dbs),
+            manifest_attachments=manifest_attachments,
+            manifest_artifacts=manifest_artifacts,
+        )
+
+    def _snapshot_one_db(
+        self,
+        db_name: WorkstationDbName,
+        src_path: Path,
+        stage_dir: Path,
+    ) -> DatabaseBackupEntry:
+        staged = stage_dir / f"{db_name}.sqlite"
+        src_conn = sqlite3.connect(
+            f"file:{src_path.as_posix()}?mode=ro",
+            uri=True,
+            timeout=30.0,
+        )
+        dst_conn = sqlite3.connect(staged, timeout=30.0)
+        try:
+            src_conn.backup(dst_conn)
+            dst_conn.commit()
+            integrity, row_counts = _integrity_and_row_counts(dst_conn)
+            if integrity != "ok":
+                msg = (
+                    f"Online backup snapshot for {db_name} failed "
+                    "PRAGMA integrity_check"
+                )
+                raise WorkstationBackupError(msg)
+            logical_sha = _logical_sha256(dst_conn)
+        finally:
+            dst_conn.close()
+            src_conn.close()
+
+        return DatabaseBackupEntry(
+            name=db_name,
+            relative_path=_DB_RELATIVE_PATHS[db_name].as_posix(),
+            archive_member=f"dbs/{db_name}.sqlite",
+            raw_bytes=staged.stat().st_size,
+            file_sha256=_sha256(staged),
+            logical_sha256=logical_sha,
+            integrity_check=integrity,
+            table_row_counts=row_counts,
+        )
+
+    def _match_unchanged_archive(
+        self,
+        *,
+        target_dir: Path,
+        profile: BackupProfile,
+        included_dbs: tuple[WorkstationDbName, ...],
+        combined_logical_sha256: str,
+    ) -> tuple[Path, str] | None:
+        receipt_path = target_dir / _RECEIPT_FILENAME
+        if receipt_path.is_file():
+            try:
+                latest = json.loads(receipt_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                latest = None
+            if (
+                isinstance(latest, dict)
+                and latest.get("profile") == profile
+                and latest.get("included_dbs") == list(included_dbs)
+                and latest.get("combined_logical_sha256") == combined_logical_sha256
+                and isinstance(latest.get("archive_path"), str)
+            ):
+                candidate = Path(latest["archive_path"])
+                if candidate.is_file() and candidate.parent == target_dir:
+                    return candidate, str(
+                        latest.get("archive_sha256") or _sha256(candidate)
+                    )
+
+        archives = self._list_profile_archives(target_dir, profile)
+        if not archives:
+            return None
+        return _match_archive_manifest(
+            archives[0],
+            profile=profile,
+            included_dbs=included_dbs,
+            combined_logical_sha256=combined_logical_sha256,
+        )
+
+    def _list_profile_archives(
+        self,
+        target_dir: Path,
+        profile: BackupProfile,
+    ) -> list[Path]:
+        candidates: list[tuple[datetime, Path]] = []
+        if not target_dir.is_dir():
+            return []
+        for path in target_dir.iterdir():
+            if not path.is_file():
+                continue
+            match = _ARCHIVE_RE.match(path.name)
+            if match is None or match.group("profile") != profile:
+                continue
+            ts = _parse_stamp(match.group("stamp")) or datetime.fromtimestamp(
+                path.stat().st_mtime, tz=UTC
+            )
+            candidates.append((ts, path))
+        candidates.sort(key=lambda item: (item[0], item[1].name), reverse=True)
+        return [path for _, path in candidates]
+
+    def _enforce_retention(
+        self,
+        *,
+        target_dir: Path,
+        profile: BackupProfile,
+        max_dir_bytes: int,
+        newest_archive: Path,
+    ) -> list[str]:
+        """Enforce GFS (7 daily + 4 weekly) and hard directory byte cap (keep >= 2)."""
+        archives = self._list_profile_archives(target_dir, profile)
+        if not archives:
+            return []
+
+        keep = _select_gfs_archives(
+            archives,
+            newest_archive=newest_archive,
+            daily_keep=self._gfs_daily_keep,
+            weekly_keep=self._gfs_weekly_keep,
+            min_keep=self._min_keep_archives,
+        )
+        pruned: list[str] = []
+        remaining: list[Path] = []
+        for path in archives:
+            if path in keep:
+                remaining.append(path)
+            else:
+                _unlink_archive_pair(path)
+                pruned.append(path.name)
+
+        cap_pruned = _apply_dir_space_cap(
+            remaining,
+            max_dir_bytes=max_dir_bytes,
+            min_keep=self._min_keep_archives,
+            newest_archive=newest_archive,
+        )
+        pruned.extend(cap_pruned)
+        return pruned
+
+    def _assert_no_active_write_locks(self, target_dbs: Sequence[Path]) -> None:
+        lake_lock = self._state_root / "lake" / ".writer.lock"
+        if lake_lock.is_file():
+            with lake_lock.open("a+", encoding="utf-8") as fh:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as exc:
+                    raise WorkstationRestoreLockError(
+                        f"Refusing restore: active lake writer lock held ({lake_lock})"
+                    ) from exc
+                finally:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+        for db_path in target_dbs:
+            if not db_path.is_file():
+                continue
+            conn = sqlite3.connect(str(db_path), timeout=0.0, isolation_level=None)
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("ROLLBACK")
+            except sqlite3.OperationalError as exc:
+                raise WorkstationRestoreLockError(
+                    f"Refusing restore: active SQLite write lock detected on {db_path}"
+                ) from exc
+            finally:
+                conn.close()
+
+    def _atomic_replace_sqlite(
+        self,
+        *,
+        staged_path: Path,
+        target_path: Path,
+        expected_logical_sha256: str,
+    ) -> None:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=target_path.parent,
+            prefix=f".{target_path.name}.restore.",
+            suffix=".tmp",
+        )
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        sidecars = (
+            Path(f"{target_path}-wal"),
+            Path(f"{target_path}-shm"),
+            Path(f"{target_path}-journal"),
+        )
+        try:
+            shutil.copy2(staged_path, tmp_path)
+            with tmp_path.open("rb") as fh:
+                os.fsync(fh.fileno())
+            self._assert_no_active_write_locks([target_path])
+            for sidecar in sidecars:
+                sidecar.unlink(missing_ok=True)
+            tmp_path.replace(target_path)
+            for sidecar in sidecars:
+                sidecar.unlink(missing_ok=True)
+
+            with sqlite3.connect(
+                f"file:{target_path.as_posix()}?mode=ro", uri=True, timeout=30.0
+            ) as conn:
+                integrity, _ = _integrity_and_row_counts(conn)
+                actual_logical = _logical_sha256(conn)
+            if integrity != "ok" or actual_logical != expected_logical_sha256:
+                raise WorkstationBackupError(
+                    f"Post-restore verification failed for {target_path}"
+                )
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    def _write_latest_receipt(
+        self,
+        target_dir: Path,
+        receipt: WorkstationBackupReceipt,
+    ) -> None:
+        receipt_path = target_dir / _RECEIPT_FILENAME
+        tmp_path = target_dir / f".{_RECEIPT_FILENAME}.tmp"
+        tmp_path.write_text(
+            json.dumps(receipt.to_dict(), ensure_ascii=False, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+        tmp_path.replace(receipt_path)
+
+    def _record_failure(
+        self,
+        *,
+        target_dir: Path,
+        profile: BackupProfile,
+        selected_dbs: tuple[WorkstationDbName, ...],
+        now_iso: str,
+        error: str,
+        free_bytes: int = 0,
+    ) -> None:
+        existing_archives = self._list_profile_archives(target_dir, profile)
+        latest_archive = existing_archives[0] if existing_archives else None
+        latest_sidecar = (
+            Path(f"{latest_archive}.sha256") if latest_archive is not None else None
+        )
+        failed_receipt = WorkstationBackupReceipt(
+            status="failed",
+            profile=profile,
+            included_dbs=selected_dbs,
+            archive_path=latest_archive,
+            checksum_path=(
+                latest_sidecar
+                if latest_sidecar is not None and latest_sidecar.is_file()
+                else None
+            ),
+            compression="gzip",
+            raw_bytes=0,
+            compressed_bytes=(
+                latest_archive.stat().st_size if latest_archive is not None else 0
+            ),
+            combined_logical_sha256="",
+            archive_sha256=None,
+            skipped_unchanged=False,
+            attachments_count=0,
+            artifacts_count=0,
+            pruned_archives=(),
+            retained_archives=len(existing_archives),
+            dir_total_bytes=_archives_total_bytes(existing_archives),
+            free_bytes_before=free_bytes,
+            duration_ms=0.0,
+            created_at=now_iso,
+            checked_at=now_iso,
+            error=error,
+        )
+        self._write_latest_receipt(target_dir, failed_receipt)
+        if self._on_failure_alert is not None:
+            try:
+                self._on_failure_alert(
+                    f"Workstation backup ({profile}) failed",
+                    error,
+                )
+            except Exception as alert_exc:  # pragma: no cover - defensive logging
+                logger.warning(
+                    "Backup failure alert callback raised",
+                    event="workstation_backup_alert_error",
+                    error=str(alert_exc),
+                )
+
+
+def _write_tar_gz_archive(
+    *,
+    target_dir: Path,
+    profile: BackupProfile,
+    now: datetime,
+    staged: _StagedBackupPayload,
+    db_stage_dir: Path,
+) -> tuple[Path, Path, str]:
+    now_iso = now.isoformat()
+    stamp = now.strftime("%Y%m%dT%H%M%S%fZ")
+    archive_name = f"ditto-{profile}-{stamp}.tar.gz"
+    archive_path = target_dir / archive_name
+    tmp_archive = target_dir / f".{archive_name}.tmp"
+    checksum_path = Path(f"{archive_path}.sha256")
+    tmp_checksum = target_dir / f".{archive_name}.sha256.tmp"
+
+    manifest: dict[str, object] = {
+        "schema_version": _MANIFEST_SCHEMA_VERSION,
+        "profile": profile,
+        "created_at": now_iso,
+        "compression": "gzip",
+        "combined_logical_sha256": staged.combined_logical_sha256,
+        "databases": [entry.to_dict() for entry in staged.db_entries],
+        "missing_databases": list(staged.missing_dbs),
+        "attachments": list(staged.attachment_entries),
+        "artifacts": list(staged.artifact_entries),
+    }
+    manifest_bytes = json.dumps(
+        manifest, ensure_ascii=False, indent=2, sort_keys=True
+    ).encode("utf-8")
+
+    try:
+        with (
+            tmp_archive.open("wb") as raw_fh,
+            gzip.GzipFile(
+                filename="",
+                mode="wb",
+                compresslevel=6,
+                fileobj=raw_fh,
+                mtime=0,
+            ) as gz_fh,
+            tarfile.open(fileobj=gz_fh, mode="w") as tar,
+        ):
+            manifest_info = tarfile.TarInfo(name="manifest.json")
+            manifest_info.size = len(manifest_bytes)
+            manifest_info.mtime = int(now.timestamp())
+            tar.addfile(manifest_info, io.BytesIO(manifest_bytes))
+
+            for entry in staged.db_entries:
+                tar.add(
+                    db_stage_dir / f"{entry.name}.sqlite",
+                    arcname=entry.archive_member,
+                )
+            for member_name, src_file in staged.attachment_files:
+                tar.add(src_file, arcname=member_name)
+            for member_name, src_file in staged.artifact_files:
+                tar.add(src_file, arcname=member_name)
+
+        with tmp_archive.open("rb") as sync_fh:
+            os.fsync(sync_fh.fileno())
+        tmp_archive.replace(archive_path)
+
+        archive_sha = _sha256(archive_path)
+        sha_hex = archive_sha.removeprefix("sha256:")
+        tmp_checksum.write_text(f"{sha_hex}  {archive_path.name}\n", encoding="utf-8")
+        tmp_checksum.replace(checksum_path)
+        return archive_path, checksum_path, archive_sha
+    finally:
+        tmp_archive.unlink(missing_ok=True)
+        tmp_checksum.unlink(missing_ok=True)
+
+
+def _select_gfs_archives(
+    archives: Sequence[Path],
+    *,
+    newest_archive: Path,
+    daily_keep: int,
+    weekly_keep: int,
+    min_keep: int,
+) -> set[Path]:
+    keep: set[Path] = {newest_archive}
+    seen_days: set[tuple[int, int, int]] = set()
+    daily_weeks: set[tuple[int, int]] = set()
+    for path in archives:
+        ts = _extract_archive_dt(path)
+        day_key = (ts.year, ts.month, ts.day)
+        if day_key not in seen_days and len(seen_days) < daily_keep:
+            seen_days.add(day_key)
+            iso = ts.isocalendar()
+            daily_weeks.add((iso.year, iso.week))
+            keep.add(path)
+
+    seen_extra_weeks: set[tuple[int, int]] = set()
+    for path in archives:
+        if path in keep:
+            continue
+        ts = _extract_archive_dt(path)
+        iso = ts.isocalendar()
+        week_key = (iso.year, iso.week)
+        if week_key in daily_weeks or week_key in seen_extra_weeks:
+            continue
+        if len(seen_extra_weeks) < weekly_keep:
+            seen_extra_weeks.add(week_key)
+            keep.add(path)
+
+    target_min = min(min_keep, len(archives))
+    for path in archives:
+        if len(keep) >= target_min:
+            break
+        keep.add(path)
+    return keep
+
+
+def _apply_dir_space_cap(
+    remaining: list[Path],
+    *,
+    max_dir_bytes: int,
+    min_keep: int,
+    newest_archive: Path,
+) -> list[str]:
+    pruned: list[str] = []
+    total_bytes = _archives_total_bytes(remaining)
+    while total_bytes > max_dir_bytes and len(remaining) > min_keep:
+        victim = remaining.pop()
+        if victim == newest_archive and len(remaining) >= 1:
+            remaining.append(victim)
+            victim = remaining.pop(-2)
+        total_bytes -= _archive_pair_bytes(victim)
+        _unlink_archive_pair(victim)
+        pruned.append(victim.name)
+    return pruned
+
+
+def _verify_archive_sidecar(resolved_archive: Path, *, require_sidecar: bool) -> None:
+    if not resolved_archive.is_file():
+        raise WorkstationBackupError(
+            f"Backup archive does not exist: {resolved_archive}"
+        )
+    sidecar = Path(f"{resolved_archive}.sha256")
+    if sidecar.is_file():
+        expected_hex = _parse_sha256_sidecar(sidecar)
+        actual_hex = _sha256(resolved_archive).removeprefix("sha256:")
+        if expected_hex != actual_hex:
+            raise WorkstationBackupError(
+                f"Archive checksum mismatch for {resolved_archive.name}"
+            )
+        return
+    if require_sidecar:
+        raise WorkstationBackupError(f"Missing required checksum sidecar: {sidecar}")
+
+
+def _load_staged_manifest(staging: Path) -> dict[str, Any]:
+    manifest_path = staging / "manifest.json"
+    if not manifest_path.is_file():
+        raise WorkstationBackupError("Backup archive missing manifest.json")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise WorkstationBackupError("Corrupt manifest.json in archive") from exc
+    if not isinstance(manifest, dict):
+        raise WorkstationBackupError("Archive manifest.json must be a JSON object")
+    return manifest
+
+
+def _verify_one_staged_db(
+    staging: Path,
+    item: dict[str, Any],
+) -> tuple[DatabaseBackupEntry, Path]:
+    typed_name = _as_workstation_db_name(str(item["name"]))
+    member_name = str(item["archive_member"])
+    member_path = _resolve_inside(staging, member_name)
+    if not member_path.is_file():
+        raise WorkstationBackupError(
+            f"Archive missing declared database member: {member_name}"
+        )
+    actual_file_sha = _sha256(member_path)
+    if actual_file_sha != item["file_sha256"]:
+        raise WorkstationBackupError(f"Staged file checksum mismatch for {typed_name}")
+    with sqlite3.connect(
+        f"file:{member_path.as_posix()}?mode=ro", uri=True, timeout=30.0
+    ) as conn:
+        integrity, row_counts = _integrity_and_row_counts(conn)
+        logical_sha = _logical_sha256(conn)
+    if integrity != "ok":
+        raise WorkstationBackupError(
+            f"Staged database {typed_name} failed PRAGMA integrity_check"
+        )
+    if logical_sha != item["logical_sha256"]:
+        raise WorkstationBackupError(
+            f"Staged database {typed_name} logical SHA-256 mismatch"
+        )
+    entry = DatabaseBackupEntry(
+        name=typed_name,
+        relative_path=str(item["relative_path"]),
+        archive_member=member_name,
+        raw_bytes=member_path.stat().st_size,
+        file_sha256=actual_file_sha,
+        logical_sha256=logical_sha,
+        integrity_check=integrity,
+        table_row_counts=row_counts,
+    )
+    return entry, member_path
+
+
+def _verify_staged_extra_entries(
+    staging: Path,
+    entries: Sequence[dict[str, object]],
+) -> None:
+    for entry in entries:
+        member = str(entry["archive_member"])
+        staged_extra = _resolve_inside(staging, member)
+        if not staged_extra.is_file():
+            raise WorkstationBackupError(f"Archive missing declared file: {member}")
+        if _sha256(staged_extra) != entry["file_sha256"]:
+            raise WorkstationBackupError(f"Archive file checksum mismatch: {member}")
+
+
+def _restore_extra_tree(
+    staging: Path,
+    dest_root: Path,
+    entries: Sequence[dict[str, object]],
+) -> int:
+    restored = 0
+    for entry in entries:
+        src_file = _resolve_inside(staging, str(entry["archive_member"]))
+        dst_file = _resolve_inside(dest_root, str(entry["relative_path"]))
+        _atomic_copy_file(src_file, dst_file)
+        restored += 1
+    return restored
+
+
+def _match_archive_manifest(
+    newest: Path,
+    *,
+    profile: BackupProfile,
+    included_dbs: tuple[WorkstationDbName, ...],
+    combined_logical_sha256: str,
+) -> tuple[Path, str] | None:
+    try:
+        with tarfile.open(newest, mode="r:gz") as tar:
+            member = tar.extractfile("manifest.json")
+            if member is None:
+                return None
+            manifest = json.loads(member.read().decode("utf-8"))
+    except (OSError, tarfile.TarError, ValueError):
+        return None
+    manifest_dbs = [str(item["name"]) for item in manifest.get("databases") or []]
+    if (
+        manifest.get("profile") == profile
+        and manifest_dbs == list(included_dbs)
+        and manifest.get("combined_logical_sha256") == combined_logical_sha256
+    ):
+        return newest, _sha256(newest)
+    return None
+
+
+def _collect_extra_tree(
+    root: Path,
+    *,
+    member_prefix: str,
+) -> tuple[list[dict[str, object]], list[tuple[str, Path]], int]:
+    if not root.is_dir():
+        return [], [], 0
+    resolved_root = root.resolve(strict=False)
+    entries: list[dict[str, object]] = []
+    files: list[tuple[str, Path]] = []
+    total_bytes = 0
+    for path in sorted(resolved_root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel = path.relative_to(resolved_root).as_posix()
+        member = f"{member_prefix}/{rel}"
+        size = path.stat().st_size
+        entries.append(
+            {
+                "relative_path": rel,
+                "archive_member": member,
+                "raw_bytes": size,
+                "file_sha256": _sha256(path),
+            }
+        )
+        files.append((member, path))
+        total_bytes += size
+    return entries, files, total_bytes
+
+
+def _compute_combined_logical_sha256(
+    *,
+    profile: str,
+    db_entries: Sequence[DatabaseBackupEntry],
+    attachment_entries: Sequence[dict[str, object]],
+    artifact_entries: Sequence[dict[str, object]],
+) -> str:
+    payload = {
+        "profile": profile,
+        "databases": [
+            {"name": e.name, "logical_sha256": e.logical_sha256}
+            for e in sorted(db_entries, key=lambda x: x.name)
+        ],
+        "attachments": [
+            {"path": e["relative_path"], "sha256": e["file_sha256"]}
+            for e in sorted(attachment_entries, key=lambda x: str(x["relative_path"]))
+        ],
+        "artifacts": [
+            {"path": e["relative_path"], "sha256": e["file_sha256"]}
+            for e in sorted(artifact_entries, key=lambda x: str(x["relative_path"]))
+        ],
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return f"sha256:{hashlib.sha256(raw).hexdigest()}"
+
+
+def _parse_stamp(stamp: str) -> datetime | None:
+    for fmt in ("%Y%m%dT%H%M%S%fZ", "%Y%m%dT%H%M%SZ"):
+        try:
+            return datetime.strptime(stamp, fmt).replace(tzinfo=UTC)
+        except ValueError:
+            continue
+    return None
+
+
+def _extract_archive_dt(path: Path) -> datetime:
+    match = _ARCHIVE_RE.match(path.name)
+    if match is not None:
+        parsed = _parse_stamp(match.group("stamp"))
+        if parsed is not None:
+            return parsed
+    return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+
+
+def _extract_archive_iso(path: Path) -> str | None:
+    match = _ARCHIVE_RE.match(path.name)
+    if match is None:
+        return None
+    parsed = _parse_stamp(match.group("stamp"))
+    return parsed.isoformat() if parsed is not None else None
+
+
+def _archive_pair_bytes(path: Path) -> int:
+    total = path.stat().st_size if path.is_file() else 0
+    sidecar = Path(f"{path}.sha256")
+    if sidecar.is_file():
+        total += sidecar.stat().st_size
+    return total
+
+
+def _archives_total_bytes(archives: Sequence[Path]) -> int:
+    return sum(_archive_pair_bytes(p) for p in archives)
+
+
+def _unlink_archive_pair(path: Path) -> None:
+    path.unlink(missing_ok=True)
+    Path(f"{path}.sha256").unlink(missing_ok=True)
+
+
+def _parse_sha256_sidecar(sidecar: Path) -> str:
+    content = sidecar.read_text(encoding="utf-8").strip()
+    token = content.split()[0] if content else ""
+    if len(token) != _SHA256_HEX_LENGTH or any(
+        c not in "0123456789abcdefABCDEF" for c in token
+    ):
+        raise WorkstationBackupError(f"Invalid SHA-256 sidecar format: {sidecar}")
+    return token.lower()
+
+
+def _resolve_inside(root: Path, relative: str) -> Path:
+    if not relative or relative.startswith(("/", "\\")) or "\x00" in relative:
+        raise WorkstationBackupError(f"Unsafe archive member path: {relative!r}")
+    root_resolved = root.resolve(strict=False)
+    candidate = (root_resolved / relative).resolve(strict=False)
+    try:
+        candidate.relative_to(root_resolved)
+    except ValueError as exc:
+        raise WorkstationBackupError(
+            f"Archive member escapes target root: {relative!r}"
+        ) from exc
+    return candidate
+
+
+def _safe_extract_tar_gz(archive: Path, destination: Path) -> None:
+    dest_resolved = destination.resolve(strict=False)
+    try:
+        with tarfile.open(archive, mode="r:gz") as tar:
+            for info in tar.getmembers():
+                if info.issym() or info.islnk() or info.isdev() or info.isfifo():
+                    raise WorkstationBackupError(
+                        f"Refusing unsafe tar entry type: {info.name!r}"
+                    )
+                target = _resolve_inside(dest_resolved, info.name)
+                if info.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                elif info.isfile():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    src = tar.extractfile(info)
+                    if src is None:
+                        raise WorkstationBackupError(
+                            f"Could not read tar entry: {info.name!r}"
+                        )
+                    with src, target.open("wb") as out:
+                        shutil.copyfileobj(src, out)
+    except (OSError, tarfile.TarError, gzip.BadGzipFile) as exc:
+        raise WorkstationBackupError(
+            f"Failed to unpack backup archive {archive.name}: {exc}"
+        ) from exc
+
+
+def _atomic_copy_file(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=dst.parent, prefix=f".{dst.name}.", suffix=".tmp"
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        shutil.copy2(src, tmp_path)
+        with tmp_path.open("rb") as fh:
+            os.fsync(fh.fileno())
+        tmp_path.replace(dst)
+    finally:
+        tmp_path.unlink(missing_ok=True)

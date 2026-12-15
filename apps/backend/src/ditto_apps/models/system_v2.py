@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 __all__ = [
     "BackupSqliteReceiptResponse",
     "DQAnomalyResponse",
+    "DatabaseHealthSummaryResponse",
     "DatasetHealthEntryResponse",
     "DoctorActionReceiptResponse",
     "DoctorCheckItemResponse",
@@ -19,9 +20,13 @@ __all__ = [
     "QueryClockBoundaryResponse",
     "RefetchActionReceiptResponse",
     "RefetchActionRequest",
+    "SchedulerHealthResponse",
     "SystemDataHealthResponse",
+    "TriggerWaveActionReceiptResponse",
+    "TriggerWaveActionRequest",
     "UpstreamSourceStatusResponse",
     "WaveHealthSummaryResponse",
+    "WorkstationBackupSummaryResponse",
 ]
 
 
@@ -49,6 +54,56 @@ class WaveHealthSummaryResponse(BaseModel):
     ready_datasets: int
     total_datasets: int
     failed_datasets: list[str] = Field(default_factory=list)
+    next_run_at: str | None = None
+
+
+class SchedulerHealthResponse(BaseModel):
+    """Embedded APScheduler 3.11 heartbeat and catch-up status."""
+
+    model_config = ConfigDict(strict=True)
+
+    running: bool
+    alive: bool
+    timezone: str
+    heartbeat_at: str | None = None
+    started_at: str | None = None
+    active_wave: str | None = None
+    last_catchup_at: str | None = None
+    last_catchup_waves: list[str] = Field(default_factory=list)
+    last_wakeup_jump_seconds: float | None = None
+    last_alert_summary: str | None = None
+    last_alert_at: str | None = None
+
+
+class DatabaseHealthSummaryResponse(BaseModel):
+    """Connectivity, schema version, and size for one active SQLite database."""
+
+    model_config = ConfigDict(strict=True)
+
+    name: str
+    ok: bool
+    user_version: int
+    size_bytes: int
+    detail: str
+
+
+class WorkstationBackupSummaryResponse(BaseModel):
+    """Latest tiered workstation hot-backup receipt for ``/system``."""
+
+    model_config = ConfigDict(strict=True)
+
+    status: Literal["completed", "skipped_unchanged", "failed", "never_run"]
+    profile: str | None = None
+    included_dbs: list[str] = Field(default_factory=list)
+    archive_path: str | None = None
+    compressed_bytes: int | None = None
+    combined_logical_sha256: str | None = None
+    skipped_unchanged: bool = False
+    retained_archives: int = 0
+    dir_total_bytes: int = 0
+    created_at: str | None = None
+    checked_at: str | None = None
+    error: str | None = None
 
 
 class DatasetHealthEntryResponse(BaseModel):
@@ -132,6 +187,42 @@ class SystemDataHealthResponse(BaseModel):
     sqlite_budget_bytes: int
     sqlite_within_budget: bool
     upstream_sources: list[UpstreamSourceStatusResponse]
+    scheduler: SchedulerHealthResponse | None = None
+    latest_backup: WorkstationBackupSummaryResponse | None = None
+    databases: list[DatabaseHealthSummaryResponse] = Field(default_factory=list)
+
+
+class TriggerWaveActionRequest(BaseModel):
+    """Request body for ``POST /api/v1/system/actions/trigger-wave``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    wave: Literal["wave4", "wave1", "wave2", "wave3", "weekly", "monthly"] = Field(
+        description="Target Data Layer v2 wave to trigger immediately"
+    )
+    target_date: date | None = Field(
+        default=None, description="Target business date (defaults to today)"
+    )
+
+
+class TriggerWaveActionReceiptResponse(BaseModel):
+    """Execution receipt returned by ``POST /api/v1/system/actions/trigger-wave``."""
+
+    model_config = ConfigDict(strict=True)
+
+    action: Literal["trigger_wave"] = "trigger_wave"
+    ok: bool
+    wave: str
+    target_date: str
+    status: str
+    failed_datasets: list[str] = Field(default_factory=list)
+    skipped_datasets: list[str] = Field(default_factory=list)
+    triggered_downstream_signal: bool = False
+    backup_created: bool = False
+    backup_status: str | None = None
+    backup_path: str | None = None
+    duration_ms: float
+    detail: str | None = None
 
 
 class RefetchActionRequest(BaseModel):

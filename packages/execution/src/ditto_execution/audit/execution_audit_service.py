@@ -37,6 +37,7 @@ from ditto_execution.audit.timeline_read_model import (
 from ditto_execution.errors import AuditError
 
 __all__ = [
+    "EXECUTION_AUDIT_DDL",
     "ExecutionAuditService",
 ]
 
@@ -89,6 +90,16 @@ _CREATE_INDEX_RUN_ORDER = (
 
 _CREATE_INDEX_RUN_FILL = (
     "CREATE INDEX IF NOT EXISTS idx_audit_run_fill ON execution_audit(run_id, fill_id);"
+)
+
+EXECUTION_AUDIT_DDL = (
+    _CREATE_TABLE
+    + _CREATE_BACKTEST_AUDIT_BATCH
+    + _CREATE_INDEX_RUN_DATE
+    + _CREATE_INDEX_RUN_TYPE
+    + _CREATE_INDEX_RUN_CORRELATION
+    + _CREATE_INDEX_RUN_ORDER
+    + _CREATE_INDEX_RUN_FILL
 )
 
 _INSERT_SQL = """

@@ -8,6 +8,22 @@ export const systemHandlers: RequestHandler[] = [
 			environment: "mock-local",
 			features: { backtest: true, data_collection: true, data_validation: true, trading: true },
 			observability: { level: "INFO", structured: true },
+			scheduler: {
+				running: true,
+				alive: true,
+				timezone: "Asia/Shanghai",
+				heartbeat_at: "2026-10-16T12:59:30+08:00",
+				active_wave: null,
+			},
+			backup: {
+				status: "completed",
+				profile: "core",
+				last_backup_at: "2026-10-15T22:16:00+08:00",
+				checked_at: "2026-10-15T22:16:00+08:00",
+				compressed_bytes: 524_288,
+				included_dbs: ["trading"],
+				error: null,
+			},
 			status: "running",
 			version: "0.1.0-mock",
 		}),
@@ -136,6 +152,7 @@ export const systemHandlers: RequestHandler[] = [
 						ready_datasets: 4,
 						total_datasets: 4,
 						failed_datasets: [],
+						next_run_at: "2026-10-19T08:45:00+08:00",
 					},
 					{
 						wave: "wave1",
@@ -148,6 +165,7 @@ export const systemHandlers: RequestHandler[] = [
 						ready_datasets: 6,
 						total_datasets: 6,
 						failed_datasets: [],
+						next_run_at: "2026-10-19T17:30:00+08:00",
 					},
 					{
 						wave: "wave2",
@@ -160,6 +178,7 @@ export const systemHandlers: RequestHandler[] = [
 						ready_datasets: 4,
 						total_datasets: 5,
 						failed_datasets: ["etf_nav"],
+						next_run_at: "2026-10-19T20:15:00+08:00",
 					},
 					{
 						wave: "wave3",
@@ -172,6 +191,7 @@ export const systemHandlers: RequestHandler[] = [
 						ready_datasets: 3,
 						total_datasets: 3,
 						failed_datasets: [],
+						next_run_at: "2026-10-16T22:15:00+08:00",
 					},
 				],
 				datasets: [
@@ -277,9 +297,62 @@ export const systemHandlers: RequestHandler[] = [
 						detail: "应急备源待命（未接管）",
 					},
 				],
+				scheduler: {
+					running: true,
+					alive: true,
+					timezone: "Asia/Shanghai",
+					heartbeat_at: "2026-10-16T12:59:30+08:00",
+					started_at: "2026-10-16T08:00:00+08:00",
+					active_wave: null,
+					last_catchup_at: "2026-10-16T08:50:00+08:00",
+					last_catchup_waves: ["wave4"],
+					last_wakeup_jump_seconds: null,
+					last_alert_summary: null,
+					last_alert_at: null,
+				},
+				latest_backup: {
+					status: "completed",
+					profile: "core",
+					included_dbs: ["trading"],
+					archive_path: "backups/workstation/ditto-core-20261015T141600Z.tar.gz",
+					compressed_bytes: 524_288,
+					combined_logical_sha256: "sha256:0123456789abcdef",
+					skipped_unchanged: false,
+					retained_archives: 5,
+					dir_total_bytes: 2_621_440,
+					created_at: "2026-10-15T22:16:00+08:00",
+					checked_at: "2026-10-15T22:16:00+08:00",
+					error: null,
+				},
+				databases: [
+					{ name: "metadata", ok: true, user_version: 1, size_bytes: 6_291_456, detail: "ok (v1)" },
+					{ name: "trading", ok: true, user_version: 1, size_bytes: 1_048_576, detail: "ok (v1)" },
+					{ name: "ditto", ok: true, user_version: 1, size_bytes: 18_874_368, detail: "ok (v1)" },
+				],
 			},
 		}),
 	),
+
+	http.post("/api/v1/system/actions/trigger-wave", async ({ request }) => {
+		const body = (await request.json()) as { wave: string; target_date?: string };
+		return HttpResponse.json({
+			data: {
+				action: "trigger_wave",
+				ok: true,
+				wave: body.wave,
+				target_date: body.target_date ?? "2026-10-16",
+				status: "success",
+				failed_datasets: [],
+				skipped_datasets: [],
+				triggered_downstream_signal: body.wave === "wave2",
+				backup_created: body.wave === "wave3",
+				backup_status: body.wave === "wave3" ? "completed" : null,
+				backup_path: body.wave === "wave3" ? "backups/workstation/ditto-core-20261016T141500Z.tar.gz" : null,
+				duration_ms: 412.6,
+				detail: null,
+			},
+		});
+	}),
 
 	http.post("/api/v1/system/actions/refetch", async ({ request }) => {
 		const body = (await request.json()) as { dataset_key: string; target_date?: string };
@@ -329,8 +402,8 @@ export const systemHandlers: RequestHandler[] = [
 			data: {
 				action: "backup_sqlite",
 				ok: true,
-				backup_path: "state/backups/ditto-20261016-130000.sqlite.zst",
-				compression: "zstd",
+				backup_path: "state/backups/ditto-20261016-130000.sqlite.gz",
+				compression: "gzip",
 				raw_bytes: 18_874_368,
 				compressed_bytes: 4_194_304,
 				sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",

@@ -1,5 +1,5 @@
 # ═══════════════════════════════════════════════════════════════════════
-# Ditto Application Stack
+# Ditto Application Stack (Single-Process API + Embedded APScheduler)
 # ═══════════════════════════════════════════════════════════════════════
 #
 # 启动: docker compose up -d
@@ -8,7 +8,7 @@
 
 services:
   # ───────────────────────────────────────────────────────────────────
-  # API 服务
+  # 单进程 API + 嵌入式调度服务
   # ───────────────────────────────────────────────────────────────────
   ditto-api:
     image: ${DITTO_IMAGE:?Set DITTO_IMAGE to an immutable image reference}
@@ -23,7 +23,6 @@ services:
       ENVIRONMENT: production
       LOG_DIR: /var/log/ditto
       TUSHARE_TOKEN: "${TUSHARE_TOKEN:?Set a non-placeholder TUSHARE_TOKEN}"
-      PREFECT_API_URL: http://ditto-job:4200/api
     volumes:
       - ${DITTO_STATE_PATH:-/opt/ditto/state}:/var/lib/ditto/state
       - ${DITTO_CACHE_PATH:-/opt/ditto/cache}:/var/cache/ditto
@@ -45,54 +44,10 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1G
-    # 容器内需监听 bridge interface；host publication 仍只绑定 loopback。
-    command: ["ditto_apps.main:app", "--interface", "asgi", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
-
-  # ───────────────────────────────────────────────────────────────────
-  # Job 服务 (Prefect Server + Worker)
-  # ───────────────────────────────────────────────────────────────────
-  ditto-job:
-    image: ${DITTO_IMAGE:?Set DITTO_IMAGE to an immutable image reference}
-    restart: unless-stopped
-    entrypoint: ["/usr/local/bin/python", "-m", "ditto_apps.jobs.container_runner"]
-    ports:
-      - "127.0.0.1:4200:4200"
-    environment:
-      DITTO_CONFIG_ROOT: /opt/ditto
-      DITTO_STATE_ROOT: /var/lib/ditto/state
-      DITTO_CACHE_ROOT: /var/cache/ditto
-      ENVIRONMENT: production
-      LOG_DIR: /var/log/ditto
-      TUSHARE_TOKEN: "${TUSHARE_TOKEN:?Set a non-placeholder TUSHARE_TOKEN}"
-      PREFECT_HOME: /var/lib/ditto/prefect
-      PREFECT_API_DATABASE_CONNECTION_URL: sqlite+aiosqlite:////var/lib/ditto/prefect/prefect.db
-      DITTO_PREFECT_WORK_POOL: ${DITTO_PREFECT_WORK_POOL:-default}
-    volumes:
-      - ${DITTO_STATE_PATH:-/opt/ditto/state}:/var/lib/ditto/state
-      - ${DITTO_CACHE_PATH:-/opt/ditto/cache}:/var/cache/ditto
-      - ${DITTO_LOGS_PATH:-/opt/ditto/logs}/job:/var/log/ditto
-      - ${PREFECT_DATA_PATH:-/opt/ditto/prefect}:/var/lib/ditto/prefect
-    read_only: true
-    tmpfs:
-      - /tmp:size=256m,mode=1777
-    security_opt:
-      - no-new-privileges:true
-    init: true
-    networks:
-      - ditto-network
-    healthcheck:
-      test: ["CMD", "/usr/local/bin/python", "-c", "import urllib.request; r = urllib.request.urlopen('http://127.0.0.1:4200/api/health', timeout=3); raise SystemExit(0 if r.status == 200 else 1)"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
-    deploy:
-      resources:
-        limits:
           memory: 2G
     stop_grace_period: 15s
-    command: ["--pool", "${DITTO_PREFECT_WORK_POOL:-default}"]
+    # 容器内需监听 bridge interface；host publication 仍只绑定 loopback；单进程避免 SQLite 与定时任务竞争。
+    command: ["ditto_apps.main:app", "--interface", "asgi", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
 
 networks:
   ditto-network:

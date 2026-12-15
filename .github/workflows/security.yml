@@ -206,6 +206,7 @@ jobs:
           docker.io/lycheeverse/lychee:0.24.2-alpine@sha256:1be4e42004cf5303d9604cced85a3e2835afe450e493e47924db24156cff491b
           --no-progress README.md AGENTS.md docs/README.md docs/adr
           docs/agents docs/architecture docs/engineering
+          docs/runbooks docs/operations docs/ops-manual.md deploy
           'docs/plans/README.md' apps/web/docs apps/web/design/specs
           apps/backend/docs 'packages/*/docs' contracts
 
