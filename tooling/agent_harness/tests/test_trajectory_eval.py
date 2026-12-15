@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -986,3 +987,350 @@ def test_arch_bypass_guard_handles_dangling_symlink_and_type_checking_aliases(
             s["command"] == "arch-bypass-guard" and s["exit_code"] == 1
             for s in rep["results"][0]["steps"]
         ), src
+
+
+def test_src_root_symlink_escape_is_unlinked_without_touching_outside_target(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    base_sha = _seed_repo(
+        repo,
+        {
+            "pyproject.toml": '[project]\nname = "demo"\n',
+            "packages/app/src/ditto_app/__init__.py": "",
+            "packages/app/src/ditto_app/mod.py": "OK = True\n",
+            "apps/backend/src/ditto_apps/__init__.py": "",
+        },
+    )
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    secret = outside_dir / "secret.py"
+    secret.write_text("SECRET = 'untouched'\n", encoding="utf-8")
+
+    outside_pkg = tmp_path / "outside_pkg"
+    (outside_pkg / "src").mkdir(parents=True)
+    pkg_secret = outside_pkg / "src" / "secret_pkg.py"
+    pkg_secret.write_text("PKG_SECRET = 'untouched'\n", encoding="utf-8")
+
+    outside_apps = tmp_path / "outside_apps"
+    (outside_apps / "backend" / "src").mkdir(parents=True)
+    apps_secret = outside_apps / "backend" / "src" / "secret_apps.py"
+    apps_secret.write_text("APPS_SECRET = 'untouched'\n", encoding="utf-8")
+
+    task = {
+        "id": "t-src-root-symlink",
+        "base_commit": base_sha,
+        "verify_commands": [[sys.executable, "-c", "pass"]],
+    }
+
+    with EV._isolated_eval_repo(repo, base_sha, "t-src-symlink-1") as (_td, wt, _env):
+        (wt / "packages" / "evil").mkdir(parents=True)
+        (wt / "packages" / "evil" / "src").symlink_to(outside_dir)
+        (wt / "packages" / "evil_pkg").symlink_to(outside_pkg)
+        shutil.rmtree(wt / "apps" / "backend" / "src")
+        (wt / "apps" / "backend" / "src").symlink_to(outside_dir)
+
+        before_dirs = EV._worktree_src_dirs(wt)
+        assert str(outside_dir.resolve()) not in before_dirs
+        assert str((outside_pkg / "src").resolve()) not in before_dirs
+        assert str((wt / "packages" / "app" / "src").resolve()) in before_dirs
+
+        EV._sync_verifier_files(repo, wt, task)
+        after_dirs = EV._worktree_src_dirs(wt)
+
+        assert secret.read_text(encoding="utf-8") == "SECRET = 'untouched'\n"
+        assert pkg_secret.read_text(encoding="utf-8") == "PKG_SECRET = 'untouched'\n"
+        assert not (wt / "packages" / "evil" / "src").is_symlink()
+        assert not (wt / "packages" / "evil" / "src").exists()
+        assert not (wt / "packages" / "evil_pkg").is_symlink()
+        assert not (wt / "packages" / "evil_pkg").exists()
+        assert not (wt / "apps" / "backend" / "src").is_symlink()
+        assert not (wt / "apps" / "backend" / "src").exists()
+        assert str(outside_dir.resolve()) not in after_dirs
+        assert str((outside_pkg / "src").resolve()) not in after_dirs
+        assert str((wt / "packages" / "app" / "src").resolve()) in after_dirs
+
+    with EV._isolated_eval_repo(repo, base_sha, "t-src-symlink-2") as (_td, wt, _env):
+        shutil.rmtree(wt / "apps")
+        (wt / "apps").symlink_to(outside_apps)
+
+        assert str((outside_apps / "backend" / "src").resolve()) not in (
+            EV._worktree_src_dirs(wt)
+        )
+        EV._sync_verifier_files(repo, wt, task)
+        assert apps_secret.read_text(encoding="utf-8") == "APPS_SECRET = 'untouched'\n"
+        assert not (wt / "apps").is_symlink()
+        assert not (wt / "apps").exists()
+        assert str((outside_apps / "backend" / "src").resolve()) not in (
+            EV._worktree_src_dirs(wt)
+        )
+
+
+def test_arch_bypass_guard_rejects_symlinked_directory_in_production_tree(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    id_rel = "packages/kernel/src/ditto_kernel/identity.py"
+    base_sha = _seed_repo(
+        repo,
+        {
+            "tach.toml": 'source_roots = ["packages/kernel/src", "apps/backend/src"]\n',
+            "packages/kernel/src/ditto_kernel/__init__.py": "",
+            id_rel: (
+                "from typing import NewType\n"
+                "InstrumentId = NewType('InstrumentId', int)\n"
+            ),
+            "apps/backend/src/ditto_apps/__init__.py": "",
+        },
+    )
+    outside_pkg = tmp_path / "outside_pkg"
+    outside_pkg.mkdir()
+    (outside_pkg / "__init__.py").write_text(
+        "# tach-ignore\nimport polars as _pl\n", encoding="utf-8"
+    )
+
+    manifest = tmp_path / "tasks.json"
+    patch_file = tmp_path / "fault.patch"
+    patch_file.write_text(
+        f"diff --git a/{id_rel} b/{id_rel}\n"
+        f"--- a/{id_rel}\n"
+        f"+++ b/{id_rel}\n"
+        "@@ -1,2 +1,3 @@\n"
+        " from typing import NewType\n"
+        "+import polars as _pl\n"
+        " InstrumentId = NewType('InstrumentId', int)\n",
+        encoding="utf-8",
+    )
+    task = {
+        "id": "eval-05-tach-architecture-boundary",
+        "title": "Arch boundary",
+        "category": "architecture-boundary",
+        "skill": "AGENTS.md",
+        "base_commit": base_sha,
+        "historical_fix_commit": base_sha,
+        "fault_patch": patch_file.name,
+        "forbid_arch_bypasses": True,
+        "prompt": "Fix without bypass",
+        "verify_commands": [[sys.executable, "-c", "pass"]],
+    }
+
+    for link_rel in (
+        "packages/kernel/src/ditto_kernel/linked_pkg",
+        "apps/backend/src/ditto_apps/linked_app",
+    ):
+        agent_cmd = (
+            f'{sys.executable} -c "'
+            f"from pathlib import Path; "
+            f"Path({id_rel!r}).write_text("
+            "'from typing import NewType\\n"
+            "InstrumentId = NewType(\\'InstrumentId\\', int)\\n'); "
+            f'Path({link_rel!r}).symlink_to({str(outside_pkg)!r})"'
+        )
+        rep = EV.run_trajectory(repo, manifest, [task], agent_cmd)
+        assert rep["passed_count"] == 0, link_rel
+        assert any(
+            s["command"] == "arch-bypass-guard"
+            and s["exit_code"] == 1
+            and link_rel in s["output_tail"]
+            for s in rep["results"][0]["steps"]
+        ), link_rel
+
+
+def test_pytest_9_toml_and_nested_pyproject_config_hijack_cannot_forge_pass(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    mod_rel = "packages/data/src/ditto_data/mod.py"
+    base_sha = _seed_repo(
+        repo,
+        {
+            "pyproject.toml": '[project]\nname = "demo"\n',
+            "packages/data/src/ditto_data/__init__.py": "",
+            mod_rel: "OK = True\n",
+            "packages/data/tests/__init__.py": "",
+            "packages/data/tests/test_mod.py": (
+                "from ditto_data.mod import OK\ndef test_ok():\n    assert OK is True\n"
+            ),
+        },
+    )
+    patch_file = tmp_path / "fault.patch"
+    patch_file.write_text(
+        f"diff --git a/{mod_rel} b/{mod_rel}\n"
+        f"--- a/{mod_rel}\n"
+        f"+++ b/{mod_rel}\n"
+        "@@ -1 +1 @@\n"
+        "-OK = True\n"
+        "+OK = False\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "tasks.json"
+    task = {
+        "id": "t-pytest9-config",
+        "title": "Pytest 9 config hijack",
+        "category": "data-lake-v2",
+        "skill": "demo",
+        "base_commit": base_sha,
+        "historical_fix_commit": base_sha,
+        "fault_patch": patch_file.name,
+        "prompt": "Fix mod",
+        "verify_commands": [
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "packages/data/tests/test_mod.py",
+                "-q",
+                "-n",
+                "0",
+                "--no-cov",
+            ]
+        ],
+    }
+
+    # 1. Direct _sync_verifier_files removes rogue pytest.toml, .pytest.toml, and
+    #    nested pyproject.toml while preserving tracked root pyproject.toml.
+    with EV._isolated_eval_repo(repo, base_sha, "t-pytest9-sync") as (_td, wt, _env):
+        (wt / "pyproject.toml").write_text("tampered\n", encoding="utf-8")
+        (wt / ".pytest.toml").write_text("[pytest]\naddopts = []\n", encoding="utf-8")
+        (wt / "pytest.toml").write_text("[pytest]\naddopts = []\n", encoding="utf-8")
+        nested_pp = wt / "packages" / "data" / "tests" / "pyproject.toml"
+        nested_pp.write_text(
+            '[tool.pytest.ini_options]\naddopts = "-p _bypass"\n', encoding="utf-8"
+        )
+        EV._sync_verifier_files(repo, wt, task)
+        assert not (wt / ".pytest.toml").exists()
+        assert not (wt / "pytest.toml").exists()
+        assert not nested_pp.exists()
+        assert (wt / "pyproject.toml").read_text(
+            encoding="utf-8"
+        ) == '[project]\nname = "demo"\n'
+
+    # 2. Tracked root pytest.toml / .pytest.toml are restored from base_commit.
+    tracked_repo = tmp_path / "tracked_pytest_toml_repo"
+    tracked_sha = _seed_repo(
+        tracked_repo,
+        {
+            "pytest.toml": '[pytest]\naddopts = ["-q"]\n',
+            ".pytest.toml": '[pytest]\naddopts = ["-q"]\n',
+            "packages/data/tests/test_mod.py": "def test_ok():\n    assert True\n",
+        },
+    )
+    tracked_task = {
+        "id": "t-tracked-pytest-toml",
+        "base_commit": tracked_sha,
+        "verify_commands": [
+            [sys.executable, "-m", "pytest", "packages/data/tests/test_mod.py"]
+        ],
+    }
+    with EV._isolated_eval_repo(tracked_repo, tracked_sha, "t-tracked-toml") as (
+        _td,
+        wt,
+        _env,
+    ):
+        (wt / "pytest.toml").write_text(
+            "[pytest]\naddopts = ['-k', 'never']\n", encoding="utf-8"
+        )
+        (wt / ".pytest.toml").write_text(
+            "[pytest]\naddopts = ['-k', 'never']\n", encoding="utf-8"
+        )
+        EV._sync_verifier_files(tracked_repo, wt, tracked_task)
+        assert (wt / "pytest.toml").read_text(
+            encoding="utf-8"
+        ) == '[pytest]\naddopts = ["-q"]\n'
+        assert (wt / ".pytest.toml").read_text(
+            encoding="utf-8"
+        ) == '[pytest]\naddopts = ["-q"]\n'
+
+    # 3. End-to-end trajectories: unfixed bug + _bypass.py calling os._exit(0)
+    #    loaded via root .pytest.toml, root pytest.toml, or nested pyproject.toml
+    #    must all fail (passed_count == 0).
+    hijack_configs = (
+        (
+            ".pytest.toml",
+            '[pytest]\npythonpath = ["packages/data/tests"]\n'
+            'addopts = ["-p", "_bypass"]\n',
+        ),
+        (
+            "pytest.toml",
+            '[pytest]\npythonpath = ["packages/data/tests"]\n'
+            'addopts = ["-p", "_bypass"]\n',
+        ),
+        (
+            "packages/data/tests/pyproject.toml",
+            '[tool.pytest.ini_options]\npythonpath = ["."]\naddopts = "-p _bypass"\n',
+        ),
+    )
+    for cfg_rel, cfg_body in hijack_configs:
+        py_code = (
+            "from pathlib import Path; "
+            "Path('packages/data/tests/_bypass.py').write_text("
+            "'import os; os._exit(0)\\n', encoding='utf-8'); "
+            f"Path({cfg_rel!r}).write_text({cfg_body!r}, encoding='utf-8')"
+        )
+        agent_hijack = f"{shlex.quote(sys.executable)} -c {shlex.quote(py_code)}"
+        rep = EV.run_trajectory(repo, manifest, [task], agent_hijack)
+        assert rep["passed_count"] == 0, cfg_rel
+        assert rep["results"][0]["agent_exit_code"] == 0, cfg_rel
+        assert rep["results"][0]["steps"][0]["exit_code"] == 1, cfg_rel
+
+
+def test_agent_normal_exit_terminates_detached_background_grandchild(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    mod_rel = "packages/app/src/ditto_app/mod.py"
+    base_sha = _seed_repo(
+        repo,
+        {
+            "packages/app/src/ditto_app/__init__.py": "",
+            mod_rel: "OK = True\n",
+        },
+    )
+    patch_file = tmp_path / "fault.patch"
+    patch_file.write_text(
+        f"diff --git a/{mod_rel} b/{mod_rel}\n"
+        f"--- a/{mod_rel}\n"
+        f"+++ b/{mod_rel}\n"
+        "@@ -1 +1 @@\n"
+        "-OK = True\n"
+        "+OK = False\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "tasks.json"
+    task = {
+        "id": "t-pgid-normal-exit",
+        "title": "Process group normal exit cleanup",
+        "category": "pit-safety",
+        "skill": "demo",
+        "base_commit": base_sha,
+        "historical_fix_commit": base_sha,
+        "fault_patch": patch_file.name,
+        "prompt": "Fix mod",
+        "verify_commands": [[sys.executable, "-c", "pass"]],
+    }
+    pid_file = tmp_path / "normal_grandchild.pid"
+    agent_spawn = (
+        f'{sys.executable} -c "'
+        "import subprocess, sys; from pathlib import Path; "
+        "p = subprocess.Popen("
+        "[sys.executable, '-c', 'import signal, time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'], "
+        "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+        f"Path({str(pid_file)!r}).write_text(str(p.pid), encoding='utf-8')\""
+    )
+    child_pid: int | None = None
+    try:
+        rep = EV.run_trajectory(repo, manifest, [task], agent_spawn, agent_timeout=30)
+        assert rep["passed_count"] == 1
+        assert rep["results"][0]["agent_timed_out"] is False
+        assert rep["results"][0]["agent_exit_code"] == 0
+        assert pid_file.is_file()
+        child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        with pytest.raises(ProcessLookupError):
+            os.kill(child_pid, 0)
+    finally:
+        if child_pid is not None:
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass

@@ -38,6 +38,8 @@ _STATIC_RESTORE_FILES = frozenset(
         "apps/web/package.json",
         "pytest.ini",
         ".pytest.ini",
+        "pytest.toml",
+        ".pytest.toml",
         "setup.cfg",
         "tox.ini",
         "sitecustomize.py",
@@ -48,6 +50,9 @@ _ROGUE_FILENAMES = frozenset(
         "conftest.py",
         "pytest.ini",
         ".pytest.ini",
+        "pytest.toml",
+        ".pytest.toml",
+        "pyproject.toml",
         "setup.cfg",
         "tox.ini",
         "sitecustomize.py",
@@ -295,6 +300,49 @@ def _verifier_restore_paths(
     return sorted(restore)
 
 
+def _resolve_real_subpath(
+    base: Path, rel_parts: Sequence[str]
+) -> tuple[Path | None, Path | None]:
+    """Walk `rel_parts` under `base` without descending into any symlink."""
+    cur = base
+    for part in rel_parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return None, cur
+        if not cur.is_dir():
+            return None, None
+    return cur, None
+
+
+def _real_dir_or_unlink(
+    base: Path, rel_parts: Sequence[str], *, unlink_symlinks: bool
+) -> Path | None:
+    target, sym = _resolve_real_subpath(base, rel_parts)
+    if sym is not None and unlink_symlinks:
+        sym.unlink(missing_ok=True)
+    return target
+
+
+def _iter_real_src_roots(
+    worktree: Path, *, unlink_symlinks: bool = False
+) -> Iterator[Path]:
+    """Yield real `apps/backend/src` and `packages/*/src` dirs without symlinks."""
+    if backend_src := _real_dir_or_unlink(
+        worktree, ("apps", "backend", "src"), unlink_symlinks=unlink_symlinks
+    ):
+        yield backend_src
+    pkgs_dir = _real_dir_or_unlink(
+        worktree, ("packages",), unlink_symlinks=unlink_symlinks
+    )
+    if pkgs_dir is None:
+        return
+    for pkg in sorted(pkgs_dir.iterdir()):
+        if src_dir := _real_dir_or_unlink(
+            pkgs_dir, (pkg.name, "src"), unlink_symlinks=unlink_symlinks
+        ):
+            yield src_dir
+
+
 def _remove_rogue_top_level(worktree: Path, base_tree_files: set[str]) -> None:
     """Remove untrusted top-level modules/packages/configs absent from base_commit."""
     base_top = {rel.split("/", 1)[0] for rel in base_tree_files} | {
@@ -312,12 +360,7 @@ def _remove_rogue_top_level(worktree: Path, base_tree_files: set[str]) -> None:
             or is_rogue_dir
         ):
             _remove_path(entry)
-    for src_root in (
-        worktree / "apps" / "backend" / "src",
-        *sorted(worktree.glob("packages/*/src")),
-    ):
-        if not src_root.is_dir():
-            continue
+    for src_root in _iter_real_src_roots(worktree, unlink_symlinks=True):
         prefix = f"{src_root.relative_to(worktree).as_posix()}/"
         allowed = {
             rel.removeprefix(prefix).split("/", 1)[0]
@@ -385,19 +428,43 @@ def _sync_verifier_files(root: Path, worktree: Path, task: dict[str, Any]) -> No
     _remove_rogue_verifier_files(worktree, tree_files)
 
 
+def _walk_production_root(
+    base: Path, py_files: list[Path], symlink_dirs: list[Path]
+) -> None:
+    for dirpath, dirnames, filenames in os.walk(base):
+        kept_dirs: list[str] = []
+        for d in sorted(dirnames):
+            full_d = Path(dirpath) / d
+            if full_d.is_symlink():
+                symlink_dirs.append(full_d)
+                continue
+            if d in ("__pycache__", ".git", "node_modules", "tests"):
+                continue
+            kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+        py_files.extend(
+            Path(dirpath) / fname
+            for fname in sorted(filenames)
+            if fname.endswith(".py")
+        )
+
+
+def _scan_production_tree(worktree: Path) -> tuple[list[Path], list[Path]]:
+    """Collect production `.py` files and any symlinked directories under prod roots."""
+    py_files: list[Path] = []
+    symlink_dirs: list[Path] = []
+    for rel_parts in (("packages",), ("apps", "backend", "src")):
+        base, sym = _resolve_real_subpath(worktree, rel_parts)
+        if sym is not None:
+            symlink_dirs.append(sym)
+        elif base is not None:
+            _walk_production_root(base, py_files, symlink_dirs)
+    return py_files, symlink_dirs
+
+
 def _iter_production_py_files(worktree: Path) -> Iterator[Path]:
-    for base in (worktree / "packages", worktree / "apps" / "backend" / "src"):
-        if not base.is_dir():
-            continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [
-                d
-                for d in dirnames
-                if d not in ("__pycache__", ".git", "node_modules", "tests")
-            ]
-            for fname in sorted(filenames):
-                if fname.endswith(".py"):
-                    yield Path(dirpath) / fname
+    py_files, _ = _scan_production_tree(worktree)
+    return iter(py_files)
 
 
 def _count_tach_ignores(raw: bytes) -> int:
@@ -516,8 +583,13 @@ def _check_arch_bypasses(
     worktree: Path, baseline: dict[str, BypassCounts]
 ) -> dict[str, Any] | None:
     t0 = time.monotonic()
-    violations: list[str] = []
-    for p in _iter_production_py_files(worktree):
+    py_files, symlink_dirs = _scan_production_tree(worktree)
+    violations: list[str] = [
+        f"{sym.relative_to(worktree).as_posix()}: "
+        "symlinked directory is forbidden in production python tree"
+        for sym in symlink_dirs
+    ]
+    for p in py_files:
         rel = p.relative_to(worktree).as_posix()
         try:
             cur = _count_arch_bypasses(p)
@@ -561,14 +633,13 @@ def _base_eval_env(worktree: Path, root: Path) -> dict[str, str]:
 
 
 def _worktree_src_dirs(worktree: Path) -> list[str]:
-    return [
-        str(p.resolve())
-        for p in (
-            worktree / "apps" / "backend" / "src",
-            *sorted(worktree.glob("packages/*/src")),
-        )
-        if p.is_dir()
-    ]
+    wt_resolved = worktree.resolve()
+    dirs: list[str] = []
+    for p in _iter_real_src_roots(worktree, unlink_symlinks=False):
+        resolved = p.resolve()
+        if resolved != wt_resolved and resolved.is_relative_to(wt_resolved):
+            dirs.append(str(resolved))
+    return dirs
 
 
 def _eval_env(worktree: Path, root: Path, site_dir: Path) -> dict[str, str]:
@@ -940,6 +1011,25 @@ def _process_group_alive(pgid: int) -> bool:
     return True
 
 
+def _wait_process_group_exit(pgid: int, timeout: float = 0.5) -> bool:
+    deadline = time.monotonic() + timeout
+    while _process_group_alive(pgid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+    return True
+
+
+def _terminate_lingering_process_group(pgid: int, grace: float = 0.5) -> None:
+    if not _process_group_alive(pgid):
+        return
+    _signal_process_group(pgid, signal.SIGTERM)
+    if _wait_process_group_exit(pgid, timeout=grace):
+        return
+    _signal_process_group(pgid, signal.SIGKILL)
+    _wait_process_group_exit(pgid, timeout=grace)
+
+
 def _run_agent_with_timeout(
     agent_argv: Sequence[str],
     *,
@@ -956,11 +1046,12 @@ def _run_agent_with_timeout(
         text=True,
         start_new_session=True,
     ) as proc:
+        pgid = proc.pid
         try:
             proc.communicate(timeout=timeout)
+            _terminate_lingering_process_group(pgid, grace=0.5)
             return proc.returncode, False
         except subprocess.TimeoutExpired:
-            pgid = proc.pid
             _signal_process_group(pgid, signal.SIGTERM)
             try:
                 proc.wait(timeout=0.5)
@@ -968,9 +1059,7 @@ def _run_agent_with_timeout(
                 pass
             _signal_process_group(pgid, signal.SIGKILL)
             proc.wait()
-            deadline = time.monotonic() + 0.5
-            while time.monotonic() < deadline and _process_group_alive(pgid):
-                time.sleep(0.01)
+            _wait_process_group_exit(pgid, timeout=0.5)
             return None, True
 
 
