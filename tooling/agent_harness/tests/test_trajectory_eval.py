@@ -807,8 +807,13 @@ def test_verifier_restore_includes_conftest_pytest_plugins_and_restores_before_g
     # Real manifest pytest tasks must also include tooling/quality/pytest_layering.py
     for real_task in EV.load_tasks():
         if any("pytest" in cmd for cmd in real_task["verify_commands"]):
+            ref = (
+                real_task["base_commit"]
+                if EV._git_commit_exists(REPO_ROOT, real_task["base_commit"])
+                else "HEAD"
+            )
             real_restore = EV._verifier_restore_paths(
-                REPO_ROOT, real_task["base_commit"], real_task["verify_commands"]
+                REPO_ROOT, ref, real_task["verify_commands"]
             )
             assert "tooling/quality/pytest_layering.py" in real_restore, real_task["id"]
 
