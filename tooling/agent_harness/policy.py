@@ -257,50 +257,26 @@ def command_from_payload(payload: dict[str, Any]) -> str:
 
 
 _HEREDOC_DELIM_STOP = frozenset(" \t\r\n;&|<>()")
-
-
-def _scan_heredoc_word_end(line: str, pos: int) -> int:
-    """Advance ``pos`` to the end of a heredoc delimiter token on ``line``."""
-    length = len(line)
-    delim_quote: str | None = None
-    while pos < length:
-        ch = line[pos]
-        if delim_quote is None:
-            if ch in _HEREDOC_DELIM_STOP:
-                break
-            if ch in {"'", '"'}:
-                delim_quote = ch
-                pos += 1
-            else:
-                pos += 2 if ch == "\\" else 1
-        elif delim_quote == "'":
-            if ch == "'":
-                delim_quote = None
-            pos += 1
-        else:
-            if ch == "\\":
-                pos += 2
-                continue
-            if ch == '"':
-                delim_quote = None
-            pos += 1
-    if delim_quote is not None:
-        raise ValueError("Use a quoted heredoc delimiter for reliable hook analysis")
-    return pos
+_SAFE_HEREDOC_DELIM_RE = re.compile(r"""(?:'([^'\r\n]+)'|"([^"\\$`\r\n]+)")""")
+_LINE_CONT = frozenset({"\\\n", "\\\r\n"})
+_ANSI_C_ERROR = "ANSI-C $'...' quoting is not supported for reliable hook analysis"
 
 
 def _parse_heredoc_delimiter(line: str, pos: int) -> tuple[str, int]:
-    """Parse a quoted heredoc delimiter starting at ``pos`` on ``line``."""
+    """Parse a literal quoted heredoc delimiter starting at ``pos`` on ``line``."""
     length = len(line)
     while pos < length and line[pos] in {" ", "\t"}:
         pos += 1
-    if pos >= length or line[pos] not in {"'", '"'}:
+    match = _SAFE_HEREDOC_DELIM_RE.match(line, pos)
+    if match is None:
         raise ValueError("Use a quoted heredoc delimiter for reliable hook analysis")
-    end = _scan_heredoc_word_end(line, pos)
-    parts = shlex.split(line[pos:end])
-    if len(parts) != 1 or not parts[0]:
+    end = match.end()
+    if end < length and line[end] not in _HEREDOC_DELIM_STOP:
         raise ValueError("Use a quoted heredoc delimiter for reliable hook analysis")
-    return parts[0], end
+    delim = match.group(1) or match.group(2)
+    if not delim:
+        raise ValueError("Use a quoted heredoc delimiter for reliable hook analysis")
+    return delim, end
 
 
 def _scan_unquoted_char(
@@ -315,6 +291,8 @@ def _scan_unquoted_char(
         return (
             (len(line), None, True, True) if at_eol else (pos + 2, None, False, False)
         )
+    if line.startswith("$'", pos):
+        raise ValueError(_ANSI_C_ERROR)
     if ch in {"'", '"'}:
         return pos + 1, ch, False, False
     if ch == "#" and (pos == 0 or line[pos - 1] in " \t;&|()<>"):
@@ -329,37 +307,44 @@ def _scan_unquoted_char(
     return pos + 1, None, False, False
 
 
+def _step_quoted_char(line: str, pos: int, quote: str) -> tuple[int, str | None]:
+    if quote == '"' and line[pos] == "\\":
+        return pos + 2, '"'
+    return pos + 1, (None if line[pos] == quote else quote)
+
+
 def _scan_heredoc_line(
     line: str,
     quote: str | None,
     pending: list[tuple[str, bool]],
-) -> tuple[str | None, bool]:
-    """Scan one command line tracking quotes/escapes -> (end_quote, trailing_bs)."""
+    *,
+    pending_dollar: bool = False,
+) -> tuple[str | None, bool, bool]:
+    """Scan one command line tracking quotes/escapes -> (quote, trailing_bs, dollar)."""
+    if quote is None and pending_dollar:
+        if line in _LINE_CONT:
+            return None, True, True
+        if line.startswith("'"):
+            raise ValueError(_ANSI_C_ERROR)
     pos, length = 0, len(line)
     trailing_bs = False
     while pos < length:
-        if quote == "'":
-            if line[pos] == "'":
-                quote = None
-            pos += 1
-        elif quote == '"':
-            if line[pos] == "\\":
-                pos += 2
-            else:
-                if line[pos] == '"':
-                    quote = None
-                pos += 1
-        else:
-            pos, quote, stop, trailing_bs = _scan_unquoted_char(line, pos, pending)
-            if stop:
-                break
-    return quote, trailing_bs
+        if quote is not None:
+            pos, quote = _step_quoted_char(line, pos, quote)
+            continue
+        if line[pos] == "$" and line[pos + 1 :] in _LINE_CONT:
+            return None, True, True
+        pos, quote, stop, trailing_bs = _scan_unquoted_char(line, pos, pending)
+        if stop:
+            break
+    return quote, trailing_bs, False
 
 
 def _shell_source(command: str) -> str:
     """Quoted heredoc bodies are inert data; reject unquoted heredocs fail-closed."""
     source: list[str] = []
     quote: str | None = None
+    pending_dollar = False
     active: tuple[str, bool] | None = None
     pending: list[tuple[str, bool]] = []
     for line in command.splitlines(keepends=True):
@@ -370,7 +355,9 @@ def _shell_source(command: str) -> str:
                 active = pending.pop(0) if pending else None
             continue
         source.append(line)
-        quote, trailing_bs = _scan_heredoc_line(line, quote, pending)
+        quote, trailing_bs, pending_dollar = _scan_heredoc_line(
+            line, quote, pending, pending_dollar=pending_dollar
+        )
         if quote is None and pending:
             if trailing_bs:
                 raise ValueError(
@@ -386,17 +373,26 @@ def _is_redirect_token(token: str) -> bool:
     return isinstance(token, _ShellWord) and token.redirect
 
 
-def _strip_redirections(tokens: Sequence[str]) -> list[str]:
-    """Remove shell redirection operators and their immediate targets."""
+def _strip_redirections_with_indices(
+    tokens: Sequence[str],
+) -> tuple[list[str], list[int]]:
+    """Remove shell redirection operators and targets while preserving indices."""
     cleaned: list[str] = []
+    indices: list[int] = []
     index = 0
     while index < len(tokens):
         if _is_redirect_token(tokens[index]):
             index += 2
             continue
         cleaned.append(tokens[index])
+        indices.append(index)
         index += 1
-    return cleaned
+    return cleaned, indices
+
+
+def _strip_redirections(tokens: Sequence[str]) -> list[str]:
+    """Remove shell redirection operators and their immediate targets."""
+    return _strip_redirections_with_indices(tokens)[0]
 
 
 def _tokenized_segments(command: str) -> list[list[str]]:
@@ -487,9 +483,6 @@ def _scan_env_options(
     env_vars: set[str] = set()
     uses_split = False
     while index < length:
-        if _is_redirect_token(tokens[index]):
-            index += 2
-            continue
         if tokens[index] == "--":
             return index + 1, chdirs, uses_split, env_vars
         consumed = _consume_env_option(tokens, index)
@@ -508,9 +501,6 @@ def _skip_command_options(tokens: Sequence[str], index: int) -> int | None:
     """Return index after ``command`` options, or None for ``-v/-V`` lookup."""
     length = len(tokens)
     while index < length:
-        if _is_redirect_token(tokens[index]):
-            index += 2
-            continue
         option = tokens[index]
         if option == "--":
             return index + 1
@@ -526,62 +516,62 @@ def _skip_command_options(tokens: Sequence[str], index: int) -> int | None:
     return index
 
 
-def _skip_wrapper_flags(tokens: Sequence[str], index: int) -> int:
+def _skip_wrapper_flags(tokens: Sequence[str], index: int, *, wrapper: str = "") -> int:
     while index < len(tokens) and tokens[index].startswith("-"):
-        is_dd = tokens[index] == "--"
+        option = tokens[index]
         index += 1
-        if is_dd:
+        if option == "--":
             break
+        if (
+            wrapper == "exec"
+            and not option.startswith("--")
+            and option.find("a", 1) == len(option) - 1
+        ):
+            index += 1
     return index
 
 
 def _is_corepack_runner(tokens: Sequence[str], index: int) -> bool:
-    return (
-        index + 1 < len(tokens)
-        and not _is_redirect_token(tokens[index + 1])
-        and Path(tokens[index + 1]).name in _COREPACK_RUNNERS
-    )
+    return index + 1 < len(tokens) and Path(tokens[index + 1]).name in _COREPACK_RUNNERS
 
 
 def _unwrap_index(
     tokens: Sequence[str],
 ) -> tuple[int | None, str, list[str], bool, list[str], set[str]]:
     """Unwrap redirects, env/command/exec/time/nohup, and corepack prefixes."""
-    i, length = 0, len(tokens)
+    clean, orig_indices = _strip_redirections_with_indices(tokens)
+    i, length = 0, len(clean)
     split_flag = False
     chdirs: list[str] = []
     env_vars: set[str] = set()
     while i < length:
-        if _is_redirect_token(tokens[i]):
-            i += 2
-            continue
-        if _ENV_RE.fullmatch(tokens[i]):
-            env_vars.add(tokens[i].split("=", 1)[0])
+        if _ENV_RE.fullmatch(clean[i]):
+            env_vars.add(clean[i].split("=", 1)[0])
             i += 1
             continue
-        name = Path(tokens[i]).name
+        name = Path(clean[i]).name
         if name == "env":
-            i, env_dirs, env_split, added_vars = _scan_env_options(tokens, i + 1)
+            i, env_dirs, env_split, added_vars = _scan_env_options(clean, i + 1)
             chdirs.extend(env_dirs)
             env_vars.update(added_vars)
             split_flag = split_flag or env_split
             continue
         if name == "command":
-            next_i = _skip_command_options(tokens, i + 1)
+            next_i = _skip_command_options(clean, i + 1)
             if next_i is None:
                 return None, "", [], split_flag, chdirs, env_vars
             i = next_i
             continue
         if name in {"exec", "time", "nohup"}:
-            i = _skip_wrapper_flags(tokens, i + 1)
+            i = _skip_wrapper_flags(clean, i + 1, wrapper=name)
             continue
-        if name == "corepack" and _is_corepack_runner(tokens, i):
+        if name == "corepack" and _is_corepack_runner(clean, i):
             i += 1
             continue
         return (
-            i,
+            orig_indices[i],
             name,
-            _strip_redirections(tokens[i + 1 :]),
+            clean[i + 1 :],
             split_flag,
             chdirs,
             env_vars,
@@ -1024,7 +1014,7 @@ def _sed_is_in_place(arguments: Sequence[str]) -> bool:
             continue
         if arg.startswith("-") and not arg.startswith("--") and len(arg) > 1:
             for pos, char in enumerate(arg[1:]):
-                if char == "i":
+                if char in {"i", "I"}:
                     return True
                 if char in {"e", "f"}:
                     if pos == len(arg) - 2:

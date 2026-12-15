@@ -205,7 +205,9 @@ def _scan(root: Path):
             continue
         is_t = is_test_path(rel)
         if is_t:
-            if b"pit" in raw and _has_pit_mark(tree):
+            if (
+                b"pit" in raw or b"pytest_collection_modifyitems" in raw
+            ) and _has_pit_mark(tree):
                 pit.add(rel)
             par = Path(rel).parent
             for d in (par, *par.parents):

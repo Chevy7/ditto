@@ -498,10 +498,101 @@ def test_run_affected_requires_every_planned_pit_and_contract_file_executed(
     assert rm.run_affected(root, union_plan, {}) == 0
 
 
+def test_run_affected_preserves_contract_and_pit_lane_failures_over_coverage(
+    tmp_path: Path,
+) -> None:
+    root = _ws(tmp_path)
+    only_direct_xml = (
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        '<testcase classname="packages.app.tests.test_direct" name="test_ok"/>'
+        "</testsuite></testsuites>"
+    )
+
+    # 1. fast-tests passes + contract-tests exits 1 -> preserve real contract failure.
+    contract_fail_msg = (
+        "FAILED apps/backend/tests/contract/test_openapi_conformance.py::test_err"
+        " - AssertionError: bad"
+    )
+    fails: list[dict[str, Any]] = []
+    contract_fail_plan = rm.AffectedPlan(
+        "backend",
+        (
+            _step("fast-tests", _emit_junit_script(only_direct_xml), "fast"),
+            _step(
+                "contract-tests",
+                f"print({contract_fail_msg!r}); import sys; sys.exit(1)",
+                "contract",
+            ),
+        ),
+        (),
+        (
+            "packages/app/tests/test_direct.py",
+            "apps/backend/tests/contract/test_openapi_conformance.py",
+        ),
+        2,
+    )
+    assert rm.run_affected(root, contract_fail_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert fails[0]["step"] == "contract-tests"
+    assert (
+        "apps/backend/tests/contract/test_openapi_conformance.py::test_err"
+        in fails[0]["targets"]
+    )
+
+    # 2. fast-tests passes + pit-tests exits 1 -> preserve real pit failure.
+    pit_fail_msg = (
+        "FAILED packages/app/tests/test_pit_b.py::test_leak - AssertionError: leak"
+    )
+    fails.clear()
+    pit_fail_plan = rm.AffectedPlan(
+        "high-risk",
+        (
+            _step("fast-tests", _emit_junit_script(only_direct_xml), "fast"),
+            _step(
+                "pit-tests",
+                f"print({pit_fail_msg!r}); import sys; sys.exit(1)",
+                "pit",
+            ),
+        ),
+        (),
+        ("packages/app/tests/test_direct.py", "packages/app/tests/test_pit_b.py"),
+        2,
+        pit_files=("packages/app/tests/test_pit_b.py",),
+    )
+    assert rm.run_affected(root, pit_fail_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert fails[0]["step"] == "pit-tests"
+    assert "packages/app/tests/test_pit_b.py::test_leak" in fails[0]["targets"]
+
+    # 3. Per-lane JUnit validation still rejects invalid JUnit on every passed lane.
+    fails.clear()
+    bad_fast_plan = rm.AffectedPlan(
+        "backend",
+        (
+            _step("fast-tests", _emit_junit_script("<testsuites/>"), "fast"),
+            _step(
+                "contract-tests",
+                f"print({contract_fail_msg!r}); import sys; sys.exit(1)",
+                "contract",
+            ),
+        ),
+        (),
+        (
+            "packages/app/tests/test_direct.py",
+            "apps/backend/tests/contract/test_openapi_conformance.py",
+        ),
+        2,
+    )
+    assert rm.run_affected(root, bad_fast_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert fails[0]["step"] == "junit-evidence"
+
+
 def test_impact_scope_pit_detection_ignores_comments_and_substring_capital(
     tmp_path: Path,
 ) -> None:
     non_pit = f"{_PT}/test_capital_cli.py"
+    dyn_pit = f"{_PT}/test_dynamic_collection_hook.py"
     root = _ws(
         tmp_path,
         {
@@ -511,10 +602,16 @@ def test_impact_scope_pit_detection_ignores_comments_and_substring_capital(
                 "pytestmark = [pytest.mark.serial]\n"
                 "def test_capital(): pass\n"
             ),
+            dyn_pit: (
+                "def pytest_collection_modifyitems(items):\n"
+                "    return items\n"
+                "def test_dynamic(): pass\n"
+            ),
         },
     )
     g = isc.load_module_graph(root)
     assert non_pit not in g.pit_tests
+    assert dyn_pit in g.pit_tests
 
 
 def test_structured_failure_summary_json_and_runner_telemetry(tmp_path: Path) -> None:

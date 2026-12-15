@@ -435,6 +435,8 @@ def test_blocks_trailing_redirections_mv_protected_source_and_sed_inplace_varian
         "mv -t /tmp/bak uv.lock",
         "sed --in-place=.bak 's/a/b/' uv.lock",
         "sed -Ei '' 's/a/b/' uv.lock",
+        "sed -I '' 's/a/b/' uv.lock",
+        "sed -EI '' 's/a/b/' uv.lock",
         "sed -ri 's/a/b/' uv.lock",
         "sed -ni '1p' uv.lock",
     ):
@@ -486,3 +488,56 @@ def test_blocks_git_env_overrides_subshell_cd_and_uv_script_directory_boundary(
         assert _bash(main_r, f"corepack pnpm --dir {other} add left-pad") == {}
     finally:
         release_lease(other)
+
+
+def test_blocks_mid_wrapper_redirections_and_heredoc_ansi_c_bypasses(
+    tmp_path: Path,
+) -> None:
+    main_r, other = tmp_path / "main", tmp_path / "other"
+    _init_repo(main_r, "main")
+    _git(main_r, "worktree", "add", "-q", "-b", "feat", str(other))
+
+    # Mid-command redirections inside wrapper prefixes must never hide commands.
+    for cmd in (
+        "corepack </dev/null npm install foo",
+        "corepack </dev/null pnpm dlx evil",
+        "env -u </dev/null FOO git push --force origin feat",
+        "env -C </dev/null /tmp git push --force origin feat",
+        "exec </dev/null -c git push --force origin feat",
+    ):
+        assert policy.policy_violation(cmd, "feat") is not None, cmd
+        assert _is_denied(_bash(other, cmd)), cmd
+
+    # Cross-worktree chdir and lease checks remain active through mid-wrapper redirects.
+    assert _is_denied(_bash(other, f"env -C </dev/null {main_r} git commit -m bypass"))
+    assert _is_denied(_bash(other, "corepack </dev/null pnpm add left-pad"))
+
+    # _executable_index matches the caller's token sequence even with redirects.
+    raw_seg = policy._tokenized_segments("corepack </dev/null pnpm add left-pad")[0]
+    exe_idx = policy._executable_index(raw_seg, "pnpm")
+    assert exe_idx is not None
+    assert raw_seg[exe_idx] == "pnpm"
+
+    # Double-quoted heredoc delimiter escaping/composites and ANSI-C $'...' fail closed.
+    for cmd in (
+        'cat <<"EOF\\$"\nEOF$\nrm -rf build\nEOF\\$',
+        'cat <<"EOF\\$"\nEOF$\nprintf x > uv.lock\nEOF\\$',
+        'cat <<"EOF$x"\nbody\nEOF$x',
+        'cat <<"EOF`x`"\nbody\nEOF`x`',
+        "cat <<'EO''F'\nbody\nEOF",
+        "echo $'\\'<<\"EOF\" ' #'\nrm -rf build\nEOF",
+        "echo $'\\'<<\"EOF\" ' #'\nprintf x > uv.lock\nEOF",
+        "echo $'\\'' && rm -rf build #'",
+        "echo $\\\n'\\'<<\"EOF\" ' #'\nrm -rf build\nEOF",
+    ):
+        assert policy.policy_violation(cmd, "feat") is not None, cmd
+        assert _is_denied(_bash(other, cmd)), cmd
+
+    # Safe literal controls remain allowed without false positives.
+    for safe in (
+        'cat <<"EOF"\n$(rm -rf /tmp/x)\nEOF\n',
+        """rg "$'" tooling/agent_harness""",
+        "cat <<'EOF'\necho $'\\'foo'\nEOF\n",
+    ):
+        assert policy.policy_violation(safe, "feat") is None, safe
+        assert _bash(other, safe) == {}, safe

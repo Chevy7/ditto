@@ -358,7 +358,7 @@ def _verify_lane_junits(
     junits: dict[str, Path],
     plan: AffectedPlan,
     *,
-    fast_failed_non5: bool = False,
+    failed_non5_lanes: set[str] | frozenset[str] = frozenset(),
 ) -> list[str]:
     """Strictly validate every passed test lane JUnit (unified with CI evidence)."""
     contract_files = tuple(
@@ -385,25 +385,24 @@ def _verify_lane_junits(
             )
         except EvidenceError as err:
             errors.append(str(err))
-    if not fast_failed_non5:
-        if (
-            plan.pit_files
-            and (pit_reps := [reports[k] for k in ("fast", "pit") if k in reports])
-            and (miss_pit := missing_required_files(pit_reps, plan.pit_files))
-        ):
-            joined = ", ".join(miss_pit[:10])
-            errors.append(
-                f"pit: mandatory planned file(s) missing from junit: {joined}"
-            )
-        if (
-            contract_files
-            and (con_reps := [reports[k] for k in ("fast", "contract") if k in reports])
-            and (miss_con := missing_required_files(con_reps, contract_files))
-        ):
-            joined = ", ".join(miss_con[:10])
-            errors.append(
-                f"contract: mandatory planned file(s) missing from junit: {joined}"
-            )
+    if (
+        not ({"fast", "pit"} & failed_non5_lanes)
+        and plan.pit_files
+        and (pit_reps := [reports[k] for k in ("fast", "pit") if k in reports])
+        and (miss_pit := missing_required_files(pit_reps, plan.pit_files))
+    ):
+        joined = ", ".join(miss_pit[:10])
+        errors.append(f"pit: mandatory planned file(s) missing from junit: {joined}")
+    if (
+        not ({"fast", "contract"} & failed_non5_lanes)
+        and contract_files
+        and (con_reps := [reports[k] for k in ("fast", "contract") if k in reports])
+        and (miss_con := missing_required_files(con_reps, contract_files))
+    ):
+        joined = ", ".join(miss_con[:10])
+        errors.append(
+            f"contract: mandatory planned file(s) missing from junit: {joined}"
+        )
     return errors
 
 
@@ -416,13 +415,15 @@ def _needs_escalation(
         for o in outcomes
         if o[1] and not (o[0].lane in _OPTIONAL_LANES and o[1] == no_t)
     ]
-    fast_failed_non5 = any(
-        o[0].lane == "fast" and o[1] not in {0, no_t} for o in outcomes
-    )
+    failed_non5_lanes = {
+        o[0].lane
+        for o in outcomes
+        if o[0].lane in _EVIDENCE_LANES and o[1] not in {0, no_t}
+    }
     passed = {o[0].lane for o in outcomes if o[0].lane in _EVIDENCE_LANES and o[1] == 0}
     if passed and (
         evidence_errors := _verify_lane_junits(
-            passed, junits, plan, fast_failed_non5=fast_failed_non5
+            passed, junits, plan, failed_non5_lanes=failed_non5_lanes
         )
     ):
         return False, [], evidence_errors
