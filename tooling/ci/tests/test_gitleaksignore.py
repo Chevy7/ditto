@@ -105,14 +105,33 @@ def test_gitleaksignore_cli_exit_codes_and_live_repo(tmp_path: Path) -> None:
     )
     assert main(["--root", str(repo), "--require-full-history"]) == 1
 
-    proc = subprocess.run(
-        [sys.executable, "-m", "tooling.ci.gitleaksignore", "--require-full-history"],
+    is_shallow = _git(ROOT, "rev-parse", "--is-shallow-repository") == "true"
+    cli_args = [sys.executable, "-m", "tooling.ci.gitleaksignore"]
+    if not is_shallow:
+        cli_args.append("--require-full-history")
+    proc = subprocess.run(  # noqa: S603 - test CLI invocation
+        cli_args,
         cwd=ROOT,
         capture_output=True,
         text=True,
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
+    if is_shallow:
+        strict = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "tooling.ci.gitleaksignore",
+                "--require-full-history",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert strict.returncode == 1
+        assert "shallow" in strict.stderr
 
 
 def test_validate_gitleaksignore_rejects_tree_objects_and_non_canonical_paths(
