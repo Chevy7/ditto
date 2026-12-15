@@ -375,3 +375,44 @@ class TestJSONFormatterSerialization:
         log_entry = json.loads(result)
         assert log_entry["db_path"] == "/var/lib/ditto/trading/trading.sqlite"
         assert log_entry["nav"] == "1.2345"
+
+    def test_loguru_json_format_handles_angle_brackets_and_braces_across_dual_sinks(
+        self,
+    ) -> None:
+        """Loguru JSON formatter must not fail Colorizer on <...> frames or {braces}."""
+        from ditto_platform.foundation.observability.logging import _json_log_format
+        from loguru import logger as loguru_logger
+
+        sink_a: list[str] = []
+        sink_b: list[str] = []
+        handler_a = loguru_logger.add(
+            sink_a.append, format=_json_log_format, colorize=False, catch=False
+        )
+        handler_b = loguru_logger.add(
+            sink_b.append, format=_json_log_format, colorize=False, catch=False
+        )
+        try:
+            code = compile(
+                "raise RuntimeError('boom <tag> {x}')", "<get_SQLitePool_async>", "exec"
+            )
+            try:
+                exec(code, {})  # noqa: S102 - synthetic Dishka frame name reproduction
+            except RuntimeError:
+                loguru_logger.bind(detail="<unparsed>").exception(
+                    "startup failed in <get_SQLitePool_async> with {raw}"
+                )
+        finally:
+            loguru_logger.remove(handler_a)
+            loguru_logger.remove(handler_b)
+
+        assert len(sink_a) == 1
+        assert len(sink_b) == 1
+        for raw_line in (sink_a[0], sink_b[0]):
+            parsed = json.loads(raw_line)
+            assert (
+                parsed["message"]
+                == "startup failed in <get_SQLitePool_async> with {raw}"
+            )
+            assert parsed["detail"] == "<unparsed>"
+            assert "<get_SQLitePool_async>" in parsed["exception"]["traceback"]
+            assert "_ditto_serialized_json" not in parsed
