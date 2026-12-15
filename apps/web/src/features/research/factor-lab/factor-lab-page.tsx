@@ -219,7 +219,7 @@ export function FactorLabPage({
 						setEvalResult(res);
 						setErrorLocation(null);
 						const entry: ScratchpadEntry = {
-							id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+							id: `${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
 							timestamp: new Date().toISOString(),
 							expression: res.expression,
 							assetClass: nextAsset,

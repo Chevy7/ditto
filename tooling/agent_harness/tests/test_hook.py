@@ -16,6 +16,8 @@ import tooling.agent_harness.interactive as im
 import tooling.agent_harness.policy as pm
 import tooling.agent_harness.runner as rm
 from tooling.agent_harness.lease import acquire_lease, release_lease
+from tooling.agent_harness.tests._git_helpers import git as _git
+from tooling.agent_harness.tests._git_helpers import init_repo as _init
 
 ROOT = pm.git_root(Path(__file__).resolve().parents[3])
 
@@ -27,17 +29,6 @@ def _denied(resp: dict[str, object]) -> bool:
         and sp.get("hookEventName") == "PreToolUse"
         and sp.get("permissionDecision") == "deny"
     )
-
-
-def _git(root: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=root, check=True)
-
-
-def _init(root: Path, branch: str = "main") -> None:
-    root.mkdir(parents=True, exist_ok=True)
-    _git(root, "init", "-q", "-b", branch)
-    _git(root, "config", "user.email", "f@e")
-    _git(root, "config", "user.name", "F")
 
 
 def _commit(root: Path, rel: str, text: str) -> Path:
@@ -88,7 +79,9 @@ def _write(root: Path, fp: Path, cwd: Path | None = None) -> dict[str, object]:
     return _invoke(root, p)
 
 
-def test_path_extraction_and_git_status_tracking(tmp_path: Path) -> None:
+def test_path_extraction_resolves_relative_external_and_patch_targets(
+    tmp_path: Path,
+) -> None:
     root, ext = tmp_path.resolve(), pm.extract_python_paths
     p_sub = {"cwd": str(root / "sub"), "tool_input": {"file_path": "a.py"}}
     assert ext(p_sub, root) == [root / "sub/a.py"]
@@ -101,6 +94,8 @@ def test_path_extraction_and_git_status_tracking(tmp_path: Path) -> None:
     p_pat = {"tool_name": "apply_patch", "tool_input": {"command": patch_cmd}}
     assert ext(p_pat, root) == [root / "a.py", root / "b.py", root / "c.py"]
 
+
+def test_changed_paths_tracks_untracked_deletions_and_renames(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     _init(repo)
     f = _commit(repo, "old.py", "X = 1\n")
@@ -114,7 +109,7 @@ def test_path_extraction_and_git_status_tracking(tmp_path: Path) -> None:
     assert pm.changed_paths(repo) == ["moved.py", "old.py"]
 
 
-def test_command_policy_and_cross_worktree_enforcement(tmp_path: Path) -> None:
+def test_command_policy_blocks_unsafe_and_allows_safe_commands() -> None:
     for cmd in ("git commit -m x", "git -C . commit -m x"):
         assert pm.policy_violation(cmd, "main") is not None, cmd
     blocked_feat = (
@@ -151,6 +146,7 @@ def test_command_policy_and_cross_worktree_enforcement(tmp_path: Path) -> None:
         "git push origin feat",
         "git push -n origin feat",
         "git commit -m '-n fix'",
+        "git commit -am '-n'",
         "git commit -m ok -- -n",
         "rg 'npm install' tooling/agent_harness",
         "printf 'hello; git reset --hard'",
@@ -162,6 +158,8 @@ def test_command_policy_and_cross_worktree_enforcement(tmp_path: Path) -> None:
     )
     assert all(pm.policy_violation(c, "feat") is None for c in safe)
 
+
+def test_cross_worktree_policy_and_lease_enforcement(tmp_path: Path) -> None:
     main_r, other = tmp_path / "main", tmp_path / "other"
     _init(main_r, "main")
     _commit(main_r, "f.txt", "1\n")
@@ -194,11 +192,18 @@ def test_command_policy_and_cross_worktree_enforcement(tmp_path: Path) -> None:
     assert _denied(_write(main_r, tmp_path / "uv.lock"))
 
 
-def test_diff_classification_and_verification_commands(tmp_path: Path) -> None:
+def test_diff_classification_handles_scopes_and_executable_prose(
+    tmp_path: Path,
+) -> None:
     api_r = "apps/backend/src/ditto_apps/api/routes"
     cases = {
-        "docs": ["docs/architecture/overview.md", "AGENTS.md"],
-        "skills": [".agents/skills/ditto-pit-safety/SKILL.md", "docs/guide.md"],
+        "docs": ["docs/architecture/overview.md"],
+        "skills": [
+            ".agents/skills/ditto-pit-safety/SKILL.md",
+            "AGENTS.md",
+            "packages/data/AGENTS.md",
+            "docs/guide.md",
+        ],
         "backend-tests": ["packages/data/tests/test_query.py"],
         "backend": ["apps/backend/src/ditto_apps/cli/main.py"],
         "web": ["apps/web/src/features/markets/index.ts"],
@@ -224,12 +229,19 @@ def test_diff_classification_and_verification_commands(tmp_path: Path) -> None:
     doc.chmod(0o755)
     assert pm.classify_diff(pm.changed_paths(repo), root=repo) == "root"
 
+
+def test_verification_commands_match_changed_scope(tmp_path: Path) -> None:
+
     vc = rm.verification_commands
     ct = [["task", "check"], ["task", "test-system"]]
     for lvl, paths, exp_cmds in (
         ("docs", ["README.md"], []),
         ("skills", [".agents/skills/registry.toml"], [["task", "harness-validate"]]),
-        ("web", ["apps/web/src/a.ts"], [["task", "check-web"]]),
+        (
+            "web",
+            ["apps/web/src/a.ts"],
+            [["task", "web-static-check"], ["task", "web-test"]],
+        ),
         ("contract", ["contracts/openapi/v1.json"], ct),
     ):
         assert vc(lvl, paths, root=ROOT) == exp_cmds

@@ -46,10 +46,10 @@ _GEN_PREF = (
 )
 _GEN_SPEC = (
     "export_openapi|1|0|contracts/openapi/v1.json;"
-    "contract:codegen,gen:api,generate_web_schema|1|0|"
+    "contract:codegen,gen:api,gen-api.sh,generate_web_schema|1|0|"
     "apps/web/src/api/generated/operation-contracts.ts,"
     "apps/web/src/api/generated/schema.d.ts;"
-    "routes:generate,generate-route-tree.mjs|0|0|apps/web/src/routeTree.gen.ts;"
+    "routes:generate,generate-route-tree.mjs|0|1|apps/web/src/routeTree.gen.ts;"
     "build:tokens,export-tokens.ts|0|1|apps/web/dist/tokens"
 )
 
@@ -150,13 +150,13 @@ def protected_resources(paths: Sequence[str]) -> tuple[str, ...]:
 
 def generator_write_targets(tokens: Sequence[str]) -> tuple[str, ...]:
     tset = set(tokens)
-    has_w, has_h = "--write" in tset, bool(tset & {"-h", "--help"})
+    has_w, has_ro = "--write" in tset, bool(tset & {"-h", "--help", "--check"})
     targets: list[str] = []
     for row in _GEN_SPEC.split(";"):
         m_csv, rw, hr, o_csv = row.split("|")
         marks = m_csv.split(",")
         hit = any(any(m in t.replace("\\", "/") for m in marks) for t in tokens)
-        if (rw == "0" or has_w) and not (hr == "1" and has_h) and hit:
+        if (rw == "0" or has_w) and not (hr == "1" and has_ro) and hit:
             targets.extend(o_csv.split(","))
     return tuple(dict.fromkeys(targets))
 

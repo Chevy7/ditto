@@ -169,6 +169,10 @@ tasks:
     cmds:
     - pnpm run type {{.CLI_ARGS}}
     dir: apps/web
+  web-type-check:
+    cmds:
+    - pnpm run type:check {{.CLI_ARGS}}
+    dir: apps/web
   web-test:
     cmds:
     - pnpm run test:unit {{.CLI_ARGS}}
@@ -201,6 +205,15 @@ tasks:
     - task: web-environment-check
     - task: web-lint
     - task: web-type
+    - task: web-product-check
+    - task: web-token-check
+    - task: web-architecture
+  web-static-check:
+    desc: Read-only Web static checks (never regenerates routeTree.gen.ts on disk)
+    cmds:
+    - task: web-environment-check
+    - task: web-lint
+    - task: web-type-check
     - task: web-product-check
     - task: web-token-check
     - task: web-architecture

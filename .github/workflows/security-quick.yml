@@ -91,36 +91,7 @@ jobs:
             git --redact --no-banner --exit-code 1 "--log-opts=${log_opts}" .
       - name: Verify .gitleaksignore liveness on full history
         if: ${{ !(github.event_name == 'pull_request' && !inputs.full-history) }}
-        run: |
-          python3 - <<'PY'
-          import pathlib, re, subprocess, sys
-          pat = re.compile(r"^(?:(?P<sha>[0-9a-f]{40}):)?(?P<path>.+):(?P<rule>[a-z0-9-]+):(?P<line>[1-9][0-9]*)$")
-          reachable = set(subprocess.check_output(["git", "rev-list", "--all"], text=True).splitlines())
-          errors = []
-          for raw in pathlib.Path(".gitleaksignore").read_text(encoding="utf-8").splitlines():
-              entry = raw.strip()
-              if not entry or entry.startswith("#"):
-                  continue
-              m = pat.fullmatch(entry)
-              if not m:
-                  errors.append(f"syntax: {entry}")
-                  continue
-              sha, rel, line_no = m.group("sha"), m.group("path"), int(m.group("line"))
-              if sha is None:
-                  p = pathlib.Path(rel)
-                  if not p.is_file() or not (1 <= line_no <= len(p.read_bytes().splitlines())):
-                      errors.append(f"tree: {entry}")
-              else:
-                  if sha not in reachable:
-                      errors.append(f"orphan commit: {entry}")
-                      continue
-                  proc = subprocess.run(["git", "show", f"{sha}:{rel}"], capture_output=True, check=False)
-                  if proc.returncode != 0 or not (1 <= line_no <= len(proc.stdout.splitlines())):
-                      errors.append(f"commit blob/line: {entry}")
-          if errors:
-              sys.stderr.write("stale .gitleaksignore entries:\n" + "\n".join(errors) + "\n")
-              sys.exit(1)
-          PY
+        run: python3 -m tooling.ci.gitleaksignore --require-full-history
 
   osv:
     name: OSV lockfile scan

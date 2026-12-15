@@ -57,11 +57,13 @@ describe("ScreenerV2Page", () => {
 				},
 			],
 		});
-		vi.spyOn(screenerApi, "convertScreenerToStrategyDraft").mockResolvedValue({
+		const convertSpy = vi.spyOn(screenerApi, "convertScreenerToStrategyDraft").mockResolvedValue({
 			strategy_id: "strat-screener-momentum-clean",
 			version: 1,
 			name: "动量与排雷精选 策略草稿",
 		} as never);
+		const mathRandomSpy = vi.spyOn(Math, "random");
+		const uuidSpy = vi.spyOn(globalThis.crypto, "randomUUID").mockReturnValue("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
 
 		const onNavigateToStrategyDraft = vi.fn();
 		const onRecordNextDayPlan = vi.fn().mockResolvedValue({ planId: "next-day-plan:sha256:abc123" });
@@ -116,6 +118,13 @@ describe("ScreenerV2Page", () => {
 		// One-click lossless conversion to 5-block Strategy Draft.
 		fireEvent.click(screen.getByTestId("screener-to-strategy-draft"));
 		await waitFor(() => expect(onNavigateToStrategyDraft).toHaveBeenCalledWith("strat-screener-momentum-clean"));
+		expect(mathRandomSpy).not.toHaveBeenCalled();
+		expect(uuidSpy).toHaveBeenCalled();
+		expect(convertSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				strategy_id: expect.stringContaining("-aaaaaaaa"),
+			}),
+		);
 	});
 
 	it("renders distinct waiting_close / no_comparable_prior / no_changes states and executes live run", async () => {

@@ -12,8 +12,12 @@ from tooling.quality.required_suite_evidence import (
     EvidenceError,
     load_marker_dump,
     main,
+    missing_class_prefixes,
+    missing_required_files,
     required_from_dump,
     run_checks,
+    run_junit_file_checks,
+    verify_junit_report,
 )
 
 _CONF = "apps/backend/tests/contract/test_conformance.py"
@@ -180,3 +184,179 @@ def test_run_checks_mutations_skips_and_multi_path_cli(tmp_path: Path) -> None:
     ng, jg = str(tmp_path / "nodes-*.txt"), str(tmp_path / "junit-*.xml")
     argv = ["--nodes-glob", ng, "--junit-glob", jg, "--markers", str(markers)]
     assert main([*argv, "--pit-marker", "--path", _CONF, "--path", compat]) == 0
+
+
+def test_verify_junit_report_rejects_empty_malformed_skipped_and_duplicate(
+    tmp_path: Path,
+) -> None:
+    def _write_xml(name: str, body: str) -> Path:
+        p = tmp_path / name
+        p.write_text(body, "utf-8")
+        return p
+
+    with pytest.raises(EvidenceError, match="unreadable"):
+        verify_junit_report(tmp_path / "absent.xml")
+
+    bad_xml = _write_xml("bad.xml", "<testsuites><testsuite")
+    with pytest.raises(EvidenceError, match="malformed"):
+        verify_junit_report(bad_xml)
+
+    no_suite = _write_xml("nosuite.xml", "<testsuites/>")
+    with pytest.raises(EvidenceError, match="no <testsuite>"):
+        verify_junit_report(no_suite)
+
+    empty = _write_xml(
+        "empty.xml",
+        '<testsuites><testsuite tests="0" errors="0" failures="0" '
+        'skipped="0"/></testsuites>',
+    )
+    with pytest.raises(EvidenceError, match="empty"):
+        verify_junit_report(empty)
+
+    count_mismatch = _write_xml(
+        "mismatch.xml",
+        '<testsuites><testsuite tests="2" errors="0" failures="0" skipped="0">'
+        '<testcase classname="a.t" name="test_1"/></testsuite></testsuites>',
+    )
+    with pytest.raises(EvidenceError, match="header tests"):
+        verify_junit_report(count_mismatch)
+
+    hidden_fail = _write_xml(
+        "hidden_fail.xml",
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        '<testcase classname="a.t" name="test_1"><failure message="boom"/></testcase>'
+        "</testsuite></testsuites>",
+    )
+    with pytest.raises(EvidenceError, match="failed/errored"):
+        verify_junit_report(hidden_fail)
+
+    all_skipped = _write_xml(
+        "all_skipped.xml",
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="1">'
+        '<testcase classname="a.t" name="test_1"><skipped message="s"/></testcase>'
+        "</testsuite></testsuites>",
+    )
+    with pytest.raises(EvidenceError, match=r"passed == 0|skipped"):
+        verify_junit_report(all_skipped, allow_skips=True)
+
+    mixed_skip = _write_xml(
+        "mixed_skip.xml",
+        '<testsuites><testsuite tests="2" errors="0" failures="0" skipped="1">'
+        '<testcase classname="pkg.tests.test_ok" name="test_ok"/>'
+        '<testcase classname="pkg.tests.test_pit" name="test_pit_case">'
+        '<skipped message="s"/></testcase>'
+        "</testsuite></testsuites>",
+    )
+    report = verify_junit_report(mixed_skip, allow_skips=True)
+    assert (report.tests, report.passed, report.skipped) == (2, 1, 1)
+    with pytest.raises(EvidenceError, match="skipped"):
+        verify_junit_report(mixed_skip, allow_skips=False)
+    with pytest.raises(EvidenceError, match=r"mandatory.*skipped|skipped"):
+        verify_junit_report(
+            mixed_skip,
+            allow_skips=True,
+            disallow_skipped_class_prefixes=("pkg.tests.test_pit",),
+        )
+
+    dup_xml = _write_xml(
+        "dup.xml",
+        '<testsuites><testsuite tests="2" errors="0" failures="0" skipped="0">'
+        '<testcase classname="a.t" name="test_1"/>'
+        '<testcase classname="a.t" name="test_1"/>'
+        "</testsuite></testsuites>",
+    )
+    with pytest.raises(EvidenceError, match="duplicate"):
+        verify_junit_report(dup_xml, disallow_duplicate_cases=True)
+
+
+def test_run_junit_file_checks_and_cli_standalone_mode(tmp_path: Path) -> None:
+    req = [f"{_CONF}::test_conforms[/healthz]", f"{_CONF}::test_conforms[/readyz]"]
+    markers = tmp_path / "markers.json"
+    markers.write_text(
+        json.dumps({n: ["integration"] for n in req}),
+        "utf-8",
+    )
+
+    def _emit_file(name: str, cases: list[tuple[str, str, str]]) -> Path:
+        root = ET.Element("testsuites")
+        sk = sum(1 for _, _, st in cases if st == "skipped")
+        fl = sum(1 for _, _, st in cases if st == "failure")
+        st_el = ET.SubElement(
+            root,
+            "testsuite",
+            {
+                "tests": str(len(cases)),
+                "errors": "0",
+                "failures": str(fl),
+                "skipped": str(sk),
+            },
+        )
+        for cn, nm, status in cases:
+            tc = ET.SubElement(st_el, "testcase", {"classname": cn, "name": nm})
+            if status != "passed":
+                ET.SubElement(tc, status, {"message": status})
+        out = tmp_path / name
+        out.write_text(ET.tostring(root, encoding="unicode"), "utf-8")
+        return out
+
+    cn0, nm0 = _to_junit(req[0])
+    cn1, nm1 = _to_junit(req[1])
+    ok_file = _emit_file("ok.xml", [(cn0, nm0, "passed"), (cn1, nm1, "passed")])
+    res = run_junit_file_checks(req, junit_file=ok_file)
+    assert res == {
+        "required": 2,
+        "selection": "standalone-junit",
+        "junit": "passed-zero-skips",
+    }
+    assert (
+        main(
+            [
+                "--junit-file",
+                str(ok_file),
+                "--markers",
+                str(markers),
+                "--path",
+                _CONF,
+            ]
+        )
+        == 0
+    )
+
+    # Duplicate required test masking a missing required test must fail closed.
+    dup_mask = _emit_file("dup_mask.xml", [(cn0, nm0, "passed"), (cn0, nm0, "passed")])
+    with pytest.raises(EvidenceError, match=r"missing|duplicated"):
+        run_junit_file_checks(req, junit_file=dup_mask)
+
+    # Extra duplicate of a required test (even when both present) must fail closed.
+    dup_extra = _emit_file(
+        "dup_extra.xml",
+        [(cn0, nm0, "passed"), (cn0, nm0, "passed"), (cn1, nm1, "passed")],
+    )
+    with pytest.raises(EvidenceError, match="duplicated"):
+        run_junit_file_checks(req, junit_file=dup_extra)
+
+    # Skipped test in standalone contract-conformance must fail closed.
+    skipped_file = _emit_file(
+        "skipped.xml", [(cn0, nm0, "passed"), (cn1, nm1, "skipped")]
+    )
+    with pytest.raises(EvidenceError, match="skipped"):
+        run_junit_file_checks(req, junit_file=skipped_file)
+
+
+def test_missing_required_files_and_class_prefixes(tmp_path: Path) -> None:
+    xml_path = tmp_path / "partial.xml"
+    xml_path.write_text(
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        '<testcase classname="pkg.tests.test_a.TestCase" name="test_one"/>'
+        "</testsuite></testsuites>",
+        "utf-8",
+    )
+    report = verify_junit_report(xml_path)
+    assert report.passed == 1
+    assert missing_class_prefixes((report,), ("pkg.tests.test_a",)) == []
+    assert missing_class_prefixes(
+        (report,), ("pkg.tests.test_a", "pkg.tests.test_b")
+    ) == ["pkg.tests.test_b"]
+    assert missing_required_files(
+        (report,), ("pkg/tests/test_a.py", "pkg/tests/test_b.py")
+    ) == ["pkg/tests/test_b.py"]

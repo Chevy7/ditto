@@ -69,7 +69,11 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
             alw | {"skill-validation"},
             set(),
         )
-    assert required_jobs(["packages/data/AGENTS.md"]) == alw
+    for agents_doc in ("AGENTS.md", "packages/data/AGENTS.md"):
+        assert (required_jobs([agents_doc]), deep_jobs([agents_doc])) == (
+            alw | {"skill-validation"},
+            set(),
+        )
     assert "backend-tests" in required_jobs(["packages/risk/src/ditto_risk/rules.py"])
     assert "system-e2e" in deep_jobs(["contracts/openapi/v1.json"])
 
@@ -83,6 +87,13 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
     for paths in (
         ["packages/platform/src/ditto_platform/foundation/logging.py"],
         ["packages/risk/src/ditto_risk/rules.py", "docs/guide.md"],
+        ["apps/backend/src/ditto_apps/api/routes/signals_v2_routes.py"],
+        ["apps/backend/src/ditto_apps/api/routes/system.py"],
+        ["apps/backend/src/ditto_apps/models/signals_v2.py"],
+        [
+            "apps/backend/src/ditto_apps/api/routes/signals_v2_routes.py",
+            "packages/platform/src/ditto_platform/foundation/logging.py",
+        ],
     ):
         f_jobs, d_jobs = required_jobs(paths), deep_jobs(paths)
         assert {
@@ -90,16 +101,20 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
             "backend-tests",
             "marker-dump",
             "api-contract",
-        } <= f_jobs
-        assert not ({"web-build", "web-quality", "skill-validation"} & f_jobs)
-        assert d_jobs == {"system-e2e", "security-full"}
+        } <= f_jobs, paths
+        assert not ({"web-build", "web-quality", "skill-validation"} & f_jobs), paths
+        assert d_jobs == {"system-e2e", "security-full"}, paths
         assert (bool(d_jobs & FAST_JOBS), bool(f_jobs & DEEP_JOBS)) == (False, False)
 
     pr_deep_full = DEEP_JOBS - {"platform-smoke"}
     full_s = (
         "apps/web/package.json apps/web/vite.config.ts uv.lock tach.toml "
         "ty.tests.toml pyproject.toml mise.toml deploy/docker/Dockerfile "
-        ".github/workflows/ci.yml tooling/dev/system.py unknown.bin"
+        ".github/workflows/ci.yml tooling/dev/system.py unknown.bin "
+        "apps/backend/src/ditto_apps/main.py "
+        "apps/backend/src/ditto_apps/middleware.py "
+        "apps/backend/src/ditto_apps/openapi_contract.py "
+        "apps/backend/src/ditto_apps/api/static_web.py"
     )
     for full_p in full_s.split():
         assert (required_jobs([full_p]), deep_jobs([full_p])) == (
@@ -178,6 +193,65 @@ def test_cli_select_git_modes_and_push_evidence_matrix(tmp_path: Path) -> None:
         DEEP_EVIDENCE="full-required",
     )
     assert set(json.loads(res["deep"])) == set(DEEP_JOBS)
+
+
+def test_push_main_docs_and_skills_skip_macos_platform_smoke(tmp_path: Path) -> None:
+    for a in (
+        ("init", "-q"),
+        ("config", "user.name", "T"),
+        ("config", "user.email", "t@e"),
+    ):
+        _git(tmp_path, *a)
+    doc = tmp_path / "README.md"
+    doc.write_text("base\n", "utf-8")
+    skill = tmp_path / ".agents/skills/example/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("skill-base\n", "utf-8")
+    be = tmp_path / "packages/platform/src/ditto_platform/foundation/logging.py"
+    be.parent.mkdir(parents=True)
+    be.write_text("x = 1\n", "utf-8")
+    out = tmp_path / ".git/out.txt"
+    c0 = _commit(tmp_path, "init")
+
+    def _sel(b: str, h: str, **extra: str) -> dict[str, str]:
+        return _ci_select(
+            tmp_path,
+            {
+                "GITHUB_EVENT_NAME": "push",
+                "CHECK_BASE_SHA": b,
+                "GITHUB_SHA": h,
+                **extra,
+            },
+            out,
+        )
+
+    doc.write_text("doc v2\n", "utf-8")
+    c_doc = _commit(tmp_path, "doc")
+    for deep_ev in ("verified", "full-required"):
+        res = _sel(c0, c_doc, MAIN_EVIDENCE="verified", DEEP_EVIDENCE=deep_ev)
+        assert set(json.loads(res["required"])) == {
+            "repository-policy",
+            "security-quick",
+        }
+        assert json.loads(res["deep"]) == []
+        assert res["needs_deep_web_build"] == "false"
+
+    skill.write_text("skill v2\n", "utf-8")
+    c_skill = _commit(tmp_path, "skill")
+    res = _sel(c_doc, c_skill, MAIN_EVIDENCE="verified", DEEP_EVIDENCE="verified")
+    assert json.loads(res["deep"]) == []
+
+    # Executable bit on doc must fail closed and run macOS platform-smoke.
+    doc.chmod(0o755)
+    c_exec = _commit(tmp_path, "doc_exec")
+    res = _sel(c_skill, c_exec, MAIN_EVIDENCE="verified", DEEP_EVIDENCE="verified")
+    assert "platform-smoke" in json.loads(res["deep"])
+
+    # Code change with verified evidence still runs platform-smoke.
+    be.write_text("x = 2\n", "utf-8")
+    c_be = _commit(tmp_path, "be")
+    res = _sel(c_exec, c_be, MAIN_EVIDENCE="verified", DEEP_EVIDENCE="verified")
+    assert json.loads(res["deep"]) == ["platform-smoke"]
 
 
 @pytest.mark.parametrize(

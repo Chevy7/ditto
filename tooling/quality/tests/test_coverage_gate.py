@@ -159,3 +159,111 @@ def test_floors_merge_base_diff_and_fail_closed_cli(tmp_path: Path) -> None:
         cg.main(["--backend-json", str(ok_be), "--root", str(tmp_path), "--base", ""])
         == 1
     )
+
+
+def test_coverage_gate_policy_matches_codecov_and_vitest_config() -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    codecov = (repo_root / ".github/codecov.yml").read_text(encoding="utf-8")
+    vitest = (repo_root / "apps/web/vitest.config.ts").read_text(encoding="utf-8")
+    for prefix in cg.CRITICAL_PREFIXES:
+        assert prefix in codecov
+    assert 'include: ["src/**/*.{ts,tsx}"]' in vitest
+    assert cg._WEB_EXTS == (".ts", ".tsx")
+    for ignored in (
+        "packages/risk/tests/test_x.py",
+        "conftest.py",
+        "apps/web/src/api/generated/schema.d.ts",
+        "apps/web/src/routeTree.gen.ts",
+        "apps/web/src/api/generated-api-paths.type-test.ts",
+    ):
+        assert cg.is_ignored_path(ignored)
+
+
+def test_pr_merge_head_parent_prevents_base_drift_dilution(tmp_path: Path) -> None:
+    """When main advances M1->M2 before merge commit, HEAD^1 isolates PR patch."""
+    for a in (
+        ("init", "-q", "-b", "main"),
+        ("config", "user.name", "Test"),
+        ("config", "user.email", "test@example.invalid"),
+    ):
+        _git(tmp_path, *a)
+    main_file = tmp_path / "packages/risk/src/ditto_risk/main_mod.py"
+    pr_file = tmp_path / "packages/risk/src/ditto_risk/pr_mod.py"
+    main_file.parent.mkdir(parents=True)
+    main_file.write_text("base = 1\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "m1")
+    m1 = subprocess.check_output(  # noqa: S603
+        [_GIT, "rev-parse", "HEAD"], cwd=tmp_path, text=True
+    ).strip()
+
+    # PR branch adds 5 uncovered lines.
+    _git(tmp_path, "checkout", "-qb", "pr")
+    pr_file.write_text("".join(f"p{i} = {i}\n" for i in range(1, 6)), encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "pr untested")
+
+    # Concurrently main advances to M2 with 100 covered lines.
+    _git(tmp_path, "checkout", "-q", "main")
+    main_file.write_text(
+        "base = 1\n" + "".join(f"m{i} = {i}\n" for i in range(2, 102)),
+        encoding="utf-8",
+    )
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "m2 covered")
+    _git(tmp_path, "merge", "--no-ff", "pr", "-m", "merge pr")
+
+    cov_path = tmp_path / "coverage.json"
+    cov_path.write_text(
+        json.dumps(
+            {
+                "totals": {
+                    "covered_lines": 101,
+                    "num_statements": 106,
+                    "covered_branches": 90,
+                    "num_branches": 100,
+                },
+                "files": {
+                    "packages/risk/src/ditto_risk/main_mod.py": {
+                        "executed_lines": list(range(1, 102)),
+                        "missing_lines": [],
+                        "summary": {"covered_lines": 101, "num_statements": 101},
+                    },
+                    "packages/risk/src/ditto_risk/pr_mod.py": {
+                        "executed_lines": [],
+                        "missing_lines": [1, 2, 3, 4, 5],
+                        "summary": {"covered_lines": 0, "num_statements": 5},
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    drifted = cg.evaluate_gate(root=tmp_path, backend_json=cov_path, base=m1)
+    assert next(c for c in drifted.checks if c.name == "backend-patch").passed
+
+    exact = cg.evaluate_gate(root=tmp_path, backend_json=cov_path, base="HEAD^1")
+    patch_check = next(c for c in exact.checks if c.name == "backend-patch")
+    assert not patch_check.passed
+    assert "0.00% (0/5)" in patch_check.summary
+
+
+def test_normalize_repo_path_preserves_leading_dot_directories(tmp_path: Path) -> None:
+    assert (
+        cg.normalize_repo_path(".github/workflows/ci.yml", tmp_path)
+        == ".github/workflows/ci.yml"
+    )
+    assert (
+        cg.normalize_repo_path("./.github/workflows/ci.yml", tmp_path)
+        == ".github/workflows/ci.yml"
+    )
+    assert (
+        cg.normalize_repo_path("././packages/risk/src/limits.py", tmp_path)
+        == "packages/risk/src/limits.py"
+    )
+    assert (
+        cg.normalize_repo_path(".//packages/risk/src/limits.py", tmp_path)
+        == "packages/risk/src/limits.py"
+    )
+    assert cg.is_ignored_path(".github/workflows/ci.yml") is False

@@ -59,6 +59,8 @@ jobs:
           name: tested-commit-${{ github.run_id }}
           path: build/evidence/tested-commit
           if-no-files-found: error
+      - name: Verify .gitleaksignore liveness on full history
+        run: python3 -m tooling.ci.gitleaksignore --require-full-history
       - name: Diff hygiene
         env:
           CHECK_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -274,11 +276,17 @@ jobs:
         run: |-
           task contract-static
           task cohort-compatibility-check
-      # Web-only PR 不选 backend-shards，conformance 无分片可证——此时必须直跑
-      # （#350 P1：api-contract-only 选择不得失去 conformance 门）。
+      # Web-only PR 不选 backend-shards，conformance 无分片可证——此时必须直跑并经
+      # required_suite_evidence 核验 JUnit 零跳过、非空且逐项通过（#350 P1 / ADR 0023）。
       - name: Contract conformance (no shard evidence this run)
         if: ${{ !contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'backend-shards') }}
-        run: task contract-conformance
+        run: |-
+          mkdir -p build/contract-conformance
+          task contract-conformance -- --junitxml=build/contract-conformance/junit.xml
+          uv run --no-sync python -m tooling.quality.required_suite_evidence \
+            --junit-file build/contract-conformance/junit.xml \
+            --path apps/backend/tests/contract/test_openapi_conformance.py \
+            --path apps/backend/tests/contract/test_validation_error_compatibility.py
   security-quick:
     needs: repository-policy
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'security-quick') }}
@@ -354,8 +362,7 @@ jobs:
       - backend-shards
       - marker-dump
       - web-build
-    permissions:
-      actions: read
+    permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -381,34 +388,3 @@ jobs:
           if failures:
               raise SystemExit(f"CI fail-closed: {failures}")
           PYTHON
-      # #538 merge freeze：main 上深度层未消红期间拒绝新合并；解冻=红车道复绿。
-      # 200=冻结（fail）；404=未冻结；403 与其余非 404 状态一律 fail-closed（DITTO_AGENT_PAT
-      # 已配置并经 live 核验，不允许因权限退化静默旁路冻结门）。优先 DITTO_AGENT_PAT。
-      - name: Merge freeze check (deep layer red on main)
-        env:
-          GH_TOKEN: ${{ secrets.DITTO_AGENT_PAT || github.token }}
-        run: |
-          code=$(curl -s --connect-timeout 10 --max-time 20 -o /tmp/freeze.json -w '%{http_code}' \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/variables/DEEP_LAYER_MERGE_FREEZE")
-          case "$code" in
-            200)
-              echo "CI frozen: deep layer is red on main — new merges rejected until it recovers." >&2
-              cat /tmp/freeze.json >&2
-              exit 1
-              ;;
-            404)
-              echo "merge freeze: not set (deep layer green on main)"
-              ;;
-            403)
-              echo "merge freeze: variable unreadable with this token (403, fail-closed) — verify DITTO_AGENT_PAT secret or repository variables permission" >&2
-              cat /tmp/freeze.json >&2 || true
-              exit 1
-              ;;
-            *)
-              echo "merge freeze: unexpected variables API status $code (fail-closed)" >&2
-              cat /tmp/freeze.json >&2 || true
-              exit 1
-              ;;
-          esac

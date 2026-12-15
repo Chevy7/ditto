@@ -299,6 +299,10 @@ def _validate_doc_and_policy_refs(errors: list[str]) -> None:
     root, slug_cache = ROOT.resolve(), {}
     docs = (
         root / "AGENTS.md",
+        root / "CONTEXT.md",
+        root / "docs/engineering/agent-harness.md",
+        root / "docs/engineering/toolchain.md",
+        root / "docs/engineering/testing.md",
         *(root / d / "AGENTS.md" for d in _LOCAL_GUIDE_DIRS),
         *sorted((root / "packages").glob("*/AGENTS.md")),
         *sorted((root / ".agents/skills").rglob("*.md")),

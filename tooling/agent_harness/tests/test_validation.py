@@ -152,8 +152,39 @@ def test_repo_validate_cli_host_hooks_and_legacy_checks(tmp_path: Path) -> None:
     ag.write_text(orig_ag + "\nExample: `[ignored](docs/missing-file.md)`\n", "utf-8")
     assert run_v().returncode == 0
     ag.write_text(orig_ag, "utf-8")
+
     (fx / ".redocly.yaml").unlink()
     assert_fails("dead policy exact path: .redocly.yaml")
+
+
+def test_validate_scans_context_and_engineering_docs(tmp_path: Path) -> None:
+    fx = tmp_path / "fx"
+    _copy_fixture(fx)
+    v_cmd = [sys.executable, str(fx / "tooling/agent_harness/validate.py")]
+
+    def run_v() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            v_cmd, cwd=fx, capture_output=True, text=True, check=False
+        )
+
+    for extra_doc in (
+        "CONTEXT.md",
+        "docs/engineering/agent-harness.md",
+        "docs/engineering/toolchain.md",
+        "docs/engineering/testing.md",
+    ):
+        dp = fx / extra_doc
+        dp.parent.mkdir(parents=True, exist_ok=True)
+        dp.write_text("# Doc\n\nSee [broken](missing-target.md)\n", "utf-8")
+        bad_link = run_v()
+        assert bad_link.returncode != 0
+        assert f"broken doc link in {extra_doc}" in bad_link.stdout
+        dp.write_text("# Doc\n\n## Live\n\nSee [bad](#missing-anchor)\n", "utf-8")
+        bad_anchor = run_v()
+        assert bad_anchor.returncode != 0
+        assert f"broken doc anchor in {extra_doc}" in bad_anchor.stdout
+        dp.write_text("# Doc\n\n## Live\n\nSee [ok](#live)\n", "utf-8")
+    assert run_v().returncode == 0
 
 
 def test_validate_host_and_git_legacy_helpers(tmp_path: Path) -> None:

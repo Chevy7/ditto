@@ -267,7 +267,7 @@ Batch 0A–0C 对本地与远端 CI 执行了五项结构提速与隔离修复�
 收束双栈工具链与 `tooling/` 复杂度（零放松任何边界与覆盖率红线）：
 
 - **Python 单包工程（T2.1）**：删除全部 12 份子包 `pyproject.toml`，统一至根 `pyproject.toml`（`name = "ditto"`，`hatchling` 后端装配 12 个逻辑能力目录），`package_hygiene.py` 精简为纯 AST 守卫（`ditto_kernel` 零第三方依赖、`cvxpy` 仅限 `ditto_portfolio`、零跨包公开 re-export）。
-- **原生 `tach` 与统一影响图（T2.2）**：退役 `.tach/stage-*` 硬链接暂存目录，`tach_check.py` 与 `impact_scope.py` 直接消费原生 Rust `tach`（`tach.extension.DependentMap`）；`ci.py`/`main_evidence.py` 归位 `tooling/ci/`；`runner.py` 统一调用 `task type-all`；`tooling/` 格式化代码总量收口至 `≤ 15,000 LOC`（生产代码 `≤ 8,500 LOC`）。
+- **原生 `tach` 与统一影响图（T2.2）**：退役 `.tach/stage-*` 硬链接暂存目录，`tach_check.py` 与 `impact_scope.py` 直接消费原生 Rust `tach`（`tach.extension.DependentMap`）；`ci.py`/`main_evidence.py` 归位 `tooling/ci/`；`runner.py` 统一调用 `task type-all`。（注：当时设定的 `tooling/ ≤ 15,000 LOC` 硬行号红线已按 [ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) 正式废除，改以防绕过、零误杀、反馈速度与证据完整性治理。）
 - **Web 全面迁至 Node 24 + pnpm 10（T2.3）**：退出 Bun，删除 `bun.lock`、`bunfig.toml`、`.github/actions/setup-bun/` 与 5 份双运行时/覆盖率/SWC 胶水脚本；启用根 `pnpm-workspace.yaml`（`onlyBuiltDependencies: []` + 严格隔离）与 `pnpm-lock.yaml`，采用原生 `@vitest/coverage-v8`、原生 `dependency-cruiser` CLI、Node 24 原生 TS 执行（`export-tokens.ts`）与 `node --test`；仅保留带 TS7 退役条件的 `tooling/contracts/openapi-typescript-compat-loader.mjs`。
 
 ### 2026-12-15 工程收口 Batch 4：双端同构交付与 CI 精准分层降本（`local-185` / ADR 0022）
@@ -275,6 +275,11 @@ Batch 0A–0C 对本地与远端 CI 执行了五项结构提速与隔离修复�
 - **原生单进程工作站（T4.1）**：新增 `ditto serve` 与可选 `DITTO_WEB_DIST_DIR` 同源静态 Web 托管（SPA 回退、同源 `/ditto-runtime-config.json` 与同源 loopback CORS 放行）、`deploy/macos/org.ditto.workstation.plist.template` 与根 `mise.toml`；移除 dead CLI（`init dq`、`ops factor-ic`）与 `Taskfile.yml` Windows 死分支，修复 `ditto version` 动态版本与 `ditto init db`。
 - **单镜像双架构 GHCR 发布（T4.2）**：`pyproject.toml`/`uv.lock` 补齐 `linux/aarch64` 并移除 `[tool.commitizen]`；`deploy/docker/Dockerfile` 与 `docker-compose.yml` 收敛为内嵌静态 Web 的单服务双架构（`linux/amd64` + `linux/arm64`）distroless 镜像并消除 `/var/lib/ditto/state/state/` 双重嵌套；`artifact_gate.py` 支持本机架构检测、非 root Trivy `:ro` 挂载、三清单版本一致性校验、PR 只读 BuildKit 缓存与静态 Web 烟测；`release.yml` 推送 `ghcr.io/chevy7/ditto` 并对 OCI index digest 签发 attestation + `--generate-notes`。
 - **CI 精准分层与供应链加固（T4.3）**：`tooling/ci/ci.py` 拆分 `backend-high-risk` 与 `fullstack-high-risk`；`macos-15` `platform-smoke` 收敛至 `main` push/周度/dispatch 且仅跑平台敏感子集（含按版本钉死的 Playwright 缓存）；`@pytest.mark.capacity` 并入 `deep-ci.yml` `system-e2e` 并退役独立 `backend-capacity` job；拆分无写权限 `security-quick.yml`，移除废弃 Codecov 上传/`id-token: write`/`slow_test_gate --report`/`web-dist-*` 上传；`.pre-commit-config.yaml` 外部钩子全部钉死 40 位 commit SHA，`gitleaks` 切至 `ghcr.io/gitleaks/gitleaks`。
+
+### 2026-12-15 工程收口 Batch 5 与交付可靠性收口（`local-186` / `local-189` / ADR 0023）
+
+- **Batch 5 本地极速闭环实测（`local-186`，macOS ARM64）**：拆分重型包级 `conftest.py` 与高扇入测试、并行化安全 PIT 套件后，单次常规改动经原生 `tach map` 中位选测比例降至 **9.59%**（85.0/886 全测；非 tooling 9.70%），高风险 `task verify-push` 实测 **43.42s**（`< 45s`），本地 `task pit` 全量 **32.50s**（367 并行 20.06s + 19 串行 12.44s，386 passed / 0 skipped）；新增 4 套量化域 Hypothesis 属性测试、结构化失败摘要（`--format json`）、纯本地脱敏遥测与 3 项按需项目 Skill。
+- **ADR 0023 治理收口（`local-189`）**：正式废除诱发代码与测试过度压缩的 `tooling/ ≤ 15,000 LOC`（生产 `≤ 8,500 LOC`）硬行号红线，改以真实工程效果指标（0 已知 PreToolUse 绕过、0 误杀、本地与远端统一 JUnit 执行证明、只读 `routes:check` 确定性比对、`AGENTS.md` 纳入 `harness-validate` 门禁）治理；同步退役全局 `DEEP_LAYER_MERGE_FREEZE`，转为 PR 并行等待 `CI gate` + `Deep CI gate` 与 GitHub 服务端 `ditto-main` Ruleset 强门禁，纯文档/纯技能主干推送跳过 `macos-15` 并清除废弃 `libomp` 步骤。
 
 ## 本次本机证据
 

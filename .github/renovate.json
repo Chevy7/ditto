@@ -101,6 +101,80 @@
         "major"
       ],
       "groupName": null
+    },
+    {
+      "description": "Keep Python toolchain version synchronized across mise.toml, .python-version, and Dockerfile",
+      "matchManagers": [
+        "mise",
+        "pyenv",
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "python",
+        "docker.io/library/python",
+        "library/python"
+      ],
+      "groupName": "toolchain-python"
+    },
+    {
+      "description": "Keep Node.js toolchain version synchronized across mise.toml and .node-version",
+      "matchManagers": [
+        "mise",
+        "nodenv"
+      ],
+      "matchPackageNames": [
+        "node",
+        "nodejs"
+      ],
+      "groupName": "toolchain-node"
+    },
+    {
+      "description": "Keep go-task toolchain version synchronized across mise.toml and .task-version",
+      "matchManagers": [
+        "mise",
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "task",
+        "go-task/task"
+      ],
+      "groupName": "toolchain-task"
+    },
+    {
+      "description": "Keep pnpm toolchain version synchronized across mise.toml and package.json packageManager",
+      "matchManagers": [
+        "mise",
+        "npm"
+      ],
+      "matchPackageNames": [
+        "pnpm"
+      ],
+      "groupName": "toolchain-pnpm"
+    },
+    {
+      "description": "Keep uv toolchain version synchronized across mise.toml, pyproject.toml, and Dockerfile within the manual <0.13 gate",
+      "matchManagers": [
+        "mise",
+        "custom.regex",
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "uv",
+        "astral-sh/uv",
+        "ghcr.io/astral-sh/uv"
+      ],
+      "allowedVersions": "/^0\\.(?:[0-9]|1[0-2])\\./",
+      "groupName": "toolchain-uv"
+    },
+    {
+      "description": "Use semver versioning for ghcr.io/astral-sh/uv in Dockerfile so the <0.13 upper bound is strictly enforced",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/astral-sh/uv"
+      ],
+      "versioning": "semver"
     }
   ],
   "customManagers": [
@@ -122,7 +196,7 @@
         "/^pyproject\\.toml$/"
       ],
       "matchStrings": [
-        "required-version = \">=(?<currentValue>\\d+\\.\\d+\\.\\d+),<"
+        "required-version = \">=(?<currentValue>\\d+\\.\\d+\\.\\d+),<0\\.13\""
       ],
       "depNameTemplate": "astral-sh/uv",
       "datasourceTemplate": "github-releases"

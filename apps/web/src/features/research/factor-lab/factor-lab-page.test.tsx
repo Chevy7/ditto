@@ -207,6 +207,7 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 	});
 
 	it("inserts fields from collapsible dictionary, runs preset evaluation, links horizon decay, and uses isolated statistics palette", async () => {
+		const mathRandomSpy = vi.spyOn(Math, "random");
 		const evalSpy = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
 		const onOpenQuickChart = vi.fn();
 
@@ -225,6 +226,10 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 
 		await waitFor(() => expect(screen.getByTestId("factor-quadrant-diagnostics")).toBeInTheDocument());
 		expect(evalSpy).toHaveBeenCalledTimes(1);
+		expect(mathRandomSpy).not.toHaveBeenCalled();
+		const firstHistory = loadScratchpadHistory();
+		expect(firstHistory).toHaveLength(1);
+		expect(firstHistory[0]?.id).toMatch(/^\d+-[0-9a-f]{8}$/u);
 		expect(screen.getByTestId("factor-monthly-ic-heatmap")).toHaveAttribute("data-palette", "statistics-diverging");
 		expect(screen.getByTestId("factor-regime-ic-heatmap")).toHaveAttribute("data-palette", "statistics-diverging");
 		expect(document.body.textContent).not.toContain("红正绿负");
@@ -233,6 +238,10 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		fireEvent.click(screen.getByTestId("factor-decay-horizon-10"));
 		await waitFor(() => expect(evalSpy).toHaveBeenCalledTimes(2));
 		expect(evalSpy.mock.calls[1]?.[0].holdingPeriod).toBe(10);
+		const updatedHistory = loadScratchpadHistory();
+		expect(updatedHistory).toHaveLength(2);
+		expect(updatedHistory[0]?.id).toMatch(/^\d+-[0-9a-f]{8}$/u);
+		expect(updatedHistory[0]?.id).not.toBe(firstHistory[0]?.id);
 
 		// Cross-section Top 20 -> Space opens linked quick-chart split
 		const row = screen.getByText("510300.SH").closest("tr")!;

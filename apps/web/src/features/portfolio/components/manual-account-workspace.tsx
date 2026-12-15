@@ -72,7 +72,7 @@ function formatSignedDelta(value: number): string {
 
 /** 冲正幂等键：绑定冲正草稿（对话框+原因），与录入/更正草稿同一生命周期规则（票 773）。 */
 function newReversalIdempotencyKey(): string {
-	return `manual-reversal:${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+	return `manual-reversal:${crypto.randomUUID()}`;
 }
 
 /** 资金构成分解的金额桶（与 ManualCashFlowPanel 行标签同源，票 773）。 */
@@ -232,7 +232,7 @@ function localIsoDate(): string {
 
 /** 系统身份与业务名称分离：正常路径由系统生成，用户不手填内部 ID（票 769）。 */
 function nextManualAccountId(): string {
-	return `manual-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+	return `manual-${crypto.randomUUID()}`;
 }
 
 function ManualAccountSelector({

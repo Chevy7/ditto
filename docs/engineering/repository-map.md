@@ -1,7 +1,7 @@
 # 仓库文件地图
 
 根级每个文件与目录的作用、机器引用和处置边界。面向维护者；外部读者看 [README](../../README.md) 的简表。
-基线为 2026-12 工程收口 Batch 5（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / `local-186`：AI Agent 极速闭环、结构化失败摘要与本地遥测、3 项按需 Skill、文档保活门禁与本地轨迹级 Eval，`tooling/` 收口至 `≤15K LOC`）后的实盘状态。
+基线为 2026-12 工程收口（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / [ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md)：单包原生 `tach`、Node 24 + pnpm 10、嵌入式调度、AI Agent 极速闭环与服务端 Ruleset / Harness 防线补齐；原 `tooling/ ≤ 15K LOC` 硬行号红线已按 ADR 0023 正式废除）后的实盘状态。
 
 引用以机制（配置键、函数、task 名）描述，不绑定行号；行号随代码漂移，机制相对稳定。
 
@@ -9,7 +9,7 @@
 
 | 文件 | 作用 | 机器引用 |
 |---|---|---|
-| `AGENTS.md` | 仓库级 agent 指南：事实入口、关键不变量、授权边界 | hook `_is_harness` 保护；每周 lychee 链接扫描 |
+| `AGENTS.md` | 仓库级 agent 指南：事实入口、关键不变量、授权边界 | 归入 `skills` 范围触发 `task harness-validate` / CI `skill-validation`；每周 lychee 链接扫描 |
 | `CONTEXT.md` | 唯一领域词汇表：`QueryClock`、Data Lake v2、5 积木 `StrategySpec`、单事件账本、`1R`、四腿执行 Alpha 与 Brinson 术语 | 人工与 agent 领域权威参考 |
 | `README.md` | 项目门面：定位、仓库地图、快速开始 | 每周 lychee 链接扫描 |
 | `CHANGELOG.md` | 版本变更记录（发布历史） | GitHub 门面惯例，无机器引用 |
@@ -82,11 +82,11 @@
 
 ## 已退役记录
 
-- **AI Agent 极速闭环与工程封板（2026-12-15，ADR 0022 / `local-186` Batch 5）**：拆分包级重型 `conftest.py` 与高扇入测试、释放可并行 PIT 套件并补齐 `portfolio`/`analysis`/`risk`/`features` Hypothesis 属性测试；`runner.py`/`interactive.py` 升级结构化失败摘要（含 `--format json`）与纯本地 JSONL 遥测；统一 `.zcode/config.json` 与 `.codex/hooks.json`；`validate.py` 增加文档链接/锚点与 `policy.py` 路径保活校验；沉淀 `ditto-contract-pipeline` 与 `ditto-data-lake-v2` 2 项按需 Skill；落地 `scripts/evals/` 6 条真实历史任务本地轨迹级 Eval；退役被 `ditto serve --web-dist` 与 Batch 4 取代的 `tooling/dev/workstation_web.py` 和 `tooling/quality/slow_test_gate.py`（`parse_junit` 收敛至 `tooling/quality/test_shards.py`，诊断辅助归位 `scripts/analyze_slow_tests.py`），将 `tooling/` 持续压稳在 `≤15K LOC`（prod `≤8.5K`）。
+- **AI Agent 极速闭环与工程封板（2026-12-15，ADR 0022 / `local-186` Batch 5；硬行号红线后由 ADR 0023 修订废除）**：拆分包级重型 `conftest.py` 与高扇入测试、释放可并行 PIT 套件并补齐 `portfolio`/`analysis`/`risk`/`features` Hypothesis 属性测试；`runner.py`/`interactive.py` 升级结构化失败摘要（含 `--format json`）与纯本地 JSONL 遥测；统一 `.zcode/config.json` 与 `.codex/hooks.json`；`validate.py` 增加文档链接/锚点与 `policy.py` 路径保活校验；沉淀 `ditto-contract-pipeline` 与 `ditto-data-lake-v2` 2 项按需 Skill；落地 `scripts/evals/` 6 条真实历史任务本地轨迹级 Eval；退役被 `ditto serve --web-dist` 与 Batch 4 取代的 `tooling/dev/workstation_web.py` 和 `tooling/quality/slow_test_gate.py`（`parse_junit` 收敛至 `tooling/quality/test_shards.py`，诊断辅助归位 `scripts/analyze_slow_tests.py`）。随后 ADR 0023 正式废除 `tooling/ ≤ 15K LOC` 硬卡线，完整回补 11 处 PreToolUse 绕过防御与独立清晰回归测试。
 
 - **双端同构交付与 CI 精准分层（2026-12-15，ADR 0022 / `local-185` Batch 4）**：新增单进程 `ditto serve` 与可选 `DITTO_WEB_DIST_DIR` 同源静态 Web 托管、macOS `launchd` 模板与根 `mise.toml`；容器收口为双架构 `linux/amd64` + `linux/arm64` 单镜像（`ghcr.io/chevy7/ditto`）与单服务 Compose；移除死子命令（`ditto init dq`、`ditto ops factor-ic`）、`[tool.commitizen]`、Taskfile Windows 死分支、Codecov 上传与 `id-token: write`、独立 `backend-capacity` job（并入 `deep-ci.yml` `system-e2e`）、`ci.yml` 冗余 `web-dist-*` 上传与非阻断 `slow_test_gate --report`；拆分无写权限 `security-quick.yml` 并将 `.pre-commit-config.yaml` 外部钩子全面钉死 40 位 commit SHA。
 
-- **双栈工具链统一（2026-12-14，ADR 0022 / `local-183` Batch 2）**：移除全部 12 份嵌套子包 `pyproject.toml` 改为单根 `pyproject.toml`（`hatchling`）+ 原生 `tach`（退役 `.tach/stage-*` 硬链接暂存与 `module_graph.py` 重复影响图）；全面退出 Bun（删除 `bun.lock`、`bunfig.toml`、`.github/actions/setup-bun/` 与 5 份双运行时/覆盖率/SWC 胶水脚本），切换至 Node 24 + pnpm 10 + 原生 `@vitest/coverage-v8` + 原生 `dependency-cruiser`；`ci.py`/`main_evidence.py` 移入 `tooling/ci/`，`tooling/` 收口至 `≤15K LOC`（生产 `≤8.5K`）。
+- **双栈工具链统一（2026-12-14，ADR 0022 / `local-183` Batch 2）**：移除全部 12 份嵌套子包 `pyproject.toml` 改为单根 `pyproject.toml`（`hatchling`）+ 原生 `tach`（退役 `.tach/stage-*` 硬链接暂存与 `module_graph.py` 重复影响图）；全面退出 Bun（删除 `bun.lock`、`bunfig.toml`、`.github/actions/setup-bun/` 与 5 份双运行时/覆盖率/SWC 胶水脚本），切换至 Node 24 + pnpm 10 + 原生 `@vitest/coverage-v8` + 原生 `dependency-cruiser`；`ci.py`/`main_evidence.py` 移入 `tooling/ci/`（旧 `tooling/ ≤ 15K LOC` 硬红线后已由 ADR 0023 正式废除）。
 
 - **孤儿研究沙箱与独立观测套件（2026-12-14，ADR 0022 / `local-182` Batch 1）**：归档 `deploy/agent-sandbox/`（含其 4 条 Debian OSV 豁免与静态 SBOM）与长期关闭/断连的 `deploy/observability/`（Grafana/VictoriaMetrics/Vector Compose 套件），并卸载前端死依赖 `style-dictionary` 与后端闲置 `opentelemetry-exporter-otlp-proto-http`。
 - **`setuptools` / `wheel` 构建后端（2026-12，local-177 Batch 3D）**：全部 12 个 Python workspace 包统一迁至 Astral 原生 `uv_build>=0.12.7,<0.13` 与 `requires-python = ">=3.13,<3.14"`，Docker 阶段 2 非编辑轮包构建实现零外部 PEP 517 引导与纯离线构建。

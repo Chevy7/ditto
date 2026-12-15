@@ -64,7 +64,7 @@ const PRESET_TRADE_TAGS = [
 ] as const;
 
 function mintFillIdempotencyKey(signalId: string): string {
-	return `signal-fill:${signalId}:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+	return `signal-fill:${signalId}:${crypto.randomUUID()}`;
 }
 
 function fmtPct(fraction: number): string {

@@ -60,8 +60,8 @@ _TREE = {
 _JUNIT = (
     "import sys; p=next(a.split('=',1)[1] for a in sys.argv"
     " if a.startswith('--junitxml=')); open(p,'w').write("
-    '\'<testsuites><testsuite><testcase classname="a.t" name="x" '
-    'time="0.01"/></testsuite></testsuites>\')'
+    '\'<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+    '<testcase classname="a.t" name="x" time="0.01"/></testsuite></testsuites>\')'
 )
 
 
@@ -155,8 +155,15 @@ def test_native_tach_impact_selection_conftest_opaque_deleted_and_pit(
     assert isc.load_module_graph(root).incomplete
 
 
-def test_affected_plan_backend_web_stale_route_tree_and_ladder_execution(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def _emit_junit_script(xml_body: str) -> str:
+    return (
+        "import sys; p=next(a.split('=',1)[1] for a in sys.argv "
+        f"if a.startswith('--junitxml=')); open(p,'w').write({xml_body!r})"
+    )
+
+
+def test_affected_plan_scopes_backend_and_delegates_web_route_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _ws(tmp_path)
 
@@ -193,26 +200,28 @@ def test_affected_plan_backend_web_stale_route_tree_and_ladder_execution(
     rt.write_text("// original\n", "utf-8")
     rf.write_text("export const Route = {};\n", "utf-8")
     os.utime(rt, (rt.stat().st_mtime - 60, rt.stat().st_mtime - 60))
-    stale = rm.affected_plan("web", ["apps/web/src/app.tsx"], root=root)
-    assert stale is not None
-    assert stale.steps[0].label == "route-tree-freshness"
-    assert rm.run_affected(root, stale, dict(os.environ)) != 0
-    assert rt.read_text("utf-8") == "// original\n"
-
-    fresh = rf.stat().st_mtime + 10.0
-    os.utime(rt, (fresh, fresh))
-    os.utime(rf.parent, (fresh - 5.0, fresh - 5.0))
     res_web = subprocess.CompletedProcess([], 0, "src/app.test.tsx\n", "")
     monkeypatch.setattr(rm.subprocess, "run", lambda *_a, **_kw: res_web)
     wp = rm.affected_plan("web", ["apps/web/src/app.tsx"], root=root)
     assert wp is not None
     assert wp.selected == ("src/app.test.tsx",)
     assert any(
+        s.label == "route-tree-freshness"
+        and list(s.command) == ["pnpm", "run", "routes:check"]
+        and s.directory == "apps/web"
+        for s in wp.steps
+    )
+    assert any(
         s.label == "web-tests" and s.command[:3] == ["pnpm", "exec", "vitest"]
         for s in wp.steps
     )
+    assert rt.read_text("utf-8") == "// original\n"
 
-    monkeypatch.undo()
+
+def test_run_affected_reports_step_failures_and_handles_exit_5_lanes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _ws(tmp_path)
     steps = (_step("fast", _JUNIT, "fast"), _step("types", "import sys; sys.exit(3)"))
     assert (
         rm.run_affected(
@@ -233,13 +242,376 @@ def test_affected_plan_backend_web_stale_route_tree_and_ladder_execution(
             else real_run(c, *a, **kw)
         ),
     )
-    for lane, exp in (("fast", 7), ("pit", 0), ("tooling", 0)):
+    for lane, exp in (("fast", 7), ("pit", 0), ("contract", 0), ("tooling", 0)):
         assert (
             rm.run_affected(
                 root, _plan((_step(lane[0], "import sys; sys.exit(5)", lane),)), {}
             )
             == exp
         )
+
+
+def test_run_affected_rejects_empty_skipped_and_duplicate_junit(tmp_path: Path) -> None:
+    root = _ws(tmp_path)
+
+    # 1. Empty JUnit report fails closed.
+    fails: list[dict[str, Any]] = []
+    empty_plan = _plan(
+        (_step("fast-tests", _emit_junit_script("<testsuites/>"), "fast"),)
+    )
+    assert rm.run_affected(root, empty_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert fails[0]["step"] == "junit-evidence"
+
+    # 2. Skipped test in pit lane fails closed.
+    pit_skip_xml = (
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="1">'
+        '<testcase classname="packages.app.tests.test_pit" name="test_p">'
+        '<skipped message="skip"/></testcase></testsuite></testsuites>'
+    )
+    fails.clear()
+    pit_plan = _plan((_step("pit-tests", _emit_junit_script(pit_skip_xml), "pit"),))
+    assert rm.run_affected(root, pit_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert "skipped" in str(fails[0]["root_cause"]).lower()
+
+    # 3. Duplicate testcase identity fails closed.
+    dup_xml = (
+        '<testsuites><testsuite tests="2" errors="0" failures="0" skipped="0">'
+        '<testcase classname="packages.app.tests.test_pit" name="test_p"/>'
+        '<testcase classname="packages.app.tests.test_pit" name="test_p"/>'
+        "</testsuite></testsuites>"
+    )
+    fails.clear()
+    dup_plan = _plan((_step("pit-tests", _emit_junit_script(dup_xml), "pit"),))
+    assert rm.run_affected(root, dup_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert "duplicate" in str(fails[0]["root_cause"]).lower()
+
+
+def test_run_affected_enforces_mandatory_skips_and_optional_skips(
+    tmp_path: Path,
+) -> None:
+    root = _ws(tmp_path)
+    fast_skip_pit_xml = (
+        '<testsuites><testsuite tests="2" errors="0" failures="0" skipped="1">'
+        '<testcase classname="packages.app.tests.test_direct" name="test_ok"/>'
+        '<testcase classname="packages.app.tests.test_pit" name="test_p">'
+        '<skipped message="skip"/></testcase></testsuite></testsuites>'
+    )
+    fails: list[dict[str, Any]] = []
+    plan_with_pit = rm.AffectedPlan(
+        "high-risk",
+        (_step("fast-tests", _emit_junit_script(fast_skip_pit_xml), "fast"),),
+        (),
+        ("packages/app/tests/test_direct.py", "packages/app/tests/test_pit.py"),
+        2,
+        pit_files=("packages/app/tests/test_pit.py",),
+    )
+    assert rm.run_affected(root, plan_with_pit, {}, failures_out=fails) == 1
+    assert fails
+    assert "skipped" in str(fails[0]["root_cause"]).lower()
+
+    fast_skip_contract_xml = (
+        '<testsuites><testsuite tests="2" errors="0" failures="0" skipped="1">'
+        '<testcase classname="packages.app.tests.test_direct" name="test_ok"/>'
+        '<testcase classname="apps.backend.tests.contract.test_openapi_conformance" '
+        'name="test_c">'
+        '<skipped message="skip"/></testcase></testsuite></testsuites>'
+    )
+    fails.clear()
+    plan_with_contract = rm.AffectedPlan(
+        "backend",
+        (_step("fast-tests", _emit_junit_script(fast_skip_contract_xml), "fast"),),
+        (),
+        (
+            "packages/app/tests/test_direct.py",
+            "apps/backend/tests/contract/test_openapi_conformance.py",
+        ),
+        2,
+    )
+    assert rm.run_affected(root, plan_with_contract, {}, failures_out=fails) == 1
+
+    fast_non_mandatory_skip = (
+        '<testsuites><testsuite tests="2" errors="0" failures="0" skipped="1">'
+        '<testcase classname="packages.app.tests.test_direct" name="test_ok"/>'
+        '<testcase classname="packages.app.tests.test_other" name="test_opt">'
+        '<skipped message="platform"/></testcase></testsuite></testsuites>'
+    )
+    plan_non_mand = _plan(
+        (_step("fast-tests", _emit_junit_script(fast_non_mandatory_skip), "fast"),),
+        ("packages/app/tests/test_direct.py", "packages/app/tests/test_other.py"),
+    )
+    assert rm.run_affected(root, plan_non_mand, {}) == 0
+
+
+def test_fast_exit_5_verifies_passed_lanes_before_escalating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _ws(tmp_path)
+    escalated = False
+    real_run = subprocess.run
+
+    def _spy_run(cmd: Any, *a: Any, **kw: Any) -> Any:
+        nonlocal escalated
+        if cmd == ["task", "check"]:
+            escalated = True
+            return subprocess.CompletedProcess(cmd, 0)
+        return real_run(cmd, *a, **kw)
+
+    monkeypatch.setattr(rm.subprocess, "run", _spy_run)
+    pit_skip_xml = (
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="1">'
+        '<testcase classname="packages.app.tests.test_pit" name="test_p">'
+        '<skipped message="skip"/></testcase></testsuite></testsuites>'
+    )
+    for bad_xml in (pit_skip_xml, "<testsuites/>"):
+        escalated = False
+        fails: list[dict[str, Any]] = []
+        plan = rm.AffectedPlan(
+            "high-risk",
+            (
+                _step("fast-tests", "import sys; sys.exit(5)", "fast"),
+                _step("pit-tests", _emit_junit_script(bad_xml), "pit"),
+            ),
+            (),
+            ("packages/app/tests/test_pit.py",),
+            1,
+            pit_files=("packages/app/tests/test_pit.py",),
+        )
+        assert rm.run_affected(root, plan, {}, failures_out=fails) == 1
+        assert fails
+        assert fails[0]["step"] == "junit-evidence"
+        assert not escalated
+
+    # When pit-tests genuinely passes and covers plan.pit_files, fast exit 5 escalates.
+    good_pit_xml = (
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        '<testcase classname="packages.app.tests.test_pit" name="test_p"/>'
+        "</testsuite></testsuites>"
+    )
+    escalated = False
+    ok_plan = rm.AffectedPlan(
+        "high-risk",
+        (
+            _step("fast-tests", "import sys; sys.exit(5)", "fast"),
+            _step("pit-tests", _emit_junit_script(good_pit_xml), "pit"),
+        ),
+        (),
+        ("packages/app/tests/test_pit.py",),
+        1,
+        pit_files=("packages/app/tests/test_pit.py",),
+    )
+    assert rm.run_affected(root, ok_plan, {}) == 0
+    assert escalated
+
+
+def test_run_affected_requires_every_planned_pit_and_contract_file_executed(
+    tmp_path: Path,
+) -> None:
+    root = _ws(tmp_path)
+    only_direct_xml = (
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        '<testcase classname="packages.app.tests.test_direct" name="test_ok"/>'
+        "</testsuite></testsuites>"
+    )
+    only_one_pit_xml = (
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        '<testcase classname="packages.app.tests.test_pit_a.TestPit" name="test_a"/>'
+        "</testsuite></testsuites>"
+    )
+    # 1. Missing mandatory PIT file in pit-tests JUnit fails closed.
+    fails: list[dict[str, Any]] = []
+    pit_missing_plan = rm.AffectedPlan(
+        "high-risk",
+        (_step("pit-tests", _emit_junit_script(only_one_pit_xml), "pit"),),
+        (),
+        ("packages/app/tests/test_pit_a.py", "packages/app/tests/test_pit_b.py"),
+        2,
+        pit_files=(
+            "packages/app/tests/test_pit_a.py",
+            "packages/app/tests/test_pit_b.py",
+        ),
+    )
+    assert rm.run_affected(root, pit_missing_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert fails[0]["step"] == "junit-evidence"
+    assert "test_pit_b" in str(fails[0]["root_cause"])
+
+    # 2. Missing planned contract file in fast-tests JUnit fails closed.
+    fails.clear()
+    contract_missing_plan = rm.AffectedPlan(
+        "backend",
+        (_step("fast-tests", _emit_junit_script(only_direct_xml), "fast"),),
+        (),
+        (
+            "packages/app/tests/test_direct.py",
+            "apps/backend/tests/contract/test_openapi_conformance.py",
+        ),
+        2,
+    )
+    assert rm.run_affected(root, contract_missing_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert fails[0]["step"] == "junit-evidence"
+    assert "test_openapi_conformance" in str(fails[0]["root_cause"])
+
+    # 3. Union across fast + pit + contract lanes satisfies all mandatory files.
+    fast_ok_xml = (
+        '<testsuites><testsuite tests="2" errors="0" failures="0" skipped="0">'
+        '<testcase classname="packages.app.tests.test_pit_a.TestPit" name="test_a"/>'
+        '<testcase classname="apps.backend.tests.contract.test_openapi_conformance" '
+        'name="test_get"/>'
+        "</testsuite></testsuites>"
+    )
+    pit_ok_xml = (
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        '<testcase classname="packages.app.tests.test_pit_b" name="test_b"/>'
+        "</testsuite></testsuites>"
+    )
+    contract_ok_xml = (
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        "<testcase classname="
+        '"apps.backend.tests.contract.test_validation_error_compatibility" '
+        'name="test_err"/>'
+        "</testsuite></testsuites>"
+    )
+    union_plan = rm.AffectedPlan(
+        "high-risk",
+        (
+            _step("fast-tests", _emit_junit_script(fast_ok_xml), "fast"),
+            _step("pit-tests", _emit_junit_script(pit_ok_xml), "pit"),
+            _step("contract-tests", _emit_junit_script(contract_ok_xml), "contract"),
+        ),
+        (),
+        (
+            "packages/app/tests/test_pit_a.py",
+            "packages/app/tests/test_pit_b.py",
+            "apps/backend/tests/contract/test_openapi_conformance.py",
+            "apps/backend/tests/contract/test_validation_error_compatibility.py",
+        ),
+        4,
+        pit_files=(
+            "packages/app/tests/test_pit_a.py",
+            "packages/app/tests/test_pit_b.py",
+        ),
+    )
+    assert rm.run_affected(root, union_plan, {}) == 0
+
+
+def test_run_affected_preserves_contract_and_pit_lane_failures_over_coverage(
+    tmp_path: Path,
+) -> None:
+    root = _ws(tmp_path)
+    only_direct_xml = (
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        '<testcase classname="packages.app.tests.test_direct" name="test_ok"/>'
+        "</testsuite></testsuites>"
+    )
+
+    # 1. fast-tests passes + contract-tests exits 1 -> preserve real contract failure.
+    contract_fail_msg = (
+        "FAILED apps/backend/tests/contract/test_openapi_conformance.py::test_err"
+        " - AssertionError: bad"
+    )
+    fails: list[dict[str, Any]] = []
+    contract_fail_plan = rm.AffectedPlan(
+        "backend",
+        (
+            _step("fast-tests", _emit_junit_script(only_direct_xml), "fast"),
+            _step(
+                "contract-tests",
+                f"print({contract_fail_msg!r}); import sys; sys.exit(1)",
+                "contract",
+            ),
+        ),
+        (),
+        (
+            "packages/app/tests/test_direct.py",
+            "apps/backend/tests/contract/test_openapi_conformance.py",
+        ),
+        2,
+    )
+    assert rm.run_affected(root, contract_fail_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert fails[0]["step"] == "contract-tests"
+    assert (
+        "apps/backend/tests/contract/test_openapi_conformance.py::test_err"
+        in fails[0]["targets"]
+    )
+
+    # 2. fast-tests passes + pit-tests exits 1 -> preserve real pit failure.
+    pit_fail_msg = (
+        "FAILED packages/app/tests/test_pit_b.py::test_leak - AssertionError: leak"
+    )
+    fails.clear()
+    pit_fail_plan = rm.AffectedPlan(
+        "high-risk",
+        (
+            _step("fast-tests", _emit_junit_script(only_direct_xml), "fast"),
+            _step(
+                "pit-tests",
+                f"print({pit_fail_msg!r}); import sys; sys.exit(1)",
+                "pit",
+            ),
+        ),
+        (),
+        ("packages/app/tests/test_direct.py", "packages/app/tests/test_pit_b.py"),
+        2,
+        pit_files=("packages/app/tests/test_pit_b.py",),
+    )
+    assert rm.run_affected(root, pit_fail_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert fails[0]["step"] == "pit-tests"
+    assert "packages/app/tests/test_pit_b.py::test_leak" in fails[0]["targets"]
+
+    # 3. Per-lane JUnit validation still rejects invalid JUnit on every passed lane.
+    fails.clear()
+    bad_fast_plan = rm.AffectedPlan(
+        "backend",
+        (
+            _step("fast-tests", _emit_junit_script("<testsuites/>"), "fast"),
+            _step(
+                "contract-tests",
+                f"print({contract_fail_msg!r}); import sys; sys.exit(1)",
+                "contract",
+            ),
+        ),
+        (),
+        (
+            "packages/app/tests/test_direct.py",
+            "apps/backend/tests/contract/test_openapi_conformance.py",
+        ),
+        2,
+    )
+    assert rm.run_affected(root, bad_fast_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert fails[0]["step"] == "junit-evidence"
+
+
+def test_impact_scope_pit_detection_ignores_comments_and_substring_capital(
+    tmp_path: Path,
+) -> None:
+    non_pit = f"{_PT}/test_capital_cli.py"
+    dyn_pit = f"{_PT}/test_dynamic_collection_hook.py"
+    root = _ws(
+        tmp_path,
+        {
+            non_pit: (
+                "# query capital command\n"
+                "import pytest, ditto_app.service\n"
+                "pytestmark = [pytest.mark.serial]\n"
+                "def test_capital(): pass\n"
+            ),
+            dyn_pit: (
+                "def pytest_collection_modifyitems(items):\n"
+                "    return items\n"
+                "def test_dynamic(): pass\n"
+            ),
+        },
+    )
+    g = isc.load_module_graph(root)
+    assert non_pit not in g.pit_tests
+    assert dyn_pit in g.pit_tests
 
 
 def test_structured_failure_summary_json_and_runner_telemetry(tmp_path: Path) -> None:
@@ -475,3 +847,72 @@ def test_real_repository_unified_tach_graph_and_web_related_tests() -> None:
     )
     assert r.returncode == 0, r.stderr
     assert "src/bootstrap-failure.test.ts" in r.stdout.splitlines()
+
+
+def test_routes_check_is_read_only_and_content_deterministic(tmp_path: Path) -> None:
+    """`generate-route-tree.mjs --check` compares content without writing disk."""
+    script = REPO_ROOT / "apps/web/scripts/generate-route-tree.mjs"
+    web_copy = tmp_path / "web"
+    (web_copy / "src").mkdir(parents=True)
+    # Symlink node_modules and copy routes + routeTree.gen.ts into isolated tmp copy.
+    (web_copy / "node_modules").symlink_to(REPO_ROOT / "apps/web/node_modules")
+    src_routes = REPO_ROOT / "apps/web/src/routes"
+    dst_routes = web_copy / "src/routes"
+    import shutil
+
+    shutil.copytree(src_routes, dst_routes)
+    gen_file = web_copy / "src/routeTree.gen.ts"
+    # Generate routeTree.gen.ts inside isolated tmp copy (repo file is gitignored).
+    gen = subprocess.run(
+        ["node", str(script)],
+        cwd=web_copy,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert gen.returncode == 0, gen.stdout + gen.stderr
+    assert gen_file.is_file()
+    shutil.rmtree(web_copy / ".tanstack", ignore_errors=True)
+
+    # Even when route files have newer mtime, matching content passes!
+    os.utime(gen_file, (gen_file.stat().st_mtime - 120, gen_file.stat().st_mtime - 120))
+    mtime_before = gen_file.stat().st_mtime_ns
+    ok = subprocess.run(
+        ["node", str(script), "--check"],
+        cwd=web_copy,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert gen_file.stat().st_mtime_ns == mtime_before
+    assert not (web_copy / ".tanstack").exists()
+
+    # Stale content must fail non-zero and NEVER mutate routeTree.gen.ts on disk!
+    stale_text = "// intentionally stale\n"
+    gen_file.write_text(stale_text, "utf-8")
+    stale_mtime = gen_file.stat().st_mtime_ns
+    bad = subprocess.run(
+        ["node", str(script), "--check"],
+        cwd=web_copy,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad.returncode != 0
+    assert "out of date" in (bad.stdout + bad.stderr).lower()
+    assert gen_file.read_text("utf-8") == stale_text
+    assert gen_file.stat().st_mtime_ns == stale_mtime
+    assert not (web_copy / ".tanstack").exists()
+
+    # Missing routeTree.gen.ts must fail non-zero without creating the file.
+    gen_file.unlink()
+    missing = subprocess.run(
+        ["node", str(script), "--check"],
+        cwd=web_copy,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert missing.returncode != 0
+    assert not gen_file.exists()

@@ -11,7 +11,11 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from tooling.agent_harness.policy import classify_diff, path_categories
+from tooling.agent_harness.policy import (
+    CONTRACT_PROVIDER_PATHS,
+    classify_diff,
+    path_categories,
+)
 
 _FAST_CSV = (
     "skill-validation,repository-policy,security-quick,backend-types,"
@@ -32,6 +36,9 @@ _FAST_BE_CSV = (
 _FAST_BACKEND = set(_FAST_BE_CSV.split(","))
 _DEEP_BACKEND = {"system-e2e", "security-full"}
 _DEEP_WEB_CONSUMERS = frozenset({"system-e2e", "container-smoke"})
+_BACKEND_CONTAINER_ENTRYPOINTS = CONTRACT_PROVIDER_PATHS | frozenset(
+    {"apps/backend/src/ditto_apps/api/static_web.py"}
+)
 _BACKEND_PATH_MIN_PARTS = 4
 
 
@@ -69,10 +76,19 @@ def _tiers(
         return set(_ALWAYS), set(), False
     if level == "web" and all(is_web_source_path(p) or _is_doc_path(p) for p in paths):
         return _ALWAYS | _FAST_WEB, set(_DEEP_WEB), False
-    # Split backend-high-risk from fullstack-high-risk: pure backend quant changes
-    # run full backend + PIT + contract + system-e2e + capacity, skipping web/skills.
-    if level in {"backend", "backend-tests", "high-risk"} and all(
-        is_backend_source_path(p) or _is_doc_path(p) for p in paths
+    # Split backend-high-risk & pure backend routes/models from fullstack changes:
+    # run full backend + PIT + api-contract + system-e2e + capacity, skipping
+    # web/skills/container-smoke. Keep ASGI/middleware/static-web entrypoints on full.
+    if level in {
+        "backend",
+        "backend-tests",
+        "high-risk",
+        "contract",
+        "contract-high-risk",
+    } and all(
+        (is_backend_source_path(p) and p not in _BACKEND_CONTAINER_ENTRYPOINTS)
+        or _is_doc_path(p)
+        for p in paths
     ):
         return _ALWAYS | _FAST_BACKEND, set(_DEEP_BACKEND), True
     return set(FAST_JOBS), full_deep, True
@@ -142,9 +158,12 @@ def main() -> int:
         if os.environ.get("MAIN_EVIDENCE") != "verified":
             _emit(set(FAST_JOBS), set(DEEP_JOBS), capacity=True)
             return 0
+        paths, diff_full = _diff_paths(base_sha, head_sha)
+        if not diff_full and paths and classify_diff(paths) in {"docs", "skills"}:
+            _emit(set(_ALWAYS), set(), capacity=False)
+            return 0
         deep, cap = {"platform-smoke"}, False
         if os.environ.get("DEEP_EVIDENCE") != "verified":
-            paths, diff_full = _diff_paths(base_sha, head_sha)
             _, sel_deep, cap = _tiers(paths, full=diff_full, event="push")
             deep |= sel_deep
         _emit(set(_ALWAYS), deep, capacity=cap)
