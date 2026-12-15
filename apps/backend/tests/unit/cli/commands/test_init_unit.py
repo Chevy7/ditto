@@ -142,8 +142,13 @@ class TestInitConfigCommand:
 class TestInitDBCommand:
     """测试 init db 命令。"""
 
-    def test_init_db_filters_results(self, mocker: MockerFixture, mock_ctx):
-        """测试只显示数据库相关结果（含 metadata_db）。"""
+    def test_init_db_filters_results(
+        self,
+        mocker: MockerFixture,
+        mock_ctx,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        """测试只显示数据库相关结果（含 metadata_db，不含 data_root）。"""
         # Arrange
         from ditto_platform.foundation import InitScope
 
@@ -161,11 +166,16 @@ class TestInitDBCommand:
 
         # Act
         init.db(mock_ctx, data_root=None, force=False)
+        captured = capsys.readouterr().out
 
-        # Assert - 应该只处理 database/db 相关结果
-        assert mock_coordinator.initialize.call_count == 1
-        call_args = mock_coordinator.initialize.call_args
-        assert call_args.kwargs["scope"] == InitScope.STARTUP
+        # Assert - 观察实际 CLI 输出：包含 metadata_db 且过滤掉 data_root
+        assert "metadata_db" in captured
+        assert "数据库Schema已初始化" in captured
+        assert "data_root" not in captured
+        assert "目录已创建" not in captured
+        assert (
+            mock_coordinator.initialize.call_args.kwargs["scope"] == InitScope.STARTUP
+        )
 
     def test_init_db_fails_closed_when_no_db_provider_matches(
         self, mocker: MockerFixture, mock_ctx

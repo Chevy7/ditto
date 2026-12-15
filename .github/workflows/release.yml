@@ -26,7 +26,8 @@ jobs:
     outputs:
       product-version: ${{ steps.identity.outputs.product_version }}
       contract-sha256: ${{ steps.identity.outputs.contract_sha256 }}
-      multiarch-lock-hash: ${{ steps.identity.outputs.multiarch_lock_hash }}
+      env-lock-amd64: ${{ steps.identity.outputs.env_lock_amd64 }}
+      env-lock-arm64: ${{ steps.identity.outputs.env_lock_arm64 }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -92,25 +93,17 @@ jobs:
             product_version="$REQUESTED_VERSION"
           fi
           printf '%s' "$product_version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-          uv run --no-sync python - "$product_version" <<'PY'
-          import json, sys, tomllib
-          from pathlib import Path
-          expected = sys.argv[1]
-          versions = {
-              "pyproject.toml": tomllib.loads(Path("pyproject.toml").read_text("utf-8"))["project"]["version"],
-              "package.json": json.loads(Path("package.json").read_text("utf-8"))["version"],
-              "apps/web/package.json": json.loads(Path("apps/web/package.json").read_text("utf-8"))["version"],
-          }
-          mismatches = {k: v for k, v in versions.items() if v != expected}
-          if mismatches:
-              raise SystemExit(f"Release manifest version mismatch (expected {expected}): {mismatches}")
-          PY
+          uv run --no-sync python -c \
+            'import sys; from pathlib import Path; from tooling.release.artifact_gate import assert_manifest_version_parity; assert_manifest_version_parity(Path(), expected=sys.argv[1])' \
+            "$product_version"
           contract_sha256="$(sha256sum contracts/openapi/v1.json | cut -d ' ' -f 1)"
-          multiarch_lock_hash="$(uv run --no-sync python -m tooling.release.environment_identity --platform linux/amd64,linux/arm64)"
+          env_lock_amd64="$(uv run --no-sync python -m tooling.release.environment_identity --platform linux/amd64)"
+          env_lock_arm64="$(uv run --no-sync python -m tooling.release.environment_identity --platform linux/arm64)"
           {
             echo "product_version=$product_version"
             echo "contract_sha256=$contract_sha256"
-            echo "multiarch_lock_hash=$multiarch_lock_hash"
+            echo "env_lock_amd64=$env_lock_amd64"
+            echo "env_lock_arm64=$env_lock_arm64"
           } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
       - name: Build immutable Web release artifact
@@ -150,24 +143,27 @@ jobs:
       packages: write
     outputs:
       image-name: ${{ steps.meta.outputs.image_name }}
-      image-digest: ${{ steps.push.outputs.digest }}
+      image-digest: ${{ steps.merge-index.outputs.digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          workspace: python
       - name: Download verified release Web artifact
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           name: ditto-release-staging-${{ github.sha }}
-          path: dist
+          path: /tmp/release-staging
       - name: Stage verified Web dist for multi-arch container
         run: |
-          test -f dist/ditto-web.tar
+          test -f /tmp/release-staging/ditto-web.tar
           rm -rf apps/web/dist
           mkdir -p apps/web/dist
-          tar -xf dist/ditto-web.tar -C apps/web/dist
+          tar -xf /tmp/release-staging/ditto-web.tar -C apps/web/dist
           test -f apps/web/dist/index.html && test -f apps/web/dist/ditto-build-metadata.json
       - name: Resolve GHCR image coordinates
         id: meta
@@ -184,6 +180,18 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+      - name: Expose GHA cache runtime for BuildKit
+        uses: ./.github/actions/expose-gha-cache
+      - name: Verify linux/arm64 image (Trivy, SBOM, and QEMU smoke)
+        run: >-
+          uv run --no-sync python -m tooling.release.artifact_gate
+          --expected-version "${{ needs.build.outputs.product-version }}"
+          --image-tag "ditto-release-arm64:${{ github.sha }}"
+          --platform linux/arm64
+          --output /tmp/dist-arm64
+          --buildx-cache-scope ditto-ci-arm64
+          --buildx-cache-read-only
+          --prune-scanner-reports
       - name: Log in to GHCR
         if: ${{ github.event_name == 'push' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -191,20 +199,17 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push multi-arch OCI index (linux/amd64, linux/arm64)
-        id: push
+      - name: Push linux/amd64 image by digest
+        id: push-amd64
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/docker/Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           pull: true
-          push: ${{ github.event_name == 'push' }}
           provenance: false
           sbom: false
-          tags: |
-            ${{ steps.meta.outputs.tag_version }}
-            ${{ steps.meta.outputs.tag_sha }}
+          outputs: ${{ github.event_name == 'push' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.meta.outputs.image_name) || 'type=cacheonly' }}
           cache-from: type=gha,scope=ditto-ci
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=ditto-ci' || '' }}
           build-args: |
@@ -213,20 +218,59 @@ jobs:
             DITTO_GIT_SHA=${{ github.sha }}
             DITTO_API_CONTRACT_VERSION=v1
             DITTO_API_CONTRACT_SHA256=${{ needs.build.outputs.contract-sha256 }}
-            DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH=${{ needs.build.outputs.multiarch-lock-hash }}
+            DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH=${{ needs.build.outputs.env-lock-amd64 }}
+      - name: Push linux/arm64 image by digest
+        id: push-arm64
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/arm64
+          pull: true
+          provenance: false
+          sbom: false
+          outputs: ${{ github.event_name == 'push' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.meta.outputs.image_name) || 'type=cacheonly' }}
+          cache-from: type=gha,scope=ditto-ci-arm64
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=ditto-ci-arm64' || '' }}
+          build-args: |
+            ENVIRONMENT=production
+            DITTO_PRODUCT_VERSION=${{ needs.build.outputs.product-version }}
+            DITTO_GIT_SHA=${{ github.sha }}
+            DITTO_API_CONTRACT_VERSION=v1
+            DITTO_API_CONTRACT_SHA256=${{ needs.build.outputs.contract-sha256 }}
+            DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH=${{ needs.build.outputs.env-lock-arm64 }}
+      - name: Assemble multi-arch OCI index (linux/amd64, linux/arm64)
+        id: merge-index
+        if: ${{ github.event_name == 'push' }}
+        env:
+          IMAGE_NAME: ${{ steps.meta.outputs.image_name }}
+          TAG_VERSION: ${{ steps.meta.outputs.tag_version }}
+          TAG_SHA: ${{ steps.meta.outputs.tag_sha }}
+          AMD64_DIGEST: ${{ steps.push-amd64.outputs.digest }}
+          ARM64_DIGEST: ${{ steps.push-arm64.outputs.digest }}
+        run: |
+          test -n "$AMD64_DIGEST" && test -n "$ARM64_DIGEST"
+          docker buildx imagetools create \
+            -t "${TAG_VERSION}" \
+            -t "${TAG_SHA}" \
+            "${IMAGE_NAME}@${AMD64_DIGEST}" \
+            "${IMAGE_NAME}@${ARM64_DIGEST}"
+          index_digest="$(docker buildx imagetools inspect "${TAG_VERSION}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          printf '%s' "$index_digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          echo "digest=${index_digest}" >> "$GITHUB_OUTPUT"
       - name: Attest multi-arch GHCR OCI index
         if: ${{ github.event_name == 'push' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.meta.outputs.image_name }}
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-digest: ${{ steps.merge-index.outputs.digest }}
           push-to-registry: true
       - name: Verify GHCR OCI attestation
         if: ${{ github.event_name == 'push' }}
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE_NAME: ${{ steps.meta.outputs.image_name }}
-          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+          IMAGE_DIGEST: ${{ steps.merge-index.outputs.digest }}
         run: |
           test -n "$IMAGE_DIGEST"
           gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}" \

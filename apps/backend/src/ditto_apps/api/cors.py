@@ -14,6 +14,7 @@ from ditto_apps.middleware import create_error_response
 from ditto_apps.models.common import ErrorResponse
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 __all__ = [
     "OriginGuardMiddleware",
@@ -22,10 +23,36 @@ __all__ = [
 ]
 
 
+def _parse_loopback_authority(scheme: str, authority: str) -> tuple[str, int] | None:
+    """Validate a strict host[:port] authority with no userinfo, path, or empty port."""
+    invalid_chars = ("@", "/", "?", "#")
+    if (
+        not authority
+        or authority.endswith(":")
+        or any(ch.isspace() or ch in invalid_chars for ch in authority)
+    ):
+        return None
+    try:
+        parsed = urlsplit(f"{scheme}://{authority}")
+        port = parsed.port
+    except ValueError:
+        return None
+    hostname = (parsed.hostname or "").lower()
+    effective_port = _DEFAULT_PORTS[scheme] if port is None else port
+    has_extra = (
+        parsed.username is not None
+        or parsed.password is not None
+        or bool(parsed.path or parsed.query or parsed.fragment)
+    )
+    if has_extra or hostname not in _LOOPBACK_HOSTS or effective_port <= 0:
+        return None
+    return hostname, effective_port
+
+
 def _is_same_origin_loopback(scope: Scope, origin: str) -> bool:
     """Allow same-origin browser requests strictly matching a loopback Host header."""
     scheme = str(scope.get("scheme", "")).lower()
-    if scheme not in {"http", "https"}:
+    if scheme not in _DEFAULT_PORTS:
         return False
     hosts = [
         value.decode("latin-1").strip()
@@ -34,11 +61,22 @@ def _is_same_origin_loopback(scope: Scope, origin: str) -> bool:
     ]
     if len(hosts) != 1 or not hosts[0]:
         return False
-    expected = f"{scheme}://{hosts[0]}"
-    if origin != expected:
+    if not origin or any(ch.isspace() for ch in origin):
         return False
-    parsed = urlsplit(origin)
-    return parsed.hostname in _LOOPBACK_HOSTS
+    try:
+        parsed_origin = urlsplit(origin)
+    except ValueError:
+        return False
+    if (
+        parsed_origin.scheme.lower() != scheme
+        or parsed_origin.path
+        or parsed_origin.query
+        or parsed_origin.fragment
+    ):
+        return False
+    origin_authority = _parse_loopback_authority(scheme, parsed_origin.netloc)
+    host_authority = _parse_loopback_authority(scheme, hosts[0])
+    return origin_authority is not None and origin_authority == host_authority
 
 
 class OriginGuardMiddleware:

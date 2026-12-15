@@ -5,7 +5,6 @@ from pathlib import Path
 
 from tooling.release.environment_identity import (
     IDENTITY_INPUTS,
-    MULTIARCH_CONTAINER_PLATFORMS,
     environment_identity,
     host_platform,
     native_container_platform,
@@ -23,9 +22,6 @@ def test_environment_identity_and_cli(tmp_path: Path) -> None:
     orig = environment_identity(tmp_path)
     assert orig == environment_identity(tmp_path)
     assert orig != environment_identity(tmp_path, platform="linux/arm64")
-    assert orig != environment_identity(
-        tmp_path, platform=MULTIARCH_CONTAINER_PLATFORMS
-    )
     assert native_container_platform() in {"linux/amd64", "linux/arm64"}
     df.write_text("FROM python@sha256:second")
     chg = environment_identity(tmp_path)
@@ -48,6 +44,6 @@ def test_environment_identity_and_cli(tmp_path: Path) -> None:
 
     assert run() == environment_identity(cli_dir)
     assert run("--host") == environment_identity(cli_dir, platform=host_platform())
-    assert run("--platform", MULTIARCH_CONTAINER_PLATFORMS) == environment_identity(
-        cli_dir, platform=MULTIARCH_CONTAINER_PLATFORMS
+    assert run("--platform", "linux/arm64") == environment_identity(
+        cli_dir, platform="linux/arm64"
     )

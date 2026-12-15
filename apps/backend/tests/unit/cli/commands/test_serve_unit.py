@@ -100,3 +100,46 @@ def test_serve_validates_web_dist_workers_and_launches_single_worker_granian(
     assert kwargs["port"] == 18088
     assert kwargs["workers"] == 1
     assert events[2] == ("serve", str(web_dist.resolve()))
+
+
+def test_serve_blank_web_dist_never_exposes_cwd_and_rejects_relative_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ditto_apps.cli.commands import serve as serve_mod
+
+    cwd_with_index = tmp_path / "cwd-danger"
+    cwd_with_index.mkdir()
+    (cwd_with_index / "index.html").write_text("<html>CWD</html>", encoding="utf-8")
+    monkeypatch.chdir(cwd_with_index)
+
+    seen_env: list[str | None] = []
+
+    class FakeGranian:
+        def __init__(self, _target: str, **_kwargs: Any) -> None:
+            pass
+
+        def serve(self) -> None:
+            seen_env.append(os.environ.get("DITTO_WEB_DIST_DIR"))
+
+    monkeypatch.setattr(serve_mod, "preload_runtime_secrets", lambda: None)
+    monkeypatch.setattr(serve_mod.granian, "Granian", FakeGranian)
+
+    # Whitespace DITTO_WEB_DIST_DIR leaves static hosting disabled (never mounts CWD)
+    monkeypatch.setenv("DITTO_WEB_DIST_DIR", "   ")
+    ws_env = runner.invoke(app, ["serve"])
+    assert ws_env.exit_code == 0, ws_env.stdout + ws_env.stderr
+    assert seen_env == ["   "]
+
+    # Relative DITTO_WEB_DIST_DIR fails closed
+    monkeypatch.setenv("DITTO_WEB_DIST_DIR", "apps/web/dist")
+    rel_env = runner.invoke(app, ["serve"])
+    assert rel_env.exit_code == 2
+    assert "absolute" in (rel_env.stdout + rel_env.stderr).lower()
+
+    # Blank --web-dist CLI flags fail closed without resolving to CWD
+    monkeypatch.delenv("DITTO_WEB_DIST_DIR", raising=False)
+    for blank in ("", "   "):
+        res = runner.invoke(app, ["serve", "--web-dist", blank])
+        assert res.exit_code == 2
+        assert "blank" in (res.stdout + res.stderr).lower()

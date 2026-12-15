@@ -45,6 +45,7 @@ __all__ = [
     "data_root_init_directories_from_data_store",
     "data_store_settings_type",
     "load_data_store_settings",
+    "preload_runtime_secrets",
     "resolve_runtime_secret",
 ]
 

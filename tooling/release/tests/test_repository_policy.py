@@ -49,6 +49,19 @@ def _cmd(task: dict[str, Any]) -> str:
     return " && ".join(c for c in task["cmds"] if isinstance(c, str))
 
 
+def _run_text(
+    cmd: Sequence[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    check: bool = True,
+    inp: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603
+        cmd, cwd=cwd, env=env, input=inp, capture_output=True, text=True, check=check
+    )
+
+
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     git = shutil.which("git")
     assert git is not None
@@ -115,18 +128,15 @@ def _run_freeze(
         **{k: {"result": v} for k, v in needs.items()},
     }
     s = (
-        sel
-        if sel is not None
-        else sorted(
-            k for k, v in rn.items() if k in DEEP_JOBS and v["result"] != "skipped"
-        )
+        sorted(k for k, v in rn.items() if k in DEEP_JOBS and v["result"] != "skipped")
+        if sel is None
+        else sel
     )
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "fm.py"
         p.write_text(_FREEZE_STUB + body, "utf-8")
-        base = {k: v for k, v in os.environ.items() if k != "GH_TOKEN"}
         env = {
-            **base,
+            **{k: v for k, v in os.environ.items() if k != "GH_TOKEN"},
             "GH_TOKEN": "stub",
             "GITHUB_REPOSITORY": "o/r",
             "GITHUB_SERVER_URL": "https://example.invalid",
@@ -138,13 +148,7 @@ def _run_freeze(
             "ALL_DEEP_JOBS": json.dumps(sorted(DEEP_JOBS)),
             "NEEDS_JSON": json.dumps(rn),
         }
-        r = subprocess.run(  # noqa: S603
-            [sys.executable, str(p)],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        r = _run_text([sys.executable, str(p)], env=env, check=False)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -188,28 +192,20 @@ def _assert_ci_quick_and_deep_hygiene(
     jobs: dict[str, Any], djobs: dict[str, Any]
 ) -> None:
     assert jobs["security-quick"]["permissions"] == {"contents": "read"}
-    assert "upload-artifact" not in json.dumps(jobs["web-build"]["steps"])
-    wq_co = next(
-        s
-        for s in jobs["web-quality"]["steps"]
-        if str(s.get("uses", "")).startswith("actions/checkout@")
+    assert "upload-artifact" not in str(jobs["web-build"]["steps"])
+    assert "${{ github.event_name == 'pull_request' && 0 || 1 }}" in str(
+        jobs["web-quality"]["steps"]
     )
-    assert (
-        wq_co["with"]["fetch-depth"]
-        == "${{ github.event_name == 'pull_request' && 0 || 1 }}"
+    assert 'git diff --check "$base" "$GITHUB_SHA"' in str(
+        jobs["repository-policy"]["steps"]
     )
-    dh = next(
-        s["run"]
-        for s in jobs["repository-policy"]["steps"]
-        if s.get("name") == "Diff hygiene"
+    e2e_s = str(djobs["system-e2e"]["steps"])
+    assert ("task web-build" in e2e_s, "backend-capacity" in djobs) == (False, False)
+    assert "pytest -m capacity" in e2e_s
+    cs_s = str(djobs["container-smoke"]["steps"])
+    assert all(
+        f in cs_s for f in ("--buildx-cache-read-only", "refs/heads/main", '"push"')
     )
-    assert 'git diff --check "$base" "$GITHUB_SHA"' in dh
-    assert not any(
-        s.get("run") == "task web-build" for s in djobs["system-e2e"]["steps"]
-    )
-    assert "backend-capacity" not in djobs
-    assert "pytest -m capacity" in json.dumps(djobs["system-e2e"]["steps"])
-    assert "--buildx-cache-read-only" in json.dumps(djobs["container-smoke"]["steps"])
 
 
 def test_ci_deep_ci_structure_sharding_coverage_pit_and_platform_smoke() -> None:
@@ -248,37 +244,28 @@ def test_ci_deep_ci_structure_sharding_coverage_pit_and_platform_smoke() -> None
     _assert_ci_quick_and_deep_hygiene(jobs, djobs)
 
     assert jobs["backend-shards"]["strategy"]["matrix"]["index"] == [0, 1, 2, 3, 4, 5]
-    be_s = json.dumps(jobs["backend-tests"]["steps"])
+    be_s = str(jobs["backend-tests"]["steps"])
     be_req = (
-        "--count 6",
-        "tooling.quality.coverage_gate",
-        "required_suite_evidence",
-        "--pit-marker",
-        "test_openapi_conformance.py",
-        "task test -- --snapshot",
-        "markers.json",
+        "--count 6|tooling.quality.coverage_gate|required_suite_evidence|"
+        "--pit-marker|test_openapi_conformance.py|task test -- --snapshot|markers.json"
     )
-    assert all(f in be_s for f in be_req)
+    assert all(f in be_s for f in be_req.split("|"))
     assert ("backend-capacity-" in be_s, "slow_test_gate" in be_s) == (False, False)
-    assert "--dump-to" in json.dumps(jobs["marker-dump"]["steps"])
+    assert "--dump-to" in str(jobs["marker-dump"]["steps"])
     bt = {s.get("run") for s in jobs["backend-types"]["steps"]}
     assert {"task fmt-check", "task lint", "task type -- --all --clean"} <= bt
-    assert "task harness-check" in json.dumps(jobs["architecture-harness"]["steps"])
+    assert "task harness-check" in str(jobs["architecture-harness"]["steps"])
     assert "tooling-test" in _deps(tasks["harness-check"])
     assert "tooling/release/tests" in _cmd(tasks["tooling-test"])
-    ac_s = json.dumps(jobs["api-contract"]["steps"])
-    assert ("task contract-static" in ac_s, "task contract-conformance" in ac_s) == (
-        True,
-        True,
-    )
+    ac_s = str(jobs["api-contract"]["steps"])
+    assert all(f in ac_s for f in ("task contract-static", "task contract-conformance"))
     assert "tooling.release.compatibility_policy" in _cmd(
         tasks["cohort-compatibility-check"]
     )
     assert "cohort-compatibility-check" in _deps(tasks["check-contract"])
-    web_s = json.dumps(jobs["web-quality"]["steps"])
-    assert ("tooling.quality.coverage_gate" in web_s, "task web-quality" in web_s) == (
-        True,
-        True,
+    web_s = str(jobs["web-quality"]["steps"])
+    assert all(
+        f in web_s for f in ("tooling.quality.coverage_gate", "task web-quality")
     )
     plat = djobs["platform-smoke"]
     plat_s = json.dumps(plat["steps"])
@@ -310,18 +297,18 @@ def test_merge_freeze_state_machine_ordering_and_403_fail_closed() -> None:
         _v("container-smoke,system-e2e", 21, "mmmm2222"),
     )
     mg = _v("container-smoke,security-full,system-e2e", 21, "mmmm2222")
-    cs, bc, ps, se = "container-smoke", "security-full", "platform-smoke", "system-e2e"
+    cs, sf, ps, se = "container-smoke", "security-full", "platform-smoke", "system-e2e"
     ok, fl, sk, pv = "success", "failure", "skipped", {"POST /variables": [201, {}]}
     cb, ca = "GET /compare/mmmm2222...mmmm1111", "GET /compare/mmmm2222...mmmm3333"
     m1, m3 = {"rid": "21", "sha": "mmmm1111"}, {"rid": "22", "sha": "mmmm3333"}
     rows: list[tuple[dict[str, str], str, dict[str, Any], int, str, dict[str, Any]]] = [
         ({ps: ok, cs: fl, se: sk}, fl, pv, 0, f"created|lanes={cs};", {}),
         (
-            {bc: fl, cs: sk},
+            {sf: fl, cs: sk},
             fl,
             {g: [200, _v(cs)], p: [204, {}]},
             0,
-            f"lanes={cs},{bc};",
+            f"lanes={cs},{sf};",
             {},
         ),
         (
@@ -337,9 +324,9 @@ def test_merge_freeze_state_machine_ordering_and_403_fail_closed() -> None:
         ({cs: ok}, ok, {g: [200, _v(cs)], d: [204, {}]}, 0, "cleared", {}),
         ({cs: ok}, ok, {g: [200, _v(cs)], d: [500, {}]}, 1, "delete failed", {}),
         ({cs: fl}, fl, {g: [403, {}]}, 1, "403, fail-closed", {}),
-        ({bc: ok}, ok, {g: [200, nw]}, 0, "kept", {"rid": "15", "sha": "mmmm1111"}),
+        ({sf: ok}, ok, {g: [200, nw]}, 0, "kept", {"rid": "15", "sha": "mmmm1111"}),
         (
-            {bc: ok},
+            {sf: ok},
             ok,
             {g: [200, nw], cb: [200, {"status": "behind"}]},
             0,
@@ -347,7 +334,7 @@ def test_merge_freeze_state_machine_ordering_and_403_fail_closed() -> None:
             m1,
         ),
         (
-            {bc: ok},
+            {sf: ok},
             ok,
             {g: [200, nw], ca: [200, {"status": "ahead"}], d: [204, {}]},
             0,
@@ -355,7 +342,7 @@ def test_merge_freeze_state_machine_ordering_and_403_fail_closed() -> None:
             m3,
         ),
         (
-            {bc: fl},
+            {sf: fl},
             fl,
             {g: [[200, nw], [200, cl], [200, cl], [200, mg]], p: [204, {}]},
             0,
@@ -363,7 +350,7 @@ def test_merge_freeze_state_machine_ordering_and_403_fail_closed() -> None:
             m3,
         ),
         (
-            {bc: ok},
+            {sf: ok},
             ok,
             {g: [200, {"value": "manual freeze"}]},
             0,
@@ -501,16 +488,11 @@ def test_security_gitleaksignore_liveness_and_incremental_guard(tmp_path: Path) 
     _go(repo, "update-ref", "refs/pull/42/merge", _go(repo, "rev-parse", "HEAD"))
     cl = tmp_path / "cl"
     cl.mkdir()
+    ref_m = "+refs/pull/42/merge:refs/remotes/pull/42/merge"
     for a in (
         ("init",),
         ("remote", "add", "origin", str(repo)),
-        (
-            "fetch",
-            "--no-tags",
-            "--depth=2",
-            "origin",
-            "+refs/pull/42/merge:refs/remotes/pull/42/merge",
-        ),
+        ("fetch", "--no-tags", "--depth=2", "origin", ref_m),
         ("checkout", "--force", "refs/remotes/pull/42/merge"),
     ):
         _go(cl, *a)
@@ -530,14 +512,7 @@ def test_security_gitleaksignore_liveness_and_incremental_guard(tmp_path: Path) 
         "PR_COMMITS": "2",
         "GH_TOKEN": "stub",
     }
-    r = subprocess.run(  # noqa: S603
-        [bash, "-euo", "pipefail", "-c", prep],
-        cwd=cl,
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
-    )
+    r = _run_text([bash, "-euo", "pipefail", "-c", prep], cwd=cl, env=env, check=False)
     assert r.returncode == 0, r.stderr
     assert f"LOG_OPTS={m1}..{c2}" in r.stdout
 
@@ -545,41 +520,22 @@ def test_security_gitleaksignore_liveness_and_incremental_guard(tmp_path: Path) 
 def test_release_attestation_provenance_jq_and_expose_gha_cache(tmp_path: Path) -> None:
     rel = _wf("release.yml")
     build, pub_img, pub = (
-        rel["jobs"]["build"],
-        rel["jobs"]["publish-image"],
-        rel["jobs"]["publish"],
+        rel["jobs"][k] for k in ("build", "publish-image", "publish")
     )
     assert build["permissions"] == {"actions": "read", "contents": "read"}
-    assert pub_img["permissions"] == {
-        "actions": "read",
-        "attestations": "write",
-        "contents": "read",
-        "id-token": "write",
-        "packages": "write",
-    }
-    assert pub["permissions"] == {
-        "actions": "read",
-        "attestations": "write",
-        "contents": "write",
-        "id-token": "write",
-    }
-    assert not any(
-        str(s.get("uses", "")).startswith("actions/checkout@") for s in pub["steps"]
-    )
+    base_p = {"actions": "read", "attestations": "write", "id-token": "write"}
+    assert pub_img["permissions"] == {**base_p, "contents": "read", "packages": "write"}
+    assert pub["permissions"] == {**base_p, "contents": "write"}
+    assert "actions/checkout@" not in str(pub["steps"])
     rtxt = (WORKFLOWS / "release.yml").read_text("utf-8")
     req = (
-        "actions/attest-build-provenance@",
-        "dist/ditto-image.tar",
-        "dist/ditto-web.tar",
-        "dist/SHA256SUMS",
-        "gh release create",
-        "--generate-notes",
-        "linux/amd64,linux/arm64",
-        "ghcr.io",
-        "--buildx-cache-scope ditto-ci",
-        "tooling.release.artifact_gate",
+        "actions/attest-build-provenance@|assert_manifest_version_parity|"
+        "dist/ditto-image.tar|dist/ditto-web.tar|dist/SHA256SUMS|gh release create|"
+        "--generate-notes|--platform linux/amd64|--platform linux/arm64|"
+        "env-lock-amd64|env-lock-arm64|docker buildx imagetools create|ghcr.io|"
+        "--buildx-cache-scope ditto-ci|tooling.release.artifact_gate"
     )
-    assert all(f in rtxt for f in req)
+    assert all(f in rtxt for f in req.split("|"))
     prov = next(
         s["run"]
         for s in build["steps"]
@@ -598,14 +554,18 @@ def test_release_attestation_provenance_jq_and_expose_gha_cache(tmp_path: Path) 
         "]}"
     )
     evj = '["push","workflow_dispatch","schedule"]'
-    r = subprocess.run(  # noqa: S603
-        [jq_bin, "--raw-output", "--arg", "sha", sha, "--argjson", "events", evj, jq_f],
-        input=tie,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert r.stdout.strip() == ""
+    jq_c = [
+        jq_bin,
+        "--raw-output",
+        "--arg",
+        "sha",
+        sha,
+        "--argjson",
+        "events",
+        evj,
+        jq_f,
+    ]
+    assert _run_text(jq_c, inp=tie).stdout.strip() == ""
 
     act_d = LOCAL_ACTIONS / "expose-gha-cache"
     ay = yaml.safe_load((act_d / "action.yml").read_text("utf-8"))
@@ -620,13 +580,7 @@ def test_release_attestation_provenance_jq_and_expose_gha_cache(tmp_path: Path) 
         "ACTIONS_RUNTIME_TOKEN": "sec-tok",
         "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "no-leak",
     }
-    nr = subprocess.run(  # noqa: S603
-        [node, str(act_d / ay["runs"]["main"])],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=env,
-    )
+    nr = _run_text([node, str(act_d / ay["runs"]["main"])], env=env)
     assert "::add-mask::sec-tok" in nr.stdout
     et = env_f.read_text("utf-8")
     assert ("ACTIONS_CACHE_URL<<" in et, "no-leak" in et) == (True, False)
@@ -636,64 +590,42 @@ def test_single_package_wheel_dockerfile_compose_codeowners_and_renovate(
     tmp_path: Path,
 ) -> None:
     pyp = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
-    vers = {
-        pyp["project"]["version"],
-        *(
-            json.loads((ROOT / f).read_text("utf-8"))["version"]
-            for f in ("package.json", "apps/web/package.json")
-        ),
-    }
-    assert len(vers) == 1
-    assert any(d.startswith("hatchling") for d in pyp["dependency-groups"]["build"])
     assert (
+        artifact_gate.assert_manifest_version_parity(ROOT) == pyp["project"]["version"]
+    )
+    assert any(d.startswith("hatchling") for d in pyp["dependency-groups"]["build"])
+    p_meta = (
         pyp["project"]["name"],
         pyp["project"]["requires-python"],
         pyp["build-system"]["build-backend"],
-    ) == ("ditto", ">=3.13,<3.14", "hatchling.build")
+    )
+    assert p_meta == ("ditto", ">=3.13,<3.14", "hatchling.build")
     assert not list(ROOT.glob("packages/*/pyproject.toml"))
     assert not (ROOT / "apps/backend/pyproject.toml").exists()
 
     df = (ROOT / "deploy/docker/Dockerfile").read_text("utf-8")
-    assert all(
-        re.search(r"@sha256:[0-9a-f]{64}", ln)
-        for ln in df.splitlines()
-        if ln.startswith("FROM ")
+    f_lns = [ln for ln in df.splitlines() if ln.startswith("FROM ")]
+    assert all(re.search(r"@sha256:[0-9a-f]{64}", ln) for ln in f_lns)
+    df_req = (
+        "--no-install-project|--only-group build|"
+        "uv build --wheel --offline --no-build-isolation|"
+        "uv pip install --offline --no-deps|rm -rf /tmp/dist /opt/build-venv"
     )
-    assert all(
-        s in df
-        for s in (
-            "--no-install-project",
-            "--only-group build",
-            "uv build --wheel --offline --no-build-isolation",
-            "uv pip install --offline --no-deps",
-            "rm -rf /tmp/dist /opt/build-venv",
-        )
-    )
+    assert all(s in df for s in df_req.split("|"))
     assert ("--no-install-workspace" in df, "TUSHARE_TOKEN" in df) == (False, False)
     assert re.search(r"^USER (?!root|0(?:\D|$))", df, re.MULTILINE)
-    uv_m = re.search(
-        r"^FROM\s+ghcr\.io/astral-sh/uv:(?P<v>\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}",
-        df,
-        re.MULTILINE,
-    )
+    uv_rx = r"^FROM\s+ghcr\.io/astral-sh/uv:(?P<v>\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}"
+    uv_m = re.search(uv_rx, df, re.MULTILINE)
     assert uv_m is not None
-    assert uv_requirement_satisfied(
-        uv_m.group("v"), pyp["tool"]["uv"]["required-version"]
-    )
+    uv_req = pyp["tool"]["uv"]["required-version"]
+    assert uv_requirement_satisfied(uv_m.group("v"), uv_req)
 
     uv, wdir = shutil.which("uv"), tmp_path / "wheels"
     assert uv is not None
     b_s = "build --wheel --offline --no-build-isolation --out-dir"
-    subprocess.run(  # noqa: S603
-        [uv, *b_s.split(), str(wdir)],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    _run_text([uv, *b_s.split(), str(wdir)], cwd=ROOT)
     wheels = sorted(wdir.glob("*.whl"))
-    assert len(wheels) == 1
-    assert wheels[0].name.startswith("ditto-")
+    assert (len(wheels), wheels[0].name.startswith("ditto-")) == (1, True)
     with zipfile.ZipFile(wheels[0]) as zf:
         names = set(zf.namelist())
     p_s = (
@@ -706,18 +638,16 @@ def test_single_package_wheel_dockerfile_compose_codeowners_and_renovate(
     j2 = {
         p.relative_to(ROOT / "apps/backend/src").as_posix() for p in tdir.glob("*.j2")
     }
-    assert len(j2) >= 10
-    assert j2 <= names
+    assert (len(j2) >= 10, j2 <= names) == (True, True)
 
     for cp in sorted((ROOT / "deploy").rglob("docker-compose.yml")):
         raw = cp.read_text("utf-8")
         assert "/bin/sh" not in raw
-        for ln in raw.splitlines():
-            s = ln.strip()
-            if s.startswith("image:") and not s.removeprefix(
-                "image:"
-            ).strip().startswith("${DITTO_IMAGE:"):
-                assert re.search(r"@sha256:[0-9a-f]{64}$", s)
+        for ln in (
+            x.strip() for x in raw.splitlines() if x.strip().startswith("image:")
+        ):
+            if not ln.removeprefix("image:").strip().startswith("${DITTO_IMAGE:"):
+                assert re.search(r"@sha256:[0-9a-f]{64}$", ln)
 
     assert "@Chevy7" in (ROOT / ".github/CODEOWNERS").read_text("utf-8")
     assert not (ROOT / ".github/dependabot.yml").exists()
@@ -727,13 +657,14 @@ def test_single_package_wheel_dockerfile_compose_codeowners_and_renovate(
         m for m in ren["customManagers"] if m.get("datasourceTemplate") == "docker"
     )
     matched: set[str] = set()
+    rel_ps = (
+        ".github/workflows/security.yml",
+        ".github/workflows/security-quick.yml",
+        "tooling/release/artifact_gate.py",
+    )
     for pat in mgr["matchStrings"]:
         rx = re.compile(re.sub(r"\(\?<([A-Za-z_]\w*)>", r"(?P<\1>", pat))
-        for rel_p in (
-            ".github/workflows/security.yml",
-            ".github/workflows/security-quick.yml",
-            "tooling/release/artifact_gate.py",
-        ):
+        for rel_p in rel_ps:
             for m in rx.finditer((ROOT / rel_p).read_text("utf-8")):
                 assert re.fullmatch(r"sha256:[0-9a-f]{64}", m.group("currentDigest"))
                 matched.add(m.group("depName"))
@@ -748,9 +679,12 @@ def test_mise_launchd_and_release_docker_build_args() -> None:
     pyp = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
     mise = tomllib.loads((ROOT / "mise.toml").read_text("utf-8"))["tools"]
     pkg = json.loads((ROOT / "package.json").read_text("utf-8"))
-    assert mise["python"] == (ROOT / ".python-version").read_text("utf-8").strip()
-    assert mise["node"] == (ROOT / ".node-version").read_text("utf-8").strip()
-    assert mise["task"] == (ROOT / ".task-version").read_text("utf-8").strip()
+    for k, f in (
+        ("python", ".python-version"),
+        ("node", ".node-version"),
+        ("task", ".task-version"),
+    ):
+        assert mise[k] == (ROOT / f).read_text("utf-8").strip()
     assert mise["pnpm"] == str(pkg["packageManager"]).removeprefix("pnpm@")
     assert uv_requirement_satisfied(mise["uv"], pyp["tool"]["uv"]["required-version"])
     pl = plistlib.loads(
@@ -761,15 +695,8 @@ def test_mise_launchd_and_release_docker_build_args() -> None:
         True,
         True,
     )
-    assert pl["ProgramArguments"][1:8] == [
-        "serve",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "8000",
-        "--workers",
-        "1",
-    ]
+    args_exp = ["serve", "--host", "127.0.0.1", "--port", "8000", "--workers", "1"]
+    assert pl["ProgramArguments"][1:8] == args_exp
     rc = artifact_gate.ReleaseCoordinates("1.2.3", "a" * 40, "v1", "b" * 64)
     bargs = artifact_gate._docker_build_arguments(
         "docker",

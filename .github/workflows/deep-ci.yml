@@ -248,16 +248,17 @@ jobs:
       - name: Build once, scan, attest subject and smoke
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_NAME: ${{ github.ref }}
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "push" ] && [ "$GITHUB_REF_NAME" = "refs/heads/main" ]; then
+            uv run --no-sync python -m tooling.release.artifact_gate \
+              --platform linux/amd64 \
+              --buildx-cache-scope ditto-ci
+          else
             uv run --no-sync python -m tooling.release.artifact_gate \
               --platform linux/amd64 \
               --buildx-cache-scope ditto-ci \
               --buildx-cache-read-only
-          else
-            uv run --no-sync python -m tooling.release.artifact_gate \
-              --platform linux/amd64 \
-              --buildx-cache-scope ditto-ci
           fi
       - name: Upload artifact evidence
         if: ${{ always() }}

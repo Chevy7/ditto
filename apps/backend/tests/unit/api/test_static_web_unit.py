@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from ditto_apps.api.cors import configure_cors, configure_origin_guard
-from ditto_apps.api.static_web import configure_static_web
+from ditto_apps.api.static_web import StaticWebMiddleware, configure_static_web
 from ditto_apps.config.runtime import (
     RuntimeConfigurationError,
     resolve_web_dist_dir,
@@ -174,3 +174,50 @@ def test_same_origin_loopback_mutation_allowed_while_cross_origin_denied(
     )
     assert evil_origin.status_code == 403
     assert evil_origin.json()["error"] == "CORS_ORIGIN_DENIED"
+
+    uppercase_host = client.post(
+        "/api/v1/echo",
+        headers={"Host": "LOCALHOST:18080", "Origin": "http://localhost:18080"},
+    )
+    assert uppercase_host.status_code == 200
+    assert uppercase_host.json() == {"ok": True}
+
+    for bad_host, bad_origin in (
+        ("[bad", "http://[bad"),
+        ("evil.com@127.0.0.1:18080", "http://evil.com@127.0.0.1:18080"),
+        ("127.0.0.1:18080/foo", "http://127.0.0.1:18080/foo"),
+        ("localhost:abc", "http://localhost:abc"),
+        ("127.0.0.1:", "http://127.0.0.1:"),
+    ):
+        denied = client.post(
+            "/api/v1/echo",
+            headers={"Host": bad_host, "Origin": bad_origin},
+        )
+        assert denied.status_code == 403, (bad_host, bad_origin, denied.status_code)
+        assert denied.json()["error"] == "CORS_ORIGIN_DENIED"
+
+
+def test_static_web_does_not_double_decode_or_leak_disk_runtime_config(
+    tmp_path: Path,
+) -> None:
+    dist = _make_web_dist(tmp_path)
+    (dist / "foo%20bar.txt").write_text("literal-percent", encoding="utf-8")
+    app = _make_hosted_app(dist)
+    client = TestClient(app, base_url="http://127.0.0.1:18080")
+
+    double_slash = client.get("http://127.0.0.1:18080//ditto-runtime-config.json")
+    assert double_slash.status_code == 404
+    assert "127.0.0.1:8000" not in double_slash.text
+
+    # Test raw ASGI scope paths directly (matching real Granian single-decode semantics)
+    middleware = StaticWebMiddleware(app, web_dist_dir=dist)
+    for raw_asgi_path in (
+        "//ditto-runtime-config.json",
+        "/%64itto-runtime-config.json",
+    ):
+        resp = middleware._resolve_response(raw_asgi_path)
+        assert resp.status_code == 404, raw_asgi_path
+
+    literal = middleware._resolve_response("/foo%20bar.txt")
+    assert literal.status_code == 200
+    assert Path(str(getattr(literal, "path", ""))).name == "foo%20bar.txt"

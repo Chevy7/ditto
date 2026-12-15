@@ -9,7 +9,7 @@ Ditto 将 CI、安全、分片时长维护与发布证据分成职责明确的�
   - `platform-smoke`（仅 `macos-15`；仅在 `main` push、周度 schedule 或 `workflow_dispatch` 运行，普通 PR 不重复烧 10× 计费的 macOS runner；按月槽缓存 `libomp`、按 Playwright 版本钉死浏览器缓存并在命中时跳过下载，仅执行平台敏感子集：`task platform-native-test` + `task platform-backend-unit` + `task platform-api-smoke` + macOS Playwright WebKit 烟测 `--project webkit --lane today-markets-v2 --workers 1`，不再重复跑 Linux 已覆盖的 `check-web`/`check-backend`；Windows 一路已于 2026-12-10 移除）；
   - 共享 `deep-web-build`（单次构建 `apps/web/dist` 供 `system-e2e` 与 `container-smoke` 复用）；
   - `system-e2e`（精炼后的 11 条全栈 Playwright 旅程，`<2 分钟`，100% 覆盖 16 权威路由与 Dark/Light `@axe-core/playwright`；当 `needs-backend-capacity == 'true'` 时在同一 job 内顺带运行 `@pytest.mark.capacity` 慢测试，退役独立 `backend-capacity` job）；
-  - `container-smoke`（`workspace: python`，消费 `deep-web-build` 工件并复用 `ditto-ci` BuildKit GHA 缓存，PR 走 `--buildx-cache-read-only` 只读缓存、`main` push/schedule/dispatch 写回缓存；经 `deploy/docker/Dockerfile` 离线构建单包 `ditto` wheel 与内嵌静态 Web 的 distroless 镜像，完成非 root Trivy `:ro` 扫描/SBOM/`/readyz` + 静态 Web `/` `/today` `/ditto-runtime-config.json` 烟测）；
+  - `container-smoke`（`workspace: python`，消费 `deep-web-build` 工件并复用 `ditto-ci` BuildKit GHA 缓存，仅 `main` push 写回缓存、PR/定时/非主干 dispatch 一律走 `--buildx-cache-read-only` 只读缓存；经 `deploy/docker/Dockerfile` 离线构建单包 `ditto` wheel 与内嵌静态 Web 的 distroless 镜像，完成非 root Trivy 隔离 `:ro` 扫描/SBOM/`/readyz` + 静态 Web `/` `/today` `/ditto-runtime-config.json` 烟测）；
   - `security-full`（调用 `security.yml` 执行 CodeQL）。
   - 周度 schedule（周一 01:11 UTC）强制全量，深度层不会被路径选择永久跳过。
 
@@ -63,10 +63,10 @@ uv run --no-sync python -m tooling.agent_harness.impact_scope report \
 ## Release artifacts
 
 `release.yml` 在 `vX.Y.Z` tag 或显式手动版本上构建并验证双端同构最小发布集：
-1. 发布前置门校验三清单版本一致（`pyproject.toml` / `package.json` / `apps/web/package.json`），且要求发布 SHA 位于 `main`、精确 SHA 已有成功的 `ci.yml` 与 `deep-ci.yml` 运行，且仓库无活跃的 `DEEP_LAYER_MERGE_FREEZE`（仅 HTTP 404 放行）。
-2. `build-artifacts` 委托单源 CLI `python -m tooling.release.artifact_gate` 复用 `ditto-ci` BuildKit 缓存构建与核验内嵌静态 Web 的单镜像（Debian 13 distroless 基座、离线单包 `ditto` wheel、真实启动并通过 `/readyz` + 四字段身份回读 + 静态 Web `/` `/today` `/ditto-runtime-config.json` 烟测）、Web 静态制品 tar、Backend 与 Web 各一份 SPDX SBOM、非 root Trivy HIGH/CRITICAL `:ro` 扫描、`SHA256SUMS` 与 GitHub 原生 artifact attestation。
-3. `publish-image` 在 `vX.Y.Z` tag 或显式 `publish_ghcr=true` 时经 Buildx + QEMU 推送双架构多清单镜像（`linux/amd64` + `linux/arm64`）至 `ghcr.io/chevy7/ditto`（tag 含精确版本、major.minor 与 `sha-<short>`），并对推送的 OCI index digest 签发 GitHub 原生 build provenance attestation。
-4. `publish` job 零 checkout，对全部 5 项文件制品逐一执行 `gh attestation verify` 后使用 `--generate-notes` 自动汇总 PR 变更并发布 GitHub Release（同时附上 GHCR 双架构拉取指引与 digest）。
+1. `build` 前置门调用权威函数 `assert_manifest_version_parity` 校验三清单版本一致（`pyproject.toml` / `package.json` / `apps/web/package.json`），要求发布 SHA 位于 `main`、精确 SHA 已有成功的 `ci.yml` 与 `deep-ci.yml` 运行，且仓库无活跃的 `DEEP_LAYER_MERGE_FREEZE`（仅 HTTP 404 放行）；同时分别计算 `linux/amd64` 与 `linux/arm64` 的 `environment_identity` 锁哈希。
+2. `build` 委托单源 CLI `python -m tooling.release.artifact_gate`（`--platform linux/amd64`，复用 `ditto-ci` BuildKit 缓存）构建与核验内嵌静态 Web 的单镜像（Debian 13 distroless 基座、离线单包 `ditto` wheel、真实启动并通过 `/readyz` + 四字段身份回读 + 静态 Web `/` `/today` `/ditto-runtime-config.json` 烟测）、Web 静态制品 tar、Backend 与 Web 各一份 SPDX SBOM、非 root Trivy 隔离 `:ro` HIGH/CRITICAL 扫描与 `SHA256SUMS`。
+3. `publish-image` 在安装 Buildx + QEMU 后先经 `artifact_gate --platform linux/arm64` 对 `linux/arm64` 镜像同样完成 Trivy/SBOM/烟测核验，随后在 `vX.Y.Z` tag push 时分别按各自架构的 `DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH` 与独立缓存域（`ditto-ci` / `ditto-ci-arm64`）按 digest 推送 `linux/amd64` 与 `linux/arm64`，经 `docker buildx imagetools create` 合并为双架构 OCI Index（tag 为 `vX.Y.Z` 与 `sha-<short>`）推至 `ghcr.io/chevy7/ditto`，并对 OCI Index digest 签发与校验 GitHub 原生 build provenance attestation。
+4. `publish` job 零 checkout，对全部 5 项文件制品逐一执行 `gh attestation verify` 后使用 `--generate-notes` 自动汇总 PR 变更并发布 GitHub Release（附上 GHCR 双架构拉取指引与 digest）。
 
 ## Repository settings required outside Git
 

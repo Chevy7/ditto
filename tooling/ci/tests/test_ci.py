@@ -62,8 +62,13 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
         ".agents/skills/ditto-pit-safety/SKILL.md",
         ".agents/skills/registry.toml",
     ):
-        assert required_jobs([p, "docs/guide.md"]) == alw | {"skill-validation"}
-        assert deep_jobs([p, "docs/guide.md"]) == set()
+        assert (
+            required_jobs([p, "docs/guide.md"]),
+            deep_jobs([p, "docs/guide.md"]),
+        ) == (
+            alw | {"skill-validation"},
+            set(),
+        )
     assert required_jobs(["packages/data/AGENTS.md"]) == alw
     assert "backend-tests" in required_jobs(["packages/risk/src/ditto_risk/rules.py"])
     assert "system-e2e" in deep_jobs(["contracts/openapi/v1.json"])
@@ -74,22 +79,22 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
     assert "backend-shards" not in web_f
     assert {"system-e2e", "security-full"} <= deep_jobs(wp)
 
-    be_p = ["packages/platform/src/ditto_platform/foundation/logging.py"]
-    be_f, be_d = required_jobs(be_p), deep_jobs(be_p)
-    assert {"backend-shards", "backend-tests", "marker-dump", "api-contract"} <= be_f
-    assert not ({"web-build", "web-quality", "skill-validation"} & be_f)
-    assert be_d == {"system-e2e", "security-full"}
-    assert not (be_d & FAST_JOBS)
-    assert not (be_f & DEEP_JOBS)
+    # Pure backend & backend high-risk changes skip unconsumed web/skill/macOS jobs
+    for paths in (
+        ["packages/platform/src/ditto_platform/foundation/logging.py"],
+        ["packages/risk/src/ditto_risk/rules.py", "docs/guide.md"],
+    ):
+        f_jobs, d_jobs = required_jobs(paths), deep_jobs(paths)
+        assert {
+            "backend-shards",
+            "backend-tests",
+            "marker-dump",
+            "api-contract",
+        } <= f_jobs
+        assert not ({"web-build", "web-quality", "skill-validation"} & f_jobs)
+        assert d_jobs == {"system-e2e", "security-full"}
+        assert (bool(d_jobs & FAST_JOBS), bool(f_jobs & DEEP_JOBS)) == (False, False)
 
-    # Pure backend high-risk changes skip unconsumed web/skill/macOS jobs
-    hr_be = ["packages/risk/src/ditto_risk/rules.py", "docs/guide.md"]
-    hr_f, hr_d = required_jobs(hr_be), deep_jobs(hr_be)
-    assert {"backend-shards", "backend-tests", "marker-dump", "api-contract"} <= hr_f
-    assert not ({"web-build", "web-quality", "skill-validation"} & hr_f)
-    assert hr_d == {"system-e2e", "security-full"}
-
-    # Fullstack / root changes run full PR deep set WITHOUT macOS platform-smoke
     pr_deep_full = DEEP_JOBS - {"platform-smoke"}
     full_s = (
         "apps/web/package.json apps/web/vite.config.ts uv.lock tach.toml "
@@ -105,7 +110,10 @@ def test_two_tier_scope_selection_and_red_lines() -> None:
     assert (
         required_jobs(["docs/guide.md"], full=True),
         deep_jobs(["docs/guide.md"], full=True),
-    ) == (FAST_JOBS, pr_deep_full)
+    ) == (
+        FAST_JOBS,
+        pr_deep_full,
+    )
     assert deep_jobs(["docs/guide.md"], full=True, event="schedule") == DEEP_JOBS
 
 
@@ -202,22 +210,20 @@ def test_push_evidence_fallback_matrix(
     exp_deep: set[str] | frozenset[str],
     exp_web: str,
 ) -> None:
-    res = _ci_select(
-        ROOT,
-        {
-            "GITHUB_EVENT_NAME": "push",
-            "CHECK_BASE_SHA": "0" * 40,
-            "GITHUB_SHA": "0" * 40,
-            "MAIN_EVIDENCE": main_ev,
-            "DEEP_EVIDENCE": deep_ev,
-        },
-        tmp_path / "out.txt",
-    )
-    assert (
+    env = {
+        "GITHUB_EVENT_NAME": "push",
+        "CHECK_BASE_SHA": "0" * 40,
+        "GITHUB_SHA": "0" * 40,
+        "MAIN_EVIDENCE": main_ev,
+        "DEEP_EVIDENCE": deep_ev,
+    }
+    res = _ci_select(ROOT, env, tmp_path / "out.txt")
+    got = (
         set(json.loads(res["required"])),
         set(json.loads(res["deep"])),
         res["needs_deep_web_build"],
-    ) == (set(exp_fast), set(exp_deep), exp_web)
+    )
+    assert got == (set(exp_fast), set(exp_deep), exp_web)
 
 
 def test_ci_gate_deep_gate_and_concurrency_invariants() -> None:

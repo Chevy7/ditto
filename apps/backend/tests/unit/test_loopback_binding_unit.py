@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
+import re
 import tomllib
 from pathlib import Path
 
 import ditto_apps.main as app_main
+import pytest
 import yaml
+from ditto_apps.api.app_metadata import BuildMetadata
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
@@ -110,3 +114,34 @@ def test_runtime_dependencies_replace_prefect_and_lupa_with_apscheduler() -> Non
 
     assert any(d.lower().startswith("apscheduler>=3.11") for d in deps)
     assert not any(d.lower().startswith(("prefect", "lupa")) for d in deps)
+
+
+def test_dockerfile_default_dev_build_args_boot_while_production_fails_closed() -> None:
+    """Default local Dockerfile ARGs must boot in dev mode without cohort overrides."""
+    dockerfile = (PROJECT_ROOT / "deploy" / "docker" / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    args: dict[str, str] = {}
+    for line in dockerfile.splitlines():
+        if m := re.match(r"^ARG\s+([A-Z0-9_]+)=(.*)$", line.strip()):
+            args[m.group(1)] = m.group(2)
+
+    assert args["ENVIRONMENT"] == "development"
+    assert args["DITTO_API_CONTRACT_SHA256"] == ""
+
+    contract_sha = hashlib.sha256(
+        (PROJECT_ROOT / "contracts" / "openapi" / "v1.json").read_bytes()
+    ).hexdigest()
+    dev_meta = BuildMetadata.from_environment(
+        args,
+        generated_contract_sha256=contract_sha,
+        production=False,
+    )
+    assert dev_meta.api_contract_sha256 == contract_sha
+
+    with pytest.raises(ValueError, match="production requires explicit valid cohort"):
+        BuildMetadata.from_environment(
+            args,
+            generated_contract_sha256=contract_sha,
+            production=True,
+        )

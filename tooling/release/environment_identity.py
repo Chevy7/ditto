@@ -12,7 +12,6 @@ from pathlib import Path
 # 锁文件、解释器版本与制品所在的容器基础镜像：环境身份只由这三样决定。
 IDENTITY_INPUTS = ("uv.lock", ".python-version", "deploy/docker/Dockerfile")
 _CONTAINER_PLATFORM = "linux/amd64"
-MULTIARCH_CONTAINER_PLATFORMS = "linux/amd64,linux/arm64"
 
 
 def native_container_platform() -> str:
@@ -50,7 +49,7 @@ if __name__ == "__main__":
         case ["--host"]:
             chosen = host_platform()
         case ["--platform", spec] if spec:
-            chosen = native_container_platform() if spec == "native" else spec
+            chosen = spec
         case _:
             sys.exit("usage: environment_identity [--host | --platform <spec>]")
     sys.stdout.write(environment_identity(Path.cwd(), platform=chosen) + "\n")

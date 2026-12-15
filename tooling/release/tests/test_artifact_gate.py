@@ -145,48 +145,52 @@ def test_trivyignore_expiry_and_scanner_build_args(
     assert syft[syft.index("--network") + 1] == "none"
     assert syft[syft.index("--user") + 1] == "501:20"
     be = ag._trivy_backend_arguments(tmp_path / "out", tmp_path)
-    assert "--ignore-unfixed" in be
-    assert be[be.index("--user") + 1] == "501:20"
+    assert ("--ignore-unfixed" in be, be[be.index("--user") + 1]) == (True, "501:20")
     assert f"{tmp_path / 'out' / 'ditto-image.tar'}:/input/ditto-image.tar:ro" in be
+    assert f"{tmp_path / 'out'}:/reports" not in be
+    assert f"{tmp_path / 'out' / '.trivy-reports'}:/reports" in be
     assert be[be.index("--input") + 1] == "/input/ditto-image.tar"
     web = ag._trivy_web_sbom_arguments(tmp_path / "out", tmp_path)
-    assert web[web.index("--user") + 1] == "501:20"
+    assert (web[web.index("--user") + 1], f"{tmp_path / 'out'}:/reports" in web) == (
+        "501:20",
+        False,
+    )
     assert ("--list-all-pkgs" in web, web[-1]) == (True, "/input/ditto-web.spdx.json")
 
-    def _ba(
-        tag: str,
-        scope: str | None,
-        *,
-        platform: str = "linux/amd64",
-        cache_ro: bool = False,
-    ) -> list[str]:
-        cache = ag.BuildxCache(scope, read_only=cache_ro) if scope is not None else None
+    def _ba(tag: str, sc: str | None, plat: str = "linux/amd64", ro: bool = False):
+        c = ag.BuildxCache(sc, read_only=ro) if sc is not None else None
         return ag._docker_build_arguments(
             "docker",
             image_tag=tag,
             image_id_file=Path("/tmp/iid.txt"),
             release=_rel(),
             environment_lock_sha="c" * 64,
-            buildx_cache=cache,
-            platform=platform,
+            buildx_cache=c,
+            platform=plat,
         )
 
-    arm = _ba("ditto-ci:a", None, platform="linux/arm64")
-    assert (arm[:2], arm[arm.index("--platform") + 1]) == (
+    arm = _ba("ditto-ci:a", None, "linux/arm64")
+    assert (
+        arm[:2],
+        arm[arm.index("--platform") + 1],
+        "ENVIRONMENT=production" in arm,
+    ) == (
         ["docker", "build"],
         "linux/arm64",
+        True,
     )
-    assert "ENVIRONMENT=production" in arm
     bx = _ba("ditto-release:" + "a" * 40, "ditto-ci")
-    assert bx[:3] == ["docker", "buildx", "build"]
-    assert bx[bx.index("--cache-from") + 1] == "type=gha,scope=ditto-ci"
-    assert "--cache-to" in bx
-    ro_bx = _ba("ditto-ci:pr", "ditto-ci", cache_ro=True)
+    assert (bx[:3], bx[bx.index("--cache-from") + 1], "--cache-to" in bx) == (
+        ["docker", "buildx", "build"],
+        "type=gha,scope=ditto-ci",
+        True,
+    )
+    ro_bx = _ba("ditto-ci:pr", "ditto-ci", ro=True)
     assert ("--cache-from" in ro_bx, "--cache-to" in ro_bx) == (True, False)
     with pytest.raises(ag.ArtifactGateError, match="cache scope"):
         _ba("t", "bad,scope")
     with pytest.raises(ag.ArtifactGateError, match="platform"):
-        _ba("t", None, platform="windows/amd64")
+        _ba("t", None, "windows/amd64")
 
 
 def test_run_timeout_container_smoke_and_dirty_worktree(
@@ -247,32 +251,37 @@ def test_release_identity_and_dirty_worktree(tmp_path: Path) -> None:
     git, repo = shutil.which("git"), tmp_path / "repo"
     assert git is not None
     repo.mkdir()
-    for a in (
-        ("init", "-q"),
-        ("config", "user.email", "t@e"),
-        ("config", "user.name", "T"),
-    ):
+
+    def _git(*a: str) -> None:
         subprocess.run([git, *a], cwd=repo, check=True)  # noqa: S603
+
+    _git("init", "-q")
+    _git("config", "user.email", "t@e")
+    _git("config", "user.name", "T")
     c = repo / "contracts/openapi/v1.json"
     c.parent.mkdir(parents=True)
-    c.write_text("{}\n", "utf-8")
     (repo / "apps/web").mkdir(parents=True)
-    (repo / "package.json").write_text('{"version":"1.2.3"}\n', "utf-8")
-    (repo / "apps/web/package.json").write_text('{"version":"1.2.3"}\n', "utf-8")
-    (repo / "pyproject.toml").write_text('[project]\nversion = "1.2.3"\n', "utf-8")
-    (repo / ".gitignore").write_text("ignored\n", "utf-8")
-    for a in (("add", "."), ("commit", "-qm", "init")):
-        subprocess.run([git, *a], cwd=repo, check=True)  # noqa: S603
+    for rel_p, txt in (
+        ("contracts/openapi/v1.json", "{}\n"),
+        ("package.json", '{"version":"1.2.3"}\n'),
+        ("apps/web/package.json", '{"version":"1.2.3"}\n'),
+        ("pyproject.toml", '[project]\nversion = "1.2.3"\n'),
+        (".gitignore", "ignored\n"),
+    ):
+        (repo / rel_p).write_text(txt, "utf-8")
+    _git("add", ".")
+    _git("commit", "-qm", "init")
     (repo / "ignored").write_text("ok\n", "utf-8")
     assert ag._release_identity(repo)[0] == "1.2.3"
+    assert ag.assert_manifest_version_parity(repo, expected="1.2.3") == "1.2.3"
     (repo / "pyproject.toml").write_text('[project]\nversion = "9.9.9"\n', "utf-8")
-    for a in (("add", "."), ("commit", "-qm", "drift")):
-        subprocess.run([git, *a], cwd=repo, check=True)  # noqa: S603
+    _git("add", ".")
+    _git("commit", "-qm", "drift")
     with pytest.raises(ag.ArtifactGateError, match="version mismatch"):
         ag._release_identity(repo)
     (repo / "pyproject.toml").write_text('[project]\nversion = "1.2.3"\n', "utf-8")
-    for a in (("add", "."), ("commit", "-qm", "align")):
-        subprocess.run([git, *a], cwd=repo, check=True)  # noqa: S603
+    _git("add", ".")
+    _git("commit", "-qm", "align")
     (repo / "untracked.txt").write_text("u\n", "utf-8")
     with pytest.raises(ag.ArtifactGateError, match="dirty"):
         ag._release_identity(repo)

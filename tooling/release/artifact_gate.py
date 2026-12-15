@@ -171,21 +171,25 @@ def _ephemeral(docker: str, root: Path, tag: str, args: Sequence[str]) -> None:
         _run(cmd, cwd=root, timeout=_T_SCAN)
 
 
+def _host_user_args() -> list[str]:
+    return ["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
+
+
 def _syft_sandbox_arguments() -> list[str]:
     base = _tok(
         "--network none --tmpfs /scratch:rw,nosuid,nodev,mode=1777"
         " --env TMPDIR=/scratch --env HOME=/scratch"
         " --env XDG_CACHE_HOME=/scratch/.cache --env SYFT_CHECK_FOR_APP_UPDATE=false"
     )
-    ids = ["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
-    return [*base, *ids]
+    return [*base, *_host_user_args()]
 
 
 def _trivy_args(
-    out: Path, ws: Path, sub: str, rep: str, src: Path, ctr: str, *tgt: str
+    out: Path, ws: Path, sub: str, report: str, mount: str, *target: str
 ) -> list[str]:
-    cache = ws / ".cache/trivy"
+    cache, rdir = ws / ".cache/trivy", out / ".trivy-reports"
     cache.mkdir(parents=True, exist_ok=True)
+    rdir.mkdir(parents=True, exist_ok=True)
     fl = _tok(
         "--format json --exit-code 1 --severity HIGH,CRITICAL"
         " --ignore-unfixed --ignorefile /input/.trivyignore"
@@ -194,37 +198,40 @@ def _trivy_args(
         "--tmpfs /tmp:rw,nosuid,nodev,mode=1777"
         " --env HOME=/tmp --env TRIVY_CACHE_DIR=/trivy-cache"
     )
-    ids = ["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
     vols = (
         f"{cache}:/trivy-cache",
-        f"{src}:{ctr}:ro",
+        f"{mount}:ro",
         f"{ws / '.trivyignore'}:/input/.trivyignore:ro",
-        f"{out}:/reports",
+        f"{rdir}:/reports",
     )
     v = [x for m in vols for x in ("--volume", m)]
-    return [*sb, *ids, *v, _TRIVY, sub, *fl, "--output", f"/reports/{rep}", *tgt]
+    out_f = ("--output", f"/reports/{report}")
+    return [*sb, *_host_user_args(), *v, _TRIVY, sub, *fl, *out_f, *target]
 
 
 def _trivy_backend_arguments(output: Path, workspace: Path) -> list[str]:
     t = "/input/ditto-image.tar"
-    s = output / "ditto-image.tar"
+    m = f"{output / 'ditto-image.tar'}:{t}"
     return _trivy_args(
-        output, workspace, "image", "trivy-backend.json", s, t, "--input", t
+        output, workspace, "image", "trivy-backend.json", m, "--input", t
     )
 
 
 def _trivy_web_sbom_arguments(output: Path, workspace: Path) -> list[str]:
-    s = output / "ditto-web.spdx.json"
+    m = f"{output / 'ditto-web.spdx.json'}:{_WEB_SBOM}"
     return _trivy_args(
-        output,
-        workspace,
-        "sbom",
-        "trivy-web.json",
-        s,
-        _WEB_SBOM,
-        "--list-all-pkgs",
-        _WEB_SBOM,
+        output, workspace, "sbom", "trivy-web.json", m, "--list-all-pkgs", _WEB_SBOM
     )
+
+
+def _run_trivy(
+    docker: str, ws: Path, out: Path, tag: str, args: list[str], report: str
+) -> None:
+    _ephemeral(docker, ws, tag, args)
+    rdir = out / ".trivy-reports"
+    if (staged := rdir / report).is_file():
+        staged.replace(out / report)
+    shutil.rmtree(rdir, ignore_errors=True)
 
 
 def _json_obj(payload: bytes, label: str) -> dict[str, object]:
@@ -332,10 +339,8 @@ def _docker_build_arguments(
     ]
 
 
-def _release_identity(root: Path) -> tuple[str, str, str]:
-    git = _exe("git")
-    st_cmd = [git, "status", "--porcelain=v1", "--untracked-files=all"]
-    _need(not _run(st_cmd, cwd=root, timeout=_T_PROBE, capture=True), "tree is dirty")
+def assert_manifest_version_parity(root: Path, *, expected: str | None = None) -> str:
+    """Verify pyproject.toml, package.json, and apps/web/package.json match."""
     vs = [
         _json_obj((root / f).read_bytes(), f).get("version")
         for f in ("package.json", "apps/web/package.json")
@@ -349,6 +354,17 @@ def _release_identity(root: Path) -> tuple[str, str, str]:
         raise ArtifactGateError("manifests require non-empty string versions")
     _need(len(set(vs)) == 1, f"manifest version mismatch: {vs}")
     ver = str(vs[0])
+    if expected is not None:
+        ok_v = bool(expected.strip()) and ver == expected
+        _need(ok_v, f"expected version {expected!r} != {ver!r}")
+    return ver
+
+
+def _release_identity(root: Path) -> tuple[str, str, str]:
+    git = _exe("git")
+    st_cmd = [git, "status", "--porcelain=v1", "--untracked-files=all"]
+    _need(not _run(st_cmd, cwd=root, timeout=_T_PROBE, capture=True), "tree is dirty")
+    ver = assert_manifest_version_parity(root)
     sha = _run([git, "rev-parse", "HEAD"], cwd=root, timeout=_T_PROBE, capture=True)
     ok = len(sha) == _GIT_SHA_LEN and set(sha) <= set("0123456789abcdef")
     _need(ok, "Git HEAD is not a full lowercase SHA-1")
@@ -566,7 +582,14 @@ def _generate_and_scan_sboms(
     _bind_and_verify_web_sbom(
         out / "ditto-web.spdx.json", web_tar=web_tar, package_manifest=pkg
     )
-    _ephemeral(docker, ws, "trivy-web", _trivy_web_sbom_arguments(out, ws))
+    _run_trivy(
+        docker,
+        ws,
+        out,
+        "trivy-web",
+        _trivy_web_sbom_arguments(out, ws),
+        "trivy-web.json",
+    )
     _verify_web_trivy_report(out / "trivy-web.json", package_manifest=pkg)
 
 
@@ -628,7 +651,14 @@ def run_artifact_gate(
     _verify_web_artifact_metadata(web_tar, release=rel)
     _generate_and_scan_sboms(docker, ws, out, config_digest=cfg, web_tar=web_tar)
     _smoke_container(docker, ws, image, release=rel)
-    _ephemeral(docker, ws, "trivy-backend", _trivy_backend_arguments(out, ws))
+    _run_trivy(
+        docker,
+        ws,
+        out,
+        "trivy-backend",
+        _trivy_backend_arguments(out, ws),
+        "trivy-backend.json",
+    )
     _verify_scanner_subject(out / "trivy-backend.json", image=cfg, scanner="trivy")
     ev = [
         image_tar,

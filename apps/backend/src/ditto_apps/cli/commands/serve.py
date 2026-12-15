@@ -24,10 +24,9 @@ def serve(
         typer.Option("--port", help="监听端口"),
     ] = 8000,
     web_dist: Annotated[
-        Path | None,
+        str | None,
         typer.Option(
             "--web-dist",
-            envvar="DITTO_WEB_DIST_DIR",
             help="可选静态 Web 构建产物目录 (含 index.html); 设置后同进程托管前端",
         ),
     ] = None,
@@ -46,7 +45,14 @@ def serve(
         raise typer.Exit(code=2)
 
     if web_dist is not None:
-        resolved_str = str(web_dist.expanduser().resolve())
+        raw = web_dist.strip()
+        if not raw:
+            typer.echo(
+                "Invalid --web-dist directory: value must not be blank.",
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        resolved_str = str(Path(raw).expanduser().resolve())
         try:
             validated = resolve_web_dist_dir({"DITTO_WEB_DIST_DIR": resolved_str})
         except RuntimeConfigurationError as exc:
@@ -54,6 +60,12 @@ def serve(
             raise typer.Exit(code=2) from exc
         if validated is not None:
             os.environ["DITTO_WEB_DIST_DIR"] = str(validated)
+    else:
+        try:
+            resolve_web_dist_dir(os.environ)
+        except RuntimeConfigurationError as exc:
+            typer.echo(f"Invalid DITTO_WEB_DIST_DIR: {exc}", err=True)
+            raise typer.Exit(code=2) from exc
 
     preload_runtime_secrets()
     granian.Granian(
