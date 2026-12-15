@@ -14,6 +14,12 @@ IDENTITY_INPUTS = ("uv.lock", ".python-version", "deploy/docker/Dockerfile")
 _CONTAINER_PLATFORM = "linux/amd64"
 
 
+def native_container_platform() -> str:
+    """Return the native Linux OCI container platform for the current CPU."""
+    arch = platform.machine().lower()
+    return "linux/arm64" if arch in {"arm64", "aarch64"} else "linux/amd64"
+
+
 def environment_identity(root: Path, *, platform: str = _CONTAINER_PLATFORM) -> str:
     """Hash the exact lock and immutable container bases used by the artifact gate."""
     inputs = {
@@ -37,8 +43,13 @@ def identity_from_hashes(inputs: Mapping[str, str], *, platform: str) -> str:
 
 
 if __name__ == "__main__":
-    arguments = sys.argv[1:]
-    if arguments not in ([], ["--host"]):
-        sys.exit("usage: python -m tooling.release.environment_identity [--host]")
-    chosen = host_platform() if arguments else _CONTAINER_PLATFORM
+    match sys.argv[1:]:
+        case []:
+            chosen = _CONTAINER_PLATFORM
+        case ["--host"]:
+            chosen = host_platform()
+        case ["--platform", spec] if spec:
+            chosen = spec
+        case _:
+            sys.exit("usage: environment_identity [--host | --platform <spec>]")
     sys.stdout.write(environment_identity(Path.cwd(), platform=chosen) + "\n")

@@ -5,10 +5,12 @@ from __future__ import annotations
 import typer
 from ditto_platform.foundation import logger
 
+from ditto_apps.api.app_metadata import APP_VERSION
 from ditto_apps.cli.commands.data import app as data_app
 from ditto_apps.cli.commands.init import app as init_app
 from ditto_apps.cli.commands.ops import app as ops_app
 from ditto_apps.cli.commands.query import app as query_app
+from ditto_apps.cli.commands.serve import serve as serve_command
 from ditto_apps.cli.commands.strategy import app as strategy_app
 
 app = typer.Typer(
@@ -24,6 +26,7 @@ app.add_typer(data_app, name="data")
 app.add_typer(query_app, name="query")
 app.add_typer(strategy_app, name="strategy")
 app.add_typer(ops_app, name="ops")
+app.command("serve")(serve_command)
 
 
 @app.callback()
@@ -44,7 +47,7 @@ def main(
 @app.command()
 def version() -> None:
     """显示版本信息."""
-    typer.echo("ditto-cli v0.1.0")
+    typer.echo(f"ditto-cli v{APP_VERSION}")
 
 
 if __name__ == "__main__":

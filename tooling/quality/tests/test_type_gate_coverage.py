@@ -93,9 +93,11 @@ def test_ty_prod_tests_strict_rules_and_retired_artifacts() -> None:
         "tooling/quality/shadow",
     ):
         assert not (_REPO / rel).exists(), rel
+    assert "commitizen" not in pyp["tool"]
     uv_cfg = pyp["tool"]["uv"]
     for key in ("environments", "required-environments"):
         ms = uv_cfg[key]
         assert any("linux" in m and "x86_64" in m for m in ms)
+        assert any("linux" in m and "aarch64" in m for m in ms)
         assert any("darwin" in m and "arm64" in m for m in ms)
         assert all("win32" not in m for m in ms)

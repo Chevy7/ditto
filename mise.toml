@@ -1,0 +1,8 @@
+# Declarative toolchain pins aligned with .python-version, pyproject.toml,
+# .task-version, .node-version, and package.json (packageManager).
+[tools]
+python = "3.13.14"
+uv = "0.12.7"
+task = "3.53.1"
+node = "24.20.0"
+pnpm = "10.34.10"

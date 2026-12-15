@@ -139,50 +139,23 @@ class TestInitConfigCommand:
 
 
 @pytest.mark.unit
-class TestInitDQCommand:
-    """测试 init dq 命令。"""
-
-    def test_init_dq_filters_results(self, mocker: MockerFixture, mock_ctx):
-        """测试只显示 DQ 相关结果。"""
-        # Arrange
-        from ditto_platform.foundation import InitScope
-
-        mock_coordinator = mocker.Mock()
-        mock_coordinator.initialize.return_value = {
-            "dq_config": mocker.Mock(
-                success=True, skipped=False, message="DQ配置已初始化"
-            ),
-            "database_schema": mocker.Mock(
-                success=True, skipped=False, message="数据库Schema已初始化"
-            ),
-        }
-        mocker.patch(
-            "ditto_apps.cli.commands.init._make_coordinator",
-            return_value=mock_coordinator,
-        )
-
-        # Act
-        init.dq(mock_ctx, data_root=None, force=False)
-
-        # Assert - 应该只处理 dq 相关结果
-        assert mock_coordinator.initialize.call_count == 1
-        call_args = mock_coordinator.initialize.call_args
-        assert call_args.kwargs["scope"] == InitScope.STARTUP
-
-
-@pytest.mark.unit
 class TestInitDBCommand:
     """测试 init db 命令。"""
 
-    def test_init_db_filters_results(self, mocker: MockerFixture, mock_ctx):
-        """测试只显示数据库相关结果。"""
+    def test_init_db_filters_results(
+        self,
+        mocker: MockerFixture,
+        mock_ctx,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        """测试只显示数据库相关结果（含 metadata_db，不含 data_root）。"""
         # Arrange
         from ditto_platform.foundation import InitScope
 
         mock_coordinator = mocker.Mock()
         mock_coordinator.initialize.return_value = {
-            "dq_config": mocker.Mock(success=True, skipped=False, message="DQ配置"),
-            "database_schema": mocker.Mock(
+            "data_root": mocker.Mock(success=True, skipped=False, message="目录已创建"),
+            "metadata_db": mocker.Mock(
                 success=True, skipped=False, message="数据库Schema已初始化"
             ),
         }
@@ -193,8 +166,30 @@ class TestInitDBCommand:
 
         # Act
         init.db(mock_ctx, data_root=None, force=False)
+        captured = capsys.readouterr().out
 
-        # Assert - 应该只处理 database 相关结果
-        assert mock_coordinator.initialize.call_count == 1
-        call_args = mock_coordinator.initialize.call_args
-        assert call_args.kwargs["scope"] == InitScope.STARTUP
+        # Assert - 观察实际 CLI 输出：包含 metadata_db 且过滤掉 data_root
+        assert "metadata_db" in captured
+        assert "数据库Schema已初始化" in captured
+        assert "data_root" not in captured
+        assert "目录已创建" not in captured
+        assert (
+            mock_coordinator.initialize.call_args.kwargs["scope"] == InitScope.STARTUP
+        )
+
+    def test_init_db_fails_closed_when_no_db_provider_matches(
+        self, mocker: MockerFixture, mock_ctx
+    ) -> None:
+        """若未匹配任何数据库提供者，禁止静默成功。"""
+        mock_coordinator = mocker.Mock()
+        mock_coordinator.initialize.return_value = {
+            "data_root": mocker.Mock(success=True, skipped=False, message="目录已创建"),
+        }
+        mocker.patch(
+            "ditto_apps.cli.commands.init._make_coordinator",
+            return_value=mock_coordinator,
+        )
+
+        with pytest.raises(Exit) as exc_info:
+            init.db(mock_ctx, data_root=None, force=False)
+        assert exc_info.value.exit_code == 1

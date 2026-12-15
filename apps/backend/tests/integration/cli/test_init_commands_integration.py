@@ -46,33 +46,15 @@ def test_init_config_with_force(tmp_path: Path):
     assert result.exit_code == 0
 
 
-def test_init_dq_command(tmp_path: Path):
-    """测试 init dq 命令."""
-    result = runner.invoke(
-        app,
-        ["--data-root", str(tmp_path), "init", "dq"],
-    )
-    # 命令应该成功执行
-    assert result.exit_code == 0
-
-
-def test_init_dq_with_force(tmp_path: Path):
-    """测试 init dq --force 命令."""
-    result = runner.invoke(
-        app,
-        ["--data-root", str(tmp_path), "init", "dq", "--force"],
-    )
-    assert result.exit_code == 0
-
-
 def test_init_db_command(tmp_path: Path):
     """测试 init db 命令."""
     result = runner.invoke(
         app,
         ["--data-root", str(tmp_path), "init", "db"],
     )
-    # 命令应该成功执行
+    # 命令应该成功执行并实际报告 metadata_db
     assert result.exit_code == 0
+    assert "metadata_db" in result.stdout
 
 
 def test_init_db_with_force(tmp_path: Path):

@@ -238,17 +238,6 @@ def run_shard(output: Path, commit: str, index: int, count: int) -> None:
         _wjson(rp, rep)
 
 
-def run_capacity(output: Path, commit: str) -> None:
-    """Run the capacity slow lane serially with coverage evidence."""
-    rep: dict[str, object] = {"commit": commit, "status": "failed"}
-    data, rp = _begin_cov(output, ".coverage.capacity", "capacity.json", rep)
-    j_arg = f"--junitxml={output / 'junit-capacity.xml'}"
-    _run(*_PYTEST_BASE, "-n", "0", *_PYTEST_RUN[1:], "-m", "capacity", j_arg)
-    _need(data.is_file(), "capacity lane produced no coverage")
-    rep.update(status="passed", coverage_sha256=_sha256(data))
-    _wjson(rp, rep)
-
-
 def _glob_paths(pattern: str) -> list[Path]:
     base, rest = [], []
     for part in Path(pattern).parts:
@@ -304,36 +293,20 @@ def refresh_durations(
 
 
 def main() -> int:
-    """Run a shard, capacity slow lane, or combine authenticated coverage."""
+    """Run a shard or combine authenticated shard coverage."""
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode", choices=("run", "combine", "capacity"))
+    p.add_argument("mode", choices=("run", "combine"))
     p.add_argument("--output", type=Path, default=Path("build/test-shards"))
     p.add_argument("--commit", required=True)
     p.add_argument("--count", type=int, default=DEFAULT_SHARD_COUNT)
     p.add_argument("--index", type=int, default=0)
-    p.add_argument("--skip-capacity", action="store_true")
     a = p.parse_args()
     os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
     os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
     if a.mode == "run":
         run_shard(a.output, a.commit, a.index, a.count)
-    elif a.mode == "capacity":
-        run_capacity(a.output, a.commit)
     else:
-        cap: list[Path] = []
-        if not a.skip_capacity:
-            rp, cd = a.output / "capacity.json", a.output / ".coverage.capacity"
-            _need(rp.is_file(), "missing capacity slow-lane evidence")
-            crep = json.loads(rp.read_text("utf-8"))
-            ok = (
-                crep["commit"] == a.commit
-                and crep["status"] == "passed"
-                and cd.is_file()
-                and _sha256(cd) == crep["coverage_sha256"]
-            )
-            _need(ok, "capacity slow-lane evidence is stale or changed")
-            cap = [cd]
-        data = verify_manifests(a.output, a.commit, a.count) + cap
+        data = verify_manifests(a.output, a.commit, a.count)
         _run("-m", "coverage", "combine", "--keep", *map(str, data))
         _run("-m", "coverage", "json", "-o", "coverage.json")
         _run("-m", "coverage", "xml", "-o", "coverage.xml")

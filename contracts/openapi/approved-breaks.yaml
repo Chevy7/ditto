@@ -1,12 +1,2 @@
 schema: ditto.approved-breaks.v1
-breaks:
-  - fingerprint: 9cf82bb61ff9
-    id: response-required-property-removed
-    approved-by: "ADR 0022 / local-184 T3.5 (remove hardcoded features.observability from GET /healthz)"
-    added: "2026-12-15"
-    note: "Replaced hardcoded HealthFeatures.observability with real runtime scheduler and backup booleans"
-  - fingerprint: fc1b55678613
-    id: response-required-property-removed
-    approved-by: "ADR 0022 / local-184 T3.5 (remove hardcoded features.prefect from GET /healthz)"
-    added: "2026-12-15"
-    note: "Prefect 3.x removed per ADR 0022; replaced HealthFeatures.prefect with live APScheduler scheduler boolean"
+breaks: []

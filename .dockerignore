@@ -41,7 +41,8 @@ docs/
 .codex/
 .zcode/
 .github/
-apps/web/
+apps/web/*
+!apps/web/dist/
 artifacts/
 contracts/
 node_modules/

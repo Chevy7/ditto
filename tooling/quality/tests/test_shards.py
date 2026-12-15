@@ -196,7 +196,7 @@ def test_real_shards_and_generated_contract_selection(tmp_path: Path) -> None:
     }
     sh_flags = "-m tooling.quality.test_shards"
     sh_tail = "--count 2 --commit cur --output build/shards"
-    for mode, idx in (("run", 0), ("run", 1), ("capacity", 0), ("combine", 0)):
+    for mode, idx in (("run", 0), ("run", 1), ("combine", 0)):
         c = [
             sys.executable,
             *sh_flags.split(),

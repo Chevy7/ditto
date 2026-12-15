@@ -1,10 +1,8 @@
-"""Duration budget, JUnit parsing, bounded collect, and PR slow-test reporting."""
+"""Shared duration budget, JUnit parsing, and bounded pytest collection helpers."""
 
 from __future__ import annotations
 
-import argparse
 import os
-import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -12,11 +10,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from tooling.quality.required_suite_evidence import EvidenceError, load_marker_dump
-
 UNIT_THRESHOLD, INTEGRATION_THRESHOLD = 0.5, 5.0
-_EXEMPT = frozenset({"slow", "capacity"})
-_GIT = shutil.which("git") or "git"
 _COLLECT_TIMEOUT = 120
 _COLLECT_S = (
     "-m pytest --collect-only -q --import-mode=importlib"
@@ -141,100 +135,3 @@ def all_marked_functions(
         (n[0], function_of(n[1])) for r in raw_marked if (n := normalize_case(r))
     )
     return {k for k, cnt in tot.items() if mk[k] == cnt}
-
-
-def _load_markers(
-    root: Path, markers: Path | None, changed: Sequence[str] = ()
-) -> tuple[set[tuple[str, str]], dict[str, dict[str, set[str]]]]:
-    by_tag: dict[str, dict[str, set[str]]] = {"unit": {}, "integration": {}}
-    if markers is None:
-        raw_all = collect_ids(changed, cwd=root)
-        sets = {
-            "ex": collect_ids(changed, "slow or capacity", cwd=root),
-            "unit": collect_ids(changed, "unit", cwd=root),
-            "integration": collect_ids(changed, "integration", cwd=root),
-        }
-    else:
-        dump = load_marker_dump(markers if markers.is_absolute() else root / markers)
-        raw_all = set(dump)
-        sets = {
-            "ex": {n for n, ms in dump.items() if _EXEMPT & set(ms)},
-            "unit": {n for n, ms in dump.items() if "unit" in ms},
-            "integration": {n for n, ms in dump.items() if "integration" in ms},
-        }
-    for tag, bkt in by_tag.items():
-        for f, fn in all_marked_functions(raw_all, sets[tag]):
-            bkt.setdefault(f, set()).add(fn)
-    return all_marked_functions(raw_all, sets["ex"]), by_tag
-
-
-def _git(root: Path, *args: str) -> str:
-    return subprocess.run(  # noqa: S603 - fixed git command
-        [_GIT, *args], cwd=root, capture_output=True, text=True, check=True
-    ).stdout
-
-
-def _evaluate(root: Path, junit_glob: str, base: str, *, markers: Path | None) -> int:
-    mb = _git(root, "merge-base", base, "HEAD").strip()
-    diff = _git(root, "diff", "--name-only", "--diff-filter=AMCR", f"{mb}..HEAD")
-    changed = {
-        p
-        for p in diff.splitlines()
-        if p.endswith(".py") and "/tests/" in p and (root / p).is_file()
-    }
-    if not changed:
-        print("[slow-test-gate] no changed test files; pass")
-        return 0
-    if not (junits := sorted(root.glob(junit_glob))):
-        print(f"[slow-test-gate] FAIL: no junit XML matches {junit_glob}")
-        return 1
-    durs = parse_junit(junits, root)
-    exempt, bt = _load_markers(root, markers, sorted(changed))
-    bad = []
-    for p in sorted(changed):
-        uf, if_ = bt["unit"].get(p, set()), bt["integration"].get(p, set())
-        for c, sec in sorted(durs.get(p, {}).items()):
-            if (p, function_of(c)) not in exempt and sec > (
-                b := layer_budget(p, c, uf, if_)
-            ):
-                bad.append((sec, b, f"{p}::{c}"))
-    if not bad:
-        print(f"[slow-test-gate] {len(changed)} test file(s) within budget; pass")
-        return 0
-    print(f"[slow-test-gate] {len(bad)} test case(s) exceeded budget:")
-    for sec, b, node in sorted(bad, reverse=True):
-        print(f"  {sec:.2f}s > {b:.1f}s - {node}")
-    return 1
-
-
-def main(argv: list[str] | None = None) -> int:
-    """Report changed-file tests exceeding budgets (``--report`` exits 0)."""
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--junit-glob", required=True)
-    p.add_argument("--base", default="origin/main")
-    p.add_argument("--root", default=".")
-    p.add_argument("--markers", type=Path, default=None)
-    p.add_argument("--report", action="store_true")
-    a = p.parse_args(argv)
-    errs = (
-        SystemExit,
-        EvidenceError,
-        ET.ParseError,
-        OSError,
-        subprocess.SubprocessError,
-    )
-    try:
-        code = _evaluate(Path(a.root), a.junit_glob, a.base, markers=a.markers)
-    except errs as err:
-        if not a.report:
-            raise
-        print(f"[slow-test-report] analysis unavailable: {err!r}")
-        return 0
-    if code != 0 and a.report:
-        print("[slow-test-report] advisory findings only; does not block merge (#340).")
-        return 0
-    return code
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
