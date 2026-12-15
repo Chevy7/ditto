@@ -26,6 +26,9 @@ from ditto_apps.api.routes.portfolio_comparison import (
     get_portfolio_comparison,
     preview_portfolio_scenario,
 )
+from ditto_apps.api.routes.portfolio_comparison import (
+    router as portfolio_comparison_router,
+)
 from ditto_apps.errors import UnprocessableEntityError
 from ditto_apps.models.portfolio_comparison import (
     HistoryComparisonQueryParams,
@@ -33,7 +36,6 @@ from ditto_apps.models.portfolio_comparison import (
     PortfolioComparisonQueryParams,
     PortfolioScenarioBody,
 )
-from ditto_apps.openapi_contract import create_openapi_app
 from ditto_execution.paper.session import PaperSession, PaperSessionStatus
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
@@ -54,6 +56,7 @@ from ditto_portfolio.portfolio_comparison import (
     PortfolioValuationInput,
 )
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from fastapi import FastAPI
 from packages.application.tests.fixtures.valuation_reader_fixture import (
     valuation_service,
 )
@@ -168,8 +171,14 @@ def test_routes_return_comparison_and_read_only_scenario() -> None:
     assert previewed.data.risk.after.stressed_return == -0.19
 
 
+def _portfolio_openapi_schema() -> dict[str, Any]:
+    app = FastAPI()
+    app.include_router(portfolio_comparison_router, prefix="/api/v1")
+    return app.openapi()
+
+
 def test_openapi_registers_stable_portfolio_comparison_operations() -> None:
-    schema = create_openapi_app().openapi()
+    schema = _portfolio_openapi_schema()
     comparison = schema["paths"]["/api/v1/portfolio/comparison"]["get"]
 
     assert comparison["operationId"] == "portfolio_get_comparison"
@@ -837,7 +846,7 @@ def test_history_comparison_query_params_coerce_plain_query_strings() -> None:
 
 
 def test_history_comparison_openapi_declares_the_contract() -> None:
-    schema = create_openapi_app().openapi()
+    schema = _portfolio_openapi_schema()
     schemas = schema["components"]["schemas"]
     assert "HistoryComparisonResponse" in schemas
     properties = schemas["HistoryComparisonResponse"]["properties"]

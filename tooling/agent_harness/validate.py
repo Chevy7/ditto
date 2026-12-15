@@ -8,6 +8,7 @@ import re
 import sys
 import tomllib
 from pathlib import Path
+from urllib.parse import unquote
 
 import yaml
 
@@ -17,6 +18,7 @@ if __package__ in {None, ""} and str(ROOT) not in sys.path:
 
 from tooling.agent_harness.policy import (  # noqa: E402
     forbidden_package_manager_paths,
+    policy_liveness_targets,
     repository_paths,
 )
 
@@ -32,29 +34,21 @@ _CAPS_S = (
 EXPECTED_CAPABILITIES = frozenset(_CAPS_S.split(","))
 HOOK_EVENTS = {"PreToolUse", "PostToolUse", "Stop"}
 _EVENT_ARG = {"PreToolUse": "pre-tool", "PostToolUse": "post-tool", "Stop": "stop"}
-_HOST_MATCHERS = {
-    "codex": {
-        "PreToolUse": {"Bash", "Edit", "Write", "apply_patch"},
-        "PostToolUse": {"Edit", "Write", "apply_patch"},
-        "Stop": set(),
-    },
-    "zcode": {
-        "PreToolUse": {"Bash", "Edit", "Write"},
-        "PostToolUse": {"Edit", "Write"},
-        "Stop": set(),
-    },
+_EVENT_MATCHERS = {
+    "PreToolUse": {"Bash", "Edit", "Write", "apply_patch"},
+    "PostToolUse": {"Edit", "Write", "apply_patch"},
+    "Stop": set(),
 }
+_IH = "tooling/agent_harness/interactive.py"
 _HOST_CMD_BASE = {
-    "codex": (
-        "/usr/bin/env python3 "
-        '"$(git rev-parse --show-toplevel)/tooling/agent_harness/interactive.py"'
-    ),
-    "zcode": (
-        '"${ZCODE_PROJECT_DIR}/.venv/bin/python" '
-        '"${ZCODE_PROJECT_DIR}/tooling/agent_harness/interactive.py"'
-    ),
+    "codex": f'/usr/bin/env python3 "$(git rev-parse --show-toplevel)/{_IH}"',
+    "zcode": f'/usr/bin/env python3 "${{ZCODE_PROJECT_DIR}}/{_IH}"',
 }
 _SKILL_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
+_INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+_MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\)")
+_HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
 
 
 def parse_frontmatter(path: Path) -> dict[str, object]:
@@ -177,9 +171,9 @@ def _validate_host_event(
                 continue
             active = True
             covered.update(
-                tl for tl in _HOST_MATCHERS[host][event] if not m or rx.search(tl)
+                tl for tl in _EVENT_MATCHERS[event] if not m or rx.search(tl)
             )
-    if not active or not _HOST_MATCHERS[host][event] <= covered:
+    if not active or not _EVENT_MATCHERS[event] <= covered:
         errors.append(f"{host} {event} must invoke shared hook for required tools")
 
 
@@ -218,14 +212,8 @@ def _validate_configs(errors: list[str]) -> None:
         _load_json(ROOT / "package.json", errors),
         _load_json(ROOT / "apps/web/package.json", errors),
     )
-    if (
-        rp
-        and wp
-        and (rp.get("version") != wp.get("version") or py_ver != rp.get("version"))
-    ):
-        errors.append(
-            "pyproject.toml, root, and apps/web package.json versions must match"
-        )
+    if rp and wp and len({py_ver, rp.get("version"), wp.get("version")}) > 1:
+        errors.append("pyproject.toml/package.json versions must match")
     if (
         any(ROOT.glob("packages/*/pyproject.toml"))
         or (ROOT / "apps/backend/pyproject.toml").exists()
@@ -235,8 +223,9 @@ def _validate_configs(errors: list[str]) -> None:
 
 def _validate_inputs(errors: list[str]) -> None:
     try:
-        raw = (ROOT / ".knowledge-policy.toml").read_text("utf-8")
-        inputs = tomllib.loads(raw).get("machine_inputs")
+        inputs = tomllib.loads(
+            (ROOT / ".knowledge-policy.toml").read_text("utf-8")
+        ).get("machine_inputs")
     except (FileNotFoundError, tomllib.TOMLDecodeError) as exc:
         errors.append(f"invalid knowledge policy: {exc}")
         return
@@ -287,21 +276,76 @@ def _validate_legacy(errors: list[str]) -> None:
                 pass
 
 
+def _md_heading_slugs(path: Path, cache: dict[Path, set[str]]) -> set[str]:
+    if (hit := cache.get(path)) is not None:
+        return hit
+    slugs, counts, in_fence = set(), {}, False
+    for raw in path.read_text("utf-8").splitlines():
+        if raw.strip().startswith("```"):
+            in_fence = not in_fence
+        elif not in_fence and (m := _HEADING_RE.match(raw)):
+            h = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", m.group(1))
+            base = re.sub(r"[^\w\s-]", "", h.replace("`", "").strip().lower()).replace(
+                " ", "-"
+            )
+            n = counts.get(base, 0)
+            counts[base] = n + 1
+            slugs.add(base if n == 0 else f"{base}-{n}")
+    return cache.setdefault(path, slugs)
+
+
+def _validate_doc_and_policy_refs(errors: list[str]) -> None:
+    root, sc = ROOT.resolve(), {}
+    tops = ("", "apps/backend/", "apps/web/", "contracts/")
+    docs = (
+        *(root / f"{d}AGENTS.md" for d in tops),
+        *sorted((root / "packages").glob("*/AGENTS.md")),
+        *sorted((root / ".agents/skills").rglob("*.md")),
+    )
+    for mf in (p for p in docs if p.is_file()):
+        body = _INLINE_CODE_RE.sub("", _FENCE_RE.sub("", mf.read_text("utf-8")))
+        src = mf.relative_to(root).as_posix()
+        for raw_t in (m.group(1) for m in _MD_LINK_RE.finditer(body)):
+            if raw_t.startswith(("http://", "https://", "mailto:", "tel:")):
+                continue
+            rel, _, anc = raw_t.partition("#")
+            tgt = mf if not rel else (mf.parent / unquote(rel)).resolve()
+            if not tgt.is_relative_to(root) or not tgt.exists():
+                errors.append(f"broken doc link in {src}: {raw_t}")
+            elif (
+                anc
+                and tgt.is_file()
+                and tgt.suffix == ".md"
+                and unquote(anc).lower() not in _md_heading_slugs(tgt, sc)
+            ):
+                errors.append(f"broken doc anchor in {src}: {raw_t}")
+    exact, prefixes = policy_liveness_targets()
+    errors.extend(
+        f"dead policy exact path: {p}" for p in exact if not (root / p).is_file()
+    )
+    errors.extend(
+        f"dead policy prefix: {p}"
+        for p in prefixes
+        if not (root / p).exists() and not any(root.glob(f"{p}*"))
+    )
+
+
 def validate() -> list[str]:
     errors: list[str] = []
     pkgs = ROOT / "packages"
     inst = {p.parent.name for p in pkgs.glob("*/AGENTS.md")}
     dirs = {p.name for p in pkgs.iterdir() if p.is_dir() and (p / "src").is_dir()}
-    for lbl, diff in (
+    checks = (
         ("missing capability instructions", EXPECTED_CAPABILITIES - inst),
         ("unexpected capability instructions", inst - EXPECTED_CAPABILITIES),
         ("unexpected capability packages", dirs - EXPECTED_CAPABILITIES),
-    ):
-        if diff:
-            errors.append(f"{lbl}: {sorted(diff)}")
-    for d in ("apps/backend", "apps/web", "contracts"):
-        if not (ROOT / d / "AGENTS.md").is_file():
-            errors.append(f"missing local instructions: {d}/AGENTS.md")
+    )
+    errors.extend(f"{lbl}: {sorted(d)}" for lbl, d in checks if d)
+    errors.extend(
+        f"missing local instructions: {d}/AGENTS.md"
+        for d in ("apps/backend", "apps/web", "contracts")
+        if not (ROOT / d / "AGENTS.md").is_file()
+    )
     src = ROOT / ".agents/skills"
     found = {p.name for p in src.iterdir() if p.is_dir()} if src.is_dir() else set()
     try:
@@ -313,9 +357,13 @@ def validate() -> list[str]:
         errors.append(f"expected skills {sorted(expected)}, found {sorted(found)}")
     for name in sorted(found):
         _check_skill(src, name, errors)
-    _validate_legacy(errors)
-    _validate_inputs(errors)
-    _validate_configs(errors)
+    for fn in (
+        _validate_legacy,
+        _validate_inputs,
+        _validate_configs,
+        _validate_doc_and_policy_refs,
+    ):
+        fn(errors)
     errors.extend(
         f"forbidden package-manager file: {p}"
         for p in forbidden_package_manager_paths(ROOT)

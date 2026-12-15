@@ -1,0 +1,30 @@
+---
+name: ditto-data-lake-v2
+description: Use for Ditto Data Lake v2 Parquet/SQLite storage, 4-wave daily ingestion, APScheduler 3.11 sleep-wakeup catch-up, tiered DQ quarantine (L0/L1/L2), SQLite PRAGMA user_version migrations, workstation hot backup/restore, or 3-account single event-sourced ledger (Model/Paper/Manual) work. Enforces lake watermarks, ledger conservation, and storage safety guardrails.
+---
+
+# Ditto Data Lake v2 & 3-Account Ledger Invariants
+
+Ditto operates as a single-process (`--workers 1`), local-first workstation built on two-tier Data Lake v2 storage and three SQLite control/ledger databases.
+
+Read [references/lake-and-ledger-invariants.md](references/lake-and-ledger-invariants.md) before changing ingestion waves, DQ quarantine rules, SQLite migrations, backup policies, or account ledger mutations. For temporal visibility and future-sentinel testing, also apply [ditto-pit-safety](../ditto-pit-safety/SKILL.md).
+
+## Data Lake v2 & embedded scheduler rules
+
+- **Two-tier layout**: Immutable Parquet lake (`data/lake/`, 18 dataset families) + SQLite metadata control plane (`state/ditto.sqlite`: instrument master, `trading_calendar`, `lake_generations`, `dataset_watermarks`, `ingestion_runs`, `dq_anomalies`).
+- **4 daily waves + sleep-wakeup catch-up**: Embedded APScheduler 3.11 (`Asia/Shanghai`, zero extra scheduler DB) schedules 4 daily waves (`08:45`, `17:30`, `20:15`, `22:15`), skips non-trading days via `trading_calendar`, and on startup or wakeup clock-drift compares `dataset_watermarks` / `ingestion_runs` to idempotently catch up missed waves in order.
+- **Process & lock isolation**: Execute wave ingestion and Track 2 backtests in the bounded `spawn` subprocess pool so `/readyz` and API requests never block; protect writes with timeout-bounded `FileLockManager` (never bare blocking `flock`).
+- **Tiered DQ quarantine**: Isolate anomalous rows (including `SUSPECT_JUMP` adjustment jumps) in `dq_anomalies` and exclude them by default (`include_quarantined=False`); never silently drop or poison PIT reads.
+
+## 3-Account event-sourced ledger & storage safety
+
+- **Strict 3-account separation**: Keep `Model` (read-only Active strategy target), `Paper` (strategy-bound deterministic fills / `auto_follow`), and `Manual` (real-account immutable event ledger) isolated with independent identity and valuation provenance (`QueryClock` + `lake_generation_id`).
+- **Single event-sourced ledger (`trading.sqlite`)**: All `Manual` and `Paper` cash/position states derive exclusively from replaying immutable ledger events (deposits, withdrawals, trades, fees, taxes, dividends, splits, corrections, reversals). Preserve cash non-negativity, position conservation, and performance-neutral external cash flows.
+- **Sequential SQLite migrations**: Enroll schema changes for `ditto.sqlite`, `metadata.sqlite`, and `trading.sqlite` as numbered transactional `PRAGMA user_version` migrations (`run_sqlite_migrations`); verify version inside `BEGIN IMMEDIATE` and fail closed on error.
+- **Tiered backup & safe restore**: Daily Wave 3/4 automated hot backup defaults to `--profile core` (`trading.sqlite` only) with SQLite Online Backup API, `PRAGMA integrity_check`, stdlib `gzip`, and four guardrails (SHA-256 skip-if-unchanged, 7d+4w GFS rotation, 500 MiB dir cap keeping >=2 archives, <2 GiB free-space fail-closed circuit breaker). `restore-workstation` verifies checksums and fails closed if any active writer lock exists.
+
+## Completion criteria
+
+- Ingestion/wave changes verify trading-day filtering, ordered idempotent catch-up, subprocess non-blocking `/readyz`, and failure alert dispatch.
+- Ledger/storage changes verify conservation/reversal invariants, migration rollback/upgrade, and active-lock restore refusal using real temporary SQLite files (not mocked DBs).
+- Run `task test -- --fast`, `task pit`, and `task arch-check` across affected capability packages.

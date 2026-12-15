@@ -357,3 +357,50 @@ def test_post_edit_formatting_and_timeout_cancellation(tmp_path: Path) -> None:
         rm.sanitized_environment(repo)["PYTHON_KEYRING_BACKEND"]
         == "keyring.backends.null.Keyring"
     )
+
+
+def test_hook_telemetry_host_redaction_and_truncation(tmp_path: Path) -> None:
+    t_repo = tmp_path / "tel"
+    _init(t_repo, "feat")
+    _commit(t_repo, "a.py", "X = 1\n")
+    tcmd = [
+        sys.executable,
+        str(Path(im.__file__).resolve()),
+        "--host",
+        "zcode",
+        "--event",
+        "pre-tool",
+    ]
+    tin = json.dumps(
+        {
+            "cwd": str(t_repo),
+            "tool_name": "Bash",
+            "tool_input": {"command": "git push --force origin feat"},
+        }
+    )
+    r = subprocess.run(
+        tcmd,
+        cwd=t_repo,
+        input=tin,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
+    assert _denied(json.loads(r.stdout))
+    tf = t_repo / pm.TELEMETRY_REL
+    t_raw = tf.read_text("utf-8")
+    rec = json.loads(t_raw.splitlines()[-1])
+    assert [rec[k] for k in ("source", "host", "event", "outcome", "rule")] == [
+        "hook",
+        "zcode",
+        "pre-tool",
+        "deny",
+        "bash-policy",
+    ]
+    assert "git push --force" not in t_raw
+    for i in range(15):
+        pm.record_telemetry(
+            t_repo, {"source": "hook", "event": f"e{i}", "outcome": "ok"}, max_lines=10
+        )
+    assert len(tf.read_text("utf-8").splitlines()) <= 10

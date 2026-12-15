@@ -30,26 +30,34 @@ def _write_skill(d: Path, name: str, *, desc: str, lines: int = 3) -> None:
 
 def _copy_fixture(root: Path) -> None:
     rel_s = (
-        "AGENTS.md pyproject.toml pnpm-workspace.yaml package.json "
-        "apps/web/package.json .codex/hooks.json .zcode/config.json "
-        "apps/backend/AGENTS.md apps/web/AGENTS.md contracts/AGENTS.md"
+        "pyproject.toml pnpm-workspace.yaml package.json "
+        "apps/web/package.json .codex/hooks.json .zcode/config.json"
     )
-    files = [
-        *rel_s.split(),
-        *(
-            p.relative_to(ROOT).as_posix()
-            for p in (ROOT / "packages").glob("*/AGENTS.md")
-        ),
-    ]
-    for rel in files:
-        t = root / rel
-        t.parent.mkdir(parents=True, exist_ok=True)
+    for rel in rel_s.split():
+        (t := root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / rel, t)
+    guides = (
+        "AGENTS.md",
+        "apps/backend/AGENTS.md",
+        "apps/web/AGENTS.md",
+        "contracts/AGENTS.md",
+        *(f"packages/{c}/AGENTS.md" for c in vm.EXPECTED_CAPABILITIES),
+    )
+    for rel in guides:
+        (t := root / rel).parent.mkdir(parents=True, exist_ok=True)
+        t.write_text("# Guide\n\n## Section\n", "utf-8")
     (root / ".knowledge-policy.toml").write_text(
         'schema_version = 1\nmachine_inputs = ["AGENTS.md"]\n', "utf-8"
     )
-    for rel in ("tooling/agent_harness", ".agents/skills"):
-        shutil.copytree(ROOT / rel, root / rel)
+    shutil.copytree(ROOT / "tooling/agent_harness", root / "tooling/agent_harness")
+    _write_skill(sk := root / ".agents/skills", "ditto-pit-safety", desc="PIT checks.")
+    reg = 'schema_version = 1\n[[skills]]\nname = "ditto-pit-safety"\nowner = "backend"'
+    (sk / "registry.toml").write_text(f"{reg}\n", "utf-8")
+    exact, prefixes = vm.policy_liveness_targets()
+    for p in (*exact, *(f"{pr}stub.py" for pr in prefixes)):
+        if not (fp := root / p).exists():
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text("# stub\n", "utf-8")
 
 
 def test_skill_compliance_and_registry_source_of_truth(tmp_path: Path) -> None:
@@ -72,7 +80,11 @@ def test_skill_compliance_and_registry_source_of_truth(tmp_path: Path) -> None:
     assert set(reg) == {
         p.parent.name for p in (ROOT / ".agents/skills").glob("*/SKILL.md")
     }
-    assert reg["ditto-pit-safety"] == "backend"
+    assert reg == {
+        "ditto-pit-safety": "backend",
+        "ditto-contract-pipeline": "cross-stack",
+        "ditto-data-lake-v2": "backend",
+    }
     assert (
         vm.parse_frontmatter(ROOT / ".agents/skills/ditto-pit-safety/SKILL.md")["name"]
         == "ditto-pit-safety"
@@ -140,6 +152,21 @@ def test_repo_validate_cli_host_hooks_and_legacy_checks(tmp_path: Path) -> None:
         cp.write_text(json.dumps(doc), "utf-8")
         assert run_v().returncode != 0
         cp.write_text(orig, "utf-8")
+
+    for suffix, expected in (
+        ("\nSee [dead](docs/missing-file.md)\n", "broken doc link in AGENTS.md"),
+        ("\nSee [bad](AGENTS.md#no-such-heading)\n", "broken doc anchor in AGENTS.md"),
+    ):
+        ag.write_text(orig_ag + suffix, "utf-8")
+        pr = run_v()
+        assert (pr.returncode != 0, expected in pr.stdout) == (True, True)
+    ag.write_text(orig_ag, "utf-8")
+    (fx / ".redocly.yaml").unlink()
+    dp = run_v()
+    assert (
+        dp.returncode != 0,
+        "dead policy exact path: .redocly.yaml" in dp.stdout,
+    ) == (True, True)
 
 
 def test_validate_host_and_git_legacy_helpers(tmp_path: Path) -> None:

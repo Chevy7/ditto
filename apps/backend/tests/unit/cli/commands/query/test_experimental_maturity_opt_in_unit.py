@@ -9,9 +9,13 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
-from ditto_apps.cli.main import app
+import typer
+from ditto_apps.cli.commands.query import app as query_app
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
+
+app = typer.Typer()
+app.add_typer(query_app, name="query")
 
 
 @pytest.fixture

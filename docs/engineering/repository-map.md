@@ -1,7 +1,7 @@
 # 仓库文件地图
 
 根级每个文件与目录的作用、机器引用和处置边界。面向维护者；外部读者看 [README](../../README.md) 的简表。
-基线为 2026-12 工程收口 Batch 4（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / `local-185`：原生 `ditto serve` 单进程交付、双架构 GHCR 单镜像与 CI 精准分层降本，`tooling/` 收口至 `≤15K LOC`）后的实盘状态。
+基线为 2026-12 工程收口 Batch 5（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / `local-186`：AI Agent 极速闭环、结构化失败摘要与本地遥测、3 项按需 Skill、文档保活门禁与本地轨迹级 Eval，`tooling/` 收口至 `≤15K LOC`）后的实盘状态。
 
 引用以机制（配置键、函数、task 名）描述，不绑定行号；行号随代码漂移，机制相对稳定。
 
@@ -44,14 +44,14 @@
 
 | 目录 | 作用 | 关键引用 |
 |---|---|---|
-| `.agents/` | 宿主无关 skill 唯一编辑源：`skills/ditto-pit-safety/` + `skills/registry.toml` | validator `SKILL_REGISTRY`；Codex/ZCode 直读；CI `skill-validation` |
+| `.agents/` | 宿主无关 skill 唯一编辑源：`skills/{ditto-pit-safety,ditto-contract-pipeline,ditto-data-lake-v2}/` + `skills/registry.toml` | validator `SKILL_REGISTRY`；Codex/ZCode/Antigravity 直读；CI `skill-validation` |
 | `.codex/` | Codex 宿主薄适配：hooks 接共享 `tooling/agent_harness/interactive.py --host codex` | validator `_validate_host_configs` |
 | `.zcode/` | ZCode 宿主薄适配：hooks 嵌套 `hooks.events` 且要求 `enabled: true` | validator `_validate_host_configs` |
 | `packages/` | **11 个**逻辑能力目录（`kernel` 零依赖核心 → `platform`/`data`/`features`/`analysis`/`strategy`/`portfolio`/`risk`/`execution`/`backtest` → `application` 编排），由根 `pyproject.toml`（`hatchling`）统一装配，各含 `AGENTS.md` | `tach.toml` 契约；pytest testpaths；`test_repository_policy.py` |
 | `apps/` | `backend`（第 12 个 Python 逻辑能力目录，唯一 Python composition root，FastAPI/CLI/Jobs）与 `web`（React/TypeScript 7.0/Node 24 + pnpm 10 SPA，16 条权威产品路由，Graphite G 令牌体系） | Taskfile、release workflow、`audit:routes` |
 | `contracts/` | 跨栈契约：`openapi/v1.json` 快照、`approved-breaks.yaml`、`cohorts/` 兼容策略 | `task check-contract`；Web 构建内嵌 policy |
 | `tooling/` | 内部工具包：`agent_harness` / `ci` / `contracts` / `dev` / `quality`（含 `tach_check.py`、`package_hygiene.py`、`coverage_gate.py`、`test_shards.py`、`shard_durations_refresh.py`）/ `release` | Taskfile 全量；CI 各 job |
-| `scripts/` | 任务图辅助脚本（`type.py`、`test.py`、`analyze_slow_tests.py`、`architecture/`）、运维脚本（`ops/`、`start-prefect-*.sh`）与手动基准（`benchmarks/`） | 见下节 |
+| `scripts/` | 任务图辅助脚本（`type.py`、`test.py`、`analyze_slow_tests.py`、`architecture/`）、运维脚本（`ops/`）、本地轨迹 Eval（`evals/`）与手动基准（`benchmarks/`） | 见下节 |
 | `config/` | 运行时配置：`default/` DQ 规则与环境 `.env` 域文件 | platform config loader `config/{environment}/*.env` |
 | `deploy/` | `docker/`（单镜像双架构 `linux/amd64` + `linux/arm64` Debian 13 distroless，内嵌静态 Web + FastAPI + 嵌入式 APScheduler，单服务 `docker-compose.yml`）与 `macos/`（原生 `launchd` plist 模板与常驻指南） | `artifact_gate.py`；release workflow |
 | `tests/` | 精炼后的根级 Playwright 全栈系统 E2E（11 条旅程 + 6 个隔离夹具，100% 覆盖 16 权威路由与 Dark/Light `@axe-core/playwright`，含 macOS WebKit 烟测） | `task test-system`（`tooling/dev/system_tests.py`） |
@@ -62,7 +62,8 @@
 ## `scripts/` 内的活跃与辅助工具
 
 - `scripts/analyze_slow_tests.py`、`scripts/type.py`、`scripts/test.py`、`scripts/architecture/`：Taskfile 活跃引用，纳入 `[tool.ty.src].include`，保留。
-- `scripts/ops/`、`scripts/start-prefect-server.sh`、`scripts/start-prefect-worker.sh`：本地运维与 Prefect 辅助脚本，保留。
+- `scripts/ops/`：本地运维辅助脚本，保留（Prefect 启停脚本已随 Batch 3 嵌入式 APScheduler 3.11 退役）。
+- `scripts/evals/`：6 条真实历史任务本地轨迹级 Agent Eval 回归集（非阻断、不入 CI，仅本地按需运行）。
 - `scripts/benchmarks/`：手动性能基准入口，无 Taskfile/CI 自动执行；仅在需要实测时使用。
 
 ## 本地运行时目录（gitignored，不进仓库）
@@ -81,6 +82,8 @@
 
 ## 已退役记录
 
+- **AI Agent 极速闭环与工程封板（2026-12-15，ADR 0022 / `local-186` Batch 5）**：拆分包级重型 `conftest.py` 与高扇入测试、释放可并行 PIT 套件并补齐 `portfolio`/`analysis`/`risk`/`features` Hypothesis 属性测试；`runner.py`/`interactive.py` 升级结构化失败摘要（含 `--format json`）与纯本地 JSONL 遥测；统一 `.zcode/config.json` 与 `.codex/hooks.json`；`validate.py` 增加文档链接/锚点与 `policy.py` 路径保活校验；沉淀 `ditto-contract-pipeline` 与 `ditto-data-lake-v2` 2 项按需 Skill；落地 `scripts/evals/` 6 条真实历史任务本地轨迹级 Eval；退役被 `ditto serve --web-dist` 与 Batch 4 取代的 `tooling/dev/workstation_web.py` 和 `tooling/quality/slow_test_gate.py`（`parse_junit` 收敛至 `tooling/quality/test_shards.py`，诊断辅助归位 `scripts/analyze_slow_tests.py`），将 `tooling/` 持续压稳在 `≤15K LOC`（prod `≤8.5K`）。
+
 - **双端同构交付与 CI 精准分层（2026-12-15，ADR 0022 / `local-185` Batch 4）**：新增单进程 `ditto serve` 与可选 `DITTO_WEB_DIST_DIR` 同源静态 Web 托管、macOS `launchd` 模板与根 `mise.toml`；容器收口为双架构 `linux/amd64` + `linux/arm64` 单镜像（`ghcr.io/chevy7/ditto`）与单服务 Compose；移除死子命令（`ditto init dq`、`ditto ops factor-ic`）、`[tool.commitizen]`、Taskfile Windows 死分支、Codecov 上传与 `id-token: write`、独立 `backend-capacity` job（并入 `deep-ci.yml` `system-e2e`）、`ci.yml` 冗余 `web-dist-*` 上传与非阻断 `slow_test_gate --report`；拆分无写权限 `security-quick.yml` 并将 `.pre-commit-config.yaml` 外部钩子全面钉死 40 位 commit SHA。
 
 - **双栈工具链统一（2026-12-14，ADR 0022 / `local-183` Batch 2）**：移除全部 12 份嵌套子包 `pyproject.toml` 改为单根 `pyproject.toml`（`hatchling`）+ 原生 `tach`（退役 `.tach/stage-*` 硬链接暂存与 `module_graph.py` 重复影响图）；全面退出 Bun（删除 `bun.lock`、`bunfig.toml`、`.github/actions/setup-bun/` 与 5 份双运行时/覆盖率/SWC 胶水脚本），切换至 Node 24 + pnpm 10 + 原生 `@vitest/coverage-v8` + 原生 `dependency-cruiser`；`ci.py`/`main_evidence.py` 移入 `tooling/ci/`，`tooling/` 收口至 `≤15K LOC`（生产 `≤8.5K`）。
@@ -90,4 +93,4 @@
 - **`scripts/acceptance/` 与 `scripts/evidence/`（2026-12，local-177 Batch 3D）**：删除 7 个零引用验收脚本与 12 个无引用历史旧层脚本；仍被活测试消费的 6 个测试夹具迁入 `packages/application/tests/fixtures/` 与 `apps/backend/tests/fixtures/`，同步移除 `pyproject.toml` 与 `ty.shadow.toml` 中的过时排除项。
 - **`packages/agent` 与旧并行策略/手工/原型栈（2026-12，ADR 0021 Phase 1–3）**：移除 `packages/agent`、`apps/web/prototype/`、Page-Contract JSON 剧院、`turbo.json`、`ag-grid`/`@radix-ui/react-dialog`/`recharts`、旧 6 套策略抽象与平行 `trade_intents`/`execution_fills` 栈。
 - **Claude Code 宿主（2026-09）**：`.claude/`、根与全部包级 `CLAUDE.md` wrapper 与镜像校验移除；宿主集合收敛为 Codex + ZCode，`.agents/skills` 成为唯一技能源。
-- **Pixi（2026-09，#97 决议统一 uv）**：工具链已全面统一为 `uv` + `bun` + `Taskfile.yml`。
+- **Pixi（2026-09，#97 决议统一 uv；后续 Batch 2 退役 Bun）**：工具链已全面统一为 `uv` + `Node 24 / pnpm 10` + `Taskfile.yml`。

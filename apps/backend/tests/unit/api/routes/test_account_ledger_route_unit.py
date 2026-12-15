@@ -26,6 +26,9 @@ from ditto_apps.api.routes.account_ledger import (
     record_manual_event,
     reverse_manual_event,
 )
+from ditto_apps.api.routes.account_ledger import (
+    router as account_ledger_router,
+)
 from ditto_apps.models.account_ledger import (
     CorrectManualEventBody,
     CreateManualAccountBody,
@@ -34,9 +37,9 @@ from ditto_apps.models.account_ledger import (
     ManualHistoryQueryParams,
     ReverseManualEventBody,
 )
-from ditto_apps.openapi_contract import create_openapi_app
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
+from fastapi import FastAPI
 from packages.application.tests.fixtures.valuation_reader_fixture import (
     valuation_service,
 )
@@ -460,8 +463,14 @@ def test_manual_ledger_route_binds_reads_to_the_recorded_cutoff(tmp_path) -> Non
     journal.close()
 
 
+def _manual_openapi_schema() -> dict[str, Any]:
+    app = FastAPI()
+    app.include_router(account_ledger_router, prefix="/api/v1")
+    return app.openapi()
+
+
 def test_manual_openapi_surface_has_stable_operation_ids() -> None:
-    schema = create_openapi_app().openapi()
+    schema = _manual_openapi_schema()
 
     expected = {
         ("/api/v1/manual/accounts", "post"): "manual_create_account",
@@ -674,7 +683,7 @@ def test_manual_history_query_params_coerce_plain_query_strings() -> None:
 
 
 def test_manual_history_openapi_declares_flow_position_and_revision() -> None:
-    schema = create_openapi_app().openapi()
+    schema = _manual_openapi_schema()
     schemas = schema["components"]["schemas"]
     assert "flow_position" in schemas["ManualEventBody"]["properties"]
     assert "ledger_revision" in schemas["AccountLedgerResponse"]["properties"]

@@ -2,30 +2,11 @@
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-from pathlib import Path
-from types import ModuleType
-
-
-def _load_module() -> ModuleType:
-    path = (
-        Path(__file__).resolve().parents[5]
-        / "scripts"
-        / "benchmarks"
-        / "r4_portfolio_risk.py"
-    )
-    spec = importlib.util.spec_from_file_location("r4_portfolio_risk", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("cannot load R4 benchmark harness")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+from scripts.benchmarks import r4_portfolio_risk as _r4_module
 
 
 def test_fixed_optimizer_scales_and_smoke_measurement() -> None:
-    module = _load_module()
+    module = _r4_module
 
     assert module.OPTIMIZER_SCALES == (50, 200, 500)
     result = module.run_optimizer_benchmarks(scales=(50,), iterations=1)

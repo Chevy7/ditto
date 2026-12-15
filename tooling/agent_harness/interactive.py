@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
@@ -75,14 +76,14 @@ def _kill_pg(proc: subprocess.Popen[str]) -> None:
 def _run_fmt(cmd: Sequence[str], cwd: Path, timeout_msg: str) -> FormatResult:
     with tempfile.TemporaryFile(mode="w+t") as tr:
         try:
-            kw: dict[str, Any] = {
-                "cwd": cwd,
-                "stdout": tr,
-                "stderr": subprocess.STDOUT,
-                "text": True,
-                "start_new_session": True,
-            }
-            proc = subprocess.Popen(list(cmd), **kw)
+            proc = subprocess.Popen(
+                list(cmd),
+                cwd=cwd,
+                stdout=tr,
+                stderr=subprocess.STDOUT,
+                text=True,
+                start_new_session=True,
+            )
         except OSError as err:
             return FormatResult(False, f"Automatic formatting unavailable: {err}")
         try:
@@ -108,7 +109,9 @@ def post_edit(payload: dict[str, Any], root: Path) -> FormatResult:
     if not py and not web:
         return FormatResult(True, "No reliably parsed Python or Web file; skipped.")
     fails: list[str] = []
-    for paths, is_web in [p for p in ((py, False), (web, True)) if p[0]]:
+    for paths, is_web in ((py, False), (web, True)):
+        if not paths:
+            continue
         try:
             grouped = pm.group_targets([str(p) for p in paths], root)
         except ValueError as err:
@@ -134,9 +137,11 @@ def post_edit(payload: dict[str, Any], root: Path) -> FormatResult:
                 )
             if not res.ok:
                 fails.append(res.summary)
-    if fails:
-        return FormatResult(False, "\n".join(fails)[-MAX_FEEDBACK:])
-    return FormatResult(True, "Formatting completed.")
+    return (
+        FormatResult(False, "\n".join(fails)[-MAX_FEEDBACK:])
+        if fails
+        else FormatResult(True, "Formatting completed.")
+    )
 
 
 def stop_feedback(payload: dict[str, Any], root: Path) -> dict[str, Any]:
@@ -166,7 +171,8 @@ def _cancel(_sig: int, _frame: FrameType | None) -> None:
     raise TimeoutError("hook cancelled or event deadline exceeded")
 
 
-def _run_event(event: str) -> int:
+def _run_event(event: str, host: str = "codex") -> int:
+    t0 = time.monotonic()
     try:
         raw = sys.stdin.read(MAX_HOOK_INPUT + 1)
         if len(raw) > MAX_HOOK_INPUT or not isinstance(loaded := json.loads(raw), dict):
@@ -178,37 +184,63 @@ def _run_event(event: str) -> int:
         return 0
     if event == "pre-tool":
         try:
-            tool = loaded.get("tool_name")
-            tools = {"Bash", "Edit", "Write", "apply_patch"}
-            if tool not in tools or not isinstance(loaded.get("tool_input"), dict):
+            tool, ti = loaded.get("tool_name"), loaded.get("tool_input")
+            if tool not in {"Bash", "Edit", "Write", "apply_patch"} or not isinstance(
+                ti, dict
+            ):
                 raise ValueError("missing or unsupported tool_name/tool_input")
             if tool == "Bash" and not pm.command_from_payload(loaded):
                 raise ValueError("Bash command is missing")
             if tool != "Bash" and not pm.extract_edited_paths(loaded, root):
                 raise ValueError("write target is missing; provide an explicit path")
-            emit(pre_tool_decision(loaded, root, pm.current_branch(root)))
+            dec = pre_tool_decision(loaded, root, pm.current_branch(root))
+            emit(dec)
+            rsn = str(
+                dec.get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+            )
+            outcome = "deny" if dec else "allow"
+            rule = (
+                ("integrator-lease" if "lease" in rsn.lower() else "bash-policy")
+                if dec
+                else str(tool)
+            )
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as err:
+            outcome, rule = "deny", "pre-tool-error"
             emit(_deny(f"PreToolUse could not establish authorization: {err}"))
     elif event == "post-tool":
         res = post_edit(loaded, root)
-        ctx = f"Formatting failed:\n{res.summary}"
-        post = {"hookEventName": "PostToolUse", "additionalContext": ctx}
+        outcome, rule = ("ok" if res.ok else "fail"), "format"
+        post = {
+            "hookEventName": "PostToolUse",
+            "additionalContext": f"Formatting failed:\n{res.summary}",
+        }
         emit({} if res.ok else {"hookSpecificOutput": post})
     else:
-        emit(stop_feedback(loaded, root))
+        fb = stop_feedback(loaded, root)
+        outcome, rule = ("warn" if fb else "clean"), "stop"
+        emit(fb)
+    tel = {
+        "source": "hook",
+        "host": host,
+        "event": event,
+        "outcome": outcome,
+        "rule": rule,
+    }
+    tel["duration_ms"] = round((time.monotonic() - t0) * 1000)
+    pm.record_telemetry(root, tel)
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--event", required=True, choices=("pre-tool", "post-tool", "stop"))
-    p.add_argument("--host", choices=("codex", "zcode"), default="codex")
+    p.add_argument("--host", choices=("codex", "zcode", "generic"), default="codex")
     args = p.parse_args(argv)
     pt = signal.signal(signal.SIGTERM, _cancel)
     pa = signal.signal(signal.SIGALRM, _cancel)
     prev_t = signal.setitimer(signal.ITIMER_REAL, 2.5 if args.event == "stop" else 8)
     try:
-        return _run_event(args.event)
+        return _run_event(args.event, args.host)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as err:
         msg = f"{args.event} hook did not complete: {err}"
         emit(_deny(msg) if args.event == "pre-tool" else {"systemMessage": msg})

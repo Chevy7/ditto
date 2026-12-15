@@ -185,9 +185,8 @@ def collect_junit_from_github(
             shard_count,
             strict=True,
         )
-    data = _gh_json(
-        f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=20"
-    )
+    q = "branch=main&status=success&per_page=20"
+    data = _gh_json(f"repos/{repo}/actions/workflows/ci.yml/runs?{q}")
     runs = (data.get("workflow_runs") if isinstance(data, dict) else ()) or ()
     cands = [
         (int(r["id"]), str(r["head_sha"]), f"main:{r.get('event')}")
@@ -225,7 +224,7 @@ def compute_drift(
         )
         if ok
     ]
-    res_d: dict[str, object] = {
+    return {
         "old_file_count": len(old),
         "new_file_count": len(new),
         "added_files": added,
@@ -236,7 +235,6 @@ def compute_drift(
         "drift_exceeded": bool(reasons),
         "drift_reasons": reasons,
     }
-    return res_d
 
 
 def _emit(out: Path, data: dict[str, object], md: str, dur: str | None = None) -> None:

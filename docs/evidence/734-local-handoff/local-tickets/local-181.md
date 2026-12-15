@@ -1,14 +1,14 @@
 # local-181 · Ditto 个人量化平台 A+ 工程底座封板总纲规格（单包原生 tach · 单运行时 pnpm 10 · 嵌入式调度 · 双端同构交付）
 
 - 本地 ID：`local-181`
-- 状态：开放（规格已定稿，基于 2026-12-14 四维全景评审与 `/grill-me` 全部 10 项裁决及 4 条测试接缝确认；按 `local-182` → `local-183` → `local-184` → `local-185` → `local-186` 零返工拓扑顺序一次封板实施）
-- 标签：`ready-for-agent`
-- 负责人：未认领
+- 状态：工程实施已全部收尾（Batch 1–4 已合入 `main`：PR #47/#49/#50/#51/#52；Batch 5 `local-186` 已在分支 `codex/local-186-batch5-agent-loop-and-sealoff` 实测达标待合入；仅余 2 项人工门禁：维护者审查合并 Batch 5 PR、以及确认推送首个 `v0.1.0` Git tag 完成 GHCR 双架构实发验真）
+- 标签：`ready-for-sealoff`
+- 负责人：codex / antigravity
 - 父票：无（A+ 工程封板总纲规格）
-- 子票：[local-182](local-182.md)（Batch 1 · 止血与减法前置） · [local-183](local-183.md)（Batch 2 · 双栈工具链统一：Python 单包 + 原生 `tach` + 前端 `Node 24 + pnpm 10` 单运行时 + `tooling/ ≤15K`） · [local-184](local-184.md)（Batch 3 · 单进程运行时可靠性闭环：APScheduler 3.11 + `--workers 1` + SQLite 迁移器 + 分级核心热备 + `/system` UI 闭环） · [local-185](local-185.md)（Batch 4 · 双端同构交付：原生 `ditto serve` + 单镜像 `amd64/arm64` 推 GHCR + `v0.1.0` 首版 + CI 分层降本） · [local-186](local-186.md)（Batch 5 · AI Agent 极速闭环：`conftest`/PIT 提速 + 结构化反馈 + 2 新 Skill + 轨迹 Eval 封板）
+- 子票：[local-182](local-182.md)（Batch 1 · 已完成） · [local-183](local-183.md)（Batch 2 · 已完成） · [local-184](local-184.md)（Batch 3 · 已完成） · [local-185](local-185.md)（Batch 4 · 主体已完成，待 `v0.1.0` tag） · [local-186](local-186.md)（Batch 5 · 已完成待合入）
 - 关联：[ADR 0022](../../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) · [ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0010](../../../adr/0010-polyglot-monorepo.md) · [ADR 0011](../../../adr/0011-ci-verification-scope.md) · [ADR 0015](../../../adr/0015-main-push-evidence-verification.md) · [local-173](local-173.md) · [local-179](local-179.md) · [local-180](local-180.md)
 - Blocked by：无
-- 创建：2026-12-14 · 更新：2026-12-14
+- 创建：2026-12-14 · 更新：2026-12-15
 - GitHub 同步：未同步；URL：无
 
 ## Problem Statement
@@ -186,12 +186,17 @@ local-182 (Batch 1 · 止血与减法前置)
 
 ### 2. A+ 封板可量化验收红线（Exit Criteria）
 
-| 验收维度 | 2026-12-14 基线 | A+ 封板硬指标 |
-| :--- | :---: | :---: |
-| **`tooling/` 总代码量（含测试）** | 35,778 LOC（prod 18,769） | **≤ 15,000 LOC**（prod ≤ 8,500） |
-| **工具链与运行时极简度** | 12 子包 + 双 JS 运行时 + 5 桥接胶水 | **Python 单包（`uv`）+ Web 单运行时（`Node 24 + pnpm 10`）**，生产态 **0 JS 运行时** |
-| **`uv.lock` 依赖包数 & 死依赖豁免** | 344 包 / 8 条豁免（+ sandbox 4 条） | **≤ 260 包** / **0 条死依赖豁免**（sandbox 归档清零） |
-| **单进程运行时与数据可用性保证** | 4-worker 竞争、坏堆栈、漏备实盘账本、无迁移 | **`--workers 1`** + 核心账本每日自动热备（去重/空间熔断）/恢复演练通过 + 顺序迁移通过 + 休眠唤醒补跑实测通过 |
-| **容器拓扑与发布闭环** | 7 容器碎片（缺 Web/arm64/GHCR），0 次发版 | **1 个 `amd64+arm64` 镜像推 GHCR** + 原生 `ditto serve` + 首个绿灯 **`v0.1.0`** |
-| **CI 成本与门禁完备度** | 高风险后端 PR 触发全量 + 10× macOS；4 处漏检 | **0 死步骤 / 0 漂移指纹 / `skipped == 0` 硬断言**；macOS 账单降 **≥ 70%** |
-| **本地验证速度与 AI 代理回归** | `verify-push` ~82s（选测 37%）；0 轨迹 Eval | **`verify-push < 45s`**（中位选测 `< 10%`）/ **`task pit < 45s`** / **3 零冲突 Skill** / **5–8 条轨迹 Eval 基线跑通** |
+| 验收维度 | 2026-12-14 基线 | A+ 封板硬指标 | 2026-12-15 实测结果 |
+| :--- | :---: | :---: | :--- |
+| **`tooling/` 总代码量（含测试）** | 35,778 LOC（prod 18,769） | **≤ 15,000 LOC**（prod ≤ 8,500） | **达标**：**14,989 LOC**（prod **8,498** / test **6,491**） |
+| **工具链与运行时极简度** | 12 子包 + 双 JS 运行时 + 5 桥接胶水 | **Python 单包（`uv`）+ Web 单运行时（`Node 24 + pnpm 10`）**，生产态 **0 JS 运行时** | **达标**：单根 `pyproject.toml` + 原生 `tach`；纯 `Node 24.20.0 + pnpm 10.34.10` 通过 `task web-ci`（Vite 构建 499ms）与 `task check` |
+| **`uv.lock` 依赖包数 & 死依赖豁免** | 344 包 / 8 条豁免（+ sandbox 4 条） | **≤ 260 包** / **0 条死依赖豁免**（sandbox 归档清零） | **达标**：**245 包** / **0 条**死依赖豁免（仅 3 条上游未修复 `orjson` 30 天有界豁免至 `2027-01-10`） |
+| **单进程运行时与数据可用性保证** | 4-worker 竞争、坏堆栈、漏备实盘账本、无迁移 | **`--workers 1`** + 核心账本每日自动热备（去重/空间熔断）/恢复演练通过 + 顺序迁移通过 + 休眠唤醒补跑实测通过 | **达标**：Seam 2 + `ditto serve` + lifespan + `/system` 集成套件 **9/9 通过（24.10s）** |
+| **容器拓扑与发布闭环** | 7 容器碎片（缺 Web/arm64/GHCR），0 次发版 | **1 个 `amd64+arm64` 镜像推 GHCR** + 原生 `ditto serve` + 首个绿灯 **`v0.1.0`** | **代码就绪（待 `v0.1.0` tag 实发）**：单镜像 `Dockerfile`/Compose、`ditto serve` 与 `release.yml` 已合入 `main`（PR #52）；本地无 `docker` CLI，待维护者合入 Batch 5 后触发 `v0.1.0` tag 完成 GHCR 双架构与 `gh attestation verify` 验真 |
+| **CI 成本与门禁完备度** | 高风险后端 PR 触发全量 + 10× macOS；4 处漏检 | **0 死步骤 / 0 漂移指纹 / `skipped == 0` 硬断言**；macOS 账单降 **≥ 70%** | **达标**：`test_repository_policy.py`、`test_required_suite_evidence.py`、`test_ci.py` 全绿；`task check && task harness-check`（4m15s）全通过 |
+| **本地验证速度与 AI 代理回归** | `verify-push` ~82s（选测 37%）；0 轨迹 Eval | **`verify-push < 45s`**（中位选测 `< 10%`）/ **`task pit < 45s`** / **3 零冲突 Skill** / **5–8 条轨迹 Eval 基线跑通** | **达标**：`verify-push` **43.42s**（中位选测 **9.59%** 全测 / **9.70%** 非 tooling）、`task pit` **15.34s**、`replay` **0/270 unreached**、3 Skill + 锚点/路径保活绿灯、6 条轨迹 Eval 基线 **6/6（39.25s）**（见 [基线报告](../local-186-trajectory-eval-baseline.md)） |
+
+### 3. 剩余人工门禁尾项（非代码缺陷）
+
+1. **Batch 5 PR 审查与合入 `main`**：按 `AGENTS.md` 约定，PR 合入由维护者当次明确确认执行。
+2. **首次 `v0.1.0` Git tag 推送与 GHCR 实发验真**：Batch 5 合入 `main` 后，由维护者确认推送 `v0.1.0` tag，触发 `.github/workflows/release.yml` 完成双架构 GHCR 推送、Trivy/SBOM 与 `gh attestation verify` 实发闭环。

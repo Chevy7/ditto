@@ -1,32 +1,122 @@
 #!/usr/bin/env python
-"""分析慢速测试并报告超过阈值的测试（收集驱动）。
+"""分析慢速测试并报告超过阈值的测试（本地诊断脚本）。
 
-不再手工枚举测试根：一次全量运行（排除 slow/capacity/sandbox_live/serial/snapshot 标记，
-null keyring 隔离个人凭证）解析 junit 证据；阈值、junit 解析与节点归一化
-复用 tooling.quality.slow_test_gate 的单一权威实现。unit/integration 预算
-优先按标记判定，未打标时按测试文件的路径层级兜底。
+一次全量运行（排除 slow/capacity/sandbox_live/serial/snapshot 标记，
+null keyring 隔离个人凭证）解析 junit 证据；JUnit 解析复用
+tooling.quality.test_shards.parse_junit。unit/integration 预算优先按标记判定，
+未打标时按测试文件的路径层级兜底。
 """
+
+from __future__ import annotations
 
 import os
 import subprocess
 import sys
 import tempfile
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tooling.quality.slow_test_gate import (
-    INTEGRATION_THRESHOLD,
-    UNIT_THRESHOLD,
-    all_marked_functions,
-    collect_ids,
-    layer_budget,
-    parse_junit,
-)
+from tooling.quality.test_shards import parse_junit
 
+UNIT_THRESHOLD, INTEGRATION_THRESHOLD = 0.5, 5.0
+_COLLECT_TIMEOUT = 120
+_COLLECT_FLAGS = (
+    "-m",
+    "pytest",
+    "--collect-only",
+    "-q",
+    "--import-mode=importlib",
+    "-o",
+    "addopts=",
+    "-p",
+    "no:cacheprovider",
+)
 _EXCLUSION = (
     "not slow and not capacity and not sandbox_live and not serial and not snapshot"
 )
+
+
+def threshold_for(path: str) -> float:
+    is_slow = "/tests/integration/" in path or "/tests/e2e/" in path
+    return INTEGRATION_THRESHOLD if is_slow else UNIT_THRESHOLD
+
+
+def function_of(case: str) -> str:
+    return case.split("[", 1)[0]
+
+
+def layer_budget(file: str, case: str, unit_fns: set[str], int_fns: set[str]) -> float:
+    fn = function_of(case)
+    if fn in unit_fns:
+        return UNIT_THRESHOLD
+    return INTEGRATION_THRESHOLD if fn in int_fns else threshold_for(file)
+
+
+def normalize_case(raw: str) -> tuple[str, str] | None:
+    head, _, param = raw.partition("[")
+    fp, *rest = head.split("::")
+    if not (fp.endswith(".py") and rest):
+        return None
+    return fp, ".".join(rest) + (f"[{param}" if param else "")
+
+
+def collect_ids(
+    changed_files: Sequence[str] | None,
+    marker_expr: str | None = None,
+    *,
+    cwd: Path | None = None,
+    tolerate_collection_errors: bool = False,
+    extra_env: Mapping[str, str] | None = None,
+) -> set[str]:
+    cmd = [sys.executable, *_COLLECT_FLAGS]
+    if marker_expr is not None:
+        cmd += ["-m", marker_expr]
+    if tolerate_collection_errors:
+        cmd.append("--continue-on-collection-errors")
+    if changed_files:
+        cmd += list(changed_files)
+    env = {
+        **os.environ,
+        "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+        **(extra_env or {}),
+    }
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=_COLLECT_TIMEOUT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit(f"collect-only timed out after {_COLLECT_TIMEOUT}s") from exc
+    ok_codes = (0, 1, 2, 5) if tolerate_collection_errors else (0, 5)
+    if res.returncode not in ok_codes:
+        raise SystemExit(f"collect-only failed ({res.returncode}):\n{res.stderr}")
+    return {
+        ln
+        for raw in res.stdout.splitlines()
+        if (ln := raw.strip())
+        and not ln.startswith(("=", "!", " "))
+        and normalize_case(ln)
+    }
+
+
+def all_marked_functions(
+    raw_all: set[str], raw_marked: set[str]
+) -> set[tuple[str, str]]:
+    tot = Counter(
+        (n[0], function_of(n[1])) for r in raw_all if (n := normalize_case(r))
+    )
+    mk = Counter(
+        (n[0], function_of(n[1])) for r in raw_marked if (n := normalize_case(r))
+    )
+    return {k for k, cnt in tot.items() if mk[k] == cnt}
 
 
 def _run_suite(junit: Path) -> int:

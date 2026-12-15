@@ -14,6 +14,7 @@ import pytest
 from tooling.quality.test_shards import (
     ShardError,
     _wall,
+    parse_junit,
     partition,
     prune_durations,
     refresh_durations,
@@ -230,3 +231,29 @@ def test_real_shards_and_generated_contract_selection(tmp_path: Path) -> None:
         cmd, cwd=_REPO, env=cenv, capture_output=True, text=True, check=False
     )
     assert bad.returncode != 0
+
+    mf = tmp_path / "packages/app/tests/unit/test_m.py"
+    mf.parent.mkdir(parents=True)
+    mf.write_text("pass\n", "utf-8")
+    j1, j2, cls = (
+        tmp_path / "j1.xml",
+        tmp_path / "j2.xml",
+        "packages.app.tests.unit.test_m",
+    )
+    j1.write_text(
+        "<testsuites><testsuite>"
+        f'<testcase classname="{cls}.Cls" name="test_a[0]" time="0.2"/>'
+        f'<testcase classname="{cls}" name="test_skip" time="9.9"><skipped/></testcase>'
+        f'<testcase classname="{cls}" name="test_bad" time="nan?"/>'
+        '<testcase classname="nowhere.test_missing" name="test_x" time="9.0"/>'
+        "</testsuite></testsuites>",
+        "utf-8",
+    )
+    j2.write_text(
+        f'<testsuites><testsuite><testcase classname="{cls}.Cls" name="test_a[0]"'
+        ' time="0.8"/></testsuite></testsuites>',
+        "utf-8",
+    )
+    assert parse_junit([j1, j2], tmp_path) == {
+        "packages/app/tests/unit/test_m.py": {"Cls.test_a[0]": 0.8}
+    }

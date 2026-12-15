@@ -1,7 +1,24 @@
 """测试 function-scoped 数据库 fixtures."""
 
+from pathlib import Path
+
 import pytest
-from ditto_platform.foundation import Settings
+from ditto_platform.foundation.config.environment import Environment
+from ditto_platform.foundation.config.settings import (
+    ObservabilitySettings,
+    Settings,
+    SystemSettings,
+)
+
+
+@pytest.fixture
+def test_settings(tmp_path: Path) -> Settings:
+    """测试配置fixture."""
+    _ = tmp_path
+    return Settings(
+        system=SystemSettings(environment=Environment.TESTING),
+        observability=ObservabilitySettings(),
+    )
 
 
 @pytest.mark.unit

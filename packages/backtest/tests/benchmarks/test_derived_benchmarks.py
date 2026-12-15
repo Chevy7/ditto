@@ -2,32 +2,12 @@
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-from pathlib import Path
-from types import ModuleType
-
 import pytest
-
-
-def _load_benchmark_module() -> ModuleType:
-    module_path = (
-        Path(__file__).resolve().parents[4]
-        / "scripts"
-        / "benchmarks"
-        / "derived_benchmark.py"
-    )
-    spec = importlib.util.spec_from_file_location("derived_benchmark", module_path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+from scripts.benchmarks import derived_benchmark as _benchmark_module
 
 
 def test_default_workloads_cover_phase6_targets() -> None:
-    module = _load_benchmark_module()
+    module = _benchmark_module
 
     workloads = module.default_workloads()
 
@@ -55,7 +35,7 @@ def test_regression_budget_uses_phase1_thresholds(
     baseline_seconds: float,
     expected: str,
 ) -> None:
-    module = _load_benchmark_module()
+    module = _benchmark_module
 
     budget = module.RegressionBudget()
 
@@ -70,7 +50,7 @@ def test_regression_budget_uses_phase1_thresholds(
 
 @pytest.mark.slow
 def test_run_benchmark_suite_returns_positive_measurements_for_s_scale() -> None:
-    module = _load_benchmark_module()
+    module = _benchmark_module
 
     results = module.run_benchmark_suite(scales=("S",), iterations=1)
 

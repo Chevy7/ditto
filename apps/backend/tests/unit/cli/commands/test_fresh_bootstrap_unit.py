@@ -7,7 +7,7 @@ from pathlib import Path
 import orjson
 import pytest
 from ditto_apps.cli.commands import fresh_bootstrap
-from ditto_apps.cli.main import app as main_app
+from ditto_apps.cli.commands.init import app as init_app
 from typer.testing import CliRunner
 
 
@@ -71,8 +71,8 @@ def test_fresh_bootstrap_cli_defaults_to_json_dry_run(tmp_path: Path) -> None:
     sentinel.write_bytes(b"future-data")
 
     result = CliRunner().invoke(
-        main_app,
-        ["init", "fresh-bootstrap", "--data-root", str(data_root), "--json"],
+        init_app,
+        ["fresh-bootstrap", "--data-root", str(data_root), "--json"],
     )
 
     assert result.exit_code == 0, result.output

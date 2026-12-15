@@ -42,6 +42,9 @@ from ditto_apps.api.routes.paper import (
     reconcile_paper_session,
     recover_paper_session,
 )
+from ditto_apps.api.routes.paper import (
+    router as paper_router,
+)
 from ditto_apps.errors import NotFoundError
 from ditto_apps.models.paper import (
     CreatePaperAccountBody,
@@ -55,7 +58,6 @@ from ditto_apps.models.paper import (
     ReconcilePaperSessionBody,
     RecoverPaperSessionBody,
 )
-from ditto_apps.openapi_contract import create_openapi_app
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_portfolio.account_ledger import (
@@ -66,6 +68,7 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
     ledger_hash,
 )
+from fastapi import FastAPI
 from packages.application.tests.fixtures.valuation_reader_fixture import (
     valuation_service,
 )
@@ -388,8 +391,14 @@ def test_paper_ledger_route_binds_reads_to_the_recorded_cutoff(tmp_path: Path) -
     journal.close()
 
 
+def _paper_openapi_schema() -> dict[str, Any]:
+    app = FastAPI()
+    app.include_router(paper_router, prefix="/api/v1")
+    return app.openapi()
+
+
 def test_paper_openapi_surface_has_stable_operation_ids() -> None:
-    schema = create_openapi_app().openapi()
+    schema = _paper_openapi_schema()
     expected = {
         "/api/v1/paper/accounts": "paper_list_accounts",
         "/api/v1/paper/accounts/{account_id}/ledger": "paper_get_account_ledger",
@@ -665,7 +674,7 @@ def test_paper_history_query_params_coerce_plain_query_strings() -> None:
 
 
 def test_paper_history_openapi_declares_the_series_contract() -> None:
-    schema = create_openapi_app().openapi()
+    schema = _paper_openapi_schema()
     schemas = schema["components"]["schemas"]
     assert "PaperHistoryResponse" in schemas
     properties = schemas["PaperHistoryResponse"]["properties"]

@@ -1,0 +1,1 @@
+"""Architecture smell checker package."""

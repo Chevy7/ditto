@@ -253,6 +253,59 @@ def test_affected_plan_backend_web_stale_route_tree_and_ladder_execution(
         assert rm.run_affected(root, plan, {}) == exp
 
 
+def test_structured_failure_summary_json_and_runner_telemetry(tmp_path: Path) -> None:
+    root = _ws(tmp_path)
+    py_out = (
+        "FAILED packages/app/tests/test_direct.py::test_boom - AssertionError: bad\n"
+        "E       AssertionError: bad value\n"
+    )
+    py_s = rm.summarize_failure(
+        rm.AffectedStep("fast-tests", ["pytest"], "fast"), 1, py_out
+    )
+    assert py_s["targets"] == ["packages/app/tests/test_direct.py::test_boom"]
+    assert (
+        "AssertionError" in py_s["root_cause"],
+        "repro:" in rm.format_failure_summary(py_s),
+    ) == (True, True)
+    st_out = "error[invalid-return-type]: bad\n  --> packages/app/src/a.py:12:4\n"
+    st_s = rm.summarize_failure(
+        rm.AffectedStep("types", ["task", "type-all"]), 1, st_out
+    )
+    assert (st_s["targets"], st_s["repro_cmd"]) == (
+        ["packages/app/src/a.py:12:4"],
+        "task type-all",
+    )
+    assert "invalid-return-type" in st_s["root_cause"]
+    fails_j: list[dict[str, object]] = []
+    cmd = [sys.executable, "-c", f"print({py_out!r}); import sys; sys.exit(1)"]
+    jp = rm.AffectedPlan(
+        "backend",
+        (rm.AffectedStep("fast-tests", cmd, "fast"),),
+        (),
+        ("packages/app/tests/test_direct.py",),
+        10,
+    )
+    assert (
+        rm.run_affected(
+            root,
+            jp,
+            dict(os.environ),
+            out_format="json",
+            event="verify-push",
+            failures_out=fails_j,
+        )
+        == 1
+    )
+    assert [f["targets"] for f in fails_j] == [
+        ["packages/app/tests/test_direct.py::test_boom"]
+    ]
+    tel = (root / ".cache/ditto-agent-harness/telemetry.jsonl").read_text("utf-8")
+    assert ('"source": "runner"' in tel, '"selection_ratio": 0.1' in tel) == (
+        True,
+        True,
+    )
+
+
 def test_pre_push_verify_push_and_replay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -359,16 +412,18 @@ def test_real_repository_unified_tach_graph_and_web_related_tests() -> None:
     assert not g.incomplete
     assert len(g.files) > 1500
     assert 0 < len(g.always_selected) < 40
-    for src, targets in (
+    k_src = "packages/kernel/src/ditto_kernel/identity.py"
+    s_src = "packages/application/src/ditto_application/commands/strategy.py"
+    cases = (
         (
-            "packages/kernel/src/ditto_kernel/identity.py",
+            k_src,
             (
                 "packages/kernel/tests/unit/test_identity.py",
                 "apps/backend/tests/unit/test_main_unit.py",
             ),
         ),
         (
-            "packages/application/src/ditto_application/commands/strategy.py",
+            s_src,
             (
                 "packages/application/tests/unit/commands/test_strategy_unit.py",
                 "apps/backend/tests/unit/api/routes/test_strategy_routes_unit.py",
@@ -378,20 +433,23 @@ def test_real_repository_unified_tach_graph_and_web_related_tests() -> None:
             "tooling/contracts/export_openapi.py",
             ("apps/backend/tests/unit/api/test_openapi_snapshot_unit.py",),
         ),
-    ):
-        sel = set(isc.select_affected_tests(g, [src]).selected)
-        assert set(targets) <= sel
+    )
+    for src, targets in cases:
+        res = isc.select_affected_tests(g, [src])
+        assert set(targets) <= set(res.selected)
+    # Package edits do not pull unrelated tooling subprocess tests; tooling edits do.
+    p_sel = isc.select_affected_tests(g, [k_src])
+    assert "tooling/agent_harness/tests/test_hook.py" not in p_sel.tooling_selected
+    t_sel = isc.select_affected_tests(g, ["tooling/agent_harness/policy.py"])
+    assert "tooling/agent_harness/tests/test_hook.py" in t_sel.tooling_selected
+    cmd = [
+        "node",
+        "scripts/related-unit-tests.mjs",
+        "--related",
+        "src/bootstrap-failure.ts",
+    ]
     r = subprocess.run(
-        [
-            "node",
-            "scripts/related-unit-tests.mjs",
-            "--related",
-            "src/bootstrap-failure.ts",
-        ],
-        cwd=REPO_ROOT / "apps/web",
-        capture_output=True,
-        text=True,
-        check=False,
+        cmd, cwd=REPO_ROOT / "apps/web", capture_output=True, text=True, check=False
     )
     assert r.returncode == 0, r.stderr
     assert "src/bootstrap-failure.test.ts" in r.stdout.splitlines()

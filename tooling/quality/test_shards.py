@@ -10,10 +10,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from tooling.quality.slow_test_gate import parse_junit
 from tooling.quality.test_selection import DEFAULT_SHARD_COUNT, SHARD_LANE_EXPR
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -55,6 +55,38 @@ def _inventory(value: object) -> list[tuple[str, bool]]:
         _need(ok, "malformed test inventory entry")
         out.append((item[0], item[1]))
     return out
+
+
+def parse_junit(paths: list[Path], root: Path) -> dict[str, dict[str, float]]:
+    """Map repo-relative test file -> case identity -> max observed seconds."""
+    durs: dict[str, dict[str, float]] = {}
+    cache: dict[str, str | None] = {}
+    for path in paths:
+        for case in ET.parse(path).getroot().iter("testcase"):  # noqa: S314 - CI junit
+            cls, nm, t_a = case.get("classname"), case.get("name"), case.get("time")
+            if not (cls and nm and t_a is not None) or case.find("skipped") is not None:
+                continue
+            try:
+                sec = float(t_a)
+            except ValueError:
+                continue
+            if cls not in cache:
+                ps = cls.split(".")
+                cache[cls] = next(
+                    (
+                        str(p)
+                        for i in range(len(ps), 0, -1)
+                        if (root / (p := Path("/".join(ps[:i]) + ".py"))).is_file()
+                    ),
+                    None,
+                )
+            if (mod := cache[cls]) is None:
+                continue
+            pfx = len(Path(mod).with_suffix("").parts)
+            cid = ".".join([*cls.split(".")[pfx:], nm])
+            by = durs.setdefault(mod, {})
+            by[cid] = max(by.get(cid, 0.0), sec)
+    return durs
 
 
 def read_duration_manifest(path: Path) -> dict[str, float]:

@@ -8,8 +8,18 @@ from typing import Any
 
 import pytest
 
-# serial 由根 layering 规则按 tests/integration 目录赋予；conftest 的
-# pytestmark 声明从不生效，已删除该 no-op（#330 B1）。
+
+@pytest.fixture
+def sqlite_pool(sqlite_schema_path: Path) -> Generator[Any]:
+    """创建已初始化的内存 SQLite 连接池并在测试结束时关闭。"""
+    from ditto_platform.foundation.db.sqlite_pool import SQLitePool
+
+    pool = SQLitePool(":memory:", schema_path=sqlite_schema_path)
+    try:
+        pool.init_schema()
+        yield pool
+    finally:
+        pool.close()
 
 
 @pytest.fixture
@@ -26,7 +36,7 @@ def sqlite_pool_with_schema(sqlite_schema_path: Path, tmp_path: Path) -> Generat
     Yields:
         SQLitePool: 已初始化表结构的连接池
     """
-    from ditto_platform.foundation import SQLitePool
+    from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 
     db_path = tmp_path / "meta" / "hub.sqlite"
     db_path.parent.mkdir(parents=True, exist_ok=True)

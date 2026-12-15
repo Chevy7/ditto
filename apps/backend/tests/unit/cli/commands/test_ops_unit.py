@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 import orjson
 import pytest
+import typer
 from ditto_application.contracts import StrategySpecInfo
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.materialization.orchestrator import (
@@ -21,13 +22,16 @@ from ditto_application.published_history import (
 )
 from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
 from ditto_application.queries.strategy import StrategyQueryFacade
-from ditto_apps.cli.main import app
+from ditto_apps.cli.commands.ops import app as ops_app
 from ditto_features.derived_types import MaterializationProfile
 from ditto_features.materialization.contracts import DerivedMaterializationResult
 from ditto_features.materialization.models import DerivedRunStatus
 from ditto_features.services import DerivedCatalogService
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
+
+app = typer.Typer()
+app.add_typer(ops_app, name="ops")
 
 CONTAINER_PATH = "ditto_apps.cli.commands.ops.make_app_container"
 

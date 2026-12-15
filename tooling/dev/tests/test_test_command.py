@@ -148,6 +148,7 @@ def test_discover_pit_file_groups_handles_opt_out_dynamic_and_ancestors(
             "import pytest\npytestmark = [pytest.mark.unit]\n"
         ),
         "packages/application/tests/integration/test_opt.py": pit,
+        "packages/application/tests/integration/conftest.py": "# serial comment only\n",
         "apps/backend/tests/integration/test_ser.py": pit,
         "integration/suite/test_out.py": pit,
         "packages/integration/tests/unit/test_above.py": pit,
@@ -164,5 +165,8 @@ def test_discover_pit_file_groups_handles_opt_out_dynamic_and_ancestors(
             "packages/data/tests/unit/test_pit_u.py",
             "packages/integration/tests/unit/test_above.py",
         ],
-        ["apps/backend/tests/integration/test_ser.py"],
+        [
+            "apps/backend/tests/integration/test_ser.py",
+            "packages/data/tests/unit/test_dyn.py",
+        ],
     )

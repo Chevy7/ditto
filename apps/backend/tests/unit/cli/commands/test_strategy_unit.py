@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, Mock
 
 import orjson
 import pytest
+import typer
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
 )
@@ -15,9 +16,12 @@ from ditto_application.processes.strategy.seed_bootstrap import (
     SeedBootstrapResult,
     SeedBootstrapStatus,
 )
-from ditto_apps.cli.main import app
+from ditto_apps.cli.commands.strategy import app as strategy_app
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
+
+app = typer.Typer()
+app.add_typer(strategy_app, name="strategy")
 
 CREATE_BUNDLE_PATH = "ditto_apps.cli.commands.strategy.create_strategy_bundle"
 

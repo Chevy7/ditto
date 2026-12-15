@@ -289,24 +289,17 @@ _PIT_TOKEN_RE = re.compile(r"\bpit\b")
 _PIT_MARK_RE = re.compile(r"\bmark\.pit\b")
 _PYTESTMARK_RE = re.compile(r"\bpytestmark\b")
 _SERIAL_TOKEN_RE = re.compile(r"\bserial\b")
+_SERIAL_MARK_RE = re.compile(r"\bmark\.serial\b")
 
 
-def _file_matches_token(path: Path, pattern: re.Pattern[str]) -> bool:
-    """Return True if ``path`` matches ``pattern`` or cannot be read (fail-closed)."""
-    try:
-        return pattern.search(path.read_text(encoding="utf-8")) is not None
-    except OSError:
-        return True
-
-
-def _is_non_pit_marker_expr(node: ast.AST) -> bool:
-    """Return True iff AST node is provably composed solely of non-``pit`` marks."""
+def _is_non_target_marker_expr(node: ast.AST, target: str) -> bool:
+    """Return True iff AST node is provably composed solely of non-target marks."""
     if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
-        return all(_is_non_pit_marker_expr(elt) for elt in node.elts)
+        return all(_is_non_target_marker_expr(elt, target) for elt in node.elts)
     if isinstance(node, ast.Call):
-        return _is_non_pit_marker_expr(node.func)
+        return _is_non_target_marker_expr(node.func, target)
     if isinstance(node, ast.Attribute):
-        if node.attr == "pit":
+        if node.attr == target:
             return False
         if isinstance(node.value, ast.Attribute) and node.value.attr == "mark":
             return True
@@ -315,17 +308,19 @@ def _is_non_pit_marker_expr(node: ast.AST) -> bool:
     return False
 
 
-def _node_may_add_pit_pytestmark(node: ast.AST) -> bool:
+def _node_may_add_target_pytestmark(node: ast.AST, target: str) -> bool:
     """Return True if an AST node mutates or dynamically assigns ``pytestmark``."""
     if isinstance(node, ast.Assign):
         return any(
             isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets
-        ) and not _is_non_pit_marker_expr(node.value)
+        ) and not _is_non_target_marker_expr(node.value, target)
     if isinstance(node, ast.AnnAssign):
         return (
             isinstance(node.target, ast.Name)
             and node.target.id == "pytestmark"
-            and (node.value is None or not _is_non_pit_marker_expr(node.value))
+            and (
+                node.value is None or not _is_non_target_marker_expr(node.value, target)
+            )
         )
     if isinstance(node, ast.AugAssign):
         return isinstance(node.target, ast.Name) and node.target.id == "pytestmark"
@@ -334,28 +329,48 @@ def _node_may_add_pit_pytestmark(node: ast.AST) -> bool:
     return False
 
 
-def _has_dynamic_or_pit_pytestmark(source: str) -> bool:
-    """Fail-closed check whether any ``pytestmark`` statement could add ``pit``."""
+def _has_dynamic_or_target_pytestmark(source: str, target: str) -> bool:
+    """Fail-closed check whether any ``pytestmark`` statement could add ``target``."""
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return True
-    return any(_node_may_add_pit_pytestmark(node) for node in ast.walk(tree))
+    return any(_node_may_add_target_pytestmark(node, target) for node in ast.walk(tree))
 
 
-def _file_may_have_pit_mark(path: Path) -> bool:
-    """Fail-closed check whether a test file can contain any ``pit``-marked item."""
+def _file_may_have_mark(
+    path: Path,
+    *,
+    target: str,
+    mark_re: re.Pattern[str],
+    token_re: re.Pattern[str],
+) -> bool:
+    """Fail-closed AST check whether ``path`` can apply ``pytest.mark.<target>``."""
     try:
         source = path.read_text(encoding="utf-8")
     except OSError:
         return True
-    if _PIT_MARK_RE.search(source) is not None:
+    if mark_re.search(source) is not None:
         return True
-    if _PIT_TOKEN_RE.search(source) is not None and "mark" in source:
+    if token_re.search(source) is not None and "add_marker" in source:
         return True
     if _PYTESTMARK_RE.search(source) is not None:
-        return _has_dynamic_or_pit_pytestmark(source)
+        return _has_dynamic_or_target_pytestmark(source, target)
     return False
+
+
+def _file_may_have_pit_mark(path: Path) -> bool:
+    """Fail-closed check whether a test file can contain any ``pit``-marked item."""
+    return _file_may_have_mark(
+        path, target="pit", mark_re=_PIT_MARK_RE, token_re=_PIT_TOKEN_RE
+    )
+
+
+def _file_may_have_serial_mark(path: Path) -> bool:
+    """Fail-closed check whether a file can apply ``serial`` (ignores comments)."""
+    return _file_may_have_mark(
+        path, target="serial", mark_re=_SERIAL_MARK_RE, token_re=_SERIAL_TOKEN_RE
+    )
 
 
 def _load_pit_test_roots(repo_root: Path) -> list[Path] | None:
@@ -388,7 +403,7 @@ def _discover_pit_file_groups(
 ) -> tuple[list[str], list[str]] | None:
     """Split candidate PIT test files into (parallel, serial) without importing."""
     root_conftest = repo_root / "conftest.py"
-    if root_conftest.is_file() and _file_matches_token(root_conftest, _PIT_TOKEN_RE):
+    if root_conftest.is_file() and _file_may_have_pit_mark(root_conftest):
         return None
     test_roots = _load_pit_test_roots(repo_root)
     if test_roots is None:
@@ -398,13 +413,13 @@ def _discover_pit_file_groups(
         conftest.parent
         for root in test_roots
         for conftest in root.rglob("conftest.py")
-        if _file_matches_token(conftest, _PIT_TOKEN_RE)
+        if _file_may_have_pit_mark(conftest)
     }
     serial_trees = {
         conftest.parent
         for root in test_roots
         for conftest in root.rglob("conftest.py")
-        if _file_matches_token(conftest, _SERIAL_TOKEN_RE)
+        if _file_may_have_serial_mark(conftest)
     }
 
     pit_files: list[str] = []
@@ -423,7 +438,7 @@ def _discover_pit_file_groups(
             is_serial = (
                 layer_serial
                 or any(test_file.is_relative_to(tree) for tree in serial_trees)
-                or _file_matches_token(test_file, _SERIAL_TOKEN_RE)
+                or _file_may_have_serial_mark(test_file)
             )
             if is_serial:
                 serial_files.append(rel)

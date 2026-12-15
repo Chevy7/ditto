@@ -1,6 +1,6 @@
 # Ditto Agent Harness
 
-Ditto 只维护 Codex 与 ZCode 两个宿主（Claude Code 于 2026-09 退役，`.claude/` 与 `CLAUDE.md` wrapper 已移除）。Harness 将项目事实、可复用知识、宿主适配和机器门禁分层，避免把通用代理工作流重复包装成项目规则。
+Ditto 通过仓库根 `AGENTS.md` 与 `.agents/skills/` 提供跨宿主通用底线策略（适配 Antigravity/Gemini、Codex、ZCode 及其他遵循开放规范的编码代理），并在仓库内维护 Codex 与 ZCode 两份显式同步 hook 适配配置（均通过纯 Python 3.9+ 标准库与 `/usr/bin/env python3` 启动，兼容无 `.venv` 的新 worktree；Claude Code 于 2026-09 退役，`.claude/` 与 `CLAUDE.md` wrapper 已移除）。Harness 将项目事实、可复用知识、宿主适配和机器门禁分层，避免把通用代理工作流重复包装成项目规则。
 
 ## 结构与事实源
 
@@ -23,29 +23,34 @@ tooling/ci/                  双层 CI 选择器（ci.py）与主干证据（mai
 
 ## Skills
 
-项目只保留 `ditto-pit-safety`，承载时间可见性与未来哨兵知识。API 兼容规则见
-[OpenAPI 文档](../../contracts/openapi/README.md)，架构和测试规则由根 AGENTS 路由；
+项目维护三项按需加载的领域技能（唯一编辑源为 `.agents/skills/`，注册于 `.agents/skills/registry.toml`）：
+
+- `ditto-pit-safety`（`backend`）：`QueryClock` 业务时间可见性、半开版本区间、滚动/as-of join 与未来哨兵测试；
+- `ditto-contract-pipeline`（`cross-stack`）：FastAPI → 无副作用 OpenAPI snapshot → Redocly/`oasdiff` → `openapi-typescript` / `operation-contracts` → typed transport/adapter 与 integrator 单写 lease 协奏；
+- `ditto-data-lake-v2`（`backend`）：两层数据湖四波次摄取、APScheduler 3.11 休眠补跑、分级 DQ 隔离、`PRAGMA user_version` 迁移、分级核心热备与三账户单事件溯源账本不变量。
+
+API 兼容规则见 [OpenAPI 文档](../../contracts/openapi/README.md)，架构和测试规则由根 AGENTS 路由；
 产品、设计和页面合同由 [Web AGENTS](../../apps/web/AGENTS.md) 按任务路由。
 Web 工具位于 `apps/web/scripts/{page-contract,prototype}`，与 Node 24 / pnpm 依赖一起运行。
 
-编辑 `.agents/skills` 后运行：
+编辑 `.agents/skills`、`AGENTS.md` 或策略路径后运行：
 
 ```bash
 task harness-check
 ```
 
-Codex 与 ZCode 都直接读取 `.agents/skills`，不存在镜像或同步步骤。
-validator 同时执行 [Agent Skills 开放规范](https://agentskills.io/specification)的硬性形状检查：
-name 为小写字母数字单词以单连字符连接（≤64 字符）、description ≤1024 字符、SKILL.md 不足 500 行；
-这是跨宿主可移植性的开放标准要求，不属于仓库私有格式门。
+Codex、ZCode 与 Antigravity/Gemini 均直接读取 `.agents/skills`，不存在镜像或同步步骤。
+validator 同时执行 [Agent Skills 开放规范](https://agentskills.io/specification)的硬性形状检查（name 为小写字母数字单词以单连字符连接 ≤64 字符、description ≤1024 字符、SKILL.md < 500 行），并自动核查 `AGENTS.md`、`.agents/skills/**/*.md` 的仓内链接/章节锚点以及 `policy.py` 高风险路径列表全部存活。
 
 ## Hook 矩阵
 
 | 事件 | 匹配 | 共享策略 |
 |---|---|---|
-| PreToolUse | Bash/Edit/Write/apply_patch（按宿主能力） | 阻止危险命令，并在结构化写工具执行前检查受保护路径 lease；拒绝统一输出标准协议 `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}` |
+| PreToolUse | Bash/Edit/Write/apply_patch（Codex 与 ZCode 均通过 `/usr/bin/env python3` 启动） | 阻止危险命令，并在结构化写工具执行前检查受保护路径 lease；拒绝统一输出标准协议 `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}` |
 | PostToolUse | Edit/Write/apply_patch | 对能精确解析出的 Python 文件限时运行 Ruff format，对 `apps/web/` 下 Biome 管控文件（跳过生成目录）限时运行 Biome format；不安装环境、不执行 lint fix |
 | Stop | 全部 | 快速提示工作区仍有改动；不执行测试、查询工具版本或宣称验证通过 |
+
+**通用跨宿主底线策略**：对于不原生加载 `.codex/hooks.json` 或 `.zcode/config.json` 的宿主（例如 Antigravity/Gemini 或 CLI Agent），共享底线依赖：① 宿主自动加载根/包级 `AGENTS.md` 与 `.agents/skills/`；② 显式调用 `task check-changed` / `task verify-push`（支持 `--format json` 输出结构化紧凑失败摘要：精确失败测试 nodeid 或静态门 `file:line`、首条根因异常与最小定向复现命令）；③ Git `pre-commit` / `pre-push` 与远端分支保护 `CI gate` 兜底。`interactive.py`（`--host codex|zcode|generic`）与 `runner.py` 同步写入纯本地脱敏遥测 `.cache/ditto-agent-harness/telemetry.jsonl`（自动截断上限，仅记时间戳、事件类型、宿主/命中规则、选测比例与耗时，零敏感信息与零外传）。
 
 同步 hooks 的职责是快速反馈，不是每次回复后的 CI。两个宿主的预算一致：
 PreToolUse 10 秒；PostToolUse 10 秒（格式化内部 5 秒，超时清理本次进程组）；
@@ -209,7 +214,7 @@ task pre-commit-run
 validator 检查可发现 skill 与 registry 一致性、本地指令文件存在性和必要 hook 覆盖，
 不锁死 skill 数量或合法 hook 组合。
 
-从仓库根、`apps/web` 和目标 capability package 检查宿主发现：项目只应出现 PIT skill，
+从仓库根、`apps/web` 和目标 capability package 检查宿主发现：项目应发现三项注册技能（`ditto-pit-safety`、`ditto-contract-pipeline`、`ditto-data-lake-v2`），
 用户全局技能和本地 hook trust 不由仓库脚本修改。宿主实际发现与 CLI 验证分别报告。
 
 ### 推送范围验证

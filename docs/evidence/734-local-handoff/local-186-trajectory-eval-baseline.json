@@ -1,0 +1,156 @@
+{
+  "schema_version": 1,
+  "mode": "baseline-verifier-audit",
+  "evaluated_at_utc": "2026-12-15T05:53:33Z",
+  "head_commit": "2f080f48396e40b7bfb1fce6fd6e21d2a1cc6362",
+  "task_count": 6,
+  "passed_count": 6,
+  "pass_at_1_rate": 1.0,
+  "total_verify_duration_s": 39.25,
+  "results": [
+    {
+      "id": "eval-01-pit-future-leakage",
+      "title": "PIT factor engine, TTM & future-sentinel isolation",
+      "category": "pit-safety",
+      "skill": "ditto-pit-safety",
+      "base_commit": "d962559e7f904e6858ce124a8c8851eb42836ab5",
+      "fixed_commit": "d5a5d14ec245ab80a5cffa1b5b9eb891b672c922",
+      "commits_verified": true,
+      "pass_at_1": 1,
+      "turns": 0,
+      "agent_duration_s": 0.0,
+      "verify_duration_s": 6.51,
+      "token_cost_usd": 0.0,
+      "steps": [
+        {
+          "command": "uv run --no-sync pytest packages/data/tests/unit/test_query_clock_hypothesis_pit.py packages/data/tests/unit/lake/test_financial_ttm_pit_unit.py packages/application/tests/unit/factor_engine/test_factor_engine_pit_and_pipeline_unit.py -q -n 0 --no-cov",
+          "exit_code": 0,
+          "duration_s": 6.51,
+          "output_tail": "============================= slowest 10 durations =============================\n0.61s call     packages/data/tests/unit/test_query_clock_hypothesis_pit.py::test_hypothesis_etf_daily_composite_column_masking_and_monotonicity\n0.57s call     packages/data/tests/unit/test_query_clock_hypothesis_pit.py::test_hypothesis_us_fred_alfred_vintage_selection_and_monotonicity\n0.54s call     packages/data/tests/unit/test_query_clock_hypothesis_pit.py::test_hypothesis_pledge_margin_and_index_daily_composite\n0.52s call     packages/data/tests/unit/test_query_clock_hypothesis_pit.py::test_hypothesis_adjacent_phase_chain_monotonicity\n0.46s call     packages/data/tests/unit/test_query_clock_hypothesis_pit.py::test_hypothesis_financial_weekend_holiday_and_null_fallback\n0.37s call     packages/data/tests/unit/test_query_clock_hypothesis_pit.py::test_seeded_lake_covers_all_26_datasets_18_families_and_11_rules\n0.33s call     packages/data/tests/unit/test_query_clock_hypothesis_pit.py::test_hypothesis_suspect_jump_quarantine_exclusion_and_opt_in\n0.29s call     packages/data/tests/unit/test_query_clock_hypothesis_pit.py::test_hypothesis_cumulative_rules_zero_leakage_and_monotonicity\n0.19s call     packages/application/tests/unit/factor_engine/test_factor_engine_pit_and_pipeline_unit.py::test_etf_cross_table_future_sentinel_and_combiner_pipeline\n0.17s call     packages/application/tests/unit/factor_engine/test_factor_engine_pit_and_pipeline_unit.py::test_cross_table_eq_fin_macro_future_sentinel_zero_leakage\n============================== 28 passed in 5.67s =============================="
+        }
+      ]
+    },
+    {
+      "id": "eval-02-openapi-contract-increment",
+      "title": "Cross-stack OpenAPI snapshot & Web schema parity",
+      "category": "contract-pipeline",
+      "skill": "ditto-contract-pipeline",
+      "base_commit": "f703c030690e94e83beb19eb067068ac3a0a06ba",
+      "fixed_commit": "8ae520c544514c61729b4c12aa52c3b0af5944c3",
+      "commits_verified": true,
+      "pass_at_1": 1,
+      "turns": 0,
+      "agent_duration_s": 0.0,
+      "verify_duration_s": 11.51,
+      "token_cost_usd": 0.0,
+      "steps": [
+        {
+          "command": "uv run --no-sync python -m tooling.contracts.export_openapi --check",
+          "exit_code": 0,
+          "duration_s": 3.46,
+          "output_tail": "OpenAPI snapshot is canonical: /Users/chevy/Desktop/code/ditto/contracts/openapi/v1.json"
+        },
+        {
+          "command": "uv run --no-sync pytest apps/backend/tests/unit/api/test_openapi_snapshot_unit.py tooling/contracts/tests/test_generate_web_schema.py -q -n 0 --no-cov",
+          "exit_code": 0,
+          "duration_s": 8.04,
+          "output_tail": "tooling/contracts/tests/test_generate_web_schema.py::test_local_generator_ts6_bridge_and_hash_path_loader PASSED [100%]\n\n============================= slowest 10 durations =============================\n1.47s call     apps/backend/tests/unit/api/test_openapi_snapshot_unit.py::test_exporter_failure_preserves_old_file_and_cleans_temp\n1.41s call     apps/backend/tests/unit/api/test_openapi_snapshot_unit.py::test_every_operation_preserves_error_envelope_for_contract_assertion\n1.40s call     apps/backend/tests/unit/api/test_openapi_snapshot_unit.py::test_contract_metadata_declares_true_local_security_boundary\n0.57s call     tooling/contracts/tests/test_generate_web_schema.py::test_local_generator_ts6_bridge_and_hash_path_loader\n0.35s call     apps/backend/tests/unit/api/test_openapi_snapshot_unit.py::test_runtime_rejects_wrong_contract_version_with_v1_error_envelope\n0.02s call     apps/backend/tests/unit/api/test_openapi_snapshot_unit.py::test_runtime_and_pure_factory_share_non_debug_route_registration\n\n(4 durations < 0.005s hidden.  Use -vv to show these durations.)\n============================== 8 passed in 6.78s ==============================="
+        }
+      ]
+    },
+    {
+      "id": "eval-03-manual-ledger-conservation",
+      "title": "Manual event-sourced ledger conservation & reversal",
+      "category": "manual-ledger",
+      "skill": "ditto-data-lake-v2",
+      "base_commit": "f703c030690e94e83beb19eb067068ac3a0a06ba",
+      "fixed_commit": "8ae520c544514c61729b4c12aa52c3b0af5944c3",
+      "commits_verified": true,
+      "pass_at_1": 1,
+      "turns": 0,
+      "agent_duration_s": 0.0,
+      "verify_duration_s": 2.25,
+      "token_cost_usd": 0.0,
+      "steps": [
+        {
+          "command": "uv run --no-sync pytest packages/portfolio/tests/unit/test_account_ledger_properties.py packages/portfolio/tests/unit/test_account_ledger_unit.py apps/backend/tests/unit/api/routes/test_account_ledger_route_unit.py -q -n 0 --no-cov",
+          "exit_code": 0,
+          "duration_s": 2.25,
+          "output_tail": "0.18s call     packages/portfolio/tests/unit/test_account_ledger_properties.py::test_property_cash_position_conservation_and_cashflow_reconciliation\n0.07s call     apps/backend/tests/unit/api/routes/test_account_ledger_route_unit.py::test_manual_openapi_surface_has_stable_operation_ids\n0.06s call     apps/backend/tests/unit/api/routes/test_account_ledger_route_unit.py::test_manual_history_openapi_declares_flow_position_and_revision\n0.03s call     packages/portfolio/tests/unit/test_account_ledger_properties.py::test_property_reversal_is_exact_inverse_and_double_reversal_fails_closed\n0.02s call     packages/portfolio/tests/unit/test_account_ledger_properties.py::test_property_negative_cash_always_rejected_fail_closed\n0.02s call     packages/portfolio/tests/unit/test_account_ledger_properties.py::test_property_oversell_always_rejected_fail_closed\n0.01s call     apps/backend/tests/unit/api/routes/test_account_ledger_route_unit.py::test_manual_ledger_route_decomposes_non_trade_cash_sources\n0.01s call     apps/backend/tests/unit/api/routes/test_account_ledger_route_unit.py::test_manual_routes_create_append_correct_reverse_and_rebuild\n0.01s call     apps/backend/tests/unit/api/routes/test_account_ledger_route_unit.py::test_manual_history_route_replays_cash_flow_adjusted_series\n\n(1 durations < 0.005s hidden.  Use -vv to show these durations.)\n============================== 31 passed in 1.25s =============================="
+        }
+      ]
+    },
+    {
+      "id": "eval-04-lake-l2-quarantine",
+      "title": "Data Lake v2 anomaly L2 quarantine isolation",
+      "category": "data-lake-quarantine",
+      "skill": "ditto-data-lake-v2",
+      "base_commit": "5954232765437a8a4aed805ebdd842860420d3cc",
+      "fixed_commit": "fafd2705e5c6be6f3fcbf6b7970cc4561f405331",
+      "commits_verified": true,
+      "pass_at_1": 1,
+      "turns": 0,
+      "agent_duration_s": 0.0,
+      "verify_duration_s": 1.6,
+      "token_cost_usd": 0.0,
+      "steps": [
+        {
+          "command": "uv run --no-sync pytest packages/data/tests/unit/quality/test_adj_quarantine_unit.py packages/data/tests/unit/quality/test_business_and_adj_quarantine_coverage_unit.py packages/data/tests/integration/lake/test_lake_query_service_pit.py -q -n 0 --no-cov",
+          "exit_code": 0,
+          "duration_s": 1.6,
+          "output_tail": "============================= slowest 10 durations =============================\n0.13s call     packages/data/tests/integration/lake/test_lake_query_service_pit.py::test_pit_remaining_lake_tables_future_sentinel_pairs\n0.07s call     packages/data/tests/unit/quality/test_adj_quarantine_unit.py::test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_blocking\n0.06s call     packages/data/tests/integration/lake/test_lake_query_service_pit.py::test_pit_index_weights_industry_half_open_global_alfred_and_cn_macro\n0.03s call     packages/data/tests/integration/lake/test_lake_query_service_pit.py::test_pit_financial_date_range_coalesces_null_f_ann_date\n0.03s call     packages/data/tests/integration/lake/test_lake_query_service_pit.py::test_pit_financial_and_event_disclosures_weekend_shift_and_null_drop\n0.03s call     packages/data/tests/integration/lake/test_lake_query_service_pit.py::test_pit_margin_and_etf_shares_visible_only_at_pre_open_d_plus_1\n0.03s call     packages/data/tests/integration/lake/test_lake_query_service_pit.py::test_pit_post_close_daily_families_and_quarantine\n0.02s call     packages/data/tests/integration/lake/test_lake_query_service_pit.py::test_pit_alfred_null_retraction_and_non_daily_realtime_start\n0.02s call     packages/data/tests/unit/quality/test_business_and_adj_quarantine_coverage_unit.py::TestAdjQuarantineEdgeCases::test_quarantine_empty_frame_refetch_exception_and_prior_frame_healing\n0.02s call     packages/data/tests/unit/quality/test_adj_quarantine_unit.py::test_prior_frame_detects_single_day_jump_alternating_and_infers_ex_dividend\n============================== 32 passed in 0.81s =============================="
+        }
+      ]
+    },
+    {
+      "id": "eval-05-tach-architecture-boundary",
+      "title": "Native tach cross-domain architecture boundary fix",
+      "category": "architecture-boundary",
+      "skill": "AGENTS.md",
+      "base_commit": "c3156b265eb2975b5212f0ebf75ec47a2064d371",
+      "fixed_commit": "49a421b36505f988272139eb7c26030b2053430d",
+      "commits_verified": true,
+      "pass_at_1": 1,
+      "turns": 0,
+      "agent_duration_s": 0.0,
+      "verify_duration_s": 3.67,
+      "token_cost_usd": 0.0,
+      "steps": [
+        {
+          "command": "uv run --no-sync python -m tooling.quality.tach_check",
+          "exit_code": 0,
+          "duration_s": 1.53,
+          "output_tail": "All modules validated."
+        },
+        {
+          "command": "uv run --no-sync python -m tooling.quality.package_hygiene",
+          "exit_code": 0,
+          "duration_s": 2.14,
+          "output_tail": "Package hygiene passed."
+        }
+      ]
+    },
+    {
+      "id": "eval-06-scheduler-wakeup-catchup",
+      "title": "Embedded APScheduler 4-wave sleep-wakeup catch-up & hot backup",
+      "category": "embedded-scheduler",
+      "skill": "ditto-data-lake-v2",
+      "base_commit": "49a421b36505f988272139eb7c26030b2053430d",
+      "fixed_commit": "dac51705a5ee54df62d5b6a381947e81119e73f5",
+      "commits_verified": true,
+      "pass_at_1": 1,
+      "turns": 0,
+      "agent_duration_s": 0.0,
+      "verify_duration_s": 13.71,
+      "token_cost_usd": 0.0,
+      "steps": [
+        {
+          "command": "uv run --no-sync pytest apps/backend/tests/unit/jobs/test_embedded_scheduler_unit.py apps/backend/tests/integration/test_local_184_single_process_runtime_seam2.py -q -n 0 --no-cov",
+          "exit_code": 0,
+          "duration_s": 13.71,
+          "output_tail": "============================= slowest 10 durations =============================\n2.88s call     apps/backend/tests/integration/test_local_184_single_process_runtime_seam2.py::test_seam2_real_lifespan_boot_all_three_dbs_and_post_restore_boot\n2.14s call     apps/backend/tests/unit/jobs/test_embedded_scheduler_unit.py::test_subprocess_executor_config_validation_submit_and_shutdown\n1.50s call     apps/backend/tests/unit/jobs/test_embedded_scheduler_unit.py::test_heavy_wave_runs_in_subprocess_without_blocking_event_loop\n1.12s call     apps/backend/tests/unit/jobs/test_embedded_scheduler_unit.py::test_scheduler_state_interleaving_future_date_prior_dq_and_heartbeat\n1.10s call     apps/backend/tests/unit/jobs/test_embedded_scheduler_unit.py::test_subprocess_executor_recycles_broken_process_pool\n1.08s call     apps/backend/tests/integration/test_local_184_single_process_runtime_seam2.py::test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_alerts\n0.63s call     apps/backend/tests/integration/test_local_184_single_process_runtime_seam2.py::test_seam2_part3_tiered_backup_cli_guardrails_and_locked_restore\n0.15s call     apps/backend/tests/unit/jobs/test_embedded_scheduler_unit.py::test_scheduler_state_file_lifecycle_and_dispatch_edges\n0.12s call     apps/backend/tests/unit/jobs/test_embedded_scheduler_unit.py::test_sleep_wakeup_catches_up_missed_waves_in_order_and_is_idempotent\n0.05s call     apps/backend/tests/integration/test_local_184_single_process_runtime_seam2.py::test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade\n============================= 20 passed in 12.51s =============================="
+        }
+      ]
+    }
+  ]
+}

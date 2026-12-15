@@ -3,28 +3,15 @@
 from __future__ import annotations
 
 import tomllib
-from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import Any
 
+from scripts.architecture import check_architecture_smells as _mod
 from tooling.quality.tach_check import run_tach_check
 
+_MOD = _mod
+
 _REPO_ROOT = Path(__file__).resolve().parents[5]
-_SCRIPT = _REPO_ROOT / "scripts" / "architecture" / "check_architecture_smells.py"
 _TACH_TOML = _REPO_ROOT / "tach.toml"
-
-
-def _load_checker() -> Any:
-    spec = spec_from_file_location("check_architecture_smells", _SCRIPT)
-    if spec is None or spec.loader is None:
-        msg = f"Cannot load {_SCRIPT}"
-        raise ImportError(msg)
-    module = module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-_MOD = _load_checker()
 
 
 def test_task8_process_provider_forbids_behavior_adapters() -> None:

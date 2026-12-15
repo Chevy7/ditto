@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -18,8 +17,8 @@ def init_observability() -> Generator[None]:
     matching what each owner sees in its own entry (#330 B1).
     """
     from ditto_data.observability.metrics import register_metrics
-    from ditto_platform.foundation import (
-        Environment,
+    from ditto_platform.foundation.config.environment import Environment
+    from ditto_platform.foundation.observability import (
         ObservabilityConfig,
         init,
         reset_for_testing,
@@ -58,45 +57,6 @@ def sqlite_schema_path() -> Path:
     if not schema_file.exists():
         raise FileNotFoundError(f"Schema file not found: {schema_file}")
     return schema_file
-
-
-@pytest.fixture
-def sqlite_pool(sqlite_schema_path: Path) -> Generator[Any]:
-    """
-    创建已初始化的 SQLite 连接池并在测试结束时关闭。
-
-    每个测试函数使用独立的内存数据库，确保测试隔离。
-
-    Args:
-        sqlite_schema_path: Schema 文件路径（从 session fixture 注入）
-
-    Yields:
-        SQLitePool: 已初始化表结构的连接池
-    """
-    from ditto_platform.foundation import SQLitePool
-
-    pool = SQLitePool(":memory:", schema_path=sqlite_schema_path)
-    try:
-        pool.init_schema()
-        yield pool
-    finally:
-        pool.close()
-
-
-@pytest.fixture
-def sqlite_client(sqlite_pool: Any) -> Any:
-    """
-    创建 SQLite 客户端。
-
-    Args:
-        sqlite_pool: 已初始化的连接池
-
-    Returns:
-        SQLiteClient: SQL 执行客户端
-    """
-    from ditto_platform.foundation import SQLiteClient
-
-    return SQLiteClient(sqlite_pool)
 
 
 @pytest.fixture

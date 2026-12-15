@@ -4,11 +4,11 @@
     "events": {
       "PreToolUse": [
         {
-          "matcher": "Bash|Edit|Write",
+          "matcher": "Bash|Edit|Write|apply_patch",
           "hooks": [
             {
               "type": "command",
-              "command": "\"${ZCODE_PROJECT_DIR}/.venv/bin/python\" \"${ZCODE_PROJECT_DIR}/tooling/agent_harness/interactive.py\" --host zcode --event pre-tool",
+              "command": "/usr/bin/env python3 \"${ZCODE_PROJECT_DIR}/tooling/agent_harness/interactive.py\" --host zcode --event pre-tool",
               "timeout": 10,
               "statusMessage": "Checking Ditto command policy"
             }
@@ -17,11 +17,11 @@
       ],
       "PostToolUse": [
         {
-          "matcher": "Edit|Write",
+          "matcher": "Edit|Write|apply_patch",
           "hooks": [
             {
               "type": "command",
-              "command": "\"${ZCODE_PROJECT_DIR}/.venv/bin/python\" \"${ZCODE_PROJECT_DIR}/tooling/agent_harness/interactive.py\" --host zcode --event post-tool",
+              "command": "/usr/bin/env python3 \"${ZCODE_PROJECT_DIR}/tooling/agent_harness/interactive.py\" --host zcode --event post-tool",
               "timeout": 10,
               "statusMessage": "Formatting edited Python and Web files"
             }
@@ -33,7 +33,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "\"${ZCODE_PROJECT_DIR}/.venv/bin/python\" \"${ZCODE_PROJECT_DIR}/tooling/agent_harness/interactive.py\" --host zcode --event stop",
+              "command": "/usr/bin/env python3 \"${ZCODE_PROJECT_DIR}/tooling/agent_harness/interactive.py\" --host zcode --event stop",
               "timeout": 3,
               "statusMessage": "Checking pending changes"
             }

@@ -24,7 +24,7 @@ _OPAQUE_PATH_CALLS = frozenset({"spec_from_file_location", "run_path"})
 _PY_INTERPRETERS = frozenset({"python", "python3", "pytest", "uv"})
 _SENT_S = (
     "import_module,__import__,spec_from_file_location,run_path,"
-    "subprocess,Popen,sys.executable"
+    "subprocess,Popen,sys.executable,.glob("
 )
 _SENTINELS = tuple(s.encode() for s in _SENT_S.split(","))
 _SRC_MIN_PARTS, _OWNER_MIN_PARTS = 4, 2
@@ -133,12 +133,18 @@ def load_workspace_graph(root: Path) -> WorkspaceGraph:
     )
 
 
+def _is_src_py_glob(node: ast.Call, name: str) -> bool:
+    a0 = node.args[0] if node.args else None
+    v = a0.value if isinstance(a0, ast.Constant) and isinstance(a0.value, str) else ""
+    return name in {"glob", "rglob"} and "src/" in v and v.endswith(".py")
+
+
 def _is_opaque(tree: ast.AST, *, is_test: bool) -> bool:
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             fn = node.func
             name = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", "")
-            if name in _OPAQUE_PATH_CALLS:
+            if name in _OPAQUE_PATH_CALLS or (is_test and _is_src_py_glob(node, name)):
                 return True
             if name in _DYNAMIC_CALLS:
                 a0 = node.args[0] if node.args else None
@@ -314,7 +320,10 @@ def select_affected_tests(
     for td in widened:
         selected.update(graph.tests_by_dir.get(td, ()))
     if any(not is_test_path(p) for p in changed):
-        selected.update(graph.always_selected)
+        has_tool = any(p.startswith(("tooling/", "scripts/")) for p in changed)
+        selected.update(
+            p for p in graph.always_selected if has_tool or not p.startswith("tooling/")
+        )
     ordered = tuple(sorted(p for p in selected if not p.startswith("tests/")))
     tooling = tuple(p for p in ordered if p.startswith("tooling/"))
     non_t = tuple(p for p in ordered if not p.startswith("tooling/"))

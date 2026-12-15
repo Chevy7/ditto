@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -34,18 +36,19 @@ _WEB_SKIP = frozenset({"apps/web/src/routeTree.gen.ts", "apps/web/src/types/api.
 _WEB_SKIP_PREF = tuple(
     f"apps/web/{p}" for p in ("src/api/generated/", "dist/", "node_modules/")
 )
-_PY_MUT = {
-    "pixi": frozenset({"add", "install", "lock", "remove", "run", "update", "upgrade"}),
-    "poetry": frozenset({"add", "remove", "install", "update"}),
-    "conda": frozenset({"install", "create", "remove", "update"}),
-    "mamba": frozenset({"install", "create", "remove", "update"}),
-}
-_JS_MUT_S = "add,ci,dlx,exec,install,remove,rm,uninstall,update,upgrade"
-_JS_MUT = frozenset(_JS_MUT_S.split(","))
 
 
 def _csv(text: str, pref: str = "", sfx: str = "") -> tuple[str, ...]:
     return tuple(f"{pref}{item}{sfx}" for item in text.split(","))
+
+
+_PY_MUT = {
+    "pixi": frozenset(_csv("add,install,lock,remove,run,update,upgrade")),
+    "poetry": frozenset(_csv("add,remove,install,update")),
+    "conda": frozenset(_csv("install,create,remove,update")),
+    "mamba": frozenset(_csv("install,create,remove,update")),
+}
+_JS_MUT = frozenset(_csv("add,ci,dlx,exec,install,remove,rm,uninstall,update,upgrade"))
 
 
 _D_APP = "packages/application/src/ditto_application/"
@@ -111,9 +114,12 @@ _WALK_EXCLUDED = frozenset(
 
 
 def _git(cwd: Path | None, *args: str, check: bool = False):
-    t = GIT_TIMEOUT_SECONDS
     return subprocess.run(
-        ["git", *args], cwd=cwd, timeout=t, capture_output=True, check=check
+        ["git", *args],
+        cwd=cwd,
+        timeout=GIT_TIMEOUT_SECONDS,
+        capture_output=True,
+        check=check,
     )
 
 
@@ -447,24 +453,20 @@ def extract_python_paths(payload: dict[str, Any], root: Path) -> list[Path]:
 
 
 def is_web_format_target(p: str) -> bool:
-    return (
-        p.startswith("apps/web/")
-        and Path(p).suffix in _WEB_EXTS
-        and p not in _WEB_SKIP
-        and not p.startswith(_WEB_SKIP_PREF)
-    )
+    ok = p.startswith("apps/web/") and Path(p).suffix in _WEB_EXTS
+    return ok and p not in _WEB_SKIP and not p.startswith(_WEB_SKIP_PREF)
 
 
 def extract_web_format_paths(payload: dict[str, Any], root: Path) -> list[Path]:
-    res: list[Path] = []
+    out: list[Path] = []
     for p in extract_edited_paths(payload, root):
         if is_web_format_target(p):
-            res.append(root / p)
+            out.append(root / p)
         elif (
             Path(p).is_absolute() and Path(p).suffix in _WEB_EXTS and "/apps/web/" in p
         ):
-            res.append(Path(p))
-    return res
+            out.append(Path(p))
+    return out
 
 
 def group_targets(paths: Sequence[str], root: Path) -> dict[Path, list[str]]:
@@ -622,9 +624,40 @@ def is_forbidden_package_manager_path(path: str) -> bool:
     )
 
 
+def policy_liveness_targets() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return (exact_files, prefixes) referenced by high-risk/root/contract policy."""
+    ex = tuple(sorted(_ROOT_GATE_PATHS | _HR_EXACT | CONTRACT_PROVIDER_PATHS))
+    return ex, tuple(sorted((*_HR_PREFIXES, *_CONTRACT_PREFIXES)))
+
+
 def forbidden_package_manager_paths(root: Path) -> tuple[str, ...]:
-    return tuple(
-        sorted(
-            p for p in repository_paths(root) if is_forbidden_package_manager_path(p)
-        )
-    )
+    ps = repository_paths(root)
+    return tuple(sorted(p for p in ps if is_forbidden_package_manager_path(p)))
+
+
+TELEMETRY_REL = ".cache/ditto-agent-harness/telemetry.jsonl"
+_T_KEYS = (
+    "duration_ms,event,host,outcome,rule,"
+    "selected_count,selection_ratio,source,total_tests"
+)
+_TEL_K = frozenset(_csv(_T_KEYS))
+
+
+def record_telemetry(
+    root: Path, entry: dict[str, Any], *, max_lines: int = 400, max_bytes: int = 131_072
+) -> None:
+    """Append one sanitized local-only telemetry event with bounded truncation."""
+    if os.environ.get("DITTO_HARNESS_TELEMETRY") == "0":
+        return
+    rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    rec.update({k: entry[k] for k in sorted(_TEL_K) if entry.get(k) is not None})
+    path = root / TELEMETRY_REL
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        ls = path.read_text("utf-8", errors="ignore").splitlines()
+        if path.stat().st_size > max_bytes or (0 < max_lines < len(ls)):
+            path.write_text("\n".join(ls[-max(1, max_lines // 2) :]) + "\n", "utf-8")
+    except OSError:
+        return

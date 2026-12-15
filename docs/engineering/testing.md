@@ -98,7 +98,7 @@ runner 内的 xdist worker。各 integration 树处置：
 | `packages/data/tests/integration` | 每例独立 DB（`:memory:`/`tmp_path`/`mkstemp`），schema.sql 只读模板按 worker 复用，无端口/子进程/跨例全局 init；触网用例无 token 即 skip；唯一无门控的联网用例（tushare 无效 token 错误处理）已打 `slow` 退出 fast 车道 | **已解除**（试点，2026-09） |
 | `packages/application/tests/integration` | 零 session fixture/env 写/子进程/端口/网络（conftest 仅 docstring）；`_support` 模块纯不可变常量；非 tmp 文件为纯内存 mock 或只读模板渲染；capacity 子集已自带标记 | **已解除**（第二批 #359，2026-09） |
 | `packages/backtest/tests/integration` | 806 行 conftest 全 function 级 fixture，parquet 每例 `tmp_path` 再生，模块级仅不可变常量；全树 0.7s | **已解除**（第二批 #359，2026-09） |
-| `apps/backend/tests/integration` | session 级 Prefect test harness（真实子进程/端口）、全局 observability init、env 覆盖 | 保留串行；解除需先按 worker 隔离 Prefect harness，另立票 |
+| `apps/backend/tests/integration` | 全局 observability init、env 覆盖、嵌入式 APScheduler 与实时 loopback 端口夹具（Prefect 已于 Batch 3 退役） | 保留串行；避免跨测试进程全局状态与端口竞争 |
 | `packages/platform/tests/integration`（observability 树） | 等待治理与状态恢复已收口（#348，2026-09）：每例快照/摘挂/恢复 OTel API 全局，外来 provider 不被 teardown 关闭；生产 OTLP 传输走本地真实 sink（`127.0.0.1:0` 临时端口，daemon 线程 fixture 拆除收敛）；`os.chdir` 两处均 `finally` 恢复；fixtures 全 function 级 | **已解除**（第三批 #363，2026-09） |
 | `packages/analysis/tests/integration` | 无 conftest；全 `tmp_path`，`monkeypatch.setenv` 自动恢复，`importlib.resources` 与 fixtures 目录只读 | **已解除**（第三批 #363，2026-09） |
 | `packages/strategy/tests/integration`（alpha） | conftest 纯 helper/不可变常量（零 fixture 声明）；唯一 fixture 纯内存 polars 构造；parquet 每例 `tmp_path` 再生 | **已解除**（第三批 #363，2026-09） |
@@ -198,10 +198,7 @@ harness 合并 fast 调用的 per-owner 非空证明自 #317-C 起由该次运�
 
 导入期替换与全局 fixture 的隔离约定：
 
-- conftest **不得在模块级替换全局符号**（如 `prefect.flows.flow`）——合并入口下
-  会泄漏进其他 owner 的导入。作用域化的导入期替换经 layering 插件的
-  `register_import_bracket(scope, apply, restore)` 注册，仅在本树模块导入期间生效
-  （backend unit 的 Prefect mock 即此形态，见 `ditto_apps.prefect_mock`）。
+- conftest **不得在模块级替换全局符号**——合并入口下会泄漏进其他 owner 的导入。如确需作用域化的导入期替换，须经 layering 插件的 `register_import_bracket(scope, apply, restore)` 注册，仅在本树模块导入期间生效（历史 Prefect mock 已随 Batch 3 退役）。
 - 跨 owner 全局状态的 autouse fixture（如 observability 初始化）必须在 teardown
   恢复，使全仓/分片等共享进程入口不把状态泄漏给后续 owner。
 - 近端 conftest 的 `sys.path.insert` 仅允许暴露**本目录**测试 helper，不得共享命名。

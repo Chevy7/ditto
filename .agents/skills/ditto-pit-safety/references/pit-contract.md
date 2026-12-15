@@ -21,7 +21,7 @@ All 18 Tier 1 Parquet lake families enforce their visibility boundary inside `La
 - **US FRED revised macro series (9 ALFRED vintage series)**: full revision history preserved with `realtime_start = R`, backward `join_asof` at `PRE_OPEN(first_cn_trading_day > R)`.
 - **China macro (`macro_cn_macro`)**: explicit empirical lag from `period_end` (`PMI +1d`, `CPI/PPI +12d`, `M2/TSF +15d`, `GDP +20d`, `LPR/SHIBOR +0d`).
 
-Local receipt timestamps (`available_at`, `observed_at`, `published_at`) never gate historical visibility ([ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md)), and the legacy `released=True` / `released_daily_facts` exception has been retired: live evening display simply queries `QueryClock.post_close(latest_business_date)`, while pre-open decisions query `QueryClock.pre_open(decision_date)`.
+Local receipt timestamps (`available_at`, `observed_at`, `published_at`) never gate historical visibility ([ADR 0020](../../../../docs/adr/0020-point-in-time-by-business-time-only.md)), and the legacy `released=True` / `released_daily_facts` exception has been retired: live evening display simply queries `QueryClock.post_close(latest_business_date)`, while pre-open decisions query `QueryClock.pre_open(decision_date)`.
 
 ## Quarantine & fail-closed boundaries
 
