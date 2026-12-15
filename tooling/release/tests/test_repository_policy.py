@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -183,6 +184,34 @@ def _validate_gitleaksignore(fps: Sequence[str], *, root: Path) -> list[str]:
     return viols
 
 
+def _assert_ci_quick_and_deep_hygiene(
+    jobs: dict[str, Any], djobs: dict[str, Any]
+) -> None:
+    assert jobs["security-quick"]["permissions"] == {"contents": "read"}
+    assert "upload-artifact" not in json.dumps(jobs["web-build"]["steps"])
+    wq_co = next(
+        s
+        for s in jobs["web-quality"]["steps"]
+        if str(s.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert (
+        wq_co["with"]["fetch-depth"]
+        == "${{ github.event_name == 'pull_request' && 0 || 1 }}"
+    )
+    dh = next(
+        s["run"]
+        for s in jobs["repository-policy"]["steps"]
+        if s.get("name") == "Diff hygiene"
+    )
+    assert 'git diff --check "$base" "$GITHUB_SHA"' in dh
+    assert not any(
+        s.get("run") == "task web-build" for s in djobs["system-e2e"]["steps"]
+    )
+    assert "backend-capacity" not in djobs
+    assert "pytest -m capacity" in json.dumps(djobs["system-e2e"]["steps"])
+    assert "--buildx-cache-read-only" in json.dumps(djobs["container-smoke"]["steps"])
+
+
 def test_ci_deep_ci_structure_sharding_coverage_pit_and_platform_smoke() -> None:
     ci, deep, tasks = _wf("ci.yml"), _wf("deep-ci.yml"), _tasks()
     assert {"pull_request", "push", "merge_group"} <= set(ci["on"])
@@ -213,22 +242,15 @@ def test_ci_deep_ci_structure_sharding_coverage_pit_and_platform_smoke() -> None
         if "Merge freeze" in str(s.get("name", ""))
     )
     assert ("DEEP_LAYER_MERGE_FREEZE" in fc, "::warning::" in fc) == (True, False)
+    assert ("--connect-timeout 10" in fc, "--max-time 20" in fc) == (True, True)
+    assert jobs["ci-gate"]["timeout-minutes"] == 5
     assert "exit 1" in fc.split("403)", 1)[1].split(";;", 1)[0]
-    dh = next(
-        s["run"]
-        for s in jobs["repository-policy"]["steps"]
-        if s.get("name") == "Diff hygiene"
-    )
-    assert 'git diff --check "$base" "$GITHUB_SHA"' in dh
-    assert not any(
-        s.get("run") == "task web-build" for s in djobs["system-e2e"]["steps"]
-    )
+    _assert_ci_quick_and_deep_hygiene(jobs, djobs)
 
     assert jobs["backend-shards"]["strategy"]["matrix"]["index"] == [0, 1, 2, 3, 4, 5]
     be_s = json.dumps(jobs["backend-tests"]["steps"])
     be_req = (
         "--count 6",
-        "--skip-capacity",
         "tooling.quality.coverage_gate",
         "required_suite_evidence",
         "--pit-marker",
@@ -237,7 +259,7 @@ def test_ci_deep_ci_structure_sharding_coverage_pit_and_platform_smoke() -> None
         "markers.json",
     )
     assert all(f in be_s for f in be_req)
-    assert "backend-capacity-" not in be_s
+    assert ("backend-capacity-" in be_s, "slow_test_gate" in be_s) == (False, False)
     assert "--dump-to" in json.dumps(jobs["marker-dump"]["steps"])
     bt = {s.get("run") for s in jobs["backend-types"]["steps"]}
     assert {"task fmt-check", "task lint", "task type -- --all --clean"} <= bt
@@ -259,11 +281,21 @@ def test_ci_deep_ci_structure_sharding_coverage_pit_and_platform_smoke() -> None
         True,
     )
     plat = djobs["platform-smoke"]
+    plat_s = json.dumps(plat["steps"])
     assert (plat["runs-on"], "windows" in json.dumps(plat).lower()) == (
         "macos-15",
         False,
     )
-    assert "task platform-backend-unit" in json.dumps(plat["steps"])
+    assert all(
+        x in plat_s
+        for x in (
+            "task platform-native-test",
+            "task platform-backend-unit",
+            "task platform-api-smoke",
+            "devDependencies['@playwright/test']",
+        )
+    )
+    assert not any(x in plat_s for x in ("task check-web", "task check-backend"))
     assert "tooling.dev.platform_smoke" in _cmd(tasks["platform-api-smoke"])
 
 
@@ -272,24 +304,16 @@ def test_merge_freeze_state_machine_ordering_and_403_fail_closed() -> None:
         u = f"https://example.invalid/o/r/actions/runs/{rid}"
         return {"value": f"deep layer red on main; lanes={lanes}; run={u}; sha={sha}"}
 
-    g, p, d = (
-        "GET /DEEP_LAYER_MERGE_FREEZE",
-        "PATCH /DEEP_LAYER_MERGE_FREEZE",
-        "DELETE /DEEP_LAYER_MERGE_FREEZE",
+    g, p, d = (f"{m} /DEEP_LAYER_MERGE_FREEZE" for m in ("GET", "PATCH", "DELETE"))
+    nw, cl = (
+        _v("security-full", 20, "mmmm2222"),
+        _v("container-smoke,system-e2e", 21, "mmmm2222"),
     )
-    nw = _v("backend-capacity", 20, "mmmm2222")
-    cl = _v("container-smoke,system-e2e", 21, "mmmm2222")
-    mg = _v("backend-capacity,container-smoke,system-e2e", 21, "mmmm2222")
-    cs, bc, ps, se = (
-        "container-smoke",
-        "backend-capacity",
-        "platform-smoke",
-        "system-e2e",
-    )
+    mg = _v("container-smoke,security-full,system-e2e", 21, "mmmm2222")
+    cs, bc, ps, se = "container-smoke", "security-full", "platform-smoke", "system-e2e"
     ok, fl, sk, pv = "success", "failure", "skipped", {"POST /variables": [201, {}]}
     cb, ca = "GET /compare/mmmm2222...mmmm1111", "GET /compare/mmmm2222...mmmm3333"
-    m1 = {"rid": "21", "sha": "mmmm1111"}
-    m3 = {"rid": "22", "sha": "mmmm3333"}
+    m1, m3 = {"rid": "21", "sha": "mmmm1111"}, {"rid": "22", "sha": "mmmm3333"}
     rows: list[tuple[dict[str, str], str, dict[str, Any], int, str, dict[str, Any]]] = [
         ({ps: ok, cs: fl, se: sk}, fl, pv, 0, f"created|lanes={cs};", {}),
         (
@@ -297,7 +321,7 @@ def test_merge_freeze_state_machine_ordering_and_403_fail_closed() -> None:
             fl,
             {g: [200, _v(cs)], p: [204, {}]},
             0,
-            f"lanes={bc},{cs};",
+            f"lanes={cs},{bc};",
             {},
         ),
         (
@@ -406,19 +430,27 @@ def test_workflows_pin_shas_read_only_and_pnpm_node24_toolchain() -> None:
 
 
 def test_security_gitleaksignore_liveness_and_incremental_guard(tmp_path: Path) -> None:
-    sec = _wf("security.yml")
+    sec, sq = _wf("security.yml"), _wf("security-quick.yml")
+    assert sec["jobs"]["security-gate"]["timeout-minutes"] == 5
+    assert sq["jobs"]["security-quick-gate"]["timeout-minutes"] == 5
     langs = set(sec["jobs"]["codeql"]["strategy"]["matrix"]["language"])
     assert langs == {"python", "javascript-typescript", "actions"}
     txt = (
         (WORKFLOWS / "security.yml").read_text("utf-8")
+        + (WORKFLOWS / "security-quick.yml").read_text("utf-8")
         + (ROOT / "tooling/release/artifact_gate.py").read_text("utf-8")
     ).lower()
-    req_s = "gitleaks|osv|trivy|spdx|security-gate|scan source --recursive"
+    req_s = (
+        "gitleaks|osv|trivy|spdx|security-gate|"
+        "scan source --recursive|ghcr.io/gitleaks/gitleaks"
+    )
     assert all(r in txt for r in req_s.split("|"))
-    ban_s = "continue-on-error|command -v||| true|/var/run/docker.sock"
     for b in ("continue-on-error", "command -v", "|| true", "/var/run/docker.sock"):
         assert b not in txt
-    del ban_s
+    pc = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text("utf-8"))["repos"]
+    for repo in pc:
+        if repo.get("repo") != "local":
+            assert re.fullmatch(r"[0-9a-f]{40}", str(repo.get("rev", ""))), repo
     fps = [
         ln.strip()
         for ln in (ROOT / ".gitleaksignore").read_text("utf-8").splitlines()
@@ -483,7 +515,7 @@ def test_security_gitleaksignore_liveness_and_incremental_guard(tmp_path: Path) 
     ):
         _go(cl, *a)
     prep = (
-        sec["jobs"]["gitleaks"]["steps"][1]["run"].split("docker run --rm", 1)[0]
+        sq["jobs"]["gitleaks"]["steps"][1]["run"].split("docker run --rm", 1)[0]
         + '\necho "LOG_OPTS=$log_opts"\n'
     )
     bash = shutil.which("bash")
@@ -491,7 +523,7 @@ def test_security_gitleaksignore_liveness_and_incremental_guard(tmp_path: Path) 
     env = {
         **os.environ,
         "EVENT_NAME": "pull_request",
-        "FULL_ANALYSIS": "false",
+        "FULL_HISTORY": "false",
         "BASE_SHA": m1,
         "HEAD_SHA": c2,
         "PR_NUMBER": "42",
@@ -512,8 +544,19 @@ def test_security_gitleaksignore_liveness_and_incremental_guard(tmp_path: Path) 
 
 def test_release_attestation_provenance_jq_and_expose_gha_cache(tmp_path: Path) -> None:
     rel = _wf("release.yml")
-    build, pub = rel["jobs"]["build"], rel["jobs"]["publish"]
+    build, pub_img, pub = (
+        rel["jobs"]["build"],
+        rel["jobs"]["publish-image"],
+        rel["jobs"]["publish"],
+    )
     assert build["permissions"] == {"actions": "read", "contents": "read"}
+    assert pub_img["permissions"] == {
+        "actions": "read",
+        "attestations": "write",
+        "contents": "read",
+        "id-token": "write",
+        "packages": "write",
+    }
     assert pub["permissions"] == {
         "actions": "read",
         "attestations": "write",
@@ -530,6 +573,10 @@ def test_release_attestation_provenance_jq_and_expose_gha_cache(tmp_path: Path) 
         "dist/ditto-web.tar",
         "dist/SHA256SUMS",
         "gh release create",
+        "--generate-notes",
+        "linux/amd64,linux/arm64",
+        "ghcr.io",
+        "--buildx-cache-scope ditto-ci",
         "tooling.release.artifact_gate",
     )
     assert all(f in rtxt for f in req)
@@ -684,16 +731,45 @@ def test_single_package_wheel_dockerfile_compose_codeowners_and_renovate(
         rx = re.compile(re.sub(r"\(\?<([A-Za-z_]\w*)>", r"(?P<\1>", pat))
         for rel_p in (
             ".github/workflows/security.yml",
+            ".github/workflows/security-quick.yml",
             "tooling/release/artifact_gate.py",
         ):
             for m in rx.finditer((ROOT / rel_p).read_text("utf-8")):
                 assert re.fullmatch(r"sha256:[0-9a-f]{64}", m.group("currentDigest"))
                 matched.add(m.group("depName"))
     exp_s = (
-        "docker.io/zricethezav/gitleaks ghcr.io/google/osv-scanner "
+        "ghcr.io/gitleaks/gitleaks ghcr.io/google/osv-scanner "
         "docker.io/lycheeverse/lychee ghcr.io/aquasecurity/trivy ghcr.io/anchore/syft"
     )
     assert matched == set(exp_s.split())
+
+
+def test_mise_launchd_and_release_docker_build_args() -> None:
+    pyp = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
+    mise = tomllib.loads((ROOT / "mise.toml").read_text("utf-8"))["tools"]
+    pkg = json.loads((ROOT / "package.json").read_text("utf-8"))
+    assert mise["python"] == (ROOT / ".python-version").read_text("utf-8").strip()
+    assert mise["node"] == (ROOT / ".node-version").read_text("utf-8").strip()
+    assert mise["task"] == (ROOT / ".task-version").read_text("utf-8").strip()
+    assert mise["pnpm"] == str(pkg["packageManager"]).removeprefix("pnpm@")
+    assert uv_requirement_satisfied(mise["uv"], pyp["tool"]["uv"]["required-version"])
+    pl = plistlib.loads(
+        (ROOT / "deploy/macos/org.ditto.workstation.plist.template").read_bytes()
+    )
+    assert (pl["Label"], pl["KeepAlive"], pl["RunAtLoad"]) == (
+        "org.ditto.workstation",
+        True,
+        True,
+    )
+    assert pl["ProgramArguments"][1:8] == [
+        "serve",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8000",
+        "--workers",
+        "1",
+    ]
     rc = artifact_gate.ReleaseCoordinates("1.2.3", "a" * 40, "v1", "b" * 64)
     bargs = artifact_gate._docker_build_arguments(
         "docker",
@@ -701,6 +777,6 @@ def test_single_package_wheel_dockerfile_compose_codeowners_and_renovate(
         image_id_file=Path("/tmp/i.txt"),
         release=rc,
         environment_lock_sha="e" * 64,
-        buildx_cache_scope="ditto-release",
+        buildx_cache=artifact_gate.BuildxCache("ditto-ci"),
     )
     assert f"DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH={'e' * 64}" in bargs

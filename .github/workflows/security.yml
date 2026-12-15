@@ -6,9 +6,9 @@ on:
       full-analysis:
         type: boolean
         default: true
-      # #538 双层门禁：快速门（ci.yml）跑 quick（gitleaks+OSV），深度层
-      # （deep-ci.yml）跑 CodeQL；周度 schedule 由深度层以 skip-quick=false
-      # 调用，全量强制含 gitleaks/OSV/docs-links。
+      # #538 / local-185: 快速门（ci.yml）直接调用只读 security-quick.yml（无
+      # security-events: write）；深度层（deep-ci.yml）调用本工作流跑 CodeQL，
+      # 周度 schedule 以 skip-quick=false 串联全史 gitleaks/OSV/docs-links。
       skip-quick:
         type: boolean
         default: false
@@ -63,184 +63,37 @@ jobs:
         with:
           sarif_file: build/codeql
 
-  gitleaks:
+  quick:
     if: ${{ !inputs.skip-quick }}
-    name: Secret history scan
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: ${{ (github.event_name == 'pull_request' && !inputs.full-analysis) && 2 || 0 }}
-          persist-credentials: false
-      - name: Gitleaks scan
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          FULL_ANALYSIS: ${{ inputs.full-analysis }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_COMMITS: ${{ github.event.pull_request.commits }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          log_opts="--all"
-          if [ "$EVENT_NAME" = "pull_request" ] && [ "$FULL_ANALYSIS" != "true" ]; then
-            if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ] || [ -z "$PR_NUMBER" ]; then
-              echo "gitleaks fail-closed: missing PR commit range metadata" >&2
-              exit 1
-            fi
-            depth=$(( ${PR_COMMITS:-1} + 2 ))
-            auth_header="$(python3 -c 'import base64, os; print("AUTHORIZATION: basic " + base64.b64encode(("x-access-token:" + os.environ["GH_TOKEN"]).encode()).decode())')"
-            if ! git -c "http.https://github.com/.extraheader=${auth_header}" \
-                fetch --no-tags --depth="$depth" origin "$HEAD_SHA"; then
-              git -c "http.https://github.com/.extraheader=${auth_header}" \
-                fetch --no-tags --depth="$depth" origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
-            fi
-            git -c "http.https://github.com/.extraheader=${auth_header}" \
-              fetch --no-tags --depth=20 origin "$BASE_SHA"
-            git_dir="$(git rev-parse --git-dir)"
-            need_unshallow=0
-            if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
-              need_unshallow=1
-            elif ! git merge-base "$BASE_SHA" "$HEAD_SHA" >/dev/null 2>&1; then
-              need_unshallow=1
-            elif [ -f "${git_dir}/shallow" ] && [ -n "$(git rev-list --max-parents=0 "${BASE_SHA}..${HEAD_SHA}" 2>/dev/null)" ]; then
-              need_unshallow=1
-            fi
-            if [ "$need_unshallow" -eq 1 ]; then
-              if [ -f "${git_dir}/shallow" ]; then
-                if ! git -c "http.https://github.com/.extraheader=${auth_header}" \
-                    fetch --no-tags --unshallow origin "$BASE_SHA" "$HEAD_SHA"; then
-                  git -c "http.https://github.com/.extraheader=${auth_header}" \
-                    fetch --no-tags --unshallow origin "$BASE_SHA" "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
-                fi
-              else
-                if ! git -c "http.https://github.com/.extraheader=${auth_header}" \
-                    fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"; then
-                  git -c "http.https://github.com/.extraheader=${auth_header}" \
-                    fetch --no-tags origin "$BASE_SHA" "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
-                fi
-              fi
-            fi
-            git cat-file -e "${BASE_SHA}^{commit}"
-            git cat-file -e "${HEAD_SHA}^{commit}"
-            git merge-base "$BASE_SHA" "$HEAD_SHA" >/dev/null
-            if [ -f "${git_dir}/shallow" ] && [ -n "$(git rev-list --max-parents=0 "${BASE_SHA}..${HEAD_SHA}")" ]; then
-              echo "gitleaks fail-closed: shallow root remains in ${BASE_SHA}..${HEAD_SHA}" >&2
-              exit 1
-            fi
-            log_opts="${BASE_SHA}..${HEAD_SHA}"
-          fi
-          docker run --rm \
-            --network none \
-            --user "$(id -u):$(id -g)" \
-            --volume "$PWD:/repo:ro" \
-            --workdir /repo \
-            docker.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            git --redact --no-banner --exit-code 1 "--log-opts=${log_opts}" .
-      - name: Verify .gitleaksignore liveness on full history
-        if: ${{ !(github.event_name == 'pull_request' && !inputs.full-analysis) }}
-        run: |
-          python3 - <<'PY'
-          import pathlib, re, subprocess, sys
-          pat = re.compile(r"^(?:(?P<sha>[0-9a-f]{40}):)?(?P<path>.+):(?P<rule>[a-z0-9-]+):(?P<line>[1-9][0-9]*)$")
-          reachable = set(subprocess.check_output(["git", "rev-list", "--all"], text=True).splitlines())
-          errors = []
-          for raw in pathlib.Path(".gitleaksignore").read_text(encoding="utf-8").splitlines():
-              entry = raw.strip()
-              if not entry or entry.startswith("#"):
-                  continue
-              m = pat.fullmatch(entry)
-              if not m:
-                  errors.append(f"syntax: {entry}")
-                  continue
-              sha, rel, line_no = m.group("sha"), m.group("path"), int(m.group("line"))
-              if sha is None:
-                  p = pathlib.Path(rel)
-                  if not p.is_file() or not (1 <= line_no <= len(p.read_bytes().splitlines())):
-                      errors.append(f"tree: {entry}")
-              else:
-                  if sha not in reachable:
-                      errors.append(f"orphan commit: {entry}")
-                      continue
-                  proc = subprocess.run(["git", "show", f"{sha}:{rel}"], capture_output=True, check=False)
-                  if proc.returncode != 0 or not (1 <= line_no <= len(proc.stdout.splitlines())):
-                      errors.append(f"commit blob/line: {entry}")
-          if errors:
-              sys.stderr.write("stale .gitleaksignore entries:\n" + "\n".join(errors) + "\n")
-              sys.exit(1)
-          PY
-
-  osv:
-    if: ${{ !inputs.skip-quick }}
-    name: OSV lockfile scan
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: OSV fail-closed recursive scan
-        run: |
-          docker run --rm \
-            --env HOME=/tmp \
-            --user "$(id -u):$(id -g)" \
-            --volume "$PWD:/src:ro" \
-            --workdir /src \
-            ghcr.io/google/osv-scanner:v2.5.1@sha256:8108ae94eadea5a02c9bec6e646909d5b790b44bd62d7f5b7f0b1d6d0ffc7734 \
-            scan source --recursive ./
-
-  docs-links:
-    name: Weekly documentation links
-    if: ${{ github.event_name == 'schedule' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check documentation links
-        run: >-
-          docker run --rm --user "$(id -u):$(id -g)"
-          --volume "$PWD:/src:ro" --workdir /src
-          docker.io/lycheeverse/lychee:0.24.2-alpine@sha256:1be4e42004cf5303d9604cced85a3e2835afe450e493e47924db24156cff491b
-          --no-progress README.md AGENTS.md docs/README.md docs/adr
-          docs/agents docs/architecture docs/engineering
-          docs/runbooks docs/operations docs/ops-manual.md deploy
-          'docs/plans/README.md' apps/web/docs apps/web/design/specs
-          apps/backend/docs 'packages/*/docs' contracts
+    name: Security quick checks
+    permissions:
+      contents: read
+    uses: ./.github/workflows/security-quick.yml
+    with:
+      full-history: ${{ inputs.full-analysis }}
 
   security-gate:
     name: Security gate
     if: ${{ always() }}
-    needs: [codeql, gitleaks, osv, docs-links]
+    needs: [codeql, quick]
     permissions: {}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require selected security checks
         env:
           FULL_ANALYSIS: ${{ inputs.full-analysis }}
           SKIP_QUICK: ${{ inputs.skip-quick }}
-          WEEKLY: ${{ github.event_name == 'schedule' }}
           CODEQL_RESULT: ${{ needs.codeql.result }}
-          GITLEAKS_RESULT: ${{ needs.gitleaks.result }}
-          OSV_RESULT: ${{ needs.osv.result }}
-          DOCS_LINKS_RESULT: ${{ needs.docs-links.result }}
+          QUICK_RESULT: ${{ needs.quick.result }}
         run: |
-          for result in "$GITLEAKS_RESULT" "$OSV_RESULT"; do
-            if test "$SKIP_QUICK" = true; then
-              test "$result" = skipped
-            else
-              test "$result" = success
-            fi
-          done
+          if test "$SKIP_QUICK" = true; then
+            test "$QUICK_RESULT" = skipped
+          else
+            test "$QUICK_RESULT" = success
+          fi
           if test "$FULL_ANALYSIS" = true; then
             test "$CODEQL_RESULT" = success
           else
             test "$CODEQL_RESULT" = skipped
-          fi
-          if test "$WEEKLY" = true; then
-            test "$DOCS_LINKS_RESULT" = success
-          else
-            test "$DOCS_LINKS_RESULT" = skipped
           fi

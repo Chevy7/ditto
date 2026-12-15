@@ -24,6 +24,7 @@ __all__ = [
     "margin_first_fetch_effective_on",
     "resolve_cors_origins",
     "resolve_runtime_paths",
+    "resolve_web_dist_dir",
     "state_root_matches",
 ]
 
@@ -135,6 +136,29 @@ def configured_state_root(
         if configured := _configured_path(values, name):
             return configured
     return None
+
+
+def resolve_web_dist_dir(
+    environ: Mapping[str, str] | None = None,
+) -> Path | None:
+    """Resolve and validate the optional static Web build directory."""
+    values = os.environ if environ is None else environ
+    configured = _configured_path(values, "DITTO_WEB_DIST_DIR")
+    if configured is None:
+        return None
+    if not configured.is_absolute():
+        raise RuntimeConfigurationError("DITTO_WEB_DIST_DIR must be an absolute path")
+    if not configured.is_dir():
+        raise RuntimeConfigurationError(
+            f"DITTO_WEB_DIST_DIR is not an existing directory: {configured}"
+        )
+    resolved = configured.resolve(strict=True)
+    index_html = resolved / "index.html"
+    if not index_html.is_file():
+        raise RuntimeConfigurationError(
+            f"DITTO_WEB_DIST_DIR must contain index.html: {resolved}"
+        )
+    return resolved
 
 
 def state_root_matches(expected: Path) -> bool:

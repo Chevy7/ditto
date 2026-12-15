@@ -20,10 +20,13 @@
 ## 快速开始
 
 ```bash
-# 开发模式（热重载）
+# 开发模式（隔离后端 API + Vite Web HMR；后端 Granian 不启用热重载，改后端代码后重启）
 task dev
 
-# 生产模式（单进程 --workers 1）
+# 单进程启动完整工作台（可选 --web-dist apps/web/dist 同源托管静态前端）
+uv run --no-sync ditto serve --host 127.0.0.1 --port 8000
+
+# 仅启动单进程后端（Granian --workers 1）
 task server
 
 # 健康检查

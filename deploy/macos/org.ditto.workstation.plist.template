@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>org.ditto.workstation</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__DITTO_BIN__</string>
+        <string>serve</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
+        <string>--port</string>
+        <string>8000</string>
+        <string>--workers</string>
+        <string>1</string>
+        <string>--web-dist</string>
+        <string>__DITTO_WEB_DIST_DIR__</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__DITTO_STATE_ROOT__</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>ENVIRONMENT</key>
+        <string>production</string>
+        <key>DITTO_CONFIG_ROOT</key>
+        <string>__DITTO_CONFIG_ROOT__</string>
+        <key>DITTO_STATE_ROOT</key>
+        <string>__DITTO_STATE_ROOT__</string>
+        <key>DITTO_CACHE_ROOT</key>
+        <string>__DITTO_CACHE_ROOT__</string>
+        <key>DITTO_LOG_DIR</key>
+        <string>__DITTO_LOG_DIR__</string>
+        <key>DITTO_WEB_DIST_DIR</key>
+        <string>__DITTO_WEB_DIST_DIR__</string>
+        <key>DITTO_PRODUCT_VERSION</key>
+        <string>__DITTO_PRODUCT_VERSION__</string>
+        <key>DITTO_GIT_SHA</key>
+        <string>__DITTO_GIT_SHA__</string>
+        <key>DITTO_API_CONTRACT_VERSION</key>
+        <string>v1</string>
+        <key>DITTO_API_CONTRACT_SHA256</key>
+        <string>__DITTO_API_CONTRACT_SHA256__</string>
+        <key>DITTO_RESEARCH_CODE_VERSION</key>
+        <string>__DITTO_GIT_SHA__</string>
+        <key>DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH</key>
+        <string>__DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH__</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>StandardOutPath</key>
+    <string>__DITTO_LOG_DIR__/launchd-stdout.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>__DITTO_LOG_DIR__/launchd-stderr.log</string>
+</dict>
+</plist>

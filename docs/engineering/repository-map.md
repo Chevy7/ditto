@@ -1,7 +1,7 @@
 # 仓库文件地图
 
 根级每个文件与目录的作用、机器引用和处置边界。面向维护者；外部读者看 [README](../../README.md) 的简表。
-基线为 2026-12 工程收口 Batch 2（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / `local-183`：单包 Python `hatchling` + 原生 `tach` + Node 24 / `pnpm 10` + `tooling/` 收口至 `≤15K LOC`）后的实盘状态。
+基线为 2026-12 工程收口 Batch 4（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / `local-185`：原生 `ditto serve` 单进程交付、双架构 GHCR 单镜像与 CI 精准分层降本，`tooling/` 收口至 `≤15K LOC`）后的实盘状态。
 
 引用以机制（配置键、函数、task 名）描述，不绑定行号；行号随代码漂移，机制相对稳定。
 
@@ -16,15 +16,16 @@
 | `SECURITY.md` | 安全策略与 agent 会话边界 | GitHub 门面惯例，无机器引用 |
 | `LICENSE` | 许可证 | 法律必需 |
 | `Taskfile.yml` | 唯一跨栈任务 DAG；所有 `task` 入口 | CI workflows 全量调用；hook `_is_harness` |
-| `pyproject.toml` | 单包 Python 工程根（`name = "ditto"`，`hatchling` 装配 12 个逻辑能力目录，`requires-python = ">=3.13,<3.14"`，锁 `Linux x86_64` + `macOS ARM64`）+ Ruff / Astral `ty` / pytest 全家配置 | `task type/lint/test`；`tooling/release/tests/test_repository_policy.py` |
+| `pyproject.toml` | 单包 Python 工程根（`name = "ditto"`，`hatchling` 装配 12 个逻辑能力目录，`requires-python = ">=3.13,<3.14"`，锁 `Linux x86_64` + `Linux ARM64 (aarch64)` + `macOS ARM64`）+ Ruff / Astral `ty` / pytest 全家配置 | `task type/lint/test`；`tooling/release/tests/test_repository_policy.py` |
+| `mise.toml` | 本地多工具声明式版本清单（与 `.python-version`/`.node-version`/`.task-version`/`package.json` 及 `uv` 范围对齐，供 `mise install` 一键拉齐） | hook `_ROOT_GATE_PATHS`；Renovate `mise` manager |
 | `uv.lock` | Python 环境锁（uv） | `task python-install --locked`；Dockerfile 构建输入 |
 | `pnpm-lock.yaml` | Web 依赖唯一锁文件 | `task web-install`；`test_validation.py` pnpm-only 断言 |
 | `pnpm-workspace.yaml` | pnpm 10 workspace 与安全安装策略（`onlyBuiltDependencies: []`、严格隔离） | `pnpm install --frozen-lockfile`；`test_repository_policy.py` |
 | `package.json` | 根 JS manifest，`packageManager` 钉死 pnpm 10 版本 | `.github/actions/setup-toolchain` 解析 `packageManager`；`toolchain.py` 版本比对 |
-| `.github/codecov.yml` | 覆盖率忽略规则同源配置（权威 4 红线门禁由本地 `tooling/quality/coverage_gate.py` 执行，Codecov 上传为可选展示） | `tooling/quality/coverage_gate.py`；`tooling/release/tests/test_codecov_policy.py` |
+| `.github/codecov.yml` | 覆盖率忽略规则同源配置（权威 4 红线门禁由本地 `tooling/quality/coverage_gate.py` 执行；Codecov SaaS 上传已退役） | `tooling/quality/coverage_gate.py`；`tooling/release/tests/test_codecov_policy.py` |
 | `ty.tests.toml` | 测试代码独立 Astral `ty` 配置（19 个字面测试目录 `include` + `extra-paths`，零 baseline） | `scripts/type.py` 与 `.pre-commit-config.yaml`；`tooling/quality/tests/test_type_gate_coverage.py` |
 | `tach.toml` | Rust `tach` 架构契约（175 模块 + 13 条 `[[interfaces]]`、`exact = true`、跨包 `_private` 封装）：依赖边界的机器权威 | `task tach-check`（`tooling/quality/tach_check.py`） |
-| `.pre-commit-config.yaml` | pre-commit 钩子：ruff、`ty`（src/tests）、biome、gitleaks、conventional commits、pre-push | `task pre-commit-install/run/update` |
+| `.pre-commit-config.yaml` | pre-commit 钩子：ruff、`ty`（src/tests）、biome、gitleaks、conventional commits、pre-push（外部钩子全部钉死 40 位 commit SHA） | `task pre-commit-install/run/update` |
 | `.gitleaks.toml` | gitleaks 配置（extend 默认规则集） | security workflow 单版本容器扫描；pre-commit gitleaks hook |
 | `.gitleaksignore` | 已审计误报指纹（commit:path:rule:line 精确到行） | security workflow 扫描必须全过；策略测试禁止宽泛排除 |
 | `.knowledge-policy.toml` | 机器输入位置哨兵 | `task harness-validate`（`tooling/agent_harness/validate`） |
@@ -52,11 +53,11 @@
 | `tooling/` | 内部工具包：`agent_harness` / `ci` / `contracts` / `dev` / `quality`（含 `tach_check.py`、`package_hygiene.py`、`coverage_gate.py`、`test_shards.py`、`shard_durations_refresh.py`）/ `release` | Taskfile 全量；CI 各 job |
 | `scripts/` | 任务图辅助脚本（`type.py`、`test.py`、`analyze_slow_tests.py`、`architecture/`）、运维脚本（`ops/`、`start-prefect-*.sh`）与手动基准（`benchmarks/`） | 见下节 |
 | `config/` | 运行时配置：`default/` DQ 规则与环境 `.env` 域文件 | platform config loader `config/{environment}/*.env` |
-| `deploy/` | `docker/`（Debian 13 distroless + 离线单包 `ditto` 非编辑轮包构建，单架构 OCI `linux/amd64`）部署材料 | `artifact_gate.py`；release workflow |
+| `deploy/` | `docker/`（单镜像双架构 `linux/amd64` + `linux/arm64` Debian 13 distroless，内嵌静态 Web + FastAPI + 嵌入式 APScheduler，单服务 `docker-compose.yml`）与 `macos/`（原生 `launchd` plist 模板与常驻指南） | `artifact_gate.py`；release workflow |
 | `tests/` | 精炼后的根级 Playwright 全栈系统 E2E（11 条旅程 + 6 个隔离夹具，100% 覆盖 16 权威路由与 Dark/Light `@axe-core/playwright`，含 macOS WebKit 烟测） | `task test-system`（`tooling/dev/system_tests.py`） |
 | `artifacts/` | tracked 历史验收证据（r2/r3/rc1 报告），不可当死数据删除 | gitleaks 指纹；pre-commit 排除 |
 | `docs/` | 文档域：`architecture` / `adr` / `design` / `engineering` / `agents` / `evidence` / `plans` + `archive` 历史区 | `.ignore` 隐藏 archive；每周 lychee |
-| `.github/` | workflows（`ci.yml` 6 分片、`deep-ci.yml`、`security.yml`、`release.yml`、`notify.yml`、`shard-durations-refresh.yml`）、composite actions、CODEOWNERS、renovate、codecov.yml | `uses: ./.github/actions/...`；`test_repository_policy.py` |
+| `.github/` | workflows（`ci.yml` 6 分片、`deep-ci.yml`、`security-quick.yml`、`security.yml`、`release.yml`、`notify.yml`、`shard-durations-refresh.yml`）、composite actions、CODEOWNERS、renovate、codecov.yml | `uses: ./.github/actions/...`；`test_repository_policy.py` |
 
 ## `scripts/` 内的活跃与辅助工具
 
@@ -79,6 +80,8 @@
 | `node_modules/`、`.venv/` | `task web-install` / `task python-install` | 可再生，重装耗时 |
 
 ## 已退役记录
+
+- **双端同构交付与 CI 精准分层（2026-12-15，ADR 0022 / `local-185` Batch 4）**：新增单进程 `ditto serve` 与可选 `DITTO_WEB_DIST_DIR` 同源静态 Web 托管、macOS `launchd` 模板与根 `mise.toml`；容器收口为双架构 `linux/amd64` + `linux/arm64` 单镜像（`ghcr.io/chevy7/ditto`）与单服务 Compose；移除死子命令（`ditto init dq`、`ditto ops factor-ic`）、`[tool.commitizen]`、Taskfile Windows 死分支、Codecov 上传与 `id-token: write`、独立 `backend-capacity` job（并入 `deep-ci.yml` `system-e2e`）、`ci.yml` 冗余 `web-dist-*` 上传与非阻断 `slow_test_gate --report`；拆分无写权限 `security-quick.yml` 并将 `.pre-commit-config.yaml` 外部钩子全面钉死 40 位 commit SHA。
 
 - **双栈工具链统一（2026-12-14，ADR 0022 / `local-183` Batch 2）**：移除全部 12 份嵌套子包 `pyproject.toml` 改为单根 `pyproject.toml`（`hatchling`）+ 原生 `tach`（退役 `.tach/stage-*` 硬链接暂存与 `module_graph.py` 重复影响图）；全面退出 Bun（删除 `bun.lock`、`bunfig.toml`、`.github/actions/setup-bun/` 与 5 份双运行时/覆盖率/SWC 胶水脚本），切换至 Node 24 + pnpm 10 + 原生 `@vitest/coverage-v8` + 原生 `dependency-cruiser`；`ci.py`/`main_evidence.py` 移入 `tooling/ci/`，`tooling/` 收口至 `≤15K LOC`（生产 `≤8.5K`）。
 

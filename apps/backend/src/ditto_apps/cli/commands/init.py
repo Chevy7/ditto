@@ -123,40 +123,6 @@ def config(
 
 
 @app.command()
-def dq(
-    ctx: typer.Context,
-    data_root: str | None = typer.Option(None, "--data-root", "-d", help="数据根目录"),
-    force: bool = typer.Option(False, "--force", "-f", help="强制重新初始化"),
-) -> None:
-    """仅初始化 DQ 相关配置资源。"""
-    data_root_path = _resolve_data_root(ctx, data_root)
-
-    coordinator = _make_coordinator()
-    scope = _init_scope(force)
-    results = coordinator.initialize(scope=scope, data_root=data_root_path, force=force)
-
-    dq_results = {
-        provider: result
-        for provider, result in results.items()
-        if "dq" in provider.lower()
-    }
-
-    all_success = True
-    for provider, result in dq_results.items():
-        if result.success:
-            if result.skipped:
-                typer.echo(f"[SKIP] {provider}: {result.message}")
-            else:
-                typer.echo(f"[OK] {provider}: {result.message}")
-        else:
-            typer.echo(f"[FAIL] {provider}: {result.message}", err=True)
-            all_success = False
-
-    if not all_success:
-        raise typer.Exit(1)
-
-
-@app.command()
 def db(
     ctx: typer.Context,
     data_root: str | None = typer.Option(None, "--data-root", "-d", help="数据根目录"),
@@ -172,8 +138,11 @@ def db(
     db_results = {
         provider: result
         for provider, result in results.items()
-        if "database" in provider.lower() or "schema" in provider.lower()
+        if any(token in provider.lower() for token in ("db", "database", "schema"))
     }
+    if not db_results:
+        typer.echo("[FAIL] 未找到已注册的数据库初始化提供者", err=True)
+        raise typer.Exit(1)
 
     all_success = True
     for provider, result in db_results.items():

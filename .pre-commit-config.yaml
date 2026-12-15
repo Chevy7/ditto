@@ -15,7 +15,7 @@ repos:
   # 基础检查（纯文件检查，无需 Python 环境）
   # ==========================================================
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
@@ -110,7 +110,7 @@ repos:
   # 本地与 CI 固定同一版本（见 docs/engineering/agent-harness.md）。
   # ==========================================================
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.1
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
     hooks:
       - id: gitleaks
 
@@ -118,7 +118,7 @@ repos:
   # Commit Message 规范
   # ==========================================================
   - repo: https://github.com/compilerla/conventional-pre-commit
-    rev: v4.4.0
+    rev: 91ab4bf57e58b32adf1a122681f6ebe164d081c8  # frozen: v4.4.0
     hooks:
       - id: conventional-pre-commit
         stages: [commit-msg]

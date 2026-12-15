@@ -1,20 +1,19 @@
 # GitHub Actions governance
 
-Ditto 将 CI、安全、分片时长维护与发布证据分成职责明确的工作流，并以双层门禁组织（#538）。所有第三方 Action 使用完整 40 位 commit SHA，工作流顶层默认只有 `permissions: contents: read` 且严禁顶层 `paths` 过滤；写权限只在 CodeQL 上传、merge freeze 变量与发布 attestation 的 job 局部开放。
+Ditto 将 CI、安全、分片时长维护与发布证据分成职责明确的工作流，并以双层门禁组织（#538）。所有第三方 Action 使用完整 40 位 commit SHA，工作流顶层默认只有 `permissions: contents: read` 且严禁顶层 `paths` 过滤；写权限只在 `security.yml` CodeQL 上传（`security-events: write`，不进入 `ci.yml`）、`deep-ci.yml` merge freeze 变量与 `release.yml` GHCR/attestation/Release job 局部开放。
 
 ## 双层门禁（#538）
 
-- **`ci.yml` 快速门（阻断合并）**：repository 策略选择、backend 质量与类型（`backend-types` 单 job 内依次执行 format/lint/type-all）、无过滤 marker 收集（`marker-dump`）、**6 个均衡后端分片**（`backend-shards` `0..5`，Phase 3 Batch 3D 按瘦身后实测 ~351s 总 CPU 时长从 10 片重校为 6 片，实测单片墙钟约 35s、均衡比 1.00×，PR 快速门 p50 目标 `≤3–4 分钟`）、coverage 合并与本地权威覆盖率 4 条红线（`tooling.quality.coverage_gate`）、`@pytest.mark.snapshot` 黄金快照回归、PIT marker 与 OpenAPI conformance 红线证据、api-contract、架构/harness（`task harness-check` 覆盖 `tooling/release/tests`，浅克隆）、Web 质量/Patch 覆盖率门/构建（纯后端改动不触发无消费者的 `web-build`）、安全快检（PR 增量 gitleaks+OSV）。所有 job 经 `setup-toolchain` 的 `workspace: python|web|both` 按栈隔离安装运行时；单包 Python 工程由 `hatchling` 装配 12 个逻辑能力目录（经原生 `tach` 守边界）。
+- **`ci.yml` 快速门（阻断合并）**：repository 策略选择（`tooling/ci/ci.py` 区分 `backend-high-risk` 与 `fullstack-high-risk`，纯后端高危改动跳过 `web-build`/`web-quality`/`skill-validation`/`platform-smoke`/`container-smoke`）、backend 质量与类型（`backend-types` 单 job 内依次执行 format/lint/type-all）、无过滤 marker 收集（`marker-dump`）、**6 个均衡后端分片**（`backend-shards` `0..5`，Phase 3 Batch 3D 按瘦身后实测 ~351s 总 CPU 时长从 10 片重校为 6 片，实测单片墙钟约 35s、均衡比 1.00×，PR 快速门 p50 目标 `≤3–4 分钟`）、coverage 合并与本地权威覆盖率 4 条红线（`tooling.quality.coverage_gate`，PR 场景下 `web-quality` 使用 `fetch-depth: 0` 确保 Patch 覆盖率 diff 完整）、`@pytest.mark.snapshot` 黄金快照回归、PIT marker 与 OpenAPI conformance 红线证据、api-contract、架构/harness（`task harness-check` 覆盖 `tooling/release/tests`，浅克隆）、Web 质量/Patch 覆盖率门/构建（`web-build` 仅校验构建成功，不再上传无消费者的 `web-dist-*` 工件）、安全快检（调用独立无写权限工作流 `security-quick.yml`，执行 PR 增量 `ghcr.io/gitleaks/gitleaks` + OSV）。`ci.yml` 关键路径不运行非阻断 `slow_test_gate --report` 且已移除废弃的 Codecov 上传与 `id-token: write`；`ci-gate` / `security-quick-gate` / `security-gate` 均显式配置 `timeout-minutes: 5`，所有 API `curl` 带 `--connect-timeout 10 --max-time 20`。所有 job 经 `setup-toolchain` 的 `workspace: python|web|both` 按栈隔离安装运行时；单包 Python 工程由 `hatchling` 装配 12 个逻辑能力目录（经原生 `tach` 守边界）。
 - **`deep-ci.yml` 深度层（异步，不阻断当前 PR）**：
-  - `platform-smoke`（仅 `macos-15`；按月槽缓存 `libomp`，主干/全量路径顺序运行 `task check-web` 与 `task check-backend` 避免 3 vCPU 争用，并执行带缓存的 **macOS Playwright WebKit 烟测** `--project webkit --lane today-markets-v2 --workers 1`；Windows 一路已于 2026-12-10 移除）；
+  - `platform-smoke`（仅 `macos-15`；仅在 `main` push、周度 schedule 或 `workflow_dispatch` 运行，普通 PR 不重复烧 10× 计费的 macOS runner；按月槽缓存 `libomp`、按 Playwright 版本钉死浏览器缓存并在命中时跳过下载，仅执行平台敏感子集：`task platform-native-test` + `task platform-backend-unit` + `task platform-api-smoke` + macOS Playwright WebKit 烟测 `--project webkit --lane today-markets-v2 --workers 1`，不再重复跑 Linux 已覆盖的 `check-web`/`check-backend`；Windows 一路已于 2026-12-10 移除）；
   - 共享 `deep-web-build`（单次构建 `apps/web/dist` 供 `system-e2e` 与 `container-smoke` 复用）；
-  - `system-e2e`（精炼后的 11 条全栈 Playwright 旅程，`<2 分钟`，100% 覆盖 16 权威路由与 Dark/Light `@axe-core/playwright`）；
-  - `container-smoke`（`workspace: python`，消费 `deep-web-build` 工件并启用 BuildKit GHA 缓存，经 `deploy/docker/Dockerfile` 离线构建单包 `ditto` wheel 与 distroless 镜像并完成 Trivy/SBOM/`/readyz` 烟测）；
-  - `backend-capacity`（容量慢车道）；
-  - `security-full`（CodeQL）。
+  - `system-e2e`（精炼后的 11 条全栈 Playwright 旅程，`<2 分钟`，100% 覆盖 16 权威路由与 Dark/Light `@axe-core/playwright`；当 `needs-backend-capacity == 'true'` 时在同一 job 内顺带运行 `@pytest.mark.capacity` 慢测试，退役独立 `backend-capacity` job）；
+  - `container-smoke`（`workspace: python`，消费 `deep-web-build` 工件并复用 `ditto-ci` BuildKit GHA 缓存，PR 走 `--buildx-cache-read-only` 只读缓存、`main` push/schedule/dispatch 写回缓存；经 `deploy/docker/Dockerfile` 离线构建单包 `ditto` wheel 与内嵌静态 Web 的 distroless 镜像，完成非 root Trivy `:ro` 扫描/SBOM/`/readyz` + 静态 Web `/` `/today` `/ditto-runtime-config.json` 烟测）；
+  - `security-full`（调用 `security.yml` 执行 CodeQL）。
   - 周度 schedule（周一 01:11 UTC）强制全量，深度层不会被路径选择永久跳过。
 
-**本地权威覆盖率门禁与 Codecov（2026-12-11 local-179）**：`backend-tests` 与 `web-quality` 已切换至无云端 SaaS 依赖的 `tooling.quality.coverage_gate` 强制阻断全部 4 条红线（后端总行 ≥90%、分支棘轮基线 `tooling/quality/coverage_baseline.json`、`backend-critical` ≥90%、双栈 PR Patch ≥90%）。Codecov 上传保留 `continue-on-error` 仅作可选展示。
+**本地权威覆盖率门禁（2026-12-11 local-179 / 2026-12-15 local-185）**：`backend-tests` 与 `web-quality` 使用无云端 SaaS 依赖的 `tooling.quality.coverage_gate` 强制阻断全部 4 条红线（后端总行 ≥90%、分支棘轮基线 `tooling/quality/coverage_baseline.json`、`backend-critical` ≥90%、双栈 PR Patch ≥90%）。废弃的 `codecov/codecov-action` 与 `id-token: write` 已从 `ci.yml` 移除；`.github/codecov.yml` 仅作为覆盖率忽略规则同源配置保留。
 
 ### Merge freeze（深度层兜底）
 
@@ -22,7 +21,7 @@ Ditto 将 CI、安全、分片时长维护与发布证据分成职责明确的�
 
 ### 事件驱动通知（`notify.yml`）与并发保护
 
-`pull_request_review`（submitted）与 `workflow_run`（CI/Deep CI completed）事件被 `notify.yml` 转成机器可读 JSON；配置 `DITTO_AGENT_PAT` secret 后额外发送 `repository_dispatch`（`ditto-loop-event`）。`ci.yml`、`deep-ci.yml` 与 `security.yml` 仅对 `pull_request` 开启 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`；非 PR（`main` push/schedule/dispatch）按 `github.run_id` 隔离并发组且绝不互相取消。
+`pull_request_review`（submitted）与 `workflow_run`（CI/Deep CI completed）事件被 `notify.yml` 转成机器可读 JSON；配置 `DITTO_AGENT_PAT` secret 后额外发送 `repository_dispatch`（`ditto-loop-event`）。`ci.yml`、`deep-ci.yml`、`security-quick.yml` 与 `security.yml` 仅对 `pull_request` 开启 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`；非 PR（`main` push/schedule/dispatch）按 `github.run_id` 隔离并发组且绝不互相取消。
 
 ### 周度分片时长刷新（`shard-durations-refresh.yml`，local-177 Batch 3D）
 
@@ -46,10 +45,11 @@ Ditto 将 CI、安全、分片时长维护与发布证据分成职责明确的�
 
 `ci-gate`/`deep-gate` 要求各自选中的检查全部成功，不适用的检查允许跳过；失败、取消、缺失结果或错误跳过均不能通过。
 
-`security.yml` 由两个工作流通过 `workflow_call` 调用：
-- 快速门：`full-analysis=false` → gitleaks（digest-pinned，PR 增量 `base..head` + shallow fail-closed）+ OSV 递归锁文件扫描；
-- 深度层：`full-analysis=true, skip-quick=true` → CodeQL（Python、JavaScript/TypeScript、Actions matrix，本地分析+证据工件+Code Scanning 上传）；
-- 周度：`skip-quick=false` 全量强制（gitleaks `--all` 全史），另含文档链接检查（`docs-links`）。
+安全扫描按权限最小化拆为两份可复用工作流：
+- `security-quick.yml`（由 `ci.yml` 通过 `workflow_call` 调用，仅需 `contents: read`，零 `security-events: write`）：gitleaks（`ghcr.io/gitleaks/gitleaks` digest-pinned，PR 增量 `base..head` + shallow fail-closed）+ OSV 递归锁文件扫描；
+- `security.yml`（由 `deep-ci.yml` 与周度 schedule 调用，仅 CodeQL job 局部持有 `security-events: write`）：
+  - 深度层：`full-analysis=true, skip-quick=true` → CodeQL（Python、JavaScript/TypeScript、Actions matrix，本地分析+证据工件+Code Scanning 上传）；
+  - 周度：`skip-quick=false` 全量强制（gitleaks `--all` 全史 + OSV），另含文档链接检查（`docs-links`）。
 
 ## 构建与范围控制面（ADR-0021）
 
@@ -62,7 +62,11 @@ uv run --no-sync python -m tooling.agent_harness.impact_scope report \
 
 ## Release artifacts
 
-`release.yml` 在 `vX.Y.Z` tag 或显式手动版本上构建并验证最小发布集：统一委托单源 CLI `python -m tooling.release.artifact_gate` 构建与核验 backend Docker image tar（Debian 13 distroless 基座、阶段 2 离线单包 `ditto` 非编辑轮包构建，真实启动并通过 `/readyz` 与四字段身份回读）、Web 静态制品 tar（核验 live runtime config）、Backend 与 Web 各一份 SPDX SBOM、双栈 Trivy HIGH/CRITICAL 扫描、`SHA256SUMS` 与 GitHub 原生 artifact attestation。发布前置门要求发布 SHA 位于 `main`、精确 SHA 已有成功的 `ci.yml` 与 `deep-ci.yml` 运行，且仓库无活跃的 `DEEP_LAYER_MERGE_FREEZE`（仅 HTTP 404 放行）。`publish` job 零 checkout，并对全部 5 项制品逐一执行 `gh attestation verify` 后发布。
+`release.yml` 在 `vX.Y.Z` tag 或显式手动版本上构建并验证双端同构最小发布集：
+1. 发布前置门校验三清单版本一致（`pyproject.toml` / `package.json` / `apps/web/package.json`），且要求发布 SHA 位于 `main`、精确 SHA 已有成功的 `ci.yml` 与 `deep-ci.yml` 运行，且仓库无活跃的 `DEEP_LAYER_MERGE_FREEZE`（仅 HTTP 404 放行）。
+2. `build-artifacts` 委托单源 CLI `python -m tooling.release.artifact_gate` 复用 `ditto-ci` BuildKit 缓存构建与核验内嵌静态 Web 的单镜像（Debian 13 distroless 基座、离线单包 `ditto` wheel、真实启动并通过 `/readyz` + 四字段身份回读 + 静态 Web `/` `/today` `/ditto-runtime-config.json` 烟测）、Web 静态制品 tar、Backend 与 Web 各一份 SPDX SBOM、非 root Trivy HIGH/CRITICAL `:ro` 扫描、`SHA256SUMS` 与 GitHub 原生 artifact attestation。
+3. `publish-image` 在 `vX.Y.Z` tag 或显式 `publish_ghcr=true` 时经 Buildx + QEMU 推送双架构多清单镜像（`linux/amd64` + `linux/arm64`）至 `ghcr.io/chevy7/ditto`（tag 含精确版本、major.minor 与 `sha-<short>`），并对推送的 OCI index digest 签发 GitHub 原生 build provenance attestation。
+4. `publish` job 零 checkout，对全部 5 项文件制品逐一执行 `gh attestation verify` 后使用 `--generate-notes` 自动汇总 PR 变更并发布 GitHub Release（同时附上 GHCR 双架构拉取指引与 digest）。
 
 ## Repository settings required outside Git
 

@@ -8,6 +8,7 @@
     "docker-compose",
     "dockerfile",
     "github-actions",
+    "mise",
     "npm",
     "pep621",
     "nodenv",
@@ -62,7 +63,7 @@
     {
       "description": "Keep gitleaks synchronized between pre-commit and security workflow",
       "matchPackageNames": [
-        "docker.io/zricethezav/gitleaks",
+        "ghcr.io/gitleaks/gitleaks",
         "https://github.com/gitleaks/gitleaks",
         "gitleaks/gitleaks"
       ],
@@ -134,7 +135,7 @@
         "/^tooling/release/artifact_gate\\.py$/"
       ],
       "matchStrings": [
-        "(?<depName>(?:docker\\.io/zricethezav/gitleaks|ghcr\\.io/google/osv-scanner|docker\\.io/lycheeverse/lychee|ghcr\\.io/aquasecurity/trivy|ghcr\\.io/anchore/syft)):(?<currentValue>[^@\\s\"']+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+        "(?<depName>(?:ghcr\\.io/gitleaks/gitleaks|ghcr\\.io/google/osv-scanner|docker\\.io/lycheeverse/lychee|ghcr\\.io/aquasecurity/trivy|ghcr\\.io/anchore/syft)):(?<currentValue>[^@\\s\"']+)@(?<currentDigest>sha256:[0-9a-f]{64})"
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"

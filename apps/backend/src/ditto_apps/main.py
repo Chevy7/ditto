@@ -51,7 +51,8 @@ from ditto_apps.api.routes.system import (
     readiness_check,
     root,
 )
-from ditto_apps.config.runtime import RuntimePaths
+from ditto_apps.api.static_web import configure_static_web
+from ditto_apps.config.runtime import RuntimePaths, resolve_web_dist_dir
 from ditto_apps.jobs.flows.backtest import recover_workbench_backtests
 from ditto_apps.jobs.scheduler import EmbeddedWaveScheduler, SchedulerOptions
 from ditto_apps.jobs.subprocess_executor import shutdown_subprocess_executor
@@ -300,10 +301,15 @@ setup_dishka(container=container, app=app)
 _env = get_environment()
 register_application_routes(app, include_debug=not _env.is_production)
 
+_web_dist_dir = resolve_web_dist_dir()
+configure_static_web(app, web_dist_dir=_web_dist_dir)
 
 # The guard is innermost so denied browser requests still receive correlation,
 # bounded metrics, a root span, and one terminal log from the HTTP boundary.
-configure_origin_guard(app)
+configure_origin_guard(
+    app,
+    allow_same_origin_loopback=_web_dist_dir is not None,
+)
 app.add_middleware(HTTPObservabilityMiddleware)
 
 # CORS is outermost so allowed Web origins can read structured error responses;

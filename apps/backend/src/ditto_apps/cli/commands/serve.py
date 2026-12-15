@@ -1,0 +1,65 @@
+"""Single-process Ditto workstation server command (`ditto serve`)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Annotated
+
+import granian
+import typer
+from granian.constants import Interfaces
+
+from ditto_apps.config.runtime import RuntimeConfigurationError, resolve_web_dist_dir
+from ditto_apps.registry.infra.config import preload_runtime_secrets
+
+
+def serve(
+    host: Annotated[
+        str,
+        typer.Option("--host", help="监听地址 (默认仅 loopback 127.0.0.1)"),
+    ] = "127.0.0.1",
+    port: Annotated[
+        int,
+        typer.Option("--port", help="监听端口"),
+    ] = 8000,
+    web_dist: Annotated[
+        Path | None,
+        typer.Option(
+            "--web-dist",
+            envvar="DITTO_WEB_DIST_DIR",
+            help="可选静态 Web 构建产物目录 (含 index.html); 设置后同进程托管前端",
+        ),
+    ] = None,
+    workers: Annotated[
+        int,
+        typer.Option("--workers", help="工作进程数 (单进程架构固定为 1)"),
+    ] = 1,
+) -> None:
+    """启动单进程 Ditto 工作台服务（API + 嵌入式 APScheduler + 可选静态前端）。"""
+    if workers != 1:
+        typer.echo(
+            "Ditto requires single-worker mode (--workers 1) to prevent SQLite and "
+            "embedded scheduler contention.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+    if web_dist is not None:
+        resolved_str = str(web_dist.expanduser().resolve())
+        try:
+            validated = resolve_web_dist_dir({"DITTO_WEB_DIST_DIR": resolved_str})
+        except RuntimeConfigurationError as exc:
+            typer.echo(f"Invalid --web-dist directory: {exc}", err=True)
+            raise typer.Exit(code=2) from exc
+        if validated is not None:
+            os.environ["DITTO_WEB_DIST_DIR"] = str(validated)
+
+    preload_runtime_secrets()
+    granian.Granian(
+        "ditto_apps.main:app",
+        address=host,
+        port=port,
+        interface=Interfaces.ASGI,
+        workers=1,
+    ).serve()

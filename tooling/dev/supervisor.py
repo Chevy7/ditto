@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start and supervise an isolated API and Web development pair."""
+"""Supervise isolated API (Granian, no reload) and Vite Web (HMR) dev pair."""
 
 from __future__ import annotations
 

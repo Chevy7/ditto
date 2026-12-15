@@ -53,12 +53,15 @@ def test_container_runtime_uses_single_worker_embedded_scheduler() -> None:
     assert '"--host", "0.0.0.0"' in dockerfile
     assert '"--workers", "1"' in dockerfile
     assert '"--workers", "4"' not in dockerfile
-    assert set(compose["services"]) == {"ditto-api"}
-    api_command = compose["services"]["ditto-api"]["command"]
-    host_index = api_command.index("--host")
-    assert api_command[host_index + 1] == "0.0.0.0"  # noqa: S104 - bridge bind
-    workers_index = api_command.index("--workers")
-    assert api_command[workers_index + 1] == "1"
+    assert "COPY --from=debian-libraries /usr/lib /lib" not in dockerfile
+    assert "ARG ENVIRONMENT=development" in dockerfile
+    assert set(compose["services"]) == {"ditto"}
+    service_command = compose["services"]["ditto"]["command"]
+    assert service_command[0] == "serve"
+    host_index = service_command.index("--host")
+    assert service_command[host_index + 1] == "0.0.0.0"  # noqa: S104 - bridge bind
+    workers_index = service_command.index("--workers")
+    assert service_command[workers_index + 1] == "1"
 
 
 def test_container_runtime_roots_and_readiness_match_application_contract() -> None:
@@ -74,24 +77,27 @@ def test_container_runtime_roots_and_readiness_match_application_contract() -> N
 
     expected_roots = {
         "DITTO_CONFIG_ROOT": "/opt/ditto",
-        "DITTO_STATE_ROOT": "/var/lib/ditto/state",
+        "DITTO_STATE_ROOT": "/var/lib/ditto",
         "DITTO_CACHE_ROOT": "/var/cache/ditto",
+        "DITTO_LOG_DIR": "/var/log/ditto",
+        "DITTO_WEB_DIST_DIR": "/opt/ditto/web",
     }
     for name, value in expected_roots.items():
         assert f"{name}={value}" in dockerfile
+    assert "/var/lib/ditto/state" not in dockerfile
     assert "DITTO_DATA_ROOT" not in dockerfile
     assert "/readyz" in dockerfile
 
-    api = compose["services"]["ditto-api"]
-    environment = api["environment"]
+    service = compose["services"]["ditto"]
+    environment = service["environment"]
     for name, value in expected_roots.items():
         assert environment[name] == value
     assert "DITTO_DATA_ROOT" not in environment
     assert "PREFECT_API_URL" not in environment
-    assert "/readyz" in " ".join(api["healthcheck"]["test"])
+    assert "/readyz" in " ".join(service["healthcheck"]["test"])
     cors_origins = environment["DITTO_CORS_ORIGINS"]
-    assert "http://127.0.0.1:5173" in cors_origins
-    assert "http://localhost:5173" in cors_origins
+    assert "http://127.0.0.1:8000" in cors_origins
+    assert "http://localhost:8000" in cors_origins
     assert "*" not in cors_origins
 
 

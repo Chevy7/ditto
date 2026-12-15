@@ -58,8 +58,9 @@ task web-quality
 
 | 命令 | 说明 |
 |---|---|
-| `task dev` | 开发模式启动单进程后端（`127.0.0.1:8000`，热重载） |
-| `task server` | 生产模式启动单进程后端（Granian `--workers 1`，`127.0.0.1:8000`） |
+| `task dev` | 受监督启动隔离后端 API（Granian 无热重载）+ Vite Web（HMR）开发对，自动分配隔离端口与临时状态目录 |
+| `ditto serve` | 单进程启动工作台（Granian `--workers 1` + 嵌入式调度器；传入 `--web-dist` 时同源托管静态前端） |
+| `task server` | 单进程启动后端 API（Granian `--workers 1`，`127.0.0.1:8000`） |
 | `task check` | 全栈快速检查门禁 |
 | `task check-contract` | 跨栈 OpenAPI + Web TypeScript 契约一致性检查 |
 | `task arch-check` | `tach` 模块边界 + 包卫生 + 架构异味检查 |
@@ -70,7 +71,7 @@ task web-quality
 
 ## 第二部分：单进程容器部署（Docker）
 
-容器部署以单服务 `ditto-api` 运行，内嵌 APScheduler 3.11 调度器与有界子进程池，不再部署外部 Prefect Server/Worker 或独立监控栈。详见 [容器部署说明](../deploy/docker/README.md)。
+容器部署收敛为单一服务 `ditto`（支持 `linux/amd64` + `linux/arm64` 双架构，推送至 `ghcr.io/chevy7/ditto`），单进程内嵌静态前端产物（`DITTO_WEB_DIST_DIR=/opt/ditto/web`）、APScheduler 3.11 调度器与有界子进程池，不再部署外部 Prefect Server/Worker 或独立监控栈。详见 [容器部署说明](../deploy/docker/README.md)。
 
 ### 2.1 准备持久目录
 
@@ -78,17 +79,18 @@ task web-quality
 sudo install -d -o 65532 -g 65532 \
   /opt/ditto/state \
   /opt/ditto/cache \
-  /opt/ditto/logs/api
+  /opt/ditto/logs
 ```
 
 ### 2.2 构建与启动
 
 ```bash
-# 构建单一锁定镜像
+# 本地构建单镜像（需先编译 apps/web/dist）
+task web-build
 docker build --pull -f deploy/docker/Dockerfile -t ditto:dev .
 
-# 启动单进程服务（宿主端口仅绑定 127.0.0.1）
-DITTO_IMAGE='ditto:dev' \
+# 使用 GHCR 发布镜像启动单进程全栈服务（宿主端口仅绑定 127.0.0.1）
+DITTO_IMAGE='ghcr.io/chevy7/ditto:v0.1.0@sha256:<digest>' \
   TUSHARE_TOKEN='<runtime-token>' \
   docker compose -f deploy/docker/docker-compose.yml up -d
 ```
@@ -98,8 +100,9 @@ DITTO_IMAGE='ditto:dev' \
 ```bash
 curl --fail http://127.0.0.1:8000/healthz
 curl --fail http://127.0.0.1:8000/readyz
-docker compose -f deploy/docker/docker-compose.yml logs -f ditto-api
-docker compose -f deploy/docker/docker-compose.yml restart ditto-api
+curl --fail http://127.0.0.1:8000/
+docker compose -f deploy/docker/docker-compose.yml logs -f ditto
+docker compose -f deploy/docker/docker-compose.yml restart ditto
 docker compose -f deploy/docker/docker-compose.yml down
 ```
 

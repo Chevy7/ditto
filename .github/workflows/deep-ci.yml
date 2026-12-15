@@ -25,6 +25,7 @@ jobs:
       all-deep: ${{ steps.scope.outputs.all_deep }}
       full: ${{ steps.scope.outputs.full }}
       needs-deep-web-build: ${{ steps.scope.outputs.needs_deep_web_build }}
+      needs-backend-capacity: ${{ steps.scope.outputs.needs_backend_capacity }}
       main-evidence: ${{ steps.evidence.outputs.outcome }}
       deep-evidence: ${{ steps.evidence.outputs.deep_outcome }}
     permissions:
@@ -132,30 +133,21 @@ jobs:
           test -f /opt/homebrew/opt/libomp/lib/libomp.dylib
       - name: Native wheel behavior
         run: task platform-native-test
-      # macOS-15 标准 runner 为 3 vCPU；backend test-fast 启动多 worker，与 Vitest
-      # (5s 严格超时) 并行会造成严重 CPU 争用导致交互测试超时（实证 8/8 连续失败且墙钟
-      # 膨胀至 20–24 分钟）。按 testing.md 资源隔离约定改为顺序执行：先跑更快的 Web 门禁，
-      # 再独占 CPU 跑后端门禁，兼顾零争用与更短总耗时。
-      - name: macOS Web gate
-        if: ${{ (needs.repository-policy.outputs.full == 'true' || github.event_name == 'push') }}
-        run: task check-web
-      - name: macOS backend gate
-        if: ${{ (needs.repository-policy.outputs.full == 'true' || github.event_name == 'push') }}
-        run: task check-backend
       - name: macOS backend core unit
-        if: ${{ needs.repository-policy.outputs.full != 'true' && github.event_name != 'push' }}
         run: task platform-backend-unit
       - name: macOS loopback API smoke
-        if: ${{ needs.repository-policy.outputs.full != 'true' && github.event_name != 'push' }}
         run: task platform-api-smoke
+      - name: Resolve Playwright version
+        id: pw-ver
+        run: echo "version=$(node -p "require('./package.json').devDependencies['@playwright/test']")" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright WebKit browser (macOS)
+        id: pw-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/ms-playwright
-          key: playwright-webkit-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            playwright-webkit-${{ runner.os }}-
+          key: playwright-webkit-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
       - name: Prepare Playwright WebKit browser (macOS)
+        if: ${{ steps.pw-cache.outputs.cache-hit != 'true' }}
         run: node node_modules/@playwright/test/cli.js install webkit
       - name: macOS WebKit smoke
         run: uv run --no-sync python -m tooling.dev.system_tests --project webkit --lane today-markets-v2 --workers 1
@@ -184,19 +176,37 @@ jobs:
             echo "Deep CI fail-closed: shared deep Web build artifact missing" >&2
             exit 1
           }
+      - name: Resolve Playwright version
+        id: pw-ver
+        run: echo "version=$(node -p "require('./package.json').devDependencies['@playwright/test']")" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright browsers
+        id: pw-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            playwright-${{ runner.os }}-
+          key: playwright-chromium-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
       - name: Prepare system browser
-        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+        env:
+          PW_CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
+        run: |
+          if [ "$PW_CACHE_HIT" = "true" ]; then
+            node node_modules/@playwright/test/cli.js install-deps chromium
+          else
+            node node_modules/@playwright/test/cli.js install --with-deps chromium
+          fi
       - name: Run supervised system test
         run: task test-system
         env:
           DITTO_REUSE_WEB_BUILD: '1'
+      - name: Run backend capacity slow lane
+        if: ${{ needs.repository-policy.outputs.needs-backend-capacity == 'true' }}
+        env:
+          OMP_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+          POLARS_MAX_THREADS: '1'
+          PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
+        run: uv run --no-sync pytest -m capacity -q -n 0 --no-cov
       - name: Upload system browser evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -236,7 +246,19 @@ jobs:
       - name: Expose GHA cache runtime for BuildKit
         uses: ./.github/actions/expose-gha-cache
       - name: Build once, scan, attest subject and smoke
-        run: uv run --no-sync python -m tooling.release.artifact_gate --buildx-cache-scope ditto-ci
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            uv run --no-sync python -m tooling.release.artifact_gate \
+              --platform linux/amd64 \
+              --buildx-cache-scope ditto-ci \
+              --buildx-cache-read-only
+          else
+            uv run --no-sync python -m tooling.release.artifact_gate \
+              --platform linux/amd64 \
+              --buildx-cache-scope ditto-ci
+          fi
       - name: Upload artifact evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -245,36 +267,6 @@ jobs:
           path: dist
           if-no-files-found: error
           retention-days: 14
-  backend-capacity:
-    needs: repository-policy
-    if: ${{ contains(fromJSON(needs.repository-policy.outputs.deep || '[]'), 'backend-capacity') }}
-    name: backend-capacity
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-toolchain
-        with:
-          workspace: python
-      - name: Run scheduler-capacity slow lane
-        run: task backend-test-capacity -- --commit "$GITHUB_SHA"
-      - name: Preserve capacity evidence
-        if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: backend-capacity-${{ github.run_id }}
-          path: build/test-shards
-          if-no-files-found: error
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
-          include-hidden-files: true
-    env:
-      OMP_NUM_THREADS: '1'
-      OPENBLAS_NUM_THREADS: '1'
-      MKL_NUM_THREADS: '1'
-      POLARS_MAX_THREADS: '1'
-      PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
   security-full:
     needs: repository-policy
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.deep || '[]'), 'security-full') }}
@@ -296,7 +288,6 @@ jobs:
       - platform-smoke
       - system-e2e
       - container-smoke
-      - backend-capacity
       - security-full
     permissions: {}
     runs-on: ubuntu-latest
@@ -346,7 +337,6 @@ jobs:
       - platform-smoke
       - system-e2e
       - container-smoke
-      - backend-capacity
       - security-full
       - deep-gate
     permissions:

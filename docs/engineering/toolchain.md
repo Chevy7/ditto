@@ -1,6 +1,6 @@
 # 开发与发布工具链
 
-Task 是根任务图；uv 管理单包 Python 工程（根 `pyproject.toml` + `hatchling`，装配 12 个逻辑能力目录，边界由原生 `tach` 守卫）；Node 24 + pnpm 10 统一 Web 依赖、构建与全部前端脚本。版本声明分别在 `.task-version`、`pyproject.toml` 的 `tool.uv.required-version`、`.python-version`、`package.json` 的 `packageManager` 和 `.node-version`。uv 为范围声明 `>=0.12.7,<0.13`：下界由 Renovate 跟进，上界是主版本闸门（uv 0.13 发布时人工评估抬升）；本机任意满足范围的 uv（含 Homebrew 安装）均可工作，`.cache/toolchains/bin` 保留 0.12.7 精确入口；CI 经 setup-uv 的 `resolution-strategy: highest` 在范围内取最高版；Docker 构建镜像继续按 digest 固定。
+Task 是根任务图；uv 管理单包 Python 工程（根 `pyproject.toml` + `hatchling`，装配 12 个逻辑能力目录，边界由原生 `tach` 守卫）；Node 24 + pnpm 10 统一 Web 依赖、构建与全部前端脚本。版本声明分别在 `.task-version`、`pyproject.toml` 的 `tool.uv.required-version`、`.python-version`、`package.json` 的 `packageManager` 和 `.node-version`；根 `mise.toml` 同步声明这组版本，便于本机通过 `mise install` 一键对齐。uv 为范围声明 `>=0.12.7,<0.13`：下界由 Renovate 跟进，上界是主版本闸门（uv 0.13 发布时人工评估抬升）；本机任意满足范围的 uv（含 Homebrew/mise 安装）均可工作，`.cache/toolchains/bin` 保留 0.12.7 精确入口；CI 经 setup-uv 的 `resolution-strategy: highest` 在范围内取最高版；Docker 构建镜像继续按 digest 固定。
 
 ## 准备与只读检查
 
@@ -30,7 +30,7 @@ Task 的组合任务顺序调用前置任务，失败立即传播；构建完成
 
 开发解释器使用固定 uv 版本所分发的 python-build-standalone CPython 3.13.14；项目只接受 uv managed Python。生产容器在固定 digest 的 distroless Debian 13 base 上运行 CPython 3.13.14，并把构建阶段的 uv、pip 和源码 checkout 排除在最终镜像外；显式禁止解释器下载。两者来源不同，不能仅凭同一 Python 版本宣称原生 ABI 相同。
 
-Conda 的 NumPy/BLAS、DuckDB、Polars、Lupa 由 PyPI wheel 提供；Conda 引入的 Lua、Graphviz/GTK 等系统组件不作为独立 Python 依赖复制；实际 Prefect 内存队列的 Lua 能力由 Lupa wheel 验收。`no-build` 禁止第三方源码编译；本地单包 `ditto` 经 `hatchling` 离线构建。`uv.lock` 支持范围已于 2026-12-14（`local-180` Phase 5B）移除退役的 `win32/AMD64` 标记，收敛为 **Linux x86_64** 与 **macOS ARM64**（OCI 容器镜像维持单架构 `linux/amd64`），锁定解析不替代各平台的真实执行证据。
+Conda 的 NumPy/BLAS、DuckDB、Polars、Lupa 由 PyPI wheel 提供；Conda 引入的 Lua、Graphviz/GTK 等系统组件不作为独立 Python 依赖复制；实际 Prefect 内存队列的 Lua 能力由 Lupa wheel 验收。`no-build` 禁止第三方源码编译；本地单包 `ditto` 经 `hatchling` 离线构建。`uv.lock` 支持范围已于 2026-12-15（`local-185` Batch 4）扩展为 **Linux x86_64**、**Linux ARM64 (`aarch64`)** 与 **macOS ARM64**，匹配双架构 OCI 容器镜像（`linux/amd64` + `linux/arm64`）与 macOS 原生 `ditto serve` 交付；锁定解析不替代各平台的真实执行证据。
 
 ```bash
 # 显式准备独立生产环境，不修改开发 .venv
@@ -38,7 +38,7 @@ UV_PROJECT_ENVIRONMENT="$PWD/.cache/production-venv" \
   uv sync --locked --no-dev --no-editable
 ```
 
-生产容器仅复制非 editable 环境、固定 Python 运行时、必要系统库与配置，不复制源码 checkout、uv 或 pnpm。当前发布按 [.github/workflows/release.yml](../../.github/workflows/release.yml) 和 [artifact gate](../../tooling/release/artifact_gate.py) 验证镜像/Web 制品身份、扫描对象、SPDX SBOM 绑定与 checksum。环境摘要的输入由 [environment_identity.py](../../tooling/release/environment_identity.py) 定义。
+生产容器（`deploy/docker/Dockerfile`）构建双架构单镜像（`linux/amd64` + `linux/arm64`），仅复制非 editable 环境、固定 Python 运行时、预构建静态 Web（`/opt/ditto/web`，由 `DITTO_WEB_DIST_DIR` 同源托管）、必要系统库与配置，并通过 `ditto serve --workers 1` 单进程启动，不复制源码 checkout、uv 或 pnpm。当前发布按 [.github/workflows/release.yml](../../.github/workflows/release.yml) 和 [artifact gate](../../tooling/release/artifact_gate.py) 验证三清单版本一致性、镜像/Web 制品身份、非 root Trivy `:ro` 扫描、SPDX SBOM 绑定、checksum 与 GHCR OCI attestation。环境摘要的输入由 [environment_identity.py](../../tooling/release/environment_identity.py) 定义。
 
 release-cohort 注册链、copied-library source provenance SPDX、release inputs 和 bundle stdlib verifier 已退役，历史 cohort 与其自带 verifier 保留原提交语境。活跃的 [Web/API 兼容策略](../../contracts/openapi/README.md) 仍校验 allowlist 字节身份，要求精确匹配并拒绝隐式兼容。
 
@@ -269,6 +269,12 @@ Batch 0A–0C 对本地与远端 CI 执行了五项结构提速与隔离修复�
 - **Python 单包工程（T2.1）**：删除全部 12 份子包 `pyproject.toml`，统一至根 `pyproject.toml`（`name = "ditto"`，`hatchling` 后端装配 12 个逻辑能力目录），`package_hygiene.py` 精简为纯 AST 守卫（`ditto_kernel` 零第三方依赖、`cvxpy` 仅限 `ditto_portfolio`、零跨包公开 re-export）。
 - **原生 `tach` 与统一影响图（T2.2）**：退役 `.tach/stage-*` 硬链接暂存目录，`tach_check.py` 与 `impact_scope.py` 直接消费原生 Rust `tach`（`tach.extension.DependentMap`）；`ci.py`/`main_evidence.py` 归位 `tooling/ci/`；`runner.py` 统一调用 `task type-all`；`tooling/` 格式化代码总量收口至 `≤ 15,000 LOC`（生产代码 `≤ 8,500 LOC`）。
 - **Web 全面迁至 Node 24 + pnpm 10（T2.3）**：退出 Bun，删除 `bun.lock`、`bunfig.toml`、`.github/actions/setup-bun/` 与 5 份双运行时/覆盖率/SWC 胶水脚本；启用根 `pnpm-workspace.yaml`（`onlyBuiltDependencies: []` + 严格隔离）与 `pnpm-lock.yaml`，采用原生 `@vitest/coverage-v8`、原生 `dependency-cruiser` CLI、Node 24 原生 TS 执行（`export-tokens.ts`）与 `node --test`；仅保留带 TS7 退役条件的 `tooling/contracts/openapi-typescript-compat-loader.mjs`。
+
+### 2026-12-15 工程收口 Batch 4：双端同构交付与 CI 精准分层降本（`local-185` / ADR 0022）
+
+- **原生单进程工作站（T4.1）**：新增 `ditto serve` 与可选 `DITTO_WEB_DIST_DIR` 同源静态 Web 托管（SPA 回退、同源 `/ditto-runtime-config.json` 与同源 loopback CORS 放行）、`deploy/macos/org.ditto.workstation.plist.template` 与根 `mise.toml`；移除 dead CLI（`init dq`、`ops factor-ic`）与 `Taskfile.yml` Windows 死分支，修复 `ditto version` 动态版本与 `ditto init db`。
+- **单镜像双架构 GHCR 发布（T4.2）**：`pyproject.toml`/`uv.lock` 补齐 `linux/aarch64` 并移除 `[tool.commitizen]`；`deploy/docker/Dockerfile` 与 `docker-compose.yml` 收敛为内嵌静态 Web 的单服务双架构（`linux/amd64` + `linux/arm64`）distroless 镜像并消除 `/var/lib/ditto/state/state/` 双重嵌套；`artifact_gate.py` 支持本机架构检测、非 root Trivy `:ro` 挂载、三清单版本一致性校验、PR 只读 BuildKit 缓存与静态 Web 烟测；`release.yml` 推送 `ghcr.io/chevy7/ditto` 并对 OCI index digest 签发 attestation + `--generate-notes`。
+- **CI 精准分层与供应链加固（T4.3）**：`tooling/ci/ci.py` 拆分 `backend-high-risk` 与 `fullstack-high-risk`；`macos-15` `platform-smoke` 收敛至 `main` push/周度/dispatch 且仅跑平台敏感子集（含按版本钉死的 Playwright 缓存）；`@pytest.mark.capacity` 并入 `deep-ci.yml` `system-e2e` 并退役独立 `backend-capacity` job；拆分无写权限 `security-quick.yml`，移除废弃 Codecov 上传/`id-token: write`/`slow_test_gate --report`/`web-dist-*` 上传；`.pre-commit-config.yaml` 外部钩子全部钉死 40 位 commit SHA，`gitleaks` 切至 `ghcr.io/gitleaks/gitleaks`。
 
 ## 本次本机证据
 

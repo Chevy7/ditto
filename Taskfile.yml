@@ -1,6 +1,6 @@
 version: '3'
 vars:
-  VENV_PYTHON: '{{.ROOT_DIR}}/.venv/{{if eq OS "windows"}}Scripts/python.exe{{else}}bin/python{{end}}'
+  VENV_PYTHON: '{{.ROOT_DIR}}/.venv/bin/python'
 env:
   UV_PROJECT_ENVIRONMENT: '{{.ROOT_DIR}}/.venv'
   UV_PYTHON_DOWNLOADS: never
@@ -261,7 +261,8 @@ tasks:
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
     - uv run --no-sync pytest packages/kernel/tests/unit/test_identity.py apps/backend/tests/unit/test_main_unit.py
-      apps/backend/tests/unit/test_loopback_binding_unit.py apps/backend/tests/unit/cli/commands/test_init_unit.py
+      apps/backend/tests/unit/test_loopback_binding_unit.py apps/backend/tests/unit/api/test_static_web_unit.py
+      apps/backend/tests/unit/cli/commands/test_serve_unit.py apps/backend/tests/unit/cli/commands/test_init_unit.py
       packages/analysis/tests/unit/test_artifact_file_primitives_unit.py packages/analysis/tests/unit/test_artifact_service_unit.py
       -q -n0 --no-cov {{.CLI_ARGS}}
   platform-api-smoke:
@@ -377,12 +378,6 @@ tasks:
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
     - uv run --no-sync python -m tooling.quality.test_shards run {{.CLI_ARGS}}
-  backend-test-capacity:
-    preconditions:
-    - sh: 'test -f "{{.VENV_PYTHON}}"'
-      msg: Python environment is missing; run task python-install explicitly.
-    cmds:
-    - uv run --no-sync python -m tooling.quality.test_shards capacity {{.CLI_ARGS}}
   backend-coverage-combine:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'

@@ -51,10 +51,10 @@ Python 以单一根 `pyproject.toml`（`name = "ditto"`，`hatchling` 后端）�
 
 | 文件 | 作用 |
 | --- | --- |
-| `pyproject.toml` + `uv.lock` | Python 单包工程（`hatchling`，`Linux x86_64` + `macOS ARM64`）、Ruff / Astral `ty` / pytest 配置与环境锁 |
+| `pyproject.toml` + `uv.lock` | Python 单包工程（`hatchling`，`Linux x86_64` / `Linux ARM64` / `macOS ARM64`）、Ruff / Astral `ty` / pytest 配置与环境锁 |
 | `package.json` + `pnpm-workspace.yaml` + `pnpm-lock.yaml` | pnpm 10 workspace（严格隔离 + `onlyBuiltDependencies: []`）、TypeScript 7.0 (`tsgo`)、版本钉死与安装策略 |
-| `Taskfile.yml` | 唯一跨栈任务 DAG |
-| `.github/codecov.yml` | Codecov 覆盖率忽略同源配置（权威门禁在 `tooling/quality/coverage_gate.py`） |
+| `Taskfile.yml` / `mise.toml` | 唯一跨栈任务 DAG / 本地多工具声明式版本清单 |
+| `.github/codecov.yml` | 覆盖率忽略同源配置（权威门禁在 `tooling/quality/coverage_gate.py`，Codecov SaaS 上传已退役） |
 | `tach.toml` / `.pre-commit-config.yaml` | Rust 依赖边界契约 / 提交前质量钩子（Ruff / `ty` / Biome / gitleaks） |
 | `.gitleaks.toml` + `.gitleaksignore` | 秘密扫描配置与已审计误报指纹 |
 | `.knowledge-policy.toml` / `.large-files.toml` / `.redocly.yaml` | 活跃文档哨兵 / 文件大小门 / OpenAPI lint |
@@ -84,6 +84,15 @@ task dev
 `dev` 会为当前 worktree 分配隔离端口、state/cache/log 目录，等待 API/Web
 readiness，并在 Ctrl-C、异常退出或超时后回收子进程。默认 profile 不读取真实用户
 数据库、市场数据或凭证。
+
+如需以原生单进程工作站模式启动（内置 FastAPI + 静态 Web + 嵌入式 APScheduler，零 CORS 配置）：
+
+```bash
+task web-build
+uv run --no-sync ditto serve --web-dist apps/web/dist
+```
+
+macOS 常驻守护模板见 [deploy/macos/README.md](deploy/macos/README.md)；Docker 单服务双架构部署见 [deploy/docker/README.md](deploy/docker/README.md)。
 
 ## 根任务接口
 
@@ -143,10 +152,7 @@ API 默认只监听 loopback，CORS 使用精确 allowlist。Web 正式制品通
 
 ## 发布
 
-后端与 Web 构建为独立制品，但正式发布单位是同一 tag 的 cohort。manifest 的
-`release` 记录 `product_version`、`git_sha`、`api_contract_version` 与
-`api_contract_sha256`，顶层 `backend_artifact` / `web_artifact` 记录两项制品
-digest；部署与回滚可以分别进行，但只支持声明的当前/前一 cohort 兼容矩阵。
+正式发布以同一 `vX.Y.Z` tag 校验三清单版本一致性（`pyproject.toml`、`package.json`、`apps/web/package.json`），交付推送至 GHCR 的单镜像双架构容器（`ghcr.io/chevy7/ditto`，`linux/amd64` + `linux/arm64`，内嵌预构建静态 Web、FastAPI 与嵌入式调度器）以及独立 Web 静态包、SPDX SBOM、`SHA256SUMS` 与 GitHub 原生 attestation。manifest 的 `release` 记录 `product_version`、`git_sha`、`api_contract_version` 与 `api_contract_sha256`，顶层 `backend_artifact` / `web_artifact` 记录两项制品 digest，只支持声明的当前/前一 cohort 兼容矩阵。
 
 ## 协作入口
 

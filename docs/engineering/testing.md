@@ -89,7 +89,7 @@ blanket 资源策略，串行审计（#226）已开始按真实资源逐树解�
 
 **串行审计（#226）现状**：审计维度 = 共享 DB/文件/工作区、端口、线程/进程、全局
 init、外部资源；结论必须来自实际证据（fixture/路径/进程审计 + 配对并行对照），
-不来自"连续绿"。CI 分片的六个 shard 与 capacity 慢道各自跑在独立 GitHub runner
+不来自"连续绿"。CI 分片的六个 shard 与 `deep-ci.yml` 的 `system-e2e`（含条件触发的 `@pytest.mark.capacity` 慢测试）各自跑在独立 GitHub runner
 （独立检出/文件系统），跨 runner 不存在可共享的写路径——`serial` 从来只约束单
 runner 内的 xdist worker。各 integration 树处置：
 
@@ -115,7 +115,7 @@ CPU/内存容量型慢测试与串行策略分开：它们打 `slow`/`capacity` 
 required 选择逐名比对结果——必要 job 缺席/跳过/取消/失败、非必要 job
 失败、非法选择集均失败（`tooling/ci/tests/test_ci.py` 直跑
 内联脚本覆盖失败分类学）。产物级完回性分层把关：必要产物（分片×6、
-capacity、system-e2e 的 web-dist）下载后以显式存在性校验步点名失败
+`deep-ci.yml` `system-e2e`/`container-smoke` 的 `deep-web-dist`）下载后以显式存在性校验步点名失败
 （download-artifact 无 `if-no-files-found` 输入——那是 upload-artifact
 的，写了也是 no-op）；`backend-coverage-combine` 校验 manifest 的
 commit/SHA/片数/inventory 分区唯一性（`test_shards` 损坏矩阵）；
@@ -227,9 +227,8 @@ Registry 配置测试通过近端 `conftest.py` 临时安装现有 keyring 包�
 ## 测试时长治理
 
 单条用例时长预算：单测 <0.5s、集成 <5s（与 `task analyze-slow-tests` 同阈值）。预算是
-**分类阈值与治理输入，不是合并门**（#340）：CI 的 `slow_test_gate --report` 消费同次
-执行的分片 junit 证据，对新用例超标只报告不打标阻断；真实功能失败、挂死超时和明确产品
-性能合同仍由分片/capacity/PIT 各自阻断。超标新用例与存量一起按打标治理票和等价重复清单
+**分类阈值与治理输入，不是合并门**（#340；`ci.yml` 关键路径已移除非阻断报告步，减少无阻断价值的重复解析）；真实功能失败、挂死超时和明确产品
+性能合同仍由分片/`system-e2e`（含 capacity）/PIT 各自阻断。超标新用例与存量一起按打标治理票和等价重复清单
 流程处置（#321）。fast 车道（`task test -- --fast`）另带 **10s/用例硬顶超时**兜住异常
 用例（挂死/失控）——硬顶只杀真异常，0.5s 附近的边界人群由治理清单处置而非本地误杀。
 
@@ -294,7 +293,7 @@ CI。选测规则改动后回放最近 30 个改了后端源码的已合并提�
 3. **高危金融包地板（`backend-critical`）**：`packages/{backtest,execution,portfolio,risk}/src/` 聚合行覆盖率 ≥ 90%；
 4. **双栈 PR Patch 覆盖率**：PR diff 命中的新增/修改可执行语句行（后端 `coverage.json` + Web `apps/web/coverage/coverage-final.json`）≥ 90%，忽略规则与 [.github/codecov.yml](../../.github/codecov.yml) 及 [vitest.config.ts](../../apps/web/vitest.config.ts) 保持同源。
 
-Web 侧全量阈值仍以 [vitest.config.ts](../../apps/web/vitest.config.ts) 为准；Codecov 上传仅作可选展示（`continue-on-error`），不影响权威阻断。覆盖率不是新增无意义断言的目标，优先证明正常路径、边界、失败恢复、PIT 隔离和关键状态转换。
+Web 侧全量阈值仍以 [vitest.config.ts](../../apps/web/vitest.config.ts) 为准；废弃的 Codecov 云端上传已从 CI 移除。覆盖率不是新增无意义断言的目标，优先证明正常路径、边界、失败恢复、PIT 隔离和关键状态转换。
 
 最终报告只列实际运行过的命令。平台、依赖或外部凭证使检查无法运行时，说明精确原因和剩余风险。
 

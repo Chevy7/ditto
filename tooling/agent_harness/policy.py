@@ -53,7 +53,7 @@ _D_API = "apps/backend/src/ditto_apps/"
 _ROOT_GATE_PATHS = frozenset(
     _csv(
         ".gitattributes,tach.toml,ty.tests.toml,.pre-commit-config.yaml,"
-        "pnpm-lock.yaml,pnpm-workspace.yaml,package.json,Taskfile.yml,"
+        "pnpm-lock.yaml,pnpm-workspace.yaml,package.json,Taskfile.yml,mise.toml,"
         ".node-version,.python-version,.task-version,uv.lock,pyproject.toml"
     )
 )

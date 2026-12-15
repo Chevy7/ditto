@@ -96,10 +96,12 @@ required-version = ">=0.12.7,<0.13"
 no-build = true
 environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'",
     "sys_platform == 'darwin' and platform_machine == 'arm64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'",
 ]
 required-environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'",
     "sys_platform == 'darwin' and platform_machine == 'arm64' and implementation_name == 'cpython' and platform_python_implementation == 'CPython'",
 ]
 python-preference = "only-managed"
@@ -479,13 +481,3 @@ partial_branches = ["pragma: no branch", "if TYPE_CHECKING:"]
 
 [tool.coverage.html]
 directory = "htmlcov"
-
-# ===================================================================
-# Commitizen 配置
-# ===================================================================
-[tool.commitizen]
-name = "cz_conventional_commits"
-version = "0.1.0"
-tag_format = "v$version"
-update_changelog_on_bump = true
-changelog_incremental = true

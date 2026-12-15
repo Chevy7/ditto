@@ -25,6 +25,8 @@ jobs:
       contents: read
     outputs:
       product-version: ${{ steps.identity.outputs.product_version }}
+      contract-sha256: ${{ steps.identity.outputs.contract_sha256 }}
+      multiarch-lock-hash: ${{ steps.identity.outputs.multiarch_lock_hash }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -66,7 +68,7 @@ jobs:
           latest_deep_conclusion="$(latest_main_conclusion "deep-ci.yml" '["push","workflow_dispatch","schedule"]')"
           test "$latest_deep_conclusion" = "success"
 
-          freeze_status="$(curl -sS -o /tmp/release-freeze.json -w '%{http_code}' \
+          freeze_status="$(curl -sS --connect-timeout 10 --max-time 20 -o /tmp/release-freeze.json -w '%{http_code}' \
             -H "Authorization: Bearer $FREEZE_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/variables/DEEP_LAYER_MERGE_FREEZE")"
@@ -78,7 +80,7 @@ jobs:
       - uses: ./.github/actions/setup-toolchain
         with:
           workspace: both
-      - name: Resolve immutable release identity
+      - name: Resolve immutable release identity and manifest parity
         id: identity
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -90,12 +92,25 @@ jobs:
             product_version="$REQUESTED_VERSION"
           fi
           printf '%s' "$product_version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-          manifest_version="$(uv run --no-sync python -c 'import json; print(json.load(open("package.json", encoding="utf-8"))["version"])')"
-          test "$product_version" = "$manifest_version"
+          uv run --no-sync python - "$product_version" <<'PY'
+          import json, sys, tomllib
+          from pathlib import Path
+          expected = sys.argv[1]
+          versions = {
+              "pyproject.toml": tomllib.loads(Path("pyproject.toml").read_text("utf-8"))["project"]["version"],
+              "package.json": json.loads(Path("package.json").read_text("utf-8"))["version"],
+              "apps/web/package.json": json.loads(Path("apps/web/package.json").read_text("utf-8"))["version"],
+          }
+          mismatches = {k: v for k, v in versions.items() if v != expected}
+          if mismatches:
+              raise SystemExit(f"Release manifest version mismatch (expected {expected}): {mismatches}")
+          PY
           contract_sha256="$(sha256sum contracts/openapi/v1.json | cut -d ' ' -f 1)"
+          multiarch_lock_hash="$(uv run --no-sync python -m tooling.release.environment_identity --platform linux/amd64,linux/arm64)"
           {
             echo "product_version=$product_version"
             echo "contract_sha256=$contract_sha256"
+            echo "multiarch_lock_hash=$multiarch_lock_hash"
           } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
       - name: Build immutable Web release artifact
@@ -112,7 +127,8 @@ jobs:
           uv run --no-sync python -m tooling.release.artifact_gate
           --expected-version "${{ steps.identity.outputs.product_version }}"
           --image-tag "ditto-release:${{ github.sha }}"
-          --buildx-cache-scope ditto-release
+          --platform linux/amd64
+          --buildx-cache-scope ditto-ci
           --prune-scanner-reports
       - name: Upload verified release staging
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -123,9 +139,108 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  publish-image:
+    name: Build, push, and attest multi-arch GHCR image
+    needs: build
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    outputs:
+      image-name: ${{ steps.meta.outputs.image_name }}
+      image-digest: ${{ steps.push.outputs.digest }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download verified release Web artifact
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: ditto-release-staging-${{ github.sha }}
+          path: dist
+      - name: Stage verified Web dist for multi-arch container
+        run: |
+          test -f dist/ditto-web.tar
+          rm -rf apps/web/dist
+          mkdir -p apps/web/dist
+          tar -xf dist/ditto-web.tar -C apps/web/dist
+          test -f apps/web/dist/index.html && test -f apps/web/dist/ditto-build-metadata.json
+      - name: Resolve GHCR image coordinates
+        id: meta
+        env:
+          PRODUCT_VERSION: ${{ needs.build.outputs.product-version }}
+        run: |
+          repo_lc="${GITHUB_REPOSITORY,,}"
+          image_name="ghcr.io/${repo_lc}"
+          short_sha="${GITHUB_SHA:0:12}"
+          {
+            echo "image_name=${image_name}"
+            echo "tag_version=${image_name}:v${PRODUCT_VERSION}"
+            echo "tag_sha=${image_name}:sha-${short_sha}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+      - name: Log in to GHCR
+        if: ${{ github.event_name == 'push' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push multi-arch OCI index (linux/amd64, linux/arm64)
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          push: ${{ github.event_name == 'push' }}
+          provenance: false
+          sbom: false
+          tags: |
+            ${{ steps.meta.outputs.tag_version }}
+            ${{ steps.meta.outputs.tag_sha }}
+          cache-from: type=gha,scope=ditto-ci
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=ditto-ci' || '' }}
+          build-args: |
+            ENVIRONMENT=production
+            DITTO_PRODUCT_VERSION=${{ needs.build.outputs.product-version }}
+            DITTO_GIT_SHA=${{ github.sha }}
+            DITTO_API_CONTRACT_VERSION=v1
+            DITTO_API_CONTRACT_SHA256=${{ needs.build.outputs.contract-sha256 }}
+            DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH=${{ needs.build.outputs.multiarch-lock-hash }}
+      - name: Attest multi-arch GHCR OCI index
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.meta.outputs.image_name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: Verify GHCR OCI attestation
+        if: ${{ github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_NAME: ${{ steps.meta.outputs.image_name }}
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          test -n "$IMAGE_DIGEST"
+          gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-digest "$GITHUB_SHA" \
+            --source-ref "$GITHUB_REF" \
+            --deny-self-hosted-runners
+
   publish:
     name: Attest and publish release artifacts
-    needs: build
+    needs:
+      - build
+      - publish-image
     permissions:
       actions: read
       attestations: write
@@ -195,12 +310,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PRODUCT_VERSION: ${{ needs.build.outputs.product-version }}
+          IMAGE_NAME: ${{ needs.publish-image.outputs.image-name }}
+          IMAGE_DIGEST: ${{ needs.publish-image.outputs.image-digest }}
         run: |
+          cat > /tmp/release-notes.md <<EOF
+          ## Container Image (linux/amd64, linux/arm64)
+
+          \`\`\`bash
+          docker pull ${IMAGE_NAME}:v${PRODUCT_VERSION}@${IMAGE_DIGEST}
+          gh attestation verify oci://${IMAGE_NAME}@${IMAGE_DIGEST} --repo ${GITHUB_REPOSITORY}
+          \`\`\`
+
+          - Git commit: \`${GITHUB_SHA}\`
+          - OCI digest: \`${IMAGE_DIGEST}\`
+          EOF
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "Ditto $PRODUCT_VERSION" \
-            --notes "Release artifacts for Git commit $GITHUB_SHA." \
+            --generate-notes \
+            --notes "$(cat /tmp/release-notes.md)" \
             "dist/ditto-image.tar#Backend container image artifact" \
             "dist/ditto-backend.spdx.json#Backend SPDX SBOM" \
             "dist/ditto-web.tar#Web static artifact" \

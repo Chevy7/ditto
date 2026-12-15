@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from collections.abc import Generator, Sequence
@@ -22,12 +23,16 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import NamedTuple
 
-from tooling.release.environment_identity import environment_identity
+from tooling.release.environment_identity import (
+    environment_identity,
+    native_container_platform,
+)
 
 _SYFT = "ghcr.io/anchore/syft:v1.51.1@sha256:95fe0835e5bebc6f8b1f8acef68d47d63d594ef4c0f25c097ff853b23cbac74c"  # noqa: E501
 _TRIVY = "ghcr.io/aquasecurity/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969"  # noqa: E501
 _CACHE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-_WEB_SBOM, _WEB_META = "/work/ditto-web.spdx.json", "ditto-build-metadata.json"
+_PLAT_RE = re.compile(r"^linux/(?:amd64|arm64)$")
+_WEB_SBOM, _WEB_META = "/input/ditto-web.spdx.json", "ditto-build-metadata.json"
 _WEB_ID = "SPDXRef-Ditto-Web-Artifact"
 _GIT_SHA_LEN, _HTTP_OK, _WEB_MAX = 40, 200, 64 * 1024
 _T_PROBE, _T_CTRL, _T_BUILD, _T_EXPORT, _T_SCAN = 30, 60, 1800, 600, 1200
@@ -64,6 +69,13 @@ class ReleaseCoordinates(NamedTuple):
     git_sha: str
     api_contract_version: str
     api_contract_sha256: str
+
+
+class BuildxCache(NamedTuple):
+    """BuildKit GHA cache scope and read-only toggle."""
+
+    scope: str
+    read_only: bool = False
 
 
 def _need(cond: bool, msg: str) -> None:
@@ -169,28 +181,50 @@ def _syft_sandbox_arguments() -> list[str]:
     return [*base, *ids]
 
 
-def _trivy_args(out: Path, ws: Path, sub: str, rep: str, *tgt: str) -> list[str]:
-    flags = _tok(
+def _trivy_args(
+    out: Path, ws: Path, sub: str, rep: str, src: Path, ctr: str, *tgt: str
+) -> list[str]:
+    cache = ws / ".cache/trivy"
+    cache.mkdir(parents=True, exist_ok=True)
+    fl = _tok(
         "--format json --exit-code 1 --severity HIGH,CRITICAL"
-        " --ignore-unfixed --ignorefile /work/.trivyignore"
+        " --ignore-unfixed --ignorefile /input/.trivyignore"
     )
+    sb = _tok(
+        "--tmpfs /tmp:rw,nosuid,nodev,mode=1777"
+        " --env HOME=/tmp --env TRIVY_CACHE_DIR=/trivy-cache"
+    )
+    ids = ["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
     vols = (
-        "ditto-trivy-cache:/root/.cache/trivy",
-        f"{out}:/work",
-        f"{ws / '.trivyignore'}:/work/.trivyignore:ro",
+        f"{cache}:/trivy-cache",
+        f"{src}:{ctr}:ro",
+        f"{ws / '.trivyignore'}:/input/.trivyignore:ro",
+        f"{out}:/reports",
     )
     v = [x for m in vols for x in ("--volume", m)]
-    return [*v, _TRIVY, sub, *flags, "--output", f"/work/{rep}", *tgt]
+    return [*sb, *ids, *v, _TRIVY, sub, *fl, "--output", f"/reports/{rep}", *tgt]
 
 
 def _trivy_backend_arguments(output: Path, workspace: Path) -> list[str]:
-    tgt = ("--input", "/work/ditto-image.tar")
-    return _trivy_args(output, workspace, "image", "trivy-backend.json", *tgt)
+    t = "/input/ditto-image.tar"
+    s = output / "ditto-image.tar"
+    return _trivy_args(
+        output, workspace, "image", "trivy-backend.json", s, t, "--input", t
+    )
 
 
 def _trivy_web_sbom_arguments(output: Path, workspace: Path) -> list[str]:
-    tgt = ("--list-all-pkgs", _WEB_SBOM)
-    return _trivy_args(output, workspace, "sbom", "trivy-web.json", *tgt)
+    s = output / "ditto-web.spdx.json"
+    return _trivy_args(
+        output,
+        workspace,
+        "sbom",
+        "trivy-web.json",
+        s,
+        _WEB_SBOM,
+        "--list-all-pkgs",
+        _WEB_SBOM,
+    )
 
 
 def _json_obj(payload: bytes, label: str) -> dict[str, object]:
@@ -259,20 +293,25 @@ def _docker_build_arguments(
     image_id_file: Path,
     release: ReleaseCoordinates,
     environment_lock_sha: str,
-    buildx_cache_scope: str | None,
+    buildx_cache: BuildxCache | None = None,
+    platform: str = "linux/amd64",
 ) -> list[str]:
     _need(bool(image_tag) and not any(c.isspace() for c in image_tag), "invalid tag")
-    if buildx_cache_scope is not None:
-        _need(bool(_CACHE_RE.fullmatch(buildx_cache_scope)), "invalid cache scope")
-        s = buildx_cache_scope
+    _need(bool(_PLAT_RE.fullmatch(platform)), f"unsupported platform: {platform!r}")
+    if buildx_cache is not None:
+        _need(bool(_CACHE_RE.fullmatch(buildx_cache.scope)), "invalid cache scope")
+        s = buildx_cache.scope
+        ct = (
+            "" if buildx_cache.read_only else f" --cache-to type=gha,mode=max,scope={s}"
+        )
         head = _tok(
-            "buildx build --platform linux/amd64 --pull --load --provenance=false"
-            f" --sbom=false --cache-from type=gha,scope={s}"
-            f" --cache-to type=gha,mode=max,scope={s}"
+            f"buildx build --platform {platform} --pull --load --provenance=false"
+            f" --sbom=false --cache-from type=gha,scope={s}{ct}"
         )
     else:
-        head = _tok("build --platform linux/amd64 --pull")
+        head = _tok(f"build --platform {platform} --pull")
     bargs = (
+        ("ENVIRONMENT", "production"),
         ("DITTO_PRODUCT_VERSION", release.product_version),
         ("DITTO_GIT_SHA", release.git_sha),
         ("DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH", environment_lock_sha),
@@ -281,17 +320,35 @@ def _docker_build_arguments(
     )
     bf = [x for k, v in bargs for x in ("--build-arg", f"{k}={v}")]
     f_args = _tok("--file deploy/docker/Dockerfile --tag")
-    head_all = [docker, *head, "--iidfile", str(image_id_file)]
-    return [*head_all, *f_args, image_tag, *bf, "."]
+    return [
+        docker,
+        *head,
+        "--iidfile",
+        str(image_id_file),
+        *f_args,
+        image_tag,
+        *bf,
+        ".",
+    ]
 
 
 def _release_identity(root: Path) -> tuple[str, str, str]:
     git = _exe("git")
     st_cmd = [git, "status", "--porcelain=v1", "--untracked-files=all"]
     _need(not _run(st_cmd, cwd=root, timeout=_T_PROBE, capture=True), "tree is dirty")
-    ver = _json_obj((root / "package.json").read_bytes(), "package.json").get("version")
-    if not isinstance(ver, str) or not ver:
-        raise ArtifactGateError("root package.json requires string version")
+    vs = [
+        _json_obj((root / f).read_bytes(), f).get("version")
+        for f in ("package.json", "apps/web/package.json")
+    ]
+    vs.append(
+        tomllib.loads((root / "pyproject.toml").read_text("utf-8"))
+        .get("project", {})
+        .get("version")
+    )
+    if not all(isinstance(v, str) and v for v in vs):
+        raise ArtifactGateError("manifests require non-empty string versions")
+    _need(len(set(vs)) == 1, f"manifest version mismatch: {vs}")
+    ver = str(vs[0])
     sha = _run([git, "rev-parse", "HEAD"], cwd=root, timeout=_T_PROBE, capture=True)
     ok = len(sha) == _GIT_SHA_LEN and set(sha) <= set("0123456789abcdef")
     _need(ok, "Git HEAD is not a full lowercase SHA-1")
@@ -391,6 +448,15 @@ def _bind_and_verify_web_sbom(
     _wjson(sbom, doc)
 
 
+def _http_get(port: int, path: str) -> tuple[str, bytes]:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as r:
+            _need(r.status == _HTTP_OK, f"{path} did not return HTTP 200")
+            return str(r.headers.get("Content-Type", "")), r.read()
+    except (OSError, urllib.error.URLError) as err:
+        raise ArtifactGateError(f"container request {path} failed") from err
+
+
 def _probe_http(
     docker: str, root: Path, name: str, port: int, rel: ReleaseCoordinates
 ) -> None:
@@ -407,15 +473,20 @@ def _probe_http(
     else:
         logs = _run([docker, "logs", name], cwd=root, timeout=_T_CTRL, capture=True)
         raise ArtifactGateError(f"readiness timed out: {last_err}; logs={logs[-2000:]}")
-    try:
-        st_url = f"http://127.0.0.1:{port}/api/v1/status"
-        with urllib.request.urlopen(st_url, timeout=5) as r:  # noqa: S310
-            _need(r.status == _HTTP_OK, "status endpoint did not return HTTP 200")
-            st = _json_obj(r.read(), "container status")
-    except (OSError, urllib.error.URLError) as err:
-        raise ArtifactGateError("container status request failed") from err
+    st = _json_obj(_http_get(port, "/api/v1/status")[1], "container status")
     for k, exp in rel._asdict().items():
         _need(st.get(k) == exp, f"container status {k} mismatch")
+    for pth in ("/", "/today"):
+        ct, body = _http_get(port, pth)
+        _need(
+            "text/html" in ct and "<html" in body.decode("utf-8", "replace").lower(),
+            f"container static Web smoke failed for {pth}",
+        )
+    cfg = _json_obj(_http_get(port, "/ditto-runtime-config.json")[1], "runtime config")
+    _need(
+        cfg == {"schemaVersion": 1, "runtime": "live", "apiOrigin": ""},
+        f"container runtime config mismatch: {cfg!r}",
+    )
 
 
 def _smoke_container(
@@ -505,11 +576,13 @@ def run_artifact_gate(
     expected_version: str | None = None,
     output_dir: Path | None = None,
     image_tag: str | None = None,
-    buildx_cache_scope: str | None = None,
+    buildx_cache: BuildxCache | None = None,
+    platform: str | None = None,
     prune_scanner_reports: bool = False,
 ) -> None:
     """Build both artifacts, generate SBOMs, scan, and prove readiness."""
     ws = root.expanduser().resolve(strict=True)
+    plat = platform or native_container_platform()
     _need((ws / ".trivyignore").is_file(), ".trivyignore is missing (#378)")
     assert_suppressions_current(ws / ".trivyignore")
     docker = _exe("docker")
@@ -537,8 +610,9 @@ def run_artifact_gate(
         image_tag=image_tag or f"ditto-ci:{sha[:12]}",
         image_id_file=iid,
         release=rel,
-        environment_lock_sha=environment_identity(ws),
-        buildx_cache_scope=buildx_cache_scope,
+        environment_lock_sha=environment_identity(ws, platform=plat),
+        buildx_cache=buildx_cache,
+        platform=plat,
     )
     _run(bcmd, cwd=ws, timeout=_T_BUILD)
     image = iid.read_text("utf-8").strip()
@@ -572,18 +646,25 @@ def run_artifact_gate(
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the root-local or release-configured artifact gate."""
     p = argparse.ArgumentParser(prog="python -m tooling.release.artifact_gate")
-    for f in ("--expected-version", "--image-tag", "--buildx-cache-scope"):
+    for f in _tok("--expected-version --image-tag --buildx-cache-scope --platform"):
         p.add_argument(f, default=None)
     p.add_argument("--output", type=Path, default=None)
-    p.add_argument("--prune-scanner-reports", action="store_true")
+    for f in ("--buildx-cache-read-only", "--prune-scanner-reports"):
+        p.add_argument(f, action="store_true")
     a = p.parse_args(list(argv) if argv is not None else None)
     try:
+        cache = (
+            BuildxCache(a.buildx_cache_scope, read_only=bool(a.buildx_cache_read_only))
+            if a.buildx_cache_scope is not None
+            else None
+        )
         run_artifact_gate(
             Path(__file__).resolve().parents[2],
             expected_version=a.expected_version,
             output_dir=a.output,
             image_tag=a.image_tag,
-            buildx_cache_scope=a.buildx_cache_scope,
+            buildx_cache=cache,
+            platform=a.platform,
             prune_scanner_reports=bool(a.prune_scanner_reports),
         )
     except (ArtifactGateError, OSError, ValueError, json.JSONDecodeError) as err:

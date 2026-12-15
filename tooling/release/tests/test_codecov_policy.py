@@ -1,4 +1,4 @@
-"""Coverage publication must reflect both monorepo stacks."""
+"""Local blocking coverage floors must stay aligned with codecov.yml path flags."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ def _yaml(rel: str) -> dict[str, Any]:
     return val
 
 
-def test_codecov_flags_oidc_and_blocking_floors() -> None:
+def test_codecov_flags_and_local_blocking_floors_without_oidc() -> None:
     flags = _yaml(".github/codecov.yml")["flags"]
     assert flags["backend"]["paths"] == ["apps/backend/src/", "packages/"]
     assert set(flags["backend-critical"]["paths"]) == {
@@ -29,40 +29,17 @@ def test_codecov_flags_oidc_and_blocking_floors() -> None:
     )
 
     jobs = _yaml(".github/workflows/ci.yml")["jobs"]
-    for job_name, report, fl, up_name, floor_step in (
-        (
-            "backend-tests",
-            "coverage.xml",
-            "backend,backend-critical",
-            "Publish backend coverage",
-            "Verify shard completeness and coverage floor",
-        ),
-        (
-            "web-quality",
-            "apps/web/coverage/coverage-final.json",
-            "web",
-            "Publish Web coverage",
-            "Web CI",
-        ),
+    for job_name, floor_step in (
+        ("backend-tests", "Verify shard completeness and coverage floor"),
+        ("web-quality", "Web CI"),
     ):
         job = jobs[job_name]
-        assert job["permissions"] == {"contents": "read", "id-token": "write"}
+        assert "id-token" not in (job.get("permissions") or {})
         steps = job["steps"]
-        up = next(
-            s
-            for s in steps
-            if str(s.get("uses", "")).startswith("codecov/codecov-action@")
+        assert not any(
+            str(s.get("uses", "")).startswith("codecov/codecov-action@") for s in steps
         )
-        sha = up["uses"].split("@", 1)[1]
-        assert (sha.isalnum(), len(sha), up["continue-on-error"]) == (True, 40, True)
-        assert up["with"] == {
-            "disable_search": True,
-            "fail_ci_if_error": True,
-            "files": report,
-            "flags": fl,
-            "use_oidc": True,
-        }
-        assert [s.get("name") for s in steps if s.get("continue-on-error")] == [up_name]
+        assert not any(s.get("continue-on-error") for s in steps)
         assert "continue-on-error" not in next(
             s for s in steps if s.get("name") == floor_step
         )

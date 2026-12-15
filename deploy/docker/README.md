@@ -1,19 +1,23 @@
 # Ditto 容器部署
 
-该目录描述单机、单进程（`--workers 1`）、loopback-only 的 Ditto API 与嵌入式 APScheduler 3.11 调度器部署。生产 compose 不隐式构建，也不接受 `latest` 作为默认值：调用方必须通过 `DITTO_IMAGE` 提供已验证的镜像引用，推荐 `registry/name@sha256:<digest>`。
+该目录描述单机、单进程（`--workers 1`）、loopback-only 的 Ditto 单镜像全栈部署（FastAPI + 嵌入式 APScheduler 3.11 + 内嵌静态 Web 产物，零生产 JS 运行时、零 CORS 跨域）。官方发布镜像支持双架构（`linux/amd64` 与 `linux/arm64`）并推送至 `ghcr.io/chevy7/ditto`。生产 compose 不隐式构建，也不接受 `latest` 作为默认值：调用方必须通过 `DITTO_IMAGE` 提供已验证的镜像引用，推荐 `ghcr.io/chevy7/ditto:vX.Y.Z@sha256:<digest>`。
 
-## 构建与验证
+## 本地开发构建与验证
+
+镜像直接内嵌预构建的 `apps/web/dist` 至 `/opt/ditto/web`，本地构建前先编译一次前端：
 
 ```bash
+task web-build
 docker build --pull -f deploy/docker/Dockerfile -t ditto:dev .
 docker run --rm \
   --env TUSHARE_TOKEN='<runtime-token>' \
   -p 127.0.0.1:8000:8000 \
   ditto:dev
 curl --fail http://127.0.0.1:8000/readyz
+curl --fail http://127.0.0.1:8000/
 ```
 
-镜像使用固定 digest 的 builder/runtime base，多阶段构建，最终进程以 `65532:65532` 运行。容器内不调用 uv；只执行构建阶段生成的冻结环境。
+默认本地构建使用 `ARG ENVIRONMENT=development` 以便零构建参数快速验真；正式发布与 `task artifact-gate` 显式传入 `--build-arg ENVIRONMENT=production` 与完整 cohort 身份元数据。镜像使用固定 digest 的多架构 builder/runtime base，最终进程以 `65532:65532` 运行，容器内不含 `uv`、Node 或 shell。
 
 ## Compose
 
@@ -23,32 +27,34 @@ curl --fail http://127.0.0.1:8000/readyz
 sudo install -d -o 65532 -g 65532 \
   /opt/ditto/state \
   /opt/ditto/cache \
-  /opt/ditto/logs/api
+  /opt/ditto/logs
 ```
 
-启动时必须提供镜像身份：
+启动时必须提供不可变镜像身份：
 
 ```bash
-DITTO_IMAGE='registry.example/ditto@sha256:<digest>' \
+DITTO_IMAGE='ghcr.io/chevy7/ditto:v0.1.0@sha256:<digest>' \
   TUSHARE_TOKEN='<runtime-token>' \
   docker compose -f deploy/docker/docker-compose.yml up -d
 ```
 
-本地构建可显式使用 `DITTO_IMAGE=ditto:dev`，但不可作为发布证据。宿主端口只绑定 `127.0.0.1`。
+宿主端口只绑定 `127.0.0.1:8000`，浏览器直接访问 `http://127.0.0.1:8000` 即可同源使用完整工作台。
 
 ## 运行时目录契约
 
 | 变量 | 容器路径 | 用途 |
 |---|---|---|
 | `DITTO_CONFIG_ROOT` | `/opt/ditto` | 包含 `config/<environment>` 的只读配置根 |
-| `DITTO_STATE_ROOT` | `/var/lib/ditto/state` | 业务状态、3 套 SQLite 库、Parquet 湖与本地热备归档 |
+| `DITTO_STATE_ROOT` | `/var/lib/ditto` | 业务数据湖、3 套 SQLite 库（`metadata/`、`trading/`、`state/ditto.sqlite`）与本地热备归档 |
 | `DITTO_CACHE_ROOT` | `/var/cache/ditto` | 可丢弃缓存 |
-| `LOG_DIR` | `/var/log/ditto` | 应用日志 |
+| `DITTO_LOG_DIR` | `/var/log/ditto` | 应用日志 |
+| `DITTO_WEB_DIST_DIR` | `/opt/ditto/web` | 内嵌静态 Web 产物目录（支持 SPA 路由回退与同源 `ditto-runtime-config.json`） |
 
 旧 `DITTO_DATA_ROOT` 不再由部署层设置，仅保留应用内过渡兼容。原独立 `ditto-job`（Prefect）服务与 `PREFECT_HOME` 已按 [ADR 0022](../../docs/adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) 下线。
 
 ## 探针与安全边界
 
+- `/` 与所有前端子路由由同进程直接提供静态 `index.html` 与 `/ditto-runtime-config.json`（`apiOrigin: ""`，同源零 CORS）。
 - `/healthz` 表示进程存活并报告真实 `scheduler` / `backup` 特性状态。
 - `/readyz` 真实校验启动完成、config/state/cache、3 套 SQLite 连通性（`metadata_db` / `trading_db` / `state_db`）、APScheduler 心跳与生产数据源凭证；文档占位值不会获得 production readiness。
 - 根文件系统只读；state、cache、logs 和 `/tmp` 是显式可写边界。
@@ -57,7 +63,7 @@ DITTO_IMAGE='registry.example/ditto@sha256:<digest>' \
 查看状态：
 
 ```bash
-DITTO_IMAGE='registry.example/ditto@sha256:<digest>' \
+DITTO_IMAGE='ghcr.io/chevy7/ditto:v0.1.0@sha256:<digest>' \
   TUSHARE_TOKEN='<runtime-token>' \
   docker compose -f deploy/docker/docker-compose.yml ps
 curl --fail http://127.0.0.1:8000/readyz

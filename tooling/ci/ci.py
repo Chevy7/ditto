@@ -11,16 +11,17 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from tooling.agent_harness.policy import classify_diff
+from tooling.agent_harness.policy import classify_diff, path_categories
 
 _FAST_CSV = (
     "skill-validation,repository-policy,security-quick,backend-types,"
     "marker-dump,backend-shards,backend-tests,architecture-harness,"
     "api-contract,web-quality,web-build"
 )
-_DEEP_CSV = "platform-smoke,container-smoke,system-e2e,backend-capacity,security-full"
+_DEEP_CSV = "platform-smoke,container-smoke,system-e2e,security-full"
 FAST_JOBS = frozenset(_FAST_CSV.split(","))
 DEEP_JOBS = frozenset(_DEEP_CSV.split(","))
+_PR_FULL_DEEP = DEEP_JOBS - {"platform-smoke"}
 _ALWAYS = {"repository-policy", "security-quick"}
 _FAST_WEB = {"web-quality", "web-build", "api-contract"}
 _DEEP_WEB = {"system-e2e", "security-full"}
@@ -29,7 +30,7 @@ _FAST_BE_CSV = (
     "architecture-harness,api-contract"
 )
 _FAST_BACKEND = set(_FAST_BE_CSV.split(","))
-_DEEP_BACKEND = {"backend-capacity", "system-e2e", "security-full"}
+_DEEP_BACKEND = {"system-e2e", "security-full"}
 _DEEP_WEB_CONSUMERS = frozenset({"system-e2e", "container-smoke"})
 _BACKEND_PATH_MIN_PARTS = 4
 
@@ -51,21 +52,30 @@ def is_backend_source_path(path: str) -> bool:
     )
 
 
-def _tiers(paths: Sequence[str], *, full: bool) -> tuple[set[str], set[str]]:
+def _is_doc_path(path: str) -> bool:
+    return path_categories(path) == {"docs"}
+
+
+def _tiers(
+    paths: Sequence[str], *, full: bool, event: str = "pull_request"
+) -> tuple[set[str], set[str], bool]:
+    full_deep: set[str] = set(_PR_FULL_DEEP if event == "pull_request" else DEEP_JOBS)
     if full:
-        return set(FAST_JOBS), set(DEEP_JOBS)
+        return set(FAST_JOBS), full_deep, True
     level = classify_diff(paths)
     if level == "skills":
-        return _ALWAYS | {"skill-validation"}, set()
+        return _ALWAYS | {"skill-validation"}, set(), False
     if level in {"docs", "none"}:
-        return set(_ALWAYS), set()
-    if level == "web" and all(is_web_source_path(p) for p in paths):
-        return _ALWAYS | _FAST_WEB, set(_DEEP_WEB)
-    if level in {"backend", "backend-tests"} and all(
-        is_backend_source_path(p) for p in paths
+        return set(_ALWAYS), set(), False
+    if level == "web" and all(is_web_source_path(p) or _is_doc_path(p) for p in paths):
+        return _ALWAYS | _FAST_WEB, set(_DEEP_WEB), False
+    # Split backend-high-risk from fullstack-high-risk: pure backend quant changes
+    # run full backend + PIT + contract + system-e2e + capacity, skipping web/skills.
+    if level in {"backend", "backend-tests", "high-risk"} and all(
+        is_backend_source_path(p) or _is_doc_path(p) for p in paths
     ):
-        return _ALWAYS | _FAST_BACKEND, set(_DEEP_BACKEND)
-    return set(FAST_JOBS), set(DEEP_JOBS)
+        return _ALWAYS | _FAST_BACKEND, set(_DEEP_BACKEND), True
+    return set(FAST_JOBS), full_deep, True
 
 
 def required_jobs(paths: Sequence[str], *, full: bool = False) -> set[str]:
@@ -73,18 +83,23 @@ def required_jobs(paths: Sequence[str], *, full: bool = False) -> set[str]:
     return _tiers(paths, full=full)[0]
 
 
-def deep_jobs(paths: Sequence[str], *, full: bool = False) -> set[str]:
-    """Async deep-layer jobs for the same scope."""
-    return _tiers(paths, full=full)[1]
+def deep_jobs(
+    paths: Sequence[str], *, full: bool = False, event: str = "pull_request"
+) -> set[str]:
+    """Async deep-layer jobs for the same scope (macOS only on main/schedule)."""
+    return _tiers(paths, full=full, event=event)[1]
 
 
-def _emit(required: set[str], deep: set[str]) -> None:
-    full = required == set(FAST_JOBS) and deep == set(DEEP_JOBS)
+def _emit(required: set[str], deep: set[str], *, capacity: bool) -> None:
+    full = required == set(FAST_JOBS) and (
+        deep == set(DEEP_JOBS) or deep == set(_PR_FULL_DEEP)
+    )
     needs_web = bool(deep & _DEEP_WEB_CONSUMERS)
     out = (
         f"required={json.dumps(sorted(required))}\ndeep={json.dumps(sorted(deep))}\n"
         f"all_deep={json.dumps(sorted(DEEP_JOBS))}\nfull={str(full).lower()}\n"
         f"needs_deep_web_build={str(needs_web).lower()}\n"
+        f"needs_backend_capacity={str(capacity).lower()}\n"
     )
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as fh:
         fh.write(out)
@@ -125,19 +140,21 @@ def main() -> int:
     head_sha = os.environ.get("GITHUB_SHA", "").strip()
     if event == "push":
         if os.environ.get("MAIN_EVIDENCE") != "verified":
-            _emit(set(FAST_JOBS), set(DEEP_JOBS))
+            _emit(set(FAST_JOBS), set(DEEP_JOBS), capacity=True)
             return 0
-        deep: set[str] = {"platform-smoke"}
+        deep, cap = {"platform-smoke"}, False
         if os.environ.get("DEEP_EVIDENCE") != "verified":
             paths, diff_full = _diff_paths(base_sha, head_sha)
-            deep = set(DEEP_JOBS) if diff_full else _tiers(paths, full=False)[1] | deep
-        _emit(set(_ALWAYS), deep)
+            _, sel_deep, cap = _tiers(paths, full=diff_full, event="push")
+            deep |= sel_deep
+        _emit(set(_ALWAYS), deep, capacity=cap)
         return 0
     if event == "pull_request":
         paths, diff_full = _diff_paths(base_sha, head_sha)
-        _emit(*_tiers(paths, full=diff_full))
+        req, deep, cap = _tiers(paths, full=diff_full, event="pull_request")
+        _emit(req, deep, capacity=cap)
         return 0
-    _emit(set(FAST_JOBS), set(DEEP_JOBS))
+    _emit(set(FAST_JOBS), set(DEEP_JOBS), capacity=True)
     return 0
 
 

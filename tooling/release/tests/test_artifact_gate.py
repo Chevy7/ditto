@@ -23,8 +23,11 @@ _IMG_ID, _CFG_ID = "sha256:" + "d" * 64, "sha256:" + "e" * 64
 class _Resp:
     status = 200
 
-    def __init__(self, payload: bytes = b"") -> None:
+    def __init__(
+        self, payload: bytes = b"", content_type: str = "application/json"
+    ) -> None:
         self._p = payload
+        self.headers = {"Content-Type": content_type}
 
     def __enter__(self) -> _Resp:
         return self
@@ -64,7 +67,11 @@ def _install_stubs(
         purposes.append(tag)
         if tag == "trivy-web" and fail_web_trivy:
             raise ag.ArtifactGateError("artifact command failed (1): trivy sbom")
-        out = Path(next(a for a in args if a.endswith(":/work")).removesuffix(":/work"))
+        out = Path(
+            next(a for a in args if a.endswith((":/work", ":/reports"))).rsplit(":", 1)[
+                0
+            ]
+        )
         blobs = {
             "syft-backend": (
                 (
@@ -85,7 +92,7 @@ def _install_stubs(
             "trivy-web": (
                 (
                     "trivy-web.json",
-                    '{"ArtifactName":"/work/ditto-web.spdx.json","ArtifactType":"spdx","Results":[{"Packages":[{"Name":"react"}]}]}',
+                    '{"ArtifactName":"/input/ditto-web.spdx.json","ArtifactType":"spdx","Results":[{"Packages":[{"Name":"react"}]}]}',
                 ),
             ),
             "trivy-backend": (
@@ -98,7 +105,7 @@ def _install_stubs(
     for attr, val in (
         ("_exe", str),
         ("_release_identity", lambda _r: ("1.2.3", "a" * 40, "b" * 64)),
-        ("environment_identity", lambda _r: "c" * 64),
+        ("environment_identity", lambda _r, **_kw: "c" * 64),
         ("_archive_image_config", lambda _p: _CFG_ID),
         ("_run", fake_run),
         (
@@ -137,28 +144,49 @@ def test_trivyignore_expiry_and_scanner_build_args(
     syft = ag._syft_sandbox_arguments()
     assert syft[syft.index("--network") + 1] == "none"
     assert syft[syft.index("--user") + 1] == "501:20"
-    be = ag._trivy_backend_arguments(Path("/out"), Path("/ws"))
+    be = ag._trivy_backend_arguments(tmp_path / "out", tmp_path)
     assert "--ignore-unfixed" in be
-    assert be[be.index("--input") + 1] == "/work/ditto-image.tar"
-    web = ag._trivy_web_sbom_arguments(Path("/out"), Path("/ws"))
-    assert ("--list-all-pkgs" in web, web[-1]) == (True, "/work/ditto-web.spdx.json")
+    assert be[be.index("--user") + 1] == "501:20"
+    assert f"{tmp_path / 'out' / 'ditto-image.tar'}:/input/ditto-image.tar:ro" in be
+    assert be[be.index("--input") + 1] == "/input/ditto-image.tar"
+    web = ag._trivy_web_sbom_arguments(tmp_path / "out", tmp_path)
+    assert web[web.index("--user") + 1] == "501:20"
+    assert ("--list-all-pkgs" in web, web[-1]) == (True, "/input/ditto-web.spdx.json")
 
-    def _ba(tag: str, scope: str | None) -> list[str]:
+    def _ba(
+        tag: str,
+        scope: str | None,
+        *,
+        platform: str = "linux/amd64",
+        cache_ro: bool = False,
+    ) -> list[str]:
+        cache = ag.BuildxCache(scope, read_only=cache_ro) if scope is not None else None
         return ag._docker_build_arguments(
             "docker",
             image_tag=tag,
             image_id_file=Path("/tmp/iid.txt"),
             release=_rel(),
             environment_lock_sha="c" * 64,
-            buildx_cache_scope=scope,
+            buildx_cache=cache,
+            platform=platform,
         )
 
-    assert _ba("ditto-ci:a", None)[:2] == ["docker", "build"]
-    bx = _ba("ditto-release:" + "a" * 40, "ditto-release")
+    arm = _ba("ditto-ci:a", None, platform="linux/arm64")
+    assert (arm[:2], arm[arm.index("--platform") + 1]) == (
+        ["docker", "build"],
+        "linux/arm64",
+    )
+    assert "ENVIRONMENT=production" in arm
+    bx = _ba("ditto-release:" + "a" * 40, "ditto-ci")
     assert bx[:3] == ["docker", "buildx", "build"]
-    assert bx[bx.index("--cache-from") + 1] == "type=gha,scope=ditto-release"
+    assert bx[bx.index("--cache-from") + 1] == "type=gha,scope=ditto-ci"
+    assert "--cache-to" in bx
+    ro_bx = _ba("ditto-ci:pr", "ditto-ci", cache_ro=True)
+    assert ("--cache-from" in ro_bx, "--cache-to" in ro_bx) == (True, False)
     with pytest.raises(ag.ArtifactGateError, match="cache scope"):
         _ba("t", "bad,scope")
+    with pytest.raises(ag.ArtifactGateError, match="platform"):
+        _ba("t", None, platform="windows/amd64")
 
 
 def test_run_timeout_container_smoke_and_dirty_worktree(
@@ -186,11 +214,19 @@ def test_run_timeout_container_smoke_and_dirty_worktree(
     with monkeypatch.context() as mp:
         mp.setattr(ag, "_run", fake_run)
         good = json.dumps(_rel()._asdict()).encode()
-        mp.setattr(
-            ag.urllib.request,
-            "urlopen",
-            lambda u, **_k: _Resp(good if str(u).endswith("/status") else b""),
-        )
+        rt_ok = b'{"schemaVersion":1,"runtime":"live","apiOrigin":""}'
+        html_ok = b'<!doctype html><html><body><div id="root"></div></body></html>'
+
+        def _fake_open(u: str, **_k: object) -> _Resp:
+            if u.endswith("/status"):
+                return _Resp(good)
+            if u.endswith("/ditto-runtime-config.json"):
+                return _Resp(rt_ok)
+            if u.endswith(("/", "/today")):
+                return _Resp(html_ok, "text/html; charset=utf-8")
+            return _Resp(b"{}")
+
+        mp.setattr(ag.urllib.request, "urlopen", _fake_open)
         ag._smoke_container("docker", tmp_path, "ditto-ci:t", release=_rel())
         drun = next(c for c in cmds if c[1] == "run")
         assert "TUSHARE_TOKEN=ci-smoke-offline-credential" in drun
@@ -199,11 +235,15 @@ def test_run_timeout_container_smoke_and_dirty_worktree(
         mp.setattr(
             ag.urllib.request,
             "urlopen",
-            lambda u, **_k: _Resp(bad if str(u).endswith("/status") else b""),
+            lambda u, **_k: (
+                _Resp(bad) if str(u).endswith("/status") else _fake_open(str(u))
+            ),
         )
         with pytest.raises(ag.ArtifactGateError, match="product_version"):
             ag._smoke_container("docker", tmp_path, "ditto-ci:t", release=_rel())
 
+
+def test_release_identity_and_dirty_worktree(tmp_path: Path) -> None:
     git, repo = shutil.which("git"), tmp_path / "repo"
     assert git is not None
     repo.mkdir()
@@ -216,12 +256,23 @@ def test_run_timeout_container_smoke_and_dirty_worktree(
     c = repo / "contracts/openapi/v1.json"
     c.parent.mkdir(parents=True)
     c.write_text("{}\n", "utf-8")
+    (repo / "apps/web").mkdir(parents=True)
     (repo / "package.json").write_text('{"version":"1.2.3"}\n', "utf-8")
+    (repo / "apps/web/package.json").write_text('{"version":"1.2.3"}\n', "utf-8")
+    (repo / "pyproject.toml").write_text('[project]\nversion = "1.2.3"\n', "utf-8")
     (repo / ".gitignore").write_text("ignored\n", "utf-8")
     for a in (("add", "."), ("commit", "-qm", "init")):
         subprocess.run([git, *a], cwd=repo, check=True)  # noqa: S603
     (repo / "ignored").write_text("ok\n", "utf-8")
     assert ag._release_identity(repo)[0] == "1.2.3"
+    (repo / "pyproject.toml").write_text('[project]\nversion = "9.9.9"\n', "utf-8")
+    for a in (("add", "."), ("commit", "-qm", "drift")):
+        subprocess.run([git, *a], cwd=repo, check=True)  # noqa: S603
+    with pytest.raises(ag.ArtifactGateError, match="version mismatch"):
+        ag._release_identity(repo)
+    (repo / "pyproject.toml").write_text('[project]\nversion = "1.2.3"\n', "utf-8")
+    for a in (("add", "."), ("commit", "-qm", "align")):
+        subprocess.run([git, *a], cwd=repo, check=True)  # noqa: S603
     (repo / "untracked.txt").write_text("u\n", "utf-8")
     with pytest.raises(ag.ArtifactGateError, match="dirty"):
         ag._release_identity(repo)
@@ -282,7 +333,9 @@ def test_web_tar_sbom_trivy_and_archive_subject_checks(tmp_path: Path) -> None:
         ag._bind_and_verify_web_sbom(sbom, web_tar=wtar, package_manifest=pkg)
 
     rep = tmp_path / "trivy-web.json"
-    hdr = '{"ArtifactName":"/work/ditto-web.spdx.json","ArtifactType":"spdx","Results":'
+    hdr = (
+        '{"ArtifactName":"/input/ditto-web.spdx.json","ArtifactType":"spdx","Results":'
+    )
     for tail, err in (
         ('[{"Packages":[{"Name":"react"},{"Name":"zustand"}]}]}', None),
         ("[]}", "zero SBOM"),
@@ -346,7 +399,7 @@ def test_full_gate_cli_and_renovate_pins(
         expected_version="1.2.3",
         output_dir=pruned,
         image_tag="ditto-release:" + "a" * 40,
-        buildx_cache_scope="ditto-release",
+        buildx_cache=ag.BuildxCache("ditto-release"),
         prune_scanner_reports=True,
     )
     assert purposes == ["syft-backend", "syft-web", "trivy-web", "trivy-backend"]

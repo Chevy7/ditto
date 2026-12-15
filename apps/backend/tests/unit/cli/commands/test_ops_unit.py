@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
-from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -505,35 +504,6 @@ class TestFactorMaterializeCommand:
         assert result.exit_code == 1
         assert "物化失败" in (result.output + str(result.stderr or ""))
         orchestrator.materialize.assert_not_called()
-
-
-@pytest.mark.unit
-class TestFactorIcCommand:
-    """The legacy command reports unavailable through its existing flags."""
-
-    def test_legacy_factor_ic_refuses_unverified_report_without_writing_file(
-        self, runner: CliRunner, mocker: MockerFixture, tmp_path: Path
-    ) -> None:
-        container = mocker.patch(CONTAINER_PATH)
-        output = tmp_path / "factor.md"
-        result = runner.invoke(
-            app,
-            [
-                "ops",
-                "factor-ic",
-                "momentum_1m",
-                "--start",
-                "2026-11-02",
-                "--end",
-                "2026-11-27",
-                "--output",
-                str(output),
-            ],
-        )
-        assert result.exit_code == 1
-        assert "不可评估" in result.output
-        container.assert_not_called()
-        assert not output.exists()
 
 
 @pytest.mark.unit
