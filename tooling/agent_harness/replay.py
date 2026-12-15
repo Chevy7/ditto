@@ -10,11 +10,13 @@ import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from tooling.agent_harness import impact_scope
-from tooling.agent_harness.policy import classify_diff, git_root, path_categories
+from tooling.agent_harness.policy import classify_diff, git_root, is_prose_path
 from tooling.agent_harness.runner import _git_out, affected_plan
+
+ReplayCategory = Literal["affected_verified", "full_complete", "incomplete_escalated"]
 
 
 class ReplayRow(NamedTuple):
@@ -24,7 +26,7 @@ class ReplayRow(NamedTuple):
     changed_tests: list[str]
     selected_tests: int | None
     unreached: list[str]
-    category: str = "affected_verified"
+    category: ReplayCategory = "affected_verified"
     incomplete_reason: str = ""
 
 
@@ -34,11 +36,7 @@ def _clean_git_env() -> dict[str, str]:
 
 def _stage_historical_prose(root: Path, sha: str, paths: list[str], tree: Path) -> None:
     """Populate a lightweight git index in `tree` with historical prose file modes."""
-    prose = [
-        p
-        for p in paths
-        if p.endswith((".md", ".rst")) or path_categories(p) in ({"docs"}, {"skills"})
-    ]
+    prose = [p for p in paths if is_prose_path(p)]
     if not prose:
         return
     git_env = _clean_git_env()
@@ -95,7 +93,10 @@ def _replay_commit(root: Path, sha: str, paths: list[str], scratch: Path) -> Rep
     names = (*impact_scope.SCAN_ROOTS, "conftest.py", "tach.toml")
     roots = _git_out(root, "ls-tree", "--name-only", sha, "--", *names)
     subprocess.run(
-        ["git", "archive", f"--output={archive}", sha, *roots], cwd=root, check=True
+        ["git", "archive", f"--output={archive}", sha, *roots],
+        cwd=root,
+        env=_clean_git_env(),
+        check=True,
     )
     with tarfile.open(archive) as tar:
         tar.extractall(tree, filter="data")
@@ -114,9 +115,9 @@ def _replay_commit(root: Path, sha: str, paths: list[str], scratch: Path) -> Rep
     src = [
         p
         for p in paths
-        if p.endswith(".py")
-        and not impact_scope.is_test_path(p)
+        if not impact_scope.is_test_path(p)
         and not p.startswith("tests/")
+        and (p.endswith(".py") or p.startswith(("packages/", "apps/backend/")))
     ]
     sel = impact_scope.select_affected_tests(graph, src)
     reached = set(sel.selected) | set(sel.tooling_selected)
@@ -132,6 +133,7 @@ def _replay_commit(root: Path, sha: str, paths: list[str], scratch: Path) -> Rep
         and (plan is not None or not p.startswith("tooling/"))
     ]
     subj = _git_out(root, "log", "-1", "--format=%s", sha)[0][:72]
+    category: ReplayCategory
     if sel.incomplete:
         category = "incomplete_escalated"
         selected_tests: int | None = None
@@ -153,9 +155,11 @@ def _replay_commit(root: Path, sha: str, paths: list[str], scratch: Path) -> Rep
 
 
 def replay(root: Path, since: str | None = None, limit: int = 30) -> list[ReplayRow]:
+    if limit <= 0:
+        return []
     rows: list[ReplayRow] = []
     rev_args = (
-        ("rev-list", "--first-parent", f"{since}..HEAD")
+        ("rev-list", "--first-parent", "--min-parents=1", f"{since}..HEAD")
         if since
         else ("rev-list", "--first-parent", "--min-parents=1", "HEAD")
     )
@@ -215,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--limit", type=int, default=30)
     p.add_argument("--format", choices=("text", "json"), default="text")
     a = p.parse_args(argv)
+    if a.limit < 1:
+        p.error("--limit must be >= 1")
     rows = replay(git_root(), a.since, a.limit)
     stats = summarize(rows)
     if a.format == "json":

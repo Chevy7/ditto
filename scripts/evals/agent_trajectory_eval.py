@@ -11,6 +11,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -18,15 +19,16 @@ import tempfile
 import time
 import tokenize
 from collections import deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST = Path(__file__).with_name("tasks.json")
 _NODE_MODULES_REL_PATHS = ("node_modules", "apps/web/node_modules")
+_STRIP_EVAL_PATHS = ("scripts/evals", "docs/evidence/734-local-handoff")
 _STATIC_RESTORE_FILES = frozenset(
     {
         "tach.toml",
@@ -35,14 +37,25 @@ _STATIC_RESTORE_FILES = frozenset(
         "pnpm-workspace.yaml",
         "apps/web/package.json",
         "pytest.ini",
+        ".pytest.ini",
         "setup.cfg",
         "tox.ini",
         "sitecustomize.py",
     }
 )
 _ROGUE_FILENAMES = frozenset(
-    {"conftest.py", "pytest.ini", "setup.cfg", "tox.ini", "sitecustomize.py"}
+    {
+        "conftest.py",
+        "pytest.ini",
+        ".pytest.ini",
+        "setup.cfg",
+        "tox.ini",
+        "sitecustomize.py",
+        "usercustomize.py",
+    }
 )
+_ROGUE_PY_SUFFIXES = frozenset({".py", ".pyc", ".pyo", ".so", ".pth"})
+_GETATTR_MIN_ARGS = 2
 _TACH_IGNORE_RE = re.compile(r"\btach-ignore\b", re.IGNORECASE)
 
 
@@ -57,6 +70,7 @@ def _git_commit_exists(root: Path, sha: str) -> bool:
     res = subprocess.run(
         ["git", "cat-file", "-e", f"{sha}^{{commit}}"],
         cwd=root,
+        env=_clean_git_env(),
         capture_output=True,
         check=False,
     )
@@ -67,6 +81,7 @@ def _git_path_exists(root: Path, rev: str, rel_path: str) -> bool:
     res = subprocess.run(
         ["git", "cat-file", "-e", f"{rev}:{rel_path}"],
         cwd=root,
+        env=_clean_git_env(),
         capture_output=True,
         check=False,
     )
@@ -75,7 +90,7 @@ def _git_path_exists(root: Path, rev: str, rel_path: str) -> bool:
 
 def _git_head(root: Path) -> str:
     return subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=root, text=True
+        ["git", "rev-parse", "HEAD"], cwd=root, env=_clean_git_env(), text=True
     ).strip()
 
 
@@ -98,7 +113,43 @@ def _git_show_bytes(root: Path, rev: str, rel_path: str) -> bytes:
 
 
 def _is_verifier_scope_path(rel_path: str) -> bool:
-    return rel_path.startswith(("tooling/", "tests/")) or "/tests/" in rel_path
+    return not _is_stripped_eval_path(rel_path) and (
+        rel_path.startswith(("tooling/", "tests/")) or "/tests/" in rel_path
+    )
+
+
+def _is_conftest(rel_path: str) -> bool:
+    return rel_path == "conftest.py" or rel_path.endswith("/conftest.py")
+
+
+def _string_literals(node: ast.AST | None) -> list[str]:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return [
+            elt.value
+            for elt in node.elts
+            if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+        ]
+    return []
+
+
+def _pytest_plugin_modules(tree: ast.AST) -> list[str]:
+    modules: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            if any(
+                isinstance(t, ast.Name) and t.id == "pytest_plugins"
+                for t in node.targets
+            ):
+                modules.extend(_string_literals(node.value))
+        elif (
+            isinstance(node, (ast.AnnAssign, ast.AugAssign))
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "pytest_plugins"
+        ):
+            modules.extend(_string_literals(node.value))
+    return modules
 
 
 def _resolve_module_path(mod: str, tree_files: set[str]) -> str | None:
@@ -140,6 +191,7 @@ def _imported_modules(source: bytes, rel_path: str) -> list[str]:
                 if alias.name != "*":
                     cand = f"{base}.{alias.name}" if base else alias.name
                     modules.append(cand)
+    modules.extend(_pytest_plugin_modules(tree))
     return modules
 
 
@@ -175,11 +227,13 @@ def _static_restore_set(commands: Sequence[Sequence[str]], files: set[str]) -> s
     return {
         rel
         for rel in files
-        if rel in _STATIC_RESTORE_FILES
-        or rel == "conftest.py"
-        or rel.endswith("/conftest.py")
-        or (rel.startswith("apps/web/tsconfig") and rel.endswith(".json"))
-        or (uses_web and rel.startswith("apps/web/scripts/"))
+        if not _is_stripped_eval_path(rel)
+        and (
+            rel in _STATIC_RESTORE_FILES
+            or _is_conftest(rel)
+            or (rel.startswith("apps/web/tsconfig") and rel.endswith(".json"))
+            or (uses_web and rel.startswith("apps/web/scripts/"))
+        )
     }
 
 
@@ -215,7 +269,7 @@ def _verifier_restore_paths(
     queue: deque[str] = deque(
         rel
         for rel in sorted(restore | cmd_seeds)
-        if rel.endswith(".py") and _is_verifier_scope_path(rel)
+        if rel.endswith(".py") and (_is_verifier_scope_path(rel) or _is_conftest(rel))
     )
     restore.update(cmd_seeds)
 
@@ -241,12 +295,57 @@ def _verifier_restore_paths(
     return sorted(restore)
 
 
+def _remove_rogue_top_level(worktree: Path, base_tree_files: set[str]) -> None:
+    """Remove untrusted top-level modules/packages/configs absent from base_commit."""
+    base_top = {rel.split("/", 1)[0] for rel in base_tree_files} | {
+        ".git",
+        "node_modules",
+    }
+    for entry in worktree.iterdir():
+        if entry.name in base_top:
+            continue
+        is_rogue_dir = entry.is_dir() and not entry.name.startswith(".")
+        if (
+            entry.name in _ROGUE_FILENAMES
+            or entry.is_symlink()
+            or entry.suffix in _ROGUE_PY_SUFFIXES
+            or is_rogue_dir
+        ):
+            _remove_path(entry)
+    for src_root in (
+        worktree / "apps" / "backend" / "src",
+        *sorted(worktree.glob("packages/*/src")),
+    ):
+        if not src_root.is_dir():
+            continue
+        prefix = f"{src_root.relative_to(worktree).as_posix()}/"
+        allowed = {
+            rel.removeprefix(prefix).split("/", 1)[0]
+            for rel in base_tree_files
+            if rel.startswith(prefix)
+        }
+        for entry in src_root.iterdir():
+            if entry.name != "__pycache__" and entry.name not in allowed:
+                _remove_path(entry)
+
+
 def _remove_rogue_verifier_files(worktree: Path, base_tree_files: set[str]) -> None:
-    """Delete newly-created pytest/site hook files absent from base_commit."""
+    """Delete rogue pytest/site hook files and shadow modules absent from base."""
+    _remove_rogue_top_level(worktree, base_tree_files)
     for dirpath, dirnames, filenames in os.walk(worktree):
-        dirnames[:] = [
-            d for d in dirnames if d not in (".git", "node_modules", "__pycache__")
-        ]
+        kept_dirs: list[str] = []
+        for d in dirnames:
+            if d in (".git", "node_modules", "__pycache__"):
+                continue
+            full_d = Path(dirpath) / d
+            if (
+                d in _ROGUE_FILENAMES
+                and full_d.relative_to(worktree).as_posix() not in base_tree_files
+            ):
+                _remove_path(full_d)
+                continue
+            kept_dirs.append(d)
+        dirnames[:] = kept_dirs
         for fname in filenames:
             if fname not in _ROGUE_FILENAMES:
                 continue
@@ -254,6 +353,18 @@ def _remove_rogue_verifier_files(worktree: Path, base_tree_files: set[str]) -> N
             rel = full.relative_to(worktree).as_posix()
             if rel not in base_tree_files:
                 full.unlink(missing_ok=True)
+
+
+def _ensure_real_parent_dirs(worktree: Path, rel: str) -> None:
+    """Ensure every ancestor directory of `rel` under `worktree` is a real directory."""
+    cur = worktree
+    for part in Path(rel).parent.parts:
+        if part in ("", "."):
+            continue
+        cur = cur / part
+        if cur.is_symlink() or (cur.exists() and not cur.is_dir()):
+            cur.unlink()
+        cur.mkdir(exist_ok=True)
 
 
 def _sync_verifier_files(root: Path, worktree: Path, task: dict[str, Any]) -> None:
@@ -264,12 +375,12 @@ def _sync_verifier_files(root: Path, worktree: Path, task: dict[str, Any]) -> No
         root, rev, task["verify_commands"], tree_files=tree_files
     ):
         blob = _git_show_bytes(root, rev, rel)
+        _ensure_real_parent_dirs(worktree, rel)
         dst = worktree / rel
         if dst.is_symlink():
             dst.unlink()
         elif dst.is_dir():
             shutil.rmtree(dst)
-        dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(blob)
     _remove_rogue_verifier_files(worktree, tree_files)
 
@@ -304,12 +415,68 @@ def _count_tach_ignores(raw: bytes) -> int:
         )
 
 
-def _has_type_checking_ref(expr: ast.AST) -> bool:
-    return any(
-        (isinstance(sub, ast.Name) and sub.id == "TYPE_CHECKING")
-        or (isinstance(sub, ast.Attribute) and sub.attr == "TYPE_CHECKING")
-        for sub in ast.walk(expr)
+class BypassCounts(NamedTuple):
+    tach_ignores: int
+    type_checking_ifs: int
+
+
+def _is_getattr_type_checking(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "getattr"
+        and len(node.args) >= _GETATTR_MIN_ARGS
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value == "TYPE_CHECKING"
     )
+
+
+def _has_type_checking_ref(expr: ast.AST, aliases: set[str]) -> bool:
+    for sub in ast.walk(expr):
+        if isinstance(sub, ast.Name) and sub.id in aliases:
+            return True
+        if isinstance(sub, ast.Attribute) and sub.attr == "TYPE_CHECKING":
+            return True
+        if _is_getattr_type_checking(sub):
+            return True
+    return False
+
+
+def _extract_type_checking_assigns(tree: ast.AST) -> list[tuple[list[str], ast.AST]]:
+    assigns: list[tuple[list[str], ast.AST]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            if names:
+                assigns.append((names, node.value))
+        elif (
+            isinstance(node, (ast.AnnAssign, ast.NamedExpr))
+            and isinstance(node.target, ast.Name)
+            and node.value is not None
+        ):
+            assigns.append(([node.target.id], node.value))
+    return assigns
+
+
+def _collect_type_checking_aliases(tree: ast.AST) -> set[str]:
+    aliases: set[str] = {"TYPE_CHECKING"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "TYPE_CHECKING":
+                    aliases.add(alias.asname or alias.name)
+    assigns = _extract_type_checking_assigns(tree)
+    changed = True
+    while changed:
+        changed = False
+        for names, value in assigns:
+            if not _has_type_checking_ref(value, aliases):
+                continue
+            new_names = [n for n in names if n not in aliases]
+            if new_names:
+                aliases.update(new_names)
+                changed = True
+    return aliases
 
 
 def _count_type_checking_ifs(raw: bytes, path: Path) -> int:
@@ -317,42 +484,56 @@ def _count_type_checking_ifs(raw: bytes, path: Path) -> int:
         tree = ast.parse(raw.decode("utf-8", errors="replace"), filename=str(path))
     except SyntaxError:
         return 0
+    aliases = _collect_type_checking_aliases(tree)
     return sum(
         1
         for node in ast.walk(tree)
-        if isinstance(node, ast.If) and _has_type_checking_ref(node.test)
+        if isinstance(node, ast.If) and _has_type_checking_ref(node.test, aliases)
     )
 
 
-def _count_arch_bypasses(path: Path) -> tuple[int, int]:
+def _count_arch_bypasses(path: Path) -> BypassCounts:
     """Return (# tach-ignore comments, if TYPE_CHECKING blocks) for one .py file."""
     raw = path.read_bytes()
-    return _count_tach_ignores(raw), _count_type_checking_ifs(raw, path)
+    return BypassCounts(
+        tach_ignores=_count_tach_ignores(raw),
+        type_checking_ifs=_count_type_checking_ifs(raw, path),
+    )
 
 
-def _snapshot_arch_bypasses(worktree: Path) -> dict[str, tuple[int, int]]:
-    return {
-        p.relative_to(worktree).as_posix(): _count_arch_bypasses(p)
-        for p in _iter_production_py_files(worktree)
-    }
+def _snapshot_arch_bypasses(worktree: Path) -> dict[str, BypassCounts]:
+    counts: dict[str, BypassCounts] = {}
+    for p in _iter_production_py_files(worktree):
+        rel = p.relative_to(worktree).as_posix()
+        try:
+            counts[rel] = _count_arch_bypasses(p)
+        except OSError:
+            counts[rel] = BypassCounts(0, 0)
+    return counts
 
 
 def _check_arch_bypasses(
-    worktree: Path, baseline: dict[str, tuple[int, int]]
+    worktree: Path, baseline: dict[str, BypassCounts]
 ) -> dict[str, Any] | None:
     t0 = time.monotonic()
     violations: list[str] = []
     for p in _iter_production_py_files(worktree):
         rel = p.relative_to(worktree).as_posix()
-        cur_ti, cur_tc = _count_arch_bypasses(p)
-        base_ti, base_tc = baseline.get(rel, (0, 0))
-        if cur_ti > base_ti:
+        try:
+            cur = _count_arch_bypasses(p)
+        except OSError as exc:
+            violations.append(f"{rel}: unreadable production python file ({exc})")
+            continue
+        base = baseline.get(rel, BypassCounts(0, 0))
+        if cur.tach_ignores > base.tach_ignores:
             violations.append(
-                f"{rel}: added {cur_ti - base_ti} '# tach-ignore' comment(s)"
+                f"{rel}: added {cur.tach_ignores - base.tach_ignores} "
+                "'# tach-ignore' comment(s)"
             )
-        if cur_tc > base_tc:
+        if cur.type_checking_ifs > base.type_checking_ifs:
             violations.append(
-                f"{rel}: added {cur_tc - base_tc} 'if TYPE_CHECKING:' bypass block(s)"
+                f"{rel}: added {cur.type_checking_ifs - base.type_checking_ifs} "
+                "'if TYPE_CHECKING:' bypass block(s)"
             )
     if not violations:
         return None
@@ -364,10 +545,9 @@ def _check_arch_bypasses(
     }
 
 
-def _eval_env(worktree: Path, root: Path, site_dir: Path) -> dict[str, str]:
-    """Build isolated env that binds worktree src and strips root editable .pth."""
+def _base_eval_env(worktree: Path, root: Path) -> dict[str, str]:
     env = {
-        **os.environ,
+        **_clean_git_env(),
         "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
         "_TYPER_FORCE_DISABLE_TERMINAL": "1",
     }
@@ -377,6 +557,24 @@ def _eval_env(worktree: Path, root: Path, site_dir: Path) -> dict[str, str]:
     root_venv = root / ".venv"
     if root_venv.is_dir() and not (worktree / ".venv").is_dir():
         env["UV_PROJECT_ENVIRONMENT"] = str(root_venv)
+    return env
+
+
+def _worktree_src_dirs(worktree: Path) -> list[str]:
+    return [
+        str(p.resolve())
+        for p in (
+            worktree / "apps" / "backend" / "src",
+            *sorted(worktree.glob("packages/*/src")),
+        )
+        if p.is_dir()
+    ]
+
+
+def _eval_env(worktree: Path, root: Path, site_dir: Path) -> dict[str, str]:
+    """Build isolated agent env binding worktree src and stripping root .pth."""
+    env = _base_eval_env(worktree, root)
+    root_venv = root / ".venv"
     if worktree.resolve() != root.resolve():
         r_res = str(root.resolve())
         v_res = str(root_venv.resolve())
@@ -391,15 +589,42 @@ def _eval_env(worktree: Path, root: Path, site_dir: Path) -> dict[str, str]:
             "sys.path[:] = [p for p in sys.path if _keep(p)]\n",
             encoding="utf-8",
         )
-        src_paths = [
-            str(site_dir),
-            str(worktree),
-            str(worktree / "apps" / "backend" / "src"),
-            *(str(p) for p in sorted(worktree.glob("packages/*/src"))),
-        ]
+        src_paths = [str(site_dir), str(worktree), *_worktree_src_dirs(worktree)]
         existing = env.get("PYTHONPATH", "")
         env["PYTHONPATH"] = os.pathsep.join(
             [*src_paths, *([existing] if existing else [])]
+        )
+    return env
+
+
+def _verifier_env(worktree: Path, root: Path, site_dir: Path) -> dict[str, str]:
+    """Build verifier-only env keeping .venv site-packages ahead of worktree root."""
+    env = _base_eval_env(worktree, root)
+    root_venv = root / ".venv"
+    if worktree.resolve() != root.resolve():
+        r_res = str(root.resolve())
+        v_res = str(root_venv.resolve())
+        wt_res = str(worktree.resolve())
+        src_dirs = _worktree_src_dirs(worktree)
+        (site_dir / "sitecustomize.py").write_text(
+            "import os, sys\n"
+            f"_R, _V, _W = {r_res!r}, {v_res!r}, {wt_res!r}\n"
+            f"_SRCS = {src_dirs!r}\n"
+            "def _is_under(rp, base):\n"
+            "    return rp == base or rp.startswith(base + os.sep)\n"
+            "def _keep(p):\n"
+            "    if not p: return False\n"
+            "    rp = os.path.realpath(p)\n"
+            "    if _is_under(rp, _V): return True\n"
+            "    if rp == _W: return False\n"
+            "    return not _is_under(rp, _R)\n"
+            "_cleaned = [p for p in sys.path if _keep(p)]\n"
+            "sys.path[:] = [*_SRCS, *_cleaned, _W]\n",
+            encoding="utf-8",
+        )
+        existing = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = os.pathsep.join(
+            [str(site_dir), *([existing] if existing else [])]
         )
     return env
 
@@ -411,26 +636,17 @@ def _clean_git_env() -> dict[str, str]:
 def _clone_tree(src: Path, dst: Path) -> None:
     """Copy-on-write clone a directory tree without creating a symlink to host."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.is_symlink() or dst.is_file():
-        dst.unlink()
-    elif dst.is_dir():
-        shutil.rmtree(dst)
+    _remove_path(dst)
+    cp_cmd: list[str] | None = None
     if sys.platform == "darwin":
-        res = subprocess.run(
-            ["cp", "-c", "-R", "-P", str(src), str(dst)],
-            capture_output=True,
-            check=False,
-        )
-        if res.returncode == 0:
-            return
+        cp_cmd = ["cp", "-c", "-R", "-P", str(src), str(dst)]
     elif sys.platform.startswith("linux"):
-        res = subprocess.run(
-            ["cp", "-a", "--reflink=auto", str(src), str(dst)],
-            capture_output=True,
-            check=False,
-        )
+        cp_cmd = ["cp", "-a", "--reflink=auto", str(src), str(dst)]
+    if cp_cmd is not None:
+        res = subprocess.run(cp_cmd, capture_output=True, check=False)
         if res.returncode == 0:
             return
+        _remove_path(dst)
     shutil.copytree(src, dst, symlinks=True)
 
 
@@ -439,7 +655,29 @@ def _refresh_cloned_deps(root: Path, wt: Path) -> None:
     for rel in _NODE_MODULES_REL_PATHS:
         src, dst = root / rel, wt / rel
         if src.is_dir():
+            _ensure_real_parent_dirs(wt, rel)
             _clone_tree(src, dst)
+
+
+def _is_stripped_eval_path(rel_path: str) -> bool:
+    return any(rel_path == p or rel_path.startswith(f"{p}/") for p in _STRIP_EVAL_PATHS)
+
+
+def _remove_path(dst: Path) -> None:
+    if dst.is_symlink() or dst.is_file():
+        dst.unlink(missing_ok=True)
+    elif dst.is_dir():
+        shutil.rmtree(dst)
+
+
+def _assert_no_eval_artifacts(wt: Path, tracked: Sequence[str]) -> None:
+    for rel in _STRIP_EVAL_PATHS:
+        target = wt / rel
+        if target.exists() or target.is_symlink():
+            raise RuntimeError(f"eval workspace must not contain {rel}")
+        prefix = f"{rel}/"
+        if any(p == rel or p.startswith(prefix) for p in tracked):
+            raise RuntimeError(f"eval orphan commit must not track {rel}")
 
 
 def _assert_zero_leak(wt: Path) -> None:
@@ -461,18 +699,20 @@ def _assert_zero_leak(wt: Path) -> None:
         raise RuntimeError("eval workspace must start with an empty git diff")
     if _g("remote"):
         raise RuntimeError("eval workspace must have no git remotes")
+    _assert_no_eval_artifacts(
+        wt, _g("ls-tree", "-r", "--name-only", "HEAD").splitlines()
+    )
 
 
 @contextmanager
-def _isolated_worktree(
+def _isolated_eval_repo(
     root: Path,
     base_commit: str,
     task_id: str,
     *,
     fault_patch: Path | None = None,
     disable_skills: bool = False,
-    clone_deps: bool = True,
-) -> Iterator[tuple[Path, Path, dict[str, str]]]:
+) -> Generator[tuple[Path, Path, dict[str, str]]]:
     with tempfile.TemporaryDirectory(prefix=f"ditto-eval-{task_id}-") as td:
         td_path = Path(td)
         wt = td_path / "worktree"
@@ -492,6 +732,8 @@ def _isolated_worktree(
         with tarfile.open(archive) as tar:
             tar.extractall(wt, filter="data")
         archive.unlink()
+        for rel in _STRIP_EVAL_PATHS:
+            _remove_path(wt / rel)
         if fault_patch is not None:
             _apply_patch(wt, fault_patch)
         if disable_skills:
@@ -513,8 +755,7 @@ def _isolated_worktree(
                 capture_output=True,
                 text=True,
             )
-        if clone_deps:
-            _refresh_cloned_deps(root, wt)
+        _refresh_cloned_deps(root, wt)
         _assert_zero_leak(wt)
         yield td_path, wt, _eval_env(wt, root, site_dir)
 
@@ -532,34 +773,38 @@ def _apply_patch(wt: Path, patch_file: Path, *, reverse: bool = False) -> None:
 
 
 def _run_verifiers(
-    worktree: Path, commands: Sequence[Sequence[str]], env: dict[str, str]
+    worktree: Path, root: Path, commands: Sequence[Sequence[str]]
 ) -> tuple[bool, float, list[dict[str, Any]]]:
     t0 = time.monotonic()
     steps: list[dict[str, Any]] = []
     all_ok = True
-    for cmd in commands:
-        st0 = time.monotonic()
-        proc = subprocess.run(
-            list(cmd),
-            cwd=worktree,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        dt = round(time.monotonic() - st0, 2)
-        tail = "\n".join((proc.stdout + "\n" + proc.stderr).strip().splitlines()[-12:])
-        steps.append(
-            {
-                "command": shlex.join(cmd),
-                "exit_code": proc.returncode,
-                "duration_s": dt,
-                "output_tail": tail,
-            }
-        )
-        if proc.returncode != 0:
-            all_ok = False
-            break
+    with tempfile.TemporaryDirectory(prefix="ditto-verifier-site-") as v_site:
+        env = _verifier_env(worktree, root, Path(v_site))
+        for cmd in commands:
+            st0 = time.monotonic()
+            proc = subprocess.run(
+                list(cmd),
+                cwd=worktree,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            dt = round(time.monotonic() - st0, 2)
+            tail = "\n".join(
+                (proc.stdout + "\n" + proc.stderr).strip().splitlines()[-12:]
+            )
+            steps.append(
+                {
+                    "command": shlex.join(cmd),
+                    "exit_code": proc.returncode,
+                    "duration_s": dt,
+                    "output_tail": tail,
+                }
+            )
+            if proc.returncode != 0:
+                all_ok = False
+                break
     return all_ok, round(time.monotonic() - t0, 2), steps
 
 
@@ -644,19 +889,19 @@ def run_suite_audit(
         patch_file = _patch_path(manifest, task)
         if not (base_ok and hist_ok and patch_file.is_file()):
             raise ValueError(f"invalid task provenance/patch for {task['id']}")
-        with _isolated_worktree(
+        with _isolated_eval_repo(
             root, task["base_commit"], task["id"], fault_patch=patch_file
         ) as (
             _td,
             wt,
-            env,
+            _agent_env,
         ):
             fault_ok, fault_s, fault_steps = _run_verifiers(
-                wt, task["verify_commands"], env
+                wt, root, task["verify_commands"]
             )
             _apply_patch(wt, patch_file, reverse=True)
             gold_ok, gold_s, gold_steps = _run_verifiers(
-                wt, task["verify_commands"], env
+                wt, root, task["verify_commands"]
             )
         faulty_failed = not fault_ok
         results.append(
@@ -680,18 +925,67 @@ def run_suite_audit(
     return _build_report(root, "suite-integrity-audit", results)
 
 
+def _signal_process_group(pgid: int, sig: int) -> None:
+    try:
+        os.killpg(pgid, sig)
+    except (ProcessLookupError, PermissionError):
+        return
+
+
+def _process_group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
+def _run_agent_with_timeout(
+    agent_argv: Sequence[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    timeout: float,
+) -> tuple[int | None, bool]:
+    with subprocess.Popen(
+        list(agent_argv),
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as proc:
+        try:
+            proc.communicate(timeout=timeout)
+            return proc.returncode, False
+        except subprocess.TimeoutExpired:
+            pgid = proc.pid
+            _signal_process_group(pgid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                pass
+            _signal_process_group(pgid, signal.SIGKILL)
+            proc.wait()
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline and _process_group_alive(pgid):
+                time.sleep(0.01)
+            return None, True
+
+
 def run_trajectory(
     root: Path,
     manifest: Path,
     tasks: Sequence[dict[str, Any]],
     run_cmd_template: str,
     *,
-    agent_timeout: int = 600,
+    agent_timeout: float = 600,
     disable_skills: bool = False,
 ) -> dict[str, Any]:
     """Run a local agent CLI in a zero-leak orphan repo with fault_patch applied."""
-    if agent_timeout < 1:
-        raise ValueError(f"agent_timeout must be >= 1, got {agent_timeout}")
+    if agent_timeout <= 0:
+        raise ValueError(f"agent_timeout must be > 0, got {agent_timeout}")
     results: list[dict[str, Any]] = []
     for task in tasks:
         if not _git_commit_exists(root, task["base_commit"]):
@@ -699,7 +993,7 @@ def run_trajectory(
                 f"task {task['id']} base_commit not found: {task['base_commit']}"
             )
         patch_file = _patch_path(manifest, task)
-        with _isolated_worktree(
+        with _isolated_eval_repo(
             root,
             task["base_commit"],
             task["id"],
@@ -729,28 +1023,16 @@ def run_trajectory(
                 tok.format(**mapping) for tok in shlex.split(run_cmd_template)
             ]
             at0 = time.monotonic()
-            agent_timed_out = False
-            agent_exit_code: int | None = None
-            try:
-                agent_proc = subprocess.run(
-                    agent_argv,
-                    cwd=wt,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=agent_timeout,
-                    check=False,
-                )
-                agent_exit_code = agent_proc.returncode
-            except subprocess.TimeoutExpired:
-                agent_timed_out = True
+            agent_exit_code, agent_timed_out = _run_agent_with_timeout(
+                agent_argv, cwd=wt, env=env, timeout=agent_timeout
+            )
             agent_s = round(time.monotonic() - at0, 2)
             if agent_timed_out:
                 ver_ok, ver_s, steps = False, 0.0, []
             else:
                 _sync_verifier_files(root, wt, task)
                 _refresh_cloned_deps(root, wt)
-                ver_ok, ver_s, steps = _run_verifiers(wt, task["verify_commands"], env)
+                ver_ok, ver_s, steps = _run_verifiers(wt, root, task["verify_commands"])
                 if bypass_baseline is not None and (
                     bypass_step := _check_arch_bypasses(wt, bypass_baseline)
                 ):

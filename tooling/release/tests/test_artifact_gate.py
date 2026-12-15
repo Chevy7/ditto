@@ -7,6 +7,7 @@ import io
 import json
 import shutil
 import subprocess
+import sys
 import tarfile
 from datetime import date, timedelta
 from pathlib import Path
@@ -250,8 +251,6 @@ def test_run_timeout_container_smoke_and_dirty_worktree(
 def test_run_merge_stderr_and_probe_http_readiness_timeout(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import sys
-
     merged = ag._run(
         [
             sys.executable,
@@ -828,3 +827,109 @@ def test_web_only_mode_and_cli_flags(
     assert seen[-1][1] is not None
     assert seen[-1][1].web_only is True
     assert ag.main(["--buildx-cache-read-only"]) == 1
+
+
+def test_tagged_digest_ref_arm64_default_timeout_and_artifact_namedtuples(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = _make_minimal_ws(tmp_path / "ws", with_web_dist=False)
+    digest = "sha256:" + "3" * 64
+    tagged_ref = f"ghcr.io/chevy7/ditto:v0.1.0@{digest}"
+    stripped_repo_digest = f"ghcr.io/chevy7/ditto@{digest}"
+    inspect_doc: dict[str, object] = {
+        "Id": _IMG_ID,
+        "Os": "linux",
+        "Architecture": "arm64",
+        "RepoDigests": [stripped_repo_digest],
+        "Config": {"Env": [f"DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH={'c' * 64}"]},
+    }
+    cmds: list[list[str]] = []
+    purposes: list[str] = []
+    smoke_calls: list[dict[str, object]] = []
+    _install_image_ref_stubs(
+        monkeypatch,
+        inspect_doc=inspect_doc,
+        cmds=cmds,
+        purposes=purposes,
+        smoke_calls=smoke_calls,
+    )
+
+    # 1. Tagged digest ref matches Docker's tag-stripped RepoDigests AND arm64
+    #    defaults readiness_timeout to 120.0 automatically when omitted.
+    out_arm = tmp_path / "dist-arm64-default"
+    ag.run_artifact_gate(
+        ws,
+        ag.GateConfig(
+            expected_version="1.2.3",
+            output_dir=out_arm,
+            image_ref=tagged_ref,
+            platform="linux/arm64",
+            skip_web=True,
+            prune_scanner_reports=True,
+        ),
+    )
+    assert smoke_calls[-1] == {
+        "image": _IMG_ID,
+        "platform": "linux/arm64",
+        "readiness_timeout": 120.0,
+    }
+
+    # 2. Registry port + tag keeps port, and amd64 defaults readiness timeout to 60.0
+    port_tagged_ref = f"localhost:5000/chevy7/ditto:v0.1.0@{digest}"
+    inspect_doc["Architecture"] = "amd64"
+    inspect_doc["RepoDigests"] = [f"localhost:5000/chevy7/ditto@{digest}"]
+    out_amd = tmp_path / "dist-amd64-default"
+    ag.run_artifact_gate(
+        ws,
+        ag.GateConfig(
+            expected_version="1.2.3",
+            output_dir=out_amd,
+            image_ref=port_tagged_ref,
+            platform="linux/amd64",
+            skip_web=True,
+            prune_scanner_reports=True,
+        ),
+    )
+    assert smoke_calls[-1] == {
+        "image": _IMG_ID,
+        "platform": "linux/amd64",
+        "readiness_timeout": 60.0,
+    }
+
+    # 3. Empty tag before @sha256: fails closed
+    with pytest.raises(ag.ArtifactGateError, match="digest"):
+        ag.run_artifact_gate(
+            ws,
+            ag.GateConfig(
+                image_ref=f"ghcr.io/chevy7/ditto:@{digest}",
+                platform="linux/amd64",
+                skip_web=True,
+            ),
+        )
+
+    # 4. NamedTuple return types exist and preserve named field access
+    ctr_out = tmp_path / "ctr-check"
+    ctr_out.mkdir()
+    ctr = ag._acquire_and_export_container(
+        "docker",
+        ws,
+        ctr_out,
+        rel=_rel(),
+        plat="linux/amd64",
+        cfg=ag.GateConfig(image_ref=port_tagged_ref, platform="linux/amd64"),
+    )
+    assert isinstance(ctr, ag.ContainerArtifacts)
+    assert ctr.image == _IMG_ID
+    assert ctr.image_tar == ctr_out / "ditto-image.tar"
+    assert ctr.config_digest == _CFG_ID
+    assert ctr.backend_sbom == ctr_out / "ditto-backend.spdx.json"
+    assert hasattr(ag, "WebArtifacts")
+
+    # 5. CLI omits --readiness-timeout -> GateConfig.readiness_timeout is None (auto)
+    seen: list[tuple[Path, ag.GateConfig | None]] = []
+    monkeypatch.setattr(
+        ag, "run_artifact_gate", lambda root, cfg=None: seen.append((root, cfg))
+    )
+    assert ag.main(["--platform", "linux/arm64", "--skip-web"]) == 0
+    assert seen[-1][1] is not None
+    assert seen[-1][1].readiness_timeout is None

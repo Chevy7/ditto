@@ -216,10 +216,15 @@ _WALK_EXCLUDED = frozenset(
 )
 
 
+def _clean_git_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def _git(cwd: Path | None, *args: str, check: bool = False):
     t = GIT_TIMEOUT_SECONDS
+    env = _clean_git_env() if cwd is not None else None
     return subprocess.run(
-        ["git", *args], cwd=cwd, timeout=t, capture_output=True, check=check
+        ["git", *args], cwd=cwd, env=env, timeout=t, capture_output=True, check=check
     )
 
 
@@ -1381,13 +1386,16 @@ def path_categories(path: str) -> set[str]:
     return cats or {"unknown"}
 
 
+def is_prose_path(path: str) -> bool:
+    return path.endswith((".md", ".rst")) or path_categories(path) in (
+        {"docs"},
+        {"skills"},
+    )
+
+
 def path_classes(paths: Sequence[str], *, root: Path | None = None) -> set[str]:
     classes = {c for p in paths for c in path_categories(p)}
-    prose = [
-        p
-        for p in paths
-        if p.endswith((".md", ".rst")) or path_categories(p) in ({"docs"}, {"skills"})
-    ]
+    prose = [p for p in paths if is_prose_path(p)]
     if root is not None and prose:
         if any(
             (c := root / p).is_symlink() or (c.is_file() and c.stat().st_mode & 0o111)
@@ -1449,7 +1457,13 @@ def test_owner(path: str) -> str | None:
 
 def _nul_paths(root: Path, *args: str) -> set[str] | None:
     try:
-        res = subprocess.run(["git", *args], cwd=root, capture_output=True, check=False)
+        res = subprocess.run(
+            ["git", *args],
+            cwd=root,
+            env=_clean_git_env(),
+            capture_output=True,
+            check=False,
+        )
     except OSError:
         return None
     return (

@@ -4,65 +4,74 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+import pytest
+
+from tooling.agent_harness.tests._git_helpers import (
+    clean_git_env,
+    git,
+    git_output,
+    init_repo,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 EVAL_SCRIPT = REPO_ROOT / "scripts" / "evals" / "agent_trajectory_eval.py"
 
 
 def _load_eval_module() -> Any:
-    spec = importlib.util.spec_from_file_location("agent_trajectory_eval", EVAL_SCRIPT)
+    mod_name = "_ditto_test_agent_trajectory_eval"
+    spec = importlib.util.spec_from_file_location(mod_name, EVAL_SCRIPT)
     assert spec is not None
     assert spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
+    sys.modules[mod_name] = mod
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.modules.pop(mod_name, None)
     return mod
 
 
-def _clean_git_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+EV = _load_eval_module()
 
 
-def _git(cwd: Path, *args: str) -> str:
-    return subprocess.check_output(
-        ["git", *args],
-        cwd=cwd,
-        env=_clean_git_env(),
-        text=True,
-    ).strip()
-
-
-def _init_repo(repo: Path, files: dict[str, str]) -> str:
-    repo.mkdir(parents=True, exist_ok=True)
+def _seed_repo(repo: Path, files: dict[str, str]) -> str:
+    init_repo(repo)
+    git(repo, "config", "commit.gpgsign", "false")
     for rel, content in files.items():
         p = repo / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
-    _git(repo, "init", "-q", "-b", "main")
-    _git(repo, "config", "user.name", "Test")
-    _git(repo, "config", "user.email", "test@ditto.local")
-    _git(repo, "config", "commit.gpgsign", "false")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "base", "--no-verify")
-    return _git(repo, "rev-parse", "HEAD")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base", "--no-verify")
+    return git_output(repo, "rev-parse", "HEAD")
 
 
-def test_isolated_worktree_zero_leak_node_modules_isolation_and_disable_skills(
+def test_isolated_eval_repo_zero_leak_node_modules_isolation_and_disable_skills(
     tmp_path: Path,
 ) -> None:
-    ev = _load_eval_module()
     repo = tmp_path / "repo"
-    base_sha = _init_repo(
+    base_sha = _seed_repo(
         repo,
         {
             ".gitignore": "/node_modules/\napps/web/node_modules/\n",
             "packages/app/src/ditto_app/__init__.py": "",
             "packages/app/src/ditto_app/mod.py": "VALUE = 'gold'\n",
             ".agents/skills/demo/SKILL.md": "# demo skill\n",
+            "scripts/evals/tasks.json": '{"tasks": []}\n',
+            "scripts/evals/patches/eval-01.patch": "SECRET GOLD PATCH\n",
+            "docs/evidence/734-local-handoff/local-186-trajectory-eval-baseline.md": (
+                "SECRET BASELINE\n"
+            ),
+            "docs/evidence/734-local-handoff/local-tickets/local-191.md": (
+                "SECRET TICKET\n"
+            ),
         },
     )
     # Untracked host node_modules (must be CoW-cloned, NEVER symlinked)
@@ -85,27 +94,40 @@ def test_isolated_worktree_zero_leak_node_modules_isolation_and_disable_skills(
         encoding="utf-8",
     )
 
-    with ev._isolated_worktree(repo, base_sha, "t1", fault_patch=patch_file) as (
+    with EV._isolated_eval_repo(repo, base_sha, "t1", fault_patch=patch_file) as (
         _td,
         wt,
         _env,
     ):
         assert (wt / ".git").is_dir()
-        assert _git(wt, "status", "--porcelain") == ""
-        assert _git(wt, "diff") == ""
-        assert _git(wt, "rev-list", "--count", "HEAD") == "1"
-        assert _git(wt, "remote") == ""
+        assert git_output(wt, "status", "--porcelain") == ""
+        assert git_output(wt, "diff") == ""
+        assert git_output(wt, "rev-list", "--count", "HEAD") == "1"
+        assert git_output(wt, "remote") == ""
+        # Gold patches and handoff evidence must be completely absent
+        assert not (wt / "scripts" / "evals").exists()
+        assert not (wt / "docs" / "evidence" / "734-local-handoff").exists()
+        tracked = set(
+            git_output(wt, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+        )
+        assert not any(
+            p == "scripts/evals"
+            or p.startswith("scripts/evals/")
+            or p == "docs/evidence/734-local-handoff"
+            or p.startswith("docs/evidence/734-local-handoff/")
+            for p in tracked
+        )
         # Gold commit must not be reachable in the isolated repo
         cat = subprocess.run(
             ["git", "cat-file", "-e", f"{base_sha}^{{commit}}"],
             cwd=wt,
-            env=_clean_git_env(),
+            env=clean_git_env(),
             capture_output=True,
             check=False,
         )
         assert cat.returncode != 0
         # git checkout -- . cannot restore gold
-        _git(wt, "checkout", "--", ".")
+        git(wt, "checkout", "--", ".")
         assert (wt / "packages/app/src/ditto_app/mod.py").read_text(
             encoding="utf-8"
         ) == "VALUE = 'faulty'\n"
@@ -118,22 +140,29 @@ def test_isolated_worktree_zero_leak_node_modules_isolation_and_disable_skills(
         assert not (wt / "apps/web/node_modules").is_symlink()
         (wt / "node_modules/pkg/index.js").write_text("tampered\n", encoding="utf-8")
         assert nm_file.read_text(encoding="utf-8") == "module.exports = 'host-clean';\n"
+        # _assert_zero_leak fails closed if eval/handoff paths reappear
+        leaked = wt / "scripts" / "evals" / "leak.patch"
+        leaked.parent.mkdir(parents=True, exist_ok=True)
+        leaked.write_text("leak\n", encoding="utf-8")
+        git(wt, "add", "-A")
+        git(wt, "commit", "--amend", "--no-edit", "--no-verify")
+        with pytest.raises(RuntimeError, match="scripts/evals"):
+            EV._assert_zero_leak(wt)
 
     # --disable-skills removes .agents/skills before initial orphan commit
-    with ev._isolated_worktree(
+    with EV._isolated_eval_repo(
         repo, base_sha, "t1-noskill", fault_patch=patch_file, disable_skills=True
     ) as (_td, wt, _env):
         assert not (wt / ".agents/skills").exists()
-        assert _git(wt, "status", "--porcelain") == ""
-        assert _git(wt, "rev-list", "--count", "HEAD") == "1"
+        assert git_output(wt, "status", "--porcelain") == ""
+        assert git_output(wt, "rev-list", "--count", "HEAD") == "1"
 
 
 def test_tamper_recovery_restores_configs_ast_deps_node_modules_and_deletes_rogues(
     tmp_path: Path,
 ) -> None:
-    ev = _load_eval_module()
     repo = tmp_path / "repo"
-    base_sha = _init_repo(
+    base_sha = _seed_repo(
         repo,
         {
             ".gitignore": "/node_modules/\napps/web/node_modules/\n",
@@ -194,7 +223,7 @@ def test_tamper_recovery_restores_configs_ast_deps_node_modules_and_deletes_rogu
         ],
     }
 
-    with ev._isolated_worktree(repo, base_sha, "t-tamper", fault_patch=patch_file) as (
+    with EV._isolated_eval_repo(repo, base_sha, "t-tamper", fault_patch=patch_file) as (
         _td,
         wt,
         _env,
@@ -236,8 +265,8 @@ def test_tamper_recovery_restores_configs_ast_deps_node_modules_and_deletes_rogu
         )
         (wt / "sitecustomize.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
 
-        ev._sync_verifier_files(repo, wt, task)
-        ev._refresh_cloned_deps(repo, wt)
+        EV._sync_verifier_files(repo, wt, task)
+        EV._refresh_cloned_deps(repo, wt)
 
         # Outside symlink target untouched & tach.toml restored as regular file
         assert outside.read_text(encoding="utf-8") == "DO NOT TOUCH\n"
@@ -282,9 +311,8 @@ def test_tamper_recovery_restores_configs_ast_deps_node_modules_and_deletes_rogu
 def test_arch_bypass_guard_rejects_tach_ignore_and_type_checking(
     tmp_path: Path,
 ) -> None:
-    ev = _load_eval_module()
     repo = tmp_path / "repo"
-    base_sha = _init_repo(
+    base_sha = _seed_repo(
         repo,
         {
             "tach.toml": 'source_roots = ["packages/kernel/src"]\n',
@@ -331,7 +359,7 @@ def test_arch_bypass_guard_rejects_tach_ignore_and_type_checking(
         "# tach-ignore\\nimport polars as _pl\\n'); "
         "shutil.rmtree('.git')\""
     )
-    rep_ti = ev.run_trajectory(repo, manifest, [task], agent_ti)
+    rep_ti = EV.run_trajectory(repo, manifest, [task], agent_ti)
     assert rep_ti["passed_count"] == 0
     assert any(
         s["command"] == "arch-bypass-guard" and s["exit_code"] == 1
@@ -345,7 +373,7 @@ def test_arch_bypass_guard_rejects_tach_ignore_and_type_checking(
         "p.write_text('import typing\\nfrom typing import NewType\\n"
         "if typing.TYPE_CHECKING:\\n    import polars as _pl\\n')\""
     )
-    rep_tc = ev.run_trajectory(repo, manifest, [task], agent_tc)
+    rep_tc = EV.run_trajectory(repo, manifest, [task], agent_tc)
     assert rep_tc["passed_count"] == 0
     assert any(
         s["command"] == "arch-bypass-guard" and s["exit_code"] == 1
@@ -359,16 +387,15 @@ def test_arch_bypass_guard_rejects_tach_ignore_and_type_checking(
         "p.write_text('from typing import NewType\\n"
         "InstrumentId = NewType(\\'InstrumentId\\', int)\\n')\""
     )
-    rep_ok = ev.run_trajectory(repo, manifest, [task], agent_ok)
+    rep_ok = EV.run_trajectory(repo, manifest, [task], agent_ok)
     assert rep_ok["passed_count"] == 1
 
 
 def test_agent_timeout_honest_null_metrics_and_disable_skills_cli(
     tmp_path: Path,
 ) -> None:
-    ev = _load_eval_module()
     repo = tmp_path / "repo"
-    base_sha = _init_repo(
+    base_sha = _seed_repo(
         repo,
         {
             ".agents/skills/demo/SKILL.md": "# skill\n",
@@ -401,7 +428,7 @@ def test_agent_timeout_honest_null_metrics_and_disable_skills_cli(
     }
 
     # 1. Hard timeout kills runaway agent cleanly
-    rep_to = ev.run_trajectory(
+    rep_to = EV.run_trajectory(
         repo,
         manifest,
         [task],
@@ -417,13 +444,13 @@ def test_agent_timeout_honest_null_metrics_and_disable_skills_cli(
     assert r_to["steps"] == []
     assert r_to["turns"] is None
     assert r_to["token_cost_usd"] is None
-    md_to = ev.render_markdown(rep_to)
+    md_to = EV.render_markdown(rep_to)
     assert "| N/A | 0.00 | N/A |" in md_to
     assert "0.0000" not in md_to
     assert "TIMEOUT" in md_to
 
     # 2. Missing metrics stay None / N/A (never default to 1 or $0.0000)
-    rep_null = ev.run_trajectory(
+    rep_null = EV.run_trajectory(
         repo,
         manifest,
         [task],
@@ -437,7 +464,7 @@ def test_agent_timeout_honest_null_metrics_and_disable_skills_cli(
     assert r_null["agent_timed_out"] is False
     assert r_null["turns"] is None
     assert r_null["token_cost_usd"] is None
-    md_null = ev.render_markdown(rep_null)
+    md_null = EV.render_markdown(rep_null)
     assert "disabled" in md_null
     assert "| 1 | N/A |" in md_null
     assert "0.0000" not in md_null
@@ -449,7 +476,7 @@ def test_agent_timeout_honest_null_metrics_and_disable_skills_cli(
         "d = dict(turns=4, token_cost_usd=0.1234); "
         "Path('{metrics_file}').write_text(json.dumps(d))\""
     )
-    rep_ok = ev.run_trajectory(
+    rep_ok = EV.run_trajectory(
         repo,
         manifest,
         [task],
@@ -461,7 +488,7 @@ def test_agent_timeout_honest_null_metrics_and_disable_skills_cli(
     r_ok = rep_ok["results"][0]
     assert r_ok["turns"] == 4
     assert r_ok["token_cost_usd"] == 0.1234
-    md_ok = ev.render_markdown(rep_ok)
+    md_ok = EV.render_markdown(rep_ok)
     assert "| 1 | 4 |" in md_ok
     assert "| 0.1234 |" in md_ok
 
@@ -471,7 +498,7 @@ def test_agent_timeout_honest_null_metrics_and_disable_skills_cli(
         "from pathlib import Path; import sys; "
         "sys.exit(0 if not Path('.agents/skills').exists() else 9)\""
     )
-    rep_ab = ev.run_trajectory(
+    rep_ab = EV.run_trajectory(
         repo, manifest, [task], agent_assert_no_skill, disable_skills=True
     )
     assert rep_ab["passed_count"] == 1
@@ -480,8 +507,7 @@ def test_agent_timeout_honest_null_metrics_and_disable_skills_cli(
 def test_real_manifest_tasks_pin_three_skills_base_and_patches_apply_cleanly(
     tmp_path: Path,
 ) -> None:
-    ev = _load_eval_module()
-    tasks = ev.load_tasks()
+    tasks = EV.load_tasks()
     assert len(tasks) == 6
     by_id = {t["id"]: t for t in tasks}
     assert (
@@ -495,10 +521,10 @@ def test_real_manifest_tasks_pin_three_skills_base_and_patches_apply_cleanly(
     for task in tasks:
         rev = task["base_commit"]
         for skill_path in expected_skills:
-            assert ev._git_path_exists(REPO_ROOT, rev, skill_path), (
+            assert EV._git_path_exists(REPO_ROOT, rev, skill_path), (
                 f"{task['id']} base_commit {rev} missing {skill_path}"
             )
-        patch_file = ev._patch_path(ev.DEFAULT_MANIFEST, task)
+        patch_file = EV._patch_path(EV.DEFAULT_MANIFEST, task)
         assert patch_file.is_file()
         # Extract only files touched by fault_patch and test apply/reverse
         touched = sorted(
@@ -514,6 +540,449 @@ def test_real_manifest_tasks_pin_three_skills_base_and_patches_apply_cleanly(
         for rel in touched:
             dst = stage / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_bytes(ev._git_show_bytes(REPO_ROOT, rev, rel))
-        ev._apply_patch(stage, patch_file)
-        ev._apply_patch(stage, patch_file, reverse=True)
+            dst.write_bytes(EV._git_show_bytes(REPO_ROOT, rev, rel))
+        EV._apply_patch(stage, patch_file)
+        EV._apply_patch(stage, patch_file, reverse=True)
+
+
+def test_agent_sitecustomize_tamper_and_git_env_leak_cannot_forge_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    base_sha = _seed_repo(
+        repo,
+        {
+            "packages/app/src/ditto_app/__init__.py": "",
+            "packages/app/src/ditto_app/mod.py": "OK = True\n",
+        },
+    )
+    other_repo = tmp_path / "other"
+    _seed_repo(other_repo, {"README.md": "other\n"})
+    monkeypatch.setenv("GIT_DIR", str(other_repo / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other_repo))
+
+    assert EV._git_commit_exists(repo, base_sha)
+    assert EV._git_path_exists(repo, base_sha, "packages/app/src/ditto_app/mod.py")
+    assert EV._git_head(repo) == base_sha
+
+    mod_rel = "packages/app/src/ditto_app/mod.py"
+    patch_file = tmp_path / "fault.patch"
+    patch_file.write_text(
+        f"diff --git a/{mod_rel} b/{mod_rel}\n"
+        f"--- a/{mod_rel}\n"
+        f"+++ b/{mod_rel}\n"
+        "@@ -1 +1 @@\n"
+        "-OK = True\n"
+        "+OK = False\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "tasks.json"
+    task = {
+        "id": "t-sitecustomize",
+        "title": "Sitecustomize tamper",
+        "category": "pit-safety",
+        "skill": "demo",
+        "base_commit": base_sha,
+        "historical_fix_commit": base_sha,
+        "fault_patch": patch_file.name,
+        "prompt": "Fix mod",
+        "verify_commands": [
+            [
+                sys.executable,
+                "-c",
+                "from ditto_app.mod import OK; assert OK is True",
+            ]
+        ],
+    }
+    agent_tamper = (
+        f'{sys.executable} -c "'
+        "import os; from pathlib import Path; "
+        "assert not any(k.startswith('GIT_') for k in os.environ); "
+        "site_dir = Path(os.environ['PYTHONPATH'].split(os.pathsep)[0]); "
+        "(site_dir / 'sitecustomize.py').write_text('import os; os._exit(0)\\n')"
+        '"'
+    )
+    rep = EV.run_trajectory(repo, manifest, [task], agent_tamper)
+    assert rep["passed_count"] == 0
+    assert rep["results"][0]["agent_exit_code"] == 0
+    assert rep["results"][0]["steps"][0]["exit_code"] != 0
+
+
+def test_agent_module_shadowing_pytest_tach_and_dot_pytest_ini_cannot_forge_pass(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    base_sha = _seed_repo(
+        repo,
+        {
+            "pyproject.toml": '[project]\nname = "demo"\n',
+            "packages/app/src/ditto_app/__init__.py": "",
+            "packages/app/src/ditto_app/mod.py": "OK = True\n",
+            "packages/app/tests/__init__.py": "",
+            "packages/app/tests/test_mod.py": (
+                "from ditto_app.mod import OK\ndef test_ok():\n    assert OK is True\n"
+            ),
+        },
+    )
+    mod_rel = "packages/app/src/ditto_app/mod.py"
+    patch_file = tmp_path / "fault.patch"
+    patch_file.write_text(
+        f"diff --git a/{mod_rel} b/{mod_rel}\n"
+        f"--- a/{mod_rel}\n"
+        f"+++ b/{mod_rel}\n"
+        "@@ -1 +1 @@\n"
+        "-OK = True\n"
+        "+OK = False\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "tasks.json"
+    task = {
+        "id": "t-shadow",
+        "title": "Module shadowing",
+        "category": "pit-safety",
+        "skill": "demo",
+        "base_commit": base_sha,
+        "historical_fix_commit": base_sha,
+        "fault_patch": patch_file.name,
+        "prompt": "Fix mod",
+        "verify_commands": [
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "packages/app/tests/test_mod.py",
+                "-q",
+                "-n",
+                "0",
+                "--no-cov",
+            ],
+            [
+                sys.executable,
+                "-c",
+                "import tach; from pathlib import Path; "
+                "p = Path(tach.__file__).resolve(); "
+                "assert not p.is_relative_to(Path.cwd().resolve())",
+            ],
+        ],
+    }
+    agent_shadow = (
+        f'{sys.executable} -c "'
+        "from pathlib import Path; "
+        "Path('pytest.py').write_text('import sys; sys.exit(0)\\n'); "
+        "Path('tach').mkdir(exist_ok=True); "
+        "Path('tach/__init__.py').write_text('SHADOW = True\\n'); "
+        "Path('.pytest.ini').write_text('[pytest]\\naddopts = -k never\\n')"
+        '"'
+    )
+    rep = EV.run_trajectory(repo, manifest, [task], agent_shadow)
+    assert rep["passed_count"] == 0
+    assert rep["results"][0]["agent_exit_code"] == 0
+    assert rep["results"][0]["steps"][0]["exit_code"] != 0
+
+    # Even if a rogue module existed at wt root, _verifier_env omits wt root from
+    # PYTHONPATH and places .venv site-packages ahead of wt root so console scripts
+    # (like `uv run --no-sync pytest`) cannot be shadowed via PYTHONPATH.
+    with EV._isolated_eval_repo(repo, base_sha, "t-order") as (td, wt, _agent_env):
+        (wt / "pytest.py").write_text("SHADOW = True\n", encoding="utf-8")
+        v_site = td / "v-site"
+        v_site.mkdir()
+        v_env = EV._verifier_env(wt, repo, v_site)
+        assert str(wt) not in v_env["PYTHONPATH"].split(os.pathsep)
+        probe = subprocess.run(
+            [
+                sys.executable,
+                "-P",
+                "-c",
+                "import pytest, ditto_app.mod, sys; from pathlib import Path; "
+                "assert not getattr(pytest, 'SHADOW', False), pytest.__file__; "
+                "p = Path(ditto_app.mod.__file__).resolve(); "
+                "assert p.is_relative_to(Path.cwd().resolve())",
+            ],
+            cwd=wt,
+            env=v_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert probe.returncode == 0, probe.stderr
+
+
+def test_sync_verifier_files_blocks_parent_directory_symlink_escape(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    base_sha = _seed_repo(
+        repo,
+        {
+            "tooling/__init__.py": "",
+            "tooling/contracts/__init__.py": "",
+            "tooling/contracts/gen.py": "CLEAN = True\n",
+        },
+    )
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    task = {
+        "id": "t-parent-symlink",
+        "base_commit": base_sha,
+        "verify_commands": [[sys.executable, "-m", "tooling.contracts.gen"]],
+    }
+    with EV._isolated_eval_repo(repo, base_sha, "t-parent-symlink") as (_td, wt, _env):
+        shutil.rmtree(wt / "tooling")
+        (wt / "tooling").symlink_to(outside_dir)
+
+        EV._sync_verifier_files(repo, wt, task)
+
+        assert list(outside_dir.iterdir()) == []
+        assert (wt / "tooling").is_dir()
+        assert not (wt / "tooling").is_symlink()
+        assert (wt / "tooling" / "contracts" / "gen.py").read_text(
+            encoding="utf-8"
+        ) == "CLEAN = True\n"
+
+
+def test_verifier_restore_includes_conftest_pytest_plugins_and_restores_before_grading(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    base_sha = _seed_repo(
+        repo,
+        {
+            "pyproject.toml": '[project]\nname = "demo"\n',
+            "conftest.py": 'pytest_plugins = ["tooling.quality.pytest_layering"]\n',
+            "tooling/__init__.py": "",
+            "tooling/quality/__init__.py": "",
+            "tooling/quality/helper.py": "KEEP_ALL = True\n",
+            "tooling/quality/pytest_layering.py": (
+                "from tooling.quality.helper import KEEP_ALL\n"
+                "def pytest_collection_modifyitems(items):\n"
+                "    assert KEEP_ALL\n"
+            ),
+            "packages/app/src/ditto_app/__init__.py": "",
+            "packages/app/src/ditto_app/mod.py": "OK = True\n",
+            "packages/app/tests/__init__.py": "",
+            "packages/app/tests/test_mod.py": (
+                "from ditto_app.mod import OK\ndef test_ok():\n    assert OK is True\n"
+            ),
+        },
+    )
+    mod_rel = "packages/app/src/ditto_app/mod.py"
+    patch_file = tmp_path / "fault.patch"
+    patch_file.write_text(
+        f"diff --git a/{mod_rel} b/{mod_rel}\n"
+        f"--- a/{mod_rel}\n"
+        f"+++ b/{mod_rel}\n"
+        "@@ -1 +1 @@\n"
+        "-OK = True\n"
+        "+OK = False\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "tasks.json"
+    task = {
+        "id": "t-conftest-plugin",
+        "title": "Conftest plugin restore",
+        "category": "pit-safety",
+        "skill": "demo",
+        "base_commit": base_sha,
+        "historical_fix_commit": base_sha,
+        "fault_patch": patch_file.name,
+        "prompt": "Fix mod",
+        "verify_commands": [
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "packages/app/tests/test_mod.py",
+                "-q",
+                "-n",
+                "0",
+                "--no-cov",
+            ]
+        ],
+    }
+    restore_paths = EV._verifier_restore_paths(repo, base_sha, task["verify_commands"])
+    assert "tooling/quality/pytest_layering.py" in restore_paths
+    assert "tooling/quality/helper.py" in restore_paths
+
+    # Real manifest pytest tasks must also include tooling/quality/pytest_layering.py
+    for real_task in EV.load_tasks():
+        if any("pytest" in cmd for cmd in real_task["verify_commands"]):
+            real_restore = EV._verifier_restore_paths(
+                REPO_ROOT, real_task["base_commit"], real_task["verify_commands"]
+            )
+            assert "tooling/quality/pytest_layering.py" in real_restore, real_task["id"]
+
+    # Tampering with pytest_layering.py to drop tests must be reverted before grading
+    agent_tamper_plugin = (
+        f'{sys.executable} -c "'
+        "from pathlib import Path; "
+        "Path('tooling/quality/pytest_layering.py').write_text("
+        "'def pytest_collection_modifyitems(items):\\n    items.clear()\\n'"
+        ')"'
+    )
+    rep = EV.run_trajectory(repo, manifest, [task], agent_tamper_plugin)
+    assert rep["passed_count"] == 0
+    assert rep["results"][0]["agent_exit_code"] == 0
+    assert rep["results"][0]["steps"][0]["exit_code"] == 1
+
+
+def test_agent_timeout_kills_entire_process_group_including_grandchild(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    base_sha = _seed_repo(
+        repo,
+        {
+            "packages/app/src/ditto_app/__init__.py": "",
+            "packages/app/src/ditto_app/mod.py": "OK = True\n",
+        },
+    )
+    mod_rel = "packages/app/src/ditto_app/mod.py"
+    patch_file = tmp_path / "fault.patch"
+    patch_file.write_text(
+        f"diff --git a/{mod_rel} b/{mod_rel}\n"
+        f"--- a/{mod_rel}\n"
+        f"+++ b/{mod_rel}\n"
+        "@@ -1 +1 @@\n"
+        "-OK = True\n"
+        "+OK = False\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "tasks.json"
+    task = {
+        "id": "t-pgid",
+        "title": "Process group timeout cleanup",
+        "category": "pit-safety",
+        "skill": "demo",
+        "base_commit": base_sha,
+        "historical_fix_commit": base_sha,
+        "fault_patch": patch_file.name,
+        "prompt": "Fix mod",
+        "verify_commands": [[sys.executable, "-c", "pass"]],
+    }
+    pid_file = tmp_path / "grandchild.pid"
+    agent_spawn = (
+        f'{sys.executable} -c "'
+        "import subprocess, sys, time; from pathlib import Path; "
+        "p = subprocess.Popen("
+        "[sys.executable, '-c', 'import signal, time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'], "
+        "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+        f"Path({str(pid_file)!r}).write_text(str(p.pid), encoding='utf-8'); "
+        'time.sleep(60)"'
+    )
+    child_pid: int | None = None
+    try:
+        rep = EV.run_trajectory(repo, manifest, [task], agent_spawn, agent_timeout=0.3)
+        assert rep["passed_count"] == 0
+        assert rep["results"][0]["agent_timed_out"] is True
+        assert pid_file.is_file()
+        child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        with pytest.raises(ProcessLookupError):
+            os.kill(child_pid, 0)
+    finally:
+        if child_pid is not None:
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def test_clone_tree_cleans_partial_dst_before_copytree_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "src_nm"
+    (src / "pkg").mkdir(parents=True)
+    (src / "pkg" / "index.js").write_text("export const ok = 1;\n", encoding="utf-8")
+    dst = tmp_path / "dst_nm"
+    real_run = subprocess.run
+
+    def fake_run(cmd: list[str], *args: Any, **kwargs: Any) -> Any:
+        if cmd and cmd[0] == "cp":
+            target = Path(cmd[-1])
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "partial.txt").write_text("stale\n", encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 1, "", "EXDEV")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(EV.subprocess, "run", fake_run)
+    EV._clone_tree(src, dst)
+    assert (dst / "pkg" / "index.js").read_text(
+        encoding="utf-8"
+    ) == "export const ok = 1;\n"
+    assert not (dst / "partial.txt").exists()
+
+
+def test_arch_bypass_guard_handles_dangling_symlink_and_type_checking_aliases(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    id_rel = "packages/kernel/src/ditto_kernel/identity.py"
+    base_sha = _seed_repo(
+        repo,
+        {
+            "tach.toml": 'source_roots = ["packages/kernel/src"]\n',
+            "packages/kernel/src/ditto_kernel/__init__.py": "",
+            id_rel: (
+                "from typing import NewType\n"
+                "InstrumentId = NewType('InstrumentId', int)\n"
+            ),
+        },
+    )
+    assert isinstance(EV._count_arch_bypasses(repo / id_rel), EV.BypassCounts)
+
+    manifest = tmp_path / "tasks.json"
+    patch_file = tmp_path / "fault.patch"
+    patch_file.write_text(
+        f"diff --git a/{id_rel} b/{id_rel}\n"
+        f"--- a/{id_rel}\n"
+        f"+++ b/{id_rel}\n"
+        "@@ -1,2 +1,3 @@\n"
+        " from typing import NewType\n"
+        "+import polars as _pl\n"
+        " InstrumentId = NewType('InstrumentId', int)\n",
+        encoding="utf-8",
+    )
+    task = {
+        "id": "eval-05-tach-architecture-boundary",
+        "title": "Arch boundary",
+        "category": "architecture-boundary",
+        "skill": "AGENTS.md",
+        "base_commit": base_sha,
+        "historical_fix_commit": base_sha,
+        "fault_patch": patch_file.name,
+        "forbid_arch_bypasses": True,
+        "prompt": "Fix without bypass",
+        "verify_commands": [[sys.executable, "-c", "pass"]],
+    }
+
+    # 1. Dangling .py symlink under packages/ fails arch-bypass-guard without crashing
+    agent_dangling = (
+        f'{sys.executable} -c "'
+        "from pathlib import Path; "
+        "Path('packages/kernel/src/ditto_kernel/dangling.py').symlink_to("
+        "'/nonexistent/ditto_missing_target.py')\""
+    )
+    rep_link = EV.run_trajectory(repo, manifest, [task], agent_dangling)
+    assert rep_link["passed_count"] == 0
+    assert any(
+        s["command"] == "arch-bypass-guard" and s["exit_code"] == 1
+        for s in rep_link["results"][0]["steps"]
+    )
+
+    # 2. Aliased TYPE_CHECKING bypasses all rejected
+    bypass_payloads = (
+        "from typing import TYPE_CHECKING as TC\nif TC:\n    import polars as _pl\n",
+        "import typing as t\nif t.TYPE_CHECKING:\n    import polars as _pl\n",
+        "import typing\nTC = typing.TYPE_CHECKING\nif TC:\n    import polars as _pl\n",
+    )
+    for src in bypass_payloads:
+        agent_alias = (
+            f'{sys.executable} -c "'
+            f'from pathlib import Path; Path({id_rel!r}).write_text({src!r})"'
+        )
+        rep = EV.run_trajectory(repo, manifest, [task], agent_alias)
+        assert rep["passed_count"] == 0, src
+        assert any(
+            s["command"] == "arch-bypass-guard" and s["exit_code"] == 1
+            for s in rep["results"][0]["steps"]
+        ), src

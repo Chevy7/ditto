@@ -1026,3 +1026,58 @@ def test_replay_splits_three_categories_and_excludes_incomplete_from_denominator
     assert rep.main(["--limit", "3", "--format", "json"]) == 0
     payload_no_since = json.loads(capsys.readouterr().out)
     assert payload_no_since["summary"]["replayed"] == 3
+
+
+def test_replay_limit_zero_orphan_since_fixture_widening_and_git_dir_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _ws(tmp_path, {"docs/note.md": "# base\n"})
+    # Root commit already tracks production source; orphan --since must skip it safely
+    base = _commit(root, "root-commit")
+
+    # 1. Prod .py + non-.py fixture + test_fix.py (no direct import of _SVC) ->
+    #    affected_plan widens apps/backend/tests via fixture, so unreached == []
+    (root / _SVC).write_text("VALUE = 20\n", "utf-8")
+    fix_data = root / "apps/backend/tests/fixtures/data.json"
+    fix_data.parent.mkdir(parents=True, exist_ok=True)
+    fix_data.write_text('{"k": 1}\n', "utf-8")
+    (root / "apps/backend/tests/test_fix.py").write_text(
+        "def test_fixture_only():\n    assert True\n", "utf-8"
+    )
+    (root / "docs/note.md").write_text("# plain 100644 prose\n", "utf-8")
+    _commit(root, "c1-fixture-and-plain-prose")
+
+    # 2. Make docs/note.md 100755 at HEAD so leaked GIT_DIR would poison c1
+    (root / "docs/note.md").chmod(0o755)
+    (root / "docs/note.md").write_text("# exec at head\n", "utf-8")
+    _commit(root, "c2-head-exec-prose")
+
+    # Create an unrelated orphan branch commit to use as orphan --since
+    _git(root, "checkout", "-q", "--orphan", "orphan-base")
+    _git(root, "rm", "-rfq", ".")
+    (root / "orphan.txt").write_text("orphan\n", "utf-8")
+    orphan_sha = _commit(root, "orphan-root")
+    _git(root, "checkout", "-q", "main")
+
+    # limit <= 0 returns [] immediately without running rev-list
+    assert rep.replay(root, base, limit=0) == []
+    assert rep.replay(root, base, limit=-5) == []
+    with pytest.raises(SystemExit) as exc_info:
+        rep.main(["--limit", "0"])
+    assert exc_info.value.code == 2
+
+    # Orphan --since includes root-commit in rev-list unless --min-parents=1 is passed
+    orphan_rows = rep.replay(root, orphan_sha, limit=10)
+    assert len(orphan_rows) == 1
+    assert orphan_rows[0].subject == "c1-fixture-and-plain-prose"
+    assert orphan_rows[0].category == "affected_verified"
+    assert orphan_rows[0].unreached == []
+    assert "apps/backend/tests/test_fix.py" in orphan_rows[0].changed_tests
+
+    # GIT_DIR pointing to host repo (where HEAD has 100755 prose) must NOT poison c1
+    monkeypatch.setenv("GIT_DIR", str(root / ".git"))
+    rows_with_git_dir = rep.replay(root, base, limit=10)
+    assert len(rows_with_git_dir) == 1
+    assert rows_with_git_dir[0].level == "backend"
+    assert rows_with_git_dir[0].category == "affected_verified"
+    assert rows_with_git_dir[0].unreached == []
