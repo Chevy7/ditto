@@ -253,9 +253,8 @@ class DataLakeWaveScheduler:
                 if isinstance(backup, WorkstationBackupService)
                 else backup()
             )
-            ok = ws_receipt.status in {"completed", "skipped_unchanged"}
             return (
-                ok,
+                ws_receipt.succeeded,
                 str(ws_receipt.archive_path) if ws_receipt.archive_path else None,
                 ws_receipt.status,
                 ws_receipt.error,

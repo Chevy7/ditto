@@ -422,7 +422,7 @@ async def action_backup_sqlite(
             status_code=500,
             error_code="WORKSTATION_BACKUP_FAILED",
         ) from exc
-    ok = receipt.status in {"completed", "skipped_unchanged"}
+    ok = receipt.succeeded
     raw_sha = receipt.archive_sha256 or receipt.combined_logical_sha256
     return APIResponse(
         data=BackupSqliteReceiptResponse(

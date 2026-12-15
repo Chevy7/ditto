@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -11,8 +12,11 @@ from ditto_apps.config.runtime import (
     configured_config_root,
     configured_state_root,
     load_runtime_paths,
+    override_state_root,
     resolve_runtime_paths,
 )
+from ditto_apps.registry.container import make_app_container
+from ditto_data.config.data_store import DataStoreSettings
 from ditto_platform.foundation import Environment
 
 
@@ -205,3 +209,40 @@ def test_development_rejects_relative_xdg_roots(
 
     with pytest.raises(RuntimeConfigurationError, match="XDG_CONFIG_HOME"):
         load_runtime_paths(Environment.DEVELOPMENT)
+
+
+@pytest.mark.parametrize("conflicting_env", [True, False])
+def test_override_state_root_propagates_through_resolve_load_and_container(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    conflicting_env: bool,
+) -> None:
+    """override_state_root wins in resolve_runtime_paths, load_runtime_paths, and DI."""
+    override_root = tmp_path / "override-state"
+    conflicting_root = tmp_path / "conflicting-state"
+    config_root = tmp_path / "config"
+    cache_root = tmp_path / "cache"
+    monkeypatch.setenv("DITTO_ENV", "testing")
+    monkeypatch.setenv("DITTO_CONFIG_ROOT", str(config_root))
+    monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache_root))
+    for alias in ("DITTO_STATE_ROOT", "DITTO_DATA_ROOT", "DATA_ROOT"):
+        monkeypatch.delenv(alias, raising=False)
+    if conflicting_env:
+        monkeypatch.setenv("DITTO_STATE_ROOT", str(conflicting_root))
+
+    expected_env = str(conflicting_root) if conflicting_env else None
+    with override_state_root(override_root):
+        prod_paths = resolve_runtime_paths(Environment.PRODUCTION)
+        test_paths = load_runtime_paths(Environment.TESTING)
+        container = make_app_container()
+        try:
+            data_store = container.get(DataStoreSettings)
+        finally:
+            container.close()
+
+        assert prod_paths.state_root == override_root.resolve()
+        assert test_paths.state_root == override_root.resolve()
+        assert data_store.data_root == override_root.resolve()
+        assert os.environ.get("DITTO_STATE_ROOT") == expected_env
+
+    assert os.environ.get("DITTO_STATE_ROOT") == expected_env

@@ -119,7 +119,7 @@ class TestConfigProviderData:
             "FUYAO_API_KEY",
             "EMAIL_PASSWORD",
         )
-        for env_var in secret_vars:
+        for env_var in (*secret_vars, "DITTO_KEYRING_PRELOADED"):
             monkeypatch.setenv(env_var, "")
             monkeypatch.delenv(env_var, raising=False)
         monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
@@ -152,7 +152,7 @@ class TestConfigProviderData:
             "FUYAO_API_KEY",
             "EMAIL_PASSWORD",
         )
-        for env_var in secret_vars:
+        for env_var in (*secret_vars, "DITTO_KEYRING_PRELOADED"):
             monkeypatch.setenv(env_var, "")
             monkeypatch.delenv(env_var, raising=False)
         monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
@@ -180,6 +180,69 @@ class TestConfigProviderData:
             "EMAIL_PASSWORD": "spawn-notification-email_password",
         }
 
+    def test_preloaded_absent_secrets_skip_keyring_in_spawn_and_keep_fallback(
+        self, monkeypatch
+    ) -> None:
+        """Spawn children skip keyring for absent keys and preserve file fallback."""
+        secret_vars = (
+            "TUSHARE_TOKEN",
+            "FRED_API_KEY",
+            "FUYAO_API_KEY",
+            "EMAIL_PASSWORD",
+        )
+        for env_var in (*secret_vars, "DITTO_KEYRING_PRELOADED"):
+            monkeypatch.setenv(env_var, "")
+            monkeypatch.delenv(env_var, raising=False)
+        monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
+        monkeypatch.setattr(
+            config_module,
+            "_read_keyring_secret",
+            lambda service, key: (
+                "spawn-tushare-only" if (service, key) == ("tushare", "token") else None
+            ),
+        )
+
+        config_module.preload_runtime_secrets()
+
+        # Absent secrets must NEVER be populated as empty strings in os.environ.
+        assert os.environ.get("TUSHARE_TOKEN") == "spawn-tushare-only"
+        assert "FRED_API_KEY" not in os.environ
+        assert "FUYAO_API_KEY" not in os.environ
+        assert "EMAIL_PASSWORD" not in os.environ
+
+        ctx = multiprocessing.get_context("spawn")
+        queue: Any = ctx.Queue()
+        proc = ctx.Process(target=_spawn_child_resolve_secrets, args=(queue,))
+        proc.start()
+        proc.join(timeout=30.0)
+        assert proc.exitcode == 0
+
+        resolved, keyring_calls = queue.get(timeout=5.0)
+        assert keyring_calls == 0
+        assert resolved == {
+            "TUSHARE_TOKEN": "spawn-tushare-only",
+            "FRED_API_KEY": None,
+            "FUYAO_API_KEY": None,
+            "EMAIL_PASSWORD": None,
+        }
+
+        # Config-file fallback must still apply when Keychain returned None.
+        monkeypatch.setattr(
+            config_module,
+            "load_env_file",
+            lambda _loader, name: (
+                {"tushare_token": "file-tushare", "fred_api_key": "file-fred"}
+                if name == "data_source"
+                else {"email_password": "file-email-password"}
+            ),
+        )
+        provider = ConfigProvider()
+        ds_settings = provider.data_source_settings(cast(ConfigLoader, object()))
+        notif_settings = provider.notification_settings(cast(ConfigLoader, object()))
+        assert ds_settings.tushare_token == "spawn-tushare-only"
+        assert ds_settings.fred_api_key == "file-fred"
+        assert notif_settings.email_password == "file-email-password"
+
     def test_runtime_secret_preload_skips_keychain_when_env_vars_are_set(
         self, monkeypatch
     ) -> None:
@@ -188,6 +251,8 @@ class TestConfigProviderData:
         monkeypatch.setenv("FRED_API_KEY", "env-fred")
         monkeypatch.setenv("FUYAO_API_KEY", "env-fuyao")
         monkeypatch.setenv("EMAIL_PASSWORD", "env-email")
+        monkeypatch.setenv("DITTO_KEYRING_PRELOADED", "")
+        monkeypatch.delenv("DITTO_KEYRING_PRELOADED", raising=False)
         monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
 
         def fail_read(service: str, key: str) -> str | None:

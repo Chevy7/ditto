@@ -377,3 +377,138 @@ class TestLifespan:
 
         assert test_app.state.runtime_initialized is False
         assert container.closed is True
+
+    @pytest.mark.asyncio
+    async def test_lifespan_acquires_server_runtime_lock_before_startup_db_init(
+        self,
+        tmp_path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """An active restore LOCK_EX blocks lifespan before DB init providers run."""
+        import fcntl
+
+        from ditto_apps.registry.container import make_async_app_container
+        from ditto_platform.foundation.storage.workstation_backup import (
+            WorkstationRestoreLockError,
+            server_runtime_lock_path,
+        )
+
+        config_root = tmp_path / "config"
+        state_root = tmp_path / "fresh-state"
+        cache_root = tmp_path / "cache"
+        config_root.mkdir()
+        state_root.mkdir()
+        cache_root.mkdir()
+
+        monkeypatch.setenv("DITTO_ENV", "testing")
+        monkeypatch.setenv("DITTO_CONFIG_ROOT", str(config_root))
+        monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
+        monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache_root))
+
+        lock_path = server_runtime_lock_path(state_root)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                test_app = FastAPI()
+                test_app.state.dishka_container = make_async_app_container()
+                with pytest.raises(WorkstationRestoreLockError):
+                    async with main_module.lifespan(test_app):
+                        pytest.fail(
+                            "lifespan should not yield under active restore lock"
+                        )
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+        assert not (state_root / "metadata" / "metadata.sqlite").exists()
+
+    @pytest.mark.asyncio
+    async def test_lifespan_closes_container_and_releases_lock_if_stop_services_raises(
+        self,
+        tmp_path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """If _stop_runtime_services raises, container.close() and lock unlock run."""
+        import fcntl
+        from types import SimpleNamespace
+
+        from ditto_platform.foundation.storage import server_runtime_lock_path
+
+        events: list[str] = []
+
+        class FakeCoordinator:
+            def initialize(self, **_kwargs):
+                return {}
+
+        class FakeContainer:
+            def __init__(self) -> None:
+                state_root = tmp_path / "state"
+                config_root = tmp_path / "config"
+                state_root.mkdir()
+                config_root.mkdir()
+                self.runtime_paths = RuntimePaths(
+                    config_root=config_root,
+                    state_root=state_root,
+                    cache_root=tmp_path / "cache",
+                )
+                self.settings = Settings(
+                    system=SystemSettings(environment=Environment.TESTING),
+                    observability=ObservabilitySettings(),
+                )
+                self.closed = False
+
+            async def get(self, dependency_type):
+                resolved = {
+                    ObservabilityLifecycle: object(),
+                    RuntimePaths: self.runtime_paths,
+                    ConfigInitCoordinator: FakeCoordinator(),
+                    DataStoreSettings: DataStoreSettings(
+                        data_root=self.runtime_paths.state_root
+                    ),
+                    Settings: self.settings,
+                    SQLitePool: object(),
+                    RuntimeDatabaseHandles: SimpleNamespace(
+                        catchup_probe=SimpleNamespace(latest_anomaly_id=lambda: 0),
+                        alert_manager=None,
+                    ),
+                }
+                if dependency_type in resolved:
+                    return resolved[dependency_type]
+                raise AssertionError(f"Unexpected dependency: {dependency_type!r}")
+
+            async def close(self) -> None:
+                events.append("container_close")
+                self.closed = True
+
+        async def _exploding_stop(*_args, **_kwargs) -> None:
+            events.append("stop_services")
+            raise RuntimeError("scheduler teardown boom")
+
+        monkeypatch.setattr(main_module, "_stop_runtime_services", _exploding_stop)
+        monkeypatch.setattr(
+            main_module,
+            "_start_embedded_scheduler",
+            lambda **_kwargs: None,
+        )
+        monkeypatch.setattr(
+            main_module,
+            "recover_workbench_backtests",
+            lambda **_kwargs: [],
+        )
+
+        container = FakeContainer()
+        test_app = FastAPI()
+        test_app.state.dishka_container = container
+
+        with pytest.raises(RuntimeError, match="scheduler teardown boom"):
+            async with main_module.lifespan(test_app):
+                assert test_app.state.runtime_initialized is True
+
+        assert container.closed is True
+        assert events == ["stop_services", "container_close"]
+
+        # Verify server runtime lock was released so LOCK_EX succeeds immediately.
+        lock_path = server_runtime_lock_path(container.runtime_paths.state_root)
+        with lock_path.open("a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)

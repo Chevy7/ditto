@@ -27,6 +27,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
 from ditto_application.processes.ingestion.wave_catchup import (
     DAILY_WAVE_SCHEDULE,
+    DEFAULT_PRIOR_DAY_LOOKBACK_DAYS,
     SHANGHAI_TZ,
     WaveCatchupProbe,
 )
@@ -56,7 +57,7 @@ DEFAULT_MAX_AUTO_RETRIES: Final[int] = 2
 DEFAULT_RETRY_BACKOFF_SECONDS: Final[tuple[float, ...]] = (120.0, 300.0)
 _CLOCK_DRIFT_WAKEUP_SECONDS: Final[float] = 60.0
 _MAX_ALERT_DQ_ITEMS: Final[int] = 5
-_STATE_RETENTION_DAYS: Final[int] = 14
+_STATE_RETENTION_DAYS: Final[int] = DEFAULT_PRIOR_DAY_LOOKBACK_DAYS
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,25 +244,14 @@ class _SchedulerStateFile:
 
     def save(self, state: dict[str, Any], *, today: date) -> None:
         cutoff = (today - timedelta(days=_STATE_RETENTION_DAYS)).isoformat()
-        completed = {
-            k: v
-            for k, v in dict(state.get("completed_waves") or {}).items()
-            if isinstance(k, str) and k.split("::", 1)[-1] >= cutoff
-        }
-        failed = {
-            k: v
-            for k, v in dict(state.get("failed_waves") or {}).items()
-            if isinstance(k, str) and k.split("::", 1)[-1] >= cutoff
-        }
-        retries = {
-            k: v
-            for k, v in dict(state.get("retry_waves") or {}).items()
-            if isinstance(k, str) and k.split("::", 1)[-1] >= cutoff
-        }
         payload = {
-            "completed_waves": completed,
-            "failed_waves": failed,
-            "retry_waves": retries,
+            "completed_waves": _prune_by_date_key(
+                state.get("completed_waves"), cutoff=cutoff
+            ),
+            "failed_waves": _prune_by_date_key(
+                state.get("failed_waves"), cutoff=cutoff
+            ),
+            "retry_waves": _prune_by_date_key(state.get("retry_waves"), cutoff=cutoff),
             "last_dq_anomaly_id": int(state.get("last_dq_anomaly_id") or 0),
             "last_alert": state.get("last_alert"),
         }
@@ -277,6 +267,16 @@ class _SchedulerStateFile:
             tmp.replace(self._path)
         finally:
             tmp.unlink(missing_ok=True)
+
+
+def _prune_by_date_key(entries: object, *, cutoff: str) -> dict[str, Any]:
+    if not isinstance(entries, dict):
+        return {}
+    return {
+        k: v
+        for k, v in entries.items()
+        if isinstance(k, str) and k.split("::", 1)[-1] >= cutoff
+    }
 
 
 def _wave_key(wave: str, target_date_iso: str) -> str:
@@ -619,6 +619,7 @@ class EmbeddedWaveScheduler:
                 persisted_completed_waves=completed_keys,
                 skip_failed_waves=failed_keys | cooling_down_keys,
                 retryable_waves=retryable_keys,
+                max_lookback_days=_STATE_RETENTION_DAYS,
             )
             if not plan.calendar_seeded:
                 logger.debug(
@@ -714,6 +715,7 @@ class EmbeddedWaveScheduler:
                 wave,
                 target_date,
                 persisted_completed=key in state["completed_waves"],
+                require_exact_watermark=target_date < self._now().date(),
             )
             if already_complete:
                 return None

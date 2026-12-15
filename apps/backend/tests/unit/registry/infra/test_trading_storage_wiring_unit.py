@@ -177,3 +177,55 @@ def test_trading_storage_skips_duplicate_executescript_ddl_after_migration(
         assert scripts_called == []
     finally:
         container.close()
+
+
+def test_v2_cli_backup_fails_closed_when_explicit_trading_sqlite_path_missing(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    """Missing explicit DITTO_TRADING_SQLITE_PATH must raise WorkstationBackupError."""
+    import pytest
+    from ditto_application.processes.ingestion.v2_cli_facade import (
+        run_v2_cli_core_backup,
+    )
+    from ditto_apps.cli.commands.data import app as data_cli_app
+    from ditto_platform.foundation.storage.workstation_backup import (
+        WorkstationBackupError,
+        WorkstationBackupService,
+    )
+    from typer.testing import CliRunner
+
+    data_root = tmp_path / "data"
+    state_root = tmp_path / "state"
+    missing_trading = tmp_path / "custom" / "missing-trading.sqlite"
+    assert not missing_trading.exists()
+
+    monkeypatch.setenv("DITTO_TRADING_SQLITE_PATH", str(missing_trading))
+    monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
+
+    # 1. CLI `ditto data backup` fails closed with WorkstationBackupError.
+    runner = CliRunner()
+    with pytest.raises(WorkstationBackupError, match="missing"):
+        runner.invoke(
+            data_cli_app,
+            [
+                "backup",
+                "--data-root",
+                str(data_root),
+                "--state-root",
+                str(state_root),
+            ],
+            catch_exceptions=False,
+        )
+
+    # 2. Direct facade with explicit_trading_path=True fails closed.
+    svc = WorkstationBackupService(
+        tmp_path,
+        db_paths={
+            "trading": missing_trading,
+            "ditto": state_root / "ditto.sqlite",
+            "metadata": tmp_path / "metadata" / "metadata.sqlite",
+        },
+    )
+    with pytest.raises(WorkstationBackupError, match="missing"):
+        run_v2_cli_core_backup(svc, explicit_trading_path=True)

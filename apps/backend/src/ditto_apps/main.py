@@ -189,11 +189,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     recovery_task: asyncio.Task[list[str]] | None = None
     runtime_lock_stack = ExitStack()
     try:
+        runtime_paths = await typed_container.get(RuntimePaths)
+        app.state.runtime_paths = runtime_paths
+        # Hold the server runtime lock BEFORE touching any SQLite DB via startup
+        # init providers (MetadataDbInitProvider / R4RiskSchemaInitProvider) or
+        # opening connection pools, so restore exclusion covers full startup.
+        runtime_lock_stack.enter_context(
+            acquire_server_runtime_lock(runtime_paths.state_root)
+        )
+
         # 生命周期型 provider 不会被 Dishka 隐式实例化；HTTP 服务必须显式
         # 启动它，确保首个请求前 tracing/metrics/kernel bridge 已就绪。
         await typed_container.get(ObservabilityLifecycle)
-        runtime_paths = await typed_container.get(RuntimePaths)
-        app.state.runtime_paths = runtime_paths
 
         # 初始化配置（fail-fast 模式）
         logger.info("Initializing configuration", event="config_init_start")
@@ -229,9 +236,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         )
         # Complete schema validation & migrations across all 3 SQLite databases
         # and start the embedded APScheduler 3.11 before reporting readiness.
-        runtime_lock_stack.enter_context(
-            acquire_server_runtime_lock(runtime_paths.state_root)
-        )
         await typed_container.get(SQLitePool)
         runtime_handles = await typed_container.get(RuntimeDatabaseHandles)
         app.state.runtime_handles = runtime_handles
@@ -262,14 +266,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         raise
     finally:
         try:
-            await _stop_runtime_services(
-                app,
-                recovery_stop=recovery_stop,
-                recovery_task=recovery_task,
-            )
-            # 关闭容器（自动清理所有资源）
-            logger.info("Shutting down Ditto API server", event="server_shutdown")
-            await typed_container.close()
+            try:
+                await _stop_runtime_services(
+                    app,
+                    recovery_stop=recovery_stop,
+                    recovery_task=recovery_task,
+                )
+            finally:
+                # 关闭容器（自动清理所有资源），即使后台停止异常也必须释放连接
+                logger.info("Shutting down Ditto API server", event="server_shutdown")
+                await typed_container.close()
         finally:
             runtime_lock_stack.close()
 

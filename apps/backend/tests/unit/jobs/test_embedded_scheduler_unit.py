@@ -42,7 +42,9 @@ def _crash_subprocess_worker() -> int:
     os._exit(1)
 
 
-def _sleep_worker(seconds: float) -> str:
+def _sleep_worker(seconds: float, ready_file: str | None = None) -> str:
+    if ready_file is not None:
+        Path(ready_file).write_text("ready", encoding="utf-8")
     time.sleep(seconds)
     return "slept"
 
@@ -1284,6 +1286,136 @@ async def test_overnight_wakeup_catches_up_previous_closed_trading_day_post_clos
         sat_sched.shutdown(wait=False)
 
 
+@pytest.mark.asyncio
+async def test_prior_day_wave1_catchup_not_masked_by_today_watermark(
+    tmp_path: Path,
+) -> None:
+    """Today's wave1 watermark (> prev_day) must NOT mask a missed prior day."""
+    from ditto_application.data_lake_waves import WAVE_DEFINITIONS
+    from ditto_data.state.control_store import IngestionRunInput, LakeCommitRecord
+
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store)
+    probe = WaveCatchupProbe(store)
+
+    # Commit watermarks and ingestion_runs ONLY for Tue 2026-06-16 (Fri skipped).
+    for ds in WAVE_DEFINITIONS["wave1"].datasets:
+        store.commit_lake_write(
+            LakeCommitRecord(
+                dataset_key=ds,
+                partition_key="2026",
+                wave="wave1",
+                latest_business_date=date(2026, 6, 16),
+                row_count=100,
+                checksum_sha256="sha256:tue",
+                status="ready",
+            )
+        )
+        store.record_ingestion_run(
+            IngestionRunInput(
+                run_id=f"tue-wave1-{ds}",
+                wave="wave1",
+                dataset_key=ds,
+                target_date=date(2026, 6, 16),
+                status="success",
+                rows_written=100,
+            )
+        )
+
+    tue_1735 = datetime(2026, 6, 16, 17, 35, tzinfo=SHANGHAI_TZ)
+    plan = probe.plan_catchup(tue_1735)
+    assert ("wave1", date(2026, 6, 12)) in plan.catchup_items
+    assert ("wave1", date(2026, 6, 16)) not in plan.catchup_items
+
+    # Verify EmbeddedWaveScheduler actually executes the prior-day wave1 catchup too.
+    executed: list[tuple[WaveName, date]] = []
+
+    def _runner(wave: WaveName, day: date) -> WaveExecutionOutcome:
+        executed.append((wave, day))
+        iso = tue_1735.isoformat()
+        return WaveExecutionOutcome(
+            wave=wave,
+            target_date=day.isoformat(),
+            status="success",
+            started_at=iso,
+            finished_at=iso,
+            duration_ms=2.0,
+        )
+
+    scheduler = EmbeddedWaveScheduler(
+        state_root=tmp_path,
+        catchup_probe=probe,
+        clock=lambda: tue_1735,
+        wave_runner=_runner,
+        options=SchedulerOptions(auto_catchup=False, run_in_subprocess=False),
+    )
+    scheduler.start()
+    try:
+        outcomes = await scheduler.patrol_tick()
+        assert ("wave1", "2026-06-12") in [(o.wave, o.target_date) for o in outcomes]
+        assert ("wave1", date(2026, 6, 12)) in executed
+        assert ("wave1", date(2026, 6, 16)) not in executed
+        # Subsequent tick is idempotent once completed_waves persists Fri wave1.
+        assert await scheduler.patrol_tick() == ()
+    finally:
+        scheduler.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_prior_day_catchup_bounded_by_state_retention_prevents_retry_storm(
+    tmp_path: Path,
+) -> None:
+    """A prev_trading_day older than 14-day retention must not retry infinitely."""
+    from datetime import timedelta
+
+    store = StateControlStore(tmp_path / "state")
+    days: list[tuple[date, bool]] = [(date(2026, 1, 1), True)]
+    for offset in range(1, 20):
+        days.append((date(2026, 1, 1) + timedelta(days=offset), False))
+    store.upsert_trading_calendar("SSE", days)
+    probe = WaveCatchupProbe(store)
+
+    now = datetime(2026, 1, 20, 10, 0, tzinfo=SHANGHAI_TZ)
+    plan = probe.plan_catchup(now)
+    assert plan.catchup_items == ()
+
+    attempts = 0
+
+    def _failing_runner(wave: WaveName, day: date) -> WaveExecutionOutcome:
+        nonlocal attempts
+        attempts += 1
+        iso = now.isoformat()
+        return WaveExecutionOutcome(
+            wave=wave,
+            target_date=day.isoformat(),
+            status="failed",
+            started_at=iso,
+            finished_at=iso,
+            duration_ms=1.0,
+            error_message="upstream error",
+        )
+
+    scheduler = EmbeddedWaveScheduler(
+        state_root=tmp_path,
+        catchup_probe=probe,
+        clock=lambda: now,
+        wave_runner=_failing_runner,
+        options=SchedulerOptions(
+            auto_catchup=False,
+            run_in_subprocess=False,
+            max_auto_retries=2,
+            retry_backoff_seconds=(120.0, 300.0),
+        ),
+    )
+    scheduler.start()
+    try:
+        for _ in range(3):
+            assert await scheduler.patrol_tick() == ()
+        assert attempts == 0
+    finally:
+        scheduler.shutdown(wait=False)
+
+
 def test_execute_wave_in_subprocess_does_not_mutate_process_environ(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1330,7 +1462,80 @@ def test_execute_wave_in_subprocess_does_not_mutate_process_environ(
     assert observed["resolved_root"] == tmp_path.resolve()
 
 
-def test_subprocess_executor_graceful_shutdown_timeout() -> None:
+@pytest.mark.parametrize("conflicting_env", [True, False])
+def test_execute_wave_in_subprocess_uses_real_container_with_override_state_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    conflicting_env: bool,
+) -> None:
+    """Real make_app_container() in execute_wave_in_subprocess uses override root."""
+    from types import SimpleNamespace
+
+    from ditto_application.processes.ingestion.wave_scheduler import (
+        DataLakeWaveScheduler,
+    )
+    from ditto_apps.jobs import scheduler as sched_mod
+    from ditto_data.config.data_store import DataStoreSettings
+
+    override_root = tmp_path / "wave-state"
+    conflicting_root = tmp_path / "conflicting-state"
+    monkeypatch.setenv("DITTO_ENV", "testing")
+    monkeypatch.setenv("DITTO_CONFIG_ROOT", str(tmp_path / "config"))
+    monkeypatch.setenv("DITTO_CACHE_ROOT", str(tmp_path / "cache"))
+    for alias in ("DITTO_STATE_ROOT", "DITTO_DATA_ROOT", "DATA_ROOT"):
+        monkeypatch.delenv(alias, raising=False)
+    if conflicting_env:
+        monkeypatch.setenv("DITTO_STATE_ROOT", str(conflicting_root))
+
+    expected_env = str(conflicting_root) if conflicting_env else None
+    observed: dict[str, object] = {}
+    real_make_container = sched_mod.make_app_container
+
+    def _inspecting_make_container():
+        container = real_make_container()
+        observed["data_root"] = container.get(DataStoreSettings).data_root
+        observed["env_during_run"] = os.environ.get("DITTO_STATE_ROOT")
+        return container
+
+    def _stub_run_wave(
+        self: DataLakeWaveScheduler,
+        wave: WaveName,
+        *,
+        target_date: date,
+        only_datasets: tuple[str, ...] | None = None,
+    ) -> object:
+        del wave, target_date, only_datasets
+        observed["store_db_path"] = self._store.db_path
+        return SimpleNamespace(
+            started_at="2026-06-12T15:00:00+08:00",
+            finished_at="2026-06-12T15:00:01+08:00",
+            duration_ms=1.0,
+            failed_datasets=(),
+            skipped_datasets=(),
+            triggered_downstream_signal=False,
+            backup_created=False,
+            backup_path=None,
+            backup_status=None,
+            backup_error=None,
+            outcomes=(),
+        )
+
+    monkeypatch.setattr(sched_mod, "make_app_container", _inspecting_make_container)
+    monkeypatch.setattr(DataLakeWaveScheduler, "run_wave", _stub_run_wave)
+
+    outcome = sched_mod.execute_wave_in_subprocess(
+        "wave1", "2026-06-12", str(override_root)
+    )
+    assert outcome.status == "success", outcome.error_message
+    assert observed["data_root"] == override_root.resolve()
+    assert (
+        observed["store_db_path"] == override_root.resolve() / "state" / "ditto.sqlite"
+    )
+    assert observed["env_during_run"] == expected_env
+    assert os.environ.get("DITTO_STATE_ROOT") == expected_env
+
+
+def test_subprocess_executor_graceful_shutdown_timeout(tmp_path: Path) -> None:
     """shutdown(wait=True, timeout=...) waits briefly then terminates stuck workers."""
     # 1. Fast job completes cleanly within timeout
     fast_exec = BoundedSubprocessExecutor(max_workers=1)
@@ -1340,10 +1545,77 @@ def test_subprocess_executor_graceful_shutdown_timeout() -> None:
     assert fast_fut.result(timeout=1.0) == "slept"
 
     # 2. Slow job exceeding timeout is forcibly terminated promptly
+    ready_file = tmp_path / "slow-worker.ready"
     slow_exec = BoundedSubprocessExecutor(max_workers=1)
-    slow_exec.submit(_sleep_worker, 10.0)
-    time.sleep(0.1)  # Ensure worker started
+    slow_exec.submit(_sleep_worker, 10.0, str(ready_file))
+    deadline = time.monotonic() + 10.0
+    while not ready_file.exists():
+        assert time.monotonic() < deadline, "subprocess worker did not become ready"
+        time.sleep(0.01)
     t0 = time.monotonic()
     slow_exec.shutdown(wait=True, timeout=0.25)
     elapsed = time.monotonic() - t0
     assert elapsed < 3.0
+
+
+def test_subprocess_executor_shutdown_handles_closed_worker() -> None:
+    """A closed Process raising ValueError must not block killing hung workers."""
+
+    class _ClosedProc:
+        def is_alive(self) -> bool:
+            raise ValueError("process object is closed")
+
+        def terminate(self) -> None:
+            raise ValueError("process object is closed")
+
+        def kill(self) -> None:
+            raise ValueError("process object is closed")
+
+        def join(self, timeout: float | None = None) -> None:
+            del timeout
+            raise ValueError("process object is closed")
+
+    class _HungProc:
+        def __init__(self) -> None:
+            self.alive = True
+            self.terminated = False
+            self.killed = False
+            self.join_calls = 0
+
+        def is_alive(self) -> bool:
+            return self.alive
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+        def kill(self) -> None:
+            self.killed = True
+            self.alive = False
+
+        def join(self, timeout: float | None = None) -> None:
+            del timeout
+            self.join_calls += 1
+
+    class _FakeHangingPool:
+        def __init__(self, procs: dict[int, object]) -> None:
+            self._processes = procs
+            self._release = False
+
+        def shutdown(self, **_kwargs: object) -> None:
+            deadline = time.monotonic() + 2.0
+            while not self._release and time.monotonic() < deadline:
+                if not hung.is_alive():
+                    return
+                time.sleep(0.01)
+
+    hung = _HungProc()
+    fake_pool = _FakeHangingPool({101: _ClosedProc(), 102: hung})
+    executor = BoundedSubprocessExecutor(max_workers=2)
+    executor._pool = cast(Any, fake_pool)
+
+    executor.shutdown(wait=True, timeout=0.05)
+
+    assert hung.terminated is True
+    assert hung.killed is True
+    assert hung.alive is False
+    assert hung.join_calls >= 2

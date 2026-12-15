@@ -86,9 +86,9 @@ def resolve_runtime_paths(
     fallback: RuntimePaths | None = None,
 ) -> RuntimePaths:
     """Resolve roots without inspecting a checkout or the process working directory."""
+    state_root = configured_state_root(environ)
     values = os.environ if environ is None else environ
     config_root = _configured_path(values, "DITTO_CONFIG_ROOT")
-    state_root = configured_state_root(values)
     cache_root = _configured_path(values, "DITTO_CACHE_ROOT")
 
     if fallback is not None and environment is not Environment.PRODUCTION:

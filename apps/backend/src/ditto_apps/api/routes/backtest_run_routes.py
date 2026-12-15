@@ -93,6 +93,23 @@ def submit_backtest_flow(run_id: str) -> None:
     asyncio.get_running_loop().run_in_executor(None, execute_workbench_backtest, run_id)
 
 
+async def _submit_backtest_with_rollback(
+    run_id: str,
+    *,
+    mark_submission_failed: Callable[[str, str], object],
+) -> None:
+    """Submit a backtest run and mark it failed in storage if submission raises."""
+    try:
+        submit_backtest_flow(run_id)
+    except Exception as exc:
+        await run_blocking(
+            mark_submission_failed,
+            run_id,
+            f"Failed to submit backtest worker: {type(exc).__name__}: {exc}",
+        )
+        raise
+
+
 # ---------------------------------------------------------------------------
 # Trigger
 # ---------------------------------------------------------------------------
@@ -164,15 +181,10 @@ async def trigger_backtest(
         raise_business_error(exc)
 
     if result.status in (RunStatus.PENDING, RunStatus.RUNNING):
-        try:
-            submit_backtest_flow(result.run_id)
-        except Exception as exc:
-            await run_blocking(
-                handler.mark_submission_failed,
-                result.run_id,
-                f"Failed to submit backtest worker: {type(exc).__name__}: {exc}",
-            )
-            raise
+        await _submit_backtest_with_rollback(
+            result.run_id,
+            mark_submission_failed=handler.mark_submission_failed,
+        )
 
     return APIResponse(
         data=BacktestRunTriggerResponse(
@@ -254,15 +266,10 @@ async def retry_run(
         )
 
     if record.status in (RunStatus.PENDING, RunStatus.RUNNING):
-        try:
-            submit_backtest_flow(new_run_id)
-        except Exception as exc:
-            await run_blocking(
-                handler.mark_submission_failed,
-                new_run_id,
-                f"Failed to submit backtest worker: {type(exc).__name__}: {exc}",
-            )
-            raise
+        await _submit_backtest_with_rollback(
+            new_run_id,
+            mark_submission_failed=handler.mark_submission_failed,
+        )
 
     return APIResponse(
         data=RetryRunResponse(
@@ -306,15 +313,10 @@ async def resume_run(
         )
 
     if record.status in (RunStatus.PENDING, RunStatus.RUNNING):
-        try:
-            submit_backtest_flow(new_run_id)
-        except Exception as exc:
-            await run_blocking(
-                handler.mark_submission_failed,
-                new_run_id,
-                f"Failed to submit backtest worker: {type(exc).__name__}: {exc}",
-            )
-            raise
+        await _submit_backtest_with_rollback(
+            new_run_id,
+            mark_submission_failed=handler.mark_submission_failed,
+        )
 
     return APIResponse(
         data=ResumeRunResponse(

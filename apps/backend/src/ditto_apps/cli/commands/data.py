@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -36,6 +37,29 @@ def _resolve_cli_credentials() -> V2CliCredentials:
         tushare_token=resolve_runtime_secret("TUSHARE_TOKEN", "tushare", "token"),
         fred_api_key=resolve_runtime_secret("FRED_API_KEY", "fred", "api_key"),
         http_base_url=os.getenv("TUSHARE_HTTP_BASE_URL") or None,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _CliStorageEnv:
+    trading_sqlite_path: Path | None
+    metadata_sqlite_path: Path | None
+    enabled_dbs: tuple[str, ...] | None
+
+
+def _resolve_cli_storage_env() -> _CliStorageEnv:
+    raw_trading = os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip()
+    raw_metadata = os.getenv("SQLITE_PATH", "").strip()
+    raw_dbs = os.getenv("DITTO_BACKUP_ENABLED_DBS", "").strip()
+    enabled_dbs = (
+        tuple(token.strip() for token in raw_dbs.split(",") if token.strip())
+        if raw_dbs
+        else None
+    )
+    return _CliStorageEnv(
+        trading_sqlite_path=Path(raw_trading).expanduser() if raw_trading else None,
+        metadata_sqlite_path=Path(raw_metadata).expanduser() if raw_metadata else None,
+        enabled_dbs=enabled_dbs,
     )
 
 
@@ -93,7 +117,14 @@ def doctor_cmd(
 ) -> None:
     """Run fast (<30s) Tier 1 Parquet + Tier 2 SQLite + backup integrity checks."""
     d_root, s_root = _resolve_roots(data_root, state_root)
-    _, _, doctor, _ = build_v2_cli_services(data_root=d_root, state_root=s_root)
+    storage_env = _resolve_cli_storage_env()
+    _, _, doctor, _ = build_v2_cli_services(
+        data_root=d_root,
+        state_root=s_root,
+        trading_sqlite_path=storage_env.trading_sqlite_path,
+        metadata_sqlite_path=storage_env.metadata_sqlite_path,
+        enabled_dbs=storage_env.enabled_dbs,
+    )
     report = doctor.run()
     payload = {
         "ok": report.ok,
@@ -131,8 +162,19 @@ def backup_cmd(
 ) -> None:
     """Run verified workstation core hot backup via ``WorkstationBackupService``."""
     d_root, s_root = _resolve_roots(data_root, state_root)
-    _, backup, _, _ = build_v2_cli_services(data_root=d_root, state_root=s_root)
-    receipt = run_v2_cli_core_backup(backup)
+    storage_env = _resolve_cli_storage_env()
+    _, backup, _, _ = build_v2_cli_services(
+        data_root=d_root,
+        state_root=s_root,
+        trading_sqlite_path=storage_env.trading_sqlite_path,
+        metadata_sqlite_path=storage_env.metadata_sqlite_path,
+        enabled_dbs=storage_env.enabled_dbs,
+    )
+    receipt = run_v2_cli_core_backup(
+        backup,
+        enabled_dbs=storage_env.enabled_dbs,
+        explicit_trading_path=storage_env.trading_sqlite_path is not None,
+    )
     typer.echo(json.dumps(receipt.to_dict(), ensure_ascii=False, indent=2))
 
 
@@ -161,10 +203,14 @@ def wave_cmd(
         typer.echo(f"Error: wave must be one of {valid_waves}", err=True)
         raise typer.Exit(code=2)
     d_root, s_root = _resolve_roots(data_root, state_root)
+    storage_env = _resolve_cli_storage_env()
     _, _, _, scheduler = build_v2_cli_services(
         data_root=d_root,
         state_root=s_root,
         credentials=_resolve_cli_credentials(),
+        trading_sqlite_path=storage_env.trading_sqlite_path,
+        metadata_sqlite_path=storage_env.metadata_sqlite_path,
+        enabled_dbs=storage_env.enabled_dbs,
     )
     report = scheduler.run_wave(
         wave,
@@ -219,11 +265,20 @@ def bootstrap_cmd(
         )
         raise typer.Exit(code=2)
     d_root, s_root = _resolve_roots(data_root, state_root)
+    storage_env = _resolve_cli_storage_env()
     if dry_run:
         sqlite_path, backup, doctor, _ = build_v2_cli_services(
-            data_root=d_root, state_root=s_root
+            data_root=d_root,
+            state_root=s_root,
+            trading_sqlite_path=storage_env.trading_sqlite_path,
+            metadata_sqlite_path=storage_env.metadata_sqlite_path,
+            enabled_dbs=storage_env.enabled_dbs,
         )
-        backup_receipt = run_v2_cli_core_backup(backup)
+        backup_receipt = run_v2_cli_core_backup(
+            backup,
+            enabled_dbs=storage_env.enabled_dbs,
+            explicit_trading_path=storage_env.trading_sqlite_path is not None,
+        )
         doc_report = doctor.run()
         typer.echo(
             json.dumps(
@@ -250,6 +305,8 @@ def bootstrap_cmd(
             start_year=start_year,
             end_year=end_year,
             credentials=_resolve_cli_credentials(),
+            trading_sqlite_path=storage_env.trading_sqlite_path,
+            metadata_sqlite_path=storage_env.metadata_sqlite_path,
         )
     except AppProcessError as exc:
         typer.echo(f"Error: {exc}", err=True)

@@ -463,6 +463,93 @@ def test_doctor_v2_fails_closed_when_latest_workstation_backup_receipt_failed(
 
 
 @pytest.mark.integration
+def test_doctor_v2_reports_invalid_backup_for_corrupt_sqlite_and_missing_manifest_key(
+    tmp_path: Path,
+) -> None:
+    """Doctor returns latest_backup_valid=False (not crash) on malformed archives."""
+    import hashlib
+    import io
+    import json
+    import tarfile
+
+    store = StateControlStore(tmp_path / "state")
+    reader = LakePartitionReader(lake_root=tmp_path / "data" / "lake")
+    backup = WorkstationBackupService(tmp_path)
+    backup.backup_dir.mkdir(parents=True, exist_ok=True)
+    doctor = DataLakeDoctorV2(
+        lake_reader=reader, control_store=store, backup_service=backup
+    )
+
+    def _write_archive(name: str, files_map: dict[str, bytes]) -> Path:
+        arc = backup.backup_dir / name
+        with tarfile.open(arc, "w:gz") as tar:
+            for member_name, raw in files_map.items():
+                info = tarfile.TarInfo(name=member_name)
+                info.size = len(raw)
+                tar.addfile(info, io.BytesIO(raw))
+        digest = hashlib.sha256(arc.read_bytes()).hexdigest()
+        Path(f"{arc}.sha256").write_text(f"{digest}  {arc.name}\n", encoding="utf-8")
+        return arc
+
+    # Case 1: valid sidecar + corrupt non-SQLite bytes matching file_sha256
+    corrupt_bytes = b"not-a-valid-sqlite-file" * 32
+    corrupt_sha = f"sha256:{hashlib.sha256(corrupt_bytes).hexdigest()}"
+    _write_archive(
+        "ditto-core-20260612T220000Z.tar.gz",
+        {
+            "manifest.json": json.dumps(
+                {
+                    "profile": "core",
+                    "databases": [
+                        {
+                            "name": "ditto",
+                            "relative_path": "state/ditto.sqlite",
+                            "archive_member": "dbs/ditto.sqlite",
+                            "file_sha256": corrupt_sha,
+                            "logical_sha256": "sha256:x",
+                        }
+                    ],
+                    "attachments": [],
+                    "artifacts": [],
+                    "combined_logical_sha256": "sha256:x",
+                }
+            ).encode("utf-8"),
+            "dbs/ditto.sqlite": corrupt_bytes,
+        },
+    )
+    report1 = doctor.run()
+    assert report1.ok is False
+    assert report1.latest_backup_valid is False
+
+    # Case 2: newer valid-sidecar archive whose manifest DB entry omits "file_sha256"
+    _write_archive(
+        "ditto-core-20260613T220000Z.tar.gz",
+        {
+            "manifest.json": json.dumps(
+                {
+                    "profile": "core",
+                    "databases": [
+                        {
+                            "name": "ditto",
+                            "relative_path": "state/ditto.sqlite",
+                            "archive_member": "dbs/ditto.sqlite",
+                            "logical_sha256": "sha256:x",
+                        }
+                    ],
+                    "attachments": [],
+                    "artifacts": [],
+                    "combined_logical_sha256": "sha256:x",
+                }
+            ).encode("utf-8"),
+            "dbs/ditto.sqlite": store.db_path.read_bytes(),
+        },
+    )
+    report2 = doctor.run()
+    assert report2.ok is False
+    assert report2.latest_backup_valid is False
+
+
+@pytest.mark.integration
 def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     tmp_path: Path,
 ) -> None:

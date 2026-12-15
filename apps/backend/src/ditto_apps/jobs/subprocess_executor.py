@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import multiprocessing
 import os
 import threading
@@ -10,7 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from functools import partial
-from typing import Final
+from typing import Any, Final
 
 from ditto_platform.foundation import logger
 
@@ -35,6 +36,36 @@ def _configured_max_workers() -> int:
     except ValueError:
         return DEFAULT_SUBPROCESS_MAX_WORKERS
     return max(1, min(parsed, MAX_SUBPROCESS_WORKERS))
+
+
+def _snapshot_pool_processes(pool: object) -> list[Any]:
+    """Snapshot worker handles safely even if ``pool._processes`` mutates."""
+    raw = getattr(pool, "_processes", None)
+    if not raw:
+        return []
+    for _ in range(3):
+        try:
+            return list(raw.values())
+        except RuntimeError:
+            continue
+    return []
+
+
+def _terminate_pool_processes(pool: object) -> None:
+    """Best-effort terminate/kill remaining worker processes after shutdown timeout."""
+    processes = _snapshot_pool_processes(pool)
+    for proc in processes:
+        with contextlib.suppress(ValueError, OSError):
+            if proc.is_alive():
+                proc.terminate()
+    for proc in processes:
+        with contextlib.suppress(ValueError, OSError):
+            proc.join(timeout=0.5)
+    for proc in processes:
+        with contextlib.suppress(ValueError, OSError):
+            if proc.is_alive():
+                proc.kill()
+                proc.join(timeout=0.5)
 
 
 class BoundedSubprocessExecutor:
@@ -189,16 +220,7 @@ class BoundedSubprocessExecutor:
                     event="subprocess_executor_shutdown_timeout",
                     timeout_seconds=grace,
                 )
-                processes = list((getattr(pool, "_processes", None) or {}).values())
-                for proc in processes:
-                    if proc.is_alive():
-                        proc.terminate()
-                for proc in processes:
-                    proc.join(timeout=0.5)
-                for proc in processes:
-                    if proc.is_alive():
-                        proc.kill()
-                        proc.join(timeout=0.5)
+                _terminate_pool_processes(pool)
                 closer.join(timeout=1.0)
         logger.info(
             "Stopped bounded subprocess executor",

@@ -641,7 +641,7 @@ depends_on = ["ditto_data.catalog"]
 
 [[modules]]
 path = "ditto_apps.registry.infra.init_providers"
-depends_on = ["ditto_apps.registry.infra.risk_persistence", "ditto_platform"]
+depends_on = ["ditto_apps.registry.infra.risk_persistence", "ditto_data.di", "ditto_platform"]
 
 [[modules]]
 path = "ditto_apps.registry.infra.config"

@@ -17,6 +17,7 @@ from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
 
 __all__ = [
     "DAILY_WAVE_SCHEDULE",
+    "DEFAULT_PRIOR_DAY_LOOKBACK_DAYS",
     "POST_CLOSE_WAVES",
     "SHANGHAI_TZ",
     "SevereDqScanResult",
@@ -25,6 +26,7 @@ __all__ = [
 ]
 
 SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo("Asia/Shanghai")
+DEFAULT_PRIOR_DAY_LOOKBACK_DAYS: Final[int] = 14
 
 # Chronological daily trading-day wave order (Shanghai local time).
 DAILY_WAVE_SCHEDULE: Final[tuple[tuple[WaveName, int, int], ...]] = (
@@ -111,6 +113,7 @@ class WaveCatchupProbe:
         target_date: date,
         *,
         persisted_completed: bool = False,
+        require_exact_watermark: bool = False,
     ) -> bool:
         """Return whether ``wave`` already succeeded/settled for ``target_date``."""
         spec = WAVE_DEFINITIONS[wave]
@@ -127,13 +130,20 @@ class WaveCatchupProbe:
         # Waves that own post-close backup / retry responsibilities (wave3) share
         # datasets with earlier waves (e.g. etf_daily in wave1), so watermark-only
         # readiness does not prove the wave itself executed.
+        # For prior trading days (``require_exact_watermark=True``), a newer
+        # watermark (``latest_business_date > target_date``) does NOT prove that
+        # ``target_date`` itself ran; fall through to ``ingestion_runs`` instead.
         if (
             not spec.runs_sqlite_backup
             and datasets
             and all(
                 (wm := watermarks.get(ds)) is not None
                 and wm.latest_business_date is not None
-                and wm.latest_business_date >= target_date
+                and (
+                    wm.latest_business_date == target_date
+                    if require_exact_watermark
+                    else wm.latest_business_date >= target_date
+                )
                 and wm.status in _READY_WATERMARK_STATUSES
                 for ds in datasets
             )
@@ -184,10 +194,14 @@ class WaveCatchupProbe:
         persisted_completed_waves: frozenset[tuple[str, str]],
         skip_failed_waves: frozenset[tuple[str, str]],
         retryable_waves: frozenset[tuple[str, str]],
+        require_exact_watermark: bool = False,
     ) -> bool:
         key = (wave, target_day.isoformat())
         if self.is_wave_complete(
-            wave, target_day, persisted_completed=key in persisted_completed_waves
+            wave,
+            target_day,
+            persisted_completed=key in persisted_completed_waves,
+            require_exact_watermark=require_exact_watermark,
         ):
             return False
         if key in skip_failed_waves:
@@ -201,9 +215,10 @@ class WaveCatchupProbe:
         persisted_completed_waves: frozenset[tuple[str, str]],
         skip_failed_waves: frozenset[tuple[str, str]],
         retryable_waves: frozenset[tuple[str, str]],
+        max_lookback_days: int = DEFAULT_PRIOR_DAY_LOOKBACK_DAYS,
     ) -> list[tuple[WaveName, date]]:
         prev_day = self._prev_closed_trading_day(today)
-        if prev_day is None:
+        if prev_day is None or (today - prev_day).days > max_lookback_days:
             return []
         return [
             (wave, prev_day)
@@ -214,6 +229,7 @@ class WaveCatchupProbe:
                 persisted_completed_waves=persisted_completed_waves,
                 skip_failed_waves=skip_failed_waves,
                 retryable_waves=retryable_waves,
+                require_exact_watermark=True,
             )
         ]
 
@@ -224,6 +240,7 @@ class WaveCatchupProbe:
         persisted_completed_waves: frozenset[tuple[str, str]] = frozenset(),
         skip_failed_waves: frozenset[tuple[str, str]] = frozenset(),
         retryable_waves: frozenset[tuple[str, str]] = frozenset(),
+        max_lookback_days: int = DEFAULT_PRIOR_DAY_LOOKBACK_DAYS,
     ) -> WaveCatchupPlan:
         """
         Compute chronologically ordered due & missing waves as of ``now``.
@@ -250,6 +267,7 @@ class WaveCatchupProbe:
             persisted_completed_waves=persisted_completed_waves,
             skip_failed_waves=skip_failed_waves,
             retryable_waves=retryable_waves,
+            max_lookback_days=max_lookback_days,
         )
         if not trading:
             return WaveCatchupPlan(
