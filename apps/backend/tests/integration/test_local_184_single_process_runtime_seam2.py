@@ -787,10 +787,16 @@ async def test_seam2_real_lifespan_boot_all_three_dbs_and_post_restore_boot(
 ) -> None:
     """Boot real FastAPI lifespan, verify 3 DBs v1 + R4 risk, backup & re-boot."""
     state_root = tmp_path / "live_state"
+    config_root = tmp_path / "live_config"
+    cache_root = tmp_path / "live_cache"
     ext_dest = tmp_path / "ext_backup"
+    config_root.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
+    monkeypatch.setenv("DITTO_CONFIG_ROOT", str(config_root))
+    monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache_root))
     monkeypatch.setenv("DITTO_ENV", "testing")
     monkeypatch.setenv("DITTO_SCHEDULER_AUTO_CATCHUP", "0")
+    monkeypatch.setenv("TUSHARE_TOKEN", "seam2-lifespan-test-token")
 
     prior_container = getattr(fastapi_app.state, "dishka_container", None)
     reset_for_testing()

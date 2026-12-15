@@ -1,12 +1,14 @@
 """Lifespan 集成性质用例：真实容器设置装配（自 unit 目录按性质归位，2026-09-27）。"""
 
 import hashlib
+from types import SimpleNamespace
 
 import ditto_apps.main as main_module
 import pytest
 from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.openapi_contract import canonical_openapi_bytes, create_openapi_app
 from ditto_apps.registry.infra.observability import ObservabilityLifecycle
+from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_platform.foundation import (
     ConfigInitCoordinator,
@@ -61,18 +63,22 @@ class TestLifespanContainerSettings:
                 if dependency_type is ObservabilityLifecycle:
                     self.observability_started = True
                     return object()
-                if dependency_type is ConfigInitCoordinator:
-                    return self.coordinator
-                if dependency_type is DataStoreSettings:
-                    return self.data_store_settings
-                if dependency_type is Settings:
-                    return self.settings
-                if dependency_type is RuntimePaths:
-                    return self.runtime_paths
                 if dependency_type is SQLitePool:
                     assert not test_app.state.runtime_initialized
                     self.pool_initialized = True
                     return object()
+                resolved = {
+                    ConfigInitCoordinator: self.coordinator,
+                    DataStoreSettings: self.data_store_settings,
+                    Settings: self.settings,
+                    RuntimePaths: self.runtime_paths,
+                    RuntimeDatabaseHandles: SimpleNamespace(
+                        catchup_probe=SimpleNamespace(latest_anomaly_id=lambda: 0),
+                        alert_manager=None,
+                    ),
+                }
+                if dependency_type in resolved:
+                    return resolved[dependency_type]
                 raise AssertionError(f"Unexpected dependency: {dependency_type!r}")
 
             async def close(self) -> None:
