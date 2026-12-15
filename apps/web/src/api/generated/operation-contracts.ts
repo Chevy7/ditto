@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 3c0b0fcb39abe2700f1171d2d3a292a30dbfc34bf40bdeaedc1422f9b9defb71
+ * Schema SHA-256: e61716cfae7281bc51b1045499b0a522e0453c997aee4c4b70da48fbd4ddfe02
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -1606,6 +1606,16 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "post /api/v1/system/actions/trigger-wave": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "post /api/v1/technical-analysis/snapshots/query": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -2603,6 +2613,11 @@ export const operationRequestContracts = {
     },
   },
   "post /api/v1/system/actions/refetch": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/system/actions/trigger-wave": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
     },

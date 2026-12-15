@@ -36,6 +36,7 @@ from ditto_portfolio.account_ledger import (
 from ditto_execution.errors import ExecutionError
 
 __all__ = [
+    "ACCOUNT_JOURNAL_DDL",
     "AccountJournalConflictError",
     "AccountJournalIntegrityError",
     "SqliteAccountEventJournal",
@@ -73,6 +74,8 @@ CREATE TABLE IF NOT EXISTS account_journal_events (
 CREATE INDEX IF NOT EXISTS ix_account_journal_events_account_seq
     ON account_journal_events(account_id, event_seq);
 """
+
+ACCOUNT_JOURNAL_DDL = _SCHEMA
 
 _INSERT_ACCOUNT = """
 INSERT INTO account_journal_accounts

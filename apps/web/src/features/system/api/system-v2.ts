@@ -8,9 +8,14 @@ export type DatasetHealthEntry = components["schemas"]["DatasetHealthEntryRespon
 export type DQAnomaly = components["schemas"]["DQAnomalyResponse"];
 export type HistoricalDrift = components["schemas"]["HistoricalDriftResponse"];
 export type UpstreamSourceStatus = components["schemas"]["UpstreamSourceStatusResponse"];
+export type SchedulerHealth = components["schemas"]["SchedulerHealthResponse"];
+export type DatabaseHealthSummary = components["schemas"]["DatabaseHealthSummaryResponse"];
+export type WorkstationBackupSummary = components["schemas"]["WorkstationBackupSummaryResponse"];
 
 export type RefetchActionRequest = components["schemas"]["RefetchActionRequest"];
 export type RefetchActionReceipt = components["schemas"]["RefetchActionReceiptResponse"];
+export type TriggerWaveActionRequest = components["schemas"]["TriggerWaveActionRequest"];
+export type TriggerWaveActionReceipt = components["schemas"]["TriggerWaveActionReceiptResponse"];
 export type DoctorActionReceipt = components["schemas"]["DoctorActionReceiptResponse"];
 export type DoctorCheckItem = components["schemas"]["DoctorCheckItemResponse"];
 export type BackupSqliteReceipt = components["schemas"]["BackupSqliteReceiptResponse"];
@@ -19,6 +24,15 @@ export type FallbackSourceReceipt = components["schemas"]["FallbackSourceReceipt
 
 export function fetchSystemDataHealth(): Promise<SystemDataHealth> {
 	return apiClient.get("/api/v1/system/data-health");
+}
+
+export function triggerSystemWave(request: TriggerWaveActionRequest): Promise<TriggerWaveActionReceipt> {
+	return apiClient.post("/api/v1/system/actions/trigger-wave", {
+		body: {
+			wave: request.wave,
+			...(request.target_date ? { target_date: request.target_date } : {}),
+		},
+	});
 }
 
 export function triggerSystemRefetch(request: RefetchActionRequest): Promise<RefetchActionReceipt> {

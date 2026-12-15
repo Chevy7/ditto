@@ -424,7 +424,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     )
     from ditto_application.providers_lake_v2 import AppLakeV2Provider
     from ditto_application.queries.metadata import MetadataQueryFacade
-    from ditto_data.config import DataSourceSettings
+    from ditto_data.config import DataSourceSettings, DataStoreSettings
     from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 
     provider = LakeV2DataProvider()
@@ -447,7 +447,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
         store,
         writer,
         reader,
-        backup,
+        DataStoreSettings(data_root=data_root),
         bond,
         DataSourceSettings(),
         cast(Wave2EodSignalAutomation, object()),

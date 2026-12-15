@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import os
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -39,14 +40,26 @@ from ditto_application.queries.publication_verification import (
 )
 from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_kernel.exceptions import DittoError
+from ditto_platform.foundation import get_environment
 from ditto_platform.foundation.storage.sqlite_backup import (
     SQLiteBackupError,
     backup_database,
     inspect_database,
     restore_database,
 )
+from ditto_platform.foundation.storage.workstation_backup import (
+    BackupProfile,
+    WorkstationBackupError,
+    WorkstationBackupPolicy,
+    WorkstationBackupService,
+    WorkstationBackupSpaceError,
+    WorkstationDbName,
+    WorkstationRestoreLockError,
+)
+from ditto_platform.services import AlertManager, NotificationLevel
 
 from ditto_apps.cli.utils.output import output_json_dict, output_json_dicts
+from ditto_apps.config import load_runtime_paths
 from ditto_apps.registry.container import Container, make_app_container
 
 app = typer.Typer(help="运维命令")
@@ -78,6 +91,218 @@ def _output_sqlite_failure(reason: str, error: SQLiteBackupError) -> None:
         }
     )
     raise typer.Exit(1)
+
+
+def _resolve_workstation_state_root(state_root: Path | None) -> Path:
+    if state_root is not None:
+        return state_root.expanduser().resolve(strict=False)
+    return load_runtime_paths(get_environment()).state_root
+
+
+def _resolve_workstation_db_overrides(
+    state_root: Path | None,
+) -> dict[WorkstationDbName, Path] | None:
+    """Apply active runtime DB path overrides when targeting default state root."""
+    if state_root is not None:
+        return None
+    overrides: dict[WorkstationDbName, Path] = {}
+    if trading_override := os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip():
+        overrides["trading"] = Path(trading_override).expanduser()
+    if metadata_override := os.getenv("SQLITE_PATH", "").strip():
+        overrides["metadata"] = Path(metadata_override).expanduser()
+    return overrides or None
+
+
+def _dispatch_cli_backup_alert(summary: str, detail: str) -> None:
+    """Best-effort operational alert via configured AlertManager channels."""
+    try:
+        container = make_app_container()
+    except Exception:
+        return
+    try:
+        alert_manager = container.get(AlertManager)
+        now = datetime.datetime.now(datetime.UTC)
+        alert_manager.send_alert(
+            "system_ops_alert",
+            {
+                "category": "backup_failure",
+                "summary": summary,
+                "detail": detail,
+                "wave": None,
+                "target_date": now.date().isoformat(),
+                "timestamp": now.isoformat(),
+            },
+            NotificationLevel.ERROR,
+            now,
+        )
+    except Exception:
+        return
+    finally:
+        container.close()
+
+
+@app.command("backup-workstation")
+def backup_workstation(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 注入
+    state_root: Path | None = typer.Option(
+        None,
+        "--state-root",
+        help="工作站状态根目录 (默认取 DITTO_STATE_ROOT / RuntimePaths)",
+    ),
+    profile: str = typer.Option(
+        "core",
+        "--profile",
+        help="备份档位: core (默认仅 trading.sqlite) 或 full (全 3 库 + 附件)",
+    ),
+    dbs: list[str] | None = typer.Option(
+        None,
+        "--dbs",
+        help="显式指定备份库 (逗号分隔或重复传入: trading,ditto,metadata)",
+    ),
+    dest: Path | None = typer.Option(
+        None,
+        "--dest",
+        help="可选外部目标目录 (例如外置盘/网络盘路径)",
+    ),
+    include_artifacts: bool = typer.Option(
+        False,
+        "--include-artifacts/--no-include-artifacts",
+        help="仅 --profile full 生效: 同时包含 strategy-artifacts/",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force/--no-force",
+        help="跳过内容哈希去重, 强制写入新归档",
+    ),
+    max_dir_bytes: int | None = typer.Option(
+        None,
+        "--max-dir-bytes",
+        min=0,
+        help="备份目录硬空间上限 (字节, 默认 500 MiB)",
+    ),
+    min_free_bytes: int | None = typer.Option(
+        None,
+        "--min-free-bytes",
+        min=0,
+        help="目标卷最小剩余空间熔断阈值 (字节, 默认 2 GiB)",
+    ),
+) -> None:
+    """分级存储预算感知工作站热备 (SQLite Online Backup + Gzip + 四道防线)."""
+    if profile not in {"core", "full"}:
+        output_json_dict(
+            {
+                "status": "failed",
+                "reason": "WORKSTATION_BACKUP_INVALID_PROFILE",
+                "detail": (
+                    f"Unsupported profile: {profile!r} (expected 'core' or 'full')"
+                ),
+            }
+        )
+        raise typer.Exit(1)
+
+    typed_profile: BackupProfile = "full" if profile == "full" else "core"
+    resolved_root = _resolve_workstation_state_root(state_root)
+    service = WorkstationBackupService(
+        resolved_root,
+        policy=WorkstationBackupPolicy(
+            max_dir_bytes=max_dir_bytes,
+            min_free_bytes=min_free_bytes,
+        ),
+        db_paths=_resolve_workstation_db_overrides(state_root),
+        on_failure_alert=_dispatch_cli_backup_alert,
+    )
+    try:
+        receipt = service.backup(
+            profile=typed_profile,
+            dbs=dbs,
+            dest=dest,
+            include_artifacts=include_artifacts,
+            force=force,
+            max_dir_bytes=max_dir_bytes,
+            min_free_bytes=min_free_bytes,
+        )
+    except WorkstationBackupSpaceError as exc:
+        output_json_dict(
+            {
+                "status": "failed",
+                "reason": "WORKSTATION_BACKUP_LOW_DISK_SPACE",
+                "detail": str(exc),
+            }
+        )
+        raise typer.Exit(1) from exc
+    except WorkstationBackupError as exc:
+        output_json_dict(
+            {
+                "status": "failed",
+                "reason": "WORKSTATION_BACKUP_FAILED",
+                "detail": str(exc),
+            }
+        )
+        raise typer.Exit(1) from exc
+
+    output_json_dict(receipt.to_dict())
+
+
+@app.command("restore-workstation")
+def restore_workstation(
+    archive: Path = typer.Option(
+        ...,
+        "--archive",
+        help="待恢复的工作站备份归档 (.tar.gz), 同目录需存在 .sha256 校验文件",
+    ),
+    state_root: Path | None = typer.Option(
+        None,
+        "--state-root",
+        help="恢复目标工作站状态根目录 (默认取 DITTO_STATE_ROOT / RuntimePaths)",
+    ),
+    dbs: list[str] | None = typer.Option(
+        None,
+        "--dbs",
+        help="可选仅恢复指定库 (trading,ditto,metadata)",
+    ),
+    include_attachments: bool = typer.Option(
+        True,
+        "--include-attachments/--no-include-attachments",
+        help="是否同时恢复归档中的 state/attachments/",
+    ),
+    include_artifacts: bool = typer.Option(
+        True,
+        "--include-artifacts/--no-include-artifacts",
+        help="是否同时恢复归档中的 strategy-artifacts/",
+    ),
+) -> None:
+    """校验完整性并检测活跃写锁后安全恢复工作站备份 (存在活锁时 fail-closed 拒写)."""
+    resolved_root = _resolve_workstation_state_root(state_root)
+    service = WorkstationBackupService(
+        resolved_root,
+        db_paths=_resolve_workstation_db_overrides(state_root),
+    )
+    try:
+        receipt = service.restore(
+            archive,
+            dbs=dbs,
+            include_attachments=include_attachments,
+            include_artifacts=include_artifacts,
+        )
+    except WorkstationRestoreLockError as exc:
+        output_json_dict(
+            {
+                "status": "failed",
+                "reason": "WORKSTATION_RESTORE_ACTIVE_LOCK",
+                "detail": str(exc),
+            }
+        )
+        raise typer.Exit(1) from exc
+    except WorkstationBackupError as exc:
+        output_json_dict(
+            {
+                "status": "failed",
+                "reason": "WORKSTATION_RESTORE_FAILED",
+                "detail": str(exc),
+            }
+        )
+        raise typer.Exit(1) from exc
+
+    output_json_dict(receipt.to_dict())
 
 
 @app.command("backup-sqlite")

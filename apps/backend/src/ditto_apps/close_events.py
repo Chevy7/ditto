@@ -1,4 +1,4 @@
-"""Structured close evidence emitted by CLI and Prefect ingestion entrypoints."""
+"""Structured close evidence emitted by CLI and scheduled ingestion entrypoints."""
 
 from __future__ import annotations
 

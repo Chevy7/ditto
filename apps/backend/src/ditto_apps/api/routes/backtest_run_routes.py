@@ -40,6 +40,7 @@ from ditto_apps.api.errors import (
 )
 from ditto_apps.api.mutation_idempotency import mutation_idempotency
 from ditto_apps.jobs.flows.backtest import execute_workbench_backtest
+from ditto_apps.jobs.subprocess_executor import get_subprocess_executor
 from ditto_apps.models.backtest import (
     BacktestRunTriggerResponse,
     CancelRunResponse,
@@ -49,6 +50,7 @@ from ditto_apps.models.backtest import (
 )
 from ditto_apps.models.common import APIResponse
 
+_DEFAULT_WORKBENCH_EXECUTOR = execute_workbench_backtest
 router = APIRouter()
 
 
@@ -84,7 +86,10 @@ def to_cost_config(body: CreateBacktestRunRequest) -> CostConfig | None:
 
 
 def submit_backtest_flow(run_id: str) -> None:
-    """Wake the local executor after persisting an immutable workbench request."""
+    """Dispatch an immutable workbench backtest to the bounded subprocess pool."""
+    if execute_workbench_backtest is _DEFAULT_WORKBENCH_EXECUTOR:
+        get_subprocess_executor().submit(execute_workbench_backtest, run_id)
+        return
     asyncio.get_running_loop().run_in_executor(None, execute_workbench_backtest, run_id)
 
 
@@ -159,7 +164,15 @@ async def trigger_backtest(
         raise_business_error(exc)
 
     if result.status in (RunStatus.PENDING, RunStatus.RUNNING):
-        submit_backtest_flow(result.run_id)
+        try:
+            submit_backtest_flow(result.run_id)
+        except Exception as exc:
+            await run_blocking(
+                handler.mark_submission_failed,
+                result.run_id,
+                f"Failed to submit backtest worker: {type(exc).__name__}: {exc}",
+            )
+            raise
 
     return APIResponse(
         data=BacktestRunTriggerResponse(

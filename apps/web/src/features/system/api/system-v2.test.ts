@@ -5,6 +5,7 @@ import {
 	runSystemDoctor,
 	toggleFallbackSource,
 	triggerSystemRefetch,
+	triggerSystemWave,
 } from "./system-v2";
 
 describe("system-v2 api", () => {
@@ -17,6 +18,17 @@ describe("system-v2 api", () => {
 		expect(health.anomalies.length).toBeGreaterThan(0);
 		expect(health.drift_logs.length).toBeGreaterThan(0);
 		expect(health.upstream_sources.length).toBeGreaterThan(0);
+		expect(health.scheduler?.alive).toBe(true);
+		expect(health.latest_backup?.profile).toBe("core");
+		expect(health.databases).toHaveLength(3);
+	});
+
+	it("triggers manual wave runs via /actions/trigger-wave", async () => {
+		const receipt = await triggerSystemWave({ wave: "wave3", target_date: "2026-10-16" });
+		expect(receipt.ok).toBe(true);
+		expect(receipt.wave).toBe("wave3");
+		expect(receipt.backup_created).toBe(true);
+		expect(receipt.backup_status).toBe("completed");
 	});
 
 	it("validates and executes real refetch requests", async () => {

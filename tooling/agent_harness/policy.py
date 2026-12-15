@@ -82,7 +82,7 @@ _HR_EXACT = frozenset(
             ".py",
         ),
         *_csv(
-            "flows/backtest,flows/backtest_attempt,flows/materialization,paper_eod",
+            "flows/backtest,flows/backtest_attempt,paper_eod,scheduler,subprocess_executor",
             f"{_D_API}jobs/",
             ".py",
         ),

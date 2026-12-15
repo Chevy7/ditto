@@ -20,6 +20,7 @@ from ditto_application.processes.ingestion.doctor_v2 import (
 )
 from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
+    WaveRunReport,
     WaveTaskOutcome,
 )
 
@@ -80,6 +81,15 @@ class SystemV2OperatorActions:
             end_date=resolved_end,
             wave=wave,
         )
+
+    def trigger_wave(
+        self,
+        wave: WaveName,
+        *,
+        target_date: date,
+    ) -> WaveRunReport:
+        """Manually execute one complete Data Layer v2 wave on demand."""
+        return self._scheduler.run_wave(wave, target_date=target_date)
 
     def run_doctor(self) -> DoctorReport:
         """Execute fast (<30s) Parquet + SQLite + backup health inspection."""

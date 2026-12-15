@@ -2,7 +2,8 @@
 Single-writer atomic Tier 1 Parquet partition writer.
 
 Protocol (ADR 0021):
-1. Acquire exclusive OS file lock (``fcntl.flock`` on ``data/lake/.writer.lock``).
+1. Acquire bounded-timeout OS file lock via :class:`FileLockManager`
+   (``data/lake/.writer.lock``).
 2. Validate L1 schema and primary-key uniqueness, align types, and sort.
 3. Diff against existing partition to compute ``historical_drift_log`` counts.
 4. Write temporary Zstd level 3 Parquet file (``row_group_size = 131_072``),
@@ -14,7 +15,6 @@ Protocol (ADR 0021):
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import os
 import tempfile
@@ -25,6 +25,7 @@ from datetime import date
 from pathlib import Path
 
 import polars as pl
+from ditto_platform.foundation.concurrency.filelock import FileLockManager
 
 from ditto_data.lake.layout import (
     LAKE_PARQUET_COMPRESSION,
@@ -59,6 +60,7 @@ class LakeWriteOptions:
     run_id: str | None = None
     target_date: date | None = None
     duration_ms: float = 0.0
+    wave: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,21 +176,20 @@ class LakePartitionWriter:
         *,
         lake_root: Path,
         control_store: StateControlStore,
+        lock_timeout: float = 30.0,
     ) -> None:
         self._lake_root = validate_lake_root(lake_root)
         self._lake_root.mkdir(parents=True, exist_ok=True)
         self._control_store = control_store
+        self._lock_timeout = lock_timeout
+        self._lock_manager = FileLockManager(self._lake_root)
         self._lock_path = self._lake_root / ".writer.lock"
 
     @contextmanager
     def _single_writer_lock(self) -> Generator[None]:
-        self._lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._lock_path.open("a+b") as lock_file:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        self._lake_root.mkdir(parents=True, exist_ok=True)
+        with self._lock_manager.acquire(".writer", timeout=self._lock_timeout):
+            yield
 
     def write_partition(
         self,
@@ -269,7 +270,7 @@ class LakePartitionWriter:
                 LakeCommitRecord(
                     dataset_key=dataset_key,
                     partition_key=partition_key,
-                    wave=spec.wave,
+                    wave=opts.wave or spec.wave,
                     latest_business_date=latest_date,
                     row_count=final_frame.height,
                     checksum_sha256=checksum,

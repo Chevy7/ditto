@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -10,14 +11,58 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from ditto_apps.api.app_metadata import APP_VERSION, BuildMetadata
-from ditto_apps.config.runtime import RuntimePaths, evaluate_runtime_readiness
+from ditto_apps.config.runtime import (
+    ReadinessCheck,
+    RuntimePaths,
+    evaluate_runtime_readiness,
+)
+from ditto_apps.jobs.scheduler import EmbeddedWaveScheduler
 from ditto_apps.models.system import (
     HealthResponse,
     ReadinessResponse,
     SystemStatusResponse,
 )
+from ditto_apps.registry.runtime_handles import (
+    RuntimeDatabaseHandles,
+    read_latest_backup_summary,
+)
 
 router = APIRouter()
+
+
+def _scheduler_status_payload(request: Request) -> dict[str, Any]:
+    scheduler = getattr(request.app.state, "wave_scheduler", None)
+    if isinstance(scheduler, EmbeddedWaveScheduler):
+        snap = scheduler.snapshot()
+        return {
+            "running": snap.running,
+            "alive": snap.alive,
+            "timezone": snap.timezone,
+            "heartbeat_at": snap.heartbeat_at,
+            "active_wave": snap.active_wave,
+        }
+    return {
+        "running": False,
+        "alive": False,
+        "timezone": "Asia/Shanghai",
+        "heartbeat_at": None,
+        "active_wave": None,
+    }
+
+
+def _backup_status_payload(request: Request) -> dict[str, Any]:
+    paths = getattr(request.app.state, "runtime_paths", None)
+    state_root = paths.state_root if isinstance(paths, RuntimePaths) else None
+    summary = read_latest_backup_summary(state_root)
+    return {
+        "status": summary.status,
+        "profile": summary.profile,
+        "last_backup_at": summary.created_at,
+        "checked_at": summary.checked_at,
+        "compressed_bytes": summary.compressed_bytes,
+        "included_dbs": list(summary.included_dbs),
+        "error": summary.error,
+    }
 
 
 @router.get("/", operation_id="system_root")
@@ -30,16 +75,18 @@ async def root() -> dict[str, str]:
 @router.get(
     "/healthz", response_model=HealthResponse, operation_id="system_health_check"
 )
-async def health_check() -> dict[str, Any]:
-    """Report process liveness without consulting downstream dependencies."""
+async def health_check(request: Request) -> dict[str, Any]:
+    """Report process liveness with real scheduler & backup status."""
     logger.debug("Health check endpoint accessed", event="health_check")
+    scheduler = _scheduler_status_payload(request)
+    backup = _backup_status_payload(request)
     return {
         "status": "ok",
         "service": "ditto-api",
         "timestamp": time.time(),
         "features": {
-            "prefect": True,
-            "observability": True,
+            "scheduler": bool(scheduler["alive"]),
+            "backup": backup["status"] in {"completed", "skipped_unchanged"},
         },
     }
 
@@ -51,13 +98,43 @@ async def health_check() -> dict[str, Any]:
     operation_id="system_readiness_check",
 )
 async def readiness_check(request: Request) -> JSONResponse:
-    """Report whether startup completed and required filesystem roots are usable."""
+    """Verify startup, filesystem roots, all 3 SQLite DBs, and scheduler heartbeat."""
     paths = getattr(request.app.state, "runtime_paths", None)
     runtime_paths = paths if isinstance(paths, RuntimePaths) else None
+    initialized = bool(getattr(request.app.state, "runtime_initialized", False))
     checks = evaluate_runtime_readiness(
         runtime_paths,
-        initialized=bool(getattr(request.app.state, "runtime_initialized", False)),
+        initialized=initialized,
     )
+
+    handles = getattr(request.app.state, "runtime_handles", None)
+    if isinstance(handles, RuntimeDatabaseHandles):
+        db_probes = await asyncio.to_thread(handles.ping_all)
+        for name, (ok, detail) in db_probes.items():
+            checks[name] = ReadinessCheck(ok=ok, detail=detail)
+    else:
+        unavailable = ReadinessCheck(
+            ok=False, detail="database handles not initialized"
+        )
+        checks["metadata_db"] = unavailable
+        checks["trading_db"] = unavailable
+        checks["state_db"] = unavailable
+
+    scheduler = getattr(request.app.state, "wave_scheduler", None)
+    if isinstance(scheduler, EmbeddedWaveScheduler):
+        alive = scheduler.is_alive()
+        snap = scheduler.snapshot()
+        detail = (
+            f"running (heartbeat {snap.heartbeat_at})"
+            if alive
+            else "scheduler stopped or heartbeat stale"
+        )
+        checks["scheduler"] = ReadinessCheck(ok=alive, detail=detail)
+    else:
+        checks["scheduler"] = ReadinessCheck(
+            ok=False, detail="scheduler not initialized"
+        )
+
     ready = all(check.ok for check in checks.values())
     payload = ReadinessResponse.model_validate(
         {
@@ -81,13 +158,14 @@ async def readiness_check(request: Request) -> JSONResponse:
     operation_id="system_get_status",
 )
 async def get_status(request: Request) -> dict[str, Any]:
-    """获取系统状态."""
+    """获取系统状态（含真实调度器与热备状态）。"""
     logger.info("Status endpoint accessed")
     metadata = getattr(request.app.state, "build_metadata", None)
     if not isinstance(metadata, BuildMetadata):
         raise RuntimeError(
             "system status requires verified build metadata from the composition root"
         )
+    obs = request.app.state.settings.observability
     return {
         "status": "running",
         "version": APP_VERSION,
@@ -103,7 +181,9 @@ async def get_status(request: Request) -> dict[str, Any]:
             "trading": True,
         },
         "observability": {
-            "level": request.app.state.settings.observability.log_level,
-            "structured": True,
+            "level": obs.log_level,
+            "structured": obs.log_format == "json",
         },
+        "scheduler": _scheduler_status_payload(request),
+        "backup": _backup_status_payload(request),
     }

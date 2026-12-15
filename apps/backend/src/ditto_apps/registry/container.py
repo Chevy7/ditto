@@ -27,6 +27,7 @@ from .manual_attachments import (
 from .next_day_plan import NextDayPlanCompositionProvider
 from .research_judgment import ResearchJudgmentCompositionProvider
 from .review_cockpit import ReviewCockpitCompositionProvider
+from .runtime_handles import RuntimeHandlesProvider
 from .validation import ValidationCompositionProvider
 
 __all__ = ["Container", "make_app_container", "make_async_app_container"]
@@ -56,6 +57,7 @@ def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, 
         *get_app_providers(),  # App 层
         ManualAccountAttachmentWiringProvider(),  # 绑定磁盘附件安全校验到手工账本命令
         RiskPersistenceProvider(),  # 显式覆盖 V3 fail-closed reader
+        RuntimeHandlesProvider(),  # 组合 3 库探针、补跑探针与通知管理器
     )
 
 

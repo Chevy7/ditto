@@ -4183,6 +4183,47 @@
         "title": "APIResponse[TodaySummaryResponse]",
         "type": "object"
       },
+      "APIResponse_TriggerWaveActionReceiptResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TriggerWaveActionReceiptResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[TriggerWaveActionReceiptResponse]",
+        "type": "object"
+      },
       "APIResponse_UniverseResponse_": {
         "properties": {
           "data": {
@@ -8682,6 +8723,88 @@
           "created_at"
         ],
         "title": "BackupSqliteReceiptResponse",
+        "type": "object"
+      },
+      "BackupStatusSummary": {
+        "description": "Latest workstation backup status surfaced on ``/api/v1/status``.",
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "compressed_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compressed Bytes"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "included_dbs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Included Dbs",
+            "type": "array"
+          },
+          "last_backup_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Backup At"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "skipped_unchanged",
+              "failed",
+              "never_run"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "BackupStatusSummary",
         "type": "object"
       },
       "Bar": {
@@ -14180,6 +14303,40 @@
         "title": "DataLineageRunResponse",
         "type": "object"
       },
+      "DatabaseHealthSummaryResponse": {
+        "description": "Connectivity, schema version, and size for one active SQLite database.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "user_version": {
+            "title": "User Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "ok",
+          "user_version",
+          "size_bytes",
+          "detail"
+        ],
+        "title": "DatabaseHealthSummaryResponse",
+        "type": "object"
+      },
       "DatasetHealthEntryResponse": {
         "description": "Watermark and storage status for one physical Tier 1 lake dataset.",
         "properties": {
@@ -19596,20 +19753,20 @@
         "type": "object"
       },
       "HealthFeatures": {
-        "description": "Process-level capabilities reported by liveness.",
+        "description": "Live runtime capabilities reported by liveness.",
         "properties": {
-          "observability": {
-            "title": "Observability",
+          "backup": {
+            "title": "Backup",
             "type": "boolean"
           },
-          "prefect": {
-            "title": "Prefect",
+          "scheduler": {
+            "title": "Scheduler",
             "type": "boolean"
           }
         },
         "required": [
-          "prefect",
-          "observability"
+          "scheduler",
+          "backup"
         ],
         "title": "HealthFeatures",
         "type": "object"
@@ -30922,6 +31079,160 @@
         "title": "ScenarioRiskPreviewResponse",
         "type": "object"
       },
+      "SchedulerHealthResponse": {
+        "description": "Embedded APScheduler 3.11 heartbeat and catch-up status.",
+        "properties": {
+          "active_wave": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Wave"
+          },
+          "alive": {
+            "title": "Alive",
+            "type": "boolean"
+          },
+          "heartbeat_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat At"
+          },
+          "last_alert_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Alert At"
+          },
+          "last_alert_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Alert Summary"
+          },
+          "last_catchup_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Catchup At"
+          },
+          "last_catchup_waves": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Last Catchup Waves",
+            "type": "array"
+          },
+          "last_wakeup_jump_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Wakeup Jump Seconds"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "running",
+          "alive",
+          "timezone"
+        ],
+        "title": "SchedulerHealthResponse",
+        "type": "object"
+      },
+      "SchedulerStatusSummary": {
+        "description": "Live embedded APScheduler status surfaced on ``/api/v1/status``.",
+        "properties": {
+          "active_wave": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Wave"
+          },
+          "alive": {
+            "title": "Alive",
+            "type": "boolean"
+          },
+          "heartbeat_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat At"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "running",
+          "alive",
+          "timezone"
+        ],
+        "title": "SchedulerStatusSummary",
+        "type": "object"
+      },
       "SchemaFieldDocResponse": {
         "additionalProperties": false,
         "description": "Single Lake v2 field reference entry.",
@@ -32611,6 +32922,13 @@
           "current_clock": {
             "$ref": "#/components/schemas/QueryClockBoundaryResponse"
           },
+          "databases": {
+            "items": {
+              "$ref": "#/components/schemas/DatabaseHealthSummaryResponse"
+            },
+            "title": "Databases",
+            "type": "array"
+          },
           "datasets": {
             "items": {
               "$ref": "#/components/schemas/DatasetHealthEntryResponse"
@@ -32625,6 +32943,16 @@
             "title": "Drift Logs",
             "type": "array"
           },
+          "latest_backup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkstationBackupSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "overall_status": {
             "enum": [
               "healthy",
@@ -32633,6 +32961,16 @@
             ],
             "title": "Overall Status",
             "type": "string"
+          },
+          "scheduler": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchedulerHealthResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sqlite_budget_bytes": {
             "title": "Sqlite Budget Bytes",
@@ -32716,6 +33054,9 @@
             "title": "Api Contract Version",
             "type": "string"
           },
+          "backup": {
+            "$ref": "#/components/schemas/BackupStatusSummary"
+          },
           "environment": {
             "title": "Environment",
             "type": "string"
@@ -32733,6 +33074,9 @@
           "product_version": {
             "title": "Product Version",
             "type": "string"
+          },
+          "scheduler": {
+            "$ref": "#/components/schemas/SchedulerStatusSummary"
           },
           "status": {
             "const": "running",
@@ -32753,7 +33097,9 @@
           "api_contract_sha256",
           "environment",
           "features",
-          "observability"
+          "observability",
+          "scheduler",
+          "backup"
         ],
         "title": "SystemStatusResponse",
         "type": "object"
@@ -34780,6 +35126,140 @@
         "title": "TradeResponse",
         "type": "object"
       },
+      "TriggerWaveActionReceiptResponse": {
+        "description": "Execution receipt returned by ``POST /api/v1/system/actions/trigger-wave``.",
+        "properties": {
+          "action": {
+            "const": "trigger_wave",
+            "default": "trigger_wave",
+            "title": "Action",
+            "type": "string"
+          },
+          "backup_created": {
+            "default": false,
+            "title": "Backup Created",
+            "type": "boolean"
+          },
+          "backup_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Path"
+          },
+          "backup_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Status"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "failed_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Datasets",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "skipped_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped Datasets",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "target_date": {
+            "title": "Target Date",
+            "type": "string"
+          },
+          "triggered_downstream_signal": {
+            "default": false,
+            "title": "Triggered Downstream Signal",
+            "type": "boolean"
+          },
+          "wave": {
+            "title": "Wave",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "wave",
+          "target_date",
+          "status",
+          "duration_ms"
+        ],
+        "title": "TriggerWaveActionReceiptResponse",
+        "type": "object"
+      },
+      "TriggerWaveActionRequest": {
+        "additionalProperties": false,
+        "description": "Request body for ``POST /api/v1/system/actions/trigger-wave``.",
+        "properties": {
+          "target_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Target business date (defaults to today)",
+            "title": "Target Date"
+          },
+          "wave": {
+            "description": "Target Data Layer v2 wave to trigger immediately",
+            "enum": [
+              "wave4",
+              "wave1",
+              "wave2",
+              "wave3",
+              "weekly",
+              "monthly"
+            ],
+            "title": "Wave",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wave"
+        ],
+        "title": "TriggerWaveActionRequest",
+        "type": "object"
+      },
       "UniverseMaskBlockBody": {
         "additionalProperties": false,
         "description": "Block 1 · Universe & Mask request payload.",
@@ -36121,6 +36601,17 @@
             "title": "Latest Status",
             "type": "string"
           },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
           "ready_datasets": {
             "title": "Ready Datasets",
             "type": "integer"
@@ -36148,6 +36639,125 @@
           "total_datasets"
         ],
         "title": "WaveHealthSummaryResponse",
+        "type": "object"
+      },
+      "WorkstationBackupSummaryResponse": {
+        "description": "Latest tiered workstation hot-backup receipt for ``/system``.",
+        "properties": {
+          "archive_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archive Path"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "combined_logical_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combined Logical Sha256"
+          },
+          "compressed_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compressed Bytes"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "dir_total_bytes": {
+            "default": 0,
+            "title": "Dir Total Bytes",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "included_dbs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Included Dbs",
+            "type": "array"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
+          },
+          "retained_archives": {
+            "default": 0,
+            "title": "Retained Archives",
+            "type": "integer"
+          },
+          "skipped_unchanged": {
+            "default": false,
+            "title": "Skipped Unchanged",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "skipped_unchanged",
+              "failed",
+              "never_run"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "WorkstationBackupSummaryResponse",
         "type": "object"
       },
       "WorkstationBaselineStatus": {
@@ -54732,7 +55342,7 @@
     },
     "/api/v1/status": {
       "get": {
-        "description": "获取系统状态.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "description": "获取系统状态（含真实调度器与热备状态）。\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
         "operationId": "system_get_status",
         "parameters": [
           {
@@ -57668,9 +58278,126 @@
         "x-ditto-maturity": "infrastructure"
       }
     },
+    "/api/v1/system/actions/trigger-wave": {
+      "post": {
+        "description": "Manually trigger one Data Layer v2 wave on demand and return receipt.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "operationId": "system_action_trigger_wave",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriggerWaveActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_TriggerWaveActionReceiptResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Action Trigger Wave",
+        "tags": [
+          "system"
+        ],
+        "x-ditto-maturity": "infrastructure"
+      }
+    },
     "/api/v1/system/data-health": {
       "get": {
-        "description": "Read Data Layer v2 health: affected uses, waves, 26 datasets, DQ & drift.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "description": "Read Data Layer v2 health: scheduler, 3 DBs, backup receipt, waves & DQ.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
         "operationId": "system_get_data_health",
         "parameters": [
           {
@@ -58954,7 +59681,7 @@
     },
     "/healthz": {
       "get": {
-        "description": "Report process liveness without consulting downstream dependencies.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "description": "Report process liveness with real scheduler & backup status.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
         "operationId": "system_health_check",
         "parameters": [
           {
@@ -59058,7 +59785,7 @@
     },
     "/readyz": {
       "get": {
-        "description": "Report whether startup completed and required filesystem roots are usable.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "description": "Verify startup, filesystem roots, all 3 SQLite DBs, and scheduler heartbeat.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
         "operationId": "system_readiness_check",
         "parameters": [
           {

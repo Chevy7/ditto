@@ -27,7 +27,6 @@ from ditto_application.processes.research_dataset import ResearchDatasetBuildPro
 from ditto_application.queries.historical_universe import HistoricalUniverseSources
 from ditto_application.queries.research import ResearchDatasetQuery
 from ditto_application.research_dataset_inputs import parse_lake_version_id
-from ditto_apps.jobs.flows.research import research_dataset_build_flow
 from ditto_apps.registry.contexts.bundle import MaterializationBundle
 from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_data.lake.writer import LakePartitionWriter
@@ -187,11 +186,6 @@ def _fail_lake_dataset(container, data_version_id: str) -> None:
 
 
 def _invoke_research_build_flow(**kwargs: Any) -> dict[str, Any]:
-    flow_entrypoint: Any = getattr(
-        research_dataset_build_flow,
-        "fn",
-        research_dataset_build_flow,
-    )
     if "universe_sources" not in kwargs:
         with closing(_make_test_container()) as container:
             lake_market = container.get(LakeMarketReader)
@@ -202,7 +196,21 @@ def _invoke_research_build_flow(**kwargs: Any) -> dict[str, Any]:
                 master_snapshot_ids=(version_id,),
                 status_snapshot_ids=(version_id,),
             )
-    return flow_entrypoint(**kwargs)
+    with _materialization_bundle_context() as bundle:
+        snapshot = bundle.research_dataset_build.build(**kwargs)
+        build_report = bundle.research_dataset_query.load_build_report(snapshot)
+    return {
+        "results": [asdict(snapshot)],
+        "summary": {
+            "dataset_id": kwargs["dataset_id"],
+            "snapshot_id": snapshot.snapshot_id,
+            "row_count": build_report["row_count"],
+            "spine_row_count": build_report["spine_row_count"],
+            "null_counts": build_report["null_counts"],
+            "resolved_versions": build_report["resolved_versions"],
+            "known_at_policy": build_report["known_at_policy"],
+        },
+    }
 
 
 def _seed_calendar(container, dates: list[date]) -> None:
@@ -491,11 +499,6 @@ def research_state(monkeypatch, mocker, tmp_path: Path) -> Path:
         )
     finally:
         seed_container.close()
-
-    mocker.patch(
-        "ditto_apps.jobs.flows.research.create_materialization_bundle",
-        side_effect=_materialization_bundle_context,
-    )
 
     return tmp_path
 

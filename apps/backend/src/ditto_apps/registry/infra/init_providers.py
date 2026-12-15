@@ -8,6 +8,7 @@ from pathlib import Path
 from ditto_platform.foundation import (
     InitResult,
     InitScope,
+    SQLiteMigration,
     SQLitePool,
     logger,
 )
@@ -51,8 +52,19 @@ class MetadataDbInitProvider:
             # 获取 schema.sql 路径
             schema_traversable = files("ditto_data.scripts") / "schema.sql"
             schema_path = Path(str(schema_traversable))
+            metadata_migrations = (
+                SQLiteMigration(
+                    version=1,
+                    name="metadata_baseline_v1",
+                    sql=schema_path.read_text(encoding="utf-8"),
+                ),
+            )
 
-            pool = SQLitePool(str(db_path), schema_path=schema_path)
+            pool = SQLitePool(
+                str(db_path),
+                schema_path=schema_path,
+                migrations=metadata_migrations,
+            )
             try:
                 pool.init_schema()
             finally:

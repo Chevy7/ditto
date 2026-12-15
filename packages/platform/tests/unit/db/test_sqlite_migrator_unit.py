@@ -1,0 +1,309 @@
+"""Unit tests for the zero-dependency PRAGMA user_version SQLite migrator."""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from pathlib import Path
+
+import pytest
+from ditto_platform.foundation.db.sqlite_migrator import (
+    SQLiteMigration,
+    SQLiteMigrationError,
+    read_sqlite_user_version,
+    run_sqlite_migrations,
+    split_sql_statements,
+)
+
+
+@pytest.mark.unit
+def test_sequential_migrations_upgrade_fresh_db_and_are_idempotent(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "app.sqlite"
+    migrations = (
+        SQLiteMigration(
+            version=1,
+            name="initial_items",
+            sql="""
+            PRAGMA foreign_keys = ON;
+            -- Create base items table
+            CREATE TABLE IF NOT EXISTS items (
+                id INTEGER PRIMARY KEY,
+                label TEXT NOT NULL DEFAULT 'a;b'
+            );
+            CREATE INDEX IF NOT EXISTS idx_items_label ON items(label);
+            """,
+        ),
+        SQLiteMigration(
+            version=2,
+            name="add_audit_trigger_and_column",
+            sql="""
+            ALTER TABLE items ADD COLUMN updated_at TEXT;
+            CREATE TABLE IF NOT EXISTS item_audit (
+                item_id INTEGER NOT NULL,
+                note TEXT NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS trg_items_insert
+            AFTER INSERT ON items
+            BEGIN
+                INSERT INTO item_audit(item_id, note) VALUES (NEW.id, 'inserted;ok');
+            END;
+            """,
+        ),
+    )
+
+    with sqlite3.connect(db_path) as conn:
+        first = run_sqlite_migrations(conn, migrations)
+        assert first.previous_version == 0
+        assert first.current_version == 2
+        assert first.applied_versions == (1, 2)
+        assert first.integrity_ok is True
+        assert read_sqlite_user_version(conn) == 2
+
+        conn.execute("INSERT INTO items(id, label) VALUES (1, 'alpha')")
+        conn.commit()
+        audit_rows = conn.execute("SELECT item_id, note FROM item_audit").fetchall()
+        assert audit_rows == [(1, "inserted;ok")]
+
+        # Idempotent re-entry performs zero changes
+        second = run_sqlite_migrations(conn, migrations)
+        assert second.previous_version == 2
+        assert second.current_version == 2
+        assert second.applied_versions == ()
+
+
+@pytest.mark.unit
+def test_migration_failure_rolls_back_atomically_and_blocks_partial_schema(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "rollback.sqlite"
+    v1 = SQLiteMigration(
+        version=1,
+        name="baseline",
+        sql="CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY, amount REAL);",
+    )
+    bad_v2 = SQLiteMigration(
+        version=2,
+        name="broken_v2",
+        sql="""
+        CREATE TABLE partial_table (id INTEGER PRIMARY KEY);
+        ALTER TABLE ledger ADD COLUMN currency TEXT DEFAULT 'CNY';
+        INSERT INTO non_existent_table VALUES (1);
+        """,
+    )
+
+    with sqlite3.connect(db_path) as conn:
+        run_sqlite_migrations(conn, (v1,))
+        conn.execute("INSERT INTO ledger(id, amount) VALUES (1, 100.0)")
+        conn.commit()
+        assert read_sqlite_user_version(conn) == 1
+
+        with pytest.raises(SQLiteMigrationError, match="v2"):
+            run_sqlite_migrations(conn, (v1, bad_v2))
+
+        # Both DDL and PRAGMA user_version must have rolled back atomically
+        assert read_sqlite_user_version(conn) == 1
+        tables = {
+            str(r[0])
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        assert "partial_table" not in tables
+        columns = {
+            str(r[1]) for r in conn.execute("PRAGMA table_info(ledger)").fetchall()
+        }
+        assert "currency" not in columns
+        assert conn.execute("SELECT id, amount FROM ledger").fetchall() == [(1, 100.0)]
+
+
+@pytest.mark.unit
+def test_migrator_rejects_future_database_version_and_invalid_sequences(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "future.sqlite"
+    v1 = SQLiteMigration(
+        version=1,
+        name="v1",
+        sql="CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY);",
+    )
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA user_version = 5")
+        conn.commit()
+        with pytest.raises(SQLiteMigrationError, match="newer than"):
+            run_sqlite_migrations(conn, (v1,))
+
+    fresh_path = tmp_path / "invalid.sqlite"
+    with sqlite3.connect(fresh_path) as conn:
+        with pytest.raises(SQLiteMigrationError, match="contiguous"):
+            run_sqlite_migrations(
+                conn,
+                (
+                    v1,
+                    SQLiteMigration(version=3, name="gap", sql="SELECT 1;"),
+                ),
+            )
+
+
+@pytest.mark.unit
+def test_legacy_unversioned_db_upgrades_to_v1_and_v2_preserving_data(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "legacy.sqlite"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE accounts (id TEXT PRIMARY KEY, balance REAL)")
+        conn.execute("INSERT INTO accounts VALUES ('acct-1', 50000.0)")
+        conn.commit()
+        assert read_sqlite_user_version(conn) == 0
+
+        migrations = (
+            SQLiteMigration(
+                version=1,
+                name="baseline",
+                sql=(
+                    "CREATE TABLE IF NOT EXISTS accounts "
+                    "(id TEXT PRIMARY KEY, balance REAL);"
+                ),
+            ),
+            SQLiteMigration(
+                version=2,
+                name="add_tag",
+                sql="ALTER TABLE accounts ADD COLUMN tag TEXT NOT NULL DEFAULT 'core';",
+            ),
+        )
+        res = run_sqlite_migrations(conn, migrations)
+        assert res.applied_versions == (1, 2)
+        assert read_sqlite_user_version(conn) == 2
+        row = conn.execute("SELECT id, balance, tag FROM accounts").fetchone()
+        assert row == ("acct-1", 50000.0, "core")
+
+
+@pytest.mark.unit
+def test_split_sql_statements_ignores_comments_and_handles_triggers() -> None:
+    script = """
+    /* block comment; with semicolon */
+    -- line comment; with semicolon
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE a (x TEXT DEFAULT 'hello;world');
+    CREATE TRIGGER trg AFTER INSERT ON a BEGIN SELECT 1; SELECT 2; END;
+    """
+    stmts = split_sql_statements(script)
+    assert len(stmts) == 2
+    assert stmts[0].startswith("CREATE TABLE a")
+    assert stmts[1].startswith("CREATE TRIGGER trg")
+
+
+@pytest.mark.unit
+def test_concurrent_migrations_recheck_user_version_inside_transaction(
+    tmp_path: Path,
+) -> None:
+    """Two concurrent openers applying non-idempotent v2 must execute v2 once."""
+    db_path = tmp_path / "concurrent.sqlite"
+    v1 = SQLiteMigration(
+        version=1,
+        name="init",
+        sql="CREATE TABLE items (id INTEGER PRIMARY KEY);",
+    )
+    with sqlite3.connect(db_path) as init_conn:
+        init_conn.execute("PRAGMA journal_mode = WAL")
+        run_sqlite_migrations(init_conn, (v1,))
+
+    v2 = SQLiteMigration(
+        version=2,
+        name="add_note",
+        sql="ALTER TABLE items ADD COLUMN note TEXT NOT NULL DEFAULT 'ok';",
+    )
+    barrier = threading.Barrier(2)
+    applied_all: list[tuple[int, ...]] = []
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def _worker() -> None:
+        conn = sqlite3.connect(db_path, timeout=10.0)
+        try:
+            barrier.wait(timeout=5.0)
+            res = run_sqlite_migrations(conn, (v1, v2))
+            with lock:
+                applied_all.append(res.applied_versions)
+        except Exception as exc:  # pragma: no cover - asserted empty below
+            with lock:
+                errors.append(exc)
+        finally:
+            conn.close()
+
+    threads = [threading.Thread(target=_worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10.0)
+
+    assert errors == []
+    assert sorted(applied_all) == [(), (2,)]
+    assert read_sqlite_user_version(db_path) == 2
+
+
+@pytest.mark.unit
+def test_sqlite_migrator_validation_escaping_tx_and_integrity_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validation, quote escaping, active-tx guard, recheck & quick_check."""
+    from ditto_platform.foundation.db import sqlite_migrator as sm_mod
+
+    with pytest.raises(ValueError, match=">= 1"):
+        SQLiteMigration(version=0, name="bad", sql="SELECT 1;")
+    with pytest.raises(ValueError, match="non-empty"):
+        SQLiteMigration(version=1, name="   ", sql="SELECT 1;")
+    with pytest.raises(ValueError, match="exactly one"):
+        SQLiteMigration(version=1, name="neither")
+    with pytest.raises(ValueError, match="exactly one"):
+        SQLiteMigration(
+            version=1,
+            name="both",
+            sql="SELECT 1;",
+            apply=lambda _conn: None,
+        )
+
+    escaped = split_sql_statements(
+        "CREATE TABLE t (x TEXT DEFAULT 'it''s;ok'); "
+        "INSERT INTO t VALUES ('unterminated"
+    )
+    assert len(escaped) == 2
+    assert "'it''s;ok'" in escaped[0]
+
+    v1 = SQLiteMigration(
+        version=1,
+        name="init",
+        sql="CREATE TABLE items (id INTEGER PRIMARY KEY);",
+    )
+    db_path = tmp_path / "guards.sqlite"
+    with sqlite3.connect(db_path) as conn:
+        with pytest.raises(SQLiteMigrationError, match="must not be empty"):
+            run_sqlite_migrations(conn, ())
+
+        # Active transaction must fail closed before switching isolation_level.
+        conn.execute("CREATE TABLE scratch (id INTEGER)")
+        conn.execute("INSERT INTO scratch VALUES (1)")
+        assert conn.in_transaction is True
+        with pytest.raises(SQLiteMigrationError, match="transaction is already active"):
+            run_sqlite_migrations(conn, (v1,))
+        conn.rollback()
+
+        # Concurrent writer bumps user_version > target_version before BEGIN IMMEDIATE.
+        calls = {"count": 0}
+        orig_read = sm_mod.read_sqlite_user_version
+
+        def _bump_on_recheck(target: sqlite3.Connection | Path) -> int:
+            calls["count"] += 1
+            return 9 if calls["count"] == 2 else orig_read(target)
+
+        monkeypatch.setattr(sm_mod, "read_sqlite_user_version", _bump_on_recheck)
+        with pytest.raises(SQLiteMigrationError, match="newer than supported"):
+            run_sqlite_migrations(conn, (v1,))
+        monkeypatch.setattr(sm_mod, "read_sqlite_user_version", orig_read)
+
+        # Post-migration PRAGMA quick_check failure fails closed.
+        monkeypatch.setattr(sm_mod, "_verify_quick_check", lambda _c: False)
+        with pytest.raises(SQLiteMigrationError, match="quick_check failed"):
+            run_sqlite_migrations(conn, (v1,))

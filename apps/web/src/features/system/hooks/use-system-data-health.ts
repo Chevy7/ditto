@@ -7,8 +7,10 @@ import {
 	fetchSystemDataHealth,
 	type RefetchActionRequest,
 	runSystemDoctor,
+	type TriggerWaveActionRequest,
 	toggleFallbackSource,
 	triggerSystemRefetch,
+	triggerSystemWave,
 } from "../api/system-v2";
 
 export const systemDataHealthKeys = {
@@ -31,6 +33,16 @@ export function useSystemDataHealth() {
 	}, [asOfDate, phase]);
 
 	return query;
+}
+
+export function useSystemTriggerWaveMutation() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (request: TriggerWaveActionRequest) => triggerSystemWave(request),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.all });
+		},
+	});
 }
 
 export function useSystemRefetchMutation() {

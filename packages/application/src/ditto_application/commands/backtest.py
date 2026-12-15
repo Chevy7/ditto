@@ -3,7 +3,7 @@
 
 Handler 编排: StrategyCatalogService（读策略）+ FactorBridge（预编译）
 + RunLifecycleService（创建 RunRecord）。
-Prefect flow 提交由 apps API 层负责（apps 边界）。
+异步回测子进程调度由 apps API 层负责（apps 边界）。
 """
 
 from __future__ import annotations
@@ -177,6 +177,10 @@ class BacktestRunHandler:
         self._catalog_service = catalog_service
         self._run_service = run_service
         self._factor_bridge = factor_bridge
+
+    def mark_submission_failed(self, run_id: str, error_message: str) -> None:
+        """Mark a newly accepted PENDING run failed if worker dispatch fails."""
+        self._run_service.mark_pending_failed(run_id, error_message)
 
     def handle(self, command: BacktestRunCommand) -> BacktestRunResult:
         """

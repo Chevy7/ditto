@@ -1,0 +1,855 @@
+"""Unit & integration tests for tiered storage-budget workstation hot backup."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sqlite3
+import tarfile
+import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, NamedTuple, cast
+
+import pytest
+from ditto_platform.foundation.storage import workstation_backup as wb_mod
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupError,
+    WorkstationBackupPolicy,
+    WorkstationBackupService,
+    WorkstationBackupSpaceError,
+    WorkstationRestoreLockError,
+    latest_workstation_backup_receipt,
+    resolve_enabled_dbs,
+)
+
+
+class _FakeUsage(NamedTuple):
+    total: int
+    used: int
+    free: int
+
+
+def _seed_workstation(state_root: Path) -> dict[str, Path]:
+    paths = {
+        "trading": state_root / "trading" / "trading.sqlite",
+        "ditto": state_root / "state" / "ditto.sqlite",
+        "metadata": state_root / "metadata" / "metadata.sqlite",
+    }
+    for name, db_path in paths.items():
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute(
+                "CREATE TABLE ledger ("
+                "id INTEGER PRIMARY KEY, tag TEXT NOT NULL, val INTEGER NOT NULL)"
+            )
+            conn.execute(
+                "INSERT INTO ledger (id, tag, val) VALUES (1, ?, 100)", (name,)
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    att_dir = state_root / "state" / "attachments" / "acc-1"
+    att_dir.mkdir(parents=True, exist_ok=True)
+    (att_dir / "note.txt").write_text("broker receipt #1\n", encoding="utf-8")
+
+    art_dir = state_root / "strategy-artifacts" / "run-1"
+    art_dir.mkdir(parents=True, exist_ok=True)
+    (art_dir / "equity.json").write_text('{"nav": 1.25}\n', encoding="utf-8")
+    return paths
+
+
+def test_resolve_enabled_dbs_defaults_env_and_validation() -> None:
+    assert resolve_enabled_dbs("core", env_enabled_dbs="") == ("trading",)
+    assert resolve_enabled_dbs("core", env_enabled_dbs="ditto,trading") == (
+        "trading",
+        "ditto",
+    )
+    assert resolve_enabled_dbs("full") == ("trading", "ditto", "metadata")
+    with pytest.raises(WorkstationBackupError, match="Unknown backup database"):
+        resolve_enabled_dbs("core", env_enabled_dbs="trading,bogus")
+
+
+def test_core_profile_defaults_to_trading_only_under_active_reader_and_env_opt_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dbs = _seed_workstation(tmp_path)
+    monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
+
+    # Hold an active read connection on trading.sqlite while hot-backing up.
+    reader = sqlite3.connect(f"file:{dbs['trading'].as_posix()}?mode=ro", uri=True)
+    try:
+        assert reader.execute("SELECT COUNT(*) FROM ledger").fetchone() == (1,)
+        svc = WorkstationBackupService(
+            tmp_path,
+            disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+        )
+        receipt = svc.backup(profile="core")
+    finally:
+        reader.close()
+
+    assert receipt.status == "completed"
+    assert receipt.compression == "gzip"
+    assert receipt.included_dbs == ("trading",)
+    assert receipt.attachments_count == 0
+    assert receipt.artifacts_count == 0
+    assert receipt.archive_path is not None
+    assert receipt.archive_path.is_file()
+    assert receipt.checksum_path is not None
+    assert receipt.checksum_path.is_file()
+    with tarfile.open(receipt.archive_path, "r:gz") as tar:
+        names = tar.getnames()
+        assert "dbs/trading.sqlite" in names
+        assert "dbs/ditto.sqlite" not in names
+        assert "dbs/metadata.sqlite" not in names
+
+    # Second call with unchanged logical content skips disk write (0 incremental).
+    skipped = svc.backup(profile="core")
+    assert skipped.status == "skipped_unchanged"
+    assert skipped.skipped_unchanged is True
+    assert skipped.archive_path == receipt.archive_path
+    assert skipped.retained_archives == 1
+
+    # Opt in to ditto.sqlite via DITTO_BACKUP_ENABLED_DBS=trading,ditto.
+    monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "trading,ditto")
+    both = svc.backup(profile="core")
+    assert both.status == "completed"
+    assert both.included_dbs == ("trading", "ditto")
+    assert both.archive_path is not None
+    with tarfile.open(both.archive_path, "r:gz") as tar:
+        names = tar.getnames()
+        assert "dbs/trading.sqlite" in names
+        assert "dbs/ditto.sqlite" in names
+        assert "dbs/metadata.sqlite" not in names
+
+    latest = latest_workstation_backup_receipt(tmp_path)
+    assert latest is not None
+    assert latest["included_dbs"] == ["trading", "ditto"]
+
+
+def test_full_profile_exports_all_three_dbs_attachments_artifacts_and_restores_safely(
+    tmp_path: Path,
+) -> None:
+    state_root = tmp_path / "workstation"
+    ext_dest = tmp_path / "external_drive"
+    _seed_workstation(state_root)
+
+    svc = WorkstationBackupService(
+        state_root,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    receipt = svc.backup(profile="full", dest=ext_dest, include_artifacts=True)
+    assert receipt.status == "completed"
+    assert receipt.included_dbs == ("trading", "ditto", "metadata")
+    assert receipt.attachments_count == 1
+    assert receipt.artifacts_count == 1
+    assert receipt.archive_path is not None
+    assert receipt.archive_path.parent == ext_dest
+
+    # Active write lock on target trading.sqlite MUST fail-closed on restore.
+    writer = sqlite3.connect(
+        state_root / "trading" / "trading.sqlite", isolation_level=None
+    )
+    try:
+        writer.execute("BEGIN IMMEDIATE")
+        with pytest.raises(
+            WorkstationRestoreLockError, match="active SQLite connection or lock"
+        ):
+            svc.restore(receipt.archive_path)
+        writer.execute("ROLLBACK")
+    finally:
+        writer.close()
+
+    # Tampered checksum sidecar MUST fail-closed before touching target.
+    sidecar = Path(f"{receipt.archive_path}.sha256")
+    original_sidecar = sidecar.read_text(encoding="utf-8")
+    sidecar.write_text("0" * 64 + f"  {receipt.archive_path.name}\n", encoding="utf-8")
+    with pytest.raises(WorkstationBackupError, match="checksum mismatch"):
+        svc.restore(receipt.archive_path)
+    sidecar.write_text(original_sidecar, encoding="utf-8")
+
+    # Wipe state_root completely and restore from external archive.
+    shutil.rmtree(state_root)
+    assert not state_root.exists()
+
+    restored = svc.restore(receipt.archive_path)
+    assert restored.status == "completed"
+    assert restored.restored_dbs == ("trading", "ditto", "metadata")
+    assert restored.attachments_restored == 1
+    assert restored.artifacts_restored == 1
+
+    # Verify restored SQLite DBs & files match original content identically.
+    for name, rel in (
+        ("trading", "trading/trading.sqlite"),
+        ("ditto", "state/ditto.sqlite"),
+        ("metadata", "metadata/metadata.sqlite"),
+    ):
+        with sqlite3.connect(state_root / rel) as conn:
+            assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            assert conn.execute("SELECT tag, val FROM ledger").fetchall() == [
+                (name, 100)
+            ]
+    assert (state_root / "state" / "attachments" / "acc-1" / "note.txt").read_text(
+        encoding="utf-8"
+    ) == "broker receipt #1\n"
+    assert (state_root / "strategy-artifacts" / "run-1" / "equity.json").read_text(
+        encoding="utf-8"
+    ) == '{"nav": 1.25}\n'
+
+
+def test_gfs_7d_4w_rotation_and_max_dir_bytes_cap_keeping_at_least_two(
+    tmp_path: Path,
+) -> None:
+    dbs = _seed_workstation(tmp_path)
+    now = [datetime(2026, 6, 1, 22, 15, tzinfo=UTC)]
+
+    svc = WorkstationBackupService(
+        tmp_path,
+        policy=WorkstationBackupPolicy(max_dir_bytes=500 * 1024 * 1024),
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+        clock=lambda: now[0],
+    )
+
+    # Generate 45 daily distinct backups (spans > 6 weeks).
+    for day_idx in range(45):
+        now[0] = datetime(2026, 5, 1, 22, 15, tzinfo=UTC) + timedelta(days=day_idx)
+        with sqlite3.connect(dbs["trading"]) as conn:
+            conn.execute("UPDATE ledger SET val = ? WHERE id = 1", (1000 + day_idx,))
+            conn.commit()
+        receipt = svc.backup(profile="core")
+        assert receipt.status == "completed"
+
+    remaining = sorted(
+        (tmp_path / "backups" / "workstation").glob("ditto-core-*.tar.gz")
+    )
+    # GFS keeps at most 7 daily + 4 weekly = 11 archives (never 30 or 45).
+    assert 7 <= len(remaining) <= 11
+
+    # Now enforce tiny max_dir_bytes (1 byte): must evict oldest down to >= 2 archives!
+    now[0] = datetime(2026, 7, 1, 22, 15, tzinfo=UTC)
+    with sqlite3.connect(dbs["trading"]) as conn:
+        conn.execute("UPDATE ledger SET val = 9999 WHERE id = 1")
+        conn.commit()
+    capped = svc.backup(profile="core", max_dir_bytes=1)
+    assert capped.retained_archives == 2
+    assert len(capped.pruned_archives) >= 1
+    assert capped.archive_path is not None
+    assert capped.archive_path.is_file()
+
+
+def test_free_space_circuit_breaker_fails_closed_and_triggers_alert(
+    tmp_path: Path,
+) -> None:
+    _seed_workstation(tmp_path)
+    alerts: list[tuple[str, str]] = []
+
+    low_free = 1 * 1024 * 1024 * 1024  # 1 GiB (< 2 GiB default threshold)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(100 * 1024**3, 99 * 1024**3, low_free),
+        on_failure_alert=lambda summary, detail: alerts.append((summary, detail)),
+    )
+
+    with pytest.raises(WorkstationBackupSpaceError, match="below required threshold"):
+        svc.backup(profile="core")
+
+    # Zero archives written, failure receipt recorded, and alert triggered!
+    assert (
+        list((tmp_path / "backups" / "workstation").glob("ditto-core-*.tar.gz")) == []
+    )
+    assert len(alerts) == 1
+    assert "failed" in alerts[0][0].lower()
+    latest = latest_workstation_backup_receipt(tmp_path)
+    assert latest is not None
+    assert latest["status"] == "failed"
+    assert "below required threshold" in str(latest["error"])
+
+    # Also verify < 2x estimated threshold trips when min_free_bytes is small.
+    alerts.clear()
+    svc_2x = WorkstationBackupService(
+        tmp_path,
+        policy=WorkstationBackupPolicy(min_free_bytes=1),
+        disk_usage_fn=lambda _: _FakeUsage(1000, 990, 10),
+        on_failure_alert=lambda summary, detail: alerts.append((summary, detail)),
+    )
+    with pytest.raises(WorkstationBackupSpaceError, match="2x_estimated"):
+        svc_2x.backup(profile="core")
+    assert len(alerts) == 1
+    # Ensure os import is exercised cleanly for env cleanliness.
+    assert os.fspath(tmp_path)
+
+
+def test_restore_blocks_idle_wal_connection_and_rolls_back_multi_db_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dbs = _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    full_receipt = svc.backup(profile="full")
+    assert full_receipt.archive_path is not None
+
+    # 1. Idle WAL connection (zero active queries) MUST fail-closed on restore.
+    idle_wal = sqlite3.connect(dbs["trading"], timeout=5.0)
+    try:
+        idle_wal.execute("PRAGMA journal_mode = WAL")
+        idle_wal.execute("SELECT COUNT(*) FROM ledger").fetchone()
+        with pytest.raises(
+            WorkstationRestoreLockError, match="active SQLite connection or lock"
+        ):
+            svc.restore(full_receipt.archive_path)
+    finally:
+        idle_wal.close()
+
+    # 2. Mutate live DBs; fail on DB #2 during restore -> DB #1 rolls back.
+    for name, db_path in dbs.items():
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute("UPDATE ledger SET val = 777 WHERE tag = ?", (name,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    orig_replace = WorkstationBackupService._atomic_replace_sqlite
+    calls = 0
+
+    def _fail_second(
+        self: WorkstationBackupService,
+        *,
+        staged_path: Path,
+        target_path: Path,
+        expected_logical_sha256: str,
+    ) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise WorkstationBackupError("simulated second DB restore failure")
+        orig_replace(
+            self,
+            staged_path=staged_path,
+            target_path=target_path,
+            expected_logical_sha256=expected_logical_sha256,
+        )
+
+    monkeypatch.setattr(
+        WorkstationBackupService, "_atomic_replace_sqlite", _fail_second
+    )
+    with pytest.raises(WorkstationBackupError, match="simulated second DB"):
+        svc.restore(full_receipt.archive_path)
+
+    # First DB ("trading") MUST have been rolled back to 777, not left at 100.
+    with sqlite3.connect(dbs["trading"]) as conn:
+        assert conn.execute("SELECT val FROM ledger").fetchone() == (777,)
+
+
+def test_backup_full_stages_extra_files_preflight_enospc_alert_and_skip_integrity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state_root = tmp_path / "work#1"
+    _seed_workstation(state_root)
+    att_file = state_root / "state" / "attachments" / "acc-1" / "note.txt"
+    svc = WorkstationBackupService(
+        state_root,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+
+    # 1. Mutate live attachment AFTER staging and BEFORE tar creation -> archive intact!
+    orig_write_tar = wb_mod._write_tar_gz_archive
+
+    def _mutate_before_tar(**kwargs: Any) -> tuple[Path, Path, str]:
+        att_file.write_text("mutated after staging\n", encoding="utf-8")
+        return orig_write_tar(**kwargs)
+
+    monkeypatch.setattr(wb_mod, "_write_tar_gz_archive", _mutate_before_tar)
+    full_receipt = svc.backup(profile="full", include_artifacts=True)
+    monkeypatch.setattr(wb_mod, "_write_tar_gz_archive", orig_write_tar)
+    assert full_receipt.archive_path is not None
+
+    # Restore succeeds without checksum mismatch using staged pre-mutation bytes.
+    restored = svc.restore(full_receipt.archive_path)
+    assert restored.status == "completed"
+    assert att_file.read_text(encoding="utf-8") == "broker receipt #1\n"
+
+    # 2. Missing requested DB on --dbs restore fails closed.
+    core_receipt = svc.backup(profile="core")
+    assert core_receipt.archive_path is not None
+    with pytest.raises(WorkstationBackupError, match="not found in archive: ditto"):
+        svc.restore(core_receipt.archive_path, dbs=["trading", "ditto"])
+
+    # 3. Deleting the .sha256 sidecar disables skip_unchanged and rebuilds.
+    Path(f"{core_receipt.archive_path}.sha256").unlink()
+    rebuilt = svc.backup(profile="core")
+    assert rebuilt.status == "completed"
+    assert rebuilt.skipped_unchanged is False
+    assert rebuilt.archive_path is not None
+    assert Path(f"{rebuilt.archive_path}.sha256").is_file()
+
+    # 4. Combined core + full archives both obey max_dir_bytes total directory cap.
+    capped = svc.backup(profile="core", force=True, max_dir_bytes=1)
+    all_remaining = list(
+        (state_root / "backups" / "workstation").glob("ditto-*.tar.gz")
+    )
+    assert capped.retained_archives == 2
+    assert len(all_remaining) == 2
+
+    # 5. Pre-flight breaker runs before staging and alerts even on ENOSPC.
+    snapshot_called = False
+
+    def _boom_snapshot(*_args: object, **_kwargs: object) -> object:
+        nonlocal snapshot_called
+        snapshot_called = True
+        raise AssertionError("pre-flight breaker must abort before staging snapshots")
+
+    alerts: list[tuple[str, str]] = []
+    svc_enospc = WorkstationBackupService(
+        state_root,
+        disk_usage_fn=lambda _: _FakeUsage(10**9, 10**9, 0),
+        on_failure_alert=lambda summary, detail: alerts.append((summary, detail)),
+    )
+    monkeypatch.setattr(svc_enospc, "_snapshot_one_db", _boom_snapshot)
+    monkeypatch.setattr(
+        svc_enospc,
+        "_write_latest_receipt",
+        lambda *_a, **_kw: (_ for _ in ()).throw(OSError("No space left on device")),
+    )
+    with pytest.raises(WorkstationBackupSpaceError):
+        svc_enospc.backup(profile="core")
+    assert snapshot_called is False
+    assert len(alerts) == 1
+
+
+def test_concurrent_backups_do_not_collide_on_receipt_or_retention(
+    tmp_path: Path,
+) -> None:
+    _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    barrier = threading.Barrier(2)
+    errors: list[Exception] = []
+    statuses: list[str] = []
+    lock = threading.Lock()
+
+    def _run() -> None:
+        try:
+            barrier.wait(timeout=5.0)
+            receipt = svc.backup(profile="core", force=True)
+            with lock:
+                statuses.append(receipt.status)
+        except Exception as exc:  # pragma: no cover - asserted empty below
+            with lock:
+                errors.append(exc)
+
+    threads = [threading.Thread(target=_run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15.0)
+
+    assert errors == []
+    assert statuses == ["completed", "completed"]
+
+
+def test_workstation_backup_validation_env_overrides_and_failure_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover env parsing, corrupt receipts, db overrides & staging failures."""
+    import json
+
+    assert resolve_enabled_dbs("core", env_enabled_dbs="   ") == ("trading",)
+    with pytest.raises(WorkstationBackupError, match="At least one database"):
+        resolve_enabled_dbs("core", dbs=[])
+
+    monkeypatch.setenv("DITTO_TEST_INT", "42")
+    assert wb_mod._env_int("DITTO_TEST_INT", 7) == 42
+    monkeypatch.setenv("DITTO_TEST_INT", "not-a-number")
+    assert wb_mod._env_int("DITTO_TEST_INT", 7) == 7
+    monkeypatch.setenv("DITTO_TEST_INT", "-5")
+    assert wb_mod._env_int("DITTO_TEST_INT", 7) == 7
+
+    receipt_dir = tmp_path / "backups" / "workstation"
+    receipt_dir.mkdir(parents=True, exist_ok=True)
+    receipt_file = receipt_dir / "latest-receipt.json"
+    for payload in ("{broken json", '["not-a-dict"]'):
+        receipt_file.write_text(payload, encoding="utf-8")
+        assert latest_workstation_backup_receipt(tmp_path) is None
+
+    empty_svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    assert empty_svc.state_root == tmp_path.resolve()
+    assert empty_svc.backup_dir == (tmp_path / "backups" / "workstation").resolve()
+
+    for prof, pattern in (
+        ("invalid", "Unsupported backup profile"),
+        ("core", "Required SQLite database"),
+        ("full", "No SQLite databases found"),
+    ):
+        with pytest.raises(WorkstationBackupError, match=pattern):
+            empty_svc.backup(profile=cast(Any, prof))
+
+    # Seed workstation + custom db_paths override + staging failure alerts.
+    _seed_workstation(tmp_path)
+    custom_trading = tmp_path / "custom" / "trading.sqlite"
+    custom_trading.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(tmp_path / "trading" / "trading.sqlite", custom_trading)
+    alerts: list[tuple[str, str]] = []
+    svc = WorkstationBackupService(
+        tmp_path,
+        db_paths={"trading": custom_trading},
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+        on_failure_alert=lambda summary, detail: alerts.append((summary, detail)),
+    )
+
+    monkeypatch.setattr(
+        svc,
+        "_stage_backup_payload",
+        lambda **_kw: (_ for _ in ()).throw(RuntimeError("io glitch")),
+    )
+    with pytest.raises(WorkstationBackupError, match="staging/archiving: io glitch"):
+        svc.backup(profile="core")
+    assert len(alerts) == 1
+    failed_receipt = latest_workstation_backup_receipt(tmp_path)
+    assert failed_receipt is not None
+    assert failed_receipt["status"] == "failed"
+    monkeypatch.undo()
+
+    # Corrupt receipt -> fallback matches archive manifest; re-check free space.
+    first = svc.backup(profile="core")
+    assert first.status == "completed"
+    assert first.archive_path is not None
+    receipt_file.write_text("{corrupt", encoding="utf-8")
+    skipped = svc.backup(profile="core")
+    assert skipped.status == "skipped_unchanged"
+    assert skipped.archive_path == first.archive_path
+
+    monkeypatch.setattr(svc, "_estimate_source_bytes", lambda **_kw: 0)
+    rechecked = svc.backup(profile="core", force=True)
+    assert rechecked.status == "completed"
+    assert json.loads(json.dumps(first.to_dict()))["status"] == "completed"
+
+
+def test_workstation_backup_archive_helpers_and_manifest_fallbacks(
+    tmp_path: Path,
+) -> None:
+    """Cover retention cap, stamp parsing, symlink sizing & manifest fallbacks."""
+    _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    assert svc._list_all_archives(tmp_path / "no-such-dir") == []
+    svc.backup_dir.mkdir(parents=True, exist_ok=True)
+    (svc.backup_dir / "nested-subdir").mkdir(exist_ok=True)
+    assert all(p.is_file() for p in svc._list_all_archives(svc.backup_dir))
+
+    f1 = tmp_path / "cap" / "ditto-core-20260601T000000Z.tar.gz"
+    f2 = tmp_path / "cap" / "ditto-core-20260602T000000Z.tar.gz"
+    f3 = tmp_path / "cap" / "ditto-core-20260603T000000Z.tar.gz"
+    f1.parent.mkdir(parents=True, exist_ok=True)
+    for fp in (f1, f2, f3):
+        fp.write_bytes(b"x" * 100)
+    pruned = wb_mod._apply_dir_space_cap(
+        [f3, f2, f1], max_dir_bytes=150, min_keep=2, newest_archive=f1
+    )
+    assert pruned == [f2.name]
+    assert f1.exists()
+
+    assert wb_mod._parse_stamp("not-a-stamp") is None
+    non_matching = tmp_path / "plain.tar.gz"
+    non_matching.write_bytes(b"abc")
+    assert wb_mod._extract_archive_dt(non_matching).tzinfo == UTC
+    assert wb_mod._extract_archive_iso(non_matching) is None
+    assert wb_mod._archive_pair_bytes(tmp_path / "missing.tar.gz") == 0
+
+    sym_dir = tmp_path / "sym-tree"
+    sym_dir.mkdir(exist_ok=True)
+    target_file = sym_dir / "real.txt"
+    target_file.write_text("hello", encoding="utf-8")
+    (sym_dir / "link.txt").symlink_to(target_file)
+    assert wb_mod._tree_total_bytes(sym_dir) == 5
+
+    bad_tar = tmp_path / "bad.tar.gz"
+    bad_tar.write_bytes(b"not-gzip")
+    bad_hex = wb_mod._sha256(bad_tar).removeprefix("sha256:")
+    Path(f"{bad_tar}.sha256").write_text(
+        f"{bad_hex}  {bad_tar.name}\n", encoding="utf-8"
+    )
+    assert (
+        wb_mod._match_archive_manifest(
+            bad_tar,
+            profile="core",
+            included_dbs=("trading",),
+            combined_logical_sha256="sha256:abc",
+        )
+        is None
+    )
+
+    no_manifest = tmp_path / "no-manifest.tar.gz"
+    with tarfile.open(no_manifest, "w:gz") as tar:
+        tar.add(target_file, arcname="other.txt")
+    nm_hex = wb_mod._sha256(no_manifest).removeprefix("sha256:")
+    Path(f"{no_manifest}.sha256").write_text(
+        f"{nm_hex}  {no_manifest.name}\n", encoding="utf-8"
+    )
+    assert (
+        wb_mod._match_archive_manifest(
+            no_manifest,
+            profile="core",
+            included_dbs=("trading",),
+            combined_logical_sha256="sha256:abc",
+        )
+        is None
+    )
+    assert (
+        wb_mod._verify_intact_candidate_archive(
+            no_manifest, expected_sha256="sha256:wrong"
+        )
+        is None
+    )
+    Path(f"{no_manifest}.sha256").write_text("bad-format\n", encoding="utf-8")
+    assert (
+        wb_mod._verify_intact_candidate_archive(no_manifest, expected_sha256=None)
+        is None
+    )
+    Path(f"{no_manifest}.sha256").write_text("0" * 64 + "  x\n", encoding="utf-8")
+    assert (
+        wb_mod._verify_intact_candidate_archive(no_manifest, expected_sha256=None)
+        is None
+    )
+
+
+def _write_test_archive_with_sidecar(path: Path, builder: Any) -> Path:
+    with tarfile.open(path, "w:gz") as tar:
+        builder(tar)
+    sha = wb_mod._sha256(path).removeprefix("sha256:")
+    Path(f"{path}.sha256").write_text(f"{sha}  {path.name}\n", encoding="utf-8")
+    return path
+
+
+def _add_tar_bytes(tar: tarfile.TarFile, name: str, data: bytes) -> None:
+    import io
+
+    info = tarfile.TarInfo(name=name)
+    info.size = len(data)
+    tar.addfile(info, io.BytesIO(data))
+
+
+def test_workstation_restore_locks_and_tar_security_guards(tmp_path: Path) -> None:
+    """Cover lake writer lock, sidecar checks, and tar symlink/traversal guards."""
+    import fcntl
+    import json
+
+    _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    receipt = svc.backup(profile="full", include_artifacts=True)
+    assert receipt.archive_path is not None
+
+    lake_lock = tmp_path / "lake" / ".writer.lock"
+    lake_lock.parent.mkdir(parents=True, exist_ok=True)
+    lake_lock.write_text("", encoding="utf-8")
+    with lake_lock.open("a+", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            with pytest.raises(WorkstationRestoreLockError, match="lake writer lock"):
+                svc.restore(receipt.archive_path)
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    assert svc.restore(receipt.archive_path).status == "completed"
+
+    with pytest.raises(WorkstationBackupError, match="does not exist"):
+        svc.restore(tmp_path / "missing.tar.gz")
+
+    no_sidecar = tmp_path / "copy.tar.gz"
+    shutil.copy2(receipt.archive_path, no_sidecar)
+    with pytest.raises(WorkstationBackupError, match="Missing required checksum"):
+        svc.restore(no_sidecar, require_sidecar=True)
+
+    Path(f"{no_sidecar}.sha256").write_text("not-valid-hex\n", encoding="utf-8")
+    with pytest.raises(WorkstationBackupError, match="Invalid SHA-256 sidecar"):
+        svc.restore(no_sidecar, require_sidecar=True)
+
+    for filename, builder, pattern in (
+        (
+            "sym.tar.gz",
+            lambda tar: tar.addfile(
+                _make_symlink_info("dbs/link.sqlite", "/etc/passwd")
+            ),
+            "unsafe tar entry type",
+        ),
+        (
+            "trav.tar.gz",
+            lambda tar: _add_tar_bytes(tar, "a/../../escape.txt", b"boom"),
+            "escapes target root",
+        ),
+        (
+            "no-manifest-restore.tar.gz",
+            lambda tar: tar.addfile(_make_dir_info("dbs")),
+            r"missing manifest\.json",
+        ),
+        (
+            "corrupt-manifest.tar.gz",
+            lambda tar: _add_tar_bytes(tar, "manifest.json", b"{not json"),
+            r"Corrupt manifest\.json",
+        ),
+        (
+            "list-manifest.tar.gz",
+            lambda tar: _add_tar_bytes(tar, "manifest.json", b"[]"),
+            "must be a JSON object",
+        ),
+        (
+            "empty-dbs.tar.gz",
+            lambda tar: _add_tar_bytes(
+                tar, "manifest.json", json.dumps({"databases": []}).encode("utf-8")
+            ),
+            "contains no databases",
+        ),
+    ):
+        arc = _write_test_archive_with_sidecar(tmp_path / filename, builder)
+        with pytest.raises(WorkstationBackupError, match=pattern):
+            svc.restore(arc)
+
+    bad_gz = tmp_path / "corrupt.tar.gz"
+    bad_gz.write_bytes(b"not a gzip stream")
+    bad_hex = wb_mod._sha256(bad_gz).removeprefix("sha256:")
+    Path(f"{bad_gz}.sha256").write_text(f"{bad_hex}  {bad_gz.name}\n", encoding="utf-8")
+    with pytest.raises(WorkstationBackupError, match="Failed to unpack"):
+        svc.restore(bad_gz)
+
+
+def test_workstation_restore_checksum_and_rollback_guards(tmp_path: Path) -> None:
+    """Cover staged DB/extra checksum mismatches and orphan rollback cleanup."""
+    import json
+
+    _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    trading_path = tmp_path / "trading" / "trading.sqlite"
+    trading_bytes = trading_path.read_bytes()
+    trading_file_sha = wb_mod._sha256(trading_path)
+    with sqlite3.connect(trading_path) as conn:
+        trading_logical_sha = wb_mod._logical_sha256(conn)
+
+    def _manifest_for(
+        *,
+        file_sha: str = trading_file_sha,
+        logical_sha: str = trading_logical_sha,
+        attachments: list[dict[str, str]] | None = None,
+        combined: str = "sha256:mismatch",
+    ) -> bytes:
+        payload = {
+            "profile": "core",
+            "databases": [
+                {
+                    "name": "trading",
+                    "relative_path": "trading/trading.sqlite",
+                    "archive_member": "dbs/trading.sqlite",
+                    "file_sha256": file_sha,
+                    "logical_sha256": logical_sha,
+                }
+            ],
+            "attachments": attachments or [],
+            "artifacts": [],
+            "combined_logical_sha256": combined,
+        }
+        return json.dumps(payload).encode("utf-8")
+
+    missing_member_arc = _write_test_archive_with_sidecar(
+        tmp_path / "missing-member.tar.gz",
+        lambda tar: _add_tar_bytes(tar, "manifest.json", _manifest_for()),
+    )
+    with pytest.raises(WorkstationBackupError, match="missing declared database"):
+        svc.restore(missing_member_arc)
+
+    bad_file_sha_arc = _write_test_archive_with_sidecar(
+        tmp_path / "bad-file-sha.tar.gz",
+        lambda tar: (
+            _add_tar_bytes(tar, "manifest.json", _manifest_for(file_sha="sha256:x")),
+            _add_tar_bytes(tar, "dbs/trading.sqlite", trading_bytes),
+        ),
+    )
+    with pytest.raises(WorkstationBackupError, match="Staged file checksum mismatch"):
+        svc.restore(bad_file_sha_arc)
+
+    bad_logical_arc = _write_test_archive_with_sidecar(
+        tmp_path / "bad-logical.tar.gz",
+        lambda tar: (
+            _add_tar_bytes(tar, "manifest.json", _manifest_for(logical_sha="sha256:x")),
+            _add_tar_bytes(tar, "dbs/trading.sqlite", trading_bytes),
+        ),
+    )
+    with pytest.raises(WorkstationBackupError, match="logical SHA-256 mismatch"):
+        svc.restore(bad_logical_arc)
+
+    att_entry = {
+        "relative_path": "a.txt",
+        "archive_member": "attachments/a.txt",
+        "file_sha256": "sha256:wrong",
+    }
+    missing_extra_arc = _write_test_archive_with_sidecar(
+        tmp_path / "missing-extra.tar.gz",
+        lambda tar: (
+            _add_tar_bytes(
+                tar, "manifest.json", _manifest_for(attachments=[att_entry])
+            ),
+            _add_tar_bytes(tar, "dbs/trading.sqlite", trading_bytes),
+        ),
+    )
+    with pytest.raises(WorkstationBackupError, match="missing declared file"):
+        svc.restore(missing_extra_arc)
+
+    bad_extra_sha_arc = _write_test_archive_with_sidecar(
+        tmp_path / "bad-extra-sha.tar.gz",
+        lambda tar: (
+            _add_tar_bytes(
+                tar, "manifest.json", _manifest_for(attachments=[att_entry])
+            ),
+            _add_tar_bytes(tar, "dbs/trading.sqlite", trading_bytes),
+            _add_tar_bytes(tar, "attachments/a.txt", b"hello"),
+        ),
+    )
+    with pytest.raises(WorkstationBackupError, match="Archive file checksum mismatch"):
+        svc.restore(bad_extra_sha_arc)
+
+    bad_combined_arc = _write_test_archive_with_sidecar(
+        tmp_path / "bad-combined.tar.gz",
+        lambda tar: (
+            _add_tar_bytes(tar, "manifest.json", _manifest_for(combined="sha256:bad")),
+            _add_tar_bytes(tar, "dbs/trading.sqlite", trading_bytes),
+        ),
+    )
+    with pytest.raises(WorkstationBackupError, match="combined logical SHA-256"):
+        svc.restore(bad_combined_arc)
+
+    orphan = tmp_path / "orphan.sqlite"
+    orphan.write_bytes(b"temp")
+    wb_mod._rollback_sqlite_file(orphan, None)
+    assert not orphan.exists()
+
+
+def _make_symlink_info(name: str, linkname: str) -> tarfile.TarInfo:
+    info = tarfile.TarInfo(name=name)
+    info.type = tarfile.SYMTYPE
+    info.linkname = linkname
+    return info
+
+
+def _make_dir_info(name: str) -> tarfile.TarInfo:
+    info = tarfile.TarInfo(name=name)
+    info.type = tarfile.DIRTYPE
+    return info

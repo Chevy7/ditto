@@ -48,7 +48,7 @@ def test_tach_toml_enforces_exact_apps_host_and_registry_composition_boundaries(
     # Non-registry umbrella ditto_apps has ZERO direct capability dependencies
     assert _capability_deps(deps["ditto_apps"]) == set()
 
-    # Only the 2 explicit host composition exceptions carry non-registry capability deps
+    # Only the explicit host composition exception carries non-registry capability deps
     host_cap_mods = {
         mod: _capability_deps(mod_deps)
         for mod, mod_deps in deps.items()
@@ -57,7 +57,6 @@ def test_tach_toml_enforces_exact_apps_host_and_registry_composition_boundaries(
         and _capability_deps(mod_deps)
     }
     assert host_cap_mods == {
-        "ditto_apps.jobs.tasks.monitoring": {"ditto_data.quality.quality_types"},
         "ditto_apps.scripts.data_live_gate": {"ditto_data.catalog"},
     }
     # Catalog internal leaves are split out so data_live_gate cannot import them

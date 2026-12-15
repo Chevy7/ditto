@@ -62,39 +62,6 @@ def set_test_database_path(tmp_path: Path) -> Generator[None]:
             os.environ["ENVIRONMENT"] = original_environment
 
 
-@pytest.fixture(scope="session")
-def prefect_test_session() -> Generator[None]:
-    """Session 级别的 Prefect test harness。
-
-    禁用 Prefect 控制台日志，避免测试结束时 Rich Console I/O 错误：
-    - pytest 测试结束时关闭 stderr
-    - 但 Prefect server.stop() 在 atexit 时记录日志
-    - 导致 Rich Console 尝试写入已关闭的文件句柄
-    """
-    from prefect.testing.utilities import prefect_test_harness
-
-    original_colors = os.environ.get("PREFECT_LOGGING_COLORS")
-    original_level = os.environ.get("PREFECT_SERVER_LOGGING_LEVEL")
-
-    # 禁用 Prefect 控制台日志，避免 Rich Console I/O 错误
-    os.environ["PREFECT_LOGGING_COLORS"] = "False"
-    os.environ["PREFECT_SERVER_LOGGING_LEVEL"] = "CRITICAL"
-
-    try:
-        with prefect_test_harness(server_startup_timeout=30):
-            yield
-    finally:
-        if original_colors is None:
-            os.environ.pop("PREFECT_LOGGING_COLORS", None)
-        else:
-            os.environ["PREFECT_LOGGING_COLORS"] = original_colors
-
-        if original_level is None:
-            os.environ.pop("PREFECT_SERVER_LOGGING_LEVEL", None)
-        else:
-            os.environ["PREFECT_SERVER_LOGGING_LEVEL"] = original_level
-
-
 @pytest.fixture(scope="session", autouse=True)
 def configure_observability_for_testing() -> Generator[None]:
     """配置观察性系统用于测试环境（禁用日志输出到 stdout）.

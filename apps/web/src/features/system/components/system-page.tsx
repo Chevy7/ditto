@@ -10,6 +10,8 @@ import type {
 	DoctorActionReceipt,
 	FallbackSourceReceipt,
 	RefetchActionReceipt,
+	TriggerWaveActionReceipt,
+	TriggerWaveActionRequest,
 } from "../api/system-v2";
 import {
 	useSystemBackupSqliteMutation,
@@ -17,9 +19,11 @@ import {
 	useSystemDoctorMutation,
 	useSystemFallbackSourceMutation,
 	useSystemRefetchMutation,
+	useSystemTriggerWaveMutation,
 } from "../hooks/use-system-data-health";
 
 type ActionReceipt =
+	| { readonly kind: "wave"; readonly data: TriggerWaveActionReceipt }
 	| { readonly kind: "refetch"; readonly data: RefetchActionReceipt }
 	| { readonly kind: "doctor"; readonly data: DoctorActionReceipt }
 	| { readonly kind: "backup"; readonly data: BackupSqliteReceipt }
@@ -49,7 +53,16 @@ function formatIsoShort(value: string | null | undefined): string {
 }
 
 function statusBadgeVariant(status: string): "healthy" | "warning" | "critical" | "idle" {
-	if (status === "healthy" || status === "ready" || status === "success" || status === "pass") return "healthy";
+	if (
+		status === "healthy" ||
+		status === "ready" ||
+		status === "success" ||
+		status === "pass" ||
+		status === "completed" ||
+		status === "skipped_unchanged"
+	) {
+		return "healthy";
+	}
 	if (status === "critical" || status === "failed" || status === "fail" || status === "L1_REJECT_WRITE") {
 		return "critical";
 	}
@@ -79,6 +92,18 @@ function ReceiptBanner({ receipt, onDismiss }: { readonly receipt: ActionReceipt
 			<div className="flex items-start justify-between gap-3">
 				<div className="min-w-0 space-y-1">
 					{receipt.kind === "error" && <p className="font-medium">运维动作执行失败：{receipt.message}</p>}
+					{receipt.kind === "wave" && (
+						<>
+							<p className="font-medium">
+								手动触发波次回执 · <span className="font-data">{receipt.data.wave}</span> · {receipt.data.status}
+							</p>
+							<p className="font-data text-(--color-foreground-secondary)">
+								业务日 {receipt.data.target_date} · 耗时 {formatDurationMs(receipt.data.duration_ms)}
+								{receipt.data.backup_status ? ` · 热备 ${receipt.data.backup_status}` : ""}
+								{receipt.data.detail ? ` · ${receipt.data.detail}` : ""}
+							</p>
+						</>
+					)}
 					{receipt.kind === "refetch" && (
 						<>
 							<p className="font-medium">
@@ -140,6 +165,7 @@ function ReceiptBanner({ receipt, onDismiss }: { readonly receipt: ActionReceipt
 
 export function SystemPage() {
 	const healthQuery = useSystemDataHealth();
+	const triggerWaveMutation = useSystemTriggerWaveMutation();
 	const refetchMutation = useSystemRefetchMutation();
 	const doctorMutation = useSystemDoctorMutation();
 	const backupMutation = useSystemBackupSqliteMutation();
@@ -148,10 +174,13 @@ export function SystemPage() {
 	const [targetDate, setTargetDate] = useState("");
 	const [receipt, setReceipt] = useState<ActionReceipt | null>(null);
 	const [refetchingKey, setRefetchingKey] = useState<string | null>(null);
+	const [triggeringWave, setTriggeringWave] = useState<string | null>(null);
 	const [pendingFallbackConfirm, setPendingFallbackConfirm] = useState(false);
 
 	const health = healthQuery.data;
-	const fuyaoSource = health?.upstream_sources.find((source) => source.provider === "fuyao");
+	const fuyaoSource = health?.upstream_sources.find(
+		(source) => source.provider === "fuyao" || source.provider === "fuyao_fallback",
+	);
 	const fuyaoActive = Boolean(fuyaoSource?.active);
 	const canToggleFallback =
 		!healthQuery.isLoading &&
@@ -159,6 +188,32 @@ export function SystemPage() {
 		!healthQuery.isFetching &&
 		!fallbackMutation.isPending &&
 		Boolean(health);
+
+	const handleTriggerWave = (wave: string) => {
+		if (triggerWaveMutation.isPending) return;
+		const validWave: TriggerWaveActionRequest["wave"] | null =
+			wave === "wave4" ||
+			wave === "wave1" ||
+			wave === "wave2" ||
+			wave === "wave3" ||
+			wave === "weekly" ||
+			wave === "monthly"
+				? wave
+				: null;
+		if (!validWave) return;
+		setTriggeringWave(validWave);
+		triggerWaveMutation.mutate(
+			{
+				wave: validWave,
+				...(targetDate ? { target_date: targetDate } : {}),
+			},
+			{
+				onSuccess: (data) => setReceipt({ kind: "wave", data }),
+				onError: (err) => setReceipt({ kind: "error", message: err instanceof Error ? err.message : "波次触发失败" }),
+				onSettled: () => setTriggeringWave(null),
+			},
+		);
+	};
 
 	const handleDoctor = () => {
 		doctorMutation.mutate(undefined, {
@@ -386,11 +441,116 @@ export function SystemPage() {
 									)}
 								</section>
 
+								{/* 单进程运行时状态：嵌入式调度器、3 库迁移状态与最近分级热备回执 */}
+								{(health.scheduler || health.latest_backup || (health.databases && health.databases.length > 0)) && (
+									<section
+										aria-label="单进程运行时与热备状态"
+										data-testid="system-runtime-strip"
+										className="grid grid-cols-1 gap-(--density-gutter) md:grid-cols-3"
+									>
+										{health.scheduler && (
+											<article
+												data-testid="system-scheduler-card"
+												className="rounded-md border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+											>
+												<div className="flex items-center justify-between gap-2">
+													<span className="font-semibold text-(--color-foreground)">嵌入式调度器 (APScheduler)</span>
+													<StatusBadge
+														label={health.scheduler.alive ? "running" : "stopped"}
+														variant={health.scheduler.alive ? "healthy" : "critical"}
+														size="sm"
+													/>
+												</div>
+												<div className="mt-2 space-y-1 font-data text-(--color-foreground-secondary)">
+													<p>
+														心跳 {formatIsoShort(health.scheduler.heartbeat_at)} · 时区 {health.scheduler.timezone}
+													</p>
+													<p>
+														活动波次 {health.scheduler.active_wave ?? "空闲"}
+														{health.scheduler.last_catchup_at
+															? ` · 补跑 ${formatIsoShort(health.scheduler.last_catchup_at)}`
+															: ""}
+													</p>
+													{health.scheduler.last_alert_summary && (
+														<p className="truncate text-(--color-risk-warning-fg)">
+															最近告警：{health.scheduler.last_alert_summary}
+														</p>
+													)}
+												</div>
+											</article>
+										)}
+
+										{health.latest_backup && (
+											<article
+												data-testid="system-backup-card"
+												className="rounded-md border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+											>
+												<div className="flex items-center justify-between gap-2">
+													<span className="font-semibold text-(--color-foreground)">每日分级热备回执</span>
+													<StatusBadge
+														label={health.latest_backup.status}
+														variant={statusBadgeVariant(health.latest_backup.status)}
+														size="sm"
+													/>
+												</div>
+												<div className="mt-2 space-y-1 font-data text-(--color-foreground-secondary)">
+													<p>
+														档位 {health.latest_backup.profile ?? "—"} · 库{" "}
+														{health.latest_backup.included_dbs && health.latest_backup.included_dbs.length > 0
+															? health.latest_backup.included_dbs.join(", ")
+															: "—"}
+													</p>
+													<p>
+														巡检 {formatIsoShort(health.latest_backup.checked_at)} · 体积{" "}
+														{health.latest_backup.compressed_bytes != null
+															? formatMiB(health.latest_backup.compressed_bytes)
+															: "—"}{" "}
+														· 保留 {health.latest_backup.retained_archives ?? 0} 份
+													</p>
+													{health.latest_backup.error && (
+														<p className="truncate text-(--color-risk-critical-fg)">
+															错误：{health.latest_backup.error}
+														</p>
+													)}
+												</div>
+											</article>
+										)}
+
+										{health.databases && health.databases.length > 0 && (
+											<article
+												data-testid="system-databases-card"
+												className="rounded-md border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+											>
+												<div className="flex items-center justify-between gap-2">
+													<span className="font-semibold text-(--color-foreground)">SQLite 三库探针</span>
+													<StatusBadge
+														label={health.databases.every((db) => db.ok) ? "healthy" : "critical"}
+														variant={health.databases.every((db) => db.ok) ? "healthy" : "critical"}
+														size="sm"
+													/>
+												</div>
+												<ul className="mt-2 space-y-1 font-data text-(--color-foreground-secondary)">
+													{health.databases.map((db) => (
+														<li key={db.name} className="flex items-center justify-between gap-2">
+															<span className="text-(--color-foreground)">
+																{db.name}.sqlite (v{db.user_version})
+															</span>
+															<span>
+																{formatMiB(db.size_bytes)} · {db.ok ? "ok" : "err"}
+															</span>
+														</li>
+													))}
+												</ul>
+											</article>
+										)}
+									</section>
+								)}
+
 								{/* 第 2 层：4 波次调度时间轴 */}
 								<Panel data-testid="system-waves-timeline" className="shrink-0">
 									<PanelHeader
 										title="4 波次调度时间轴"
-										subtitle="按上海时区解耦调度（Wave 4 盘前 · Wave 1 盘后行情 · Wave 2 资金情绪 · Wave 3 财务宏观）"
+										subtitle="按上海时区解耦调度（Wave 4 盘前 · Wave 1 盘后行情 · Wave 2 晚间信号 · Wave 3 稽核与热备）"
 									/>
 									<PanelBody className="grid grid-cols-1 gap-(--density-gutter) p-3 md:grid-cols-2 xl:grid-cols-4">
 										{health.waves.map((wave) => (
@@ -416,6 +576,19 @@ export function SystemPage() {
 												<div className="mt-1 flex items-center justify-between font-data text-xs text-(--color-foreground-tertiary)">
 													<span>最近 {formatIsoShort(wave.last_run_at)}</span>
 													<span>耗时 {formatDurationMs(wave.last_duration_ms)}</span>
+												</div>
+												<div className="mt-1.5 flex items-center justify-between gap-2 font-data text-xs text-(--color-foreground-tertiary)">
+													<span>下次 {formatIsoShort(wave.next_run_at)}</span>
+													<Button
+														type="button"
+														size="xs"
+														variant="outline"
+														data-testid={`system-trigger-wave-${wave.wave}`}
+														disabled={triggerWaveMutation.isPending}
+														onClick={() => handleTriggerWave(wave.wave)}
+													>
+														{triggeringWave === wave.wave ? "触发中…" : "手动触发"}
+													</Button>
 												</div>
 												{wave.failed_datasets && wave.failed_datasets.length > 0 && (
 													<p className="mt-1.5 truncate font-data text-xs text-(--color-risk-warning-fg)">

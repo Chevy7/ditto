@@ -58,33 +58,21 @@ def reset_observability() -> Generator[None]:
 
 
 # =============================================================================
-# Prefect 日志清理
+# 标准库 logging Handler 清理
 # =============================================================================
 
 
 @pytest.fixture(scope="session", autouse=True)
-def flush_prefect_logs() -> Generator[None]:
-    """确保所有 Prefect 日志在 teardown 前刷新。
-
-    解决 pytest 关闭 stderr 后 Prefect 后台线程写入导致的 I/O 错误。
-
-    参考: https://linen.prefect.io/t/23466101
-    """
+def flush_root_logs() -> Generator[None]:
+    """确保测试会话 teardown 前刷新并关闭 root logging handlers。"""
     try:
         yield
     finally:
-        # 清理所有 loggers 和 handlers
-        loggers_to_cleanup = [
-            logging.getLogger(),  # Root logger
-            logging.getLogger("prefect"),
-            logging.getLogger("prefect.client"),
-        ]
-
-        for lgr in loggers_to_cleanup:
-            for handler in lgr.handlers[:]:
-                try:
-                    handler.flush()
-                    handler.close()
-                except (ValueError, OSError):
-                    pass  # 忽略已关闭的 handler
-                lgr.removeHandler(handler)
+        root_logger = logging.getLogger()
+        for handler in root_logger.handlers[:]:
+            try:
+                handler.flush()
+                handler.close()
+            except (ValueError, OSError):
+                pass
+            root_logger.removeHandler(handler)

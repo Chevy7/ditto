@@ -24,6 +24,11 @@ from pathlib import Path
 from typing import Final, Literal, cast
 
 import orjson
+from ditto_platform.foundation.db.sqlite_migrator import (
+    SQLiteMigration,
+    read_sqlite_user_version,
+    run_sqlite_migrations,
+)
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 __all__ = [
@@ -45,6 +50,7 @@ __all__ = [
     "SignalVetoRow",
     "StateControlStore",
     "StrategyTrialCounterRow",
+    "state_control_migrations",
 ]
 
 CONTROL_TABLE_NAMES: Final[tuple[str, ...]] = (
@@ -308,6 +314,17 @@ def _load_schema_sql() -> str:
     )
 
 
+def state_control_migrations() -> tuple[SQLiteMigration, ...]:
+    """Return ordered PRAGMA user_version migrations for ``ditto.sqlite``."""
+    return (
+        SQLiteMigration(
+            version=1,
+            name="initial_control_store_v2",
+            sql=_load_schema_sql(),
+        ),
+    )
+
+
 class StateControlStore:
     """WAL-mode SQLite control store for the 8 Data Layer v2 state tables."""
 
@@ -348,12 +365,24 @@ class StateControlStore:
             conn.close()
 
     def _ensure_initialized(self) -> None:
-        schema_sql = _load_schema_sql()
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = NORMAL")
-            conn.executescript(schema_sql)
-            conn.commit()
+            run_sqlite_migrations(conn, state_control_migrations())
+
+    def ping(self) -> bool:
+        """Return whether ``ditto.sqlite`` is reachable and responds to ``SELECT 1``."""
+        try:
+            with self._connect(readonly=True) as conn:
+                conn.execute("SELECT 1")
+            return True
+        except (OSError, sqlite3.Error):
+            return False
+
+    def user_version(self) -> int:
+        """Return active ``PRAGMA user_version`` of ``ditto.sqlite``."""
+        with self._connect(readonly=True) as conn:
+            return read_sqlite_user_version(conn)
 
     def journal_mode(self) -> str:
         """Return active SQLite journal mode."""

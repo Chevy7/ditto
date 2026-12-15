@@ -1,0 +1,304 @@
+"""Zero-dependency sequential SQLite migrator backed by ``PRAGMA user_version``."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from ditto_platform.foundation.observability import logger
+
+__all__ = [
+    "SQLiteMigration",
+    "SQLiteMigrationError",
+    "SQLiteMigrationResult",
+    "read_sqlite_user_version",
+    "run_sqlite_migrations",
+    "split_sql_statements",
+]
+
+_NON_TX_PRAGMA = re.compile(
+    r"^\s*PRAGMA\s+(?:foreign_keys|journal_mode|synchronous)\b",
+    re.IGNORECASE,
+)
+
+
+class SQLiteMigrationError(RuntimeError):
+    """Raised when sequential SQLite schema migration fails or is unsafe."""
+
+
+@dataclass(frozen=True, slots=True)
+class SQLiteMigration:
+    """One numbered, transactional SQLite schema migration step."""
+
+    version: int
+    name: str
+    sql: str | None = None
+    apply: Callable[[sqlite3.Connection], None] | None = None
+
+    def __post_init__(self) -> None:
+        """Validate migration version, name, and single execution body."""
+        if self.version < 1:
+            msg = f"SQLite migration version must be >= 1, got {self.version}"
+            raise ValueError(msg)
+        if not self.name.strip():
+            msg = "SQLite migration name must be non-empty"
+            raise ValueError(msg)
+        if (self.sql is None) == (self.apply is None):
+            msg = f"Migration v{self.version} must specify exactly one of sql or apply"
+            raise ValueError(msg)
+
+
+@dataclass(frozen=True, slots=True)
+class SQLiteMigrationResult:
+    """Immutable receipt returned after verifying or applying SQLite migrations."""
+
+    previous_version: int
+    current_version: int
+    applied_versions: tuple[int, ...]
+    integrity_ok: bool
+
+
+def read_sqlite_user_version(target: sqlite3.Connection | Path) -> int:
+    """Read ``PRAGMA user_version`` from an open connection or database file."""
+    if isinstance(target, sqlite3.Connection):
+        row = target.execute("PRAGMA user_version").fetchone()
+        return int(row[0]) if row is not None else 0
+    uri = f"{target.expanduser().resolve(strict=True).as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=30.0)
+    try:
+        row = conn.execute("PRAGMA user_version").fetchone()
+        return int(row[0]) if row is not None else 0
+    finally:
+        conn.close()
+
+
+def _strip_leading_ws_and_comments(text: str) -> str:
+    idx = 0
+    length = len(text)
+    while idx < length:
+        ch = text[idx]
+        if ch.isspace():
+            idx += 1
+            continue
+        if ch == "-" and text[idx : idx + 2] == "--":
+            nl = text.find("\n", idx)
+            idx = length if nl == -1 else nl + 1
+            continue
+        if ch == "/" and text[idx : idx + 2] == "/*":
+            end = text.find("*/", idx + 2)
+            idx = length if end == -1 else end + 2
+            continue
+        break
+    return text[idx:]
+
+
+def _scan_quoted(script: str, idx: int, quote: str) -> int:
+    length = len(script)
+    idx += 1
+    while idx < length:
+        if script[idx] == quote:
+            if idx + 1 < length and script[idx + 1] == quote:
+                idx += 2
+                continue
+            return idx + 1
+        idx += 1
+    return length
+
+
+def _scan_comment(script: str, idx: int) -> int | None:
+    pair = script[idx : idx + 2]
+    if pair == "--":
+        nl = script.find("\n", idx + 2)
+        return len(script) if nl == -1 else nl + 1
+    if pair == "/*":
+        end = script.find("*/", idx + 2)
+        return len(script) if end == -1 else end + 2
+    return None
+
+
+def _flush_statement(buf: list[str], statements: list[str], *, force: bool) -> None:
+    candidate = _strip_leading_ws_and_comments("".join(buf)).strip()
+    if not candidate:
+        if force:
+            buf.clear()
+        return
+    if not force and not sqlite3.complete_statement(candidate):
+        return
+    if not _NON_TX_PRAGMA.match(candidate):
+        statements.append(candidate)
+    buf.clear()
+
+
+def split_sql_statements(script: str) -> tuple[str, ...]:
+    """Split a multi-statement SQLite script into transactional statements."""
+    statements: list[str] = []
+    buf: list[str] = []
+    idx = 0
+    length = len(script)
+
+    while idx < length:
+        comment_end = _scan_comment(script, idx)
+        if comment_end is not None:
+            buf.append(script[idx:comment_end])
+            idx = comment_end
+            continue
+
+        ch = script[idx]
+        if ch in {"'", '"', "`"}:
+            quote_end = _scan_quoted(script, idx, ch)
+            buf.append(script[idx:quote_end])
+            idx = quote_end
+            continue
+
+        buf.append(ch)
+        if ch == ";":
+            _flush_statement(buf, statements, force=False)
+        idx += 1
+
+    _flush_statement(buf, statements, force=True)
+    return tuple(statements)
+
+
+def _validate_migration_sequence(
+    migrations: Sequence[SQLiteMigration],
+) -> tuple[SQLiteMigration, ...]:
+    if not migrations:
+        raise SQLiteMigrationError("SQLite migration list must not be empty")
+    ordered = tuple(migrations)
+    expected = tuple(range(1, len(ordered) + 1))
+    actual = tuple(item.version for item in ordered)
+    if actual != expected:
+        msg = (
+            "SQLite migrations must be strictly contiguous starting at v1: "
+            f"expected {expected}, got {actual}"
+        )
+        raise SQLiteMigrationError(msg)
+    return ordered
+
+
+def _verify_quick_check(conn: sqlite3.Connection) -> bool:
+    rows = conn.execute("PRAGMA quick_check").fetchall()
+    return [str(row[0]) for row in rows] == ["ok"]
+
+
+def _apply_one_migration(
+    conn: sqlite3.Connection,
+    migration: SQLiteMigration,
+    *,
+    target_version: int,
+) -> bool:
+    """Apply one migration inside ``BEGIN IMMEDIATE``, re-checking ``user_version``."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        current_version = read_sqlite_user_version(conn)
+        if current_version > target_version:
+            conn.execute("ROLLBACK")
+            msg = (
+                f"Database PRAGMA user_version ({current_version}) is newer than "
+                f"supported schema version ({target_version}); refusing to start"
+            )
+            raise SQLiteMigrationError(msg)
+        if current_version >= migration.version:
+            conn.execute("COMMIT")
+            return False
+
+        logger.info(
+            "Applying SQLite schema migration",
+            event="sqlite_migration_start",
+            version=migration.version,
+            name=migration.name,
+        )
+        if migration.sql is not None:
+            for statement in split_sql_statements(migration.sql):
+                conn.execute(statement)
+        elif migration.apply is not None:
+            migration.apply(conn)
+        conn.execute(f"PRAGMA user_version = {migration.version}")
+        conn.execute("COMMIT")
+    except SQLiteMigrationError:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    except Exception as exc:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        logger.error(
+            "SQLite schema migration failed and rolled back",
+            event="sqlite_migration_failed",
+            version=migration.version,
+            name=migration.name,
+            error=str(exc),
+        )
+        msg = (
+            f"SQLite migration v{migration.version} ({migration.name}) "
+            f"failed and rolled back: {exc}"
+        )
+        raise SQLiteMigrationError(msg) from exc
+
+    logger.info(
+        "Applied SQLite schema migration",
+        event="sqlite_migration_complete",
+        version=migration.version,
+        name=migration.name,
+    )
+    return True
+
+
+def run_sqlite_migrations(
+    conn: sqlite3.Connection,
+    migrations: Sequence[SQLiteMigration],
+    *,
+    verify_integrity: bool = True,
+) -> SQLiteMigrationResult:
+    """Apply pending numbered SQLite migrations transactionally via ``user_version``."""
+    ordered = _validate_migration_sequence(migrations)
+    target_version = ordered[-1].version
+    previous_version = read_sqlite_user_version(conn)
+
+    if previous_version > target_version:
+        msg = (
+            f"Database PRAGMA user_version ({previous_version}) is newer than "
+            f"supported schema version ({target_version}); refusing to start"
+        )
+        raise SQLiteMigrationError(msg)
+
+    if previous_version == target_version:
+        return SQLiteMigrationResult(
+            previous_version=previous_version,
+            current_version=previous_version,
+            applied_versions=(),
+            integrity_ok=True,
+        )
+
+    if conn.in_transaction:
+        raise SQLiteMigrationError(
+            "Cannot apply SQLite migrations while a transaction is already active"
+        )
+
+    pending = [item for item in ordered if item.version > previous_version]
+    applied: list[int] = []
+    prior_isolation = conn.isolation_level
+    try:
+        conn.isolation_level = None
+        conn.execute("PRAGMA foreign_keys = ON")
+        for migration in pending:
+            if _apply_one_migration(conn, migration, target_version=target_version):
+                applied.append(migration.version)
+    finally:
+        conn.isolation_level = prior_isolation
+
+    integrity_ok = _verify_quick_check(conn) if verify_integrity else True
+    if not integrity_ok:
+        raise SQLiteMigrationError(
+            "Post-migration SQLite PRAGMA quick_check failed; refusing to start"
+        )
+
+    return SQLiteMigrationResult(
+        previous_version=previous_version,
+        current_version=read_sqlite_user_version(conn),
+        applied_versions=tuple(applied),
+        integrity_ok=integrity_ok,
+    )

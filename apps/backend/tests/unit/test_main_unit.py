@@ -5,10 +5,12 @@ import json
 
 import ditto_apps.main as main_module
 import pytest
+from ditto_application.processes.ingestion.wave_catchup import WaveCatchupProbe
 from ditto_apps.api.app_metadata import BuildMetadata
 from ditto_apps.api.routes import system as system_routes
 from ditto_apps.api.routes.debug import generate_test_logs
 from ditto_apps.config.runtime import RuntimePaths
+from ditto_apps.jobs.scheduler import EmbeddedWaveScheduler, SchedulerOptions
 from ditto_apps.main import (
     app,
     get_status,
@@ -16,14 +18,18 @@ from ditto_apps.main import (
     root,
 )
 from ditto_apps.registry.infra.observability import ObservabilityLifecycle
+from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
 from ditto_data.config.data_store import DataStoreSettings
+from ditto_data.state.control_store import StateControlStore
 from ditto_platform.foundation import (
     ConfigInitCoordinator,
     Environment,
     ObservabilitySettings,
     Settings,
+    SQLitePool,
     SystemSettings,
 )
+from ditto_platform.services import AlertManager, TemplateEngine
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from starlette.requests import Request
@@ -58,17 +64,23 @@ class TestFastAPIEndpoints:
 
     @pytest.mark.asyncio
     async def test_health_check_endpoint(self):
-        """Test health check endpoint returns ok status."""
-        response = await health_check()
+        """Test health check endpoint returns ok status with real feature flags."""
+        app.state.wave_scheduler = None
+        app.state.runtime_paths = None
+        response = await health_check(_make_request(path="/healthz"))
         assert response["status"] == "ok"
         assert response["service"] == "ditto-api"
         assert "timestamp" in response
-        assert response["features"]["prefect"] is True
-        assert response["features"]["observability"] is True
+        assert "prefect" not in response["features"]
+        assert "observability" not in response["features"]
+        assert response["features"]["scheduler"] is False
+        assert response["features"]["backup"] is False
 
     @pytest.mark.asyncio
     async def test_get_status_endpoint(self):
-        """Test get status endpoint returns system status."""
+        """Test get status endpoint returns system status with scheduler & backup."""
+        app.state.wave_scheduler = None
+        app.state.runtime_paths = None
         app.state.build_metadata = BuildMetadata(
             product_version="2026.9.4",
             git_sha="d" * 40,
@@ -85,6 +97,8 @@ class TestFastAPIEndpoints:
         assert "environment" in response
         assert response["features"]["data_collection"] is True
         assert response["features"]["data_validation"] is True
+        assert response["scheduler"]["running"] is False
+        assert response["backup"]["status"] == "never_run"
 
     @pytest.mark.asyncio
     async def test_get_status_fails_closed_without_verified_build_metadata(self):
@@ -114,39 +128,82 @@ class TestFastAPIEndpoints:
         config_root = tmp_path / "config"
         state_root = tmp_path / "state"
         cache_root = tmp_path / "cache"
-        for root_path in (config_root, state_root, cache_root):
-            root_path.mkdir()
+        for root_path in (
+            config_root,
+            state_root,
+            cache_root,
+            state_root / "metadata",
+            state_root / "trading",
+        ):
+            root_path.mkdir(parents=True, exist_ok=True)
         app.state.runtime_paths = RuntimePaths(
             config_root=config_root,
             state_root=state_root,
             cache_root=cache_root,
         )
+        metadata_pool = SQLitePool(str(state_root / "metadata" / "metadata.sqlite"))
+        trading_pool = SQLitePool(str(state_root / "trading" / "trading.sqlite"))
+        state_store = StateControlStore(state_root / "state")
+        probe = WaveCatchupProbe(state_store)
+        alert_manager = AlertManager(TemplateEngine([tmp_path]), [])
+        handles = RuntimeDatabaseHandles(
+            metadata_pool=metadata_pool,
+            trading_pool=trading_pool,
+            state_store=state_store,
+            catchup_probe=probe,
+            alert_manager=alert_manager,
+        )
+        scheduler = EmbeddedWaveScheduler(
+            state_root=state_root,
+            catchup_probe=probe,
+            alert_manager=alert_manager,
+            options=SchedulerOptions(auto_catchup=False, run_in_subprocess=False),
+        )
+        scheduler.start()
+        app.state.runtime_handles = handles
+        app.state.wave_scheduler = scheduler
         app.state.runtime_initialized = True
 
-        response = await route.endpoint(_make_request(path="/readyz"))
-        payload = json.loads(response.body)
+        try:
+            res_ok = await route.endpoint(_make_request(path="/readyz"))
+            ok_checks = json.loads(res_ok.body)["checks"]
+            assert res_ok.status_code == 200
+            assert all(
+                ok_checks[k]["ok"] is True
+                for k in (
+                    "config_root",
+                    "state_root",
+                    "metadata_db",
+                    "trading_db",
+                    "state_db",
+                    "scheduler",
+                )
+            )
 
-        assert response.status_code == 200
-        assert payload["status"] == "ready"
-        assert payload["checks"]["config_root"]["ok"] is True
-        assert payload["checks"]["state_root"]["ok"] is True
+            # Stopping scheduler flips /readyz to 503 not_ready
+            scheduler.shutdown(wait=False)
+            res_sched = await route.endpoint(_make_request(path="/readyz"))
+            assert res_sched.status_code == 503
+            assert json.loads(res_sched.body)["checks"]["scheduler"]["ok"] is False
 
-        state_root.rmdir()
-        response = await route.endpoint(_make_request(path="/readyz"))
-        payload = json.loads(response.body)
+            # Restart scheduler, then verify missing cache_root & uninitialized -> 503
+            scheduler.start()
+            cache_root.rmdir()
+            res_cache = await route.endpoint(_make_request(path="/readyz"))
+            assert res_cache.status_code == 503
+            assert json.loads(res_cache.body)["checks"]["cache_root"]["ok"] is False
 
-        assert response.status_code == 503
-        assert payload["status"] == "not_ready"
-        assert payload["checks"]["state_root"]["ok"] is False
-
-        state_root.mkdir()
-        app.state.runtime_initialized = False
-        response = await route.endpoint(_make_request(path="/readyz"))
-        payload = json.loads(response.body)
-
-        assert response.status_code == 503
-        assert payload["status"] == "not_ready"
-        assert payload["checks"]["startup"]["ok"] is False
+            cache_root.mkdir()
+            app.state.runtime_initialized = False
+            res_init = await route.endpoint(_make_request(path="/readyz"))
+            assert res_init.status_code == 503
+            assert json.loads(res_init.body)["checks"]["startup"]["ok"] is False
+        finally:
+            scheduler.shutdown(wait=False)
+            metadata_pool.close_all()
+            trading_pool.close_all()
+            app.state.wave_scheduler = None
+            app.state.runtime_handles = None
 
 
 @pytest.mark.unit

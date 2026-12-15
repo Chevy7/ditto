@@ -18,13 +18,7 @@ from ditto_apps.jobs.flows.backtest import (
 )
 from pytest_mock import MockerFixture
 
-
-def _prefect_runner(entrypoint):
-    """Extract the underlying function from a Prefect-decorated entrypoint."""
-    return getattr(entrypoint, "func", getattr(entrypoint, "fn", entrypoint))
-
-
-RUNNER = _prefect_runner(run_backtest_flow)
+RUNNER = run_backtest_flow
 
 
 def _make_bundle(

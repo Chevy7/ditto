@@ -59,6 +59,22 @@ def test_installs_runtime_config_only_for_exact_production_peer(
                 "api_contract_sha256": sha_b,
                 "features": feats,
                 "observability": {"level": "INFO", "structured": True},
+                "scheduler": {
+                    "running": True,
+                    "alive": True,
+                    "timezone": "Asia/Shanghai",
+                    "heartbeat_at": "2026-12-15T08:00:00+08:00",
+                    "active_wave": None,
+                },
+                "backup": {
+                    "status": "completed",
+                    "profile": "core",
+                    "last_backup_at": "2026-12-14T22:15:00+08:00",
+                    "checked_at": "2026-12-14T22:15:00+08:00",
+                    "compressed_bytes": 1024,
+                    "included_dbs": ["trading"],
+                    "error": None,
+                },
             }
             if state["err"] == "observability":
                 st.pop("observability")

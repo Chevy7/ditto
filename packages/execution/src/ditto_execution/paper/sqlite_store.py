@@ -40,7 +40,7 @@ from ditto_execution.paper.session import (
     validate_execution_batch,
 )
 
-__all__ = ["SqlitePaperSessionStore"]
+__all__ = ["PAPER_SESSION_DDL", "SqlitePaperSessionStore"]
 
 
 _SCHEMA = """
@@ -96,6 +96,8 @@ CREATE TABLE IF NOT EXISTS paper_auto_follow_bindings (
 CREATE INDEX IF NOT EXISTS ix_paper_auto_follow_strategy
     ON paper_auto_follow_bindings (strategy_id, auto_follow);
 """
+
+PAPER_SESSION_DDL = _SCHEMA
 
 
 class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"]):

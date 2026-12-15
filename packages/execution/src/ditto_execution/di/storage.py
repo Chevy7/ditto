@@ -2,17 +2,30 @@
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 
 from dishka import Provider, Scope, provide
-from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_platform.foundation import (
+    SQLiteClient,
+    SQLiteMigration,
+    SQLitePool,
+    run_sqlite_migrations,
+    split_sql_statements,
+)
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 
-from ditto_execution.audit import ExecutionAuditService
+from ditto_execution.audit import EXECUTION_AUDIT_DDL, ExecutionAuditService
 from ditto_execution.contracts import BrokerEventDataPort
 from ditto_execution.paper.session import PaperSessionStorePort
-from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
-from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.paper.sqlite_store import (
+    PAPER_SESSION_DDL,
+    SqlitePaperSessionStore,
+)
+from ditto_execution.storage.sqlite.account_journal import (
+    ACCOUNT_JOURNAL_DDL,
+    SqliteAccountEventJournal,
+)
 from ditto_execution.storage.sqlite.broker_events import (
     BROKER_EVENTS_DDL,
     SqliteBrokerEventStore,
@@ -23,11 +36,54 @@ from ditto_execution.storage.sqlite.reconciliation import (
 )
 
 __all__ = [
+    "TRADING_SQLITE_MIGRATIONS",
     "ExecutionDatabase",
     "ExecutionSQLiteClient",
     "ExecutionStorageProvider",
     "initialize_execution_storage",
 ]
+
+_LEGACY_AUDIT_LINK_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("correlation_id", "TEXT NULL"),
+    ("order_id", "TEXT NULL"),
+    ("fill_id", "TEXT NULL"),
+)
+
+_TRADING_V1_DDL = (
+    EXECUTION_AUDIT_DDL
+    + BROKER_EVENTS_DDL
+    + REPAIR_WORKFLOW_DDL
+    + ACCOUNT_JOURNAL_DDL
+    + PAPER_SESSION_DDL
+)
+
+
+def _apply_trading_v1_migration(conn: sqlite3.Connection) -> None:
+    """Apply v1 trading ledger baseline, upgrading legacy execution_audit first."""
+    existing_tables = {
+        str(row[0])
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    if "execution_audit" in existing_tables:
+        existing_cols = {
+            str(row[1]) for row in conn.execute("PRAGMA table_info(execution_audit)")
+        }
+        for col_name, col_type in _LEGACY_AUDIT_LINK_COLUMNS:
+            if col_name not in existing_cols:
+                conn.execute(
+                    f"ALTER TABLE execution_audit ADD COLUMN {col_name} {col_type}"
+                )
+    for statement in split_sql_statements(_TRADING_V1_DDL):
+        conn.execute(statement)
+
+
+TRADING_SQLITE_MIGRATIONS: tuple[SQLiteMigration, ...] = (
+    SQLiteMigration(
+        version=1,
+        name="initial_trading_ledger_v1",
+        apply=_apply_trading_v1_migration,
+    ),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,14 +98,9 @@ class ExecutionSQLiteClient(SQLiteClient):
 
 
 def initialize_execution_storage(pool: SQLitePool) -> None:
-    """Create every fresh execution-owned schema in one SQLite database."""
-    audit_service = ExecutionAuditService(pool)
-    audit_service.init_schema()
-    client = SQLiteClient(pool)
-    client.executescript(BROKER_EVENTS_DDL + REPAIR_WORKFLOW_DDL)
-    SqliteAccountEventJournal(client)
-    SqlitePaperSessionStore(client)
-    client.commit()
+    """Apply ordered PRAGMA user_version migrations to ``trading.sqlite``."""
+    run_sqlite_migrations(pool.get_connection(), TRADING_SQLITE_MIGRATIONS)
+    ExecutionAuditService(pool).init_schema()
 
 
 class ExecutionStorageProvider(Provider):

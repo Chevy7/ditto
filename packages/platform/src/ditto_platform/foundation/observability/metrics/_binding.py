@@ -182,7 +182,8 @@ def configure_metrics(config: ObservabilityConfig) -> metrics.Meter:
 
     if not effective.metrics_enabled:
         provider = MeterProvider(resource=resource)
-        metrics.set_meter_provider(provider)
+        if not (config.environment.is_testing or effective.pytest_running):
+            metrics.set_meter_provider(provider)
         meter = provider.get_meter(config.service_name)
         _MetricsRegistry.set_meter(meter)
         Metrics.setup(meter)

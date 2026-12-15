@@ -398,6 +398,16 @@ class ConfigProvider(Provider):
         )
         if password:
             values["email_password"] = password
+        if webhook_url := (os.getenv("DITTO_WEBHOOK_URL") or os.getenv("WEBHOOK_URL")):
+            values["webhook_url"] = webhook_url
+        if tg_token := (
+            os.getenv("DITTO_TELEGRAM_BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN")
+        ):
+            values["telegram_bot_token"] = tg_token
+        if tg_chat := (
+            os.getenv("DITTO_TELEGRAM_CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
+        ):
+            values["telegram_chat_id"] = tg_chat
         return NotificationSettings.model_validate(values)
 
     @provide

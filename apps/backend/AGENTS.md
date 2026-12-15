@@ -2,7 +2,7 @@
 
 ## 定位与依赖
 
-HTTP API、CLI、Prefect Jobs 与 DI composition root。常规入口依赖 `application` 和 `platform`；只有 `registry` 可直接装配 data、features、strategy、portfolio、risk、execution、backtest、analysis 实现。
+HTTP API、CLI、嵌入式调度 Jobs 与 DI composition root。常规入口依赖 `application` 和 `platform`；只有 `registry` 可直接装配 data、features、strategy、portfolio、risk、execution、backtest、analysis 实现。
 
 ## 关键不变量
 

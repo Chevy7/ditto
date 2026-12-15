@@ -23,6 +23,9 @@ from ditto_data.state.control_store import (
     StateControlStore,
 )
 from ditto_platform.foundation import logger
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupReceipt,
+)
 
 from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
 
@@ -77,6 +80,8 @@ class WaveRunReport:
     triggered_downstream_signal: bool = False
     backup_created: bool = False
     backup_path: str | None = None
+    backup_status: str | None = None
+    backup_error: str | None = None
 
 
 class DataLakeWaveScheduler:
@@ -89,7 +94,9 @@ class DataLakeWaveScheduler:
         lake_writer: LakePartitionWriter,
         task_handlers: Mapping[str, Callable[[date], WaveTaskPayload]],
         lake_reader: LakePartitionReader | None = None,
-        backup_service: SQLiteBackupService | None = None,
+        backup_service: SQLiteBackupService
+        | Callable[[], WorkstationBackupReceipt]
+        | None = None,
         on_eod_signal_ready: Callable[[date], None] | None = None,
         dq_gate: LakeDQGateService | None = None,
     ) -> None:
@@ -234,19 +241,45 @@ class DataLakeWaveScheduler:
             )
             return False
 
-    def _run_wave_backup(self) -> tuple[bool, str | None]:
-        if self._backup is None:
-            return False, None
+    def _run_wave_backup(
+        self,
+    ) -> tuple[bool, str | None, str | None, str | None]:
+        backup = self._backup
+        if backup is None:
+            return False, None, None, None
+        if isinstance(backup, SQLiteBackupService):
+            try:
+                receipt = backup.create_backup()
+                return (
+                    receipt.integrity_ok,
+                    str(receipt.backup_path),
+                    "completed" if receipt.integrity_ok else "failed",
+                    None,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Wave3 SQLite online backup failed",
+                    event="wave3_backup_error",
+                    error=str(exc),
+                )
+                return False, None, "failed", str(exc)
+
         try:
-            receipt = self._backup.create_backup()
-            return receipt.integrity_ok, str(receipt.backup_path)
+            ws_receipt = backup()
+            ok = ws_receipt.status in {"completed", "skipped_unchanged"}
+            return (
+                ok,
+                str(ws_receipt.archive_path) if ws_receipt.archive_path else None,
+                ws_receipt.status,
+                ws_receipt.error,
+            )
         except Exception as exc:
             logger.warning(
-                "Wave3 SQLite online backup failed",
+                "Wave3 tiered workstation hot backup failed",
                 event="wave3_backup_error",
                 error=str(exc),
             )
-            return False, None
+            return False, None, "failed", str(exc)
 
     def run_wave(
         self,
@@ -282,8 +315,10 @@ class DataLakeWaveScheduler:
             if spec.triggers_eod_signal and not failed
             else False
         )
-        backup_created, backup_path = (
-            self._run_wave_backup() if spec.runs_sqlite_backup else (False, None)
+        backup_created, backup_path, backup_status, backup_error = (
+            self._run_wave_backup()
+            if spec.runs_sqlite_backup
+            else (False, None, None, None)
         )
 
         return WaveRunReport(
@@ -298,6 +333,8 @@ class DataLakeWaveScheduler:
             triggered_downstream_signal=triggered_signal,
             backup_created=backup_created,
             backup_path=backup_path,
+            backup_status=backup_status,
+            backup_error=backup_error,
         )
 
     def run_single_dataset(
@@ -383,6 +420,7 @@ class DataLakeWaveScheduler:
                         run_id=uuid.uuid4().hex,
                         target_date=target_date,
                         duration_ms=(time.monotonic() - started) * 1000.0,
+                        wave=effective_wave,
                     ),
                 )
                 outcome = WaveTaskOutcome(
