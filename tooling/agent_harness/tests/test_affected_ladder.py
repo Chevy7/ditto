@@ -60,8 +60,8 @@ _TREE = {
 _JUNIT = (
     "import sys; p=next(a.split('=',1)[1] for a in sys.argv"
     " if a.startswith('--junitxml=')); open(p,'w').write("
-    '\'<testsuites><testsuite><testcase classname="a.t" name="x" '
-    'time="0.01"/></testsuite></testsuites>\')'
+    '\'<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+    '<testcase classname="a.t" name="x" time="0.01"/></testsuite></testsuites>\')'
 )
 
 
@@ -192,25 +192,25 @@ def test_affected_plan_backend_web_stale_route_tree_and_ladder_execution(
     rf.parent.mkdir(parents=True, exist_ok=True)
     rt.write_text("// original\n", "utf-8")
     rf.write_text("export const Route = {};\n", "utf-8")
+    # Even when routes/* has a newer mtime (e.g. fresh git checkout), affected_plan
+    # must NOT short-circuit on mtime; it delegates to deterministic `routes:check`.
     os.utime(rt, (rt.stat().st_mtime - 60, rt.stat().st_mtime - 60))
-    stale = rm.affected_plan("web", ["apps/web/src/app.tsx"], root=root)
-    assert stale is not None
-    assert stale.steps[0].label == "route-tree-freshness"
-    assert rm.run_affected(root, stale, dict(os.environ)) != 0
-    assert rt.read_text("utf-8") == "// original\n"
-
-    fresh = rf.stat().st_mtime + 10.0
-    os.utime(rt, (fresh, fresh))
-    os.utime(rf.parent, (fresh - 5.0, fresh - 5.0))
     res_web = subprocess.CompletedProcess([], 0, "src/app.test.tsx\n", "")
     monkeypatch.setattr(rm.subprocess, "run", lambda *_a, **_kw: res_web)
     wp = rm.affected_plan("web", ["apps/web/src/app.tsx"], root=root)
     assert wp is not None
     assert wp.selected == ("src/app.test.tsx",)
     assert any(
+        s.label == "route-tree-freshness"
+        and list(s.command) == ["pnpm", "run", "routes:check"]
+        and s.directory == "apps/web"
+        for s in wp.steps
+    )
+    assert any(
         s.label == "web-tests" and s.command[:3] == ["pnpm", "exec", "vitest"]
         for s in wp.steps
     )
+    assert rt.read_text("utf-8") == "// original\n"
 
     monkeypatch.undo()
     steps = (_step("fast", _JUNIT, "fast"), _step("types", "import sys; sys.exit(3)"))
@@ -240,6 +240,103 @@ def test_affected_plan_backend_web_stale_route_tree_and_ladder_execution(
             )
             == exp
         )
+
+
+def test_run_affected_rejects_empty_skipped_mandatory_and_duplicate_junit(
+    tmp_path: Path,
+) -> None:
+    root = _ws(tmp_path)
+
+    def _emit_xml(xml_body: str) -> str:
+        return (
+            "import sys; p=next(a.split('=',1)[1] for a in sys.argv "
+            f"if a.startswith('--junitxml=')); open(p,'w').write({xml_body!r})"
+        )
+
+    # 1. Empty JUnit report must fail closed.
+    fails: list[dict[str, Any]] = []
+    empty_plan = _plan((_step("fast-tests", _emit_xml("<testsuites/>"), "fast"),))
+    assert rm.run_affected(root, empty_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert fails[0]["step"] == "junit-evidence"
+
+    # 2. Skipped test in pit lane must fail closed (never silently pass or escalate).
+    pit_skip_xml = (
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="1">'
+        '<testcase classname="packages.app.tests.test_pit" name="test_p">'
+        '<skipped message="skip"/></testcase></testsuite></testsuites>'
+    )
+    fails.clear()
+    pit_plan = _plan((_step("pit-tests", _emit_xml(pit_skip_xml), "pit"),))
+    assert rm.run_affected(root, pit_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert "skipped" in str(fails[0]["root_cause"]).lower()
+
+    # 3. Skipped PIT/contract test in fast lane fails closed; optional skip passes.
+    fast_skip_pit_xml = (
+        '<testsuites><testsuite tests="2" errors="0" failures="0" skipped="1">'
+        '<testcase classname="packages.app.tests.test_direct" name="test_ok"/>'
+        '<testcase classname="packages.app.tests.test_pit" name="test_p">'
+        '<skipped message="skip"/></testcase></testsuite></testsuites>'
+    )
+    fails.clear()
+    plan_with_pit = rm.AffectedPlan(
+        "high-risk",
+        (_step("fast-tests", _emit_xml(fast_skip_pit_xml), "fast"),),
+        (),
+        ("packages/app/tests/test_direct.py", "packages/app/tests/test_pit.py"),
+        2,
+        pit_files=("packages/app/tests/test_pit.py",),
+    )
+    assert rm.run_affected(root, plan_with_pit, {}, failures_out=fails) == 1
+    assert fails
+    assert "skipped" in str(fails[0]["root_cause"]).lower()
+
+    fast_skip_contract_xml = (
+        '<testsuites><testsuite tests="2" errors="0" failures="0" skipped="1">'
+        '<testcase classname="packages.app.tests.test_direct" name="test_ok"/>'
+        '<testcase classname="apps.backend.tests.contract.test_openapi_conformance" '
+        'name="test_c">'
+        '<skipped message="skip"/></testcase></testsuite></testsuites>'
+    )
+    fails.clear()
+    plan_with_contract = rm.AffectedPlan(
+        "backend",
+        (_step("fast-tests", _emit_xml(fast_skip_contract_xml), "fast"),),
+        (),
+        (
+            "packages/app/tests/test_direct.py",
+            "apps/backend/tests/contract/test_openapi_conformance.py",
+        ),
+        2,
+    )
+    assert rm.run_affected(root, plan_with_contract, {}, failures_out=fails) == 1
+
+    # Non-mandatory test skipped alongside a passing test in fast lane is allowed.
+    fast_non_mandatory_skip = (
+        '<testsuites><testsuite tests="2" errors="0" failures="0" skipped="1">'
+        '<testcase classname="packages.app.tests.test_direct" name="test_ok"/>'
+        '<testcase classname="packages.app.tests.test_other" name="test_opt">'
+        '<skipped message="platform"/></testcase></testsuite></testsuites>'
+    )
+    plan_non_mand = _plan(
+        (_step("fast-tests", _emit_xml(fast_non_mandatory_skip), "fast"),),
+        ("packages/app/tests/test_direct.py", "packages/app/tests/test_other.py"),
+    )
+    assert rm.run_affected(root, plan_non_mand, {}) == 0
+
+    # 4. Duplicate testcase identity in JUnit must fail closed.
+    dup_xml = (
+        '<testsuites><testsuite tests="2" errors="0" failures="0" skipped="0">'
+        '<testcase classname="packages.app.tests.test_pit" name="test_p"/>'
+        '<testcase classname="packages.app.tests.test_pit" name="test_p"/>'
+        "</testsuite></testsuites>"
+    )
+    fails.clear()
+    dup_plan = _plan((_step("pit-tests", _emit_xml(dup_xml), "pit"),))
+    assert rm.run_affected(root, dup_plan, {}, failures_out=fails) == 1
+    assert fails
+    assert "duplicate" in str(fails[0]["root_cause"]).lower()
 
 
 def test_structured_failure_summary_json_and_runner_telemetry(tmp_path: Path) -> None:
@@ -475,3 +572,69 @@ def test_real_repository_unified_tach_graph_and_web_related_tests() -> None:
     )
     assert r.returncode == 0, r.stderr
     assert "src/bootstrap-failure.test.ts" in r.stdout.splitlines()
+
+
+def test_routes_check_is_read_only_and_content_deterministic(tmp_path: Path) -> None:
+    """`generate-route-tree.mjs --check` compares content without writing disk."""
+    script = REPO_ROOT / "apps/web/scripts/generate-route-tree.mjs"
+    web_copy = tmp_path / "web"
+    (web_copy / "src").mkdir(parents=True)
+    # Symlink node_modules and copy routes + routeTree.gen.ts into isolated tmp copy.
+    (web_copy / "node_modules").symlink_to(REPO_ROOT / "apps/web/node_modules")
+    src_routes = REPO_ROOT / "apps/web/src/routes"
+    dst_routes = web_copy / "src/routes"
+    import shutil
+
+    shutil.copytree(src_routes, dst_routes)
+    gen_file = web_copy / "src/routeTree.gen.ts"
+    # Generate routeTree.gen.ts inside isolated tmp copy (repo file is gitignored).
+    gen = subprocess.run(
+        ["node", str(script)],
+        cwd=web_copy,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert gen.returncode == 0, gen.stdout + gen.stderr
+    assert gen_file.is_file()
+
+    # Even when route files have newer mtime, matching content passes!
+    os.utime(gen_file, (gen_file.stat().st_mtime - 120, gen_file.stat().st_mtime - 120))
+    mtime_before = gen_file.stat().st_mtime_ns
+    ok = subprocess.run(
+        ["node", str(script), "--check"],
+        cwd=web_copy,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert gen_file.stat().st_mtime_ns == mtime_before
+
+    # Stale content must fail non-zero and NEVER mutate routeTree.gen.ts on disk!
+    stale_text = "// intentionally stale\n"
+    gen_file.write_text(stale_text, "utf-8")
+    stale_mtime = gen_file.stat().st_mtime_ns
+    bad = subprocess.run(
+        ["node", str(script), "--check"],
+        cwd=web_copy,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad.returncode != 0
+    assert "out of date" in (bad.stdout + bad.stderr).lower()
+    assert gen_file.read_text("utf-8") == stale_text
+    assert gen_file.stat().st_mtime_ns == stale_mtime
+
+    # Missing routeTree.gen.ts must fail non-zero without creating the file.
+    gen_file.unlink()
+    missing = subprocess.run(
+        ["node", str(script), "--check"],
+        cwd=web_copy,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert missing.returncode != 0
+    assert not gen_file.exists()

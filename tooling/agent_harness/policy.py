@@ -23,12 +23,99 @@ GIT_TIMEOUT_SECONDS, _MIN_PKG_TEST_PARTS = 0.5, 3
 _PIP_RE = re.compile(r"^pip(?:\d+(?:\.\d+)*)?$")
 _PY_RE = re.compile(r"^python(?:\d+(?:\.\d+)*)?$")
 _ENV_RE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*=.*")
-_HEREDOC_RE = re.compile(
-    r"(<<-?\s*['\"]?([A-Za-z_]\w*)['\"]?[^\n]*)\n(?:.*?\n)?[ \t]*\2(?=\n|$)", re.DOTALL
+_ENV_VALUE_OPTIONS = frozenset({"-u", "--unset", "-C", "--chdir"})
+_SHELL_WORDS = re.compile(
+    r"""&&|\|\||<<<|<<-?|>>?|[<;&|\n]|(?:[^\s;&|<>"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+"""
 )
-_UV_VAL_OPTS = frozenset(
-    {"-C", "--directory", "--project", "--python", "--config-file", "--cache-dir"}
+_PIP_VALUE_OPTIONS = frozenset(
+    {
+        "--python",
+        "--proxy",
+        "--timeout",
+        "--retries",
+        "--cert",
+        "--client-cert",
+        "--cache-dir",
+        "--log",
+    }
 )
+_PYTHON_VALUE_OPTIONS = frozenset({"-W", "-X"})
+_JS_VALUE_OPTIONS = frozenset({"-C", "--cwd", "--prefix", "--dir"})
+_PNPM_VALUE_OPTIONS = frozenset(
+    {
+        "-C",
+        "--dir",
+        "--cwd",
+        "--filter",
+        "-F",
+        "--config",
+        "--store-dir",
+        "--workspace-concurrency",
+        "--reporter",
+    }
+)
+_UV_VALUE_OPTIONS = frozenset(
+    {
+        "-C",
+        "--config-setting",
+        "--config-settings-package",
+        "-P",
+        "--upgrade-package",
+        "--upgrade-group",
+        "-f",
+        "--find-links",
+        "-i",
+        "--index-url",
+        "-p",
+        "--python",
+        "-w",
+        "--with",
+        "--allow-insecure-host",
+        "--cache-dir",
+        "--color",
+        "--config-file",
+        "--cwd",
+        "--default-index",
+        "--directory",
+        "--env-file",
+        "--exclude-newer",
+        "--exclude-newer-package",
+        "--extra",
+        "--extra-index-url",
+        "--fork-strategy",
+        "--from",
+        "--group",
+        "--index",
+        "--index-strategy",
+        "--keyring-provider",
+        "--link-mode",
+        "--no-binary-package",
+        "--no-build-isolation-package",
+        "--no-build-package",
+        "--no-editable-package",
+        "--no-extra",
+        "--no-group",
+        "--no-sources-package",
+        "--only-group",
+        "--package",
+        "--prerelease",
+        "--prerelease-package",
+        "--project",
+        "--python-platform",
+        "--refresh-package",
+        "--reinstall-package",
+        "--resolution",
+        "--with-editable",
+        "--with-requirements",
+    }
+)
+_COPY_MOVE_VALUE_OPTIONS = {
+    "cp": frozenset({"-S", "--suffix"}),
+    "mv": frozenset({"-S", "--suffix"}),
+    "install": frozenset(
+        {"-g", "--group", "-m", "--mode", "-o", "--owner", "-S", "--suffix"}
+    ),
+}
 _PATCH_RE = re.compile(
     r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to):\s*(.+)$", re.MULTILINE
 )
@@ -37,6 +124,12 @@ _WEB_SKIP = frozenset({"apps/web/src/routeTree.gen.ts", "apps/web/src/types/api.
 _WEB_SKIP_PREF = tuple(
     f"apps/web/{p}" for p in ("src/api/generated/", "dist/", "node_modules/")
 )
+
+
+class _ShellWord(str):
+    """Retain whether a redirection token was shell syntax or quoted data."""
+
+    redirect: bool = False
 
 
 def _csv(text: str, pref: str = "", sfx: str = "") -> tuple[str, ...]:
@@ -154,96 +247,219 @@ def command_from_payload(payload: dict[str, Any]) -> str:
     return cmd if isinstance(cmd := payload.get("command"), str) else ""
 
 
-def _split_raw_segments(command: str) -> list[str]:
-    out, buf, q, i, n = [], [], "", 0, len(command)
-    while i < n:
-        ch = command[i]
-        if ch == "\\" and q != "'" and i + 1 < n:
-            buf.extend((ch, command[i + 1]))
-            i += 2
+def _shell_source(command: str) -> str:
+    """Quoted heredoc bodies are inert data; reject unquoted heredocs fail-closed."""
+    source: list[str] = []
+    delimiter: str | None = None
+    strip_tabs = False
+    for line in command.splitlines(keepends=True):
+        if delimiter is not None:
+            ending = line.rstrip("\r\n")
+            if (ending.lstrip("\t") if strip_tabs else ending) == delimiter:
+                delimiter = None
             continue
-        if not q and (ch in {";", "\n", "|"} or command[i : i + 2] in {"&&", "||"}):
-            out.append("".join(buf))
-            buf.clear()
-            i += 2 if command[i : i + 2] in {"&&", "||"} else 1
+        source.append(line)
+        words = _SHELL_WORDS.findall(line)
+        for index, word in enumerate(words):
+            if word not in {"<<", "<<-"}:
+                continue
+            if index + 1 >= len(words) or words[index + 1][0] not in {"'", '"'}:
+                raise ValueError(
+                    "Use a quoted heredoc delimiter for reliable hook analysis"
+                )
+            delimiter = shlex.split(words[index + 1])[0]
+            strip_tabs = word == "<<-"
+    return "".join(source)
+
+
+def _tokenized_segments(command: str) -> list[list[str]]:
+    """Split shell command into segments while preserving redirect syntax tokens."""
+    source = _shell_source(command)
+    shlex.split(source)  # Fail closed on malformed quoting.
+    words = _SHELL_WORDS.findall(source)
+    segments: list[list[str]] = []
+    tokens: list[str] = []
+    for word in words:
+        if word in {"&&", "||", ";", "&", "|", "\n"}:
+            if tokens:
+                segments.append(tokens)
+                tokens = []
+        else:
+            for value in shlex.split(word):
+                token = _ShellWord(value)
+                token.redirect = word.startswith(">")
+                tokens.append(token)
+    if tokens:
+        segments.append(tokens)
+    syntax = words[:-1] if words and words[-1] == "\n" else words
+    if any(segment[0] == "cd" for segment in segments) and any(
+        word in {"|", "&", "||", ";", "\n"} for word in syntax
+    ):
+        raise ValueError("Use cd only in an && chain, or set tool workdir explicitly")
+    return segments
+
+
+def _parse_env_short_cluster(
+    option: str, tokens: Sequence[str], index: int
+) -> tuple[int, str | None, bool]:
+    """Parse one short ``env`` option cluster -> (next_index, chdir, uses_split)."""
+    chars = option[1:]
+    for pos, char in enumerate(chars):
+        remainder = chars[pos + 1 :]
+        if char == "S":
+            return index + 1, None, True
+        if char == "C":
+            if remainder:
+                return index + 1, remainder, False
+            if index + 1 >= len(tokens):
+                raise ValueError("env -C needs an explicit directory")
+            return index + 2, tokens[index + 1], False
+        if char == "u":
+            return (index + 1 if remainder else index + 2), None, False
+    return index + 1, None, False
+
+
+def _consume_env_option(
+    tokens: Sequence[str], index: int
+) -> tuple[int, str | None, bool] | None:
+    """Consume one ``env`` option/assignment, or None when the command starts."""
+    option = tokens[index]
+    if option in {"-S", "--split-string"} or option.startswith("--split-string="):
+        step = 2 if option in {"-S", "--split-string"} else 1
+        return index + step, None, True
+    if option in {"-C", "--chdir"} or option.startswith("--chdir="):
+        if option.startswith("--chdir="):
+            next_index, chdir_target = index + 1, option.split("=", 1)[1]
+        elif index + 1 < len(tokens):
+            next_index, chdir_target = index + 2, tokens[index + 1]
+        else:
+            raise ValueError(f"env {option} needs an explicit directory")
+        return next_index, chdir_target, False
+    if option in _ENV_VALUE_OPTIONS:
+        return index + 2, None, False
+    if option.startswith("--") or _ENV_RE.fullmatch(option):
+        return index + 1, None, False
+    if option.startswith("-") and len(option) > 1:
+        return _parse_env_short_cluster(option, tokens, index)
+    return None
+
+
+def _scan_env_options(tokens: Sequence[str], index: int) -> tuple[int, list[str], bool]:
+    """Scan ``env`` flags/assignments -> (next_index, chdirs, uses_split_string)."""
+    length = len(tokens)
+    chdirs: list[str] = []
+    uses_split = False
+    while index < length:
+        if tokens[index] == "--":
+            return index + 1, chdirs, uses_split
+        consumed = _consume_env_option(tokens, index)
+        if consumed is None:
+            break
+        index, chdir, flag_split = consumed
+        if chdir is not None:
+            chdirs.append(chdir)
+        uses_split = uses_split or flag_split
+    return index, chdirs, uses_split
+
+
+def _skip_command_options(tokens: Sequence[str], index: int) -> int | None:
+    """Return index after ``command`` options, or None for ``-v/-V`` lookup."""
+    length = len(tokens)
+    while index < length:
+        option = tokens[index]
+        if option == "--":
+            return index + 1
+        if option.startswith("-") and not option.startswith("--") and len(option) > 1:
+            if any(flag in {"v", "V"} for flag in option[1:]):
+                return None
+            index += 1
             continue
-        if q == ch:
-            q = ""
-        elif not q and ch in {"'", '"'}:
-            q = ch
-        buf.append(ch)
-        i += 1
-    return [*out, "".join(buf)] if buf else out
-
-
-def _split_segments(command: str) -> list[list[str]]:
-    segs: list[list[str]] = []
-    cleaned = _HEREDOC_RE.sub(r"\1", command)
-    for raw in _split_raw_segments(cleaned):
-        if not raw.strip():
+        if option.startswith("-"):
+            index += 1
             continue
-        try:
-            toks = shlex.split(raw, posix=True)
-        except ValueError:
-            toks = raw.split()
-        if toks:
-            segs.append(toks)
-    return segs
+        break
+    return index
 
 
-def _unwrap(tokens: Sequence[str]) -> tuple[str, list[str], bool, str | None]:
-    i, split_flag, chdir = 0, False, None
-    while i < len(tokens):
+def _unwrap_index(
+    tokens: Sequence[str],
+) -> tuple[int | None, str, list[str], bool, list[str]]:
+    """Unwrap env/command/exec/time/nohup prefixes."""
+    i, length = 0, len(tokens)
+    split_flag = False
+    chdirs: list[str] = []
+    while i < length:
         if _ENV_RE.fullmatch(tokens[i]):
             i += 1
             continue
         name = Path(tokens[i]).name
-        if name not in {"env", "command", "exec", "time", "nohup"}:
-            return name, list(tokens[i + 1 :]), split_flag, chdir
-        i += 1
-        while i < len(tokens) and (
-            tokens[i].startswith("-") or _ENV_RE.fullmatch(tokens[i])
-        ):
-            a = tokens[i]
-            if a == "--":
+        if name == "env":
+            i, env_dirs, env_split = _scan_env_options(tokens, i + 1)
+            chdirs.extend(env_dirs)
+            split_flag = split_flag or env_split
+            continue
+        if name == "command":
+            next_i = _skip_command_options(tokens, i + 1)
+            if next_i is None:
+                return None, "", [], split_flag, chdirs
+            i = next_i
+            continue
+        if name in {"exec", "time", "nohup"}:
+            i += 1
+            while i < length and tokens[i].startswith("-"):
+                if tokens[i] == "--":
+                    i += 1
+                    break
                 i += 1
-                break
-            if (
-                name == "command"
-                and not a.startswith("--")
-                and ({"v", "V"} & set(a[1:]))
-            ):
-                return "", [], split_flag, chdir
-            if name == "env":
-                split_flag |= a.startswith(("-S", "--split-string"))
-                if a in {"-C", "--chdir"} and i + 1 < len(tokens):
-                    chdir, i = tokens[i + 1], i + 2
-                    continue
-                if a.startswith("--chdir="):
-                    chdir, i = a.split("=", 1)[1], i + 1
-                    continue
-            i += (
-                2
-                if (name == "env" and a in {"-u", "--unset"} and i + 1 < len(tokens))
-                else 1
-            )
-    return "", [], split_flag, chdir
+            continue
+        return i, name, list(tokens[i + 1 :]), split_flag, chdirs
+    return None, "", [], split_flag, chdirs
+
+
+def _unwrap(tokens: Sequence[str]) -> tuple[str, list[str], bool, list[str]]:
+    _, exe, args, split_flag, chdirs = _unwrap_index(tokens)
+    return exe, args, split_flag, chdirs
+
+
+def _executable_index(tokens: Sequence[str], expected: str) -> int | None:
+    idx, exe, _, _, _ = _unwrap_index(tokens)
+    return idx if idx is not None and exe == expected else None
+
+
+def env_directory(tokens: Sequence[str], directory: Path) -> Path:
+    """Resolve chained ``env -C`` / ``--chdir`` overrides from ``directory``."""
+    _, _, _, chdirs = _unwrap(tokens)
+    cur = directory
+    for chdir in chdirs:
+        cur = (cur / chdir).resolve()
+    return cur
 
 
 def git_command(
     tokens: Sequence[str], base: Path
 ) -> tuple[str, list[str], Path] | None:
-    exe, args, _, chdir = _unwrap(tokens)
+    exe, args, _, chdirs = _unwrap(tokens)
     if exe != "git":
         return None
-    cur, i = (base / chdir).resolve() if chdir else base, 0
+    cur = base
+    for chdir in chdirs:
+        cur = (cur / chdir).resolve()
+    i = 0
     while i < len(args) and args[i].startswith("-"):
-        if args[i] == "-C" and i + 1 < len(args):
+        option = args[i]
+        if option == "--":
+            i += 1
+            break
+        if option == "-C":
+            if i + 1 >= len(args):
+                raise ValueError("git -C needs a directory")
             cur, i = (cur / args[i + 1]).resolve(), i + 2
-        elif args[i].startswith("-C") and len(args[i]) > len("-C"):
-            cur, i = (cur / args[i][2:]).resolve(), i + 1
+        elif option.startswith("-C") and len(option) > len("-C"):
+            cur, i = (cur / option[2:]).resolve(), i + 1
+        elif option.startswith(("--git-dir", "--work-tree")):
+            raise ValueError("Use git -C with an explicit worktree")
         else:
-            i += 2 if args[i] in {"-c", "--git-dir", "--work-tree"} else 1
+            i += 2 if option == "-c" else 1
     return (args[i], args[i + 1 :], cur) if i < len(args) else ("", [], cur)
 
 
@@ -259,50 +475,65 @@ def _first_pos(args: Sequence[str], val_opts: frozenset[str] = frozenset()) -> s
     return ""
 
 
-_GIT_VAL_OPTS = frozenset(
+_GIT_COMMIT_VALUE_OPTIONS = frozenset(
     _csv(
         "-m,--message,-F,--file,-C,--reuse-message,-c,--reedit-message,-t,--template,"
-        "-o,--push-option,--author,--date,--cleanup,--fixup,--squash,--trailer,--repo"
+        "--author,--date,--cleanup,--fixup,--squash,--trailer"
     )
 )
+_GIT_COMMIT_SHORT_VALUE_CHARS = frozenset({"m", "F", "C", "c", "t"})
 
 
-def _git_flags(args: Sequence[str]) -> tuple[list[str], str]:
-    longs, shorts, i = [], [], 0
-    while i < len(args) and (a := args[i]) != "--":
-        if a in _GIT_VAL_OPTS:
-            (longs if a.startswith("--") else shorts).append(
-                a.lstrip("-") if not a.startswith("--") else a
-            )
-            i += 2
+def _commit_has_no_verify(arguments: Sequence[str]) -> bool:
+    index = 0
+    while index < len(arguments):
+        arg = arguments[index]
+        if arg == "--":
+            break
+        if arg == "--no-verify":
+            return True
+        if arg in _GIT_COMMIT_VALUE_OPTIONS:
+            index += 2
             continue
-        if a.startswith("--"):
-            longs.append(a)
-        elif a.startswith("-") and len(a) > 1:
-            for ch in a[1:]:
-                shorts.append(ch)
-                if ch in "mFCcto":
+        if arg.startswith("-") and not arg.startswith("--"):
+            for pos, char in enumerate(arg[1:]):
+                if char == "n":
+                    return True
+                if char in _GIT_COMMIT_SHORT_VALUE_CHARS:
+                    if pos == len(arg) - 2:
+                        index += 1
                     break
-        i += 1
-    return longs, "".join(shorts)
+        index += 1
+    return False
+
+
+def _push_options_before_double_dash(arguments: Sequence[str]) -> list[str]:
+    result: list[str] = []
+    for arg in arguments:
+        if arg == "--":
+            break
+        result.append(arg)
+    return result
 
 
 def _git_violation(tokens: Sequence[str], branch: str) -> str | None:
     if (inv := git_command(tokens, Path())) is None:
         return None
     sub, args, _ = inv
-    longs, short = _git_flags(args)
-    force = (
-        any(a.startswith("--force") for a in longs)
-        or "f" in short
-        or "--mirror" in longs
+    push_args = _push_options_before_double_dash(args)
+    force = any(
+        a.startswith("--force")
+        or (a.startswith("-") and not a.startswith("--") and "f" in a[1:])
+        for a in push_args
     )
-    if sub == "push" and (force or any(a.startswith("+") for a in args)):
+    if sub == "push" and (
+        force or "--mirror" in push_args or any(a.startswith("+") for a in args)
+    ):
         return "force push is blocked; publish a normal branch update"
-    if sub == "reset" and "--hard" in longs:
+    if sub == "reset" and "--hard" in push_args:
         return "git reset --hard is blocked because it can discard work"
-    if sub in {"commit", "push"} and (
-        "--no-verify" in longs or (sub == "commit" and "n" in short)
+    if (sub == "commit" and _commit_has_no_verify(args)) or (
+        sub == "push" and "--no-verify" in push_args
     ):
         return "--no-verify is blocked; fix or report the failing gate"
     push_main = sub == "push" and any(
@@ -326,6 +557,111 @@ def _is_rm_rf(args: Sequence[str]) -> bool:
     return {"r", "f"} <= flags
 
 
+def _python_m_pip_arguments(arguments: Sequence[str]) -> list[str] | None:
+    index = 0
+    while index < len(arguments):
+        arg = arguments[index]
+        if arg == "--" or arg.startswith("-c"):
+            return None
+        if arg == "-m":
+            if index + 1 < len(arguments) and _PIP_RE.fullmatch(arguments[index + 1]):
+                return list(arguments[index + 2 :])
+            return None
+        if arg.startswith("-m"):
+            module = arg[len("-m") :]
+            return list(arguments[index + 1 :]) if _PIP_RE.fullmatch(module) else None
+        if arg in _PYTHON_VALUE_OPTIONS:
+            index += 2
+            continue
+        if arg.startswith("-"):
+            index += 1
+            continue
+        return None
+    return None
+
+
+def _uv_invocation(
+    tokens: Sequence[str],
+) -> tuple[str, list[str], list[str]] | None:
+    index = _executable_index(tokens, "uv")
+    if index is None:
+        return None
+    rest = tokens[index + 1 :]
+    global_options: list[str] = []
+    cursor = 0
+    while cursor < len(rest) and rest[cursor].startswith("-"):
+        option = rest[cursor]
+        if option == "--":
+            cursor += 1
+            break
+        global_options.append(option)
+        cursor += 2 if option in _UV_VALUE_OPTIONS else 1
+    subcommand = rest[cursor] if cursor < len(rest) else ""
+    sub_args = list(rest[cursor + 1 :]) if cursor < len(rest) else []
+    return subcommand, global_options, sub_args
+
+
+def _uv_run_split(
+    arguments: Sequence[str],
+) -> tuple[list[str], list[str], bool]:
+    """Split ``uv run`` options from the target command and report ``-m`` usage."""
+    options: list[str] = []
+    module_mode = False
+    cursor = 0
+    while cursor < len(arguments) and arguments[cursor].startswith("-"):
+        option = arguments[cursor]
+        if option == "--":
+            cursor += 1
+            break
+        if option.startswith("--script="):
+            return options, [option.split("=", 1)[1], *arguments[cursor + 1 :]], True
+        options.append(option)
+        if option in {"-m", "--module", "--script"}:
+            module_mode = True
+        cursor += 2 if option in _UV_VALUE_OPTIONS else 1
+    return options, list(arguments[cursor:]), module_mode
+
+
+def _js_env_violation(exe: str, args: Sequence[str]) -> str | None:
+    if exe == "corepack" and args:
+        exe, args = Path(args[0]).name, args[1:]
+    if exe in {"npx", "pnpx", "bunx"} or (
+        exe in {"npm", "yarn", "bun"} and _first_pos(args, _JS_VALUE_OPTIONS) in _JS_MUT
+    ):
+        return "non-pnpm JS package execution is blocked; use the root pnpm workspace"
+    if exe == "pnpm" and _first_pos(args, _PNPM_VALUE_OPTIONS) == "dlx":
+        return "pnpm dlx is blocked; use locked workspace binaries via pnpm exec"
+    return None
+
+
+def _python_env_violation(
+    tokens: Sequence[str], exe: str, args: Sequence[str]
+) -> str | None:
+    pip_ops = {"install", "uninstall"}
+    pip_m_args = _python_m_pip_arguments(args) if _PY_RE.fullmatch(exe) else None
+    pip_m = (
+        pip_m_args is not None and _first_pos(pip_m_args, _PIP_VALUE_OPTIONS) in pip_ops
+    )
+    pip_d = (
+        bool(_PIP_RE.fullmatch(exe)) and _first_pos(args, _PIP_VALUE_OPTIONS) in pip_ops
+    )
+    uv_inv = _uv_invocation(tokens) if exe == "uv" else None
+    uv_pip = (
+        uv_inv is not None
+        and uv_inv[0] == "pip"
+        and _first_pos(uv_inv[2], _PIP_VALUE_OPTIONS)
+        in {"install", "uninstall", "sync"}
+    )
+    if (
+        pip_d
+        or pip_m
+        or uv_pip
+        or (exe in _PY_MUT and _first_pos(args) in _PY_MUT[exe])
+    ):
+        return "direct Python env mutation is blocked; use the repository uv workflow"
+    return None
+
+
 def segment_violation(tokens: Sequence[str], branch: str) -> str | None:
     exe, args, split_flag, _ = _unwrap(tokens)
     if split_flag:
@@ -334,31 +670,22 @@ def segment_violation(tokens: Sequence[str], branch: str) -> str | None:
         return v
     if exe == "rm" and _is_rm_rf(args):
         return "recursive forced deletion is blocked; use an exact recoverable op"
-    if exe == "corepack" and args:
-        exe, args = Path(args[0]).name, args[1:]
-    if exe in {"npx", "pnpx", "bunx"} or (
-        exe in {"npm", "yarn", "bun"}
-        and _first_pos(args, frozenset({"--prefix", "--cwd", "-C"})) in _JS_MUT
-    ):
-        return "non-pnpm JS package execution is blocked; use the root pnpm workspace"
-    mi = args.index("-m") if "-m" in args else -1
-    pip_ops = {"install", "uninstall"}
-    pip_m = (
-        bool(_PY_RE.fullmatch(exe))
-        and 0 <= mi + 1 < len(args)
-        and bool(_PIP_RE.fullmatch(args[mi + 1]))
-        and _first_pos(args[mi + 2 :]) in pip_ops
-    )
-    pip_d = bool(_PIP_RE.fullmatch(exe)) and _first_pos(args) in pip_ops
-    if pip_d or pip_m or (exe in _PY_MUT and _first_pos(args) in _PY_MUT[exe]):
-        return "direct Python env mutation is blocked; use the repository uv workflow"
-    return None
+    return _js_env_violation(exe, args) or _python_env_violation(tokens, exe, args)
 
 
 def policy_violation(command: str, branch: str) -> str | None:
-    for seg in _split_segments(command):
-        if v := segment_violation(seg, branch):
-            return v
+    if not " ".join(command.split()):
+        return None
+    try:
+        segments = _tokenized_segments(command)
+    except ValueError as err:
+        return str(err)
+    for seg in segments:
+        try:
+            if v := segment_violation(seg, branch):
+                return v
+        except ValueError as err:
+            return str(err)
     return None
 
 
@@ -375,47 +702,337 @@ def effective_cwd(payload: dict[str, Any], fallback: Path) -> Path:
     return directory
 
 
+_CD_TOKEN_COUNT = 2
+
+
 def shell_commands(payload: dict[str, Any], root: Path) -> list[tuple[list[str], Path]]:
     cur, out = effective_cwd(payload, root), []
-    for seg in _split_segments(command_from_payload(payload)):
-        if seg[0] == "cd" and len(seg) > 1 and seg[1] != "-":
+    for seg in _tokenized_segments(command_from_payload(payload)):
+        if seg[0] == "cd":
+            if len(seg) != _CD_TOKEN_COUNT or seg[1] == "-":
+                raise ValueError("Use cd with one explicit directory")
             cur = (cur / seg[1]).resolve()
             continue
         out.append((seg, cur))
     return out
 
 
+def _redirection_targets(tokens: Sequence[str]) -> tuple[str, ...]:
+    targets: list[str] = []
+    for index, token in enumerate(tokens):
+        if isinstance(token, _ShellWord) and not token.redirect:
+            continue
+        if token in {">", ">>"} and index + 1 < len(tokens):
+            targets.append(tokens[index + 1])
+    return tuple(targets)
+
+
+def _consume_copy_move_short_cluster(
+    arguments: Sequence[str],
+    index: int,
+    value_options: frozenset[str],
+    target_dirs: list[str],
+) -> int:
+    chars = arguments[index][1:]
+    for pos, char in enumerate(chars):
+        remainder = chars[pos + 1 :]
+        if char == "t":
+            if remainder:
+                target_dirs.append(remainder)
+                return index + 1
+            if index + 1 < len(arguments):
+                target_dirs.append(arguments[index + 1])
+                return index + 2
+            return index + 1
+        if f"-{char}" in value_options:
+            return index + 1 if remainder else index + 2
+    return index + 1
+
+
+def _consume_copy_move_option(
+    arguments: Sequence[str],
+    index: int,
+    value_options: frozenset[str],
+    target_dirs: list[str],
+) -> int:
+    arg = arguments[index]
+    if arg in {"-t", "--target-directory"}:
+        if index + 1 < len(arguments):
+            target_dirs.append(arguments[index + 1])
+        return index + 2
+    if arg.startswith("--target-directory="):
+        target_dirs.append(arg.split("=", 1)[1])
+        return index + 1
+    if arg.startswith("--"):
+        return index + 2 if arg in value_options else index + 1
+    if arg.startswith("-") and len(arg) > 1:
+        return _consume_copy_move_short_cluster(
+            arguments, index, value_options, target_dirs
+        )
+    return index + 1
+
+
+def _copy_move_targets(
+    executable: str, arguments: Sequence[str], directory: Path
+) -> list[str]:
+    value_options = _COPY_MOVE_VALUE_OPTIONS[executable]
+    target_dirs: list[str] = []
+    operands: list[str] = []
+    index = 0
+    while index < len(arguments):
+        arg = arguments[index]
+        if arg == "--":
+            operands.extend(arguments[index + 1 :])
+            break
+        if arg.startswith("-"):
+            index = _consume_copy_move_option(
+                arguments, index, value_options, target_dirs
+            )
+            continue
+        operands.append(arg)
+        index += 1
+    if target_dirs:
+        return [
+            item
+            for target_dir in target_dirs
+            for item in (
+                target_dir,
+                *(str(Path(target_dir) / Path(src).name) for src in operands),
+            )
+        ]
+    if not operands:
+        return []
+    destination = operands[-1]
+    results = [destination]
+    dest_path = (
+        Path(destination)
+        if Path(destination).is_absolute()
+        else directory / destination
+    )
+    if len(operands) > 1 and (
+        destination.endswith("/") or destination in {".", ".."} or dest_path.is_dir()
+    ):
+        results.extend(str(Path(destination) / Path(src).name) for src in operands[:-1])
+    return results
+
+
+def _direct_write_targets(tokens: Sequence[str], directory: Path) -> list[str]:
+    candidates: list[str] = []
+    for executable in ("cp", "install", "mv"):
+        index = _executable_index(tokens, executable)
+        if index is not None:
+            candidates.extend(
+                _copy_move_targets(executable, tokens[index + 1 :], directory)
+            )
+    tee_index = _executable_index(tokens, "tee")
+    if tee_index is not None:
+        candidates.extend(
+            token
+            for token in tokens[tee_index + 1 :]
+            if not token.startswith("-")
+            and not (isinstance(token, _ShellWord) and token.redirect)
+        )
+    sed_index = _executable_index(tokens, "sed")
+    if sed_index is not None and any(
+        argument == "--in-place" or argument.startswith("-i")
+        for argument in tokens[sed_index + 1 :]
+    ):
+        candidates.extend(tokens[sed_index + 1 :])
+    out: list[str] = []
+    for candidate in candidates:
+        p = Path(candidate)
+        out.append(str(p if p.is_absolute() else directory / p))
+    return out
+
+
+def _pnpm_generator_arguments(arguments: Sequence[str]) -> list[str]:
+    remaining = list(arguments)
+    while remaining and remaining[0].startswith("-"):
+        option = remaining.pop(0)
+        if option in _PNPM_VALUE_OPTIONS and remaining:
+            remaining.pop(0)
+    if remaining and remaining[0] == "run":
+        remaining.pop(0)
+        while remaining and remaining[0].startswith("-"):
+            option = remaining.pop(0)
+            if option in _PNPM_VALUE_OPTIONS and remaining:
+                remaining.pop(0)
+    return remaining
+
+
+def _script_generator_arguments(executable: str, arguments: Sequence[str]) -> list[str]:
+    remaining = list(arguments)
+    is_python = bool(_PY_RE.fullmatch(executable))
+    value_options = (
+        _PYTHON_VALUE_OPTIONS if is_python else frozenset({"--cwd", "--directory"})
+    )
+    while remaining and remaining[0].startswith("-"):
+        option = remaining.pop(0)
+        if option == "--":
+            break
+        if option in {"-c", "--eval", "-e", "--print", "-p"}:
+            return []
+        if is_python and option == "-m":
+            break
+        if is_python and option.startswith("-m") and len(option) > len("-m"):
+            return [option[len("-m") :], *remaining]
+        if option in value_options and remaining:
+            remaining.pop(0)
+    return remaining
+
+
+def _uv_generator_arguments(tokens: Sequence[str]) -> list[str]:
+    uv_inv = _uv_invocation(tokens)
+    if uv_inv is None or uv_inv[0] != "run":
+        return []
+    _, target_args, module_mode = _uv_run_split(uv_inv[2])
+    if module_mode:
+        return target_args
+    return _generator_arguments(target_args) or target_args
+
+
+def _generator_arguments(tokens: Sequence[str]) -> list[str]:
+    """Locate the script/module/task position, never a matching data argument."""
+    exe, args, _, _ = _unwrap(tokens)
+    if not exe:
+        return []
+    if exe == "uv":
+        return _uv_generator_arguments(tokens)
+    if exe == "pnpm":
+        return _pnpm_generator_arguments(args)
+    if exe in {"node", "bash", "sh", "task"} or _PY_RE.fullmatch(exe):
+        return _script_generator_arguments(exe, args)
+    return []
+
+
+def _codegen_write_targets(tokens: Sequence[str]) -> tuple[str, ...]:
+    arguments = _generator_arguments(tokens)
+    if not arguments:
+        return ()
+    if arguments[0].endswith("/gen-api.sh") and "--write" in arguments:
+        return (
+            "apps/web/src/api/generated/operation-contracts.ts",
+            "apps/web/src/api/generated/schema.d.ts",
+        )
+    return generator_write_targets(arguments)
+
+
+def _runner_directory(tokens: list[str], directory: Path) -> tuple[list[str], Path]:
+    index = next(
+        (
+            value
+            for name in ("pnpm", "uv")
+            if (value := _executable_index(tokens, name)) is not None
+        ),
+        None,
+    )
+    if index is None:
+        return tokens, directory
+    runner_name = Path(tokens[index]).name
+    dir_flags = (
+        {"--cwd", "--directory"} if runner_name == "uv" else {"--cwd", "--dir", "-C"}
+    )
+    value_flags = _UV_VALUE_OPTIONS if runner_name == "uv" else _PNPM_VALUE_OPTIONS
+    normalized = tokens[: index + 1]
+    mutation = False
+    index += 1
+    while index < len(tokens):
+        argument = tokens[index]
+        if argument in dir_flags:
+            if index + 1 >= len(tokens):
+                raise ValueError(f"{argument} needs an explicit directory")
+            directory = (directory / tokens[index + 1]).resolve()
+            index += 2
+            continue
+        if argument.startswith(("--cwd=", "--directory=", "--dir=")):
+            directory = (directory / argument.split("=", 1)[1]).resolve()
+            index += 1
+            continue
+        if runner_name == "pnpm" and argument.startswith("-C") and argument != "-C":
+            directory = (directory / argument.removeprefix("-C")).resolve()
+            index += 1
+            continue
+        if runner_name == "uv" and argument.startswith("--project"):
+            raise ValueError(
+                "Use tool workdir instead of an ambiguous project override"
+            )
+        normalized.append(argument)
+        if argument in value_flags and index + 1 < len(tokens):
+            normalized.append(tokens[index + 1])
+            index += 2
+            continue
+        index += 1
+        mutation = mutation or argument in {
+            "add",
+            "install",
+            "i",
+            "remove",
+            "rm",
+            "update",
+            "up",
+            "sync",
+            "lock",
+        }
+        if not mutation and argument != "run" and not argument.startswith("-"):
+            break
+    normalized.extend(tokens[index:])
+    return normalized, directory
+
+
+def _resolve_repo_root(directory: Path, fallback_root: Path) -> Path:
+    try:
+        return git_root(directory)
+    except (OSError, subprocess.SubprocessError):
+        resolved_fallback = fallback_root.resolve()
+        return (
+            resolved_fallback
+            if directory.resolve().is_relative_to(resolved_fallback)
+            else directory.resolve()
+        )
+
+
 def _bash_write_paths(payload: dict[str, Any], root: Path) -> list[str]:
     paths: list[str] = []
-    for tokens, directory in shell_commands(payload, root):
-        exe, args, _, chdir = _unwrap(tokens)
-        base = (directory / chdir).resolve() if chdir else directory
-        try:
-            repo_root = git_root(base)
-        except (OSError, subprocess.SubprocessError):
-            repo_root = root.resolve()
+    for tokens, shell_directory in shell_commands(payload, root):
+        # Shell opens redirections before env/runner changes cwd.
         paths.extend(
-            str(directory / tokens[i + 1])
-            for i, tok in enumerate(tokens[:-1])
-            if tok in {">", ">>"}
+            str(shell_directory / target) for target in _redirection_targets(tokens)
         )
+        env_cwd = env_directory(tokens, shell_directory)
+        paths.extend(_direct_write_targets(tokens, env_cwd))
+        invocation, runner_dir = _runner_directory(tokens, env_cwd)
+        repo_root = _resolve_repo_root(runner_dir, root)
+        exe, args, _, _ = _unwrap(invocation)
         if exe == "uv":
-            sub, flags = _first_pos(args, _UV_VAL_OPTS), set(args)
-            uv_ro = {"--locked", "--frozen", "--check"}
-            mut = (
-                (sub in {"lock", "add", "remove"} and "--check" not in flags)
-                or (sub == "sync" and not (uv_ro & flags))
-                or (sub == "run" and not ((uv_ro | {"--no-sync", "--offline"}) & flags))
-            )
-            if mut:
-                paths.append(str(repo_root / "uv.lock"))
+            uv_inv = _uv_invocation(invocation)
+            if uv_inv is not None and uv_inv[0] in {
+                "add",
+                "remove",
+                "lock",
+                "sync",
+                "run",
+            }:
+                uv_sub, global_opts, sub_args = uv_inv
+                if uv_sub == "run":
+                    # Script args after target command must never exempt uv run.
+                    run_opts, _, _ = _uv_run_split(sub_args)
+                    options = [*global_opts, *run_opts]
+                else:
+                    options = [*global_opts, *sub_args]
+                readonly = {"--locked", "--frozen"}
+                if uv_sub == "run":
+                    readonly.add("--no-sync")
+                if uv_sub == "lock":
+                    readonly.add("--check")
+                if not readonly.intersection(options):
+                    paths.append(str(repo_root / "uv.lock"))
         elif exe == "pnpm":
-            sub = _first_pos(args, frozenset({"-C", "--dir", "--filter"}))
+            sub = _first_pos(args, _PNPM_VALUE_OPTIONS)
             if sub in {"add", "remove", "rm", "update", "up"} or (
                 sub in {"install", "i"} and "--frozen-lockfile" not in args
             ):
                 paths.append(str(repo_root / "pnpm-lock.yaml"))
-        paths.extend(str(repo_root / t) for t in generator_write_targets(tokens))
+        paths.extend(str(repo_root / t) for t in _codegen_write_targets(invocation))
     return paths
 
 
@@ -498,7 +1115,11 @@ def _special_cat(path: str) -> str | None:
     if path in _ROOT_GATE_PATHS or path.startswith(".github/"):
         return "root"
     skill_ext = (".md", ".rst", ".yaml", ".yml", ".toml", ".json", ".txt")
-    if path.startswith(".agents/skills/") and path.endswith(skill_ext):
+    if (
+        path == "AGENTS.md"
+        or path.endswith("/AGENTS.md")
+        or (path.startswith(".agents/skills/") and path.endswith(skill_ext))
+    ):
         return "skills"
     if path.startswith((".agents/", ".codex/", ".zcode/", "tooling/agent_harness/")):
         return "harness"
@@ -551,26 +1172,37 @@ def path_classes(paths: Sequence[str], *, root: Path | None = None) -> set[str]:
     return classes
 
 
+_BACKEND_DIFF_CLASSES = frozenset({"contract", "high-risk", "backend", "backend-tests"})
+
+
+def _classify_backend_diff(nd: set[str]) -> str | None:
+    if not (nd <= _BACKEND_DIFF_CLASSES):
+        return None
+    if {"contract", "high-risk"} <= nd:
+        return "contract-high-risk"
+    if "contract" in nd:
+        return "contract"
+    if "high-risk" in nd:
+        return "high-risk"
+    return "backend" if "backend" in nd else "backend-tests"
+
+
 def classify_diff(paths: Sequence[str], *, root: Path | None = None) -> str:
     if not paths:
         return "none"
     nd = path_classes(paths, root=root) - {"docs"}
     if not nd:
         res = "docs"
-    elif nd in ({"harness"}, {"contract", "high-risk"}):
-        res = "harness" if nd == {"harness"} else "contract-high-risk"
+    elif nd == {"harness"}:
+        res = "harness"
     elif "unknown" in nd:
         res = "unknown"
     elif "root" in nd or (bool(nd & {"harness", "skills"}) and len(nd) > 1):
         res = "root"
     elif "web" in nd and nd != {"web"}:
         res = "cross-stack"
-    elif nd <= {"contract", "backend", "backend-tests"} and "contract" in nd:
-        res = "contract"
-    elif nd <= {"high-risk", "backend", "backend-tests"} and "high-risk" in nd:
-        res = "high-risk"
-    elif nd <= {"backend", "backend-tests"}:
-        res = "backend" if "backend" in nd else "backend-tests"
+    elif backend := _classify_backend_diff(nd):
+        res = backend
     else:
         res = next(iter(nd)) if len(nd) == 1 else "cross-stack"
     return res

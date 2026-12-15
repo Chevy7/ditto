@@ -167,7 +167,7 @@ docker compose -f deploy/docker/docker-compose.yml down
 
 | 端点 | 含义 |
 |---|---|
-| `GET /healthz` | 进程存活与真实运行特性（`scheduler`、`backup`、`build`） |
+| `GET /healthz` | 进程存活与真实运行特性（`scheduler`、`backup`） |
 | `GET /readyz` | 真实就绪探针：配置/状态/缓存目录 + 3 套 SQLite 连通性（`metadata_db`、`trading_db`、`state_db`）+ APScheduler 存活心跳（任一项失败返回 HTTP `503`） |
 | `GET /api/v1/status` | 系统状态、真实 `scheduler` / `backup` 摘要与版本号 |
 | `GET /api/v1/system/data-health` | 工作台 `/system` 完整健康视图（调度器心跳、各波次下次计划时间、3 库状态、最近热备回执、26 数据集水位、DQ 异常与漂移） |
@@ -178,7 +178,7 @@ docker compose -f deploy/docker/docker-compose.yml down
 - 日志由 Loguru 以 JSONL 格式输出至 `DITTO_LOG_DIR`（默认 `<state_root>/logs/ditto.jsonl`）：
   ```bash
   tail -f "${DITTO_STATE_ROOT}/logs/ditto.jsonl"
-  jq 'select(.record.level.name == "ERROR")' "${DITTO_STATE_ROOT}/logs/ditto.jsonl"
+  jq 'select(.level == "ERROR")' "${DITTO_STATE_ROOT}/logs/ditto.jsonl"
   ```
 
 #### 失败通知闭环

@@ -143,10 +143,16 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		fireEvent.change(screen.getByLabelText("结构止损价"), { target: { value: "1500" } });
 		fireEvent.click(screen.getByRole("button", { name: "核算行业集中度" }));
 		await waitFor(() => expect(screen.getByText(/食品饮料 10.0% → 25.0%/)).toBeInTheDocument());
+		const uuidSpy = vi.spyOn(globalThis.crypto, "randomUUID").mockReturnValue("22222222-3333-4444-8555-666666666666");
 		fireEvent.click(screen.getByRole("button", { name: /带入实盘录单/ }));
 		expect(await screen.findByTestId("signal-manual-fill-panel")).toBeInTheDocument();
 		fireEvent.click(screen.getByTestId("signal-fill-submit"));
 		await waitFor(() => expect(postedFills).toHaveLength(1));
+		expect(uuidSpy).toHaveBeenCalled();
+		expect((postedFills[0] as { idempotency_key: string }).idempotency_key).toBe(
+			"signal-fill:sig-1:22222222-3333-4444-8555-666666666666",
+		);
+		uuidSpy.mockRestore();
 
 		// Open inline manual fill drawer directly from row button and edit fields + tags
 		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-1"));

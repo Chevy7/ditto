@@ -563,6 +563,7 @@ describe("ManualAccountWorkspace", () => {
 		// 正常路径不出现手填内部 ID 的输入；系统身份只读展示（票 769）。
 		expect(screen.queryByLabelText("账户 ID")).not.toBeInTheDocument();
 		const identity = screen.getByLabelText("系统身份（自动生成，无需填写）") as HTMLInputElement;
+		expect(identity.value).toMatch(/^manual-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
 		expect(identity.value).toMatch(/^manual-/u);
 		expect(identity).toHaveAttribute("readonly");
 
@@ -1218,7 +1219,9 @@ describe("ManualAccountWorkspace", () => {
 		await waitFor(() =>
 			expect(reverseRequest).toHaveBeenCalledWith(
 				expect.objectContaining({
-					idempotency_key: expect.stringMatching(/^manual-reversal:/u),
+					idempotency_key: expect.stringMatching(
+						/^manual-reversal:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
+					),
 					note: "撤销错误更正",
 					reverses_event_id: "event-001",
 				}),

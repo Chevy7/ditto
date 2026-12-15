@@ -280,7 +280,7 @@ export function ScreenerV2Page({
 
 	const draftMutation = useMutation({
 		mutationFn: () => {
-			const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+			const suffix = `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
 			return convertScreenerToStrategyDraft({
 				spec: currentSpec,
 				strategy_id: `strat-${currentSpec.screener_id}-${suffix}`,

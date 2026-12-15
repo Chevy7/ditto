@@ -1,8 +1,8 @@
 name: Loop notify
-# #538/#500 事件驱动通知：评审落单与 CI/深度层完成事件以机器可读 JSON
-# 呈现在 run 摘要与日志里；配置 DITTO_AGENT_PAT secret 后，额外发
-# repository_dispatch（ditto-loop-event）——PAT 触发可被 agent 侧自动化
-# 消费，绕开 GITHUB_TOKEN 事件的防递归限制。宿主会话轮询仍是本地兜底。
+# 可选低权事件通知（ADR 0023）：评审落单与 CI/深度层完成事件以机器可读 JSON
+# 呈现在 run 摘要与日志里；若配置可选 DITTO_AGENT_PAT（仅需最小 contents: write
+# 用于 repository_dispatch），额外发送 ditto-loop-event。本工作流从不阻断任何 CI、
+# 合并或发布门禁，未配置 PAT 时静默降级为仅摘要输出。
 'on':
   pull_request_review:
     types:
@@ -61,7 +61,7 @@ jobs:
           DITTO_AGENT_PAT: ${{ secrets.DITTO_AGENT_PAT }}
         if: ${{ env.DITTO_AGENT_PAT != '' }}
         run: |
-          curl -sS --fail-with-body -X POST \
+          curl -sS --connect-timeout 10 --max-time 20 --fail-with-body -X POST \
             -H "Authorization: Bearer $DITTO_AGENT_PAT" \
             -H "Accept: application/vnd.github+json" \
             -d "{\"event_type\":\"ditto-loop-event\",\"client_payload\":$(cat /tmp/loop-event.json)}" \

@@ -34,7 +34,7 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 
 ## 工作与授权
 
-远端 CI 已按 #538 重构为双层门禁（快速门阻断 + 深度层异步 + merge freeze）并恢复运行；结构与恢复记录见 [Actions 治理](.github/workflows/README.md)。整改期（2026-10-03 起）的临时交付策略已由 #538 重构取代。
+远端 CI 已按 [ADR 0023](docs/adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) 升级为“PR 并行等待快速门（`CI gate`）与适用深度门（`Deep CI gate`）+ GitHub 服务端 `ditto-main` Ruleset 硬门禁”，原全局 `DEEP_LAYER_MERGE_FREEZE` 已正式退役；结构与治理说明见 [Actions 治理](.github/workflows/README.md)。
 
 局部可逆编辑、读取和非破坏性验证直接执行。通用规划、调试、审查由宿主和模型按任务选择；普通工作不要求固定角色、评分、重复确认或隐式 commit/tag。
 

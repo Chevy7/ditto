@@ -4,7 +4,7 @@
 
 | Database | Default path under `DITTO_STATE_ROOT` | Role & recovery class |
 | --- | --- | --- |
-| `ditto.sqlite` | `ditto.sqlite` | Data Lake v2 control plane (`trading_calendar`, `dataset_watermarks`, `ingestion_runs`, `dq_anomalies`, `lake_generations`); mostly rebuildable from Parquet/upstream, optional backup |
+| `ditto.sqlite` | `state/ditto.sqlite` | Data Lake v2 control plane (`trading_calendar`, `dataset_watermarks`, `ingestion_runs`, `dq_anomalies`, `lake_generations`); mostly rebuildable from Parquet/upstream, optional backup |
 | `metadata.sqlite` | `metadata/metadata.sqlite` | Strategy specs, backtest runs, factor evaluations, risk persistence; large, excluded from daily auto-backup unless explicitly enabled |
 | `trading.sqlite` | `trading/trading.sqlite` | Immutable `Manual` + `Paper` event-sourced ledger (`account_events`, `paper_sessions`, audit); **irreplaceable — default daily `--profile core` hot backup** |
 

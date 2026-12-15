@@ -4,12 +4,11 @@
 架构、契约与测试。小任务直接实现并按风险验证；复杂任务只补齐影响结果的规格、依赖
 与决定，复用 Issue 中已确认的测试边界和授权。GitHub 操作见[任务记录约定](../agents/issue-tracker.md)。
 
-## 整改期间的临时交付策略（2026-10-03，已由 #538 重构收束）
+## 整改期间的临时交付策略（2026-10-03，已由 #538 及 ADR 0023 收束）
 
 维护者明确要求：先暂停整个仓库远端 CI，完成本次整改和功能开发，之后统一重构 CI。
-该重构已按 #538（`cosmos-arc/ditto#538`） 落地：远端 Actions
-恢复为双层门禁（快速门阻断合并 + 深度层异步 + merge freeze 兜底），required check
-仍为唯一稳定名 `CI gate`，结构与恢复记录见
+该重构已先按 #538（`cosmos-arc/ditto#538`）恢复双层门禁，并于 2026-12-15 按
+[ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) 正式退役全局 merge freeze、升级为“PR 并行等待 `CI gate` 与适用 `Deep CI gate` + GitHub 服务端 `ditto-main` Ruleset 硬门禁”，结构与治理记录见
 [Actions 治理](../../.github/workflows/README.md)。
 
 整改期间的有效约定（已随恢复失效，留档）：

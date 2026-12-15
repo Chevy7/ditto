@@ -1,4 +1,4 @@
-"""Fail-closed proof that required suites executed and passed exactly once in shards."""
+"""Fail-closed proof that required suites executed and passed exactly once."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -23,6 +24,18 @@ _DUMP_ARGS = _DUMP_ARGS_S.split()
 
 class EvidenceError(ValueError):
     """Required-suite evidence is missing, duplicated, skipped, or inconsistent."""
+
+
+@dataclass(frozen=True)
+class JUnitReport:
+    """Validated summary and per-testcase outcome map of a single JUnit XML report."""
+
+    tests: int
+    passed: int
+    skipped: int
+    failures: int
+    errors: int
+    outcomes: dict[tuple[str, str], list[str]]
 
 
 def load_marker_dump(path: Path) -> dict[str, list[str]]:
@@ -42,15 +55,17 @@ def load_marker_dump(path: Path) -> dict[str, list[str]]:
     return dump
 
 
-def collect_marker_dump(dump_path: Path) -> dict[str, list[str]]:
-    """Collect the unfiltered marker dump for this working tree."""
+def collect_marker_dump(
+    dump_path: Path, *, target_paths: Sequence[str] = ()
+) -> dict[str, list[str]]:
+    """Collect the unfiltered marker dump (or scoped target paths) for this tree."""
     env = {
         **os.environ,
         "PYTHONPATH": str(_REPO_ROOT),
         "MARKER_DUMP": str(dump_path),
         "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
     }
-    cmd = [sys.executable, *_DUMP_ARGS]
+    cmd = [sys.executable, *_DUMP_ARGS, *target_paths]
     proc = subprocess.run(  # noqa: S603 - fixed pytest invocation
         cmd,
         cwd=_REPO_ROOT,
@@ -105,6 +120,142 @@ def _jkey(nodeid: str) -> tuple[str, str]:
     return ".".join(names[:-1]), names[-1]
 
 
+def file_path_to_junit_prefix(path: str) -> str:
+    """Convert a repo-relative Python test file path to its JUnit classname prefix."""
+    return path.removesuffix(".py").replace("/", ".")
+
+
+def _parse_int_attr(suite: ET.Element, key: str, *, required: bool = False) -> int:
+    raw = suite.get(key)
+    if raw is None:
+        if required:
+            raise EvidenceError(f"junit testsuite missing required attribute {key!r}")
+        return 0
+    try:
+        value = int(raw)
+    except ValueError as err:
+        raise EvidenceError(f"junit testsuite invalid {key}={raw!r}") from err
+    if value < 0:
+        raise EvidenceError(f"junit testsuite negative {key}={value}")
+    return value
+
+
+def _matches_prefix(classname: str, prefix: str) -> bool:
+    return classname == prefix or classname.startswith(prefix + ".")
+
+
+def _load_junit_headers(
+    path: Path, prefix: str, expected_tests: int | None
+) -> tuple[ET.Element, int, int]:
+    try:
+        raw_text = path.read_text("utf-8")
+    except OSError as err:
+        raise EvidenceError(f"{prefix}junit report unreadable ({path}): {err}") from err
+    try:
+        root = ET.fromstring(raw_text)  # noqa: S314 - internal test junit artifact
+    except ET.ParseError as err:
+        raise EvidenceError(f"{prefix}junit report malformed ({path}): {err}") from err
+
+    suites = list(root.iter("testsuite"))
+    if not suites:
+        raise EvidenceError(f"{prefix}junit report contains no <testsuite> ({path})")
+
+    tot = sum(_parse_int_attr(s, "tests", required=True) for s in suites)
+    errs = sum(_parse_int_attr(s, "errors") for s in suites)
+    fails = sum(_parse_int_attr(s, "failures") for s in suites)
+    hskip = sum(_parse_int_attr(s, "skipped") for s in suites)
+
+    if expected_tests is not None and tot != expected_tests:
+        msg = f"{prefix}junit invalid ({tot}/{expected_tests}, e={errs}, f={fails})"
+        raise EvidenceError(msg)
+    if errs or fails:
+        msg = f"{prefix}junit invalid (tests={tot}, e={errs}, f={fails})"
+        raise EvidenceError(msg)
+    if tot == 0:
+        raise EvidenceError(f"{prefix}empty junit report (tests=0)")
+    return root, tot, hskip
+
+
+def _collect_junit_cases(
+    root: ET.Element, disallow_skipped_class_prefixes: Sequence[str]
+) -> tuple[dict[tuple[str, str], list[str]], dict[str, int], list[str]]:
+    outcomes: dict[tuple[str, str], list[str]] = {}
+    counts = {"total": 0, "passed": 0, "skipped": 0, "failure": 0, "error": 0}
+    mandatory_skipped: list[str] = []
+    tags = ("error", "failure", "skipped")
+    for case in root.iter("testcase"):
+        counts["total"] += 1
+        status = next((t for t in tags if case.find(t) is not None), "passed")
+        counts[status] += 1
+        classname = case.get("classname", "")
+        name = case.get("name", "")
+        outcomes.setdefault((classname, name), []).append(status)
+        if status == "skipped" and any(
+            _matches_prefix(classname, pfx) for pfx in disallow_skipped_class_prefixes
+        ):
+            mandatory_skipped.append(f"{classname}::{name}")
+    return outcomes, counts, mandatory_skipped
+
+
+def verify_junit_report(
+    path: Path,
+    *,
+    label: str = "",
+    expected_tests: int | None = None,
+    allow_skips: bool = True,
+    disallow_skipped_class_prefixes: Sequence[str] = (),
+    disallow_duplicate_cases: bool = False,
+    require_non_empty_passed: bool = True,
+) -> JUnitReport:
+    """Strictly validate a single JUnit XML report, failing closed on empty/skip/dup."""
+    prefix = f"{label}: " if label else ""
+    root, tot, hskip = _load_junit_headers(path, prefix, expected_tests)
+    outcomes, counts, mandatory_skipped = _collect_junit_cases(
+        root, disallow_skipped_class_prefixes
+    )
+    actual_cases, actual_passed = counts["total"], counts["passed"]
+    actual_skipped = counts["skipped"]
+    actual_failed, actual_errored = counts["failure"], counts["error"]
+
+    if actual_cases != tot:
+        raise EvidenceError(
+            f"{prefix}junit header tests ({tot}) != testcase count ({actual_cases})"
+        )
+    if actual_failed or actual_errored:
+        raise EvidenceError(
+            f"{prefix}junit has failed/errored cases "
+            f"(f={actual_failed}, e={actual_errored})"
+        )
+    if hskip != actual_skipped:
+        raise EvidenceError(
+            f"{prefix}skipped header ({hskip}) != cases ({actual_skipped})"
+        )
+    if not allow_skips and actual_skipped > 0:
+        raise EvidenceError(
+            f"{prefix}required suite has {actual_skipped} skipped test(s)"
+        )
+    if mandatory_skipped:
+        joined = ", ".join(mandatory_skipped[:10])
+        raise EvidenceError(f"{prefix}mandatory test(s) skipped in junit: {joined}")
+    if require_non_empty_passed and actual_passed == 0:
+        raise EvidenceError(f"{prefix}junit report has passed == 0 (all skipped)")
+    if disallow_duplicate_cases:
+        dups = [f"{k[0]}::{k[1]}" for k, sts in outcomes.items() if len(sts) > 1]
+        if dups:
+            joined_dups = ", ".join(dups[:10])
+            raise EvidenceError(
+                f"{prefix}duplicate testcase(s) in junit: {joined_dups}"
+            )
+    return JUnitReport(
+        tests=actual_cases,
+        passed=actual_passed,
+        skipped=actual_skipped,
+        failures=actual_failed,
+        errors=actual_errored,
+        outcomes=outcomes,
+    )
+
+
 def _verify_junit(junit_pat: str, nodes_pat: str) -> dict[tuple[str, str], list[str]]:
     junits, nodes = _glob(junit_pat), _glob(nodes_pat)
     if not junits:
@@ -116,24 +267,15 @@ def _verify_junit(junit_pat: str, nodes_pat: str) -> dict[tuple[str, str], list[
         if (jp := jmap.get(lane)) is None:
             raise EvidenceError(f"lane {lane} has selection but no junit report")
         exp = sum(1 for ln in np.read_text("utf-8").splitlines() if ln)
-        root = ET.parse(jp).getroot()  # noqa: S314 - internal CI junit artifact
-        suites = list(root.iter("testsuite"))
-        ks = ("tests", "errors", "failures", "skipped")
-        tot, errs, fails, hskip = (sum(int(s.get(k, 0)) for s in suites) for k in ks)
-        if errs or fails or tot != exp:
-            msg = f"lane {lane} junit invalid ({tot}/{exp}, e={errs}, f={fails})"
-            raise EvidenceError(msg)
-        askip = 0
-        for c in root.iter("testcase"):
-            tags = ("error", "failure", "skipped")
-            st = next((t for t in tags if c.find(t) is not None), "passed")
-            askip += st == "skipped"
-            k = (c.get("classname", ""), c.get("name", ""))
-            outcomes.setdefault(k, []).append(st)
-        if hskip != askip:
-            raise EvidenceError(
-                f"lane {lane} skipped header ({hskip}) != cases ({askip})"
-            )
+        report = verify_junit_report(
+            jp,
+            label=f"lane {lane}",
+            expected_tests=exp,
+            allow_skips=True,
+            require_non_empty_passed=False,
+        )
+        for key, statuses in report.outcomes.items():
+            outcomes.setdefault(key, []).extend(statuses)
     return outcomes
 
 
@@ -147,10 +289,33 @@ def _check_buckets(buckets: dict[str, list[str]]) -> None:
         raise EvidenceError(msg)
 
 
+def _check_required_outcomes(
+    required: list[str], outcomes: dict[tuple[str, str], list[str]]
+) -> None:
+    miss = [n for n in required if not outcomes.get(_jkey(n))]
+    dups = [n for n in required if len(outcomes.get(_jkey(n)) or ()) > 1]
+    skip = [n for n in required if "skipped" in (outcomes.get(_jkey(n)) or ())]
+    fail = [
+        n
+        for n in required
+        if (o := outcomes.get(_jkey(n)))
+        and "skipped" not in o
+        and any(s != "passed" for s in o)
+    ]
+    _check_buckets(
+        {
+            "missing from junit evidence": miss,
+            "required test(s) duplicated in junit": dups,
+            "required test(s) skipped in junit": skip,
+            "required test(s) failed/errored in junit": fail,
+        }
+    )
+
+
 def run_checks(
     required: list[str], *, nodes_glob: str, junit_glob: str
 ) -> dict[str, object]:
-    """Prove every required nodeid ran and passed exactly once."""
+    """Prove every required nodeid ran and passed exactly once across shards."""
     if not (node_paths := _glob(nodes_glob)):
         raise EvidenceError(f"no selection artifacts match {nodes_glob}")
     sel = Counter(
@@ -163,26 +328,29 @@ def run_checks(
             "duplicated across shard selection": [n for n in required if sel[n] > 1],
         }
     )
-    miss = [n for n in required if not out.get(_jkey(n))]
-    skip = [n for n in required if "skipped" in (out.get(_jkey(n)) or ())]
-    fail = [
-        n
-        for n in required
-        if (o := out.get(_jkey(n)))
-        and "skipped" not in o
-        and any(s != "passed" for s in o)
-    ]
-    _check_buckets(
-        {
-            "missing from junit evidence": miss,
-            "required test(s) skipped in junit": skip,
-            "required test(s) failed/errored in junit": fail,
-        }
-    )
+    _check_required_outcomes(required, out)
     return {
         "required": len(required),
         "selection": "exactly-once",
         "junit": "lanes-consistent",
+    }
+
+
+def run_junit_file_checks(
+    required: list[str], *, junit_file: Path
+) -> dict[str, object]:
+    """Prove every required nodeid ran and passed exactly once in a standalone JUnit."""
+    report = verify_junit_report(
+        junit_file,
+        label=junit_file.name,
+        allow_skips=False,
+        disallow_duplicate_cases=False,
+    )
+    _check_required_outcomes(required, report.outcomes)
+    return {
+        "required": len(required),
+        "selection": "standalone-junit",
+        "junit": "passed-zero-skips",
     }
 
 
@@ -191,13 +359,13 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     for f in ("--nodes-glob", "--junit-glob"):
         p.add_argument(f)
-    for f in ("--dump-to", "--markers"):
+    for f in ("--dump-to", "--markers", "--junit-file"):
         p.add_argument(f, type=Path)
     p.add_argument("--pit-marker", action="store_true")
     p.add_argument("--path", action="append", default=[])
     a = p.parse_args(argv)
     if a.dump_to:
-        if a.nodes_glob or a.junit_glob or a.markers:
+        if a.nodes_glob or a.junit_glob or a.junit_file or a.markers:
             p.error("--dump-to runs alone")
         a.dump_to.parent.mkdir(parents=True, exist_ok=True)
         n = len(collect_marker_dump(a.dump_to))
@@ -205,15 +373,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not (a.pit_marker or a.path):
         p.error("at least one selector (--pit-marker or --path) is required")
-    if not (a.nodes_glob and a.junit_glob):
-        p.error("--nodes-glob and --junit-glob are required for verification")
+    shard_mode = bool(a.nodes_glob or a.junit_glob)
+    file_mode = a.junit_file is not None
+    if shard_mode == file_mode or (shard_mode and not (a.nodes_glob and a.junit_glob)):
+        p.error("specify either (--nodes-glob and --junit-glob) or --junit-file")
     if a.markers is not None:
         dump = load_marker_dump(a.markers)
     else:
         with tempfile.TemporaryDirectory() as td:
-            dump = collect_marker_dump(Path(td) / "markers.json")
+            scoped = () if a.pit_marker else tuple(a.path)
+            dump = collect_marker_dump(Path(td) / "markers.json", target_paths=scoped)
     req = required_from_dump(dump, pit_marker=a.pit_marker, paths=a.path)
-    res = run_checks(req, nodes_glob=a.nodes_glob, junit_glob=a.junit_glob)
+    if file_mode:
+        res = run_junit_file_checks(req, junit_file=a.junit_file)
+    else:
+        res = run_checks(req, nodes_glob=a.nodes_glob, junit_glob=a.junit_glob)
     res["suites"] = [*(["pit"] if a.pit_marker else []), *a.path]
     sys.stdout.write(json.dumps(res, sort_keys=True) + "\n")
     return 0

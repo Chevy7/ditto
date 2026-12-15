@@ -38,7 +38,6 @@ jobs:
       - name: Verify release source provenance
         env:
           GH_TOKEN: ${{ github.token }}
-          FREEZE_TOKEN: ${{ secrets.DITTO_AGENT_PAT || github.token }}
         run: |
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
@@ -68,16 +67,6 @@ jobs:
 
           latest_deep_conclusion="$(latest_main_conclusion "deep-ci.yml" '["push","workflow_dispatch","schedule"]')"
           test "$latest_deep_conclusion" = "success"
-
-          freeze_status="$(curl -sS --connect-timeout 10 --max-time 20 -o /tmp/release-freeze.json -w '%{http_code}' \
-            -H "Authorization: Bearer $FREEZE_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/variables/DEEP_LAYER_MERGE_FREEZE")"
-          if [ "$freeze_status" != "404" ]; then
-            echo "Release fail-closed: DEEP_LAYER_MERGE_FREEZE check returned HTTP $freeze_status (expected 404)" >&2
-            cat /tmp/release-freeze.json >&2 || true
-            exit 1
-          fi
       - uses: ./.github/actions/setup-toolchain
         with:
           workspace: both

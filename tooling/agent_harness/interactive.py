@@ -44,21 +44,26 @@ def _deny(reason: str) -> dict[str, Any]:
 def _pre_tool_result(
     payload: dict[str, Any], root: Path, branch: str, *, now: datetime | None = None
 ) -> tuple[dict[str, Any], str]:
-    if payload.get("tool_name") == "Bash":
-        for tokens, directory in pm.shell_commands(payload, root):
-            gcmd = pm.git_command(tokens, directory)
-            cmd_dir = gcmd[2] if gcmd is not None else directory
-            cmd_branch = branch
-            if gcmd is not None and cmd_dir != root:
-                cmd_branch = pm.current_branch(cmd_dir)
-            if v := pm.segment_violation(tokens, cmd_branch):
-                return _deny(f"Bash cwd {cmd_dir}: {v}"), "bash-policy"
-    grouped = pm.group_targets(pm.extract_edited_paths(payload, root), root)
-    for target_root, paths in grouped.items():
-        if not (decision := authorize_paths(target_root, paths, now=now)).allowed:
-            msg = f"Target worktree {target_root}: {decision.reason}"
-            return _deny(msg), "integrator-lease"
-    return {}, str(payload.get("tool_name") or "unknown")
+    try:
+        if payload.get("tool_name") == "Bash":
+            for tokens, directory in pm.shell_commands(payload, root):
+                gcmd = pm.git_command(tokens, directory)
+                cmd_dir = gcmd[2] if gcmd is not None else directory
+                cmd_branch = branch
+                if gcmd is not None and cmd_dir != root:
+                    cmd_branch = pm.current_branch(cmd_dir)
+                if v := pm.segment_violation(tokens, cmd_branch):
+                    return _deny(f"Bash cwd {cmd_dir}: {v}"), "bash-policy"
+        grouped = pm.group_targets(pm.extract_edited_paths(payload, root), root)
+        for target_root, paths in grouped.items():
+            if not (decision := authorize_paths(target_root, paths, now=now)).allowed:
+                msg = f"Target worktree {target_root}: {decision.reason}"
+                return _deny(msg), "integrator-lease"
+        return {}, str(payload.get("tool_name") or "unknown")
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as err:
+        return _deny(
+            f"PreToolUse could not establish authorization: {err}"
+        ), "pre-tool-error"
 
 
 def pre_tool_decision(

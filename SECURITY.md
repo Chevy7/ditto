@@ -21,7 +21,13 @@ Development on this repository routinely happens through agent sessions
   full-access modes are not used on this repository. Dangerous commands and
   protected writes are denied by the shared PreToolUse hook, and the
   `main` branch merge gate is enforced server-side by the `ditto-main` ruleset
-  (see the [agent harness](docs/engineering/agent-harness.md)).
+  (`deletion`, `non_fast_forward`, `required_linear_history`, `pull_request`
+  with `required_approving_review_count: 0`, and `required_status_checks`
+  requiring GitHub Actions `CI gate` and `Deep CI gate` with
+  `strict_required_status_checks_policy: true`; `bypass_actors: []`, with
+  emergency override strictly via audited GitHub Ruleset edit and immediate
+  restoration; see [agent harness](docs/engineering/agent-harness.md) and
+  [Actions governance](.github/workflows/README.md)).
 - Authorization boundaries for dependency upgrades, schema migrations, CI and
   release configuration, production or real-data writes, and irreversible
   deletions live in [AGENTS.md](AGENTS.md) as the single source of truth.

@@ -22,8 +22,12 @@ from typing import Any, NamedTuple
 from tooling.agent_harness import impact_scope
 from tooling.agent_harness import policy as pm
 from tooling.agent_harness.lease import authorize_paths
+from tooling.quality.required_suite_evidence import (
+    EvidenceError,
+    file_path_to_junit_prefix,
+    verify_junit_report,
+)
 from tooling.quality.test_selection import FAST_LANE_EXPR
-from tooling.quality.test_shards import parse_junit
 
 MAX_FEEDBACK, _PYTEST_NO_TESTS, _WORKERS, _TAIL = 6_000, 5, 4, 16
 _PYTEST_FAIL_RE = re.compile(
@@ -44,6 +48,7 @@ _OPTIONAL_LANES = frozenset({"pit", "tooling"})
 _WEB_TEST = re.compile(r"\.(?:test\.tsx?|type-test\.ts)$")
 _PY_BASE = ["uv", "run", "--no-sync", "pytest", "-q", "-n", "0", "--no-cov", "-m"]
 _WEB_CHECKS = (
+    ("route-tree-freshness", "pnpm run routes:check", "apps/web"),
     ("web-env", "task web-environment-check", ""),
     ("web-lint", "task web-lint", ""),
     ("web-type", "pnpm exec tsc -b", "apps/web"),
@@ -76,6 +81,7 @@ class AffectedPlan(NamedTuple):
     notes: tuple[str, ...]
     selected: tuple[str, ...]
     total_tests: int = 0
+    pit_files: tuple[str, ...] = ()
 
 
 _Outcome = tuple[AffectedStep, int, str, float]
@@ -103,17 +109,6 @@ def sanitized_environment(root: Path | None = None) -> dict[str, str]:
 def _web_plan(root: Path, paths: Sequence[str]) -> AffectedPlan | None:
     if any(not p.startswith("apps/web/src/") for p in paths):
         return None
-    gen, rdir = root / "apps/web/src/routeTree.gen.ts", root / "apps/web/src/routes"
-    ts = gen.stat().st_mtime_ns if gen.is_file() else -1
-    if (
-        ts < 0
-        or not rdir.is_dir()
-        or any(e.stat().st_mtime_ns > ts for e in (rdir, *rdir.rglob("*")))
-    ):
-        msg = "apps/web/src/routeTree.gen.ts stale; run routes:generate"
-        cmd = ["python3", "-c", f"import sys; sys.exit({msg!r})"]
-        step = AffectedStep("route-tree-freshness", cmd)
-        return AffectedPlan("web", (step,), ("stale routeTree.gen.ts",), ())
     rel = [p.removeprefix("apps/web/") for p in paths]
     if any(p.startswith("src/routes/") for p in rel):
         return None
@@ -168,7 +163,9 @@ def _backend_plan(
     notes = [f"affected: {len(all_sel)} files ({np} pit, {nt} tooling)"]
     if sel.widened_trees:
         notes.append(f"widened: {', '.join(sel.widened_trees)}")
-    return AffectedPlan(level, tuple(steps), tuple(notes), all_sel, total_t)
+    return AffectedPlan(
+        level, tuple(steps), tuple(notes), all_sel, total_t, tuple(sel.pit_selected)
+    )
 
 
 def affected_plan(
@@ -193,7 +190,7 @@ def verification_commands(
         "none": [],
         "docs": [],
         "skills": [["task", "harness-validate"]],
-        "web": [["task", "check-web"]],
+        "web": [["task", "web-static-check"], ["task", "web-test"]],
     }
     if level in direct:
         return direct[level]
@@ -347,9 +344,47 @@ def _run_group(
     return out
 
 
+def _verify_lane_junits(
+    passed_lanes: set[str], junits: dict[str, Path], plan: AffectedPlan
+) -> list[str]:
+    """Strictly validate every passed test lane JUnit (unified with CI evidence)."""
+    mandatory_files = tuple(
+        dict.fromkeys(
+            (
+                *plan.pit_files,
+                *(
+                    p
+                    for p in plan.selected
+                    if p.startswith("apps/backend/tests/contract/")
+                ),
+            )
+        )
+    )
+    mandatory_prefixes = tuple(file_path_to_junit_prefix(p) for p in mandatory_files)
+    errors: list[str] = []
+    for lane in sorted(passed_lanes):
+        junit_path = junits.get(lane)
+        if junit_path is None:
+            errors.append(f"{lane}: missing junit artifact")
+            continue
+        try:
+            verify_junit_report(
+                junit_path,
+                label=lane,
+                allow_skips=(lane != "pit"),
+                disallow_skipped_class_prefixes=(
+                    mandatory_prefixes if lane == "fast" else ()
+                ),
+                disallow_duplicate_cases=True,
+            )
+        except EvidenceError as err:
+            errors.append(str(err))
+    return errors
+
+
 def _needs_escalation(
-    outcomes: list[_Outcome], junits: dict[str, Path], root: Path
-) -> tuple[bool, list[_Outcome]]:
+    outcomes: list[_Outcome], junits: dict[str, Path], plan: AffectedPlan
+) -> tuple[bool, list[_Outcome], list[str]]:
     no_t = _PYTEST_NO_TESTS
     failed = [
         o
@@ -357,14 +392,24 @@ def _needs_escalation(
         if o[1] and not (o[0].lane in _OPTIONAL_LANES and o[1] == no_t)
     ]
     if failed:
-        return all(o[0].lane == "fast" and o[1] == no_t for o in failed), failed
+        return all(o[0].lane == "fast" and o[1] == no_t for o in failed), failed, []
     passed = {o[0].lane for o in outcomes if o[0].lane in _EVIDENCE_LANES and o[1] == 0}
-    if chk := [p for lane, p in junits.items() if lane in passed]:
-        try:
-            parse_junit(chk, root)
-        except (SystemExit, OSError, SyntaxError, ValueError):
-            return True, []
-    return False, []
+    if passed and (evidence_errors := _verify_lane_junits(passed, junits, plan)):
+        return False, [], evidence_errors
+    return False, [], []
+
+
+def _record_evidence_failure(
+    evidence_errors: Sequence[str],
+    log_to: Any,
+    failures_out: list[dict[str, Any]] | None,
+) -> None:
+    ev_step = AffectedStep("junit-evidence", ["task", "check"])
+    summary = summarize_failure(ev_step, 1, "\n".join(evidence_errors))
+    summary["root_cause"] = evidence_errors[0][:240]
+    print(format_failure_summary(summary), file=log_to, flush=True)
+    if failures_out is not None:
+        failures_out.append(summary)
 
 
 def run_affected(
@@ -385,7 +430,10 @@ def run_affected(
             for has_lane in (False, True):
                 if grp := [s for s in plan.steps if bool(s.lane) is has_lane]:
                     outcomes.extend(_run_group(pool, root, grp, env, junits, log_to))
-        escalate, failed = _needs_escalation(outcomes, junits, root)
+        escalate, failed, evidence_errors = _needs_escalation(outcomes, junits, plan)
+        if evidence_errors:
+            _record_evidence_failure(evidence_errors, log_to, failures_out)
+            return 1
         if failed and not escalate:
             if failures_out is not None:
                 failures_out.extend(summarize_failure(o[0], o[1], o[2]) for o in failed)

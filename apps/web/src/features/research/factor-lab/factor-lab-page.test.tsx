@@ -207,6 +207,8 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 	});
 
 	it("inserts fields from collapsible dictionary, runs preset evaluation, links horizon decay, and uses isolated statistics palette", async () => {
+		const mathRandomSpy = vi.spyOn(Math, "random");
+		const uuidSpy = vi.spyOn(globalThis.crypto, "randomUUID").mockReturnValue("11111111-2222-4333-8444-555555555555");
 		const evalSpy = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
 		const onOpenQuickChart = vi.fn();
 
@@ -225,6 +227,8 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 
 		await waitFor(() => expect(screen.getByTestId("factor-quadrant-diagnostics")).toBeInTheDocument());
 		expect(evalSpy).toHaveBeenCalledTimes(1);
+		expect(mathRandomSpy).not.toHaveBeenCalled();
+		expect(uuidSpy).toHaveBeenCalled();
 		expect(screen.getByTestId("factor-monthly-ic-heatmap")).toHaveAttribute("data-palette", "statistics-diverging");
 		expect(screen.getByTestId("factor-regime-ic-heatmap")).toHaveAttribute("data-palette", "statistics-diverging");
 		expect(document.body.textContent).not.toContain("红正绿负");

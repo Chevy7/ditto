@@ -268,6 +268,10 @@ def test_hooks_enforce_lease_for_structured_bash_env_chdir_and_stop_gate(
     for ro in (
         "task check-contract",
         "node apps/web/scripts/export-tokens.ts --help",
+        "node apps/web/scripts/export-tokens.ts --check",
+        "node apps/web/scripts/generate-route-tree.mjs --check",
+        "pnpm run routes:check",
+        "pnpm run type:check",
         "pnpm install --frozen-lockfile",
     ):
         assert _bash(ro) == {}, ro

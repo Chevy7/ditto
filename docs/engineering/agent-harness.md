@@ -31,7 +31,7 @@ tooling/ci/                  双层 CI 选择器（ci.py）与主干证据（mai
 
 API 兼容规则见 [OpenAPI 文档](../../contracts/openapi/README.md)，架构和测试规则由根 AGENTS 路由；
 产品、设计和页面合同由 [Web AGENTS](../../apps/web/AGENTS.md) 按任务路由。
-Web 工具位于 `apps/web/scripts/{page-contract,prototype}`，与 Node 24 / pnpm 依赖一起运行。
+Web 校验与生成辅助脚本位于 `apps/web/scripts/`（如 `generate-route-tree.mjs`、`related-unit-tests.mjs`、`audit-route-coverage.mjs`、`export-tokens.ts`），与 Node 24 / pnpm 10 依赖一起运行。
 
 编辑 `.agents/skills`、`AGENTS.md` 或策略路径后运行：
 
@@ -40,7 +40,7 @@ task harness-check
 ```
 
 Codex、ZCode 与 Antigravity/Gemini 均直接读取 `.agents/skills`，不存在镜像或同步步骤。
-validator 同时执行 [Agent Skills 开放规范](https://agentskills.io/specification)的硬性形状检查（name 为小写字母数字单词以单连字符连接 ≤64 字符、description ≤1024 字符、SKILL.md < 500 行），并自动核查 `AGENTS.md`、`.agents/skills/**/*.md` 的仓内链接/章节锚点以及 `policy.py` 高风险路径列表全部存活。
+validator 同时执行 [Agent Skills 开放规范](https://agentskills.io/specification)的硬性形状检查（name 为小写字母数字单词以单连字符连接 ≤64 字符、description ≤1024 字符、SKILL.md < 500 行），并自动核查 `AGENTS.md`、`**/AGENTS.md`、`CONTEXT.md`、`docs/engineering/{agent-harness,toolchain,testing}.md`、`.agents/skills/**/*.md` 的仓内链接/章节锚点以及 `policy.py` 高风险路径列表全部存活。
 
 ## Hook 矩阵
 
@@ -50,7 +50,7 @@ validator 同时执行 [Agent Skills 开放规范](https://agentskills.io/specif
 | PostToolUse | Edit/Write/apply_patch | 对能精确解析出的 Python 文件限时运行 Ruff format，对 `apps/web/` 下 Biome 管控文件（跳过生成目录）限时运行 Biome format；不安装环境、不执行 lint fix |
 | Stop | 全部 | 快速提示工作区仍有改动；不执行测试、查询工具版本或宣称验证通过 |
 
-**通用跨宿主底线策略**：对于不原生加载 `.codex/hooks.json` 或 `.zcode/config.json` 的宿主（例如 Antigravity/Gemini 或 CLI Agent），共享底线依赖：① 宿主自动加载根/包级 `AGENTS.md` 与 `.agents/skills/`；② 显式调用 `task check-changed` / `task verify-push`（支持 `--format json` 输出结构化紧凑失败摘要：精确失败测试 nodeid 或静态门 `file:line`、首条根因异常与最小定向复现命令）；③ Git `pre-commit` / `pre-push` 与远端分支保护 `CI gate` 兜底。`interactive.py`（`--host codex|zcode|generic`）与 `runner.py` 同步写入纯本地脱敏遥测 `.cache/ditto-agent-harness/telemetry.jsonl`（自动截断上限，仅记时间戳、事件类型、宿主/命中规则、选测比例与耗时，零敏感信息与零外传）。
+**通用跨宿主底线策略**：对于不原生加载 `.codex/hooks.json` 或 `.zcode/config.json` 的宿主（例如 Antigravity/Gemini 或 CLI Agent），共享底线依赖：① 宿主自动加载根/包级 `AGENTS.md` 与 `.agents/skills/`；② 显式调用 `task check-changed` / `task verify-push`（支持 `--format json` 输出结构化紧凑失败摘要：精确失败测试 nodeid 或静态门 `file:line`、首条根因异常与最小定向复现命令）；③ Git `pre-commit` / `pre-push` 与远端分支保护 `CI gate` + `Deep CI gate` 兜底。`interactive.py`（`--host codex|zcode|generic`）与 `runner.py` 同步写入纯本地脱敏遥测 `.cache/ditto-agent-harness/telemetry.jsonl`（自动截断上限，仅记时间戳、事件类型、宿主/命中规则、选测比例与耗时，零敏感信息与零外传）。
 
 同步 hooks 的职责是快速反馈，不是每次回复后的 CI。两个宿主的预算一致：
 PreToolUse 10 秒；PostToolUse 10 秒（格式化内部 5 秒，超时清理本次进程组）；
@@ -74,15 +74,14 @@ task check-changed
 
 - 无 staged、unstaged、rename/delete、mode change 或未 ignore 的 untracked：直接通过。
 - 普通文档：无强制本地验证；链接由 security workflow 每周 lychee 作业兜底。
-- 仅项目 skill 文本或 metadata：运行 `harness-validate` 检查结构；执行文件、模式变化和混合生产变更保留完整检查。
+- 仅项目 skill 文本/metadata 或根/包级 `AGENTS.md`（`**/AGENTS.md`）：运行 `harness-validate` 检查结构与仓内链接/锚点；执行文件、模式变化和混合生产变更保留完整检查。
 - Harness（含与后端混合）：完整阶梯，即包含 `harness-check` 的根 `check`。
 - 仅测试：改动的测试、导入它的测试与整棵所属测试树（改的是 `conftest.py` 时），整仓
   Ruff format-check/lint，以及这些测试文件的类型检查。
-- Web `design/specs` 是机器消费来源，触发 `check-web`（含 WCAG 对比度与令牌导出校验）；普通 `docs` 阅读说明保留轻量路径。
-- Web `apps/web/src` 改动：环境检查、lint、类型、产品/令牌/架构审计，以及按 dependency-cruiser
-  依赖图选出的单测（`vitest run <文件>`，在静态检查结束后执行；`vitest related` 在本项目配置下找不到任何测试）；
-  触及 `vitest.config.ts` 的全局 `setupFiles`、`apps/web/src/routes/`、缺少 `routeTree.gen.ts`、
-  文件不在依赖图里或巡航失败时运行完整 `check-web`。
+- Web `design/specs` 是机器消费来源，触发只读 `web-static-check` + `web-test`（含 WCAG 对比度与令牌导出校验）；普通 `docs` 阅读说明保留轻量路径。
+- Web `apps/web/src` 改动：只读 `routes:check`（确定性内容比对，零磁盘写入）、环境检查、lint、类型、产品/令牌/架构审计，以及按 dependency-cruiser
+  依赖图选出的单测（`vitest run <文件>`，在静态检查结束后执行）；
+  触及 `apps/web/src/routes/`、文件不在依赖图里或巡航失败时回退至只读 `task web-static-check`（内含 `web-type-check` → `routes:check && tsc -b`，绝不暗改 `routeTree.gen.ts`）+ `task web-test`。
 - 后端生产代码与测试：按**模块级导入闭包**选测试（`tooling/agent_harness/impact_scope.py`，基于原生 Rust `tach.extension.DependentMap`）——
   改动模块的全部（传递）导入方（含测试树内经 `conftest.py` `sys.path` 导入的辅助模块）、
   改动过的测试、`conftest.py` 变动下的整棵子树，以及测试的各级 `conftest.py`（含仓库根
@@ -93,13 +92,7 @@ task check-changed
   带 `pit` 标记的选中文件另跑快车道之外的 PIT 用例（`-n0`）；`tooling/` 下的选中测试不在
   pytest 默认收集范围内，另走一条串行、不限时的工具链车道（用例范围等于快车道加 PIT 两条车道
   会选的集合，一个用例都没选中时是合法结果）。静态检查：整仓 lint/format、
-  全量类型检查（`task type-all`，Astral `ty` 单次全仓 ~1.7s，不再按文件分片）与架构味道及包卫生检查（`arch-smells` + `package-hygiene`），生产模块的
-  import 语句或 `# tach-ignore` 指令有变化时加 `tach-check`。静态检查与 PIT、工具链两条不限时车道同时开始，快车道与
-  Web 相关单测在静态检查
-  结束后开始（避免争用触发超时硬顶与 `routeTree.gen.ts` 竞态），与仍在跑的不限时车道并存；结尾汇总各步
-  耗时。执行完整性：选中的测试路径一个用例都没执行时点名报告（慢、串行与端到端用例留给
-  CI）；junit 证据读不到，或快车道一个用例都没选中时，升级 `task check`（PIT 车道合法退出码 5
-  不屏蔽快车道的完整性核验）。
+  全量类型检查（`task type-all`，Astral `ty` 单次全仓 ~1.7s）与 `task arch-check`（仅测文件改动跳过 `arch-check`）。先并发完成静态检查阶段，再并发执行测试车道（快车道、PIT 与工具链车道）；结尾汇总各步耗时。执行完整性与统一 JUnit 证据证明：所有通过的测试车道均调用与远端 CI 共用的 `tooling.quality.required_suite_evidence.verify_junit_report`，严格拒绝空测试报告、必测项（PIT 与契约）被跳过以及重复必测掩盖缺项；快车道一个用例都没选中（退出码 5）时升级 `task check`（PIT/tooling 车道退出码 5 不屏蔽快车道核验）。
 - 读不到目标的动态导入或另起进程的代码：测试侧每次常选；生产侧被改动触及时 fail closed。
   工作区任意 Python 文件不可读或不可解析时同样 fail closed。
   根 toolchain、`tooling/`（含 harness）、`config/`、`scripts/`、包清单或未知路径：fail closed 到完整阶梯。
@@ -126,7 +119,7 @@ enabled/trust 状态；不要使用 bypass 参数代替审阅。官方事件语�
 以下路径只能由当前 integrator worktree 写入：
 
 - `contracts/**` 与 `apps/web/src/api/generated/**`；
-- 根 `pnpm-lock.yaml`、`pnpm-workspace.yaml`、`uv.lock`；
+- 根 `pnpm-lock.yaml`、`uv.lock`；
 - 非 `docs/**` 的 migration 目录或 `migration_*` 源文件；
 - `.redocly.yaml`、`tooling/contracts/**`、Web OpenAPI/routeTree/design-token 生成器脚本及其受管输出（`apps/web/src/routeTree.gen.ts`、`apps/web/dist/tokens/**`）。
 
@@ -154,18 +147,12 @@ task integrator-lease -- release
 
 adversarial case registry(`evals/v1/cases.json`)与 grader 已于 2026-09-13 退役:
 其路径→策略维度由 `tests/test_hook.py` 的 `classify_diff` 断言覆盖(含 cross-stack
-fail-closed、契约、PIT、unknown),行为维度(live 证据、指令层级)不再单独执行。
-真实 agent 效果以实际任务结果和工具日志判断。
+fail-closed、契约、PIT、unknown)，全部 11 处 PreToolUse 命令/跨工作树防绕过与误杀回归由独立的 `tests/test_hook_regressions.py` 守护。
+真实 agent 效果以实际任务结果、`scripts/evals/` 轨迹评测与工具日志判断。
 
 ## 分支保护
 
-main 由仓库 ruleset `ditto-main` 保护：要求 PR（审批数为 0，但未归因变更需额外批准）、
-required check `CI gate`（strict）、阻断 force push 与删除并要求线性历史；bypass 名单
-为空——「限制 direct push」由 require PR 加空 bypass 隐含覆盖。「不在 main 直接
-commit/push、不 force push」由该 ruleset 在服务端强制，本地 pre-commit 与共享
-PreToolUse hook 只是第一道反馈。仓库级 rulesets API 没有 description 字段，留痕与
-预期变更要求以本节为事实源：修改 ruleset 的审批数、bypass 或规则集合，属于需要
-显式授权的 CI 权限类变更，并在 ruleset history 端点留有审计记录。
+`main` 由 GitHub 服务端 ruleset `ditto-main` 强制保护（[ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md)）：要求通过 PR 合入（单人维护 `required_approving_review_count: 0`、`dismiss_stale_reviews_on_push: false`）、必需状态检查 `CI gate` 与 `Deep CI gate`（`strict_required_status_checks_policy: true`，`integration_id: 15368` 钉死 GitHub Actions）、阻断 force push（`non_fast_forward`）与删除（`deletion`）并要求线性历史（`required_linear_history`）；`bypass_actors: []`（零常驻豁免）——「限制 direct push」由 require PR 加空 bypass 隐含覆盖。紧急故障时仅允许仓库管理员临时编辑 `ditto-main` ruleset（所有修改自动记入 GitHub Ruleset History 不可篡改审计日志）并在恢复后立即还原。「不在 main 直接 commit/push、不 force push」由该 ruleset 在服务端强制，本地 pre-commit 与共享 PreToolUse hook 只是第一道反馈。仓库级 rulesets API 没有 description 字段，留痕与预期变更要求以本节及 [Actions 治理](../../.github/workflows/README.md) 为事实源。
 
 对 live rulesets API 形状的机器断言（`branch_protection.py`）已随 2026-09 harness
 分层退役（#156）：GitHub 服务端强制已是唯一权威，CI 断言只增加 live API 脆性；
@@ -175,11 +162,11 @@ ruleset 的预期形状以上段文字为准。
 
 普通提交只检查 staged 文件，Ruff 不展开到全库；部分暂存由 pre-commit 的 stash
 机制保护。重检查由显式 `check-changed` 和 CI 承担。
-普通 Markdown/RST（包含近端 AGENTS）走文档范围；可执行文件、符号链接、模式变化、
+普通 Markdown/RST 走文档范围；根与包级 `AGENTS.md`（`**/AGENTS.md`）归入 `skills` 范围并在本地与 CI 执行 `task harness-validate`（含仓内链接与章节锚点保活）；可执行文件、符号链接、模式变化、
 schema、脚本和配置仍保守分类。页面设计源 `apps/web/DESIGN.md` 保留生成物检查。
 文档 freshness 审计已随 `web-manifest-check` 退役（2026-09-13 工程审计,#159）。
 
-PR 复用 changed-scope 选择检查；仅 skill 文本选择 `skill-validation`，使用固定工具链执行 `harness-validate`，汇总门要求成功。根配置、共享工具和未知范围选择完整检查。
+PR 复用 changed-scope 并行选择快速门（`CI gate`）与适用深度门（`Deep CI gate`）；仅 skill 文本或 `AGENTS.md` 选择 `skill-validation`（执行 `harness-validate`），`Deep CI gate` 快速放行，纯文档/纯技能主干 push 跳过 `macos-15`。根配置、共享工具和未知范围选择完整检查。
 主分支、merge queue 和定期 CI 执行全套类型、行为、边界、平台、安全与制品验证。
 每周 mutation 证据任务已退役（2026-09-14 工程审计,#169）；发布仍要求对应提交完整 CI 与发布制品身份验证；Web/API 兼容继续遵守
 [精确身份策略](../../contracts/openapi/README.md)。

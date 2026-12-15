@@ -62,7 +62,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "复权开盘价",
         "CNY",
         "equity_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -71,7 +71,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "复权最高价",
         "CNY",
         "equity_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -80,7 +80,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "复权最低价",
         "CNY",
         "equity_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -89,7 +89,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "复权收盘价",
         "CNY",
         "equity_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -98,7 +98,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "日均成交均价",
         "CNY",
         "equity_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -107,7 +107,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "成交量",
         "股",
         "equity_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -116,7 +116,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "成交额",
         "CNY",
         "equity_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -125,7 +125,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "20日日均成交额",
         "CNY",
         "equity_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -134,7 +134,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "滚动市盈率 PE-TTM",
         "倍",
         "equity_daily_basic",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -143,7 +143,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "市净率 PB",
         "倍",
         "equity_daily_basic",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -152,7 +152,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "滚动市销率 PS-TTM",
         "倍",
         "equity_daily_basic",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -161,7 +161,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "滚动股息率",
         "小数",
         "equity_daily_basic",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -170,7 +170,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "总市值",
         "CNY",
         "equity_daily_basic",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -179,7 +179,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "流通市值",
         "CNY",
         "equity_daily_basic",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -188,7 +188,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "对数流通市值",
         "log(CNY)",
         "equity_daily_basic",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -197,7 +197,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "自由流通换手率",
         "小数",
         "equity_daily_basic",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -206,7 +206,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "量比",
         "倍",
         "equity_daily_basic",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -215,7 +215,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "主力净流入额",
         "CNY",
         "equity_moneyflow",
-        "Wave 3 (20:15)",
+        "Wave 2 (20:15)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -224,7 +224,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "主力净流入占比",
         "小数",
         "equity_moneyflow",
-        "Wave 3 (20:15)",
+        "Wave 2 (20:15)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -233,7 +233,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "筹码胜率",
         "小数",
         "equity_cyq_perf",
-        "Wave 3 (20:15)",
+        "Wave 2 (20:15)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -242,7 +242,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "筹码中位成本",
         "CNY",
         "equity_cyq_perf",
-        "Wave 3 (20:15)",
+        "Wave 2 (20:15)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -251,7 +251,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "融资余额",
         "CNY",
         "smart_pledge_margin",
-        "Wave 1 (08:45)",
+        "Wave 4 (08:45)",
         "PRE_OPEN(D+1)",
     ),
     SchemaFieldDoc(
@@ -260,7 +260,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "质押比例",
         "小数",
         "smart_pledge_margin",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -269,7 +269,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "申万一级行业",
         "分类",
         "ref_industry_member",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "half-open [from,to)",
     ),
     SchemaFieldDoc(
@@ -278,7 +278,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "申万行业主力净流入",
         "CNY",
         "smart_industry_flow",
-        "Wave 3 (20:15)",
+        "Wave 2 (20:15)",
         "POST_CLOSE(D)",
     ),
     # fin.* — PIT quarterly & TTM fundamentals
@@ -288,7 +288,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "TTM 净资产收益率",
         "小数",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -297,7 +297,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "TTM 总资产收益率",
         "小数",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -306,7 +306,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "毛利率",
         "小数",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -315,7 +315,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "净利率",
         "小数",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -324,7 +324,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "资产负债率",
         "小数",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -333,7 +333,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "流动比率",
         "倍",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -342,7 +342,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "单季营收同比",
         "小数",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -351,7 +351,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "单季净利同比",
         "小数",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -360,7 +360,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "单季扣非净利同比",
         "小数",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -369,7 +369,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "单季 ROE 同比变化",
         "小数",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -378,7 +378,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "8季 ROE 稳定性",
         "比率",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -387,7 +387,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "TTM 自由现金流",
         "CNY",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -396,7 +396,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "TTM 经营现金流",
         "CNY",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -405,7 +405,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "TTM 每股收益",
         "CNY",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     SchemaFieldDoc(
@@ -414,7 +414,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "每股净资产",
         "CNY",
         "equity_financial_ttm",
-        "Wave 4 (22:15)",
+        "Wave 3 (22:15)",
         "POST_CLOSE(f_ann_date)",
     ),
     # etf.* — ETF daily price, NAV, premium, share flows
@@ -424,7 +424,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "ETF 复权开盘价",
         "CNY",
         "etf_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -433,7 +433,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "ETF 复权最高价",
         "CNY",
         "etf_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -442,7 +442,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "ETF 复权最低价",
         "CNY",
         "etf_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -451,7 +451,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "ETF 复权收盘价",
         "CNY",
         "etf_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -460,7 +460,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "ETF 日均成交价",
         "CNY",
         "etf_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -469,7 +469,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "ETF 成交量",
         "份",
         "etf_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -478,7 +478,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "ETF 成交额",
         "CNY",
         "etf_daily",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -487,7 +487,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "ETF 折溢价率",
         "小数",
         "etf_daily",
-        "Wave 3 (20:15)",
+        "Wave 2 (20:15)",
         "POST_CLOSE(nav_avail)",
     ),
     SchemaFieldDoc(
@@ -496,7 +496,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "跨境 QDII 滞后折溢价率",
         "小数",
         "etf_daily",
-        "Wave 3 (20:15)",
+        "Wave 2 (20:15)",
         "POST_CLOSE(D+lag)",
     ),
     SchemaFieldDoc(
@@ -505,7 +505,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "ETF 场内份额",
         "份",
         "etf_daily",
-        "Wave 1 (08:45)",
+        "Wave 4 (08:45)",
         "PRE_OPEN(D+1)",
     ),
     SchemaFieldDoc(
@@ -514,7 +514,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "ETF 日份额变动",
         "份",
         "etf_daily",
-        "Wave 1 (08:45)",
+        "Wave 4 (08:45)",
         "PRE_OPEN(D+1)",
     ),
     SchemaFieldDoc(
@@ -523,7 +523,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "ETF 估算净申赎额",
         "CNY",
         "etf_daily",
-        "Wave 1 (08:45)",
+        "Wave 4 (08:45)",
         "PRE_OPEN(D+1)",
     ),
     # macro.* — CN rates/macro, US FRED ALFRED, ERP, futures basis
@@ -533,7 +533,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "中国10年期国债收益率",
         "小数",
         "macro_cn_macro",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -542,7 +542,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "美国10年期国债收益率",
         "小数",
         "macro_us_fred",
-        "Wave 1 (08:45)",
+        "Wave 4 (08:45)",
         "PRE_OPEN(first_cn>U)",
     ),
     SchemaFieldDoc(
@@ -551,7 +551,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "沪深300股债风险溢价 ERP",
         "小数",
         "index_valuation",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -560,7 +560,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "IM 中证1000期货年化贴水率",
         "小数",
         "index_futures_basis",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
     SchemaFieldDoc(
@@ -569,7 +569,7 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "IC 中证500期货年化贴水率",
         "小数",
         "index_futures_basis",
-        "Wave 2 (17:30)",
+        "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
 )

@@ -5,7 +5,7 @@
 The shared Git common-dir lease (`tooling/agent_harness/lease.py`) guards:
 
 - `contracts/**` and `apps/web/src/api/generated/**`
-- Root `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `uv.lock`
+- Root `pnpm-lock.yaml`, `uv.lock`
 - Non-`docs/**` migration directories or `migration_*` files
 - `.redocly.yaml`, `tooling/contracts/**`, Web OpenAPI/routeTree/token generator scripts, and `apps/web/src/routeTree.gen.ts`
 

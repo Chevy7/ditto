@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import io
 import json
 import math
@@ -13,7 +14,10 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from tooling.quality.test_selection import DEFAULT_SHARD_COUNT
@@ -28,17 +32,57 @@ _DEFAULT_MANIFEST = Path(__file__).with_name("shard_durations.json")
 _JUNIT_RE = re.compile(r"^junit-[A-Za-z0-9_.-]+\.xml$")
 _SHARD_ART_RE = re.compile(r"^backend-shard-(\d+)-(\d+)$")
 _MAIN_EVENTS = frozenset({"push", "workflow_dispatch", "schedule"})
+_ZIP_CHUNK_BYTES = 64 * 1024
 _MAX_MEMBER, _MAX_ARCHIVE = 32 * 1024 * 1024, 64 * 1024 * 1024
+_GH_JSON_TIMEOUT = 60
+_GH_ARTIFACT_TIMEOUT = 120
 
 
 class ShardRefreshError(RuntimeError):
     """Raised when GitHub evidence retrieval or manifest refresh fails."""
 
 
-def _gh(endpoint: str) -> bytes:
+@dataclass(frozen=True)
+class _RunCandidate:
+    run_id: int
+    head_sha: str
+    origin: str
+    created_at: str
+    artifacts: Mapping[int, int]
+
+
+def _iso_timestamp(raw: str) -> float:
+    if not raw:
+        return 0.0
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.timestamp()
+
+
+def _freshness_key(created_at: str, run_id: int) -> tuple[float, int]:
+    return (_iso_timestamp(created_at), run_id)
+
+
+def _gh(endpoint: str, *, timeout: int = _GH_JSON_TIMEOUT) -> bytes:
     if (gh := shutil.which("gh")) is None:
         raise ShardRefreshError("gh CLI required for --from-github")
-    p = subprocess.run([gh, "api", endpoint], capture_output=True, check=False)  # noqa: S603
+    try:
+        p = subprocess.run(  # noqa: S603 - fixed gh executable
+            [gh, "api", endpoint],
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ShardRefreshError(
+            f"gh api timed out after {timeout}s: {endpoint}"
+        ) from exc
+    except OSError as exc:
+        raise ShardRefreshError(f"gh api failed to start: {exc}") from exc
     if p.returncode != 0:
         raise ShardRefreshError(p.stderr.decode(errors="replace").strip() or endpoint)
     return p.stdout
@@ -46,9 +90,61 @@ def _gh(endpoint: str) -> bytes:
 
 def _gh_json(endpoint: str) -> object:
     try:
-        return json.loads(_gh(endpoint).decode("utf-8"))
+        return json.loads(_gh(endpoint, timeout=_GH_JSON_TIMEOUT).decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ShardRefreshError(f"invalid JSON from {endpoint}") from exc
+
+
+def _read_zip_member_bounded(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    *,
+    remaining_archive_bytes: int,
+) -> bytes:
+    """Stream-read a zip member while enforcing caps on actual decompressed bytes."""
+    if info.file_size > _MAX_MEMBER:
+        raise ShardRefreshError(
+            f"unsafe zip member exceeds size cap: {info.filename!r}"
+        )
+    if info.file_size > remaining_archive_bytes:
+        raise ShardRefreshError(
+            f"unsafe zip archive exceeds size cap: {info.filename!r}"
+        )
+    chunks: list[bytes] = []
+    member_bytes = 0
+    with zf.open(info, "r") as stream:
+        while True:
+            chunk = stream.read(_ZIP_CHUNK_BYTES)
+            if not chunk:
+                break
+            member_bytes += len(chunk)
+            if member_bytes > _MAX_MEMBER:
+                raise ShardRefreshError(
+                    f"unsafe zip member exceeds size cap: {info.filename!r}"
+                )
+            if member_bytes > remaining_archive_bytes:
+                raise ShardRefreshError(
+                    f"unsafe zip archive exceeds size cap: {info.filename!r}"
+                )
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _classify_zip_member(
+    info: zipfile.ZipInfo, *, shard_index: int, total: int
+) -> tuple[str | None, PurePosixPath]:
+    pp = PurePosixPath(info.filename)
+    if pp.is_absolute() or ".." in pp.parts:
+        raise ShardRefreshError(f"unsafe zip member: {info.filename!r}")
+    if pp.name == f"shard-{shard_index}.json":
+        return "manifest", pp
+    if _JUNIT_RE.fullmatch(pp.name):
+        return "junit", pp
+    if info.file_size > _MAX_MEMBER or total + info.file_size > _MAX_ARCHIVE:
+        raise ShardRefreshError(
+            f"unsafe zip member exceeds size cap: {info.filename!r}"
+        )
+    return None, pp
 
 
 def extract_junit_files(
@@ -67,25 +163,31 @@ def extract_junit_files(
             for info in zf.infolist():
                 if info.is_dir():
                     continue
-                pp = PurePosixPath(info.filename)
-                total += info.file_size
-                if (
-                    pp.is_absolute()
-                    or ".." in pp.parts
-                    or info.file_size > _MAX_MEMBER
-                    or total > _MAX_ARCHIVE
-                ):
-                    raise ShardRefreshError(f"unsafe zip member: {info.filename!r}")
-                if pp.name == f"shard-{shard_index}.json":
-                    mraw = zf.read(info)
-                elif _JUNIT_RE.fullmatch(pp.name):
+                kind, pp = _classify_zip_member(
+                    info, shard_index=shard_index, total=total
+                )
+                if kind is None:
+                    continue
+                data = _read_zip_member_bounded(
+                    zf, info, remaining_archive_bytes=_MAX_ARCHIVE - total
+                )
+                total += len(data)
+                if kind == "manifest":
+                    mraw = data
+                else:
                     out = dest / f"s{shard_index}-{pp.name}"
-                    out.write_bytes(zf.read(info))
+                    out.write_bytes(data)
                     extracted.append(out)
         if mraw is None:
             raise ShardRefreshError(f"shard-{shard_index}.json missing")
         rep = json.loads(mraw.decode("utf-8"))
-    except (zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        EOFError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+    ) as exc:
         raise ShardRefreshError(f"bad shard archive/manifest: {exc}") from exc
     exp = ("passed", shard_index, shard_count, expected_sha)
     if (
@@ -96,22 +198,18 @@ def extract_junit_files(
     return sorted(extracted)
 
 
-def _try_run(
+def _complete_shard_artifacts(
     repo: str,
-    dest: Path,
     rid: int,
-    sha: str,
-    origin: str,
     shard_count: int,
     *,
     strict: bool = False,
-) -> dict[str, object] | None:
+) -> dict[int, int] | None:
     arts = _gh_json(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")
     by_idx: dict[int, int] = {}
     for a in (arts.get("artifacts") if isinstance(arts, dict) else ()) or ():
         if (
             isinstance(a, dict)
-            and not a.get("expired")
             and (m := _SHARD_ART_RE.fullmatch(str(a.get("name", ""))))
             and int(m.group(2)) == rid
         ):
@@ -120,46 +218,123 @@ def _try_run(
                 if strict:
                     raise ShardRefreshError(f"run {rid} has shard {i} >= {shard_count}")
                 return None
+            if a.get("expired"):
+                continue
             by_idx[i] = max(by_idx.get(i, -1), int(a["id"]))
     if set(by_idx) != set(range(shard_count)):
         if strict:
             raise ShardRefreshError(f"run {rid} lacks {shard_count} shards")
         return None
+    return by_idx
+
+
+def _download_candidate(
+    repo: str, dest: Path, cand: _RunCandidate, shard_count: int
+) -> dict[str, object]:
     files = []
-    for idx, aid in sorted(by_idx.items()):
-        z = _gh(f"repos/{repo}/actions/artifacts/{aid}/zip")
-        kw = {"shard_index": idx, "shard_count": shard_count, "expected_sha": sha}
+    for idx, aid in sorted(cand.artifacts.items()):
+        z = _gh(
+            f"repos/{repo}/actions/artifacts/{aid}/zip", timeout=_GH_ARTIFACT_TIMEOUT
+        )
+        kw = {
+            "shard_index": idx,
+            "shard_count": shard_count,
+            "expected_sha": cand.head_sha,
+        }
         files.extend(extract_junit_files(z, dest, **kw))
     return {
-        "run_id": rid,
-        "head_sha": sha,
-        "origin": origin,
+        "run_id": cand.run_id,
+        "head_sha": cand.head_sha,
+        "origin": cand.origin,
         "junit_file_count": len(files),
     }
 
 
-def _merged_pr_cands(repo: str) -> list[tuple[int, str, str]]:
+def _find_freshest_main_candidate(repo: str, shard_count: int) -> _RunCandidate | None:
+    data = _gh_json(
+        f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=20"
+    )
+    runs = (data.get("workflow_runs") if isinstance(data, dict) else ()) or ()
+    qualifying = [
+        r
+        for r in runs
+        if isinstance(r, dict)
+        and isinstance(r.get("id"), int)
+        and not isinstance(r.get("id"), bool)
+        and r.get("event") in _MAIN_EVENTS
+        and r.get("head_branch") == "main"
+        and isinstance(r.get("head_sha"), str)
+        and bool(r.get("head_sha"))
+    ]
+    qualifying.sort(
+        key=lambda r: _freshness_key(str(r.get("created_at") or ""), int(r["id"])),
+        reverse=True,
+    )
+    for r in qualifying:
+        rid = int(r["id"])
+        arts = _complete_shard_artifacts(repo, rid, shard_count)
+        if arts is not None:
+            return _RunCandidate(
+                run_id=rid,
+                head_sha=str(r["head_sha"]),
+                origin=f"main:{r.get('event')}",
+                created_at=str(r.get("created_at") or ""),
+                artifacts=arts,
+            )
+    return None
+
+
+def _find_freshest_merged_pr_candidate(
+    repo: str, shard_count: int
+) -> _RunCandidate | None:
     q = "state=closed&base=main&sort=updated&direction=desc&per_page=20"
     pulls = _gh_json(f"repos/{repo}/pulls?{q}")
-    out: list[tuple[int, str, str]] = []
-    for pr in pulls if isinstance(pulls, list) else ():
-        head = pr.get("head") if isinstance(pr, dict) else None
-        sha = head.get("sha") if isinstance(head, dict) else None
-        if not (
-            isinstance(pr, dict)
-            and pr.get("merged_at")
-            and pr.get("number")
-            and isinstance(sha, str)
-            and sha
-        ):
-            continue
+    merged_prs = [
+        pr
+        for pr in (pulls if isinstance(pulls, list) else ())
+        if isinstance(pr, dict)
+        and isinstance(pr.get("merged_at"), str)
+        and bool(pr.get("merged_at"))
+        and isinstance(pr.get("number"), int)
+        and not isinstance(pr.get("number"), bool)
+        and isinstance(pr.get("head"), dict)
+        and isinstance(pr["head"].get("sha"), str)
+        and bool(pr["head"].get("sha"))
+    ]
+    merged_prs.sort(
+        key=lambda pr: (_iso_timestamp(str(pr["merged_at"])), int(pr["number"])),
+        reverse=True,
+    )
+    for pr in merged_prs:
+        sha = str(pr["head"]["sha"])
         data = _gh_json(
             f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={sha}&event=pull_request&status=success&per_page=10"
         )
-        for r in (data.get("workflow_runs") if isinstance(data, dict) else ()) or ():
-            if isinstance(r, dict) and isinstance(r.get("id"), int):
-                out.append((int(r["id"]), sha, f"merged-pr#{pr['number']}"))
-    return out
+        runs = [
+            r
+            for r in (
+                (data.get("workflow_runs") if isinstance(data, dict) else ()) or ()
+            )
+            if isinstance(r, dict)
+            and isinstance(r.get("id"), int)
+            and not isinstance(r.get("id"), bool)
+        ]
+        runs.sort(
+            key=lambda r: _freshness_key(str(r.get("created_at") or ""), int(r["id"])),
+            reverse=True,
+        )
+        for r in runs:
+            rid = int(r["id"])
+            arts = _complete_shard_artifacts(repo, rid, shard_count)
+            if arts is not None:
+                return _RunCandidate(
+                    run_id=rid,
+                    head_sha=sha,
+                    origin=f"merged-pr#{pr['number']}",
+                    created_at=str(r.get("created_at") or ""),
+                    artifacts=arts,
+                )
+    return None
 
 
 def collect_junit_from_github(
@@ -176,33 +351,30 @@ def collect_junit_from_github(
         run = _gh_json(f"repos/{repo}/actions/runs/{run_id}")
         if not isinstance(run, dict) or run.get("conclusion") != "success":
             raise ShardRefreshError(f"run {run_id} is not successful")
-        return _try_run(
-            repo,
-            dest,
-            run_id,
-            str(run["head_sha"]),
-            f"explicit:{run_id}",
-            shard_count,
-            strict=True,
+        arts = _complete_shard_artifacts(repo, run_id, shard_count, strict=True)
+        if arts is None:
+            raise ShardRefreshError(f"run {run_id} missing shard artifacts")
+        cand = _RunCandidate(
+            run_id=run_id,
+            head_sha=str(run["head_sha"]),
+            origin=f"explicit:{run_id}",
+            created_at=str(run.get("created_at") or ""),
+            artifacts=arts,
         )
-    data = _gh_json(
-        f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=20"
-    )
-    runs = (data.get("workflow_runs") if isinstance(data, dict) else ()) or ()
-    cands = [
-        (int(r["id"]), str(r["head_sha"]), f"main:{r.get('event')}")
-        for r in runs
-        if isinstance(r, dict)
-        and r.get("event") in _MAIN_EVENTS
-        and r.get("head_branch") == "main"
+        return _download_candidate(repo, dest, cand, shard_count)
+
+    candidates = [
+        cand
+        for cand in (
+            _find_freshest_main_candidate(repo, shard_count),
+            _find_freshest_merged_pr_candidate(repo, shard_count),
+        )
+        if cand is not None
     ]
-    for rid, sha, origin in cands:
-        if found := _try_run(repo, dest, rid, sha, origin, shard_count):
-            return found
-    for rid, sha, origin in _merged_pr_cands(repo):
-        if found := _try_run(repo, dest, rid, sha, origin, shard_count):
-            return found
-    return None
+    if not candidates:
+        return None
+    winner = max(candidates, key=lambda c: _freshness_key(c.created_at, c.run_id))
+    return _download_candidate(repo, dest, winner, shard_count)
 
 
 def compute_drift(
@@ -239,9 +411,17 @@ def compute_drift(
     return res_d
 
 
-def _emit(out: Path, data: dict[str, object], md: str, dur: str | None = None) -> None:
+def _emit(
+    out: Path,
+    data: dict[str, object],
+    md: str,
+    dur: str | None = None,
+    patch_text: str | None = None,
+) -> None:
     if dur is not None:
         (out / "shard_durations.json").write_text(dur, "utf-8")
+    if patch_text is not None:
+        (out / "shard-durations.patch").write_text(patch_text, "utf-8")
     (out / "drift-report.json").write_text(json.dumps(data, indent=2) + "\n", "utf-8")
     (out / "drift-summary.md").write_text(md, "utf-8")
 
@@ -255,7 +435,7 @@ def run_refresh(
     github: tuple[str, int, int | None] | None = None,
     thresholds: tuple[float, int] = (0.20, 10),
 ) -> dict[str, object]:
-    """Run read-only shard duration refresh and emit JSON + Markdown artifacts."""
+    """Run read-only shard refresh and emit JSON, patch, and Markdown artifacts."""
     d_th, c_th = thresholds
     if (
         not (math.isfinite(d_th) and d_th > 0.0)
@@ -283,6 +463,7 @@ def run_refresh(
                 return res
             globs = (str(jdir / "*.xml"),)
         old_d, cand = read_duration_manifest(manifest_path), Path(td) / "d.json"
+        old_text = manifest_path.read_text("utf-8") if manifest_path.is_file() else ""
         if manifest_path.is_file():
             shutil.copy2(manifest_path, cand)
         try:
@@ -290,6 +471,14 @@ def run_refresh(
         except ShardError as exc:
             raise ShardRefreshError(str(exc)) from exc
         new_text = cand.read_text("utf-8")
+    patch_text = "".join(
+        difflib.unified_diff(
+            old_text.splitlines(keepends=True),
+            new_text.splitlines(keepends=True),
+            fromfile="a/tooling/quality/shard_durations.json",
+            tofile="b/tooling/quality/shard_durations.json",
+        )
+    )
     rep = compute_drift(old_d, new_d, drift_threshold=d_th, count_threshold=c_th)
     verdict = "ACTION RECOMMENDED" if rep["drift_exceeded"] else "OK"
     md = (
@@ -298,7 +487,7 @@ def run_refresh(
         f"- Total: {rep['total_seconds_old']}s -> {rep['total_seconds_new']}s\n"
     )
     payload: dict[str, object] = {"status": "refreshed", "source": src, "report": rep}
-    _emit(output_dir, payload, md, new_text)
+    _emit(output_dir, payload, md, new_text, patch_text)
     return payload
 
 
