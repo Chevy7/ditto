@@ -385,7 +385,7 @@ def test_runtime_provider_upgrades_legacy_v0_metadata_db_with_old_strategy_table
     pool = next(gen)
     try:
         conn = pool.get_connection()
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
 
         run_cols = {
             str(row[1]) for row in conn.execute("PRAGMA table_info(strategy_run)")
@@ -426,3 +426,415 @@ def test_runtime_provider_upgrades_legacy_v0_metadata_db_with_old_strategy_table
     finally:
         with pytest.raises(StopIteration):
             next(gen)
+
+
+def test_runtime_provider_rebuilds_legacy_universe_constituent_fk_preserving_children(
+    tmp_path: Path,
+) -> None:
+    """Legacy v0 metadata.sqlite with FK(instrument_id)->instrument rebuilds cleanly."""
+    from contextlib import closing
+
+    from ditto_data.config.data_store import DataStoreSettings
+    from ditto_data.di.runtime import RuntimeProvider
+
+    db_path = tmp_path / "metadata" / "metadata.sqlite"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(
+            """
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE instrument (instrument_id INTEGER PRIMARY KEY);
+            CREATE TABLE universe (
+                universe_id     TEXT PRIMARY KEY,
+                name            TEXT NOT NULL,
+                description     TEXT,
+                universe_type   TEXT NOT NULL,
+                source_ref      TEXT,
+                created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at      TIMESTAMP
+            );
+            CREATE TABLE universe_constituent (
+                universe_id     TEXT NOT NULL,
+                instrument_id   INTEGER NOT NULL,
+                effective_from  DATE NOT NULL,
+                effective_to    DATE,
+                weight          REAL DEFAULT 1.0,
+                source          TEXT,
+                source_ticker   TEXT,
+                created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (universe_id, instrument_id, effective_from),
+                FOREIGN KEY (universe_id) REFERENCES universe(universe_id),
+                FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
+            );
+            CREATE TABLE universe_membership_observation (
+                universe_id TEXT NOT NULL,
+                instrument_id INTEGER NOT NULL,
+                effective_from DATE NOT NULL,
+                known_at TEXT,
+                known_at_source TEXT,
+                effective_to_known_at TEXT,
+                effective_to_known_at_source TEXT,
+                roster_asof DATE,
+                same_day_history TEXT NOT NULL DEFAULT '[]',
+                PRIMARY KEY (universe_id, instrument_id, effective_from),
+                FOREIGN KEY (universe_id, instrument_id, effective_from)
+                    REFERENCES universe_constituent(
+                        universe_id, instrument_id, effective_from
+                    )
+                    ON DELETE CASCADE,
+                CHECK ((known_at IS NULL) = (known_at_source IS NULL)),
+                CHECK (
+                    (effective_to_known_at IS NULL)
+                    = (effective_to_known_at_source IS NULL)
+                ),
+                CHECK (
+                    known_at IS NOT NULL
+                    OR effective_to_known_at IS NOT NULL
+                    OR roster_asof IS NOT NULL
+                ),
+                CHECK (
+                    json_valid(same_day_history)
+                    AND json_type(same_day_history) = 'array'
+                )
+            );
+            CREATE TABLE universe_constituent_prior_metadata (
+                universe_id TEXT NOT NULL,
+                instrument_id INTEGER NOT NULL,
+                membership_from DATE NOT NULL,
+                effective_to DATE NOT NULL,
+                weight REAL,
+                source TEXT,
+                source_ticker TEXT,
+                PRIMARY KEY (universe_id, instrument_id, membership_from, effective_to),
+                FOREIGN KEY (universe_id, instrument_id, membership_from)
+                    REFERENCES universe_constituent(
+                        universe_id, instrument_id, effective_from
+                    )
+                    ON DELETE CASCADE,
+                CHECK (effective_to > membership_from)
+            );
+            INSERT INTO instrument (instrument_id) VALUES (101);
+            INSERT INTO universe (universe_id, name, universe_type)
+            VALUES ('u_hs300', 'HS300', 'index');
+            INSERT INTO universe_constituent (
+                universe_id, instrument_id, effective_from,
+                weight, source, source_ticker
+            )
+            VALUES ('u_hs300', 101, '2026-01-01', 1.0, 'tushare', '000001.SZ');
+            INSERT INTO universe_membership_observation (
+                universe_id, instrument_id, effective_from, known_at, known_at_source
+            )
+            VALUES (
+                'u_hs300', 101, '2026-01-01', '2026-01-01T00:00:00Z', 'index_weight'
+            );
+            INSERT INTO universe_constituent_prior_metadata (
+                universe_id, instrument_id, membership_from, effective_to,
+                weight, source, source_ticker
+            )
+            VALUES (
+                'u_hs300', 101, '2026-01-01', '2026-06-01',
+                0.5, 'tushare', '000001.SZ'
+            );
+            """
+        )
+        conn.commit()
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+
+    settings = DataStoreSettings(data_root=tmp_path)
+    provider = RuntimeProvider()
+    gen = provider.sqlite_pool(settings)
+    pool = next(gen)
+    try:
+        conn = pool.get_connection()
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        fk_tables = {
+            str(r[2]).lower()
+            for r in conn.execute("PRAGMA foreign_key_list(universe_constituent)")
+        }
+        assert fk_tables == {"universe"}
+        assert (
+            conn.execute("SELECT COUNT(*) FROM universe_constituent").fetchone()[0] == 1
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM universe_membership_observation"
+            ).fetchone()[0]
+            == 1
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM universe_constituent_prior_metadata"
+            ).fetchone()[0]
+            == 1
+        )
+        indexes = {
+            str(r[0])
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' "
+                "AND tbl_name='universe_constituent' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        assert {"idx_constituent_current", "idx_constituent_pit"} <= indexes
+
+        # Lake v2 instrument_ids absent from dead legacy instrument table must succeed.
+        conn.execute(
+            "INSERT INTO universe_constituent "
+            "(universe_id, instrument_id, effective_from, weight) "
+            "VALUES ('u_hs300', 999999, '2026-02-01', 1.0)"
+        )
+        # Child ON DELETE CASCADE must remain enforced after rebuild.
+        conn.execute(
+            "DELETE FROM universe_constituent "
+            "WHERE universe_id = 'u_hs300' AND instrument_id = 101"
+        )
+        conn.commit()
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM universe_membership_observation"
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM universe_constituent_prior_metadata"
+            ).fetchone()[0]
+            == 0
+        )
+    finally:
+        with pytest.raises(StopIteration):
+            next(gen)
+
+    # Validate post-migration shape directly against schema.sql with empty allowlist.
+    schema_path = (
+        Path(__file__).resolve().parents[3]
+        / "src"
+        / "ditto_data"
+        / "scripts"
+        / "schema.sql"
+    )
+    strict_pool = SQLitePool(
+        str(db_path),
+        schema_path=schema_path,
+        validate_schema_shape=True,
+    )
+    try:
+        strict_pool._validate_schema_shape(
+            strict_pool.get_connection(),
+            schema_path.read_text(encoding="utf-8"),
+        )
+    finally:
+        strict_pool.close_all()
+
+
+def test_runtime_provider_migrates_already_v1_legacy_universe_constituent_fk(
+    tmp_path: Path,
+) -> None:
+    """Already-v1 DB carrying legacy FK(instrument_id)->instrument upgrades to v2."""
+    from contextlib import closing
+
+    from ditto_data.config.data_store import DataStoreSettings
+    from ditto_data.di.runtime import RuntimeProvider
+
+    db_path = tmp_path / "metadata" / "metadata.sqlite"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(
+            """
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE instrument (instrument_id INTEGER PRIMARY KEY);
+            CREATE TABLE universe (
+                universe_id     TEXT PRIMARY KEY,
+                name            TEXT NOT NULL,
+                description     TEXT,
+                universe_type   TEXT NOT NULL,
+                source_ref      TEXT,
+                created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at      TIMESTAMP
+            );
+            CREATE TABLE universe_constituent (
+                universe_id     TEXT NOT NULL,
+                instrument_id   INTEGER NOT NULL,
+                effective_from  DATE NOT NULL,
+                effective_to    DATE,
+                weight          REAL DEFAULT 1.0,
+                source          TEXT,
+                source_ticker   TEXT,
+                created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (universe_id, instrument_id, effective_from),
+                FOREIGN KEY (universe_id) REFERENCES universe(universe_id),
+                FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
+            );
+            CREATE TABLE universe_membership_observation (
+                universe_id TEXT NOT NULL,
+                instrument_id INTEGER NOT NULL,
+                effective_from DATE NOT NULL,
+                known_at TEXT,
+                known_at_source TEXT,
+                effective_to_known_at TEXT,
+                effective_to_known_at_source TEXT,
+                roster_asof DATE,
+                same_day_history TEXT NOT NULL DEFAULT '[]',
+                PRIMARY KEY (universe_id, instrument_id, effective_from),
+                FOREIGN KEY (universe_id, instrument_id, effective_from)
+                    REFERENCES universe_constituent(
+                        universe_id, instrument_id, effective_from
+                    )
+                    ON DELETE CASCADE,
+                CHECK ((known_at IS NULL) = (known_at_source IS NULL)),
+                CHECK (
+                    (effective_to_known_at IS NULL)
+                    = (effective_to_known_at_source IS NULL)
+                ),
+                CHECK (
+                    known_at IS NOT NULL
+                    OR effective_to_known_at IS NOT NULL
+                    OR roster_asof IS NOT NULL
+                ),
+                CHECK (
+                    json_valid(same_day_history)
+                    AND json_type(same_day_history) = 'array'
+                )
+            );
+            CREATE TABLE universe_constituent_prior_metadata (
+                universe_id TEXT NOT NULL,
+                instrument_id INTEGER NOT NULL,
+                membership_from DATE NOT NULL,
+                effective_to DATE NOT NULL,
+                weight REAL,
+                source TEXT,
+                source_ticker TEXT,
+                PRIMARY KEY (universe_id, instrument_id, membership_from, effective_to),
+                FOREIGN KEY (universe_id, instrument_id, membership_from)
+                    REFERENCES universe_constituent(
+                        universe_id, instrument_id, effective_from
+                    )
+                    ON DELETE CASCADE,
+                CHECK (effective_to > membership_from)
+            );
+            INSERT INTO instrument (instrument_id) VALUES (101);
+            INSERT INTO universe (universe_id, name, universe_type)
+            VALUES ('u_hs300', 'HS300', 'index');
+            INSERT INTO universe_constituent (
+                universe_id, instrument_id, effective_from,
+                weight, source, source_ticker
+            )
+            VALUES ('u_hs300', 101, '2026-01-01', 1.0, 'tushare', '000001.SZ');
+            INSERT INTO universe_membership_observation (
+                universe_id, instrument_id, effective_from, known_at, known_at_source
+            )
+            VALUES (
+                'u_hs300', 101, '2026-01-01', '2026-01-01T00:00:00Z', 'index_weight'
+            );
+            INSERT INTO universe_constituent_prior_metadata (
+                universe_id, instrument_id, membership_from, effective_to,
+                weight, source, source_ticker
+            )
+            VALUES (
+                'u_hs300', 101, '2026-01-01', '2026-06-01',
+                0.5, 'tushare', '000001.SZ'
+            );
+            PRAGMA user_version = 1;
+            """
+        )
+        conn.commit()
+
+    settings = DataStoreSettings(data_root=tmp_path)
+    provider = RuntimeProvider()
+    gen = provider.sqlite_pool(settings)
+    pool = next(gen)
+    try:
+        conn = pool.get_connection()
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        fk_tables = {
+            str(r[2]).lower()
+            for r in conn.execute("PRAGMA foreign_key_list(universe_constituent)")
+        }
+        assert fk_tables == {"universe"}
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM universe_membership_observation"
+            ).fetchone()[0]
+            == 1
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM universe_constituent_prior_metadata"
+            ).fetchone()[0]
+            == 1
+        )
+        conn.execute(
+            "INSERT INTO universe_constituent "
+            "(universe_id, instrument_id, effective_from, weight) "
+            "VALUES ('u_hs300', 777777, '2026-03-01', 1.0)"
+        )
+        conn.execute(
+            "DELETE FROM universe_constituent "
+            "WHERE universe_id = 'u_hs300' AND instrument_id = 101"
+        )
+        conn.commit()
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM universe_membership_observation"
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM universe_constituent_prior_metadata"
+            ).fetchone()[0]
+            == 0
+        )
+    finally:
+        with pytest.raises(StopIteration):
+            next(gen)
+
+
+def test_runtime_provider_rejects_non_fk_universe_constituent_drift_on_v0(
+    tmp_path: Path,
+) -> None:
+    """Non-FK drift on v0 universe_constituent fails closed without bumping version."""
+    from contextlib import closing
+
+    from ditto_data.config.data_store import DataStoreSettings
+    from ditto_data.di.runtime import RuntimeProvider
+
+    db_path = tmp_path / "metadata" / "metadata.sqlite"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE universe (
+                universe_id     TEXT PRIMARY KEY,
+                name            TEXT NOT NULL,
+                description     TEXT,
+                universe_type   TEXT NOT NULL,
+                source_ref      TEXT,
+                created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at      TIMESTAMP
+            );
+            CREATE TABLE universe_constituent (
+                universe_id     TEXT NOT NULL,
+                instrument_id   INTEGER NOT NULL,
+                effective_from  DATE NOT NULL,
+                effective_to    DATE,
+                weight          REAL DEFAULT 1.0,
+                source          TEXT,
+                created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (universe_id, instrument_id, effective_from),
+                FOREIGN KEY (universe_id) REFERENCES universe(universe_id)
+            );
+            """
+        )
+        conn.commit()
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+
+    settings = DataStoreSettings(data_root=tmp_path)
+    provider = RuntimeProvider()
+    gen = provider.sqlite_pool(settings)
+    with pytest.raises(ValueError, match="Database schema drift detected"):
+        next(gen)
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 0

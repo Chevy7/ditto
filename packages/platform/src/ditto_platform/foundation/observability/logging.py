@@ -25,6 +25,7 @@ def _resolve_log_dir(config: ObservabilityConfig) -> Path:
 _RESERVED_LOG_KEYS = frozenset(
     {"timestamp", "level", "logger", "function", "line", "message", "exception"}
 )
+_SERIALIZED_EXTRA_KEY = "_ditto_serialized_json"
 
 
 def _format_exception_traceback(exc: object) -> str:
@@ -62,6 +63,8 @@ def _build_log_record(record: dict[str, Any]) -> dict[str, Any]:
 
     colliding: dict[str, Any] = {}
     for key, value in extra.items():
+        if key == _SERIALIZED_EXTRA_KEY:
+            continue
         if key in _RESERVED_LOG_KEYS:
             colliding[key] = value
         else:
@@ -97,10 +100,14 @@ def _json_formatter(record: dict[str, Any]) -> str:
 # 但运行时实际传递的 record 是一个 wrapper dict。
 # 使用 Any 类型注解使 pyright 接受任意类型，
 # 同时避免 ANN401（变量注解不在 ANN401 检查范围）。
+# 注意：Loguru 对多个 sink 共享同一个 record["extra"] 字典，_build_log_record 会过滤
+# _SERIALIZED_EXTRA_KEY；Ditto 当前非 JSON sink 均不输出 {extra}。
 def _loguru_json_format(record: dict[str, Any]) -> str:
-    """Loguru 传原始 record 并二次格式化模板，JSON 花括号必须转义。"""
-    encoded = _json_formatter({"record": record, "extra": record["extra"]})
-    return encoded.replace("{", "{{").replace("}", "}}")
+    """将 JSONL 存入 extra 并返回常量模板，避免 Loguru Colorizer 误解析 <...> 标签。"""
+    record["extra"][_SERIALIZED_EXTRA_KEY] = _json_formatter(
+        {"record": record, "extra": record["extra"]}
+    )
+    return f"{{extra[{_SERIALIZED_EXTRA_KEY}]}}"
 
 
 _json_log_format: Any = _loguru_json_format
