@@ -7,16 +7,30 @@ import subprocess
 from pathlib import Path
 
 
+def clean_git_env() -> dict[str, str]:
+    """Return a copy of the process environment without ``GIT_*`` overrides."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def git(root: Path, *arguments: str) -> None:
     """Run git in ``root`` with inherited ``GIT_*`` environment variables stripped."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     subprocess.run(
         ["git", *arguments],
         cwd=root,
-        env=env,
+        env=clean_git_env(),
         check=True,
         capture_output=True,
     )
+
+
+def git_output(root: Path, *arguments: str) -> str:
+    """Run git in ``root`` without ``GIT_*`` overrides and return stripped stdout."""
+    return subprocess.check_output(
+        ["git", *arguments],
+        cwd=root,
+        env=clean_git_env(),
+        text=True,
+    ).strip()
 
 
 def init_repo(root: Path, branch: str = "main", *, empty_commit: bool = False) -> None:

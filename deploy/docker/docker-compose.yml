@@ -33,6 +33,8 @@ services:
       - /tmp:size=256m,mode=1777
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
     init: true
     networks:
       - ditto-network
@@ -41,7 +43,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 10s
+      start_period: 20s
     deploy:
       resources:
         limits:

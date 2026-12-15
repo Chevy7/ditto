@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -32,10 +33,14 @@ _SYFT = "ghcr.io/anchore/syft:v1.51.1@sha256:95fe0835e5bebc6f8b1f8acef68d47d63d5
 _TRIVY = "ghcr.io/aquasecurity/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969"  # noqa: E501
 _CACHE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _PLAT_RE = re.compile(r"^linux/(?:amd64|arm64)$")
+_IMAGE_REF_RE = re.compile(r"^[^\s@]+@(sha256:[0-9a-f]{64})$")
+_SBOM_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.spdx\.json$")
+_DEFAULT_BACKEND_SBOM = "ditto-backend.spdx.json"
 _WEB_SBOM, _WEB_META = "/input/ditto-web.spdx.json", "ditto-build-metadata.json"
 _WEB_ID = "SPDXRef-Ditto-Web-Artifact"
 _GIT_SHA_LEN, _HTTP_OK, _WEB_MAX = 40, 200, 64 * 1024
 _T_PROBE, _T_CTRL, _T_BUILD, _T_EXPORT, _T_SCAN = 30, 60, 1800, 600, 1200
+_DEFAULT_READINESS_TIMEOUT, _ARM64_READINESS_TIMEOUT = 60.0, 120.0
 
 
 def _tok(s: str) -> list[str]:
@@ -78,6 +83,38 @@ class BuildxCache(NamedTuple):
     read_only: bool = False
 
 
+class ContainerArtifacts(NamedTuple):
+    """Exported container image archive and verified backend SBOM."""
+
+    image: str
+    image_tar: Path
+    config_digest: str
+    backend_sbom: Path
+
+
+class WebArtifacts(NamedTuple):
+    """Normalized web archive and verified web SBOM."""
+
+    web_tar: Path
+    web_sbom: Path
+
+
+class GateConfig(NamedTuple):
+    """Configuration for a single artifact-gate invocation."""
+
+    expected_version: str | None = None
+    output_dir: Path | None = None
+    image_tag: str | None = None
+    image_ref: str | None = None
+    buildx_cache: BuildxCache | None = None
+    platform: str | None = None
+    web_only: bool = False
+    skip_web: bool = False
+    backend_sbom_name: str = _DEFAULT_BACKEND_SBOM
+    readiness_timeout: float | None = None
+    prune_scanner_reports: bool = False
+
+
 def _need(cond: bool, msg: str) -> None:
     if not cond:
         raise ArtifactGateError(msg)
@@ -94,22 +131,37 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
-def _run(cmd: list[str], *, cwd: Path, timeout: int, capture: bool = False) -> str:
+def _run(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    timeout: int,
+    capture: bool = False,
+    merge_stderr: bool = False,
+) -> str:
+    if merge_stderr and not capture:
+        raise ValueError("merge_stderr requires capture=True")
+    stdout = subprocess.PIPE if capture else None
+    stderr = (
+        (subprocess.STDOUT if merge_stderr else subprocess.PIPE) if capture else None
+    )
     try:
         res = subprocess.run(  # noqa: S603 - pinned docker/git commands
             cmd,
             cwd=cwd,
             check=False,
-            capture_output=capture,
+            stdout=stdout,
+            stderr=stderr,
             text=capture,
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as err:
         raise ArtifactGateError(f"timed out ({timeout}s): {shlex.join(cmd)}") from err
     if res.returncode != 0:
-        tail = f"\n{res.stderr.strip()}" if capture and res.stderr.strip() else ""
+        err_text = (res.stderr or res.stdout or "").strip() if capture else ""
+        tail = f"\n{err_text}" if err_text else ""
         raise ArtifactGateError(f"failed ({res.returncode}): {shlex.join(cmd)}{tail}")
-    return res.stdout.strip() if capture else ""
+    return (res.stdout or "").strip() if capture else ""
 
 
 def parse_suppression_expiries(path: Path) -> dict[str, date | None]:
@@ -474,9 +526,19 @@ def _http_get(port: int, path: str) -> tuple[str, bytes]:
 
 
 def _probe_http(
-    docker: str, root: Path, name: str, port: int, rel: ReleaseCoordinates
+    docker: str,
+    root: Path,
+    name: str,
+    port: int,
+    rel: ReleaseCoordinates,
+    *,
+    readiness_timeout: float = _DEFAULT_READINESS_TIMEOUT,
 ) -> None:
-    deadline, last_err = time.monotonic() + 60, None
+    _need(
+        math.isfinite(readiness_timeout) and readiness_timeout >= 1,
+        f"invalid readiness timeout: {readiness_timeout}",
+    )
+    deadline, last_err = time.monotonic() + readiness_timeout, None
     ready_url = f"http://127.0.0.1:{port}/readyz"
     while time.monotonic() < deadline:
         try:
@@ -487,8 +549,17 @@ def _probe_http(
             last_err = err
         time.sleep(1)
     else:
-        logs = _run([docker, "logs", name], cwd=root, timeout=_T_CTRL, capture=True)
-        raise ArtifactGateError(f"readiness timed out: {last_err}; logs={logs[-2000:]}")
+        logs = _run(
+            [docker, "logs", name],
+            cwd=root,
+            timeout=_T_CTRL,
+            capture=True,
+            merge_stderr=True,
+        )
+        raise ArtifactGateError(
+            f"readiness timed out ({readiness_timeout}s): "
+            f"{last_err}; logs={logs[-2000:]}"
+        )
     st = _json_obj(_http_get(port, "/api/v1/status")[1], "container status")
     for k, exp in rel._asdict().items():
         _need(st.get(k) == exp, f"container status {k} mismatch")
@@ -506,14 +577,30 @@ def _probe_http(
 
 
 def _smoke_container(
-    docker: str, root: Path, image: str, *, release: ReleaseCoordinates
+    docker: str,
+    root: Path,
+    image: str,
+    *,
+    release: ReleaseCoordinates,
+    platform: str | None = None,
+    readiness_timeout: float = _DEFAULT_READINESS_TIMEOUT,
 ) -> None:
     icmd = [docker, "image", "inspect", "--format", "{{.Config.User}}", image]
     user = _run(icmd, cwd=root, timeout=_T_PROBE, capture=True)
     _need(user == "65532:65532", f"container user not non-root: {user!r}")
+    plat_args = ["--platform", platform] if platform is not None else []
     env_p = "--env TUSHARE_TOKEN=ci-smoke-offline-credential --publish 127.0.0.1::8000"
     with _ctr(docker, root, "backend-smoke") as (name, cidfile):
-        head = [docker, "run", "--detach", "--name", name, "--cidfile", str(cidfile)]
+        head = [
+            docker,
+            "run",
+            "--detach",
+            *plat_args,
+            "--name",
+            name,
+            "--cidfile",
+            str(cidfile),
+        ]
         cid = _run(
             [*head, *_tok(env_p), image], cwd=root, timeout=_T_CTRL, capture=True
         )
@@ -525,7 +612,14 @@ def _smoke_container(
             port = int(p_out.rsplit(":", maxsplit=1)[1])
         except (IndexError, ValueError) as err:
             raise ArtifactGateError(f"invalid port mapping: {p_out!r}") from err
-        _probe_http(docker, root, name, port, release)
+        _probe_http(
+            docker,
+            root,
+            name,
+            port,
+            release,
+            readiness_timeout=readiness_timeout,
+        )
 
 
 def _archive_image_config(path: Path) -> str:
@@ -551,21 +645,115 @@ def _verify_scanner_subject(path: Path, *, image: str, scanner: str) -> None:
     sys.stdout.write(f"{scanner} subject verified: {image}\n")
 
 
-def _generate_and_scan_sboms(
-    docker: str, ws: Path, out: Path, *, config_digest: str, web_tar: Path
-) -> None:
-    be_t = _tok(
-        "docker-archive:/work/ditto-image.tar"
-        " --output spdx-json=/work/ditto-backend.spdx.json"
-        " --output syft-json=/work/ditto-backend.syft.json"
+def _canonical_digest_ref(image_ref: str) -> str:
+    """Return lowercase ``repository@sha256:...`` with optional ``:tag`` stripped."""
+    _need(
+        _IMAGE_REF_RE.fullmatch(image_ref) is not None,
+        f"image_ref must be an immutable digest reference: {image_ref!r}",
     )
+    name, digest = image_ref.rsplit("@", 1)
+    slash = name.rfind("/")
+    colon = name.rfind(":")
+    if colon > slash:
+        _need(
+            colon > slash + 1 and colon + 1 < len(name),
+            f"invalid tagged digest reference: {image_ref!r}",
+        )
+        name = name[:colon]
+    _need(bool(name), f"invalid digest reference: {image_ref!r}")
+    return f"{name.lower()}@{digest.lower()}"
+
+
+def _effective_readiness_timeout(cfg: GateConfig, *, platform: str) -> float:
+    if cfg.readiness_timeout is not None:
+        return float(cfg.readiness_timeout)
+    return (
+        _ARM64_READINESS_TIMEOUT
+        if platform == "linux/arm64"
+        else _DEFAULT_READINESS_TIMEOUT
+    )
+
+
+def _pull_and_verify_image_ref(
+    docker: str,
+    ws: Path,
+    *,
+    image_ref: str,
+    platform: str,
+    expected_env_lock: str,
+) -> str:
+    canon = _canonical_digest_ref(image_ref)
+    _run([docker, "pull", "--platform", platform, image_ref], cwd=ws, timeout=_T_EXPORT)
+    raw = _run(
+        [docker, "image", "inspect", image_ref],
+        cwd=ws,
+        timeout=_T_PROBE,
+        capture=True,
+    )
+    try:
+        docs = json.loads(raw)
+    except json.JSONDecodeError as err:
+        raise ArtifactGateError("docker image inspect returned invalid JSON") from err
+    if not isinstance(docs, list) or len(docs) != 1 or not isinstance(docs[0], dict):
+        raise ArtifactGateError(f"docker image inspect invalid for {image_ref!r}")
+    doc = docs[0]
+    image_id = doc.get("Id")
+    if not isinstance(image_id, str) or not re.fullmatch(
+        r"sha256:[0-9a-f]{64}", image_id
+    ):
+        raise ArtifactGateError(f"pulled image lacks immutable ID: {image_id!r}")
+    actual_plat = f"{doc.get('Os')}/{doc.get('Architecture')}"
+    _need(
+        actual_plat == platform,
+        f"pulled image platform mismatch: {actual_plat!r} != {platform!r}",
+    )
+    repo_digests = doc.get("RepoDigests")
+    digest_ok = isinstance(repo_digests, list) and any(
+        isinstance(d, str) and (d.lower() == canon or d.lower().endswith(f"/{canon}"))
+        for d in repo_digests
+    )
+    _need(
+        digest_ok,
+        f"pulled image RepoDigests mismatch for {image_ref!r}: {repo_digests!r}",
+    )
+    cfg = doc.get("Config")
+    env_list = cfg.get("Env") if isinstance(cfg, dict) else None
+    exp_env = f"DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH={expected_env_lock}"
+    _need(
+        isinstance(env_list, list) and exp_env in env_list,
+        f"pulled image missing expected {exp_env}",
+    )
+    return image_id
+
+
+def _generate_backend_sbom(
+    docker: str,
+    ws: Path,
+    out: Path,
+    *,
+    config_digest: str,
+    sbom_name: str = _DEFAULT_BACKEND_SBOM,
+) -> Path:
+    be_t = [
+        "docker-archive:/work/ditto-image.tar",
+        "--output",
+        f"spdx-json=/work/{sbom_name}",
+        "--output",
+        "syft-json=/work/ditto-backend.syft.json",
+    ]
     s_be = [*_syft_sandbox_arguments(), "--volume", f"{out}:/work", _SYFT, *be_t]
     _ephemeral(docker, ws, "syft-backend", s_be)
     _verify_scanner_subject(
         out / "ditto-backend.syft.json", image=config_digest, scanner="syft"
     )
-    bspdx = out / "ditto-backend.spdx.json"
+    bspdx = out / sbom_name
     _wjson(bspdx, _load_spdx(bspdx, "backend SPDX SBOM")[0])
+    return bspdx
+
+
+def _generate_and_scan_web_sbom(
+    docker: str, ws: Path, out: Path, *, web_tar: Path
+) -> Path:
     with tempfile.TemporaryDirectory(prefix="ditto-web-sbom-") as tmp:
         src = Path(tmp).resolve(strict=True)
         for rel in ("package.json", "apps/web/package.json", "pnpm-lock.yaml"):
@@ -579,9 +767,8 @@ def _generate_and_scan_sboms(
             docker, ws, "syft-web", [*_syft_sandbox_arguments(), *vols, _SYFT, *w_t]
         )
     pkg = ws / "apps/web/package.json"
-    _bind_and_verify_web_sbom(
-        out / "ditto-web.spdx.json", web_tar=web_tar, package_manifest=pkg
-    )
+    web_sbom = out / "ditto-web.spdx.json"
+    _bind_and_verify_web_sbom(web_sbom, web_tar=web_tar, package_manifest=pkg)
     _run_trivy(
         docker,
         ws,
@@ -591,31 +778,99 @@ def _generate_and_scan_sboms(
         "trivy-web.json",
     )
     _verify_web_trivy_report(out / "trivy-web.json", package_manifest=pkg)
+    return web_sbom
 
 
-def run_artifact_gate(
-    root: Path,
+def _validate_gate_options(cfg: GateConfig, *, platform: str) -> None:
+    _need(bool(_PLAT_RE.fullmatch(platform)), f"unsupported platform: {platform!r}")
+    _need(
+        not (cfg.web_only and cfg.skip_web),
+        "--web-only and --skip-web are mutually exclusive",
+    )
+    if cfg.image_ref is not None:
+        _need(not cfg.web_only, "--image-ref cannot be combined with --web-only")
+        _need(cfg.image_tag is None, "--image-ref cannot be combined with --image-tag")
+        _need(
+            cfg.buildx_cache is None,
+            "--image-ref cannot be combined with --buildx-cache-scope",
+        )
+        _canonical_digest_ref(cfg.image_ref)
+    if cfg.web_only:
+        _need(cfg.image_tag is None, "--web-only cannot be combined with --image-tag")
+        _need(
+            cfg.buildx_cache is None,
+            "--web-only cannot be combined with --buildx-cache-scope",
+        )
+    _need(
+        bool(_SBOM_NAME_RE.fullmatch(cfg.backend_sbom_name))
+        and cfg.backend_sbom_name != "ditto-web.spdx.json",
+        f"invalid backend SBOM filename: {cfg.backend_sbom_name!r}",
+    )
+    if cfg.readiness_timeout is not None:
+        _need(
+            math.isfinite(cfg.readiness_timeout) and cfg.readiness_timeout >= 1,
+            f"invalid readiness timeout: {cfg.readiness_timeout}",
+        )
+
+
+def _acquire_and_export_container(
+    docker: str,
+    ws: Path,
+    out: Path,
     *,
-    expected_version: str | None = None,
-    output_dir: Path | None = None,
-    image_tag: str | None = None,
-    buildx_cache: BuildxCache | None = None,
-    platform: str | None = None,
-    prune_scanner_reports: bool = False,
-) -> None:
-    """Build both artifacts, generate SBOMs, scan, and prove readiness."""
-    ws = root.expanduser().resolve(strict=True)
-    plat = platform or native_container_platform()
-    _need((ws / ".trivyignore").is_file(), ".trivyignore is missing (#378)")
-    assert_suppressions_current(ws / ".trivyignore")
-    docker = _exe("docker")
-    vcmd = [docker, "version", "--format", "{{.Server.Version}}"]
-    _run(vcmd, cwd=ws, timeout=_T_PROBE)
-    ver, sha, csha = _release_identity(ws)
-    if expected_version is not None:
-        ok_v = bool(expected_version.strip()) and ver == expected_version
-        _need(ok_v, f"expected version {expected_version!r} != {ver!r}")
-    rel, web_dist = ReleaseCoordinates(ver, sha, "v1", csha), ws / "apps/web/dist"
+    rel: ReleaseCoordinates,
+    plat: str,
+    cfg: GateConfig,
+) -> ContainerArtifacts:
+    env_lock = environment_identity(ws, platform=plat)
+    if cfg.image_ref is not None:
+        image = _pull_and_verify_image_ref(
+            docker,
+            ws,
+            image_ref=cfg.image_ref,
+            platform=plat,
+            expected_env_lock=env_lock,
+        )
+    else:
+        iid = out / "image-id.txt"
+        bcmd = _docker_build_arguments(
+            docker,
+            image_tag=cfg.image_tag or f"ditto-ci:{rel.git_sha[:12]}",
+            image_id_file=iid,
+            release=rel,
+            environment_lock_sha=env_lock,
+            buildx_cache=cfg.buildx_cache,
+            platform=plat,
+        )
+        _run(bcmd, cwd=ws, timeout=_T_BUILD)
+        image = iid.read_text("utf-8").strip()
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+            raise ValueError("Docker build did not produce an immutable image ID")
+    sys.stdout.write(f"Artifact subject: {image}\n")
+    image_tar = out / "ditto-image.tar"
+    _run([docker, "save", "--output", str(image_tar), image], cwd=ws, timeout=_T_EXPORT)
+    img_cfg = _archive_image_config(image_tar)
+    backend_sbom = _generate_backend_sbom(
+        docker, ws, out, config_digest=img_cfg, sbom_name=cfg.backend_sbom_name
+    )
+    return ContainerArtifacts(image, image_tar, img_cfg, backend_sbom)
+
+
+def _package_and_verify_web(
+    docker: str, ws: Path, out: Path, *, rel: ReleaseCoordinates
+) -> WebArtifacts:
+    web_dist = ws / "apps/web/dist"
+    web_tar = out / "ditto-web.tar"
+    gcmd = [_exe("git"), "show", "-s", "--format=%ct", rel.git_sha]
+    ts = int(_run(gcmd, cwd=ws, timeout=_T_PROBE, capture=True))
+    _normalized_web_tar(web_dist, web_tar, timestamp=ts)
+    _verify_web_artifact_metadata(web_tar, release=rel)
+    web_sbom = _generate_and_scan_web_sbom(docker, ws, out, web_tar=web_tar)
+    return WebArtifacts(web_tar, web_sbom)
+
+
+def _verify_web_runtime_config(ws: Path) -> None:
+    web_dist = ws / "apps/web/dist"
     rt = _json_obj((web_dist / "ditto-runtime-config.json").read_bytes(), "Web config")
     exp_rt = {
         "schemaVersion": 1,
@@ -623,52 +878,78 @@ def run_artifact_gate(
         "apiOrigin": "http://127.0.0.1:8100",
     }
     _need(rt == exp_rt, "unsafe Web runtime config")
-    out = (ws / output_dir.expanduser()).resolve() if output_dir else ws / "dist"
+
+
+def run_artifact_gate(root: Path, config: GateConfig | None = None) -> None:
+    """Build or pull immutable artifacts, generate SBOMs, scan, and prove readiness."""
+    cfg = config or GateConfig()
+    ws = root.expanduser().resolve(strict=True)
+    plat = cfg.platform or native_container_platform()
+    _validate_gate_options(cfg, platform=plat)
+    _need((ws / ".trivyignore").is_file(), ".trivyignore is missing (#378)")
+    assert_suppressions_current(ws / ".trivyignore")
+    docker = _exe("docker")
+    _run(
+        [docker, "version", "--format", "{{.Server.Version}}"],
+        cwd=ws,
+        timeout=_T_PROBE,
+    )
+    ver, sha, csha = _release_identity(ws)
+    if cfg.expected_version is not None:
+        ok_v = bool(cfg.expected_version.strip()) and ver == cfg.expected_version
+        _need(ok_v, f"expected version {cfg.expected_version!r} != {ver!r}")
+    rel = ReleaseCoordinates(ver, sha, "v1", csha)
+    if not cfg.skip_web:
+        _verify_web_runtime_config(ws)
+    out = (
+        (ws / cfg.output_dir.expanduser()).resolve() if cfg.output_dir else ws / "dist"
+    )
     out.mkdir(parents=True, exist_ok=True)
-    for fn in _OUTS:
+    for fn in (*_OUTS, cfg.backend_sbom_name):
         (out / fn).unlink(missing_ok=True)
-    iid = out / "image-id.txt"
-    bcmd = _docker_build_arguments(
-        docker,
-        image_tag=image_tag or f"ditto-ci:{sha[:12]}",
-        image_id_file=iid,
-        release=rel,
-        environment_lock_sha=environment_identity(ws, platform=plat),
-        buildx_cache=buildx_cache,
-        platform=plat,
+
+    ctr: ContainerArtifacts | None = (
+        None
+        if cfg.web_only
+        else _acquire_and_export_container(docker, ws, out, rel=rel, plat=plat, cfg=cfg)
     )
-    _run(bcmd, cwd=ws, timeout=_T_BUILD)
-    image = iid.read_text("utf-8").strip()
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
-        raise ValueError("Docker build did not produce an immutable image ID")
-    sys.stdout.write(f"Artifact subject: {image}\n")
-    image_tar, web_tar = out / "ditto-image.tar", out / "ditto-web.tar"
-    _run([docker, "save", "--output", str(image_tar), image], cwd=ws, timeout=_T_EXPORT)
-    cfg = _archive_image_config(image_tar)
-    gcmd = [_exe("git"), "show", "-s", "--format=%ct", sha]
-    ts = int(_run(gcmd, cwd=ws, timeout=_T_PROBE, capture=True))
-    _normalized_web_tar(web_dist, web_tar, timestamp=ts)
-    _verify_web_artifact_metadata(web_tar, release=rel)
-    _generate_and_scan_sboms(docker, ws, out, config_digest=cfg, web_tar=web_tar)
-    _smoke_container(docker, ws, image, release=rel)
-    _run_trivy(
-        docker,
-        ws,
-        out,
-        "trivy-backend",
-        _trivy_backend_arguments(out, ws),
-        "trivy-backend.json",
+    web: WebArtifacts | None = (
+        None if cfg.skip_web else _package_and_verify_web(docker, ws, out, rel=rel)
     )
-    _verify_scanner_subject(out / "trivy-backend.json", image=cfg, scanner="trivy")
+    if ctr is not None:
+        _smoke_container(
+            docker,
+            ws,
+            ctr.image,
+            release=rel,
+            platform=plat,
+            readiness_timeout=_effective_readiness_timeout(cfg, platform=plat),
+        )
+        _run_trivy(
+            docker,
+            ws,
+            out,
+            "trivy-backend",
+            _trivy_backend_arguments(out, ws),
+            "trivy-backend.json",
+        )
+        _verify_scanner_subject(
+            out / "trivy-backend.json", image=ctr.config_digest, scanner="trivy"
+        )
+
     ev = [
-        image_tar,
-        web_tar,
-        out / "ditto-backend.spdx.json",
-        out / "ditto-web.spdx.json",
+        p
+        for p in (
+            ctr.image_tar if ctr else None,
+            web.web_tar if web else None,
+            ctr.backend_sbom if ctr else None,
+            web.web_sbom if web else None,
+        )
+        if p is not None
     ]
     sums = "".join(f"{_sha256(p)}  {p.name}\n" for p in ev)
     (out / "SHA256SUMS").write_text(sums, "utf-8")
-    if prune_scanner_reports:
+    if cfg.prune_scanner_reports:
         for fn in _TEMPS:
             (out / fn).unlink(missing_ok=True)
 
@@ -676,13 +957,26 @@ def run_artifact_gate(
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the root-local or release-configured artifact gate."""
     p = argparse.ArgumentParser(prog="python -m tooling.release.artifact_gate")
-    for f in _tok("--expected-version --image-tag --buildx-cache-scope --platform"):
+    for f in _tok(
+        "--expected-version --image-tag --image-ref --buildx-cache-scope --platform"
+    ):
         p.add_argument(f, default=None)
+    p.add_argument("--backend-sbom-name", default=_DEFAULT_BACKEND_SBOM)
+    p.add_argument("--readiness-timeout", type=float, default=None)
     p.add_argument("--output", type=Path, default=None)
-    for f in ("--buildx-cache-read-only", "--prune-scanner-reports"):
+    for f in (
+        "--buildx-cache-read-only",
+        "--prune-scanner-reports",
+        "--web-only",
+        "--skip-web",
+    ):
         p.add_argument(f, action="store_true")
     a = p.parse_args(list(argv) if argv is not None else None)
     try:
+        if a.buildx_cache_read_only and a.buildx_cache_scope is None:
+            raise ArtifactGateError(
+                "--buildx-cache-read-only requires --buildx-cache-scope"
+            )
         cache = (
             BuildxCache(a.buildx_cache_scope, read_only=bool(a.buildx_cache_read_only))
             if a.buildx_cache_scope is not None
@@ -690,12 +984,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         run_artifact_gate(
             Path(__file__).resolve().parents[2],
-            expected_version=a.expected_version,
-            output_dir=a.output,
-            image_tag=a.image_tag,
-            buildx_cache=cache,
-            platform=a.platform,
-            prune_scanner_reports=bool(a.prune_scanner_reports),
+            GateConfig(
+                expected_version=a.expected_version,
+                output_dir=a.output,
+                image_tag=a.image_tag,
+                image_ref=a.image_ref,
+                buildx_cache=cache,
+                platform=a.platform,
+                web_only=bool(a.web_only),
+                skip_web=bool(a.skip_web),
+                backend_sbom_name=a.backend_sbom_name,
+                readiness_timeout=a.readiness_timeout,
+                prune_scanner_reports=bool(a.prune_scanner_reports),
+            ),
         )
     except (ArtifactGateError, OSError, ValueError, json.JSONDecodeError) as err:
         sys.stderr.write(f"artifact-gate: FAIL: {err}\n")

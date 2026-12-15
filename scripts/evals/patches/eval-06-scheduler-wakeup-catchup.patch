@@ -2,10 +2,10 @@ diff --git a/packages/application/src/ditto_application/processes/ingestion/wave
 index 111111111..222222222 100644
 --- a/packages/application/src/ditto_application/processes/ingestion/wave_catchup.py
 +++ b/packages/application/src/ditto_application/processes/ingestion/wave_catchup.py
-@@ -184,14 +184,6 @@ class WaveCatchupProbe:
-                 due_waves=(),
-                 missing_waves=(),
-             )
+@@ -269,15 +269,6 @@ class WaveCatchupProbe:
+             retryable_waves=retryable_waves,
+             max_lookback_days=max_lookback_days,
+         )
 -        if not trading:
 -            return WaveCatchupPlan(
 -                target_date=today,
@@ -13,6 +13,7 @@ index 111111111..222222222 100644
 -                calendar_seeded=True,
 -                due_waves=(),
 -                missing_waves=(),
+-                catchup_items=tuple(catchup_items),
 -            )
 
          due: list[WaveName] = []

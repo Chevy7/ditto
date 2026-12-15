@@ -1,9 +1,9 @@
 # local-187 · Ditto 交付可靠性收口、退役全局 Merge Freeze 与真 A+ 封板总纲规格
 
 - 本地 ID：`local-187`
-- 状态：开放（规格已定稿，融合 2026-12-15 两组独立全面复审的全部一手实证与维护者裁决；保留现有技术架构、暂停一切大规模换栈重构，按 `local-188` → `local-189` → `local-190` → `local-191` 精准闭环四批收尾工作）
-- 标签：`ready-for-agent`
-- 负责人：未认领
+- 状态：开放（全部四批代码与治理改动已按序推进：`local-188` PR #55、`local-189` PR #56 + 线上 Ruleset/Code Scanning 清零、`local-190` T3.1–T3.2 PR #57 已合入 `main`，`local-191` T4.1–T4.3 待 PR 合入；剩余 3 项人工授权实机/外部动作：T3.3 本机真机切换演练、T4.1 `v0.1.0` 正式 tag 推送、T4.2 真实模型开/关 Skill 盲测基准，待维护者当次确认后完成最终封板）
+- 标签：`ready-for-review`
+- 负责人：antigravity
 - 父票：无（交付可靠性收口总纲规格）
 - 子票：[local-188](local-188.md)（收尾 1 · 账本恢复回滚 + 备份单源统一 + macOS `spawn` 密钥透传 + 单进程运行时补洞） · [local-189](local-189.md)（收尾 2 · GitHub 服务端 Ruleset + 退役全局 Merge Freeze + Code Scanning + Harness/CI/Renovate 补洞） · [local-190](local-190.md)（收尾 3 · 专属端口避让 + 本机真机升级与恢复演练 + `uv.lock` 三平台拉齐与开发树瘦身） · [local-191](local-191.md)（收尾 4 · SLSA 一次构建同 digest 双架构 `v0.1.0` 发布 + 零泄题真实模型盲测 Eval + `replay` 口径修正，可按需排后）
 - 关联：[ADR 0023](../../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [ADR 0022](../../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) · [ADR 0011](../../../adr/0011-ci-verification-scope.md) · [local-181](local-181.md) · [local-184](local-184.md) · [local-185](local-185.md) · [local-186](local-186.md)

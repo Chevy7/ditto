@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build and verify release artifacts
+    name: Build and verify Web release artifact
     permissions:
       actions: read
       contents: read
@@ -29,7 +29,7 @@ jobs:
       env-lock-amd64: ${{ steps.identity.outputs.env_lock_amd64 }}
       env-lock-arm64: ${{ steps.identity.outputs.env_lock_arm64 }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,7 +94,6 @@ jobs:
             echo "env_lock_amd64=$env_lock_amd64"
             echo "env_lock_arm64=$env_lock_arm64"
           } >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
       - name: Build immutable Web release artifact
         env:
           DITTO_PRODUCT_VERSION: ${{ steps.identity.outputs.product_version }}
@@ -102,27 +101,25 @@ jobs:
           DITTO_API_CONTRACT_VERSION: v1
           DITTO_API_CONTRACT_SHA256: ${{ steps.identity.outputs.contract_sha256 }}
         run: task web-build
-      - name: Expose GHA cache runtime for BuildKit
-        uses: ./.github/actions/expose-gha-cache
-      - name: Build, scan, smoke, and verify release artifacts
-        run: >-
-          uv run --no-sync python -m tooling.release.artifact_gate
-          --expected-version "${{ steps.identity.outputs.product_version }}"
-          --image-tag "ditto-release:${{ github.sha }}"
-          --platform linux/amd64
-          --buildx-cache-scope ditto-ci
-          --prune-scanner-reports
-      - name: Upload verified release staging
+      - name: Package, scan, and verify Web release artifact
+        env:
+          PRODUCT_VERSION: ${{ steps.identity.outputs.product_version }}
+        run: |
+          uv run --no-sync python -m tooling.release.artifact_gate \
+            --web-only \
+            --expected-version "$PRODUCT_VERSION" \
+            --prune-scanner-reports
+      - name: Upload verified Web staging
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ditto-release-staging-${{ github.sha }}
+          name: ditto-web-staging-${{ github.sha }}
           path: dist
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
 
   publish-image:
-    name: Build, push, and attest multi-arch GHCR image
+    name: Single-build, verify, and attest multi-arch GHCR image
     needs: build
     permissions:
       actions: read
@@ -133,6 +130,8 @@ jobs:
     outputs:
       image-name: ${{ steps.meta.outputs.image_name }}
       image-digest: ${{ steps.merge-index.outputs.digest }}
+      amd64-digest: ${{ steps.build-amd64.outputs.digest }}
+      arm64-digest: ${{ steps.build-arm64.outputs.digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -142,17 +141,19 @@ jobs:
       - uses: ./.github/actions/setup-toolchain
         with:
           workspace: python
-      - name: Download verified release Web artifact
+      - name: Download verified Web staging
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
-          name: ditto-release-staging-${{ github.sha }}
-          path: /tmp/release-staging
+          name: ditto-web-staging-${{ github.sha }}
+          path: /tmp/web-staging
       - name: Stage verified Web dist for multi-arch container
         run: |
-          test -f /tmp/release-staging/ditto-web.tar
+          test -f /tmp/web-staging/SHA256SUMS
+          (cd /tmp/web-staging && sha256sum --check --strict SHA256SUMS)
+          test -f /tmp/web-staging/ditto-web.tar
           rm -rf apps/web/dist
           mkdir -p apps/web/dist
-          tar -xf /tmp/release-staging/ditto-web.tar -C apps/web/dist
+          tar -xf /tmp/web-staging/ditto-web.tar -C apps/web/dist
           test -f apps/web/dist/index.html && test -f apps/web/dist/ditto-build-metadata.json
       - name: Resolve GHCR image coordinates
         id: meta
@@ -171,16 +172,6 @@ jobs:
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
       - name: Expose GHA cache runtime for BuildKit
         uses: ./.github/actions/expose-gha-cache
-      - name: Verify linux/arm64 image (Trivy, SBOM, and QEMU smoke)
-        run: >-
-          uv run --no-sync python -m tooling.release.artifact_gate
-          --expected-version "${{ needs.build.outputs.product-version }}"
-          --image-tag "ditto-release-arm64:${{ github.sha }}"
-          --platform linux/arm64
-          --output /tmp/dist-arm64
-          --buildx-cache-scope ditto-ci-arm64
-          --buildx-cache-read-only
-          --prune-scanner-reports
       - name: Log in to GHCR
         if: ${{ github.event_name == 'push' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -188,8 +179,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push linux/amd64 image by digest
-        id: push-amd64
+      - name: Build linux/amd64 image once (push by digest)
+        id: build-amd64
+        if: ${{ github.event_name == 'push' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -198,9 +190,9 @@ jobs:
           pull: true
           provenance: false
           sbom: false
-          outputs: ${{ github.event_name == 'push' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.meta.outputs.image_name) || 'type=cacheonly' }}
+          outputs: ${{ format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.meta.outputs.image_name) }}
           cache-from: type=gha,scope=ditto-ci
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=ditto-ci' || '' }}
+          cache-to: type=gha,mode=max,scope=ditto-ci
           build-args: |
             ENVIRONMENT=production
             DITTO_PRODUCT_VERSION=${{ needs.build.outputs.product-version }}
@@ -208,8 +200,25 @@ jobs:
             DITTO_API_CONTRACT_VERSION=v1
             DITTO_API_CONTRACT_SHA256=${{ needs.build.outputs.contract-sha256 }}
             DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH=${{ needs.build.outputs.env-lock-amd64 }}
-      - name: Push linux/arm64 image by digest
-        id: push-arm64
+      - name: Verify linux/amd64 immutable digest (Trivy, SBOM, smoke)
+        if: ${{ github.event_name == 'push' }}
+        env:
+          PRODUCT_VERSION: ${{ needs.build.outputs.product-version }}
+          IMAGE_NAME: ${{ steps.meta.outputs.image_name }}
+          AMD64_DIGEST: ${{ steps.build-amd64.outputs.digest }}
+        run: |
+          test -n "$AMD64_DIGEST"
+          uv run --no-sync python -m tooling.release.artifact_gate \
+            --expected-version "$PRODUCT_VERSION" \
+            --platform linux/amd64 \
+            --image-ref "${IMAGE_NAME}@${AMD64_DIGEST}" \
+            --skip-web \
+            --backend-sbom-name ditto-backend-amd64.spdx.json \
+            --output /tmp/dist-amd64 \
+            --prune-scanner-reports
+      - name: Build linux/arm64 image once (push by digest)
+        id: build-arm64
+        if: ${{ github.event_name == 'push' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -218,9 +227,9 @@ jobs:
           pull: true
           provenance: false
           sbom: false
-          outputs: ${{ github.event_name == 'push' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.meta.outputs.image_name) || 'type=cacheonly' }}
+          outputs: ${{ format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.meta.outputs.image_name) }}
           cache-from: type=gha,scope=ditto-ci-arm64
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=ditto-ci-arm64' || '' }}
+          cache-to: type=gha,mode=max,scope=ditto-ci-arm64
           build-args: |
             ENVIRONMENT=production
             DITTO_PRODUCT_VERSION=${{ needs.build.outputs.product-version }}
@@ -228,6 +237,23 @@ jobs:
             DITTO_API_CONTRACT_VERSION=v1
             DITTO_API_CONTRACT_SHA256=${{ needs.build.outputs.contract-sha256 }}
             DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH=${{ needs.build.outputs.env-lock-arm64 }}
+      - name: Verify linux/arm64 immutable digest (Trivy, SBOM, QEMU smoke)
+        if: ${{ github.event_name == 'push' }}
+        env:
+          PRODUCT_VERSION: ${{ needs.build.outputs.product-version }}
+          IMAGE_NAME: ${{ steps.meta.outputs.image_name }}
+          ARM64_DIGEST: ${{ steps.build-arm64.outputs.digest }}
+        run: |
+          test -n "$ARM64_DIGEST"
+          uv run --no-sync python -m tooling.release.artifact_gate \
+            --expected-version "$PRODUCT_VERSION" \
+            --platform linux/arm64 \
+            --image-ref "${IMAGE_NAME}@${ARM64_DIGEST}" \
+            --readiness-timeout 120 \
+            --skip-web \
+            --backend-sbom-name ditto-backend-arm64.spdx.json \
+            --output /tmp/dist-arm64 \
+            --prune-scanner-reports
       - name: Assemble multi-arch OCI index (linux/amd64, linux/arm64)
         id: merge-index
         if: ${{ github.event_name == 'push' }}
@@ -235,8 +261,8 @@ jobs:
           IMAGE_NAME: ${{ steps.meta.outputs.image_name }}
           TAG_VERSION: ${{ steps.meta.outputs.tag_version }}
           TAG_SHA: ${{ steps.meta.outputs.tag_sha }}
-          AMD64_DIGEST: ${{ steps.push-amd64.outputs.digest }}
-          ARM64_DIGEST: ${{ steps.push-arm64.outputs.digest }}
+          AMD64_DIGEST: ${{ steps.build-amd64.outputs.digest }}
+          ARM64_DIGEST: ${{ steps.build-arm64.outputs.digest }}
         run: |
           test -n "$AMD64_DIGEST" && test -n "$ARM64_DIGEST"
           docker buildx imagetools create \
@@ -254,20 +280,96 @@ jobs:
           subject-name: ${{ steps.meta.outputs.image_name }}
           subject-digest: ${{ steps.merge-index.outputs.digest }}
           push-to-registry: true
-      - name: Verify GHCR OCI attestation
+      - name: Attest linux/amd64 GHCR manifest digest
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.meta.outputs.image_name }}
+          subject-digest: ${{ steps.build-amd64.outputs.digest }}
+          push-to-registry: true
+      - name: Attest linux/arm64 GHCR manifest digest
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.meta.outputs.image_name }}
+          subject-digest: ${{ steps.build-arm64.outputs.digest }}
+          push-to-registry: true
+      - name: Verify GHCR OCI attestations (index, amd64, arm64)
         if: ${{ github.event_name == 'push' }}
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE_NAME: ${{ steps.meta.outputs.image_name }}
-          IMAGE_DIGEST: ${{ steps.merge-index.outputs.digest }}
+          INDEX_DIGEST: ${{ steps.merge-index.outputs.digest }}
+          AMD64_DIGEST: ${{ steps.build-amd64.outputs.digest }}
+          ARM64_DIGEST: ${{ steps.build-arm64.outputs.digest }}
         run: |
-          test -n "$IMAGE_DIGEST"
-          gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --signer-workflow "github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml" \
-            --source-digest "$GITHUB_SHA" \
-            --source-ref "$GITHUB_REF" \
-            --deny-self-hosted-runners
+          test -n "$INDEX_DIGEST" && test -n "$AMD64_DIGEST" && test -n "$ARM64_DIGEST"
+          for digest in "$INDEX_DIGEST" "$AMD64_DIGEST" "$ARM64_DIGEST"; do
+            gh attestation verify "oci://${IMAGE_NAME}@${digest}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-digest "$GITHUB_SHA" \
+              --source-ref "$GITHUB_REF" \
+              --deny-self-hosted-runners
+          done
+      - name: Rehearse linux/amd64 image once (read-only cache, Trivy, SBOM, smoke)
+        if: ${{ github.event_name != 'push' }}
+        env:
+          PRODUCT_VERSION: ${{ needs.build.outputs.product-version }}
+        run: |
+          uv run --no-sync python -m tooling.release.artifact_gate \
+            --expected-version "$PRODUCT_VERSION" \
+            --image-tag "ditto-release-amd64:${GITHUB_SHA}" \
+            --platform linux/amd64 \
+            --output /tmp/dist-amd64 \
+            --buildx-cache-scope ditto-ci \
+            --buildx-cache-read-only \
+            --skip-web \
+            --backend-sbom-name ditto-backend-amd64.spdx.json \
+            --prune-scanner-reports
+      - name: Rehearse linux/arm64 image once (read-only cache, Trivy, SBOM, QEMU smoke)
+        if: ${{ github.event_name != 'push' }}
+        env:
+          PRODUCT_VERSION: ${{ needs.build.outputs.product-version }}
+        run: |
+          uv run --no-sync python -m tooling.release.artifact_gate \
+            --expected-version "$PRODUCT_VERSION" \
+            --image-tag "ditto-release-arm64:${GITHUB_SHA}" \
+            --platform linux/arm64 \
+            --output /tmp/dist-arm64 \
+            --buildx-cache-scope ditto-ci-arm64 \
+            --buildx-cache-read-only \
+            --readiness-timeout 120 \
+            --skip-web \
+            --backend-sbom-name ditto-backend-arm64.spdx.json \
+            --prune-scanner-reports
+      - name: Stage verified multi-arch release bundle
+        run: |
+          rm -rf /tmp/release-dist
+          mkdir -p /tmp/release-dist
+          install -m 0644 /tmp/dist-amd64/ditto-image.tar /tmp/release-dist/ditto-image.tar
+          install -m 0644 /tmp/dist-amd64/ditto-backend-amd64.spdx.json /tmp/release-dist/ditto-backend-amd64.spdx.json
+          install -m 0644 /tmp/dist-arm64/ditto-backend-arm64.spdx.json /tmp/release-dist/ditto-backend-arm64.spdx.json
+          install -m 0644 /tmp/web-staging/ditto-web.tar /tmp/release-dist/ditto-web.tar
+          install -m 0644 /tmp/web-staging/ditto-web.spdx.json /tmp/release-dist/ditto-web.spdx.json
+          (
+            cd /tmp/release-dist
+            sha256sum \
+              ditto-image.tar \
+              ditto-backend-amd64.spdx.json \
+              ditto-backend-arm64.spdx.json \
+              ditto-web.tar \
+              ditto-web.spdx.json > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+      - name: Upload verified release staging
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ditto-release-staging-${{ github.sha }}
+          path: /tmp/release-dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
 
   publish:
     name: Attest and publish release artifacts
@@ -297,7 +399,8 @@ jobs:
         with:
           subject-path: |
             dist/ditto-image.tar
-            dist/ditto-backend.spdx.json
+            dist/ditto-backend-amd64.spdx.json
+            dist/ditto-backend-arm64.spdx.json
             dist/ditto-web.tar
             dist/ditto-web.spdx.json
             dist/SHA256SUMS
@@ -311,7 +414,8 @@ jobs:
           install -m 0644 "$ATTESTATION_BUNDLE" dist/ditto-release.attestation.json
           for subject in \
             dist/ditto-image.tar \
-            dist/ditto-backend.spdx.json \
+            dist/ditto-backend-amd64.spdx.json \
+            dist/ditto-backend-arm64.spdx.json \
             dist/ditto-web.tar \
             dist/ditto-web.spdx.json \
             dist/SHA256SUMS
@@ -330,7 +434,8 @@ jobs:
           name: ditto-${{ needs.build.outputs.product-version }}-${{ github.sha }}
           path: |
             dist/ditto-image.tar
-            dist/ditto-backend.spdx.json
+            dist/ditto-backend-amd64.spdx.json
+            dist/ditto-backend-arm64.spdx.json
             dist/ditto-web.tar
             dist/ditto-web.spdx.json
             dist/ditto-release.attestation.json
@@ -345,6 +450,8 @@ jobs:
           PRODUCT_VERSION: ${{ needs.build.outputs.product-version }}
           IMAGE_NAME: ${{ needs.publish-image.outputs.image-name }}
           IMAGE_DIGEST: ${{ needs.publish-image.outputs.image-digest }}
+          AMD64_DIGEST: ${{ needs.publish-image.outputs.amd64-digest }}
+          ARM64_DIGEST: ${{ needs.publish-image.outputs.arm64-digest }}
         run: |
           cat > /tmp/release-notes.md <<EOF
           ## Container Image (linux/amd64, linux/arm64)
@@ -352,10 +459,14 @@ jobs:
           \`\`\`bash
           docker pull ${IMAGE_NAME}:v${PRODUCT_VERSION}@${IMAGE_DIGEST}
           gh attestation verify oci://${IMAGE_NAME}@${IMAGE_DIGEST} --repo ${GITHUB_REPOSITORY}
+          gh attestation verify oci://${IMAGE_NAME}@${AMD64_DIGEST} --repo ${GITHUB_REPOSITORY}
+          gh attestation verify oci://${IMAGE_NAME}@${ARM64_DIGEST} --repo ${GITHUB_REPOSITORY}
           \`\`\`
 
           - Git commit: \`${GITHUB_SHA}\`
-          - OCI digest: \`${IMAGE_DIGEST}\`
+          - OCI Index digest: \`${IMAGE_DIGEST}\`
+          - \`linux/amd64\` digest: \`${AMD64_DIGEST}\`
+          - \`linux/arm64\` digest: \`${ARM64_DIGEST}\`
           EOF
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
@@ -363,8 +474,9 @@ jobs:
             --title "Ditto $PRODUCT_VERSION" \
             --generate-notes \
             --notes "$(cat /tmp/release-notes.md)" \
-            "dist/ditto-image.tar#Backend container image artifact" \
-            "dist/ditto-backend.spdx.json#Backend SPDX SBOM" \
+            "dist/ditto-image.tar#Full-stack container image archive (linux/amd64)" \
+            "dist/ditto-backend-amd64.spdx.json#Container image SPDX SBOM (linux/amd64)" \
+            "dist/ditto-backend-arm64.spdx.json#Container image SPDX SBOM (linux/arm64)" \
             "dist/ditto-web.tar#Web static artifact" \
             "dist/ditto-web.spdx.json#Web SPDX SBOM" \
             "dist/ditto-release.attestation.json#Sigstore attestation bundle" \
