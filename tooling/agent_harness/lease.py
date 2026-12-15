@@ -46,7 +46,7 @@ _GEN_PREF = (
 )
 _GEN_SPEC = (
     "export_openapi|1|0|contracts/openapi/v1.json;"
-    "contract:codegen,gen:api,generate_web_schema|1|0|"
+    "contract:codegen,gen:api,gen-api.sh,generate_web_schema|1|0|"
     "apps/web/src/api/generated/operation-contracts.ts,"
     "apps/web/src/api/generated/schema.d.ts;"
     "routes:generate,generate-route-tree.mjs|0|1|apps/web/src/routeTree.gen.ts;"

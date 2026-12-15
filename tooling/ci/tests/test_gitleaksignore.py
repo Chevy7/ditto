@@ -113,3 +113,42 @@ def test_gitleaksignore_cli_exit_codes_and_live_repo(tmp_path: Path) -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def test_validate_gitleaksignore_rejects_tree_objects_and_non_canonical_paths(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "canon"
+    _init_repo(repo)
+    (repo / "docs").mkdir()
+    (repo / "docs/README.md").write_text("line1\nline2\n", "utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "add docs")
+    sha = _git(repo, "rev-parse", "HEAD")
+
+    assert (
+        validate_gitleaksignore(
+            repo,
+            require_full_history=True,
+            entries=[f"{sha}:docs/README.md:rule:1", "docs/README.md:rule:2"],
+        )
+        == []
+    )
+
+    rejected = [
+        f"{sha}:docs:rule:1",
+        f"{sha}:.:rule:1",
+        f"{sha}:./sample.txt:rule:1",
+        f"{sha}:docs/../sample.txt:rule:1",
+        f"{repo / 'sample.txt'}:rule:1",
+        "./sample.txt:rule:1",
+        "../sample.txt:rule:1",
+        "docs/../sample.txt:rule:1",
+        "docs/./README.md:rule:1",
+        "docs//README.md:rule:1",
+        "docs\\README.md:rule:1",
+        "docs:rule:1",
+    ]
+    for entry in rejected:
+        errs = validate_gitleaksignore(repo, require_full_history=True, entries=[entry])
+        assert errs, f"expected rejection for {entry!r}"

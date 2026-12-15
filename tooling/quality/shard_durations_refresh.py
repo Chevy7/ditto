@@ -31,6 +31,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_MANIFEST = Path(__file__).with_name("shard_durations.json")
 _JUNIT_RE = re.compile(r"^junit-[A-Za-z0-9_.-]+\.xml$")
 _SHARD_ART_RE = re.compile(r"^backend-shard-(\d+)-(\d+)$")
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_ZERO_SHA = "0" * 40
 _MAIN_EVENTS = frozenset({"push", "workflow_dispatch", "schedule"})
 _ZIP_CHUNK_BYTES = 64 * 1024
 _MAX_MEMBER, _MAX_ARCHIVE = 32 * 1024 * 1024, 64 * 1024 * 1024
@@ -49,6 +51,8 @@ class _RunCandidate:
     origin: str
     created_at: str
     artifacts: Mapping[int, int]
+    event: str = ""
+    tested_commit_artifact_id: int | None = None
 
 
 def _iso_timestamp(raw: str) -> float:
@@ -95,6 +99,13 @@ def _gh_json(endpoint: str) -> object:
         raise ShardRefreshError(f"invalid JSON from {endpoint}") from exc
 
 
+def _check_zip_size(name: str, size: int, remaining_archive_bytes: int) -> None:
+    if size > _MAX_MEMBER:
+        raise ShardRefreshError(f"unsafe zip member exceeds size cap: {name!r}")
+    if size > remaining_archive_bytes:
+        raise ShardRefreshError(f"unsafe zip archive exceeds size cap: {name!r}")
+
+
 def _read_zip_member_bounded(
     zf: zipfile.ZipFile,
     info: zipfile.ZipInfo,
@@ -102,14 +113,7 @@ def _read_zip_member_bounded(
     remaining_archive_bytes: int,
 ) -> bytes:
     """Stream-read a zip member while enforcing caps on actual decompressed bytes."""
-    if info.file_size > _MAX_MEMBER:
-        raise ShardRefreshError(
-            f"unsafe zip member exceeds size cap: {info.filename!r}"
-        )
-    if info.file_size > remaining_archive_bytes:
-        raise ShardRefreshError(
-            f"unsafe zip archive exceeds size cap: {info.filename!r}"
-        )
+    _check_zip_size(info.filename, info.file_size, remaining_archive_bytes)
     chunks: list[bytes] = []
     member_bytes = 0
     with zf.open(info, "r") as stream:
@@ -118,16 +122,38 @@ def _read_zip_member_bounded(
             if not chunk:
                 break
             member_bytes += len(chunk)
-            if member_bytes > _MAX_MEMBER:
-                raise ShardRefreshError(
-                    f"unsafe zip member exceeds size cap: {info.filename!r}"
-                )
-            if member_bytes > remaining_archive_bytes:
-                raise ShardRefreshError(
-                    f"unsafe zip archive exceeds size cap: {info.filename!r}"
-                )
+            _check_zip_size(info.filename, member_bytes, remaining_archive_bytes)
             chunks.append(chunk)
     return b"".join(chunks)
+
+
+def _extract_tested_commit(zip_bytes: bytes, *, run_id: int) -> str:
+    """Extract and validate the 40-hex commit SHA from ``tested-commit-{run_id}``."""
+    raw: bytes | None = None
+    total = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                pp = PurePosixPath(info.filename)
+                if pp.is_absolute() or ".." in pp.parts:
+                    raise ShardRefreshError(f"unsafe zip member: {info.filename!r}")
+                if pp.name != "tested-commit":
+                    continue
+                raw = _read_zip_member_bounded(
+                    zf, info, remaining_archive_bytes=_MAX_ARCHIVE - total
+                )
+                total += len(raw)
+                break
+        if raw is None:
+            raise ShardRefreshError(f"tested-commit-{run_id} member missing")
+        sha = raw.decode("utf-8").strip()
+    except (zipfile.BadZipFile, zlib.error, EOFError, UnicodeDecodeError) as exc:
+        raise ShardRefreshError(f"bad tested-commit-{run_id} archive: {exc}") from exc
+    if not _SHA_RE.fullmatch(sha) or sha == _ZERO_SHA:
+        raise ShardRefreshError(f"tested-commit-{run_id} has invalid SHA: {sha!r}")
+    return sha
 
 
 def _classify_zip_member(
@@ -204,33 +230,52 @@ def _complete_shard_artifacts(
     shard_count: int,
     *,
     strict: bool = False,
-) -> dict[int, int] | None:
+) -> tuple[dict[int, int], int | None] | None:
     arts = _gh_json(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")
     by_idx: dict[int, int] = {}
+    tested_commit_aid: int | None = None
+    tc_name = f"tested-commit-{rid}"
     for a in (arts.get("artifacts") if isinstance(arts, dict) else ()) or ():
-        if (
-            isinstance(a, dict)
-            and (m := _SHARD_ART_RE.fullmatch(str(a.get("name", ""))))
-            and int(m.group(2)) == rid
-        ):
+        if not isinstance(a, dict) or a.get("expired"):
+            continue
+        name, aid = str(a.get("name", "")), a.get("id")
+        if not isinstance(aid, int) or isinstance(aid, bool):
+            continue
+        if name == tc_name:
+            tested_commit_aid = max(tested_commit_aid or -1, aid)
+            continue
+        if (m := _SHARD_ART_RE.fullmatch(name)) and int(m.group(2)) == rid:
             i = int(m.group(1))
             if i >= shard_count:
                 if strict:
                     raise ShardRefreshError(f"run {rid} has shard {i} >= {shard_count}")
                 return None
-            if a.get("expired"):
-                continue
-            by_idx[i] = max(by_idx.get(i, -1), int(a["id"]))
+            by_idx[i] = max(by_idx.get(i, -1), aid)
     if set(by_idx) != set(range(shard_count)):
         if strict:
             raise ShardRefreshError(f"run {rid} lacks {shard_count} shards")
         return None
-    return by_idx
+    return by_idx, tested_commit_aid
+
+
+def _resolve_expected_sha(repo: str, cand: _RunCandidate) -> str:
+    """Resolve authoritative commit SHA stamped into shard manifests for ``cand``."""
+    if cand.tested_commit_artifact_id is None:
+        return cand.head_sha
+    tc_zip = _gh(
+        f"repos/{repo}/actions/artifacts/{cand.tested_commit_artifact_id}/zip",
+        timeout=_GH_ARTIFACT_TIMEOUT,
+    )
+    tested_sha = _extract_tested_commit(tc_zip, run_id=cand.run_id)
+    if cand.event != "pull_request" and tested_sha != cand.head_sha:
+        raise ShardRefreshError(f"tested-commit-{cand.run_id} provenance mismatch")
+    return tested_sha
 
 
 def _download_candidate(
     repo: str, dest: Path, cand: _RunCandidate, shard_count: int
 ) -> dict[str, object]:
+    expected_sha = _resolve_expected_sha(repo, cand)
     files = []
     for idx, aid in sorted(cand.artifacts.items()):
         z = _gh(
@@ -239,7 +284,7 @@ def _download_candidate(
         kw = {
             "shard_index": idx,
             "shard_count": shard_count,
-            "expected_sha": cand.head_sha,
+            "expected_sha": expected_sha,
         }
         files.extend(extract_junit_files(z, dest, **kw))
     return {
@@ -272,14 +317,17 @@ def _find_freshest_main_candidate(repo: str, shard_count: int) -> _RunCandidate 
     )
     for r in qualifying:
         rid = int(r["id"])
-        arts = _complete_shard_artifacts(repo, rid, shard_count)
-        if arts is not None:
+        found = _complete_shard_artifacts(repo, rid, shard_count)
+        if found is not None:
+            arts, tc_aid = found
             return _RunCandidate(
                 run_id=rid,
                 head_sha=str(r["head_sha"]),
                 origin=f"main:{r.get('event')}",
                 created_at=str(r.get("created_at") or ""),
                 artifacts=arts,
+                event=str(r.get("event") or ""),
+                tested_commit_artifact_id=tc_aid,
             )
     return None
 
@@ -325,14 +373,17 @@ def _find_freshest_merged_pr_candidate(
         )
         for r in runs:
             rid = int(r["id"])
-            arts = _complete_shard_artifacts(repo, rid, shard_count)
-            if arts is not None:
+            found = _complete_shard_artifacts(repo, rid, shard_count)
+            if found is not None:
+                arts, tc_aid = found
                 return _RunCandidate(
                     run_id=rid,
                     head_sha=sha,
                     origin=f"merged-pr#{pr['number']}",
                     created_at=str(r.get("created_at") or ""),
                     artifacts=arts,
+                    event="pull_request",
+                    tested_commit_artifact_id=tc_aid,
                 )
     return None
 
@@ -351,15 +402,21 @@ def collect_junit_from_github(
         run = _gh_json(f"repos/{repo}/actions/runs/{run_id}")
         if not isinstance(run, dict) or run.get("conclusion") != "success":
             raise ShardRefreshError(f"run {run_id} is not successful")
-        arts = _complete_shard_artifacts(repo, run_id, shard_count, strict=True)
-        if arts is None:
+        found = _complete_shard_artifacts(repo, run_id, shard_count, strict=True)
+        if found is None:
             raise ShardRefreshError(f"run {run_id} missing shard artifacts")
+        arts, tc_aid = found
+        head_sha = run.get("head_sha")
+        if not isinstance(head_sha, str) or not head_sha:
+            raise ShardRefreshError(f"run {run_id} missing head_sha")
         cand = _RunCandidate(
             run_id=run_id,
-            head_sha=str(run["head_sha"]),
+            head_sha=head_sha,
             origin=f"explicit:{run_id}",
             created_at=str(run.get("created_at") or ""),
             artifacts=arts,
+            event=str(run.get("event") or ""),
+            tested_commit_artifact_id=tc_aid,
         )
         return _download_candidate(repo, dest, cand, shard_count)
 

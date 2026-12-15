@@ -77,17 +77,39 @@ const readOnlyFs = {
 	chown: async () => {},
 };
 
-const generator = new Generator({
+class ReadOnlyCheckGenerator extends Generator {
+	getGeneratedRouteTreePath() {
+		return generatedPath;
+	}
+
+	getTempFileName(filePath) {
+		return path.join(this.config.tmpDir, `check-${path.basename(filePath)}`);
+	}
+
+	async safeFileWrite(opts) {
+		attemptedWrites.push(opts.filePath);
+		virtualWrites.set(opts.filePath, opts.newContent);
+		return {
+			mtimeMs: BigInt(Date.now()),
+			mode: 0o100644,
+			uid: process.getuid ? process.getuid() : 0,
+			gid: process.getgid ? process.getgid() : 0,
+		};
+	}
+}
+
+const generator = new ReadOnlyCheckGenerator({
 	config,
 	root,
-	writeRouteFiles: false,
+	writeRouteFiles: true,
 	fs: readOnlyFs,
 });
 await generator.run();
 
 if (attemptedWrites.length > 0) {
+	const drifted = [...new Set(attemptedWrites.map((filePath) => path.relative(root, filePath)))].join(", ");
 	console.error(
-		"apps/web/src/routeTree.gen.ts is out of date; acquire integrator lease and run `pnpm --dir apps/web run routes:generate`.",
+		`Route tree / route files are out of date (${drifted}); acquire integrator lease and run \`pnpm --dir apps/web run routes:generate\`.`,
 	);
 	process.exit(1);
 }

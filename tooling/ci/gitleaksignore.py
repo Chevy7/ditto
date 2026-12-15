@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 _ENTRY_RE = re.compile(
     r"^(?:(?P<sha>[0-9a-f]{40}):)?(?P<path>.+):(?P<rule>[a-z0-9-]+):(?P<line>[1-9][0-9]*)$"
@@ -80,6 +80,22 @@ def _load_reachable_commits(
     return set(rev_list.stdout.decode(errors="replace").splitlines()), None
 
 
+def _is_canonical_rel_posix(rel: str) -> bool:
+    """Return True iff ``rel`` is a normalized repo-relative POSIX path."""
+    if (
+        not rel
+        or "\\" in rel
+        or "\x00" in rel
+        or rel.startswith("/")
+        or rel.endswith("/")
+    ):
+        return False
+    parts = rel.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        return False
+    return PurePosixPath(rel).as_posix() == rel
+
+
 def _validate_commit_entry(
     resolved_root: Path,
     entry: str,
@@ -95,7 +111,7 @@ def _validate_commit_entry(
         return f"orphan commit: {entry}"
     key = (sha, rel)
     if key not in blob_lines:
-        shown = _git(resolved_root, "show", f"{sha}:{rel}")
+        shown = _git(resolved_root, "cat-file", "blob", f"{sha}:{rel}")
         blob_lines[key] = (
             len(shown.stdout.splitlines()) if shown.returncode == 0 else None
         )
@@ -121,6 +137,8 @@ def _validate_entry(
         match.group("path"),
         int(match.group("line")),
     )
+    if not _is_canonical_rel_posix(rel):
+        return f"non-canonical path: {entry}"
     if sha is None:
         target = (resolved_root / rel).resolve()
         valid = (

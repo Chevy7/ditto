@@ -36,6 +36,7 @@ class JUnitReport:
     failures: int
     errors: int
     outcomes: dict[tuple[str, str], list[str]]
+    files: frozenset[str] = frozenset()
 
 
 def load_marker_dump(path: Path) -> dict[str, list[str]]:
@@ -178,10 +179,11 @@ def _load_junit_headers(
 
 def _collect_junit_cases(
     root: ET.Element, disallow_skipped_class_prefixes: Sequence[str]
-) -> tuple[dict[tuple[str, str], list[str]], dict[str, int], list[str]]:
+) -> tuple[dict[tuple[str, str], list[str]], dict[str, int], list[str], frozenset[str]]:
     outcomes: dict[tuple[str, str], list[str]] = {}
     counts = {"total": 0, "passed": 0, "skipped": 0, "failure": 0, "error": 0}
     mandatory_skipped: list[str] = []
+    passed_files: set[str] = set()
     tags = ("error", "failure", "skipped")
     for case in root.iter("testcase"):
         counts["total"] += 1
@@ -190,11 +192,54 @@ def _collect_junit_cases(
         classname = case.get("classname", "")
         name = case.get("name", "")
         outcomes.setdefault((classname, name), []).append(status)
+        if status == "passed" and (raw_file := case.get("file")):
+            passed_files.add(raw_file.replace("\\", "/"))
         if status == "skipped" and any(
             _matches_prefix(classname, pfx) for pfx in disallow_skipped_class_prefixes
         ):
             mandatory_skipped.append(f"{classname}::{name}")
-    return outcomes, counts, mandatory_skipped
+    return outcomes, counts, mandatory_skipped, frozenset(passed_files)
+
+
+def missing_required_files(
+    reports: Sequence[JUnitReport],
+    required_files: Sequence[str],
+) -> list[str]:
+    """Return repo-relative test files with 0 passed testcases across ``reports``."""
+    passed_classes = {
+        classname
+        for report in reports
+        for (classname, _name), statuses in report.outcomes.items()
+        if "passed" in statuses
+    }
+    passed_files = {path for report in reports for path in report.files}
+    missing: list[str] = []
+    for req_file in required_files:
+        prefix = file_path_to_junit_prefix(req_file)
+        if req_file in passed_files or any(
+            _matches_prefix(classname, prefix) for classname in passed_classes
+        ):
+            continue
+        missing.append(req_file)
+    return missing
+
+
+def missing_class_prefixes(
+    reports: Sequence[JUnitReport],
+    required_prefixes: Sequence[str],
+) -> list[str]:
+    """Return JUnit class prefixes that had 0 passed testcases across ``reports``."""
+    passed_classes = {
+        classname
+        for report in reports
+        for (classname, _name), statuses in report.outcomes.items()
+        if "passed" in statuses
+    }
+    return [
+        pfx
+        for pfx in required_prefixes
+        if not any(_matches_prefix(classname, pfx) for classname in passed_classes)
+    ]
 
 
 def verify_junit_report(
@@ -210,7 +255,7 @@ def verify_junit_report(
     """Strictly validate a single JUnit XML report, failing closed on empty/skip/dup."""
     prefix = f"{label}: " if label else ""
     root, tot, hskip = _load_junit_headers(path, prefix, expected_tests)
-    outcomes, counts, mandatory_skipped = _collect_junit_cases(
+    outcomes, counts, mandatory_skipped, passed_files = _collect_junit_cases(
         root, disallow_skipped_class_prefixes
     )
     actual_cases, actual_passed = counts["total"], counts["passed"]
@@ -253,6 +298,7 @@ def verify_junit_report(
         failures=actual_failed,
         errors=actual_errored,
         outcomes=outcomes,
+        files=passed_files,
     )
 
 

@@ -24,8 +24,17 @@ _PIP_RE = re.compile(r"^pip(?:\d+(?:\.\d+)*)?$")
 _PY_RE = re.compile(r"^python(?:\d+(?:\.\d+)*)?$")
 _ENV_RE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*=.*")
 _ENV_VALUE_OPTIONS = frozenset({"-u", "--unset", "-C", "--chdir"})
+_GIT_BLOCKED_ENV_VARS = frozenset({"GIT_DIR", "GIT_WORK_TREE"})
+_COREPACK_RUNNERS = frozenset({"pnpm", "yarn", "npm", "npx", "pnpx", "bun", "bunx"})
+_DIRECT_GEN_SCRIPTS = frozenset(
+    {"gen-api.sh", "generate-route-tree.mjs", "export-tokens.ts"}
+)
+_REDIR_TOKEN_RE = re.compile(r"^(?:&>>|&>|[0-9]*(?:<<<|<<-?|>>|>\||<>|>&|<&|[<>]))$")
+_WRITE_REDIR_RE = re.compile(r"^(?:&>>|&>|[0-9]*(?:>>|>\||<>|>))$")
 _SHELL_WORDS = re.compile(
-    r"""&&|\|\||<<<|<<-?|>>?|[<;&|\n]|(?:[^\s;&|<>"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+"""
+    r"""&&|\|\||&>>|&>|[0-9]+(?:<<<|<<-?|>>|>\||<>|>&|<&|[<>])"""
+    r"""|<<<|<<-?|>>|>\||<>|>&|<&|[<>]|[;&|()\n]"""
+    r"""|(?:[^\s;&|<>()"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+"""
 )
 _PIP_VALUE_OPTIONS = frozenset(
     {
@@ -247,29 +256,147 @@ def command_from_payload(payload: dict[str, Any]) -> str:
     return cmd if isinstance(cmd := payload.get("command"), str) else ""
 
 
+_HEREDOC_DELIM_STOP = frozenset(" \t\r\n;&|<>()")
+
+
+def _scan_heredoc_word_end(line: str, pos: int) -> int:
+    """Advance ``pos`` to the end of a heredoc delimiter token on ``line``."""
+    length = len(line)
+    delim_quote: str | None = None
+    while pos < length:
+        ch = line[pos]
+        if delim_quote is None:
+            if ch in _HEREDOC_DELIM_STOP:
+                break
+            if ch in {"'", '"'}:
+                delim_quote = ch
+                pos += 1
+            else:
+                pos += 2 if ch == "\\" else 1
+        elif delim_quote == "'":
+            if ch == "'":
+                delim_quote = None
+            pos += 1
+        else:
+            if ch == "\\":
+                pos += 2
+                continue
+            if ch == '"':
+                delim_quote = None
+            pos += 1
+    if delim_quote is not None:
+        raise ValueError("Use a quoted heredoc delimiter for reliable hook analysis")
+    return pos
+
+
+def _parse_heredoc_delimiter(line: str, pos: int) -> tuple[str, int]:
+    """Parse a quoted heredoc delimiter starting at ``pos`` on ``line``."""
+    length = len(line)
+    while pos < length and line[pos] in {" ", "\t"}:
+        pos += 1
+    if pos >= length or line[pos] not in {"'", '"'}:
+        raise ValueError("Use a quoted heredoc delimiter for reliable hook analysis")
+    end = _scan_heredoc_word_end(line, pos)
+    parts = shlex.split(line[pos:end])
+    if len(parts) != 1 or not parts[0]:
+        raise ValueError("Use a quoted heredoc delimiter for reliable hook analysis")
+    return parts[0], end
+
+
+def _scan_unquoted_char(
+    line: str,
+    pos: int,
+    pending: list[tuple[str, bool]],
+) -> tuple[int, str | None, bool, bool]:
+    """Step one unquoted char -> (next_pos, new_quote, stop_line, trailing_bs)."""
+    ch = line[pos]
+    if ch == "\\":
+        at_eol = pos + 1 < len(line) and line[pos + 1] in {"\r", "\n"}
+        return (
+            (len(line), None, True, True) if at_eol else (pos + 2, None, False, False)
+        )
+    if ch in {"'", '"'}:
+        return pos + 1, ch, False, False
+    if ch == "#" and (pos == 0 or line[pos - 1] in " \t;&|()<>"):
+        return len(line), None, True, False
+    if line.startswith("<<<", pos):
+        return pos + 3, None, False, False
+    if line.startswith("<<", pos):
+        strip_tabs = line.startswith("<<-", pos)
+        delim, end = _parse_heredoc_delimiter(line, pos + (3 if strip_tabs else 2))
+        pending.append((delim, strip_tabs))
+        return end, None, False, False
+    return pos + 1, None, False, False
+
+
+def _scan_heredoc_line(
+    line: str,
+    quote: str | None,
+    pending: list[tuple[str, bool]],
+) -> tuple[str | None, bool]:
+    """Scan one command line tracking quotes/escapes -> (end_quote, trailing_bs)."""
+    pos, length = 0, len(line)
+    trailing_bs = False
+    while pos < length:
+        if quote == "'":
+            if line[pos] == "'":
+                quote = None
+            pos += 1
+        elif quote == '"':
+            if line[pos] == "\\":
+                pos += 2
+            else:
+                if line[pos] == '"':
+                    quote = None
+                pos += 1
+        else:
+            pos, quote, stop, trailing_bs = _scan_unquoted_char(line, pos, pending)
+            if stop:
+                break
+    return quote, trailing_bs
+
+
 def _shell_source(command: str) -> str:
     """Quoted heredoc bodies are inert data; reject unquoted heredocs fail-closed."""
     source: list[str] = []
-    delimiter: str | None = None
-    strip_tabs = False
+    quote: str | None = None
+    active: tuple[str, bool] | None = None
+    pending: list[tuple[str, bool]] = []
     for line in command.splitlines(keepends=True):
-        if delimiter is not None:
+        if active is not None:
+            delimiter, strip_tabs = active
             ending = line.rstrip("\r\n")
             if (ending.lstrip("\t") if strip_tabs else ending) == delimiter:
-                delimiter = None
+                active = pending.pop(0) if pending else None
             continue
         source.append(line)
-        words = _SHELL_WORDS.findall(line)
-        for index, word in enumerate(words):
-            if word not in {"<<", "<<-"}:
-                continue
-            if index + 1 >= len(words) or words[index + 1][0] not in {"'", '"'}:
+        quote, trailing_bs = _scan_heredoc_line(line, quote, pending)
+        if quote is None and pending:
+            if trailing_bs:
                 raise ValueError(
                     "Use a quoted heredoc delimiter for reliable hook analysis"
                 )
-            delimiter = shlex.split(words[index + 1])[0]
-            strip_tabs = word == "<<-"
+            active = pending.pop(0)
+    if active is not None or pending:
+        raise ValueError("Unterminated heredoc")
     return "".join(source)
+
+
+def _is_redirect_token(token: str) -> bool:
+    return isinstance(token, _ShellWord) and token.redirect
+
+
+def _strip_redirections(tokens: Sequence[str]) -> list[str]:
+    """Remove shell redirection operators and their immediate targets."""
+    cleaned: list[str] = []
+    index = 0
+    while index < len(tokens):
+        if _is_redirect_token(tokens[index]):
+            index += 2
+            continue
+        cleaned.append(tokens[index])
+        index += 1
+    return cleaned
 
 
 def _tokenized_segments(command: str) -> list[list[str]]:
@@ -280,21 +407,26 @@ def _tokenized_segments(command: str) -> list[list[str]]:
     segments: list[list[str]] = []
     tokens: list[str] = []
     for word in words:
-        if word in {"&&", "||", ";", "&", "|", "\n"}:
+        if word in {"&&", "||", ";", "&", "|", "(", ")", "\n"}:
             if tokens:
                 segments.append(tokens)
                 tokens = []
+        elif _REDIR_TOKEN_RE.fullmatch(word):
+            token = _ShellWord(word)
+            token.redirect = True
+            tokens.append(token)
         else:
             for value in shlex.split(word):
                 token = _ShellWord(value)
-                token.redirect = word.startswith(">")
+                token.redirect = False
                 tokens.append(token)
     if tokens:
         segments.append(tokens)
     syntax = words[:-1] if words and words[-1] == "\n" else words
-    if any(segment[0] == "cd" for segment in segments) and any(
-        word in {"|", "&", "||", ";", "\n"} for word in syntax
-    ):
+    if any(
+        (clean := _strip_redirections(segment)) and clean[0] == "cd"
+        for segment in segments
+    ) and any(word in {"|", "&", "||", ";", "\n", "(", ")"} for word in syntax):
         raise ValueError("Use cd only in an && chain, or set tool workdir explicitly")
     return segments
 
@@ -321,12 +453,12 @@ def _parse_env_short_cluster(
 
 def _consume_env_option(
     tokens: Sequence[str], index: int
-) -> tuple[int, str | None, bool] | None:
+) -> tuple[int, str | None, bool, str | None] | None:
     """Consume one ``env`` option/assignment, or None when the command starts."""
     option = tokens[index]
     if option in {"-S", "--split-string"} or option.startswith("--split-string="):
         step = 2 if option in {"-S", "--split-string"} else 1
-        return index + step, None, True
+        return index + step, None, True, None
     if option in {"-C", "--chdir"} or option.startswith("--chdir="):
         if option.startswith("--chdir="):
             next_index, chdir_target = index + 1, option.split("=", 1)[1]
@@ -334,38 +466,51 @@ def _consume_env_option(
             next_index, chdir_target = index + 2, tokens[index + 1]
         else:
             raise ValueError(f"env {option} needs an explicit directory")
-        return next_index, chdir_target, False
+        return next_index, chdir_target, False, None
     if option in _ENV_VALUE_OPTIONS:
-        return index + 2, None, False
-    if option.startswith("--") or _ENV_RE.fullmatch(option):
-        return index + 1, None, False
+        return index + 2, None, False, None
+    if _ENV_RE.fullmatch(option) or option.startswith("--"):
+        assigned = option.split("=", 1)[0] if _ENV_RE.fullmatch(option) else None
+        return index + 1, None, False, assigned
     if option.startswith("-") and len(option) > 1:
-        return _parse_env_short_cluster(option, tokens, index)
+        next_idx, chdir, uses_split = _parse_env_short_cluster(option, tokens, index)
+        return next_idx, chdir, uses_split, None
     return None
 
 
-def _scan_env_options(tokens: Sequence[str], index: int) -> tuple[int, list[str], bool]:
-    """Scan ``env`` flags/assignments -> (next_index, chdirs, uses_split_string)."""
+def _scan_env_options(
+    tokens: Sequence[str], index: int
+) -> tuple[int, list[str], bool, set[str]]:
+    """Scan ``env`` flags/assignments -> (next_index, chdirs, uses_split, env_vars)."""
     length = len(tokens)
     chdirs: list[str] = []
+    env_vars: set[str] = set()
     uses_split = False
     while index < length:
+        if _is_redirect_token(tokens[index]):
+            index += 2
+            continue
         if tokens[index] == "--":
-            return index + 1, chdirs, uses_split
+            return index + 1, chdirs, uses_split, env_vars
         consumed = _consume_env_option(tokens, index)
         if consumed is None:
             break
-        index, chdir, flag_split = consumed
+        index, chdir, flag_split, assigned = consumed
         if chdir is not None:
             chdirs.append(chdir)
+        if assigned is not None:
+            env_vars.add(assigned)
         uses_split = uses_split or flag_split
-    return index, chdirs, uses_split
+    return index, chdirs, uses_split, env_vars
 
 
 def _skip_command_options(tokens: Sequence[str], index: int) -> int | None:
     """Return index after ``command`` options, or None for ``-v/-V`` lookup."""
     length = len(tokens)
     while index < length:
+        if _is_redirect_token(tokens[index]):
+            index += 2
+            continue
         option = tokens[index]
         if option == "--":
             return index + 1
@@ -381,69 +526,103 @@ def _skip_command_options(tokens: Sequence[str], index: int) -> int | None:
     return index
 
 
+def _skip_wrapper_flags(tokens: Sequence[str], index: int) -> int:
+    while index < len(tokens) and tokens[index].startswith("-"):
+        is_dd = tokens[index] == "--"
+        index += 1
+        if is_dd:
+            break
+    return index
+
+
+def _is_corepack_runner(tokens: Sequence[str], index: int) -> bool:
+    return (
+        index + 1 < len(tokens)
+        and not _is_redirect_token(tokens[index + 1])
+        and Path(tokens[index + 1]).name in _COREPACK_RUNNERS
+    )
+
+
 def _unwrap_index(
     tokens: Sequence[str],
-) -> tuple[int | None, str, list[str], bool, list[str]]:
-    """Unwrap env/command/exec/time/nohup prefixes."""
+) -> tuple[int | None, str, list[str], bool, list[str], set[str]]:
+    """Unwrap redirects, env/command/exec/time/nohup, and corepack prefixes."""
     i, length = 0, len(tokens)
     split_flag = False
     chdirs: list[str] = []
+    env_vars: set[str] = set()
     while i < length:
+        if _is_redirect_token(tokens[i]):
+            i += 2
+            continue
         if _ENV_RE.fullmatch(tokens[i]):
+            env_vars.add(tokens[i].split("=", 1)[0])
             i += 1
             continue
         name = Path(tokens[i]).name
         if name == "env":
-            i, env_dirs, env_split = _scan_env_options(tokens, i + 1)
+            i, env_dirs, env_split, added_vars = _scan_env_options(tokens, i + 1)
             chdirs.extend(env_dirs)
+            env_vars.update(added_vars)
             split_flag = split_flag or env_split
             continue
         if name == "command":
             next_i = _skip_command_options(tokens, i + 1)
             if next_i is None:
-                return None, "", [], split_flag, chdirs
+                return None, "", [], split_flag, chdirs, env_vars
             i = next_i
             continue
         if name in {"exec", "time", "nohup"}:
-            i += 1
-            while i < length and tokens[i].startswith("-"):
-                if tokens[i] == "--":
-                    i += 1
-                    break
-                i += 1
+            i = _skip_wrapper_flags(tokens, i + 1)
             continue
-        return i, name, list(tokens[i + 1 :]), split_flag, chdirs
-    return None, "", [], split_flag, chdirs
+        if name == "corepack" and _is_corepack_runner(tokens, i):
+            i += 1
+            continue
+        return (
+            i,
+            name,
+            _strip_redirections(tokens[i + 1 :]),
+            split_flag,
+            chdirs,
+            env_vars,
+        )
+    return None, "", [], split_flag, chdirs, env_vars
 
 
-def _unwrap(tokens: Sequence[str]) -> tuple[str, list[str], bool, list[str]]:
-    _, exe, args, split_flag, chdirs = _unwrap_index(tokens)
-    return exe, args, split_flag, chdirs
+def _unwrap(
+    tokens: Sequence[str],
+) -> tuple[str, list[str], bool, list[str], set[str]]:
+    _, exe, args, split_flag, chdirs, env_vars = _unwrap_index(tokens)
+    return exe, args, split_flag, chdirs, env_vars
 
 
 def _executable_index(tokens: Sequence[str], expected: str) -> int | None:
-    idx, exe, _, _, _ = _unwrap_index(tokens)
+    idx, exe, _, _, _, _ = _unwrap_index(tokens)
     return idx if idx is not None and exe == expected else None
 
 
-def env_directory(tokens: Sequence[str], directory: Path) -> Path:
-    """Resolve chained ``env -C`` / ``--chdir`` overrides from ``directory``."""
-    _, _, _, chdirs = _unwrap(tokens)
+def _apply_chdirs(directory: Path, chdirs: Sequence[str]) -> Path:
     cur = directory
     for chdir in chdirs:
         cur = (cur / chdir).resolve()
     return cur
 
 
+def env_directory(tokens: Sequence[str], directory: Path) -> Path:
+    """Resolve chained ``env -C`` / ``--chdir`` overrides from ``directory``."""
+    _, _, _, chdirs, _ = _unwrap(tokens)
+    return _apply_chdirs(directory, chdirs)
+
+
 def git_command(
     tokens: Sequence[str], base: Path
 ) -> tuple[str, list[str], Path] | None:
-    exe, args, _, chdirs = _unwrap(tokens)
+    exe, args, _, chdirs, env_vars = _unwrap(tokens)
     if exe != "git":
         return None
-    cur = base
-    for chdir in chdirs:
-        cur = (cur / chdir).resolve()
+    if _GIT_BLOCKED_ENV_VARS & env_vars:
+        raise ValueError("Use git -C with an explicit worktree")
+    cur = _apply_chdirs(base, chdirs)
     i = 0
     while i < len(args) and args[i].startswith("-"):
         option = args[i]
@@ -507,7 +686,7 @@ def _commit_has_no_verify(arguments: Sequence[str]) -> bool:
     return False
 
 
-def _push_options_before_double_dash(arguments: Sequence[str]) -> list[str]:
+def _options_before_double_dash(arguments: Sequence[str]) -> list[str]:
     result: list[str] = []
     for arg in arguments:
         if arg == "--":
@@ -520,20 +699,20 @@ def _git_violation(tokens: Sequence[str], branch: str) -> str | None:
     if (inv := git_command(tokens, Path())) is None:
         return None
     sub, args, _ = inv
-    push_args = _push_options_before_double_dash(args)
+    flag_args = _options_before_double_dash(args)
     force = any(
         a.startswith("--force")
         or (a.startswith("-") and not a.startswith("--") and "f" in a[1:])
-        for a in push_args
+        for a in flag_args
     )
     if sub == "push" and (
-        force or "--mirror" in push_args or any(a.startswith("+") for a in args)
+        force or "--mirror" in flag_args or any(a.startswith("+") for a in args)
     ):
         return "force push is blocked; publish a normal branch update"
-    if sub == "reset" and "--hard" in push_args:
+    if sub == "reset" and "--hard" in flag_args:
         return "git reset --hard is blocked because it can discard work"
     if (sub == "commit" and _commit_has_no_verify(args)) or (
-        sub == "push" and "--no-verify" in push_args
+        sub == "push" and "--no-verify" in flag_args
     ):
         return "--no-verify is blocked; fix or report the failing gate"
     push_main = sub == "push" and any(
@@ -583,10 +762,9 @@ def _python_m_pip_arguments(arguments: Sequence[str]) -> list[str] | None:
 def _uv_invocation(
     tokens: Sequence[str],
 ) -> tuple[str, list[str], list[str]] | None:
-    index = _executable_index(tokens, "uv")
-    if index is None:
+    exe, rest, _, _, _ = _unwrap(tokens)
+    if exe != "uv":
         return None
-    rest = tokens[index + 1 :]
     global_options: list[str] = []
     cursor = 0
     while cursor < len(rest) and rest[cursor].startswith("-"):
@@ -606,7 +784,6 @@ def _uv_run_split(
 ) -> tuple[list[str], list[str], bool]:
     """Split ``uv run`` options from the target command and report ``-m`` usage."""
     options: list[str] = []
-    module_mode = False
     cursor = 0
     while cursor < len(arguments) and arguments[cursor].startswith("-"):
         option = arguments[cursor]
@@ -615,16 +792,14 @@ def _uv_run_split(
             break
         if option.startswith("--script="):
             return options, [option.split("=", 1)[1], *arguments[cursor + 1 :]], True
-        options.append(option)
         if option in {"-m", "--module", "--script"}:
-            module_mode = True
+            return options, list(arguments[cursor + 1 :]), True
+        options.append(option)
         cursor += 2 if option in _UV_VALUE_OPTIONS else 1
-    return options, list(arguments[cursor:]), module_mode
+    return options, list(arguments[cursor:]), False
 
 
 def _js_env_violation(exe: str, args: Sequence[str]) -> str | None:
-    if exe == "corepack" and args:
-        exe, args = Path(args[0]).name, args[1:]
     if exe in {"npx", "pnpx", "bunx"} or (
         exe in {"npm", "yarn", "bun"} and _first_pos(args, _JS_VALUE_OPTIONS) in _JS_MUT
     ):
@@ -649,7 +824,7 @@ def _python_env_violation(
     uv_pip = (
         uv_inv is not None
         and uv_inv[0] == "pip"
-        and _first_pos(uv_inv[2], _PIP_VALUE_OPTIONS)
+        and _first_pos(uv_inv[2], _UV_VALUE_OPTIONS | _PIP_VALUE_OPTIONS)
         in {"install", "uninstall", "sync"}
     )
     if (
@@ -663,7 +838,7 @@ def _python_env_violation(
 
 
 def segment_violation(tokens: Sequence[str], branch: str) -> str | None:
-    exe, args, split_flag, _ = _unwrap(tokens)
+    exe, args, split_flag, _, _ = _unwrap(tokens)
     if split_flag:
         return "env -S/--split-string is blocked; run the command directly"
     if v := _git_violation(tokens, branch):
@@ -708,10 +883,19 @@ _CD_TOKEN_COUNT = 2
 def shell_commands(payload: dict[str, Any], root: Path) -> list[tuple[list[str], Path]]:
     cur, out = effective_cwd(payload, root), []
     for seg in _tokenized_segments(command_from_payload(payload)):
-        if seg[0] == "cd":
-            if len(seg) != _CD_TOKEN_COUNT or seg[1] == "-":
+        clean = _strip_redirections(seg)
+        if clean and clean[0] == "cd":
+            if len(clean) != _CD_TOKEN_COUNT or clean[1] == "-":
                 raise ValueError("Use cd with one explicit directory")
-            cur = (cur / seg[1]).resolve()
+            if _redirection_targets(seg):
+                redir_only = [
+                    tok
+                    for idx, tok in enumerate(seg)
+                    if _is_redirect_token(tok)
+                    or (idx > 0 and _is_redirect_token(seg[idx - 1]))
+                ]
+                out.append((redir_only, cur))
+            cur = (cur / clean[1]).resolve()
             continue
         out.append((seg, cur))
     return out
@@ -719,11 +903,17 @@ def shell_commands(payload: dict[str, Any], root: Path) -> list[tuple[list[str],
 
 def _redirection_targets(tokens: Sequence[str]) -> tuple[str, ...]:
     targets: list[str] = []
-    for index, token in enumerate(tokens):
-        if isinstance(token, _ShellWord) and not token.redirect:
+    for index, word in enumerate(tokens):
+        if isinstance(word, _ShellWord) and not word.redirect:
             continue
-        if token in {">", ">>"} and index + 1 < len(tokens):
-            targets.append(tokens[index + 1])
+        if index + 1 >= len(tokens):
+            continue
+        nxt = tokens[index + 1]
+        is_write = bool(_WRITE_REDIR_RE.fullmatch(word)) or (
+            word == ">&" and nxt != "-" and not nxt.isdigit()
+        )
+        if is_write:
+            targets.append(nxt)
     return tuple(targets)
 
 
@@ -792,7 +982,7 @@ def _copy_move_targets(
         operands.append(arg)
         index += 1
     if target_dirs:
-        return [
+        moved = [
             item
             for target_dir in target_dirs
             for item in (
@@ -800,6 +990,9 @@ def _copy_move_targets(
                 *(str(Path(target_dir) / Path(src).name) for src in operands),
             )
         ]
+        if executable == "mv":
+            moved.extend(operands)
+        return moved
     if not operands:
         return []
     destination = operands[-1]
@@ -813,31 +1006,49 @@ def _copy_move_targets(
         destination.endswith("/") or destination in {".", ".."} or dest_path.is_dir()
     ):
         results.extend(str(Path(destination) / Path(src).name) for src in operands[:-1])
+    if executable == "mv" and len(operands) > 1:
+        results.extend(operands[:-1])
     return results
 
 
+def _sed_is_in_place(arguments: Sequence[str]) -> bool:
+    index = 0
+    while index < len(arguments):
+        arg = arguments[index]
+        if arg == "--":
+            break
+        if arg == "--in-place" or arg.startswith("--in-place="):
+            return True
+        if arg in {"-e", "-f", "--expression", "--file"}:
+            index += 2
+            continue
+        if arg.startswith("-") and not arg.startswith("--") and len(arg) > 1:
+            for pos, char in enumerate(arg[1:]):
+                if char == "i":
+                    return True
+                if char in {"e", "f"}:
+                    if pos == len(arg) - 2:
+                        index += 1
+                    break
+        index += 1
+    return False
+
+
 def _direct_write_targets(tokens: Sequence[str], directory: Path) -> list[str]:
+    exe, args, _, _, _ = _unwrap(tokens)
     candidates: list[str] = []
-    for executable in ("cp", "install", "mv"):
-        index = _executable_index(tokens, executable)
-        if index is not None:
-            candidates.extend(
-                _copy_move_targets(executable, tokens[index + 1 :], directory)
-            )
-    tee_index = _executable_index(tokens, "tee")
-    if tee_index is not None:
-        candidates.extend(
-            token
-            for token in tokens[tee_index + 1 :]
-            if not token.startswith("-")
-            and not (isinstance(token, _ShellWord) and token.redirect)
-        )
-    sed_index = _executable_index(tokens, "sed")
-    if sed_index is not None and any(
-        argument == "--in-place" or argument.startswith("-i")
-        for argument in tokens[sed_index + 1 :]
-    ):
-        candidates.extend(tokens[sed_index + 1 :])
+    if exe in {"cp", "install", "mv"}:
+        candidates.extend(_copy_move_targets(exe, args, directory))
+    elif exe == "tee":
+        after_dd = False
+        for arg in args:
+            if not after_dd and arg == "--":
+                after_dd = True
+                continue
+            if after_dd or not arg.startswith("-"):
+                candidates.append(arg)
+    elif exe == "sed" and _sed_is_in_place(args):
+        candidates.extend(args)
     out: list[str] = []
     for candidate in candidates:
         p = Path(candidate)
@@ -845,18 +1056,21 @@ def _direct_write_targets(tokens: Sequence[str], directory: Path) -> list[str]:
     return out
 
 
-def _pnpm_generator_arguments(arguments: Sequence[str]) -> list[str]:
-    remaining = list(arguments)
+def _drop_leading_options(remaining: list[str], value_options: frozenset[str]) -> None:
     while remaining and remaining[0].startswith("-"):
         option = remaining.pop(0)
-        if option in _PNPM_VALUE_OPTIONS and remaining:
+        if option == "--":
+            break
+        if option in value_options and remaining:
             remaining.pop(0)
+
+
+def _pnpm_generator_arguments(arguments: Sequence[str]) -> list[str]:
+    remaining = list(arguments)
+    _drop_leading_options(remaining, _PNPM_VALUE_OPTIONS)
     if remaining and remaining[0] == "run":
         remaining.pop(0)
-        while remaining and remaining[0].startswith("-"):
-            option = remaining.pop(0)
-            if option in _PNPM_VALUE_OPTIONS and remaining:
-                remaining.pop(0)
+        _drop_leading_options(remaining, _PNPM_VALUE_OPTIONS)
     return remaining
 
 
@@ -893,13 +1107,15 @@ def _uv_generator_arguments(tokens: Sequence[str]) -> list[str]:
 
 def _generator_arguments(tokens: Sequence[str]) -> list[str]:
     """Locate the script/module/task position, never a matching data argument."""
-    exe, args, _, _ = _unwrap(tokens)
+    exe, args, _, _, _ = _unwrap(tokens)
     if not exe:
         return []
     if exe == "uv":
         return _uv_generator_arguments(tokens)
     if exe == "pnpm":
         return _pnpm_generator_arguments(args)
+    if exe in _DIRECT_GEN_SCRIPTS:
+        return [exe, *args]
     if exe in {"node", "bash", "sh", "task"} or _PY_RE.fullmatch(exe):
         return _script_generator_arguments(exe, args)
     return []
@@ -907,75 +1123,98 @@ def _generator_arguments(tokens: Sequence[str]) -> list[str]:
 
 def _codegen_write_targets(tokens: Sequence[str]) -> tuple[str, ...]:
     arguments = _generator_arguments(tokens)
-    if not arguments:
-        return ()
-    if arguments[0].endswith("/gen-api.sh") and "--write" in arguments:
-        return (
-            "apps/web/src/api/generated/operation-contracts.ts",
-            "apps/web/src/api/generated/schema.d.ts",
-        )
-    return generator_write_targets(arguments)
+    return generator_write_targets(arguments) if arguments else ()
+
+
+_RUNNER_MUTATION_SUBS = frozenset(
+    {"add", "install", "i", "remove", "rm", "update", "up", "sync", "lock"}
+)
+
+
+def _consume_runner_dir_flag(
+    runner_name: str, clean: Sequence[str], index: int, directory: Path
+) -> tuple[int, Path] | None:
+    argument = clean[index]
+    dir_flags = (
+        {"--cwd", "--directory"} if runner_name == "uv" else {"--cwd", "--dir", "-C"}
+    )
+    if argument in dir_flags:
+        if index + 1 >= len(clean):
+            raise ValueError(f"{argument} needs an explicit directory")
+        return index + 2, (directory / clean[index + 1]).resolve()
+    if argument.startswith(("--cwd=", "--directory=", "--dir=")):
+        return index + 1, (directory / argument.split("=", 1)[1]).resolve()
+    if runner_name == "pnpm" and argument.startswith("-C") and argument != "-C":
+        return index + 1, (directory / argument.removeprefix("-C")).resolve()
+    if runner_name == "uv" and argument.startswith("--project"):
+        raise ValueError("Use tool workdir instead of an ambiguous project override")
+    return None
+
+
+def _consume_uv_run_boundary(
+    clean: Sequence[str], index: int, normalized: list[str]
+) -> int | None:
+    argument = clean[index]
+    if argument.startswith("--script="):
+        normalized.append(argument)
+        return index + 1
+    if argument in {"--script", "-m", "--module"}:
+        normalized.append(argument)
+        if index + 1 < len(clean):
+            normalized.append(clean[index + 1])
+            return index + 2
+        return index + 1
+    return None
 
 
 def _runner_directory(tokens: list[str], directory: Path) -> tuple[list[str], Path]:
+    clean = _strip_redirections(tokens)
     index = next(
         (
             value
             for name in ("pnpm", "uv")
-            if (value := _executable_index(tokens, name)) is not None
+            if (value := _executable_index(clean, name)) is not None
         ),
         None,
     )
     if index is None:
-        return tokens, directory
-    runner_name = Path(tokens[index]).name
-    dir_flags = (
-        {"--cwd", "--directory"} if runner_name == "uv" else {"--cwd", "--dir", "-C"}
-    )
+        return clean, directory
+    runner_name = Path(clean[index]).name
     value_flags = _UV_VALUE_OPTIONS if runner_name == "uv" else _PNPM_VALUE_OPTIONS
-    normalized = tokens[: index + 1]
+    normalized = clean[: index + 1]
     mutation = False
+    in_uv_run = False
     index += 1
-    while index < len(tokens):
-        argument = tokens[index]
-        if argument in dir_flags:
-            if index + 1 >= len(tokens):
-                raise ValueError(f"{argument} needs an explicit directory")
-            directory = (directory / tokens[index + 1]).resolve()
-            index += 2
-            continue
-        if argument.startswith(("--cwd=", "--directory=", "--dir=")):
-            directory = (directory / argument.split("=", 1)[1]).resolve()
+    while index < len(clean):
+        argument = clean[index]
+        if argument == "--":
+            normalized.append(argument)
             index += 1
+            break
+        if (
+            runner_name == "uv"
+            and in_uv_run
+            and (stop_at := _consume_uv_run_boundary(clean, index, normalized))
+            is not None
+        ):
+            index = stop_at
+            break
+        if (
+            consumed := _consume_runner_dir_flag(runner_name, clean, index, directory)
+        ) is not None:
+            index, directory = consumed
             continue
-        if runner_name == "pnpm" and argument.startswith("-C") and argument != "-C":
-            directory = (directory / argument.removeprefix("-C")).resolve()
-            index += 1
-            continue
-        if runner_name == "uv" and argument.startswith("--project"):
-            raise ValueError(
-                "Use tool workdir instead of an ambiguous project override"
-            )
         normalized.append(argument)
-        if argument in value_flags and index + 1 < len(tokens):
-            normalized.append(tokens[index + 1])
+        if argument in value_flags and index + 1 < len(clean):
+            normalized.append(clean[index + 1])
             index += 2
             continue
         index += 1
-        mutation = mutation or argument in {
-            "add",
-            "install",
-            "i",
-            "remove",
-            "rm",
-            "update",
-            "up",
-            "sync",
-            "lock",
-        }
+        in_uv_run = in_uv_run or (runner_name == "uv" and argument == "run")
+        mutation = mutation or argument in _RUNNER_MUTATION_SUBS
         if not mutation and argument != "run" and not argument.startswith("-"):
             break
-    normalized.extend(tokens[index:])
+    normalized.extend(clean[index:])
     return normalized, directory
 
 
@@ -991,47 +1230,48 @@ def _resolve_repo_root(directory: Path, fallback_root: Path) -> Path:
         )
 
 
+def _lockfile_write_targets(invocation: Sequence[str], repo_root: Path) -> list[str]:
+    exe, args, _, _, _ = _unwrap(invocation)
+    if exe == "uv":
+        uv_inv = _uv_invocation(invocation)
+        if uv_inv is None or uv_inv[0] not in {"add", "remove", "lock", "sync", "run"}:
+            return []
+        uv_sub, global_opts, sub_args = uv_inv
+        if uv_sub == "run":
+            run_opts, _, _ = _uv_run_split(sub_args)
+            options = [*global_opts, *run_opts]
+        else:
+            options = [*global_opts, *sub_args]
+        readonly = {"--locked", "--frozen"}
+        if uv_sub == "run":
+            readonly.add("--no-sync")
+        if uv_sub == "lock":
+            readonly.add("--check")
+        return [] if readonly.intersection(options) else [str(repo_root / "uv.lock")]
+    if exe == "pnpm":
+        sub = _first_pos(args, _PNPM_VALUE_OPTIONS)
+        if sub in {"add", "remove", "rm", "update", "up"} or (
+            sub in {"install", "i"} and "--frozen-lockfile" not in args
+        ):
+            return [str(repo_root / "pnpm-lock.yaml")]
+    return []
+
+
 def _bash_write_paths(payload: dict[str, Any], root: Path) -> list[str]:
     paths: list[str] = []
-    for tokens, shell_directory in shell_commands(payload, root):
+    for raw_tokens, shell_directory in shell_commands(payload, root):
         # Shell opens redirections before env/runner changes cwd.
         paths.extend(
-            str(shell_directory / target) for target in _redirection_targets(tokens)
+            str(shell_directory / target) for target in _redirection_targets(raw_tokens)
         )
+        tokens = _strip_redirections(raw_tokens)
+        if not tokens:
+            continue
         env_cwd = env_directory(tokens, shell_directory)
         paths.extend(_direct_write_targets(tokens, env_cwd))
         invocation, runner_dir = _runner_directory(tokens, env_cwd)
         repo_root = _resolve_repo_root(runner_dir, root)
-        exe, args, _, _ = _unwrap(invocation)
-        if exe == "uv":
-            uv_inv = _uv_invocation(invocation)
-            if uv_inv is not None and uv_inv[0] in {
-                "add",
-                "remove",
-                "lock",
-                "sync",
-                "run",
-            }:
-                uv_sub, global_opts, sub_args = uv_inv
-                if uv_sub == "run":
-                    # Script args after target command must never exempt uv run.
-                    run_opts, _, _ = _uv_run_split(sub_args)
-                    options = [*global_opts, *run_opts]
-                else:
-                    options = [*global_opts, *sub_args]
-                readonly = {"--locked", "--frozen"}
-                if uv_sub == "run":
-                    readonly.add("--no-sync")
-                if uv_sub == "lock":
-                    readonly.add("--check")
-                if not readonly.intersection(options):
-                    paths.append(str(repo_root / "uv.lock"))
-        elif exe == "pnpm":
-            sub = _first_pos(args, _PNPM_VALUE_OPTIONS)
-            if sub in {"add", "remove", "rm", "update", "up"} or (
-                sub in {"install", "i"} and "--frozen-lockfile" not in args
-            ):
-                paths.append(str(repo_root / "pnpm-lock.yaml"))
+        paths.extend(_lockfile_write_targets(invocation, repo_root))
         paths.extend(str(repo_root / t) for t in _codegen_write_targets(invocation))
     return paths
 

@@ -16,6 +16,8 @@ import tooling.agent_harness.interactive as im
 import tooling.agent_harness.policy as pm
 import tooling.agent_harness.runner as rm
 from tooling.agent_harness.lease import acquire_lease, release_lease
+from tooling.agent_harness.tests._git_helpers import git as _git
+from tooling.agent_harness.tests._git_helpers import init_repo as _init
 
 ROOT = pm.git_root(Path(__file__).resolve().parents[3])
 
@@ -27,17 +29,6 @@ def _denied(resp: dict[str, object]) -> bool:
         and sp.get("hookEventName") == "PreToolUse"
         and sp.get("permissionDecision") == "deny"
     )
-
-
-def _git(root: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=root, check=True)
-
-
-def _init(root: Path, branch: str = "main") -> None:
-    root.mkdir(parents=True, exist_ok=True)
-    _git(root, "init", "-q", "-b", branch)
-    _git(root, "config", "user.email", "f@e")
-    _git(root, "config", "user.name", "F")
 
 
 def _commit(root: Path, rel: str, text: str) -> Path:

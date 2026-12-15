@@ -174,6 +174,19 @@ def _is_opaque(tree: ast.AST, *, is_test: bool) -> bool:
     return False
 
 
+def _has_pit_mark(tree: ast.AST) -> bool:
+    """Return True if ``tree`` uses ``pytest.mark.pit`` or dynamic hooks."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "pit":
+            return True
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == "pytest_collection_modifyitems"
+        ):
+            return True
+    return False
+
+
 def _scan(root: Path):
     files, cfs, always, opaque, pit = (set() for _ in range(5))
     tbd, inc = {}, False
@@ -192,7 +205,7 @@ def _scan(root: Path):
             continue
         is_t = is_test_path(rel)
         if is_t:
-            if b"mark.pit" in raw or (b"pytestmark" in raw and b"pit" in raw):
+            if b"pit" in raw and _has_pit_mark(tree):
                 pit.add(rel)
             par = Path(rel).parent
             for d in (par, *par.parents):

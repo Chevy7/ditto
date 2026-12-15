@@ -17,6 +17,8 @@ from tooling.agent_harness.lease import (
     acquire_lease,
     release_lease,
 )
+from tooling.agent_harness.tests._git_helpers import git as _git
+from tooling.agent_harness.tests._git_helpers import init_repo
 
 
 def _is_denied(response: dict[str, object]) -> bool:
@@ -28,16 +30,8 @@ def _is_denied(response: dict[str, object]) -> bool:
     )
 
 
-def _git(root: Path, *arguments: str) -> None:
-    subprocess.run(["git", *arguments], cwd=root, check=True, capture_output=True)
-
-
 def _init_repo(root: Path, branch: str = "main") -> None:
-    root.mkdir(parents=True, exist_ok=True)
-    _git(root, "init", "-q", "-b", branch)
-    _git(root, "config", "user.email", "test@example.invalid")
-    _git(root, "config", "user.name", "Test")
-    _git(root, "commit", "--allow-empty", "-qm", "fixture")
+    init_repo(root, branch, empty_commit=True)
 
 
 def _invoke(root: Path, payload: object, event: str = "pre-tool") -> dict[str, object]:
@@ -324,9 +318,10 @@ def test_host_cancellation_stops_formatter_descendants(tmp_path: Path) -> None:
     executable.write_text(
         f"#!{sys.executable}\nimport subprocess,sys,time\n"
         "from pathlib import Path\n"
-        "subprocess.Popen([sys.executable, '-c', "
+        "child = subprocess.Popen([sys.executable, '-c', "
         '"import time; from pathlib import Path; time.sleep(1); '
         "Path('late-write').touch()\"])\n"
+        "Path('child.pid').write_text(str(child.pid), 'utf-8')\n"
         "Path('ready').touch()\ntime.sleep(30)\n",
         "utf-8",
     )
@@ -356,13 +351,138 @@ def test_host_cancellation_stops_formatter_descendants(tmp_path: Path) -> None:
             while not (root / "ready").exists() and time.monotonic() < deadline:
                 time.sleep(0.01)
             assert (root / "ready").exists()
+            child_pid = int((root / "child.pid").read_text("utf-8"))
             process.terminate()
             assert process.wait(timeout=2) == 0
             assert process.stdout is not None
             assert "cancelled" in json.loads(process.stdout.read())["systemMessage"]
-            time.sleep(1.1)
+            exit_deadline = time.monotonic() + 2
+            child_exited = False
+            while time.monotonic() < exit_deadline:
+                try:
+                    os.kill(child_pid, 0)
+                except ProcessLookupError:
+                    child_exited = True
+                    break
+                time.sleep(0.01)
+            assert child_exited, f"formatter descendant {child_pid} still alive"
             assert not (root / "late-write").exists()
         finally:
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=2)
+
+
+def test_blocks_prefix_redirections_noclobber_subshells_and_heredoc_quote_smuggling(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "feat"
+    _init_repo(repo, "feat")
+
+    # Prefix redirections before dangerous commands.
+    for cmd in (
+        "</dev/null git push --force origin feat",
+        ">/dev/null rm -rf build",
+        "2>/dev/null pip install requests",
+        "&>/dev/null npm install foo",
+        "uv pip --color never install requests",
+        "uv pip --directory . install requests",
+        "(rm -rf build)",
+        "(git push --force origin feat)",
+        "echo '\n<<'EOF' '\ngit push --force origin feat\n",
+        "echo '\n<<'EOF' '\nrm -rf build\n",
+        'echo "\n<<"EOF" "\nrm -rf build\n',
+    ):
+        assert policy.policy_violation(cmd, "feat") is not None, cmd
+        assert _is_denied(_bash(repo, cmd)), cmd
+
+    # Lease-protected mutations via prefix/noclobber/subshell/smuggled-quote redirects.
+    for cmd in (
+        "</dev/null uv lock",
+        "echo hi >|uv.lock",
+        "echo hi 1>|uv.lock",
+        "<>uv.lock echo hi",
+        ">uv.lock echo hi",
+        "(uv lock)",
+        "echo '\n<<'EOF' '\nprintf x > uv.lock\n",
+        "corepack pnpm add left-pad",
+        "corepack pnpm run routes:generate",
+        "bash apps/web/scripts/gen-api.sh --write",
+        "./apps/web/scripts/gen-api.sh --write",
+    ):
+        assert _is_denied(_bash(repo, cmd)), cmd
+
+    # Safe controls remain allowed.
+    for safe in (
+        "uv pip --color never list",
+        "echo '(safe)'",
+        "bash apps/web/scripts/gen-api.sh",
+    ):
+        assert _bash(repo, safe) == {}, safe
+
+
+def test_blocks_trailing_redirections_mv_protected_source_and_sed_inplace_variants(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "feat"
+    _init_repo(repo, "feat")
+
+    for cmd in (
+        "cp /tmp/fake uv.lock >/dev/null",
+        "mv /tmp/fake uv.lock 2>/dev/null",
+        "mv uv.lock /tmp/bak",
+        "mv -f uv.lock /tmp/bak",
+        "mv -t /tmp/bak uv.lock",
+        "sed --in-place=.bak 's/a/b/' uv.lock",
+        "sed -Ei '' 's/a/b/' uv.lock",
+        "sed -ri 's/a/b/' uv.lock",
+        "sed -ni '1p' uv.lock",
+    ):
+        assert _is_denied(_bash(repo, cmd)), cmd
+
+    for safe in (
+        "cp uv.lock /tmp/bak",
+        "sed -e 's/a/b/' uv.lock",
+        "sed -rn '1,5p' uv.lock",
+    ):
+        assert _bash(repo, safe) == {}, safe
+
+
+def test_blocks_git_env_overrides_subshell_cd_and_uv_script_directory_boundary(
+    tmp_path: Path,
+) -> None:
+    main_r, other = tmp_path / "main", tmp_path / "other"
+    _init_repo(main_r, "main")
+    _git(main_r, "worktree", "add", "-q", "-b", "feat", str(other))
+
+    # GIT_DIR / GIT_WORK_TREE env overrides fail closed on git commands.
+    for cmd in (
+        f"GIT_DIR={main_r}/.git git commit -m x",
+        f"GIT_WORK_TREE={main_r} git commit -m x",
+        f"env GIT_DIR={main_r}/.git git commit -m x",
+        f"env -i GIT_WORK_TREE={main_r} git commit -m x",
+        f"(cd {main_r} && git commit -m x)",
+    ):
+        assert policy.policy_violation(cmd, "feat") is not None, cmd
+        assert _is_denied(_bash(other, cmd)), cmd
+
+    # Unsetting GIT_DIR via env -u is safe on feature worktree.
+    assert _bash(other, "env -u GIT_DIR git status") == {}
+
+    # Lease held on `other`, NOT on `main_r`.
+    acquire_lease(other, owner="fixture", task="boundary-regression")
+    try:
+        for cmd in (
+            f"uv run --script=x.py --directory {other}",
+            f"uv run --script x.py --directory {other}",
+            f"uv run -- pytest --directory {other}",
+            f"(cd {other}) && printf x > uv.lock",
+            f"corepack pnpm -C {main_r} run routes:generate",
+        ):
+            assert _is_denied(_bash(main_r, cmd)), cmd
+
+        # Legitimate corepack pnpm targeting leased worktree is allowed.
+        assert _bash(main_r, f"corepack pnpm -C {other} run routes:generate") == {}
+        assert _bash(main_r, f"corepack pnpm --dir {other} add left-pad") == {}
+    finally:
+        release_lease(other)

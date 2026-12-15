@@ -98,8 +98,8 @@ def _assert_ci_quick_and_deep_hygiene(
     )
 
 
-def test_ci_deep_ci_structure_sharding_coverage_pit_and_platform_smoke() -> None:
-    ci, deep, tasks = _wf("ci.yml"), _wf("deep-ci.yml"), _tasks()
+def test_ci_and_deep_ci_gate_wiring_and_job_dependencies() -> None:
+    ci, deep = _wf("ci.yml"), _wf("deep-ci.yml")
     assert {"pull_request", "push", "merge_group"} <= set(ci["on"])
     assert "schedule" not in ci["on"]
     assert {"pull_request", "push", "schedule", "workflow_dispatch"} <= set(deep["on"])
@@ -126,6 +126,9 @@ def test_ci_deep_ci_structure_sharding_coverage_pit_and_platform_smoke() -> None
                 assert "deep-web-build" in ns
     _assert_ci_quick_and_deep_hygiene(jobs, djobs)
 
+
+def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
+    jobs, tasks = _wf("ci.yml")["jobs"], _tasks()
     assert jobs["backend-shards"]["strategy"]["matrix"]["index"] == [0, 1, 2, 3, 4, 5]
     be_s = str(jobs["backend-tests"]["steps"])
     be_req = (
@@ -161,7 +164,11 @@ def test_ci_deep_ci_structure_sharding_coverage_pit_and_platform_smoke() -> None
     assert all(
         f in web_s for f in ("tooling.quality.coverage_gate", "task web-quality")
     )
-    plat = djobs["platform-smoke"]
+
+
+def test_deep_ci_platform_smoke_macos_only() -> None:
+    tasks = _tasks()
+    plat = _wf("deep-ci.yml")["jobs"]["platform-smoke"]
     plat_s = json.dumps(plat["steps"])
     assert (plat["runs-on"], "windows" in json.dumps(plat).lower()) == (
         "macos-15",
@@ -483,14 +490,9 @@ def test_release_publish_isolation_and_expose_gha_cache_ordering() -> None:
     assert buildx_idx < pub_expose_idx < pub_gate_idx
 
 
-def test_release_attestation_provenance_jq_and_expose_gha_cache(tmp_path: Path) -> None:
+def test_release_publish_and_oci_attestation_verification() -> None:
     rel = _wf("release.yml")
-    build, pub_img, pub = (
-        rel["jobs"][k] for k in ("build", "publish-image", "publish")
-    )
-    psteps = pub_img["steps"]
-
-    # publish job verifies all 5 staged subjects with all 6 gh attestation flags.
+    pub_img, pub = rel["jobs"]["publish-image"], rel["jobs"]["publish"]
     verify_step = next(
         s["run"]
         for s in pub["steps"]
@@ -515,9 +517,10 @@ def test_release_attestation_provenance_jq_and_expose_gha_cache(tmp_path: Path) 
     ):
         assert flag in verify_step
 
-    # publish-image verifies the GHCR OCI index attestation with strict flags.
     oci_verify = next(
-        s["run"] for s in psteps if s.get("name") == "Verify GHCR OCI attestation"
+        s["run"]
+        for s in pub_img["steps"]
+        if s.get("name") == "Verify GHCR OCI attestation"
     )
     assert 'gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}"' in oci_verify
     for flag in (
@@ -537,6 +540,12 @@ def test_release_attestation_provenance_jq_and_expose_gha_cache(tmp_path: Path) 
         "--buildx-cache-scope ditto-ci|tooling.release.artifact_gate"
     )
     assert all(f in rtxt for f in req.split("|"))
+
+
+def test_release_provenance_jq_filter_and_expose_gha_cache_action(
+    tmp_path: Path,
+) -> None:
+    build = _wf("release.yml")["jobs"]["build"]
     prov = next(
         s["run"]
         for s in build["steps"]
@@ -587,9 +596,7 @@ def test_release_attestation_provenance_jq_and_expose_gha_cache(tmp_path: Path) 
     assert ("ACTIONS_CACHE_URL<<" in et, "no-leak" in et) == (True, False)
 
 
-def test_single_package_wheel_dockerfile_compose_codeowners_and_renovate(
-    tmp_path: Path,
-) -> None:
+def test_single_package_manifest_and_offline_wheel_contents(tmp_path: Path) -> None:
     pyp = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
     assert (
         artifact_gate.assert_manifest_version_parity(ROOT) == pyp["project"]["version"]
@@ -603,23 +610,6 @@ def test_single_package_wheel_dockerfile_compose_codeowners_and_renovate(
     assert p_meta == ("ditto", ">=3.13,<3.14", "hatchling.build")
     assert not list(ROOT.glob("packages/*/pyproject.toml"))
     assert not (ROOT / "apps/backend/pyproject.toml").exists()
-
-    df = (ROOT / "deploy/docker/Dockerfile").read_text("utf-8")
-    f_lns = [ln for ln in df.splitlines() if ln.startswith("FROM ")]
-    assert all(re.search(r"@sha256:[0-9a-f]{64}", ln) for ln in f_lns)
-    df_req = (
-        "--no-install-project|--only-group build|"
-        "uv build --wheel --offline --no-build-isolation|"
-        "uv pip install --offline --no-deps|rm -rf /tmp/dist /opt/build-venv"
-    )
-    assert all(s in df for s in df_req.split("|"))
-    assert ("--no-install-workspace" in df, "TUSHARE_TOKEN" in df) == (False, False)
-    assert re.search(r"^USER (?!root|0(?:\D|$))", df, re.MULTILINE)
-    uv_rx = r"^FROM\s+ghcr\.io/astral-sh/uv:(?P<v>\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}"
-    uv_m = re.search(uv_rx, df, re.MULTILINE)
-    assert uv_m is not None
-    uv_req = pyp["tool"]["uv"]["required-version"]
-    assert uv_requirement_satisfied(uv_m.group("v"), uv_req)
 
     uv, wdir = shutil.which("uv"), tmp_path / "wheels"
     assert uv is not None
@@ -640,6 +630,26 @@ def test_single_package_wheel_dockerfile_compose_codeowners_and_renovate(
         p.relative_to(ROOT / "apps/backend/src").as_posix() for p in tdir.glob("*.j2")
     }
     assert (len(j2) >= 10, j2 <= names) == (True, True)
+
+
+def test_dockerfile_compose_digests_codeowners_and_renovate_scanners() -> None:
+    pyp = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
+    df = (ROOT / "deploy/docker/Dockerfile").read_text("utf-8")
+    f_lns = [ln for ln in df.splitlines() if ln.startswith("FROM ")]
+    assert all(re.search(r"@sha256:[0-9a-f]{64}", ln) for ln in f_lns)
+    df_req = (
+        "--no-install-project|--only-group build|"
+        "uv build --wheel --offline --no-build-isolation|"
+        "uv pip install --offline --no-deps|rm -rf /tmp/dist /opt/build-venv"
+    )
+    assert all(s in df for s in df_req.split("|"))
+    assert ("--no-install-workspace" in df, "TUSHARE_TOKEN" in df) == (False, False)
+    assert re.search(r"^USER (?!root|0(?:\D|$))", df, re.MULTILINE)
+    uv_rx = r"^FROM\s+ghcr\.io/astral-sh/uv:(?P<v>\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}"
+    uv_m = re.search(uv_rx, df, re.MULTILINE)
+    assert uv_m is not None
+    uv_req = pyp["tool"]["uv"]["required-version"]
+    assert uv_requirement_satisfied(uv_m.group("v"), uv_req)
 
     for cp in sorted((ROOT / "deploy").rglob("docker-compose.yml")):
         raw = cp.read_text("utf-8")
@@ -710,7 +720,21 @@ def test_renovate_groups_mise_toolchain_manifests_and_bounds_uv() -> None:
         assert req_pkgs <= set(rule.get("matchPackageNames", ())), group_name
 
     _, uv_rule = by_group["toolchain-uv"]
-    assert uv_rule.get("allowedVersions") == "<0.13"
+    allowed_raw = uv_rule.get("allowedVersions")
+    assert allowed_raw == "/^0\\.(?:[0-9]|1[0-2])\\./"
+    allowed_rx = re.compile(allowed_raw.strip("/"))
+    assert allowed_rx.search("0.11.7") is not None
+    assert allowed_rx.search("0.12.9") is not None
+    assert allowed_rx.search("0.13.0") is None
+    assert allowed_rx.search("1.0.0") is None
+    docker_uv_rules = [
+        rule
+        for rule in rules
+        if "dockerfile" in set(rule.get("matchManagers", ()))
+        and "ghcr.io/astral-sh/uv" in set(rule.get("matchPackageNames", ()))
+        and rule.get("versioning") == "semver"
+    ]
+    assert docker_uv_rules, "dockerfile ghcr.io/astral-sh/uv rule must set semver"
 
     uv_mgr = next(
         m for m in ren["customManagers"] if m.get("depNameTemplate") == "astral-sh/uv"

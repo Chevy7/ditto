@@ -22,7 +22,8 @@ Development on this repository routinely happens through agent sessions
   protected writes are denied by the shared PreToolUse hook, and the
   `main` branch merge gate is enforced server-side by the `ditto-main` ruleset
   (`deletion`, `non_fast_forward`, `required_linear_history`, `pull_request`
-  with `required_approving_review_count: 0`, and `required_status_checks`
+  with `required_approving_review_count: 0` and
+  `dismiss_stale_reviews_on_push: false`, and `required_status_checks`
   requiring GitHub Actions `CI gate` and `Deep CI gate` with
   `strict_required_status_checks_policy: true`; `bypass_actors: []`, with
   emergency override strictly via audited GitHub Ruleset edit and immediate

@@ -163,8 +163,18 @@
         "astral-sh/uv",
         "ghcr.io/astral-sh/uv"
       ],
-      "allowedVersions": "<0.13",
+      "allowedVersions": "/^0\\.(?:[0-9]|1[0-2])\\./",
       "groupName": "toolchain-uv"
+    },
+    {
+      "description": "Use semver versioning for ghcr.io/astral-sh/uv in Dockerfile so the <0.13 upper bound is strictly enforced",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/astral-sh/uv"
+      ],
+      "versioning": "semver"
     }
   ],
   "customManagers": [

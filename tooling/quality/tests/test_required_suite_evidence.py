@@ -12,6 +12,8 @@ from tooling.quality.required_suite_evidence import (
     EvidenceError,
     load_marker_dump,
     main,
+    missing_class_prefixes,
+    missing_required_files,
     required_from_dump,
     run_checks,
     run_junit_file_checks,
@@ -339,3 +341,22 @@ def test_run_junit_file_checks_and_cli_standalone_mode(tmp_path: Path) -> None:
     )
     with pytest.raises(EvidenceError, match="skipped"):
         run_junit_file_checks(req, junit_file=skipped_file)
+
+
+def test_missing_required_files_and_class_prefixes(tmp_path: Path) -> None:
+    xml_path = tmp_path / "partial.xml"
+    xml_path.write_text(
+        '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+        '<testcase classname="pkg.tests.test_a.TestCase" name="test_one"/>'
+        "</testsuite></testsuites>",
+        "utf-8",
+    )
+    report = verify_junit_report(xml_path)
+    assert report.passed == 1
+    assert missing_class_prefixes((report,), ("pkg.tests.test_a",)) == []
+    assert missing_class_prefixes(
+        (report,), ("pkg.tests.test_a", "pkg.tests.test_b")
+    ) == ["pkg.tests.test_b"]
+    assert missing_required_files(
+        (report,), ("pkg/tests/test_a.py", "pkg/tests/test_b.py")
+    ) == ["pkg/tests/test_b.py"]

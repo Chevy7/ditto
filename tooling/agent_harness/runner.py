@@ -24,7 +24,9 @@ from tooling.agent_harness import policy as pm
 from tooling.agent_harness.lease import authorize_paths
 from tooling.quality.required_suite_evidence import (
     EvidenceError,
+    JUnitReport,
     file_path_to_junit_prefix,
+    missing_required_files,
     verify_junit_report,
 )
 from tooling.quality.test_selection import FAST_LANE_EXPR
@@ -43,8 +45,8 @@ _ROOT_CAUSE_RE = re.compile(
 )
 _PRE_PUSH_REF_FIELDS = 4
 _AFFECTED = frozenset({"backend", "backend-tests", "high-risk", "web"})
-_EVIDENCE_LANES = frozenset({"fast", "pit", "tooling"})
-_OPTIONAL_LANES = frozenset({"pit", "tooling"})
+_EVIDENCE_LANES = frozenset({"fast", "pit", "contract", "tooling"})
+_OPTIONAL_LANES = frozenset({"pit", "contract", "tooling"})
 _WEB_TEST = re.compile(r"\.(?:test\.tsx?|type-test\.ts)$")
 _PY_BASE = ["uv", "run", "--no-sync", "pytest", "-q", "-n", "0", "--no-cov", "-m"]
 _WEB_CHECKS = (
@@ -148,10 +150,17 @@ def _backend_plan(
         *([] if t_only else [AffectedStep("arch", ["task", "arch-check"])]),
     ]
     pit_e, tool_e = f"pit and not ({FAST_LANE_EXPR})", f"({FAST_LANE_EXPR}) or pit"
+    contract_e = (
+        f"not ({FAST_LANE_EXPR}) and not snapshot and not sandbox_live and not capacity"
+    )
+    contract_sel = tuple(
+        p for p in sel.selected if p.startswith("apps/backend/tests/contract/")
+    )
     f_cmd = ["task", "test", "--", "--fast", "--dist=worksteal"]
     lanes = (
         ("fast-tests", "fast", f_cmd, sel.selected),
         ("pit-tests", "pit", [*_PY_BASE, pit_e], sel.pit_selected),
+        ("contract-tests", "contract", [*_PY_BASE, contract_e], contract_sel),
         ("tooling-tests", "tooling", [*_PY_BASE, tool_e], sel.tooling_selected),
     )
     for lbl, lane, base, items in lanes:
@@ -345,33 +354,30 @@ def _run_group(
 
 
 def _verify_lane_junits(
-    passed_lanes: set[str], junits: dict[str, Path], plan: AffectedPlan
+    passed_lanes: set[str],
+    junits: dict[str, Path],
+    plan: AffectedPlan,
+    *,
+    fast_failed_non5: bool = False,
 ) -> list[str]:
     """Strictly validate every passed test lane JUnit (unified with CI evidence)."""
-    mandatory_files = tuple(
-        dict.fromkeys(
-            (
-                *plan.pit_files,
-                *(
-                    p
-                    for p in plan.selected
-                    if p.startswith("apps/backend/tests/contract/")
-                ),
-            )
-        )
+    contract_files = tuple(
+        p for p in plan.selected if p.startswith("apps/backend/tests/contract/")
     )
+    mandatory_files = tuple(dict.fromkeys((*plan.pit_files, *contract_files)))
     mandatory_prefixes = tuple(file_path_to_junit_prefix(p) for p in mandatory_files)
     errors: list[str] = []
+    reports: dict[str, JUnitReport] = {}
     for lane in sorted(passed_lanes):
         junit_path = junits.get(lane)
         if junit_path is None:
             errors.append(f"{lane}: missing junit artifact")
             continue
         try:
-            verify_junit_report(
+            reports[lane] = verify_junit_report(
                 junit_path,
                 label=lane,
-                allow_skips=(lane != "pit"),
+                allow_skips=(lane not in {"pit", "contract"}),
                 disallow_skipped_class_prefixes=(
                     mandatory_prefixes if lane == "fast" else ()
                 ),
@@ -379,6 +385,25 @@ def _verify_lane_junits(
             )
         except EvidenceError as err:
             errors.append(str(err))
+    if not fast_failed_non5:
+        if (
+            plan.pit_files
+            and (pit_reps := [reports[k] for k in ("fast", "pit") if k in reports])
+            and (miss_pit := missing_required_files(pit_reps, plan.pit_files))
+        ):
+            joined = ", ".join(miss_pit[:10])
+            errors.append(
+                f"pit: mandatory planned file(s) missing from junit: {joined}"
+            )
+        if (
+            contract_files
+            and (con_reps := [reports[k] for k in ("fast", "contract") if k in reports])
+            and (miss_con := missing_required_files(con_reps, contract_files))
+        ):
+            joined = ", ".join(miss_con[:10])
+            errors.append(
+                f"contract: mandatory planned file(s) missing from junit: {joined}"
+            )
     return errors
 
 
@@ -391,11 +416,18 @@ def _needs_escalation(
         for o in outcomes
         if o[1] and not (o[0].lane in _OPTIONAL_LANES and o[1] == no_t)
     ]
+    fast_failed_non5 = any(
+        o[0].lane == "fast" and o[1] not in {0, no_t} for o in outcomes
+    )
+    passed = {o[0].lane for o in outcomes if o[0].lane in _EVIDENCE_LANES and o[1] == 0}
+    if passed and (
+        evidence_errors := _verify_lane_junits(
+            passed, junits, plan, fast_failed_non5=fast_failed_non5
+        )
+    ):
+        return False, [], evidence_errors
     if failed:
         return all(o[0].lane == "fast" and o[1] == no_t for o in failed), failed, []
-    passed = {o[0].lane for o in outcomes if o[0].lane in _EVIDENCE_LANES and o[1] == 0}
-    if passed and (evidence_errors := _verify_lane_junits(passed, junits, plan)):
-        return False, [], evidence_errors
     return False, [], []
 
 
