@@ -22,7 +22,10 @@ def test_all_bundled_server_entrypoints_are_loopback_only_and_single_worker() ->
     task_config = (PROJECT_ROOT / "Taskfile.yml").read_text(encoding="utf-8")
     normalized_task = " ".join(task_config.split())
 
-    assert 'address="127.0.0.1:8000"' in source
+    assert 'address="127.0.0.1"' in source
+    assert "port=8000" in source
+    assert "workers=1" in source
+    assert 'address="127.0.0.1:8000"' not in source
     assert "--host 127.0.0.1 --port 8000 --workers 1" in normalized_task
     assert "--workers 4" not in normalized_task
     assert "0.0.0.0" not in source  # noqa: S104 - forbidden bind assertion

@@ -1,20 +1,23 @@
-"""Integration tests for Tier 2 SQLite 8-table control store and online backup."""
+"""Integration tests for Tier 2 SQLite control store and workstation backup."""
 
 from __future__ import annotations
 
-import os
 import sqlite3
-from datetime import UTC, date, datetime, timedelta
+from contextlib import closing
+from datetime import date
 from pathlib import Path
 
 import pytest
-from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import (
     CONTROL_TABLE_NAMES,
     DQAnomalyInput,
     InstrumentMasterRow,
     LakeCommitRecord,
     StateControlStore,
+)
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupPolicy,
+    WorkstationBackupService,
 )
 
 
@@ -170,30 +173,26 @@ def test_sqlite_online_backup_verify_restore_and_retention(tmp_path: Path) -> No
     store = StateControlStore(tmp_path / "state")
     store.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
 
-    backup_dir = tmp_path / "backups"
-    service = SQLiteBackupService(store.db_path, backup_dir)
-    receipt = service.create_backup()
+    service = WorkstationBackupService(
+        tmp_path,
+        policy=WorkstationBackupPolicy(min_free_bytes=0),
+    )
+    receipt = service.backup(profile="core", dbs=("ditto",))
 
-    assert receipt.backup_path.is_file()
+    assert receipt.status == "completed"
+    assert receipt.archive_path is not None
+    assert receipt.archive_path.is_file()
     assert receipt.compressed_bytes > 0
-    assert receipt.integrity_ok is True
-    assert service.verify_backup(receipt.backup_path) is True
+    assert service.verify_archive(receipt.archive_path) is True
 
-    restored = tmp_path / "restored" / "ditto.sqlite"
-    service.restore_backup(receipt.backup_path, restored)
-    restored_store = StateControlStore(restored.parent)
+    restored_root = tmp_path / "restored"
+    restored_svc = WorkstationBackupService(
+        restored_root,
+        policy=WorkstationBackupPolicy(min_free_bytes=0),
+    )
+    restored_svc.restore(receipt.archive_path)
+    restored_store = StateControlStore(restored_root / "state")
     assert restored_store.is_trading_day(date(2026, 6, 5)) is True
-
-    # Create an old synthetic backup > 30 days old and verify retention prunes it
-    stale = backup_dir / "ditto-20250101T000000Z.sqlite.gz"
-    stale.write_bytes(receipt.backup_path.read_bytes())
-    old_ts = (datetime.now(UTC) - timedelta(days=40)).timestamp()
-    os.utime(stale, (old_ts, old_ts))
-
-    pruned = service.prune_old_backups(retention_days=30)
-    assert stale in pruned
-    assert not stale.exists()
-    assert receipt.backup_path.exists()
 
 
 @pytest.mark.integration
@@ -287,25 +286,33 @@ def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> 
     store = StateControlStore(tmp_path / "state")
     store.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
 
-    backup_dir = tmp_path / "backups"
-    service = SQLiteBackupService(store.db_path, backup_dir)
-    receipt = service.create_backup()
-
-    # Write uncheckpointed post-backup data into WAL mode while holding a reader open
-    wal_conn = sqlite3.connect(store.db_path)
-    wal_conn.execute("PRAGMA wal_autocheckpoint=0")
-    wal_conn.execute(
-        "INSERT INTO trading_calendar ("
-        "exchange, trade_date, is_open, prev_open_date, next_open_date, session_ordinal"
-        ") VALUES ('SSE', '2026-06-08', 1, '2026-06-05', NULL, 2)"
+    service = WorkstationBackupService(
+        tmp_path,
+        policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
-    wal_conn.commit()
-    wal_path = Path(f"{store.db_path}-wal")
-    assert wal_path.exists()
-    assert wal_path.stat().st_size > 0
-    wal_conn.close()
+    receipt = service.backup(profile="core", dbs=("ditto",))
+    assert receipt.archive_path is not None
 
-    service.restore_backup(receipt.backup_path, store.db_path)
+    # Write uncheckpointed post-backup data into WAL mode, capture stale -wal bytes
+    # simulating an unclean shutdown, then close the handle cleanly before restore.
+    wal_path = Path(f"{store.db_path}-wal")
+    with closing(sqlite3.connect(store.db_path)) as wal_conn:
+        wal_conn.execute("PRAGMA wal_autocheckpoint=0")
+        wal_conn.execute(
+            "INSERT INTO trading_calendar ("
+            "exchange, trade_date, is_open, prev_open_date, "
+            "next_open_date, session_ordinal"
+            ") VALUES ('SSE', '2026-06-08', 1, '2026-06-05', NULL, 2)"
+        )
+        wal_conn.commit()
+        assert wal_path.exists()
+        assert wal_path.stat().st_size > 0
+        stale_wal_bytes = wal_path.read_bytes()
+    if not wal_path.exists():
+        wal_path.write_bytes(stale_wal_bytes)
+    assert wal_path.exists()
+
+    service.restore(receipt.archive_path)
     assert not wal_path.exists()
 
     reopened = StateControlStore(tmp_path / "state")
@@ -314,7 +321,7 @@ def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> 
     with pytest.raises(LookupError):
         reopened.is_trading_day(date(2026, 6, 8))
 
-    # Exercise remaining calendar/query/backup error branches
+    # Exercise remaining calendar/query error branches
     assert reopened.offset_trading_days(date(2026, 6, 5), 0) == date(2026, 6, 5)
     with pytest.raises(LookupError):
         reopened.next_trading_day(date(2026, 6, 5))
@@ -328,15 +335,12 @@ def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> 
     assert reopened.list_dq_anomalies(disposition="open") == []
     assert reopened.list_drift_logs() == []
 
-    # Backup verification/restore failure branches
-    missing_archive = backup_dir / "does-not-exist.sqlite.gz"
-    assert service.verify_backup(missing_archive) is False
-    corrupt_archive = backup_dir / "corrupt.sqlite.gz"
+    # Archive verification failure branches
+    missing_archive = service.backup_dir / "does-not-exist.tar.gz"
+    assert service.verify_archive(missing_archive) is False
+    corrupt_archive = service.backup_dir / "corrupt.tar.gz"
     corrupt_archive.write_bytes(b"not-a-valid-gzip-archive")
-    assert service.verify_backup(corrupt_archive) is False
-    with pytest.raises(FileNotFoundError):
-        service.restore_backup(missing_archive, tmp_path / "nope" / "ditto.sqlite")
-    assert service.prune_old_backups(retention_days=30) == []
+    assert service.verify_archive(corrupt_archive) is False
 
 
 @pytest.mark.integration
@@ -423,3 +427,19 @@ def test_control_store_strategy_trial_counter_accumulates_for_dsr(
     listed = store.list_strategy_trial_counters()
     assert len(listed) == 1
     assert listed[0].strategy_family == "etf_momentum"
+
+
+@pytest.mark.integration
+def test_control_store_readonly_uri_handles_hash_and_question_paths(
+    tmp_path: Path,
+) -> None:
+    """Paths with '#' or '?' use encoded file URI and never create empty files."""
+    tricky_parent = tmp_path / "work#1?v=2"
+    store = StateControlStore(tricky_parent / "state")
+    store.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
+
+    assert store.ping() is True
+    assert store.integrity_check() == "ok"
+    assert store.is_trading_day(date(2026, 6, 5)) is True
+    # Raw `file:<path>?mode=ro` truncates at '#' and silently creates `tmp_path/work`.
+    assert not (tmp_path / "work").exists()

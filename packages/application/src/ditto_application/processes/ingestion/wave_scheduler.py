@@ -16,7 +16,6 @@ from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.quality.lake_dq_gate import LakeDQGateError, LakeDQGateService
-from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import (
     DQAnomalyInput,
     IngestionRunInput,
@@ -25,6 +24,7 @@ from ditto_data.state.control_store import (
 from ditto_platform.foundation import logger
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupReceipt,
+    WorkstationBackupService,
 )
 
 from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
@@ -94,7 +94,7 @@ class DataLakeWaveScheduler:
         lake_writer: LakePartitionWriter,
         task_handlers: Mapping[str, Callable[[date], WaveTaskPayload]],
         lake_reader: LakePartitionReader | None = None,
-        backup_service: SQLiteBackupService
+        backup_service: WorkstationBackupService
         | Callable[[], WorkstationBackupReceipt]
         | None = None,
         on_eod_signal_ready: Callable[[date], None] | None = None,
@@ -247,25 +247,12 @@ class DataLakeWaveScheduler:
         backup = self._backup
         if backup is None:
             return False, None, None, None
-        if isinstance(backup, SQLiteBackupService):
-            try:
-                receipt = backup.create_backup()
-                return (
-                    receipt.integrity_ok,
-                    str(receipt.backup_path),
-                    "completed" if receipt.integrity_ok else "failed",
-                    None,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Wave3 SQLite online backup failed",
-                    event="wave3_backup_error",
-                    error=str(exc),
-                )
-                return False, None, "failed", str(exc)
-
         try:
-            ws_receipt = backup()
+            ws_receipt = (
+                backup.backup(profile="core")
+                if isinstance(backup, WorkstationBackupService)
+                else backup()
+            )
             ok = ws_receipt.status in {"completed", "skipped_unchanged"}
             return (
                 ok,

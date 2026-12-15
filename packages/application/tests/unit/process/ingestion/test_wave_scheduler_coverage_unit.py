@@ -13,8 +13,10 @@ from ditto_application.processes.ingestion.wave_scheduler import (
 )
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import LakeDQGateError, LakeDQGateService
-from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import IngestionRunInput
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupService,
+)
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
     seed_instruments,
@@ -209,8 +211,8 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
         )
     )
 
-    failing_backup = MagicMock(spec=SQLiteBackupService)
-    failing_backup.create_backup.side_effect = RuntimeError("disk full")
+    failing_backup = MagicMock(spec=WorkstationBackupService)
+    failing_backup.backup.side_effect = RuntimeError("disk full")
 
     # Wave 3 retries failed equity_daily and isolates backup failure (lines 220,
     # 243-249).

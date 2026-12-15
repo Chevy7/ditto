@@ -366,15 +366,18 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
         assert await scheduler.patrol_tick() == ()
         assert ran_waves == ["wave4", "wave1", "wave2"]
 
+        for retry_minute, expect_alert in ((20, False), (23, False), (29, True)):
+            clock_now[0] = datetime(2026, 6, 12, 22, retry_minute, tzinfo=SHANGHAI_TZ)
+            failed = await scheduler.patrol_tick()
+            assert [o.wave for o in failed] == ["wave3"]
+            has_alert = any(r["category"] == "backup_failure" for r in webhook_receipts)
+            assert has_alert is expect_alert
+
+        # Friday post-close settled -> holiday & Saturday ticks skip cleanly.
         clock_now[0] = datetime(2026, 6, 15, 21, 0, tzinfo=SHANGHAI_TZ)
         assert await scheduler.patrol_tick() == ()
         clock_now[0] = datetime(2026, 6, 13, 21, 0, tzinfo=SHANGHAI_TZ)
         assert await scheduler.patrol_tick() == ()
-
-        clock_now[0] = datetime(2026, 6, 12, 22, 20, tzinfo=SHANGHAI_TZ)
-        failed = await scheduler.patrol_tick()
-        assert [o.wave for o in failed] == ["wave3"]
-        assert any(r["category"] == "backup_failure" for r in webhook_receipts)
 
         await _assert_non_blocking_readyz_during_subprocess()
     finally:
@@ -676,7 +679,7 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
     ws_root = tmp_path / "wave_ws"
     lake_root = ws_root / "lake"
     (ws_root / "trading").mkdir(parents=True, exist_ok=True)
-    store = StateControlStore(ws_root / "state" / "ditto.sqlite")
+    store = StateControlStore(ws_root / "state")
     trading_pool = SQLitePool(str(ws_root / "trading" / "trading.sqlite"))
     initialize_execution_storage(trading_pool)
     trading_pool.close_all()

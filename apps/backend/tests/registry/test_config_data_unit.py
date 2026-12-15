@@ -1,8 +1,10 @@
 """ConfigProvider Data 配置测试."""
 
+import multiprocessing
+import os
 import sys
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from dishka import make_container
@@ -110,13 +112,15 @@ class TestConfigProviderData:
         assert settings.http_base_url == "https://tushare-gateway.example"
 
     def test_runtime_secret_preload_populates_parent_memory(self, monkeypatch) -> None:
-        """The server parent resolves provider and SMTP secrets before worker fork."""
-        for env_var in (
+        """Parent resolves provider and SMTP secrets before worker spawn/fork."""
+        secret_vars = (
             "TUSHARE_TOKEN",
             "FRED_API_KEY",
             "FUYAO_API_KEY",
             "EMAIL_PASSWORD",
-        ):
+        )
+        for env_var in secret_vars:
+            monkeypatch.setenv(env_var, "")
             monkeypatch.delenv(env_var, raising=False)
         monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
         monkeypatch.setattr(
@@ -132,6 +136,48 @@ class TestConfigProviderData:
             ("fred", "api_key"): "fred-api_key-secret",
             ("fuyao", "api_key"): "fuyao-api_key-secret",
             ("notification", "email_password"): "notification-email_password-secret",
+        }
+        assert os.environ["TUSHARE_TOKEN"] == "tushare-token-secret"
+        assert os.environ["FRED_API_KEY"] == "fred-api_key-secret"
+        assert os.environ["FUYAO_API_KEY"] == "fuyao-api_key-secret"
+        assert os.environ["EMAIL_PASSWORD"] == "notification-email_password-secret"
+
+    def test_preloaded_runtime_secrets_propagate_across_spawn_subprocess(
+        self, monkeypatch
+    ) -> None:
+        """Real spawn subprocess inherits preloaded secrets with 0 keyring calls."""
+        secret_vars = (
+            "TUSHARE_TOKEN",
+            "FRED_API_KEY",
+            "FUYAO_API_KEY",
+            "EMAIL_PASSWORD",
+        )
+        for env_var in secret_vars:
+            monkeypatch.setenv(env_var, "")
+            monkeypatch.delenv(env_var, raising=False)
+        monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
+        monkeypatch.setattr(
+            config_module,
+            "_read_keyring_secret",
+            lambda service, key: f"spawn-{service}-{key}",
+        )
+
+        config_module.preload_runtime_secrets()
+
+        ctx = multiprocessing.get_context("spawn")
+        queue: Any = ctx.Queue()
+        proc = ctx.Process(target=_spawn_child_resolve_secrets, args=(queue,))
+        proc.start()
+        proc.join(timeout=30.0)
+        assert proc.exitcode == 0
+
+        resolved, keyring_calls = queue.get(timeout=5.0)
+        assert keyring_calls == 0
+        assert resolved == {
+            "TUSHARE_TOKEN": "spawn-tushare-token",
+            "FRED_API_KEY": "spawn-fred-api_key",
+            "FUYAO_API_KEY": "spawn-fuyao-api_key",
+            "EMAIL_PASSWORD": "spawn-notification-email_password",
         }
 
     def test_runtime_secret_preload_skips_keychain_when_env_vars_are_set(
@@ -301,3 +347,32 @@ class TestConfigProviderData:
 
         # 清理
         container.close()
+
+
+def _spawn_child_resolve_secrets(queue: Any) -> None:
+    """Subprocess entrypoint verifying spawn workers never touch keyring."""
+    import types
+
+    calls = 0
+
+    def _forbidden_get_password(_service: str, _key: str) -> str | None:
+        nonlocal calls
+        calls += 1
+        return None
+
+    class _FakeKeyringModule(types.ModuleType):
+        get_password = staticmethod(_forbidden_get_password)
+
+    sys.modules["keyring"] = _FakeKeyringModule("keyring")
+
+    from ditto_apps.registry.infra.config import resolve_runtime_secret
+
+    resolved = {
+        "TUSHARE_TOKEN": resolve_runtime_secret("TUSHARE_TOKEN", "tushare", "token"),
+        "FRED_API_KEY": resolve_runtime_secret("FRED_API_KEY", "fred", "api_key"),
+        "FUYAO_API_KEY": resolve_runtime_secret("FUYAO_API_KEY", "fuyao", "api_key"),
+        "EMAIL_PASSWORD": resolve_runtime_secret(
+            "EMAIL_PASSWORD", "notification", "email_password"
+        ),
+    }
+    queue.put((resolved, calls))

@@ -128,6 +128,20 @@ class SQLiteRiskPersistence:
                         (record.event_id, *values),
                     )
             except sqlite3.IntegrityError as exc:
+                raced = connection.execute(
+                    """
+                    SELECT account_id, sleeve_id, event_sequence, event_type,
+                           payload_json, occurred_at
+                    FROM risk_events WHERE event_id = ?
+                    """,
+                    (record.event_id,),
+                ).fetchone()
+                if raced is not None:
+                    if tuple(raced) == values:
+                        return False
+                    raise RiskPersistenceConflict(
+                        f"risk event identity conflict: {record.event_id}"
+                    ) from exc
                 raise RiskPersistenceConflict("risk event sequence conflict") from exc
         return True
 
@@ -255,16 +269,31 @@ class SQLiteRiskPersistence:
                 raise RiskPersistenceConflict(
                     f"daily risk report identity conflict: {record.report_id}"
                 )
-            with connection:
-                connection.execute(
+            try:
+                with connection:
+                    connection.execute(
+                        """
+                        INSERT INTO daily_risk_reports(
+                            report_id, strategy_id, account_id, sleeve_id,
+                            trade_date, projection_json, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (record.report_id, *values),
+                    )
+            except sqlite3.IntegrityError as exc:
+                raced = connection.execute(
                     """
-                    INSERT INTO daily_risk_reports(
-                        report_id, strategy_id, account_id, sleeve_id,
-                        trade_date, projection_json, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    SELECT strategy_id, account_id, sleeve_id, trade_date,
+                           projection_json, created_at
+                    FROM daily_risk_reports WHERE report_id = ?
                     """,
-                    (record.report_id, *values),
-                )
+                    (record.report_id,),
+                ).fetchone()
+                if raced is not None and tuple(raced) == values:
+                    return False
+                raise RiskPersistenceConflict(
+                    f"daily risk report identity conflict: {record.report_id}"
+                ) from exc
         return True
 
     def get_latest(

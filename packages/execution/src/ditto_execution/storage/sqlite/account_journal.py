@@ -133,7 +133,12 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
 
     _client: SQLiteClient | None
 
-    def __init__(self, database: str | SQLiteClient) -> None:
+    def __init__(
+        self,
+        database: str | SQLiteClient,
+        *,
+        ensure_schema: bool = True,
+    ) -> None:
         """Bind a pooled client or own a pool for a standalone database path."""
         if isinstance(database, str):
             owned_pool = SQLitePool(database)
@@ -141,9 +146,10 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
         else:
             owned_pool = None
             client = database
-        connection = client.conn
-        connection.executescript(_SCHEMA)
-        connection.commit()
+        if ensure_schema:
+            connection = client.conn
+            connection.executescript(_SCHEMA)
+            connection.commit()
         self._client = client
         self._owned_pool = owned_pool
 

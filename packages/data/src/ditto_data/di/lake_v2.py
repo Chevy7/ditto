@@ -18,7 +18,6 @@ from ditto_data.services.macro_service import MacroService
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import CalendarSessionQuery, MetadataService
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
-from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import StateControlStore
 
 __all__ = ["LakeV2DataProvider"]
@@ -33,18 +32,6 @@ class LakeV2DataProvider(Provider):
     def state_control_store(self, data_root: Path) -> StateControlStore:
         """Provide the WAL-mode Tier 2 SQLite control store under ``data/state/``."""
         return StateControlStore(data_root / "state")
-
-    @provide
-    def sqlite_backup_service(
-        self,
-        store: StateControlStore,
-        data_root: Path,
-    ) -> SQLiteBackupService:
-        """Provide online hot-backup service for ``ditto.sqlite``."""
-        return SQLiteBackupService(
-            db_path=store.db_path,
-            backup_dir=data_root / "state" / "backups",
-        )
 
     @provide
     def lake_partition_reader(self, data_root: Path) -> LakePartitionReader:

@@ -14,6 +14,7 @@ from ditto_application.processes.ingestion.v2_cli_facade import (
     build_v2_cli_services,
     run_readonly_proxy_probe,
     run_v2_cli_bootstrap,
+    run_v2_cli_core_backup,
 )
 
 from ditto_apps.registry.infra.config import resolve_runtime_secret
@@ -128,10 +129,10 @@ def backup_cmd(
         ..., "--state-root", help="Explicit absolute state root"
     ),
 ) -> None:
-    """Run verified online hot backup of ``ditto.sqlite``."""
+    """Run verified workstation core hot backup via ``WorkstationBackupService``."""
     d_root, s_root = _resolve_roots(data_root, state_root)
     _, backup, _, _ = build_v2_cli_services(data_root=d_root, state_root=s_root)
-    receipt = backup.create_backup()
+    receipt = run_v2_cli_core_backup(backup)
     typer.echo(json.dumps(receipt.to_dict(), ensure_ascii=False, indent=2))
 
 
@@ -222,7 +223,7 @@ def bootstrap_cmd(
         sqlite_path, backup, doctor, _ = build_v2_cli_services(
             data_root=d_root, state_root=s_root
         )
-        backup_receipt = backup.create_backup()
+        backup_receipt = run_v2_cli_core_backup(backup)
         doc_report = doctor.run()
         typer.echo(
             json.dumps(
@@ -231,7 +232,7 @@ def bootstrap_cmd(
                     "start_year": start_year,
                     "end_year": end_year,
                     "sqlite_path": str(sqlite_path),
-                    "backup_path": str(backup_receipt.backup_path),
+                    "backup_path": str(backup_receipt.archive_path or ""),
                     "doctor_ok": doc_report.ok,
                     "doctor_duration_ms": round(doc_report.duration_ms, 2),
                 },

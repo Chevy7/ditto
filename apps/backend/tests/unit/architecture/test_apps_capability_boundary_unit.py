@@ -72,6 +72,7 @@ def test_tach_toml_enforces_exact_apps_host_and_registry_composition_boundaries(
     assert _capability_deps(deps["ditto_apps.registry"]) == set()
     assert _capability_deps(deps["ditto_apps.registry.fresh_runtime"]) == {
         "ditto_data.config.data_store",
+        "ditto_data.state.control_store",
         "ditto_execution.di",
     }
     assert _capability_deps(deps["ditto_apps.registry.infra.config"]) == {

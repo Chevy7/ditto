@@ -39,7 +39,7 @@ LEGACY_RUNTIME_PATH_NAMES: Final = frozenset(_LEG_CSV.split(","))
 HTTP_OK, _MAX_PORT_ATTEMPTS = 200, 32
 _PG_GRACE, _PG_KILL_WAIT, _PG_POLL = 5.0, 5.0, 0.05
 _FULL_GIT_SHA = re.compile(r"^[0-9a-f]{40}$")
-_API_TAIL = ["--interface", "asgi", "--host", "127.0.0.1", "--port"]
+_API_TAIL = ["--interface", "asgi", "--host", "127.0.0.1", "--workers", "1", "--port"]
 type SignalHandler = (
     Callable[[int, FrameType | None], object] | int | signal.Handlers | None
 )

@@ -17,7 +17,6 @@ from ditto_data.services.lake_v2_runtime import (
     build_lake_v2_wave_handlers,
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
-from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import StateControlStore
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_platform.foundation.storage.workstation_backup import (
@@ -122,11 +121,27 @@ class AppLakeV2Provider(Provider):
         return LakeMarketReader(lake_query=lake_query, control_store=store)
 
     @provide
+    def workstation_backup_service(
+        self,
+        store: StateControlStore,
+        data_store_settings: DataStoreSettings,
+    ) -> WorkstationBackupService:
+        """Provide the single unified tiered workstation hot-backup service."""
+        return WorkstationBackupService(
+            state_root=data_store_settings.data_root,
+            db_paths={
+                "trading": data_store_settings.resolved_trading_sqlite_path,
+                "ditto": store.db_path,
+                "metadata": data_store_settings.resolved_sqlite_path,
+            },
+        )
+
+    @provide
     def data_lake_doctor(
         self,
         lake_reader: LakePartitionReader,
         store: StateControlStore,
-        backup: SQLiteBackupService,
+        backup: WorkstationBackupService,
     ) -> DataLakeDoctorV2:
         """Provide fast (<30s) Parquet + SQLite + Backup health inspector."""
         return DataLakeDoctorV2(
@@ -153,7 +168,7 @@ class AppLakeV2Provider(Provider):
         store: StateControlStore,
         writer: LakePartitionWriter,
         lake_reader: LakePartitionReader,
-        data_store_settings: DataStoreSettings,
+        backup: WorkstationBackupService,
         cn_bond_provider: CnBondYieldProvider,
         source_settings: DataSourceSettings,
         eod_signal_automation: Wave2EodSignalAutomation,
@@ -168,19 +183,11 @@ class AppLakeV2Provider(Provider):
         def _on_eod_signal_ready(target_date: date) -> None:
             eod_signal_automation.on_eod_signal_ready(target_date)
 
-        workstation_backup = WorkstationBackupService(
-            state_root=data_store_settings.data_root,
-            db_paths={
-                "ditto": store.db_path,
-                "metadata": data_store_settings.resolved_sqlite_path,
-            },
-        )
-
         return DataLakeWaveScheduler(
             control_store=store,
             lake_writer=writer,
             lake_reader=lake_reader,
-            backup_service=lambda: workstation_backup.backup(profile="core"),
+            backup_service=backup,
             task_handlers={
                 key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
             },
@@ -192,7 +199,7 @@ class AppLakeV2Provider(Provider):
         self,
         scheduler: DataLakeWaveScheduler,
         doctor: DataLakeDoctorV2,
-        backup: SQLiteBackupService,
+        backup: WorkstationBackupService,
         fallback_guard: FuyaoEmergencyFallbackGuard,
     ) -> SystemV2OperatorActions:
         """Provide operator action facade for System v2 HTTP endpoints."""

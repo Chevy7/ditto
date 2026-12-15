@@ -91,6 +91,7 @@ class ExecutionDatabase:
     """Nominal execution database binding selected by the composition root."""
 
     pool: SQLitePool
+    schema_initialized: bool = False
 
 
 class ExecutionSQLiteClient(SQLiteClient):
@@ -100,7 +101,6 @@ class ExecutionSQLiteClient(SQLiteClient):
 def initialize_execution_storage(pool: SQLitePool) -> None:
     """Apply ordered PRAGMA user_version migrations to ``trading.sqlite``."""
     run_sqlite_migrations(pool.get_connection(), TRADING_SQLITE_MIGRATIONS)
-    ExecutionAuditService(pool).init_schema()
 
 
 class ExecutionStorageProvider(Provider):
@@ -118,9 +118,10 @@ class ExecutionStorageProvider(Provider):
         self,
         database: ExecutionDatabase,
     ) -> ExecutionAuditService:
-        """创建 ExecutionAuditService 并初始化 schema."""
+        """创建 ExecutionAuditService，仅在尚未通过迁移初始化时补建 schema."""
         service = ExecutionAuditService(database.pool)
-        service.init_schema()
+        if not database.schema_initialized:
+            service.init_schema()
         return service
 
     @provide
@@ -132,8 +133,14 @@ class ExecutionStorageProvider(Provider):
         return ExecutionSQLiteClient(database.pool)
 
     @provide
-    def init_schema(self, sqlite_client: ExecutionSQLiteClient) -> None:
-        """执行 execution 域 DDL（应用级单次初始化）。"""
+    def init_schema(
+        self,
+        database: ExecutionDatabase,
+        sqlite_client: ExecutionSQLiteClient,
+    ) -> None:
+        """执行 execution 域 DDL（仅当未由 trading.sqlite 迁移初始化时运行）。"""
+        if database.schema_initialized:
+            return
         sqlite_client.executescript(BROKER_EVENTS_DDL + REPAIR_WORKFLOW_DDL)
         sqlite_client.commit()
 
@@ -149,20 +156,28 @@ class ExecutionStorageProvider(Provider):
     @provide
     def account_event_journal(
         self,
+        database: ExecutionDatabase,
         sqlite_client: ExecutionSQLiteClient,
         _schema_initialized: None,
     ) -> AccountEventJournalPort:
         """Bind the portfolio journal port to the thread-local SQLite client."""
-        return SqliteAccountEventJournal(sqlite_client)
+        return SqliteAccountEventJournal(
+            sqlite_client,
+            ensure_schema=not database.schema_initialized,
+        )
 
     @provide
     def paper_session_store(
         self,
+        database: ExecutionDatabase,
         sqlite_client: ExecutionSQLiteClient,
         _schema_initialized: None,
     ) -> PaperSessionStorePort:
         """Bind formal paper sessions to the execution-owned SQLite store."""
-        return SqlitePaperSessionStore(sqlite_client)
+        return SqlitePaperSessionStore(
+            sqlite_client,
+            ensure_schema=not database.schema_initialized,
+        )
 
     @provide
     def broker_event_data_port(

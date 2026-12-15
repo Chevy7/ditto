@@ -31,12 +31,21 @@ class SQLiteMigrationError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class SQLiteMigration:
-    """One numbered, transactional SQLite schema migration step."""
+    """
+    One numbered, transactional SQLite schema migration step.
+
+    Set ``disable_foreign_keys=True`` for v2+ table-rebuild migrations that drop
+    or rename a referenced table. SQLite ignores ``PRAGMA foreign_keys`` inside
+    an active transaction, so ``run_sqlite_migrations`` toggles it outside
+    ``BEGIN IMMEDIATE``, runs ``PRAGMA foreign_key_check`` before ``COMMIT``,
+    and unconditionally restores ``PRAGMA foreign_keys = ON`` in ``finally``.
+    """
 
     version: int
     name: str
     sql: str | None = None
     apply: Callable[[sqlite3.Connection], None] | None = None
+    disable_foreign_keys: bool = False
 
     def __post_init__(self) -> None:
         """Validate migration version, name, and single execution body."""
@@ -133,7 +142,14 @@ def _flush_statement(buf: list[str], statements: list[str], *, force: bool) -> N
 
 
 def split_sql_statements(script: str) -> tuple[str, ...]:
-    """Split a multi-statement SQLite script into transactional statements."""
+    """
+    Split a multi-statement SQLite script into transactional statements.
+
+    Connection-level PRAGMAs (``foreign_keys``, ``journal_mode``,
+    ``synchronous``) are stripped because SQLite treats them as silent no-ops
+    or errors inside ``BEGIN IMMEDIATE``. Migrations that need foreign keys
+    disabled for table rebuilds must set ``SQLiteMigration(disable_foreign_keys=True)``.
+    """
     statements: list[str] = []
     buf: list[str] = []
     idx = 0
@@ -184,6 +200,26 @@ def _verify_quick_check(conn: sqlite3.Connection) -> bool:
     return [str(row[0]) for row in rows] == ["ok"]
 
 
+def _execute_migration_body(
+    conn: sqlite3.Connection,
+    migration: SQLiteMigration,
+) -> None:
+    if migration.sql is not None:
+        for statement in split_sql_statements(migration.sql):
+            conn.execute(statement)
+    elif migration.apply is not None:
+        migration.apply(conn)
+    if migration.disable_foreign_keys:
+        fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if fk_violations:
+            msg = (
+                f"SQLite migration v{migration.version} ({migration.name}) "
+                f"failed PRAGMA foreign_key_check ({len(fk_violations)} "
+                "violation(s)) and rolled back"
+            )
+            raise SQLiteMigrationError(msg)
+
+
 def _apply_one_migration(
     conn: sqlite3.Connection,
     migration: SQLiteMigration,
@@ -211,11 +247,7 @@ def _apply_one_migration(
             version=migration.version,
             name=migration.name,
         )
-        if migration.sql is not None:
-            for statement in split_sql_statements(migration.sql):
-                conn.execute(statement)
-        elif migration.apply is not None:
-            migration.apply(conn)
+        _execute_migration_body(conn, migration)
         conn.execute(f"PRAGMA user_version = {migration.version}")
         conn.execute("COMMIT")
     except SQLiteMigrationError:
@@ -283,11 +315,16 @@ def run_sqlite_migrations(
     prior_isolation = conn.isolation_level
     try:
         conn.isolation_level = None
-        conn.execute("PRAGMA foreign_keys = ON")
         for migration in pending:
+            conn.execute(
+                "PRAGMA foreign_keys = OFF"
+                if migration.disable_foreign_keys
+                else "PRAGMA foreign_keys = ON"
+            )
             if _apply_one_migration(conn, migration, target_version=target_version):
                 applied.append(migration.version)
     finally:
+        conn.execute("PRAGMA foreign_keys = ON")
         conn.isolation_level = prior_isolation
 
     integrity_ok = _verify_quick_check(conn) if verify_integrity else True

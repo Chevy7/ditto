@@ -37,8 +37,8 @@ import tarfile
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import ExitStack
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import ExitStack, closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -60,6 +60,7 @@ __all__ = [
     "DEFAULT_MAX_DIR_BYTES",
     "DEFAULT_MIN_FREE_BYTES",
     "DEFAULT_MIN_KEEP_ARCHIVES",
+    "SERVER_RUNTIME_LOCK_RELPATH",
     "BackupProfile",
     "DatabaseBackupEntry",
     "WorkstationBackupError",
@@ -70,8 +71,10 @@ __all__ = [
     "WorkstationDbName",
     "WorkstationRestoreLockError",
     "WorkstationRestoreReceipt",
+    "acquire_server_runtime_lock",
     "latest_workstation_backup_receipt",
     "resolve_enabled_dbs",
+    "server_runtime_lock_path",
 ]
 
 type BackupProfile = Literal["core", "full"]
@@ -100,6 +103,7 @@ _DB_RELATIVE_PATHS: Final[dict[WorkstationDbName, Path]] = {
     "ditto": Path("state/ditto.sqlite"),
     "metadata": Path("metadata/metadata.sqlite"),
 }
+SERVER_RUNTIME_LOCK_RELPATH: Final[Path] = Path("state/.server.lock")
 
 
 class WorkstationBackupError(RuntimeError):
@@ -328,6 +332,37 @@ def _default_backup_dir(state_root: Path) -> Path:
     return state_root / "backups" / "workstation"
 
 
+def server_runtime_lock_path(state_root: Path) -> Path:
+    """Return the runtime lock file path marking an active Ditto API process."""
+    return state_root.expanduser().resolve(strict=False) / SERVER_RUNTIME_LOCK_RELPATH
+
+
+@contextmanager
+def acquire_server_runtime_lock(state_root: Path) -> Generator[Path]:
+    """
+    Hold a shared non-blocking flock while a Ditto API server is running.
+
+    ``WorkstationBackupService.restore()`` acquires ``LOCK_EX | LOCK_NB`` on the
+    same file, failing closed whenever any server process (even an idle one with
+    no open ``ditto.sqlite`` handle) is alive. The kernel automatically releases
+    ``flock`` on process crash/``SIGKILL``, avoiding stale-PID false positives.
+    """
+    lock_path = server_runtime_lock_path(state_root)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+", encoding="utf-8") as fh:
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise WorkstationRestoreLockError(
+                "Cannot acquire server runtime lock while restore is active "
+                f"({lock_path})"
+            ) from exc
+        try:
+            yield lock_path
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
 def latest_workstation_backup_receipt(state_root: Path) -> dict[str, Any] | None:
     """Read the persisted ``latest-receipt.json`` for ``state_root`` if present."""
     path = (
@@ -397,6 +432,58 @@ class WorkstationBackupService:
         """Return default local workstation backup archive directory."""
         return self._default_backup_dir
 
+    def db_path(self, name: WorkstationDbName) -> Path:
+        """Return resolved filesystem path for a managed workstation SQLite DB."""
+        return self._db_paths[name]
+
+    def list_archives(
+        self,
+        *,
+        profile: BackupProfile | None = None,
+    ) -> list[Path]:
+        """Return retained workstation backup archives sorted newest-first."""
+        if profile is None:
+            return self._list_all_archives(self._default_backup_dir)
+        return self._list_profile_archives(self._default_backup_dir, profile)
+
+    def latest_receipt(self) -> dict[str, Any] | None:
+        """Read ``latest-receipt.json`` from this service's default backup directory."""
+        path = self._default_backup_dir / _RECEIPT_FILENAME
+        if not path.is_file():
+            return None
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def verify_archive(
+        self,
+        archive_path: Path,
+        *,
+        require_sidecar: bool = True,
+    ) -> bool:
+        """Verify sidecar checksum, manifest, DB integrity, and logical hashes."""
+        resolved = archive_path.expanduser().resolve(strict=False)
+        try:
+            _verify_archive_sidecar(resolved, require_sidecar=require_sidecar)
+            staging_parent = self._default_backup_dir
+            staging_parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(
+                prefix=".verify-staging-",
+                dir=staging_parent,
+            ) as tmp:
+                staging = Path(tmp) / "extracted"
+                staging.mkdir(parents=True, exist_ok=True)
+                _safe_extract_tar_gz(resolved, staging)
+                self._verify_staged_restore_plan(
+                    staging=staging,
+                    requested_db_filter=None,
+                )
+        except (WorkstationBackupError, OSError):
+            return False
+        return True
+
     def backup(
         self,
         *,
@@ -441,7 +528,7 @@ class WorkstationBackupService:
         source_names = tuple(name for name, _ in db_sources)
         use_artifacts = include_artifacts and profile == "full"
 
-        # Pre-flight free-space check BEFORE writing any staging snapshot to /tmp.
+        # Pre-flight free-space check BEFORE writing any same-volume staging snapshot.
         estimated_raw_bytes = self._estimate_source_bytes(
             db_sources=db_sources,
             profile=profile,
@@ -460,7 +547,8 @@ class WorkstationBackupService:
         with dir_locks.acquire("workstation_backup", timeout=30.0):
             try:
                 with tempfile.TemporaryDirectory(
-                    prefix="ditto-workstation-backup-"
+                    prefix=".staging-backup-",
+                    dir=target_dir,
                 ) as tmp:
                     stage_root = Path(tmp)
                     db_stage_dir = stage_root / "dbs"
@@ -578,7 +666,12 @@ class WorkstationBackupService:
             set(resolve_enabled_dbs("full", dbs=dbs)) if dbs is not None else None
         )
 
-        with tempfile.TemporaryDirectory(prefix="ditto-workstation-restore-") as tmp:
+        staging_parent = self._state_root / "backups"
+        staging_parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix=".restore-staging-",
+            dir=staging_parent,
+        ) as tmp:
             staging = Path(tmp) / "extracted"
             staging.mkdir(parents=True, exist_ok=True)
             rollback_dir = Path(tmp) / "rollback"
@@ -592,36 +685,51 @@ class WorkstationBackupService:
 
             restored_names: list[str] = []
             logical_hashes: dict[str, str] = {}
+            replaced_dbs: list[tuple[Path, Path | None]] = []
+            replaced_extras: list[tuple[Path, Path | None]] = []
             lock_stack, locked_conns = self._hold_restore_locks(
                 [target for _, _, target, _ in plan.staged_dbs]
             )
             with lock_stack:
-                self._replace_all_sqlite_atomically(
-                    staged_dbs=plan.staged_dbs,
-                    rollback_dir=rollback_dir,
-                    locked_conns=locked_conns,
-                    restored_names=restored_names,
-                    logical_hashes=logical_hashes,
-                )
+                try:
+                    self._replace_all_sqlite_atomically(
+                        staged_dbs=plan.staged_dbs,
+                        rollback_dir=rollback_dir,
+                        locked_conns=locked_conns,
+                        replaced_dbs=replaced_dbs,
+                        restored_names=restored_names,
+                        logical_hashes=logical_hashes,
+                    )
 
-                attachments_restored = (
-                    _restore_extra_tree(
-                        staging,
-                        self._state_root / "state" / "attachments",
-                        plan.manifest_attachments,
+                    attachments_restored = (
+                        _restore_extra_tree(
+                            staging,
+                            self._state_root / "state" / "attachments",
+                            plan.manifest_attachments,
+                            rollback_dir=rollback_dir / "attachments",
+                            replaced_files=replaced_extras,
+                        )
+                        if include_attachments
+                        else 0
                     )
-                    if include_attachments
-                    else 0
-                )
-                artifacts_restored = (
-                    _restore_extra_tree(
-                        staging,
-                        self._state_root / "strategy-artifacts",
-                        plan.manifest_artifacts,
+                    artifacts_restored = (
+                        _restore_extra_tree(
+                            staging,
+                            self._state_root / "strategy-artifacts",
+                            plan.manifest_artifacts,
+                            rollback_dir=rollback_dir / "artifacts",
+                            replaced_files=replaced_extras,
+                        )
+                        if include_artifacts
+                        else 0
                     )
-                    if include_artifacts
-                    else 0
-                )
+                except Exception:
+                    _rollback_restored_state(
+                        replaced_dbs=replaced_dbs,
+                        replaced_extras=replaced_extras,
+                        locked_conns=locked_conns,
+                    )
+                    raise
 
         restored_at = self._clock().astimezone(UTC).isoformat()
         logger.info(
@@ -1050,7 +1158,7 @@ class WorkstationBackupService:
     def _hold_restore_locks(
         self, target_dbs: Sequence[Path]
     ) -> tuple[ExitStack, dict[Path, sqlite3.Connection]]:
-        """Acquire and hold lake writer + exclusive SQLite locks across restore."""
+        """Acquire and hold server runtime, lake writer, and SQLite locks."""
         stack = ExitStack()
         locked_conns: dict[Path, sqlite3.Connection] = {}
         try:
@@ -1060,16 +1168,28 @@ class WorkstationBackupService:
                 FileLockManager(lock_root).acquire("workstation_restore", timeout=5.0)
             )
 
+            server_lock = server_runtime_lock_path(self._state_root)
+            server_lock.parent.mkdir(parents=True, exist_ok=True)
+            server_fh = stack.enter_context(server_lock.open("a+", encoding="utf-8"))
+            try:
+                fcntl.flock(server_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise WorkstationRestoreLockError(
+                    "Refusing restore: active Ditto server runtime lock held "
+                    f"({server_lock})"
+                ) from exc
+            stack.callback(fcntl.flock, server_fh.fileno(), fcntl.LOCK_UN)
+
             lake_lock = self._state_root / "lake" / ".writer.lock"
-            if lake_lock.is_file():
-                fh = stack.enter_context(lake_lock.open("a+", encoding="utf-8"))
-                try:
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError as exc:
-                    raise WorkstationRestoreLockError(
-                        f"Refusing restore: active lake writer lock held ({lake_lock})"
-                    ) from exc
-                stack.callback(fcntl.flock, fh.fileno(), fcntl.LOCK_UN)
+            lake_lock.parent.mkdir(parents=True, exist_ok=True)
+            fh = stack.enter_context(lake_lock.open("a+", encoding="utf-8"))
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise WorkstationRestoreLockError(
+                    f"Refusing restore: active lake writer lock held ({lake_lock})"
+                ) from exc
+            stack.callback(fcntl.flock, fh.fileno(), fcntl.LOCK_UN)
 
             for db_path in target_dbs:
                 if not db_path.is_file() or db_path in locked_conns:
@@ -1086,10 +1206,11 @@ class WorkstationBackupService:
         staged_dbs: Sequence[tuple[WorkstationDbName, Path, Path, str]],
         rollback_dir: Path,
         locked_conns: Mapping[Path, sqlite3.Connection],
+        replaced_dbs: list[tuple[Path, Path | None]],
         restored_names: list[str],
         logical_hashes: dict[str, str],
     ) -> None:
-        """Replace all selected DBs with full rollback if any target fails."""
+        """Replace all selected DBs, registering rollback entries before mutation."""
         backups: list[tuple[Path, Path | None]] = []
         for idx, (_, _, target_path, _) in enumerate(staged_dbs):
             locked_conn = locked_conns.get(target_path)
@@ -1100,26 +1221,23 @@ class WorkstationBackupService:
             else:
                 backups.append((target_path, None))
 
-        replaced: list[tuple[Path, Path | None]] = []
-        try:
-            for idx, (
-                db_name,
-                staged_path,
-                target_path,
-                expected_logical,
-            ) in enumerate(staged_dbs):
-                self._atomic_replace_sqlite(
-                    staged_path=staged_path,
-                    target_path=target_path,
-                    expected_logical_sha256=expected_logical,
-                )
-                replaced.append(backups[idx])
-                restored_names.append(db_name)
-                logical_hashes[db_name] = expected_logical
-        except Exception:
-            for target_path, snap in reversed(replaced):
-                _rollback_sqlite_file(target_path, snap)
-            raise
+        for idx, (
+            db_name,
+            staged_path,
+            target_path,
+            expected_logical,
+        ) in enumerate(staged_dbs):
+            locked_conn = locked_conns.get(target_path)
+            if locked_conn is not None:
+                locked_conn.close()
+            replaced_dbs.append(backups[idx])
+            self._atomic_replace_sqlite(
+                staged_path=staged_path,
+                target_path=target_path,
+                expected_logical_sha256=expected_logical,
+            )
+            restored_names.append(db_name)
+            logical_hashes[db_name] = expected_logical
 
     def _atomic_replace_sqlite(
         self,
@@ -1151,11 +1269,13 @@ class WorkstationBackupService:
             for sidecar in sidecars:
                 sidecar.unlink(missing_ok=True)
 
-            with sqlite3.connect(
-                _sqlite_ro_uri(target_path), uri=True, timeout=30.0
+            with closing(
+                sqlite3.connect(_sqlite_ro_uri(target_path), uri=True, timeout=30.0)
             ) as conn:
                 integrity, _ = _integrity_and_row_counts(conn)
                 actual_logical = _logical_sha256(conn)
+            for sidecar in sidecars:
+                sidecar.unlink(missing_ok=True)
             if integrity != "ok" or actual_logical != expected_logical_sha256:
                 raise WorkstationBackupError(
                     f"Post-restore verification failed for {target_path}"
@@ -1429,7 +1549,9 @@ def _verify_one_staged_db(
     actual_file_sha = _sha256(member_path)
     if actual_file_sha != item["file_sha256"]:
         raise WorkstationBackupError(f"Staged file checksum mismatch for {typed_name}")
-    with sqlite3.connect(_sqlite_ro_uri(member_path), uri=True, timeout=30.0) as conn:
+    with closing(
+        sqlite3.connect(_sqlite_ro_uri(member_path), uri=True, timeout=30.0)
+    ) as conn:
         integrity, row_counts = _integrity_and_row_counts(conn)
         logical_sha = _logical_sha256(conn)
     if integrity != "ok":
@@ -1470,14 +1592,61 @@ def _restore_extra_tree(
     staging: Path,
     dest_root: Path,
     entries: Sequence[dict[str, object]],
+    *,
+    rollback_dir: Path,
+    replaced_files: list[tuple[Path, Path | None]],
 ) -> int:
     restored = 0
     for entry in entries:
         src_file = _resolve_inside(staging, str(entry["archive_member"]))
         dst_file = _resolve_inside(dest_root, str(entry["relative_path"]))
+        if dst_file.is_file():
+            rollback_dir.mkdir(parents=True, exist_ok=True)
+            snap = rollback_dir / f"{len(replaced_files)}_{dst_file.name}"
+            shutil.copy2(dst_file, snap)
+            replaced_files.append((dst_file, snap))
+        else:
+            replaced_files.append((dst_file, None))
         _atomic_copy_file(src_file, dst_file)
         restored += 1
     return restored
+
+
+def _rollback_extra_file(dst_file: Path, snap: Path | None) -> None:
+    if snap is None:
+        dst_file.unlink(missing_ok=True)
+    elif snap.is_file():
+        _atomic_copy_file(snap, dst_file)
+
+
+def _rollback_restored_state(
+    *,
+    replaced_dbs: Sequence[tuple[Path, Path | None]],
+    replaced_extras: Sequence[tuple[Path, Path | None]],
+    locked_conns: Mapping[Path, sqlite3.Connection],
+) -> None:
+    """Best-effort rollback of every mutated extra file and SQLite DB."""
+    for conn in locked_conns.values():
+        with suppress(Exception):
+            conn.close()
+    for dst_file, snap in reversed(replaced_extras):
+        try:
+            _rollback_extra_file(dst_file, snap)
+        except Exception:
+            logger.exception(
+                "Failed to roll back restored file",
+                event="workstation_restore_rollback_extra_failed",
+                path=str(dst_file),
+            )
+    for target_path, snap in reversed(replaced_dbs):
+        try:
+            _rollback_sqlite_file(target_path, snap)
+        except Exception:
+            logger.exception(
+                "Failed to roll back restored SQLite database",
+                event="workstation_restore_rollback_db_failed",
+                path=str(target_path),
+            )
 
 
 def _match_archive_manifest(

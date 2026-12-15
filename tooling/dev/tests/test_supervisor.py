@@ -90,7 +90,8 @@ def test_isolated_runtime_cohort_ports_and_commands(
     monkeypatch.setattr(supervisor, "available_port", lambda _r: next(cands))
     assert service_ports(0, 0) == (18111, 18112)
     monkeypatch.setattr(supervisor, "node_executable", lambda _r: "/toolchain/node")
-    _api, web = supervisor.development_commands(tmp_path, 18201, 18202)
+    api, web = supervisor.development_commands(tmp_path, 18201, 18202)
+    assert api[-4:] == ["--workers", "1", "--port", "18201"]
     vite = str(tmp_path / "apps/web/node_modules/vite/bin/vite.js")
     assert web == [
         "/toolchain/node",

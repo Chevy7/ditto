@@ -42,6 +42,11 @@ def _crash_subprocess_worker() -> int:
     os._exit(1)
 
 
+def _sleep_worker(seconds: float) -> str:
+    time.sleep(seconds)
+    return "slept"
+
+
 def _seed_calendar(store: StateControlStore) -> None:
     store.upsert_trading_calendar(
         "SSE",
@@ -98,7 +103,7 @@ def _slow_subprocess_wave(wave: WaveName, target_date: date) -> WaveExecutionOut
 async def test_sleep_wakeup_catches_up_missed_waves_in_order_and_is_idempotent(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state" / "ditto.sqlite")
+    store = StateControlStore(tmp_path / "state")
     _seed_calendar(store)
     probe = WaveCatchupProbe(store)
 
@@ -161,7 +166,7 @@ async def test_sleep_wakeup_catches_up_missed_waves_in_order_and_is_idempotent(
 
 @pytest.mark.asyncio
 async def test_scheduler_skips_weekends_and_a_share_holidays(tmp_path: Path) -> None:
-    store = StateControlStore(tmp_path / "state" / "ditto.sqlite")
+    store = StateControlStore(tmp_path / "state")
     _seed_calendar(store)
     probe = WaveCatchupProbe(store)
     executed: list[WaveName] = []
@@ -178,8 +183,10 @@ async def test_scheduler_skips_weekends_and_a_share_holidays(tmp_path: Path) -> 
             duration_ms=1.0,
         )
 
-    # Monday 2026-06-15 is marked holiday (is_open=False)
-    current_time = [datetime(2026, 6, 15, 21, 30, tzinfo=SHANGHAI_TZ)]
+    # Seed Friday 2026-06-12 post-close waves as already settled so weekend/holiday
+    # checks focus strictly on skipping non-trading-day waves.
+    now_fri = datetime(2026, 6, 12, 22, 30, tzinfo=SHANGHAI_TZ)
+    current_time = [now_fri]
     scheduler = EmbeddedWaveScheduler(
         state_root=tmp_path,
         catchup_probe=probe,
@@ -189,6 +196,12 @@ async def test_scheduler_skips_weekends_and_a_share_holidays(tmp_path: Path) -> 
     )
     scheduler.start()
     try:
+        for prior_wave in ("wave1", "wave2", "wave3"):
+            await scheduler.trigger_wave(prior_wave, target_date=date(2026, 6, 12))
+        executed.clear()
+
+        # Monday 2026-06-15 is marked holiday (is_open=False)
+        current_time[0] = datetime(2026, 6, 15, 21, 30, tzinfo=SHANGHAI_TZ)
         outcomes = await scheduler.patrol_tick()
         assert outcomes == ()
         assert executed == []
@@ -205,7 +218,7 @@ async def test_scheduler_skips_weekends_and_a_share_holidays(tmp_path: Path) -> 
 async def test_heavy_wave_runs_in_subprocess_without_blocking_event_loop(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state" / "ditto.sqlite")
+    store = StateControlStore(tmp_path / "state")
     _seed_calendar(store)
     probe = WaveCatchupProbe(store)
     executor = BoundedSubprocessExecutor(max_workers=1)
@@ -243,7 +256,7 @@ async def test_heavy_wave_runs_in_subprocess_without_blocking_event_loop(
 async def test_failure_dq_and_backup_alerts_emit_receipts_without_retry_storm(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state" / "ditto.sqlite")
+    store = StateControlStore(tmp_path / "state")
     _seed_calendar(store)
     probe = WaveCatchupProbe(store)
     alert_manager, sender = _make_alert_manager()
@@ -284,7 +297,11 @@ async def test_failure_dq_and_backup_alerts_emit_receipts_without_retry_storm(
         alert_manager=alert_manager,
         clock=lambda: now,
         wave_runner=_failing_runner,
-        options=SchedulerOptions(auto_catchup=False, run_in_subprocess=False),
+        options=SchedulerOptions(
+            auto_catchup=False,
+            run_in_subprocess=False,
+            max_auto_retries=0,
+        ),
     )
     scheduler.start()
     try:
@@ -333,7 +350,7 @@ async def test_scheduler_state_interleaving_future_date_prior_dq_and_heartbeat(
     tmp_path: Path,
 ) -> None:
     """Concurrent wave + DQ patrol must preserve both state keys & live heartbeat."""
-    store = StateControlStore(tmp_path / "state" / "ditto.sqlite")
+    store = StateControlStore(tmp_path / "state")
     _seed_calendar(store)
     probe = WaveCatchupProbe(store)
     alert_manager, sender = _make_alert_manager()
@@ -576,7 +593,7 @@ async def test_scheduler_state_file_lifecycle_and_dispatch_edges(
     state_file.parent.mkdir(parents=True, exist_ok=True)
 
     # Seed pre-existing last_alert + historical DQ anomaly before scheduler.start().
-    store = StateControlStore(tmp_path / "state" / "ditto.sqlite")
+    store = StateControlStore(tmp_path / "state")
     store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="etf_daily",
@@ -703,7 +720,7 @@ async def test_scheduler_default_dispatch_and_cursor_error_fallback(
     """Cover default wave_runner=None dispatch paths and startup cursor fallback."""
     from ditto_apps.jobs import scheduler as sched_mod
 
-    store = StateControlStore(tmp_path / "state" / "ditto.sqlite")
+    store = StateControlStore(tmp_path / "state")
     probe = WaveCatchupProbe(store)
     fake_outcome = WaveExecutionOutcome(
         wave="wave1",
@@ -838,7 +855,7 @@ def test_wave_catchup_probe_backup_receipt_and_failure_edges(
         LakeCommitRecord,
     )
 
-    store = StateControlStore(tmp_path / "state" / "ditto.sqlite")
+    store = StateControlStore(tmp_path / "state")
     probe_no_root = WaveCatchupProbe(store)
     assert probe_no_root.is_trading_day(date(2026, 6, 12)) is None
     assert probe_no_root._backup_receipt_ok_for_date(date(2026, 6, 12)) is True
@@ -1035,7 +1052,7 @@ async def test_system_v2_action_trigger_wave_live_and_fallback(tmp_path: Path) -
         async def get(self, *_args: object, **_kw: object) -> object:
             return self._actions
 
-    store = StateControlStore(tmp_path / "state" / "ditto.sqlite")
+    store = StateControlStore(tmp_path / "state")
     probe = WaveCatchupProbe(store)
     scheduler = EmbeddedWaveScheduler(
         state_root=tmp_path,
@@ -1093,3 +1110,240 @@ async def test_system_v2_action_trigger_wave_live_and_fallback(tmp_path: Path) -
         )
         assert fb_resp.data.status == expected_status
         assert fb_resp.data.ok is expected_ok
+
+
+@pytest.mark.asyncio
+async def test_transient_wakeup_network_failure_recovers_via_bounded_backoff_retry(
+    tmp_path: Path,
+) -> None:
+    """Wakeup transient failures retry with bounded backoff before alerting."""
+    from datetime import timedelta
+
+    from ditto_data.state.control_store import IngestionRunInput
+
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store)
+    probe = WaveCatchupProbe(store)
+    alerts, sender = _make_alert_manager()
+
+    attempts: dict[str, int] = {"wave4": 0, "wave1": 0}
+    now = [datetime(2026, 6, 12, 18, 0, tzinfo=SHANGHAI_TZ)]
+
+    def _flaky_runner(wave: WaveName, day: date) -> WaveExecutionOutcome:
+        attempts[wave] = attempts.get(wave, 0) + 1
+        iso = now[0].isoformat()
+        # wave4 recovers on attempt #3 (2nd auto retry); wave1 stays broken permanently.
+        if wave == "wave4" and attempts[wave] >= 3:
+            return WaveExecutionOutcome(
+                wave=wave,
+                target_date=day.isoformat(),
+                status="success",
+                started_at=iso,
+                finished_at=iso,
+                duration_ms=5.0,
+            )
+        # Also record failed ingestion_runs in ditto.sqlite to prove retryable_waves
+        # bypasses has_failed_attempt() until retry budget is exhausted.
+        store.record_ingestion_run(
+            IngestionRunInput(
+                run_id=f"{wave}-attempt-{attempts[wave]}",
+                wave=wave,
+                dataset_key="equity_daily",
+                target_date=day,
+                status="failed",
+                rows_written=0,
+            )
+        )
+        return WaveExecutionOutcome(
+            wave=wave,
+            target_date=day.isoformat(),
+            status="failed",
+            started_at=iso,
+            finished_at=iso,
+            duration_ms=5.0,
+            failed_datasets=("equity_daily",),
+            error_message="Network unreachable after wakeup",
+        )
+
+    scheduler = EmbeddedWaveScheduler(
+        state_root=tmp_path,
+        catchup_probe=probe,
+        alert_manager=alerts,
+        clock=lambda: now[0],
+        wave_runner=_flaky_runner,
+        options=SchedulerOptions(
+            auto_catchup=False,
+            run_in_subprocess=False,
+            max_auto_retries=2,
+            retry_backoff_seconds=(120.0, 300.0),
+        ),
+    )
+    scheduler.start()
+    try:
+        # Attempt 1 fails -> scheduled for +120s retry, ZERO alerts yet.
+        await scheduler.patrol_tick()
+        assert attempts == {"wave4": 1, "wave1": 1}
+        assert sender.payloads == []
+
+        # +60s (still within 120s backoff) -> no retry storm.
+        now[0] += timedelta(seconds=60)
+        assert await scheduler.patrol_tick() == ()
+        assert attempts == {"wave4": 1, "wave1": 1}
+
+        # +120s -> Attempt 2 fails -> scheduled for +300s, still ZERO alerts.
+        now[0] += timedelta(seconds=61)
+        await scheduler.patrol_tick()
+        assert attempts == {"wave4": 2, "wave1": 2}
+        assert sender.payloads == []
+
+        # +300s -> Attempt 3: wave4 recovers (0 alerts), wave1 exhausts retries.
+        now[0] += timedelta(seconds=301)
+        await scheduler.patrol_tick()
+        assert attempts == {"wave4": 3, "wave1": 3}
+        wave_alerts = [p for p in sender.payloads if p["category"] == "wave_failure"]
+        assert len(wave_alerts) == 1
+        assert wave_alerts[0]["wave"] == "wave1"
+
+        # +1h later -> neither completed wave4 nor exhausted wave1 retries.
+        now[0] += timedelta(hours=1)
+        assert await scheduler.patrol_tick() == ()
+        assert attempts == {"wave4": 3, "wave1": 3}
+    finally:
+        scheduler.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_overnight_wakeup_catches_up_previous_closed_trading_day_post_close_waves(
+    tmp_path: Path,
+) -> None:
+    """Fri 16:30 lid-close -> Sat/Tue wakeup catches up Fri post-close waves."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store)
+    probe = WaveCatchupProbe(store)
+
+    executed: list[tuple[WaveName, date]] = []
+    now = [datetime(2026, 6, 16, 9, 0, tzinfo=SHANGHAI_TZ)]  # Tue 09:00
+
+    def _runner(wave: WaveName, day: date) -> WaveExecutionOutcome:
+        executed.append((wave, day))
+        iso = now[0].isoformat()
+        return WaveExecutionOutcome(
+            wave=wave,
+            target_date=day.isoformat(),
+            status="success",
+            started_at=iso,
+            finished_at=iso,
+            duration_ms=2.0,
+        )
+
+    scheduler = EmbeddedWaveScheduler(
+        state_root=tmp_path,
+        catchup_probe=probe,
+        clock=lambda: now[0],
+        wave_runner=_runner,
+        options=SchedulerOptions(auto_catchup=False, run_in_subprocess=False),
+    )
+    scheduler.start()
+    try:
+        # Tue 09:00 catches up missed Fri wave1..wave3, then Tue wave4.
+        outcomes = await scheduler.patrol_tick()
+        assert [(o.wave, o.target_date) for o in outcomes] == [
+            ("wave1", "2026-06-12"),
+            ("wave2", "2026-06-12"),
+            ("wave3", "2026-06-12"),
+            ("wave4", "2026-06-16"),
+        ]
+        # Repeat tick is idempotent.
+        assert await scheduler.patrol_tick() == ()
+    finally:
+        scheduler.shutdown(wait=False)
+
+    # Saturday morning wakeup catches up Friday post-close waves (no Sat waves).
+    sat_root = tmp_path / "sat_case"
+    sat_store = StateControlStore(sat_root / "state")
+    _seed_calendar(sat_store)
+    sat_probe = WaveCatchupProbe(sat_store)
+    sat_now = [datetime(2026, 6, 13, 9, 0, tzinfo=SHANGHAI_TZ)]  # Sat 09:00
+    sat_sched = EmbeddedWaveScheduler(
+        state_root=sat_root,
+        catchup_probe=sat_probe,
+        clock=lambda: sat_now[0],
+        wave_runner=_runner,
+        options=SchedulerOptions(auto_catchup=False, run_in_subprocess=False),
+    )
+    sat_sched.start()
+    try:
+        sat_outcomes = await sat_sched.patrol_tick()
+        assert [(o.wave, o.target_date) for o in sat_outcomes] == [
+            ("wave1", "2026-06-12"),
+            ("wave2", "2026-06-12"),
+            ("wave3", "2026-06-12"),
+        ]
+        assert await sat_sched.patrol_tick() == ()
+    finally:
+        sat_sched.shutdown(wait=False)
+
+
+def test_execute_wave_in_subprocess_does_not_mutate_process_environ(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In-process execution must not race on global os.environ['DITTO_STATE_ROOT']."""
+    from types import SimpleNamespace
+
+    from ditto_apps.config.runtime import configured_state_root
+    from ditto_apps.jobs import scheduler as sched_mod
+
+    observed: dict[str, object] = {}
+
+    class _CheckingContainer:
+        def __init__(self) -> None:
+            observed["env_during_run"] = os.environ.get("DITTO_STATE_ROOT")
+            observed["resolved_root"] = configured_state_root()
+
+        def get(self, _dep: object) -> object:
+            return SimpleNamespace(
+                run_wave=lambda *_a, **_kw: SimpleNamespace(
+                    started_at="2026-06-12T15:00:00+08:00",
+                    finished_at="2026-06-12T15:00:01+08:00",
+                    duration_ms=1.0,
+                    failed_datasets=(),
+                    skipped_datasets=(),
+                    triggered_downstream_signal=False,
+                    backup_created=False,
+                    backup_path=None,
+                    backup_status=None,
+                    backup_error=None,
+                    outcomes=(),
+                )
+            )
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setenv("DITTO_STATE_ROOT", "/tmp/global-api-state-root")
+    monkeypatch.setattr(sched_mod, "make_app_container", _CheckingContainer)
+
+    outcome = sched_mod.execute_wave_in_subprocess("wave1", "2026-06-12", str(tmp_path))
+    assert outcome.status == "success"
+    assert observed["env_during_run"] == "/tmp/global-api-state-root"
+    assert observed["resolved_root"] == tmp_path.resolve()
+
+
+def test_subprocess_executor_graceful_shutdown_timeout() -> None:
+    """shutdown(wait=True, timeout=...) waits briefly then terminates stuck workers."""
+    # 1. Fast job completes cleanly within timeout
+    fast_exec = BoundedSubprocessExecutor(max_workers=1)
+    fast_fut = fast_exec.submit(_sleep_worker, 0.15)
+    fast_exec.shutdown(wait=True, timeout=5.0)
+    assert fast_fut.done()
+    assert fast_fut.result(timeout=1.0) == "slept"
+
+    # 2. Slow job exceeding timeout is forcibly terminated promptly
+    slow_exec = BoundedSubprocessExecutor(max_workers=1)
+    slow_exec.submit(_sleep_worker, 10.0)
+    time.sleep(0.1)  # Ensure worker started
+    t0 = time.monotonic()
+    slow_exec.shutdown(wait=True, timeout=0.25)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 3.0

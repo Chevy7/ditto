@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -18,7 +19,10 @@ from ditto_data.services.lake_v2_runtime import (
 from ditto_data.services.lake_v2_runtime import (
     run_readonly_proxy_probe as _run_data_proxy_probe,
 )
-from ditto_data.state.backup import SQLiteBackupService
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupReceipt,
+    WorkstationBackupService,
+)
 
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.bootstrap_v2 import (
@@ -37,6 +41,7 @@ __all__ = [
     "build_v2_cli_services",
     "run_readonly_proxy_probe",
     "run_v2_cli_bootstrap",
+    "run_v2_cli_core_backup",
 ]
 
 
@@ -86,6 +91,52 @@ def _build_source_settings(
     )
 
 
+def _build_cli_workstation_backup(
+    *,
+    state_root: Path,
+    ditto_db_path: Path,
+) -> WorkstationBackupService:
+    ws_root = state_root.parent if state_root.name == "state" else state_root
+    trading_override = os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip()
+    metadata_override = os.getenv("SQLITE_PATH", "").strip()
+    trading_path = (
+        Path(trading_override).expanduser()
+        if trading_override
+        else ws_root / "trading" / "trading.sqlite"
+    )
+    metadata_path = (
+        Path(metadata_override).expanduser()
+        if metadata_override
+        else ws_root / "metadata" / "metadata.sqlite"
+    )
+    return WorkstationBackupService(
+        state_root=ws_root,
+        db_paths={
+            "trading": trading_path,
+            "ditto": ditto_db_path,
+            "metadata": metadata_path,
+        },
+    )
+
+
+def run_v2_cli_core_backup(
+    backup_service: WorkstationBackupService,
+) -> WorkstationBackupReceipt:
+    """
+    Run core workstation backup via ``WorkstationBackupService`` for CLI commands.
+
+    Honors ``DITTO_BACKUP_ENABLED_DBS`` and ``trading.sqlite`` whenever configured
+    or present; falls back to ``dbs=("ditto",)`` only for lake-only CLI directories
+    where ``trading.sqlite`` has not been initialized yet.
+    """
+    if (
+        os.getenv("DITTO_BACKUP_ENABLED_DBS", "").strip()
+        or backup_service.db_path("trading").is_file()
+    ):
+        return backup_service.backup(profile="core")
+    return backup_service.backup(profile="core", dbs=("ditto",))
+
+
 def build_v2_cli_services(
     *,
     data_root: Path,
@@ -93,17 +144,21 @@ def build_v2_cli_services(
     credentials: V2CliCredentials | None = None,
 ) -> tuple[
     Path,
-    SQLiteBackupService,
+    WorkstationBackupService,
     DataLakeDoctorV2,
     DataLakeWaveScheduler,
 ]:
     """Assemble Data Layer v2 CLI services via Application layer."""
     source_settings = _build_source_settings(credentials)
     bundle = build_lake_v2_runtime(data_root=data_root, state_root=state_root)
+    backup_service = _build_cli_workstation_backup(
+        state_root=bundle.state_root,
+        ditto_db_path=bundle.control_store.db_path,
+    )
     doctor = DataLakeDoctorV2(
         lake_reader=bundle.partition_reader,
         control_store=bundle.control_store,
-        backup_service=bundle.backup_service,
+        backup_service=backup_service,
     )
     raw_handlers = build_lake_v2_wave_handlers(
         control_store=bundle.control_store,
@@ -114,14 +169,14 @@ def build_v2_cli_services(
         control_store=bundle.control_store,
         lake_writer=bundle.partition_writer,
         lake_reader=bundle.partition_reader,
-        backup_service=bundle.backup_service,
+        backup_service=lambda: run_v2_cli_core_backup(backup_service),
         task_handlers={
             key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
         },
     )
     return (
         bundle.control_store.db_path,
-        bundle.backup_service,
+        backup_service,
         doctor,
         scheduler,
     )
@@ -146,10 +201,14 @@ def run_v2_cli_bootstrap(
         )
         raise AppProcessError(msg)
     bundle = build_lake_v2_runtime(data_root=data_root, state_root=state_root)
+    backup_service = _build_cli_workstation_backup(
+        state_root=bundle.state_root,
+        ditto_db_path=bundle.control_store.db_path,
+    )
     doctor = DataLakeDoctorV2(
         lake_reader=bundle.partition_reader,
         control_store=bundle.control_store,
-        backup_service=bundle.backup_service,
+        backup_service=backup_service,
     )
     fetchers = build_lake_v2_bootstrap_fetchers(
         control_store=bundle.control_store,

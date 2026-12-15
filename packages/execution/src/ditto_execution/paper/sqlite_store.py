@@ -105,15 +105,21 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
 
     _client: SQLiteClient | None
 
-    def __init__(self, database: str | SQLiteClient) -> None:
+    def __init__(
+        self,
+        database: str | SQLiteClient,
+        *,
+        ensure_schema: bool = True,
+    ) -> None:
         if isinstance(database, str):
             owned_pool = SQLitePool(database)
             client = SQLiteClient(owned_pool)
         else:
             owned_pool = None
             client = database
-        client.conn.executescript(_SCHEMA)
-        client.conn.commit()
+        if ensure_schema:
+            client.conn.executescript(_SCHEMA)
+            client.conn.commit()
         self._client = client
         self._owned_pool = owned_pool
 

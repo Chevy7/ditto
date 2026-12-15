@@ -10,7 +10,10 @@ from ditto_data.ingestion.guards import (
     FallbackSourceState,
     FuyaoEmergencyFallbackGuard,
 )
-from ditto_data.state.backup import SQLiteBackupReceipt, SQLiteBackupService
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupReceipt,
+    WorkstationBackupService,
+)
 
 from ditto_application.data_lake_waves import WaveName
 from ditto_application.exceptions import AppProcessError
@@ -49,7 +52,7 @@ class SystemV2OperatorActions:
         *,
         wave_scheduler: DataLakeWaveScheduler,
         doctor: DataLakeDoctorV2,
-        backup_service: SQLiteBackupService,
+        backup_service: WorkstationBackupService,
         fallback_guard: FuyaoEmergencyFallbackGuard,
     ) -> None:
         self._scheduler = wave_scheduler
@@ -95,9 +98,9 @@ class SystemV2OperatorActions:
         """Execute fast (<30s) Parquet + SQLite + backup health inspection."""
         return self._doctor.run()
 
-    def backup_sqlite(self) -> SQLiteBackupReceipt:
-        """Execute verified online hot backup of ``ditto.sqlite``."""
-        return self._backup.create_backup()
+    def backup_sqlite(self) -> WorkstationBackupReceipt:
+        """Execute verified tiered core hot backup via ``WorkstationBackupService``."""
+        return self._backup.backup(profile="core")
 
     def set_fallback_source(
         self,

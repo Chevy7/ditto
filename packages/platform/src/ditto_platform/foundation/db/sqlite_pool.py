@@ -134,7 +134,8 @@ class SQLitePool:
                         c for c in self._all_connections if c is not stale
                     ]
                     removed = before_len - len(self._all_connections)
-                    if removed:
+                if removed:
+                    with self._count_lock:
                         self._connection_count = max(
                             0, self._connection_count - removed
                         )
@@ -167,11 +168,12 @@ class SQLitePool:
             # 连接数计数（仅用于告警）
             with self._count_lock:
                 self._connection_count += 1
-                if self._connection_count >= self.WARN_CONNECTION_COUNT:
+                total_count = self._connection_count
+                if total_count >= self.WARN_CONNECTION_COUNT:
                     logger.warning(
                         "SQLite connection count exceeds warning threshold",
                         event="connection_count_warning",
-                        count=self._connection_count,
+                        count=total_count,
                         threshold=self.WARN_CONNECTION_COUNT,
                     )
 
@@ -179,7 +181,7 @@ class SQLitePool:
                 "SQLite connection created",
                 event="connection_created",
                 thread_id=threading.get_ident(),
-                total_count=self._connection_count,
+                total_count=total_count,
             )
         # Cast to help pyright infer type from threading.local
         return cast(sqlite3.Connection, self._local.conn)
@@ -403,12 +405,13 @@ class SQLitePool:
             # 减少连接数计数
             with self._count_lock:
                 self._connection_count = max(0, self._connection_count - 1)
+                total_count = self._connection_count
 
             logger.debug(
                 "SQLite connection closed",
                 event="connection_closed",
                 thread_id=threading.get_ident(),
-                total_count=self._connection_count,
+                total_count=total_count,
             )
 
     def close_all(self) -> None:

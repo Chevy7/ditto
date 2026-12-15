@@ -229,3 +229,90 @@ def test_risk_persistence_provider_uses_sqlite_pool_with_standard_pragmas(
         assert str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
     finally:
         pool.close_all()
+
+
+def test_append_daily_report_handles_concurrent_replay_integrity_error(
+    database: Path,
+) -> None:
+    """Concurrent replay hitting PK IntegrityError returns False; conflict raises."""
+    from types import TracebackType
+    from typing import cast
+
+    store = SQLiteRiskPersistence(lambda: sqlite3.connect(database))
+    record = DailyRiskProjectionRecord(
+        report_id="report-race-1",
+        strategy_id="s1",
+        account_id="paper-1",
+        sleeve_id="core",
+        trade_date="2026-04-01",
+        projection=_projection(),
+        created_at="2026-04-01T00:01:00Z",
+    )
+
+    class _RacingConnection:
+        """Simulates a concurrent writer inserting report_id between SELECT & INSERT."""
+
+        def __init__(
+            self, inner: sqlite3.Connection, inject: DailyRiskProjectionRecord
+        ) -> None:
+            self._inner = inner
+            self._inject = inject
+            self._seen_select = False
+
+        def __enter__(self) -> sqlite3.Connection:
+            return self._inner.__enter__()
+
+        def __exit__(
+            self,
+            exc_type: type[BaseException] | None,
+            exc_val: BaseException | None,
+            exc_tb: TracebackType | None,
+        ) -> bool:
+            return bool(self._inner.__exit__(exc_type, exc_val, exc_tb))
+
+        def close(self) -> None:
+            self._inner.close()
+
+        def execute(self, sql: str, params: tuple[object, ...] = ()) -> sqlite3.Cursor:
+            if not self._seen_select and "SELECT strategy_id" in sql:
+                self._seen_select = True
+                # First SELECT sees empty; concurrent writer commits right after.
+                empty = self._inner.execute(sql, params)
+                store.append_daily_report(self._inject)
+                return empty
+            return self._inner.execute(sql, params)
+
+    def _racer_factory(inject: DailyRiskProjectionRecord) -> sqlite3.Connection:
+        return cast(
+            sqlite3.Connection,
+            _RacingConnection(sqlite3.connect(database), inject),
+        )
+
+    # 1. Exact concurrent replay -> returns False (idempotent, no raw IntegrityError)
+    racer_exact = SQLiteRiskPersistence(lambda: _racer_factory(record))
+    assert racer_exact.append_daily_report(record) is False
+
+    # 2. Divergent concurrent payload -> raises RiskPersistenceConflict
+    conflict_record = DailyRiskProjectionRecord(
+        report_id="report-race-2",
+        strategy_id="s1",
+        account_id="paper-1",
+        sleeve_id="core",
+        trade_date="2026-04-01",
+        projection=_projection(),
+        created_at="2026-04-01T00:02:00Z",
+    )
+    other_record = DailyRiskProjectionRecord(
+        report_id="report-race-2",
+        strategy_id="s1",
+        account_id="paper-1",
+        sleeve_id="core",
+        trade_date="2026-04-01",
+        projection=_projection(),
+        created_at="2026-04-01T00:09:99Z",
+    )
+    racer_conflict = SQLiteRiskPersistence(lambda: _racer_factory(other_record))
+    with pytest.raises(
+        RiskPersistenceConflict, match="daily risk report identity conflict"
+    ):
+        racer_conflict.append_daily_report(conflict_record)

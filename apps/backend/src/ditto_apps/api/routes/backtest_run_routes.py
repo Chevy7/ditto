@@ -254,7 +254,15 @@ async def retry_run(
         )
 
     if record.status in (RunStatus.PENDING, RunStatus.RUNNING):
-        submit_backtest_flow(new_run_id)
+        try:
+            submit_backtest_flow(new_run_id)
+        except Exception as exc:
+            await run_blocking(
+                handler.mark_submission_failed,
+                new_run_id,
+                f"Failed to submit backtest worker: {type(exc).__name__}: {exc}",
+            )
+            raise
 
     return APIResponse(
         data=RetryRunResponse(
@@ -297,7 +305,16 @@ async def resume_run(
             error_code="INTERNAL_ERROR",
         )
 
-    submit_backtest_flow(new_run_id)
+    if record.status in (RunStatus.PENDING, RunStatus.RUNNING):
+        try:
+            submit_backtest_flow(new_run_id)
+        except Exception as exc:
+            await run_blocking(
+                handler.mark_submission_failed,
+                new_run_id,
+                f"Failed to submit backtest worker: {type(exc).__name__}: {exc}",
+            )
+            raise
 
     return APIResponse(
         data=ResumeRunResponse(

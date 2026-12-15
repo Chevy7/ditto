@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
 import orjson
 from ditto_data.config.data_store import DataStoreSettings
+from ditto_data.state.control_store import StateControlStore
 from ditto_execution.di import initialize_execution_storage
 from ditto_platform.foundation import (
     ConfigInitCoordinator,
@@ -51,8 +53,10 @@ class FreshRuntimeManifest:
 
 
 def _schema_record(root: Path, relative_path: str) -> FreshRuntimeSchema:
-    database = root / relative_path
-    with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as connection:
+    database = (root / relative_path).expanduser().resolve(strict=False)
+    with closing(
+        sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)
+    ) as connection:
         application_id = int(connection.execute("PRAGMA application_id").fetchone()[0])
         user_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
         object_count = int(
@@ -118,10 +122,13 @@ def create_fresh_runtime(data_root: Path) -> FreshRuntimeManifest:
     finally:
         trading_pool.close_all()
 
+    StateControlStore(root / "state")
+
     schemas = tuple(
         _schema_record(root, relative_path)
         for relative_path in (
             "metadata/metadata.sqlite",
+            "state/ditto.sqlite",
             "trading/trading.sqlite",
         )
     )

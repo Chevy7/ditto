@@ -49,7 +49,6 @@ from ditto_data.sources.tushare.proxy_probe import (
     ProxyProbeReport,
     TushareProxyProbe,
 )
-from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 
 __all__ = [
@@ -86,7 +85,6 @@ class LakeV2RuntimeBundle:
     hot_cache: LakeHotCache
     partition_writer: LakePartitionWriter
     query_service: LakeQueryService
-    backup_service: SQLiteBackupService
     fallback_guard: FuyaoEmergencyFallbackGuard
     cn_bond_provider: CnBondYieldProvider
 
@@ -107,10 +105,6 @@ def build_lake_v2_runtime(
     cache = LakeHotCache(reader=reader, control_store=store)
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     query_svc = LakeQueryService(cache=cache, control_store=store)
-    backup = SQLiteBackupService(
-        db_path=store.db_path,
-        backup_dir=validated_state / "backups",
-    )
     fallback = FuyaoEmergencyFallbackGuard(state_root=validated_state)
     bond = CnBondYieldProvider(provider_mode="auto")
     return LakeV2RuntimeBundle(
@@ -122,7 +116,6 @@ def build_lake_v2_runtime(
         hot_cache=cache,
         partition_writer=writer,
         query_service=query_svc,
-        backup_service=backup,
         fallback_guard=fallback,
         cn_bond_provider=bond,
     )

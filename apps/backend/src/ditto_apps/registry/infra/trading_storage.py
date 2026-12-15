@@ -25,16 +25,17 @@ class TradingStorageProvider(Provider):
         settings: DataStoreSettings,
     ) -> Iterator[ExecutionDatabase]:
         """Own the dedicated trading pool for one application lifetime."""
-        override = os.getenv("DITTO_TRADING_SQLITE_PATH")
-        database = (
-            Path(override).expanduser().resolve(strict=False)
-            if override
-            else settings.data_root / "trading" / "trading.sqlite"
-        )
+        override = os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip()
+        if settings.trading_sqlite_path is not None:
+            database = settings.resolved_trading_sqlite_path
+        elif override:
+            database = Path(override).expanduser().resolve(strict=False)
+        else:
+            database = settings.resolved_trading_sqlite_path
         database.parent.mkdir(parents=True, exist_ok=True)
         pool = SQLitePool(str(database))
         try:
             initialize_execution_storage(pool)
-            yield ExecutionDatabase(pool)
+            yield ExecutionDatabase(pool, schema_initialized=True)
         finally:
             pool.close_all()

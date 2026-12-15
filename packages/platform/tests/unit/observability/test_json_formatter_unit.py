@@ -349,3 +349,29 @@ class TestJSONFormatterSerialization:
 
         # [REVIEW] JSON(去除换行符后)
         json.loads(result.rstrip("\n"))
+
+    def test_non_native_extra_types_fallback_to_str(self) -> None:
+        """Path/Decimal 等非原生 JSON 类型必须降级字符串而不抛 TypeError 丢日志."""
+        from decimal import Decimal
+        from pathlib import Path
+
+        record = {
+            "record": {
+                "time": datetime(2025, 1, 11, 12, 0, 0, tzinfo=UTC),
+                "level": type("Level", (), {"name": "INFO"})(),
+                "name": "test",
+                "function": "test",
+                "line": 1,
+                "message": "Non-native extra",
+                "exception": None,
+            },
+            "extra": {
+                "db_path": Path("/var/lib/ditto/trading/trading.sqlite"),
+                "nav": Decimal("1.2345"),
+            },
+        }
+
+        result = _json_formatter(record)
+        log_entry = json.loads(result)
+        assert log_entry["db_path"] == "/var/lib/ditto/trading/trading.sqlite"
+        assert log_entry["nav"] == "1.2345"

@@ -44,9 +44,12 @@ from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupPolicy,
+    WorkstationBackupService,
+)
 from fastapi.testclient import TestClient
 from packages.application.tests.lake_v2_test_support import (
     seed_instruments,
@@ -269,8 +272,17 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
-    backup = SQLiteBackupService(
-        db_path=store.db_path, backup_dir=tmp_path / "state" / "backups"
+    trading_db = tmp_path / "trading" / "trading.sqlite"
+    trading_db.parent.mkdir(parents=True, exist_ok=True)
+    import sqlite3
+    from contextlib import closing
+
+    with closing(sqlite3.connect(trading_db)) as conn:
+        conn.execute("CREATE TABLE account_events (id INTEGER PRIMARY KEY)")
+        conn.commit()
+    backup = WorkstationBackupService(
+        tmp_path,
+        policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
     doctor = DataLakeDoctorV2(
@@ -449,6 +461,7 @@ def _assert_system_v2_routes(client: TestClient) -> None:
     r_doc = client.post("/api/v1/system/actions/doctor")
     assert r_doc.status_code == 200
     assert r_doc.json()["data"]["sqlite_integrity"] == "ok"
+    assert r_doc.json()["data"]["latest_backup_valid"] is True
 
     r_fb = client.post(
         "/api/v1/system/actions/fallback-source",
@@ -748,7 +761,10 @@ def test_cli_bootstrap_validates_year_range_and_fails_closed_without_credentials
         ["backup", "--data-root", data_root, "--state-root", state_root],
     )
     assert backup_res.exit_code == 0
-    assert '"integrity_ok": true' in backup_res.stdout
+    assert (
+        '"status": "skipped_unchanged"' in backup_res.stdout
+        or '"status": "completed"' in backup_res.stdout
+    )
 
     doc_res = runner.invoke(
         data_cli_app,

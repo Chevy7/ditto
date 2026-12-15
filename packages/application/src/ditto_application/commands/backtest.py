@@ -804,6 +804,10 @@ class RetryRunHandler:
                 raise AppCommandError("Invalid backtest retry receipt")
         return new_run_id
 
+    def mark_submission_failed(self, run_id: str, error_message: str) -> None:
+        """Mark a pending retry run failed when background worker submission fails."""
+        self._run_service.mark_pending_failed(run_id, error_message)
+
 
 class ResumeRunHandler:
     """
@@ -891,6 +895,10 @@ class ResumeRunHandler:
             config_json=config_json,
         )
         return new_run_id
+
+    def mark_submission_failed(self, run_id: str, error_message: str) -> None:
+        """Mark a pending resumed run failed when background worker submission fails."""
+        self._run_service.mark_pending_failed(run_id, error_message)
 
 
 def _require_checkpoint_code_version(

@@ -71,6 +71,8 @@ def load_data_store_settings(
     values["data_root"] = paths.state_root
     if override := os.getenv("SQLITE_PATH"):
         values["sqlite_path"] = override
+    if override := os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip():
+        values["trading_sqlite_path"] = override
     if override := os.getenv("DITTO_LOG_DIR") or os.getenv("LOG_DIR"):
         values["logs_path_override"] = override
 
@@ -190,12 +192,16 @@ def resolve_runtime_secret(env_var: str, service: str, key: str) -> str | None:
 
 
 def preload_runtime_secrets() -> None:
-    """Resolve server secrets before Granian forks its worker processes."""
+    """Resolve server secrets before Granian forks/spawns worker processes."""
     for env_var, service, key in _RUNTIME_SECRET_REFS:
         if os.getenv(env_var):
             continue
         if secret := _read_keyring_secret(service, key):
             _PRELOADED_KEYRING_SECRETS[(service, key)] = secret
+            # Propagate to child process env so macOS `spawn` workers and
+            # `BoundedSubprocessExecutor` inherit credentials without hitting
+            # headless Keychain. Never log secret values or persist to disk.
+            os.environ[env_var] = secret
 
 
 @dataclass(frozen=True)
