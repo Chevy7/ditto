@@ -21,6 +21,12 @@ from ditto_apps.api.routes.capital import router
 from ditto_apps.models.capital import MarginBlock
 from ditto_data.observability.metrics import register_metrics
 from ditto_data.services.capital_store import CapitalStore
+from ditto_platform.foundation.config.environment import Environment
+from ditto_platform.foundation.observability import (
+    ObservabilityConfig,
+    init,
+    reset_for_testing,
+)
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from packages.application.tests.lake_v2_test_support import (
@@ -31,6 +37,17 @@ from packages.application.tests.lake_v2_test_support import (
 )
 
 _TRADING_DAYS = ["2026-10-26", "2026-10-27", "2026-10-28"]
+
+
+@pytest.fixture(autouse=True)
+def _ensure_data_metrics() -> None:
+    """Register data histogram metrics before configure_metrics() in isolated shards."""
+    reset_for_testing()
+    register_metrics()
+    init(
+        ObservabilityConfig(environment=Environment.TESTING, pytest_running=True),
+        force=True,
+    )
 
 
 class _StubCalendar:
@@ -179,7 +196,6 @@ def _assert_profile_mode_payload(payload: dict, mode: str) -> None:
 async def test_capital_profile_preserves_window_and_dated_pledge(
     tmp_path: Path, mode: str, clock: str | None, monkeypatch, time_machine
 ) -> None:
-    register_metrics()
     capital_store, fx = _make_store(tmp_path, mode)
     capital_facade = CapitalQueryFacade(
         capital_store=capital_store, lake_market=fx.lake_market
@@ -234,7 +250,6 @@ async def test_capital_profile_preserves_window_and_dated_pledge(
 
 @pytest.mark.asyncio
 async def test_capital_profile_requires_experimental_gate(tmp_path: Path) -> None:
-    register_metrics()
     capital_store, fx = _make_store(tmp_path, "stored")
     profile_facade = CapitalProfileQueryFacade(
         capital=CapitalQueryFacade(
@@ -265,7 +280,6 @@ async def test_capital_profile_requires_experimental_gate(tmp_path: Path) -> Non
 @pytest.mark.asyncio
 async def test_capital_profile_window_validation(tmp_path: Path) -> None:
     """F8: 倒挂窗口 422,不冒充全空 200."""
-    register_metrics()
     capital_store, fx = _make_store(tmp_path, "stored")
     profile_facade = CapitalProfileQueryFacade(
         capital=CapitalQueryFacade(

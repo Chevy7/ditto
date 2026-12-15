@@ -20,6 +20,12 @@ from ditto_apps.middleware import configure_exception_handlers
 from ditto_data.observability.metrics import register_metrics
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.fundamental_store import FundamentalStore
+from ditto_platform.foundation.config.environment import Environment
+from ditto_platform.foundation.observability import (
+    ObservabilityConfig,
+    init,
+    reset_for_testing,
+)
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from packages.application.tests.lake_v2_test_support import (
@@ -28,6 +34,17 @@ from packages.application.tests.lake_v2_test_support import (
     seed_instruments,
     seed_weekday_calendar,
 )
+
+
+@pytest.fixture(autouse=True)
+def _ensure_data_metrics() -> None:
+    """Register data histogram metrics before configure_metrics() in isolated shards."""
+    reset_for_testing()
+    register_metrics()
+    init(
+        ObservabilityConfig(environment=Environment.TESTING, pytest_running=True),
+        force=True,
+    )
 
 
 def _seed_disclosure_lake(tmp_path: Path) -> LakeV2Fixture:
@@ -160,7 +177,6 @@ def _build_app(fx: LakeV2Fixture) -> tuple[FastAPI, AsyncContainer]:
 
 @pytest.mark.asyncio
 async def test_disclosure_routes_read_real_lake_storage(tmp_path: Path) -> None:
-    register_metrics()
     fx = _seed_disclosure_lake(tmp_path)
     app, container = _build_app(fx)
     try:
@@ -249,7 +265,6 @@ async def test_pledge_coverage_uses_the_returned_periods(tmp_path: Path) -> None
 
 @pytest.mark.asyncio
 async def test_disclosure_routes_require_experimental(tmp_path: Path) -> None:
-    register_metrics()
     fx = _seed_disclosure_lake(tmp_path)
     app, container = _build_app(fx)
     try:
@@ -273,7 +288,6 @@ async def test_disclosure_routes_require_experimental(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_disclosure_window_and_future_asof_rejected(tmp_path: Path) -> None:
     """F3: 倒置窗口与未来 as_of 显式拒绝(400 DateRange/FutureDate)."""
-    register_metrics()
     fx = _seed_disclosure_lake(tmp_path)
     app, container = _build_app(fx)
     try:
@@ -311,7 +325,6 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
     tmp_path: Path,
 ) -> None:
     """PIT financial indicators become visible strictly from their available_date."""
-    register_metrics()
     fx = _seed_disclosure_lake(tmp_path)
     version = fx.lake_market.version_id("equity_financial_ttm")
     app, container = _build_app(fx)
