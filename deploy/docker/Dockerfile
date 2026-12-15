@@ -61,6 +61,7 @@ ENV DITTO_CONFIG_ROOT=/opt/ditto \
     PYTHONUNBUFFERED=1
 
 LABEL org.opencontainers.image.title="Ditto" \
+    org.opencontainers.image.source="https://github.com/Chevy7/ditto" \
     org.opencontainers.image.version="${DITTO_PRODUCT_VERSION}" \
     org.opencontainers.image.revision="${DITTO_GIT_SHA}" \
     io.ditto.api-contract.version="${DITTO_API_CONTRACT_VERSION}" \

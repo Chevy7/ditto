@@ -452,26 +452,37 @@ def test_release_publish_isolation_and_expose_gha_cache_ordering() -> None:
     for forbidden in ("bun ", "pnpm ", "docker ", "pixi ", "python ", "uv "):
         assert forbidden not in publish_cmds
 
-    # expose-gha-cache runs after web-build / setup-buildx and before artifact_gate.
+    # build job runs --web-only (no BuildKit cache mutation); publish-image orders
+    # setup-buildx < expose-gha-cache < single-build push/verify & read-only rehearsals.
     bsteps = build["steps"]
+    assert not any(
+        str(s.get("uses", "")).startswith("docker/setup-buildx-action@") for s in bsteps
+    )
+    assert not any(
+        s.get("uses") == "./.github/actions/expose-gha-cache" for s in bsteps
+    )
     web_idx = next(
         i
         for i, s in enumerate(bsteps)
         if s.get("name") == "Build immutable Web release artifact"
-    )
-    expose_idx = next(
-        i
-        for i, s in enumerate(bsteps)
-        if s.get("uses") == "./.github/actions/expose-gha-cache"
     )
     gate_idx = next(
         i
         for i, s in enumerate(bsteps)
         if "-m tooling.release.artifact_gate" in str(s.get("run", ""))
     )
-    assert web_idx < expose_idx < gate_idx
+    assert web_idx < gate_idx
+    assert "--web-only" in str(bsteps[gate_idx]["run"])
+    web_upload = next(
+        s
+        for s in bsteps
+        if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+    assert web_upload["with"]["name"] == "ditto-web-staging-${{ github.sha }}"
 
-    psteps = pub_img["steps"]
+
+def test_release_single_build_rehearsal_and_staging_policy() -> None:
+    psteps = _wf("release.yml")["jobs"]["publish-image"]["steps"]
     buildx_idx = next(
         i
         for i, s in enumerate(psteps)
@@ -482,30 +493,106 @@ def test_release_publish_isolation_and_expose_gha_cache_ordering() -> None:
         for i, s in enumerate(psteps)
         if s.get("uses") == "./.github/actions/expose-gha-cache"
     )
-    pub_gate_idx = next(
+    build_push_steps = [
+        (i, s)
+        for i, s in enumerate(psteps)
+        if str(s.get("uses", "")).startswith("docker/build-push-action@")
+    ]
+    assert len(build_push_steps) == 2
+    assert {s["with"]["platforms"] for _, s in build_push_steps} == {
+        "linux/amd64",
+        "linux/arm64",
+    }
+    for idx, s in build_push_steps:
+        assert buildx_idx < pub_expose_idx < idx
+        assert s.get("if") == "${{ github.event_name == 'push' }}"
+        assert "push-by-digest=true" in str(s["with"]["outputs"])
+
+    verify_amd64_idx = next(
         i
         for i, s in enumerate(psteps)
-        if "-m tooling.release.artifact_gate" in str(s.get("run", ""))
+        if "--image-ref" in str(s.get("run", ""))
+        and "--platform linux/amd64" in str(s.get("run", ""))
     )
-    assert buildx_idx < pub_expose_idx < pub_gate_idx
+    verify_arm64_idx = next(
+        i
+        for i, s in enumerate(psteps)
+        if "--image-ref" in str(s.get("run", ""))
+        and "--platform linux/arm64" in str(s.get("run", ""))
+    )
+    merge_idx = next(i for i, s in enumerate(psteps) if s.get("id") == "merge-index")
+    build_amd64_idx = next(
+        i for i, s in build_push_steps if s["with"]["platforms"] == "linux/amd64"
+    )
+    build_arm64_idx = next(
+        i for i, s in build_push_steps if s["with"]["platforms"] == "linux/arm64"
+    )
+    assert build_amd64_idx < verify_amd64_idx < merge_idx
+    assert build_arm64_idx < verify_arm64_idx < merge_idx
+    assert "--readiness-timeout 120" in str(psteps[verify_arm64_idx]["run"])
+    assert "--backend-sbom-name ditto-backend-amd64.spdx.json" in str(
+        psteps[verify_amd64_idx]["run"]
+    )
+    assert "--backend-sbom-name ditto-backend-arm64.spdx.json" in str(
+        psteps[verify_arm64_idx]["run"]
+    )
+
+    rehearsal_steps = [
+        s
+        for s in psteps
+        if s.get("if") == "${{ github.event_name != 'push' }}"
+        and "-m tooling.release.artifact_gate" in str(s.get("run", ""))
+    ]
+    assert len(rehearsal_steps) == 2
+    for rs in rehearsal_steps:
+        run_txt = str(rs["run"])
+        assert "--buildx-cache-read-only" in run_txt
+        assert "--skip-web" in run_txt
+    assert any(
+        "--buildx-cache-scope ditto-ci" in str(rs["run"])
+        and "--platform linux/amd64" in str(rs["run"])
+        for rs in rehearsal_steps
+    )
+    assert any(
+        "--buildx-cache-scope ditto-ci-arm64" in str(rs["run"])
+        and "--platform linux/arm64" in str(rs["run"])
+        and "--readiness-timeout 120" in str(rs["run"])
+        for rs in rehearsal_steps
+    )
+    rel_upload = next(
+        s
+        for s in psteps
+        if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+    assert rel_upload["with"]["name"] == "ditto-release-staging-${{ github.sha }}"
 
 
 def test_release_publish_and_oci_attestation_verification() -> None:
     rel = _wf("release.yml")
     pub_img, pub = rel["jobs"]["publish-image"], rel["jobs"]["publish"]
+    expected_subjects = (
+        "dist/ditto-image.tar",
+        "dist/ditto-backend-amd64.spdx.json",
+        "dist/ditto-backend-arm64.spdx.json",
+        "dist/ditto-web.tar",
+        "dist/ditto-web.spdx.json",
+        "dist/SHA256SUMS",
+    )
+    attest_step = next(
+        s
+        for s in pub["steps"]
+        if str(s.get("uses", "")).startswith("actions/attest-build-provenance@")
+    )
+    for subject in expected_subjects:
+        assert subject in str(attest_step["with"]["subject-path"])
+
     verify_step = next(
         s["run"]
         for s in pub["steps"]
         if s.get("name") == "Export and verify attestation bundle"
     )
     assert 'gh attestation verify "$subject"' in verify_step
-    for subject in (
-        "dist/ditto-image.tar",
-        "dist/ditto-backend.spdx.json",
-        "dist/ditto-web.tar",
-        "dist/ditto-web.spdx.json",
-        "dist/SHA256SUMS",
-    ):
+    for subject in expected_subjects:
         assert subject in verify_step
     for flag in (
         "--repo",
@@ -517,12 +604,40 @@ def test_release_publish_and_oci_attestation_verification() -> None:
     ):
         assert flag in verify_step
 
-    oci_verify = next(
+    release_step = next(
         s["run"]
-        for s in pub_img["steps"]
-        if s.get("name") == "Verify GHCR OCI attestation"
+        for s in pub["steps"]
+        if s.get("name") == "Publish long-lived release evidence"
     )
-    assert 'gh attestation verify "oci://${IMAGE_NAME}@${IMAGE_DIGEST}"' in oci_verify
+    for subject in (
+        *expected_subjects,
+        "dist/ditto-release.attestation.json",
+    ):
+        assert subject in release_step
+    assert "Backend container image artifact" not in release_step
+
+    oci_attest_digests = {
+        str(s["with"]["subject-digest"])
+        for s in pub_img["steps"]
+        if str(s.get("uses", "")).startswith("actions/attest-build-provenance@")
+        and s["with"].get("push-to-registry") is True
+    }
+    assert oci_attest_digests == {
+        "${{ steps.merge-index.outputs.digest }}",
+        "${{ steps.build-amd64.outputs.digest }}",
+        "${{ steps.build-arm64.outputs.digest }}",
+    }
+
+    oci_verify_step = next(
+        s
+        for s in pub_img["steps"]
+        if "Verify GHCR OCI attestation" in str(s.get("name", ""))
+    )
+    oci_verify = str(oci_verify_step["run"])
+    assert 'gh attestation verify "oci://${IMAGE_NAME}@${digest}"' in oci_verify
+    assert "$INDEX_DIGEST" in oci_verify
+    assert "$AMD64_DIGEST" in oci_verify
+    assert "$ARM64_DIGEST" in oci_verify
     for flag in (
         "--repo",
         "--signer-workflow",
@@ -534,10 +649,12 @@ def test_release_publish_and_oci_attestation_verification() -> None:
     rtxt = (WORKFLOWS / "release.yml").read_text("utf-8")
     req = (
         "actions/attest-build-provenance@|assert_manifest_version_parity|"
-        "dist/ditto-image.tar|dist/ditto-web.tar|dist/SHA256SUMS|gh release create|"
-        "--generate-notes|--platform linux/amd64|--platform linux/arm64|"
-        "env-lock-amd64|env-lock-arm64|docker buildx imagetools create|ghcr.io|"
-        "--buildx-cache-scope ditto-ci|tooling.release.artifact_gate"
+        "dist/ditto-image.tar|dist/ditto-backend-amd64.spdx.json|"
+        "dist/ditto-backend-arm64.spdx.json|dist/ditto-web.tar|dist/SHA256SUMS|"
+        "gh release create|--generate-notes|--platform linux/amd64|"
+        "--platform linux/arm64|env-lock-amd64|env-lock-arm64|"
+        "docker buildx imagetools create|ghcr.io|--buildx-cache-scope ditto-ci|"
+        "tooling.release.artifact_gate|--image-ref|--readiness-timeout 120"
     )
     assert all(f in rtxt for f in req.split("|"))
 
@@ -645,6 +762,7 @@ def test_dockerfile_compose_digests_codeowners_and_renovate_scanners() -> None:
     assert all(s in df for s in df_req.split("|"))
     assert ("--no-install-workspace" in df, "TUSHARE_TOKEN" in df) == (False, False)
     assert re.search(r"^USER (?!root|0(?:\D|$))", df, re.MULTILINE)
+    assert 'org.opencontainers.image.source="https://github.com/Chevy7/ditto"' in df
     uv_rx = r"^FROM\s+ghcr\.io/astral-sh/uv:(?P<v>\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}"
     uv_m = re.search(uv_rx, df, re.MULTILINE)
     assert uv_m is not None
@@ -654,6 +772,10 @@ def test_dockerfile_compose_digests_codeowners_and_renovate_scanners() -> None:
     for cp in sorted((ROOT / "deploy").rglob("docker-compose.yml")):
         raw = cp.read_text("utf-8")
         assert "/bin/sh" not in raw
+        parsed = yaml.safe_load(raw)
+        for svc in parsed["services"].values():
+            assert svc.get("cap_drop") == ["ALL"]
+            assert svc["healthcheck"]["start_period"] == "20s"
         for ln in (
             x.strip() for x in raw.splitlines() if x.strip().startswith("image:")
         ):

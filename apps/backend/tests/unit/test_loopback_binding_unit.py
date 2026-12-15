@@ -111,6 +111,8 @@ def test_container_runtime_roots_and_readiness_match_application_contract() -> N
     assert "PREFECT_API_URL" not in environment
     assert "/readyz" in " ".join(service["healthcheck"]["test"])
     assert "http://127.0.0.1:8000/readyz" in " ".join(service["healthcheck"]["test"])
+    assert service["healthcheck"]["start_period"] == "20s"
+    assert service["cap_drop"] == ["ALL"]
     cors_origins = environment["DITTO_CORS_ORIGINS"]
     assert cors_origins == (
         "${DITTO_CORS_ORIGINS:-"

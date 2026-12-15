@@ -74,11 +74,13 @@ uv run --no-sync python -m tooling.agent_harness.impact_scope report \
 
 ## Release artifacts
 
-`release.yml` 在 `vX.Y.Z` tag 或显式手动版本上构建并验证双端同构最小发布集：
-1. `build` 前置门调用权威函数 `assert_manifest_version_parity` 校验三清单版本一致（`pyproject.toml` / `package.json` / `apps/web/package.json`），要求发布 SHA 位于 `main` 且精确 SHA 已有成功的 `ci.yml` 与 `deep-ci.yml` 运行；同时分别计算 `linux/amd64` 与 `linux/arm64` 的 `environment_identity` 锁哈希。
-2. `build` 委托单源 CLI `python -m tooling.release.artifact_gate`（`--platform linux/amd64`，复用 `ditto-ci` BuildKit 缓存）构建与核验内嵌静态 Web 的单镜像、Web 静态制品 tar、Backend 与 Web 各一份 SPDX SBOM、非 root Trivy 隔离 `:ro` HIGH/CRITICAL 扫描与 `SHA256SUMS`。
-3. `publish-image` 在安装 Buildx + QEMU 后先经 `artifact_gate --platform linux/arm64` 对 `linux/arm64` 镜像同样完成 Trivy/SBOM/烟测核验，随后在 `vX.Y.Z` tag push 时分别按各自架构的 `DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH` 与独立缓存域按 digest 推送 `linux/amd64` 与 `linux/arm64`，经 `docker buildx imagetools create` 合并为双架构 OCI Index 推至 `ghcr.io/chevy7/ditto`，并对 OCI Index digest 签发与校验 GitHub 原生 build provenance attestation。
-4. `publish` job 零 checkout，对全部 5 项文件制品逐一执行 `gh attestation verify` 后使用 `--generate-notes` 自动汇总 PR 变更并发布 GitHub Release。
+`release.yml` 在 `vX.Y.Z` tag 或显式手动版本上按 SLSA 单次构建同 digest 原则构建并验证双架构发布集：
+1. `build` 前置门（最小权限 `actions: read, contents: read`）调用权威函数 `assert_manifest_version_parity` 校验三清单版本一致（`pyproject.toml` / `package.json` / `apps/web/package.json`），要求发布 SHA 位于 `main` 且精确 SHA 已有成功的 `ci.yml` 与 `deep-ci.yml` 运行；分别计算 `linux/amd64` 与 `linux/arm64` 的 `environment_identity` 锁哈希，执行 `task web-build` 后调用 `artifact_gate --web-only` 生成并校验 `ditto-web.tar`、`ditto-web.spdx.json` 与非 root Trivy Web SBOM 扫描（不触碰 BuildKit 缓存），上传 `ditto-web-staging-<sha>`。
+2. `publish-image` 下载并核验 `ditto-web-staging-<sha>`、解压已验证 Web 产物并安装 Buildx + QEMU：
+   - **`vX.Y.Z` tag `push`**：对 `linux/amd64` 与 `linux/arm64` 各自**仅构建一次**（按各自 `DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH` 与独立缓存域 `push-by-digest=true,name-canonical=true` 推送未打标签的不可变 digest）；随后立即调用 `artifact_gate --image-ref <image>@<digest> --skip-web`（`linux/arm64` 使用 `--readiness-timeout 120` 并合并捕获容器 `stdout`+`stderr`）直接拉取并校验同一不可变 digest 的 `RepoDigests`、平台、锁哈希、非 root Trivy `:ro` 扫描、架构专属 SPDX SBOM（`ditto-backend-amd64.spdx.json` / `ditto-backend-arm64.spdx.json`）与实机容器冒烟；双架构全部绿灯后才经 `docker buildx imagetools create` 合并双架构 OCI Index 推至 `ghcr.io/chevy7/ditto`，并对 **OCI Index、`linux/amd64`、`linux/arm64` 全部 3 个 digest** 签发并逐一 `gh attestation verify` 验签。
+   - **`workflow_dispatch` 演练**：零 GHCR 登录与推送，对双架构各自单次调用 `artifact_gate --buildx-cache-read-only --skip-web`（绝不污染共享 `ditto-ci` / `ditto-ci-arm64` 缓存）并生成双架构 SBOM。
+   - 两条路径均归集 `ditto-image.tar`（`linux/amd64`）、`ditto-backend-amd64.spdx.json`、`ditto-backend-arm64.spdx.json`、`ditto-web.tar`、`ditto-web.spdx.json` 与 `SHA256SUMS` 并上传 `ditto-release-staging-<sha>`。
+3. `publish` job 零 checkout，下载 `ditto-release-staging-<sha>` 并核验 `SHA256SUMS`，对全部 6 项文件制品统一签发并逐一 `gh attestation verify` 验签，在 `vX.Y.Z` tag push 时经 `gh release create --generate-notes` 随双架构 SBOM、Sigstore bundle 与全 3 个 OCI digest 验证指引一并发布 GitHub Release。
 
 ## Repository settings required outside Git
 

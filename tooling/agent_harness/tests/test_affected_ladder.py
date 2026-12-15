@@ -916,3 +916,113 @@ def test_routes_check_is_read_only_and_content_deterministic(tmp_path: Path) -> 
     )
     assert missing.returncode != 0
     assert not gen_file.exists()
+
+
+def test_replay_uses_historical_tree_for_classify_diff_and_prose_modes(
+    tmp_path: Path,
+) -> None:
+    root = _ws(tmp_path, {"docs/note.md": "# base\n"})
+    base = _commit(root, "base")
+
+    # 1. Plain 100644 prose + backend edit stays "backend" (not "unknown" or "root")
+    (root / _SVC).write_text("VALUE = 2\n", "utf-8")
+    (root / f"{_PT}/test_direct.py").write_text(
+        "import ditto_app.service\n# c1\n", "utf-8"
+    )
+    (root / "docs/note.md").write_text("# updated\n", "utf-8")
+    _commit(root, "c1-plain-prose")
+
+    # 2. Historical 100755 prose classifies as "root" even after HEAD fixes mode
+    (root / _SVC).write_text("VALUE = 3\n", "utf-8")
+    (root / "docs/note.md").write_text("# exec\n", "utf-8")
+    (root / "docs/note.md").chmod(0o755)
+    _commit(root, "c2-exec-prose")
+
+    # 3. Restore docs/note.md to 100644 at HEAD (must NOT mask c2's historical mode!)
+    (root / "docs/note.md").chmod(0o644)
+    (root / "docs/note.md").write_text("# fixed mode\n", "utf-8")
+    _commit(root, "c3-restore-mode")
+
+    # 4. Deleting prose alongside backend edit still classifies cleanly as "backend"
+    (root / _SVC).write_text("VALUE = 4\n", "utf-8")
+    (root / "docs/note.md").unlink()
+    _commit(root, "c4-del-prose")
+
+    rows = rep.replay(root, base, limit=10)
+    assert [(r.subject, r.level, r.category) for r in rows] == [
+        ("c1-plain-prose", "backend", "affected_verified"),
+        ("c2-exec-prose", "root", "full_complete"),
+        ("c4-del-prose", "backend", "affected_verified"),
+    ]
+
+
+def test_replay_splits_three_categories_and_excludes_incomplete_from_denominator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _ws(tmp_path, {"pyproject.toml": '[project]\nname = "demo"\n'})
+    base = _commit(root, "base")
+
+    # 1. affected_verified: backend edit + direct test (1 changed test, 0 unreached)
+    (root / _SVC).write_text("VALUE = 10\n", "utf-8")
+    (root / f"{_PT}/test_direct.py").write_text(
+        "import ditto_app.service\n# t1\n", "utf-8"
+    )
+    _commit(root, "c1-aff")
+
+    # 2. full_complete: pyproject.toml escalates to full, graph still complete
+    (root / "pyproject.toml").write_text('[project]\nname = "demo2"\n', "utf-8")
+    (root / _SVC).write_text("VALUE = 11\n", "utf-8")
+    (root / f"{_PT}/test_direct.py").write_text(
+        "import ditto_app.service\n# t2\n", "utf-8"
+    )
+    _commit(root, "c2-full")
+
+    # 3. incomplete_escalated: unowned python file forces sel.incomplete=True
+    (root / "scripts").mkdir(exist_ok=True)
+    (root / "scripts/orphan.py").write_text("X = 1\n", "utf-8")
+    (root / _SVC).write_text("VALUE = 12\n", "utf-8")
+    (root / f"{_PT}/test_isolated.py").write_text(
+        "def test_ok():\n    assert 1 == 1\n", "utf-8"
+    )
+    _commit(root, "c3-inc")
+
+    rows = rep.replay(root, base, limit=10)
+    assert [r.category for r in rows] == [
+        "affected_verified",
+        "full_complete",
+        "incomplete_escalated",
+    ]
+    assert rows[2].incomplete_reason != ""
+    assert rows[2].unreached == []
+    assert rows[2].selected_tests is None
+
+    monkeypatch.chdir(root)
+    assert rep.main(["--since", base, "--format", "json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    summary = payload["summary"]
+    assert summary["replayed"] == 3
+    assert summary["affected_verified"]["commits"] == 1
+    assert summary["affected_verified"]["changed_tests"] == 1
+    assert summary["affected_verified"]["unreached_tests"] == 0
+    assert summary["full_complete"] == {
+        "commits": 1,
+        "changed_tests": 1,
+        "unreached_tests": 0,
+    }
+    assert summary["incomplete_escalated"] == {
+        "commits": 1,
+        "changed_tests_excluded": 1,
+    }
+
+    assert rep.main(["--since", base]) == 0
+    text_out = capsys.readouterr().out
+    assert "1 affected_verified, 1 full_complete, 1 incomplete_escalated" in text_out
+    assert "affected_verified 0/1" in text_out
+    assert "full_complete 0/1" in text_out
+    assert "incomplete_escalated N/A (1 tests excluded)" in text_out
+    assert "unreached N/A (incomplete:" in text_out
+
+    # --limit without --since also works cleanly
+    assert rep.main(["--limit", "3", "--format", "json"]) == 0
+    payload_no_since = json.loads(capsys.readouterr().out)
+    assert payload_no_since["summary"]["replayed"] == 3
