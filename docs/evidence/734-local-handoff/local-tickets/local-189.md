@@ -1,8 +1,8 @@
 # local-189 · 收尾 2（P0）：GitHub 服务端 Ruleset 加固、退役 Merge Freeze、Code Scanning 清零与 CI/Harness 防线回补
 
 - 本地 ID：`local-189`
-- 状态：已完成待合入（分支 `codex/local-189-ruleset-ci-harness-closure` 全部 T2.1/T2.3/T2.4 与 T2.2 文档对齐、三轴审查复审通过；PR 双门绿灯合入 `main` 后立即执行 T2.2 远端 `ditto-main` Ruleset 加固、清理 `DEEP_LAYER_MERGE_FREEZE` 变量并复核主干 Code Scanning 0 High）
-- 标签：`ready-for-review`
+- 状态：已闭环关闭（PR #56 已合入 `main@e1027c1f7`，且远端 `ditto-main` Ruleset `28286446`、清理 `DEEP_LAYER_MERGE_FREEZE` 404 与主干 Code Scanning 0 High 告警已全部实测验真）
+- 标签：`done`
 - 负责人：antigravity
 - 父票：[local-187](local-187.md)
 - 关联：[ADR 0023](../../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [local-188](local-188.md) · [local-190](local-190.md)（下游）
@@ -28,7 +28,7 @@
   - 收紧纯后端高风险路由/模型改动分类（`policy.py` + `ci.py`），在保留 `CONTRACT_PROVIDER_PATHS` 与 `api/static_web.py` 走全量门的前提下避免误触无意义前端/技能作业。
 
 ### T2.2 · 配置 GitHub 服务端 `ditto-main` Ruleset（单人仓库硬约束）
-- [ ] **升级线上 `ditto-main` Ruleset（ID `28286446`）**（文档 `SECURITY.md` 与 `.github/workflows/README.md` 已 100% 对齐目标配置，PR 合入后即刻通过 GitHub API 执行 `PUT rulesets/28286446` 并回读验收）：
+- [x] **升级线上 `ditto-main` Ruleset（ID `28286446`）**（2026-12-15 已通过 GitHub API 执行 `PUT /repos/Chevy7/ditto/rulesets/28286446` 并回读验收通过）：
   - 保留 `deletion`（禁删主干）与 `non_fast_forward`（禁强推）；
   - 新增 `pull_request` 规则（`required_approving_review_count: 0`、`dismiss_stale_reviews_on_push: false`，适配单人维护）；
   - 新增 `required_status_checks` 规则（强制 `CI gate` 与 `Deep CI gate`，开启 `strict_required_status_checks_policy: true`）；
@@ -76,3 +76,4 @@
 - 分支：`codex/local-189-ruleset-ci-harness-closure`（基线 `e357deb6d`，实现提交 `ac6331a16` + 审查修复 `9678399eb` + 复审收口 `a2ecbd8f1`）。
 - 三轴审查与复审：首审闭合 8 项正确性/安全/规范发现（PR 合成提交分片来源校验、快车道 exit 5 跳过 PIT JUnit 证明、只读 `ReadOnlyCheckGenerator` 零落盘、重定向/多行引号/包装器绕过、`.gitleaksignore` blob 与规范路径、Renovate `uv` Docker 版本语义等），复审进一步闭合 3 项边角（失败车道不误报覆盖缺失、包装器中间重定向、双引号 heredoc 转义与 ANSI-C `$'...'`）。
 - 本地验证（`a2ecbd8f1`）：`/usr/bin/python3`（3.9.6）导入校验通过、`actionlint` 0 告警、`task fmt-check` / `task lint` / `task type` / `task type -- --tests` / `task arch-check` / `task harness-check`（49 + 98 + 2 passed）/ `task web-quality`（179 files / 1466 tests passed）/ `task check-contract`（384 passed）/ `task pit`（386 passed）/ `task verify-push -- --base main` 全绿。
+- 远端与合入验真（PR #56，合入 `main@e1027c1f7`）：PR 29/29 全绿；回读 `GET /repos/Chevy7/ditto/rulesets/28286446` 确认 `enforcement: active`、`deletion` + `non_fast_forward` + `required_linear_history` + `pull_request`（`required_approving_review_count: 0`、`dismiss_stale_reviews_on_push: false`、`required_review_thread_resolution: true`）+ `required_status_checks`（`strict_required_status_checks_policy: true`，`CI gate` & `Deep CI gate` `integration_id: 15368`）+ `bypass_actors: []`；`GET /repos/Chevy7/ditto/actions/variables/DEEP_LAYER_MERGE_FREEZE` 返回 `HTTP 404`；`GET /repos/Chevy7/ditto/code-scanning/alerts?state=open` 返回 `0` 条告警（0 High）。
