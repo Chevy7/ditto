@@ -115,8 +115,8 @@ def isolated_runtime_environment(
         PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
         PYTHONUNBUFFERED="1",
     )
-    for k in ("VITE_API_BASE_URL", "VITE_USE_MOCK"):
-        env.pop(k, None)
+    env.pop("VITE_API_BASE_URL", None)
+    env.pop("VITE_USE_MOCK", None)
     write_observability_config(roots["DITTO_CONFIG_ROOT"], "development")
     write_isolated_data_source_configuration(roots["DITTO_CONFIG_ROOT"], "development")
     return env

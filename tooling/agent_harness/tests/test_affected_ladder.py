@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -16,7 +18,7 @@ from tooling.agent_harness import runner as rm
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 _APP = "packages/app/src/ditto_app"
-_SVC = f"{_APP}/service.py"
+_SVC, _PT = f"{_APP}/service.py", "packages/app/tests"
 _TREE = {
     "tach.toml": (
         'source_roots = ["packages/app/src", "apps/backend/src"]\n'
@@ -29,23 +31,21 @@ _TREE = {
     f"{_APP}/wiring.py": (
         "import ditto_app.other\nfrom ditto_app.service import VALUE\n"
     ),
-    "packages/app/tests/__init__.py": "",
-    "packages/app/tests/conftest.py": "",
-    "packages/app/tests/test_direct.py": "import ditto_app.service\n",
-    "packages/app/tests/test_indirect.py": "from ditto_app.wiring import VALUE\n",
-    "packages/app/tests/test_isolated.py": "def test_ok():\n    assert True\n",
-    "packages/app/tests/test_other.py": "import ditto_app.other\n",
-    "packages/app/tests/test_dynamic.py": (
+    f"{_PT}/__init__.py": "",
+    f"{_PT}/conftest.py": "",
+    f"{_PT}/test_direct.py": "import ditto_app.service\n",
+    f"{_PT}/test_indirect.py": "from ditto_app.wiring import VALUE\n",
+    f"{_PT}/test_isolated.py": "def test_ok():\n    assert True\n",
+    f"{_PT}/test_other.py": "import ditto_app.other\n",
+    f"{_PT}/test_dynamic.py": (
         "import importlib\nN='x'\ndef test_x(): importlib.import_module(N)\n"
     ),
-    "packages/app/tests/test_spawn.py": (
+    f"{_PT}/test_spawn.py": (
         "import subprocess,sys\n"
         "def test_x(m): subprocess.run([sys.executable,'-m',m])\n"
     ),
-    "packages/app/tests/helper.py": "from ditto_app.service import VALUE\n",
-    "packages/app/tests/unit/test_via_helper.py": (
-        "from packages.app.tests.helper import VALUE\n"
-    ),
+    f"{_PT}/helper.py": "from ditto_app.service import VALUE\n",
+    f"{_PT}/unit/test_via_helper.py": "from packages.app.tests.helper import VALUE\n",
     "apps/backend/src/ditto_apps/__init__.py": "",
     "apps/backend/src/ditto_apps/api/__init__.py": "",
     "apps/backend/src/ditto_apps/api/route.py": "from ditto_app import service\n",
@@ -79,72 +79,73 @@ def _git(root: Path, *args: str) -> str:
 
 def _commit(root: Path, msg: str = "fx") -> str:
     if not (root / ".git").exists():
-        for a in (
-            ("init", "-q", "-b", "main"),
-            ("config", "user.name", "T"),
-            ("config", "user.email", "t@e"),
-        ):
-            _git(root, *a)
+        _git(root, "init", "-q", "-b", "main")
+        _git(root, "config", "user.name", "T")
+        _git(root, "config", "user.email", "t@e")
     _git(root, "add", ".")
     _git(root, "commit", "-qm", msg)
     return _git(root, "rev-parse", "HEAD")
 
 
+def _step(lbl: str, code: str, lane: str = "") -> rm.AffectedStep:
+    return rm.AffectedStep(lbl, [sys.executable, "-c", code], lane=lane)
+
+
+def _plan(
+    steps: tuple[rm.AffectedStep, ...], sel: tuple[str, ...] = (), tot: int = 0
+) -> rm.AffectedPlan:
+    return rm.AffectedPlan("backend", steps, (), sel, tot)
+
+
 def test_native_tach_impact_selection_conftest_opaque_deleted_and_pit(
     tmp_path: Path,
 ) -> None:
-    pit_t = "packages/app/tests/test_pit.py"
+    pit_t = f"{_PT}/test_pit.py"
+    pit_src = "import pytest, ditto_app.service\n@pytest.mark.pit\ndef test_p(): pass\n"
     root = _ws(
         tmp_path,
-        {
-            "packages/app/tests/unit/conftest.py": "import ditto_app.other\n",
-            pit_t: (
-                "import pytest, ditto_app.service\n"
-                "@pytest.mark.pit\ndef test_p(): pass\n"
-            ),
-        },
+        {f"{_PT}/unit/conftest.py": "import ditto_app.other\n", pit_t: pit_src},
     )
     g = isc.load_module_graph(root)
     assert not g.incomplete
     sel = isc.select_affected_tests(g, [_SVC])
     assert not sel.incomplete
-    assert {
-        "packages/app/tests/test_direct.py",
-        "packages/app/tests/test_indirect.py",
-        "packages/app/tests/test_other.py",
-        "packages/app/tests/unit/test_via_helper.py",
+    names = (
+        "test_direct.py",
+        "test_indirect.py",
+        "test_other.py",
+        "unit/test_via_helper.py",
+        "test_dynamic.py",
+        "test_spawn.py",
+    )
+    expected = {
+        *(f"{_PT}/{n}" for n in names),
         "apps/backend/tests/test_route.py",
-        "packages/app/tests/test_dynamic.py",
-        "packages/app/tests/test_spawn.py",
         pit_t,
-    } <= set(sel.selected)
-    assert "packages/app/tests/test_isolated.py" not in sel.selected
+    }
+    assert expected <= set(sel.selected)
+    assert f"{_PT}/test_isolated.py" not in sel.selected
     assert sel.pit_selected == (pit_t,)
-    assert isc.select_affected_tests(
-        g, ["packages/app/tests/test_isolated.py"]
-    ).selected == ("packages/app/tests/test_isolated.py",)
-    assert (
-        "packages/app/tests/test_isolated.py"
-        in isc.select_affected_tests(g, ["packages/app/tests/conftest.py"]).selected
-    )
-    assert (
-        "packages/app/tests/unit/test_via_helper.py"
-        in isc.select_affected_tests(g, [f"{_APP}/other.py"]).selected
-    )
-    assert isc.select_affected_tests(g, ["tooling/x/base.py"]).incomplete
-    assert isc.select_affected_tests(g, ["tooling/x/tool.py"]).incomplete
-    assert isc.select_affected_tests(g, [f"{_APP}/schema.sql"]).widened_trees == (
-        "apps/backend/tests",
-        "packages/app/tests",
-    )
-    assert isc.select_affected_tests(g, ["config/default.yaml"]).incomplete
+
+    def pick(*ps: str) -> isc.AffectedSelection:
+        return isc.select_affected_tests(g, ps)
+
+    assert pick(f"{_PT}/test_isolated.py").selected == (f"{_PT}/test_isolated.py",)
+    assert f"{_PT}/test_isolated.py" in pick(f"{_PT}/conftest.py").selected
+    assert f"{_PT}/unit/test_via_helper.py" in pick(f"{_APP}/other.py").selected
+    assert [pick(p).incomplete for p in ("tooling/x/base.py", "tooling/x/tool.py")] == [
+        True,
+        True,
+    ]
+    assert pick(f"{_APP}/schema.sql").widened_trees == ("apps/backend/tests", _PT)
+    assert pick("config/default.yaml").incomplete
     (root / "scripts").mkdir()
     (root / "scripts/orphan.py").write_text("X = 1\n", "utf-8")
-    (root / f"{_APP}/rel_dyn.py").write_text(
+    dyn = (
         "import importlib\n"
-        "def f(): return importlib.import_module('.service', __package__)\n",
-        "utf-8",
+        "def f(): return importlib.import_module('.service', __package__)\n"
     )
+    (root / f"{_APP}/rel_dyn.py").write_text(dyn, "utf-8")
     g2 = isc.load_module_graph(root)
     assert isc.select_affected_tests(g2, [f"{_APP}/rel_dyn.py"]).incomplete
     assert isc.select_affected_tests(
@@ -158,26 +159,20 @@ def test_affected_plan_backend_web_stale_route_tree_and_ladder_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = _ws(tmp_path)
+
+    def step_cmd(plan: rm.AffectedPlan, label: str) -> list[str]:
+        return list(next(s for s in plan.steps if s.label == label).command)
+
     p_be = rm.affected_plan("backend", [_SVC], root=root)
     assert p_be is not None
     assert {"format", "lint", "types", "arch", "fast-tests"} <= {
         s.label for s in p_be.steps
     }
-    assert next(s for s in p_be.steps if s.label == "types").command == [
-        "task",
-        "type-all",
-    ]
+    assert step_cmd(p_be, "types") == ["task", "type-all"]
 
-    p_t = rm.affected_plan(
-        "backend-tests", ["packages/app/tests/test_isolated.py"], root=root
-    )
+    p_t = rm.affected_plan("backend-tests", [f"{_PT}/test_isolated.py"], root=root)
     assert p_t is not None
-    assert next(s for s in p_t.steps if s.label == "types").command == [
-        "task",
-        "type",
-        "--",
-        "--tests",
-    ]
+    assert step_cmd(p_t, "types") == ["task", "type", "--", "--tests"]
     assert "arch" not in [s.label for s in p_t.steps]
     for lvl, path in (
         ("root", "pyproject.toml"),
@@ -207,11 +202,8 @@ def test_affected_plan_backend_web_stale_route_tree_and_ladder_execution(
     fresh = rf.stat().st_mtime + 10.0
     os.utime(rt, (fresh, fresh))
     os.utime(rf.parent, (fresh - 5.0, fresh - 5.0))
-    monkeypatch.setattr(
-        rm.subprocess,
-        "run",
-        lambda *_a, **_kw: subprocess.CompletedProcess([], 0, "src/app.test.tsx\n", ""),
-    )
+    res_web = subprocess.CompletedProcess([], 0, "src/app.test.tsx\n", "")
+    monkeypatch.setattr(rm.subprocess, "run", lambda *_a, **_kw: res_web)
     wp = rm.affected_plan("web", ["apps/web/src/app.tsx"], root=root)
     assert wp is not None
     assert wp.selected == ("src/app.test.tsx",)
@@ -221,89 +213,140 @@ def test_affected_plan_backend_web_stale_route_tree_and_ladder_execution(
     )
 
     monkeypatch.undo()
-
-    def step(lbl: str, code: str, lane: str = "") -> rm.AffectedStep:
-        return rm.AffectedStep(lbl, [sys.executable, "-c", code], lane=lane)
-
-    fail_p = rm.AffectedPlan(
-        "backend",
-        (step("fast", _JUNIT, "fast"), step("types", "import sys; sys.exit(3)")),
-        ("note-1",),
-        (),
+    steps = (_step("fast", _JUNIT, "fast"), _step("types", "import sys; sys.exit(3)"))
+    assert (
+        rm.run_affected(
+            root, rm.AffectedPlan("backend", steps, ("note-1",), ()), dict(os.environ)
+        )
+        == 1
     )
-    assert rm.run_affected(root, fail_p, dict(os.environ)) == 1
     out = capsys.readouterr().out
-    assert "note-1" in out
-    assert "FAILED (3)" in out
+    assert all(tok in out for tok in ("note-1", "FAILED (3)"))
 
     real_run = subprocess.run
     monkeypatch.setattr(
         rm.subprocess,
         "run",
-        lambda cmd, *a, **kw: (
-            subprocess.CompletedProcess(cmd, 7)
-            if cmd == ["task", "check"]
-            else real_run(cmd, *a, **kw)
+        lambda c, *a, **kw: (
+            subprocess.CompletedProcess(c, 7)
+            if c == ["task", "check"]
+            else real_run(c, *a, **kw)
         ),
     )
     for lane, exp in (("fast", 7), ("pit", 0), ("tooling", 0)):
-        plan = rm.AffectedPlan(
-            "backend", (step(lane[0], "import sys; sys.exit(5)", lane),), (), ()
+        assert (
+            rm.run_affected(
+                root, _plan((_step(lane[0], "import sys; sys.exit(5)", lane),)), {}
+            )
+            == exp
         )
-        assert rm.run_affected(root, plan, {}) == exp
 
 
 def test_structured_failure_summary_json_and_runner_telemetry(tmp_path: Path) -> None:
-    root = _ws(tmp_path)
+    root, env = _ws(tmp_path), dict(os.environ)
+    rglob_src = (
+        "from pathlib import Path\n"
+        'def test_r(): return list(Path(".").rglob("packages/*/src/**/*.py"))\n'
+    )
+    (root / f"{_PT}/test_rglob.py").write_text(rglob_src, "utf-8")
+    assert f"{_PT}/test_rglob.py" in isc.load_module_graph(root).always_selected
+
+    nid = f"{_PT}/test_direct.py::test_x[industry weights]"
     py_out = (
-        "FAILED packages/app/tests/test_direct.py::test_boom - AssertionError: bad\n"
-        "E       AssertionError: bad value\n"
+        f"FAILED {nid} - AssertionError: bad\n"
+        f"ERROR {_PT}/test_broken.py\nE       AssertionError: bad value\n"
     )
     py_s = rm.summarize_failure(
         rm.AffectedStep("fast-tests", ["pytest"], "fast"), 1, py_out
     )
-    assert py_s["targets"] == ["packages/app/tests/test_direct.py::test_boom"]
-    assert (
-        "AssertionError" in py_s["root_cause"],
-        "repro:" in rm.format_failure_summary(py_s),
-    ) == (True, True)
-    st_out = "error[invalid-return-type]: bad\n  --> packages/app/src/a.py:12:4\n"
+    assert py_s["targets"] == [nid, f"{_PT}/test_broken.py"]
+    assert f"'{nid}'" in py_s["repro_cmd"]
+    assert "AssertionError" in py_s["root_cause"]
+    assert "repro:" in rm.format_failure_summary(py_s)
     st_s = rm.summarize_failure(
-        rm.AffectedStep("types", ["task", "type-all"]), 1, st_out
+        rm.AffectedStep("types", ["task", "type-all"]),
+        1,
+        "error[invalid-return-type]: bad\n  --> packages/app/src/a.py:12:4\n",
     )
-    assert (st_s["targets"], st_s["repro_cmd"]) == (
+    assert [st_s["targets"], st_s["repro_cmd"]] == [
         ["packages/app/src/a.py:12:4"],
         "task type-all",
-    )
+    ]
     assert "invalid-return-type" in st_s["root_cause"]
     fails_j: list[dict[str, object]] = []
-    cmd = [sys.executable, "-c", f"print({py_out!r}); import sys; sys.exit(1)"]
-    jp = rm.AffectedPlan(
-        "backend",
-        (rm.AffectedStep("fast-tests", cmd, "fast"),),
-        (),
-        ("packages/app/tests/test_direct.py",),
-        10,
+    f_step = _step("fast-tests", f"print({py_out!r}); import sys; sys.exit(1)", "fast")
+    jp = _plan((f_step,), (f"{_PT}/test_direct.py",), 10)
+    rc = rm.run_affected(
+        root, jp, env, out_format="json", event="verify-push", failures_out=fails_j
     )
-    assert (
-        rm.run_affected(
-            root,
-            jp,
-            dict(os.environ),
-            out_format="json",
-            event="verify-push",
-            failures_out=fails_j,
-        )
-        == 1
-    )
-    assert [f["targets"] for f in fails_j] == [
-        ["packages/app/tests/test_direct.py::test_boom"]
-    ]
+    assert rc == 1
+    assert fails_j[0]["targets"] == py_s["targets"]
+    miss = _plan((rm.AffectedStep("miss", ["__no_such_bin__"]),))
+    with pytest.raises(FileNotFoundError):
+        rm.run_affected(root, miss, env, out_format="json", event="abort-test")
     tel = (root / ".cache/ditto-agent-harness/telemetry.jsonl").read_text("utf-8")
-    assert ('"source": "runner"' in tel, '"selection_ratio": 0.1' in tel) == (
-        True,
-        True,
+    rows = [json.loads(ln) for ln in tel.splitlines()]
+    assert any(
+        r.get("event") == "verify-push" and r.get("selection_ratio") == 0.1
+        for r in rows
     )
+    assert any(
+        r.get("event") == "abort-test" and r.get("outcome") == "fail" for r in rows
+    )
+
+
+def test_runner_json_contract_all_modes_escalation_and_large_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, env = _ws(tmp_path), dict(os.environ)
+    _commit(root, "base")
+    _git(root, "checkout", "-q", "-b", "feat")
+    (root / _SVC).write_text("VALUE = 9\n", "utf-8")
+    _commit(root, "chg")
+    monkeypatch.chdir(root)
+    capsys.readouterr()
+
+    def run_j(argv: list[str], exp_rc: int) -> dict[str, Any]:
+        assert rm.main([*argv, "--format", "json"]) == exp_rc
+        return json.loads(capsys.readouterr().out)
+
+    dry = run_j(["--event", "verify-push", "--dry-run"], 0)
+    assert [dry["ok"], dry["dry_run"], bool(dry["steps"])] == [True, True, True]
+    fail_cmd = [[sys.executable, "-c", "print('noisy'); import sys; sys.exit(2)"]]
+    monkeypatch.setattr(rm, "verification_commands", lambda *_a, **_kw: fail_cmd)
+    full = run_j(["--event", "verify-push", "--full"], 1)
+    assert [full["ok"], len(full["failures"])] == [False, 1]
+
+    esc_fails: list[dict[str, object]] = []
+    real_run = subprocess.run
+    esc_p = subprocess.CompletedProcess(["task", "check"], 2, "FAILED a.py::t\n", "")
+    monkeypatch.setattr(
+        rm.subprocess,
+        "run",
+        lambda c, *a, **kw: esc_p if c == ["task", "check"] else real_run(c, *a, **kw),
+    )
+    ep = _plan((_step("f", "import sys; sys.exit(5)", "fast"),))
+    rc_e = rm.run_affected(root, ep, env, out_format="json", failures_out=esc_fails)
+    assert [rc_e, len(esc_fails), esc_fails[0]["step"]] == [2, 1, "check"]
+
+    s0 = rm.AffectedStep("s", ["pytest"])
+    big_f = tuple(rm.summarize_failure(s0, 1, "x" * 200) for _ in range(40))
+    monkeypatch.setattr(rm.pm, "changed_paths", lambda _r: [_SVC])
+    res_big = rm.VerificationResult(False, "x" * 8000, big_f, "backend", 1.2, 3, 10)
+    monkeypatch.setattr(rm, "run_affected_verification", lambda *_a, **_kw: res_big)
+    big = run_j(["--event", "check-changed"], 1)
+    assert [big["ok"], len(big["failures"]), big["scope"]] == [False, 40, "backend"]
+    res_ok = rm.VerificationResult(True, "ok", (), "backend", 0.5, 2, 10)
+    monkeypatch.setattr(rm, "run_affected_verification", lambda *_a, **_kw: res_ok)
+    ok = run_j(["--event", "check-changed"], 0)
+    ok_keys = ("ok", "scope", "selected_count", "total_tests")
+    assert [ok[k] for k in ok_keys] == [True, "backend", 2, 10]
+    monkeypatch.setattr(
+        rm.pm, "git_root", lambda _p: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
+    err = run_j(["--event", "check-changed"], 1)
+    assert [err["ok"], len(err["failures"])] == [False, 1]
+    assert "boom" in str(err["error"])
 
 
 def test_pre_push_verify_push_and_replay(
@@ -313,28 +356,24 @@ def test_pre_push_verify_push_and_replay(
     base = _commit(root, "base")
     _git(root, "checkout", "-q", "-b", "feat")
     (root / _SVC).write_text("VALUE = 2\n", "utf-8")
-    (root / "packages/app/tests/test_new.py").write_text(
-        "import ditto_app.service\n", "utf-8"
-    )
+    (root / f"{_PT}/test_new.py").write_text("import ditto_app.service\n", "utf-8")
     _commit(root, "c1")
     (root / f"{_APP}/other.py").write_text(
         "from .service import VALUE\nX = 1\n", "utf-8"
     )
-    (root / "packages/app/tests/test_alone.py").write_text(
-        "def test_x(): pass\n", "utf-8"
-    )
+    (root / f"{_PT}/test_alone.py").write_text("def test_x(): pass\n", "utf-8")
     _commit(root, "c2")
 
     assert rm.default_base_ref(root) == "main"
     assert _SVC in rm.branch_changed_paths(root, "main")
     assert [r.unreached for r in rep.replay(root, base, limit=10)] == [
         [],
-        ["packages/app/tests/test_alone.py"],
+        [f"{_PT}/test_alone.py"],
     ]
 
     monkeypatch.chdir(root)
     assert isc.main(["report", "--base", base, "--head", "HEAD"]) == 0
-    assert "packages/app/tests" in capsys.readouterr().out
+    assert _PT in capsys.readouterr().out
     assert rm.main(["--event", "verify-push", "--dry-run"]) == 0
     assert "pre-push dry-run (backend, affected)" in capsys.readouterr().out
     assert rm.main(["--event", "verify-push", "--full", "--dry-run"]) == 0
@@ -346,14 +385,12 @@ def test_pre_push_verify_push_and_replay(
     monkeypatch.delenv("DITTO_SKIP_PRE_PUSH")
     seen: list[str] = []
     monkeypatch.setattr(rm.pm, "changed_paths", lambda _r: ["x.py"])
-    monkeypatch.setattr(
-        rm,
-        "verification_decision",
-        lambda _r, _p, verifier=rm.run_verification, *, now=None: (
-            seen.append(verifier.__name__),
-            {},
-        )[1],
-    )
+
+    def _rec(_r: Path, _p: list[str], verifier=rm.run_verification, *, now=None):
+        seen.append(verifier.__name__)
+        return {}
+
+    monkeypatch.setattr(rm, "verification_decision", _rec)
     assert rm.main(["--event", "check-changed", "--full"]) == 0
     assert rm.main(["--event", "check-changed"]) == 0
     assert seen == ["run_verification", "run_affected_verification"]
@@ -367,43 +404,38 @@ def test_pre_push_enforces_clean_worktree_head_identity_deletion_and_modes(
     _git(root, "checkout", "-q", "-b", "feat")
     (root / _SVC).write_text("VALUE = 2\n", "utf-8")
     head = _commit(root, "c1")
+
+    def check_pp(exp_rc: int, *need: str) -> None:
+        assert rm.main(["--event", "pre-push"]) == exp_rc
+        err = capsys.readouterr().err
+        assert all(tok in err for tok in need), err
+
     monkeypatch.chdir(root)
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     monkeypatch.setenv("PRE_COMMIT_FROM_REF", base)
     monkeypatch.setenv("PRE_COMMIT_TO_REF", head)
-    assert rm.main(["--event", "pre-push"]) == 0
-    pp_err = capsys.readouterr().err
-    assert ("task backend-static" in pp_err, "task verify-push" in pp_err) == (
-        True,
-        True,
-    )
+    check_pp(0, "task backend-static", "task verify-push")
     monkeypatch.setenv("PRE_COMMIT_TO_REF", base)
-    assert rm.main(["--event", "pre-push"]) == 1
-    assert "checked out" in capsys.readouterr().err
+    check_pp(1, "checked out")
     monkeypatch.setenv("PRE_COMMIT_TO_REF", rm.ZERO_SHA)
-    assert rm.main(["--event", "pre-push"]) == 0
-    assert "branch deletion" in capsys.readouterr().err
+    check_pp(0, "branch deletion")
     monkeypatch.delenv("PRE_COMMIT_FROM_REF")
     monkeypatch.delenv("PRE_COMMIT_TO_REF")
     monkeypatch.setattr(
         sys, "stdin", io.StringIO(f"refs/heads/feat {head} refs/heads/feat {base}\n")
     )
-    assert rm.main(["--event", "pre-push"]) == 0
-    assert "task backend-static" in capsys.readouterr().err
+    check_pp(0, "task backend-static")
     monkeypatch.setenv("PRE_COMMIT_FROM_REF", base)
     monkeypatch.setenv("PRE_COMMIT_TO_REF", head)
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     (root / "dirty.txt").write_text("x\n", "utf-8")
-    assert rm.main(["--event", "pre-push"]) == 1
-    assert "clean worktree" in capsys.readouterr().err
+    check_pp(1, "clean worktree")
     (root / "dirty.txt").unlink()
     ex = root / "packages/app/exec.sh"
     ex.write_text("#!/bin/sh\n", "utf-8")
     ex.chmod(0o755)
     monkeypatch.setenv("PRE_COMMIT_TO_REF", _commit(root, "exec"))
-    assert rm.main(["--event", "pre-push"]) == 0
-    err_ex = capsys.readouterr().err
-    assert ("non-plain file mode" in err_ex, "task check" in err_ex) == (True, True)
+    check_pp(0, "non-plain file mode", "task check")
 
 
 @pytest.mark.slow
@@ -414,34 +446,24 @@ def test_real_repository_unified_tach_graph_and_web_related_tests() -> None:
     assert 0 < len(g.always_selected) < 40
     k_src = "packages/kernel/src/ditto_kernel/identity.py"
     s_src = "packages/application/src/ditto_application/commands/strategy.py"
-    cases = (
-        (
-            k_src,
-            (
-                "packages/kernel/tests/unit/test_identity.py",
-                "apps/backend/tests/unit/test_main_unit.py",
-            ),
-        ),
-        (
-            s_src,
-            (
-                "packages/application/tests/unit/commands/test_strategy_unit.py",
-                "apps/backend/tests/unit/api/routes/test_strategy_routes_unit.py",
-            ),
-        ),
-        (
-            "tooling/contracts/export_openapi.py",
-            ("apps/backend/tests/unit/api/test_openapi_snapshot_unit.py",),
-        ),
-    )
-    for src, targets in cases:
-        res = isc.select_affected_tests(g, [src])
-        assert set(targets) <= set(res.selected)
+    u = "apps/backend/tests/unit"
+    k_t = {"packages/kernel/tests/unit/test_identity.py", f"{u}/test_main_unit.py"}
+    s_t = {
+        "packages/application/tests/unit/commands/test_strategy_unit.py",
+        f"{u}/api/routes/test_strategy_routes_unit.py",
+    }
+    o_t = {f"{u}/api/test_openapi_snapshot_unit.py"}
+    for src, targets in (
+        (k_src, k_t),
+        (s_src, s_t),
+        ("tooling/contracts/export_openapi.py", o_t),
+    ):
+        assert targets <= set(isc.select_affected_tests(g, [src]).selected)
     # Package edits do not pull unrelated tooling subprocess tests; tooling edits do.
-    p_sel = isc.select_affected_tests(g, [k_src])
-    assert "tooling/agent_harness/tests/test_hook.py" not in p_sel.tooling_selected
+    hook_t = "tooling/agent_harness/tests/test_hook.py"
+    assert hook_t not in isc.select_affected_tests(g, [k_src]).tooling_selected
     t_sel = isc.select_affected_tests(g, ["tooling/agent_harness/policy.py"])
-    assert "tooling/agent_harness/tests/test_hook.py" in t_sel.tooling_selected
+    assert hook_t in t_sel.tooling_selected
     cmd = [
         "node",
         "scripts/related-unit-tests.mjs",

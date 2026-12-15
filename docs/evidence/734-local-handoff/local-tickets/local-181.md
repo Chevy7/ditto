@@ -188,13 +188,13 @@ local-182 (Batch 1 · 止血与减法前置)
 
 | 验收维度 | 2026-12-14 基线 | A+ 封板硬指标 | 2026-12-15 实测结果 |
 | :--- | :---: | :---: | :--- |
-| **`tooling/` 总代码量（含测试）** | 35,778 LOC（prod 18,769） | **≤ 15,000 LOC**（prod ≤ 8,500） | **达标**：**14,989 LOC**（prod **8,498** / test **6,491**） |
+| **`tooling/` 总代码量（含测试）** | 35,778 LOC（prod 18,769） | **≤ 15,000 LOC**（prod ≤ 8,500） | **达标**：**14,997 LOC**（prod **8,491** / test **6,506**） |
 | **工具链与运行时极简度** | 12 子包 + 双 JS 运行时 + 5 桥接胶水 | **Python 单包（`uv`）+ Web 单运行时（`Node 24 + pnpm 10`）**，生产态 **0 JS 运行时** | **达标**：单根 `pyproject.toml` + 原生 `tach`；纯 `Node 24.20.0 + pnpm 10.34.10` 通过 `task web-ci`（Vite 构建 499ms）与 `task check` |
 | **`uv.lock` 依赖包数 & 死依赖豁免** | 344 包 / 8 条豁免（+ sandbox 4 条） | **≤ 260 包** / **0 条死依赖豁免**（sandbox 归档清零） | **达标**：**245 包** / **0 条**死依赖豁免（仅 3 条上游未修复 `orjson` 30 天有界豁免至 `2027-01-10`） |
 | **单进程运行时与数据可用性保证** | 4-worker 竞争、坏堆栈、漏备实盘账本、无迁移 | **`--workers 1`** + 核心账本每日自动热备（去重/空间熔断）/恢复演练通过 + 顺序迁移通过 + 休眠唤醒补跑实测通过 | **达标**：Seam 2 + `ditto serve` + lifespan + `/system` 集成套件 **9/9 通过（24.10s）** |
 | **容器拓扑与发布闭环** | 7 容器碎片（缺 Web/arm64/GHCR），0 次发版 | **1 个 `amd64+arm64` 镜像推 GHCR** + 原生 `ditto serve` + 首个绿灯 **`v0.1.0`** | **代码就绪（待 `v0.1.0` tag 实发）**：单镜像 `Dockerfile`/Compose、`ditto serve` 与 `release.yml` 已合入 `main`（PR #52）；本地无 `docker` CLI，待维护者合入 Batch 5 后触发 `v0.1.0` tag 完成 GHCR 双架构与 `gh attestation verify` 验真 |
 | **CI 成本与门禁完备度** | 高风险后端 PR 触发全量 + 10× macOS；4 处漏检 | **0 死步骤 / 0 漂移指纹 / `skipped == 0` 硬断言**；macOS 账单降 **≥ 70%** | **达标**：`test_repository_policy.py`、`test_required_suite_evidence.py`、`test_ci.py` 全绿；`task check && task harness-check`（4m15s）全通过 |
-| **本地验证速度与 AI 代理回归** | `verify-push` ~82s（选测 37%）；0 轨迹 Eval | **`verify-push < 45s`**（中位选测 `< 10%`）/ **`task pit < 45s`** / **3 零冲突 Skill** / **5–8 条轨迹 Eval 基线跑通** | **达标**：`verify-push` **43.42s**（中位选测 **9.59%** 全测 / **9.70%** 非 tooling）、`task pit` **15.34s**、`replay` **0/270 unreached**、3 Skill + 锚点/路径保活绿灯、6 条轨迹 Eval 基线 **6/6（39.25s）**（见 [基线报告](../local-186-trajectory-eval-baseline.md)） |
+| **本地验证速度与 AI 代理回归** | `verify-push` ~82s（选测 37%）；0 轨迹 Eval | **`verify-push < 45s`**（中位选测 `< 10%`）/ **`task pit < 45s`** / **3 零冲突 Skill** / **5–8 条轨迹 Eval 基线跑通** | **达标**：`verify-push` **43.42s**（中位选测 **9.59%** 全测 / **9.70%** 非 tooling）、`task pit` **32.50s**（367 并行 20.06s + 19 串行 12.44s，0 skipped）、`replay` **0/298 unreached**、3 Skill + 锚点/路径保活绿灯、6 条轨迹 Eval 套件完备性基线 **Suite Integrity 6/6（faulty_fail=6/6, gold_pass=6/6, 65.81s；`eval-02` 含 `apps/web` `pnpm run type`；防篡改探针 0/1；Live Pass@1 由 `--run-cmd` 实跑产出）**（见 [基线报告](../local-186-trajectory-eval-baseline.md)） |
 
 ### 3. 剩余人工门禁尾项（非代码缺陷）
 

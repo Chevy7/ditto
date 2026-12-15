@@ -24,7 +24,7 @@ _OPAQUE_PATH_CALLS = frozenset({"spec_from_file_location", "run_path"})
 _PY_INTERPRETERS = frozenset({"python", "python3", "pytest", "uv"})
 _SENT_S = (
     "import_module,__import__,spec_from_file_location,run_path,"
-    "subprocess,Popen,sys.executable,.glob("
+    "subprocess,Popen,sys.executable,.glob(,.rglob("
 )
 _SENTINELS = tuple(s.encode() for s in _SENT_S.split(","))
 _SRC_MIN_PARTS, _OWNER_MIN_PARTS = 4, 2
@@ -175,15 +175,8 @@ def _is_opaque(tree: ast.AST, *, is_test: bool) -> bool:
 
 
 def _scan(root: Path):
-    files, cfs, always, opaque, pit, tbd, inc = (
-        set(),
-        set(),
-        set(),
-        set(),
-        set(),
-        {},
-        False,
-    )
+    files, cfs, always, opaque, pit = (set() for _ in range(5))
+    tbd, inc = {}, False
     cands = [root / "conftest.py"] if (root / "conftest.py").is_file() else []
     for sr in SCAN_ROOTS:
         if (base := root / sr).is_dir():

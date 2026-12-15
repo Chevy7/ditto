@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -34,12 +35,9 @@ def _git(root: Path, *args: str) -> None:
 
 def _init(root: Path, branch: str = "main") -> None:
     root.mkdir(parents=True, exist_ok=True)
-    for a in (
-        ("init", "-q", "-b", branch),
-        ("config", "user.email", "f@e"),
-        ("config", "user.name", "F"),
-    ):
-        _git(root, *a)
+    _git(root, "init", "-q", "-b", branch)
+    _git(root, "config", "user.email", "f@e")
+    _git(root, "config", "user.name", "F")
 
 
 def _commit(root: Path, rel: str, text: str) -> Path:
@@ -51,11 +49,24 @@ def _commit(root: Path, rel: str, text: str) -> Path:
     return p
 
 
-def _invoke(root: Path, payload: object, event: str = "pre-tool") -> dict[str, object]:
+def _script(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!{sys.executable}\n{body}\n", "utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def _invoke(
+    root: Path, payload: object, event: str = "pre-tool", host: str | None = None
+) -> dict[str, object]:
+    cmd = [sys.executable, str(Path(im.__file__).resolve()), "--event", event]
+    if host:
+        cmd.extend(["--host", host])
+    data = payload if isinstance(payload, str) else json.dumps(payload)
     r = subprocess.run(
-        [sys.executable, str(Path(im.__file__).resolve()), "--event", event],
+        cmd,
         cwd=root,
-        input=payload if isinstance(payload, str) else json.dumps(payload),
+        input=data,
         capture_output=True,
         text=True,
         timeout=10,
@@ -78,20 +89,17 @@ def _write(root: Path, fp: Path, cwd: Path | None = None) -> dict[str, object]:
 
 
 def test_path_extraction_and_git_status_tracking(tmp_path: Path) -> None:
-    root = tmp_path.resolve()
-    assert pm.extract_python_paths(
-        {"cwd": str(root / "sub"), "tool_input": {"file_path": "a.py"}}, root
-    ) == [root / "sub/a.py"]
-    assert pm.extract_python_paths(
-        {"tool_input": {"file_path": str(root.parent / "x/a.py")}}, root
-    ) == [root.parent / "x/a.py"]
+    root, ext = tmp_path.resolve(), pm.extract_python_paths
+    p_sub = {"cwd": str(root / "sub"), "tool_input": {"file_path": "a.py"}}
+    assert ext(p_sub, root) == [root / "sub/a.py"]
+    p_ext = {"tool_input": {"file_path": str(root.parent / "x/a.py")}}
+    assert ext(p_ext, root) == [root.parent / "x/a.py"]
     patch_cmd = (
         "*** Begin Patch\n*** Update File: a.py\n*** Add File: b.py\n"
         "*** Move to: c.py\n*** Update File: d.md\n*** End Patch"
     )
-    assert pm.extract_python_paths(
-        {"tool_name": "apply_patch", "tool_input": {"command": patch_cmd}}, root
-    ) == [root / "a.py", root / "b.py", root / "c.py"]
+    p_pat = {"tool_name": "apply_patch", "tool_input": {"command": patch_cmd}}
+    assert ext(p_pat, root) == [root / "a.py", root / "b.py", root / "c.py"]
 
     repo = tmp_path / "repo"
     _init(repo)
@@ -187,6 +195,7 @@ def test_command_policy_and_cross_worktree_enforcement(tmp_path: Path) -> None:
 
 
 def test_diff_classification_and_verification_commands(tmp_path: Path) -> None:
+    api_r = "apps/backend/src/ditto_apps/api/routes"
     cases = {
         "docs": ["docs/architecture/overview.md", "AGENTS.md"],
         "skills": [".agents/skills/ditto-pit-safety/SKILL.md", "docs/guide.md"],
@@ -195,11 +204,9 @@ def test_diff_classification_and_verification_commands(tmp_path: Path) -> None:
         "web": ["apps/web/src/features/markets/index.ts"],
         "contract": ["contracts/openapi/v1.json"],
         "high-risk": ["packages/risk/src/ditto_risk/test_helper.py"],
-        "contract-high-risk": [
-            "apps/backend/src/ditto_apps/api/routes/signals_v2_routes.py"
-        ],
+        "contract-high-risk": [f"{api_r}/signals_v2_routes.py"],
         "cross-stack": [
-            "apps/backend/src/ditto_apps/api/routes/system.py",
+            f"{api_r}/system.py",
             "apps/web/src/features/system/api/status.ts",
         ],
         "root": ["pyproject.toml"],
@@ -217,45 +224,34 @@ def test_diff_classification_and_verification_commands(tmp_path: Path) -> None:
     doc.chmod(0o755)
     assert pm.classify_diff(pm.changed_paths(repo), root=repo) == "root"
 
+    vc = rm.verification_commands
+    ct = [["task", "check"], ["task", "test-system"]]
     for lvl, paths, exp_cmds in (
         ("docs", ["README.md"], []),
         ("skills", [".agents/skills/registry.toml"], [["task", "harness-validate"]]),
         ("web", ["apps/web/src/a.ts"], [["task", "check-web"]]),
-        (
-            "contract",
-            ["contracts/openapi/v1.json"],
-            [["task", "check"], ["task", "test-system"]],
-        ),
+        ("contract", ["contracts/openapi/v1.json"], ct),
     ):
-        assert rm.verification_commands(lvl, paths, root=ROOT) == exp_cmds
-    hr = rm.verification_commands(
-        "high-risk",
-        [
-            "packages/strategy/src/ditto_strategy/alpha/pipeline.py",
-            "packages/data/README.md",
-        ],
-        root=ROOT,
-    )
+        assert vc(lvl, paths, root=ROOT) == exp_cmds
+    hr_p = [
+        "packages/strategy/src/ditto_strategy/alpha/pipeline.py",
+        "packages/data/README.md",
+    ]
+    hr = vc("high-risk", hr_p, root=ROOT)
     assert ["task", "pit"] in hr
     assert ["task", "backend-static"] in hr
     fast_c = next(c for c in hr if c[:3] == ["task", "test", "--"])
     assert "packages/strategy/tests" in fast_c
     assert "packages/data/tests" not in fast_c
-    del_c = rm.verification_commands(
-        "backend-tests", ["packages/data/tests/test_gone.py"], root=tmp_path
-    )
+    del_c = vc("backend-tests", ["packages/data/tests/test_gone.py"], root=tmp_path)
     assert any(
         "packages/data/tests" in " ".join(c) and "test_gone.py" not in " ".join(c)
         for c in del_c
     )
-    fix_c = rm.verification_commands(
-        "backend-tests", ["apps/backend/tests/fixtures/x.json"], root=ROOT
-    )
+    fix_c = vc("backend-tests", ["apps/backend/tests/fixtures/x.json"], root=ROOT)
     assert any("apps/backend/tests" in " ".join(c) for c in fix_c)
     mix = ["packages/risk/src/ditto_risk/checks.py", "unexpected/x.conf"]
-    assert ["task", "pit"] in rm.verification_commands(
-        pm.classify_diff(mix), mix, root=ROOT
-    )
+    assert ["task", "pit"] in vc(pm.classify_diff(mix), mix, root=ROOT)
 
 
 def test_stop_gate_and_invalid_stdin(tmp_path: Path) -> None:
@@ -270,30 +266,24 @@ def test_stop_gate_and_invalid_stdin(tmp_path: Path) -> None:
     fail = rm.verification_decision(
         repo, ("AGENTS.md",), lambda *_a: rm.VerificationResult(False, "boom")
     )
-    assert fail["decision"] == "block"
-    assert "boom" in fail["reason"]
+    assert [fail["decision"], "boom" in fail["reason"]] == ["block", True]
 
     (repo / "bun.lock").write_text("x\n", "utf-8")
     blk = rm.verification_decision(repo, ("AGENTS.md",), ok_v)
-    assert blk["decision"] == "block"
-    assert "bun.lock" in blk["reason"]
+    assert [blk["decision"], "bun.lock" in blk["reason"]] == ["block", True]
     (repo / "bun.lock").unlink()
 
     assert _denied(_invoke(repo, "{"))
     assert _denied(_invoke(repo, {"tool_name": "Write", "tool_input": {}}))
-    ruff = repo / ".venv/bin/ruff"
-    ruff.parent.mkdir(parents=True)
-    ruff.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n", "utf-8")
-    ruff.chmod(0o755)
+    _script(repo / ".venv/bin/ruff", "import time\ntime.sleep(30)")
     assert "decision" not in _invoke(repo, {"stop_hook_active": False}, "stop")
 
 
 def test_post_edit_formatting_and_timeout_cancellation(tmp_path: Path) -> None:
     repo = tmp_path / "h"
     _init(repo)
-    ruff = repo / ".venv/bin/ruff"
+    ruff, sub = repo / ".venv/bin/ruff", repo / "sub"
     ruff.parent.mkdir(parents=True)
-    sub = repo / "sub"
     sub.mkdir()
     (sub / "s.py").write_text("x=[1,2]\n", "utf-8")
     shutil.copyfile(Path(sys.executable).parent / "ruff", ruff)
@@ -312,35 +302,31 @@ def test_post_edit_formatting_and_timeout_cancellation(tmp_path: Path) -> None:
         p = repo / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("export const x=1;\n", "utf-8")
-    mark, biome = repo / "biome.log", repo / "apps/web/node_modules/.bin/biome"
-    biome.parent.mkdir(parents=True)
-    biome.write_text(
-        f"#!{sys.executable}\nimport pathlib,sys\n"
-        f"pathlib.Path({str(mark)!r}).write_text(' '.join(sys.argv[1:]))\n",
-        "utf-8",
+    mark = repo / "biome.log"
+    biome_body = (
+        "import pathlib,sys\n"
+        f"pathlib.Path({str(mark)!r}).write_text(' '.join(sys.argv[1:]))"
     )
-    biome.chmod(0o755)
+    _script(repo / "apps/web/node_modules/.bin/biome", biome_body)
     assert im.post_edit(
         {"tool_input": {"file_path": "apps/web/src/sample.tsx"}}, repo
     ).ok
     assert "src/sample.tsx" in mark.read_text("utf-8")
     mark.unlink()
-    assert im.post_edit(
-        {"tool_input": {"file_path": "apps/web/src/routeTree.gen.ts"}}, repo
-    ).ok
+    gen_p = {"tool_input": {"file_path": "apps/web/src/routeTree.gen.ts"}}
+    assert im.post_edit(gen_p, repo).ok
     assert not mark.exists()
 
     late = repo / "late-child"
     child = (
-        f"import time; from pathlib import Path; time.sleep(0.8); "
-        f"Path({str(late)!r}).touch()"
+        f"import time; from pathlib import Path; "
+        f"time.sleep(0.8); Path({str(late)!r}).touch()"
     )
-    ruff.write_text(
-        f"#!{sys.executable}\nimport subprocess,sys,time\n"
-        f"subprocess.Popen([sys.executable,'-c',{child!r}])\ntime.sleep(30)\n",
-        "utf-8",
+    ruff_body = (
+        "import subprocess,sys,time\n"
+        f"subprocess.Popen([sys.executable,'-c',{child!r}])\ntime.sleep(30)"
     )
-    ruff.chmod(0o755)
+    _script(ruff, ruff_body)
     with patch.object(im, "FORMAT_TIMEOUT_SECONDS", 0.2):
         assert not im.post_edit({"tool_input": {"file_path": "sub/s.py"}}, repo).ok
     time.sleep(0.9)
@@ -363,44 +349,39 @@ def test_hook_telemetry_host_redaction_and_truncation(tmp_path: Path) -> None:
     t_repo = tmp_path / "tel"
     _init(t_repo, "feat")
     _commit(t_repo, "a.py", "X = 1\n")
-    tcmd = [
-        sys.executable,
-        str(Path(im.__file__).resolve()),
-        "--host",
-        "zcode",
-        "--event",
-        "pre-tool",
-    ]
-    tin = json.dumps(
-        {
-            "cwd": str(t_repo),
-            "tool_name": "Bash",
-            "tool_input": {"command": "git push --force origin feat"},
-        }
-    )
-    r = subprocess.run(
-        tcmd,
-        cwd=t_repo,
-        input=tin,
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=True,
-    )
-    assert _denied(json.loads(r.stdout))
+    payload = {
+        "cwd": str(t_repo),
+        "tool_name": "Bash",
+        "tool_input": {"command": "git push --force origin feat"},
+    }
+    assert _denied(_invoke(t_repo, payload, "pre-tool", host="zcode"))
     tf = t_repo / pm.TELEMETRY_REL
     t_raw = tf.read_text("utf-8")
     rec = json.loads(t_raw.splitlines()[-1])
-    assert [rec[k] for k in ("source", "host", "event", "outcome", "rule")] == [
-        "hook",
-        "zcode",
-        "pre-tool",
-        "deny",
-        "bash-policy",
-    ]
+    keys = ("source", "host", "event", "outcome", "rule")
+    exp = ["hook", "zcode", "pre-tool", "deny", "bash-policy"]
+    assert [rec[k] for k in keys] == exp
     assert "git push --force" not in t_raw
     for i in range(15):
-        pm.record_telemetry(
-            t_repo, {"source": "hook", "event": f"e{i}", "outcome": "ok"}, max_lines=10
-        )
-    assert len(tf.read_text("utf-8").splitlines()) <= 10
+        rec_i = {"source": "hook", "event": f"e{i}", "outcome": "ok", "rule": "x" * 60}
+        pm.record_telemetry(t_repo, rec_i, max_lines=10, max_bytes=260)
+    assert tf.stat().st_size <= 260
+    pm.record_telemetry(t_repo, {"source": "hook", "event": "bad", "rule": object()})
+
+    def emit_c(idx: int) -> None:
+        rec_c = {"source": "hook", "event": f"c{idx}", "outcome": "ok"}
+        pm.record_telemetry(t_repo, rec_c, max_lines=12, max_bytes=1024)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(emit_c, range(24)))
+    assert all(
+        isinstance(json.loads(ln), dict) for ln in tf.read_text("utf-8").splitlines()
+    )
+    with (
+        patch.object(sys, "stdin", io.StringIO(json.dumps(payload))),
+        patch.object(sys, "stdout", io.StringIO()) as hout,
+        patch.object(pm, "record_telemetry", side_effect=TimeoutError("deadline")),
+    ):
+        assert im.main(["--host", "zcode", "--event", "pre-tool"]) == 0
+    lines_out = [ln for ln in hout.getvalue().splitlines() if ln.strip()]
+    assert [len(lines_out), _denied(json.loads(lines_out[0]))] == [1, True]

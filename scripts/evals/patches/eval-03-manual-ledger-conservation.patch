@@ -1,0 +1,13 @@
+diff --git a/packages/portfolio/src/ditto_portfolio/account_projection.py b/packages/portfolio/src/ditto_portfolio/account_projection.py
+index 111111111..222222222 100644
+--- a/packages/portfolio/src/ditto_portfolio/account_projection.py
++++ b/packages/portfolio/src/ditto_portfolio/account_projection.py
+@@ -210,7 +210,7 @@ class AccountLedgerRebuilder:
+                     projection,
+                     as_of,
+                 )
+-            elif event.event_id in active:
++            else:
+                 self._apply(event, event.event_type, projection, as_of)
+
+         prices = valuation_prices or {}

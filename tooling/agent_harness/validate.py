@@ -39,6 +39,7 @@ _EVENT_MATCHERS = {
     "PostToolUse": {"Edit", "Write", "apply_patch"},
     "Stop": set(),
 }
+_LOCAL_GUIDE_DIRS = ("apps/backend", "apps/web", "contracts")
 _IH = "tooling/agent_harness/interactive.py"
 _HOST_CMD_BASE = {
     "codex": f'/usr/bin/env python3 "$(git rev-parse --show-toplevel)/{_IH}"',
@@ -188,7 +189,7 @@ def _validate_hosts(errors: list[str]) -> None:
             errors.append("zcode hooks must set enabled to true; file hooks are inert")
         for ev in sorted(HOOK_EVENTS):
             _validate_host_event(hooks, host, ev, errors)
-    if not (ROOT / "tooling/agent_harness/interactive.py").is_file():
+    if not (ROOT / _IH).is_file():
         errors.append("shared hook target is missing")
 
 
@@ -295,39 +296,36 @@ def _md_heading_slugs(path: Path, cache: dict[Path, set[str]]) -> set[str]:
 
 
 def _validate_doc_and_policy_refs(errors: list[str]) -> None:
-    root, sc = ROOT.resolve(), {}
-    tops = ("", "apps/backend/", "apps/web/", "contracts/")
+    root, slug_cache = ROOT.resolve(), {}
     docs = (
-        *(root / f"{d}AGENTS.md" for d in tops),
+        root / "AGENTS.md",
+        *(root / d / "AGENTS.md" for d in _LOCAL_GUIDE_DIRS),
         *sorted((root / "packages").glob("*/AGENTS.md")),
         *sorted((root / ".agents/skills").rglob("*.md")),
     )
-    for mf in (p for p in docs if p.is_file()):
-        body = _INLINE_CODE_RE.sub("", _FENCE_RE.sub("", mf.read_text("utf-8")))
-        src = mf.relative_to(root).as_posix()
-        for raw_t in (m.group(1) for m in _MD_LINK_RE.finditer(body)):
-            if raw_t.startswith(("http://", "https://", "mailto:", "tel:")):
+    for md_file in (p for p in docs if p.is_file()):
+        body = _INLINE_CODE_RE.sub("_", _FENCE_RE.sub("", md_file.read_text("utf-8")))
+        src = md_file.relative_to(root).as_posix()
+        for raw_target in (m.group(1) for m in _MD_LINK_RE.finditer(body)):
+            if raw_target.startswith(("http://", "https://", "mailto:", "tel:")):
                 continue
-            rel, _, anc = raw_t.partition("#")
-            tgt = mf if not rel else (mf.parent / unquote(rel)).resolve()
-            if not tgt.is_relative_to(root) or not tgt.exists():
-                errors.append(f"broken doc link in {src}: {raw_t}")
-            elif (
-                anc
-                and tgt.is_file()
-                and tgt.suffix == ".md"
-                and unquote(anc).lower() not in _md_heading_slugs(tgt, sc)
-            ):
-                errors.append(f"broken doc anchor in {src}: {raw_t}")
+            rel, _, anchor = raw_target.partition("#")
+            target = md_file if not rel else (md_file.parent / unquote(rel)).resolve()
+            if not target.is_relative_to(root) or not target.exists():
+                errors.append(f"broken doc link in {src}: {raw_target}")
+                continue
+            if not anchor or not target.is_file() or target.suffix != ".md":
+                continue
+            if unquote(anchor).lower() not in _md_heading_slugs(target, slug_cache):
+                errors.append(f"broken doc anchor in {src}: {raw_target}")
     exact, prefixes = policy_liveness_targets()
     errors.extend(
         f"dead policy exact path: {p}" for p in exact if not (root / p).is_file()
     )
-    errors.extend(
-        f"dead policy prefix: {p}"
-        for p in prefixes
-        if not (root / p).exists() and not any(root.glob(f"{p}*"))
+    dead_pref = (
+        p for p in prefixes if not (root / p).exists() and not any(root.glob(f"{p}*"))
     )
+    errors.extend(f"dead policy prefix: {p}" for p in dead_pref)
 
 
 def validate() -> list[str]:
@@ -335,17 +333,16 @@ def validate() -> list[str]:
     pkgs = ROOT / "packages"
     inst = {p.parent.name for p in pkgs.glob("*/AGENTS.md")}
     dirs = {p.name for p in pkgs.iterdir() if p.is_dir() and (p / "src").is_dir()}
-    checks = (
+    for lbl, diff in (
         ("missing capability instructions", EXPECTED_CAPABILITIES - inst),
         ("unexpected capability instructions", inst - EXPECTED_CAPABILITIES),
         ("unexpected capability packages", dirs - EXPECTED_CAPABILITIES),
-    )
-    errors.extend(f"{lbl}: {sorted(d)}" for lbl, d in checks if d)
-    errors.extend(
-        f"missing local instructions: {d}/AGENTS.md"
-        for d in ("apps/backend", "apps/web", "contracts")
-        if not (ROOT / d / "AGENTS.md").is_file()
-    )
+    ):
+        if diff:
+            errors.append(f"{lbl}: {sorted(diff)}")
+    for d in _LOCAL_GUIDE_DIRS:
+        if not (ROOT / d / "AGENTS.md").is_file():
+            errors.append(f"missing local instructions: {d}/AGENTS.md")
     src = ROOT / ".agents/skills"
     found = {p.name for p in src.iterdir() if p.is_dir()} if src.is_dir() else set()
     try:
@@ -357,17 +354,11 @@ def validate() -> list[str]:
         errors.append(f"expected skills {sorted(expected)}, found {sorted(found)}")
     for name in sorted(found):
         _check_skill(src, name, errors)
-    for fn in (
-        _validate_legacy,
-        _validate_inputs,
-        _validate_configs,
-        _validate_doc_and_policy_refs,
-    ):
+    for fn in (_validate_legacy, _validate_inputs, _validate_configs):
         fn(errors)
-    errors.extend(
-        f"forbidden package-manager file: {p}"
-        for p in forbidden_package_manager_paths(ROOT)
-    )
+    _validate_doc_and_policy_refs(errors)
+    pm_bad = forbidden_package_manager_paths(ROOT)
+    errors.extend(f"forbidden package-manager file: {p}" for p in pm_bad)
     return errors
 
 

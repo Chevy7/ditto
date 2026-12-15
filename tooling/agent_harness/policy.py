@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -114,12 +115,9 @@ _WALK_EXCLUDED = frozenset(
 
 
 def _git(cwd: Path | None, *args: str, check: bool = False):
+    t = GIT_TIMEOUT_SECONDS
     return subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        timeout=GIT_TIMEOUT_SECONDS,
-        capture_output=True,
-        check=check,
+        ["git", *args], cwd=cwd, timeout=t, capture_output=True, check=check
     )
 
 
@@ -636,28 +634,50 @@ def forbidden_package_manager_paths(root: Path) -> tuple[str, ...]:
 
 
 TELEMETRY_REL = ".cache/ditto-agent-harness/telemetry.jsonl"
-_T_KEYS = (
-    "duration_ms,event,host,outcome,rule,"
-    "selected_count,selection_ratio,source,total_tests"
+_TEL_K = frozenset(
+    _csv(
+        "duration_ms,event,host,outcome,rule,"
+        "selected_count,selection_ratio,source,total_tests"
+    )
 )
-_TEL_K = frozenset(_csv(_T_KEYS))
+
+
+def _compact_lines(lines: list[str], max_lines: int, max_bytes: int) -> list[str]:
+    limit = max(1, max_lines // 2) if max_lines > 0 else len(lines)
+    kept, used = [], 0
+    for raw in reversed(lines):
+        size = len(raw.encode("utf-8")) + 1
+        if kept and (len(kept) >= limit or used + size > max_bytes):
+            break
+        if size > max_bytes:
+            continue
+        kept.append(raw)
+        used += size
+    kept.reverse()
+    return kept
 
 
 def record_telemetry(
     root: Path, entry: dict[str, Any], *, max_lines: int = 400, max_bytes: int = 131_072
 ) -> None:
-    """Append one sanitized local-only telemetry event with bounded truncation."""
+    """Append one sanitized local-only telemetry event with locked compaction."""
     if os.environ.get("DITTO_HARNESS_TELEMETRY") == "0":
         return
-    rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    rec.update({k: entry[k] for k in sorted(_TEL_K) if entry.get(k) is not None})
+    record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    record.update({k: entry[k] for k in sorted(_TEL_K) if entry.get(k) is not None})
     path = root / TELEMETRY_REL
     try:
+        line = json.dumps(record, ensure_ascii=False, default=str) + "\n"
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        ls = path.read_text("utf-8", errors="ignore").splitlines()
-        if path.stat().st_size > max_bytes or (0 < max_lines < len(ls)):
-            path.write_text("\n".join(ls[-max(1, max_lines // 2) :]) + "\n", "utf-8")
-    except OSError:
+        with path.with_suffix(".lock").open("a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(line)
+            lines = path.read_text("utf-8", errors="ignore").splitlines()
+            if path.stat().st_size > max_bytes or (0 < max_lines < len(lines)):
+                kept = _compact_lines(lines, max_lines, max_bytes)
+                tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+                tmp.write_text(("\n".join(kept) + "\n") if kept else "", "utf-8")
+                tmp.replace(path)
+    except (OSError, ValueError, TypeError):
         return

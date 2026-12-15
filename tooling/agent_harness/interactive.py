@@ -41,25 +41,30 @@ def _deny(reason: str) -> dict[str, Any]:
     }
 
 
-def pre_tool_decision(
+def _pre_tool_result(
     payload: dict[str, Any], root: Path, branch: str, *, now: datetime | None = None
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], str]:
     if payload.get("tool_name") == "Bash":
         for tokens, directory in pm.shell_commands(payload, root):
             gcmd = pm.git_command(tokens, directory)
             cmd_dir = gcmd[2] if gcmd is not None else directory
-            cmd_branch = (
-                pm.current_branch(cmd_dir)
-                if gcmd is not None and cmd_dir != root
-                else branch
-            )
+            cmd_branch = branch
+            if gcmd is not None and cmd_dir != root:
+                cmd_branch = pm.current_branch(cmd_dir)
             if v := pm.segment_violation(tokens, cmd_branch):
-                return _deny(f"Bash cwd {cmd_dir}: {v}")
+                return _deny(f"Bash cwd {cmd_dir}: {v}"), "bash-policy"
     grouped = pm.group_targets(pm.extract_edited_paths(payload, root), root)
     for target_root, paths in grouped.items():
-        if not (dec := authorize_paths(target_root, paths, now=now)).allowed:
-            return _deny(f"Target worktree {target_root}: {dec.reason}")
-    return {}
+        if not (decision := authorize_paths(target_root, paths, now=now)).allowed:
+            msg = f"Target worktree {target_root}: {decision.reason}"
+            return _deny(msg), "integrator-lease"
+    return {}, str(payload.get("tool_name") or "unknown")
+
+
+def pre_tool_decision(
+    payload: dict[str, Any], root: Path, branch: str, *, now: datetime | None = None
+) -> dict[str, Any]:
+    return _pre_tool_result(payload, root, branch, now=now)[0]
 
 
 def _kill_pg(proc: subprocess.Popen[str]) -> None:
@@ -118,24 +123,16 @@ def post_edit(payload: dict[str, Any], root: Path) -> FormatResult:
             return FormatResult(False, str(err))
         for tr, rel in grouped.items():
             if is_web:
-                tgts = [
-                    p.removeprefix("apps/web/")
-                    for p in rel
-                    if pm.is_web_format_target(p)
-                ]
+                tgts = [p[9:] for p in rel if pm.is_web_format_target(p)]
                 if not tgts:
                     continue
                 b = str(tr / "apps/web/node_modules/.bin/biome")
                 cmd = [b, "format", "--write", "--no-errors-on-unmatched", "--", *tgts]
-                res = _run_fmt(
-                    cmd, tr / "apps/web", "Web formatting timed out; run lint:fix."
-                )
+                cwd, msg = tr / "apps/web", "Web formatting timed out; run lint:fix."
             else:
                 cmd = [str(tr / ".venv/bin/ruff"), "format", "--", *rel]
-                res = _run_fmt(
-                    cmd, tr, "Formatting exceeded time budget; run task fmt."
-                )
-            if not res.ok:
+                cwd, msg = tr, "Formatting exceeded time budget; run task fmt."
+            if not (res := _run_fmt(cmd, cwd, msg)).ok:
                 fails.append(res.summary)
     return (
         FormatResult(False, "\n".join(fails)[-MAX_FEEDBACK:])
@@ -171,7 +168,7 @@ def _cancel(_sig: int, _frame: FrameType | None) -> None:
     raise TimeoutError("hook cancelled or event deadline exceeded")
 
 
-def _run_event(event: str, host: str = "codex") -> int:
+def _run_event(event: str, host: str, state: dict[str, bool]) -> int:
     t0 = time.monotonic()
     try:
         raw = sys.stdin.read(MAX_HOOK_INPUT + 1)
@@ -180,54 +177,43 @@ def _run_event(event: str, host: str = "codex") -> int:
         root = pm.git_root(pm.effective_cwd(loaded, Path.cwd()))
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         msg = f"Cannot establish hook input/worktree: {err}"
+        state["emitted"] = True
         emit(_deny(msg) if event == "pre-tool" else {"systemMessage": msg})
         return 0
     if event == "pre-tool":
         try:
-            tool, ti = loaded.get("tool_name"), loaded.get("tool_input")
+            tool, tool_input = loaded.get("tool_name"), loaded.get("tool_input")
             if tool not in {"Bash", "Edit", "Write", "apply_patch"} or not isinstance(
-                ti, dict
+                tool_input, dict
             ):
                 raise ValueError("missing or unsupported tool_name/tool_input")
             if tool == "Bash" and not pm.command_from_payload(loaded):
                 raise ValueError("Bash command is missing")
             if tool != "Bash" and not pm.extract_edited_paths(loaded, root):
                 raise ValueError("write target is missing; provide an explicit path")
-            dec = pre_tool_decision(loaded, root, pm.current_branch(root))
-            emit(dec)
-            rsn = str(
-                dec.get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
-            )
-            outcome = "deny" if dec else "allow"
-            rule = (
-                ("integrator-lease" if "lease" in rsn.lower() else "bash-policy")
-                if dec
-                else str(tool)
-            )
+            output, rule = _pre_tool_result(loaded, root, pm.current_branch(root))
+            outcome = "deny" if output else "allow"
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as err:
             outcome, rule = "deny", "pre-tool-error"
-            emit(_deny(f"PreToolUse could not establish authorization: {err}"))
+            output = _deny(f"PreToolUse could not establish authorization: {err}")
     elif event == "post-tool":
         res = post_edit(loaded, root)
         outcome, rule = ("ok" if res.ok else "fail"), "format"
-        post = {
-            "hookEventName": "PostToolUse",
-            "additionalContext": f"Formatting failed:\n{res.summary}",
-        }
-        emit({} if res.ok else {"hookSpecificOutput": post})
+        ctx = f"Formatting failed:\n{res.summary}"
+        post = {"hookEventName": "PostToolUse", "additionalContext": ctx}
+        output = {} if res.ok else {"hookSpecificOutput": post}
     else:
-        fb = stop_feedback(loaded, root)
-        outcome, rule = ("warn" if fb else "clean"), "stop"
-        emit(fb)
-    tel = {
-        "source": "hook",
-        "host": host,
-        "event": event,
+        output = stop_feedback(loaded, root)
+        outcome, rule = ("warn" if output else "clean"), "stop"
+    ms = round((time.monotonic() - t0) * 1000)
+    telemetry = {"source": "hook", "host": host, "event": event} | {
         "outcome": outcome,
         "rule": rule,
+        "duration_ms": ms,
     }
-    tel["duration_ms"] = round((time.monotonic() - t0) * 1000)
-    pm.record_telemetry(root, tel)
+    pm.record_telemetry(root, telemetry)
+    state["emitted"] = True
+    emit(output)
     return 0
 
 
@@ -239,11 +225,14 @@ def main(argv: list[str] | None = None) -> int:
     pt = signal.signal(signal.SIGTERM, _cancel)
     pa = signal.signal(signal.SIGALRM, _cancel)
     prev_t = signal.setitimer(signal.ITIMER_REAL, 2.5 if args.event == "stop" else 8)
+    state = {"emitted": False}
     try:
-        return _run_event(args.event, args.host)
+        return _run_event(args.event, args.host, state)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as err:
-        msg = f"{args.event} hook did not complete: {err}"
-        emit(_deny(msg) if args.event == "pre-tool" else {"systemMessage": msg})
+        if not state["emitted"]:
+            msg = f"{args.event} hook did not complete: {err}"
+            state["emitted"] = True
+            emit(_deny(msg) if args.event == "pre-tool" else {"systemMessage": msg})
         return 0
     finally:
         signal.signal(signal.SIGTERM, pt)

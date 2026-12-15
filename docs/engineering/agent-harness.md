@@ -9,7 +9,7 @@ AGENTS.md                    跨宿主共享根指令
 packages/*/AGENTS.md         包级约束
 .agents/skills/              Skills 唯一编辑源
 tooling/agent_harness/       验证、hooks 和测试
-  policy.py                  共享命令与路径策略（Py3.9+ stdlib）
+  policy.py                  共享命令/路径策略与本地 JSONL 遥测（Py3.9+ stdlib）
   interactive.py             Codex/ZCode 同步 hook 入口（Py3.9+ stdlib）
   impact_scope.py            原生 tach Python 影响图与 Web depcruise 影响范围
   runner.py                  check-changed 与 affected 阶梯执行器
@@ -190,7 +190,7 @@ PR 复用 changed-scope 选择检查；仅 skill 文本选择 `skill-validation`
 - 不新增通用 planning/debugging/review/worktree/subagent skill；使用宿主原生能力。
 - 新 skill 必须解决 Ditto 特有知识或可复用流程，保留标准 `name`/`description`；可选 metadata 与正文长度不设仓库私有格式门。
 - Hook 保持标准库实现和窄策略，不做宽泛 shell 语义判断。
-- 自动修复只发生在 PostToolUse 的明确 Python 文件与 `apps/web/` Biome 管控文件（跳过生成物）；Stop、`check` 和 `ci` 必须只读。
+- 自动修复只发生在 PostToolUse 的明确 Python 文件与 `apps/web/` Biome 管控文件（跳过生成物）；Stop、`check` 和 `ci` 绝不修改仓库受控文件（仅可选向 gitignored `.cache/ditto-agent-harness/telemetry.jsonl` 追加本地非敏感遥测，可通过 `DITTO_HARNESS_TELEMETRY=0` 关闭）。
 - `docs/archive`、`docs/plans/archive` 等历史目录不参加活跃 workflow 依赖扫描。
 - hook 以 payload 的会话目录与工具目录解析目标；文件绝对路径按实际目标 worktree 授权。
   `cd` 与 `git -C` 的明确目录调用可识别。shell 策略只覆盖已识别语法；宿主专用工具和

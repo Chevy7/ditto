@@ -198,7 +198,7 @@ harness 合并 fast 调用的 per-owner 非空证明自 #317-C 起由该次运�
 
 导入期替换与全局 fixture 的隔离约定：
 
-- conftest **不得在模块级替换全局符号**——合并入口下会泄漏进其他 owner 的导入。如确需作用域化的导入期替换，须经 layering 插件的 `register_import_bracket(scope, apply, restore)` 注册，仅在本树模块导入期间生效（历史 Prefect mock 已随 Batch 3 退役）。
+- conftest **不得在模块级替换全局符号**——合并入口下会泄漏进其他 owner 的导入（历史 Prefect mock 及导入期 bracket 钩子已随 Batch 3/5 退役）。
 - 跨 owner 全局状态的 autouse fixture（如 observability 初始化）必须在 teardown
   恢复，使全仓/分片等共享进程入口不把状态泄漏给后续 owner。
 - 近端 conftest 的 `sys.path.insert` 仅允许暴露**本目录**测试 helper，不得共享命名。

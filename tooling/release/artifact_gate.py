@@ -345,8 +345,11 @@ def assert_manifest_version_parity(root: Path, *, expected: str | None = None) -
         _json_obj((root / f).read_bytes(), f).get("version")
         for f in ("package.json", "apps/web/package.json")
     ]
-    pyp = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))
-    vs.append(pyp.get("project", {}).get("version"))
+    vs.append(
+        tomllib.loads((root / "pyproject.toml").read_text("utf-8"))
+        .get("project", {})
+        .get("version")
+    )
     if not all(isinstance(v, str) and v for v in vs):
         raise ArtifactGateError("manifests require non-empty string versions")
     _need(len(set(vs)) == 1, f"manifest version mismatch: {vs}")
@@ -403,13 +406,15 @@ def _verify_web_artifact_metadata(
         and doc["schemaVersion"] == 1
     )
     _need(ok, "Web build metadata schema invalid")
-    for k, attr in (
-        ("apiContractSha256", "api_contract_sha256"),
-        ("apiContractVersion", "api_contract_version"),
-        ("gitSha", "git_sha"),
-        ("productVersion", "product_version"),
-    ):
-        _need(doc.get(k) == getattr(release, attr), f"Web build metadata {k} mismatch")
+    r = release
+    pairs = (
+        ("apiContractSha256", r.api_contract_sha256),
+        ("apiContractVersion", r.api_contract_version),
+        ("gitSha", r.git_sha),
+        ("productVersion", r.product_version),
+    )
+    for k, exp in pairs:
+        _need(doc.get(k) == exp, f"Web build metadata {k} mismatch")
 
 
 def _wjson(path: Path, doc: object) -> None:
@@ -512,13 +517,10 @@ def _smoke_container(
         cid = _run(
             [*head, *_tok(env_p), image], cwd=root, timeout=_T_CTRL, capture=True
         )
-        _need(
-            cidfile.is_file() and cidfile.read_text("utf-8").strip() == cid,
-            "cidfile mismatch",
-        )
-        p_out = _run(
-            [docker, "port", name, "8000/tcp"], cwd=root, timeout=_T_CTRL, capture=True
-        )
+        ok = cidfile.is_file() and cidfile.read_text("utf-8").strip() == cid
+        _need(ok, "cidfile mismatch")
+        pcmd = [docker, "port", name, "8000/tcp"]
+        p_out = _run(pcmd, cwd=root, timeout=_T_CTRL, capture=True)
         try:
             port = int(p_out.rsplit(":", maxsplit=1)[1])
         except (IndexError, ValueError) as err:
@@ -611,10 +613,8 @@ def run_artifact_gate(
     _run(vcmd, cwd=ws, timeout=_T_PROBE)
     ver, sha, csha = _release_identity(ws)
     if expected_version is not None:
-        _need(
-            bool(expected_version.strip()) and ver == expected_version,
-            f"expected version {expected_version!r} != {ver!r}",
-        )
+        ok_v = bool(expected_version.strip()) and ver == expected_version
+        _need(ok_v, f"expected version {expected_version!r} != {ver!r}")
     rel, web_dist = ReleaseCoordinates(ver, sha, "v1", csha), ws / "apps/web/dist"
     rt = _json_obj((web_dist / "ditto-runtime-config.json").read_bytes(), "Web config")
     exp_rt = {
@@ -645,30 +645,29 @@ def run_artifact_gate(
     image_tar, web_tar = out / "ditto-image.tar", out / "ditto-web.tar"
     _run([docker, "save", "--output", str(image_tar), image], cwd=ws, timeout=_T_EXPORT)
     cfg = _archive_image_config(image_tar)
-    ts = int(
-        _run(
-            [_exe("git"), "show", "-s", "--format=%ct", sha],
-            cwd=ws,
-            timeout=_T_PROBE,
-            capture=True,
-        )
-    )
+    gcmd = [_exe("git"), "show", "-s", "--format=%ct", sha]
+    ts = int(_run(gcmd, cwd=ws, timeout=_T_PROBE, capture=True))
     _normalized_web_tar(web_dist, web_tar, timestamp=ts)
     _verify_web_artifact_metadata(web_tar, release=rel)
     _generate_and_scan_sboms(docker, ws, out, config_digest=cfg, web_tar=web_tar)
     _smoke_container(docker, ws, image, release=rel)
-    t_args = _trivy_backend_arguments(out, ws)
-    _run_trivy(docker, ws, out, "trivy-backend", t_args, "trivy-backend.json")
+    _run_trivy(
+        docker,
+        ws,
+        out,
+        "trivy-backend",
+        _trivy_backend_arguments(out, ws),
+        "trivy-backend.json",
+    )
     _verify_scanner_subject(out / "trivy-backend.json", image=cfg, scanner="trivy")
-    ev = (
+    ev = [
         image_tar,
         web_tar,
         out / "ditto-backend.spdx.json",
         out / "ditto-web.spdx.json",
-    )
-    (out / "SHA256SUMS").write_text(
-        "".join(f"{_sha256(p)}  {p.name}\n" for p in ev), "utf-8"
-    )
+    ]
+    sums = "".join(f"{_sha256(p)}  {p.name}\n" for p in ev)
+    (out / "SHA256SUMS").write_text(sums, "utf-8")
     if prune_scanner_reports:
         for fn in _TEMPS:
             (out / fn).unlink(missing_ok=True)

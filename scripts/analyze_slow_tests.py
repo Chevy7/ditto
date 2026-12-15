@@ -14,7 +14,6 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -63,30 +62,14 @@ def normalize_case(raw: str) -> tuple[str, str] | None:
     return fp, ".".join(rest) + (f"[{param}" if param else "")
 
 
-def collect_ids(
-    changed_files: Sequence[str] | None,
-    marker_expr: str | None = None,
-    *,
-    cwd: Path | None = None,
-    tolerate_collection_errors: bool = False,
-    extra_env: Mapping[str, str] | None = None,
-) -> set[str]:
+def collect_ids(marker_expr: str | None = None) -> set[str]:
     cmd = [sys.executable, *_COLLECT_FLAGS]
     if marker_expr is not None:
         cmd += ["-m", marker_expr]
-    if tolerate_collection_errors:
-        cmd.append("--continue-on-collection-errors")
-    if changed_files:
-        cmd += list(changed_files)
-    env = {
-        **os.environ,
-        "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
-        **(extra_env or {}),
-    }
+    env = {**os.environ, "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring"}
     try:
         res = subprocess.run(
             cmd,
-            cwd=cwd,
             env=env,
             capture_output=True,
             text=True,
@@ -95,8 +78,7 @@ def collect_ids(
         )
     except subprocess.TimeoutExpired as exc:
         raise SystemExit(f"collect-only timed out after {_COLLECT_TIMEOUT}s") from exc
-    ok_codes = (0, 1, 2, 5) if tolerate_collection_errors else (0, 5)
-    if res.returncode not in ok_codes:
+    if res.returncode not in (0, 5):
         raise SystemExit(f"collect-only failed ({res.returncode}):\n{res.stderr}")
     return {
         ln
@@ -185,12 +167,12 @@ def analyze_slow_tests() -> int:
         durations = parse_junit([junit], Path.cwd())
 
     print("[*] 收集标记身份...")
-    raw_all = collect_ids(None)
+    raw_all = collect_ids()
     unit_by_file: dict[str, set[str]] = {}
     integration_by_file: dict[str, set[str]] = {}
-    for file, name in all_marked_functions(raw_all, collect_ids(None, "unit")):
+    for file, name in all_marked_functions(raw_all, collect_ids("unit")):
         unit_by_file.setdefault(file, set()).add(name)
-    for file, name in all_marked_functions(raw_all, collect_ids(None, "integration")):
+    for file, name in all_marked_functions(raw_all, collect_ids("integration")):
         integration_by_file.setdefault(file, set()).add(name)
 
     slow_unit, slow_integration = _collect_over_budget(

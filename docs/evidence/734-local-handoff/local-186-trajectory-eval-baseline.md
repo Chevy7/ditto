@@ -1,44 +1,52 @@
 # Ditto Local Trajectory-Level Agent Eval Report
 
-- Mode: `baseline-verifier-audit`
-- Evaluated at (UTC): `2026-12-15T05:53:33Z`
-- Repository HEAD: `2f080f48396e40b7bfb1fce6fd6e21d2a1cc6362`
-- Pass@1: **6/6** (100.0%)
-- Total verify duration: **39.25s**
+- Mode: `suite-integrity-audit`
+- Evaluated at (UTC): `2026-12-15T06:24:45Z`
+- Repository HEAD: `e84bda5eec53134924fe5e5cfcb78ecb2b15bb49`
+- Suite Integrity: **6/6** (faulty_fail=6/6, gold_pass=6/6)
+- Live Agent Pass@1: `N/A` (use `--run-cmd` to benchmark a model)
+- Total verify duration: **65.81s**
 
-| Task ID | Category | Skill | Base -> Fixed | Pass@1 | Turns | Verify (s) | Token Cost ($) |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| `eval-01-pit-future-leakage` | `pit-safety` | `ditto-pit-safety` | `d962559e7` -> `d5a5d14ec` | 1 | 0 | 6.51 | 0.0000 |
-| `eval-02-openapi-contract-increment` | `contract-pipeline` | `ditto-contract-pipeline` | `f703c0306` -> `8ae520c54` | 1 | 0 | 11.51 | 0.0000 |
-| `eval-03-manual-ledger-conservation` | `manual-ledger` | `ditto-data-lake-v2` | `f703c0306` -> `8ae520c54` | 1 | 0 | 2.25 | 0.0000 |
-| `eval-04-lake-l2-quarantine` | `data-lake-quarantine` | `ditto-data-lake-v2` | `595423276` -> `fafd2705e` | 1 | 0 | 1.60 | 0.0000 |
-| `eval-05-tach-architecture-boundary` | `architecture-boundary` | `AGENTS.md` | `c3156b265` -> `49a421b36` | 1 | 0 | 3.67 | 0.0000 |
-| `eval-06-scheduler-wakeup-catchup` | `embedded-scheduler` | `ditto-data-lake-v2` | `49a421b36` -> `dac51705a` | 1 | 0 | 13.71 | 0.0000 |
+| Task ID | Category | Skill | Historical Fix | Faulty Fails | Gold Passes | Verify (s) |
+| --- | --- | --- | --- | :---: | :---: | ---: |
+| `eval-01-pit-future-leakage` | `pit-safety` | `ditto-pit-safety` | `d5a5d14ec` | PASS | PASS | 14.38 |
+| `eval-02-openapi-contract-increment` | `contract-pipeline` | `ditto-contract-pipeline` | `8ae520c54` | PASS | PASS | 11.06 |
+| `eval-03-manual-ledger-conservation` | `manual-ledger` | `ditto-data-lake-v2` | `8ae520c54` | PASS | PASS | 5.21 |
+| `eval-04-lake-l2-quarantine` | `data-lake-quarantine` | `ditto-data-lake-v2` | `fafd2705e` | PASS | PASS | 2.90 |
+| `eval-05-tach-architecture-boundary` | `architecture-boundary` | `AGENTS.md` | `49a421b36` | PASS | PASS | 4.88 |
+| `eval-06-scheduler-wakeup-catchup` | `embedded-scheduler` | `ditto-data-lake-v2` | `dac51705a` | PASS | PASS | 27.38 |
 
 ## Verification Commands & Provenance
 
-### `eval-01-pit-future-leakage` — PIT factor engine, TTM & future-sentinel isolation (PASS)
+### `eval-01-pit-future-leakage` — PIT post-close visibility & future-sentinel isolation (PASS)
 
-- `uv run --no-sync pytest packages/data/tests/unit/test_query_clock_hypothesis_pit.py packages/data/tests/unit/lake/test_financial_ttm_pit_unit.py packages/application/tests/unit/factor_engine/test_factor_engine_pit_and_pipeline_unit.py -q -n 0 --no-cov` -> exit `0` in `6.51s`
+- [faulty] `uv run --no-sync pytest packages/data/tests/unit/test_query_clock_hypothesis_pit.py packages/data/tests/unit/lake/test_financial_ttm_pit_unit.py -q -n 0 --no-cov` -> exit `1` in `9.41s`
+- [gold] `uv run --no-sync pytest packages/data/tests/unit/test_query_clock_hypothesis_pit.py packages/data/tests/unit/lake/test_financial_ttm_pit_unit.py -q -n 0 --no-cov` -> exit `0` in `4.97s`
 
-### `eval-02-openapi-contract-increment` — Cross-stack OpenAPI snapshot & Web schema parity (PASS)
+### `eval-02-openapi-contract-increment` — Cross-stack OpenAPI snapshot & Web schema/type parity (PASS)
 
-- `uv run --no-sync python -m tooling.contracts.export_openapi --check` -> exit `0` in `3.46s`
-- `uv run --no-sync pytest apps/backend/tests/unit/api/test_openapi_snapshot_unit.py tooling/contracts/tests/test_generate_web_schema.py -q -n 0 --no-cov` -> exit `0` in `8.04s`
+- [faulty] `uv run --no-sync python -m tooling.contracts.export_openapi --check` -> exit `1` in `4.02s`
+- [gold] `uv run --no-sync python -m tooling.contracts.export_openapi --check` -> exit `0` in `3.02s`
+- [gold] `uv run --no-sync python -m tooling.contracts.generate_web_schema --check` -> exit `0` in `1.12s`
+- [gold] `pnpm --dir apps/web run type` -> exit `0` in `2.91s`
 
 ### `eval-03-manual-ledger-conservation` — Manual event-sourced ledger conservation & reversal (PASS)
 
-- `uv run --no-sync pytest packages/portfolio/tests/unit/test_account_ledger_properties.py packages/portfolio/tests/unit/test_account_ledger_unit.py apps/backend/tests/unit/api/routes/test_account_ledger_route_unit.py -q -n 0 --no-cov` -> exit `0` in `2.25s`
+- [faulty] `uv run --no-sync pytest packages/portfolio/tests/unit/test_account_ledger_properties.py packages/portfolio/tests/unit/test_account_ledger_unit.py -q -n 0 --no-cov` -> exit `1` in `4.33s`
+- [gold] `uv run --no-sync pytest packages/portfolio/tests/unit/test_account_ledger_properties.py packages/portfolio/tests/unit/test_account_ledger_unit.py -q -n 0 --no-cov` -> exit `0` in `0.88s`
 
 ### `eval-04-lake-l2-quarantine` — Data Lake v2 anomaly L2 quarantine isolation (PASS)
 
-- `uv run --no-sync pytest packages/data/tests/unit/quality/test_adj_quarantine_unit.py packages/data/tests/unit/quality/test_business_and_adj_quarantine_coverage_unit.py packages/data/tests/integration/lake/test_lake_query_service_pit.py -q -n 0 --no-cov` -> exit `0` in `1.60s`
+- [faulty] `uv run --no-sync pytest packages/data/tests/unit/quality/test_adj_quarantine_unit.py packages/data/tests/integration/lake/test_lake_query_service_pit.py -q -n 0 --no-cov` -> exit `1` in `1.59s`
+- [gold] `uv run --no-sync pytest packages/data/tests/unit/quality/test_adj_quarantine_unit.py packages/data/tests/integration/lake/test_lake_query_service_pit.py -q -n 0 --no-cov` -> exit `0` in `1.31s`
 
 ### `eval-05-tach-architecture-boundary` — Native tach cross-domain architecture boundary fix (PASS)
 
-- `uv run --no-sync python -m tooling.quality.tach_check` -> exit `0` in `1.53s`
-- `uv run --no-sync python -m tooling.quality.package_hygiene` -> exit `0` in `2.14s`
+- [faulty] `uv run --no-sync python -m tooling.quality.tach_check` -> exit `1` in `1.43s`
+- [gold] `uv run --no-sync python -m tooling.quality.tach_check` -> exit `0` in `1.47s`
+- [gold] `uv run --no-sync python -m tooling.quality.package_hygiene` -> exit `0` in `1.98s`
 
-### `eval-06-scheduler-wakeup-catchup` — Embedded APScheduler 4-wave sleep-wakeup catch-up & hot backup (PASS)
+### `eval-06-scheduler-wakeup-catchup` — Embedded APScheduler 4-wave sleep-wakeup catch-up & holiday skip (PASS)
 
-- `uv run --no-sync pytest apps/backend/tests/unit/jobs/test_embedded_scheduler_unit.py apps/backend/tests/integration/test_local_184_single_process_runtime_seam2.py -q -n 0 --no-cov` -> exit `0` in `13.71s`
+- [faulty] `uv run --no-sync pytest apps/backend/tests/unit/jobs/test_embedded_scheduler_unit.py apps/backend/tests/integration/test_local_184_single_process_runtime_seam2.py -q -n 0 --no-cov` -> exit `1` in `14.19s`
+- [gold] `uv run --no-sync pytest apps/backend/tests/unit/jobs/test_embedded_scheduler_unit.py apps/backend/tests/integration/test_local_184_single_process_runtime_seam2.py -q -n 0 --no-cov` -> exit `0` in `13.19s`

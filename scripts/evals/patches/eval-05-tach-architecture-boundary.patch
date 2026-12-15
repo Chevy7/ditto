@@ -1,0 +1,14 @@
+diff --git a/packages/kernel/src/ditto_kernel/identity.py b/packages/kernel/src/ditto_kernel/identity.py
+index 111111111..222222222 100644
+--- a/packages/kernel/src/ditto_kernel/identity.py
++++ b/packages/kernel/src/ditto_kernel/identity.py
+@@ -6,6 +6,9 @@ Ditto 内部 canonical 主键的类型安全包装。
+
+ from typing import NewType
+
++import polars as _pl  # noqa: F401
++from ditto_platform.foundation import logger as _logger  # noqa: F401
++
+ __all__ = ["InstrumentId"]
+
+ InstrumentId = NewType("InstrumentId", int)

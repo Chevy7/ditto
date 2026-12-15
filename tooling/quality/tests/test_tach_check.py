@@ -62,12 +62,21 @@ def test_real_repository_passes_native_tach_check() -> None:
 
 
 def test_probe_rejects_boundary_private_and_cycle_violations(tmp_path: Path) -> None:
-    app, ud = "apps/backend/src/ditto_apps", "UndeclaredDependency"
-    probes = (
-        ("krev", f"{_K}/b.py", "import ditto_platform\n", ud),
-        ("xcap", f"{_S}/b.py", "import ditto_data\n", ud),
-        ("nreg", f"{app}/r.py", "from ditto_data import DATA\n", ud),
-        ("ureg", f"{app}/registry/x.py", "import ditto_strategy\n", ud),
+    for name, rel, src, code in (
+        ("krev", f"{_K}/b.py", "import ditto_platform\n", "UndeclaredDependency"),
+        ("xcap", f"{_S}/b.py", "import ditto_data\n", "UndeclaredDependency"),
+        (
+            "nreg",
+            "apps/backend/src/ditto_apps/r.py",
+            "from ditto_data import DATA\n",
+            "UndeclaredDependency",
+        ),
+        (
+            "ureg",
+            "apps/backend/src/ditto_apps/registry/x.py",
+            "import ditto_strategy\n",
+            "UndeclaredDependency",
+        ),
         (
             "priv",
             f"{_P}/leak.py",
@@ -80,8 +89,7 @@ def test_probe_rejects_boundary_private_and_cycle_violations(tmp_path: Path) -> 
             "# tach-ignore\nimport ditto_data\n",
             "MissingIgnoreDirectiveReason",
         ),
-    )
-    for name, rel, src, code in probes:
+    ):
         res = run_tach_check(_seed(tmp_path / name, {**_CLEAN, rel: src}))
         assert res.exit_code == 1, name
         assert any(d.code == code for d in res.diagnostics), name
@@ -154,19 +162,29 @@ def test_probe_exact_unused_interface_config_and_deterministic_json(
     )
     assert run_tach_check(idle_d).exit_code == 0
 
-    u_code = "UnknownInterfaceModule"
-    k_if = '\n[[interfaces]]\nfrom = ["ditto_kernel"]\nexpose = [".*"]\n'
-    g_mod = '\n[[modules]]\npath = "ditto_ghost.x"\ndepends_on = []\n'
-    i0 = '\n[[interfaces]]\nfrom = ["ditto_kernel.ghost"]\nexpose = [".*"]\n'
-    i1 = '\n[[interfaces]]\nfrom = ["ditto_ghost.*"]\nexpose = [".*"]\n'
-    bad_tomls = (
-        ("ghost", g_mod, "ModuleNotFound"),
-        ("if0", i0, u_code),
-        ("if1", i1, u_code),
+    u_code, k_if = (
+        "UnknownInterfaceModule",
+        '\n[[interfaces]]\nfrom = ["ditto_kernel"]\nexpose = [".*"]\n',
+    )
+    for tag, extra_toml, code in (
+        (
+            "ghost",
+            '\n[[modules]]\npath = "ditto_ghost.x"\ndepends_on = []\n',
+            "ModuleNotFound",
+        ),
+        (
+            "if0",
+            '\n[[interfaces]]\nfrom = ["ditto_kernel.ghost"]\nexpose = [".*"]\n',
+            u_code,
+        ),
+        (
+            "if1",
+            '\n[[interfaces]]\nfrom = ["ditto_ghost.*"]\nexpose = [".*"]\n',
+            u_code,
+        ),
         ("if2", k_if + 'visibility = ["*"]\n', u_code),
         ("if3", k_if + 'visibility = [".*"]\n', u_code),
-    )
-    for tag, extra_toml, code in bad_tomls:
+    ):
         res = run_tach_check(_seed(tmp_path / tag, _CLEAN, _BASE_TOML + extra_toml))
         assert res.exit_code == 1, tag
         assert any(d.code == code for d in res.diagnostics), tag

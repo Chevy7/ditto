@@ -338,6 +338,45 @@ def _has_dynamic_or_target_pytestmark(source: str, target: str) -> bool:
     return any(_node_may_add_target_pytestmark(node, target) for node in ast.walk(tree))
 
 
+def _ast_may_apply_mark(source: str, target: str) -> bool:
+    """Fail-closed AST scan for dynamic or aliased ``pytest.mark.<target>`` usage."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return True
+    docstring_ids = {
+        id(body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        )
+        and (body := node.body)
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and isinstance(body[0].value.value, str)
+    }
+    has_mark = "mark" in source
+    for node in ast.walk(tree):
+        is_attr = isinstance(node, ast.Attribute) and node.attr == target
+        is_hook = (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == "pytest_collection_modifyitems"
+        )
+        is_call = isinstance(node, ast.Call) and (
+            (isinstance(node.func, ast.Name) and node.func.id == "getattr")
+            or (isinstance(node.func, ast.Attribute) and node.func.attr == "add_marker")
+        )
+        is_str = (
+            has_mark
+            and isinstance(node, ast.Constant)
+            and node.value == target
+            and id(node) not in docstring_ids
+        )
+        if is_attr or is_hook or is_call or is_str:
+            return True
+    return False
+
+
 def _file_may_have_mark(
     path: Path,
     *,
@@ -352,10 +391,14 @@ def _file_may_have_mark(
         return True
     if mark_re.search(source) is not None:
         return True
-    if token_re.search(source) is not None and "add_marker" in source:
+    if path.name == "conftest.py" and "pytest_collection_modifyitems" in source:
         return True
-    if _PYTESTMARK_RE.search(source) is not None:
-        return _has_dynamic_or_target_pytestmark(source, target)
+    if _PYTESTMARK_RE.search(source) is not None and _has_dynamic_or_target_pytestmark(
+        source, target
+    ):
+        return True
+    if token_re.search(source) is not None:
+        return _ast_may_apply_mark(source, target)
     return False
 
 
