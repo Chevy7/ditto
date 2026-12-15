@@ -6,6 +6,7 @@ import hashlib
 import os
 import sqlite3
 import tempfile
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,7 +31,7 @@ def inspect_database(database: Path) -> SQLiteDatabaseReport:
     """Return integrity, checksum and row-count evidence for ``database``."""
     path = _validated_source(database)
     try:
-        with _read_only_connection(path) as connection:
+        with closing(_read_only_connection(path)) as connection:
             integrity, row_counts = _integrity_and_row_counts(connection)
             logical_sha256 = _logical_sha256(connection)
     except (OSError, sqlite3.Error) as exc:
@@ -75,8 +76,8 @@ def _copy_database(source: Path, destination: Path) -> SQLiteDatabaseReport:
     temporary_path = Path(temporary_name)
     try:
         with (
-            _read_only_connection(source_path) as source_connection,
-            sqlite3.connect(temporary_path) as destination_connection,
+            closing(_read_only_connection(source_path)) as source_connection,
+            closing(sqlite3.connect(temporary_path)) as destination_connection,
         ):
             source_integrity, _ = _integrity_and_row_counts(source_connection)
             if source_integrity != "ok":

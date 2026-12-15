@@ -5,10 +5,10 @@ from __future__ import annotations
 from importlib.resources import files
 from pathlib import Path
 
+from ditto_data.di.runtime import metadata_sqlite_migrations
 from ditto_platform.foundation import (
     InitResult,
     InitScope,
-    SQLiteMigration,
     SQLitePool,
     logger,
 )
@@ -49,16 +49,10 @@ class MetadataDbInitProvider:
             db_path = data_root / "metadata" / "metadata.sqlite"
             db_path.parent.mkdir(parents=True, exist_ok=True)
 
-            # 获取 schema.sql 路径
+            # 获取 schema.sql 路径并复用权威 metadata.sqlite 迁移序列
             schema_traversable = files("ditto_data.scripts") / "schema.sql"
             schema_path = Path(str(schema_traversable))
-            metadata_migrations = (
-                SQLiteMigration(
-                    version=1,
-                    name="metadata_baseline_v1",
-                    sql=schema_path.read_text(encoding="utf-8"),
-                ),
-            )
+            metadata_migrations = metadata_sqlite_migrations(schema_path)
 
             pool = SQLitePool(
                 str(db_path),

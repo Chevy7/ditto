@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -22,11 +24,17 @@ __all__ = [
     "evaluate_runtime_readiness",
     "load_runtime_paths",
     "margin_first_fetch_effective_on",
+    "override_state_root",
     "resolve_cors_origins",
     "resolve_runtime_paths",
     "resolve_web_dist_dir",
     "state_root_matches",
 ]
+
+_STATE_ROOT_OVERRIDE: ContextVar[Path | None] = ContextVar(
+    "ditto_state_root_override",
+    default=None,
+)
 
 _DEFAULT_CORS_ORIGINS = (
     "http://127.0.0.1:5173",
@@ -78,9 +86,9 @@ def resolve_runtime_paths(
     fallback: RuntimePaths | None = None,
 ) -> RuntimePaths:
     """Resolve roots without inspecting a checkout or the process working directory."""
+    state_root = configured_state_root(environ)
     values = os.environ if environ is None else environ
     config_root = _configured_path(values, "DITTO_CONFIG_ROOT")
-    state_root = configured_state_root(values)
     cache_root = _configured_path(values, "DITTO_CACHE_ROOT")
 
     if fallback is not None and environment is not Environment.PRODUCTION:
@@ -127,10 +135,23 @@ def configured_config_root(
     return _configured_path(values, "DITTO_CONFIG_ROOT")
 
 
+@contextmanager
+def override_state_root(state_root: Path | str) -> Generator[Path]:
+    """Scope a thread/task-local state root override without mutating ``os.environ``."""
+    resolved = Path(state_root).expanduser().resolve(strict=False)
+    token = _STATE_ROOT_OVERRIDE.set(resolved)
+    try:
+        yield resolved
+    finally:
+        _STATE_ROOT_OVERRIDE.reset(token)
+
+
 def configured_state_root(
     environ: Mapping[str, str] | None = None,
 ) -> Path | None:
     """Return the state root, with transition aliases isolated here."""
+    if environ is None and (override := _STATE_ROOT_OVERRIDE.get()) is not None:
+        return override
     values = os.environ if environ is None else environ
     for name in ("DITTO_STATE_ROOT", "DITTO_DATA_ROOT", "DATA_ROOT"):
         if configured := _configured_path(values, name):

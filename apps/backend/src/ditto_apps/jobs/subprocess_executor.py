@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import multiprocessing
 import os
 import threading
@@ -10,7 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from functools import partial
-from typing import Final
+from typing import Any, Final
 
 from ditto_platform.foundation import logger
 
@@ -35,6 +36,36 @@ def _configured_max_workers() -> int:
     except ValueError:
         return DEFAULT_SUBPROCESS_MAX_WORKERS
     return max(1, min(parsed, MAX_SUBPROCESS_WORKERS))
+
+
+def _snapshot_pool_processes(pool: object) -> list[Any]:
+    """Snapshot worker handles safely even if ``pool._processes`` mutates."""
+    raw = getattr(pool, "_processes", None)
+    if not raw:
+        return []
+    for _ in range(3):
+        try:
+            return list(raw.values())
+        except RuntimeError:
+            continue
+    return []
+
+
+def _terminate_pool_processes(pool: object) -> None:
+    """Best-effort terminate/kill remaining worker processes after shutdown timeout."""
+    processes = _snapshot_pool_processes(pool)
+    for proc in processes:
+        with contextlib.suppress(ValueError, OSError):
+            if proc.is_alive():
+                proc.terminate()
+    for proc in processes:
+        with contextlib.suppress(ValueError, OSError):
+            proc.join(timeout=0.5)
+    for proc in processes:
+        with contextlib.suppress(ValueError, OSError):
+            if proc.is_alive():
+                proc.kill()
+                proc.join(timeout=0.5)
 
 
 class BoundedSubprocessExecutor:
@@ -158,17 +189,43 @@ class BoundedSubprocessExecutor:
             self._discard_pool(pool)
             raise
 
-    def shutdown(self, *, wait: bool = False, cancel_futures: bool = True) -> None:
-        """Shut down the worker pool cleanly and allow lazy re-initialization."""
+    def shutdown(
+        self,
+        *,
+        wait: bool = False,
+        cancel_futures: bool = True,
+        timeout: float | None = None,
+    ) -> None:
+        """Shut down the worker pool cleanly with an optional bounded grace timeout."""
         with self._lock:
             pool = self._pool
             self._pool = None
-        if pool is not None:
+        if pool is None:
+            return
+        if not wait or timeout is None:
             pool.shutdown(wait=wait, cancel_futures=cancel_futures)
-            logger.info(
-                "Stopped bounded subprocess executor",
-                event="subprocess_executor_stopped",
+        else:
+            grace = max(0.0, float(timeout))
+            closer = threading.Thread(
+                target=pool.shutdown,
+                kwargs={"wait": True, "cancel_futures": cancel_futures},
+                name="ditto-subprocess-shutdown",
+                daemon=True,
             )
+            closer.start()
+            closer.join(timeout=grace)
+            if closer.is_alive():
+                logger.warning(
+                    "Subprocess executor shutdown timed out; terminating workers",
+                    event="subprocess_executor_shutdown_timeout",
+                    timeout_seconds=grace,
+                )
+                _terminate_pool_processes(pool)
+                closer.join(timeout=1.0)
+        logger.info(
+            "Stopped bounded subprocess executor",
+            event="subprocess_executor_stopped",
+        )
 
 
 _SHARED_LOCK = threading.Lock()
@@ -184,11 +241,15 @@ def get_subprocess_executor() -> BoundedSubprocessExecutor:
         return _SHARED_EXECUTOR
 
 
-def shutdown_subprocess_executor(*, wait: bool = False) -> None:
+def shutdown_subprocess_executor(
+    *,
+    wait: bool = False,
+    timeout: float | None = None,
+) -> None:
     """Shut down and clear the process-wide bounded subprocess executor."""
     global _SHARED_EXECUTOR  # noqa: PLW0603 - process-wide bounded worker pool
     with _SHARED_LOCK:
         executor = _SHARED_EXECUTOR
         _SHARED_EXECUTOR = None
     if executor is not None:
-        executor.shutdown(wait=wait, cancel_futures=True)
+        executor.shutdown(wait=wait, cancel_futures=True, timeout=timeout)

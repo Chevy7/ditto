@@ -14,9 +14,13 @@ from ditto_application.processes.ingestion.system_v2_actions import (
 )
 from ditto_application.processes.ingestion.wave_catchup import SHANGHAI_TZ
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupError,
+    WorkstationBackupSpaceError,
+)
 from fastapi import APIRouter, Request
 
-from ditto_apps.api.errors import UnprocessableEntityError
+from ditto_apps.api.errors import APIError, UnprocessableEntityError
 from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.jobs.scheduler import EmbeddedWaveScheduler
 from ditto_apps.models.common import APIResponse
@@ -404,16 +408,31 @@ async def action_backup_sqlite(
     actions: Annotated[SystemV2OperatorActions, FromComponent()],
 ) -> APIResponse[BackupSqliteReceiptResponse]:
     """Create a verified online SQLite hot backup and return exact receipt."""
-    receipt = await asyncio.to_thread(actions.backup_sqlite)
+    try:
+        receipt = await asyncio.to_thread(actions.backup_sqlite)
+    except WorkstationBackupSpaceError as exc:
+        raise APIError(
+            str(exc),
+            status_code=507,
+            error_code="WORKSTATION_BACKUP_LOW_DISK_SPACE",
+        ) from exc
+    except WorkstationBackupError as exc:
+        raise APIError(
+            str(exc),
+            status_code=500,
+            error_code="WORKSTATION_BACKUP_FAILED",
+        ) from exc
+    ok = receipt.succeeded
+    raw_sha = receipt.archive_sha256 or receipt.combined_logical_sha256
     return APIResponse(
         data=BackupSqliteReceiptResponse(
-            ok=receipt.integrity_ok,
-            backup_path=str(receipt.backup_path),
+            ok=ok,
+            backup_path=str(receipt.archive_path or ""),
             compression=receipt.compression,
             raw_bytes=receipt.raw_bytes,
             compressed_bytes=receipt.compressed_bytes,
-            sha256=receipt.sha256,
-            integrity_ok=receipt.integrity_ok,
+            sha256=raw_sha.removeprefix("sha256:"),
+            integrity_ok=ok,
             duration_ms=round(receipt.duration_ms, 2),
             created_at=receipt.created_at,
         )

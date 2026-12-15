@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import tarfile
 import threading
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple, cast
@@ -853,3 +854,497 @@ def _make_dir_info(name: str) -> tarfile.TarInfo:
     info = tarfile.TarInfo(name=name)
     info.type = tarfile.DIRTYPE
     return info
+
+
+def test_restore_rolls_back_target_db_on_post_replace_verification_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fault injection: post-replace integrity/SHA failure MUST roll back 100 -> 777."""
+    dbs = _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    core_receipt = svc.backup(profile="core")
+    full_receipt = svc.backup(profile="full")
+    assert core_receipt.archive_path is not None
+    assert full_receipt.archive_path is not None
+
+    # Mutate live ledger after backup (100 -> 777) across all DBs.
+    for name, db_path in dbs.items():
+        with closing(sqlite3.connect(db_path)) as conn:
+            conn.execute("UPDATE ledger SET val = 777 WHERE tag = ?", (name,))
+            conn.commit()
+
+    # 1. Single-DB core restore: inject post-replace SHA mismatch AFTER replace().
+    orig_logical = wb_mod._logical_sha256
+    post_replace_seen = 0
+
+    def _corrupt_post_replace_core(conn: sqlite3.Connection) -> str:
+        nonlocal post_replace_seen
+        db_file = Path(conn.execute("PRAGMA database_list").fetchone()[2])
+        if db_file == dbs["trading"].resolve():
+            post_replace_seen += 1
+            return "sha256:injected-mismatch"
+        return orig_logical(conn)
+
+    monkeypatch.setattr(wb_mod, "_logical_sha256", _corrupt_post_replace_core)
+    with pytest.raises(
+        WorkstationBackupError, match="Post-restore verification failed"
+    ):
+        svc.restore(core_receipt.archive_path)
+    assert post_replace_seen == 1
+
+    # Live trading.sqlite MUST remain 777 (zero overwrite).
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (777,)
+
+    # 2. Multi-DB full restore: DB #1 ok, DB #2 fails post-replace -> BOTH roll back.
+    post_replace_db2 = 0
+
+    def _corrupt_post_replace_db2(conn: sqlite3.Connection) -> str:
+        nonlocal post_replace_db2
+        db_file = Path(conn.execute("PRAGMA database_list").fetchone()[2])
+        if db_file == dbs["ditto"].resolve():
+            post_replace_db2 += 1
+            return "sha256:injected-mismatch-db2"
+        return orig_logical(conn)
+
+    monkeypatch.setattr(wb_mod, "_logical_sha256", _corrupt_post_replace_db2)
+    with pytest.raises(
+        WorkstationBackupError, match="Post-restore verification failed"
+    ):
+        svc.restore(full_receipt.archive_path)
+    assert post_replace_db2 == 1
+
+    for db_path in dbs.values():
+        with closing(sqlite3.connect(db_path)) as conn:
+            assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (
+                777,
+            )
+
+
+def test_restore_rolls_back_all_dbs_and_extra_trees_on_extra_tree_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fault injection: failure during extra-tree restore rolls back DBs AND files."""
+    dbs = _seed_workstation(tmp_path)
+    new_att_in_backup = (
+        tmp_path / "state" / "attachments" / "acc-1" / "only-in-backup.txt"
+    )
+    new_att_in_backup.write_text("archived extra\n", encoding="utf-8")
+
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    full_receipt = svc.backup(profile="full", include_artifacts=True)
+    assert full_receipt.archive_path is not None
+
+    # Advance live state: all 3 DBs = 777, note.txt updated, only-in-backup deleted,
+    # equity.json updated.
+    for name, db_path in dbs.items():
+        with closing(sqlite3.connect(db_path)) as conn:
+            conn.execute("UPDATE ledger SET val = 777 WHERE tag = ?", (name,))
+            conn.commit()
+    att_note = tmp_path / "state" / "attachments" / "acc-1" / "note.txt"
+    art_equity = tmp_path / "strategy-artifacts" / "run-1" / "equity.json"
+    att_note.write_text("live broker receipt v2\n", encoding="utf-8")
+    new_att_in_backup.unlink()
+    art_equity.write_text('{"nav": 9.99}\n', encoding="utf-8")
+
+    orig_copy = wb_mod._atomic_copy_file
+
+    def _fail_on_artifacts(src: Path, dst: Path) -> None:
+        if "strategy-artifacts" in dst.parts:
+            raise OSError("simulated disk error while restoring strategy-artifacts")
+        orig_copy(src, dst)
+
+    monkeypatch.setattr(wb_mod, "_atomic_copy_file", _fail_on_artifacts)
+    with pytest.raises(OSError, match="strategy-artifacts"):
+        svc.restore(full_receipt.archive_path)
+
+    # All 3 DBs MUST roll back to 777.
+    for db_path in dbs.values():
+        with closing(sqlite3.connect(db_path)) as conn:
+            assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (
+                777,
+            )
+    # Overwritten attachment MUST roll back, newly created attachment MUST be removed,
+    # and live artifact MUST remain untouched.
+    assert att_note.read_text(encoding="utf-8") == "live broker receipt v2\n"
+    assert not new_att_in_backup.exists()
+    assert art_equity.read_text(encoding="utf-8") == '{"nav": 9.99}\n'
+
+
+def test_backup_and_restore_stage_on_target_volume_never_system_tmp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Staging dirs live under target_dir / state_root backups, never system /tmp."""
+    import tempfile as stdlib_tempfile
+
+    state_root = tmp_path / "workstation"
+    ext_dest = tmp_path / "external_volume"
+    _seed_workstation(state_root)
+    svc = WorkstationBackupService(
+        state_root,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+
+    observed_dirs: list[Path | None] = []
+    orig_tempdir = stdlib_tempfile.TemporaryDirectory
+
+    def _recording_tempdir(*args: Any, **kwargs: Any) -> Any:
+        raw_dir = kwargs.get("dir")
+        observed_dirs.append(Path(raw_dir) if raw_dir is not None else None)
+        return orig_tempdir(*args, **kwargs)
+
+    # Even if system TMPDIR points to an unusable directory, backup & restore succeed.
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "unusable-system-tmp"))
+    monkeypatch.setattr(wb_mod.tempfile, "TemporaryDirectory", _recording_tempdir)
+
+    receipt = svc.backup(profile="full", dest=ext_dest, include_artifacts=True)
+    assert receipt.archive_path is not None
+    assert observed_dirs[-1] == ext_dest.resolve()
+    assert list(ext_dest.glob(".staging-*")) == []
+
+    restored = svc.restore(receipt.archive_path)
+    assert restored.status == "completed"
+    assert observed_dirs[-1] == (state_root / "backups").resolve()
+    assert list((state_root / "backups").glob(".restore-staging-*")) == []
+
+
+def test_restore_enforces_lake_writer_lock_creation_server_lock_and_handle_close(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fix lake/.writer.lock TOCTOU, idle server runtime lock, and handle close."""
+    import fcntl
+
+    dbs = _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    receipt = svc.backup(profile="core", dbs=["ditto"])
+    assert receipt.archive_path is not None
+
+    # 1. Active server runtime lock blocks restore even with zero open SQLite handles.
+    with wb_mod.acquire_server_runtime_lock(tmp_path):
+        with pytest.raises(WorkstationRestoreLockError, match="server runtime lock"):
+            svc.restore(receipt.archive_path)
+
+    # 2. When lake/.writer.lock does NOT exist beforehand, restore MUST create & lock it
+    #    AND close target locked SQLite connection before replacing the target file.
+    lake_lock = tmp_path / "lake" / ".writer.lock"
+    assert not lake_lock.exists()
+
+    orig_replace = WorkstationBackupService._atomic_replace_sqlite
+    checks: dict[str, bool] = {
+        "lake_lock_held": False,
+        "conn_closed_before_replace": False,
+    }
+
+    def _inspect_during_replace(
+        self: WorkstationBackupService,
+        *,
+        staged_path: Path,
+        target_path: Path,
+        expected_logical_sha256: str,
+    ) -> None:
+        assert lake_lock.is_file()
+        with lake_lock.open("a+", encoding="utf-8") as fh:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                checks["lake_lock_held"] = True
+            else:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        orig_replace(
+            self,
+            staged_path=staged_path,
+            target_path=target_path,
+            expected_logical_sha256=expected_logical_sha256,
+        )
+
+    orig_acquire = wb_mod._acquire_exclusive_sqlite_lock
+    acquired_conns: list[sqlite3.Connection] = []
+
+    def _track_acquire(stack: Any, db_path: Path) -> sqlite3.Connection:
+        conn = orig_acquire(stack, db_path)
+        acquired_conns.append(conn)
+        return conn
+
+    def _inspect_with_conn_check(
+        self: WorkstationBackupService,
+        *,
+        staged_path: Path,
+        target_path: Path,
+        expected_logical_sha256: str,
+    ) -> None:
+        if acquired_conns:
+            try:
+                acquired_conns[-1].execute("SELECT 1")
+            except sqlite3.ProgrammingError:
+                checks["conn_closed_before_replace"] = True
+        _inspect_during_replace(
+            self,
+            staged_path=staged_path,
+            target_path=target_path,
+            expected_logical_sha256=expected_logical_sha256,
+        )
+
+    monkeypatch.setattr(wb_mod, "_acquire_exclusive_sqlite_lock", _track_acquire)
+    monkeypatch.setattr(
+        WorkstationBackupService, "_atomic_replace_sqlite", _inspect_with_conn_check
+    )
+    assert svc.restore(receipt.archive_path).status == "completed"
+    assert checks["lake_lock_held"] is True
+    assert checks["conn_closed_before_replace"] is True
+    assert dbs["ditto"].is_file()
+
+
+def test_verify_archive_and_restore_wrap_corrupt_sqlite_and_missing_manifest_keys(
+    tmp_path: Path,
+) -> None:
+    """Valid-sidecar archives with corrupt SQLite or missing keys fail closed."""
+    import hashlib
+    import json
+
+    _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+
+    # 1. Corrupt non-SQLite bytes whose file_sha256 matches the manifest entry.
+    corrupt_bytes = b"not-a-sqlite-database-header-at-all" * 32
+    corrupt_sha = f"sha256:{hashlib.sha256(corrupt_bytes).hexdigest()}"
+    corrupt_manifest = json.dumps(
+        {
+            "profile": "core",
+            "databases": [
+                {
+                    "name": "trading",
+                    "relative_path": "trading/trading.sqlite",
+                    "archive_member": "dbs/trading.sqlite",
+                    "file_sha256": corrupt_sha,
+                    "logical_sha256": "sha256:ignored",
+                }
+            ],
+            "attachments": [],
+            "artifacts": [],
+            "combined_logical_sha256": "sha256:ignored",
+        }
+    ).encode("utf-8")
+    corrupt_arc = _write_test_archive_with_sidecar(
+        tmp_path / "corrupt-sqlite.tar.gz",
+        lambda tar: (
+            _add_tar_bytes(tar, "manifest.json", corrupt_manifest),
+            _add_tar_bytes(tar, "dbs/trading.sqlite", corrupt_bytes),
+        ),
+    )
+    assert svc.verify_archive(corrupt_arc) is False
+    with pytest.raises(WorkstationBackupError):
+        svc.restore(corrupt_arc)
+
+    # 2. Manifest database entry missing required "file_sha256" key.
+    trading_bytes = (tmp_path / "trading" / "trading.sqlite").read_bytes()
+    missing_key_manifest = json.dumps(
+        {
+            "profile": "core",
+            "databases": [
+                {
+                    "name": "trading",
+                    "relative_path": "trading/trading.sqlite",
+                    "archive_member": "dbs/trading.sqlite",
+                    "logical_sha256": "sha256:ignored",
+                }
+            ],
+            "attachments": [],
+            "artifacts": [],
+            "combined_logical_sha256": "sha256:ignored",
+        }
+    ).encode("utf-8")
+    missing_key_arc = _write_test_archive_with_sidecar(
+        tmp_path / "missing-file-sha.tar.gz",
+        lambda tar: (
+            _add_tar_bytes(tar, "manifest.json", missing_key_manifest),
+            _add_tar_bytes(tar, "dbs/trading.sqlite", trading_bytes),
+        ),
+    )
+    assert svc.verify_archive(missing_key_arc) is False
+    with pytest.raises(WorkstationBackupError):
+        svc.restore(missing_key_arc)
+
+
+def test_backup_post_staging_free_space_recheck_does_not_double_count_staging(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Post-staging free-space recheck must add back same-volume staged bytes."""
+    state_root = tmp_path / "workstation"
+    trading_db = state_root / "trading" / "trading.sqlite"
+    trading_db.parent.mkdir(parents=True, exist_ok=True)
+    # Create a ~100 MiB SQLite DB using compressible zero blobs so backup stays fast.
+    with closing(sqlite3.connect(trading_db)) as conn:
+        conn.execute("PRAGMA synchronous = OFF")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("CREATE TABLE bulk (id INTEGER PRIMARY KEY, payload BLOB)")
+        chunk = bytes(1024 * 1024)  # 1 MiB
+        conn.executemany(
+            "INSERT INTO bulk (id, payload) VALUES (?, ?)",
+            [(idx, chunk) for idx in range(100)],
+        )
+        conn.commit()
+
+    initial_free = int(2.05 * 1024**3)  # 2.05 GiB (> 2 GiB min_free_bytes)
+    volume_total = 100 * 1024**3
+    target_dir = state_root / "backups" / "workstation"
+
+    def _stateful_disk_usage(path: Path) -> _FakeUsage:
+        del path
+        written = wb_mod._tree_total_bytes(target_dir)
+        free = max(0, initial_free - written)
+        return _FakeUsage(volume_total, volume_total - free, free)
+
+    svc = WorkstationBackupService(
+        state_root,
+        disk_usage_fn=_stateful_disk_usage,
+    )
+
+    # Simulate DB growing by >= 1 page right as online snapshot runs so
+    # staged.raw_bytes_total > estimated_raw_bytes triggers post-staging re-check.
+    orig_snapshot = WorkstationBackupService._snapshot_one_db
+
+    def _growing_snapshot(
+        self: WorkstationBackupService,
+        db_name: wb_mod.WorkstationDbName,
+        src_path: Path,
+        stage_dir: Path,
+    ) -> wb_mod.DatabaseBackupEntry:
+        with closing(sqlite3.connect(src_path)) as conn:
+            conn.execute(
+                "INSERT INTO bulk (id, payload) VALUES (9999, ?)", (b"x" * 8192,)
+            )
+            conn.commit()
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return orig_snapshot(self, db_name, src_path, stage_dir)
+
+    monkeypatch.setattr(WorkstationBackupService, "_snapshot_one_db", _growing_snapshot)
+
+    receipt = svc.backup(profile="core", dbs=["trading"])
+    assert receipt.status == "completed"
+    assert receipt.succeeded is True
+    assert receipt.free_bytes_before == initial_free
+    assert svc.latest_receipt() is not None
+
+
+def test_restore_rolls_back_all_dbs_and_attachments_on_keyboard_interrupt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KeyboardInterrupt (BaseException) during extra-tree restore must roll back."""
+    dbs = _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    full_receipt = svc.backup(profile="full", include_artifacts=True)
+    assert full_receipt.archive_path is not None
+
+    for name, db_path in dbs.items():
+        with closing(sqlite3.connect(db_path)) as conn:
+            conn.execute("UPDATE ledger SET val = 777 WHERE tag = ?", (name,))
+            conn.commit()
+    att_note = tmp_path / "state" / "attachments" / "acc-1" / "note.txt"
+    att_note.write_text("live attachment before interrupt\n", encoding="utf-8")
+
+    orig_restore_extra = wb_mod._restore_extra_tree
+
+    def _interrupt_during_extra(
+        staging: Path,
+        dest_root: Path,
+        entries: Any,
+        *,
+        rollback_dir: Path,
+        replaced_files: list[tuple[Path, Path | None]],
+    ) -> int:
+        if "strategy-artifacts" in dest_root.parts:
+            raise KeyboardInterrupt("operator Ctrl-C during restore")
+        return orig_restore_extra(
+            staging,
+            dest_root,
+            entries,
+            rollback_dir=rollback_dir,
+            replaced_files=replaced_files,
+        )
+
+    monkeypatch.setattr(wb_mod, "_restore_extra_tree", _interrupt_during_extra)
+    with pytest.raises(KeyboardInterrupt, match="Ctrl-C"):
+        svc.restore(full_receipt.archive_path)
+
+    for db_path in dbs.values():
+        with closing(sqlite3.connect(db_path)) as conn:
+            assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (
+                777,
+            )
+    assert att_note.read_text(encoding="utf-8") == "live attachment before interrupt\n"
+
+
+def test_backup_and_restore_are_mutually_exclusive_during_restore(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent backup() during restore() after first DB replace must fail closed."""
+    _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    full_receipt = svc.backup(profile="full", include_artifacts=True)
+    assert full_receipt.archive_path is not None
+
+    orig_replace = WorkstationBackupService._atomic_replace_sqlite
+    replaced_count = 0
+    concurrent_backup_error: list[Exception] = []
+
+    def _trigger_backup_after_first_replace(
+        self: WorkstationBackupService,
+        *,
+        staged_path: Path,
+        target_path: Path,
+        expected_logical_sha256: str,
+    ) -> None:
+        nonlocal replaced_count
+        orig_replace(
+            self,
+            staged_path=staged_path,
+            target_path=target_path,
+            expected_logical_sha256=expected_logical_sha256,
+        )
+        replaced_count += 1
+        if replaced_count == 1:
+            try:
+                svc.backup(profile="full")
+            except Exception as exc:
+                concurrent_backup_error.append(exc)
+
+    monkeypatch.setattr(
+        WorkstationBackupService,
+        "_atomic_replace_sqlite",
+        _trigger_backup_after_first_replace,
+    )
+    restored = svc.restore(full_receipt.archive_path)
+    assert restored.status == "completed"
+    assert replaced_count == 3
+    assert len(concurrent_backup_error) == 1
+    assert isinstance(concurrent_backup_error[0], WorkstationRestoreLockError)
+
+    # Once restore completes and releases lock, backup() succeeds again.
+    monkeypatch.undo()
+    post_restore_backup = svc.backup(profile="full", force=True)
+    assert post_restore_backup.status == "completed"

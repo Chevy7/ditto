@@ -71,6 +71,8 @@ def load_data_store_settings(
     values["data_root"] = paths.state_root
     if override := os.getenv("SQLITE_PATH"):
         values["sqlite_path"] = override
+    if override := os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip():
+        values["trading_sqlite_path"] = override
     if override := os.getenv("DITTO_LOG_DIR") or os.getenv("LOG_DIR"):
         values["logs_path_override"] = override
 
@@ -112,10 +114,23 @@ _RUNTIME_SECRET_REFS = (
     ("EMAIL_PASSWORD", "notification", "email_password"),
 )
 _PRELOADED_KEYRING_SECRETS: dict[tuple[str, str], str] = {}
+_KEYRING_PRELOADED_ENV_VAR = "DITTO_KEYRING_PRELOADED"
 
 # 无 GUI 进程的钥匙串密文读取限时（秒）；正常读取毫秒级，超时即视为
 # 授权弹框阻塞，降级 None（交互场景用户点「始终允许」通常在 30s 内）
 _KEYRING_READ_TIMEOUT_SECONDS = 30
+
+
+def _is_keyring_secret_preloaded(service: str, key: str) -> bool:
+    """Return whether ``(service, key)`` was already probed by a parent preload."""
+    raw = os.getenv(_KEYRING_PRELOADED_ENV_VAR, "").strip()
+    if not raw:
+        return False
+    if raw == "1":
+        return True
+    return f"{service}:{key}" in {
+        token.strip() for token in raw.split(",") if token.strip()
+    }
 
 
 def _load_keyring_secret(service: str, key: str) -> str | None:
@@ -133,6 +148,8 @@ def _load_keyring_secret(service: str, key: str) -> str | None:
     secret_ref = (service, key)
     if secret_ref in _PRELOADED_KEYRING_SECRETS:
         return _PRELOADED_KEYRING_SECRETS[secret_ref]
+    if _is_keyring_secret_preloaded(service, key):
+        return None
     return _read_keyring_secret(service, key)
 
 
@@ -190,12 +207,25 @@ def resolve_runtime_secret(env_var: str, service: str, key: str) -> str | None:
 
 
 def preload_runtime_secrets() -> None:
-    """Resolve server secrets before Granian forks its worker processes."""
+    """Resolve server secrets before Granian forks/spawns worker processes."""
+    raw_existing = os.getenv(_KEYRING_PRELOADED_ENV_VAR, "").strip()
+    probed: set[str] = (
+        {token.strip() for token in raw_existing.split(",") if token.strip()}
+        if raw_existing and raw_existing != "1"
+        else set()
+    )
     for env_var, service, key in _RUNTIME_SECRET_REFS:
         if os.getenv(env_var):
             continue
+        probed.add(f"{service}:{key}")
         if secret := _read_keyring_secret(service, key):
             _PRELOADED_KEYRING_SECRETS[(service, key)] = secret
+            # Propagate to child process env so macOS `spawn` workers and
+            # `BoundedSubprocessExecutor` inherit credentials without hitting
+            # headless Keychain. Never log secret values or persist to disk.
+            os.environ[env_var] = secret
+    if probed and raw_existing != "1":
+        os.environ[_KEYRING_PRELOADED_ENV_VAR] = ",".join(sorted(probed))
 
 
 @dataclass(frozen=True)

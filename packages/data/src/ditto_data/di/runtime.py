@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
 from importlib.resources import files
 from pathlib import Path
@@ -12,6 +13,7 @@ from ditto_platform.foundation import (
     SQLiteClient,
     SQLiteMigration,
     SQLitePool,
+    split_sql_statements,
 )
 
 from ditto_data.catalog.contracts import DataCatalogReader, DataCatalogWriter
@@ -22,7 +24,63 @@ from ditto_data.lineage.sqlite_store import SQLiteDataLineage
 from ditto_data.services.source_accessor import SourceAccessor
 from ditto_data.sources.source import DataSources
 
-__all__ = ["RuntimeProvider"]
+__all__ = ["RuntimeProvider", "metadata_sqlite_migrations"]
+
+_LEGACY_STRATEGY_RUN_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("parent_run_id", "TEXT NOT NULL DEFAULT ''"),
+    ("progress_pct", "REAL NOT NULL DEFAULT 0.0"),
+    ("current_step", "TEXT NOT NULL DEFAULT ''"),
+    ("completed_days", "INTEGER NOT NULL DEFAULT 0"),
+    ("total_days", "INTEGER NOT NULL DEFAULT 0"),
+    ("config_json", "TEXT NOT NULL DEFAULT ''"),
+)
+
+_LEGACY_STRATEGY_RUN_CHECKPOINT_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("account_state_json", "TEXT NOT NULL DEFAULT ''"),
+    ("account_state_hash", "TEXT NOT NULL DEFAULT ''"),
+    ("settlement_state_json", "TEXT NOT NULL DEFAULT ''"),
+    ("settlement_state_hash", "TEXT NOT NULL DEFAULT ''"),
+    ("runtime_state_json", "TEXT NOT NULL DEFAULT ''"),
+    ("runtime_state_hash", "TEXT NOT NULL DEFAULT ''"),
+)
+
+
+def _backfill_table_columns(
+    conn: sqlite3.Connection,
+    table: str,
+    columns: tuple[tuple[str, str], ...],
+) -> None:
+    existing = {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})")}
+    for col_name, col_def in columns:
+        if col_name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+
+
+def metadata_sqlite_migrations(schema_path: Path) -> tuple[SQLiteMigration, ...]:
+    """Build ordered migrations for ``metadata.sqlite`` including v0 column backfill."""
+    schema_sql = schema_path.read_text(encoding="utf-8")
+
+    def _apply_metadata_v1(conn: sqlite3.Connection) -> None:
+        for statement in split_sql_statements(schema_sql):
+            conn.execute(statement)
+        _backfill_table_columns(conn, "strategy_run", _LEGACY_STRATEGY_RUN_COLUMNS)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_strategy_run_parent_run_id "
+            "ON strategy_run(parent_run_id)"
+        )
+        _backfill_table_columns(
+            conn,
+            "strategy_run_checkpoint",
+            _LEGACY_STRATEGY_RUN_CHECKPOINT_COLUMNS,
+        )
+
+    return (
+        SQLiteMigration(
+            version=1,
+            name="metadata_baseline_v1",
+            apply=_apply_metadata_v1,
+        ),
+    )
 
 
 class RuntimeProvider(Provider):
@@ -49,19 +107,15 @@ class RuntimeProvider(Provider):
         db_path.parent.mkdir(parents=True, exist_ok=True)
         schema_traversable = files("ditto_data.scripts") / "schema.sql"
         schema_path = Path(str(schema_traversable))
-        metadata_migrations = (
-            SQLiteMigration(
-                version=1,
-                name="metadata_baseline_v1",
-                sql=schema_path.read_text(encoding="utf-8"),
-            ),
-        )
+        metadata_migrations = metadata_sqlite_migrations(schema_path)
         pool = SQLitePool(
             str(db_path),
             schema_path=schema_path,
             migrations=metadata_migrations,
             validate_schema_shape=True,
-            schema_drift_allowlist=frozenset({"strategy_run"}),
+            schema_drift_allowlist=frozenset(
+                {"strategy_run", "strategy_run_checkpoint"}
+            ),
         )
         try:
             pool.init_schema()

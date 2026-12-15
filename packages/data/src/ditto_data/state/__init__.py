@@ -1,4 +1,4 @@
-"""Tier 2 SQLite state control store and backup package (leaf-module imports only)."""
+"""Tier 2 SQLite state control store package (leaf-module imports only)."""
 
 from __future__ import annotations
 

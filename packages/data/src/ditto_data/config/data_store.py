@@ -308,6 +308,9 @@ class DataStoreSettings(BaseModel):
 
     # ========== 数据库路径（可选覆盖）==========
     sqlite_path: Path | None = Field(default=None, description="SQLite 路径覆盖")
+    trading_sqlite_path: Path | None = Field(
+        default=None, description="Trading ledger SQLite 路径覆盖"
+    )
 
     # ========== 其他路径覆盖 (Docker 部署用) ==========
     logs_path_override: Path | None = Field(
@@ -327,6 +330,17 @@ class DataStoreSettings(BaseModel):
     def resolved_sqlite_path(self) -> Path:
         """解析后的 SQLite 路径（唯一真源）。"""
         return self.sqlite_path or self.data_root / "metadata" / "metadata.sqlite"
+
+    @property
+    def resolved_trading_sqlite_path(self) -> Path:
+        """解析后的 Trading SQLite 账本路径（唯一真源）。"""
+        if self.trading_sqlite_path is not None:
+            return self.trading_sqlite_path.expanduser().resolve(strict=False)
+        return (
+            (self.data_root / "trading" / "trading.sqlite")
+            .expanduser()
+            .resolve(strict=False)
+        )
 
     # ========== 路径访问说明 ==========
 

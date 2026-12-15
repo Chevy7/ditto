@@ -27,6 +27,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
 from ditto_application.processes.ingestion.wave_catchup import (
     DAILY_WAVE_SCHEDULE,
+    DEFAULT_PRIOR_DAY_LOOKBACK_DAYS,
     SHANGHAI_TZ,
     WaveCatchupProbe,
 )
@@ -34,6 +35,7 @@ from ditto_application.processes.ingestion.wave_scheduler import DataLakeWaveSch
 from ditto_platform.foundation import FileLockManager, logger
 from ditto_platform.services import AlertManager, NotificationLevel
 
+from ditto_apps.config.runtime import override_state_root
 from ditto_apps.jobs.subprocess_executor import (
     BoundedSubprocessExecutor,
     get_subprocess_executor,
@@ -51,9 +53,11 @@ __all__ = [
 
 DEFAULT_WAKEUP_INTERVAL_SECONDS: Final[int] = 60
 DEFAULT_HEARTBEAT_MAX_AGE_SECONDS: Final[int] = 180
+DEFAULT_MAX_AUTO_RETRIES: Final[int] = 2
+DEFAULT_RETRY_BACKOFF_SECONDS: Final[tuple[float, ...]] = (120.0, 300.0)
 _CLOCK_DRIFT_WAKEUP_SECONDS: Final[float] = 60.0
 _MAX_ALERT_DQ_ITEMS: Final[int] = 5
-_STATE_RETENTION_DAYS: Final[int] = 14
+_STATE_RETENTION_DAYS: Final[int] = DEFAULT_PRIOR_DAY_LOOKBACK_DAYS
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +68,8 @@ class SchedulerOptions:
     wakeup_interval_seconds: float = DEFAULT_WAKEUP_INTERVAL_SECONDS
     heartbeat_max_age_seconds: float = DEFAULT_HEARTBEAT_MAX_AGE_SECONDS
     run_in_subprocess: bool = True
+    max_auto_retries: int = DEFAULT_MAX_AUTO_RETRIES
+    retry_backoff_seconds: tuple[float, ...] = DEFAULT_RETRY_BACKOFF_SECONDS
 
 
 _ALL_SCHEDULED_WAVES: Final[tuple[WaveName, ...]] = (
@@ -142,15 +148,16 @@ def execute_wave_in_subprocess(
     state_root: str,
 ) -> WaveExecutionOutcome:
     """Execute one Data Layer v2 wave inside an isolated ``spawn`` child process."""
-    prior_state_root = os.environ.get("DITTO_STATE_ROOT")
-    os.environ["DITTO_STATE_ROOT"] = state_root
     target_day = date.fromisoformat(target_date_iso)
     started_at = datetime.now(SHANGHAI_TZ).isoformat()
     started_mono = time.monotonic()
 
     locks = FileLockManager(Path(state_root) / "state")
     try:
-        with locks.acquire(f"wave_{wave}", timeout=10.0):
+        with (
+            override_state_root(state_root),
+            locks.acquire(f"wave_{wave}", timeout=10.0),
+        ):
             container = make_app_container()
             try:
                 wave_scheduler = container.get(DataLakeWaveScheduler)
@@ -203,11 +210,6 @@ def execute_wave_in_subprocess(
             duration_ms=elapsed_ms,
             error_message=f"{type(exc).__name__}: {exc}",
         )
-    finally:
-        if prior_state_root is None:
-            os.environ.pop("DITTO_STATE_ROOT", None)
-        else:
-            os.environ["DITTO_STATE_ROOT"] = prior_state_root
 
 
 class _SchedulerStateFile:
@@ -217,51 +219,39 @@ class _SchedulerStateFile:
         self._path = path
 
     def load(self) -> dict[str, Any]:
+        empty = {
+            "completed_waves": {},
+            "failed_waves": {},
+            "retry_waves": {},
+            "last_dq_anomaly_id": 0,
+            "last_alert": None,
+        }
         if not self._path.is_file():
-            return {
-                "completed_waves": {},
-                "failed_waves": {},
-                "last_dq_anomaly_id": 0,
-                "last_alert": None,
-            }
+            return empty
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {
-                "completed_waves": {},
-                "failed_waves": {},
-                "last_dq_anomaly_id": 0,
-                "last_alert": None,
-            }
+            return empty
         if not isinstance(raw, dict):
-            return {
-                "completed_waves": {},
-                "failed_waves": {},
-                "last_dq_anomaly_id": 0,
-                "last_alert": None,
-            }
+            return empty
         return {
             "completed_waves": dict(raw.get("completed_waves") or {}),
             "failed_waves": dict(raw.get("failed_waves") or {}),
+            "retry_waves": dict(raw.get("retry_waves") or {}),
             "last_dq_anomaly_id": int(raw.get("last_dq_anomaly_id") or 0),
             "last_alert": raw.get("last_alert"),
         }
 
     def save(self, state: dict[str, Any], *, today: date) -> None:
         cutoff = (today - timedelta(days=_STATE_RETENTION_DAYS)).isoformat()
-        completed = {
-            k: v
-            for k, v in dict(state.get("completed_waves") or {}).items()
-            if isinstance(k, str) and k.split("::", 1)[-1] >= cutoff
-        }
-        failed = {
-            k: v
-            for k, v in dict(state.get("failed_waves") or {}).items()
-            if isinstance(k, str) and k.split("::", 1)[-1] >= cutoff
-        }
         payload = {
-            "completed_waves": completed,
-            "failed_waves": failed,
+            "completed_waves": _prune_by_date_key(
+                state.get("completed_waves"), cutoff=cutoff
+            ),
+            "failed_waves": _prune_by_date_key(
+                state.get("failed_waves"), cutoff=cutoff
+            ),
+            "retry_waves": _prune_by_date_key(state.get("retry_waves"), cutoff=cutoff),
             "last_dq_anomaly_id": int(state.get("last_dq_anomaly_id") or 0),
             "last_alert": state.get("last_alert"),
         }
@@ -277,6 +267,16 @@ class _SchedulerStateFile:
             tmp.replace(self._path)
         finally:
             tmp.unlink(missing_ok=True)
+
+
+def _prune_by_date_key(entries: object, *, cutoff: str) -> dict[str, Any]:
+    if not isinstance(entries, dict):
+        return {}
+    return {
+        k: v
+        for k, v in entries.items()
+        if isinstance(k, str) and k.split("::", 1)[-1] >= cutoff
+    }
 
 
 def _wave_key(wave: str, target_date_iso: str) -> str:
@@ -308,6 +308,12 @@ class EmbeddedWaveScheduler:
         self._wakeup_interval_seconds = max(0.05, float(cfg.wakeup_interval_seconds))
         self._heartbeat_max_age_seconds = max(0.2, float(cfg.heartbeat_max_age_seconds))
         self._run_in_subprocess = cfg.run_in_subprocess
+        self._max_auto_retries = max(0, int(cfg.max_auto_retries))
+        self._retry_backoff_seconds = (
+            tuple(max(0.0, float(v)) for v in cfg.retry_backoff_seconds)
+            if cfg.retry_backoff_seconds
+            else DEFAULT_RETRY_BACKOFF_SECONDS
+        )
 
         self._state_file = _SchedulerStateFile(
             self._state_root / "state" / "scheduler_state.json"
@@ -603,11 +609,17 @@ class EmbeddedWaveScheduler:
             persisted = self._load_state()
             completed_keys = _parse_state_keys(persisted["completed_waves"])
             failed_keys = _parse_state_keys(persisted["failed_waves"])
+            cooling_down_keys, retryable_keys = _partition_retry_keys(
+                persisted.get("retry_waves"),
+                now=now,
+            )
             plan = await asyncio.to_thread(
                 self._probe.plan_catchup,
                 now,
                 persisted_completed_waves=completed_keys,
-                skip_failed_waves=failed_keys,
+                skip_failed_waves=failed_keys | cooling_down_keys,
+                retryable_waves=retryable_keys,
+                max_lookback_days=_STATE_RETENTION_DAYS,
             )
             if not plan.calendar_seeded:
                 logger.debug(
@@ -617,23 +629,27 @@ class EmbeddedWaveScheduler:
                     reason=reason,
                 )
                 return ()
-            if not plan.is_trading_day:
-                logger.debug(
-                    "Catch-up skipped on non-trading day",
-                    event="scheduler_catchup_non_trading",
-                    target_date=today.isoformat(),
-                    reason=reason,
-                )
-                return ()
-            if not plan.missing_waves:
+            work_items = (
+                plan.catchup_items
+                if plan.catchup_items
+                else tuple((wave, plan.target_date) for wave in plan.missing_waves)
+            )
+            if not work_items:
+                if not plan.is_trading_day:
+                    logger.debug(
+                        "Catch-up skipped on non-trading day",
+                        event="scheduler_catchup_non_trading",
+                        target_date=today.isoformat(),
+                        reason=reason,
+                    )
                 return ()
 
             outcomes: list[WaveExecutionOutcome] = []
             caught_up: list[str] = []
-            for wave in plan.missing_waves:
+            for wave, item_date in work_items:
                 outcome = await self._run_one_wave_under_lock(
                     wave=wave,
-                    target_date=plan.target_date,
+                    target_date=item_date,
                     force=False,
                     reason=reason,
                 )
@@ -699,6 +715,7 @@ class EmbeddedWaveScheduler:
                 wave,
                 target_date,
                 persisted_completed=key in state["completed_waves"],
+                require_exact_watermark=target_date < self._now().date(),
             )
             if already_complete:
                 return None
@@ -729,7 +746,55 @@ class EmbeddedWaveScheduler:
             self._active_wave = None
             self._touch_heartbeat()
 
+        retry_scheduled_at, retry_attempt, terminal_failure = (
+            self._persist_wave_outcome(
+                key=key,
+                wave=wave,
+                target_iso=target_iso,
+                outcome=outcome,
+                reason=reason,
+            )
+        )
+        if retry_scheduled_at is not None:
+            logger.warning(
+                "Wave failed transiently; scheduled bounded backoff retry",
+                event="scheduler_wave_retry_scheduled",
+                wave=wave,
+                target_date=target_iso,
+                attempt=retry_attempt,
+                max_auto_retries=self._max_auto_retries,
+                next_retry_at=retry_scheduled_at,
+                error=outcome.error_message,
+            )
+
+        if outcome.status == "failed" and terminal_failure:
+            await self._dispatch_wave_failure_alerts(
+                wave=wave,
+                target_iso=target_iso,
+                outcome=outcome,
+            )
+
+        await self._check_and_alert_severe_dq(today=target_date, wave=wave)
+        return outcome
+
+    def _persist_wave_outcome(
+        self,
+        *,
+        key: str,
+        wave: WaveName,
+        target_iso: str,
+        outcome: WaveExecutionOutcome,
+        reason: str,
+    ) -> tuple[str | None, int, bool]:
+        """Persist completion, transient backoff retry, or terminal failure."""
+        retry_scheduled_at: str | None = None
+        retry_attempt = 0
+        terminal_failure = False
+        now_for_retry = self._now()
+
         def _record_outcome(st: dict[str, Any]) -> None:
+            nonlocal retry_scheduled_at, retry_attempt, terminal_failure
+            retries = st.setdefault("retry_waves", {})
             if outcome.status in {"success", "degraded"}:
                 st["completed_waves"][key] = {
                     "wave": wave,
@@ -739,40 +804,71 @@ class EmbeddedWaveScheduler:
                     "reason": reason,
                 }
                 st["failed_waves"].pop(key, None)
-            elif outcome.status == "failed":
-                st["failed_waves"][key] = {
+                retries.pop(key, None)
+                return
+            if outcome.status != "failed":
+                return
+            prev_entry = retries.get(key)
+            prev_attempts = (
+                int(prev_entry.get("attempts") or 0)
+                if isinstance(prev_entry, dict)
+                else 0
+            )
+            next_attempt = prev_attempts + 1
+            if reason != "manual" and next_attempt <= self._max_auto_retries:
+                delay = self._retry_backoff_seconds[
+                    min(next_attempt - 1, len(self._retry_backoff_seconds) - 1)
+                ]
+                next_retry_iso = (now_for_retry + timedelta(seconds=delay)).isoformat()
+                retries[key] = {
                     "wave": wave,
                     "target_date": target_iso,
-                    "failed_at": outcome.finished_at,
-                    "error": outcome.error_message or "wave failed",
+                    "attempts": next_attempt,
+                    "next_retry_at": next_retry_iso,
+                    "last_error": outcome.error_message or "wave failed",
                     "reason": reason,
                 }
+                retry_scheduled_at = next_retry_iso
+                retry_attempt = next_attempt
+                return
+            retries.pop(key, None)
+            st["failed_waves"][key] = {
+                "wave": wave,
+                "target_date": target_iso,
+                "failed_at": outcome.finished_at,
+                "error": outcome.error_message or "wave failed",
+                "reason": reason,
+            }
+            terminal_failure = True
 
         self._mutate_state(_record_outcome)
+        return retry_scheduled_at, retry_attempt, terminal_failure
 
-        # Dispatch concise operational alerts on wave failure, backup failure,
-        # or newly detected L1/L2 DQ anomalies.
-        if outcome.status == "failed":
-            if outcome.backup_status == "failed" or outcome.backup_error:
-                await self.notify_ops_alert(
-                    category="backup_failure",
-                    summary=f"Wave {wave} post-close backup failed on {target_iso}",
-                    detail=outcome.backup_error or outcome.error_message or "",
-                    wave=wave,
-                    target_date=target_iso,
-                )
-            if outcome.failed_datasets or not outcome.backup_error:
-                await self.notify_ops_alert(
-                    category="wave_failure",
-                    summary=f"Wave {wave} ingestion failed on {target_iso}",
-                    detail=outcome.error_message
-                    or f"Failed datasets: {', '.join(outcome.failed_datasets)}",
-                    wave=wave,
-                    target_date=target_iso,
-                )
-
-        await self._check_and_alert_severe_dq(today=target_date, wave=wave)
-        return outcome
+    async def _dispatch_wave_failure_alerts(
+        self,
+        *,
+        wave: WaveName,
+        target_iso: str,
+        outcome: WaveExecutionOutcome,
+    ) -> None:
+        """Emit concise backup/wave failure alerts on terminal failure."""
+        if outcome.backup_status == "failed" or outcome.backup_error:
+            await self.notify_ops_alert(
+                category="backup_failure",
+                summary=f"Wave {wave} post-close backup failed on {target_iso}",
+                detail=outcome.backup_error or outcome.error_message or "",
+                wave=wave,
+                target_date=target_iso,
+            )
+        if outcome.failed_datasets or not outcome.backup_error:
+            await self.notify_ops_alert(
+                category="wave_failure",
+                summary=f"Wave {wave} ingestion failed on {target_iso}",
+                detail=outcome.error_message
+                or f"Failed datasets: {', '.join(outcome.failed_datasets)}",
+                wave=wave,
+                target_date=target_iso,
+            )
 
     async def _dispatch_wave_execution(
         self,
@@ -918,3 +1014,34 @@ def _parse_state_keys(raw_map: object) -> frozenset[tuple[str, str]]:
             wave_name, target_iso = key.split("::", 1)
             parsed.add((wave_name, target_iso))
     return frozenset(parsed)
+
+
+def _partition_retry_keys(
+    raw_map: object,
+    *,
+    now: datetime,
+) -> tuple[frozenset[tuple[str, str]], frozenset[tuple[str, str]]]:
+    """Split pending retry entries into ``(cooling_down, ready_to_retry)`` sets."""
+    if not isinstance(raw_map, dict):
+        return frozenset(), frozenset()
+    cooling_down: set[tuple[str, str]] = set()
+    ready: set[tuple[str, str]] = set()
+    now_shanghai = now.astimezone(SHANGHAI_TZ)
+    for key, info in raw_map.items():
+        if not isinstance(key, str) or "::" not in key:
+            continue
+        pair = tuple(key.split("::", 1))
+        wave_pair = (pair[0], pair[1])
+        next_raw = info.get("next_retry_at") if isinstance(info, dict) else None
+        if isinstance(next_raw, str) and next_raw:
+            try:
+                next_dt = datetime.fromisoformat(next_raw)
+                if next_dt.tzinfo is None:
+                    next_dt = next_dt.replace(tzinfo=SHANGHAI_TZ)
+                if now_shanghai < next_dt.astimezone(SHANGHAI_TZ):
+                    cooling_down.add(wave_pair)
+                    continue
+            except ValueError:
+                pass
+        ready.add(wave_pair)
+    return frozenset(cooling_down), frozenset(ready)

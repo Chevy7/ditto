@@ -90,7 +90,7 @@ def _build_log_record(record: dict[str, Any]) -> dict[str, Any]:
 def _json_formatter(record: dict[str, Any]) -> str:
     """JSON 格式化函数 — 将 loguru record 转为 JSONL."""
     log_entry = _build_log_record(record)
-    return orjson.dumps(log_entry).decode("utf-8") + "\n"
+    return orjson.dumps(log_entry, default=str).decode("utf-8") + "\n"
 
 
 # Loguru 类型桩定义 FormatFunction = Callable[[Record], str]，

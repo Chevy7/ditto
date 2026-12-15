@@ -17,6 +17,8 @@ from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
 
 __all__ = [
     "DAILY_WAVE_SCHEDULE",
+    "DEFAULT_PRIOR_DAY_LOOKBACK_DAYS",
+    "POST_CLOSE_WAVES",
     "SHANGHAI_TZ",
     "SevereDqScanResult",
     "WaveCatchupPlan",
@@ -24,6 +26,7 @@ __all__ = [
 ]
 
 SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo("Asia/Shanghai")
+DEFAULT_PRIOR_DAY_LOOKBACK_DAYS: Final[int] = 14
 
 # Chronological daily trading-day wave order (Shanghai local time).
 DAILY_WAVE_SCHEDULE: Final[tuple[tuple[WaveName, int, int], ...]] = (
@@ -32,6 +35,7 @@ DAILY_WAVE_SCHEDULE: Final[tuple[tuple[WaveName, int, int], ...]] = (
     ("wave2", 20, 15),
     ("wave3", 22, 15),
 )
+POST_CLOSE_WAVES: Final[tuple[WaveName, ...]] = ("wave1", "wave2", "wave3")
 
 _READY_WATERMARK_STATUSES: Final[frozenset[str]] = frozenset(
     {"ready", "degraded", "optional_skip"}
@@ -53,6 +57,7 @@ class WaveCatchupPlan:
     calendar_seeded: bool
     due_waves: tuple[WaveName, ...]
     missing_waves: tuple[WaveName, ...]
+    catchup_items: tuple[tuple[WaveName, date], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +113,7 @@ class WaveCatchupProbe:
         target_date: date,
         *,
         persisted_completed: bool = False,
+        require_exact_watermark: bool = False,
     ) -> bool:
         """Return whether ``wave`` already succeeded/settled for ``target_date``."""
         spec = WAVE_DEFINITIONS[wave]
@@ -124,13 +130,20 @@ class WaveCatchupProbe:
         # Waves that own post-close backup / retry responsibilities (wave3) share
         # datasets with earlier waves (e.g. etf_daily in wave1), so watermark-only
         # readiness does not prove the wave itself executed.
+        # For prior trading days (``require_exact_watermark=True``), a newer
+        # watermark (``latest_business_date > target_date``) does NOT prove that
+        # ``target_date`` itself ran; fall through to ``ingestion_runs`` instead.
         if (
             not spec.runs_sqlite_backup
             and datasets
             and all(
                 (wm := watermarks.get(ds)) is not None
                 and wm.latest_business_date is not None
-                and wm.latest_business_date >= target_date
+                and (
+                    wm.latest_business_date == target_date
+                    if require_exact_watermark
+                    else wm.latest_business_date >= target_date
+                )
                 and wm.status in _READY_WATERMARK_STATUSES
                 for ds in datasets
             )
@@ -164,17 +177,80 @@ class WaveCatchupProbe:
             for status in latest_by_dataset.values()
         )
 
+    def _prev_closed_trading_day(
+        self, day: date, *, exchange: str = "SSE"
+    ) -> date | None:
+        """Return most recent open trading day strictly before ``day``, or ``None``."""
+        try:
+            return self._store.prev_trading_day(day, exchange=exchange)
+        except LookupError:
+            return None
+
+    def _wave_needs_catchup(
+        self,
+        wave: WaveName,
+        target_day: date,
+        *,
+        persisted_completed_waves: frozenset[tuple[str, str]],
+        skip_failed_waves: frozenset[tuple[str, str]],
+        retryable_waves: frozenset[tuple[str, str]],
+        require_exact_watermark: bool = False,
+    ) -> bool:
+        key = (wave, target_day.isoformat())
+        if self.is_wave_complete(
+            wave,
+            target_day,
+            persisted_completed=key in persisted_completed_waves,
+            require_exact_watermark=require_exact_watermark,
+        ):
+            return False
+        if key in skip_failed_waves:
+            return False
+        return key in retryable_waves or not self.has_failed_attempt(wave, target_day)
+
+    def _prior_post_close_catchup(
+        self,
+        today: date,
+        *,
+        persisted_completed_waves: frozenset[tuple[str, str]],
+        skip_failed_waves: frozenset[tuple[str, str]],
+        retryable_waves: frozenset[tuple[str, str]],
+        max_lookback_days: int = DEFAULT_PRIOR_DAY_LOOKBACK_DAYS,
+    ) -> list[tuple[WaveName, date]]:
+        prev_day = self._prev_closed_trading_day(today)
+        if prev_day is None or (today - prev_day).days > max_lookback_days:
+            return []
+        return [
+            (wave, prev_day)
+            for wave in POST_CLOSE_WAVES
+            if self._wave_needs_catchup(
+                wave,
+                prev_day,
+                persisted_completed_waves=persisted_completed_waves,
+                skip_failed_waves=skip_failed_waves,
+                retryable_waves=retryable_waves,
+                require_exact_watermark=True,
+            )
+        ]
+
     def plan_catchup(
         self,
         now: datetime,
         *,
         persisted_completed_waves: frozenset[tuple[str, str]] = frozenset(),
         skip_failed_waves: frozenset[tuple[str, str]] = frozenset(),
+        retryable_waves: frozenset[tuple[str, str]] = frozenset(),
+        max_lookback_days: int = DEFAULT_PRIOR_DAY_LOOKBACK_DAYS,
     ) -> WaveCatchupPlan:
-        """Compute chronologically ordered due & missing waves as of ``now``."""
+        """
+        Compute chronologically ordered due & missing waves as of ``now``.
+
+        Also inspects the most recent prior closed trading day for missed
+        post-close waves (``wave1``/``wave2``/``wave3``) so an overnight or
+        weekend laptop sleep never drops yesterday's close & hot backup.
+        """
         shanghai_now = now.astimezone(SHANGHAI_TZ)
         today = shanghai_now.date()
-        today_iso = today.isoformat()
         trading = self.is_trading_day(today)
         if trading is None:
             return WaveCatchupPlan(
@@ -183,7 +259,16 @@ class WaveCatchupProbe:
                 calendar_seeded=False,
                 due_waves=(),
                 missing_waves=(),
+                catchup_items=(),
             )
+
+        catchup_items = self._prior_post_close_catchup(
+            today,
+            persisted_completed_waves=persisted_completed_waves,
+            skip_failed_waves=skip_failed_waves,
+            retryable_waves=retryable_waves,
+            max_lookback_days=max_lookback_days,
+        )
         if not trading:
             return WaveCatchupPlan(
                 target_date=today,
@@ -191,6 +276,7 @@ class WaveCatchupProbe:
                 calendar_seeded=True,
                 due_waves=(),
                 missing_waves=(),
+                catchup_items=tuple(catchup_items),
             )
 
         due: list[WaveName] = []
@@ -202,14 +288,15 @@ class WaveCatchupProbe:
             if shanghai_now < due_at:
                 continue
             due.append(wave)
-            key = (wave, today_iso)
-            if self.is_wave_complete(
-                wave, today, persisted_completed=key in persisted_completed_waves
+            if self._wave_needs_catchup(
+                wave,
+                today,
+                persisted_completed_waves=persisted_completed_waves,
+                skip_failed_waves=skip_failed_waves,
+                retryable_waves=retryable_waves,
             ):
-                continue
-            if key in skip_failed_waves or self.has_failed_attempt(wave, today):
-                continue
-            missing.append(wave)
+                missing.append(wave)
+                catchup_items.append((wave, today))
 
         return WaveCatchupPlan(
             target_date=today,
@@ -217,6 +304,7 @@ class WaveCatchupProbe:
             calendar_seeded=True,
             due_waves=tuple(due),
             missing_waves=tuple(missing),
+            catchup_items=tuple(catchup_items),
         )
 
     def scan_severe_dq_anomalies(

@@ -351,7 +351,7 @@ class StateControlStore:
     @contextmanager
     def _connect(self, *, readonly: bool = False) -> Generator[sqlite3.Connection]:
         if readonly:
-            uri = f"file:{self._db_path.as_posix()}?mode=ro"
+            uri = f"{self._db_path.expanduser().resolve(strict=False).as_uri()}?mode=ro"
             conn = sqlite3.connect(uri, uri=True, timeout=30.0)
         else:
             conn = sqlite3.connect(self._db_path, timeout=30.0)

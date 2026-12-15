@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -18,7 +18,10 @@ from ditto_data.services.lake_v2_runtime import (
 from ditto_data.services.lake_v2_runtime import (
     run_readonly_proxy_probe as _run_data_proxy_probe,
 )
-from ditto_data.state.backup import SQLiteBackupService
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupReceipt,
+    WorkstationBackupService,
+)
 
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.bootstrap_v2 import (
@@ -37,6 +40,7 @@ __all__ = [
     "build_v2_cli_services",
     "run_readonly_proxy_probe",
     "run_v2_cli_bootstrap",
+    "run_v2_cli_core_backup",
 ]
 
 
@@ -86,42 +90,106 @@ def _build_source_settings(
     )
 
 
+def _build_cli_workstation_backup(
+    *,
+    state_root: Path,
+    ditto_db_path: Path,
+    trading_sqlite_path: Path | None = None,
+    metadata_sqlite_path: Path | None = None,
+) -> WorkstationBackupService:
+    ws_root = state_root.parent if state_root.name == "state" else state_root
+    trading_path = (
+        trading_sqlite_path.expanduser()
+        if trading_sqlite_path is not None
+        else ws_root / "trading" / "trading.sqlite"
+    )
+    metadata_path = (
+        metadata_sqlite_path.expanduser()
+        if metadata_sqlite_path is not None
+        else ws_root / "metadata" / "metadata.sqlite"
+    )
+    return WorkstationBackupService(
+        state_root=ws_root,
+        db_paths={
+            "trading": trading_path,
+            "ditto": ditto_db_path,
+            "metadata": metadata_path,
+        },
+    )
+
+
+def run_v2_cli_core_backup(
+    backup_service: WorkstationBackupService,
+    *,
+    enabled_dbs: Sequence[str] | None = None,
+    explicit_trading_path: bool = False,
+) -> WorkstationBackupReceipt:
+    """
+    Run core workstation backup via ``WorkstationBackupService`` for CLI commands.
+
+    Honors explicit ``enabled_dbs`` and ``trading.sqlite`` whenever configured
+    or present. Fails closed (``WorkstationBackupError``) when an explicit
+    trading DB path was configured but does not exist on disk; falls back to
+    ``dbs=("ditto",)`` only when neither ``enabled_dbs`` nor an explicit trading
+    path was set and default ``trading/trading.sqlite`` does not exist yet.
+    """
+    if enabled_dbs is not None:
+        return backup_service.backup(profile="core", dbs=enabled_dbs)
+    if explicit_trading_path or backup_service.db_path("trading").is_file():
+        return backup_service.backup(profile="core", dbs=("trading",))
+    return backup_service.backup(profile="core", dbs=("ditto",))
+
+
 def build_v2_cli_services(
     *,
     data_root: Path,
     state_root: Path,
     credentials: V2CliCredentials | None = None,
+    trading_sqlite_path: Path | None = None,
+    metadata_sqlite_path: Path | None = None,
+    enabled_dbs: Sequence[str] | None = None,
 ) -> tuple[
     Path,
-    SQLiteBackupService,
+    WorkstationBackupService,
     DataLakeDoctorV2,
     DataLakeWaveScheduler,
 ]:
     """Assemble Data Layer v2 CLI services via Application layer."""
     source_settings = _build_source_settings(credentials)
     bundle = build_lake_v2_runtime(data_root=data_root, state_root=state_root)
+    backup_service = _build_cli_workstation_backup(
+        state_root=bundle.state_root,
+        ditto_db_path=bundle.control_store.db_path,
+        trading_sqlite_path=trading_sqlite_path,
+        metadata_sqlite_path=metadata_sqlite_path,
+    )
     doctor = DataLakeDoctorV2(
         lake_reader=bundle.partition_reader,
         control_store=bundle.control_store,
-        backup_service=bundle.backup_service,
+        backup_service=backup_service,
     )
     raw_handlers = build_lake_v2_wave_handlers(
         control_store=bundle.control_store,
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
     )
+    explicit_trading = trading_sqlite_path is not None
     scheduler = DataLakeWaveScheduler(
         control_store=bundle.control_store,
         lake_writer=bundle.partition_writer,
         lake_reader=bundle.partition_reader,
-        backup_service=bundle.backup_service,
+        backup_service=lambda: run_v2_cli_core_backup(
+            backup_service,
+            enabled_dbs=enabled_dbs,
+            explicit_trading_path=explicit_trading,
+        ),
         task_handlers={
             key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
         },
     )
     return (
         bundle.control_store.db_path,
-        bundle.backup_service,
+        backup_service,
         doctor,
         scheduler,
     )
@@ -134,6 +202,8 @@ def run_v2_cli_bootstrap(
     start_year: int,
     end_year: int,
     credentials: V2CliCredentials | None = None,
+    trading_sqlite_path: Path | None = None,
+    metadata_sqlite_path: Path | None = None,
 ) -> tuple[Path, BootstrapReport]:
     """Execute real resumable Data Layer v2 bootstrap via Application layer."""
     if end_year < start_year:
@@ -146,10 +216,16 @@ def run_v2_cli_bootstrap(
         )
         raise AppProcessError(msg)
     bundle = build_lake_v2_runtime(data_root=data_root, state_root=state_root)
+    backup_service = _build_cli_workstation_backup(
+        state_root=bundle.state_root,
+        ditto_db_path=bundle.control_store.db_path,
+        trading_sqlite_path=trading_sqlite_path,
+        metadata_sqlite_path=metadata_sqlite_path,
+    )
     doctor = DataLakeDoctorV2(
         lake_reader=bundle.partition_reader,
         control_store=bundle.control_store,
-        backup_service=bundle.backup_service,
+        backup_service=backup_service,
     )
     fetchers = build_lake_v2_bootstrap_fetchers(
         control_store=bundle.control_store,

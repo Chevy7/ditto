@@ -35,8 +35,11 @@ from ditto_data.ingestion.guards import (
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupPolicy,
+    WorkstationBackupService,
+)
 
 
 def _sample_equity_daily(day: date) -> pl.DataFrame:
@@ -92,9 +95,13 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
     )
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
-    backup = SQLiteBackupService(
-        db_path=store.db_path, backup_dir=tmp_path / "state" / "backups"
+    backup = WorkstationBackupService(
+        tmp_path,
+        policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
+
+    def _run_core_ditto_backup():
+        return backup.backup(profile="core", dbs=("ditto",))
 
     eod_signals: list[date] = []
     fail_basic = True
@@ -142,7 +149,7 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
     scheduler = DataLakeWaveScheduler(
         control_store=store,
         lake_writer=writer,
-        backup_service=backup,
+        backup_service=_run_core_ditto_backup,
         task_handlers={
             "equity_daily": lambda d: WaveTaskPayload(
                 frame=_sample_equity_daily(d), partition_key=str(d.year)
@@ -234,7 +241,7 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
     scheduler_direct = DataLakeWaveScheduler(
         control_store=store,
         lake_writer=writer,
-        backup_service=backup,
+        backup_service=_run_core_ditto_backup,
         task_handlers={"index_daily": _direct_empty},
     )
     scheduler_direct.run_single_dataset(
@@ -249,10 +256,10 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
     assert wave2.triggered_downstream_signal is True
     assert eod_signals == [date(2026, 6, 5)]
 
-    # Wave 3 creates online SQLite hot backup
+    # Wave 3 creates online workstation hot backup
     wave3 = scheduler.run_wave("wave3", target_date=date(2026, 6, 5))
     assert wave3.backup_created is True
-    assert len(backup.list_backups()) == 1
+    assert len(backup.list_archives()) == 1
 
 
 @pytest.mark.integration
@@ -266,14 +273,15 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
-    backup = SQLiteBackupService(
-        db_path=store.db_path, backup_dir=tmp_path / "state" / "backups"
+    backup = WorkstationBackupService(
+        tmp_path,
+        policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
     scheduler = DataLakeWaveScheduler(
         control_store=store,
         lake_writer=writer,
-        backup_service=backup,
+        backup_service=lambda: backup.backup(profile="core", dbs=("ditto",)),
         task_handlers={
             "equity_daily": lambda d: WaveTaskPayload(
                 frame=_sample_equity_daily(d), partition_key=str(d.year)
@@ -295,7 +303,7 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
 
     # Seed bond file + backup + range refetch equity_daily across 2 days
     scheduler.run_single_dataset("macro_cn_macro", target_date=date(2026, 6, 5))
-    backup.create_backup()
+    backup.backup(profile="core", dbs=("ditto",))
     range_outcome = actions.refetch_dataset(
         dataset_key="equity_daily",
         target_date=date(2026, 6, 5),
@@ -338,8 +346,9 @@ def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
-    backup = SQLiteBackupService(
-        db_path=store.db_path, backup_dir=tmp_path / "state" / "backups"
+    backup = WorkstationBackupService(
+        tmp_path,
+        policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     doctor = DataLakeDoctorV2(
         lake_reader=reader, control_store=store, backup_service=backup
@@ -399,16 +408,145 @@ def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
 
 @pytest.mark.integration
 def test_di_provider_state_paths_match_cli_layout(tmp_path: Path) -> None:
-    """Dishka DI LakeV2DataProvider must place state under data_root / 'state'."""
+    """Dishka DI LakeV2DataProvider and AppLakeV2Provider align workstation layout."""
+    from ditto_application.providers_lake_v2 import AppLakeV2Provider
+    from ditto_data.config import DataStoreSettings
+
     provider = LakeV2DataProvider()
+    app_provider = AppLakeV2Provider()
     data_root = tmp_path / "data_root"
     store = provider.state_control_store(data_root)
-    backup = provider.sqlite_backup_service(store, data_root)
+    backup = app_provider.workstation_backup_service(
+        store, DataStoreSettings(data_root=data_root)
+    )
     fallback = provider.fallback_guard(data_root)
 
     assert store.db_path == data_root / "state" / "ditto.sqlite"
-    assert backup.backup_dir == data_root / "state" / "backups"
+    assert backup.backup_dir == data_root / "backups" / "workstation"
     assert fallback.state_path == data_root / "state" / "fallback_source_state.json"
+
+
+@pytest.mark.integration
+def test_doctor_v2_fails_closed_when_latest_workstation_backup_receipt_failed(
+    tmp_path: Path,
+) -> None:
+    """Doctor must surface failed workstation backup receipts (e.g., disk breaker)."""
+    from typing import NamedTuple
+
+    from ditto_platform.foundation.storage.workstation_backup import (
+        WorkstationBackupSpaceError,
+    )
+
+    class _LowDisk(NamedTuple):
+        total: int
+        used: int
+        free: int
+
+    store = StateControlStore(tmp_path / "state")
+    reader = LakePartitionReader(lake_root=tmp_path / "data" / "lake")
+    backup = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _LowDisk(100 * 1024**3, 99 * 1024**3, 512 * 1024**2),
+    )
+    with pytest.raises(WorkstationBackupSpaceError):
+        backup.backup(profile="core", dbs=("ditto",))
+
+    doctor = DataLakeDoctorV2(
+        lake_reader=reader, control_store=store, backup_service=backup
+    )
+    report = doctor.run()
+    assert report.ok is False
+    assert report.latest_backup_valid is False
+    backup_check = next(c for c in report.checks if c.name == "sqlite_latest_backup")
+    assert backup_check.status == "fail"
+    assert "failed" in backup_check.detail.lower()
+
+
+@pytest.mark.integration
+def test_doctor_v2_reports_invalid_backup_for_corrupt_sqlite_and_missing_manifest_key(
+    tmp_path: Path,
+) -> None:
+    """Doctor returns latest_backup_valid=False (not crash) on malformed archives."""
+    import hashlib
+    import io
+    import json
+    import tarfile
+
+    store = StateControlStore(tmp_path / "state")
+    reader = LakePartitionReader(lake_root=tmp_path / "data" / "lake")
+    backup = WorkstationBackupService(tmp_path)
+    backup.backup_dir.mkdir(parents=True, exist_ok=True)
+    doctor = DataLakeDoctorV2(
+        lake_reader=reader, control_store=store, backup_service=backup
+    )
+
+    def _write_archive(name: str, files_map: dict[str, bytes]) -> Path:
+        arc = backup.backup_dir / name
+        with tarfile.open(arc, "w:gz") as tar:
+            for member_name, raw in files_map.items():
+                info = tarfile.TarInfo(name=member_name)
+                info.size = len(raw)
+                tar.addfile(info, io.BytesIO(raw))
+        digest = hashlib.sha256(arc.read_bytes()).hexdigest()
+        Path(f"{arc}.sha256").write_text(f"{digest}  {arc.name}\n", encoding="utf-8")
+        return arc
+
+    # Case 1: valid sidecar + corrupt non-SQLite bytes matching file_sha256
+    corrupt_bytes = b"not-a-valid-sqlite-file" * 32
+    corrupt_sha = f"sha256:{hashlib.sha256(corrupt_bytes).hexdigest()}"
+    _write_archive(
+        "ditto-core-20260612T220000Z.tar.gz",
+        {
+            "manifest.json": json.dumps(
+                {
+                    "profile": "core",
+                    "databases": [
+                        {
+                            "name": "ditto",
+                            "relative_path": "state/ditto.sqlite",
+                            "archive_member": "dbs/ditto.sqlite",
+                            "file_sha256": corrupt_sha,
+                            "logical_sha256": "sha256:x",
+                        }
+                    ],
+                    "attachments": [],
+                    "artifacts": [],
+                    "combined_logical_sha256": "sha256:x",
+                }
+            ).encode("utf-8"),
+            "dbs/ditto.sqlite": corrupt_bytes,
+        },
+    )
+    report1 = doctor.run()
+    assert report1.ok is False
+    assert report1.latest_backup_valid is False
+
+    # Case 2: newer valid-sidecar archive whose manifest DB entry omits "file_sha256"
+    _write_archive(
+        "ditto-core-20260613T220000Z.tar.gz",
+        {
+            "manifest.json": json.dumps(
+                {
+                    "profile": "core",
+                    "databases": [
+                        {
+                            "name": "ditto",
+                            "relative_path": "state/ditto.sqlite",
+                            "archive_member": "dbs/ditto.sqlite",
+                            "logical_sha256": "sha256:x",
+                        }
+                    ],
+                    "attachments": [],
+                    "artifacts": [],
+                    "combined_logical_sha256": "sha256:x",
+                }
+            ).encode("utf-8"),
+            "dbs/ditto.sqlite": store.db_path.read_bytes(),
+        },
+    )
+    report2 = doctor.run()
+    assert report2.ok is False
+    assert report2.latest_backup_valid is False
 
 
 @pytest.mark.integration
@@ -430,7 +568,6 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     provider = LakeV2DataProvider()
     data_root = tmp_path / "data_root"
     store = provider.state_control_store(data_root)
-    backup = provider.sqlite_backup_service(store, data_root)
     reader = provider.lake_partition_reader(data_root)
     cache = provider.lake_hot_cache(reader, store)
     writer = provider.lake_partition_writer(data_root, store)
@@ -440,6 +577,9 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     assert isinstance(bond, CnBondYieldProvider)
 
     app_provider = AppLakeV2Provider()
+    backup = app_provider.workstation_backup_service(
+        store, DataStoreSettings(data_root=data_root)
+    )
     lake_market = app_provider.lake_market_reader(lake_query, store)
     assert isinstance(lake_market, LakeMarketReader)
     doc = app_provider.data_lake_doctor(reader, store, backup)
@@ -447,7 +587,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
         store,
         writer,
         reader,
-        DataStoreSettings(data_root=data_root),
+        backup,
         bond,
         DataSourceSettings(),
         cast(Wave2EodSignalAutomation, object()),
@@ -542,8 +682,9 @@ def test_bootstrap_v2_partitions_financial_raw_by_f_ann_date_year(
     reader = LakePartitionReader(lake_root=lake_root)
     cache = LakeHotCache(reader=reader, control_store=store)
     lake_query = LakeQueryService(cache=cache, control_store=store)
-    backup = SQLiteBackupService(
-        db_path=store.db_path, backup_dir=tmp_path / "state" / "backups"
+    backup = WorkstationBackupService(
+        tmp_path,
+        policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     doctor = DataLakeDoctorV2(
         lake_reader=reader, control_store=store, backup_service=backup

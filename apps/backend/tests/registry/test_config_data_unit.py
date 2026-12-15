@@ -1,8 +1,10 @@
 """ConfigProvider Data 配置测试."""
 
+import multiprocessing
+import os
 import sys
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from dishka import make_container
@@ -110,13 +112,15 @@ class TestConfigProviderData:
         assert settings.http_base_url == "https://tushare-gateway.example"
 
     def test_runtime_secret_preload_populates_parent_memory(self, monkeypatch) -> None:
-        """The server parent resolves provider and SMTP secrets before worker fork."""
-        for env_var in (
+        """Parent resolves provider and SMTP secrets before worker spawn/fork."""
+        secret_vars = (
             "TUSHARE_TOKEN",
             "FRED_API_KEY",
             "FUYAO_API_KEY",
             "EMAIL_PASSWORD",
-        ):
+        )
+        for env_var in (*secret_vars, "DITTO_KEYRING_PRELOADED"):
+            monkeypatch.setenv(env_var, "")
             monkeypatch.delenv(env_var, raising=False)
         monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
         monkeypatch.setattr(
@@ -133,6 +137,111 @@ class TestConfigProviderData:
             ("fuyao", "api_key"): "fuyao-api_key-secret",
             ("notification", "email_password"): "notification-email_password-secret",
         }
+        assert os.environ["TUSHARE_TOKEN"] == "tushare-token-secret"
+        assert os.environ["FRED_API_KEY"] == "fred-api_key-secret"
+        assert os.environ["FUYAO_API_KEY"] == "fuyao-api_key-secret"
+        assert os.environ["EMAIL_PASSWORD"] == "notification-email_password-secret"
+
+    def test_preloaded_runtime_secrets_propagate_across_spawn_subprocess(
+        self, monkeypatch
+    ) -> None:
+        """Real spawn subprocess inherits preloaded secrets with 0 keyring calls."""
+        secret_vars = (
+            "TUSHARE_TOKEN",
+            "FRED_API_KEY",
+            "FUYAO_API_KEY",
+            "EMAIL_PASSWORD",
+        )
+        for env_var in (*secret_vars, "DITTO_KEYRING_PRELOADED"):
+            monkeypatch.setenv(env_var, "")
+            monkeypatch.delenv(env_var, raising=False)
+        monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
+        monkeypatch.setattr(
+            config_module,
+            "_read_keyring_secret",
+            lambda service, key: f"spawn-{service}-{key}",
+        )
+
+        config_module.preload_runtime_secrets()
+
+        ctx = multiprocessing.get_context("spawn")
+        queue: Any = ctx.Queue()
+        proc = ctx.Process(target=_spawn_child_resolve_secrets, args=(queue,))
+        proc.start()
+        proc.join(timeout=30.0)
+        assert proc.exitcode == 0
+
+        resolved, keyring_calls = queue.get(timeout=5.0)
+        assert keyring_calls == 0
+        assert resolved == {
+            "TUSHARE_TOKEN": "spawn-tushare-token",
+            "FRED_API_KEY": "spawn-fred-api_key",
+            "FUYAO_API_KEY": "spawn-fuyao-api_key",
+            "EMAIL_PASSWORD": "spawn-notification-email_password",
+        }
+
+    def test_preloaded_absent_secrets_skip_keyring_in_spawn_and_keep_fallback(
+        self, monkeypatch
+    ) -> None:
+        """Spawn children skip keyring for absent keys and preserve file fallback."""
+        secret_vars = (
+            "TUSHARE_TOKEN",
+            "FRED_API_KEY",
+            "FUYAO_API_KEY",
+            "EMAIL_PASSWORD",
+        )
+        for env_var in (*secret_vars, "DITTO_KEYRING_PRELOADED"):
+            monkeypatch.setenv(env_var, "")
+            monkeypatch.delenv(env_var, raising=False)
+        monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
+        monkeypatch.setattr(
+            config_module,
+            "_read_keyring_secret",
+            lambda service, key: (
+                "spawn-tushare-only" if (service, key) == ("tushare", "token") else None
+            ),
+        )
+
+        config_module.preload_runtime_secrets()
+
+        # Absent secrets must NEVER be populated as empty strings in os.environ.
+        assert os.environ.get("TUSHARE_TOKEN") == "spawn-tushare-only"
+        assert "FRED_API_KEY" not in os.environ
+        assert "FUYAO_API_KEY" not in os.environ
+        assert "EMAIL_PASSWORD" not in os.environ
+
+        ctx = multiprocessing.get_context("spawn")
+        queue: Any = ctx.Queue()
+        proc = ctx.Process(target=_spawn_child_resolve_secrets, args=(queue,))
+        proc.start()
+        proc.join(timeout=30.0)
+        assert proc.exitcode == 0
+
+        resolved, keyring_calls = queue.get(timeout=5.0)
+        assert keyring_calls == 0
+        assert resolved == {
+            "TUSHARE_TOKEN": "spawn-tushare-only",
+            "FRED_API_KEY": None,
+            "FUYAO_API_KEY": None,
+            "EMAIL_PASSWORD": None,
+        }
+
+        # Config-file fallback must still apply when Keychain returned None.
+        monkeypatch.setattr(
+            config_module,
+            "load_env_file",
+            lambda _loader, name: (
+                {"tushare_token": "file-tushare", "fred_api_key": "file-fred"}
+                if name == "data_source"
+                else {"email_password": "file-email-password"}
+            ),
+        )
+        provider = ConfigProvider()
+        ds_settings = provider.data_source_settings(cast(ConfigLoader, object()))
+        notif_settings = provider.notification_settings(cast(ConfigLoader, object()))
+        assert ds_settings.tushare_token == "spawn-tushare-only"
+        assert ds_settings.fred_api_key == "file-fred"
+        assert notif_settings.email_password == "file-email-password"
 
     def test_runtime_secret_preload_skips_keychain_when_env_vars_are_set(
         self, monkeypatch
@@ -142,6 +251,8 @@ class TestConfigProviderData:
         monkeypatch.setenv("FRED_API_KEY", "env-fred")
         monkeypatch.setenv("FUYAO_API_KEY", "env-fuyao")
         monkeypatch.setenv("EMAIL_PASSWORD", "env-email")
+        monkeypatch.setenv("DITTO_KEYRING_PRELOADED", "")
+        monkeypatch.delenv("DITTO_KEYRING_PRELOADED", raising=False)
         monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
 
         def fail_read(service: str, key: str) -> str | None:
@@ -301,3 +412,32 @@ class TestConfigProviderData:
 
         # 清理
         container.close()
+
+
+def _spawn_child_resolve_secrets(queue: Any) -> None:
+    """Subprocess entrypoint verifying spawn workers never touch keyring."""
+    import types
+
+    calls = 0
+
+    def _forbidden_get_password(_service: str, _key: str) -> str | None:
+        nonlocal calls
+        calls += 1
+        return None
+
+    class _FakeKeyringModule(types.ModuleType):
+        get_password = staticmethod(_forbidden_get_password)
+
+    sys.modules["keyring"] = _FakeKeyringModule("keyring")
+
+    from ditto_apps.registry.infra.config import resolve_runtime_secret
+
+    resolved = {
+        "TUSHARE_TOKEN": resolve_runtime_secret("TUSHARE_TOKEN", "tushare", "token"),
+        "FRED_API_KEY": resolve_runtime_secret("FRED_API_KEY", "fred", "api_key"),
+        "FUYAO_API_KEY": resolve_runtime_secret("FUYAO_API_KEY", "fuyao", "api_key"),
+        "EMAIL_PASSWORD": resolve_runtime_secret(
+            "EMAIL_PASSWORD", "notification", "email_password"
+        ),
+    }
+    queue.put((resolved, calls))

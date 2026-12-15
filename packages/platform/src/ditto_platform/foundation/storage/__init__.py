@@ -22,7 +22,9 @@ from ditto_platform.foundation.storage.types import (
     WriteStoreResult,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
+    acquire_server_runtime_lock,
     latest_workstation_backup_receipt,
+    server_runtime_lock_path,
 )
 
 __all__ = [
@@ -39,5 +41,7 @@ __all__ = [
     "WriteResult",
     "WriteStoreResult",
     "YearlyPartition",
+    "acquire_server_runtime_lock",
     "latest_workstation_backup_receipt",
+    "server_runtime_lock_path",
 ]

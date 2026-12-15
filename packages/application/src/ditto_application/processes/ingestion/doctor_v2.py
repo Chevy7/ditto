@@ -9,8 +9,10 @@ from typing import Literal
 
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import StateControlStore
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupService,
+)
 
 __all__ = [
     "DataLakeDoctorV2",
@@ -59,7 +61,7 @@ class DataLakeDoctorV2:
         *,
         lake_reader: LakePartitionReader,
         control_store: StateControlStore,
-        backup_service: SQLiteBackupService | None = None,
+        backup_service: WorkstationBackupService | None = None,
     ) -> None:
         self._reader = lake_reader
         self._store = control_store
@@ -97,19 +99,31 @@ class DataLakeDoctorV2:
             )
         )
 
-        # 3. Latest compressed SQLite backup verification
+        # 3. Latest workstation hot backup archive & receipt verification
         t0 = time.monotonic()
         latest_backup_valid: bool | None = None
         if self._backup is not None:
-            backups = self._backup.list_backups()
-            if backups:
-                latest_backup_valid = self._backup.verify_backup(backups[0])
+            receipt = self._backup.latest_receipt()
+            archives = self._backup.list_archives()
+            if receipt is not None and receipt.get("status") == "failed":
+                latest_backup_valid = False
+                err_msg = str(receipt.get("error") or "unknown error")
+                checks.append(
+                    DoctorCheckItem(
+                        name="sqlite_latest_backup",
+                        status="fail",
+                        detail=f"Latest workstation hot backup failed: {err_msg}",
+                        duration_ms=(time.monotonic() - t0) * 1000.0,
+                    )
+                )
+            elif archives:
+                latest_backup_valid = self._backup.verify_archive(archives[0])
                 checks.append(
                     DoctorCheckItem(
                         name="sqlite_latest_backup",
                         status="pass" if latest_backup_valid else "fail",
                         detail=(
-                            f"Verified {backups[0].name}: valid={latest_backup_valid}"
+                            f"Verified {archives[0].name}: valid={latest_backup_valid}"
                         ),
                         duration_ms=(time.monotonic() - t0) * 1000.0,
                     )
@@ -119,7 +133,7 @@ class DataLakeDoctorV2:
                     DoctorCheckItem(
                         name="sqlite_latest_backup",
                         status="warn",
-                        detail="No SQLite hot backups recorded yet",
+                        detail="No workstation hot backups recorded yet",
                         duration_ms=(time.monotonic() - t0) * 1000.0,
                     )
                 )

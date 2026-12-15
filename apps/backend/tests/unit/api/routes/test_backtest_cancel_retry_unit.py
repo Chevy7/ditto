@@ -760,3 +760,69 @@ class TestGetReplayEvidenceSummary:
 
         assert exc_info.value.status_code == 404
         assert "evidence" in exc_info.value.message.lower()
+
+
+class TestRetryResumeSubmissionRollback:
+    """retry_run 与 resume_run 提交子进程失败时必须回写 failed 防止滞留 pending."""
+
+    async def test_retry_run_marks_submission_failed_when_submit_raises(
+        self,
+        mock_query_facade: MagicMock,
+        mock_retry_handler: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        mock_retry_handler.handle.return_value = "child-retry-1"
+        mock_query_facade.get_run.return_value = RunSummary(
+            run_id="child-retry-1",
+            strategy_id="strat-1",
+            strategy_version="1",
+            mode="backtest",
+            status="pending",
+            started_at="",
+            completed_at="",
+            error_message="",
+            parent_run_id="parent-1",
+        )
+        monkeypatch.setattr(
+            "ditto_apps.api.routes.backtest_run_routes.submit_backtest_flow",
+            lambda _run_id: (_ for _ in ()).throw(RuntimeError("pool broken")),
+        )
+
+        with pytest.raises(RuntimeError, match="pool broken"):
+            await _call_retry("parent-1", mock_query_facade, mock_retry_handler)
+
+        mock_retry_handler.mark_submission_failed.assert_called_once()
+        call_args = mock_retry_handler.mark_submission_failed.call_args.args
+        assert call_args[0] == "child-retry-1"
+        assert "pool broken" in call_args[1]
+
+    async def test_resume_run_marks_submission_failed_when_submit_raises(
+        self,
+        mock_query_facade: MagicMock,
+        mock_resume_handler: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        mock_resume_handler.handle.return_value = "child-resume-1"
+        mock_query_facade.get_run.return_value = RunSummary(
+            run_id="child-resume-1",
+            strategy_id="strat-1",
+            strategy_version="1",
+            mode="backtest",
+            status="pending",
+            started_at="",
+            completed_at="",
+            error_message="",
+            parent_run_id="parent-1",
+        )
+        monkeypatch.setattr(
+            "ditto_apps.api.routes.backtest_run_routes.submit_backtest_flow",
+            lambda _run_id: (_ for _ in ()).throw(RuntimeError("pool exhausted")),
+        )
+
+        with pytest.raises(RuntimeError, match="pool exhausted"):
+            await _call_resume("parent-1", mock_query_facade, mock_resume_handler)
+
+        mock_resume_handler.mark_submission_failed.assert_called_once()
+        call_args = mock_resume_handler.mark_submission_failed.call_args.args
+        assert call_args[0] == "child-resume-1"
+        assert "pool exhausted" in call_args[1]

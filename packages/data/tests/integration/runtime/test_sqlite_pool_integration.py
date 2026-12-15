@@ -321,3 +321,108 @@ def test_runtime_provider_closes_all_worker_thread_connections(tmp_path: Path) -
 
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         worker_conns[0].execute("SELECT 1")
+
+
+def test_runtime_provider_upgrades_legacy_v0_metadata_db_with_old_strategy_tables(
+    tmp_path: Path,
+) -> None:
+    """Legacy v0 metadata.sqlite missing strategy tables columns upgrades cleanly."""
+    from contextlib import closing
+
+    from ditto_data.config.data_store import DataStoreSettings
+    from ditto_data.di.runtime import RuntimeProvider
+
+    db_path = tmp_path / "metadata" / "metadata.sqlite"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute(
+            """
+            CREATE TABLE strategy_run (
+                run_id            TEXT PRIMARY KEY,
+                strategy_id       TEXT NOT NULL,
+                strategy_version  TEXT NOT NULL DEFAULT '',
+                mode              TEXT NOT NULL DEFAULT 'backtest',
+                status            TEXT NOT NULL DEFAULT 'pending',
+                started_at        TEXT NOT NULL DEFAULT '',
+                completed_at      TEXT NOT NULL DEFAULT '',
+                error_message     TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE strategy_run_checkpoint (
+                run_id               TEXT PRIMARY KEY,
+                strategy_id          TEXT NOT NULL,
+                strategy_version     TEXT NOT NULL DEFAULT '',
+                mode                 TEXT NOT NULL DEFAULT 'backtest',
+                completed_trade_date TEXT NOT NULL,
+                resume_from          TEXT,
+                completed_days       INTEGER NOT NULL DEFAULT 0,
+                total_days           INTEGER NOT NULL DEFAULT 0,
+                nav                  REAL NOT NULL DEFAULT 0.0,
+                order_count          INTEGER NOT NULL DEFAULT 0,
+                fill_count           INTEGER NOT NULL DEFAULT 0,
+                updated_at           TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO strategy_run (run_id, strategy_id, status) "
+            "VALUES ('run-legacy-1', 'strat-1', 'completed')"
+        )
+        conn.execute(
+            "INSERT INTO strategy_run_checkpoint "
+            "(run_id, strategy_id, completed_trade_date, nav) "
+            "VALUES ('run-legacy-1', 'strat-1', '2026-06-05', 1.15)"
+        )
+        conn.commit()
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+
+    settings = DataStoreSettings(data_root=tmp_path)
+    provider = RuntimeProvider()
+    gen = provider.sqlite_pool(settings)
+    pool = next(gen)
+    try:
+        conn = pool.get_connection()
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+
+        run_cols = {
+            str(row[1]) for row in conn.execute("PRAGMA table_info(strategy_run)")
+        }
+        assert {
+            "parent_run_id",
+            "progress_pct",
+            "current_step",
+            "completed_days",
+            "total_days",
+            "config_json",
+        } <= run_cols
+
+        cp_cols = {
+            str(row[1])
+            for row in conn.execute("PRAGMA table_info(strategy_run_checkpoint)")
+        }
+        assert {
+            "account_state_json",
+            "account_state_hash",
+            "settlement_state_json",
+            "settlement_state_hash",
+            "runtime_state_json",
+            "runtime_state_hash",
+        } <= cp_cols
+
+        # Existing legacy rows preserved with default values for new columns.
+        row = conn.execute(
+            "SELECT strategy_id, parent_run_id, progress_pct, config_json "
+            "FROM strategy_run WHERE run_id = 'run-legacy-1'"
+        ).fetchone()
+        assert tuple(row) == ("strat-1", "", 0.0, "")
+        cp_row = conn.execute(
+            "SELECT nav, account_state_hash, runtime_state_json "
+            "FROM strategy_run_checkpoint WHERE run_id = 'run-legacy-1'"
+        ).fetchone()
+        assert tuple(cp_row) == (1.15, "", "")
+    finally:
+        with pytest.raises(StopIteration):
+            next(gen)

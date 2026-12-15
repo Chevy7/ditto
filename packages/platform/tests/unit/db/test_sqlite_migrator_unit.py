@@ -307,3 +307,59 @@ def test_sqlite_migrator_validation_escaping_tx_and_integrity_guards(
         monkeypatch.setattr(sm_mod, "_verify_quick_check", lambda _c: False)
         with pytest.raises(SQLiteMigrationError, match="quick_check failed"):
             run_sqlite_migrations(conn, (v1,))
+
+
+@pytest.mark.unit
+def test_migration_disable_foreign_keys_rebuilds_table_and_checks_fk_before_commit(
+    tmp_path: Path,
+) -> None:
+    """Explicit disable_foreign_keys=True rebuilds tables and checks FK integrity."""
+    from contextlib import closing
+
+    db_path = tmp_path / "fk_rebuild.sqlite"
+    v1 = SQLiteMigration(
+        version=1,
+        name="fk_v1",
+        sql=(
+            "CREATE TABLE parent (id INTEGER PRIMARY KEY, label TEXT NOT NULL);"
+            "CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL "
+            "REFERENCES parent(id));"
+            "INSERT INTO parent VALUES (1, 'p1');"
+            "INSERT INTO child VALUES (10, 1);"
+        ),
+    )
+    v2_ok = SQLiteMigration(
+        version=2,
+        name="rebuild_parent_v2",
+        disable_foreign_keys=True,
+        sql=(
+            "CREATE TABLE parent_new (id INTEGER PRIMARY KEY, label TEXT NOT NULL, "
+            "extra TEXT NOT NULL DEFAULT 'v2');"
+            "INSERT INTO parent_new (id, label) SELECT id, label FROM parent;"
+            "DROP TABLE parent;"
+            "ALTER TABLE parent_new RENAME TO parent;"
+        ),
+    )
+    with closing(sqlite3.connect(db_path)) as conn:
+        res = run_sqlite_migrations(conn, (v1, v2_ok))
+        assert res.current_version == 2
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert conn.execute("SELECT id, label, extra FROM parent").fetchall() == [
+            (1, "p1", "v2")
+        ]
+
+    # A disable_foreign_keys migration that leaves a dangling FK MUST roll back!
+    bad_db = tmp_path / "fk_broken.sqlite"
+    v2_bad = SQLiteMigration(
+        version=2,
+        name="orphan_child_v2",
+        disable_foreign_keys=True,
+        sql="DELETE FROM parent WHERE id = 1;",
+    )
+    with closing(sqlite3.connect(bad_db)) as conn:
+        run_sqlite_migrations(conn, (v1,))
+        with pytest.raises(SQLiteMigrationError, match="foreign_key_check"):
+            run_sqlite_migrations(conn, (v1, v2_bad))
+        assert read_sqlite_user_version(conn) == 1
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM parent").fetchone()[0] == 1

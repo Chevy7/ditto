@@ -90,46 +90,65 @@ class SQLiteRiskPersistence:
             return nullcontext(self._connection_source.get_connection())
         return closing(self._connection_source())
 
+    def _append_idempotent_row(
+        self,
+        *,
+        select_sql: str,
+        insert_sql: str,
+        record_id: str,
+        values: tuple[object, ...],
+        identity_conflict_message: str,
+        fallback_conflict_message: str | None = None,
+    ) -> bool:
+        """Append one row or recognize an exact idempotent replay under races."""
+        with self._borrow_connection() as connection:
+            existing = connection.execute(select_sql, (record_id,)).fetchone()
+            if existing is not None:
+                if tuple(existing) == values:
+                    return False
+                raise RiskPersistenceConflict(identity_conflict_message)
+            try:
+                with connection:
+                    connection.execute(insert_sql, (record_id, *values))
+            except sqlite3.IntegrityError as exc:
+                raced = connection.execute(select_sql, (record_id,)).fetchone()
+                if raced is not None:
+                    if tuple(raced) == values:
+                        return False
+                    raise RiskPersistenceConflict(identity_conflict_message) from exc
+                raise RiskPersistenceConflict(
+                    fallback_conflict_message or identity_conflict_message
+                ) from exc
+        return True
+
     def append_event(self, record: RiskEventRecord) -> bool:
         """Append one event or recognize an exact idempotent replay."""
-        payload = _json(record.payload)
-        with self._borrow_connection() as connection:
-            existing = connection.execute(
-                """
+        return self._append_idempotent_row(
+            select_sql="""
                 SELECT account_id, sleeve_id, event_sequence, event_type,
                        payload_json, occurred_at
                 FROM risk_events WHERE event_id = ?
                 """,
-                (record.event_id,),
-            ).fetchone()
-            values = (
+            insert_sql="""
+                INSERT INTO risk_events(
+                    event_id, account_id, sleeve_id, event_sequence,
+                    event_type, payload_json, occurred_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+            record_id=record.event_id,
+            values=(
                 record.account_id,
                 record.sleeve_id,
                 record.event_sequence,
                 record.event_type,
-                payload,
+                _json(record.payload),
                 record.occurred_at,
-            )
-            if existing is not None:
-                if tuple(existing) == values:
-                    return False
-                raise RiskPersistenceConflict(
-                    f"risk event identity conflict: {record.event_id}"
-                )
-            try:
-                with connection:
-                    connection.execute(
-                        """
-                        INSERT INTO risk_events(
-                            event_id, account_id, sleeve_id, event_sequence,
-                            event_type, payload_json, occurred_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (record.event_id, *values),
-                    )
-            except sqlite3.IntegrityError as exc:
-                raise RiskPersistenceConflict("risk event sequence conflict") from exc
-        return True
+            ),
+            identity_conflict_message=(
+                f"risk event identity conflict: {record.event_id}"
+            ),
+            fallback_conflict_message="risk event sequence conflict",
+        )
 
     def compare_and_swap_snapshot(
         self,
@@ -231,41 +250,31 @@ class SQLiteRiskPersistence:
 
     def append_daily_report(self, record: DailyRiskProjectionRecord) -> bool:
         """Append a V3 projection or recognize an exact report replay."""
-        payload = _json(asdict(record.projection))
-        values = (
-            record.strategy_id,
-            record.account_id,
-            record.sleeve_id,
-            record.trade_date,
-            payload,
-            record.created_at,
-        )
-        with self._borrow_connection() as connection:
-            existing = connection.execute(
-                """
+        return self._append_idempotent_row(
+            select_sql="""
                 SELECT strategy_id, account_id, sleeve_id, trade_date,
                        projection_json, created_at
                 FROM daily_risk_reports WHERE report_id = ?
                 """,
-                (record.report_id,),
-            ).fetchone()
-            if existing is not None:
-                if tuple(existing) == values:
-                    return False
-                raise RiskPersistenceConflict(
-                    f"daily risk report identity conflict: {record.report_id}"
-                )
-            with connection:
-                connection.execute(
-                    """
-                    INSERT INTO daily_risk_reports(
-                        report_id, strategy_id, account_id, sleeve_id,
-                        trade_date, projection_json, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (record.report_id, *values),
-                )
-        return True
+            insert_sql="""
+                INSERT INTO daily_risk_reports(
+                    report_id, strategy_id, account_id, sleeve_id,
+                    trade_date, projection_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+            record_id=record.report_id,
+            values=(
+                record.strategy_id,
+                record.account_id,
+                record.sleeve_id,
+                record.trade_date,
+                _json(asdict(record.projection)),
+                record.created_at,
+            ),
+            identity_conflict_message=(
+                f"daily risk report identity conflict: {record.report_id}"
+            ),
+        )
 
     def get_latest(
         self,
