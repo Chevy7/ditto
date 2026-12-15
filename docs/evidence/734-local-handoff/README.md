@@ -4,6 +4,18 @@
 
 用户要求全部切换为本地记录，等待 GitHub 恢复。当前规则见[任务记录约定](../../agents/issue-tracker.md)；本目录继续承接本地票，历史远端编号保留作关联。本次切换仅涉及任务记录，不新增 commit/push/merge 或真实数据操作授权；下方旧交付 playbook 按其历史上下文阅读，执行权限仍以当前 AGENTS 为准。
 
+### 2026-12-15 交付可靠性收口、退役全局 Merge Freeze 与真 A+ 封板主线（当前最高优先级）
+
+2026-12-15 综合两组独立背靠背全面复评（四维全景复审 + 独立实测复评）与维护者拍板 [ADR 0023](../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md)：**保留现有技术架构、暂停大规模工具链重构**，集中通过四批精准收尾彻底闭合实际交付风险（修账本恢复覆盖回滚/备份脑裂/macOS `spawn` 丢密钥/Docker `/tmp` 256M 雷、开启 GitHub 服务端 `ditto-main` Ruleset、退役并发不安全的 `DEEP_LAYER_MERGE_FREEZE` 改 PR 并行等适用 `Deep CI`、废除 15K 硬行号卡线回补 `policy.py` 与统一 JUnit 证据、专属端口避让与本机真机升级演练、拉齐 `uv.lock` 三平台分裂、SLSA 一次构建同 digest `v0.1.0` 发布与零泄题真实模型盲测 Eval）：
+
+| 本地记录 | 阶段与依赖 | 标签与当前状态 |
+| --- | --- | --- |
+| [local-187 · 交付可靠性收口、退役全局 Merge Freeze 与真 A+ 封板总纲规格](local-tickets/local-187.md) | 总纲 Spec（父票，对应 ADR 0023） | `ready-for-agent` · 规格与 4 条测试接缝已定稿，按 4 批精准收尾 |
+| [local-188 · 收尾 1（P0）账本恢复防覆盖回滚、单一备份真相源、macOS `spawn` 密钥透传与运行时补洞](local-tickets/local-188.md) | 收尾 1 · Blocked by 无 | `ready-for-agent` · **当前 Frontier**，可直接开分支实施 |
+| [local-189 · 收尾 2（P0）GitHub 服务端 Ruleset、退役 Merge Freeze、Code Scanning 清零与 CI/Harness 补洞](local-tickets/local-189.md) | 收尾 2 · Blocked by local-188 | `ready-for-agent` · 等待收尾 1 合入 |
+| [local-190 · 收尾 3（P0）专属端口避让、跨平台 `uv.lock` 统一瘦身与本机真机平稳升级演练](local-tickets/local-190.md) | 收尾 3 · Blocked by local-189 | `ready-for-agent` · 等待收尾 2 合入 |
+| [local-191 · 收尾 4（P1）SLSA 一次构建同 Digest 双架构 `v0.1.0` 发布与零泄题真实模型盲测 Eval](local-tickets/local-191.md) | 收尾 4 · Blocked by local-190 | `ready-for-agent` · 等待收尾 3 合入（正式分发前收官） |
+
 ### 2026-12-14 A+ 个人量化工程底座封板主线（单包原生 `tach` · 单运行时 `pnpm 10` · 嵌入式调度 · 双端同构交付）
 
 2026-12-14 经全仓四维评审（CI/CD · DevOps · AI Agent Harness · 全栈选型）与 `/grill-me` 全部 10 项裁决（A1–A10）及 4 条测试接缝确认，维护者拍板 [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md)：一次性按零返工拓扑完成 5 批工程封板（卸载 Prefect 换嵌入式 APScheduler 3.11 + `--workers 1`、12 子包收口单包直用原生 `tach` 压 `tooling/ ≤15K`、退 Bun 收敛 `Node 24 + pnpm 10` 生产 0 JS 运行时、下线独立 Grafana/OTLP、补齐分级核心热备（默认仅 `trading.sqlite` + 可选 `ditto.sqlite` + 空间熔断）与 `PRAGMA user_version` 迁移、单镜像 `amd64+arm64` 推 GHCR 首打 `v0.1.0`、CI 分层降本与 AI Agent 轨迹 Eval 封板）：
