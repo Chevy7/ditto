@@ -7,7 +7,9 @@ Ditto FastAPI 主应用.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
+import threading
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -142,6 +144,26 @@ def _start_embedded_scheduler(
     return scheduler
 
 
+async def _stop_runtime_services(
+    app: FastAPI,
+    *,
+    recovery_stop: threading.Event,
+    recovery_task: asyncio.Task[list[str]] | None,
+) -> None:
+    """Stop recovery, embedded scheduler, and bounded subprocess pool cleanly."""
+    app.state.runtime_initialized = False
+    recovery_stop.set()
+    if recovery_task is not None:
+        with contextlib.suppress(BaseException):
+            await asyncio.wait_for(recovery_task, timeout=2.0)
+    active_scheduler = getattr(app.state, "wave_scheduler", None)
+    if isinstance(active_scheduler, EmbeddedWaveScheduler):
+        active_scheduler.shutdown(wait=False)
+    app.state.wave_scheduler = None
+    app.state.runtime_handles = None
+    shutdown_subprocess_executor(wait=False)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """
@@ -161,6 +183,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     container = app.state.dishka_container
     typed_container = cast(AsyncContainerProtocol, container)
 
+    recovery_stop = threading.Event()
+    recovery_task: asyncio.Task[list[str]] | None = None
     try:
         # 生命周期型 provider 不会被 Dishka 隐式实例化；HTTP 服务必须显式
         # 启动它，确保首个请求前 tracing/metrics/kernel bridge 已就绪。
@@ -211,7 +235,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             is_testing=app.state.settings.is_testing,
         )
 
-        asyncio.get_running_loop().run_in_executor(None, recover_workbench_backtests)
+        recovery_task = asyncio.create_task(
+            asyncio.to_thread(
+                recover_workbench_backtests,
+                stop_event=recovery_stop,
+            ),
+            name="ditto-workbench-backtest-recovery",
+        )
         app.state.runtime_initialized = True
 
         yield
@@ -225,13 +255,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         )
         raise
     finally:
-        app.state.runtime_initialized = False
-        active_scheduler = getattr(app.state, "wave_scheduler", None)
-        if isinstance(active_scheduler, EmbeddedWaveScheduler):
-            active_scheduler.shutdown(wait=False)
-        app.state.wave_scheduler = None
-        app.state.runtime_handles = None
-        shutdown_subprocess_executor(wait=False)
+        await _stop_runtime_services(
+            app,
+            recovery_stop=recovery_stop,
+            recovery_task=recovery_task,
+        )
         # 关闭容器（自动清理所有资源）
         logger.info("Shutting down Ditto API server", event="server_shutdown")
         await typed_container.close()

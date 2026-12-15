@@ -23,11 +23,16 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import httpx
+import polars as pl
 import pytest
 from ditto_application.data_lake_waves import WaveName
 from ditto_application.processes.ingestion.wave_catchup import (
     SHANGHAI_TZ,
     WaveCatchupProbe,
+)
+from ditto_application.processes.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveTaskPayload,
 )
 from ditto_apps.cli.main import app as cli_app
 from ditto_apps.config.runtime import RuntimePaths
@@ -38,7 +43,11 @@ from ditto_apps.jobs.scheduler import (
 )
 from ditto_apps.jobs.subprocess_executor import BoundedSubprocessExecutor
 from ditto_apps.main import app as fastapi_app
+from ditto_apps.main import lifespan as fastapi_lifespan
+from ditto_apps.registry.container import make_async_app_container
 from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.state.control_store import StateControlStore
 from ditto_execution.di import initialize_execution_storage
 from ditto_platform.foundation import (
@@ -46,6 +55,7 @@ from ditto_platform.foundation import (
     SQLiteMigrationError,
     SQLitePool,
     read_sqlite_user_version,
+    reset_for_testing,
     run_sqlite_migrations,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
@@ -611,3 +621,237 @@ def test_seam2_part3_tiered_backup_cli_guardrails_and_locked_restore(
         "metadata",
     ]
     _assert_restored_state_matches(state_root)
+
+
+@pytest.mark.integration
+def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
+    tmp_path: Path,
+) -> None:
+    """Verify real wave identity, backup failure gating, and legacy trading v1."""
+    # 1. Legacy user_version=0 trading.sqlite lacking execution_audit link columns
+    legacy_trading = tmp_path / "legacy_trading.sqlite"
+    with sqlite3.connect(legacy_trading) as conn:
+        conn.execute(
+            """
+            CREATE TABLE execution_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT NOT NULL,
+                trade_date TEXT NOT NULL,
+                record_type TEXT NOT NULL,
+                instrument_id INTEGER,
+                instrument_scope TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO execution_audit (
+                run_id, trade_date, record_type,
+                instrument_id, instrument_scope, payload
+            )
+            VALUES ('run-legacy', '2026-06-12', 'risk_scan', 1, 'instrument', '{}')
+            """
+        )
+        conn.commit()
+        assert read_sqlite_user_version(conn) == 0
+
+    legacy_pool = SQLitePool(str(legacy_trading))
+    try:
+        initialize_execution_storage(legacy_pool)
+        assert legacy_pool.user_version() == 1
+        cols = {
+            str(row[1])
+            for row in legacy_pool.get_connection().execute(
+                "PRAGMA table_info(execution_audit)"
+            )
+        }
+        assert {"correlation_id", "order_id", "fill_id"}.issubset(cols)
+    finally:
+        legacy_pool.close_all()
+
+    # 2. Real DataLakeWaveScheduler + LakePartitionWriter for wave3:
+    #    records wave="wave3" and fails completeness when backup fails.
+    ws_root = tmp_path / "wave_ws"
+    lake_root = ws_root / "lake"
+    (ws_root / "trading").mkdir(parents=True, exist_ok=True)
+    store = StateControlStore(ws_root / "state" / "ditto.sqlite")
+    trading_pool = SQLitePool(str(ws_root / "trading" / "trading.sqlite"))
+    initialize_execution_storage(trading_pool)
+    trading_pool.close_all()
+
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    target = date(2026, 6, 12)
+
+    def _etf_handler(day: date) -> WaveTaskPayload:
+        frame = pl.DataFrame(
+            {
+                "instrument_id": [510300],
+                "trade_date": [day],
+                "ts_code": ["510300.SH"],
+                "etf_category": ["broad"],
+                "open": [4.0],
+                "high": [4.1],
+                "low": [3.95],
+                "close": [4.05],
+                "pre_close": [4.0],
+                "volume": [1_000_000.0],
+                "amount": [4_050_000.0],
+                "fund_adj": [1.0],
+                "adj_status": ["normal"],
+                "unit_nav": [4.04],
+                "accum_nav": [4.04],
+                "nav_as_of_date": [day],
+                "nav_available_date": [day],
+                "nav_premium_rate": [0.0025],
+                "lagged_premium_rate": [0.001],
+                "fund_share": [1_000_000_000.0],
+                "share_as_of_date": [day],
+                "share_change_1d": [0.0],
+                "est_net_flow_cny": [0.0],
+                "settlement_cycle": [1],
+                "limit_pct": [0.1],
+                "source": ["tushare"],
+            }
+        )
+        return WaveTaskPayload(
+            frame=frame,
+            partition_key=str(day.year),
+            source="tushare",
+        )
+
+    backup_svc = WorkstationBackupService(
+        ws_root,
+        disk_usage_fn=lambda _: _FakeDiskUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    failing_scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        backup_service=lambda: (_ for _ in ()).throw(RuntimeError("disk offline")),
+        task_handlers={"etf_daily": _etf_handler},
+    )
+    probe = WaveCatchupProbe(store, state_root=ws_root)
+
+    fail_report = failing_scheduler.run_wave("wave3", target_date=target)
+    assert fail_report.failed_datasets == ()
+    assert fail_report.backup_status == "failed"
+    runs_w3 = store.list_ingestion_runs(wave="wave3", limit=10)
+    assert any(
+        r.dataset_key == "etf_daily" and r.wave == "wave3" and r.status == "success"
+        for r in runs_w3
+    )
+    # Without a successful backup receipt for target_date, wave3 MUST NOT be complete!
+    assert probe.is_wave_complete("wave3", target, persisted_completed=False) is False
+
+    # Now run wave3 with real WorkstationBackupService -> wave3 completes cleanly!
+    ok_scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        backup_service=lambda: backup_svc.backup(profile="core"),
+        task_handlers={"etf_daily": _etf_handler},
+    )
+    ok_report = ok_scheduler.run_wave("wave3", target_date=target)
+    assert ok_report.failed_datasets == ()
+    assert ok_report.backup_status in {"completed", "skipped_unchanged"}
+    assert probe.is_wave_complete("wave3", target, persisted_completed=False) is True
+
+
+async def _assert_live_lifespan_readyz_v1() -> None:
+    """Boot real FastAPI lifespan and assert all 3 SQLite DBs + scheduler are ready."""
+    fastapi_app.state.dishka_container = make_async_app_container()
+    async with fastapi_lifespan(fastapi_app):
+        transport = httpx.ASGITransport(app=fastapi_app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://127.0.0.1:8000"
+        ) as client:
+            ready = await client.get("/readyz")
+            assert ready.status_code == 200
+            body = ready.json()
+            assert body["status"] == "ready"
+            checks = body["checks"]
+            for key in ("metadata_db", "trading_db", "state_db"):
+                assert checks[key]["ok"] is True
+                assert checks[key]["detail"] == "ok (v1)"
+            assert checks["scheduler"]["ok"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_seam2_real_lifespan_boot_all_three_dbs_and_post_restore_boot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Boot real FastAPI lifespan, verify 3 DBs v1 + R4 risk, backup & re-boot."""
+    state_root = tmp_path / "live_state"
+    ext_dest = tmp_path / "ext_backup"
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
+    monkeypatch.setenv("DITTO_ENV", "testing")
+    monkeypatch.setenv("DITTO_SCHEDULER_AUTO_CATCHUP", "0")
+
+    prior_container = getattr(fastapi_app.state, "dishka_container", None)
+    reset_for_testing()
+    try:
+        # 1. Boot real lifespan against empty state_root
+        await _assert_live_lifespan_readyz_v1()
+
+        # Verify R4 risk tables are enrolled in metadata.sqlite v1 baseline!
+        meta_conn = sqlite3.connect(state_root / "metadata" / "metadata.sqlite")
+        try:
+            assert read_sqlite_user_version(meta_conn) == 1
+            tables = {
+                str(row[0])
+                for row in meta_conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            assert {
+                "risk_events",
+                "risk_state_snapshots",
+                "daily_risk_reports",
+            }.issubset(tables)
+        finally:
+            meta_conn.close()
+
+        # 2. Full backup -> wipe state_root -> CLI restore -> re-boot real lifespan!
+        runner = CliRunner()
+        res_bak = runner.invoke(
+            cli_app,
+            [
+                "ops",
+                "backup-workstation",
+                "--state-root",
+                str(state_root),
+                "--profile",
+                "full",
+                "--dest",
+                str(ext_dest),
+            ],
+        )
+        assert res_bak.exit_code == 0, res_bak.output
+        archive_path = Path(json.loads(res_bak.output)["archive_path"])
+
+        shutil.rmtree(state_root)
+        assert not state_root.exists()
+
+        res_res = runner.invoke(
+            cli_app,
+            [
+                "ops",
+                "restore-workstation",
+                "--archive",
+                str(archive_path),
+                "--state-root",
+                str(state_root),
+            ],
+        )
+        assert res_res.exit_code == 0, res_res.output
+
+        reset_for_testing()
+        await _assert_live_lifespan_readyz_v1()
+    finally:
+        fastapi_app.state.dishka_container = prior_container
+        reset_for_testing()

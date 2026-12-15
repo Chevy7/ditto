@@ -420,6 +420,7 @@ class DataLakeWaveScheduler:
                         run_id=uuid.uuid4().hex,
                         target_date=target_date,
                         duration_ms=(time.monotonic() - started) * 1000.0,
+                        wave=effective_wave,
                     ),
                 )
                 outcome = WaveTaskOutcome(

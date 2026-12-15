@@ -6,11 +6,13 @@ import os
 import shutil
 import sqlite3
 import tarfile
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import pytest
+from ditto_platform.foundation.storage import workstation_backup as wb_mod
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupError,
     WorkstationBackupPolicy,
@@ -155,7 +157,7 @@ def test_full_profile_exports_all_three_dbs_attachments_artifacts_and_restores_s
     try:
         writer.execute("BEGIN IMMEDIATE")
         with pytest.raises(
-            WorkstationRestoreLockError, match="active SQLite write lock"
+            WorkstationRestoreLockError, match="active SQLite connection or lock"
         ):
             svc.restore(receipt.archive_path)
         writer.execute("ROLLBACK")
@@ -279,3 +281,178 @@ def test_free_space_circuit_breaker_fails_closed_and_triggers_alert(
     assert len(alerts) == 1
     # Ensure os import is exercised cleanly for env cleanliness.
     assert os.fspath(tmp_path)
+
+
+def test_restore_blocks_idle_wal_connection_and_rolls_back_multi_db_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dbs = _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    full_receipt = svc.backup(profile="full")
+    assert full_receipt.archive_path is not None
+
+    # 1. Idle WAL connection (zero active queries) MUST fail-closed on restore.
+    idle_wal = sqlite3.connect(dbs["trading"], timeout=5.0)
+    try:
+        idle_wal.execute("PRAGMA journal_mode = WAL")
+        idle_wal.execute("SELECT COUNT(*) FROM ledger").fetchone()
+        with pytest.raises(
+            WorkstationRestoreLockError, match="active SQLite connection or lock"
+        ):
+            svc.restore(full_receipt.archive_path)
+    finally:
+        idle_wal.close()
+
+    # 2. Mutate live DBs; fail on DB #2 during restore -> DB #1 rolls back.
+    for name, db_path in dbs.items():
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute("UPDATE ledger SET val = 777 WHERE tag = ?", (name,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    orig_replace = WorkstationBackupService._atomic_replace_sqlite
+    calls = 0
+
+    def _fail_second(
+        self: WorkstationBackupService,
+        *,
+        staged_path: Path,
+        target_path: Path,
+        expected_logical_sha256: str,
+    ) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise WorkstationBackupError("simulated second DB restore failure")
+        orig_replace(
+            self,
+            staged_path=staged_path,
+            target_path=target_path,
+            expected_logical_sha256=expected_logical_sha256,
+        )
+
+    monkeypatch.setattr(
+        WorkstationBackupService, "_atomic_replace_sqlite", _fail_second
+    )
+    with pytest.raises(WorkstationBackupError, match="simulated second DB"):
+        svc.restore(full_receipt.archive_path)
+
+    # First DB ("trading") MUST have been rolled back to 777, not left at 100.
+    with sqlite3.connect(dbs["trading"]) as conn:
+        assert conn.execute("SELECT val FROM ledger").fetchone() == (777,)
+
+
+def test_backup_full_stages_extra_files_preflight_enospc_alert_and_skip_integrity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state_root = tmp_path / "work#1"
+    _seed_workstation(state_root)
+    att_file = state_root / "state" / "attachments" / "acc-1" / "note.txt"
+    svc = WorkstationBackupService(
+        state_root,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+
+    # 1. Mutate live attachment AFTER staging and BEFORE tar creation -> archive intact!
+    orig_write_tar = wb_mod._write_tar_gz_archive
+
+    def _mutate_before_tar(**kwargs: Any) -> tuple[Path, Path, str]:
+        att_file.write_text("mutated after staging\n", encoding="utf-8")
+        return orig_write_tar(**kwargs)
+
+    monkeypatch.setattr(wb_mod, "_write_tar_gz_archive", _mutate_before_tar)
+    full_receipt = svc.backup(profile="full", include_artifacts=True)
+    monkeypatch.setattr(wb_mod, "_write_tar_gz_archive", orig_write_tar)
+    assert full_receipt.archive_path is not None
+
+    # Restore succeeds without checksum mismatch using staged pre-mutation bytes.
+    restored = svc.restore(full_receipt.archive_path)
+    assert restored.status == "completed"
+    assert att_file.read_text(encoding="utf-8") == "broker receipt #1\n"
+
+    # 2. Missing requested DB on --dbs restore fails closed.
+    core_receipt = svc.backup(profile="core")
+    assert core_receipt.archive_path is not None
+    with pytest.raises(WorkstationBackupError, match="not found in archive: ditto"):
+        svc.restore(core_receipt.archive_path, dbs=["trading", "ditto"])
+
+    # 3. Deleting the .sha256 sidecar disables skip_unchanged and rebuilds.
+    Path(f"{core_receipt.archive_path}.sha256").unlink()
+    rebuilt = svc.backup(profile="core")
+    assert rebuilt.status == "completed"
+    assert rebuilt.skipped_unchanged is False
+    assert rebuilt.archive_path is not None
+    assert Path(f"{rebuilt.archive_path}.sha256").is_file()
+
+    # 4. Combined core + full archives both obey max_dir_bytes total directory cap.
+    capped = svc.backup(profile="core", force=True, max_dir_bytes=1)
+    all_remaining = list(
+        (state_root / "backups" / "workstation").glob("ditto-*.tar.gz")
+    )
+    assert capped.retained_archives == 2
+    assert len(all_remaining) == 2
+
+    # 5. Pre-flight breaker runs before staging and alerts even on ENOSPC.
+    snapshot_called = False
+
+    def _boom_snapshot(*_args: object, **_kwargs: object) -> object:
+        nonlocal snapshot_called
+        snapshot_called = True
+        raise AssertionError("pre-flight breaker must abort before staging snapshots")
+
+    alerts: list[tuple[str, str]] = []
+    svc_enospc = WorkstationBackupService(
+        state_root,
+        disk_usage_fn=lambda _: _FakeUsage(10**9, 10**9, 0),
+        on_failure_alert=lambda summary, detail: alerts.append((summary, detail)),
+    )
+    monkeypatch.setattr(svc_enospc, "_snapshot_one_db", _boom_snapshot)
+    monkeypatch.setattr(
+        svc_enospc,
+        "_write_latest_receipt",
+        lambda *_a, **_kw: (_ for _ in ()).throw(OSError("No space left on device")),
+    )
+    with pytest.raises(WorkstationBackupSpaceError):
+        svc_enospc.backup(profile="core")
+    assert snapshot_called is False
+    assert len(alerts) == 1
+
+
+def test_concurrent_backups_do_not_collide_on_receipt_or_retention(
+    tmp_path: Path,
+) -> None:
+    _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    barrier = threading.Barrier(2)
+    errors: list[Exception] = []
+    statuses: list[str] = []
+    lock = threading.Lock()
+
+    def _run() -> None:
+        try:
+            barrier.wait(timeout=5.0)
+            receipt = svc.backup(profile="core", force=True)
+            with lock:
+                statuses.append(receipt.status)
+        except Exception as exc:  # pragma: no cover - asserted empty below
+            with lock:
+                errors.append(exc)
+
+    threads = [threading.Thread(target=_run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15.0)
+
+    assert errors == []
+    assert statuses == ["completed", "completed"]

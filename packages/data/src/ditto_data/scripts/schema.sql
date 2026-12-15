@@ -354,3 +354,37 @@ CREATE TABLE IF NOT EXISTS research_dataset_snapshot (
 );
 CREATE INDEX IF NOT EXISTS idx_research_dataset_snapshot_lookup
     ON research_dataset_snapshot(dataset_id, created_at DESC);
+
+-- R4 risk persistence tables enrolled in metadata.sqlite v1 baseline (local-184 T3.3)
+CREATE TABLE IF NOT EXISTS risk_events (
+    event_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    sleeve_id TEXT NOT NULL,
+    event_sequence INTEGER NOT NULL,
+    event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    occurred_at TEXT NOT NULL,
+    UNIQUE(account_id, sleeve_id, event_sequence)
+);
+
+CREATE TABLE IF NOT EXISTS risk_state_snapshots (
+    snapshot_version INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id TEXT NOT NULL,
+    sleeve_id TEXT NOT NULL,
+    event_sequence INTEGER NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    UNIQUE(account_id, sleeve_id, event_sequence)
+);
+
+CREATE TABLE IF NOT EXISTS daily_risk_reports (
+    report_id TEXT PRIMARY KEY,
+    strategy_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    sleeve_id TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    projection_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_risk_report_identity
+    ON daily_risk_reports(strategy_id, trade_date, account_id, created_at, report_id);

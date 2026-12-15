@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import time
+from concurrent.futures.process import BrokenProcessPool
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,16 @@ from ditto_data.state.control_store import (
     DQAnomalyInput,
     StateControlStore,
 )
-from ditto_platform.services import AlertManager, TemplateEngine
+from ditto_platform.services import (
+    AlertManager,
+    Notification,
+    NotificationLevel,
+    TemplateEngine,
+)
+
+
+def _crash_subprocess_worker() -> int:
+    os._exit(1)
 
 
 def _seed_calendar(store: StateControlStore) -> None:
@@ -313,3 +323,134 @@ async def test_failure_dq_and_backup_alerts_emit_receipts_without_retry_storm(
         assert scheduler.snapshot().last_alert is not None
     finally:
         scheduler.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_scheduler_state_interleaving_future_date_prior_dq_and_heartbeat(
+    tmp_path: Path,
+) -> None:
+    """Concurrent wave + DQ patrol must preserve both state keys & live heartbeat."""
+    store = StateControlStore(tmp_path / "state" / "ditto.sqlite")
+    _seed_calendar(store)
+    probe = WaveCatchupProbe(store)
+    alert_manager, sender = _make_alert_manager()
+    now_dt = datetime(2026, 6, 12, 22, 30, tzinfo=SHANGHAI_TZ)
+
+    def _slow_in_thread(wave: WaveName, day: date) -> WaveExecutionOutcome:
+        time.sleep(0.55)
+        iso = now_dt.isoformat()
+        return WaveExecutionOutcome(
+            wave=wave,
+            target_date=day.isoformat(),
+            status="success",
+            started_at=iso,
+            finished_at=iso,
+            duration_ms=550.0,
+        )
+
+    scheduler = EmbeddedWaveScheduler(
+        state_root=tmp_path,
+        catchup_probe=probe,
+        alert_manager=alert_manager,
+        clock=lambda: now_dt,
+        wave_runner=_slow_in_thread,
+        options=SchedulerOptions(
+            auto_catchup=False,
+            wakeup_interval_seconds=0.1,
+            heartbeat_max_age_seconds=0.35,
+            run_in_subprocess=False,
+        ),
+    )
+    scheduler.start()
+    try:
+        # 1. Start a wave longer than heartbeat_max_age_seconds (0.55s > 0.35s).
+        wave_task = asyncio.create_task(
+            scheduler.trigger_wave("wave3", target_date=date(2026, 6, 12))
+        )
+        await asyncio.sleep(0.12)
+
+        # Record a PRIOR-DATE (T-1) severe DQ anomaly while wave3 is in flight.
+        store.record_dq_anomaly(
+            DQAnomalyInput(
+                dataset_key="etf_daily",
+                trade_date=date(2026, 6, 11),
+                severity="L2_QUARANTINE_ROW",
+                rule_code="OUTLIER_NAV",
+                reason="Prior-day severe anomaly",
+                disposition="open",
+            )
+        )
+        # Interleave patrol_tick while wave3 runs (must not clobber or hang).
+        await scheduler.patrol_tick()
+        assert scheduler.is_alive() is True
+
+        await asyncio.sleep(0.32)
+        # Dedicated heartbeat job kept is_alive() True past heartbeat_max_age_seconds!
+        assert scheduler.is_alive() is True
+        await wave_task
+
+        # Both wave3 completion and updated DQ cursor survive in state file.
+        persisted = json.loads(
+            (tmp_path / "state" / "scheduler_state.json").read_text(encoding="utf-8")
+        )
+        assert "wave3::2026-06-12" in persisted["completed_waves"]
+        assert persisted["last_dq_anomaly_id"] >= 1
+        assert any(
+            p["category"] == "dq_severe_anomaly" and "2026-06-11" in str(p["detail"])
+            for p in sender.payloads
+        )
+
+        # 2. Manual trigger with a FAR-FUTURE target_date must NOT prune today's state!
+        await scheduler.trigger_wave("wave1", target_date=date(2026, 8, 1))
+        persisted_after = json.loads(
+            (tmp_path / "state" / "scheduler_state.json").read_text(encoding="utf-8")
+        )
+        assert "wave3::2026-06-12" in persisted_after["completed_waves"]
+    finally:
+        scheduler.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_subprocess_executor_recycles_broken_process_pool() -> None:
+    """Abrupt worker death (os._exit) must not permanently brick subsequent calls."""
+    executor = BoundedSubprocessExecutor(max_workers=1)
+    try:
+        with pytest.raises(BrokenProcessPool):
+            await executor.run_async(_crash_subprocess_worker)
+        # Very next submission transparently recreates the pool and succeeds!
+        pid = await executor.run_async(os.getpid)
+        assert pid != os.getpid()
+    finally:
+        executor.shutdown(wait=True)
+
+
+def test_telegram_ops_alert_template_renders_valid_markdown() -> None:
+    """Telegram ops alert must use escaped Markdown matching TelegramSender."""
+    templates_dir = (
+        Path(__file__).resolve().parents[3]
+        / "src"
+        / "ditto_apps"
+        / "registry"
+        / "infra"
+        / "notification_templates"
+    )
+    engine = TemplateEngine([templates_dir])
+    notification = Notification(
+        template="system_ops_alert",
+        level=NotificationLevel.ERROR,
+        timestamp=datetime(2026, 6, 12, 22, 15, tzinfo=SHANGHAI_TZ),
+        context={
+            "category": "backup_failure",
+            "summary": "Wave wave3 post-close backup failed on 2026-06-12",
+            "wave": "wave3",
+            "target_date": "2026-06-12",
+            "detail": "Insufficient disk free space (< 2 GiB) for trading_sqlite",
+            "timestamp": "2026-06-12T22:15:00+08:00",
+        },
+    )
+    rendered = engine.render(notification, "telegram")
+    assert "<b>" not in rendered
+    assert "<i>" not in rendered
+    assert r"backup\_failure" in rendered
+    assert r"trading\_sqlite" in rendered
+    assert "*Category:*" in rendered

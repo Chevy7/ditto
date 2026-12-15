@@ -10,6 +10,7 @@ from dishka import Provider, Scope, provide
 from ditto_platform.foundation import (
     FileLockManager,
     SQLiteClient,
+    SQLiteMigration,
     SQLitePool,
 )
 
@@ -48,9 +49,17 @@ class RuntimeProvider(Provider):
         db_path.parent.mkdir(parents=True, exist_ok=True)
         schema_traversable = files("ditto_data.scripts") / "schema.sql"
         schema_path = Path(str(schema_traversable))
+        metadata_migrations = (
+            SQLiteMigration(
+                version=1,
+                name="metadata_baseline_v1",
+                sql=schema_path.read_text(encoding="utf-8"),
+            ),
+        )
         pool = SQLitePool(
             str(db_path),
             schema_path=schema_path,
+            migrations=metadata_migrations,
             validate_schema_shape=True,
             schema_drift_allowlist=frozenset({"strategy_run"}),
         )

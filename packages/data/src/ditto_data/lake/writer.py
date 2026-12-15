@@ -60,6 +60,7 @@ class LakeWriteOptions:
     run_id: str | None = None
     target_date: date | None = None
     duration_ms: float = 0.0
+    wave: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,7 +270,7 @@ class LakePartitionWriter:
                 LakeCommitRecord(
                     dataset_key=dataset_key,
                     partition_key=partition_key,
-                    wave=spec.wave,
+                    wave=opts.wave or spec.wave,
                     latest_business_date=latest_date,
                     row_count=final_frame.height,
                     checksum_sha256=checksum,

@@ -8,6 +8,7 @@ PENDING→RUNNING→COMPLETED/FAILED，并在 API 启动期原子恢复中断运
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Mapping
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass
@@ -186,15 +187,23 @@ def run_backtest_flow(
         return _execute_backtest(flow_request, bundle)
 
 
-def recover_workbench_backtests(*, use_subprocess: bool = True) -> list[str]:
+def recover_workbench_backtests(
+    *,
+    use_subprocess: bool = True,
+    stop_event: threading.Event | None = None,
+) -> list[str]:
     """Re-dispatch accepted workbench requests after the API restarts."""
     dispatched: list[str] = []
+    if stop_event is not None and stop_event.is_set():
+        return dispatched
     try:
         unfinished = unfinished_workbench_backtests()
     except Exception:
         logger.exception("Could not read unfinished workbench backtests")
         return dispatched
     for run_id in unfinished:
+        if stop_event is not None and stop_event.is_set():
+            break
         dispatched.append(run_id)
         if use_subprocess:
             get_subprocess_executor().submit(execute_workbench_backtest, run_id)

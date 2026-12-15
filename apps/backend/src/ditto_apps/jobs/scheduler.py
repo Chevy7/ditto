@@ -12,7 +12,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -59,8 +61,8 @@ class SchedulerOptions:
     """Optional timing and isolation settings for ``EmbeddedWaveScheduler``."""
 
     auto_catchup: bool = True
-    wakeup_interval_seconds: int = DEFAULT_WAKEUP_INTERVAL_SECONDS
-    heartbeat_max_age_seconds: int = DEFAULT_HEARTBEAT_MAX_AGE_SECONDS
+    wakeup_interval_seconds: float = DEFAULT_WAKEUP_INTERVAL_SECONDS
+    heartbeat_max_age_seconds: float = DEFAULT_HEARTBEAT_MAX_AGE_SECONDS
     run_in_subprocess: bool = True
 
 
@@ -140,6 +142,7 @@ def execute_wave_in_subprocess(
     state_root: str,
 ) -> WaveExecutionOutcome:
     """Execute one Data Layer v2 wave inside an isolated ``spawn`` child process."""
+    prior_state_root = os.environ.get("DITTO_STATE_ROOT")
     os.environ["DITTO_STATE_ROOT"] = state_root
     target_day = date.fromisoformat(target_date_iso)
     started_at = datetime.now(SHANGHAI_TZ).isoformat()
@@ -200,6 +203,11 @@ def execute_wave_in_subprocess(
             duration_ms=elapsed_ms,
             error_message=f"{type(exc).__name__}: {exc}",
         )
+    finally:
+        if prior_state_root is None:
+            os.environ.pop("DITTO_STATE_ROOT", None)
+        else:
+            os.environ["DITTO_STATE_ROOT"] = prior_state_root
 
 
 class _SchedulerStateFile:
@@ -258,12 +266,17 @@ class _SchedulerStateFile:
             "last_alert": state.get("last_alert"),
         }
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".json.tmp")
-        tmp.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
-            encoding="utf-8",
+        tmp = self._path.with_name(
+            f".{self._path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
         )
-        tmp.replace(self._path)
+        try:
+            tmp.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
+                encoding="utf-8",
+            )
+            tmp.replace(self._path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def _wave_key(wave: str, target_date_iso: str) -> str:
@@ -292,13 +305,14 @@ class EmbeddedWaveScheduler:
         self._executor = subprocess_executor
         self._wave_runner = wave_runner
         self._auto_catchup = cfg.auto_catchup
-        self._wakeup_interval_seconds = max(1, cfg.wakeup_interval_seconds)
-        self._heartbeat_max_age_seconds = max(10, cfg.heartbeat_max_age_seconds)
+        self._wakeup_interval_seconds = max(0.05, float(cfg.wakeup_interval_seconds))
+        self._heartbeat_max_age_seconds = max(0.2, float(cfg.heartbeat_max_age_seconds))
         self._run_in_subprocess = cfg.run_in_subprocess
 
         self._state_file = _SchedulerStateFile(
             self._state_root / "state" / "scheduler_state.json"
         )
+        self._state_lock = threading.Lock()
         self._run_lock = asyncio.Lock()
         self._scheduler: AsyncIOScheduler | None = None
         self._background_tasks: set[asyncio.Task[Any]] = set()
@@ -325,6 +339,26 @@ class EmbeddedWaveScheduler:
         self._heartbeat_at = ts.isoformat()
         self._heartbeat_mono = time.monotonic()
 
+    def _heartbeat_tick(self) -> None:
+        """Lightweight non-blocking liveness tick independent of wave execution."""
+        self._touch_heartbeat()
+
+    def _load_state(self) -> dict[str, Any]:
+        with self._state_lock:
+            return self._state_file.load()
+
+    def _mutate_state(
+        self,
+        mutator: Callable[[dict[str, Any]], None],
+    ) -> dict[str, Any]:
+        """Atomically load, mutate, and persist state anchored to current date."""
+        anchor_today = self._now().date()
+        with self._state_lock:
+            state = self._state_file.load()
+            mutator(state)
+            self._state_file.save(state, today=anchor_today)
+            return state
+
     def start(self) -> None:
         """Start the in-memory ``AsyncIOScheduler`` and register all wave jobs."""
         if self._scheduler is not None and self._scheduler.running:
@@ -336,7 +370,7 @@ class EmbeddedWaveScheduler:
         self._last_tick_wall = now
         self._last_tick_mono = time.monotonic()
 
-        persisted = self._state_file.load()
+        persisted = self._load_state()
         if isinstance(persisted.get("last_alert"), dict):
             self._last_alert = dict(persisted["last_alert"])
         if int(persisted.get("last_dq_anomaly_id") or 0) == 0:
@@ -347,8 +381,12 @@ class EmbeddedWaveScheduler:
             except Exception:
                 latest_id = 0
             if latest_id > 0:
-                persisted["last_dq_anomaly_id"] = latest_id
-                self._state_file.save(persisted, today=now.date())
+
+                def _seed_cursor(st: dict[str, Any]) -> None:
+                    if int(st.get("last_dq_anomaly_id") or 0) == 0:
+                        st["last_dq_anomaly_id"] = latest_id
+
+                self._mutate_state(_seed_cursor)
 
         scheduler = AsyncIOScheduler(
             timezone=SHANGHAI_TZ,
@@ -398,6 +436,21 @@ class EmbeddedWaveScheduler:
             id="ditto_monthly",
             name=WAVE_DEFINITIONS["monthly"].label,
             args=["monthly"],
+            replace_existing=True,
+        )
+        heartbeat_interval = min(
+            30.0,
+            self._wakeup_interval_seconds,
+            max(0.05, self._heartbeat_max_age_seconds / 3.0),
+        )
+        scheduler.add_job(
+            self._heartbeat_tick,
+            trigger=IntervalTrigger(
+                seconds=heartbeat_interval,
+                timezone=SHANGHAI_TZ,
+            ),
+            id="ditto_scheduler_heartbeat",
+            name="Embedded scheduler liveness heartbeat",
             replace_existing=True,
         )
         scheduler.add_job(
@@ -501,6 +554,8 @@ class EmbeddedWaveScheduler:
         self._last_tick_mono = now_mono
 
         await self._check_and_alert_severe_dq(today=now.date(), wave=None)
+        if self._run_lock.locked():
+            return ()
         return await self.reconcile_due_waves(reason="patrol")
 
     async def _run_scheduled_wave(self, wave: WaveName) -> WaveExecutionOutcome | None:
@@ -545,7 +600,7 @@ class EmbeddedWaveScheduler:
         today = now.date()
 
         async with self._run_lock:
-            persisted = self._state_file.load()
+            persisted = self._load_state()
             completed_keys = _parse_state_keys(persisted["completed_waves"])
             failed_keys = _parse_state_keys(persisted["failed_waves"])
             plan = await asyncio.to_thread(
@@ -635,7 +690,7 @@ class EmbeddedWaveScheduler:
         reason: str,
     ) -> WaveExecutionOutcome | None:
         target_iso = target_date.isoformat()
-        state = self._state_file.load()
+        state = self._load_state()
         key = _wave_key(wave, target_iso)
 
         if not force:
@@ -674,24 +729,26 @@ class EmbeddedWaveScheduler:
             self._active_wave = None
             self._touch_heartbeat()
 
-        if outcome.status in {"success", "degraded"}:
-            state["completed_waves"][key] = {
-                "wave": wave,
-                "target_date": target_iso,
-                "status": outcome.status,
-                "finished_at": outcome.finished_at,
-                "reason": reason,
-            }
-            state["failed_waves"].pop(key, None)
-        elif outcome.status == "failed":
-            state["failed_waves"][key] = {
-                "wave": wave,
-                "target_date": target_iso,
-                "failed_at": outcome.finished_at,
-                "error": outcome.error_message or "wave failed",
-                "reason": reason,
-            }
-        self._state_file.save(state, today=target_date)
+        def _record_outcome(st: dict[str, Any]) -> None:
+            if outcome.status in {"success", "degraded"}:
+                st["completed_waves"][key] = {
+                    "wave": wave,
+                    "target_date": target_iso,
+                    "status": outcome.status,
+                    "finished_at": outcome.finished_at,
+                    "reason": reason,
+                }
+                st["failed_waves"].pop(key, None)
+            elif outcome.status == "failed":
+                st["failed_waves"][key] = {
+                    "wave": wave,
+                    "target_date": target_iso,
+                    "failed_at": outcome.finished_at,
+                    "error": outcome.error_message or "wave failed",
+                    "reason": reason,
+                }
+
+        self._mutate_state(_record_outcome)
 
         # Dispatch concise operational alerts on wave failure, backup failure,
         # or newly detected L1/L2 DQ anomalies.
@@ -758,15 +815,12 @@ class EmbeddedWaveScheduler:
         today: date,
         wave: str | None,
     ) -> None:
-        state = self._state_file.load()
-        cursor = int(state.get("last_dq_anomaly_id") or 0)
+        cursor = int(self._load_state().get("last_dq_anomaly_id") or 0)
         try:
-            findings = await asyncio.to_thread(
-                self._probe.severe_dq_anomalies,
-                today,
+            scan = await asyncio.to_thread(
+                self._probe.scan_severe_dq_anomalies,
                 since_anomaly_id=cursor,
             )
-            latest_id = await asyncio.to_thread(self._probe.latest_anomaly_id)
         except Exception as exc:
             logger.debug(
                 "DQ anomaly alert scan skipped",
@@ -775,18 +829,23 @@ class EmbeddedWaveScheduler:
             )
             return
 
-        if latest_id > cursor:
-            state["last_dq_anomaly_id"] = latest_id
-            self._state_file.save(state, today=today)
+        if scan.scanned_max_id > cursor:
 
-        if findings:
-            preview = "; ".join(findings[:_MAX_ALERT_DQ_ITEMS])
-            if len(findings) > _MAX_ALERT_DQ_ITEMS:
-                preview += f" (+{len(findings) - _MAX_ALERT_DQ_ITEMS} more)"
+            def _advance_cursor(st: dict[str, Any]) -> None:
+                prev = int(st.get("last_dq_anomaly_id") or 0)
+                if scan.scanned_max_id > prev:
+                    st["last_dq_anomaly_id"] = scan.scanned_max_id
+
+            self._mutate_state(_advance_cursor)
+
+        if scan.findings:
+            preview = "; ".join(scan.findings[:_MAX_ALERT_DQ_ITEMS])
+            if len(scan.findings) > _MAX_ALERT_DQ_ITEMS:
+                preview += f" (+{len(scan.findings) - _MAX_ALERT_DQ_ITEMS} more)"
             await self.notify_ops_alert(
                 category="dq_severe_anomaly",
                 summary=(
-                    f"Detected {len(findings)} severe L1/L2 DQ anomaly(ies) "
+                    f"Detected {len(scan.findings)} severe L1/L2 DQ anomaly(ies) "
                     f"on {today.isoformat()}"
                 ),
                 detail=preview,
@@ -835,9 +894,11 @@ class EmbeddedWaveScheduler:
         )
         receipt_dict = receipt.to_dict()
         self._last_alert = receipt_dict
-        state = self._state_file.load()
-        state["last_alert"] = receipt_dict
-        self._state_file.save(state, today=now.date())
+
+        def _record_alert(st: dict[str, Any]) -> None:
+            st["last_alert"] = receipt_dict
+
+        self._mutate_state(_record_alert)
         logger.warning(
             "Operational alert dispatched",
             event="system_ops_alert_dispatched",

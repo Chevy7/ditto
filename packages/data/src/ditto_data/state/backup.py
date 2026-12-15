@@ -205,23 +205,8 @@ class SQLiteBackupService:
                 return False
 
     def restore_backup(self, backup_path: Path, target_db_path: Path) -> Path:
-        """Restore a verified backup archive atomically, refusing live write locks."""
+        """Restore a verified backup archive atomically, refusing active locks."""
         target_db_path.parent.mkdir(parents=True, exist_ok=True)
-        if target_db_path.is_file():
-            probe = sqlite3.connect(
-                str(target_db_path), timeout=0.0, isolation_level=None
-            )
-            try:
-                probe.execute("BEGIN IMMEDIATE")
-                probe.execute("ROLLBACK")
-            except sqlite3.OperationalError as exc:
-                msg = (
-                    "Refusing restore: target SQLite database has an active write "
-                    f"lock ({target_db_path})"
-                )
-                raise RuntimeError(msg) from exc
-            finally:
-                probe.close()
         fd, tmp_name = tempfile.mkstemp(
             dir=target_db_path.parent,
             prefix=f".{target_db_path.name}.restore.",
@@ -234,6 +219,7 @@ class SQLiteBackupService:
             Path(f"{target_db_path}-shm"),
             Path(f"{target_db_path}-journal"),
         )
+        probe: sqlite3.Connection | None = None
         try:
             _decompress_to_file(backup_path, tmp_target)
             if not _check_sqlite_integrity(tmp_target):
@@ -242,6 +228,21 @@ class SQLiteBackupService:
                     f"{backup_path}"
                 )
                 raise RuntimeError(msg)
+            if target_db_path.is_file():
+                probe = sqlite3.connect(
+                    str(target_db_path), timeout=0.0, isolation_level=None
+                )
+                try:
+                    probe.execute("PRAGMA busy_timeout = 0")
+                    probe.execute("PRAGMA locking_mode = EXCLUSIVE")
+                    probe.execute("BEGIN EXCLUSIVE")
+                    probe.execute("COMMIT")
+                except sqlite3.OperationalError as exc:
+                    msg = (
+                        "Refusing restore: target SQLite database has an active "
+                        f"connection or write lock ({target_db_path})"
+                    )
+                    raise RuntimeError(msg) from exc
             for sidecar in sidecars:
                 sidecar.unlink(missing_ok=True)
             tmp_target.replace(target_db_path)
@@ -249,6 +250,8 @@ class SQLiteBackupService:
                 sidecar.unlink(missing_ok=True)
             return target_db_path
         finally:
+            if probe is not None:
+                probe.close()
             tmp_target.unlink(missing_ok=True)
 
     def list_backups(self) -> list[Path]:

@@ -36,12 +36,15 @@ import sqlite3
 import tarfile
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal
 
+from ditto_platform.foundation.concurrency.filelock import FileLockManager
 from ditto_platform.foundation.observability import logger
 from ditto_platform.foundation.storage.sqlite_backup import (
     _integrity_and_row_counts,
@@ -349,12 +352,19 @@ class WorkstationBackupService:
         *,
         backup_dir: Path | None = None,
         policy: WorkstationBackupPolicy | None = None,
+        db_paths: Mapping[WorkstationDbName, Path] | None = None,
         disk_usage_fn: DiskUsageFn | None = None,
         clock: Callable[[], datetime] | None = None,
         on_failure_alert: AlertCallback | None = None,
     ) -> None:
         cfg = policy or WorkstationBackupPolicy()
         self._state_root = state_root.expanduser().resolve(strict=False)
+        self._db_paths: dict[WorkstationDbName, Path] = {
+            name: self._state_root / rel for name, rel in _DB_RELATIVE_PATHS.items()
+        }
+        if db_paths:
+            for name, override in db_paths.items():
+                self._db_paths[name] = override.expanduser().resolve(strict=False)
         self._default_backup_dir = (
             backup_dir.expanduser().resolve(strict=False)
             if backup_dir is not None
@@ -428,76 +438,117 @@ class WorkstationBackupService:
             target_dir=target_dir,
             now_iso=now_iso,
         )
+        source_names = tuple(name for name, _ in db_sources)
+        use_artifacts = include_artifacts and profile == "full"
 
-        with tempfile.TemporaryDirectory(prefix="ditto-workstation-backup-") as tmp:
-            db_stage_dir = Path(tmp) / "dbs"
-            db_stage_dir.mkdir(parents=True, exist_ok=True)
-            staged = self._stage_backup_payload(
-                profile=profile,
-                db_sources=db_sources,
-                missing_dbs=missing_dbs,
-                db_stage_dir=db_stage_dir,
-                include_artifacts=include_artifacts and profile == "full",
-            )
-            included_names = tuple(entry.name for entry in staged.db_entries)
-
-            if not force:
-                skipped = self._try_skip_unchanged(
-                    target_dir=target_dir,
-                    profile=profile,
-                    staged=staged,
-                    started=started,
-                    now_iso=now_iso,
-                )
-                if skipped is not None:
-                    return skipped
-
-            free_bytes = self._check_free_space_breaker(
-                target_dir=target_dir,
-                profile=profile,
-                included_dbs=included_names,
-                raw_bytes_total=staged.raw_bytes_total,
-                min_free_bytes=effective_min_free,
-                now_iso=now_iso,
-            )
-            archive_path, checksum_path, archive_sha = _write_tar_gz_archive(
-                target_dir=target_dir,
-                profile=profile,
-                now=now,
-                staged=staged,
-                db_stage_dir=db_stage_dir,
-            )
-
-        pruned = self._enforce_retention(
+        # Pre-flight free-space check BEFORE writing any staging snapshot to /tmp.
+        estimated_raw_bytes = self._estimate_source_bytes(
+            db_sources=db_sources,
+            profile=profile,
+            include_artifacts=use_artifacts,
+        )
+        free_bytes = self._check_free_space_breaker(
             target_dir=target_dir,
             profile=profile,
-            max_dir_bytes=effective_max_dir,
-            newest_archive=archive_path,
+            included_dbs=source_names,
+            raw_bytes_total=estimated_raw_bytes,
+            min_free_bytes=effective_min_free,
+            now_iso=now_iso,
         )
-        retained = self._list_profile_archives(target_dir, profile)
-        receipt = WorkstationBackupReceipt(
-            status="completed",
-            profile=profile,
-            included_dbs=included_names,
-            archive_path=archive_path,
-            checksum_path=checksum_path,
-            compression="gzip",
-            raw_bytes=staged.raw_bytes_total,
-            compressed_bytes=archive_path.stat().st_size,
-            combined_logical_sha256=staged.combined_logical_sha256,
-            archive_sha256=archive_sha,
-            skipped_unchanged=False,
-            attachments_count=len(staged.attachment_entries),
-            artifacts_count=len(staged.artifact_entries),
-            pruned_archives=tuple(pruned),
-            retained_archives=len(retained),
-            dir_total_bytes=_archives_total_bytes(retained),
-            free_bytes_before=free_bytes,
-            duration_ms=(time.perf_counter() - started) * 1000.0,
-            created_at=now_iso,
-            checked_at=now_iso,
-        )
-        self._write_latest_receipt(target_dir, receipt)
+
+        dir_locks = FileLockManager(target_dir)
+        with dir_locks.acquire("workstation_backup", timeout=30.0):
+            try:
+                with tempfile.TemporaryDirectory(
+                    prefix="ditto-workstation-backup-"
+                ) as tmp:
+                    stage_root = Path(tmp)
+                    db_stage_dir = stage_root / "dbs"
+                    db_stage_dir.mkdir(parents=True, exist_ok=True)
+                    staged = self._stage_backup_payload(
+                        profile=profile,
+                        db_sources=db_sources,
+                        missing_dbs=missing_dbs,
+                        stage_root=stage_root,
+                        db_stage_dir=db_stage_dir,
+                        include_artifacts=use_artifacts,
+                    )
+                    included_names = tuple(entry.name for entry in staged.db_entries)
+
+                    if not force:
+                        skipped = self._try_skip_unchanged(
+                            target_dir=target_dir,
+                            profile=profile,
+                            staged=staged,
+                            started=started,
+                            now_iso=now_iso,
+                        )
+                        if skipped is not None:
+                            return skipped
+
+                    if staged.raw_bytes_total > estimated_raw_bytes:
+                        free_bytes = self._check_free_space_breaker(
+                            target_dir=target_dir,
+                            profile=profile,
+                            included_dbs=included_names,
+                            raw_bytes_total=staged.raw_bytes_total,
+                            min_free_bytes=effective_min_free,
+                            now_iso=now_iso,
+                        )
+                    archive_path, checksum_path, archive_sha = _write_tar_gz_archive(
+                        target_dir=target_dir,
+                        profile=profile,
+                        now=now,
+                        staged=staged,
+                        db_stage_dir=db_stage_dir,
+                    )
+            except WorkstationBackupError:
+                raise
+            except Exception as exc:
+                detail = (
+                    f"Workstation backup ({profile}) failed during "
+                    f"staging/archiving: {exc}"
+                )
+                self._record_failure(
+                    target_dir=target_dir,
+                    profile=profile,
+                    selected_dbs=source_names,
+                    now_iso=now_iso,
+                    error=detail,
+                    free_bytes=free_bytes,
+                )
+                raise WorkstationBackupError(detail) from exc
+
+            pruned = self._enforce_retention(
+                target_dir=target_dir,
+                profile=profile,
+                max_dir_bytes=effective_max_dir,
+                newest_archive=archive_path,
+            )
+            all_retained = self._list_all_archives(target_dir)
+            receipt = WorkstationBackupReceipt(
+                status="completed",
+                profile=profile,
+                included_dbs=included_names,
+                archive_path=archive_path,
+                checksum_path=checksum_path,
+                compression="gzip",
+                raw_bytes=staged.raw_bytes_total,
+                compressed_bytes=archive_path.stat().st_size,
+                combined_logical_sha256=staged.combined_logical_sha256,
+                archive_sha256=archive_sha,
+                skipped_unchanged=False,
+                attachments_count=len(staged.attachment_entries),
+                artifacts_count=len(staged.artifact_entries),
+                pruned_archives=tuple(pruned),
+                retained_archives=len(all_retained),
+                dir_total_bytes=_archives_total_bytes(all_retained),
+                free_bytes_before=free_bytes,
+                duration_ms=(time.perf_counter() - started) * 1000.0,
+                created_at=now_iso,
+                checked_at=now_iso,
+            )
+            self._write_latest_receipt(target_dir, receipt)
         logger.info(
             "Workstation hot backup completed",
             event="workstation_backup_completed",
@@ -518,7 +569,7 @@ class WorkstationBackupService:
         include_artifacts: bool = True,
         require_sidecar: bool = True,
     ) -> WorkstationRestoreReceipt:
-        """Verify checksum/integrity, enforce write-lock safety gate, and restore."""
+        """Verify checksum/integrity, enforce exclusive lock gate, and restore."""
         started = time.perf_counter()
         resolved_archive = archive_path.expanduser().resolve(strict=False)
         _verify_archive_sidecar(resolved_archive, require_sidecar=require_sidecar)
@@ -528,46 +579,49 @@ class WorkstationBackupService:
         )
 
         with tempfile.TemporaryDirectory(prefix="ditto-workstation-restore-") as tmp:
-            staging = Path(tmp)
+            staging = Path(tmp) / "extracted"
+            staging.mkdir(parents=True, exist_ok=True)
+            rollback_dir = Path(tmp) / "rollback"
+            rollback_dir.mkdir(parents=True, exist_ok=True)
+
             _safe_extract_tar_gz(resolved_archive, staging)
             plan = self._verify_staged_restore_plan(
                 staging=staging,
                 requested_db_filter=requested_db_filter,
             )
 
-            self._assert_no_active_write_locks(
-                [target for _, _, target, _ in plan.staged_dbs]
-            )
-
             restored_names: list[str] = []
             logical_hashes: dict[str, str] = {}
-            for db_name, staged_path, target_path, expected_logical in plan.staged_dbs:
-                self._atomic_replace_sqlite(
-                    staged_path=staged_path,
-                    target_path=target_path,
-                    expected_logical_sha256=expected_logical,
+            lock_stack, locked_conns = self._hold_restore_locks(
+                [target for _, _, target, _ in plan.staged_dbs]
+            )
+            with lock_stack:
+                self._replace_all_sqlite_atomically(
+                    staged_dbs=plan.staged_dbs,
+                    rollback_dir=rollback_dir,
+                    locked_conns=locked_conns,
+                    restored_names=restored_names,
+                    logical_hashes=logical_hashes,
                 )
-                restored_names.append(db_name)
-                logical_hashes[db_name] = expected_logical
 
-            attachments_restored = (
-                _restore_extra_tree(
-                    staging,
-                    self._state_root / "state" / "attachments",
-                    plan.manifest_attachments,
+                attachments_restored = (
+                    _restore_extra_tree(
+                        staging,
+                        self._state_root / "state" / "attachments",
+                        plan.manifest_attachments,
+                    )
+                    if include_attachments
+                    else 0
                 )
-                if include_attachments
-                else 0
-            )
-            artifacts_restored = (
-                _restore_extra_tree(
-                    staging,
-                    self._state_root / "strategy-artifacts",
-                    plan.manifest_artifacts,
+                artifacts_restored = (
+                    _restore_extra_tree(
+                        staging,
+                        self._state_root / "strategy-artifacts",
+                        plan.manifest_artifacts,
+                    )
+                    if include_artifacts
+                    else 0
                 )
-                if include_artifacts
-                else 0
-            )
 
         restored_at = self._clock().astimezone(UTC).isoformat()
         logger.info(
@@ -602,7 +656,7 @@ class WorkstationBackupService:
         db_sources: list[tuple[WorkstationDbName, Path]] = []
         missing_dbs: list[WorkstationDbName] = []
         for db_name in selected_dbs:
-            src_path = self._state_root / _DB_RELATIVE_PATHS[db_name]
+            src_path = self._db_paths[db_name]
             if src_path.is_file():
                 db_sources.append((db_name, src_path))
             else:
@@ -610,8 +664,7 @@ class WorkstationBackupService:
 
         if missing_dbs and (profile == "core" or explicit_dbs):
             detail = "Required SQLite database(s) missing for backup: " + ", ".join(
-                f"{name} ({self._state_root / _DB_RELATIVE_PATHS[name]})"
-                for name in missing_dbs
+                f"{name} ({self._db_paths[name]})" for name in missing_dbs
             )
             self._record_failure(
                 target_dir=target_dir,
@@ -635,12 +688,34 @@ class WorkstationBackupService:
 
         return db_sources, tuple(missing_dbs)
 
+    def _estimate_source_bytes(
+        self,
+        *,
+        db_sources: Sequence[tuple[WorkstationDbName, Path]],
+        profile: BackupProfile,
+        include_artifacts: bool,
+    ) -> int:
+        total = 0
+        for _, src_path in db_sources:
+            for suffix in ("", "-wal", "-shm"):
+                candidate = Path(f"{src_path}{suffix}")
+                try:
+                    total += candidate.stat().st_size
+                except OSError:
+                    continue
+        if profile == "full":
+            total += _tree_total_bytes(self._state_root / "state" / "attachments")
+        if include_artifacts:
+            total += _tree_total_bytes(self._state_root / "strategy-artifacts")
+        return total
+
     def _stage_backup_payload(
         self,
         *,
         profile: BackupProfile,
         db_sources: Sequence[tuple[WorkstationDbName, Path]],
         missing_dbs: tuple[WorkstationDbName, ...],
+        stage_root: Path,
         db_stage_dir: Path,
         include_artifacts: bool,
     ) -> _StagedBackupPayload:
@@ -657,6 +732,7 @@ class WorkstationBackupService:
             att_entries, att_files, att_bytes = _collect_extra_tree(
                 self._state_root / "state" / "attachments",
                 member_prefix="attachments",
+                stage_root=stage_root,
             )
             raw_bytes_total += att_bytes
 
@@ -666,6 +742,7 @@ class WorkstationBackupService:
             art_entries, art_files, art_bytes = _collect_extra_tree(
                 self._state_root / "strategy-artifacts",
                 member_prefix="strategy-artifacts",
+                stage_root=stage_root,
             )
             raw_bytes_total += art_bytes
 
@@ -707,7 +784,7 @@ class WorkstationBackupService:
 
         existing_archive, existing_sha = unchanged
         existing_checksum = Path(f"{existing_archive}.sha256")
-        retained = self._list_profile_archives(target_dir, profile)
+        retained = self._list_all_archives(target_dir)
         free_bytes = int(self._disk_usage_fn(target_dir).free)
         receipt = WorkstationBackupReceipt(
             status="skipped_unchanged",
@@ -776,19 +853,24 @@ class WorkstationBackupService:
 
         verified_entries: list[DatabaseBackupEntry] = []
         staged_dbs: list[tuple[WorkstationDbName, Path, Path, str]] = []
+        present_names: set[WorkstationDbName] = set()
         for item in raw_dbs:
             entry, member_path = _verify_one_staged_db(staging, item)
             verified_entries.append(entry)
+            present_names.add(entry.name)
             if requested_db_filter is None or entry.name in requested_db_filter:
-                target_path = self._state_root / _DB_RELATIVE_PATHS[entry.name]
+                target_path = self._db_paths[entry.name]
                 staged_dbs.append(
                     (entry.name, member_path, target_path, entry.logical_sha256)
                 )
 
-        if requested_db_filter is not None and not staged_dbs:
-            raise WorkstationBackupError(
-                "None of the requested databases are present in archive"
-            )
+        if requested_db_filter is not None:
+            missing_requested = sorted(requested_db_filter - present_names)
+            if missing_requested:
+                raise WorkstationBackupError(
+                    "Requested database(s) not found in archive: "
+                    + ", ".join(missing_requested)
+                )
 
         manifest_attachments = tuple(manifest.get("attachments") or ())
         manifest_artifacts = tuple(manifest.get("artifacts") or ())
@@ -821,7 +903,7 @@ class WorkstationBackupService:
     ) -> DatabaseBackupEntry:
         staged = stage_dir / f"{db_name}.sqlite"
         src_conn = sqlite3.connect(
-            f"file:{src_path.as_posix()}?mode=ro",
+            _sqlite_ro_uri(src_path),
             uri=True,
             timeout=30.0,
         )
@@ -875,9 +957,16 @@ class WorkstationBackupService:
             ):
                 candidate = Path(latest["archive_path"])
                 if candidate.is_file() and candidate.parent == target_dir:
-                    return candidate, str(
-                        latest.get("archive_sha256") or _sha256(candidate)
+                    verified_sha = _verify_intact_candidate_archive(
+                        candidate,
+                        expected_sha256=(
+                            str(latest["archive_sha256"])
+                            if latest.get("archive_sha256")
+                            else None
+                        ),
                     )
+                    if verified_sha is not None:
+                        return candidate, verified_sha
 
         archives = self._list_profile_archives(target_dir, profile)
         if not archives:
@@ -894,6 +983,14 @@ class WorkstationBackupService:
         target_dir: Path,
         profile: BackupProfile,
     ) -> list[Path]:
+        return [
+            path
+            for path in self._list_all_archives(target_dir)
+            if (m := _ARCHIVE_RE.match(path.name)) is not None
+            and m.group("profile") == profile
+        ]
+
+    def _list_all_archives(self, target_dir: Path) -> list[Path]:
         candidates: list[tuple[datetime, Path]] = []
         if not target_dir.is_dir():
             return []
@@ -901,10 +998,14 @@ class WorkstationBackupService:
             if not path.is_file():
                 continue
             match = _ARCHIVE_RE.match(path.name)
-            if match is None or match.group("profile") != profile:
+            if match is None:
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
                 continue
             ts = _parse_stamp(match.group("stamp")) or datetime.fromtimestamp(
-                path.stat().st_mtime, tz=UTC
+                mtime, tz=UTC
             )
             candidates.append((ts, path))
         candidates.sort(key=lambda item: (item[0], item[1].name), reverse=True)
@@ -918,7 +1019,7 @@ class WorkstationBackupService:
         max_dir_bytes: int,
         newest_archive: Path,
     ) -> list[str]:
-        """Enforce GFS (7 daily + 4 weekly) and hard directory byte cap (keep >= 2)."""
+        """Enforce GFS (7 daily + 4 weekly) and total directory byte cap (keep >= 2)."""
         archives = self._list_profile_archives(target_dir, profile)
         if not archives:
             return []
@@ -931,16 +1032,14 @@ class WorkstationBackupService:
             min_keep=self._min_keep_archives,
         )
         pruned: list[str] = []
-        remaining: list[Path] = []
         for path in archives:
-            if path in keep:
-                remaining.append(path)
-            else:
+            if path not in keep:
                 _unlink_archive_pair(path)
                 pruned.append(path.name)
 
+        all_remaining = self._list_all_archives(target_dir)
         cap_pruned = _apply_dir_space_cap(
-            remaining,
+            all_remaining,
             max_dir_bytes=max_dir_bytes,
             min_keep=self._min_keep_archives,
             newest_archive=newest_archive,
@@ -948,32 +1047,79 @@ class WorkstationBackupService:
         pruned.extend(cap_pruned)
         return pruned
 
-    def _assert_no_active_write_locks(self, target_dbs: Sequence[Path]) -> None:
-        lake_lock = self._state_root / "lake" / ".writer.lock"
-        if lake_lock.is_file():
-            with lake_lock.open("a+", encoding="utf-8") as fh:
+    def _hold_restore_locks(
+        self, target_dbs: Sequence[Path]
+    ) -> tuple[ExitStack, dict[Path, sqlite3.Connection]]:
+        """Acquire and hold lake writer + exclusive SQLite locks across restore."""
+        stack = ExitStack()
+        locked_conns: dict[Path, sqlite3.Connection] = {}
+        try:
+            lock_root = self._state_root / "backups"
+            lock_root.mkdir(parents=True, exist_ok=True)
+            stack.enter_context(
+                FileLockManager(lock_root).acquire("workstation_restore", timeout=5.0)
+            )
+
+            lake_lock = self._state_root / "lake" / ".writer.lock"
+            if lake_lock.is_file():
+                fh = stack.enter_context(lake_lock.open("a+", encoding="utf-8"))
                 try:
                     fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError as exc:
                     raise WorkstationRestoreLockError(
                         f"Refusing restore: active lake writer lock held ({lake_lock})"
                     ) from exc
-                finally:
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                stack.callback(fcntl.flock, fh.fileno(), fcntl.LOCK_UN)
 
-        for db_path in target_dbs:
-            if not db_path.is_file():
-                continue
-            conn = sqlite3.connect(str(db_path), timeout=0.0, isolation_level=None)
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                conn.execute("ROLLBACK")
-            except sqlite3.OperationalError as exc:
-                raise WorkstationRestoreLockError(
-                    f"Refusing restore: active SQLite write lock detected on {db_path}"
-                ) from exc
-            finally:
-                conn.close()
+            for db_path in target_dbs:
+                if not db_path.is_file() or db_path in locked_conns:
+                    continue
+                locked_conns[db_path] = _acquire_exclusive_sqlite_lock(stack, db_path)
+        except Exception:
+            stack.close()
+            raise
+        return stack, locked_conns
+
+    def _replace_all_sqlite_atomically(
+        self,
+        *,
+        staged_dbs: Sequence[tuple[WorkstationDbName, Path, Path, str]],
+        rollback_dir: Path,
+        locked_conns: Mapping[Path, sqlite3.Connection],
+        restored_names: list[str],
+        logical_hashes: dict[str, str],
+    ) -> None:
+        """Replace all selected DBs with full rollback if any target fails."""
+        backups: list[tuple[Path, Path | None]] = []
+        for idx, (_, _, target_path, _) in enumerate(staged_dbs):
+            locked_conn = locked_conns.get(target_path)
+            if locked_conn is not None:
+                snap = rollback_dir / f"{idx}_{target_path.name}"
+                _snapshot_live_db_for_rollback(locked_conn, snap)
+                backups.append((target_path, snap))
+            else:
+                backups.append((target_path, None))
+
+        replaced: list[tuple[Path, Path | None]] = []
+        try:
+            for idx, (
+                db_name,
+                staged_path,
+                target_path,
+                expected_logical,
+            ) in enumerate(staged_dbs):
+                self._atomic_replace_sqlite(
+                    staged_path=staged_path,
+                    target_path=target_path,
+                    expected_logical_sha256=expected_logical,
+                )
+                replaced.append(backups[idx])
+                restored_names.append(db_name)
+                logical_hashes[db_name] = expected_logical
+        except Exception:
+            for target_path, snap in reversed(replaced):
+                _rollback_sqlite_file(target_path, snap)
+            raise
 
     def _atomic_replace_sqlite(
         self,
@@ -999,7 +1145,6 @@ class WorkstationBackupService:
             shutil.copy2(staged_path, tmp_path)
             with tmp_path.open("rb") as fh:
                 os.fsync(fh.fileno())
-            self._assert_no_active_write_locks([target_path])
             for sidecar in sidecars:
                 sidecar.unlink(missing_ok=True)
             tmp_path.replace(target_path)
@@ -1007,7 +1152,7 @@ class WorkstationBackupService:
                 sidecar.unlink(missing_ok=True)
 
             with sqlite3.connect(
-                f"file:{target_path.as_posix()}?mode=ro", uri=True, timeout=30.0
+                _sqlite_ro_uri(target_path), uri=True, timeout=30.0
             ) as conn:
                 integrity, _ = _integrity_and_row_counts(conn)
                 actual_logical = _logical_sha256(conn)
@@ -1024,12 +1169,19 @@ class WorkstationBackupService:
         receipt: WorkstationBackupReceipt,
     ) -> None:
         receipt_path = target_dir / _RECEIPT_FILENAME
-        tmp_path = target_dir / f".{_RECEIPT_FILENAME}.tmp"
-        tmp_path.write_text(
-            json.dumps(receipt.to_dict(), ensure_ascii=False, indent=2, sort_keys=True),
-            encoding="utf-8",
+        tmp_path = (
+            target_dir / f".{_RECEIPT_FILENAME}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
         )
-        tmp_path.replace(receipt_path)
+        try:
+            tmp_path.write_text(
+                json.dumps(
+                    receipt.to_dict(), ensure_ascii=False, indent=2, sort_keys=True
+                ),
+                encoding="utf-8",
+            )
+            tmp_path.replace(receipt_path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
 
     def _record_failure(
         self,
@@ -1041,7 +1193,7 @@ class WorkstationBackupService:
         error: str,
         free_bytes: int = 0,
     ) -> None:
-        existing_archives = self._list_profile_archives(target_dir, profile)
+        existing_archives = self._list_all_archives(target_dir)
         latest_archive = existing_archives[0] if existing_archives else None
         latest_sidecar = (
             Path(f"{latest_archive}.sha256") if latest_archive is not None else None
@@ -1059,7 +1211,9 @@ class WorkstationBackupService:
             compression="gzip",
             raw_bytes=0,
             compressed_bytes=(
-                latest_archive.stat().st_size if latest_archive is not None else 0
+                latest_archive.stat().st_size
+                if latest_archive is not None and latest_archive.is_file()
+                else 0
             ),
             combined_logical_sha256="",
             archive_sha256=None,
@@ -1075,7 +1229,14 @@ class WorkstationBackupService:
             checked_at=now_iso,
             error=error,
         )
-        self._write_latest_receipt(target_dir, failed_receipt)
+        try:
+            self._write_latest_receipt(target_dir, failed_receipt)
+        except OSError as write_exc:
+            logger.warning(
+                "Could not persist failed backup receipt (target volume may be full)",
+                event="workstation_backup_receipt_write_failed",
+                error=str(write_exc),
+            )
         if self._on_failure_alert is not None:
             try:
                 self._on_failure_alert(
@@ -1268,9 +1429,7 @@ def _verify_one_staged_db(
     actual_file_sha = _sha256(member_path)
     if actual_file_sha != item["file_sha256"]:
         raise WorkstationBackupError(f"Staged file checksum mismatch for {typed_name}")
-    with sqlite3.connect(
-        f"file:{member_path.as_posix()}?mode=ro", uri=True, timeout=30.0
-    ) as conn:
+    with sqlite3.connect(_sqlite_ro_uri(member_path), uri=True, timeout=30.0) as conn:
         integrity, row_counts = _integrity_and_row_counts(conn)
         logical_sha = _logical_sha256(conn)
     if integrity != "ok":
@@ -1328,6 +1487,9 @@ def _match_archive_manifest(
     included_dbs: tuple[WorkstationDbName, ...],
     combined_logical_sha256: str,
 ) -> tuple[Path, str] | None:
+    verified_sha = _verify_intact_candidate_archive(newest, expected_sha256=None)
+    if verified_sha is None:
+        return None
     try:
         with tarfile.open(newest, mode="r:gz") as tar:
             member = tar.extractfile("manifest.json")
@@ -1342,7 +1504,7 @@ def _match_archive_manifest(
         and manifest_dbs == list(included_dbs)
         and manifest.get("combined_logical_sha256") == combined_logical_sha256
     ):
-        return newest, _sha256(newest)
+        return newest, verified_sha
     return None
 
 
@@ -1350,7 +1512,9 @@ def _collect_extra_tree(
     root: Path,
     *,
     member_prefix: str,
+    stage_root: Path,
 ) -> tuple[list[dict[str, object]], list[tuple[str, Path]], int]:
+    """Copy extra files into staging first so hashing & tarring see identical bytes."""
     if not root.is_dir():
         return [], [], 0
     resolved_root = root.resolve(strict=False)
@@ -1362,18 +1526,107 @@ def _collect_extra_tree(
             continue
         rel = path.relative_to(resolved_root).as_posix()
         member = f"{member_prefix}/{rel}"
-        size = path.stat().st_size
+        staged_copy = _resolve_inside(stage_root, member)
+        staged_copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, staged_copy)
+        size = staged_copy.stat().st_size
         entries.append(
             {
                 "relative_path": rel,
                 "archive_member": member,
                 "raw_bytes": size,
-                "file_sha256": _sha256(path),
+                "file_sha256": _sha256(staged_copy),
             }
         )
-        files.append((member, path))
+        files.append((member, staged_copy))
         total_bytes += size
     return entries, files, total_bytes
+
+
+def _sqlite_ro_uri(path: Path) -> str:
+    return f"{path.expanduser().resolve(strict=False).as_uri()}?mode=ro"
+
+
+def _tree_total_bytes(root: Path) -> int:
+    if not root.is_dir():
+        return 0
+    total = 0
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            continue
+        try:
+            if path.is_file():
+                total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _verify_intact_candidate_archive(
+    archive_path: Path,
+    *,
+    expected_sha256: str | None,
+) -> str | None:
+    """Verify an existing archive and its ``.sha256`` sidecar before skipping backup."""
+    sidecar = Path(f"{archive_path}.sha256")
+    if not archive_path.is_file() or not sidecar.is_file():
+        return None
+    try:
+        sidecar_hex = _parse_sha256_sidecar(sidecar)
+        actual_sha = _sha256(archive_path)
+    except (OSError, WorkstationBackupError):
+        return None
+    if actual_sha.removeprefix("sha256:") != sidecar_hex:
+        return None
+    if expected_sha256 is not None and actual_sha != expected_sha256:
+        return None
+    return actual_sha
+
+
+def _acquire_exclusive_sqlite_lock(
+    stack: ExitStack, db_path: Path
+) -> sqlite3.Connection:
+    """Acquire an exclusive SQLite lock, failing closed on idle WAL/reader/writer."""
+    conn = sqlite3.connect(str(db_path), timeout=0.0, isolation_level=None)
+    try:
+        conn.execute("PRAGMA busy_timeout = 0")
+        conn.execute("PRAGMA locking_mode = EXCLUSIVE")
+        conn.execute("BEGIN EXCLUSIVE")
+        conn.execute("COMMIT")
+    except sqlite3.OperationalError as exc:
+        conn.close()
+        raise WorkstationRestoreLockError(
+            f"Refusing restore: active SQLite connection or lock detected on {db_path}"
+        ) from exc
+    stack.callback(conn.close)
+    return conn
+
+
+def _snapshot_live_db_for_rollback(
+    src_conn: sqlite3.Connection, dst_path: Path
+) -> None:
+    dst_conn = sqlite3.connect(dst_path, timeout=30.0)
+    try:
+        src_conn.backup(dst_conn)
+        dst_conn.commit()
+    finally:
+        dst_conn.close()
+
+
+def _rollback_sqlite_file(target_path: Path, snap: Path | None) -> None:
+    sidecars = (
+        Path(f"{target_path}-wal"),
+        Path(f"{target_path}-shm"),
+        Path(f"{target_path}-journal"),
+    )
+    for sidecar in sidecars:
+        sidecar.unlink(missing_ok=True)
+    if snap is None:
+        target_path.unlink(missing_ok=True)
+    elif snap.is_file():
+        _atomic_copy_file(snap, target_path)
+    for sidecar in sidecars:
+        sidecar.unlink(missing_ok=True)
 
 
 def _compute_combined_logical_sha256(
@@ -1429,10 +1682,16 @@ def _extract_archive_iso(path: Path) -> str | None:
 
 
 def _archive_pair_bytes(path: Path) -> int:
-    total = path.stat().st_size if path.is_file() else 0
+    total = 0
+    try:
+        total += path.stat().st_size
+    except OSError:
+        return 0
     sidecar = Path(f"{path}.sha256")
-    if sidecar.is_file():
+    try:
         total += sidecar.stat().st_size
+    except OSError:
+        pass
     return total
 
 

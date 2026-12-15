@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
-from typing import Annotated, Literal
+from datetime import datetime
+from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -12,10 +12,8 @@ from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.system_v2_actions import (
     SystemV2OperatorActions,
 )
+from ditto_application.processes.ingestion.wave_catchup import SHANGHAI_TZ
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
-from ditto_platform.foundation.storage.workstation_backup import (
-    latest_workstation_backup_receipt,
-)
 from fastapi import APIRouter, Request
 
 from ditto_apps.api.errors import UnprocessableEntityError
@@ -43,7 +41,10 @@ from ditto_apps.models.system_v2 import (
     WaveHealthSummaryResponse,
     WorkstationBackupSummaryResponse,
 )
-from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
+from ditto_apps.registry.runtime_handles import (
+    RuntimeDatabaseHandles,
+    read_latest_backup_summary,
+)
 
 __all__ = ["router"]
 
@@ -90,45 +91,20 @@ def _build_latest_backup_summary(
     paths = getattr(request.app.state, "runtime_paths", None)
     if not isinstance(paths, RuntimePaths):
         return None
-    receipt = latest_workstation_backup_receipt(paths.state_root)
-    if receipt is None:
-        return WorkstationBackupSummaryResponse(status="never_run")
-    raw_status = str(receipt.get("status", "never_run"))
-    status: Literal["completed", "skipped_unchanged", "failed", "never_run"] = (
-        "completed"
-        if raw_status == "completed"
-        else "skipped_unchanged"
-        if raw_status == "skipped_unchanged"
-        else "failed"
-        if raw_status == "failed"
-        else "never_run"
-    )
-    raw_dbs = receipt.get("included_dbs")
-    included_dbs = [str(item) for item in raw_dbs] if isinstance(raw_dbs, list) else []
-    raw_compressed = receipt.get("compressed_bytes")
-    raw_retained = receipt.get("retained_archives")
-    raw_dir_bytes = receipt.get("dir_total_bytes")
+    summary = read_latest_backup_summary(paths.state_root)
     return WorkstationBackupSummaryResponse(
-        status=status,
-        profile=str(receipt["profile"]) if receipt.get("profile") else None,
-        included_dbs=included_dbs,
-        archive_path=(
-            str(receipt["archive_path"]) if receipt.get("archive_path") else None
-        ),
-        compressed_bytes=int(raw_compressed)
-        if isinstance(raw_compressed, int)
-        else None,
-        combined_logical_sha256=(
-            str(receipt["combined_logical_sha256"])
-            if receipt.get("combined_logical_sha256")
-            else None
-        ),
-        skipped_unchanged=bool(receipt.get("skipped_unchanged", False)),
-        retained_archives=int(raw_retained) if isinstance(raw_retained, int) else 0,
-        dir_total_bytes=int(raw_dir_bytes) if isinstance(raw_dir_bytes, int) else 0,
-        created_at=str(receipt["created_at"]) if receipt.get("created_at") else None,
-        checked_at=str(receipt["checked_at"]) if receipt.get("checked_at") else None,
-        error=str(receipt["error"]) if receipt.get("error") else None,
+        status=summary.status,
+        profile=summary.profile,
+        included_dbs=list(summary.included_dbs),
+        archive_path=summary.archive_path,
+        compressed_bytes=summary.compressed_bytes,
+        combined_logical_sha256=summary.combined_logical_sha256,
+        skipped_unchanged=summary.skipped_unchanged,
+        retained_archives=summary.retained_archives,
+        dir_total_bytes=summary.dir_total_bytes,
+        created_at=summary.created_at,
+        checked_at=summary.checked_at,
+        error=summary.error,
     )
 
 
@@ -305,7 +281,7 @@ async def action_trigger_wave(
             )
         )
 
-    target = body.target_date or date.today()
+    target = body.target_date or datetime.now(SHANGHAI_TZ).date()
     report = await asyncio.to_thread(
         actions.trigger_wave,
         body.wave,
@@ -346,7 +322,12 @@ async def action_refetch_dataset(
     actions: Annotated[SystemV2OperatorActions, FromComponent()],
 ) -> APIResponse[RefetchActionReceiptResponse]:
     """Trigger targeted refetch for one Tier 1 dataset and return execution receipt."""
-    target = body.target_date or body.end_date or body.start_date or date.today()
+    target = (
+        body.target_date
+        or body.end_date
+        or body.start_date
+        or datetime.now(SHANGHAI_TZ).date()
+    )
     try:
         outcome = await asyncio.to_thread(
             actions.refetch_dataset,

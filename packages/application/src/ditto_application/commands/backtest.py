@@ -178,6 +178,10 @@ class BacktestRunHandler:
         self._run_service = run_service
         self._factor_bridge = factor_bridge
 
+    def mark_submission_failed(self, run_id: str, error_message: str) -> None:
+        """Mark a newly accepted PENDING run failed if worker dispatch fails."""
+        self._run_service.mark_pending_failed(run_id, error_message)
+
     def handle(self, command: BacktestRunCommand) -> BacktestRunResult:
         """
         处理回测触发命令.

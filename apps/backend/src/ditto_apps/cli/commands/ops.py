@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import os
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -52,6 +53,7 @@ from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupPolicy,
     WorkstationBackupService,
     WorkstationBackupSpaceError,
+    WorkstationDbName,
     WorkstationRestoreLockError,
 )
 from ditto_platform.services import AlertManager, NotificationLevel
@@ -95,6 +97,20 @@ def _resolve_workstation_state_root(state_root: Path | None) -> Path:
     if state_root is not None:
         return state_root.expanduser().resolve(strict=False)
     return load_runtime_paths(get_environment()).state_root
+
+
+def _resolve_workstation_db_overrides(
+    state_root: Path | None,
+) -> dict[WorkstationDbName, Path] | None:
+    """Apply active runtime DB path overrides when targeting default state root."""
+    if state_root is not None:
+        return None
+    overrides: dict[WorkstationDbName, Path] = {}
+    if trading_override := os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip():
+        overrides["trading"] = Path(trading_override).expanduser()
+    if metadata_override := os.getenv("SQLITE_PATH", "").strip():
+        overrides["metadata"] = Path(metadata_override).expanduser()
+    return overrides or None
 
 
 def _dispatch_cli_backup_alert(summary: str, detail: str) -> None:
@@ -191,6 +207,7 @@ def backup_workstation(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 
             max_dir_bytes=max_dir_bytes,
             min_free_bytes=min_free_bytes,
         ),
+        db_paths=_resolve_workstation_db_overrides(state_root),
         on_failure_alert=_dispatch_cli_backup_alert,
     )
     try:
@@ -255,7 +272,10 @@ def restore_workstation(
 ) -> None:
     """校验完整性并检测活跃写锁后安全恢复工作站备份 (存在活锁时 fail-closed 拒写)."""
     resolved_root = _resolve_workstation_state_root(state_root)
-    service = WorkstationBackupService(resolved_root)
+    service = WorkstationBackupService(
+        resolved_root,
+        db_paths=_resolve_workstation_db_overrides(state_root),
+    )
     try:
         receipt = service.restore(
             archive,

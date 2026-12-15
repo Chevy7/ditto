@@ -21,6 +21,9 @@ from ditto_platform.foundation.storage.types import (
     WriteResult,
     WriteStoreResult,
 )
+from ditto_platform.foundation.storage.workstation_backup import (
+    latest_workstation_backup_receipt,
+)
 
 __all__ = [
     "CORRECTION_FLAG_COLUMN",
@@ -36,4 +39,5 @@ __all__ = [
     "WriteResult",
     "WriteStoreResult",
     "YearlyPartition",
+    "latest_workstation_backup_receipt",
 ]

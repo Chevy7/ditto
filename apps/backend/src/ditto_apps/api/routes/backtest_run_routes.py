@@ -164,7 +164,15 @@ async def trigger_backtest(
         raise_business_error(exc)
 
     if result.status in (RunStatus.PENDING, RunStatus.RUNNING):
-        submit_backtest_flow(result.run_id)
+        try:
+            submit_backtest_flow(result.run_id)
+        except Exception as exc:
+            await run_blocking(
+                handler.mark_submission_failed,
+                result.run_id,
+                f"Failed to submit backtest worker: {type(exc).__name__}: {exc}",
+            )
+            raise
 
     return APIResponse(
         data=BacktestRunTriggerResponse(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 
 from dishka import Provider, Scope, provide
@@ -10,6 +11,7 @@ from ditto_platform.foundation import (
     SQLiteMigration,
     SQLitePool,
     run_sqlite_migrations,
+    split_sql_statements,
 )
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 
@@ -41,17 +43,45 @@ __all__ = [
     "initialize_execution_storage",
 ]
 
+_LEGACY_AUDIT_LINK_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("correlation_id", "TEXT NULL"),
+    ("order_id", "TEXT NULL"),
+    ("fill_id", "TEXT NULL"),
+)
+
+_TRADING_V1_DDL = (
+    EXECUTION_AUDIT_DDL
+    + BROKER_EVENTS_DDL
+    + REPAIR_WORKFLOW_DDL
+    + ACCOUNT_JOURNAL_DDL
+    + PAPER_SESSION_DDL
+)
+
+
+def _apply_trading_v1_migration(conn: sqlite3.Connection) -> None:
+    """Apply v1 trading ledger baseline, upgrading legacy execution_audit first."""
+    existing_tables = {
+        str(row[0])
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    if "execution_audit" in existing_tables:
+        existing_cols = {
+            str(row[1]) for row in conn.execute("PRAGMA table_info(execution_audit)")
+        }
+        for col_name, col_type in _LEGACY_AUDIT_LINK_COLUMNS:
+            if col_name not in existing_cols:
+                conn.execute(
+                    f"ALTER TABLE execution_audit ADD COLUMN {col_name} {col_type}"
+                )
+    for statement in split_sql_statements(_TRADING_V1_DDL):
+        conn.execute(statement)
+
+
 TRADING_SQLITE_MIGRATIONS: tuple[SQLiteMigration, ...] = (
     SQLiteMigration(
         version=1,
         name="initial_trading_ledger_v1",
-        sql=(
-            EXECUTION_AUDIT_DDL
-            + BROKER_EVENTS_DDL
-            + REPAIR_WORKFLOW_DDL
-            + ACCOUNT_JOURNAL_DDL
-            + PAPER_SESSION_DDL
-        ),
+        apply=_apply_trading_v1_migration,
     ),
 )
 

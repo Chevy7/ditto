@@ -184,15 +184,33 @@ def _verify_quick_check(conn: sqlite3.Connection) -> bool:
     return [str(row[0]) for row in rows] == ["ok"]
 
 
-def _apply_one_migration(conn: sqlite3.Connection, migration: SQLiteMigration) -> None:
-    logger.info(
-        "Applying SQLite schema migration",
-        event="sqlite_migration_start",
-        version=migration.version,
-        name=migration.name,
-    )
+def _apply_one_migration(
+    conn: sqlite3.Connection,
+    migration: SQLiteMigration,
+    *,
+    target_version: int,
+) -> bool:
+    """Apply one migration inside ``BEGIN IMMEDIATE``, re-checking ``user_version``."""
     conn.execute("BEGIN IMMEDIATE")
     try:
+        current_version = read_sqlite_user_version(conn)
+        if current_version > target_version:
+            conn.execute("ROLLBACK")
+            msg = (
+                f"Database PRAGMA user_version ({current_version}) is newer than "
+                f"supported schema version ({target_version}); refusing to start"
+            )
+            raise SQLiteMigrationError(msg)
+        if current_version >= migration.version:
+            conn.execute("COMMIT")
+            return False
+
+        logger.info(
+            "Applying SQLite schema migration",
+            event="sqlite_migration_start",
+            version=migration.version,
+            name=migration.name,
+        )
         if migration.sql is not None:
             for statement in split_sql_statements(migration.sql):
                 conn.execute(statement)
@@ -200,6 +218,10 @@ def _apply_one_migration(conn: sqlite3.Connection, migration: SQLiteMigration) -
             migration.apply(conn)
         conn.execute(f"PRAGMA user_version = {migration.version}")
         conn.execute("COMMIT")
+    except SQLiteMigrationError:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
     except Exception as exc:
         if conn.in_transaction:
             conn.execute("ROLLBACK")
@@ -222,6 +244,7 @@ def _apply_one_migration(conn: sqlite3.Connection, migration: SQLiteMigration) -
         version=migration.version,
         name=migration.name,
     )
+    return True
 
 
 def run_sqlite_migrations(
@@ -262,8 +285,8 @@ def run_sqlite_migrations(
         conn.isolation_level = None
         conn.execute("PRAGMA foreign_keys = ON")
         for migration in pending:
-            _apply_one_migration(conn, migration)
-            applied.append(migration.version)
+            if _apply_one_migration(conn, migration, target_version=target_version):
+                applied.append(migration.version)
     finally:
         conn.isolation_level = prior_isolation
 

@@ -1,9 +1,10 @@
-<b>Ditto Ops Alert [{{ level | upper }}]</b>
+{%- macro esc(value) -%}{{ (value | string) | replace('_', '\\_') | replace('*', '\\*') | replace('`', '\\`') | replace('[', '\\[') }}{%- endmacro -%}
+*Ditto Ops Alert \[{{ esc(level | upper) }}]*
 
-<b>Category:</b> {{ category }}
-<b>Summary:</b> {{ summary }}
-{% if wave %}<b>Wave:</b> {{ wave }}
-{% endif %}{% if target_date %}<b>Target Date:</b> {{ target_date }}
-{% endif %}{% if detail %}<b>Detail:</b> {{ detail }}
+*Category:* {{ esc(category) }}
+*Summary:* {{ esc(summary) }}
+{% if wave %}*Wave:* {{ esc(wave) }}
+{% endif %}{% if target_date %}*Target Date:* {{ esc(target_date) }}
+{% endif %}{% if detail %}*Detail:* {{ esc(detail) }}
 {% endif %}
-<i>{{ timestamp }}</i>
+_{{ esc(timestamp) }}_

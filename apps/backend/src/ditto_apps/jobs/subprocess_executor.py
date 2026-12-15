@@ -8,6 +8,7 @@ import os
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from functools import partial
 from typing import Final
 
@@ -57,10 +58,34 @@ class BoundedSubprocessExecutor:
     def active(self) -> bool:
         """Return whether the underlying process pool has been started."""
         with self._lock:
-            return self._pool is not None
+            return self._pool is not None and not getattr(self._pool, "_broken", False)
+
+    def _discard_pool(self, pool: ProcessPoolExecutor) -> None:
+        """Detach and shut down a broken pool so the next call starts a fresh one."""
+        with self._lock:
+            if self._pool is not pool:
+                return
+            self._pool = None
+        try:
+            pool.shutdown(wait=False, cancel_futures=True)
+        except Exception as exc:  # pragma: no cover - defensive cleanup
+            logger.debug(
+                "Broken pool shutdown raised during recycle",
+                event="subprocess_executor_recycle_cleanup_error",
+                error=str(exc),
+            )
+        logger.warning(
+            "Recycled broken subprocess pool",
+            event="subprocess_executor_recycled",
+            max_workers=self._max_workers,
+        )
 
     def _ensure_pool(self) -> ProcessPoolExecutor:
+        broken_pool: ProcessPoolExecutor | None = None
         with self._lock:
+            if self._pool is not None and getattr(self._pool, "_broken", False):
+                broken_pool = self._pool
+                self._pool = None
             if self._pool is None:
                 ctx = multiprocessing.get_context("spawn")
                 self._pool = ProcessPoolExecutor(
@@ -72,7 +97,17 @@ class BoundedSubprocessExecutor:
                     event="subprocess_executor_started",
                     max_workers=self._max_workers,
                 )
-            return self._pool
+            pool = self._pool
+        if broken_pool is not None:
+            try:
+                broken_pool.shutdown(wait=False, cancel_futures=True)
+            except Exception as exc:  # pragma: no cover - defensive cleanup
+                logger.debug(
+                    "Broken pool shutdown raised during replacement",
+                    event="subprocess_executor_replace_cleanup_error",
+                    error=str(exc),
+                )
+        return pool
 
     def submit[**P, R](
         self,
@@ -82,7 +117,20 @@ class BoundedSubprocessExecutor:
     ) -> Future[R]:
         """Submit a top-level picklable callable to the bounded process pool."""
         pool = self._ensure_pool()
-        return pool.submit(fn, *args, **kwargs)
+        try:
+            future = pool.submit(fn, *args, **kwargs)
+        except BrokenProcessPool:
+            self._discard_pool(pool)
+            raise
+
+        def _recycle_on_broken(done: Future[R]) -> None:
+            if done.cancelled():
+                return
+            if isinstance(done.exception(), BrokenProcessPool):
+                self._discard_pool(pool)
+
+        future.add_done_callback(_recycle_on_broken)
+        return future
 
     async def run_async[**P, R](
         self,
@@ -93,9 +141,13 @@ class BoundedSubprocessExecutor:
         """Run a top-level picklable callable without blocking the ASGI event loop."""
         pool = self._ensure_pool()
         loop = asyncio.get_running_loop()
-        if kwargs:
-            return await loop.run_in_executor(pool, partial(fn, *args, **kwargs))
-        return await loop.run_in_executor(pool, fn, *args)
+        try:
+            if kwargs:
+                return await loop.run_in_executor(pool, partial(fn, *args, **kwargs))
+            return await loop.run_in_executor(pool, fn, *args)
+        except BrokenProcessPool:
+            self._discard_pool(pool)
+            raise
 
     def shutdown(self, *, wait: bool = False, cancel_futures: bool = True) -> None:
         """Shut down the worker pool cleanly and allow lazy re-initialization."""

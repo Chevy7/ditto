@@ -30,6 +30,7 @@ from ditto_platform.foundation.db import (
     SQLitePool,
     read_sqlite_user_version,
     run_sqlite_migrations,
+    split_sql_statements,
 )
 from ditto_platform.foundation.json_types import (
     JsonDict,
@@ -73,6 +74,7 @@ from ditto_platform.foundation.storage import (
     WriteResult,
     WriteStoreResult,
     YearlyPartition,
+    latest_workstation_backup_receipt,
 )
 from ditto_platform.foundation.util import (
     ChecksumCompute,
@@ -140,6 +142,7 @@ __all__ = [
     "get_span_id",
     "get_trace_id",
     "init",
+    "latest_workstation_backup_receipt",
     "logger",
     "normalize_date",
     "read_sqlite_user_version",
@@ -152,6 +155,7 @@ __all__ = [
     "run_sqlite_migrations",
     "shutdown",
     "span",
+    "split_sql_statements",
     "traced",
     "writer_unique_tmp",
 ]

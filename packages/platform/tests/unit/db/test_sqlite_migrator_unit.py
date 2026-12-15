@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
 
 import pytest
@@ -191,3 +192,52 @@ def test_split_sql_statements_ignores_comments_and_handles_triggers() -> None:
     assert len(stmts) == 2
     assert stmts[0].startswith("CREATE TABLE a")
     assert stmts[1].startswith("CREATE TRIGGER trg")
+
+
+@pytest.mark.unit
+def test_concurrent_migrations_recheck_user_version_inside_transaction(
+    tmp_path: Path,
+) -> None:
+    """Two concurrent openers applying non-idempotent v2 must execute v2 once."""
+    db_path = tmp_path / "concurrent.sqlite"
+    v1 = SQLiteMigration(
+        version=1,
+        name="init",
+        sql="CREATE TABLE items (id INTEGER PRIMARY KEY);",
+    )
+    with sqlite3.connect(db_path) as init_conn:
+        init_conn.execute("PRAGMA journal_mode = WAL")
+        run_sqlite_migrations(init_conn, (v1,))
+
+    v2 = SQLiteMigration(
+        version=2,
+        name="add_note",
+        sql="ALTER TABLE items ADD COLUMN note TEXT NOT NULL DEFAULT 'ok';",
+    )
+    barrier = threading.Barrier(2)
+    applied_all: list[tuple[int, ...]] = []
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def _worker() -> None:
+        conn = sqlite3.connect(db_path, timeout=10.0)
+        try:
+            barrier.wait(timeout=5.0)
+            res = run_sqlite_migrations(conn, (v1, v2))
+            with lock:
+                applied_all.append(res.applied_versions)
+        except Exception as exc:  # pragma: no cover - asserted empty below
+            with lock:
+                errors.append(exc)
+        finally:
+            conn.close()
+
+    threads = [threading.Thread(target=_worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10.0)
+
+    assert errors == []
+    assert sorted(applied_all) == [(), (2,)]
+    assert read_sqlite_user_version(db_path) == 2

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from dishka import Provider, Scope, provide
-from ditto_data.config import DataSourceSettings
+from ditto_data.config import DataSourceSettings, DataStoreSettings
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
@@ -139,9 +139,13 @@ class AppLakeV2Provider(Provider):
     def wave_catchup_probe(
         self,
         store: StateControlStore,
+        data_store_settings: DataStoreSettings,
     ) -> WaveCatchupProbe:
         """Provide read-only trading-calendar & watermark wave catch-up probe."""
-        return WaveCatchupProbe(control_store=store)
+        return WaveCatchupProbe(
+            control_store=store,
+            state_root=data_store_settings.data_root,
+        )
 
     @provide
     def data_lake_wave_scheduler(
@@ -149,7 +153,7 @@ class AppLakeV2Provider(Provider):
         store: StateControlStore,
         writer: LakePartitionWriter,
         lake_reader: LakePartitionReader,
-        backup: SQLiteBackupService,
+        data_store_settings: DataStoreSettings,
         cn_bond_provider: CnBondYieldProvider,
         source_settings: DataSourceSettings,
         eod_signal_automation: Wave2EodSignalAutomation,
@@ -165,9 +169,12 @@ class AppLakeV2Provider(Provider):
             eod_signal_automation.on_eod_signal_ready(target_date)
 
         workstation_backup = WorkstationBackupService(
-            state_root=store.db_path.parent.parent
+            state_root=data_store_settings.data_root,
+            db_paths={
+                "ditto": store.db_path,
+                "metadata": data_store_settings.resolved_sqlite_path,
+            },
         )
-        del backup
 
         return DataLakeWaveScheduler(
             control_store=store,

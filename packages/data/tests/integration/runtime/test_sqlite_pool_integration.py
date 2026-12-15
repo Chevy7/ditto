@@ -71,7 +71,7 @@ class TestSQLitePool:
         assert conn.row_factory is not None
 
     def test_init_schema_creates_tables(self) -> None:
-        """Test init_schema creates all 23 business control-plane tables."""
+        """Test init_schema creates all 26 business & risk control-plane tables."""
         self.pool = SQLitePool(str(self.db_path), schema_path=self.schema_path)
         self.pool.init_schema()
 
@@ -109,8 +109,12 @@ class TestSQLitePool:
             "research_dataset_spec",
             "research_spine_snapshot",
             "research_dataset_snapshot",
+            # R4 risk persistence (3, enrolled in metadata.sqlite v1 baseline)
+            "risk_events",
+            "risk_state_snapshots",
+            "daily_risk_reports",
         }
-        assert len(expected_tables) == 23
+        assert len(expected_tables) == 26
         assert table_names == expected_tables
 
         # Legacy data-plane tables migrated to Tier 2 StateControlStore / Tier 1 Lake
@@ -189,7 +193,7 @@ class TestSQLitePool:
             "SELECT name FROM sqlite_master WHERE type='table' "
             "AND name NOT LIKE 'sqlite_%'"
         ).fetchall()
-        assert len(rows) == 23
+        assert len(rows) == 26
         assert self.pool.execute("SELECT * FROM universe").fetchall() == []
 
     def test_commit_method_works(self) -> None:

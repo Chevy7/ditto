@@ -7,9 +7,6 @@ import time
 from typing import Any
 
 from ditto_platform.foundation import logger
-from ditto_platform.foundation.storage.workstation_backup import (
-    latest_workstation_backup_receipt,
-)
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
@@ -25,7 +22,10 @@ from ditto_apps.models.system import (
     ReadinessResponse,
     SystemStatusResponse,
 )
-from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
+from ditto_apps.registry.runtime_handles import (
+    RuntimeDatabaseHandles,
+    read_latest_backup_summary,
+)
 
 router = APIRouter()
 
@@ -52,49 +52,16 @@ def _scheduler_status_payload(request: Request) -> dict[str, Any]:
 
 def _backup_status_payload(request: Request) -> dict[str, Any]:
     paths = getattr(request.app.state, "runtime_paths", None)
-    if not isinstance(paths, RuntimePaths):
-        return {
-            "status": "never_run",
-            "profile": None,
-            "last_backup_at": None,
-            "checked_at": None,
-            "compressed_bytes": None,
-            "included_dbs": [],
-            "error": None,
-        }
-    receipt = latest_workstation_backup_receipt(paths.state_root)
-    if receipt is None:
-        return {
-            "status": "never_run",
-            "profile": None,
-            "last_backup_at": None,
-            "checked_at": None,
-            "compressed_bytes": None,
-            "included_dbs": [],
-            "error": None,
-        }
-    raw_status = str(receipt.get("status", "never_run"))
-    status = (
-        raw_status
-        if raw_status in {"completed", "skipped_unchanged", "failed"}
-        else "never_run"
-    )
-    raw_dbs = receipt.get("included_dbs")
-    included_dbs = [str(item) for item in raw_dbs] if isinstance(raw_dbs, list) else []
-    raw_compressed = receipt.get("compressed_bytes")
-    compressed_bytes = int(raw_compressed) if isinstance(raw_compressed, int) else None
+    state_root = paths.state_root if isinstance(paths, RuntimePaths) else None
+    summary = read_latest_backup_summary(state_root)
     return {
-        "status": status,
-        "profile": str(receipt["profile"]) if receipt.get("profile") else None,
-        "last_backup_at": (
-            str(receipt["created_at"]) if receipt.get("created_at") else None
-        ),
-        "checked_at": (
-            str(receipt["checked_at"]) if receipt.get("checked_at") else None
-        ),
-        "compressed_bytes": compressed_bytes,
-        "included_dbs": included_dbs,
-        "error": str(receipt["error"]) if receipt.get("error") else None,
+        "status": summary.status,
+        "profile": summary.profile,
+        "last_backup_at": summary.created_at,
+        "checked_at": summary.checked_at,
+        "compressed_bytes": summary.compressed_bytes,
+        "included_dbs": list(summary.included_dbs),
+        "error": summary.error,
     }
 
 
