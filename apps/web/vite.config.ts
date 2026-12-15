@@ -12,7 +12,7 @@ const SUPPORTED_API_CONTRACT_VERSION = "v1";
 
 export default defineConfig(({ mode }) => {
 	const env = loadEnv(mode, process.cwd(), "");
-	const apiTarget = env["VITE_DEV_API_TARGET"] ?? "http://localhost:8000";
+	const apiTarget = env["VITE_DEV_API_TARGET"] ?? "http://localhost:8100";
 	const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 	const contractBytes = readFileSync(path.join(repositoryRoot, "contracts/openapi/v1.json"));
 	const contractSha256 = createHash("sha256").update(contractBytes).digest("hex");

@@ -393,7 +393,7 @@ def test_full_gate_cli_and_renovate_pins(
         ),
         (
             "apps/web/dist/ditto-runtime-config.json",
-            '{"schemaVersion":1,"runtime":"live","apiOrigin":"http://127.0.0.1:8000"}',
+            '{"schemaVersion":1,"runtime":"live","apiOrigin":"http://127.0.0.1:8100"}',
         ),
     ):
         (ws / rel).write_text(txt, "utf-8")

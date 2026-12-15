@@ -32,7 +32,6 @@ const REASONS: Record<string, string> = {
 	MARGIN_COVERAGE_PENDING: "部分交易所待补",
 	SOURCE_TIMEOUT: "供应商请求超时",
 	RATE_LIMIT: "供应商限流",
-	PREFECT_UNREACHABLE: "Prefect 服务不可达",
 	FORMAL_API_NOT_READY: "工作台 API 未就绪或版本不符",
 	NIGHTLY_WORKER_POLL_MISSING: "未收到 worker 心跳",
 	NIGHTLY_DEPLOYMENT_MISSING: "夜链部署缺失",

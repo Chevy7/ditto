@@ -102,7 +102,7 @@ uv run --no-sync ditto ops restore-workstation \
   --state-root "${DITTO_STATE_ROOT}"
 
 # 3. 重启服务并检查 /readyz 与 /system 页面回执
-curl --fail http://127.0.0.1:8000/readyz
+curl --fail http://127.0.0.1:8100/readyz
 ```
 
 ## 5. 失败处置

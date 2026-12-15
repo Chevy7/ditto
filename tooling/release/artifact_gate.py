@@ -620,7 +620,7 @@ def run_artifact_gate(
     exp_rt = {
         "schemaVersion": 1,
         "runtime": "live",
-        "apiOrigin": "http://127.0.0.1:8000",
+        "apiOrigin": "http://127.0.0.1:8100",
     }
     _need(rt == exp_rt, "unsafe Web runtime config")
     out = (ws / output_dir.expanduser()).resolve() if output_dir else ws / "dist"

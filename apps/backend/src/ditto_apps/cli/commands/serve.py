@@ -10,7 +10,11 @@ import granian
 import typer
 from granian.constants import Interfaces
 
-from ditto_apps.config.runtime import RuntimeConfigurationError, resolve_web_dist_dir
+from ditto_apps.config.runtime import (
+    DEFAULT_WORKSTATION_PORT,
+    RuntimeConfigurationError,
+    resolve_web_dist_dir,
+)
 from ditto_apps.registry.infra.config import preload_runtime_secrets
 
 
@@ -21,8 +25,14 @@ def serve(
     ] = "127.0.0.1",
     port: Annotated[
         int,
-        typer.Option("--port", help="监听端口"),
-    ] = 8000,
+        typer.Option(
+            "--port",
+            envvar="DITTO_PORT",
+            min=1,
+            max=65535,
+            help="监听端口 (默认 8100, 可通过 DITTO_PORT 覆写)",
+        ),
+    ] = DEFAULT_WORKSTATION_PORT,
     web_dist: Annotated[
         str | None,
         typer.Option(

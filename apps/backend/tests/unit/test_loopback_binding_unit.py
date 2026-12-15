@@ -12,6 +12,11 @@ import ditto_apps.main as app_main
 import pytest
 import yaml
 from ditto_apps.api.app_metadata import BuildMetadata
+from ditto_apps.config.runtime import (
+    DEFAULT_WORKSTATION_PORT,
+    RuntimeConfigurationError,
+    resolve_workstation_port,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
@@ -22,11 +27,21 @@ def test_all_bundled_server_entrypoints_are_loopback_only_and_single_worker() ->
     task_config = (PROJECT_ROOT / "Taskfile.yml").read_text(encoding="utf-8")
     normalized_task = " ".join(task_config.split())
 
+    assert DEFAULT_WORKSTATION_PORT == 8100
+    assert resolve_workstation_port({}) == 8100
+    assert resolve_workstation_port({"DITTO_PORT": ""}) == 8100
+    assert resolve_workstation_port({"DITTO_PORT": "   "}) == 8100
+    assert resolve_workstation_port({"DITTO_PORT": "8210"}) == 8210
+    for bad_port in ("abc", "0", "65536"):
+        with pytest.raises(RuntimeConfigurationError, match="DITTO_PORT"):
+            resolve_workstation_port({"DITTO_PORT": bad_port})
+
     assert 'address="127.0.0.1"' in source
-    assert "port=8000" in source
+    assert "port=resolve_workstation_port()" in source
     assert "workers=1" in source
     assert 'address="127.0.0.1:8000"' not in source
-    assert "--host 127.0.0.1 --port 8000 --workers 1" in normalized_task
+    assert 'address="127.0.0.1:8100"' not in source
+    assert "--host 127.0.0.1 --port 8100 --workers 1" in normalized_task
     assert "--workers 4" not in normalized_task
     assert "0.0.0.0" not in source  # noqa: S104 - forbidden bind assertion
     assert "0.0.0.0" not in task_config  # noqa: S104 - forbidden bind assertion
@@ -44,6 +59,7 @@ def test_all_compose_published_ports_are_loopback_only() -> None:
 
     assert published_ports
     assert all(port.startswith("127.0.0.1:") for port in published_ports)
+    assert "127.0.0.1:${DITTO_HOST_PORT:-8100}:8000" in published_ports
 
 
 def test_container_runtime_uses_single_worker_embedded_scheduler() -> None:
@@ -102,9 +118,10 @@ def test_container_runtime_roots_and_readiness_match_application_contract() -> N
     assert "DITTO_DATA_ROOT" not in environment
     assert "PREFECT_API_URL" not in environment
     assert "/readyz" in " ".join(service["healthcheck"]["test"])
+    assert "http://127.0.0.1:8000/readyz" in " ".join(service["healthcheck"]["test"])
     cors_origins = environment["DITTO_CORS_ORIGINS"]
-    assert "http://127.0.0.1:8000" in cors_origins
-    assert "http://localhost:8000" in cors_origins
+    assert "http://127.0.0.1:8100" in cors_origins
+    assert "http://localhost:8100" in cors_origins
     assert "*" not in cors_origins
 
 

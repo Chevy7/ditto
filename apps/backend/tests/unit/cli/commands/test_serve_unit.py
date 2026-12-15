@@ -143,3 +143,52 @@ def test_serve_blank_web_dist_never_exposes_cwd_and_rejects_relative_env(
         res = runner.invoke(app, ["serve", "--web-dist", blank])
         assert res.exit_code == 2
         assert "blank" in (res.stdout + res.stderr).lower()
+
+
+def test_serve_defaults_to_port_8100_and_honors_env_and_flag_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ditto_apps.cli.commands import serve as serve_mod
+
+    recorded_ports: list[int] = []
+
+    class FakeGranian:
+        def __init__(self, _target: str, **kwargs: Any) -> None:
+            recorded_ports.append(int(kwargs["port"]))
+
+        def serve(self) -> None:
+            pass
+
+    monkeypatch.setattr(serve_mod, "preload_runtime_secrets", lambda: None)
+    monkeypatch.setattr(serve_mod.granian, "Granian", FakeGranian)
+    monkeypatch.delenv("DITTO_WEB_DIST_DIR", raising=False)
+    monkeypatch.delenv("DITTO_PORT", raising=False)
+
+    # Default port is 8100 (dedicated workstation port avoiding GoalX on 8000)
+    default_res = runner.invoke(app, ["serve"])
+    assert default_res.exit_code == 0, default_res.stdout + default_res.stderr
+    assert recorded_ports == [8100]
+
+    # DITTO_PORT overrides the default port
+    monkeypatch.setenv("DITTO_PORT", "8250")
+    env_res = runner.invoke(app, ["serve"])
+    assert env_res.exit_code == 0, env_res.stdout + env_res.stderr
+    assert recorded_ports == [8100, 8250]
+
+    # Explicit --port overrides DITTO_PORT
+    flag_res = runner.invoke(app, ["serve", "--port", "8350"])
+    assert flag_res.exit_code == 0, flag_res.stdout + flag_res.stderr
+    assert recorded_ports == [8100, 8250, 8350]
+
+    # Empty DITTO_PORT falls back to default 8100
+    monkeypatch.setenv("DITTO_PORT", "")
+    empty_res = runner.invoke(app, ["serve"])
+    assert empty_res.exit_code == 0, empty_res.stdout + empty_res.stderr
+    assert recorded_ports == [8100, 8250, 8350, 8100]
+
+    # Invalid or out-of-range DITTO_PORT fails closed without launching Granian
+    for bad_port in ("abc", "0", "65536"):
+        monkeypatch.setenv("DITTO_PORT", bad_port)
+        bad_res = runner.invoke(app, ["serve"])
+        assert bad_res.exit_code == 2, (bad_port, bad_res.exit_code)
+    assert recorded_ports == [8100, 8250, 8350, 8100]

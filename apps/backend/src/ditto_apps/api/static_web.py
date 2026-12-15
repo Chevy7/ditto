@@ -17,8 +17,17 @@ _SAME_ORIGIN_RUNTIME_CONFIG: Final[dict[str, object]] = {
     "apiOrigin": "",
 }
 _RESERVED_EXACT_PATHS: Final = frozenset(
-    {"/api", "/healthz", "/readyz", "/docs", "/redoc", "/openapi.json"}
+    {
+        "/api",
+        "/healthz",
+        "/readyz",
+        "/docs",
+        "/docs/oauth2-redirect",
+        "/redoc",
+        "/openapi.json",
+    }
 )
+_RESERVED_PROBE_PREFIXES: Final = ("/healthz/", "/readyz/")
 _STATIC_ASSET_SUFFIXES: Final = frozenset(
     {
         ".css",
@@ -98,6 +107,8 @@ class StaticWebMiddleware:
                 content=_SAME_ORIGIN_RUNTIME_CONFIG,
                 headers={"Cache-Control": "no-store"},
             )
+        if path.startswith(_RESERVED_PROBE_PREFIXES):
+            return Response(status_code=404)
         static_file = _safe_static_file(self._root, path)
         if static_file is not None:
             cache_control = (

@@ -34,6 +34,7 @@ dependencies = [
     "python-dotenv>=1.0,<2",
     "pyyaml>=6.0,<7",
     "rich>=14.0,<15",
+    # httpx 运行时动态导入 socksio 以支持 SOCKS 代理（ALL_PROXY / HTTPS_PROXY）
     "socksio>=1.0,<2",
     "starlette>=1.0,<2",
     "tenacity>=9.0,<10",
@@ -80,10 +81,6 @@ dev = [
     "hypothesis>=6.100,<7",
     "respx>=0.21,<1",
     "types-pyyaml>=6.0,<7",
-    "types-python-dateutil>=2.9,<3",
-    "ipykernel>=6.29,<7",
-    "jupyter>=1.1,<2",
-    "keyrings.alt>=5.0.2,<6",
     "ty==1.4.0",
     "coverage>=7.6,<8",
     "schemathesis==4.25.2",
@@ -237,9 +234,6 @@ unfixable = []
 "apps/backend/tests/scripts/**/*.py" = ["T201", "S101", "S603", "S607", "D", "ANN", "RUF001", "PLR0912", "PLR0915", "E501"]
 "**/cli/*.py" = ["T201"]
 "**/main.py" = ["T201"]
-
-# __init__.py
-"__init__.py" = ["D104"]
 
 # 中文 description 中使用全角标点
 "packages/data/src/ditto_data/quality/golden.py" = ["RUF001"]
@@ -398,8 +392,6 @@ filterwarnings = [
     "ignore:Using `httpx` with `starlette\\.testclient` is deprecated; install `httpx2` instead\\.:starlette.exceptions.StarletteDeprecationWarning",
     "ignore:In Polars 2\\.0, the default behavior for `empty_as_null` will change to `False`\\.:DeprecationWarning",
     "ignore:Solution may be inaccurate\\. Try another solver:UserWarning",
-    # Needed by pytester.runpytest child sessions (test_prefect_mock_bracket.py) that do not load pyproject.toml
-    "ignore:The configuration option \"asyncio_default_fixture_loop_scope\" is unset:pytest.PytestDeprecationWarning:pytest_asyncio\\..*",
     # Intentional legacy-migration warning emitted when older strategy specs omit required_datasets
     "ignore:Strategy .* missing required_datasets; using template migration default:UserWarning:ditto_application\\.strategy_spec_deserialization",
 ]

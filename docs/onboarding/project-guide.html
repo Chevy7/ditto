@@ -355,7 +355,7 @@
     <span class="badge">orjson</span>
     <span class="badge">uv</span>
     <span class="badge">FastAPI + granian</span>
-    <span class="badge">Prefect</span>
+    <span class="badge">APScheduler 3.11</span>
     <span class="badge">Dishka DI</span>
     <span class="badge">OpenTelemetry</span>
     <span class="badge">Python ≥ 3.13</span>
@@ -382,7 +382,7 @@
   </table>
 
   <div class="callout key">
-    <b>不可逾越的技术铁律：</b>数据处理用 <code>polars</code>（禁 pandas）/ JSON 用 <code>orjson</code>（禁 json）/ Python 包管理用 <code>uv</code>，根任务用 <code>Task</code>，Web 保留 <code>Bun</code>（禁 pip/poetry/conda）/ 禁用 <code>TYPE_CHECKING</code> 解决循环依赖（必须重构）/ 禁止跨包 re-export / <code>rolling_mean(20)</code> 必须带 <code>closed="left"</code>（防数据泄漏）。
+    <b>不可逾越的技术铁律：</b>数据处理用 <code>polars</code>（禁 pandas）/ JSON 用 <code>orjson</code>（禁 json）/ Python 包管理用 <code>uv</code>，根任务用 <code>Task</code>，Web 使用 <code>Node 24 + pnpm 10</code>（禁 pip/poetry/conda/npm/yarn/bun）/ 禁用 <code>TYPE_CHECKING</code> 解决循环依赖（必须重构）/ 禁止跨包 re-export / <code>rolling_mean(20)</code> 必须带 <code>closed="left"</code>（防数据泄漏）。
   </div>
 </section>
 
@@ -395,7 +395,7 @@
   <div class="arch-stack">
     <div class="arch-layer" style="background:var(--c-apps)">
       <span class="lname">apps</span>
-      <span class="ldesc">入口层：FastAPI / CLI / Prefect + DI 装配（唯一可直 import capability 实现的现场）</span>
+      <span class="ldesc">入口层：FastAPI / CLI / 嵌入式 APScheduler + DI 装配（唯一可直 import capability 实现的现场）</span>
       <span class="ltag">Composition Root</span>
     </div>
     <div class="arch-layer" style="background:var(--c-application)">
@@ -453,7 +453,7 @@
     <tr><td>回测引擎 / 绩效统计 / 模拟</td><td><code>backtest</code></td></tr>
     <tr><td>研究分析 / 数据集契约</td><td><code>analysis</code></td></tr>
     <tr><td>Use Case 编排（CQRS）</td><td><code>application</code></td></tr>
-    <tr><td>HTTP API / CLI / Prefect Job / DI 注册</td><td><code>apps</code></td></tr>
+    <tr><td>HTTP API / CLI / 嵌入式调度 / DI 注册</td><td><code>apps</code></td></tr>
   </table>
 
   <h4>硬约束（违反会被 arch-check + tach 拦截）</h4>
@@ -808,12 +808,12 @@
       </div>
       <div class="mod" style="border-top-color:var(--c-apps)">
         <h5>apps</h5><div class="role">应用边界 + Composition Root</div>
-        <div class="duty">FastAPI / CLI / Prefect 三类入口 + registry 装配整个 DI 容器。</div>
+        <div class="duty">FastAPI / CLI / 嵌入式调度三类入口 + registry 装配整个 DI 容器。</div>
         <div class="deps">依赖：application + platform · 唯一可直 import capability（仅 registry/**）</div>
         <details><summary>子模块与上手</summary><div class="inner">
           <b>api/routes/：</b>30 路由 / 14 prefix，注入 x-ditto-maturity，route 只做 DTO 映射
           <br><b>cli/：</b>ditto {init|ingest|backfill|query|strategy|experiment|research|ops|data-products}
-          <br><b>jobs/：</b>9 个 Prefect flow（daily T0→T1→T3 编排等）
+          <br><b>scheduler/：</b>嵌入式 APScheduler 3.11 四波次调度与休眠唤醒补跑（原外部编排服务已按 ADR 0022 下线）
           <br><b>registry/：</b>container + contexts(领域 bundle) + infra(平台 Provider) + live(R2/R3 验收 root)
           <br><b>三层环境：</b>uv(runtime/dev) × ENVIRONMENT(dev/test/prod) × config/{env}/{name}.env
           <br><b>上手：</b>CLAUDE.md → main.py → registry/container → 跑 ditto query / ditto ops status

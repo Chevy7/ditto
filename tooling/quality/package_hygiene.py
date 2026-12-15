@@ -6,10 +6,13 @@ import ast
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 _STD = frozenset(sys.stdlib_module_names) | frozenset(sys.builtin_module_names)
+_KERNEL_FORBIDDEN_STDLIB: Final = frozenset(
+    {"os", "pathlib", "sqlite3", "socket", "subprocess", "urllib", "http"}
+)
 _STRICT = (
     "packages/execution/src/ditto_execution/reality/",
     "packages/features/src/ditto_features/models/",
@@ -86,9 +89,9 @@ def find_cross_package_exports(root: Path = ROOT) -> list[CrossPackageExport]:
 
 
 def check_dependency_isolation(root: Path = ROOT) -> list[str]:
-    """Enforce ditto_kernel stdlib-only and cvxpy portfolio-only imports."""
+    """Enforce ditto_kernel zero-I/O stdlib-only and cvxpy portfolio-only imports."""
     errs: list[str] = []
-    ok_k = _STD | {"__future__", "ditto_kernel"}
+    ok_k = (_STD - _KERNEL_FORBIDDEN_STDLIB) | {"__future__", "ditto_kernel"}
     for rel, own, tree in _src_trees(root):
         if not isinstance(tree, ast.Module):
             errs.append(f"{rel}: unparseable Python source ({tree})")
@@ -101,7 +104,12 @@ def check_dependency_isolation(root: Path = ROOT) -> list[str]:
                 mods.add(n.module.split(".")[0])
         for m in sorted(mods):
             if own == "kernel" and m not in ok_k:
-                errs.append(f"{rel}: ditto_kernel must not import {m!r}")
+                if m in _KERNEL_FORBIDDEN_STDLIB:
+                    errs.append(
+                        f"{rel}: ditto_kernel must not import stdlib I/O module {m!r}"
+                    )
+                else:
+                    errs.append(f"{rel}: ditto_kernel must not import {m!r}")
             if m == "cvxpy" and own != "portfolio":
                 errs.append(f"{rel}: cvxpy only allowed in ditto_portfolio (in {own})")
     return errs

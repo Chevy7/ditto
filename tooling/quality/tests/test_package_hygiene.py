@@ -45,3 +45,27 @@ def test_catches_cross_package_reexport_and_unparseable_file(tmp_path: Path) -> 
 
     assert any("re-exports 'Money'" in e for e in check_cross_package_exports(tmp_path))
     assert any("unparseable" in e for e in check_dependency_isolation(tmp_path))
+
+
+def test_catches_kernel_forbidden_stdlib_io_imports(tmp_path: Path) -> None:
+    kernel_dir = tmp_path / "packages" / "kernel" / "src" / "ditto_kernel"
+    kernel_dir.mkdir(parents=True)
+    probes = (
+        ("use_os.py", "import os\n", "os"),
+        ("use_os_path.py", "from os.path import join\n", "os"),
+        ("use_pathlib.py", "from pathlib import Path\n", "pathlib"),
+        ("use_sqlite3.py", "import sqlite3\n", "sqlite3"),
+        ("use_socket.py", "import socket\n", "socket"),
+        ("use_subprocess.py", "import subprocess\n", "subprocess"),
+        ("use_urllib.py", "import urllib.request\n", "urllib"),
+        ("use_http.py", "from http.client import HTTPConnection\n", "http"),
+    )
+    for filename, source, _ in probes:
+        (kernel_dir / filename).write_text(source, encoding="utf-8")
+
+    errors = check_dependency_isolation(tmp_path)
+    for filename, _, module_name in probes:
+        assert any(
+            filename in err and "ditto_kernel" in err and repr(module_name) in err
+            for err in errors
+        ), f"expected {filename} ({module_name}) to be rejected, got {errors!r}"

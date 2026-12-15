@@ -44,7 +44,7 @@ describe("runtime config", () => {
 		expect(parseRuntimeConfig(artifact, { production: true })).toEqual({
 			schemaVersion: 1,
 			runtime: "live",
-			apiOrigin: "http://127.0.0.1:8000",
+			apiOrigin: "http://127.0.0.1:8100",
 		});
 	});
 

@@ -53,7 +53,11 @@ from ditto_apps.api.routes.system import (
     root,
 )
 from ditto_apps.api.static_web import configure_static_web
-from ditto_apps.config.runtime import RuntimePaths, resolve_web_dist_dir
+from ditto_apps.config.runtime import (
+    RuntimePaths,
+    resolve_web_dist_dir,
+    resolve_workstation_port,
+)
 from ditto_apps.jobs.flows.backtest import recover_workbench_backtests
 from ditto_apps.jobs.scheduler import EmbeddedWaveScheduler, SchedulerOptions
 from ditto_apps.jobs.subprocess_executor import shutdown_subprocess_executor
@@ -344,7 +348,7 @@ if __name__ == "__main__":
     granian.Granian(
         "ditto_apps.main:app",
         address="127.0.0.1",
-        port=8000,
+        port=resolve_workstation_port(),
         interface=Interfaces.ASGI,  # FastAPI 需要 ASGI 接口
         workers=1,
     ).serve()

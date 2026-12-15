@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -239,15 +238,6 @@ def check_runtime_package_versions_removed(root: Path = ROOT) -> list[str]:
             errors.append(
                 f"{init.relative_to(root)}: remove runtime __version__; {suffix}"
             )
-    if (pyproject := root / "pyproject.toml").exists():
-        cfg = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-        vfiles = cfg.get("tool", {}).get("commitizen", {}).get("version_files", [])
-        bad = [
-            str(e) for e in vfiles if "__version__" in str(e) or "_version.py" in str(e)
-        ]
-        if bad:
-            prefix = "pyproject.toml: commitizen version_files must not manage"
-            errors.append(f"{prefix} runtime package versions {bad}")
     return errors
 
 

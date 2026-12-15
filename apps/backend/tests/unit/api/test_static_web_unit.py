@@ -46,6 +46,10 @@ def _make_hosted_app(dist: Path) -> FastAPI:
     async def api_root() -> dict[str, str]:
         return {"message": "Ditto Quant API"}
 
+    @app.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        return {"status": "healthy"}
+
     @app.get("/readyz")
     async def readyz() -> dict[str, str]:
         return {"status": "ready"}
@@ -221,3 +225,41 @@ def test_static_web_does_not_double_decode_or_leak_disk_runtime_config(
     literal = middleware._resolve_response("/foo%20bar.txt")
     assert literal.status_code == 200
     assert Path(str(getattr(literal, "path", ""))).name == "foo%20bar.txt"
+
+
+def test_static_web_reserves_oauth2_redirect_and_returns_404_for_probe_subpaths(
+    tmp_path: Path,
+) -> None:
+    dist = _make_web_dist(tmp_path)
+    (dist / "healthz").mkdir()
+    (dist / "healthz" / "index.html").write_text("<html>fake</html>", encoding="utf-8")
+
+    client = TestClient(_make_hosted_app(dist), base_url="http://127.0.0.1:18080")
+
+    oauth2 = client.get("/docs/oauth2-redirect", follow_redirects=False)
+    assert oauth2.status_code == 200
+    assert "swaggerUIRedirectOauth2" in oauth2.text
+    assert '<div id="root">Ditto</div>' not in oauth2.text
+
+    healthz = client.get("/healthz", follow_redirects=False)
+    assert healthz.status_code == 200
+    assert healthz.json() == {"status": "healthy"}
+
+    readyz = client.get("/readyz", follow_redirects=False)
+    assert readyz.status_code == 200
+    assert readyz.json() == {"status": "ready"}
+
+    for probe_subpath in (
+        "/healthz/",
+        "/readyz/",
+        "/healthz/extra",
+        "/readyz/extra",
+        "/healthz/index.html",
+    ):
+        get_resp = client.get(probe_subpath, follow_redirects=False)
+        assert get_resp.status_code == 404, (probe_subpath, get_resp.status_code)
+        assert "Ditto" not in get_resp.text
+        assert "fake" not in get_resp.text
+
+        head_resp = client.head(probe_subpath, follow_redirects=False)
+        assert head_resp.status_code == 404, (probe_subpath, head_resp.status_code)

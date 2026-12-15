@@ -1,7 +1,7 @@
 /**
  * HEX → OKLCH 转换脚本
  * 将 v2 设计规范中的所有 HEX 值转换为 OKLCH 格式
- * 用法: bun scripts/convert-hex-to-oklch.mts
+ * 用法: node scripts/convert-hex-to-oklch.mts
  */
 import { formatCss, oklch, parse } from "culori";
 
