@@ -241,3 +241,69 @@ def test_concurrent_migrations_recheck_user_version_inside_transaction(
     assert errors == []
     assert sorted(applied_all) == [(), (2,)]
     assert read_sqlite_user_version(db_path) == 2
+
+
+@pytest.mark.unit
+def test_sqlite_migrator_validation_escaping_tx_and_integrity_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validation, quote escaping, active-tx guard, recheck & quick_check."""
+    from ditto_platform.foundation.db import sqlite_migrator as sm_mod
+
+    with pytest.raises(ValueError, match=">= 1"):
+        SQLiteMigration(version=0, name="bad", sql="SELECT 1;")
+    with pytest.raises(ValueError, match="non-empty"):
+        SQLiteMigration(version=1, name="   ", sql="SELECT 1;")
+    with pytest.raises(ValueError, match="exactly one"):
+        SQLiteMigration(version=1, name="neither")
+    with pytest.raises(ValueError, match="exactly one"):
+        SQLiteMigration(
+            version=1,
+            name="both",
+            sql="SELECT 1;",
+            apply=lambda _conn: None,
+        )
+
+    escaped = split_sql_statements(
+        "CREATE TABLE t (x TEXT DEFAULT 'it''s;ok'); "
+        "INSERT INTO t VALUES ('unterminated"
+    )
+    assert len(escaped) == 2
+    assert "'it''s;ok'" in escaped[0]
+
+    v1 = SQLiteMigration(
+        version=1,
+        name="init",
+        sql="CREATE TABLE items (id INTEGER PRIMARY KEY);",
+    )
+    db_path = tmp_path / "guards.sqlite"
+    with sqlite3.connect(db_path) as conn:
+        with pytest.raises(SQLiteMigrationError, match="must not be empty"):
+            run_sqlite_migrations(conn, ())
+
+        # Active transaction must fail closed before switching isolation_level.
+        conn.execute("CREATE TABLE scratch (id INTEGER)")
+        conn.execute("INSERT INTO scratch VALUES (1)")
+        assert conn.in_transaction is True
+        with pytest.raises(SQLiteMigrationError, match="transaction is already active"):
+            run_sqlite_migrations(conn, (v1,))
+        conn.rollback()
+
+        # Concurrent writer bumps user_version > target_version before BEGIN IMMEDIATE.
+        calls = {"count": 0}
+        orig_read = sm_mod.read_sqlite_user_version
+
+        def _bump_on_recheck(target: sqlite3.Connection | Path) -> int:
+            calls["count"] += 1
+            return 9 if calls["count"] == 2 else orig_read(target)
+
+        monkeypatch.setattr(sm_mod, "read_sqlite_user_version", _bump_on_recheck)
+        with pytest.raises(SQLiteMigrationError, match="newer than supported"):
+            run_sqlite_migrations(conn, (v1,))
+        monkeypatch.setattr(sm_mod, "read_sqlite_user_version", orig_read)
+
+        # Post-migration PRAGMA quick_check failure fails closed.
+        monkeypatch.setattr(sm_mod, "_verify_quick_check", lambda _c: False)
+        with pytest.raises(SQLiteMigrationError, match="quick_check failed"):
+            run_sqlite_migrations(conn, (v1,))

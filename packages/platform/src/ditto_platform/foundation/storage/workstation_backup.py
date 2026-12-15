@@ -1496,7 +1496,7 @@ def _match_archive_manifest(
             if member is None:
                 return None
             manifest = json.loads(member.read().decode("utf-8"))
-    except (OSError, tarfile.TarError, ValueError):
+    except (KeyError, OSError, tarfile.TarError, ValueError):
         return None
     manifest_dbs = [str(item["name"]) for item in manifest.get("databases") or []]
     if (

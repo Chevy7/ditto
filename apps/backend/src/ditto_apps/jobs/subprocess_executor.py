@@ -60,20 +60,26 @@ class BoundedSubprocessExecutor:
         with self._lock:
             return self._pool is not None and not getattr(self._pool, "_broken", False)
 
-    def _discard_pool(self, pool: ProcessPoolExecutor) -> None:
-        """Detach and shut down a broken pool so the next call starts a fresh one."""
+    def _discard_pool(
+        self,
+        pool: ProcessPoolExecutor,
+        *,
+        shutdown_pool: bool = True,
+    ) -> None:
+        """Detach (and optionally shut down) a broken pool so next call recreates it."""
         with self._lock:
             if self._pool is not pool:
                 return
             self._pool = None
-        try:
-            pool.shutdown(wait=False, cancel_futures=True)
-        except Exception as exc:  # pragma: no cover - defensive cleanup
-            logger.debug(
-                "Broken pool shutdown raised during recycle",
-                event="subprocess_executor_recycle_cleanup_error",
-                error=str(exc),
-            )
+        if shutdown_pool:
+            try:
+                pool.shutdown(wait=False, cancel_futures=True)
+            except Exception as exc:  # pragma: no cover - defensive cleanup
+                logger.debug(
+                    "Broken pool shutdown raised during recycle",
+                    event="subprocess_executor_recycle_cleanup_error",
+                    error=str(exc),
+                )
         logger.warning(
             "Recycled broken subprocess pool",
             event="subprocess_executor_recycled",
@@ -127,7 +133,10 @@ class BoundedSubprocessExecutor:
             if done.cancelled():
                 return
             if isinstance(done.exception(), BrokenProcessPool):
-                self._discard_pool(pool)
+                # Runs on ProcessPoolExecutor's manager thread while it holds
+                # shutdown_lock during terminate_broken(); calling pool.shutdown()
+                # synchronously here would self-deadlock on shutdown_lock.
+                self._discard_pool(pool, shutdown_pool=False)
 
         future.add_done_callback(_recycle_on_broken)
         return future
