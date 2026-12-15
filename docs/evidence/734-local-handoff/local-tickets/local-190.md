@@ -1,13 +1,13 @@
 # local-190 · 收尾 3（P0）：专属端口避让、跨平台 `uv.lock` 统一瘦身与本机真机平稳升级演练
 
 - 本地 ID：`local-190`
-- 状态：T3.1–T3.2 已完成待合入；T3.3 真机切换演练待维护者当次确认停机窗口后执行
-- 标签：`ready-for-review`
+- 状态：已完成（T3.1–T3.2 已通过 PR #57 合入 `main`；升级过程中发现并修复的两处真实生产问题已通过 PR #59 合入 `main`；T3.3 本机真机工作站切换、迁移、热备与独立沙箱恢复验收已全部通过）
+- 标签：`done`
 - 负责人：antigravity
 - 父票：[local-187](local-187.md)
 - 关联：[ADR 0023](../../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [local-189](local-189.md) · [local-191](local-191.md)（下游）
 - Blocked by：[local-189](local-189.md)（已通过 PR #56 合入 `main` 并完成远端 Ruleset/Code Scanning 验真）
-- 创建：2026-12-15 · 更新：2026-12-15
+- 创建：2026-12-15 · 更新：2026-12-16
 - GitHub 同步：未同步；URL：无
 
 ## 目标与范围
@@ -30,17 +30,17 @@
 - [x] **为 Ditto 分配独立专属本机工作站端口（`8100`）**：在 `apps/backend/src/ditto_apps/config/runtime.py` 新增单源 `DEFAULT_WORKSTATION_PORT = 8100` 与 `resolve_workstation_port()`，`ditto serve`、`main.py`、`deploy/macos/org.ditto.workstation.plist.template`、`deploy/macos/README.md`、`Taskfile.yml`、`apps/web/vite.config.ts`、`apps/web/public/ditto-runtime-config.json`、`tooling/release/artifact_gate.py` 与运维文档统一收敛到 `8100`（支持 `--port` 与 `DITTO_PORT` 覆写）；`deploy/docker/docker-compose.yml` 保持容器内 `8000`，宿主机映射为 `"127.0.0.1:${DITTO_HOST_PORT:-8100}:8000"` 且 `DITTO_CORS_ORIGINS` 动态联动 `DITTO_HOST_PORT`。
 - [x] **确认本机工具链对齐**：启用 Node `v24.20.0` Corepack `pnpm` shim（`10.34.10`），验证 `task toolchain-check` 在正常 shell 环境下无需手工临时改 `PATH` 开箱全绿（`node=v24.20.0, pnpm=10.34.10, python=3.13.14, task=3.53.1, uv=0.12.13`）。
 
-### T3.3 · 本机真机工作站切换、迁移、热备与沙箱恢复演练（需维护者确认执行）
+### T3.3 · 本机真机工作站切换、迁移、热备与沙箱恢复演练（已由维护者授权并完成验收）
 > [!IMPORTANT]
-> 本子任务涉及操作本机真实运行服务与读取真实状态目录，执行前必须由维护者当次明确确认目标目录与停机窗口；恢复演练一律在**独立临时沙箱目录**进行，严禁直接覆写真实在线目录。
-- [ ] **停旧留底（可一键回退基线）**：记录当前线上运行版 `7f221adc9` 的 LaunchAgent / 进程配置与数据根路径；停止旧服务并退出遗留 Prefect 调度进程；对现有真实 `trading.sqlite` 制作带 SHA-256 的独立停机前冷快照作为回退底牌。
-- [ ] **部署新版单进程工作站**：在目标运行检出拉取合入收尾 1–2 后的最新 `main`，构建最新 `apps/web/dist`，用新专属端口与 `launchd` 模板启动单进程 `ditto serve`（内嵌 APScheduler 3.11 + 静态前端 + `--workers 1`）。
-- [ ] **端到端实盘健康与恢复验收**：
-  1. 核验 `GET /readyz` 返回 `200`（全部 3 库连通 + `PRAGMA user_version >= 1` + 调度器心跳正常）；
-  2. 核验 `GET /` 与 `/api/v1/status` 同源读回最新主干 4 字段身份一致、零 CORS 报错；
-  3. 验证 `ditto ops backup-workstation --profile core` 成功生成核心 `trading.sqlite` `gzip` 归档与 `latest-receipt.json`（核对 4 道存储防线与 `doctor` 状态一致）；
-  4. 在**独立临时沙箱目录**执行 `ditto ops restore-workstation` 恢复刚生成的核心归档并核对恢复后实盘账本事件数与净值一致；
-  5. 确认旧 `7f221adc9` 回退步骤清晰可用，并在本票留存切换日期、生效 SHA、端口与验真摘要。
+> 本子任务涉及操作本机真实运行服务与读取真实状态目录，执行前已由维护者当次明确确认；恢复演练严格在**独立临时沙箱目录**进行，未覆写真实在线目录。
+- [x] **停旧留底（可一键回退基线）**：归档旧版 `7f221adc9` 两份 LaunchAgent 配置（`org.ditto.workstation.web.plist`、`org.ditto.workstation.close-watchdog.plist`）至 `.cache/local-190-switchover/rollback-7f221adc9/`，执行 `launchctl bootout` 并终止全部 `ditto-release-7f221adc9` 进程（零触摸同机 GoalX `127.0.0.1:8000`）；使用 SQLite Online Backup API 制作停机前冷快照 `trading-pre-cutover-7f221adc9.sqlite`（`72,310,784` 字节，`PRAGMA integrity_check = ["ok"]`，SHA-256 `067863fac6c0c21ed38c7bab66b99623d9042b66eebefbcfad8442f7508aab76`，含 `pre-cutover-baseline.json` 全部 15 张表精确行数基线）并保留旧版工作树 `ditto-release-7f221adc9`。
+- [x] **部署新版单进程工作站**：在首次真机试启中捕获并经 PR #59（`1331c936c`）修复两处真实生产升级缺陷（10.37 GiB 旧 `metadata.sqlite` `universe_constituent` 遗留 `FK(instrument_id)->instrument` 迁入不可变 `v2` 迁移并收紧 `schema_drift_allowlist`；Loguru JSON 格式化器遇 `<get_SQLitePool_async>` 等尖括号帧触发 Colorizer 崩溃）；随后基于 `main@1331c936ccc47b2d421ffdd0e045b9ed18f9d3bb` 创建独立发布工作树，完成 `uv sync --frozen --no-dev`、`pnpm install --frozen-lockfile` 与 `task web-build`，渲染 `0600` 权限 `~/Library/LaunchAgents/org.ditto.workstation.plist`（`ProcessType=Interactive` 避免 macOS 后台 I/O 节流），在 `127.0.0.1:8100` 拉起单进程 `ditto serve --workers 1`。
+- [x] **端到端实盘健康与恢复验收**：
+  1. `GET http://127.0.0.1:8100/readyz` 返回 `HTTP 200`（全部 8 项检查 `ok: true`：`metadata_db: ok (v2)`、`trading_db: ok (v1)`、`state_db: ok (v1)`、内嵌 APScheduler 3.11 心跳活跃）；
+  2. `GET /`（`200` SPA HTML）、`GET /ditto-runtime-config.json`（`apiOrigin: ""` 同源）、`GET /ditto-build-metadata.json` 与 `GET /api/v1/status` 4 字段身份严格一致（`0.1.0` / `1331c936ccc47b2d421ffdd0e045b9ed18f9d3bb` / `v1` / `e61716cfae7281bc51b1045499b0a522e0453c997aee4c4b70da48fbd4ddfe02`），零 CORS 报错；
+  3. 线上热跑 `ditto ops backup-workstation --profile core`（耗时 `2.57s`）产出 `ditto-core-20261215T175857444040Z.tar.gz`（原始 `72,323,072` B → `gzip` `7,766,931` B，SHA-256 `b71bf2e4404e7b618d0424798be6ad440a3af418da49a1b7c8327ec90ccc38eb`）与 `latest-receipt.json`；`GET /api/v1/status` 回报 `backup.status = "completed"`，`POST /api/v1/system/actions/doctor` 返回 `ok: true`、`latest_backup_valid: true` 全部 5 项 `pass`；
+  4. 在独立临时沙箱 `/tmp/ditto-t33-sandbox-restore-5lCvMD` 执行 `ditto ops restore-workstation`（耗时 `1.66s`），核对恢复库 `PRAGMA user_version = 1`、`PRAGMA integrity_check = ["ok"]`，全部 16 张表行数与线上库 100% 一致、全部 15 张停机前基线表与 `pre-cutover-baseline.json` 100% 一致（`account_journal_accounts=1`、`account_journal_events=10` 逐行字节相等，`execution_audit=138,594`），验完后彻底清理临时沙箱目录；
+  5. 核实同机 GoalX（`127.0.0.1:8000`）零干扰、`launchctl list | grep -i ditto` 仅存在单服务 `org.ditto.workstation`，并在下方归档切换日期、生效 SHA、端口与回退步骤。
 
 ## 授权边界与验证接缝
 
@@ -55,5 +55,23 @@
 
 - 分支：`codex/local-190-lock-deps-port-isolation`（基线 `e1027c1f7`，实现提交 `89c92bb3e` + 三轴审查修复 `5ee37064e`）。
 - 三轴审查与复审：首审闭合 6 项发现（macOS APFS 大小写绕过与非规范 `//healthz/` 探针路径、`ditto serve` 空白 `DITTO_PORT` 分叉、`docker-compose.yml` `DITTO_HOST_PORT`/`DITTO_CORS_ORIGINS` 联动、随 `ajv` 孤立的 `fast-uri` override、`project-guide.html` `jobs/` 路径笔误、`ditto_kernel` 纯标准库白名单 + `open`/`__import__` AST 守卫）；复审结论 **PASS（0 blocking）**。
-- 本地验证（`5ee37064e`）：`uv lock --check --offline && uv sync --check --locked --offline`（122 唯一包 / 0 分裂）、`pnpm install --frozen-lockfile`、`task toolchain-check`、`task web-quality`（179 files / 1466 tests）、`task check-contract`（384 passed）、`task pit`（386 passed）、`task verify-push -- --base main`（`10601 passed, 17 skipped`）全绿。
-- 剩余人工确认项：T3.3（停旧版 `7f221adc9` LaunchAgents、实盘库冷快照与新端口切换演练）严格等待维护者当次明确确认停机窗口后执行。
+- 本地验证（`5ee37064e`）：`uv lock --check --offline && uv sync --check --locked --offline`（122 唯一包 / 0 分裂）、`pnpm install --frozen-lockfile`、`task toolchain-check`、`task web-quality`（179 files / 1466 tests）、`task check-contract`（384 passed）、`task pit`（386 passed）、`task verify-push -- --base main`（`10601 passed, 17 skipped`）全绿，PR #57（`ff588b505`）双门绿灯合入 `main`。
+
+## T3.3 本机真机切换验收记录（2026-12-16）
+
+- **切换日期**：2026-12-16 01:58 +08:00（UTC `2026-12-15T17:58Z`）
+- **生效主干 SHA**：`1331c936ccc47b2d421ffdd0e045b9ed18f9d3bb`（含 PR #59 生产升级修复）
+- **4 字段制品身份**：产品版本 `0.1.0` · Git SHA `1331c936ccc47b2d421ffdd0e045b9ed18f9d3bb` · 契约版本 `v1` · OpenAPI 契约摘要 `e61716cfae7281bc51b1045499b0a522e0453c997aee4c4b70da48fbd4ddfe02`
+- **监听端点与服务**：`http://127.0.0.1:8100`（单进程 LaunchAgent `org.ditto.workstation`，`--workers 1`，`ProcessType=Interactive`，同机 GoalX `127.0.0.1:8000` 零冲突）
+- **三库迁移与一致性**：
+  - `data/metadata/metadata.sqlite`（10.37 GiB）：`PRAGMA user_version = 2`（`universe_constituent` 11,862 行完整保留，外键收敛为仅引用 `universe`，移除了死表 `instrument` 外键）
+  - `data/trading/trading.sqlite`（72.3 MiB）：`PRAGMA user_version = 1`，`PRAGMA integrity_check = ["ok"]`，15 张停机前基线表 100% 零损耗（`account_journal_accounts=1`、`account_journal_events=10`、`execution_audit=138,594`、`paper_sessions=1`、`paper_executions=10`、`backtest_audit_batch=9`），新增 `paper_auto_follow_bindings`
+  - `data/state/ditto.sqlite`：`PRAGMA user_version = 1`，`PRAGMA integrity_check = ["ok"]`
+- **停机前冷快照（回退基线）**：`.cache/local-190-switchover/rollback-7f221adc9/trading-pre-cutover-7f221adc9.sqlite`（SHA-256 `067863fac6c0c21ed38c7bab66b99623d9042b66eebefbcfad8442f7508aab76`）+ 旧版两份 plist 备份 + 完整 `ditto-release-7f221adc9` 工作树保留未删。
+- **线上核心热备与独立沙箱恢复**：
+  - 核心热备：`data/backups/workstation/ditto-core-20261215T175857444040Z.tar.gz`（`72,323,072` B → `7,766,931` B gzip，`2.57s`，SHA-256 `b71bf2e4404e7b618d0424798be6ad440a3af418da49a1b7c8327ec90ccc38eb`）；`POST /api/v1/system/actions/doctor` 全部 5 项 `pass`（`latest_backup_valid: true`）。
+  - 独立沙箱恢复：在临时目录恢复核心归档（`1.66s`），验证 `user_version = 1`、`integrity_check = ["ok"]`，全部 16 张表与线上 `trading.sqlite`、全部 15 张基线表与停机前快照、`account_journal_accounts` 与 `account_journal_events` 逐行完全一致，验后清理沙箱。
+- **回退至 `7f221adc9` 预案**：
+  1. `launchctl bootout "gui/$(id -u)/org.ditto.workstation"` 并移出 `~/Library/LaunchAgents/org.ditto.workstation.plist`；
+  2. 若需还原停机前 `trading.sqlite`（先确认未产生需保留的新实盘记账）：校验 `.cache/local-190-switchover/rollback-7f221adc9/trading-pre-cutover-7f221adc9.sqlite.sha256` 后复制覆盖 `data/trading/trading.sqlite` 并清理 `-wal`/`-shm`；
+  3. 将 `.cache/local-190-switchover/rollback-7f221adc9/org.ditto.workstation.{web,close-watchdog}.plist` 拷回 `~/Library/LaunchAgents/` 并 `launchctl bootstrap "gui/$(id -u)"` 恢复旧版 `7f221adc9`。

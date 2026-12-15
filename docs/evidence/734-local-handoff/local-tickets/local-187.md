@@ -1,14 +1,14 @@
 # local-187 · Ditto 交付可靠性收口、退役全局 Merge Freeze 与真 A+ 封板总纲规格
 
 - 本地 ID：`local-187`
-- 状态：开放（全部四批代码与治理改动已按序推进：`local-188` PR #55、`local-189` PR #56 + 线上 Ruleset/Code Scanning 清零、`local-190` T3.1–T3.2 PR #57 已合入 `main`，`local-191` T4.1–T4.3 待 PR 合入；剩余 3 项人工授权实机/外部动作：T3.3 本机真机切换演练、T4.1 `v0.1.0` 正式 tag 推送、T4.2 真实模型开/关 Skill 盲测基准，待维护者当次确认后完成最终封板）
-- 标签：`ready-for-review`
+- 状态：进行中（全部 P0 批次及全部代码实现已合入 `main`：`local-188` PR #55、`local-189` PR #56 + 线上 Ruleset/Code Scanning 清零、`local-190` T3.1–T3.2 PR #57 + 生产升级修复 PR #59 + T3.3 本机 8100 真机切换/热备/沙箱恢复验收已全部完成、`local-191` T4.1–T4.3 PR #58 代码已合入 `main`；仅余 2 项按维护者指令延后执行的 P1 外部动作：T4.1 `v0.1.0` 正式 tag 推送、T4.2 真实付费模型开/关 Skill 盲测运行）
+- 标签：`in-progress`
 - 负责人：antigravity
 - 父票：无（交付可靠性收口总纲规格）
-- 子票：[local-188](local-188.md)（收尾 1 · 账本恢复回滚 + 备份单源统一 + macOS `spawn` 密钥透传 + 单进程运行时补洞） · [local-189](local-189.md)（收尾 2 · GitHub 服务端 Ruleset + 退役全局 Merge Freeze + Code Scanning + Harness/CI/Renovate 补洞） · [local-190](local-190.md)（收尾 3 · 专属端口避让 + 本机真机升级与恢复演练 + `uv.lock` 三平台拉齐与开发树瘦身） · [local-191](local-191.md)（收尾 4 · SLSA 一次构建同 digest 双架构 `v0.1.0` 发布 + 零泄题真实模型盲测 Eval + `replay` 口径修正，可按需排后）
+- 子票：[local-188](local-188.md)（收尾 1 · P0 已完成） · [local-189](local-189.md)（收尾 2 · P0 已完成） · [local-190](local-190.md)（收尾 3 · P0 已完成，含 T3.3 真机 8100 切换） · [local-191](local-191.md)（收尾 4 · P1 代码已合入，tag 推送与真实模型盲测按维护者指令暂缓）
 - 关联：[ADR 0023](../../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [ADR 0022](../../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) · [ADR 0011](../../../adr/0011-ci-verification-scope.md) · [local-181](local-181.md) · [local-184](local-184.md) · [local-185](local-185.md) · [local-186](local-186.md)
 - Blocked by：无
-- 创建：2026-12-15 · 更新：2026-12-15
+- 创建：2026-12-15 · 更新：2026-12-16
 - GitHub 同步：未同步；URL：无
 
 ## Problem Statement
