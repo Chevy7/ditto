@@ -521,6 +521,11 @@ def test_real_manifest_tasks_pin_three_skills_base_and_patches_apply_cleanly(
     )
     for task in tasks:
         rev = task["base_commit"]
+        assert len(rev) == 40
+        assert all(c in "0123456789abcdef" for c in rev)
+        if not EV._git_commit_exists(REPO_ROOT, rev):
+            # Shallow CI checkout (e.g. fetch-depth: 1) lacks historical base_commit
+            rev = "HEAD"
         for skill_path in expected_skills:
             assert EV._git_path_exists(REPO_ROOT, rev, skill_path), (
                 f"{task['id']} base_commit {rev} missing {skill_path}"
