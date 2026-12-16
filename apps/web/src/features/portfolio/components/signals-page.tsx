@@ -1,10 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fetchLiveMicrostructure, type LiveMicrostructureItemResponse } from "@/api/intraday";
 import {
+	AuctionPrecheckBadge,
 	computeLocalPreTrade1R,
 	DittoTable,
 	type DittoTableColumn,
+	OrderBookDepthLadder,
 	type PreTrade1RApplyPayload,
 	type PreTrade1RCalcInput,
 	PreTrade1RCalculator,
@@ -12,6 +15,7 @@ import {
 } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
+import { useLiveMicrostructure, useLiveQuotes } from "@/hooks/use-live-quotes";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { fetchManualAccountLedger, fetchManualAccounts, recordManualAccountEvent } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";
@@ -19,7 +23,10 @@ import { tradingKeys } from "../api/query-keys";
 import {
 	fetchSignalVetoes,
 	fetchTodaySignals,
+	type PreOpenCheckItemResponse,
+	type PreOpenCheckResponse,
 	recordSignalVeto,
+	runSignalsPreOpenCheck,
 	signalsV2Keys,
 	sizePreTrade1R,
 	type TodaySignalRowResponse,
@@ -111,6 +118,7 @@ interface ManualFillDraft {
 	readonly price: string;
 	readonly fees: string;
 	readonly tradeDate: string;
+	readonly executedAt: string;
 	readonly plannedEntry: string;
 	readonly plannedStop: string;
 	readonly plannedTarget: string;
@@ -160,6 +168,8 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 		target: "11.8",
 	});
 	const [standaloneCalcOpen, setStandaloneCalcOpen] = useState(false);
+	const [preOpenResult, setPreOpenResult] = useState<PreOpenCheckResponse | null>(null);
+	const [checkedMicrostructure, setCheckedMicrostructure] = useState<LiveMicrostructureItemResponse | null>(null);
 
 	// React immediately to global QueryClock mode/date changes: clamp date & drop out-of-range drafts/selections
 	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
@@ -172,6 +182,8 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 		setServerSizeResult(null);
 		setSelectedSignalId(null);
 		setQuickChartOpen(false);
+		setPreOpenResult(null);
+		setCheckedMicrostructure(null);
 		if (clockMode === "historical" && clockAsOfDate) {
 			setSignalDate(clockAsOfDate);
 		} else if (clockMode === "live" && clockLiveDate) {
@@ -295,6 +307,14 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	);
 	selectedSignalIdRef.current = selectedSignal?.signal_id ?? null;
 
+	const signalInstrumentIds = useMemo(() => signals.map((s) => s.instrument_id), [signals]);
+	const liveQuotes = useLiveQuotes({
+		instrumentIds: signalInstrumentIds,
+		clockMode,
+		asOfDate: clockMode === "historical" ? clockAsOfDate : null,
+		enabled: signalInstrumentIds.length > 0,
+	});
+
 	const getPlanForRow = useCallback(
 		(row: TodaySignalRowResponse): SignalPlanParams => {
 			const planKey = `${signalDate}|${row.signal_id}`;
@@ -307,6 +327,147 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 		() => (selectedSignal ? getPlanForRow(selectedSignal) : standalonePlan),
 		[getPlanForRow, selectedSignal, standalonePlan],
 	);
+
+	const active1RNotional = useMemo(() => {
+		if (serverSizeResult && serverSizeResult.notionalAmount > 0) {
+			return serverSizeResult.notionalAmount;
+		}
+		if (!selectedSignal) return null;
+		const capitalNum = Number(effectiveCapitalStr);
+		const riskPctNum = Number(riskPctStr) / 100;
+		const entryNum = Number(activePlan.entry);
+		const stopNum = Number(activePlan.stop);
+		const targetNum = activePlan.target.trim() ? Number(activePlan.target) : null;
+		const local = computeLocalPreTrade1R({
+			totalCapital: Number.isFinite(capitalNum) && capitalNum > 0 ? capitalNum : DEFAULT_1R_CAPITAL,
+			riskPct: Number.isFinite(riskPctNum) && riskPctNum > 0 ? riskPctNum : DEFAULT_1R_RISK_PCT / 100,
+			entryPrice: Number.isFinite(entryNum) && entryNum > 0 ? entryNum : selectedSignal.reference_price || 10,
+			stopPrice: Number.isFinite(stopNum) && stopNum > 0 ? stopNum : (selectedSignal.reference_price || 10) * 0.92,
+			targetPrice: targetNum !== null && Number.isFinite(targetNum) ? targetNum : null,
+			instrumentCode: selectedSignal.ts_code,
+		});
+		return local.valid && local.notionalAmount > 0 ? local.notionalAmount : null;
+	}, [activePlan, effectiveCapitalStr, riskPctStr, selectedSignal, serverSizeResult]);
+
+	const selectedSide: "buy" | "sell" =
+		selectedSignal?.direction === "sell"
+			? "sell"
+			: selectedSignal?.direction === "buy"
+				? "buy"
+				: (selectedSignal?.weight_delta_vs_manual ?? 0) < 0
+					? "sell"
+					: "buy";
+
+	const selectedInstrumentIds = useMemo(() => (selectedSignal ? [selectedSignal.instrument_id] : []), [selectedSignal]);
+	const plannedOrderCnyById = useMemo(
+		() =>
+			selectedSignal && active1RNotional !== null
+				? { [String(selectedSignal.instrument_id)]: active1RNotional }
+				: undefined,
+		[active1RNotional, selectedSignal],
+	);
+	const sideById = useMemo(
+		() => (selectedSignal ? { [String(selectedSignal.instrument_id)]: selectedSide } : undefined),
+		[selectedSide, selectedSignal],
+	);
+
+	const liveMicro = useLiveMicrostructure({
+		instrumentIds: selectedInstrumentIds,
+		clockMode,
+		asOfDate: clockMode === "historical" ? clockAsOfDate : null,
+		plannedOrderCnyById,
+		sideById,
+		enabled: selectedSignal !== null,
+	});
+
+	const preOpenByInstrumentId = useMemo(() => {
+		const map = new Map<number, PreOpenCheckItemResponse>();
+		for (const item of preOpenResult?.items ?? []) {
+			map.set(item.instrument_id, item);
+		}
+		return map;
+	}, [preOpenResult]);
+
+	const activeMicroItem = useMemo<LiveMicrostructureItemResponse | null>(() => {
+		if (!selectedSignal) return null;
+		const polled = liveMicro.query.data?.items?.find((item) => item.instrument_id === selectedSignal.instrument_id);
+		if (polled) return polled;
+		if (checkedMicrostructure && checkedMicrostructure.instrument_id === selectedSignal.instrument_id) {
+			return checkedMicrostructure;
+		}
+		return null;
+	}, [checkedMicrostructure, liveMicro.query.data?.items, selectedSignal]);
+
+	const preOpenMutation = useMutation({
+		mutationFn: async () => {
+			if (isHistoricalReadOnly) {
+				throw new Error("历史快照只读模式下不执行盘前实时预检");
+			}
+			const capitalNum = Number(effectiveCapitalStr);
+			const riskPctNum = Number(riskPctStr) / 100;
+			const items = signals.slice(0, 50).map((row) => {
+				const plan = getPlanForRow(row);
+				const entryNum = Number(plan.entry) || row.reference_price || 10;
+				const stopNum = Number(plan.stop) || entryNum * DEFAULT_1R_STOP_RATIO;
+				const local = computeLocalPreTrade1R({
+					totalCapital: Number.isFinite(capitalNum) && capitalNum > 0 ? capitalNum : DEFAULT_1R_CAPITAL,
+					riskPct: Number.isFinite(riskPctNum) && riskPctNum > 0 ? riskPctNum : DEFAULT_1R_RISK_PCT / 100,
+					entryPrice: entryNum,
+					stopPrice: stopNum,
+					instrumentCode: row.ts_code,
+				});
+				const side: "buy" | "sell" =
+					row.direction === "sell"
+						? "sell"
+						: row.direction === "buy"
+							? "buy"
+							: row.weight_delta_vs_manual < 0
+								? "sell"
+								: "buy";
+				return {
+					instrument_id: row.instrument_id,
+					side,
+					...(local.valid && local.notionalAmount > 0 ? { planned_order_cny: local.notionalAmount } : {}),
+				};
+			});
+			const res = await runSignalsPreOpenCheck({
+				as_of_date: signalDate,
+				clock_mode: clockMode,
+				items,
+				...(effectiveManualId ? { account_id: effectiveManualId } : {}),
+			});
+			let microItem: LiveMicrostructureItemResponse | null = null;
+			if (selectedSignal) {
+				try {
+					const microRes = await fetchLiveMicrostructure({
+						instrument_ids: [selectedSignal.instrument_id],
+						clock_mode: clockMode,
+						...(active1RNotional !== null
+							? { planned_order_cny_by_id: { [String(selectedSignal.instrument_id)]: active1RNotional } }
+							: {}),
+						side_by_id: { [String(selectedSignal.instrument_id)]: selectedSide },
+					});
+					microItem = (microRes.items ?? []).find((it) => it.instrument_id === selectedSignal.instrument_id) ?? null;
+				} catch {
+					// Microstructure depth is best-effort enrichment on explicit pre-open check.
+				}
+			}
+			return { res, microItem };
+		},
+		onSuccess: ({ res, microItem }) => {
+			setPreOpenResult(res);
+			if (microItem) setCheckedMicrostructure(microItem);
+			setFeedback({
+				kind: "ok",
+				text: res.short_circuited
+					? `盘前预检已短路（${res.short_circuit_reason ?? res.market_session}），未发起盘中上游请求。`
+					: `盘前竞价与 5 档预检完成：可执行 ${res.executable_count} · 追高警示 ${res.chase_warning_count} · 流动性偏紧 ${res.tight_liquidity_count} · 停牌拦截 ${res.blocked_count}。`,
+			});
+		},
+		onError: (err) => {
+			setFeedback({ kind: "error", text: `盘前预检失败：${err instanceof Error ? err.message : String(err)}` });
+		},
+	});
 
 	const updateActivePlanField = useCallback(
 		(field: keyof SignalPlanParams, value: string) => {
@@ -391,6 +552,14 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			const eventType = draft.side;
 			const gross = qty * price;
 			const effectiveTradeDate = draft.tradeDate || draft.row.intended_trade_date || draft.signalDate;
+			const rawExecutedAt = draft.executedAt.trim();
+			let normalizedExecutedAt: string | undefined;
+			if (rawExecutedAt) {
+				if (!/^\d{2}:\d{2}(:\d{2})?$/.test(rawExecutedAt)) {
+					throw new Error("成交时刻须为 HH:MM:SS（或 HH:MM）格式，例如 10:15:20");
+				}
+				normalizedExecutedAt = rawExecutedAt.length === 5 ? `${rawExecutedAt}:00` : rawExecutedAt;
+			}
 			return recordManualAccountEvent(draft.accountId, {
 				event_type: eventType,
 				trade_date: effectiveTradeDate,
@@ -411,6 +580,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				risk_1r: draft.risk1r ? Number(draft.risk1r) : null,
 				tags: [...draft.tags],
 				signal_id: draft.row.signal_id,
+				...(normalizedExecutedAt ? { executed_at: normalizedExecutedAt } : {}),
 			});
 		},
 		onSuccess: (_receipt, draft) => {
@@ -536,6 +706,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				price: String(defaultEntry),
 				fees: estimatedFees,
 				tradeDate: defaultTradeDate,
+				executedAt: "",
 				plannedEntry: String(defaultEntry),
 				plannedStop: String(defaultStopPrice),
 				plannedTarget: String(defaultTargetPrice),
@@ -583,9 +754,9 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					<span
 						className={`rounded-(--radius-sm) border px-1.5 py-0.5 text-xs font-medium ${
 							row.direction === "buy"
-								? "border-(--market-up-fg)/40 bg-(--market-up-bg) text-(--market-up-fg)"
+								? "border-(--market-up-fg)/40 bg-(--market-up-stamp-bg) text-(--market-up-fg)"
 								: row.direction === "sell"
-									? "border-(--market-down-fg)/40 bg-(--market-down-bg) text-(--market-down-fg)"
+									? "border-(--market-down-fg)/40 bg-(--market-down-stamp-bg) text-(--market-down-fg)"
 									: "border-(--color-border-subtle) text-(--color-foreground-secondary)"
 						}`}
 					>
@@ -617,40 +788,82 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			},
 			{
 				id: "price",
-				header: "参考价",
+				header: liveQuotes.isActive ? "参考价 / 盘中" : "参考价",
 				numeric: true,
-				render: (row) => row.reference_price.toFixed(2),
+				render: (row) => {
+					const quote = liveQuotes.quoteByInstrumentId.get(row.instrument_id);
+					if (!quote || quote.last_price == null) {
+						return <span className="font-data tabular-nums">{row.reference_price.toFixed(2)}</span>;
+					}
+					const pct = quote.change_pct ?? null;
+					const toneClass =
+						pct === null || pct === 0
+							? "text-(--text-secondary)"
+							: pct > 0
+								? "text-(--market-up-fg)"
+								: "text-(--market-down-fg)";
+					return (
+						<div className="flex flex-col items-end font-data tabular-nums leading-tight">
+							<span className="text-(--color-foreground)">{quote.last_price.toFixed(2)}</span>
+							<span className={`text-xs ${toneClass}`}>
+								{pct !== null ? `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%` : `参考 ${row.reference_price.toFixed(2)}`}
+							</span>
+						</div>
+					);
+				},
 			},
 			{
 				id: "minefields",
 				header: "排雷与状态",
-				render: (row) => (
-					<div className="flex flex-wrap gap-1">
-						{row.is_one_word_limit && (
-							<span className="rounded-(--radius-sm) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)">
-								一字板
-							</span>
-						)}
-						{row.is_suspended && (
-							<span className="rounded-(--radius-sm) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)">
-								停牌
-							</span>
-						)}
-						{row.has_recent_unlock_30d && (
-							<span className="rounded-(--radius-sm) bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs text-(--risk-medium-fg)">
-								近30日解禁
-							</span>
-						)}
-						{row.is_vetoed && (
-							<span className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-1.5 py-0.5 text-xs text-(--color-foreground-secondary)">
-								已否决 · {row.veto_reason_code}
-							</span>
-						)}
-						{!row.is_one_word_limit && !row.is_suspended && !row.has_recent_unlock_30d && !row.is_vetoed && (
-							<span className="text-xs text-(--color-foreground-secondary)">正常可交易</span>
-						)}
-					</div>
-				),
+				render: (row) => {
+					const precheck = preOpenByInstrumentId.get(row.instrument_id);
+					return (
+						<div className="flex flex-wrap items-center gap-1">
+							{precheck && (
+								<AuctionPrecheckBadge
+									verdict={precheck.verdict}
+									gapAtr={precheck.gap_atr}
+									gapPct={precheck.gap_pct}
+									auctionVolRatio={precheck.auction_vol_ratio}
+									auctionTrend={precheck.auction_trend_0920_0925}
+									auctionPriceChangePct={precheck.auction_price_change_0920_0925_pct}
+									isSuspended={precheck.is_suspended}
+									isSt={precheck.is_st}
+									isOneWordLimit={precheck.is_one_word_limit}
+									isLimitUpBlocked={precheck.is_limit_up_blocked}
+									isLimitDownBlocked={precheck.is_limit_down_blocked}
+									reasons={precheck.reasons}
+									compact
+								/>
+							)}
+							{row.is_one_word_limit && (
+								<span className="rounded-(--radius-sm) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)">
+									一字板
+								</span>
+							)}
+							{row.is_suspended && (
+								<span className="rounded-(--radius-sm) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)">
+									停牌
+								</span>
+							)}
+							{row.has_recent_unlock_30d && (
+								<span className="rounded-(--radius-sm) bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs text-(--risk-medium-fg)">
+									近30日解禁
+								</span>
+							)}
+							{row.is_vetoed && (
+								<span className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-1.5 py-0.5 text-xs text-(--color-foreground-secondary)">
+									已否决 · {row.veto_reason_code}
+								</span>
+							)}
+							{!precheck &&
+								!row.is_one_word_limit &&
+								!row.is_suspended &&
+								!row.has_recent_unlock_30d &&
+								!row.is_vetoed && <span className="text-xs text-(--color-foreground-secondary)">正常可交易</span>}
+						</div>
+					);
+				},
 			},
 			{
 				id: "actions",
@@ -692,7 +905,15 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				),
 			},
 		],
-		[effectiveManualId, isHistoricalReadOnly, openFillDraftFromRow, signalDate],
+		[
+			effectiveManualId,
+			isHistoricalReadOnly,
+			liveQuotes.isActive,
+			liveQuotes.quoteByInstrumentId,
+			openFillDraftFromRow,
+			preOpenByInstrumentId,
+			signalDate,
+		],
 	);
 
 	const quickChartTarget = selectedSignal
@@ -734,6 +955,14 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				<div>
 					<div className="flex flex-wrap items-center gap-2">
 						<h1 className="text-lg font-semibold text-(--color-foreground)">今日执行与信号流</h1>
+						{liveQuotes.isActive && (
+							<span
+								data-testid="signals-live-reference-badge"
+								className="rounded-(--radius-3) border border-(--border-subtle) bg-(--status-ok-bg) px-2 py-0.5 text-xs font-medium text-(--status-ok-fg)"
+							>
+								盘中实时参考{liveQuotes.isLiveFetching ? " · 刷新中" : ""}
+							</span>
+						)}
 						{isHistoricalReadOnly && (
 							<span
 								data-testid="signals-historical-readonly-badge"
@@ -799,8 +1028,46 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 							</option>
 						))}
 					</select>
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						data-testid="signals-pre-open-check-btn"
+						disabled={!hasSignals || isHistoricalReadOnly || preOpenMutation.isPending}
+						title={isHistoricalReadOnly ? "历史快照只读模式下不可运行盘前实时预检" : undefined}
+						onClick={() => preOpenMutation.mutate()}
+					>
+						{preOpenMutation.isPending ? "预检中…" : "盘前竞价与 5 档预检"}
+					</Button>
 				</div>
 			</header>
+
+			{preOpenResult && (
+				<section
+					aria-label="盘前竞价与 5 档流动性预检摘要"
+					data-testid="signals-pre-open-summary"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-md) border border-(--border-subtle) bg-(--surface-panel-base) px-3 py-2 text-xs"
+				>
+					<div className="flex flex-wrap items-center gap-2 font-data tabular-nums">
+						<span className="font-semibold text-(--text-primary)">盘前四级预检</span>
+						<span className="rounded-(--radius-2) bg-(--status-ok-bg) px-1.5 py-0.5 text-(--status-ok-fg)">
+							● 可执行 {preOpenResult.executable_count}
+						</span>
+						<span className="rounded-(--radius-2) bg-(--status-warn-bg) px-1.5 py-0.5 text-(--status-warn-fg)">
+							▲ 追高警示 {preOpenResult.chase_warning_count}
+						</span>
+						<span className="rounded-(--radius-2) bg-(--status-warn-bg) px-1.5 py-0.5 text-(--status-warn-fg)">
+							◆ 流动性偏紧 {preOpenResult.tight_liquidity_count}
+						</span>
+						<span className="rounded-(--radius-2) bg-(--status-danger-bg) px-1.5 py-0.5 text-(--status-danger-fg)">
+							✕ 停牌拦截 {preOpenResult.blocked_count}
+						</span>
+					</div>
+					<span className="font-data text-(--text-tertiary)">
+						口径：{preOpenResult.freshness_semantics} · 会话 {preOpenResult.market_session}
+					</span>
+				</section>
+			)}
 
 			{isSignalsError && (
 				<div
@@ -880,27 +1147,52 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				</div>
 			)}
 
-			{/* Embedded Pre-Trade 1R Calculator: bound to selected signal when non-empty; collapsed when queue empty */}
+			{/* Embedded Pre-Trade 1R Calculator + linked 5-Level Order Book Depth Ladder */}
 			{hasSignals && selectedSignal ? (
-				<PreTrade1RCalculator
-					instrumentCode={selectedSignal.ts_code}
-					instrumentName={selectedSignal.name}
-					capital={effectiveCapitalStr}
-					onCapitalChange={(val) => setCapitalOverride({ accountId: effectiveManualId, value: val })}
-					riskPct={riskPctStr}
-					onRiskPctChange={setRiskPctStr}
-					entryPrice={activePlan.entry}
-					onEntryPriceChange={(val) => updateActivePlanField("entry", val)}
-					stopPrice={activePlan.stop}
-					onStopPriceChange={(val) => updateActivePlanField("stop", val)}
-					targetPrice={activePlan.target}
-					onTargetPriceChange={(val) => updateActivePlanField("target", val)}
-					disabledWrite={isHistoricalReadOnly}
-					serverResult={serverSizeResult}
-					isCalculatingServer={sizeMutation.isPending}
-					onCalculateServer={(input) => sizeMutation.mutate(input)}
-					onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
-				/>
+				<div
+					className={
+						activeMicroItem
+							? "grid gap-(--density-gutter) xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.55fr)]"
+							: undefined
+					}
+				>
+					<PreTrade1RCalculator
+						instrumentCode={selectedSignal.ts_code}
+						instrumentName={selectedSignal.name}
+						capital={effectiveCapitalStr}
+						onCapitalChange={(val) => setCapitalOverride({ accountId: effectiveManualId, value: val })}
+						riskPct={riskPctStr}
+						onRiskPctChange={setRiskPctStr}
+						entryPrice={activePlan.entry}
+						onEntryPriceChange={(val) => updateActivePlanField("entry", val)}
+						stopPrice={activePlan.stop}
+						onStopPriceChange={(val) => updateActivePlanField("stop", val)}
+						targetPrice={activePlan.target}
+						onTargetPriceChange={(val) => updateActivePlanField("target", val)}
+						disabledWrite={isHistoricalReadOnly}
+						serverResult={serverSizeResult}
+						isCalculatingServer={sizeMutation.isPending}
+						onCalculateServer={(input) => sizeMutation.mutate(input)}
+						onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
+					/>
+					{activeMicroItem && (
+						<OrderBookDepthLadder
+							buyLevels={activeMicroItem.buy_levels ?? []}
+							sellLevels={activeMicroItem.sell_levels ?? []}
+							spreadBps={activeMicroItem.spread_bps}
+							obi5={activeMicroItem.obi_5}
+							sameSideDepth5Cny={activeMicroItem.same_side_depth_5_cny}
+							plannedOrderCny={active1RNotional ?? null}
+							orderToDepthRatio={
+								active1RNotional !== null && activeMicroItem.same_side_depth_5_cny > 0
+									? active1RNotional / activeMicroItem.same_side_depth_5_cny
+									: activeMicroItem.order_to_depth_ratio
+							}
+							side={selectedSide}
+							warningReasons={activeMicroItem.warning_reasons}
+						/>
+					)}
+				</div>
 			) : !signalsQuery.isLoading && !isSignalsError ? (
 				standaloneCalcOpen ? (
 					<div className="space-y-2">
@@ -1053,7 +1345,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						</div>
 					</div>
 
-					<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+					<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
 							实际成交股数
 							<input
@@ -1094,6 +1386,18 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 								type="date"
 								value={fillDraft.tradeDate}
 								onChange={(e) => updateFillDraft({ tradeDate: e.currentTarget.value })}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							成交时刻（可选 HH:MM:SS）
+							<input
+								aria-label="成交时刻"
+								data-testid="signal-fill-executed-at"
+								type="text"
+								placeholder="10:15:20"
+								value={fillDraft.executedAt}
+								onChange={(e) => updateFillDraft({ executedAt: e.currentTarget.value })}
 								className={INPUT_CLASS}
 							/>
 						</label>

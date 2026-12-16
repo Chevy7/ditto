@@ -10,6 +10,10 @@ export type TagExpectancyRowResponse = components["schemas"]["TagExpectancyRowRe
 export type ReviewCalendarResponse = components["schemas"]["ReviewCalendarResponse"];
 export type CalendarDayCellResponse = components["schemas"]["CalendarDayCellResponse"];
 export type PlanDeviationItemResponse = components["schemas"]["PlanDeviationItemResponse"];
+export type IntradayTcaResponse = components["schemas"]["IntradayTcaResponse"];
+export type SessionTimeBucketStatResponse = components["schemas"]["SessionTimeBucketStatResponse"];
+export type TradeIntradayTcaResponse = components["schemas"]["TradeIntradayTcaResponse"];
+export type BootstrapCi95Response = components["schemas"]["BootstrapCi95Response"];
 
 export const reviewCockpitKeys = {
 	all: ["portfolio-review-cockpit"] as const,
@@ -31,6 +35,12 @@ export const reviewCockpitKeys = {
 		[...reviewCockpitKeys.all, "tag-stats", params] as const,
 	calendar: (params: { readonly accountId: string; readonly year: number; readonly month: number }) =>
 		[...reviewCockpitKeys.all, "calendar", params] as const,
+	intradayTca: (params: {
+		readonly accountId: string;
+		readonly startDate: string;
+		readonly endDate: string;
+		readonly asOfDate?: string | null | undefined;
+	}) => [...reviewCockpitKeys.all, "intraday-tca", params] as const,
 };
 
 export async function fetchReviewCockpit(params: {
@@ -121,5 +131,31 @@ export async function fetchReplayMoneyflow(params: {
 			end_date: params.endDate,
 			allow_experimental_data: false,
 		},
+	});
+}
+
+export async function fetchReviewIntradayTca(
+	params: {
+		readonly accountId: string;
+		readonly startDate: string;
+		readonly endDate: string;
+		readonly asOfDate?: string | null | undefined;
+		readonly bootstrapIters?: number | undefined;
+		readonly seed?: number | undefined;
+	},
+	signal?: AbortSignal,
+): Promise<IntradayTcaResponse> {
+	return apiClient.get("/api/v1/portfolio/review/intraday-tca", {
+		params: {
+			query: {
+				account_id: params.accountId,
+				start_date: params.startDate,
+				end_date: params.endDate,
+				...(params.asOfDate ? { as_of_date: params.asOfDate } : {}),
+				...(params.bootstrapIters !== undefined ? { bootstrap_iters: params.bootstrapIters } : {}),
+				...(params.seed !== undefined ? { seed: params.seed } : {}),
+			},
+		},
+		...(signal ? { signal } : {}),
 	});
 }

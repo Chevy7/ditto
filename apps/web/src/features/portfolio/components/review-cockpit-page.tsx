@@ -20,6 +20,7 @@ import { tradingKeys } from "../api/query-keys";
 import {
 	fetchReviewCalendar,
 	fetchReviewCockpit,
+	fetchReviewIntradayTca,
 	fetchReviewTagStats,
 	fetchReviewTrades,
 	type PlanDeviationItemResponse,
@@ -31,6 +32,10 @@ import { triggerBlobDownload } from "../lib/download";
 
 const LazyTradeReplayDrawer = lazy(() =>
 	import("./review-trade-replay-drawer").then((module) => ({ default: module.TradeReplayDrawer })),
+);
+
+const LazyIntradayTcaSection = lazy(() =>
+	import("./review-intraday-tca-section").then((module) => ({ default: module.ReviewIntradayTcaSection })),
 );
 
 export interface ReviewStrategyOption {
@@ -244,6 +249,7 @@ export function ReviewCockpitPage({
 	const [endDate, setEndDate] = useState(initialEndDate ?? anchorDate);
 	const [selectedLegId, setSelectedLegId] = useState<ExecutionAlphaLegId | null>(null);
 	const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
+	const [selectedTradeInitialPeriod, setSelectedTradeInitialPeriod] = useState<"daily" | "5m">("daily");
 	const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null);
 	const [expandedPlanId, setExpandedPlanId] = useState<string | null>(initialExpandedPlanId ?? null);
 	const [calendarYm, setCalendarYm] = useState(() => {
@@ -259,6 +265,7 @@ export function ReviewCockpitPage({
 		prevClockSigRef.current = nextSig;
 		setSelectedLegId(null);
 		setSelectedTradeId(null);
+		setSelectedTradeInitialPeriod("daily");
 		setSelectedCalendarDate(null);
 		setExpandedPlanId(null);
 		if (clockMode === "historical" && clockAsOfDate) {
@@ -386,6 +393,30 @@ export function ReviewCockpitPage({
 		enabled: Boolean(effectiveAccountId),
 	});
 
+	const intradayTcaQuery = useQuery({
+		queryKey: [
+			...reviewCockpitKeys.intradayTca({
+				accountId: effectiveAccountId,
+				startDate,
+				endDate,
+				asOfDate: clockMode === "historical" ? clockAsOfDate : null,
+			}),
+			clockMode,
+		] as const,
+		queryFn: ({ signal }) =>
+			fetchReviewIntradayTca(
+				{
+					accountId: effectiveAccountId,
+					startDate,
+					endDate,
+					asOfDate: clockMode === "historical" ? clockAsOfDate : null,
+				},
+				signal,
+			),
+		enabled: Boolean(effectiveAccountId && startDate && endDate),
+		retry: false,
+	});
+
 	// §1.3 / local-134: On initial load, automatically expand the FIRST confirmed_deviation plan!
 	const planDeviations = cockpitQuery.data?.plan_deviations ?? [];
 	useEffect(() => {
@@ -408,10 +439,59 @@ export function ReviewCockpitPage({
 		return allTrades.filter((t) => idSet.has(t.trade_id));
 	}, [allTrades, cockpitQuery.data, selectedLegId]);
 
-	const activeTrade = useMemo(
-		() => allTrades.find((t) => t.trade_id === selectedTradeId) ?? null,
-		[allTrades, selectedTradeId],
-	);
+	const tcaTradeById = useMemo(() => {
+		const map = new Map<string, NonNullable<NonNullable<typeof intradayTcaQuery.data>["trades"]>[number]>();
+		for (const item of intradayTcaQuery.data?.trades ?? []) {
+			map.set(item.trade_id, item);
+		}
+		return map;
+	}, [intradayTcaQuery.data?.trades]);
+
+	const activeTrade = useMemo<TradeReplayMetricsResponse | null>(() => {
+		if (!selectedTradeId) return null;
+		const matched = allTrades.find((t) => t.trade_id === selectedTradeId);
+		if (matched) return matched;
+		const tcaRow = tcaTradeById.get(selectedTradeId);
+		if (!tcaRow) return null;
+		return {
+			trade_id: tcaRow.trade_id,
+			instrument_id: tcaRow.instrument_id,
+			ts_code: tcaRow.ts_code,
+			name: tcaRow.name,
+			entry_date: tcaRow.trade_date,
+			exit_date: tcaRow.trade_date,
+			entry_price: tcaRow.fill_price,
+			exit_price: tcaRow.day_vwap ?? tcaRow.fill_price,
+			quantity: tcaRow.quantity,
+			net_pnl: tcaRow.net_excess_cny ?? 0,
+			return_pct: tcaRow.timing_vs_vwap_bps != null ? tcaRow.timing_vs_vwap_bps / 10_000 : 0,
+			mae_pct: tcaRow.t0_lockin_mae_pct ?? 0,
+			mae_price: tcaRow.fill_price,
+			mae_r: tcaRow.t0_lockin_mae_r ?? null,
+			mfe_pct: tcaRow.t0_lockin_mfe_pct ?? 0,
+			mfe_price: tcaRow.fill_price,
+			mfe_r: tcaRow.t0_lockin_mfe_r ?? null,
+			planned_stop: null,
+			planned_target: null,
+			risk_1r: null,
+			realized_r: null,
+			signal_id: null,
+			attachment_refs: [],
+			is_closed: true,
+			tags: [],
+		};
+	}, [allTrades, selectedTradeId, tcaTradeById]);
+
+	const activeTradeExecutedAt = useMemo(() => {
+		if (!activeTrade) return null;
+		const byId = tcaTradeById.get(activeTrade.trade_id);
+		if (byId?.executed_at) return byId.executed_at;
+		const byInstrumentAndDate = (intradayTcaQuery.data?.trades ?? []).find(
+			(item) => item.instrument_id === activeTrade.instrument_id && item.trade_date === activeTrade.entry_date,
+		);
+		return byInstrumentAndDate?.executed_at ?? null;
+	}, [activeTrade, intradayTcaQuery.data?.trades, tcaTradeById]);
+
 	const activeOverlayBundle = useMemo(() => {
 		if (!activeTrade || !tradesQuery.data) return null;
 		return tradesQuery.data.overlays_by_instrument.find((b) => b.instrument_id === activeTrade.instrument_id) ?? null;
@@ -1106,6 +1186,25 @@ export function ReviewCockpitPage({
 						</section>
 					</div>
 
+					{/* Intraday T+1 Dual-Caliber TCA & 5-Session Breakdown (lazy-loaded) */}
+					{intradayTcaQuery.data && (
+						<Suspense
+							fallback={
+								<div className="rounded-(--radius-md) border border-(--border-subtle) bg-(--surface-panel-base) p-4 text-center text-xs text-(--text-secondary)">
+									正在加载日内微观执行归因（T+1 实盘 TCA）…
+								</div>
+							}
+						>
+							<LazyIntradayTcaSection
+								tca={intradayTcaQuery.data}
+								onSelectTrade={(tradeId) => {
+									setSelectedTradeInitialPeriod("5m");
+									setSelectedTradeId(tradeId);
+								}}
+							/>
+						</Suspense>
+					)}
+
 					{/* PA/ICT/Wyckoff Tag Expectancy Matrix (strictly over risk_1r > 0) */}
 					<section aria-label="PA/ICT/威科夫标签 1R 期望矩阵" className="space-y-2">
 						<div className="flex items-baseline justify-between">
@@ -1283,10 +1382,15 @@ export function ReviewCockpitPage({
 							}
 						>
 							<LazyTradeReplayDrawer
-								key={activeTrade.trade_id}
+								key={`${activeTrade.trade_id}-${selectedTradeInitialPeriod}`}
 								trade={activeTrade}
 								overlayBundle={activeOverlayBundle}
-								onClose={() => setSelectedTradeId(null)}
+								initialPeriod={selectedTradeInitialPeriod}
+								executedAt={activeTradeExecutedAt}
+								onClose={() => {
+									setSelectedTradeId(null);
+									setSelectedTradeInitialPeriod("daily");
+								}}
 							/>
 						</Suspense>
 					)}

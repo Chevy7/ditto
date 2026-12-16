@@ -22,6 +22,14 @@ export type DoctorCheckItem = components["schemas"]["DoctorCheckItemResponse"];
 export type BackupSqliteReceipt = components["schemas"]["BackupSqliteReceiptResponse"];
 export type FallbackSourceActionRequest = components["schemas"]["FallbackSourceActionRequest"];
 export type FallbackSourceReceipt = components["schemas"]["FallbackSourceReceiptResponse"];
+export type IntradaySystemHealth = components["schemas"]["IntradaySystemHealthResponse"];
+export type IntradayCachePruneRequest = components["schemas"]["IntradayCachePruneRequest"];
+export type IntradayCachePruneReceipt = components["schemas"]["IntradayCachePruneResponse"];
+export type AlertPreferences = components["schemas"]["AlertPreferencesResponse"];
+export type AlertRulePreference = components["schemas"]["AlertRulePreferenceResponse"];
+export type AlertPreferencesUpdateRequest = components["schemas"]["AlertPreferencesUpdateRequest"];
+export type TestAlertRequest = components["schemas"]["TestAlertRequest"];
+export type TestAlertReceipt = components["schemas"]["TestAlertResponse"];
 
 export function fetchSystemDataHealth(): Promise<SystemDataHealth> {
 	return apiClient.get("/api/v1/system/data-health");
@@ -70,4 +78,22 @@ export function toggleFallbackSource(request: FallbackSourceActionRequest): Prom
 			...(request.reason ? { reason: request.reason } : {}),
 		},
 	});
+}
+
+export function pruneIntradayCache(request?: IntradayCachePruneRequest): Promise<IntradayCachePruneReceipt> {
+	return apiClient.post("/api/v1/system/intraday-cache/prune", {
+		body: { blocking: request?.blocking ?? true },
+	});
+}
+
+export function fetchAlertPreferences(): Promise<AlertPreferences> {
+	return apiClient.get("/api/v1/system/alerts/preferences");
+}
+
+export function updateAlertPreferences(request: AlertPreferencesUpdateRequest): Promise<AlertPreferences> {
+	return apiClient.put("/api/v1/system/alerts/preferences", { body: request });
+}
+
+export function sendTestAlert(request: TestAlertRequest): Promise<TestAlertReceipt> {
+	return apiClient.post("/api/v1/system/alerts/test", { body: request });
 }

@@ -1,5 +1,97 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
+import type { components } from "@/api/generated/schema";
 import { closeReadinessHandler } from "./home";
+
+type AlertRulePreferenceResponse = components["schemas"]["AlertRulePreferenceResponse"];
+
+const DEFAULT_ALERT_RULES: AlertRulePreferenceResponse[] = [
+	{
+		rule_key: "wave_failure",
+		tier: "P0",
+		dedup_mode: "cooldown",
+		label: "每日波次执行失败",
+		description: "任一每日调度波次失败时立即双通道告警",
+		enabled: true,
+		macos_enabled: true,
+		email_enabled: true,
+		cooldown_minutes: 30,
+		updated_at: "2026-10-16T08:00:00+08:00",
+	},
+	{
+		rule_key: "dq_l1_reject",
+		tier: "P0",
+		dedup_mode: "cooldown",
+		label: "L1 数据拒写 / DQ 严重隔离",
+		description: "行情或复权异常触发 L1 拒写与严重隔离时告警",
+		enabled: true,
+		macos_enabled: true,
+		email_enabled: true,
+		cooldown_minutes: 30,
+		updated_at: "2026-10-16T08:00:00+08:00",
+	},
+	{
+		rule_key: "backup_or_disk_low",
+		tier: "P0",
+		dedup_mode: "cooldown",
+		label: "SQLite 热备失败 / 磁盘低于 2 GiB",
+		description: "热备校验失败或可用磁盘空间触发熔断阈值时告警",
+		enabled: true,
+		macos_enabled: true,
+		email_enabled: true,
+		cooldown_minutes: 60,
+		updated_at: "2026-10-16T08:00:00+08:00",
+	},
+	{
+		rule_key: "wave2_signals_ready",
+		tier: "P1",
+		dedup_mode: "once_per_day",
+		label: "20:20 Wave 2 次日信号就绪",
+		description: "晚间次日信号与排雷摘要生成后发送简洁通知",
+		enabled: true,
+		macos_enabled: true,
+		email_enabled: false,
+		cooldown_minutes: 0,
+		updated_at: "2026-10-16T08:00:00+08:00",
+	},
+	{
+		rule_key: "pre_open_signal_anomaly",
+		tier: "P1",
+		dedup_mode: "once_per_day",
+		label: "09:24 盘前信号异常（停牌/一字/Gap>1.5 ATR）",
+		description: "集合竞价检测到待执行信号停牌、一字板或跳空透支时提醒",
+		enabled: true,
+		macos_enabled: true,
+		email_enabled: false,
+		cooldown_minutes: 0,
+		updated_at: "2026-10-16T08:00:00+08:00",
+	},
+	{
+		rule_key: "intraday_stop_or_breakout",
+		tier: "P1",
+		dedup_mode: "once_per_day",
+		label: "盘中 1R 止损越线 / 自选突破计划价",
+		description: "每标的每日最多触发一次，防止盘中刷屏",
+		enabled: true,
+		macos_enabled: true,
+		email_enabled: false,
+		cooldown_minutes: 0,
+		updated_at: "2026-10-16T08:00:00+08:00",
+	},
+	{
+		rule_key: "holding_event_window_3d",
+		tier: "P1",
+		dedup_mode: "once_per_day",
+		label: "持仓未来 3 交易日解禁 / 除权 / 预告提醒",
+		description: "前瞻提示持仓临近重要公司行动与事件窗口",
+		enabled: true,
+		macos_enabled: true,
+		email_enabled: false,
+		cooldown_minutes: 0,
+		updated_at: "2026-10-16T08:00:00+08:00",
+	},
+];
+
+let mockAlertRules: AlertRulePreferenceResponse[] = DEFAULT_ALERT_RULES.map((r) => ({ ...r }));
 
 export const systemHandlers: RequestHandler[] = [
 	closeReadinessHandler,
@@ -395,8 +487,43 @@ export const systemHandlers: RequestHandler[] = [
 				databases: [
 					{ name: "metadata", ok: true, user_version: 1, size_bytes: 6_291_456, detail: "ok (v1)" },
 					{ name: "trading", ok: true, user_version: 1, size_bytes: 1_048_576, detail: "ok (v1)" },
-					{ name: "ditto", ok: true, user_version: 1, size_bytes: 18_874_368, detail: "ok (v1)" },
+					{ name: "ditto", ok: true, user_version: 2, size_bytes: 18_874_368, detail: "ok (v2)" },
 				],
+				intraday: {
+					freshness_semantics: "intraday_cached_non_pit",
+					primary_source: {
+						provider: "eltdx",
+						enabled: true,
+						status: "ready",
+						circuit_open: false,
+						consecutive_failures: 0,
+						cooldown_remaining_seconds: 0,
+						connected_clients: 2,
+						last_latency_ms: 42.5,
+						last_error: null,
+					},
+					fallback_source: {
+						provider: "tencent_ifzq",
+						enabled: true,
+						status: "standby",
+						circuit_open: false,
+						consecutive_failures: 0,
+						cooldown_remaining_seconds: 0,
+						connected_clients: 0,
+						last_latency_ms: 118.0,
+						last_error: null,
+					},
+					cache: {
+						total_bytes: 67_108_864,
+						max_total_bytes: 536_870_912,
+						usage_ratio: 0.125,
+						bars_file_count: 148,
+						ticks_file_count: 22,
+						cache_hits: 912,
+						cache_misses: 88,
+						hit_rate: 0.912,
+					},
+				},
 			},
 		}),
 	),
@@ -493,6 +620,91 @@ export const systemHandlers: RequestHandler[] = [
 				reason: body.reason ?? null,
 				updated_at: "2026-10-16T13:01:00Z",
 				duration_ms: 12.3,
+			},
+		});
+	}),
+
+	http.post("/api/v1/system/intraday-cache/prune", () =>
+		HttpResponse.json({
+			data: {
+				freshness_semantics: "intraday_cached_non_pit",
+				pruned_at: "2026-10-16T13:05:00+08:00",
+				skipped_due_to_lock: false,
+				scanned_files: 170,
+				evicted_count: 18,
+				evicted_files: ["bars_5m/000001.parquet"],
+				total_bytes_before: 67_108_864,
+				total_bytes_after: 41_943_040,
+				bytes_reclaimed: 25_165_824,
+				cache_after: {
+					total_bytes: 41_943_040,
+					max_total_bytes: 536_870_912,
+					usage_ratio: 0.0781,
+					bars_file_count: 132,
+					ticks_file_count: 20,
+					cache_hits: 912,
+					cache_misses: 88,
+					hit_rate: 0.912,
+				},
+			},
+		}),
+	),
+
+	http.get("/api/v1/system/alerts/preferences", () =>
+		HttpResponse.json({
+			data: {
+				channels: {
+					macos_available: true,
+					macos_enabled: true,
+					email_configured: true,
+				},
+				rules: mockAlertRules,
+			},
+		}),
+	),
+
+	http.put("/api/v1/system/alerts/preferences", async ({ request }) => {
+		const body = (await request.json()) as components["schemas"]["AlertPreferencesUpdateRequest"];
+		const byKey = new Map(body.rules.map((r) => [r.rule_key, r]));
+		mockAlertRules = mockAlertRules.map((rule) => {
+			const patch = byKey.get(rule.rule_key);
+			if (!patch) return rule;
+			return {
+				...rule,
+				enabled: patch.enabled,
+				macos_enabled: patch.macos_enabled,
+				email_enabled: patch.email_enabled,
+				cooldown_minutes: patch.cooldown_minutes,
+				updated_at: "2026-10-16T13:10:00+08:00",
+			};
+		});
+		return HttpResponse.json({
+			data: {
+				channels: {
+					macos_available: true,
+					macos_enabled: true,
+					email_configured: true,
+				},
+				rules: mockAlertRules,
+			},
+		});
+	}),
+
+	http.post("/api/v1/system/alerts/test", async ({ request }) => {
+		const body = (await request.json()) as components["schemas"]["TestAlertRequest"];
+		const results: components["schemas"]["AlertChannelDeliveryResultResponse"][] = [];
+		if (body.channel === "macos" || body.channel === "both") {
+			results.push({ channel: "macos", ok: true, status: "sent", reason: "macOS 通知中心已投递" });
+		}
+		if (body.channel === "email" || body.channel === "both") {
+			results.push({ channel: "email", ok: true, status: "smtp_accepted", reason: "SMTP 服务器已接收测试邮件" });
+		}
+		return HttpResponse.json({
+			data: {
+				ok: results.every((r) => r.ok),
+				requested_channel: body.channel,
+				sent_at: "2026-10-16T13:12:00+08:00",
+				results,
 			},
 		});
 	}),

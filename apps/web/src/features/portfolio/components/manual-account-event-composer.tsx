@@ -47,6 +47,7 @@ const MAX_ATTACHMENTS = 3;
 interface EventFormState {
 	readonly eventType: ManualBusinessEventType;
 	readonly tradeDate: string;
+	readonly executedAt: string;
 	readonly settlementDate: string;
 	readonly instrument: InstrumentAutocompleteOption | null;
 	readonly quantity: string;
@@ -85,6 +86,7 @@ function emptyForm(
 	return {
 		eventType,
 		tradeDate: event?.trade_date ?? asOf,
+		executedAt: event?.executed_at ?? "",
 		settlementDate: event?.settlement_date ?? asOf,
 		instrument: matchedInstrument,
 		quantity: event?.quantity ?? "",
@@ -212,6 +214,7 @@ function toBody(form: EventFormState, key: string): ManualEventBody {
 		settlement_date: form.settlementDate,
 		tax: form.tax || "0",
 		trade_date: form.tradeDate,
+		...(form.executedAt.trim() ? { executed_at: form.executedAt.trim() } : {}),
 		flow_position:
 			form.eventType === "deposit" || form.eventType === "withdrawal"
 				? (FLOW_POSITION_OPTIONS.find((option) => option.value === form.flowPosition)?.value ?? null)
@@ -459,6 +462,21 @@ export function ManualAccountEventComposer({
 
 				{isTradeEvent && (
 					<>
+						<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+							成交时刻（选填 HH:MM:SS）
+							<input
+								aria-label="成交时刻（HH:MM:SS）"
+								data-testid="manual-event-executed-at"
+								className={INPUT_CLASS}
+								type="text"
+								placeholder="如 10:15:20"
+								value={form.executedAt}
+								onChange={(event) => change("executedAt", event.currentTarget.value)}
+							/>
+							<span className="text-xs text-(--color-foreground-tertiary)">
+								留空保持原账本哈希不变；当日不可填未来时刻
+							</span>
+						</label>
 						<Field
 							label="计划入场价（1R）"
 							type="number"

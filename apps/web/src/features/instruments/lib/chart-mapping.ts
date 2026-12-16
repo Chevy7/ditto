@@ -1,4 +1,5 @@
 import type { BarPeriod, CockpitBar } from "@/components/chart";
+import { INTRADAY_PERIOD_OPTIONS } from "@/lib/intraday-chart-mapping";
 import type { InstrumentBar } from "../api/instrument-workspace";
 
 /**
@@ -84,9 +85,6 @@ function lastBar(bars: readonly CockpitBar[]): CockpitBar | null {
 	return bars.length > 0 ? (bars[bars.length - 1] ?? null) : null;
 }
 
-/** 展示周期标签（控制条与 aria 用）。 */
-export const BAR_PERIOD_OPTIONS: ReadonlyArray<{ readonly value: BarPeriod; readonly label: string }> = [
-	{ value: "daily", label: "日" },
-	{ value: "weekly", label: "周" },
-	{ value: "monthly", label: "月" },
-];
+/** 展示周期标签（V15 五档：周 | 日 | 60m | 15m | 5m）。 */
+export const BAR_PERIOD_OPTIONS: ReadonlyArray<{ readonly value: BarPeriod; readonly label: string }> =
+	INTRADAY_PERIOD_OPTIONS;

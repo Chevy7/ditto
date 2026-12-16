@@ -51,6 +51,8 @@ export type CockpitBar = {
 	readonly availableAt?: string;
 	readonly publishedAt?: string;
 	readonly partial?: boolean;
+	/** 盘中在途未收盘柱标记（false 时由 DecisionBracketLiveBarOverlay 绘制空心实时柱）。 */
+	readonly isComplete?: boolean;
 };
 
 /** 涨跌方向（CN 默认红涨绿跌，颜色映射经 chart 层 token，不在此耦合）。 */
@@ -179,8 +181,13 @@ export function toCandleSeriesData(bars: readonly CockpitBar[]): CandlePoint[] {
 		});
 }
 
-/** 服务端图表周期。 */
-export type BarPeriod = "daily" | "weekly" | "monthly";
+/** 服务端图表周期（日/周/月 + 分钟级 5m/15m/30m/60m/120m）。 */
+export type IntradayBarPeriod = "5m" | "15m" | "30m" | "60m" | "120m";
+export type BarPeriod = "daily" | "weekly" | "monthly" | IntradayBarPeriod;
+
+export function isIntradayPeriod(period: BarPeriod): period is IntradayBarPeriod {
+	return period === "5m" || period === "15m" || period === "30m" || period === "60m" || period === "120m";
+}
 
 export type FreshnessSegment = {
 	readonly bucket: FreshnessBucket;
@@ -405,4 +412,19 @@ export function toCsvExport(
 /** Unix 秒 → `YYYY-MM-DD HH:mm`（UTC），用于图例/读数。 */
 export function formatReadoutTime(unixSeconds: number): string {
 	return new Date(unixSeconds * 1000).toISOString().slice(0, 16).replace("T", " ");
+}
+
+const SHANGHAI_OFFSET_SECONDS = 8 * 60 * 60;
+
+/**
+ * Unix 秒 → Asia/Shanghai (UTC+8) 读数时间：
+ * 分钟图 (`timeVisible=true`) 输出 `MM-DD HH:mm`；日/周/月图输出 `YYYY-MM-DD`。
+ */
+export function formatBarTimestamp(unixSeconds: number, timeVisible: boolean): string {
+	if (!Number.isFinite(unixSeconds)) return "";
+	const iso = new Date((unixSeconds + SHANGHAI_OFFSET_SECONDS) * 1000).toISOString();
+	if (timeVisible) {
+		return `${iso.slice(5, 10)} ${iso.slice(11, 16)}`;
+	}
+	return iso.slice(0, 10);
 }
