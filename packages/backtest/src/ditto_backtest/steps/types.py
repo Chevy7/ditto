@@ -119,6 +119,7 @@ class StepContext:
     daily_risk_evidence: dict[str, object] = field(default_factory=dict)
     execution_plan: ExecutionPlan | None = None
     rules: dict[InstrumentId, InstrumentRules] | None = None
+    instrument_industries: dict[InstrumentId, str] = field(default_factory=dict)
 
     # -- Daily accumulators (appended by steps)
     step_orders: list[Order] = field(default_factory=list)

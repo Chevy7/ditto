@@ -47,6 +47,7 @@ EXPECTED_ROUTE_MODULES: tuple[str, ...] = (
     "signals_v2_routes",
     "source",
     "strategy",
+    "strategy_portfolios",
     "strategy_v3_routes",
     "system",
     "system_alerts",

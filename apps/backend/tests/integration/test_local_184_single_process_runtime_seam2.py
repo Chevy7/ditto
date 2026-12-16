@@ -777,7 +777,7 @@ async def _assert_live_lifespan_readyz_v1() -> None:
             assert body["status"] == "ready"
             checks = body["checks"]
             expected_details = {
-                "metadata_db": "ok (v2)",
+                "metadata_db": "ok (v3)",
                 "trading_db": "ok (v1)",
                 "state_db": "ok (v2)",
             }
@@ -815,7 +815,7 @@ async def test_seam2_real_lifespan_boot_all_three_dbs_and_post_restore_boot(
         # Verify R4 risk tables are enrolled in metadata.sqlite current baseline!
         meta_conn = sqlite3.connect(state_root / "metadata" / "metadata.sqlite")
         try:
-            assert read_sqlite_user_version(meta_conn) == 2
+            assert read_sqlite_user_version(meta_conn) == 3
             tables = {
                 str(row[0])
                 for row in meta_conn.execute(

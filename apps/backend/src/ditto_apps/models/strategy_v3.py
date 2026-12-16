@@ -194,6 +194,10 @@ class RegimeExitBlockBody(BaseModel):
     trailing_stop_pct: float | None = Field(default=None, gt=0.0, lt=1.0)
     april_small_cap_empty: bool = False
     benchmark_ma_window: int | None = Field(default=None, ge=2, le=500)
+    trailing_stop_mode: Literal["none", "hwm_pct", "atr_multiple"] = "none"
+    trailing_stop_value: float | None = Field(default=None, gt=0.0)
+    target_vol_annual: float | None = Field(default=None, gt=0.0)
+    defensive_asset_instrument_id: int | None = Field(default=None, ge=1)
 
 
 class RegimeExitBlockResponse(BaseModel):
@@ -206,6 +210,10 @@ class RegimeExitBlockResponse(BaseModel):
     trailing_stop_pct: float | None
     april_small_cap_empty: bool
     benchmark_ma_window: int | None
+    trailing_stop_mode: Literal["none", "hwm_pct", "atr_multiple"] = "none"
+    trailing_stop_value: float | None = None
+    target_vol_annual: float | None = None
+    defensive_asset_instrument_id: int | None = None
 
 
 class AllocationRebalanceBlockBody(BaseModel):
@@ -214,7 +222,11 @@ class AllocationRebalanceBlockBody(BaseModel):
     model_config = _REQUEST_CONFIG
 
     allocation_method: Literal[
-        "equal_weight", "inverse_vol", "score_weight", "risk_parity"
+        "equal_weight",
+        "inverse_vol",
+        "score_weight",
+        "risk_parity",
+        "cvxpy_turnover_penalized",
     ] = "equal_weight"
     rebalance_freq: Literal["daily", "weekly", "monthly"] = "weekly"
     rebalance_interval_days: int | None = Field(default=None, ge=1, le=252)
@@ -223,6 +235,8 @@ class AllocationRebalanceBlockBody(BaseModel):
     min_weight: float = Field(default=0.0, ge=0.0, le=1.0)
     enter_rank: int = Field(default=20, ge=1, le=500)
     exit_rank: int = Field(default=30, ge=1, le=1000)
+    turnover_penalty_lambda: float | None = Field(default=None, ge=0.0)
+    max_industry_weight: float | None = Field(default=None, gt=0.0, le=1.0)
 
 
 class AllocationRebalanceBlockResponse(BaseModel):
@@ -231,7 +245,11 @@ class AllocationRebalanceBlockResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     allocation_method: Literal[
-        "equal_weight", "inverse_vol", "score_weight", "risk_parity"
+        "equal_weight",
+        "inverse_vol",
+        "score_weight",
+        "risk_parity",
+        "cvxpy_turnover_penalized",
     ]
     rebalance_freq: Literal["daily", "weekly", "monthly"]
     rebalance_interval_days: int | None
@@ -240,6 +258,8 @@ class AllocationRebalanceBlockResponse(BaseModel):
     min_weight: float
     enter_rank: int
     exit_rank: int
+    turnover_penalty_lambda: float | None = None
+    max_industry_weight: float | None = None
 
 
 class ExecutionAssumptionsBlockBody(BaseModel):
@@ -453,6 +473,7 @@ class RuleTriggerSummaryResponse(BaseModel):
     one_word_limit_blocks: int = 0
     limit_blocks: int = 0
     adv_capped_orders: int = 0
+    vol_target_de_risk_days: int = 0
 
 
 class StrategyV3FullBacktestResponse(BaseModel):

@@ -6,6 +6,7 @@ from dishka import Provider, Scope, provide
 from ditto_platform.foundation import SQLitePool
 
 from ditto_strategy.contracts import StrategyCatalogReader
+from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
 from ditto_strategy.spec_v3.store import (
     SQLiteEodSignalV3Store,
     SQLiteScreenerV2Store,
@@ -201,5 +202,15 @@ class StrategyStorageProvider(Provider):
     ) -> SQLiteEodSignalV3Store:
         """Provide Wave 2 Active-strategy EOD signal package store."""
         store = SQLiteEodSignalV3Store(sqlite_pool)
+        store.init_schema()
+        return store
+
+    @provide
+    def strategy_portfolio_store(
+        self,
+        sqlite_pool: SQLitePool,
+    ) -> SQLiteStrategyPortfolioStore:
+        """Provide N4B multi-strategy StrategyPortfolio SQLite store."""
+        store = SQLiteStrategyPortfolioStore(sqlite_pool)
         store.init_schema()
         return store

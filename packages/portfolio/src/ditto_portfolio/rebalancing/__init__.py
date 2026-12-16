@@ -40,6 +40,12 @@ from ditto_portfolio.rebalancing.report_views import (
     AlphaStatsView,
     BacktestReportView,
 )
+from ditto_portfolio.rebalancing.turnover_optimizer import (
+    TurnoverOptimizationInput,
+    TurnoverOptimizationOutput,
+    estimate_causal_covariance,
+    solve_turnover_penalized_weights,
+)
 
 __all__ = [
     "AggregatedTradeStatsView",
@@ -65,6 +71,10 @@ __all__ = [
     "ScoreWeightAllocator",
     "StrategyComparisonReport",
     "TradabilityConstraint",
+    "TurnoverOptimizationInput",
+    "TurnoverOptimizationOutput",
     "WeightAllocator",
     "compare_reports",
+    "estimate_causal_covariance",
+    "solve_turnover_penalized_weights",
 ]

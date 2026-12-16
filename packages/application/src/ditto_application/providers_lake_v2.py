@@ -24,6 +24,7 @@ from ditto_platform.foundation.storage.workstation_backup import (
 )
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_strategy.contracts import StrategyCatalogReader
+from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
 from ditto_strategy.spec_v3.store import (
     SQLiteEodSignalV3Store,
     SQLiteScreenerV2Store,
@@ -70,6 +71,10 @@ from ditto_application.processes.ingestion.wave_catchup import WaveCatchupProbe
 from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveTaskPayload,
+)
+from ditto_application.processes.strategy_v3.portfolio_service import (
+    StrategyPortfolioDeps,
+    StrategyPortfolioService,
 )
 from ditto_application.processes.strategy_v3.service import (
     ScreenerV2Service,
@@ -417,6 +422,7 @@ class AppLakeV2Provider(Provider):
         store: StateControlStore,
         paper_store: PaperSessionStorePort,
         account_journal: AccountEventJournalPort,
+        portfolio_store: SQLiteStrategyPortfolioStore,
     ) -> Wave2AutomationStores:
         """Provide store bundle for Wave 2 EOD signal automation."""
         return Wave2AutomationStores(
@@ -425,6 +431,7 @@ class AppLakeV2Provider(Provider):
             control_store=store,
             paper_store=paper_store,
             account_journal=account_journal,
+            portfolio_store=portfolio_store,
         )
 
     @provide
@@ -465,6 +472,30 @@ class AppLakeV2Provider(Provider):
                 paper_store=paper_store,
                 account_journal=account_journal,
             ),
+        )
+
+    @provide
+    def strategy_portfolio_service(
+        self,
+        portfolio_store: SQLiteStrategyPortfolioStore,
+        strategy_store: SQLiteStrategySpecV3Store,
+        signal_store: SQLiteEodSignalV3Store,
+        store: StateControlStore,
+        lake_query: LakeQueryService,
+        strategy_v3_service: StrategyV3Service,
+        wave2_automation: Wave2EodSignalAutomation,
+    ) -> StrategyPortfolioService:
+        """Provide multi-strategy StrategyPortfolio & cross-strategy netting service."""
+        return StrategyPortfolioService(
+            StrategyPortfolioDeps(
+                portfolio_store=portfolio_store,
+                strategy_store=strategy_store,
+                signal_store=signal_store,
+                control_store=store,
+                lake_query=lake_query,
+                strategy_v3_service=strategy_v3_service,
+                wave2_automation=wave2_automation,
+            )
         )
 
     @provide

@@ -33,7 +33,10 @@ from ditto_risk.constraints.context import (
     OrderCheckResult,
     PreTradeContext,
 )
-from ditto_risk.exposure.checks import ConcentrationPreCheck
+from ditto_risk.exposure.checks import (
+    ConcentrationPreCheck,
+    IndustryConcentrationPreCheck,
+)
 
 __all__ = [
     "BUYING_POWER_CHECK",
@@ -42,6 +45,7 @@ __all__ = [
     "ConcentrationPreCheck",
     "DailyTurnoverPreCheck",
     "Decision",
+    "IndustryConcentrationPreCheck",
     "LotSizeCheck",
     "NoShortSellCheck",
     "OrderCheckResult",

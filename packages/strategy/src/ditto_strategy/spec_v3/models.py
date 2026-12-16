@@ -32,6 +32,7 @@ __all__ = [
     "StrategyLifecycleState",
     "StrategySpecV3",
     "StrategySpecV3Error",
+    "TrailingStopModeV3",
     "UniverseMaskBlock",
     "compute_spec_hash",
 ]
@@ -41,8 +42,13 @@ type AssetClassV3 = Literal["stock", "etf"]
 type CombineMethodV3 = Literal["equal_weight", "ic_weighted", "ic_ir_weighted"]
 type StandardizeMethodV3 = Literal["zscore", "rank", "none"]
 type MacroRegimeFilterV3 = Literal["none", "risk_on_only", "defensive_cash"]
+type TrailingStopModeV3 = Literal["none", "hwm_pct", "atr_multiple"]
 type AllocationMethodV3 = Literal[
-    "equal_weight", "inverse_vol", "score_weight", "risk_parity"
+    "equal_weight",
+    "inverse_vol",
+    "score_weight",
+    "risk_parity",
+    "cvxpy_turnover_penalized",
 ]
 type RebalanceFreqV3 = Literal["daily", "weekly", "monthly"]
 type PriceModeV3 = Literal["next_open", "next_vwap", "close"]
@@ -329,9 +335,13 @@ class RegimeExitBlock:
     trailing_stop_pct: float | None = None
     april_small_cap_empty: bool = False
     benchmark_ma_window: int | None = None
+    trailing_stop_mode: TrailingStopModeV3 = "none"
+    trailing_stop_value: float | None = None
+    target_vol_annual: float | None = None
+    defensive_asset_instrument_id: int | None = None
 
     def __post_init__(self) -> None:
-        """Validate Block 3 regime filter and stop-loss thresholds."""
+        """Validate Block 3 regime filter, trailing stop, vol target & defense ETF."""
         if self.macro_regime_filter not in ("none", "risk_on_only", "defensive_cash"):
             raise StrategySpecV3Error(
                 f"unsupported macro_regime_filter: {self.macro_regime_filter!r}"
@@ -349,16 +359,73 @@ class RegimeExitBlock:
             and self.benchmark_ma_window < _MIN_MA_WINDOW
         ):
             raise StrategySpecV3Error("benchmark_ma_window must be >= 2")
+        self._validate_defense_extensions()
+
+    def _validate_defense_extensions(self) -> None:
+        self._validate_trailing_stop()
+        if self.target_vol_annual is not None:
+            _require_finite(self.target_vol_annual, "target_vol_annual")
+            if self.target_vol_annual <= 0.0:
+                raise StrategySpecV3Error("target_vol_annual must be positive")
+        if self.defensive_asset_instrument_id is not None:
+            if (
+                isinstance(self.defensive_asset_instrument_id, bool)
+                or int(self.defensive_asset_instrument_id) <= 0
+            ):
+                raise StrategySpecV3Error(
+                    "defensive_asset_instrument_id must be a positive int"
+                )
+            object.__setattr__(
+                self,
+                "defensive_asset_instrument_id",
+                int(self.defensive_asset_instrument_id),
+            )
+
+    def _validate_trailing_stop(self) -> None:
+        if self.trailing_stop_mode not in ("none", "hwm_pct", "atr_multiple"):
+            raise StrategySpecV3Error(
+                f"unsupported trailing_stop_mode: {self.trailing_stop_mode!r}"
+            )
+        if self.trailing_stop_mode == "none":
+            if self.trailing_stop_value is not None:
+                raise StrategySpecV3Error(
+                    "trailing_stop_value cannot be set when trailing_stop_mode='none'"
+                )
+            return
+        if self.trailing_stop_value is None:
+            raise StrategySpecV3Error(
+                f"trailing_stop_value is required when "
+                f"trailing_stop_mode={self.trailing_stop_mode!r}"
+            )
+        _require_finite(self.trailing_stop_value, "trailing_stop_value")
+        if self.trailing_stop_mode == "hwm_pct":
+            if not (0.0 < self.trailing_stop_value < 1.0):
+                raise StrategySpecV3Error(
+                    "trailing_stop_value must be in (0, 1) for hwm_pct"
+                )
+        elif self.trailing_stop_value <= 0.0:
+            raise StrategySpecV3Error(
+                "trailing_stop_value must be positive for atr_multiple"
+            )
 
     def to_canonical_dict(self) -> dict[str, object]:
-        """Serialize deterministically."""
-        return {
+        """Serialize deterministically, omitting new optional fields at default."""
+        out: dict[str, object] = {
             "macro_regime_filter": self.macro_regime_filter,
             "breadth_min_pct": self.breadth_min_pct,
             "trailing_stop_pct": self.trailing_stop_pct,
             "april_small_cap_empty": self.april_small_cap_empty,
             "benchmark_ma_window": self.benchmark_ma_window,
         }
+        if self.trailing_stop_mode != "none":
+            out["trailing_stop_mode"] = self.trailing_stop_mode
+        if self.trailing_stop_value is not None:
+            out["trailing_stop_value"] = self.trailing_stop_value
+        if self.target_vol_annual is not None:
+            out["target_vol_annual"] = self.target_vol_annual
+        if self.defensive_asset_instrument_id is not None:
+            out["defensive_asset_instrument_id"] = self.defensive_asset_instrument_id
+        return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,6 +440,8 @@ class AllocationRebalanceBlock:
     min_weight: float = 0.0
     enter_rank: int = 20
     exit_rank: int = 30
+    turnover_penalty_lambda: float | None = None
+    max_industry_weight: float | None = None
 
     def __post_init__(self) -> None:
         """Validate Block 4 allocation weights and Buffer K_1/K_2 bounds."""
@@ -381,6 +450,7 @@ class AllocationRebalanceBlock:
             "inverse_vol",
             "score_weight",
             "risk_parity",
+            "cvxpy_turnover_penalized",
         ):
             raise StrategySpecV3Error(
                 f"unsupported allocation_method: {self.allocation_method!r}"
@@ -407,10 +477,23 @@ class AllocationRebalanceBlock:
             raise StrategySpecV3Error("enter_rank must be positive")
         if self.exit_rank < self.enter_rank:
             raise StrategySpecV3Error("exit_rank (K_2) must be >= enter_rank (K_1)")
+        self._validate_optimizer_extensions()
+
+    def _validate_optimizer_extensions(self) -> None:
+        if self.turnover_penalty_lambda is not None:
+            _require_finite(self.turnover_penalty_lambda, "turnover_penalty_lambda")
+            if self.turnover_penalty_lambda < 0.0:
+                raise StrategySpecV3Error(
+                    "turnover_penalty_lambda must be non-negative"
+                )
+        if self.max_industry_weight is not None:
+            _require_finite(self.max_industry_weight, "max_industry_weight")
+            if not (0.0 < self.max_industry_weight <= 1.0):
+                raise StrategySpecV3Error("max_industry_weight must be in (0, 1]")
 
     def to_canonical_dict(self) -> dict[str, object]:
-        """Serialize deterministically."""
-        return {
+        """Serialize deterministically, omitting new optional fields at None."""
+        out: dict[str, object] = {
             "allocation_method": self.allocation_method,
             "rebalance_freq": self.rebalance_freq,
             "rebalance_interval_days": self.rebalance_interval_days,
@@ -420,6 +503,11 @@ class AllocationRebalanceBlock:
             "enter_rank": self.enter_rank,
             "exit_rank": self.exit_rank,
         }
+        if self.turnover_penalty_lambda is not None:
+            out["turnover_penalty_lambda"] = self.turnover_penalty_lambda
+        if self.max_industry_weight is not None:
+            out["max_industry_weight"] = self.max_industry_weight
+        return out
 
 
 @dataclass(frozen=True, slots=True)
