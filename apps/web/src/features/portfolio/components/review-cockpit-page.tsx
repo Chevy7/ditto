@@ -20,6 +20,7 @@ import { fetchManualAccounts } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";
 import { tradingKeys } from "../api/query-keys";
 import {
+	fetchLiveBacktestDrift,
 	fetchReviewCalendar,
 	fetchReviewCockpit,
 	fetchReviewIntradayTca,
@@ -42,6 +43,18 @@ const LazyIntradayTcaSection = lazy(() =>
 
 const LazyBlindReplayWorkspace = lazy(() =>
 	import("./blind-replay-workspace").then((module) => ({ default: module.BlindReplayWorkspace })),
+);
+
+const LazyStyleAttributionPanel = lazy(() =>
+	import("./review-style-attribution-panel").then((module) => ({ default: module.ReviewStyleAttributionPanel })),
+);
+
+const LazyLiveBacktestDriftPanel = lazy(() =>
+	import("./review-live-backtest-drift-panel").then((module) => ({ default: module.ReviewLiveBacktestDriftPanel })),
+);
+
+const LazyMarkdownReportModal = lazy(() =>
+	import("./review-markdown-report-modal").then((module) => ({ default: module.ReviewMarkdownReportModal })),
 );
 
 export interface ReviewStrategyOption {
@@ -263,6 +276,7 @@ export function ReviewCockpitPage({
 	const [lastReadTag, setLastReadTag] = useState<string | null>(null);
 	const [lastReadTcaTradeId, setLastReadTcaTradeId] = useState<string | null>(null);
 	const [blindReplayOpen, setBlindReplayOpen] = useState(false);
+	const [markdownModalOpen, setMarkdownModalOpen] = useState(false);
 	const tradeReplayReturnFocusRef = useRef<HTMLElement | null>(null);
 	const tagSectionRef = useRef<HTMLElement | null>(null);
 	const tcaSectionRef = useRef<HTMLDivElement | null>(null);
@@ -447,6 +461,32 @@ export function ReviewCockpitPage({
 				signal,
 			),
 		enabled: Boolean(effectiveAccountId && startDate && endDate),
+		retry: false,
+	});
+
+	const driftPaperAccountId = activeAccountKind === "paper" ? effectiveAccountId : comparePaperAccountId;
+	const liveBacktestDriftQuery = useQuery({
+		queryKey: [
+			...reviewCockpitKeys.liveBacktestDrift({
+				paperAccountId: driftPaperAccountId,
+				strategyId: compareStrategyId || undefined,
+				startDate,
+				endDate,
+			}),
+			clockMode,
+			clockAsOfDate ?? "",
+		] as const,
+		queryFn: ({ signal }) =>
+			fetchLiveBacktestDrift(
+				{
+					paperAccountId: driftPaperAccountId,
+					strategyId: compareStrategyId || undefined,
+					startDate,
+					endDate,
+				},
+				signal,
+			),
+		enabled: Boolean(driftPaperAccountId && startDate && endDate),
 		retry: false,
 	});
 
@@ -936,6 +976,14 @@ export function ReviewCockpitPage({
 							<Button
 								size="sm"
 								variant="secondary"
+								data-testid="review-export-report-markdown"
+								onClick={() => setMarkdownModalOpen(true)}
+							>
+								周期复盘报告 (MD)
+							</Button>
+							<Button
+								size="sm"
+								variant="secondary"
 								data-testid="review-export-md"
 								onClick={() =>
 									triggerBlobDownload(
@@ -1335,6 +1383,32 @@ export function ReviewCockpitPage({
 						</section>
 					</div>
 
+					{/* Stage N4 CNE6-Lite 6-Style Attribution Panel (lazy-loaded) */}
+					{cockpit.style_attribution && (
+						<Suspense
+							fallback={
+								<div className="rounded-(--radius-md) border border-(--border-subtle) bg-(--surface-panel-base) p-4 text-center text-xs text-(--text-secondary)">
+									正在加载 CNE6-Lite 六大风格与特质选股归因…
+								</div>
+							}
+						>
+							<LazyStyleAttributionPanel styleAttribution={cockpit.style_attribution} />
+						</Suspense>
+					)}
+
+					{/* Stage N4 Live/Paper vs Backtest Daily Drift Reconciliation Panel (lazy-loaded) */}
+					{driftPaperAccountId && liveBacktestDriftQuery.data && (
+						<Suspense
+							fallback={
+								<div className="rounded-(--radius-md) border border-(--border-subtle) bg-(--surface-panel-base) p-4 text-center text-xs text-(--text-secondary)">
+									正在加载实盘 / Paper vs Track 2 回测逐日漂移对账…
+								</div>
+							}
+						>
+							<LazyLiveBacktestDriftPanel drift={liveBacktestDriftQuery.data} />
+						</Suspense>
+					)}
+
 					{/* Intraday T+1 Dual-Caliber TCA & 5-Session Breakdown (lazy-loaded) */}
 					{intradayTcaQuery.data && (
 						<div ref={tcaSectionRef}>
@@ -1599,6 +1673,26 @@ export function ReviewCockpitPage({
 							emptyMessage="当前筛选条件下暂无已闭环或持仓交易明细。"
 						/>
 					</section>
+
+					{markdownModalOpen && (
+						<Suspense
+							fallback={
+								<div className="fixed inset-0 z-50 flex items-center justify-center bg-(--color-surface-canvas)/80 text-xs text-(--color-foreground-secondary)">
+									正在加载结构化 Markdown 复盘报告…
+								</div>
+							}
+						>
+							<LazyMarkdownReportModal
+								accountId={effectiveAccountId}
+								startDate={startDate}
+								endDate={endDate}
+								paperAccountId={comparePaperAccountId || undefined}
+								strategyId={compareStrategyId || undefined}
+								benchmarkIndexCode={benchmarkIndexCode || undefined}
+								onClose={() => setMarkdownModalOpen(false)}
+							/>
+						</Suspense>
+					)}
 				</>
 			)}
 		</div>

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
 	batchSimulateSignals,
 	formatPlanProgressShort,
@@ -10,14 +10,32 @@ import { DittoTable, type DittoTableColumn, ShareConservationScale } from "@/com
 import { useQueryClockStore } from "@/features/shell";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
-import { fetchManualAccounts } from "../api/manual-accounts";
+import {
+	CONSOLIDATED_MANUAL_ACCOUNT_ID,
+	fetchManualAccounts,
+	isConsolidatedManualAccountId,
+} from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
 import {
 	type ExposureBarItemResponse,
 	type FactorHealthLightResponse,
 	fetchPortfolioRiskOverview,
+	type PortfolioRiskScenarioRecomputeResponse,
 	riskV2Keys,
+	type ScenarioTradeDraftRequest,
 } from "../api/risk-v2";
+
+const LazyRiskCorrelationLiquidityPanel = lazy(() =>
+	import("./risk-correlation-liquidity-panel").then((module) => ({
+		default: module.RiskCorrelationLiquidityPanel,
+	})),
+);
+
+const LazyRiskScenarioRecomputePanel = lazy(() =>
+	import("./risk-scenario-recompute-panel").then((module) => ({
+		default: module.RiskScenarioRecomputePanel,
+	})),
+);
 
 const INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground) focus-visible:outline-2 focus-visible:outline-(--border-focus)";
@@ -240,12 +258,14 @@ export function RiskPage({
 	);
 	const [accountId, setAccountId] = useState(initialAccountId ?? "");
 	const [selectedPlanId, setSelectedPlanId] = useState<string | null>(initialPlanId ?? null);
+	const [recomputedScenario, setRecomputedScenario] = useState<PortfolioRiskScenarioRecomputeResponse | null>(null);
 
 	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
 	useEffect(() => {
 		const nextSig = `${clockMode}|${clockAsOfDate ?? ""}`;
 		if (nextSig === prevClockSigRef.current) return;
 		prevClockSigRef.current = nextSig;
+		setRecomputedScenario(null);
 		if (clockMode === "historical" && clockAsOfDate) {
 			setAsOfDate(clockAsOfDate);
 		} else if (clockMode === "live" && clockLiveDate) {
@@ -255,13 +275,25 @@ export function RiskPage({
 
 	const accountsQuery = useQuery({
 		queryKey: tradingKeys.manualAccounts(),
-		queryFn: fetchManualAccounts,
+		queryFn: () => fetchManualAccounts(),
 	});
-	const effectiveAccountId = accountId || accountsQuery.data?.[0]?.account_id || undefined;
+	const isConsolidatedManual = isConsolidatedManualAccountId(accountId);
+	const effectiveAccountId = isConsolidatedManual
+		? CONSOLIDATED_MANUAL_ACCOUNT_ID
+		: accountId || accountsQuery.data?.[0]?.account_id || undefined;
 
 	const riskQuery = useQuery({
-		queryKey: [...riskV2Keys.overview(asOfDate, effectiveAccountId), clockMode, clockAsOfDate ?? ""] as const,
-		queryFn: () => fetchPortfolioRiskOverview({ asOfDate, accountId: effectiveAccountId }),
+		queryKey: [
+			...riskV2Keys.overview(asOfDate, effectiveAccountId, isConsolidatedManual),
+			clockMode,
+			clockAsOfDate ?? "",
+		] as const,
+		queryFn: () =>
+			fetchPortfolioRiskOverview({
+				asOfDate,
+				accountId: effectiveAccountId,
+				consolidatedManual: isConsolidatedManual,
+			}),
 		enabled: Boolean(asOfDate),
 	});
 
@@ -272,9 +304,13 @@ export function RiskPage({
 			: rawOverview;
 
 	const { plans } = useSignalPlansProgress({
-		accountId: effectiveAccountId,
+		accountId: isConsolidatedManual ? undefined : effectiveAccountId,
+		enabled: !isConsolidatedManual,
 	});
-	const activePlans = useMemo(() => plans.filter((p) => p.status !== "vetoed"), [plans]);
+	const activePlans = useMemo(
+		() => (isConsolidatedManual ? [] : plans.filter((p) => p.status !== "vetoed")),
+		[isConsolidatedManual, plans],
+	);
 	const focusedPlan: SignalPlanDetailResponse | null = useMemo(() => {
 		if (selectedPlanId) {
 			const matched = activePlans.find((p) => p.plan_id === selectedPlanId);
@@ -282,6 +318,37 @@ export function RiskPage({
 		}
 		return activePlans[0] ?? null;
 	}, [activePlans, selectedPlanId]);
+
+	const defaultDraftTrade = useMemo<ScenarioTradeDraftRequest | null>(() => {
+		if (!focusedPlan) return null;
+		const planPrice = Number(focusedPlan.plan_price) || 10;
+		const draftShares =
+			focusedPlan.plan_id === initialPlanId && initialDraftShares != null && initialDraftShares > 0
+				? initialDraftShares
+				: focusedPlan.progress.confirmed_pending_shares > 0
+					? focusedPlan.progress.confirmed_pending_shares
+					: Math.max(100, Math.min(focusedPlan.progress.remaining_shares, focusedPlan.progress.planned_shares));
+		const draftPrice =
+			focusedPlan.plan_id === initialPlanId && initialDraftPrice != null && initialDraftPrice > 0
+				? initialDraftPrice
+				: focusedPlan.confirmed_pending
+					? Number(focusedPlan.confirmed_pending.price)
+					: planPrice;
+		const amount = Number((draftShares * draftPrice).toFixed(2));
+		return {
+			instrument_id: focusedPlan.instrument_id,
+			side: focusedPlan.side,
+			amount_cny: amount > 0 ? amount : null,
+		};
+	}, [focusedPlan, initialDraftPrice, initialDraftShares, initialPlanId]);
+
+	const scenarioContextKey = `${effectiveAccountId ?? ""}|${asOfDate}|${focusedPlan?.plan_id ?? ""}`;
+	const prevScenarioContextRef = useRef(scenarioContextKey);
+	useEffect(() => {
+		if (prevScenarioContextRef.current === scenarioContextKey) return;
+		prevScenarioContextRef.current = scenarioContextKey;
+		setRecomputedScenario(null);
+	}, [scenarioContextKey]);
 
 	const startingCashForCompare = useMemo(() => {
 		if (!overview || overview.account_state === "missing_account") return 80_885;
@@ -362,6 +429,14 @@ export function RiskPage({
 				<div>
 					<div className="flex flex-wrap items-center gap-2">
 						<h1 className="text-lg font-semibold text-(--color-foreground)">实盘风险中心 · 集中度与因子衰减监测</h1>
+						{isConsolidatedManual && (
+							<span
+								data-testid="risk-consolidated-readonly-badge"
+								className="rounded-(--radius-sm) border border-(--chart-combo-manual)/50 bg-(--color-surface-strip) px-2 py-0.5 text-xs font-medium text-(--chart-combo-manual)"
+							>
+								全部实盘合并 · 只读聚合 (ALL_MANUAL)
+							</span>
+						)}
 						{isHistoricalReadOnly && (
 							<span
 								data-testid="risk-historical-readonly-badge"
@@ -399,12 +474,32 @@ export function RiskPage({
 						className={INPUT_CLASS}
 					>
 						<option value="">默认账户</option>
+						<option value={CONSOLIDATED_MANUAL_ACCOUNT_ID}>全部实盘合并 (ALL_MANUAL)</option>
 						{(accountsQuery.data ?? []).map((acc) => (
 							<option key={acc.account_id} value={acc.account_id}>
 								Manual · {acc.account_name}
 							</option>
 						))}
 					</select>
+					<button
+						type="button"
+						data-testid="risk-all-manual-toggle"
+						aria-pressed={isConsolidatedManual}
+						onClick={() =>
+							setAccountId((prev) =>
+								isConsolidatedManualAccountId(prev)
+									? (accountsQuery.data?.[0]?.account_id ?? "")
+									: CONSOLIDATED_MANUAL_ACCOUNT_ID,
+							)
+						}
+						className={`rounded-(--radius-sm) border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+							isConsolidatedManual
+								? "border-(--chart-combo-manual) bg-(--color-interaction-active-bg) text-(--color-foreground)"
+								: "border-(--color-border-subtle) bg-(--color-surface-1) text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+						}`}
+					>
+						全部实盘合并 (ALL_MANUAL)
+					</button>
 				</div>
 			</header>
 
@@ -593,10 +688,17 @@ export function RiskPage({
 										</div>
 										<div data-testid="risk-uncomputed-honesty-badges" className="flex flex-wrap items-center gap-1.5">
 											<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 text-(--text-secondary)">
-												VaR：{sameOriginQuery.data.var_status === "uncomputed" ? "未重算" : "已重算"}
+												VaR：
+												{recomputedScenario?.status === "computed" || sameOriginQuery.data.var_status !== "uncomputed"
+													? "已重算"
+													: "未重算"}
 											</span>
 											<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 text-(--text-secondary)">
-												压力测试：{sameOriginQuery.data.stress_status === "uncomputed" ? "未重算" : "已重算"}
+												压力测试：
+												{recomputedScenario?.status === "computed" ||
+												sameOriginQuery.data.stress_status !== "uncomputed"
+													? "已重算"
+													: "未重算"}
 											</span>
 										</div>
 									</div>
@@ -661,11 +763,46 @@ export function RiskPage({
 						</section>
 					)}
 
+					{/* Stage N4 On-Demand Scenario Covariance VaR & 3-Tier Macro Stress Recompute (lazy-loaded) */}
+					{overview.account_state !== "missing_account" && (
+						<Suspense
+							fallback={
+								<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-4 text-center text-xs text-(--color-foreground-secondary)">
+									正在加载情景协方差 VaR 重算模块…
+								</div>
+							}
+						>
+							<LazyRiskScenarioRecomputePanel
+								accountId={effectiveAccountId}
+								asOfDate={asOfDate}
+								defaultDraftTrade={defaultDraftTrade}
+								result={recomputedScenario}
+								onResultChange={setRecomputedScenario}
+							/>
+						</Suspense>
+					)}
+
 					{/* SW L1 Industry & Market-Cap Exposures */}
 					<div className="grid gap-3 lg:grid-cols-2">
 						<ExposureList title="申万一级行业暴露" items={overview.industry_exposures} />
 						<ExposureList title="市值分层暴露（亿元 RMB 口径）" items={overview.market_cap_exposures} />
 					</div>
+
+					{/* Stage N4 120d Holdings Correlation Matrix & 10% ADV_20 Days-to-Liquidate (lazy-loaded) */}
+					{(overview.correlation_matrix_120d || overview.liquidity_days_to_liquidate) && (
+						<Suspense
+							fallback={
+								<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-4 text-center text-xs text-(--color-foreground-secondary)">
+									正在加载 120 日持仓相关性矩阵与流动性退清天数…
+								</div>
+							}
+						>
+							<LazyRiskCorrelationLiquidityPanel
+								correlationMatrix={overview.correlation_matrix_120d}
+								liquidity={overview.liquidity_days_to_liquidate}
+							/>
+						</Suspense>
+					)}
 
 					{/* Active Factor Rolling IC Decay Health Lights */}
 					<section aria-label="实盘激活因子滚动 IC 衰减健康灯" className="space-y-2">
