@@ -12,7 +12,11 @@ from typing import Any
 from dishka import Provider, Scope, provide
 from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
-from ditto_data.config import DataSourceSettings, FileStorageSettings
+from ditto_data.config import (
+    DataSourceSettings,
+    FileStorageSettings,
+    IntradayCacheSettings,
+)
 from ditto_data.config.data_source_validation import DataSourceValidationProvider
 from ditto_data.config.data_store import DataStoreSettings as _DataStoreSettings
 from ditto_data.quality.config import DQSettings
@@ -344,6 +348,17 @@ class ConfigProvider(Provider):
     ) -> _DataStoreSettings:
         """加载数据存储配置。"""
         return load_data_store_settings(config_loader, runtime_paths)
+
+    @provide
+    def intraday_cache_settings(
+        self,
+        config_loader: ConfigLoader,
+        runtime_paths: RuntimePaths,
+    ) -> IntradayCacheSettings:
+        """加载日内缓存配置，物理宿主绑定 ``cache_root / 'intraday'``。"""
+        values: dict[str, Any] = load_env_file(config_loader, "intraday_cache")
+        values["cache_dir"] = runtime_paths.intraday_cache_root
+        return IntradayCacheSettings.model_validate(values)
 
     @provide
     def feature_artifact_store_settings(

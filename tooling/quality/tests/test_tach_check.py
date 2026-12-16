@@ -249,3 +249,138 @@ def test_probe_exact_unused_interface_config_and_deterministic_json(
         assert tach_check_main(["--root", str(multi), "--output", "json"]) == 1
         outs.append(capsys.readouterr().out)
     assert len(set(outs)) == 1
+
+
+def test_probe_rejects_intraday_isolation_violations_including_type_checking(
+    tmp_path: Path,
+) -> None:
+    """Prove intraday modules stay strictly isolated in tach.toml & probes."""
+    import tomllib
+
+    real_cfg = tomllib.loads((REPO_ROOT / "tach.toml").read_text(encoding="utf-8"))
+    deps_by_path: dict[str, set[str]] = {
+        str(m["path"]): {str(d) for d in m.get("depends_on", ())}
+        for m in real_cfg["modules"]
+        if "path" in m
+    }
+    intraday_modules = {
+        "ditto_data.intraday_cache",
+        "ditto_data.intraday_cache.protocols",
+        "ditto_data.sources.eltdx",
+        "ditto_data.sources.tencent",
+    }
+    assert intraday_modules <= set(deps_by_path)
+    # Intraday modules themselves must never depend on Tier-1 lake or Tier-2 state.
+    for mod in intraday_modules:
+        assert not (
+            deps_by_path[mod]
+            & {
+                "ditto_data.lake",
+                "ditto_data.lake.query_service",
+                "ditto_data.state",
+                "ditto_data.state.control_store",
+            }
+        ), f"{mod} must not depend on lake/state"
+
+    forbidden_importers = (
+        "ditto_backtest",
+        "ditto_features",
+        "ditto_strategy",
+        "ditto_data.lake",
+        "ditto_data.lake.query_service",
+        "ditto_data.state",
+        "ditto_data.state.control_store",
+        "ditto_application.processes",
+        "ditto_application",
+    )
+    for mod in forbidden_importers:
+        assert not (deps_by_path[mod] & intraday_modules), (
+            f"{mod} illegally depends on intraday module(s)"
+        )
+
+    # Synthetic violation probes covering direct + TYPE_CHECKING imports.
+    iso_toml = (
+        "exact = true\nignore_type_checking_imports = false\n"
+        'forbid_circular_dependencies = true\nroot_module = "ignore"\n'
+        'source_roots = ["packages/data/src","packages/features/src",'
+        '"packages/strategy/src","packages/backtest/src",'
+        '"packages/application/src"]\n'
+        '[rules]\nunused_ignore_directives = "error"\n'
+        'require_ignore_directive_reasons = "error"\n'
+        '[[modules]]\npath = "ditto_data.lake"\ndepends_on = []\n'
+        '[[modules]]\npath = "ditto_data.state"\ndepends_on = []\n'
+        '[[modules]]\npath = "ditto_data.intraday_cache"\ndepends_on = []\n'
+        '[[modules]]\npath = "ditto_data.sources.eltdx"\n'
+        'depends_on = ["ditto_data.intraday_cache"]\n'
+        '[[modules]]\npath = "ditto_features"\ndepends_on = []\n'
+        '[[modules]]\npath = "ditto_strategy"\ndepends_on = []\n'
+        '[[modules]]\npath = "ditto_backtest"\ndepends_on = []\n'
+        '[[modules]]\npath = "ditto_application.processes"\ndepends_on = []\n'
+        '[[interfaces]]\nfrom = [".*"]\n'
+        'expose = ["^[A-Za-z][A-Za-z0-9_]*(\\\\.[A-Za-z][A-Za-z0-9_]*)*$"]\n'
+    )
+    clean_iso: dict[str, str] = {
+        "packages/data/src/ditto_data/lake/__init__.py": "LAKE = 1\n",
+        "packages/data/src/ditto_data/state/__init__.py": "STATE = 1\n",
+        "packages/data/src/ditto_data/intraday_cache/__init__.py": "CACHE = 1\n",
+        "packages/data/src/ditto_data/sources/eltdx/__init__.py": (
+            "from ditto_data.intraday_cache import CACHE\nTDX = CACHE\n"
+        ),
+        "packages/features/src/ditto_features/__init__.py": "F = 1\n",
+        "packages/strategy/src/ditto_strategy/__init__.py": "S = 1\n",
+        "packages/backtest/src/ditto_backtest/__init__.py": "B = 1\n",
+        "packages/application/src/ditto_application/processes/__init__.py": "P = 1\n",
+    }
+    clean_res = run_tach_check(_seed(tmp_path / "iso_clean", clean_iso, iso_toml))
+    assert clean_res.exit_code == 0
+
+    probe_dirs = (
+        ("backtest", "packages/backtest/src/ditto_backtest/leak.py"),
+        ("features", "packages/features/src/ditto_features/leak.py"),
+        ("strategy", "packages/strategy/src/ditto_strategy/leak.py"),
+        ("lake", "packages/data/src/ditto_data/lake/leak.py"),
+        ("state", "packages/data/src/ditto_data/state/leak.py"),
+        (
+            "processes",
+            "packages/application/src/ditto_application/processes/leak.py",
+        ),
+    )
+    tc_prefix = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import "
+    for mod_tag, rel_path in probe_dirs:
+        for target_tag, target_mod in (
+            ("cache", "ditto_data.intraday_cache"),
+            ("eltdx", "ditto_data.sources.eltdx"),
+        ):
+            for mode_tag, src in (
+                ("direct", f"import {target_mod}\n"),
+                ("type_checking", f"{tc_prefix}{target_mod}\n"),
+            ):
+                case = f"{mod_tag}_{target_tag}_{mode_tag}"
+                res = run_tach_check(
+                    _seed(tmp_path / case, {**clean_iso, rel_path: src}, iso_toml)
+                )
+                assert res.exit_code == 1, case
+                assert any(d.code == "UndeclaredDependency" for d in res.diagnostics), (
+                    case
+                )
+
+    # Reverse isolation: intraday_cache must never import lake or state.
+    for target_tag, target_mod in (
+        ("lake", "ditto_data.lake"),
+        ("state", "ditto_data.state"),
+    ):
+        case = f"reverse_cache_to_{target_tag}"
+        res = run_tach_check(
+            _seed(
+                tmp_path / case,
+                {
+                    **clean_iso,
+                    "packages/data/src/ditto_data/intraday_cache/leak.py": (
+                        f"{tc_prefix}{target_mod}\n"
+                    ),
+                },
+                iso_toml,
+            )
+        )
+        assert res.exit_code == 1, case
+        assert any(d.code == "UndeclaredDependency" for d in res.diagnostics), case

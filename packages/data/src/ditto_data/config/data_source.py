@@ -37,3 +37,16 @@ class DataSourceSettings(BaseModel):
     fred_api_key: str = Field(default="")
     fuyao_api_key: str = Field(default="")
     fuyao_base_url: str = Field(default="https://fuyao.aicubes.cn")
+
+    # 日内微观数据源配置（eltdx 7709 免费行情 + 腾讯 ifzq 应急降级，均具安全默认值）
+    eltdx_enabled: bool = Field(default=True)
+    eltdx_hosts: tuple[str, ...] = Field(default=())
+    eltdx_timeout_seconds: float = Field(default=5.0, ge=0.5, le=60.0)
+    eltdx_pool_size: int = Field(default=2, ge=1, le=16)
+    eltdx_circuit_breaker_threshold: int = Field(default=3, ge=1, le=20)
+    eltdx_circuit_breaker_cooldown_seconds: float = Field(
+        default=60.0, ge=1.0, le=3600.0
+    )
+    tencent_intraday_fallback_enabled: bool = Field(default=True)
+    tencent_ifzq_base_url: str = Field(default="https://ifzq.gtimg.cn")
+    tencent_ifzq_timeout_seconds: float = Field(default=5.0, ge=0.5, le=60.0)

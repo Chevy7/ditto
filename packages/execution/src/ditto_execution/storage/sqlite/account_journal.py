@@ -426,6 +426,8 @@ def _serialize_event(event: AccountEvent) -> str:
         payload["tags"] = event.tags
     if event.signal_id is not None:
         payload["signal_id"] = event.signal_id
+    if event.executed_at is not None:
+        payload["executed_at"] = event.executed_at
     return orjson.dumps(payload, option=orjson.OPT_SORT_KEYS).decode()
 
 
@@ -499,6 +501,7 @@ def _deserialize_event(payload_json: str, account: AccountDefinition) -> Account
             risk_1r=Decimal(risk_1r_raw) if risk_1r_raw is not None else None,
             tags=tags,
             signal_id=_optional_text(payload, "signal_id"),
+            executed_at=_optional_text(payload, "executed_at"),
         ),
     )
     if event.event_hash != _text(payload, "event_hash"):

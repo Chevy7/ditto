@@ -15,6 +15,7 @@ dependencies = [
     "cachebox>=5.0,<6",
     "cvxpy>=1.9,<2",
     "dishka>=1.8,<2",
+    "eltdx>=3.3.8,<4",
     "fastapi>=0.139,<1",
     # #609：filelock 3.x 线无补丁（13 条 OSV 公告修复版均在 4.x），
     # FileLockManager 仅用 FileLock(path, timeout=)/Timeout，4.x 兼容。

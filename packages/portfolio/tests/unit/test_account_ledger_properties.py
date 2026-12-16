@@ -762,3 +762,205 @@ def test_three_deep_reversal_chain_and_backdated_reversal_fail_closed() -> None:
         rebuilder.rebuild(
             account=account, events=(e0, e1, r_backdated), as_of=_day_str(10)
         )
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    qty_lots=st.integers(min_value=1, max_value=50),
+    price_fen=st.integers(min_value=100, max_value=50_000),
+    fees_fen=st.integers(min_value=0, max_value=500),
+    note=st.text(max_size=24),
+)
+def test_property_executed_at_none_preserves_legacy_event_hash_byte_for_byte(
+    qty_lots: int,
+    price_fen: int,
+    fees_fen: int,
+    note: str,
+) -> None:
+    """Omitting executed_at produces byte-identical hashes to pre-Phase-4 formula."""
+    import json
+    from hashlib import sha256
+
+    account = _make_account("manual-hash-compat")
+    qty = Decimal(qty_lots * 100)
+    price = (Decimal(price_fen) / Decimal("100")).quantize(Decimal("0.0001"))
+    fees = (Decimal(fees_fen) / Decimal("100")).quantize(Decimal("0.01"))
+    gross = (qty * price).quantize(Decimal("0.01"))
+    net = -(gross + fees)
+
+    event_omitted = create_account_event(
+        account=account,
+        draft=AccountEventDraft(
+            event_type=AccountEventType.BUY,
+            event_id="evt-compat",
+            trade_date="2026-08-31",
+            settlement_date="2026-09-01",
+            recorded_at=_BASE_TS,
+            idempotency_key="idem-compat",
+            actor="user:chevy",
+            source=AccountEventSource.MANUAL_ENTRY,
+            instrument_id=InstrumentId(600519),
+            quantity=qty,
+            price=price,
+            gross_amount=gross,
+            fees=fees,
+            tax=_ZERO,
+            net_cash=net,
+            note=note,
+        ),
+    )
+    event_explicit_none = create_account_event(
+        account=account,
+        draft=AccountEventDraft(
+            event_type=AccountEventType.BUY,
+            event_id="evt-compat",
+            trade_date="2026-08-31",
+            settlement_date="2026-09-01",
+            recorded_at=_BASE_TS,
+            idempotency_key="idem-compat",
+            actor="user:chevy",
+            source=AccountEventSource.MANUAL_ENTRY,
+            instrument_id=InstrumentId(600519),
+            quantity=qty,
+            price=price,
+            gross_amount=gross,
+            fees=fees,
+            tax=_ZERO,
+            net_cash=net,
+            note=note,
+            executed_at=None,
+        ),
+    )
+    assert event_omitted.executed_at is None
+    assert event_omitted.event_hash == event_explicit_none.event_hash
+
+    # Independently compute pre-Phase-4 canonical payload without any executed_at key.
+    legacy_canonical = {
+        "account_id": account.account_id,
+        "account_kind": account.kind.value,
+        "actor": "user:chevy",
+        "attachment_refs": [],
+        "corrects_event_id": None,
+        "currency": "CNY",
+        "event_id": "evt-compat",
+        "event_type": "buy",
+        "external_reference": None,
+        "fees": format(event_omitted.fees, "f"),
+        "gross_amount": format(event_omitted.gross_amount, "f"),
+        "idempotency_key": "idem-compat",
+        "instrument_id": 600519,
+        "net_cash": format(event_omitted.net_cash, "f"),
+        "note": note,
+        "price": format(event_omitted.price, "f"),
+        "quantity": format(event_omitted.quantity, "f"),
+        "recorded_at": _BASE_TS.isoformat(),
+        "replacement_event_type": None,
+        "reverses_event_id": None,
+        "settlement_date": "2026-09-01",
+        "source": "manual_entry",
+        "tax": format(event_omitted.tax, "f"),
+        "trade_date": "2026-08-31",
+    }
+    expected_digest = sha256(
+        json.dumps(legacy_canonical, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    assert event_omitted.event_hash == f"account-event:sha256:{expected_digest}"
+
+
+def test_executed_at_roundtrips_through_rebuilder_and_rejects_invalid_or_reversal() -> (
+    None
+):
+    """Valid HH:MM:SS executed_at survives replay hash check; invalid/REVERSAL fail."""
+    account = _make_account("manual-exec-at")
+    opening = _make_event(
+        account,
+        seq=1,
+        event_type=AccountEventType.OPENING_CASH,
+        trade_day=0,
+        settle_day=0,
+        gross_amount=Decimal("100000"),
+        net_cash=Decimal("100000"),
+    )
+    buy_with_ts = create_account_event(
+        account=account,
+        draft=AccountEventDraft(
+            event_type=AccountEventType.BUY,
+            event_id="evt-buy-ts",
+            trade_date=_day_str(1),
+            settlement_date=_day_str(2),
+            recorded_at=_BASE_TS,
+            idempotency_key="idem-buy-ts",
+            actor="user:chevy",
+            source=AccountEventSource.MANUAL_ENTRY,
+            instrument_id=InstrumentId(600519),
+            quantity=Decimal("100"),
+            price=Decimal("50"),
+            executed_at="09:35:12",
+        ),
+    )
+    assert buy_with_ts.executed_at == "09:35:12"
+
+    # AccountLedgerRebuilder re-hashes every event via _event_values(); must match!
+    snap = AccountLedgerRebuilder().rebuild(
+        account=account,
+        events=(opening, buy_with_ts),
+        as_of=_day_str(3),
+    )
+    assert len(snap.positions) == 1
+
+    # Different executed_at must change event_hash (field is part of canonical hash).
+    buy_other_ts = create_account_event(
+        account=account,
+        draft=AccountEventDraft(
+            event_type=AccountEventType.BUY,
+            event_id="evt-buy-ts",
+            trade_date=_day_str(1),
+            settlement_date=_day_str(2),
+            recorded_at=_BASE_TS,
+            idempotency_key="idem-buy-ts",
+            actor="user:chevy",
+            source=AccountEventSource.MANUAL_ENTRY,
+            instrument_id=InstrumentId(600519),
+            quantity=Decimal("100"),
+            price=Decimal("50"),
+            executed_at="14:55:00",
+        ),
+    )
+    assert buy_other_ts.event_hash != buy_with_ts.event_hash
+
+    for bad_ts in ("", "   ", "9:35:00", "09:35", "25:00:00", "10:60:00", "not-a-time"):
+        with pytest.raises(AccountLedgerError, match="executed_at"):
+            create_account_event(
+                account=account,
+                draft=AccountEventDraft(
+                    event_type=AccountEventType.BUY,
+                    event_id="evt-bad-ts",
+                    trade_date=_day_str(1),
+                    settlement_date=_day_str(2),
+                    recorded_at=_BASE_TS,
+                    idempotency_key="idem-bad-ts",
+                    actor="user:chevy",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=InstrumentId(600519),
+                    quantity=Decimal("100"),
+                    price=Decimal("50"),
+                    executed_at=bad_ts,
+                ),
+            )
+
+    with pytest.raises(AccountLedgerError, match="reversal cannot carry executed_at"):
+        create_account_event(
+            account=account,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.REVERSAL,
+                event_id="evt-rev-ts",
+                trade_date=_day_str(1),
+                settlement_date=_day_str(1),
+                recorded_at=_BASE_TS,
+                idempotency_key="idem-rev-ts",
+                actor="user:chevy",
+                source=AccountEventSource.MANUAL_ENTRY,
+                reverses_event_id=buy_with_ts.event_id,
+                executed_at="09:40:00",
+            ),
+        )

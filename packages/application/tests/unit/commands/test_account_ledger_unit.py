@@ -515,3 +515,134 @@ def test_attachment_ref_validation_allows_legacy_refs_and_blocks_unsafe_paths() 
                     ),
                 )
             )
+
+
+def test_executed_at_rejects_same_day_future_and_allows_historical_backfill() -> None:
+    from zoneinfo import ZoneInfo
+
+    cst = ZoneInfo("Asia/Shanghai")
+    # 2026-08-31 10:15:00 CST == 2026-08-31 02:15:00 UTC
+    clock_now = datetime(2026, 8, 31, 10, 15, 0, tzinfo=cst)
+    journal = _MemoryJournal()
+    _create_manual_account(journal)
+    handler = ManualAccountCommandHandler(journal=journal, clock=lambda: clock_now)
+
+    handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput.cash(
+                event_type="opening_cash",
+                trade_date="2026-08-25",
+                settlement_date="2026-08-25",
+                idempotency_key="open-exec",
+                actor="user:chevy",
+                amount=Decimal("200000"),
+            ),
+        )
+    )
+
+    # Historical backfill in 09:15:00-15:00:00 succeeds even at 10:15 CST.
+    hist_receipt = handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput(
+                event_type=AccountEventType.BUY,
+                trade_date="2026-08-28",
+                settlement_date="2026-08-29",
+                idempotency_key="hist-buy",
+                actor="user:chevy",
+                instrument_id=InstrumentId(600519),
+                quantity=Decimal("100"),
+                price=Decimal("100"),
+                executed_at="14:55:00",
+            ),
+        )
+    )
+    assert hist_receipt.event is not None
+    assert hist_receipt.event.executed_at == "14:55:00"
+
+    # Same-day executed_at <= now_cst succeeds.
+    today_ok = handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput(
+                event_type=AccountEventType.BUY,
+                trade_date="2026-08-31",
+                settlement_date="2026-09-01",
+                idempotency_key="today-ok",
+                actor="user:chevy",
+                instrument_id=InstrumentId(600519),
+                quantity=Decimal("100"),
+                price=Decimal("100"),
+                executed_at="10:15:00",
+            ),
+        )
+    )
+    assert today_ok.event is not None
+    assert today_ok.event.executed_at == "10:15:00"
+
+    # Same-day executed_at > now_cst is rejected fail-closed.
+    with pytest.raises(AppCommandError, match="future"):
+        handler.record(
+            RecordManualEventCommand(
+                account_id="manual-main",
+                event=ManualEventInput(
+                    event_type=AccountEventType.BUY,
+                    trade_date="2026-08-31",
+                    settlement_date="2026-09-01",
+                    idempotency_key="today-future",
+                    actor="user:chevy",
+                    instrument_id=InstrumentId(600519),
+                    quantity=Decimal("100"),
+                    price=Decimal("100"),
+                    executed_at="10:15:01",
+                ),
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("column_name", "raw_value", "expected"),
+    [
+        ("executed_at", "09:35:12", "09:35:12"),
+        ("成交时间", "9:35", "09:35:00"),
+        ("成交时刻", "2026-08-28 14:30:05", "14:30:05"),
+        ("委托成交时间", "093512", "09:35:12"),
+    ],
+)
+def test_csv_import_detects_and_normalizes_executed_at_columns(
+    column_name: str,
+    raw_value: str,
+    expected: str,
+) -> None:
+    journal = _MemoryJournal()
+    _create_manual_account(journal)
+    handler = _manual(journal)
+    handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput.cash(
+                event_type="opening_cash",
+                trade_date="2026-08-25",
+                settlement_date="2026-08-25",
+                idempotency_key="open-csv",
+                actor="user:chevy",
+                amount=Decimal("200000"),
+            ),
+        )
+    )
+
+    csv_text = (
+        f"event_type,trade_date,settlement_date,instrument_id,quantity,price,{column_name}\n"
+        f"buy,2026-08-28,2026-08-29,600519,100,100,{raw_value}\n"
+    )
+    result = handler.import_csv(
+        account_id="manual-main",
+        csv_text=csv_text,
+        actor="user:chevy",
+    )
+    assert result.failed_count == 0, result.errors
+    assert result.imported_count == 1
+    imported = journal.get_event("manual-main", result.event_ids[0])
+    assert imported is not None
+    assert imported.executed_at == expected
