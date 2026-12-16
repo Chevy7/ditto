@@ -51,8 +51,9 @@ async def get_review_cockpit(
     query: Annotated[ReviewCockpitQueryService, FromComponent()],
     paper_account_id: Annotated[str | None, Query(min_length=1)] = None,
     strategy_id: Annotated[str | None, Query(min_length=1)] = None,
+    benchmark_index_code: Annotated[str | None, Query(min_length=1)] = None,
 ) -> APIResponse[ReviewCockpitResponse]:
-    """Return Weekly Review cash identity, 4-leg Alpha Waterfall, Brinson & plans."""
+    """Return Weekly Review identity, 8-step Alpha Waterfall, Carino Brinson & plans."""
     try:
         view = await asyncio.to_thread(
             query.get_cockpit,
@@ -61,6 +62,7 @@ async def get_review_cockpit(
             end_date=end_date,
             paper_account_id=paper_account_id,
             strategy_id=strategy_id,
+            benchmark_index_code=benchmark_index_code,
         )
     except (AppError, ValueError) as exc:
         _raise_review_error(exc)

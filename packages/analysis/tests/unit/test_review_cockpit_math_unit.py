@@ -167,9 +167,183 @@ def test_execution_alpha_waterfall_four_leg_identity_hand_calculated() -> None:
     assert wf.delta_timing == pytest.approx(0.002, abs=1e-12)
     assert wf.delta_veto == pytest.approx(0.010, abs=1e-12)
     assert wf.delta_override_exit == pytest.approx(0.0, abs=1e-12)
+    assert wf.delta_unexplained_residual == pytest.approx(0.0, abs=1e-12)
     assert wf.identity_error <= 1e-10
+    assert [leg.leg_id for leg in wf.legs] == [
+        "friction",
+        "timing",
+        "veto",
+        "override_exit",
+        "unexplained_residual",
+    ]
+    assert [step.step_id for step in wf.steps] == [
+        "model",
+        "friction",
+        "paper",
+        "timing",
+        "veto",
+        "override_exit",
+        "unexplained_residual",
+        "manual",
+    ]
     assert wf.legs[1].linked_trade_ids == ("t-1",)
     assert wf.legs[2].linked_veto_ids == ("v-1",)
+
+
+def test_execution_alpha_waterfall_8_step_isolates_unexplained_residual() -> None:
+    """Unexplained residual is an independent leg, NEVER lumped into override_exit."""
+    # Hand-calculated ground truth:
+    # Model = +10.0%, Paper = +9.0% => delta_friction = -1.0% (Model+friction == Paper)
+    # Manual = +19.5% => total gap = +9.5%, Manual - Paper = +10.5%
+    # Timing = +0.5% (BUY 1000 @ 9.50 vs Paper 10.00 on 100k NAV = +500/100k)
+    # Veto = 0.0%
+    # Override & Exit = discretionary (+0.8%) + early_exit (-0.3%) = +0.5% ONLY
+    #   (sizing_override is NOT counted into override_exit)
+    # Unexplained residual = (0.195 - 0.090) - 0.005 - 0.0 - 0.005 = +9.5% (+0.095)!
+    wf = compute_execution_alpha_waterfall(
+        model_return=0.100,
+        paper_return=0.090,
+        manual_return=0.195,
+        timing_trades=[
+            TimingTradeInput(
+                trade_id="t-time",
+                instrument_id=1,
+                direction="buy",
+                paper_reference_price=10.0,
+                manual_fill_price=9.5,
+                quantity=1000.0,
+                portfolio_nav_basis=100_000.0,
+            )
+        ],
+        override_trades=[
+            OverrideTradeInput(
+                trade_id="t-disc",
+                kind="discretionary",
+                estimated_return_impact=0.008,
+            ),
+            OverrideTradeInput(
+                trade_id="t-early",
+                kind="early_exit",
+                estimated_return_impact=-0.003,
+            ),
+            OverrideTradeInput(
+                trade_id="t-size",
+                kind="sizing_override",
+                estimated_return_impact=0.040,
+            ),
+        ],
+    )
+    assert wf.delta_friction == pytest.approx(-0.010, abs=1e-12)
+    assert wf.delta_timing == pytest.approx(0.005, abs=1e-12)
+    assert wf.delta_veto == pytest.approx(0.0, abs=1e-12)
+    assert wf.discretionary_return == pytest.approx(0.008, abs=1e-12)
+    assert wf.early_exit_return == pytest.approx(-0.003, abs=1e-12)
+    assert wf.delta_override_exit == pytest.approx(0.005, abs=1e-12)
+    assert wf.delta_unexplained_residual == pytest.approx(0.095, abs=1e-12)
+    assert wf.residual_override_return == pytest.approx(0.095, abs=1e-12)
+
+    # Dual algebraic closure: Model + friction == Paper AND Paper + 4 legs == Manual
+    assert wf.model_return + wf.delta_friction == pytest.approx(
+        wf.paper_return, abs=1e-12
+    )
+    assert (
+        wf.paper_return
+        + wf.delta_timing
+        + wf.delta_veto
+        + wf.delta_override_exit
+        + wf.delta_unexplained_residual
+    ) == pytest.approx(wf.manual_return, abs=1e-12)
+    assert wf.identity_error < 1e-9
+
+    leg_by_id = {leg.leg_id: leg for leg in wf.legs}
+    assert leg_by_id["override_exit"].delta_return == pytest.approx(0.005, abs=1e-12)
+    assert leg_by_id["override_exit"].linked_trade_ids == ("t-disc", "t-early")
+    assert leg_by_id["unexplained_residual"].delta_return == pytest.approx(
+        0.095, abs=1e-12
+    )
+    assert leg_by_id["unexplained_residual"].linked_trade_ids == ()
+
+    # Verify exact 8-step anchor/delta coordinates
+    assert len(wf.steps) == 8
+    assert [(s.step_id, s.step_kind) for s in wf.steps] == [
+        ("model", "anchor"),
+        ("friction", "delta"),
+        ("paper", "anchor"),
+        ("timing", "delta"),
+        ("veto", "delta"),
+        ("override_exit", "delta"),
+        ("unexplained_residual", "delta"),
+        ("manual", "anchor"),
+    ]
+    assert wf.steps[0].end_value == pytest.approx(0.100, abs=1e-12)
+    assert wf.steps[1].start_value == pytest.approx(0.100, abs=1e-12)
+    assert wf.steps[1].end_value == pytest.approx(0.090, abs=1e-12)
+    assert wf.steps[2].end_value == pytest.approx(0.090, abs=1e-12)
+    assert wf.steps[6].end_value == pytest.approx(0.195, abs=1e-12)
+    assert wf.steps[7].end_value == pytest.approx(0.195, abs=1e-12)
+
+
+def test_execution_alpha_waterfall_veto_paper_parity_costs_hand_calculated() -> None:
+    """Veto counterfactual deducts Paper-parity slippage/commission/stamp/transfer."""
+    # BUY veto on flat stock (10 -> 10) with weight=0.20, slip=2bps, comm=3bps,
+    # stamp=5bps (sell only), transfer=0.1bps (both sides):
+    # Paper net round-trip factor = ((1 - 0.0002) * (1 - 0.0003 - 0.0005 - 0.00001))
+    #                              / ((1 + 0.0002) * (1 + 0.0003 + 0.00001))
+    # Net asset ret = factor - 1 < 0; vetoing BUY saves that friction (+alpha).
+    s = 2.0 / 10_000.0
+    c_buy = 0.0003 + 0.00001
+    c_sell = 0.0003 + 0.0005 + 0.00001
+    expected_buy_asset_ret = ((1.0 - s) * (1.0 - c_sell)) / (
+        (1.0 + s) * (1.0 + c_buy)
+    ) - 1.0
+    expected_buy_veto = 0.20 * (0.0 - expected_buy_asset_ret)
+
+    # SELL veto on stock dropping 10 -> 9 with weight=0.10 (kept instead of Paper sell):
+    # Paper sell proceeds factor = (1 - s) * (1 - c_sell)
+    # Manual kept stock return = 9/10 - 1 = -0.10
+    # Veto contrib = 0.10 * ((9/10) - (1 - s) * (1 - c_sell))
+    expected_sell_veto = 0.10 * ((9.0 / 10.0) - (1.0 - s) * (1.0 - c_sell))
+
+    wf = compute_execution_alpha_waterfall(
+        model_return=0.0,
+        paper_return=0.0,
+        manual_return=expected_buy_veto + expected_sell_veto,
+        vetoed_signals=[
+            VetoSignalInput(
+                veto_id="v-buy",
+                signal_id="s-buy",
+                instrument_id=1,
+                direction="buy",
+                signal_weight=0.20,
+                reference_price=10.0,
+                period_end_price=10.0,
+                cash_return=0.0,
+                slippage_bps=2.0,
+                commission_rate=0.0003,
+                stamp_duty_rate=0.0005,
+                transfer_fee_rate=0.00001,
+            ),
+            VetoSignalInput(
+                veto_id="v-sell",
+                signal_id="s-sell",
+                instrument_id=2,
+                direction="sell",
+                signal_weight=0.10,
+                reference_price=10.0,
+                period_end_price=9.0,
+                cash_return=0.0,
+                slippage_bps=2.0,
+                commission_rate=0.0003,
+                stamp_duty_rate=0.0005,
+                transfer_fee_rate=0.00001,
+            ),
+        ],
+    )
+    assert wf.delta_veto == pytest.approx(
+        expected_buy_veto + expected_sell_veto, abs=1e-12
+    )
+    assert wf.delta_unexplained_residual == pytest.approx(0.0, abs=1e-12)
+    assert wf.identity_error < 1e-10
 
 
 def test_trade_replay_mae_mfe_and_exact_1r_tag_expectancy() -> None:
@@ -321,6 +495,9 @@ def test_pa_ict_overlays_and_factor_health_pit_future_sentinel() -> None:
     )
     assert h1 == h2
     assert h1.status == "degrading"
+    assert h1.evaluation_status == "warning"
+    assert h1.valid_days == 256
+    assert h1.target_window_days == 252
 
     # Calendar heatmap aggregation
     cells = compute_pnl_discipline_calendar(
@@ -392,3 +569,69 @@ def test_trade_replay_does_not_leak_future_exit_price_past_as_of_date() -> None:
     assert res_a.mfe_price == pytest.approx(10.5)
     assert res_a.mae_price == pytest.approx(9.8)
     assert res_a.net_pnl == pytest.approx((10.3 - 10.0) * 1000.0 - 5.0)
+
+
+@pytest.mark.pit
+def test_factor_health_sample_denominator_105_of_252_and_status_mapping() -> None:
+    """105/252 days must be insufficient_sample (never healthy), even w/ future rows."""
+    base = date(2025, 1, 1)
+    cutoff = base + timedelta(days=104)  # 105 days inclusive: 0..104
+    pts_105 = [FactorDailyIcPoint(base + timedelta(days=i), 0.08) for i in range(105)]
+    pts_with_future = [
+        *pts_105,
+        *[FactorDailyIcPoint(base + timedelta(days=105 + i), 0.08) for i in range(200)],
+    ]
+    h_short = compute_factor_ic_health(
+        strategy_id="s1",
+        factor_name="mom",
+        daily_ic=pts_105,
+        as_of_date=cutoff,
+    )
+    h_short_fut = compute_factor_ic_health(
+        strategy_id="s1",
+        factor_name="mom",
+        daily_ic=pts_with_future,
+        as_of_date=cutoff,
+    )
+    assert h_short == h_short_fut
+    assert h_short.valid_days == 105
+    assert h_short.sample_count == 105
+    assert h_short.target_window_days == 252
+    assert h_short.evaluation_status == "insufficient_sample"
+    assert h_short.status == "insufficient_history"
+    assert h_short.rolling_ic_20d == pytest.approx(0.08)
+    assert h_short.rolling_ic_60d == pytest.approx(0.08)
+    assert h_short.rolling_ic_252d is None
+    assert h_short.decay_ratio_60d_vs_252d is None
+
+    # Full 252-day strong factor -> healthy / healthy
+    full_cutoff = base + timedelta(days=251)
+    pts_healthy = [
+        FactorDailyIcPoint(base + timedelta(days=i), 0.07 + (i % 2) * 0.01)
+        for i in range(252)
+    ]
+    h_ok = compute_factor_ic_health(
+        strategy_id="s1",
+        factor_name="mom",
+        daily_ic=pts_healthy,
+        as_of_date=full_cutoff,
+    )
+    assert h_ok.valid_days == 252
+    assert h_ok.target_window_days == 252
+    assert h_ok.evaluation_status == "healthy"
+    assert h_ok.status == "healthy"
+    assert h_ok.rolling_ic_252d is not None
+
+    # Full 252-day broken factor (negative 60d IC) -> decay / broken
+    pts_broken = [
+        FactorDailyIcPoint(base + timedelta(days=i), 0.05 if i < 190 else -0.03)
+        for i in range(252)
+    ]
+    h_bad = compute_factor_ic_health(
+        strategy_id="s1",
+        factor_name="mom",
+        daily_ic=pts_broken,
+        as_of_date=full_cutoff,
+    )
+    assert h_bad.evaluation_status == "decay"
+    assert h_bad.status == "broken"

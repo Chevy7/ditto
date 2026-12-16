@@ -6,6 +6,10 @@ from ditto_analysis.review_cockpit.alpha_waterfall import (
     TimingTradeInput,
     VetoSignalInput,
     WaterfallLeg,
+    WaterfallLegId,
+    WaterfallStep,
+    WaterfallStepId,
+    WaterfallStepKind,
     compute_execution_alpha_waterfall,
 )
 from ditto_analysis.review_cockpit.brinson import (
@@ -30,6 +34,7 @@ from ditto_analysis.review_cockpit.calendar_heatmap import (
 )
 from ditto_analysis.review_cockpit.factor_health import (
     FactorDailyIcPoint,
+    FactorEvaluationStatus,
     FactorHealthLight,
     FactorHealthStatus,
     compute_factor_ic_health,
@@ -66,6 +71,7 @@ __all__ = [
     "ContributionItem",
     "ExecutionAlphaWaterfall",
     "FactorDailyIcPoint",
+    "FactorEvaluationStatus",
     "FactorHealthLight",
     "FactorHealthStatus",
     "IctFvgZone",
@@ -81,6 +87,10 @@ __all__ = [
     "TradeReplayMetrics",
     "VetoSignalInput",
     "WaterfallLeg",
+    "WaterfallLegId",
+    "WaterfallStep",
+    "WaterfallStepId",
+    "WaterfallStepKind",
     "compute_brinson_attribution",
     "compute_execution_alpha_waterfall",
     "compute_factor_ic_health",

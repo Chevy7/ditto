@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final, Literal
@@ -16,6 +16,7 @@ from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
     AccountEventType,
+    AccountKind,
 )
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
@@ -23,7 +24,7 @@ from ditto_portfolio.account_projection import (
     resolve_effective_events,
 )
 from ditto_risk.portfolio_risk import classify_market_cap_cny
-from ditto_strategy.spec_v3.store import EodSignalV3StorePort
+from ditto_strategy.spec_v3.store import EodSignalV3StorePort, StrategySpecV3StorePort
 
 from ditto_application.account_review_contracts import AccountPeriodReviewReader
 from ditto_application.exceptions import AppQueryError
@@ -34,14 +35,21 @@ from ditto_application.lake_market_lookup import (
 )
 from ditto_application.next_day_plan_contracts import NextDayPlanReader
 from ditto_application.queries._lake_v2_helpers import shift_date_clamped
+from ditto_application.queries._review_cockpit_attribution import (
+    BrinsonAssemblyContext,
+    ReviewStrategySpecLike,
+    build_multi_period_brinson_inputs,
+    build_veto_counterfactual_inputs,
+    compute_rebalancing_model_return,
+    resolve_benchmark_index_code,
+    resolve_veto_policy,
+)
 from ditto_application.queries.portfolio_risk_v2 import (
     ExposureBarItem,
     PortfolioRiskOverviewQueryService,
     PortfolioRiskOverviewView,
 )
 from ditto_application.review_cockpit_contracts import (
-    AppBrinsonBucketInput,
-    AppBrinsonPeriodInput,
     AppBrinsonReport,
     AppCalendarDayCell,
     AppCalendarFillInput,
@@ -61,7 +69,6 @@ from ditto_application.review_cockpit_contracts import (
     AppTimingTradeInput,
     AppTradeReplayInput,
     AppTradeReplayMetrics,
-    AppVetoSignalInput,
     ReviewCockpitMathPort,
 )
 
@@ -72,7 +79,9 @@ __all__ = [
     "PortfolioRiskOverviewQueryService",
     "PortfolioRiskOverviewView",
     "ReviewCockpitQueryService",
+    "ReviewCockpitReaders",
     "ReviewCockpitView",
+    "ReviewComparability",
     "ReviewTradesView",
     "TradeOverlayBundle",
 ]
@@ -98,12 +107,26 @@ class CashIdentitySummary:
 
 
 @dataclass(frozen=True, slots=True)
+class ReviewComparability:
+    """Explicit 3-track (Model / Paper / Manual) comparability disclosure."""
+
+    is_comparable: bool
+    missing_comparators: tuple[str, ...]
+    model_basis: str
+    veto_counterfactual_rule: str
+    veto_total_count: int = 0
+    veto_evaluated_count: int = 0
+    veto_coverage_ratio: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class _WaterfallInputs:
     """Bundled period context for Execution Alpha Waterfall assembly."""
 
     account_id: str
     paper_account_id: str | None
     strategy_id: str | None
+    strategy_spec: ReviewStrategySpecLike | None
     start_date: date
     end_date: date
     start_prices: dict[InstrumentId, Decimal]
@@ -118,6 +141,9 @@ class _WaterfallInputs:
 class _BrinsonInputs:
     """Bundled period inputs for Brinson, Top-10, and segment returns."""
 
+    account: AccountDefinition
+    visible_events: tuple[AccountEvent, ...]
+    effective_visible: tuple[AccountEvent, ...]
     opening_snap: PortfolioSnapshot
     ending_snap: PortfolioSnapshot
     period_events: tuple[AccountEvent, ...]
@@ -125,8 +151,7 @@ class _BrinsonInputs:
     nav_basis: float
     start_date: date
     end_date: date
-    start_prices: dict[InstrumentId, Decimal]
-    end_prices: dict[InstrumentId, Decimal]
+    benchmark_index_code: str
 
 
 @dataclass(slots=True)
@@ -161,7 +186,8 @@ class ReviewCockpitView:
     start_date: date
     end_date: date
     cash_identity: CashIdentitySummary
-    alpha_waterfall: AppExecutionAlphaWaterfall
+    comparability: ReviewComparability
+    alpha_waterfall: AppExecutionAlphaWaterfall | None
     brinson: AppBrinsonReport
     top_contributors: tuple[AppContributionItem, ...]
     segment_returns: tuple[AppSegmentReturnSummary, ...]
@@ -192,6 +218,14 @@ class ReviewTradesView:
     overlays_by_instrument: tuple[TradeOverlayBundle, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class ReviewCockpitReaders:
+    """Bundled research plan and period review readers for Review Cockpit."""
+
+    plan_reader: NextDayPlanReader
+    review_reader: AccountPeriodReviewReader | None = None
+
+
 class ReviewCockpitQueryService:
     """Read-only orchestrator for `/api/v1/portfolio/review/*` endpoints."""
 
@@ -202,17 +236,18 @@ class ReviewCockpitQueryService:
         lake_query: LakeQueryService,
         control_store: StateControlStore,
         signal_store: EodSignalV3StorePort,
-        plan_reader: NextDayPlanReader,
         math_port: ReviewCockpitMathPort,
-        review_reader: AccountPeriodReviewReader | None = None,
+        readers: ReviewCockpitReaders,
+        strategy_store: StrategySpecV3StorePort | None = None,
     ) -> None:
         self._journal = journal
         self._lake_query = lake_query
         self._control_store = control_store
         self._signal_store = signal_store
-        self._plan_reader = plan_reader
+        self._plan_reader = readers.plan_reader
         self._math = math_port
-        self._review_reader = review_reader
+        self._review_reader = readers.review_reader
+        self._strategy_store = strategy_store
         self._rebuilder = AccountLedgerRebuilder()
 
     def get_cockpit(
@@ -223,8 +258,9 @@ class ReviewCockpitQueryService:
         end_date: date,
         paper_account_id: str | None = None,
         strategy_id: str | None = None,
+        benchmark_index_code: str | None = None,
     ) -> ReviewCockpitView:
-        """Assemble Weekly Review B identity, Alpha Waterfall, Brinson & plans."""
+        """Assemble Weekly Review identity, 8-step Waterfall, Carino Brinson & plans."""
         self._validate_date_range(start_date, end_date)
         account = self._require_account(account_id)
         all_events = tuple(self._journal.list_events(account_id))
@@ -265,11 +301,20 @@ class ReviewCockpitQueryService:
             end_date=end_date,
             end_prices=end_prices,
         )
-        waterfall = self._build_alpha_waterfall(
+        strategy_spec = (
+            self._strategy_store.get(strategy_id)
+            if strategy_id and self._strategy_store is not None
+            else None
+        )
+        resolved_benchmark = resolve_benchmark_index_code(
+            benchmark_index_code, strategy_spec
+        )
+        comparability, waterfall = self._build_alpha_waterfall(
             _WaterfallInputs(
                 account_id=account_id,
                 paper_account_id=paper_account_id,
                 strategy_id=strategy_id,
+                strategy_spec=strategy_spec,
                 start_date=start_date,
                 end_date=end_date,
                 start_prices=start_prices,
@@ -283,6 +328,9 @@ class ReviewCockpitQueryService:
         brinson, top_contributors, segment_returns = (
             self._build_brinson_contributors_and_segments(
                 _BrinsonInputs(
+                    account=account,
+                    visible_events=visible_events,
+                    effective_visible=effective_visible,
                     opening_snap=opening_snap,
                     ending_snap=ending_snap,
                     period_events=period_events,
@@ -290,8 +338,7 @@ class ReviewCockpitQueryService:
                     nav_basis=nav_basis,
                     start_date=start_date,
                     end_date=end_date,
-                    start_prices=start_prices,
-                    end_prices=end_prices,
+                    benchmark_index_code=resolved_benchmark,
                 )
             )
         )
@@ -308,6 +355,7 @@ class ReviewCockpitQueryService:
             start_date=start_date,
             end_date=end_date,
             cash_identity=cash_identity,
+            comparability=comparability,
             alpha_waterfall=waterfall,
             brinson=brinson,
             top_contributors=top_contributors,
@@ -592,15 +640,19 @@ class ReviewCockpitQueryService:
                 )
         return timing_inputs, override_inputs
 
-    def _build_alpha_waterfall(
+    def _resolve_paper_comparator(
         self,
         ctx: _WaterfallInputs,
-    ) -> AppExecutionAlphaWaterfall:
-        manual_ret = (
-            (ctx.cash_identity.net_pnl_after_fees / ctx.nav_basis)
-            if ctx.nav_basis > _EPS
-            else 0.0
-        )
+    ) -> tuple[float | None, str | None]:
+        if not ctx.paper_account_id:
+            return None, "paper_account_missing"
+        if ctx.paper_account_id == ctx.account_id:
+            return None, "paper_account_not_independent"
+        paper_acct = self._journal.get_account(ctx.paper_account_id)
+        if paper_acct is None:
+            return None, "paper_account_not_found"
+        if paper_acct.kind is not AccountKind.PAPER:
+            return None, "paper_account_wrong_kind"
         paper_ret = self._account_period_return(
             ctx.paper_account_id,
             ctx.start_date,
@@ -609,16 +661,50 @@ class ReviewCockpitQueryService:
             ctx.end_prices,
         )
         if paper_ret is None:
-            paper_ret = manual_ret
-        model_ret = self._model_period_return(
+            return None, "paper_period_return_unavailable"
+        return paper_ret, None
+
+    def _resolve_model_comparator(
+        self,
+        ctx: _WaterfallInputs,
+    ) -> tuple[float | None, str, str | None]:
+        if not ctx.strategy_id:
+            return None, "unavailable", "model_strategy_missing"
+        if self._strategy_store is not None and ctx.strategy_spec is None:
+            return None, "unavailable", "model_strategy_not_found"
+        model_ret, model_basis = compute_rebalancing_model_return(
+            signal_store=self._signal_store,
+            lake_query=self._lake_query,
             strategy_id=ctx.strategy_id,
             start_date=ctx.start_date,
             end_date=ctx.end_date,
-            start_prices=ctx.start_prices,
-            end_prices=ctx.end_prices,
-            fallback_return=paper_ret,
         )
-        timing_inputs, override_inputs = self._collect_timing_and_overrides(ctx)
+        if model_ret is None:
+            return None, model_basis, "model_period_return_unavailable"
+        return model_ret, model_basis, None
+
+    def _build_alpha_waterfall(
+        self,
+        ctx: _WaterfallInputs,
+    ) -> tuple[ReviewComparability, AppExecutionAlphaWaterfall | None]:
+        missing: list[str] = []
+        manual_ret: float | None = (
+            ctx.cash_identity.net_pnl_after_fees / ctx.nav_basis
+            if ctx.nav_basis > _EPS
+            else None
+        )
+        if manual_ret is None:
+            missing.append("manual_period_return_unavailable")
+
+        paper_ret, paper_err = self._resolve_paper_comparator(ctx)
+        if paper_err is not None:
+            missing.append(paper_err)
+
+        model_ret, model_basis, model_err = self._resolve_model_comparator(ctx)
+        if model_err is not None:
+            missing.append(model_err)
+
+        veto_policy = resolve_veto_policy(ctx.strategy_spec)
         veto_rows = self._control_store.list_signal_vetoes(
             start_date=ctx.start_date,
             end_date=ctx.end_date,
@@ -626,63 +712,49 @@ class ReviewCockpitQueryService:
             account_id=ctx.account_id,
             include_unscoped=True,
         )
-        veto_inputs: list[AppVetoSignalInput] = []
-        for v in veto_rows:
-            end_px = float(
-                ctx.end_prices.get(InstrumentId(v.instrument_id), Decimal("0"))
+        inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
+        veto_eval = build_veto_counterfactual_inputs(
+            veto_rows=veto_rows,
+            control_store=self._control_store,
+            lake_query=self._lake_query,
+            end_date=ctx.end_date,
+            inst_meta=inst_meta,
+            policy=veto_policy,
+        )
+
+        if missing or manual_ret is None or paper_ret is None or model_ret is None:
+            return (
+                ReviewComparability(
+                    is_comparable=False,
+                    missing_comparators=tuple(missing),
+                    model_basis=model_basis,
+                    veto_counterfactual_rule=veto_policy.rule_text,
+                    veto_total_count=veto_eval.total_count,
+                    veto_evaluated_count=veto_eval.evaluated_count,
+                    veto_coverage_ratio=veto_eval.coverage_ratio,
+                ),
+                None,
             )
-            if end_px <= 0.0:
-                end_px = v.reference_price
-            veto_inputs.append(
-                AppVetoSignalInput(
-                    veto_id=v.veto_id,
-                    signal_id=v.signal_id,
-                    instrument_id=v.instrument_id,
-                    direction=v.direction,
-                    signal_weight=v.signal_weight,
-                    reference_price=v.reference_price,
-                    period_end_price=end_px,
-                    cash_return=0.0,
-                )
-            )
-        return self._math.compute_waterfall(
+
+        timing_inputs, override_inputs = self._collect_timing_and_overrides(ctx)
+        waterfall = self._math.compute_waterfall(
             model_return=model_ret,
             paper_return=paper_ret,
             manual_return=manual_ret,
             timing_trades=timing_inputs,
-            vetoed_signals=veto_inputs,
+            vetoed_signals=veto_eval.inputs,
             override_trades=override_inputs,
         )
-
-    def _model_period_return(
-        self,
-        *,
-        strategy_id: str | None,
-        start_date: date,
-        end_date: date,
-        start_prices: dict[InstrumentId, Decimal],
-        end_prices: dict[InstrumentId, Decimal],
-        fallback_return: float,
-    ) -> float:
-        if not strategy_id:
-            return fallback_return
-        pkg = self._signal_store.latest_for_strategy(
-            strategy_id, on_or_before=start_date
+        comparability = ReviewComparability(
+            is_comparable=True,
+            missing_comparators=(),
+            model_basis=model_basis,
+            veto_counterfactual_rule=veto_policy.rule_text,
+            veto_total_count=veto_eval.total_count,
+            veto_evaluated_count=veto_eval.evaluated_count,
+            veto_coverage_ratio=veto_eval.coverage_ratio,
         )
-        if pkg is None or not pkg.items:
-            return fallback_return
-        weighted_ret = 0.0
-        weight_used = 0.0
-        for item in pkg.items:
-            if item.target_weight <= 0.0:
-                continue
-            iid = InstrumentId(item.instrument_id)
-            p0 = float(start_prices.get(iid, Decimal("0"))) or item.reference_price
-            p1 = float(end_prices.get(iid, Decimal("0")))
-            if p0 > _EPS and p1 > _EPS:
-                weighted_ret += item.target_weight * ((p1 - p0) / p0)
-                weight_used += item.target_weight
-        return weighted_ret if weight_used > _EPS else fallback_return
+        return comparability, waterfall
 
     @staticmethod
     def _period_buy_and_closed_maps(
@@ -736,8 +808,6 @@ class ReviewCockpitQueryService:
         all_iids = sorted(
             set(open_pos) | set(end_pos) | set(closed_pnl_by_iid) | set(buy_cost_by_iid)
         )
-        p_ind_capital: dict[str, float] = {}
-        p_ind_pnl: dict[str, float] = {}
         contrib_inputs: list[AppContributionInput] = []
         segment_obs: list[AppSegmentReturnInput] = []
 
@@ -753,9 +823,6 @@ class ReviewCockpitQueryService:
             pos_ret = (period_pnl / capital_basis) if capital_basis > _EPS else 0.0
 
             ind = ind_map.get(iid, "Unclassified")
-            p_ind_capital[ind] = p_ind_capital.get(ind, 0.0) + capital_basis
-            p_ind_pnl[ind] = p_ind_pnl.get(ind, 0.0) + period_pnl
-
             meta = inst_meta.get(iid)
             contrib_inputs.append(
                 AppContributionInput(
@@ -776,86 +843,31 @@ class ReviewCockpitQueryService:
             segment_obs.append(AppSegmentReturnInput(cap_label, "market_cap", pos_ret))
             segment_obs.append(AppSegmentReturnInput(ind, "industry", pos_ret))
 
-        scale = max(denom, sum(p_ind_capital.values()), 1.0)
-        p_buckets = [
-            AppBrinsonBucketInput(
-                bucket=ind,
-                weight=min(1.0, cap_w / scale),
-                period_return=p_ind_pnl[ind] / cap_w,
+        brinson_inputs = build_multi_period_brinson_inputs(
+            BrinsonAssemblyContext(
+                account=ctx.account,
+                visible_events=ctx.visible_events,
+                effective_visible=ctx.effective_visible,
+                rebuilder=self._rebuilder,
+                lake_query=self._lake_query,
+                control_store=self._control_store,
+                start_date=ctx.start_date,
+                end_date=ctx.end_date,
+                benchmark_index_code=ctx.benchmark_index_code,
             )
-            for ind, cap_w in sorted(p_ind_capital.items())
-            if cap_w > _EPS
-        ]
-        cash_w = max(0.0, 1.0 - sum(b.weight for b in p_buckets))
-        if cash_w > _EPS:
-            p_buckets.append(AppBrinsonBucketInput("Cash", cash_w, 0.0))
-
-        brinson = self._compute_brinson_against_universe(
-            p_buckets=p_buckets,
-            ind_map=ind_map,
-            start_date=ctx.start_date,
-            end_date=ctx.end_date,
-            start_prices=ctx.start_prices,
-            end_prices=ctx.end_prices,
+        )
+        raw_brinson = self._math.compute_brinson(brinson_inputs.periods)
+        brinson = replace(
+            raw_brinson,
+            benchmark_index_code=brinson_inputs.benchmark_index_code,
+            benchmark_caliber=brinson_inputs.benchmark_caliber,
+            benchmark_fallback_reason=brinson_inputs.benchmark_fallback_reason,
         )
         top_contributors = self._math.compute_top_contributors(contrib_inputs, top_n=10)
         segment_returns = (
             self._math.compute_segment_returns(segment_obs) if segment_obs else ()
         )
         return brinson, top_contributors, segment_returns
-
-    def _compute_brinson_against_universe(
-        self,
-        *,
-        p_buckets: list[AppBrinsonBucketInput],
-        ind_map: dict[int, str],
-        start_date: date,
-        end_date: date,
-        start_prices: dict[InstrumentId, Decimal],
-        end_prices: dict[InstrumentId, Decimal],
-    ) -> AppBrinsonReport:
-        if not p_buckets:
-            return self._math.compute_brinson(())
-        # Compute real universe equal-weighted industry returns from start->end closes.
-        univ_rets: dict[str, list[float]] = {}
-        for iid_obj, p0_dec in start_prices.items():
-            p1_dec = end_prices.get(iid_obj)
-            if p1_dec is None:
-                continue
-            p0 = float(p0_dec)
-            p1 = float(p1_dec)
-            if p0 > _EPS and p1 > _EPS:
-                ind = ind_map.get(int(iid_obj), "Unclassified")
-                univ_rets.setdefault(ind, []).append((p1 - p0) / p0)
-        bench_ind_ret = {
-            ind: sum(vals) / len(vals) for ind, vals in univ_rets.items() if vals
-        }
-
-        non_cash_inds = sorted({b.bucket for b in p_buckets if b.bucket != "Cash"})
-        bench_inds = sorted(set(non_cash_inds) | set(bench_ind_ret))
-        if bench_inds:
-            bw = 1.0 / len(bench_inds)
-            p_ret_map = {b.bucket: b.period_return for b in p_buckets}
-            b_buckets = tuple(
-                AppBrinsonBucketInput(
-                    bucket=ind,
-                    weight=bw,
-                    period_return=bench_ind_ret.get(ind, p_ret_map.get(ind, 0.0)),
-                )
-                for ind in bench_inds
-            )
-        else:
-            b_buckets = (AppBrinsonBucketInput("Cash", 1.0, 0.0),)
-
-        return self._math.compute_brinson(
-            [
-                AppBrinsonPeriodInput(
-                    period_label=f"{start_date.isoformat()}..{end_date.isoformat()}",
-                    portfolio=tuple(p_buckets),
-                    benchmark=b_buckets,
-                )
-            ]
-        )
 
     def _build_plan_deviations(
         self,
@@ -1210,6 +1222,8 @@ class ReviewCockpitQueryService:
             valuation_prices=end_prices,
         )
         visible = _events_up_to(events, end_date)
+        if not visible:
+            return None
         eff = resolve_effective_events(visible)
         period_ev = tuple(
             e
@@ -1222,7 +1236,7 @@ class ReviewCockpitQueryService:
             period_events=period_ev,
         )
         if nav_basis <= _EPS:
-            return 0.0
+            return None
         return summary.net_pnl_after_fees / nav_basis
 
     def _load_ohlc_bars(

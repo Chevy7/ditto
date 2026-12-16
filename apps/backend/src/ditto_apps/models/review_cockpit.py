@@ -14,6 +14,7 @@ __all__ = [
     "CashIdentitySummaryResponse",
     "ContributionItemResponse",
     "ExecutionAlphaLegResponse",
+    "ExecutionAlphaStepResponse",
     "ExecutionAlphaWaterfallResponse",
     "ExposureBarItemResponse",
     "FactorHealthLightResponse",
@@ -24,9 +25,11 @@ __all__ = [
     "RelativeVolumePointResponse",
     "ReviewCalendarResponse",
     "ReviewCockpitResponse",
+    "ReviewComparabilityResponse",
     "ReviewTagStatsResponse",
     "ReviewTradesResponse",
     "SegmentReturnSummaryResponse",
+    "SimulatedHoldingsRiskResponse",
     "SwingPointResponse",
     "TagExpectancyRowResponse",
     "TradeOverlayBundleResponse",
@@ -51,12 +54,32 @@ class CashIdentitySummaryResponse(BaseModel):
     is_zero_change: bool
 
 
-class ExecutionAlphaLegResponse(BaseModel):
-    """One bridge bar of the 4-leg Model -> Paper -> Manual Execution Waterfall."""
+class ReviewComparabilityResponse(BaseModel):
+    """Explicit 3-track (Model / Paper / Manual) comparability contract."""
 
     model_config = _RESPONSE_CONFIG
 
-    leg_id: Literal["friction", "timing", "veto", "override_exit"]
+    is_comparable: bool
+    missing_comparators: tuple[str, ...]
+    model_basis: str
+    veto_counterfactual_rule: str
+    veto_total_count: int
+    veto_evaluated_count: int
+    veto_coverage_ratio: float | None
+
+
+class ExecutionAlphaLegResponse(BaseModel):
+    """One delta leg of the 8-step closed Execution Alpha Waterfall."""
+
+    model_config = _RESPONSE_CONFIG
+
+    leg_id: Literal[
+        "friction",
+        "timing",
+        "veto",
+        "override_exit",
+        "unexplained_residual",
+    ]
     label: str
     delta_return: float
     linked_trade_ids: tuple[str, ...]
@@ -64,8 +87,34 @@ class ExecutionAlphaLegResponse(BaseModel):
     detail_note: str
 
 
+class ExecutionAlphaStepResponse(BaseModel):
+    """One explicit step in the 8-step closed Execution Alpha Waterfall."""
+
+    model_config = _RESPONSE_CONFIG
+
+    step_index: int
+    step_id: Literal[
+        "model",
+        "friction",
+        "paper",
+        "timing",
+        "veto",
+        "override_exit",
+        "unexplained_residual",
+        "manual",
+    ]
+    step_kind: Literal["anchor", "delta"]
+    label: str
+    start_value: float
+    end_value: float
+    delta_return: float
+    linked_trade_ids: tuple[str, ...]
+    linked_veto_ids: tuple[str, ...]
+    detail_note: str
+
+
 class ExecutionAlphaWaterfallResponse(BaseModel):
-    """4-leg execution alpha decomposition satisfying sum(legs) == manual - model."""
+    """8-step closed execution alpha decomposition with independent residual leg."""
 
     model_config = _RESPONSE_CONFIG
 
@@ -80,8 +129,10 @@ class ExecutionAlphaWaterfallResponse(BaseModel):
     discretionary_return: float
     early_exit_return: float
     residual_override_return: float
+    delta_unexplained_residual: float
     identity_error: float
     legs: tuple[ExecutionAlphaLegResponse, ...]
+    steps: tuple[ExecutionAlphaStepResponse, ...]
 
 
 class BrinsonBucketResponse(BaseModel):
@@ -114,6 +165,9 @@ class BrinsonAttributionResponse(BaseModel):
     residual_error: float
     periods_count: int
     buckets: tuple[BrinsonBucketResponse, ...]
+    benchmark_index_code: str
+    benchmark_caliber: Literal["index_weights", "equal_weight_fallback"]
+    benchmark_fallback_reason: str | None
 
 
 class ContributionItemResponse(BaseModel):
@@ -169,7 +223,8 @@ class ReviewCockpitResponse(BaseModel):
     start_date: date
     end_date: date
     cash_identity: CashIdentitySummaryResponse
-    alpha_waterfall: ExecutionAlphaWaterfallResponse
+    comparability: ReviewComparabilityResponse
+    alpha_waterfall: ExecutionAlphaWaterfallResponse | None
     brinson: BrinsonAttributionResponse
     top_contributors: tuple[ContributionItemResponse, ...]
     segment_returns: tuple[SegmentReturnSummaryResponse, ...]
@@ -353,7 +408,7 @@ class ExposureBarItemResponse(BaseModel):
 
 
 class FactorHealthLightResponse(BaseModel):
-    """Rolling 20d/60d/252d Rank IC health light for one active Block 2 factor."""
+    """Rolling 20d/60d/252d Rank IC health light with explicit sample denominator."""
 
     model_config = _RESPONSE_CONFIG
 
@@ -361,31 +416,56 @@ class FactorHealthLightResponse(BaseModel):
     factor_name: str
     as_of_date: date
     sample_count: int
+    valid_days: int
+    target_window_days: int
     rolling_ic_20d: float | None
     rolling_ic_60d: float | None
     rolling_ic_252d: float | None
     icir_60d: float | None
     decay_ratio_60d_vs_252d: float | None
     status: Literal["healthy", "degrading", "broken", "insufficient_history"]
+    evaluation_status: Literal["healthy", "warning", "decay", "insufficient_sample"]
+
+
+class SimulatedHoldingsRiskResponse(BaseModel):
+    """Explicitly labeled 120d current-holdings back-projected risk simulation."""
+
+    model_config = _RESPONSE_CONFIG
+
+    label: str
+    window_days: int
+    sample_days: int
+    max_drawdown_pct: float | None
+    annualized_volatility_pct: float | None
+    var_95_daily_pct: float | None
 
 
 class PortfolioRiskOverviewResponse(BaseModel):
-    """Live portfolio concentration, SW L1/cap exposure, tail risk & IC health."""
+    """Live portfolio concentration, exposures, honest tail risk & IC health."""
 
     model_config = _RESPONSE_CONFIG
 
     account_id: str
+    account_state: Literal[
+        "missing_account",
+        "empty_positions",
+        "insufficient_history",
+        "ready",
+    ]
     as_of_date: date
     total_equity: float
-    cash_weight_pct: float
+    cash_weight_pct: float | None
     position_count: int
     top1_weight_pct: float
     top3_weight_pct: float
     top5_weight_pct: float
     hhi: float
-    max_drawdown_pct: float
-    annualized_volatility_pct: float
-    var_95_daily_pct: float
+    max_drawdown_pct: float | None
+    annualized_volatility_pct: float | None
+    var_95_daily_pct: float | None
+    realized_account_max_drawdown: float | None
+    realized_account_observation_days: int
+    current_holdings_simulated_120d_risk: SimulatedHoldingsRiskResponse
     industry_exposures: tuple[ExposureBarItemResponse, ...]
     market_cap_exposures: tuple[ExposureBarItemResponse, ...]
     factor_health: tuple[FactorHealthLightResponse, ...]

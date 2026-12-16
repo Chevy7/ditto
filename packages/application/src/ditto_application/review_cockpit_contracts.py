@@ -20,6 +20,7 @@ __all__ = [
     "AppContributionItem",
     "AppExecutionAlphaWaterfall",
     "AppFactorDailyIcPoint",
+    "AppFactorEvaluationStatus",
     "AppFactorHealthLight",
     "AppIctFvgZone",
     "AppOhlcBar",
@@ -34,7 +35,36 @@ __all__ = [
     "AppTradeReplayMetrics",
     "AppVetoSignalInput",
     "AppWaterfallLeg",
+    "AppWaterfallLegId",
+    "AppWaterfallStep",
+    "AppWaterfallStepId",
+    "AppWaterfallStepKind",
     "ReviewCockpitMathPort",
+]
+
+type AppWaterfallLegId = Literal[
+    "friction",
+    "timing",
+    "veto",
+    "override_exit",
+    "unexplained_residual",
+]
+type AppWaterfallStepId = Literal[
+    "model",
+    "friction",
+    "paper",
+    "timing",
+    "veto",
+    "override_exit",
+    "unexplained_residual",
+    "manual",
+]
+type AppWaterfallStepKind = Literal["anchor", "delta"]
+type AppFactorEvaluationStatus = Literal[
+    "healthy",
+    "warning",
+    "decay",
+    "insufficient_sample",
 ]
 
 
@@ -84,6 +114,11 @@ class AppBrinsonReport:
     residual_error: float
     periods_count: int
     buckets: tuple[AppBrinsonBucketAttribution, ...]
+    benchmark_index_code: str = "000300.SH"
+    benchmark_caliber: Literal["index_weights", "equal_weight_fallback"] = (
+        "equal_weight_fallback"
+    )
+    benchmark_fallback_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +194,10 @@ class AppVetoSignalInput:
     reference_price: float
     period_end_price: float
     cash_return: float = 0.0
+    slippage_bps: float = 0.0
+    commission_rate: float = 0.0
+    stamp_duty_rate: float = 0.0
+    transfer_fee_rate: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,9 +211,9 @@ class AppOverrideTradeInput:
 
 @dataclass(frozen=True, slots=True)
 class AppWaterfallLeg:
-    """One bridge bar in the 4-leg Execution Alpha Waterfall."""
+    """One delta bridge leg in the 8-step closed Execution Alpha Waterfall."""
 
-    leg_id: Literal["friction", "timing", "veto", "override_exit"]
+    leg_id: AppWaterfallLegId
     label: str
     delta_return: float
     linked_trade_ids: tuple[str, ...] = ()
@@ -183,8 +222,24 @@ class AppWaterfallLeg:
 
 
 @dataclass(frozen=True, slots=True)
+class AppWaterfallStep:
+    """One explicit step in the 8-step closed Execution Alpha Waterfall."""
+
+    step_index: int
+    step_id: AppWaterfallStepId
+    step_kind: AppWaterfallStepKind
+    label: str
+    start_value: float
+    end_value: float
+    delta_return: float
+    linked_trade_ids: tuple[str, ...] = ()
+    linked_veto_ids: tuple[str, ...] = ()
+    detail_note: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class AppExecutionAlphaWaterfall:
-    """Exact 4-leg Model -> Paper -> Manual Execution Alpha Waterfall."""
+    """Exact 8-step closed Model -> Paper -> Manual Execution Alpha Waterfall."""
 
     model_return: float
     paper_return: float
@@ -197,8 +252,10 @@ class AppExecutionAlphaWaterfall:
     discretionary_return: float
     early_exit_return: float
     residual_override_return: float
+    delta_unexplained_residual: float
     identity_error: float
     legs: tuple[AppWaterfallLeg, ...]
+    steps: tuple[AppWaterfallStep, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -371,18 +428,21 @@ class AppFactorDailyIcPoint:
 
 @dataclass(frozen=True, slots=True)
 class AppFactorHealthLight:
-    """Rolling 20d/60d/252d Rank IC decay health light."""
+    """Rolling 20d/60d/252d Rank IC decay health light with sample denominator."""
 
     strategy_id: str
     factor_name: str
     as_of_date: date
     sample_count: int
+    valid_days: int
+    target_window_days: int
     rolling_ic_20d: float | None
     rolling_ic_60d: float | None
     rolling_ic_252d: float | None
     icir_60d: float | None
     decay_ratio_60d_vs_252d: float | None
     status: Literal["healthy", "degrading", "broken", "insufficient_history"]
+    evaluation_status: AppFactorEvaluationStatus
 
 
 class ReviewCockpitMathPort(Protocol):
