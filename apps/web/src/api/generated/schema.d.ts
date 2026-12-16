@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: e61716cfae7281bc51b1045499b0a522e0453c997aee4c4b70da48fbd4ddfe02
+ * Schema SHA-256: 40619c0c1d8fe5e28681aae4b19f87c233c687577fb8a30527676c662cafbd35
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -17042,13 +17042,27 @@ export interface components {
             datasets: components["schemas"]["DatasetHealthEntryResponse"][];
             /** Drift Logs */
             drift_logs: components["schemas"]["HistoricalDriftResponse"][];
+            /**
+             * Lake Initialized
+             * @default true
+             */
+            lake_initialized: boolean;
+            /** Latest Available Date */
+            latest_available_date?: string | null;
             latest_backup?: components["schemas"]["WorkstationBackupSummaryResponse"] | null;
             /**
              * Overall Status
              * @enum {string}
              */
             overall_status: "healthy" | "degraded" | "critical";
+            /** Recommended Action */
+            recommended_action?: string | null;
             scheduler?: components["schemas"]["SchedulerHealthResponse"] | null;
+            /**
+             * Service Alive
+             * @default true
+             */
+            service_alive: boolean;
             /** Sqlite Budget Bytes */
             sqlite_budget_bytes: number;
             /** Sqlite Size Bytes */
@@ -17057,6 +17071,8 @@ export interface components {
             sqlite_within_budget: boolean;
             /** Upstream Sources */
             upstream_sources: components["schemas"]["UpstreamSourceStatusResponse"][];
+            /** Use Readiness */
+            use_readiness?: components["schemas"]["UseReadinessEntryResponse"][];
             /** Waves */
             waves: components["schemas"]["WaveHealthSummaryResponse"][];
         };
@@ -18252,6 +18268,31 @@ export interface components {
              * @enum {string}
              */
             status: "ready" | "degraded" | "standby" | "unconfigured";
+        };
+        /**
+         * UseReadinessEntryResponse
+         * @description Use-level readiness status for one workstation business use.
+         */
+        UseReadinessEntryResponse: {
+            /** Degraded Datasets */
+            degraded_datasets?: string[];
+            /** Label */
+            label: string;
+            /** Latest Available Date */
+            latest_available_date?: string | null;
+            /** Missing Datasets */
+            missing_datasets?: string[];
+            /** Recovery Action */
+            recovery_action?: string | null;
+            /** Required Datasets */
+            required_datasets?: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "degraded" | "blocked" | "not_initialized";
+            /** Use Key */
+            use_key: string;
         };
         /**
          * Valuation

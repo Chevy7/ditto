@@ -109,11 +109,56 @@ def apply_lake_adjustment(
             f"adjustment requested ({adj.value}) but "
             + "'adj_factor'/'fund_adj' column is missing"
         )
-    if bars[factor_col].null_count() > 0:
-        missing = bars[factor_col].null_count()
+    is_unpriced_suspended = (
+        pl.col("is_suspended").fill_null(False)
+        & (pl.col("close").is_null() if "close" in bars.columns else pl.lit(True))
+        if "is_suspended" in bars.columns
+        else pl.lit(False)
+    )
+    missing_required = bars.filter(
+        (~is_unpriced_suspended) & pl.col(factor_col).is_null()
+    ).height
+    if missing_required > 0:
         raise AdjustmentFactorMissingError(
-            f"adjustment requested ({adj.value}) but {missing} row(s) lack {factor_col}"
+            f"adjustment requested ({adj.value}) but "
+            + f"{missing_required} row(s) lack {factor_col}"
         )
+
+    has_unpriced_null_adj = (
+        bars.filter(is_unpriced_suspended & pl.col(factor_col).is_null()).height > 0
+    )
+    if not has_unpriced_null_adj:
+        return _adjust_factor_backed_lake_bars(
+            bars, factor_col=factor_col, adj=adj, asof=asof
+        )
+
+    indexed = bars.with_row_index("_lake_adj_idx")
+    skip_mask = is_unpriced_suspended & pl.col(factor_col).is_null()
+    skipped = indexed.filter(skip_mask)
+    active = indexed.filter(~skip_mask)
+    if active.is_empty():
+        return bars
+    adjusted_active = _adjust_factor_backed_lake_bars(
+        active, factor_col=factor_col, adj=adj, asof=asof
+    )
+    for col_name, dtype in adjusted_active.schema.items():
+        if col_name not in skipped.columns:
+            skipped = skipped.with_columns(pl.lit(None, dtype=dtype).alias(col_name))
+    skipped = skipped.select(adjusted_active.columns)
+    return (
+        pl.concat([adjusted_active, skipped], how="vertical_relaxed")
+        .sort("_lake_adj_idx")
+        .drop("_lake_adj_idx")
+    )
+
+
+def _adjust_factor_backed_lake_bars(
+    bars: pl.DataFrame,
+    *,
+    factor_col: str,
+    adj: AdjType,
+    asof: date | None,
+) -> pl.DataFrame:
     # Tier 1 Lake bars are already PIT-bounded by LakeQueryService(clock); each
     # trading day's factor is known at POST_CLOSE(trade_date) unless a caller
     # provides an explicit knowledge_date column.

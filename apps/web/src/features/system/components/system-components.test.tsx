@@ -33,6 +33,10 @@ describe("SystemPage v2", () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
 
 		expect(await screen.findByTestId("system-affected-banner")).toHaveTextContent("ETF 盘后净值与情绪待 Wave 2/3 同步");
+		expect(screen.getByTestId("system-affected-banner")).toHaveTextContent("service:alive");
+		expect(screen.getByTestId("system-use-readiness")).toHaveTextContent("看盘");
+		expect(screen.getByTestId("system-use-readiness")).toHaveTextContent("因子研究");
+		expect(screen.getByTestId("system-use-next_day_signals")).toHaveTextContent("degraded");
 		expect(screen.getByTestId("system-waves-timeline")).toHaveTextContent("Wave 1 · 盘后行情");
 		expect(screen.getByTestId("system-wave-wave4")).toHaveTextContent("08:45");
 		expect(screen.getByTestId("system-scheduler-card")).toHaveTextContent("Asia/Shanghai");
@@ -128,6 +132,211 @@ describe("SystemPage v2", () => {
 		await waitFor(() => {
 			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("定点重拉回执 · equity_daily");
 		});
+	});
+
+	it("renders uninitialized lake state distinctly from service liveness with clickable recovery actions", async () => {
+		const triggeredWaves: string[] = [];
+		const refetchedDatasets: string[] = [];
+		server.use(
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({
+					data: {
+						overall_status: "degraded",
+						service_alive: true,
+						lake_initialized: false,
+						latest_available_date: null,
+						recommended_action: "bootstrap_lake",
+						use_readiness: [
+							{
+								use_key: "market_watch",
+								label: "看盘",
+								status: "not_initialized",
+								latest_available_date: null,
+								required_datasets: ["equity_daily"],
+								missing_datasets: ["equity_daily"],
+								degraded_datasets: [],
+								recovery_action: "bootstrap_lake",
+							},
+							{
+								use_key: "selection",
+								label: "选股",
+								status: "blocked",
+								latest_available_date: null,
+								required_datasets: ["equity_daily"],
+								missing_datasets: ["equity_daily"],
+								degraded_datasets: [],
+								recovery_action: "refetch:equity_daily",
+							},
+						],
+						affected_uses: ["market_watch", "selection", "trading_calendar_unseeded"],
+						current_clock: { as_of_date: "2026-10-16", phase: "POST_CLOSE" },
+						waves: [],
+						datasets: [
+							{
+								dataset_key: "equity_daily",
+								family: "equity_daily",
+								wave: "wave1",
+								latest_business_date: null,
+								row_count: 0,
+								lake_generation_id: 0,
+								status: "pending",
+								source: "tushare",
+								degraded_reason: null,
+								optional_skip: false,
+								updated_at: null,
+							},
+						],
+						anomalies: [],
+						drift_logs: [],
+						sqlite_size_bytes: 1_048_576,
+						sqlite_budget_bytes: 52_428_800,
+						sqlite_within_budget: true,
+						upstream_sources: [],
+					},
+				}),
+			),
+			http.post("/api/v1/system/actions/trigger-wave", async ({ request }) => {
+				const body = (await request.json()) as { wave: string };
+				triggeredWaves.push(body.wave);
+				return HttpResponse.json({
+					data: {
+						ok: true,
+						wave: body.wave,
+						target_date: "2026-10-16",
+						status: "success",
+						failed_datasets: [],
+						skipped_datasets: [],
+						triggered_downstream_signal: false,
+						backup_created: false,
+						duration_ms: 85,
+					},
+				});
+			}),
+			http.post("/api/v1/system/actions/refetch", async ({ request }) => {
+				const body = (await request.json()) as { dataset_key: string };
+				refetchedDatasets.push(body.dataset_key);
+				return HttpResponse.json({
+					data: {
+						ok: true,
+						dataset_key: body.dataset_key,
+						status: "completed",
+						rows_fetched: 100,
+						rows_written: 100,
+						generation_id: 1,
+						duration_ms: 90,
+					},
+				});
+			}),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+		expect(await screen.findByTestId("system-affected-banner")).toHaveTextContent("数据湖尚未完成初始化");
+		expect(screen.getByTestId("system-affected-banner")).toHaveTextContent("service:alive");
+		expect(screen.getByTestId("system-recommended-action")).toHaveTextContent("ditto data bootstrap");
+		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent("not_initialized");
+
+		fireEvent.click(screen.getByTestId("system-recommended-action-btn"));
+		await waitFor(() => {
+			expect(triggeredWaves).toEqual(["wave1"]);
+		});
+
+		fireEvent.click(screen.getByTestId("system-use-recover-selection"));
+		await waitFor(() => {
+			expect(refetchedDatasets).toEqual(["equity_daily"]);
+		});
+	});
+
+	it("opens fallback confirmation for restore_primary_source and handles trigger_wave and readonly recovery actions", async () => {
+		const triggeredWaves: string[] = [];
+		server.use(
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({
+					data: {
+						overall_status: "degraded",
+						service_alive: true,
+						lake_initialized: true,
+						latest_available_date: "2026-10-16",
+						recommended_action: "restore_primary_source",
+						use_readiness: [
+							{
+								use_key: "market_watch",
+								label: "看盘",
+								status: "degraded",
+								latest_available_date: "2026-10-16",
+								required_datasets: ["equity_daily"],
+								missing_datasets: [],
+								degraded_datasets: ["equity_daily"],
+								recovery_action: "restore_primary_source",
+							},
+							{
+								use_key: "factor_research",
+								label: "因子研究",
+								status: "not_initialized",
+								latest_available_date: null,
+								required_datasets: ["equity_financial_ttm"],
+								missing_datasets: ["equity_financial_ttm"],
+								degraded_datasets: [],
+								recovery_action: "trigger_wave:wave2",
+							},
+							{
+								use_key: "review",
+								label: "复盘",
+								status: "degraded",
+								latest_available_date: "2026-10-16",
+								required_datasets: ["index_valuation"],
+								missing_datasets: [],
+								degraded_datasets: ["index_valuation"],
+								recovery_action: "manual_vendor_check",
+							},
+						],
+						affected_uses: ["emergency_fallback_active", "market_watch"],
+						current_clock: { as_of_date: "2026-10-16", phase: "POST_CLOSE" },
+						waves: [],
+						datasets: [],
+						anomalies: [],
+						drift_logs: [],
+						sqlite_size_bytes: 1_048_576,
+						sqlite_budget_bytes: 52_428_800,
+						sqlite_within_budget: true,
+						upstream_sources: [
+							{
+								provider: "fuyao_fallback",
+								status: "active",
+								active: true,
+								detail: "emergency fallback enabled",
+							},
+						],
+					},
+				}),
+			),
+			http.post("/api/v1/system/actions/trigger-wave", async ({ request }) => {
+				const body = (await request.json()) as { wave: string };
+				triggeredWaves.push(body.wave);
+				return HttpResponse.json({
+					data: {
+						ok: true,
+						wave: body.wave,
+						target_date: "2026-10-16",
+						status: "success",
+						failed_datasets: [],
+						skipped_datasets: [],
+						triggered_downstream_signal: false,
+						backup_created: false,
+						duration_ms: 45,
+					},
+				});
+			}),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+		const restoreBtn = await screen.findByTestId("system-recommended-action-btn");
+		expect(restoreBtn).toHaveTextContent("一键切回主源 Tushare");
+		fireEvent.click(restoreBtn);
+		expect(screen.getByTestId("system-fallback-confirm")).toBeInTheDocument();
+
+		fireEvent.click(screen.getByTestId("system-use-recover-factor_research"));
+		await waitFor(() => {
+			expect(triggeredWaves).toEqual(["wave2"]);
+		});
+		expect(screen.getByTestId("system-use-review")).toHaveTextContent("修复：manual_vendor_check");
 	});
 
 	it("renders fail-closed error state when data-health API fails and keeps fallback disabled", async () => {

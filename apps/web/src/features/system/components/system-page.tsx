@@ -21,6 +21,7 @@ import {
 	useSystemRefetchMutation,
 	useSystemTriggerWaveMutation,
 } from "../hooks/use-system-data-health";
+import { type ParsedRecoveryAction, parseRecoveryAction } from "../lib/recovery-action";
 
 type ActionReceipt =
 	| { readonly kind: "wave"; readonly data: TriggerWaveActionReceipt }
@@ -63,11 +64,18 @@ function statusBadgeVariant(status: string): "healthy" | "warning" | "critical" 
 	) {
 		return "healthy";
 	}
-	if (status === "critical" || status === "failed" || status === "fail" || status === "L1_REJECT_WRITE") {
+	if (
+		status === "critical" ||
+		status === "failed" ||
+		status === "fail" ||
+		status === "blocked" ||
+		status === "L1_REJECT_WRITE"
+	) {
 		return "critical";
 	}
 	if (
 		status === "degraded" ||
+		status === "not_initialized" ||
 		status === "warn" ||
 		status === "L2_QUARANTINE_ROW" ||
 		status === "L3_DEGRADE_WITH_BADGE"
@@ -242,7 +250,7 @@ export function SystemPage() {
 		);
 	};
 
-	const handleDatasetRefetch = (datasetKey: string, wave: string) => {
+	const handleDatasetRefetch = (datasetKey: string, wave?: string) => {
 		if (refetchMutation.isPending) return;
 		setRefetchingKey(datasetKey);
 		const validWave =
@@ -266,6 +274,30 @@ export function SystemPage() {
 				onSettled: () => setRefetchingKey(null),
 			},
 		);
+	};
+
+	const recommendedRecovery = parseRecoveryAction(health?.recommended_action);
+
+	const handleRecoveryAction = (parsed: ParsedRecoveryAction) => {
+		if (parsed.kind === "trigger_wave") {
+			handleTriggerWave(parsed.wave);
+			return;
+		}
+		if (parsed.kind === "refetch") {
+			const matchedWave = health?.datasets.find((d) => d.dataset_key === parsed.datasetKey)?.wave;
+			handleDatasetRefetch(parsed.datasetKey, matchedWave);
+			return;
+		}
+		if (parsed.kind === "restore_primary" && canToggleFallback) {
+			setPendingFallbackConfirm(true);
+		}
+	};
+
+	const isRecoveryPending = (parsed: ParsedRecoveryAction): boolean => {
+		if (parsed.kind === "trigger_wave") return triggerWaveMutation.isPending;
+		if (parsed.kind === "refetch") return refetchMutation.isPending;
+		if (parsed.kind === "restore_primary") return !canToggleFallback;
+		return true;
 	};
 
 	return (
@@ -402,7 +434,7 @@ export function SystemPage() {
 							</Panel>
 						) : health ? (
 							<>
-								{/* 第 1 层：受影响用途优先横幅 */}
+								{/* 第 1 层：受影响用途优先横幅（服务存活 vs 用途就绪分离表达） */}
 								<section
 									aria-label="受影响用途摘要"
 									data-testid="system-affected-banner"
@@ -413,21 +445,50 @@ export function SystemPage() {
 									}`}
 								>
 									<div className="flex flex-wrap items-center justify-between gap-2">
-										<div className="flex items-center gap-2">
+										<div className="flex flex-wrap items-center gap-2">
 											<h1 className="text-sm font-semibold text-(--color-foreground)">
-												{health.overall_status === "healthy" ? "全链路数据就绪" : "当前存在降级或隔离项"}
+												{health.lake_initialized === false
+													? "数据湖尚未完成初始化"
+													: health.overall_status === "healthy"
+														? "全链路数据就绪"
+														: "当前存在降级或隔离项"}
 											</h1>
 											<StatusBadge
 												label={health.overall_status}
 												variant={statusBadgeVariant(health.overall_status)}
 												size="sm"
 											/>
+											<StatusBadge
+												label={health.service_alive === false ? "service:down" : "service:alive"}
+												variant={health.service_alive === false ? "critical" : "healthy"}
+												size="sm"
+											/>
 										</div>
 										<span className="font-data text-xs text-(--color-foreground-secondary)">
-											{health.datasets.length} 张数据湖表 · {health.anomalies.length} 条隔离记录 ·{" "}
-											{health.drift_logs.length} 条漂移日志
+											最近可用日 {health.latest_available_date ?? "—"} · {health.datasets.length} 张数据湖表 ·{" "}
+											{health.anomalies.length} 条隔离记录 · {health.drift_logs.length} 条漂移日志
 										</span>
 									</div>
+									{recommendedRecovery && (
+										<div
+											data-testid="system-recommended-action"
+											className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5 text-xs"
+										>
+											<span className="text-(--color-foreground)">建议修复：{recommendedRecovery.description}</span>
+											{recommendedRecovery.buttonLabel && (
+												<Button
+													type="button"
+													size="xs"
+													variant="default"
+													data-testid="system-recommended-action-btn"
+													disabled={isRecoveryPending(recommendedRecovery)}
+													onClick={() => handleRecoveryAction(recommendedRecovery)}
+												>
+													{recommendedRecovery.buttonLabel}
+												</Button>
+											)}
+										</div>
+									)}
 									{health.affected_uses && health.affected_uses.length > 0 ? (
 										<ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-(--color-foreground)">
 											{health.affected_uses.map((item) => (
@@ -438,6 +499,59 @@ export function SystemPage() {
 										<p className="mt-1.5 text-xs text-(--color-foreground-secondary)">
 											当前全链路可用，无受影响研究或行情用途。
 										</p>
+									)}
+									{health.use_readiness && health.use_readiness.length > 0 && (
+										<div
+											data-testid="system-use-readiness"
+											className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-5"
+										>
+											{health.use_readiness.map((useItem) => (
+												<article
+													key={useItem.use_key}
+													data-testid={`system-use-${useItem.use_key}`}
+													className="rounded border border-(--color-border-subtle) bg-(--color-surface-1) p-2 text-xs"
+												>
+													<div className="flex items-center justify-between gap-1.5">
+														<span className="font-semibold text-(--color-foreground)">{useItem.label}</span>
+														<StatusBadge
+															label={useItem.status}
+															variant={statusBadgeVariant(useItem.status)}
+															size="sm"
+														/>
+													</div>
+													<p className="mt-1 font-data text-(--color-foreground-secondary)">
+														可用日 {useItem.latest_available_date ?? "—"}
+													</p>
+													{useItem.missing_datasets && useItem.missing_datasets.length > 0 && (
+														<p className="mt-0.5 truncate font-data text-(--color-risk-warning-fg)">
+															缺：{useItem.missing_datasets.join(", ")}
+														</p>
+													)}
+													{(() => {
+														const useRecovery = parseRecoveryAction(useItem.recovery_action);
+														if (!useRecovery) return null;
+														return useRecovery.buttonLabel ? (
+															<div className="mt-1.5">
+																<Button
+																	type="button"
+																	size="xs"
+																	variant="outline"
+																	data-testid={`system-use-recover-${useItem.use_key}`}
+																	disabled={isRecoveryPending(useRecovery)}
+																	onClick={() => handleRecoveryAction(useRecovery)}
+																>
+																	{useRecovery.buttonLabel}
+																</Button>
+															</div>
+														) : (
+															<p className="mt-0.5 truncate font-data text-(--color-foreground-tertiary)">
+																修复：{useRecovery.description}
+															</p>
+														);
+													})()}
+												</article>
+											))}
+										</div>
 									)}
 								</section>
 

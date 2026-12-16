@@ -238,7 +238,8 @@ class FactorPanelBuilder:
             & ((pl.col("high") - pl.col("low")).abs() <= _PRICE_EQ_TOL)
             & (etf_at_up | etf_at_dn)
         ).fill_null(False)
-        adj_ret = adj_close / adj_close.shift(1).over("instrument_id") - 1.0
+        prev_adj_close = adj_close.forward_fill().shift(1).over("instrument_id")
+        adj_ret = adj_close / prev_adj_close - 1.0
         panel = etf.with_columns(
             adj_open.alias("adj_open"),
             adj_close.alias("adj_close"),
@@ -338,7 +339,8 @@ class FactorPanelBuilder:
             .then((pl.col("amount") / pl.col("volume")) * adj)
             .otherwise(adj_close)
         )
-        adj_ret = adj_close / adj_close.shift(1).over("instrument_id") - 1.0
+        prev_adj_close = adj_close.forward_fill().shift(1).over("instrument_id")
+        adj_ret = adj_close / prev_adj_close - 1.0
         panel = eq.with_columns(
             adj_open.alias("adj_open"),
             adj_close.alias("adj_close"),

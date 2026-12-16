@@ -517,7 +517,7 @@ depends_on = ["ditto_data.models", "ditto_data.sources", "ditto_data.sources.fre
 
 [[modules]]
 path = "ditto_data.services"
-depends_on = ["ditto_data", "ditto_data.catalog.dataset_spec", "ditto_data.config", "ditto_data.errors", "ditto_data.ingestion.guards", "ditto_data.lake", "ditto_data.lake.query_service", "ditto_data.quality", "ditto_data.sources.bond", "ditto_data.sources.fred", "ditto_data.sources.tushare", "ditto_data.state.control_store", "ditto_kernel"]
+depends_on = ["ditto_data", "ditto_data.catalog.dataset_spec", "ditto_data.config", "ditto_data.errors", "ditto_data.ingestion.guards", "ditto_data.lake", "ditto_data.lake.query_service", "ditto_data.quality", "ditto_data.sources.bond", "ditto_data.sources.fred", "ditto_data.sources.fuyao.client", "ditto_data.sources.fuyao.source", "ditto_data.sources.tushare", "ditto_data.state.control_store", "ditto_kernel"]
 
 [[modules]]
 path = "ditto_data.di"

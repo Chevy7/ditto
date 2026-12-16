@@ -125,6 +125,45 @@ class LakeDQGateService:
         self._default_rules_cache[dataset_key] = rules
         return rules
 
+    @staticmethod
+    def _select_business_check_frame(
+        dataset_key: str,
+        aligned: pl.DataFrame,
+    ) -> pl.DataFrame:
+        if dataset_key == "equity_daily" and "is_suspended" in aligned.columns:
+            return aligned.filter(~pl.col("is_suspended").fill_null(False))
+        return aligned
+
+    def _evaluate_business_rules(
+        self,
+        dataset_key: str,
+        aligned: pl.DataFrame,
+        *,
+        effective_rules: list[dict[str, Any]],
+        target_date: date | None,
+    ) -> list[DQIssue]:
+        if not effective_rules or aligned.is_empty():
+            return []
+        biz_target = self._select_business_check_frame(dataset_key, aligned)
+        if biz_target.is_empty():
+            return []
+        issues = self._business.check(biz_target, effective_rules)
+        if self._store is not None:
+            for issue in issues:
+                self._store.record_dq_anomaly(
+                    DQAnomalyInput(
+                        dataset_key=dataset_key,
+                        trade_date=target_date,
+                        severity="L3_DEGRADE_WITH_BADGE",
+                        rule_code=f"L2_BUSINESS_{issue.rule_name.upper()}",
+                        reason=(
+                            f"{issue.message} (affected_rows={issue.affected_rows})"
+                        ),
+                        disposition="open",
+                    )
+                )
+        return issues
+
     def evaluate(
         self,
         dataset_key: str,
@@ -159,9 +198,18 @@ class LakeDQGateService:
                 )
             raise LakeDQGateError(dataset_key, str(exc)) from exc
 
-        # L2: Row-level quarantine for unexplained adj_factor / fund_adj jumps
+        # L2: Row-level quarantine for unexplained adj_factor / fund_adj jumps.
+        # Emergency fallback raw OHLCV bars (``fuyao_fallback``) intentionally
+        # carry ``adj_factor=None`` / ``adj_status="MISSING"`` as L3 degraded
+        # market bars and must NOT be hidden as ``SUSPECT_JUMP``.
         quarantined: tuple[AdjJumpAnomaly, ...] = ()
-        if dataset_key in {"equity_daily", "etf_daily"}:
+        is_fuyao_equity = (
+            dataset_key == "equity_daily"
+            and not aligned.is_empty()
+            and "source" in aligned.columns
+            and bool((aligned["source"] == "fuyao_fallback").all())
+        )
+        if dataset_key in {"equity_daily", "etf_daily"} and not is_fuyao_equity:
             adj_col = "adj_factor" if dataset_key == "equity_daily" else "fund_adj"
             q_result = quarantine_adj_factor_jumps(
                 aligned,
@@ -181,23 +229,12 @@ class LakeDQGateService:
             if business_rules is None
             else business_rules
         )
-        business_issues: list[DQIssue] = []
-        if effective_rules and not aligned.is_empty():
-            business_issues = self._business.check(aligned, effective_rules)
-            if self._store is not None:
-                for issue in business_issues:
-                    self._store.record_dq_anomaly(
-                        DQAnomalyInput(
-                            dataset_key=dataset_key,
-                            trade_date=target_date,
-                            severity="L3_DEGRADE_WITH_BADGE",
-                            rule_code=f"L2_BUSINESS_{issue.rule_name.upper()}",
-                            reason=(
-                                f"{issue.message} (affected_rows={issue.affected_rows})"
-                            ),
-                            disposition="open",
-                        )
-                    )
+        business_issues = self._evaluate_business_rules(
+            dataset_key,
+            aligned,
+            effective_rules=effective_rules,
+            target_date=target_date,
+        )
 
         degraded_parts: list[str] = []
         if source_degraded_reason:

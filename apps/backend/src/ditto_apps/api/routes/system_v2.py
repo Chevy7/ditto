@@ -42,6 +42,7 @@ from ditto_apps.models.system_v2 import (
     TriggerWaveActionReceiptResponse,
     TriggerWaveActionRequest,
     UpstreamSourceStatusResponse,
+    UseReadinessEntryResponse,
     WaveHealthSummaryResponse,
     WorkstationBackupSummaryResponse,
 )
@@ -150,6 +151,31 @@ async def get_system_data_health(
     return APIResponse(
         data=SystemDataHealthResponse(
             overall_status=view.overall_status,
+            service_alive=view.service_alive,
+            lake_initialized=view.lake_initialized,
+            latest_available_date=(
+                view.latest_available_date.isoformat()
+                if view.latest_available_date
+                else None
+            ),
+            recommended_action=view.recommended_action,
+            use_readiness=[
+                UseReadinessEntryResponse(
+                    use_key=u.use_key,
+                    label=u.label,
+                    status=u.status,
+                    latest_available_date=(
+                        u.latest_available_date.isoformat()
+                        if u.latest_available_date
+                        else None
+                    ),
+                    required_datasets=list(u.required_datasets),
+                    missing_datasets=list(u.missing_datasets),
+                    degraded_datasets=list(u.degraded_datasets),
+                    recovery_action=u.recovery_action,
+                )
+                for u in view.use_readiness
+            ],
             affected_uses=list(view.affected_uses),
             current_clock=QueryClockBoundaryResponse(
                 as_of_date=view.current_clock.as_of_date.isoformat(),

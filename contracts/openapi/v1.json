@@ -32943,6 +32943,22 @@
             "title": "Drift Logs",
             "type": "array"
           },
+          "lake_initialized": {
+            "default": true,
+            "title": "Lake Initialized",
+            "type": "boolean"
+          },
+          "latest_available_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Available Date"
+          },
           "latest_backup": {
             "anyOf": [
               {
@@ -32962,6 +32978,17 @@
             "title": "Overall Status",
             "type": "string"
           },
+          "recommended_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended Action"
+          },
           "scheduler": {
             "anyOf": [
               {
@@ -32971,6 +32998,11 @@
                 "type": "null"
               }
             ]
+          },
+          "service_alive": {
+            "default": true,
+            "title": "Service Alive",
+            "type": "boolean"
           },
           "sqlite_budget_bytes": {
             "title": "Sqlite Budget Bytes",
@@ -32989,6 +33021,13 @@
               "$ref": "#/components/schemas/UpstreamSourceStatusResponse"
             },
             "title": "Upstream Sources",
+            "type": "array"
+          },
+          "use_readiness": {
+            "items": {
+              "$ref": "#/components/schemas/UseReadinessEntryResponse"
+            },
+            "title": "Use Readiness",
             "type": "array"
           },
           "waves": {
@@ -35857,6 +35896,79 @@
           "detail"
         ],
         "title": "UpstreamSourceStatusResponse",
+        "type": "object"
+      },
+      "UseReadinessEntryResponse": {
+        "description": "Use-level readiness status for one workstation business use.",
+        "properties": {
+          "degraded_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Degraded Datasets",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "latest_available_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Available Date"
+          },
+          "missing_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Datasets",
+            "type": "array"
+          },
+          "recovery_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Action"
+          },
+          "required_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Datasets",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "degraded",
+              "blocked",
+              "not_initialized"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "use_key": {
+            "title": "Use Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "use_key",
+          "label",
+          "status"
+        ],
+        "title": "UseReadinessEntryResponse",
         "type": "object"
       },
       "Valuation": {

@@ -25,6 +25,7 @@ __all__ = [
     "TriggerWaveActionReceiptResponse",
     "TriggerWaveActionRequest",
     "UpstreamSourceStatusResponse",
+    "UseReadinessEntryResponse",
     "WaveHealthSummaryResponse",
     "WorkstationBackupSummaryResponse",
 ]
@@ -171,12 +172,32 @@ class UpstreamSourceStatusResponse(BaseModel):
     detail: str
 
 
+class UseReadinessEntryResponse(BaseModel):
+    """Use-level readiness status for one workstation business use."""
+
+    model_config = ConfigDict(strict=True)
+
+    use_key: str
+    label: str
+    status: Literal["ready", "degraded", "blocked", "not_initialized"]
+    latest_available_date: str | None = None
+    required_datasets: list[str] = Field(default_factory=list)
+    missing_datasets: list[str] = Field(default_factory=list)
+    degraded_datasets: list[str] = Field(default_factory=list)
+    recovery_action: str | None = None
+
+
 class SystemDataHealthResponse(BaseModel):
     """Full System v2 data health payload for ``GET /api/v1/system/data-health``."""
 
     model_config = ConfigDict(strict=True)
 
     overall_status: Literal["healthy", "degraded", "critical"]
+    service_alive: bool = True
+    lake_initialized: bool = True
+    latest_available_date: str | None = None
+    recommended_action: str | None = None
+    use_readiness: list[UseReadinessEntryResponse] = Field(default_factory=list)
     affected_uses: list[str] = Field(default_factory=list)
     current_clock: QueryClockBoundaryResponse
     waves: list[WaveHealthSummaryResponse]

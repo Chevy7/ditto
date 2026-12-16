@@ -8,13 +8,21 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal, Self
 
 import polars as pl
-from ditto_data.ingestion.guards import EmptySuspectError
+from ditto_data.ingestion.guards import (
+    EmptySuspectError,
+    EmptySuspectRetryConfig,
+    run_with_empty_suspect_retries,
+)
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
+from ditto_data.lake.writer import (
+    LakePartitionWriter,
+    LakeWriteOptions,
+    LakeWriteReceipt,
+)
 from ditto_data.quality.lake_dq_gate import LakeDQGateError, LakeDQGateService
 from ditto_data.state.control_store import (
     DQAnomalyInput,
@@ -39,6 +47,19 @@ __all__ = [
 type TaskOutcomeStatus = Literal[
     "success", "degraded", "empty_suspect", "failed", "skipped"
 ]
+
+_WEEKDAY_SATURDAY: Final[int] = 5
+_DEFAULT_EMPTY_SUSPECT_MAX_ATTEMPTS: Final[int] = 3
+_DEFAULT_EMPTY_SUSPECT_BACKOFF_SECONDS: Final[float] = 1.0
+_BASELINE_RUN_SCAN_LIMIT: Final[int] = 20
+
+
+class _OptionalSkipSignal(Exception):
+    """Internal control-flow signal when a retry attempt degrades to optional_skip."""
+
+    def __init__(self, payload: WaveTaskPayload) -> None:
+        super().__init__("optional_skip")
+        self.payload = payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +128,182 @@ class DataLakeWaveScheduler:
         self._backup = backup_service
         self._on_eod_signal_ready = on_eod_signal_ready
         self._dq_gate = dq_gate or LakeDQGateService(control_store=control_store)
+        self._empty_suspect_max_attempts = _DEFAULT_EMPTY_SUSPECT_MAX_ATTEMPTS
+        self._empty_suspect_backoff_seconds = _DEFAULT_EMPTY_SUSPECT_BACKOFF_SECONDS
+
+    def with_empty_suspect_policy(
+        self,
+        *,
+        max_attempts: int = _DEFAULT_EMPTY_SUSPECT_MAX_ATTEMPTS,
+        backoff_seconds: float = _DEFAULT_EMPTY_SUSPECT_BACKOFF_SECONDS,
+    ) -> Self:
+        """Configure ``EMPTY_SUSPECT`` retry attempts and backoff seconds."""
+        self._empty_suspect_max_attempts = max(1, max_attempts)
+        self._empty_suspect_backoff_seconds = max(0.0, backoff_seconds)
+        return self
+
+    def _is_open_trading_day(self, target_date: date) -> bool:
+        try:
+            return self._store.is_trading_day(target_date)
+        except LookupError:
+            return target_date.weekday() < _WEEKDAY_SATURDAY
+
+    def _single_day_baseline_rows(self, dataset_key: str) -> int | None:
+        for run in self._store.list_ingestion_runs(
+            dataset_key=dataset_key, limit=_BASELINE_RUN_SCAN_LIMIT
+        ):
+            if run.status in {"success", "degraded"} and run.rows_fetched > 0:
+                return run.rows_fetched
+        return None
+
+    def _resolve_fetch_date(
+        self,
+        dataset_key: str,
+        *,
+        target_date: date,
+        effective_wave: str,
+    ) -> tuple[date, bool]:
+        """Resolve fetch date and whether pre-open wave skips EMPTY_SUSPECT."""
+        spec = LAKE_DATASET_SPECS[dataset_key]
+        is_pre_open_post_close_refresh = (
+            effective_wave == "wave4" and spec.wave != "wave4"
+        )
+        if is_pre_open_post_close_refresh and spec.high_cardinality_daily:
+            try:
+                prev_day = self._store.prev_trading_day(target_date)
+            except LookupError:
+                return target_date, True
+            return prev_day, True
+        return target_date, is_pre_open_post_close_refresh
+
+    def _invoke_handler_guarded(
+        self,
+        dataset_key: str,
+        *,
+        handler: Callable[[date], WaveTaskPayload],
+        target_date: date,
+        effective_wave: str,
+    ) -> WaveTaskPayload:
+        spec = LAKE_DATASET_SPECS[dataset_key]
+        fetch_date, is_pre_open_refresh = self._resolve_fetch_date(
+            dataset_key, target_date=target_date, effective_wave=effective_wave
+        )
+        first = handler(fetch_date)
+        if is_pre_open_refresh and first.frame.is_empty():
+            return WaveTaskPayload(
+                frame=first.frame,
+                partition_key=first.partition_key,
+                source=first.source,
+                degraded_reason=None,
+                optional_skip=True,
+            )
+        if (
+            not spec.high_cardinality_daily
+            or first.optional_skip
+            or is_pre_open_refresh
+        ):
+            return first
+
+        last_payload: list[WaveTaskPayload] = [first]
+        used_first = False
+
+        def _attempt_fetch() -> pl.DataFrame:
+            nonlocal used_first
+            if not used_first:
+                used_first = True
+                return first.frame
+            batch = handler(fetch_date)
+            if batch.optional_skip:
+                raise _OptionalSkipSignal(batch)
+            last_payload[0] = batch
+            return batch.frame
+
+        try:
+            run_with_empty_suspect_retries(
+                _attempt_fetch,
+                config=EmptySuspectRetryConfig(
+                    dataset_key=dataset_key,
+                    wave=effective_wave,
+                    target_date=target_date,
+                    baseline_row_count=self._single_day_baseline_rows(dataset_key),
+                    is_open_trading_day=self._is_open_trading_day(target_date),
+                    source=first.source,
+                    high_cardinality_daily=True,
+                    max_attempts=self._empty_suspect_max_attempts,
+                    backoff_seconds=self._empty_suspect_backoff_seconds,
+                ),
+                control_store=self._store,
+            )
+        except _OptionalSkipSignal as skip_sig:
+            return skip_sig.payload
+        return last_payload[0]
+
+    def _record_optional_skip(
+        self,
+        dataset_key: str,
+        *,
+        payload: WaveTaskPayload,
+        target_date: date,
+        effective_wave: str,
+        elapsed_ms: float,
+    ) -> WaveTaskOutcome:
+        is_pre_open_noop = (
+            effective_wave == "wave4"
+            and LAKE_DATASET_SPECS[dataset_key].wave != "wave4"
+            and payload.degraded_reason is None
+        )
+        reason = payload.degraded_reason or (
+            "pre_open_refresh_noop" if is_pre_open_noop else "optional_skip"
+        )
+        self._store.record_ingestion_run(
+            IngestionRunInput(
+                wave=effective_wave,
+                dataset_key=dataset_key,
+                target_date=target_date,
+                status="skipped",
+                source=payload.source,
+                rows_fetched=0,
+                rows_written=0,
+                duration_ms=elapsed_ms,
+                error_message=reason,
+                update_watermark_status=None if is_pre_open_noop else "optional_skip",
+                optional_skip=not is_pre_open_noop,
+            )
+        )
+        if payload.degraded_reason:
+            self._store.record_dq_anomaly(
+                DQAnomalyInput(
+                    dataset_key=dataset_key,
+                    trade_date=target_date,
+                    severity="L3_DEGRADE_WITH_BADGE",
+                    rule_code="OPTIONAL_SKIP_DEGRADED",
+                    reason=payload.degraded_reason,
+                    disposition="open",
+                )
+            )
+        return WaveTaskOutcome(
+            dataset_key=dataset_key,
+            status="skipped",
+            rows_fetched=0,
+            rows_written=0,
+            duration_ms=elapsed_ms,
+            error_message=reason,
+        )
+
+    def _commit_frame(
+        self,
+        dataset_key: str,
+        frame: pl.DataFrame,
+        *,
+        partition_key: str,
+        options: LakeWriteOptions,
+    ) -> LakeWriteReceipt:
+        return self._writer.write_dataset_frame(
+            dataset_key,
+            frame,
+            partition_key=partition_key,
+            options=options,
+        )
 
     def _resolve_lake_reader(self) -> LakePartitionReader | None:
         if self._reader is not None:
@@ -155,6 +352,19 @@ class DataLakeWaveScheduler:
         filtered = part_df.filter(pl.col("trade_date") < cutoff_date)
         if target_ids is not None and "instrument_id" in filtered.columns:
             filtered = filtered.filter(pl.col("instrument_id").is_in(list(target_ids)))
+        if "close" in filtered.columns:
+            filtered = filtered.filter(
+                pl.col("close").is_not_null() & (pl.col("close") > 0.0)
+            )
+        adj_col = (
+            "adj_factor"
+            if "adj_factor" in filtered.columns
+            else ("fund_adj" if "fund_adj" in filtered.columns else None)
+        )
+        if adj_col is not None:
+            filtered = filtered.filter(
+                pl.col(adj_col).is_not_null() & (pl.col(adj_col) > 0.0)
+            )
         if filtered.is_empty():
             return None
         return (
@@ -356,31 +566,20 @@ class DataLakeWaveScheduler:
         started = time.monotonic()
         outcome: WaveTaskOutcome
         try:
-            payload = handler(target_date)
+            payload = self._invoke_handler_guarded(
+                dataset_key,
+                handler=handler,
+                target_date=target_date,
+                effective_wave=effective_wave,
+            )
             elapsed_ms = (time.monotonic() - started) * 1000.0
             if payload.optional_skip:
-                self._store.record_ingestion_run(
-                    IngestionRunInput(
-                        wave=effective_wave,
-                        dataset_key=dataset_key,
-                        target_date=target_date,
-                        status="skipped",
-                        source=payload.source,
-                        rows_fetched=0,
-                        rows_written=0,
-                        duration_ms=elapsed_ms,
-                        error_message=payload.degraded_reason or "optional_skip",
-                        update_watermark_status="optional_skip",
-                        optional_skip=True,
-                    )
-                )
-                outcome = WaveTaskOutcome(
-                    dataset_key=dataset_key,
-                    status="skipped",
-                    rows_fetched=0,
-                    rows_written=0,
-                    duration_ms=elapsed_ms,
-                    error_message=payload.degraded_reason or "optional_skip",
+                outcome = self._record_optional_skip(
+                    dataset_key,
+                    payload=payload,
+                    target_date=target_date,
+                    effective_wave=effective_wave,
+                    elapsed_ms=elapsed_ms,
                 )
             else:
                 prior_frame = self._load_prior_bar_frame(dataset_key, payload.frame)
@@ -394,7 +593,7 @@ class DataLakeWaveScheduler:
                 wm_status: Literal["ready", "degraded"] = (
                     "degraded" if gate_outcome.status == "degraded" else "ready"
                 )
-                commit = self._writer.write_partition(
+                commit = self._commit_frame(
                     dataset_key,
                     gate_outcome.frame,
                     partition_key=payload.partition_key,

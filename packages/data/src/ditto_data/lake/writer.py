@@ -20,7 +20,7 @@ import os
 import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
@@ -340,9 +340,15 @@ class LakePartitionWriter:
             .to_list()
         )
         receipts: list[LakeWriteReceipt] = []
+        multi_year = len(years) > 1
         for year in years:
             part = with_year.filter(pl.col("_partition_year") == year).drop(
                 "_partition_year"
+            )
+            part_options = (
+                replace(options, run_id=f"{options.run_id}:{year}")
+                if multi_year and options is not None and options.run_id is not None
+                else options
             )
             receipts.append(
                 self.write_partition(
@@ -351,7 +357,39 @@ class LakePartitionWriter:
                     partition_key=str(year),
                     source=source,
                     merge_existing=merge_existing,
-                    options=options,
+                    options=part_options,
                 )
             )
         return receipts
+
+    def write_dataset_frame(
+        self,
+        dataset_key: str,
+        frame: pl.DataFrame,
+        *,
+        partition_key: str = "auto",
+        source: str | None = None,
+        merge_existing: bool = True,
+        options: LakeWriteOptions | None = None,
+    ) -> LakeWriteReceipt:
+        """Route a frame to single-file or year-partitioned commits automatically."""
+        spec = get_lake_dataset_spec(dataset_key)
+        if spec.partitioned_by_year and not frame.is_empty():
+            receipts = self.write_yearly_frame(
+                dataset_key,
+                frame,
+                source=source,
+                merge_existing=merge_existing,
+                options=options,
+            )
+            if receipts:
+                return receipts[-1]
+        resolved_key = partition_key if spec.partitioned_by_year else "all"
+        return self.write_partition(
+            dataset_key,
+            frame,
+            partition_key=resolved_key,
+            source=source,
+            merge_existing=merge_existing,
+            options=options,
+        )

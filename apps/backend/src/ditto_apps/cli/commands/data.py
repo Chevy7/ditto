@@ -37,6 +37,7 @@ def _resolve_cli_credentials() -> V2CliCredentials:
         tushare_token=resolve_runtime_secret("TUSHARE_TOKEN", "tushare", "token"),
         fred_api_key=resolve_runtime_secret("FRED_API_KEY", "fred", "api_key"),
         http_base_url=os.getenv("TUSHARE_HTTP_BASE_URL") or None,
+        fuyao_api_key=resolve_runtime_secret("FUYAO_API_KEY", "fuyao", "api_key"),
     )
 
 

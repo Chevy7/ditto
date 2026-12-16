@@ -1587,11 +1587,24 @@ class LakeBacktestDataProvider:
             if not frame.is_empty()
             else frame
         )
+        has_unpriced_susp = (
+            self._asset_class == "stock"
+            and query.with_execution_state
+            and not enriched.is_empty()
+            and "is_suspended" in enriched.columns
+            and "close" in enriched.columns
+            and enriched.filter(
+                pl.col("is_suspended").fill_null(False) & pl.col("close").is_null()
+            ).height
+            > 0
+        )
         if (
             self._asset_class == "stock"
             and query.with_execution_state
-            and self._stock_status is not None
-            and not self._stock_status.is_empty()
+            and (
+                (self._stock_status is not None and not self._stock_status.is_empty())
+                or has_unpriced_susp
+            )
         ):
             enriched = self._attach_stock_status_and_carry_marks(
                 enriched,
@@ -1613,16 +1626,55 @@ class LakeBacktestDataProvider:
         instrument_ids: list[int],
         adj: AdjType,
     ) -> pl.DataFrame:
-        stock_status = self._stock_status
-        if stock_status is None:
-            return enriched
         cutoff = min(end, clock.as_of_date)
-        status = stock_status.filter(
-            pl.col("instrument_id").is_in(instrument_ids)
-            & pl.col("trade_date").is_between(start, cutoff)
-        )
-        if status.is_empty():
+        status_parts: list[pl.DataFrame] = []
+        if self._stock_status is not None and not self._stock_status.is_empty():
+            filtered_status = self._stock_status.filter(
+                pl.col("instrument_id").is_in(instrument_ids)
+                & pl.col("trade_date").is_between(start, cutoff)
+            )
+            if not filtered_status.is_empty():
+                status_parts.append(
+                    filtered_status.select(
+                        "instrument_id", "trade_date", "is_suspended", "is_st"
+                    )
+                )
+        if (
+            not enriched.is_empty()
+            and "is_suspended" in enriched.columns
+            and "close" in enriched.columns
+        ):
+            unpriced = enriched.filter(
+                pl.col("is_suspended").fill_null(False) & pl.col("close").is_null()
+            )
+            if not unpriced.is_empty():
+                status_parts.append(
+                    unpriced.select(
+                        pl.col("instrument_id").cast(pl.Int64),
+                        pl.col("trade_date").cast(pl.Date),
+                        pl.lit(True, dtype=pl.Boolean).alias("is_suspended"),
+                        (
+                            pl.col("is_st").cast(pl.Boolean).fill_null(False)
+                            if "is_st" in unpriced.columns
+                            else pl.lit(False, dtype=pl.Boolean)
+                        ).alias("is_st"),
+                    )
+                )
+                enriched = enriched.filter(
+                    ~(
+                        pl.col("is_suspended").fill_null(False)
+                        & pl.col("close").is_null()
+                    )
+                )
+        if not status_parts:
             return enriched
+        status = (
+            status_parts[0]
+            if len(status_parts) == 1
+            else pl.concat(status_parts, how="vertical").unique(
+                subset=["instrument_id", "trade_date"], keep="first"
+            )
+        )
         if not enriched.is_empty():
             status_overlay = status.select(
                 "instrument_id",
@@ -1694,6 +1746,12 @@ class LakeBacktestDataProvider:
         )
         if history.is_empty():
             return None
+        if "close" in history.columns:
+            history = history.filter(
+                pl.col("close").is_not_null() & (pl.col("close") > 0.0)
+            )
+            if history.is_empty():
+                return None
         prior_cols = [
             pl.col("instrument_id").cast(pl.Int64),
             pl.col("trade_date").cast(pl.Date).alias("_anchor_date"),
