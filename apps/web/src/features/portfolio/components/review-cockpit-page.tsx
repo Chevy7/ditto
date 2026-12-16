@@ -8,9 +8,11 @@ import {
 	DittoTable,
 	type DittoTableColumn,
 	type ExecutionAlphaLegId,
+	type ExecutionAlphaStepId,
 	ExecutionAlphaWaterfall,
 	MonthlyPnlCalendarHeatmap,
 } from "@/components/data";
+import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
 import { shanghaiTodayIso } from "@/lib/format-market";
@@ -36,6 +38,10 @@ const LazyTradeReplayDrawer = lazy(() =>
 
 const LazyIntradayTcaSection = lazy(() =>
 	import("./review-intraday-tca-section").then((module) => ({ default: module.ReviewIntradayTcaSection })),
+);
+
+const LazyBlindReplayWorkspace = lazy(() =>
+	import("./blind-replay-workspace").then((module) => ({ default: module.BlindReplayWorkspace })),
 );
 
 export interface ReviewStrategyOption {
@@ -248,14 +254,41 @@ export function ReviewCockpitPage({
 	const [startDate, setStartDate] = useState(initialStartDate ?? isoDateOffset(anchorDate, -7));
 	const [endDate, setEndDate] = useState(initialEndDate ?? anchorDate);
 	const [selectedLegId, setSelectedLegId] = useState<ExecutionAlphaLegId | null>(null);
+	const [activeWaterfallStepId, setActiveWaterfallStepId] = useState<ExecutionAlphaStepId>("model");
 	const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
 	const [selectedTradeInitialPeriod, setSelectedTradeInitialPeriod] = useState<"daily" | "5m">("daily");
 	const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null);
 	const [expandedPlanId, setExpandedPlanId] = useState<string | null>(initialExpandedPlanId ?? null);
+	const [activeDisciplineTag, setActiveDisciplineTag] = useState<string | null>(null);
+	const [lastReadTag, setLastReadTag] = useState<string | null>(null);
+	const [lastReadTcaTradeId, setLastReadTcaTradeId] = useState<string | null>(null);
+	const [blindReplayOpen, setBlindReplayOpen] = useState(false);
+	const tradeReplayReturnFocusRef = useRef<HTMLElement | null>(null);
+	const tagSectionRef = useRef<HTMLElement | null>(null);
+	const tcaSectionRef = useRef<HTMLDivElement | null>(null);
 	const [calendarYm, setCalendarYm] = useState(() => {
 		const [y, m] = (initialEndDate ?? anchorDate).split("-");
 		return { year: Number(y) || 2026, month: Number(m) || 12 };
 	});
+
+	// Close trade replay drawer on Escape and restore exact focus to waterfall evidence row / trigger
+	useEffect(() => {
+		if (!selectedTradeId) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			event.stopPropagation();
+			setSelectedTradeId(null);
+			setSelectedTradeInitialPeriod("daily");
+			const target = tradeReplayReturnFocusRef.current;
+			tradeReplayReturnFocusRef.current = null;
+			if (target?.isConnected) {
+				target.focus({ preventScroll: true });
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [selectedTradeId]);
 
 	// React immediately to global QueryClock rollback/mode change: clamp dates & clear stale selections
 	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
@@ -430,6 +463,14 @@ export function ReviewCockpitPage({
 	}, [planDeviations]);
 
 	const allTrades = tradesQuery.data?.trades ?? [];
+	const tradeTagsById = useMemo<Readonly<Record<string, readonly string[]>>>(() => {
+		const map: Record<string, readonly string[]> = {};
+		for (const tr of allTrades) {
+			map[tr.trade_id] = tr.tags;
+		}
+		return map;
+	}, [allTrades]);
+
 	const filteredTrades = useMemo(() => {
 		if (!selectedLegId || !cockpitQuery.data) return allTrades;
 		const leg = cockpitQuery.data.alpha_waterfall?.legs.find((l) => l.leg_id === selectedLegId);
@@ -579,6 +620,26 @@ export function ReviewCockpitPage({
 				numeric: true,
 				render: (r) => (r.avg_mfe_r !== null ? `${r.avg_mfe_r.toFixed(2)}R` : "—"),
 			},
+			{
+				id: "tca_link",
+				header: "日内 TCA 联动",
+				alwaysVisible: true,
+				render: (r) => (
+					<button
+						type="button"
+						data-testid={`review-tag-jump-tca-${r.tag}`}
+						data-tag-name={r.tag}
+						onClick={() => {
+							setActiveDisciplineTag(r.tag);
+							setLastReadTag(r.tag);
+							tcaSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+						}}
+						className="text-xs font-medium text-(--brand-accent) hover:underline focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+					>
+						联动 TCA →
+					</button>
+				),
+			},
 		],
 		[],
 	);
@@ -695,8 +756,40 @@ export function ReviewCockpitPage({
 			? `否决反事实覆盖 ${cockpit.comparability.veto_evaluated_count} / ${cockpit.comparability.veto_total_count}`
 			: undefined;
 
+	// Full-Canvas Anti-Peeking Blind Replay Studio (hides future calendar, cash summary & shell chrome)
+	if (blindReplayOpen) {
+		const seedTrade = allTrades[0];
+		return (
+			<Suspense
+				fallback={
+					<div className="flex min-h-screen items-center justify-center bg-(--surface-canvas) p-8 text-xs text-(--text-secondary)">
+						正在启动全画布反偷看盲测训练营…
+					</div>
+				}
+			>
+				<LazyBlindReplayWorkspace
+					accountId={effectiveAccountId || "manual-a"}
+					tradeRef={seedTrade?.trade_id ?? "review-session-1"}
+					instrumentId={seedTrade?.instrument_id ?? 42}
+					instrumentLabel={seedTrade ? `${seedTrade.ts_code} ${seedTrade.name}` : undefined}
+					onExit={() => setBlindReplayOpen(false)}
+				/>
+			</Suspense>
+		);
+	}
+
+	const activeWaterfallLeg =
+		cockpit?.alpha_waterfall?.legs.find((l) => l.leg_id === selectedLegId) ??
+		cockpit?.alpha_waterfall?.legs.find((l) => l.leg_id === activeWaterfallStepId) ??
+		null;
+	const evidenceRailTrades =
+		activeWaterfallLeg && activeWaterfallLeg.linked_trade_ids.length > 0
+			? allTrades.filter((t) => activeWaterfallLeg.linked_trade_ids.includes(t.trade_id))
+			: allTrades.slice(0, 4);
+
 	return (
 		<div data-testid="review-cockpit-page" className="grid gap-(--density-gutter) p-(--density-panel-padding)">
+			<HistoricalIndependentBanner isHistorical={isHistoricalReadOnly} asOfDate={clockAsOfDate} />
 			{/* Fixed top review selector & PIT export bar */}
 			<header
 				data-info-level="l1"
@@ -830,6 +923,14 @@ export function ReviewCockpitPage({
 						}}
 						className={INPUT_CLASS}
 					/>
+					<Button
+						size="sm"
+						variant="default"
+						data-testid="review-open-blind-replay"
+						onClick={() => setBlindReplayOpen(true)}
+					>
+						进入独立盲测训练营
+					</Button>
 					{cockpit && (
 						<>
 							<Button
@@ -1026,37 +1127,85 @@ export function ReviewCockpitPage({
 						</section>
 
 						{isComparable && cockpit.alpha_waterfall ? (
-							<ExecutionAlphaWaterfall
-								modelReturn={cockpit.alpha_waterfall.model_return}
-								paperReturn={cockpit.alpha_waterfall.paper_return}
-								manualReturn={cockpit.alpha_waterfall.manual_return}
-								identityError={cockpit.alpha_waterfall.identity_error}
-								modelBasis={cockpit.comparability.model_basis}
-								vetoCounterfactualRule={cockpit.comparability.veto_counterfactual_rule}
-								vetoCoverageText={vetoCoverageText}
-								selectedLegId={selectedLegId}
-								onSelectLeg={setSelectedLegId}
-								steps={(cockpit.alpha_waterfall.steps ?? []).map((step) => ({
-									stepIndex: step.step_index,
-									stepId: step.step_id,
-									stepKind: step.step_kind,
-									label: step.label,
-									startValue: step.start_value,
-									endValue: step.end_value,
-									deltaReturn: step.delta_return,
-									linkedTradeIds: step.linked_trade_ids,
-									linkedVetoIds: step.linked_veto_ids,
-									detailNote: step.detail_note,
-								}))}
-								legs={cockpit.alpha_waterfall.legs.map((leg) => ({
-									legId: leg.leg_id,
-									label: leg.label,
-									deltaReturn: leg.delta_return,
-									linkedTradeIds: leg.linked_trade_ids,
-									linkedVetoIds: leg.linked_veto_ids,
-									detailNote: leg.detail_note,
-								}))}
-							/>
+							<div className="grid gap-3 2xl:grid-cols-[minmax(0,1.42fr)_minmax(240px,1fr)]">
+								<ExecutionAlphaWaterfall
+									modelReturn={cockpit.alpha_waterfall.model_return}
+									paperReturn={cockpit.alpha_waterfall.paper_return}
+									manualReturn={cockpit.alpha_waterfall.manual_return}
+									identityError={cockpit.alpha_waterfall.identity_error}
+									modelBasis={cockpit.comparability.model_basis}
+									vetoCounterfactualRule={cockpit.comparability.veto_counterfactual_rule}
+									vetoCoverageText={vetoCoverageText}
+									selectedLegId={selectedLegId}
+									onSelectLeg={setSelectedLegId}
+									activeStepId={activeWaterfallStepId}
+									onSelectStep={setActiveWaterfallStepId}
+									steps={(cockpit.alpha_waterfall.steps ?? []).map((step) => ({
+										stepIndex: step.step_index,
+										stepId: step.step_id,
+										stepKind: step.step_kind,
+										label: step.label,
+										startValue: step.start_value,
+										endValue: step.end_value,
+										deltaReturn: step.delta_return,
+										linkedTradeIds: step.linked_trade_ids,
+										linkedVetoIds: step.linked_veto_ids,
+										detailNote: step.detail_note,
+									}))}
+									legs={cockpit.alpha_waterfall.legs.map((leg) => ({
+										legId: leg.leg_id,
+										label: leg.label,
+										deltaReturn: leg.delta_return,
+										linkedTradeIds: leg.linked_trade_ids,
+										linkedVetoIds: leg.linked_veto_ids,
+										detailNote: leg.detail_note,
+									}))}
+								/>
+
+								{/* Right Evidence Rail synced with 8-step single-stop waterfall (Tab -> case -> chart -> Esc restores) */}
+								<aside
+									aria-label="瀑布归因个案证据栏"
+									data-testid="review-waterfall-evidence-rail"
+									className="space-y-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+								>
+									<div className="flex items-baseline justify-between border-b border-(--color-border-subtle) pb-1.5">
+										<h3 className="font-semibold text-(--color-foreground)">
+											归因证据栏 · {activeWaterfallLeg ? activeWaterfallLeg.label : activeWaterfallStepId}
+										</h3>
+										<span className="font-data text-(--color-foreground-secondary)">Tab 直达个案</span>
+									</div>
+									{activeWaterfallLeg?.detail_note && (
+										<p className="text-(--color-foreground-secondary)">{activeWaterfallLeg.detail_note}</p>
+									)}
+									{evidenceRailTrades.length === 0 ? (
+										<p className="text-(--color-foreground-secondary)">该归因步骤暂无关联个案成交。</p>
+									) : (
+										<ul className="space-y-1.5">
+											{evidenceRailTrades.map((tr) => (
+												<li key={tr.trade_id}>
+													<button
+														type="button"
+														data-testid={`waterfall-evidence-case-${tr.trade_id}`}
+														onClick={(event) => {
+															tradeReplayReturnFocusRef.current = event.currentTarget;
+															setSelectedTradeInitialPeriod("daily");
+															setSelectedTradeId(tr.trade_id);
+														}}
+														className="flex w-full items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1.5 text-left hover:border-(--brand-accent) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+													>
+														<span className="font-data font-medium text-(--color-foreground)">
+															{tr.ts_code} {tr.name}
+														</span>
+														<span className="font-data text-(--brand-accent) tabular-nums">
+															{fmtSignedMoney(tr.net_pnl)} →
+														</span>
+													</button>
+												</li>
+											))}
+										</ul>
+									)}
+								</aside>
+							</div>
 						) : (
 							<section
 								data-testid="execution-alpha-waterfall-incomparable"
@@ -1188,29 +1337,52 @@ export function ReviewCockpitPage({
 
 					{/* Intraday T+1 Dual-Caliber TCA & 5-Session Breakdown (lazy-loaded) */}
 					{intradayTcaQuery.data && (
-						<Suspense
-							fallback={
-								<div className="rounded-(--radius-md) border border-(--border-subtle) bg-(--surface-panel-base) p-4 text-center text-xs text-(--text-secondary)">
-									正在加载日内微观执行归因（T+1 实盘 TCA）…
-								</div>
-							}
-						>
-							<LazyIntradayTcaSection
-								tca={intradayTcaQuery.data}
-								onSelectTrade={(tradeId) => {
-									setSelectedTradeInitialPeriod("5m");
-									setSelectedTradeId(tradeId);
-								}}
-							/>
-						</Suspense>
+						<div ref={tcaSectionRef}>
+							<Suspense
+								fallback={
+									<div className="rounded-(--radius-md) border border-(--border-subtle) bg-(--surface-panel-base) p-4 text-center text-xs text-(--text-secondary)">
+										正在加载日内微观执行归因（T+1 实盘 TCA）…
+									</div>
+								}
+							>
+								<LazyIntradayTcaSection
+									tca={intradayTcaQuery.data}
+									activeTagFilter={activeDisciplineTag}
+									highlightedTradeId={lastReadTcaTradeId}
+									tradeTagsById={tradeTagsById}
+									onClearTagFilter={() => setActiveDisciplineTag(null)}
+									onReturnToTag={(tag, tradeId) => {
+										setLastReadTag(tag);
+										if (tradeId) setLastReadTcaTradeId(tradeId);
+										tagSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+									}}
+									onSelectTrade={(tradeId) => {
+										setLastReadTcaTradeId(tradeId);
+										setSelectedTradeInitialPeriod("5m");
+										setSelectedTradeId(tradeId);
+									}}
+								/>
+							</Suspense>
+						</div>
 					)}
 
 					{/* PA/ICT/Wyckoff Tag Expectancy Matrix (strictly over risk_1r > 0) */}
-					<section aria-label="PA/ICT/威科夫标签 1R 期望矩阵" className="space-y-2">
-						<div className="flex items-baseline justify-between">
-							<h2 className="text-sm font-semibold text-(--color-foreground)">
-								PA / ICT / 威科夫与纪律标签胜率期望矩阵（基于精确 1R 分母）
-							</h2>
+					<section ref={tagSectionRef} aria-label="PA/ICT/威科夫标签 1R 期望矩阵" className="space-y-2">
+						<div className="flex flex-wrap items-baseline justify-between gap-2">
+							<div className="flex flex-wrap items-center gap-2">
+								<h2 className="text-sm font-semibold text-(--color-foreground)">
+									PA / ICT / 威科夫与纪律标签胜率期望矩阵（基于精确 1R 分母）
+								</h2>
+								{lastReadTag && (
+									<span
+										data-testid="review-last-read-tag-badge"
+										className="rounded-(--radius-sm) border border-(--brand-accent) bg-(--brand-accent-subtle) px-2 py-0.5 text-xs text-(--brand-accent)"
+									>
+										最近阅读标签：{lastReadTag}
+										{lastReadTcaTradeId ? ` · 关联 TCA 成交 ${lastReadTcaTradeId}` : ""}
+									</span>
+								)}
+							</div>
 							<span className="font-data text-xs text-(--color-foreground-secondary)">
 								总成交 {cockpit.trade_count} 笔 · 有效 1R 样本 {cockpit.r_sample_count} 笔
 							</span>
@@ -1390,6 +1562,11 @@ export function ReviewCockpitPage({
 								onClose={() => {
 									setSelectedTradeId(null);
 									setSelectedTradeInitialPeriod("daily");
+									const target = tradeReplayReturnFocusRef.current;
+									tradeReplayReturnFocusRef.current = null;
+									if (target?.isConnected) {
+										target.focus({ preventScroll: true });
+									}
 								}}
 							/>
 						</Suspense>

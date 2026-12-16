@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
+import { listStudyDrafts, parseMonthQueryToken, researchWorkspaceKeys } from "@/api/research-workspace";
 import { CommandPalette, type CommandPaletteItem } from "@/components/shell";
 import { fetchInstrumentCatalog } from "@/features/instruments";
 import { DOMAINS, useNavigationTrailStore } from "@/features/navigation";
@@ -83,6 +84,7 @@ export function CommandPaletteWorkflow({
 
 	const trimmedQuery = queryText.trim();
 	const isActionQuery = queryText.trimStart().startsWith(">");
+	const matchedMonthQuery = !isActionQuery ? parseMonthQueryToken(trimmedQuery) : null;
 	// Pure ASCII letters (e.g. "gzmt" / "payh") are matched client-side against pinyin initials
 	// because the backend search parameter matches ticker/name substrings only.
 	const isLikelyPinyinQuery = !isActionQuery && /^[a-zA-Z]{2,12}$/u.test(trimmedQuery);
@@ -95,8 +97,15 @@ export function CommandPaletteWorkflow({
 				limit: isLikelyPinyinQuery ? 100 : 20,
 				...(serverSearch ? { search: serverSearch } : {}),
 			}),
-		enabled: open && !isActionQuery,
+		enabled: open && !isActionQuery && !matchedMonthQuery,
 		staleTime: 60_000,
+	});
+
+	const studyDraftsQuery = useQuery({
+		queryKey: researchWorkspaceKeys.studyDrafts({ monthQuery: matchedMonthQuery ?? undefined }),
+		queryFn: ({ signal }) => listStudyDrafts(matchedMonthQuery ? { monthQuery: matchedMonthQuery } : undefined, signal),
+		enabled: open && !isActionQuery && Boolean(matchedMonthQuery),
+		staleTime: 30_000,
 	});
 
 	const items = useMemo<CommandPaletteItem[]>(() => {
@@ -113,6 +122,40 @@ export function CommandPaletteWorkflow({
 					},
 				}))
 			: [];
+
+		const studyItems: CommandPaletteItem[] = [];
+		if (matchedMonthQuery) {
+			for (const draft of studyDraftsQuery.data?.drafts ?? []) {
+				const allMonths = [
+					...new Set([...draft.observation_months, ...(draft.active_month ? [draft.active_month] : [])]),
+				];
+				const targetMonth = allMonths.includes(matchedMonthQuery)
+					? matchedMonthQuery
+					: (draft.active_month ?? matchedMonthQuery);
+				const shortMonth = targetMonth.slice(2);
+				const scopeLabel =
+					draft.validation_scope === "failed_only_2of3"
+						? "2 / 3"
+						: draft.validation_scope === "all_crash_3of3"
+							? "3 / 3"
+							: draft.validation_scope;
+				studyItems.push({
+					id: `study-${draft.study_id}-${targetMonth}`,
+					kind: "study",
+					label: `${draft.preset_key} · ${targetMonth}`,
+					badge: scopeLabel,
+					description: `研究草稿 ${draft.study_id} · 直达观察月 ${targetMonth}`,
+					keywords: [draft.study_id, draft.preset_key, targetMonth, shortMonth, trimmedQuery, ...allMonths],
+					onSelect: () => {
+						useNavigationTrailStore.getState().clearTrail();
+						void navigate({
+							to: "/research/factors",
+							search: { month: targetMonth, studyId: draft.study_id },
+						});
+					},
+				});
+			}
+		}
 
 		const instrumentItems = (catalogQuery.data?.items ?? []).map<CommandPaletteItem>((inst) => {
 			const pinyin = toPinyinInitials(inst.name);
@@ -281,10 +324,11 @@ export function CommandPaletteWorkflow({
 			},
 		];
 
-		return [...recents, ...instrumentItems, ...routeItems, ...actionItems];
+		return [...recents, ...studyItems, ...instrumentItems, ...routeItems, ...actionItems];
 	}, [
 		catalogQuery.data,
 		marketRegion,
+		matchedMonthQuery,
 		navigate,
 		onActionFeedback,
 		onOpenClockPopover,
@@ -293,7 +337,9 @@ export function CommandPaletteWorkflow({
 		setMarketRegion,
 		setTheme,
 		stepTradingDay,
+		studyDraftsQuery.data,
 		theme,
+		trimmedQuery,
 	]);
 
 	return <CommandPalette open={open} onOpenChange={onOpenChange} items={items} onQueryChange={setQueryText} />;

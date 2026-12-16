@@ -2,7 +2,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { restoreTrailFrameDom, useNavigationTrailStore } from "@/features/navigation";
-import { useQueryClockStore, useUIPreferences, WorkspaceShell } from "@/features/shell";
+import { useBlindReplayCanvasStore, useQueryClockStore, useUIPreferences, WorkspaceShell } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { QueryClockPillWorkflow, QueryClockTimeTravelBanner } from "./query-clock-pill-workflow";
 
@@ -112,6 +112,7 @@ export function AppShell({ children }: AppShellProps) {
 				void navigate({ to: path });
 			},
 			onStepClock: (delta) => {
+				if (useBlindReplayCanvasStore.getState().active) return;
 				stepTradingDay(delta);
 			},
 		});

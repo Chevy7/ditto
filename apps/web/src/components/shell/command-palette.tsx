@@ -1,7 +1,7 @@
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
-export type CommandPaletteItemKind = "recent" | "instrument" | "route" | "action";
+export type CommandPaletteItemKind = "recent" | "study" | "instrument" | "route" | "action";
 
 export interface CommandPaletteItem {
 	readonly id: string;
@@ -26,12 +26,13 @@ export interface CommandPaletteProps {
 
 const KIND_LABELS: Record<CommandPaletteItemKind, string> = {
 	recent: "最近访问",
+	study: "研究草稿（按月直达）",
 	instrument: "标的",
 	route: "页面导航",
 	action: "可执行动作",
 };
 
-const KIND_ORDER: readonly CommandPaletteItemKind[] = ["recent", "instrument", "route", "action"];
+const KIND_ORDER: readonly CommandPaletteItemKind[] = ["recent", "study", "instrument", "route", "action"];
 
 function matchesQuery(item: CommandPaletteItem, normalizedQuery: string): boolean {
 	if (!normalizedQuery) return true;

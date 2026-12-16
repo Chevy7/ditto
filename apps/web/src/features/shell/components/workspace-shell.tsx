@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useEffect } from "react";
 import { useActiveDomain } from "../hooks/use-active-domain";
+import { useBlindReplayCanvasStore } from "../stores/blind-replay-canvas-store";
 import { DomainNavRail } from "./domain-nav-rail";
 import { ShellHeader } from "./header";
 import { StatusBar } from "./status-bar";
@@ -30,6 +31,7 @@ export function WorkspaceShell({
 	overlays,
 }: WorkspaceShellProps) {
 	const activeDomain = useActiveDomain();
+	const blindReplayCanvasActive = useBlindReplayCanvasStore((state) => state.active);
 
 	useEffect(() => {
 		document.documentElement.setAttribute("data-domain", activeDomain);
@@ -38,26 +40,37 @@ export function WorkspaceShell({
 	return (
 		<div
 			data-slot="app-shell"
-			className="relative grid h-screen w-screen grid-cols-[var(--width-rail)_minmax(0,1fr)] grid-rows-[var(--height-topbar)_minmax(0,1fr)_var(--height-status-bar)] overflow-hidden bg-(--surface-panel-base)"
+			data-testid={blindReplayCanvasActive ? "blind-replay-full-canvas-shell" : undefined}
+			className={
+				blindReplayCanvasActive
+					? "relative flex h-screen w-screen flex-col overflow-hidden bg-(--surface-canvas)"
+					: "relative grid h-screen w-screen grid-cols-[var(--width-rail)_minmax(0,1fr)] grid-rows-[var(--height-topbar)_minmax(0,1fr)_var(--height-status-bar)] overflow-hidden bg-(--surface-panel-base)"
+			}
 		>
-			<DomainNavRail activeDomain={activeDomain} onOpenCommand={onOpenCommand} />
-			<ShellHeader
-				activeDomain={activeDomain}
-				onOpenCommand={onOpenCommand}
-				clockPill={clockPill}
-				onPopTrail={onPopTrail}
-			/>
+			{!blindReplayCanvasActive && <DomainNavRail activeDomain={activeDomain} onOpenCommand={onOpenCommand} />}
+			{!blindReplayCanvasActive && (
+				<ShellHeader
+					activeDomain={activeDomain}
+					onOpenCommand={onOpenCommand}
+					clockPill={clockPill}
+					onPopTrail={onPopTrail}
+				/>
+			)}
 			<main
 				data-slot="main-viewport"
-				className="relative col-start-2 row-start-2 flex min-h-0 min-w-0 flex-col overflow-hidden bg-(--surface-panel-base)"
+				className={
+					blindReplayCanvasActive
+						? "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(--surface-canvas)"
+						: "relative col-start-2 row-start-2 flex min-h-0 min-w-0 flex-col overflow-hidden bg-(--surface-panel-base)"
+				}
 			>
-				{timeTravelBanner}
+				{!blindReplayCanvasActive && timeTravelBanner}
 				<div data-scroll-pane="main" className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
 					{children}
 				</div>
 			</main>
-			<StatusBar />
-			{overlays}
+			{!blindReplayCanvasActive && <StatusBar />}
+			{!blindReplayCanvasActive && overlays}
 		</div>
 	);
 }

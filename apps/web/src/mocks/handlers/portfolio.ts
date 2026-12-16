@@ -993,4 +993,184 @@ export const portfolioHandlers: RequestHandler[] = [
 			} satisfies PreOpenCheckResponse,
 		});
 	}),
+
+	// Stage N3C Anti-Peeking Blind Replay handlers
+	...(() => {
+		type Bar = components["schemas"]["BlindReplayBarResponse"];
+		type SessionState = {
+			session_id: string;
+			account_id: string;
+			trade_ref: string;
+			instrument_id: number;
+			entry_bar_index: number;
+			bars: Bar[];
+			current_step: number;
+			replay_seen_watermark: number;
+			attempt_number: number;
+			step_drafts: Record<string, Record<string, unknown>>;
+			is_locked: boolean;
+			judgment_caliber: components["schemas"]["BlindReplayCaliberLiteral"] | null;
+			locked_decision: components["schemas"]["BlindReplayLockedDecisionResponse"] | null;
+			created_at: string;
+			updated_at: string;
+		};
+
+		const defaultBars: Bar[] = [
+			{ bar_index: 0, timestamp: "2026-09-18 09:35", open: 95.0, high: 95.6, low: 94.8, close: 95.4, volume: 1200 },
+			{ bar_index: 1, timestamp: "2026-09-18 09:40", open: 95.4, high: 95.9, low: 95.1, close: 95.7, volume: 1450 },
+			{ bar_index: 2, timestamp: "2026-09-18 09:45", open: 95.7, high: 96.2, low: 95.5, close: 96.0, volume: 1600 },
+			{ bar_index: 3, timestamp: "2026-09-18 09:50", open: 96.0, high: 96.1, low: 95.2, close: 95.3, volume: 2100 },
+			{ bar_index: 4, timestamp: "2026-09-18 09:55", open: 95.3, high: 95.5, low: 94.6, close: 94.8, volume: 1950 },
+			{ bar_index: 5, timestamp: "2026-09-18 10:00", open: 94.8, high: 95.0, low: 94.2, close: 94.4, volume: 2300 },
+		];
+
+		const sessions = new Map<string, SessionState>();
+
+		function serialize(s: SessionState): components["schemas"]["BlindReplaySessionDetailResponse"] {
+			const previewCaliber: components["schemas"]["BlindReplayCaliberLiteral"] =
+				s.attempt_number > 1
+					? "retry_practice"
+					: s.current_step < s.replay_seen_watermark
+						? "rewind_review"
+						: "first_observation";
+			const visibleBars = s.bars.filter((b) => b.bar_index <= s.current_step);
+			const decisionBar = s.locked_decision ? s.bars[s.locked_decision.decision_step] : null;
+			const finalBar = s.bars.at(-1) ?? null;
+			const futureBars = s.locked_decision ? s.bars.filter((b) => b.bar_index > s.locked_decision!.decision_step) : [];
+			const subReturnPct =
+				decisionBar && finalBar
+					? Number((((finalBar.close - decisionBar.close) / decisionBar.close) * 100).toFixed(2))
+					: 0;
+			const mult = s.locked_decision?.action === "exit_all" ? 0 : s.locked_decision?.action === "trim_half" ? 0.5 : 1;
+			return {
+				session_id: s.session_id,
+				account_id: s.account_id,
+				trade_ref: s.trade_ref,
+				instrument_id: s.instrument_id,
+				entry_bar_index: s.entry_bar_index,
+				step_drafts: s.step_drafts,
+				judgment_caliber: s.judgment_caliber,
+				step_view: {
+					current_step: s.current_step,
+					total_bars: s.bars.length,
+					replay_seen_watermark: s.replay_seen_watermark,
+					attempt_number: s.attempt_number,
+					preview_caliber: previewCaliber,
+					visible_bars: visibleBars,
+					is_locked: s.is_locked,
+					locked_decision: s.locked_decision,
+					revealed_outcome:
+						s.is_locked && s.locked_decision && decisionBar && finalBar
+							? {
+									decision_step: s.locked_decision.decision_step,
+									decision_price: decisionBar.close,
+									final_price: finalBar.close,
+									max_favorable_price: Math.max(...[decisionBar, ...futureBars].map((b) => b.high)),
+									max_adverse_price: Math.min(...[decisionBar, ...futureBars].map((b) => b.low)),
+									subsequent_return_pct: subReturnPct,
+									action_return_pct: Number((subReturnPct * mult).toFixed(2)),
+									future_bars: futureBars,
+								}
+							: null,
+				},
+				created_at: s.created_at,
+				updated_at: s.updated_at,
+			};
+		}
+
+		return [
+			http.get("/api/v1/portfolio/review/blind-replay/sessions", () =>
+				HttpResponse.json({
+					data: {
+						sessions: [...sessions.values()].map((s) => ({
+							session_id: s.session_id,
+							account_id: s.account_id,
+							trade_ref: s.trade_ref,
+							instrument_id: s.instrument_id,
+							entry_bar_index: s.entry_bar_index,
+							replay_seen_watermark: s.replay_seen_watermark,
+							attempt_number: s.attempt_number,
+							is_locked: s.is_locked,
+							judgment_caliber: s.judgment_caliber,
+							created_at: s.created_at,
+							updated_at: s.updated_at,
+						})),
+					},
+				}),
+			),
+			http.post("/api/v1/portfolio/review/blind-replay/sessions", async ({ request }) => {
+				const body = (await request.json()) as components["schemas"]["CreateBlindReplaySessionBody"];
+				const now = new Date().toISOString();
+				const bars: Bar[] = body.bars?.length ? body.bars.map((b) => ({ ...b, volume: b.volume ?? 0 })) : defaultBars;
+				const entryIdx = Math.min(body.entry_bar_index ?? 2, bars.length - 1);
+				const session: SessionState = {
+					session_id: body.session_id ?? `br-${Date.now().toString(36)}`,
+					account_id: body.account_id,
+					trade_ref: body.trade_ref,
+					instrument_id: body.instrument_id,
+					entry_bar_index: entryIdx,
+					bars,
+					current_step: entryIdx,
+					replay_seen_watermark: entryIdx,
+					attempt_number: 1,
+					step_drafts: {},
+					is_locked: false,
+					judgment_caliber: null,
+					locked_decision: null,
+					created_at: now,
+					updated_at: now,
+				};
+				sessions.set(session.session_id, session);
+				return HttpResponse.json({ data: serialize(session) }, { status: 201 });
+			}),
+			http.post("/api/v1/portfolio/review/blind-replay/sessions/:sessionId/step", async ({ params, request }) => {
+				const s = sessions.get(String(params["sessionId"]));
+				if (!s) return HttpResponse.json({ detail: "session not found", error_code: "NOT_FOUND" }, { status: 404 });
+				const body = (await request.json()) as components["schemas"]["StepBlindReplayBody"];
+				if (body.draft_action || body.draft_note !== undefined) {
+					s.step_drafts[String(s.current_step)] = {
+						...(body.draft_action ? { action: body.draft_action } : {}),
+						...(body.draft_note !== undefined ? { note: body.draft_note } : {}),
+					};
+				}
+				const nextStep = Math.max(0, Math.min(s.bars.length - 1, body.requested_step));
+				s.current_step = nextStep;
+				s.replay_seen_watermark = Math.max(s.replay_seen_watermark, nextStep);
+				s.updated_at = new Date().toISOString();
+				return HttpResponse.json({ data: serialize(s) });
+			}),
+			http.post("/api/v1/portfolio/review/blind-replay/sessions/:sessionId/lock", async ({ params, request }) => {
+				const s = sessions.get(String(params["sessionId"]));
+				if (!s) return HttpResponse.json({ detail: "session not found", error_code: "NOT_FOUND" }, { status: 404 });
+				const body = (await request.json()) as components["schemas"]["LockBlindReplayBody"];
+				s.is_locked = true;
+				s.judgment_caliber =
+					s.attempt_number > 1
+						? "retry_practice"
+						: body.decision_step < s.replay_seen_watermark
+							? "rewind_review"
+							: "first_observation";
+				s.locked_decision = {
+					decision_step: body.decision_step,
+					action: body.action,
+					rationale: body.rationale ?? "",
+					locked_at: new Date().toISOString(),
+				};
+				s.updated_at = new Date().toISOString();
+				return HttpResponse.json({ data: serialize(s) });
+			}),
+			http.post("/api/v1/portfolio/review/blind-replay/sessions/:sessionId/retry", ({ params }) => {
+				const s = sessions.get(String(params["sessionId"]));
+				if (!s) return HttpResponse.json({ detail: "session not found", error_code: "NOT_FOUND" }, { status: 404 });
+				s.attempt_number += 1;
+				s.is_locked = false;
+				s.locked_decision = null;
+				s.current_step = s.entry_bar_index;
+				s.replay_seen_watermark = s.bars.length - 1;
+				s.judgment_caliber = "retry_practice";
+				s.updated_at = new Date().toISOString();
+				return HttpResponse.json({ data: serialize(s) });
+			}),
+		];
+	})(),
 ];

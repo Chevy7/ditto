@@ -75,6 +75,11 @@ export interface IntradayTcaViewModel {
 export interface IntradayTcaCardProps {
 	readonly tca: IntradayTcaViewModel;
 	readonly onSelectTrade?: ((tradeId: string) => void) | undefined;
+	readonly activeTagFilter?: string | null | undefined;
+	readonly highlightedTradeId?: string | null | undefined;
+	readonly tradeTagsById?: Readonly<Record<string, readonly string[]>> | undefined;
+	readonly onClearTagFilter?: (() => void) | undefined;
+	readonly onReturnToTag?: ((tag: string, tradeId: string | null) => void) | undefined;
 }
 
 function fmtSignedBps(val: number | null | undefined): string {
@@ -119,9 +124,23 @@ const VA_LABEL: Readonly<Record<TradeIntradayTcaViewModel["fill_va_position"], s
  * - Bootstrap 95% CI + N<20 warning + `with_executed_at_count / total_trades` coverage
  * - T+0 lock-in 5m MAE/MFE (% & R) + 5 session buckets + 3-part cost breakdown + orthogonality note
  */
-export function IntradayTcaCard({ tca, onSelectTrade }: IntradayTcaCardProps) {
+export function IntradayTcaCard({
+	tca,
+	onSelectTrade,
+	activeTagFilter = null,
+	highlightedTradeId = null,
+	tradeTagsById = {},
+	onClearTagFilter,
+	onReturnToTag,
+}: IntradayTcaCardProps) {
 	const buckets = tca.time_buckets ?? [];
-	const trades = tca.trades ?? [];
+	const allTcaTrades = tca.trades ?? [];
+	const trades = activeTagFilter
+		? allTcaTrades.filter((tr) => {
+				const tags = tradeTagsById[tr.trade_id];
+				return !tags || tags.length === 0 || tags.includes(activeTagFilter);
+			})
+		: allTcaTrades;
 	const maxBucketAbsBps = Math.max(
 		10,
 		...buckets.map((b) => Math.abs(b.value_weighted_vs_vwap_bps ?? b.equal_weighted_vs_vwap_bps ?? 0)),
@@ -154,6 +173,38 @@ export function IntradayTcaCard({ tca, onSelectTrade }: IntradayTcaCardProps) {
 					</strong>
 				</div>
 			</header>
+
+			{activeTagFilter && (
+				<div
+					data-testid="intraday-tca-active-tag-pill"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--brand-accent) bg-(--brand-accent-subtle) px-2.5 py-1.5 text-xs text-(--text-primary)"
+				>
+					<span>
+						已联动纪律标签：<strong>{activeTagFilter}</strong>（共 {trades.length} 笔关联执行）
+					</span>
+					<div className="flex items-center gap-2">
+						{onReturnToTag && (
+							<button
+								type="button"
+								data-testid="tca-return-to-discipline-tag"
+								onClick={() => onReturnToTag(activeTagFilter, highlightedTradeId ?? trades[0]?.trade_id ?? null)}
+								className="font-medium text-(--brand-accent) hover:underline"
+							>
+								← 返回纪律标签原行
+							</button>
+						)}
+						{onClearTagFilter && (
+							<button
+								type="button"
+								onClick={onClearTagFilter}
+								className="text-(--text-secondary) hover:text-(--text-primary) hover:underline"
+							>
+								清除联动
+							</button>
+						)}
+					</div>
+				</div>
+			)}
 
 			{/* Orthogonality & N<20 Warnings */}
 			<div className="space-y-1.5">
@@ -306,45 +357,71 @@ export function IntradayTcaCard({ tca, onSelectTrade }: IntradayTcaCardProps) {
 								</tr>
 							</thead>
 							<tbody className="divide-y divide-(--border-subtle) font-data tabular-nums">
-								{trades.map((trade) => (
-									<tr key={trade.trade_id} className="hover:bg-(--interaction-hover-subtle-bg)">
-										<td className="px-2.5 py-1.5 font-sans">
-											{onSelectTrade ? (
-												<button
-													type="button"
-													onClick={() => onSelectTrade(trade.trade_id)}
-													className="text-left font-medium text-(--brand-accent) underline-offset-2 hover:underline"
-												>
-													{trade.ts_code} {trade.name}
-												</button>
-											) : (
-												<span className="font-medium text-(--text-primary)">
-													{trade.ts_code} {trade.name}
-												</span>
-											)}
-										</td>
-										<td className="px-2 py-1.5 text-(--text-secondary)">
-											{trade.trade_date} {trade.has_exact_timestamp && trade.executed_at ? trade.executed_at : "缺失"}
-										</td>
-										<td className="px-2 py-1.5 text-right text-(--text-primary)">
-											{trade.fill_price.toFixed(2)} / {trade.day_vwap != null ? trade.day_vwap.toFixed(2) : "—"}
-										</td>
-										<td className="px-2 py-1.5 text-right text-(--text-primary)">
-											{fmtSignedCny(trade.price_diff_cny)}
-										</td>
-										<td className="px-2 py-1.5 text-right text-(--text-tertiary)">¥{trade.fees_cny.toFixed(2)}</td>
-										<td
-											className={`px-2 py-1.5 text-right font-medium ${
-												(trade.net_excess_cny ?? 0) >= 0 ? "text-(--market-up-fg)" : "text-(--market-down-fg)"
-											}`}
+								{trades.map((trade) => {
+									const isHighlighted = highlightedTradeId === trade.trade_id;
+									const linkedTags = tradeTagsById[trade.trade_id] ?? [];
+									return (
+										<tr
+											key={trade.trade_id}
+											data-testid={`tca-trade-row-${trade.trade_id}`}
+											data-highlighted={isHighlighted ? "true" : "false"}
+											className={
+												isHighlighted
+													? "border-l-2 border-(--brand-accent) bg-(--interaction-selected-bg)"
+													: "hover:bg-(--interaction-hover-subtle-bg)"
+											}
 										>
-											{fmtSignedCny(trade.net_excess_cny)}
-										</td>
-										<td className="px-2 py-1.5 text-right font-sans text-(--text-tertiary)">
-											{VA_LABEL[trade.fill_va_position]}
-										</td>
-									</tr>
-								))}
+											<td className="px-2.5 py-1.5 font-sans">
+												<div className="flex flex-wrap items-center gap-1.5">
+													{onSelectTrade ? (
+														<button
+															type="button"
+															onClick={() => onSelectTrade(trade.trade_id)}
+															className="text-left font-medium text-(--brand-accent) underline-offset-2 hover:underline"
+														>
+															{trade.ts_code} {trade.name}
+														</button>
+													) : (
+														<span className="font-medium text-(--text-primary)">
+															{trade.ts_code} {trade.name}
+														</span>
+													)}
+													{onReturnToTag &&
+														linkedTags.map((tag) => (
+															<button
+																key={tag}
+																type="button"
+																onClick={() => onReturnToTag(tag, trade.trade_id)}
+																className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1 py-0.5 text-xs text-(--text-secondary) hover:border-(--brand-accent) hover:text-(--brand-accent)"
+															>
+																#{tag}
+															</button>
+														))}
+												</div>
+											</td>
+											<td className="px-2 py-1.5 text-(--text-secondary)">
+												{trade.trade_date} {trade.has_exact_timestamp && trade.executed_at ? trade.executed_at : "缺失"}
+											</td>
+											<td className="px-2 py-1.5 text-right text-(--text-primary)">
+												{trade.fill_price.toFixed(2)} / {trade.day_vwap != null ? trade.day_vwap.toFixed(2) : "—"}
+											</td>
+											<td className="px-2 py-1.5 text-right text-(--text-primary)">
+												{fmtSignedCny(trade.price_diff_cny)}
+											</td>
+											<td className="px-2 py-1.5 text-right text-(--text-tertiary)">¥{trade.fees_cny.toFixed(2)}</td>
+											<td
+												className={`px-2 py-1.5 text-right font-medium ${
+													(trade.net_excess_cny ?? 0) >= 0 ? "text-(--market-up-fg)" : "text-(--market-down-fg)"
+												}`}
+											>
+												{fmtSignedCny(trade.net_excess_cny)}
+											</td>
+											<td className="px-2 py-1.5 text-right font-sans text-(--text-tertiary)">
+												{VA_LABEL[trade.fill_va_position]}
+											</td>
+										</tr>
+									);
+								})}
 							</tbody>
 						</table>
 					</div>

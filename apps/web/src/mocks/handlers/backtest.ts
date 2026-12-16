@@ -114,6 +114,83 @@ export const backtestHandlers: RequestHandler[] = [
 			pagination: { total, offset, limit, has_more: offset + limit < total },
 		});
 	}),
+	http.get("/api/v1/backtests/compare-divergence", ({ request }) => {
+		const url = new URL(request.url);
+		const baselineRunId = url.searchParams.get("baseline_run_id") ?? "bt-001";
+		const variantRunId = url.searchParams.get("variant_run_id") ?? "bt-002";
+		return HttpResponse.json({
+			data: {
+				baseline_run_id: baselineRunId,
+				variant_run_id: variantRunId,
+				baseline_strategy_id: "strat-base",
+				variant_strategy_id: "strat-variant",
+				analysis: {
+					is_coincident: false,
+					summary_sentence: "首个分歧日为 2026-06-12，当日收益差 +0.42 pp；分歧后 5 日持仓影响 +1.35 pp。",
+					first_divergence_date: "2026-06-12",
+					same_day_return_diff_pp: 0.42,
+					post_5d_window_dates: ["2026-06-15", "2026-06-16", "2026-06-17", "2026-06-18", "2026-06-19"],
+					post_5d_cumulative_diff_pp: 1.35,
+					post_5d_impact_contributors: [
+						{
+							instrument_id: 1,
+							symbol: "600519.SH",
+							name: "贵州茅台",
+							impact_pp: 0.88,
+							weight_diff_pct: 5.0,
+							window_start_date: "2026-06-15",
+							window_end_date: "2026-06-19",
+							includes_divergence_day: false,
+						},
+						{
+							instrument_id: 2,
+							symbol: "000858.SZ",
+							name: "五粮液",
+							impact_pp: 0.47,
+							weight_diff_pct: 3.2,
+							window_start_date: "2026-06-15",
+							window_end_date: "2026-06-19",
+							includes_divergence_day: false,
+						},
+					],
+					cost_breakdown: {
+						baseline: { commission: 1200, stamp_duty: 900, transfer_fee: 40, slippage: 650, total_cost: 2790 },
+						variant: { commission: 980, stamp_duty: 760, transfer_fee: 32, slippage: 510, total_cost: 2282 },
+						delta: { commission: -220, stamp_duty: -140, transfer_fee: -8, slippage: -140, total_cost: -508 },
+					},
+					aligned_series: [
+						{
+							trade_date: "2026-06-11",
+							baseline_nav: 1.0,
+							variant_nav: 1.0,
+							baseline_daily_return_pct: 0,
+							variant_daily_return_pct: 0,
+							daily_return_diff_pp: 0,
+							cumulative_gap_pp: 0,
+						},
+						{
+							trade_date: "2026-06-12",
+							baseline_nav: 1.005,
+							variant_nav: 1.0092,
+							baseline_daily_return_pct: 0.5,
+							variant_daily_return_pct: 0.92,
+							daily_return_diff_pp: 0.42,
+							cumulative_gap_pp: 0.42,
+						},
+						{
+							trade_date: "2026-06-15",
+							baseline_nav: 1.006,
+							variant_nav: 1.016,
+							baseline_daily_return_pct: 0.1,
+							variant_daily_return_pct: 0.67,
+							daily_return_diff_pp: 0.57,
+							cumulative_gap_pp: 0.99,
+						},
+					],
+				},
+			},
+		});
+	}),
 	http.get("/api/v1/backtests/runs/:runId/audit", ({ params }) =>
 		params["runId"] === "bt-001"
 			? HttpResponse.json({ data: mockBacktestAudit })

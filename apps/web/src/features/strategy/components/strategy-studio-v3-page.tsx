@@ -25,6 +25,7 @@ import {
 	type UpdateStrategyV3Body,
 	updateStrategyV3,
 } from "../api/strategy-v3";
+import { StrategyStudyDraftPanel } from "./strategy-study-draft-panel";
 
 export interface StrategyStudioPaperAccountOption {
 	readonly accountId: string;
@@ -37,6 +38,8 @@ export interface StrategyStudioV3PageProps {
 	readonly strategyId: string;
 	readonly paperAccounts?: readonly StrategyStudioPaperAccountOption[] | undefined;
 	readonly onActivated?: (() => void) | undefined;
+	readonly initialStudyId?: string | undefined;
+	readonly initialMonth?: string | undefined;
 }
 
 type PaperBindingMode = "auto_create_dedicated" | "bind_existing" | "none";
@@ -144,7 +147,13 @@ function buildUpdateBody(current: StrategyV3Response): UpdateStrategyV3Body {
 	};
 }
 
-export function StrategyStudioV3Page({ strategyId, paperAccounts = [], onActivated }: StrategyStudioV3PageProps) {
+export function StrategyStudioV3Page({
+	strategyId,
+	paperAccounts = [],
+	onActivated,
+	initialStudyId,
+	initialMonth,
+}: StrategyStudioV3PageProps) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const clockMode = useQueryClockStore((s) => s.mode);
@@ -779,6 +788,15 @@ export function StrategyStudioV3Page({ strategyId, paperAccounts = [], onActivat
 					积木配置为只读；如需迭代参数请点击右上角「克隆为新草稿」。
 				</div>
 			)}
+
+			<StrategyStudyDraftPanel
+				strategyName={draft.name}
+				formula={draft.alpha.composite_expression ?? draft.alpha.factors[0]?.expression ?? ""}
+				startDate={startDate}
+				endDate={endDate}
+				initialStudyId={initialStudyId}
+				initialMonth={initialMonth}
+			/>
 
 			{/* Parent-version automatic field diff highlight strip */}
 			{diffQuery.data && diffQuery.data.diffs.length > 0 && (

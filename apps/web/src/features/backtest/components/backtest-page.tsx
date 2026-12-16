@@ -4,12 +4,13 @@ import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { StageProgressBar } from "@/components/data";
+import { PrivateResearchNotesPanel } from "@/components/domain";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ObjectHubLayout, ShellHeaderExtension } from "@/features/shell";
+import { ObjectHubLayout, ShellHeaderExtension, useQueryClockStore } from "@/features/shell";
 import {
 	type BacktestDetailTab,
 	type BacktestRouteSearch,
@@ -104,6 +105,10 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 		return parseBacktestRouteSearch(Object.fromEntries(new URLSearchParams(window.location.search).entries()));
 	}, [propRouteSearch]);
 	const queryClient = useQueryClient();
+	const clockMode = useQueryClockStore((s) => s.mode);
+	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const isHistoricalMode = clockMode === "historical";
+	const [notesOpen, setNotesOpen] = useState(false);
 	const runId = id ?? "";
 	const runQuery = useBacktestRun(runId);
 	const isIndependentTab = routeSearch.compareTab === "1";
@@ -380,6 +385,35 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 								</div>
 							</div>
 
+							{/* Stage N3C: Layered Snapshot / Last Sample / Cursor Reading Date Strip (US 26) */}
+							<div
+								data-testid="backtest-temporal-layers-strip"
+								className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-(--border-subtle) bg-(--surface-canvas) px-3 py-1 font-data text-xs text-(--text-secondary) tabular-nums"
+							>
+								<span>
+									快照日：
+									<strong className="text-(--text-primary)">
+										{isHistoricalMode && clockAsOfDate ? clockAsOfDate : "今日实时"}
+									</strong>
+								</span>
+								<span>
+									末样本日：<strong className="text-(--text-primary)">{report?.periodEnd ?? "未发布"}</strong>
+								</span>
+								<span>
+									游标读数日：<strong className="text-(--text-primary)">{compareCtx.pinnedDate ?? "未固定"}</strong>
+								</span>
+								{!isHistoricalMode && (
+									<button
+										type="button"
+										data-testid="backtest-private-notes-toggle"
+										onClick={() => setNotesOpen((v) => !v)}
+										className="ml-auto font-sans text-xs text-(--brand-accent) hover:underline"
+									>
+										{notesOpen ? "收起私人手记" : "私人研究手记"}
+									</button>
+								)}
+							</div>
+
 							{inProgress ? (
 								<div className="p-2">
 									<StageProgressBar
@@ -454,6 +488,19 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 											</p>
 										)}
 										<BacktestRequestPanel key={`overview-${run.runId}`} run={run} />
+										{(isHistoricalMode || notesOpen) && (
+											<PrivateResearchNotesPanel
+												snapshotAsOfDate={
+													isHistoricalMode && clockAsOfDate
+														? clockAsOfDate
+														: (report?.periodEnd ?? new Date().toISOString().slice(0, 10))
+												}
+												subjectType="backtest_run"
+												subjectId={run.runId}
+												isHistoricalMode={isHistoricalMode}
+												title="回测私人研究手记（绑定快照日）"
+											/>
+										)}
 									</div>
 								</WorkbenchPanel>
 							</TabsContent>
@@ -564,8 +611,21 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 													initialFromDate={routeSearch.from ?? null}
 													initialToDate={routeSearch.to ?? null}
 													initialPinnedDate={routeSearch.pinnedDate ?? null}
+													activeSubTab={tab}
 													suppressContinuePersist={isIndependentTab}
 													onContextChange={setCompareCtx}
+													onRestoreEvidenceTab={(nextTab) => {
+														if (
+															nextTab === "overview" ||
+															nextTab === "report" ||
+															nextTab === "trades" ||
+															nextTab === "audit" ||
+															nextTab === "compare" ||
+															nextTab === "sweep"
+														) {
+															setTab(nextTab);
+														}
+													}}
 												/>
 											</Suspense>
 											<BacktestJudgmentSection

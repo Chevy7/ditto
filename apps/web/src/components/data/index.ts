@@ -41,6 +41,12 @@ export {
 } from "./execution-alpha-waterfall";
 export { FlowBar } from "./flow-bar";
 export {
+	type HoldingDecayBarItem,
+	type HoldingDecayDifferenceBracket,
+	HoldingDecayZeroBars,
+	type HoldingDecayZeroBarsProps,
+} from "./holding-decay-zero-bars";
+export {
 	InstrumentAutocomplete,
 	type InstrumentAutocompleteOption,
 	type InstrumentAutocompleteProps,

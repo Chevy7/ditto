@@ -1,8 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
+import { listStudyDrafts, type ResearchStudyDraftResponse, researchWorkspaceKeys } from "@/api/research-workspace";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
+import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
+import { useQueryClockStore } from "@/features/shell";
 import {
 	CLASSIC_STRATEGY_V3_RECIPES,
 	cloneStrategyV3,
@@ -13,6 +16,7 @@ import {
 	strategyV3Keys,
 	updateStrategyV3,
 } from "../api/strategy-v3";
+import { STUDY_SCOPE_LABELS } from "./strategy-study-draft-panel";
 
 const STATE_TABS: readonly { readonly value: StrategyLifecycleStateV3 | "all"; readonly label: string }[] = [
 	{ value: "all", label: "全部" },
@@ -39,6 +43,8 @@ const STATE_BADGE: Readonly<Record<StrategyLifecycleStateV3, { readonly label: s
 export function StrategyListV3Page() {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
+	const clockMode = useQueryClockStore((s) => s.mode);
+	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const [stateFilter, setStateFilter] = useState<StrategyLifecycleStateV3 | "all">("all");
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -46,6 +52,21 @@ export function StrategyListV3Page() {
 		queryKey: strategyV3Keys.list(stateFilter === "all" ? undefined : stateFilter),
 		queryFn: () => listStrategiesV3(stateFilter === "all" ? undefined : stateFilter),
 	});
+
+	const studyDraftsQuery = useQuery({
+		queryKey: researchWorkspaceKeys.studyDrafts(),
+		queryFn: ({ signal }) => listStudyDrafts(undefined, signal),
+	});
+
+	const groupedStudyTopics = useMemo(() => {
+		const byTopic = new Map<string, ResearchStudyDraftResponse[]>();
+		for (const draft of studyDraftsQuery.data?.drafts ?? []) {
+			const list = byTopic.get(draft.preset_key) ?? [];
+			list.push(draft);
+			byTopic.set(draft.preset_key, list);
+		}
+		return [...byTopic.entries()];
+	}, [studyDraftsQuery.data?.drafts]);
 
 	const createRecipeMutation = useMutation({
 		mutationFn: async (recipeId: string) => {
@@ -248,6 +269,8 @@ export function StrategyListV3Page() {
 				</div>
 			</header>
 
+			<HistoricalIndependentBanner isHistorical={clockMode === "historical"} asOfDate={clockAsOfDate} />
+
 			{errorMsg && (
 				<div
 					role="alert"
@@ -281,6 +304,102 @@ export function StrategyListV3Page() {
 					</div>
 				))}
 			</section>
+
+			{/* Stage N3C: Persisted Factor Study Drafts grouped by original factor topic (US 22) */}
+			{groupedStudyTopics.length > 0 && (
+				<section
+					aria-label="因子课题研究草稿（按原因子课题聚合）"
+					data-testid="strategy-library-study-topics"
+					className="space-y-3 rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-3 text-xs"
+				>
+					<header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--border-subtle) pb-2">
+						<div>
+							<h2 className="text-sm font-semibold text-(--text-primary)">因子课题研究草稿（按原因子课题聚合）</h2>
+							<p className="mt-0.5 text-(--text-secondary)">
+								同课题存在多份研究草稿时显式标注验证纳入范围、剔除条件与全部观察月书签；亦可在 ⌘K 直接输入月份直达。
+							</p>
+						</div>
+						<span className="font-data text-(--text-tertiary)">
+							共 {groupedStudyTopics.length} 课题 · {studyDraftsQuery.data?.drafts.length ?? 0} 份草稿
+						</span>
+					</header>
+
+					<div className="space-y-2.5">
+						{groupedStudyTopics.map(([topicKey, topicDrafts]) => (
+							<article
+								key={topicKey}
+								data-testid={`strategy-library-topic-${topicKey}`}
+								className="space-y-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5"
+							>
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<h3 className="font-data text-sm font-semibold text-(--text-primary)">{topicKey}</h3>
+									<span className="text-(--text-tertiary)">{topicDrafts.length} 份研究草稿</span>
+								</div>
+								<ul className="space-y-2">
+									{topicDrafts.map((draft) => {
+										const exclusionNote =
+											draft.validation_scope === "failed_only_2of3"
+												? "剔除正例月（原读数为正不计入均值）"
+												: "全量纳入无剔除";
+										const primaryStrategyId = rows[0]?.strategy_id;
+										return (
+											<li
+												key={draft.study_id}
+												data-testid={`strategy-library-draft-${draft.study_id}`}
+												className="space-y-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) p-2"
+											>
+												<div className="flex flex-wrap items-center justify-between gap-2">
+													<div className="flex flex-wrap items-center gap-2">
+														<span className="font-data font-semibold text-(--text-primary)">{draft.study_id}</span>
+														<span className="rounded-(--radius-2) border border-(--brand-accent) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs font-medium text-(--brand-accent)">
+															{draft.scope_evaluation?.scope_ratio_label ?? STUDY_SCOPE_LABELS[draft.validation_scope]}
+														</span>
+														<span className="text-(--text-secondary)">剔除条件：{exclusionNote}</span>
+														{draft.ablated_months.length > 0 && (
+															<span className="font-data text-(--status-warn-fg)">
+																Top-2 消融：{draft.ablated_months.join("、")}
+															</span>
+														)}
+													</div>
+													{primaryStrategyId && (
+														<Link
+															to="/research/strategies/$id"
+															params={{ id: primaryStrategyId }}
+															search={{ studyId: draft.study_id, month: draft.active_month ?? undefined }}
+															className="font-medium text-(--brand-accent) hover:underline"
+														>
+															在 Studio 续研 →
+														</Link>
+													)}
+												</div>
+
+												<div className="flex flex-wrap items-center gap-1.5">
+													<span className="text-(--text-tertiary)">观察月书签：</span>
+													{draft.observation_months.map((month) => (
+														<Link
+															key={month}
+															to="/research/factors"
+															search={{ month, studyId: draft.study_id }}
+															data-testid={`study-bookmark-${draft.study_id}-${month}`}
+															className={`rounded-(--radius-2) border px-1.5 py-0.5 font-data text-xs tabular-nums hover:underline ${
+																draft.active_month === month
+																	? "border-(--brand-accent) bg-(--brand-accent-subtle) font-semibold text-(--brand-accent)"
+																	: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)"
+															}`}
+														>
+															{month}
+														</Link>
+													))}
+												</div>
+											</li>
+										);
+									})}
+								</ul>
+							</article>
+						))}
+					</div>
+				</section>
+			)}
 
 			<section aria-label="策略目录">
 				{strategiesQuery.isLoading ? (
