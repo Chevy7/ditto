@@ -154,7 +154,7 @@ function CostSensitivitySvgChart({ result }: { readonly result: CostSensitivityR
 							x={padL - 6}
 							y={t.y + 3}
 							textAnchor="end"
-							fontSize="10"
+							fontSize="12"
 							fill="var(--chart-run-1)"
 							className="font-data"
 						>
@@ -168,7 +168,7 @@ function CostSensitivitySvgChart({ result }: { readonly result: CostSensitivityR
 						x={width - padR + 6}
 						y={t.y + 3}
 						textAnchor="start"
-						fontSize="10"
+						fontSize="12"
 						fill="var(--chart-run-5)"
 						className="font-data"
 					>
@@ -218,7 +218,7 @@ function CostSensitivitySvgChart({ result }: { readonly result: CostSensitivityR
 							x={c.x}
 							y={height - 8}
 							textAnchor="middle"
-							fontSize="10"
+							fontSize="12"
 							fill="var(--chart-axis-text)"
 							className="font-data"
 						>

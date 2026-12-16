@@ -7,6 +7,7 @@ import {
 	signalPlanKeys,
 } from "@/api/signal-plans";
 import { DittoTable, type DittoTableColumn, ShareConservationScale } from "@/components/data";
+import { HistoricalIndependentBanner } from "@/components/domain";
 import { useQueryClockStore } from "@/features/shell";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
@@ -502,6 +503,8 @@ export function RiskPage({
 					</button>
 				</div>
 			</header>
+
+			<HistoricalIndependentBanner isHistorical={isHistoricalReadOnly} asOfDate={clockAsOfDate} />
 
 			{riskQuery.isLoading ? (
 				<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-6 text-center text-xs text-(--color-foreground-secondary)">

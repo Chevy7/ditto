@@ -5,6 +5,8 @@ import { ApiError } from "@/api/errors";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
+import { useQueryClockStore } from "@/features/shell";
+import { useLiveQuotes } from "@/hooks/use-live-quotes";
 import {
 	createPaperAccount,
 	createPaperSession,
@@ -1116,6 +1118,8 @@ export function PaperAccountWorkspace({
 }) {
 	const effectiveAsOf = asOf ?? localIsoDate();
 	const queryClient = useQueryClient();
+	const clockMode = useQueryClockStore((state) => state.mode);
+	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 	const [selectedExecutionId, setSelectedExecutionId] = useState<string>();
 	const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 	// 信号建议确认结果（票 local-006）：填入草稿即「确认」，提交仍由人工在模拟订单面板完成。
@@ -1141,6 +1145,16 @@ export function PaperAccountWorkspace({
 		queryKey: tradingKeys.paperLedger(accountId ?? "unselected", effectiveAsOf),
 		queryFn: () => fetchPaperAccountLedger(accountId ?? "", effectiveAsOf),
 		enabled: Boolean(accountId),
+	});
+	const positionInstrumentIds = useMemo(
+		() => (ledgerQuery.data?.snapshot.positions ?? []).map((p) => p.instrument_id),
+		[ledgerQuery.data?.snapshot.positions],
+	);
+	const liveQuotes = useLiveQuotes({
+		instrumentIds: positionInstrumentIds,
+		clockMode,
+		asOfDate: clockAsOfDate,
+		enabled: Boolean(accountId && sessionId),
 	});
 	const operateMutation = useMutation({
 		mutationFn: (body: Parameters<typeof operatePaperOrder>[1]) => operatePaperOrder(sessionId ?? "", body),
@@ -1409,6 +1423,77 @@ export function PaperAccountWorkspace({
 							}}
 						/>
 						<DriftAttribution executions={session.executions} />
+						<section
+							aria-label="模拟账户持仓"
+							data-testid="paper-holdings-section"
+							className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4"
+						>
+							<header className="mb-3 flex flex-wrap items-center justify-between gap-2">
+								<div className="flex items-center gap-2">
+									<h2 className="text-sm font-semibold text-(--color-foreground)">模拟账户持仓</h2>
+									{liveQuotes.isActive && (
+										<span
+											data-testid="paper-live-reference-badge"
+											className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
+										>
+											盘中实时参考{liveQuotes.isLiveFetching ? " · 刷新中" : ""}
+										</span>
+									)}
+								</div>
+								<span className="font-data text-xs text-(--color-foreground-tertiary)">
+									{ledger.snapshot.positions.length} 只
+								</span>
+							</header>
+							{ledger.snapshot.positions.length === 0 ? (
+								<p className="text-xs text-(--color-foreground-tertiary)">当前模拟账户暂无持仓。</p>
+							) : (
+								<div className="overflow-x-auto">
+									<table className="w-full border-collapse text-left text-xs">
+										<thead>
+											<tr className="border-b border-(--color-border-subtle) text-(--color-foreground-tertiary)">
+												<th className="py-1.5 pr-3 font-medium">Instrument ID</th>
+												<th className="py-1.5 pr-3 text-right font-medium">数量 / 可用</th>
+												<th className="py-1.5 pr-3 text-right font-medium">成本 / 估值</th>
+												<th className="py-1.5 text-right font-medium">市值</th>
+											</tr>
+										</thead>
+										<tbody className="divide-y divide-(--color-border-subtle) font-data tabular-nums">
+											{ledger.snapshot.positions.map((pos) => {
+												const live = liveQuotes.isActive
+													? liveQuotes.quoteByInstrumentId.get(pos.instrument_id)
+													: undefined;
+												return (
+													<tr key={pos.instrument_id}>
+														<td className="py-2 pr-3 font-semibold text-(--color-foreground)">{pos.instrument_id}</td>
+														<td className="py-2 pr-3 text-right text-(--color-foreground-secondary)">
+															{pos.quantity} / {pos.available_quantity}
+														</td>
+														<td className="py-2 pr-3 text-right">
+															<div className="flex flex-col items-end">
+																<span className="text-(--color-foreground)">
+																	{pos.average_cost} / {pos.last_price}
+																</span>
+																{live && (
+																	<span
+																		data-testid={`paper-position-live-${pos.instrument_id}`}
+																		className="text-xs text-(--brand-accent)"
+																	>
+																		实时 {live.last_price.toFixed(2)}
+																	</span>
+																)}
+															</div>
+														</td>
+														<td className="py-2 text-right text-(--color-foreground)">
+															{formatMoney(pos.market_value)}
+														</td>
+													</tr>
+												);
+											})}
+										</tbody>
+									</table>
+								</div>
+							)}
+						</section>
 						<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4">
 							<div className="grid gap-2 sm:grid-cols-3">
 								<Metric label="总资产" value={formatMoney(ledger.snapshot.total_value)} />

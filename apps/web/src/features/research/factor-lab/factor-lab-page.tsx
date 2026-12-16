@@ -65,25 +65,16 @@ export interface FactorLabPageProps {
 
 const DEFAULT_EXPRESSION = "ret = eq.close / ts_delay(eq.close, 20) - 1; cs_rank(ret)";
 
-function defaultDateRange(asOfDate: string | null): { readonly start: string; readonly end: string } {
-	const end = asOfDate && isValidIsoCalendarDate(asOfDate) ? asOfDate : new Date().toISOString().slice(0, 10);
+function defaultDateRange(): { readonly start: string; readonly end: string } {
+	const end = new Date().toISOString().slice(0, 10);
 	const start = isValidIsoCalendarDate(end) ? dateYearsBefore(end, 3) : "2022-01-01";
 	return { start, end };
 }
 
-function clampDateWindow(
-	startDate: string,
-	endDate: string,
-	clockCutoff: string | null,
-): { readonly start: string; readonly end: string } {
-	const clampedEnd = clockCutoff && endDate > clockCutoff ? clockCutoff : endDate;
-	const clampedStart =
-		startDate > clampedEnd
-			? isValidIsoCalendarDate(clampedEnd)
-				? dateYearsBefore(clampedEnd, 1)
-				: clampedEnd
-			: startDate;
-	return { start: clampedStart, end: clampedEnd };
+function normalizeDateWindow(startDate: string, endDate: string): { readonly start: string; readonly end: string } {
+	const normalizedStart =
+		startDate > endDate ? (isValidIsoCalendarDate(endDate) ? dateYearsBefore(endDate, 1) : endDate) : startDate;
+	return { start: normalizedStart, end: endDate };
 }
 
 export function FactorLabPage({
@@ -108,7 +99,7 @@ export function FactorLabPage({
 		return snapshot?.kind === "factor" ? (snapshot.factorResumeContext ?? null) : null;
 	}, [initialFactor, initialPreset, resumeFromRecent]);
 
-	const initialDates = useMemo(() => defaultDateRange(effectiveClockCutoff), [effectiveClockCutoff]);
+	const initialDates = useMemo(() => defaultDateRange(), []);
 	const [expression, setExpression] = useState<string>(() =>
 		initialFactor ? initialFactor : (initialResume?.expression ?? DEFAULT_EXPRESSION),
 	);
@@ -167,14 +158,8 @@ export function FactorLabPage({
 	const [combineError, setCombineError] = useState<string | null>(null);
 	const [scratchpad, setScratchpad] = useState<readonly ScratchpadEntry[]>(() => loadScratchpadHistory());
 
-	const effectiveWindow = useMemo(
-		() => clampDateWindow(startDate, endDate, effectiveClockCutoff),
-		[effectiveClockCutoff, endDate, startDate],
-	);
-	const universeMembersQuery = useUniverseMembers(
-		selectedUniverse?.universeId ?? "",
-		effectiveClockCutoff ?? effectiveWindow.end,
-	);
+	const effectiveWindow = useMemo(() => normalizeDateWindow(startDate, endDate), [endDate, startDate]);
+	const universeMembersQuery = useUniverseMembers(selectedUniverse?.universeId ?? "", effectiveWindow.end);
 	const universeMemberIds = useMemo(
 		() => (selectedUniverse && universeMembersQuery.data ? universeMembersQuery.data.map((m) => m.instrumentId) : []),
 		[selectedUniverse, universeMembersQuery.data],
@@ -202,17 +187,6 @@ export function FactorLabPage({
 		}
 	}, [resumedContext?.universeId, universesQuery.data]);
 
-	// Clamp BOTH endDate and startDate whenever QueryClock enters historical mode earlier than current window
-	useEffect(() => {
-		if (!effectiveClockCutoff) return;
-		if (endDate > effectiveClockCutoff) {
-			setEndDate(effectiveClockCutoff);
-		}
-		if (startDate > effectiveClockCutoff) {
-			setStartDate(dateYearsBefore(effectiveClockCutoff, 1));
-		}
-	}, [effectiveClockCutoff, endDate, startDate]);
-
 	const resolveUniverseConstraint = useCallback((): {
 		readonly blockedReason: string | null;
 		readonly instrumentIds: readonly number[] | null;
@@ -220,7 +194,7 @@ export function FactorLabPage({
 		if (!selectedUniverse) return { blockedReason: null, instrumentIds: null };
 		if (universeMembersQuery.isLoading) {
 			return {
-				blockedReason: `正在按 PIT 截止日 ${effectiveClockCutoff ?? effectiveWindow.end} 解析资产池「${selectedUniverse.name}」成员，请稍候重试。`,
+				blockedReason: `正在按分析截止日 ${effectiveWindow.end} 解析资产池「${selectedUniverse.name}」成员，请稍候重试。`,
 				instrumentIds: null,
 			};
 		}
@@ -232,13 +206,12 @@ export function FactorLabPage({
 		}
 		if (universeMemberIds.length === 0) {
 			return {
-				blockedReason: `资产池「${selectedUniverse.name}」在截止日 ${effectiveClockCutoff ?? effectiveWindow.end} 无有效成员（0 只），已 fail-closed 拦截全市场评估。`,
+				blockedReason: `资产池「${selectedUniverse.name}」在截止日 ${effectiveWindow.end} 无有效成员（0 只），已 fail-closed 拦截全市场评估。`,
 				instrumentIds: null,
 			};
 		}
 		return { blockedReason: null, instrumentIds: universeMemberIds };
 	}, [
-		effectiveClockCutoff,
 		effectiveWindow.end,
 		selectedUniverse,
 		universeMemberIds,
@@ -275,15 +248,15 @@ export function FactorLabPage({
 			const nextAsset = override?.assetClass ?? assetClass;
 			const nextHorizon = override?.holdingPeriod ?? holdingPeriod;
 			const nextRegimeDimension = override?.regimeDimension ?? regimeDimension;
-			const { start: clampedStart, end: clampedEnd } = clampDateWindow(startDate, endDate, effectiveClockCutoff);
+			const { start: windowStart, end: windowEnd } = normalizeDateWindow(startDate, endDate);
 
 			evaluateMutation.mutate(
 				{
 					input: {
 						expression: expr,
-						startDate: clampedStart,
-						endDate: clampedEnd,
-						asOfDate: effectiveClockCutoff,
+						startDate: windowStart,
+						endDate: windowEnd,
+						asOfDate: null,
 						assetClass: nextAsset,
 						holdingPeriod: nextHorizon,
 						regimeDimension: nextRegimeDimension,
@@ -315,7 +288,7 @@ export function FactorLabPage({
 							title: `因子评估：${res.expression.slice(0, 32)}`,
 							kind: "factor",
 							href: `/research/factors?tab=${bottomTab}&resume=1`,
-							dateRange: `${clampedStart} → ${clampedEnd}`,
+							dateRange: `${windowStart} → ${windowEnd}`,
 							pinnedDate: res.latestDate,
 							baselineLabel: "扣费净超额",
 							variantLabel: "纯多头超额",
@@ -325,8 +298,8 @@ export function FactorLabPage({
 							factorResumeContext: {
 								expression: res.expression,
 								assetClass: nextAsset,
-								startDate: clampedStart,
-								endDate: clampedEnd,
+								startDate: windowStart,
+								endDate: windowEnd,
 								holdingPeriod: nextHorizon,
 								universeId: selectedUniverse?.universeId ?? null,
 								universeName: selectedUniverse?.name ?? null,
@@ -353,7 +326,6 @@ export function FactorLabPage({
 		[
 			assetClass,
 			bottomTab,
-			effectiveClockCutoff,
 			endDate,
 			evaluateMutation,
 			expression,
@@ -423,14 +395,14 @@ export function FactorLabPage({
 			const controller = new AbortController();
 			corrAbortRef.current = controller;
 			setCorrelationError(null);
-			const { start: clampedStart, end: clampedEnd } = clampDateWindow(startDate, endDate, effectiveClockCutoff);
+			const { start: windowStart, end: windowEnd } = normalizeDateWindow(startDate, endDate);
 			correlationMutation.mutate(
 				{
 					input: {
 						factors,
-						startDate: clampedStart,
-						endDate: clampedEnd,
-						asOfDate: effectiveClockCutoff,
+						startDate: windowStart,
+						endDate: windowEnd,
+						asOfDate: null,
 						assetClass,
 						instrumentIds: universeCheck.instrumentIds,
 						mask,
@@ -452,16 +424,7 @@ export function FactorLabPage({
 				},
 			);
 		},
-		[
-			assetClass,
-			correlationMutation,
-			effectiveClockCutoff,
-			endDate,
-			mask,
-			preprocess,
-			resolveUniverseConstraint,
-			startDate,
-		],
+		[assetClass, correlationMutation, endDate, mask, preprocess, resolveUniverseConstraint, startDate],
 	);
 
 	const handleRunCombine = useCallback(
@@ -475,14 +438,14 @@ export function FactorLabPage({
 			const controller = new AbortController();
 			combineAbortRef.current = controller;
 			setCombineError(null);
-			const { start: clampedStart, end: clampedEnd } = clampDateWindow(startDate, endDate, effectiveClockCutoff);
+			const { start: windowStart, end: windowEnd } = normalizeDateWindow(startDate, endDate);
 			combineMutation.mutate(
 				{
 					input: {
 						factors,
-						startDate: clampedStart,
-						endDate: clampedEnd,
-						asOfDate: effectiveClockCutoff,
+						startDate: windowStart,
+						endDate: windowEnd,
+						asOfDate: null,
 						method,
 						assetClass,
 						holdingPeriod,
@@ -506,17 +469,7 @@ export function FactorLabPage({
 				},
 			);
 		},
-		[
-			assetClass,
-			combineMutation,
-			effectiveClockCutoff,
-			endDate,
-			holdingPeriod,
-			mask,
-			preprocess,
-			resolveUniverseConstraint,
-			startDate,
-		],
+		[assetClass, combineMutation, endDate, holdingPeriod, mask, preprocess, resolveUniverseConstraint, startDate],
 	);
 
 	const handleSendBlock2Draft = useCallback(
@@ -638,7 +591,7 @@ export function FactorLabPage({
 							type="button"
 							data-testid="factor-lab-resumed-rerun-btn"
 							onClick={() => runEvaluation()}
-							className="rounded-(--radius-sm) bg-(--brand-accent) px-2.5 py-1 text-xs font-medium text-(--brand-accent-fg) hover:bg-(--brand-accent-hover)"
+							className="rounded-(--radius-sm) bg-(--action-primary-bg) px-2.5 py-1 text-xs font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover)"
 						>
 							立即重算当前配方
 						</button>

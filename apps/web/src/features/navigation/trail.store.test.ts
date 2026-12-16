@@ -88,4 +88,29 @@ describe("useNavigationTrailStore (V15 global trail back-stack)", () => {
 		expect(listPane.scrollTop).toBe(360);
 		expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
 	});
+
+	it("restores focus and visibility via frame.selectionKey when focusSelector is omitted or stale", () => {
+		const main = document.createElement("main");
+		const rowEl = document.createElement("a");
+		rowEl.href = "/instruments/1000001";
+		rowEl.setAttribute("data-trail-selection-key", "1000001");
+		const focusSpy = vi.spyOn(rowEl, "focus");
+		const scrollSpy = vi.fn();
+		rowEl.scrollIntoView = scrollSpy;
+		main.appendChild(rowEl);
+		document.body.appendChild(main);
+
+		restoreTrailFrameDom(
+			{
+				route: "/markets/screener",
+				label: "选股器",
+				scrollTopByPane: {},
+				selectionKey: "1000001",
+			},
+			main,
+		);
+
+		expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
+		expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+	});
 });

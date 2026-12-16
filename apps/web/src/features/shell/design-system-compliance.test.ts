@@ -241,6 +241,29 @@ describe("Typography compliance", () => {
 		expect(tokensBase).toContain("--font-size-12: 0.75rem;");
 		expect(globalsCss).toContain("--text-xs: var(--font-size-12);");
 	});
+
+	it("enforces >=12px font floor across all SVG, Canvas, and utility typography in features & components (PF-3)", () => {
+		const allTsFiles = new Map([
+			...readAllFiles(join(SRC_ROOT, "features"), [".ts", ".tsx"], ["node_modules", ".test."]),
+			...readAllFiles(join(SRC_ROOT, "components"), [".ts", ".tsx"], ["node_modules", ".test."]),
+		]);
+		const sub12Patterns: readonly RegExp[] = [
+			/\btext-\[(?:[6-9]|1[01])px\]/g,
+			/\bfontSize\s*=\s*(?:\{\s*(?:[6-9]|1[01])\s*\}|"(?:[6-9]|1[01])(?:px)?")/g,
+			/\.font\s*=\s*[^;\n]*\b(?:[6-9]|1[01])px\b/g,
+		];
+		const violations: string[] = [];
+		for (const [filePath, content] of allTsFiles) {
+			const relPath = relativeSourcePath(filePath);
+			for (const pattern of sub12Patterns) {
+				const matches = content.match(pattern);
+				if (matches) {
+					violations.push(`${relPath}: ${matches.join(", ")}`);
+				}
+			}
+		}
+		expect(violations.join("\n"), `${violations.length} sub-12px typography violations found:\n`).toBe("");
+	});
 });
 
 /* ------------------------------------------------------------------ */

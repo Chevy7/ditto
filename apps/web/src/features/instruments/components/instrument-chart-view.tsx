@@ -19,7 +19,7 @@ import {
 import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-data";
 import { OrderBookDepthLadder, ShareConservationScale } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
-import { ContextSection } from "@/components/domain";
+import { ContextSection, PrivateResearchNotesPanel } from "@/components/domain";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { useQueryClockStore } from "@/features/shell";
@@ -1513,6 +1513,17 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 						</aside>
 					)}
 				</div>
+				{clockMode === "historical" && validInstrumentId && (
+					<div className="mt-3">
+						<PrivateResearchNotesPanel
+							snapshotAsOfDate={clockAsOfDate ?? effectiveEndDate}
+							subjectType="instrument"
+							subjectId={String(numericInstrumentId)}
+							isHistoricalMode
+							title="看图私人研究手记（绑定快照日）"
+						/>
+					</div>
+				)}
 			</ContextSection>
 		</div>
 	);

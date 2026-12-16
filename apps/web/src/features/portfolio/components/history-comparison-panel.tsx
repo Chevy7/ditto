@@ -391,19 +391,19 @@ function ComparisonRunChart({
 						strokeDasharray="6 3"
 					/>
 				))}
-			<text x={CHART_PADDING} y={18} fontSize={11} fill="var(--chart-series-neutral)">
+			<text x={CHART_PADDING} y={18} fontSize={12} fill="var(--chart-series-neutral)">
 				{dateLabels[0] ?? ""}
 			</text>
-			<text x={CHART_WIDTH - CHART_PADDING} y={18} fontSize={11} fill="var(--chart-series-neutral)" textAnchor="end">
+			<text x={CHART_WIDTH - CHART_PADDING} y={18} fontSize={12} fill="var(--chart-series-neutral)" textAnchor="end">
 				{dateLabels[1] ?? ""}
 			</text>
 			{kinds.map((kind, index) => (
-				<text key={kind} x={CHART_PADDING + index * 96} y={CHART_HEIGHT - 8} fontSize={11} fill={LEG_COLORS[kind]}>
+				<text key={kind} x={CHART_PADDING + index * 96} y={CHART_HEIGHT - 8} fontSize={12} fill={LEG_COLORS[kind]}>
 					■ {LEG_LABELS[kind]}
 				</text>
 			))}
 			{benchmarkRun !== null && (
-				<text x={CHART_PADDING + 96 * kinds.length} y={CHART_HEIGHT - 8} fontSize={11} fill={BENCHMARK_COLOR}>
+				<text x={CHART_PADDING + 96 * kinds.length} y={CHART_HEIGHT - 8} fontSize={12} fill={BENCHMARK_COLOR}>
 					■ {BENCHMARK_LABEL}
 				</text>
 			)}

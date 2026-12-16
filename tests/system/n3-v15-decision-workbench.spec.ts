@@ -326,6 +326,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			.locator("[data-event-editable='true']", { hasText: "N3B 调仓复查日（已修订）" })
 			.first();
 		await updatedCard.getByRole("button", { name: "删除" }).click();
+		await updatedCard.getByRole("button", { name: "确认删除" }).click();
 		await expect(eventList).not.toContainText("N3B 调仓复查日（已修订）");
 		await page.reload({ waitUntil: "networkidle" });
 		await expect(eventList).not.toContainText("N3B 调仓复查日（已修订）");

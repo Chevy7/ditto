@@ -33,10 +33,10 @@ export interface MacroMiniChartProps {
 }
 
 const VIEW_WIDTH = 520;
-const PAD_LEFT = 46;
-const PAD_RIGHT = 96;
-const PAD_TOP = 14;
-const PAD_BOTTOM = 24;
+const PAD_LEFT = 52;
+const PAD_RIGHT = 112;
+const PAD_TOP = 16;
+const PAD_BOTTOM = 26;
 
 function strokeDashArray(style: MiniChartLineStyle | undefined): string | undefined {
 	if (style === "dashed") return "5 3";
@@ -258,7 +258,7 @@ export function MacroMiniChart({
 					y={PAD_TOP + 8}
 					textAnchor="end"
 					fill="var(--chart-axis-text)"
-					fontSize={10}
+					fontSize={12}
 					className="font-data"
 				>
 					{computed.leftFormat ? computed.leftFormat(computed.leftDomain[1]) : computed.leftDomain[1].toFixed(2)}
@@ -268,7 +268,7 @@ export function MacroMiniChart({
 					y={PAD_TOP + plotH}
 					textAnchor="end"
 					fill="var(--chart-axis-text)"
-					fontSize={10}
+					fontSize={12}
 					className="font-data"
 				>
 					{computed.leftFormat ? computed.leftFormat(computed.leftDomain[0]) : computed.leftDomain[0].toFixed(2)}
@@ -292,7 +292,7 @@ export function MacroMiniChart({
 								y={Math.max(PAD_TOP + 10, item.lastY - 8)}
 								textAnchor={item.lastX > PAD_LEFT + plotW * 0.65 ? "end" : "start"}
 								fill={item.spec.color}
-								fontSize={10}
+								fontSize={12}
 								className="font-data"
 							>
 								单点 · {dates[item.lastIndex] ?? lastDate} · 暂无趋势
@@ -324,7 +324,7 @@ export function MacroMiniChart({
 							x={PAD_LEFT + plotW + 6}
 							y={labelY}
 							fill={item.spec.color}
-							fontSize={10}
+							fontSize={12}
 							className="font-data"
 						>
 							{item.spec.label} {formatted}
@@ -333,7 +333,7 @@ export function MacroMiniChart({
 				})}
 
 				{/* Date axis endpoints */}
-				<text x={PAD_LEFT} y={height - 6} fill="var(--chart-axis-text)" fontSize={10} className="font-data">
+				<text x={PAD_LEFT} y={height - 6} fill="var(--chart-axis-text)" fontSize={12} className="font-data">
 					{firstDate}
 				</text>
 				<text
@@ -341,7 +341,7 @@ export function MacroMiniChart({
 					y={height - 6}
 					textAnchor="end"
 					fill="var(--chart-axis-text)"
-					fontSize={10}
+					fontSize={12}
 					className="font-data"
 				>
 					{lastDate}

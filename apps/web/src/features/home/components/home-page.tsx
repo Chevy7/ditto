@@ -1,11 +1,14 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listStudyDrafts, researchWorkspaceKeys } from "@/api/research-workspace";
 import { formatPlanProgressShort } from "@/api/signal-plans";
 import { DittoTable, type DittoTableColumn, LiveMarketPulseBar } from "@/components/data";
 import { FlowBar } from "@/components/data/flow-bar";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { useLiveQuotes, useTodayLivePulse } from "@/hooks/use-live-quotes";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
@@ -80,6 +83,12 @@ export function HomePage({
 
 	const openInstrumentFullScreen = useCallback(
 		(instrumentId: number, observeDate?: string | null) => {
+			useNavigationTrailStore.getState().pushFrame({
+				route: "/",
+				label: "今日驾驶舱",
+				selectionKey: String(instrumentId),
+				focusSelector: `[data-trail-selection-key="today-instrument-${instrumentId}"]`,
+			});
 			void navigate({
 				to: "/instruments/$id",
 				params: { id: String(instrumentId) },
@@ -103,6 +112,11 @@ export function HomePage({
 		asOfDate: clockAsOfDate,
 	});
 	const signalPlansProgress = useSignalPlansProgress();
+	const studyDraftsQuery = useQuery({
+		queryKey: researchWorkspaceKeys.studyDrafts(),
+		queryFn: ({ signal }) => listStudyDrafts(undefined, signal),
+		retry: false,
+	});
 
 	const navigableTargets = useMemo<readonly TodayQuickChartTarget[]>(() => {
 		if (!summary) return [];
@@ -199,7 +213,7 @@ export function HomePage({
 			<div className="grid min-h-0 flex-1 grid-cols-1 min-[900px]:grid-cols-[minmax(0,1fr)_clamp(244px,23vw,308px)]">
 				{/* Narrow (<900px): Continue-research collapses into top single-row strip */}
 				<div className="order-1 min-[900px]:order-2">
-					<TodayContinueRail snapshot={recentResearch ?? null} />
+					<TodayContinueRail snapshot={recentResearch ?? null} studyDrafts={studyDraftsQuery.data?.drafts} />
 				</div>
 
 				{/* Today A Continuous Canvas (.day-sheet) */}
@@ -281,6 +295,15 @@ export function HomePage({
 									<Link
 										to="/markets"
 										search={{ view: "industry" }}
+										data-trail-selection-key="today-breadth-markets"
+										onClick={() =>
+											useNavigationTrailStore.getState().pushFrame({
+												route: "/",
+												label: "今日驾驶舱",
+												selectionKey: "today-breadth-markets",
+												focusSelector: '[data-trail-selection-key="today-breadth-markets"]',
+											})
+										}
 										className="pt-0.5 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
 									>
 										申万行业热力图 →
@@ -432,6 +455,15 @@ export function HomePage({
 																			tab: "chart",
 																			...(alert.trade_date ? { observeDate: alert.trade_date } : {}),
 																		}}
+																		data-trail-selection-key={`today-instrument-${alert.instrument_id}`}
+																		onClick={() =>
+																			useNavigationTrailStore.getState().pushFrame({
+																				route: "/",
+																				label: "今日驾驶舱",
+																				selectionKey: String(alert.instrument_id),
+																				focusSelector: `[data-trail-selection-key="today-instrument-${alert.instrument_id}"]`,
+																			})
+																		}
 																		className="font-medium text-(--color-foreground) hover:text-(--text-link)"
 																	>
 																		{alert.name}
@@ -531,6 +563,15 @@ export function HomePage({
 														<Link
 															to="/portfolio/signals"
 															data-testid={`today-plan-progress-${plan.plan_id}`}
+															data-trail-selection-key={`today-plan-${plan.plan_id}`}
+															onClick={() =>
+																useNavigationTrailStore.getState().pushFrame({
+																	route: "/",
+																	label: "今日驾驶舱",
+																	selectionKey: plan.plan_id,
+																	focusSelector: `[data-testid="today-plan-progress-${plan.plan_id}"]`,
+																})
+															}
 															className="inline-flex items-center gap-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-1 font-data text-xs text-(--text-primary) hover:border-(--brand-accent)"
 														>
 															<span>#{plan.instrument_id}</span>
@@ -559,6 +600,15 @@ export function HomePage({
 														<div className="min-w-0">
 															<Link
 																to="/portfolio/signals"
+																data-trail-selection-key={`today-signal-${sig.strategy_id}`}
+																onClick={() =>
+																	useNavigationTrailStore.getState().pushFrame({
+																		route: "/",
+																		label: "今日驾驶舱",
+																		selectionKey: sig.strategy_id,
+																		focusSelector: `[data-trail-selection-key="today-signal-${sig.strategy_id}"]`,
+																	})
+																}
 																className="font-medium text-(--color-foreground) hover:text-(--text-link)"
 															>
 																{sig.strategy_name}

@@ -172,6 +172,7 @@ export function BlindReplayWorkspace({
 	const retryMutation = useMutation({
 		mutationFn: (sessionId: string) => retryBlindReplaySession(sessionId),
 		onSuccess: (detail) => {
+			setLocalDrafts({});
 			setSession(detail);
 			setErrorMsg(null);
 		},
@@ -202,7 +203,7 @@ export function BlindReplayWorkspace({
 
 	const handleStepDelta = useCallback(
 		(delta: -1 | 1) => {
-			if (!session || session.step_view.is_locked || stepMutation.isPending) return;
+			if (!session || session.step_view.is_locked || stepMutation.isPending || lockMutation.isPending) return;
 			const nextStep = Math.max(0, Math.min(session.step_view.total_bars - 1, session.step_view.current_step + delta));
 			if (nextStep === session.step_view.current_step) return;
 			stepMutation.mutate({
@@ -211,7 +212,7 @@ export function BlindReplayWorkspace({
 				draft: currentDraft,
 			});
 		},
-		[currentDraft, session, stepMutation],
+		[currentDraft, lockMutation.isPending, session, stepMutation],
 	);
 
 	// Global `[` / `]` bar stepping inside full-canvas blind replay (ignore while typing in inputs)
@@ -335,7 +336,9 @@ export function BlindReplayWorkspace({
 									size="xs"
 									variant="outline"
 									data-testid="blind-replay-step-prev"
-									disabled={stepView.is_locked || stepView.current_step <= 0 || stepMutation.isPending}
+									disabled={
+										stepView.is_locked || stepView.current_step <= 0 || stepMutation.isPending || lockMutation.isPending
+									}
 									onClick={() => handleStepDelta(-1)}
 								>
 									[ 回退一根
@@ -346,7 +349,10 @@ export function BlindReplayWorkspace({
 									variant="outline"
 									data-testid="blind-replay-step-next"
 									disabled={
-										stepView.is_locked || stepView.current_step >= stepView.total_bars - 1 || stepMutation.isPending
+										stepView.is_locked ||
+										stepView.current_step >= stepView.total_bars - 1 ||
+										stepMutation.isPending ||
+										lockMutation.isPending
 									}
 									onClick={() => handleStepDelta(1)}
 								>
@@ -491,7 +497,7 @@ export function BlindReplayWorkspace({
 								type="button"
 								size="sm"
 								data-testid="blind-replay-lock-btn"
-								disabled={lockMutation.isPending}
+								disabled={lockMutation.isPending || stepMutation.isPending}
 								onClick={() =>
 									lockMutation.mutate({
 										sessionId: session.session_id,

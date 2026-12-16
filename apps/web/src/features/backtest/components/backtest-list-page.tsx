@@ -84,7 +84,7 @@ function RunSummary({ run }: { readonly run: BacktestRun }) {
 			)}
 			<a
 				href={`/research/backtests/${encodeURIComponent(run.runId)}`}
-				className="rounded-(--radius-sm) bg-(--brand-accent) px-3 py-2 text-center text-xs font-medium text-(--brand-accent-fg)"
+				className="rounded-(--radius-sm) bg-(--action-primary-bg) px-3 py-2 text-center text-xs font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover)"
 			>
 				打开回测结果
 			</a>

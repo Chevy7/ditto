@@ -1329,12 +1329,12 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		const canvas = document.createElement("canvas");
 		const ctx = canvas.getContext("2d");
 		if (!ctx) return;
-		ctx.font = "11px sans-serif";
+		ctx.font = "12px sans-serif";
 		// footer 行按画布宽换行：多 run 身份可达数百字符，单行绘制会被右缘裁掉
 		const wrapped = footerLines.flatMap((line) =>
 			wrapFooterLine((text) => ctx.measureText(text).width, line, shot.width - 12),
 		);
-		const footerHeight = 10 + wrapped.length * 14;
+		const footerHeight = 12 + wrapped.length * 16;
 		canvas.width = shot.width;
 		canvas.height = shot.height + footerHeight;
 		ctx.fillStyle = theme.background;
@@ -1342,9 +1342,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		ctx.drawImage(shot, 0, 0);
 		ctx.fillStyle = theme.axisText;
 		// 重设 canvas 尺寸会重置 2D 状态（字体/填充），换行测量后须重设
-		ctx.font = "11px sans-serif";
+		ctx.font = "12px sans-serif";
 		wrapped.forEach((line, index) => {
-			ctx.fillText(line, 6, shot.height + 12 + index * 14);
+			ctx.fillText(line, 6, shot.height + 14 + index * 16);
 		});
 		canvas.toBlob((blob) => {
 			if (blob) {

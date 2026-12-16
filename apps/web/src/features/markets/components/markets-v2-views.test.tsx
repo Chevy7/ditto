@@ -83,6 +83,19 @@ describe("Markets v2 three views", () => {
 			useQueryClockStore.getState().enterHistorical("2026-09-15", "POST_CLOSE");
 		});
 		expect(await screen.findByText("5.62%")).toBeInTheDocument();
+
+		// Spec A7: historical mode separates non-same-window stage strip ("独立示例") outside chart time axis
+		// and moves single-point copper-gold ratio into the raw reading zone
+		const stageStrip = screen.getByTestId("macro-historical-stage-strip");
+		expect(stageStrip).toHaveTextContent("独立示例");
+		expect(stageStrip.closest("svg")).toBeNull();
+
+		const copperGoldRaw = within(screen.getByTestId("macro-quadrant-liquidity")).getByTestId(
+			"macro-copper-gold-raw-reading",
+		);
+		expect(copperGoldRaw).toHaveTextContent("铜金比");
+		expect(copperGoldRaw).toHaveTextContent("原始读数");
+		expect(copperGoldRaw.closest("svg")).toBeNull();
 	});
 
 	it("handles macro error retry and empty data_available=false fallback cleanly", async () => {

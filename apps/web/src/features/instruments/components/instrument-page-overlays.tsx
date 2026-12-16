@@ -47,7 +47,7 @@ export function InstrumentPageOverlays({
 			</Button>
 		) : canOpenResearch ? (
 			<a
-				className="rounded-(--radius-sm) bg-(--brand-accent) px-3 py-2 text-xs font-medium text-(--brand-accent-fg) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--border-focus)"
+				className="rounded-(--radius-sm) bg-(--action-primary-bg) px-3 py-2 text-xs font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--border-focus)"
 				href={`/research/factors?${researchParams.toString()}`}
 			>
 				打开因子实验室

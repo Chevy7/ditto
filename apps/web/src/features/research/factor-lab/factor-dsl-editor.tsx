@@ -270,7 +270,6 @@ export function FactorDslEditor({
 							type="date"
 							aria-label="评估截止日"
 							value={endDate}
-							max={clockAsOfDate ?? undefined}
 							onChange={(e) => onEndDateChange(e.target.value)}
 							className="h-7 rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-1.5 font-data text-xs text-(--color-foreground)"
 						/>
@@ -280,7 +279,7 @@ export function FactorDslEditor({
 							data-testid="factor-clock-cutoff"
 							className="rounded-(--radius-xs) border border-(--brand-accent) px-1.5 py-0.5 font-data text-xs text-(--brand-accent)"
 						>
-							PIT 截断 {clockAsOfDate}
+							独立时段 · 快照日 {clockAsOfDate}
 						</span>
 					)}
 				</div>

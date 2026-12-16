@@ -123,9 +123,9 @@ export class PriceZones implements IPanePrimitive<Time> {
 							ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
 						}
 						if (rect.label) {
-							ctx.font = "10px sans-serif";
+							ctx.font = "12px sans-serif";
 							ctx.fillStyle = rect.labelColor ?? rect.borderColor ?? rect.fill;
-							ctx.fillText(rect.label, rect.x + 4, rect.y + 11);
+							ctx.fillText(rect.label, rect.x + 4, rect.y + 13);
 						}
 					}
 					ctx.restore();
