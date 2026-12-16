@@ -909,6 +909,7 @@ def test_system_data_health_use_readiness_transitions_partial_ready_and_blocked(
     assert by_use["market_watch"].latest_available_date == day
     assert by_use["market_watch"].recovery_action is None
     assert by_use["factor_research"].status == "not_initialized"
+    assert by_use["factor_research"].latest_available_date is None
     assert "equity_financial_ttm" in by_use["factor_research"].missing_datasets
     assert by_use["factor_research"].recovery_action is not None
 
@@ -967,6 +968,7 @@ def test_system_data_health_use_readiness_transitions_partial_ready_and_blocked(
     assert blocked.recommended_action == "refetch:equity_daily"
     blocked_by_use = {u.use_key: u for u in blocked.use_readiness}
     assert blocked_by_use["market_watch"].status == "blocked"
+    assert blocked_by_use["market_watch"].latest_available_date is None
     assert blocked_by_use["market_watch"].recovery_action == "refetch:equity_daily"
 
 
@@ -1200,3 +1202,384 @@ def test_wave_scheduler_splits_cross_year_frame_into_separate_yearly_partitions(
     p2026 = reader.read_partition("equity_financial_raw", "2026")
     assert p2025["f_ann_date"].to_list() == [date(2025, 12, 28)]
     assert p2026["f_ann_date"].to_list() == [date(2026, 1, 4)]
+    # Correctness #10: distinct per-year run_ids preserve both partition audit rows
+    runs = store.list_ingestion_runs(dataset_key="equity_financial_raw", limit=10)
+    assert len(runs) == 2
+    assert sum(r.rows_written for r in runs) == 2
+
+
+@pytest.mark.integration
+def test_fuyao_fallback_equity_daily_commits_as_degraded_not_quarantined(
+    tmp_path: Path,
+) -> None:
+    """Correctness #1: fuyao_fallback equity_daily keeps MISSING and stays queryable."""
+    from ditto_data.lake.cache import LakeHotCache
+    from ditto_data.lake.query_service import LakeQueryService
+    from ditto_data.quality.adj_quarantine import ADJ_STATUS_MISSING
+    from ditto_kernel.query_clock import QueryClock
+
+    store = StateControlStore(tmp_path / "state")
+    day = date(2026, 6, 5)
+    store.upsert_trading_calendar("SSE", [(day, True)])
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    query_svc = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+
+    fuyao_frame = pl.DataFrame(
+        {
+            "instrument_id": [1_000_001],
+            "trade_date": [day],
+            "ts_code": ["000001.SZ"],
+            "board": ["main"],
+            "open": [10.0],
+            "high": [10.3],
+            "low": [9.9],
+            "close": [10.2],
+            "pre_close": [10.0],
+            "volume": [100_000.0],
+            "amount": [1_020_000.0],
+            "adj_factor": [None],
+            "up_limit": [None],
+            "down_limit": [None],
+            "limit_rule": ["main_10pct"],
+            "is_suspended": [False],
+            "is_st": [False],
+            "is_limit_up": [False],
+            "is_limit_down": [False],
+            "is_one_word_limit": [False],
+            "adj_status": [ADJ_STATUS_MISSING],
+            "source": ["fuyao_fallback"],
+        }
+    )
+
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={
+            "equity_daily": lambda d: WaveTaskPayload(
+                frame=fuyao_frame,
+                partition_key=str(d.year),
+                source="fuyao_fallback",
+                degraded_reason="fuyao_emergency_fallback: outage",
+            )
+        },
+    )
+    outcome = scheduler.run_single_dataset("equity_daily", target_date=day)
+    assert outcome.status == "degraded"
+
+    wm = store.get_watermark("equity_daily")
+    assert wm is not None
+    assert wm.status == "degraded"
+    assert wm.source == "fuyao_fallback"
+
+    anomalies = store.list_dq_anomalies(dataset_key="equity_daily")
+    assert not any(a.rule_code == "ADJ_SUSPECT_JUMP" for a in anomalies)
+
+    visible = query_svc.query("equity_daily", clock=QueryClock.post_close(day))
+    assert visible.height == 1
+    assert visible["source"][0] == "fuyao_fallback"
+    assert visible["adj_status"][0] == ADJ_STATUS_MISSING
+
+
+@pytest.mark.integration
+def test_pre_open_wave4_etf_daily_empty_does_not_poison_watermark(
+    tmp_path: Path,
+) -> None:
+    """Correctness #2: 08:45 pre-open wave4 never marks etf_daily empty_suspect."""
+    from ditto_data.lake.schemas import empty_lake_frame
+    from ditto_data.state.control_store import LakeCommitRecord
+
+    store = StateControlStore(tmp_path / "state")
+    prev_day = date(2026, 6, 4)
+    day = date(2026, 6, 5)
+    store.upsert_trading_calendar("SSE", [(prev_day, True), (day, True)])
+    store.commit_lake_write(
+        LakeCommitRecord(
+            dataset_key="etf_daily",
+            partition_key="2026",
+            wave="wave1",
+            latest_business_date=prev_day,
+            row_count=500,
+            checksum_sha256="seed",
+            source="tushare",
+            status="ready",
+        )
+    )
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    called_dates: list[date] = []
+
+    def _empty_pre_open(d: date) -> WaveTaskPayload:
+        called_dates.append(d)
+        return WaveTaskPayload(
+            frame=empty_lake_frame("etf_daily"),
+            partition_key=str(d.year),
+        )
+
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={"etf_daily": _empty_pre_open},
+    ).with_empty_suspect_policy(max_attempts=3, backoff_seconds=0.0)
+
+    report = scheduler.run_wave("wave4", target_date=day, only_datasets=("etf_daily",))
+    assert called_dates == [prev_day]
+    assert report.failed_datasets == ()
+    assert report.skipped_datasets == ("etf_daily",)
+
+    wm = store.get_watermark("etf_daily")
+    assert wm is not None
+    assert wm.status == "ready"
+    assert wm.latest_business_date == prev_day
+    assert store.list_dq_anomalies(dataset_key="etf_daily") == []
+
+    fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
+    health = SystemDataHealthQueryService(
+        control_store=store, fallback_guard=fallback_guard
+    ).get_data_health()
+    assert health.overall_status != "critical"
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_suspended_null_ohlc_row_preserves_valuation_panel_return_and_prior_scan(
+    tmp_path: Path,
+) -> None:
+    """Correctness #3: suspended row preserves valuation, returns, and prior bar."""
+    from decimal import Decimal
+
+    from ditto_application.factor_engine.panel_builder import (
+        FactorPanelBuilder,
+        PanelBuildRequest,
+    )
+    from ditto_application.lake_market_lookup import load_close_prices_on
+    from ditto_data.lake.cache import LakeHotCache
+    from ditto_data.lake.query_service import LakeQueryService
+    from ditto_data.quality.adj_quarantine import ADJ_STATUS_MISSING, ADJ_STATUS_OK
+    from ditto_kernel.identity import InstrumentId
+    from ditto_kernel.query_clock import QueryClock
+
+    store = StateControlStore(tmp_path / "state")
+    d_prev, d_susp, d_resume = date(2026, 6, 4), date(2026, 6, 5), date(2026, 6, 8)
+    store.upsert_trading_calendar(
+        "SSE", [(d_prev, True), (d_susp, True), (d_resume, True)]
+    )
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    query_svc = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+
+    bars = pl.DataFrame(
+        {
+            "instrument_id": [1_000_001, 1_000_001, 1_000_001],
+            "trade_date": [d_prev, d_susp, d_resume],
+            "ts_code": ["000001.SZ", "000001.SZ", "000001.SZ"],
+            "board": ["main", "main", "main"],
+            "open": [14.8, None, 16.0],
+            "high": [15.2, None, 16.8],
+            "low": [14.7, None, 15.9],
+            "close": [15.0, None, 16.5],
+            "pre_close": [14.9, None, 15.0],
+            "volume": [100_000.0, 0.0, 120_000.0],
+            "amount": [1_500_000.0, 0.0, 1_980_000.0],
+            "adj_factor": [1.0, None, 1.0],
+            "up_limit": [16.39, None, 16.50],
+            "down_limit": [13.41, None, 13.50],
+            "limit_rule": ["main_10pct", "main_10pct", "main_10pct"],
+            "is_suspended": [False, True, False],
+            "is_st": [False, False, False],
+            "is_limit_up": [False, False, False],
+            "is_limit_down": [False, False, False],
+            "is_one_word_limit": [False, False, False],
+            "adj_status": [ADJ_STATUS_OK, ADJ_STATUS_MISSING, ADJ_STATUS_OK],
+            "source": ["tushare", "tushare", "tushare"],
+        }
+    )
+    writer.write_partition("equity_daily", bars, partition_key="2026")
+
+    # 1. Valuation carries forward d_prev close=15.0 on suspended day d_susp
+    prices = load_close_prices_on(query_svc, d_susp)
+    assert prices[InstrumentId(1_000_001)] == Decimal("15.0000")
+
+    # 2. FactorPanelBuilder computes exact resumption return (16.5/15.0 - 1 = 0.10)
+    panel = FactorPanelBuilder(lake_query=query_svc, control_store=store).build_panel(
+        PanelBuildRequest(
+            clock=QueryClock.post_close(d_resume),
+            start_date=d_prev,
+            end_date=d_resume,
+            instrument_ids=(1_000_001,),
+        )
+    )
+    resumed = panel.filter(pl.col("trade_date") == d_resume)
+    assert resumed["pct_change"][0] == pytest.approx(0.10)
+
+    # 3. Prior-bar scan for d_resume picks d_prev's traded bar, skipping null d_susp
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={},
+    )
+    incoming_resume = bars.filter(pl.col("trade_date") == d_resume)
+    prior = scheduler._load_prior_bar_frame("equity_daily", incoming_resume)
+    assert prior is not None
+    assert prior["trade_date"].to_list() == [d_prev]
+    assert prior["close"][0] == pytest.approx(15.0)
+
+
+@pytest.mark.integration
+def test_empty_lake_with_failed_equity_daily_remains_uninitialized(
+    tmp_path: Path,
+) -> None:
+    """Correctness #7: empty lake after failed equity_daily stays uninitialized."""
+    from ditto_data.state.control_store import IngestionRunInput
+
+    store = StateControlStore(tmp_path / "state")
+    day = date(2026, 6, 5)
+    store.upsert_trading_calendar("SSE", [(day, True)])
+    store.record_ingestion_run(
+        IngestionRunInput(
+            wave="wave1",
+            dataset_key="equity_daily",
+            target_date=day,
+            status="empty_suspect",
+            source="tushare",
+            rows_fetched=0,
+            rows_written=0,
+            error_message="EMPTY_SUSPECT: 0 rows",
+            update_watermark_status="empty_suspect",
+        )
+    )
+
+    fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
+    health = SystemDataHealthQueryService(
+        control_store=store, fallback_guard=fallback_guard
+    ).get_data_health()
+    assert health.service_alive is True
+    assert health.lake_initialized is False
+    assert health.overall_status == "critical"
+    assert health.latest_available_date is None
+    assert health.recommended_action == "bootstrap_lake"
+    assert all(u.status == "not_initialized" for u in health.use_readiness)
+    assert all(u.latest_available_date is None for u in health.use_readiness)
+
+
+@pytest.mark.integration
+def test_wave2_auth_and_rate_limit_errors_block_eod_signal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Correctness #6: expired token (40101) and rate limit (40203) block wave2."""
+    from typing import Any, Self, cast
+
+    from ditto_data.config import DataSourceSettings
+    from ditto_data.errors.network import (
+        SourceAuthenticationError,
+        SourceRateLimitError,
+    )
+    from ditto_data.services.lake_v2_runtime import build_lake_v2_wave_handlers
+    from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
+    from ditto_data.state.control_store import InstrumentMasterRow
+
+    store = StateControlStore(tmp_path / "state")
+    day = date(2026, 6, 5)
+    store.upsert_trading_calendar("SSE", [(day, True)])
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1_000_001,
+                ticker="000001",
+                ts_code="000001.SZ",
+                name="平安银行",
+                asset_class="stock",
+                board="main",
+                exchange="SZSE",
+                list_date=date(1991, 4, 3),
+                delist_date=None,
+            )
+        ]
+    )
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    signals: list[date] = []
+
+    class _ErrorTushareClient:
+        def __init__(self, **_kw: Any) -> None:
+            pass
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+        def query(
+            self, *, api_name: str, fields: str = "", **_params: Any
+        ) -> pl.DataFrame:
+            _ = fields
+            if api_name in {"income_vip", "balancesheet_vip", "cashflow_vip"}:
+                err = SourceAuthenticationError("token invalid", source="tushare")
+                err.details["code"] = 40101
+                raise err
+            if api_name == "top_inst":
+                rate_err = SourceRateLimitError("每分钟最多访问200次", source="tushare")
+                rate_err.details["code"] = 40203
+                raise rate_err
+            return pl.DataFrame()
+
+    class _NoopBond:
+        def fetch_curve(self, **_kw: Any) -> pl.DataFrame:
+            return pl.DataFrame()
+
+    monkeypatch.setattr(
+        "ditto_data.services.lake_v2_runtime.TushareClient", _ErrorTushareClient
+    )
+    raw_handlers = build_lake_v2_wave_handlers(
+        control_store=store,
+        cn_bond_provider=cast(CnBondYieldProvider, _NoopBond()),
+        source_settings=DataSourceSettings(tushare_token="expired-tok"),
+        lake_reader=reader,
+    )
+    wrapped_handlers = {
+        k: (
+            lambda d, _fn=fn: WaveTaskPayload(
+                frame=(b := _fn(d)).frame,
+                partition_key=b.partition_key,
+                source=b.source,
+                degraded_reason=b.degraded_reason,
+                optional_skip=b.optional_skip,
+            )
+        )
+        for k, fn in raw_handlers.items()
+    }
+
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers=wrapped_handlers,
+        on_eod_signal_ready=signals.append,
+    )
+    report = scheduler.run_wave(
+        "wave2",
+        target_date=day,
+        only_datasets=("equity_financial_raw", "smart_top_list_inst"),
+    )
+    assert set(report.failed_datasets) == {
+        "equity_financial_raw",
+        "smart_top_list_inst",
+    }
+    assert report.skipped_datasets == ()
+    assert report.triggered_downstream_signal is False
+    assert signals == []

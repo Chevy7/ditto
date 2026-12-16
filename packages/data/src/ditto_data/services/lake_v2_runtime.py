@@ -11,12 +11,14 @@ from typing import Final
 import polars as pl
 
 from ditto_data.config import DataSourceSettings
+from ditto_data.errors.network import DataSourceError
 from ditto_data.ingestion.guards import (
     FuyaoEmergencyFallbackGuard,
     validate_explicit_data_roots,
 )
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.etf_rules import classify_etf_rules
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame
@@ -80,28 +82,13 @@ __all__ = [
 ]
 
 AUXILIARY_PERMISSION_DATASETS: Final[frozenset[str]] = frozenset(
-    {
-        "equity_moneyflow",
-        "equity_cyq_perf",
-        "equity_earnings_events",
-        "smart_limit_list",
-        "smart_top_list_inst",
-        "smart_industry_flow",
-        "smart_pledge_margin",
-        "smart_share_float",
-        "smart_repurchase",
-        "smart_holder_number",
-        "smart_holder_trade",
-        "etf_dividend",
-        "index_weights",
-        "index_futures_basis",
-        "macro_fx_commodity",
-        "ref_dividend",
-        "ref_industry_member",
-    }
+    key
+    for key, spec in LAKE_DATASET_SPECS.items()
+    if spec.auxiliary_permission_degradable
 )
 
 _FINANCIAL_WAVE_LOOKBACK_DAYS: Final[int] = 14
+_ETF_DIVIDEND_LOOKBACK_DAYS: Final[int] = 14
 _EVENT_WAVE_LOOKBACK_DAYS: Final[int] = 7
 _INDEX_WEIGHTS_LOOKBACK_DAYS: Final[int] = 35
 _CN_MACRO_WAVE_LOOKBACK_DAYS: Final[int] = 95
@@ -167,52 +154,30 @@ def build_lake_v2_runtime(
     )
 
 
-def _fetch_fuyao_equity_batch(
+def _fetch_fuyao_batch(
     *,
-    control_store: StateControlStore,
-    ts_settings: DataSourceSettings,
+    dataset_key: str,
+    source_settings: DataSourceSettings,
     fallback_guard: FuyaoEmergencyFallbackGuard,
     target_date: date,
+    fetch_fn: Callable[[FuyaoSource], pl.DataFrame],
+    tag_fallback: bool = False,
 ) -> WaveFetchBatch:
     fb_state = fallback_guard.get_state()
+    if not fb_state.enabled:
+        raise DataSourceError(
+            f"Fuyao emergency fallback is standby (not enabled) for {dataset_key}",
+            source="fuyao_fallback",
+        )
     reason = f"fuyao_emergency_fallback: {fb_state.reason or 'operator_enabled'}"
     with FuyaoClient(
-        base_url=ts_settings.fuyao_base_url,
-        api_key=ts_settings.fuyao_api_key,
-        timeout=ts_settings.http_timeout,
+        base_url=source_settings.fuyao_base_url,
+        api_key=source_settings.fuyao_api_key,
+        timeout=source_settings.http_timeout,
     ) as fuyao_client:
-        fuyao_source = FuyaoSource(client=fuyao_client)
-        frame = fetch_equity_daily_fuyao(
-            fuyao_source=fuyao_source,
-            control_store=control_store,
-            target_date=target_date,
-        )
-    return WaveFetchBatch(
-        frame=fallback_guard.tag_fallback_frame(frame),
-        partition_key=str(target_date.year),
-        source="fuyao_fallback",
-        degraded_reason=reason,
-    )
-
-
-def _fetch_fuyao_index_batch(
-    *,
-    ts_settings: DataSourceSettings,
-    fallback_guard: FuyaoEmergencyFallbackGuard,
-    target_date: date,
-) -> WaveFetchBatch:
-    fb_state = fallback_guard.get_state()
-    reason = f"fuyao_emergency_fallback: {fb_state.reason or 'operator_enabled'}"
-    with FuyaoClient(
-        base_url=ts_settings.fuyao_base_url,
-        api_key=ts_settings.fuyao_api_key,
-        timeout=ts_settings.http_timeout,
-    ) as fuyao_client:
-        fuyao_source = FuyaoSource(client=fuyao_client)
-        frame = fetch_index_daily_fuyao(
-            fuyao_source=fuyao_source,
-            target_date=target_date,
-        )
+        frame = fetch_fn(FuyaoSource(client=fuyao_client))
+    if tag_fallback:
+        frame = fallback_guard.tag_fallback_frame(frame)
     return WaveFetchBatch(
         frame=frame,
         partition_key=str(target_date.year),
@@ -257,11 +222,17 @@ def _build_tushare_wave_handlers(
 
     def _equity_daily_batch(target_date: date) -> WaveFetchBatch:
         if fallback_guard is not None and fallback_guard.is_enabled():
-            return _fetch_fuyao_equity_batch(
-                control_store=control_store,
-                ts_settings=ts_settings,
+            return _fetch_fuyao_batch(
+                dataset_key="equity_daily",
+                source_settings=ts_settings,
                 fallback_guard=fallback_guard,
                 target_date=target_date,
+                fetch_fn=lambda src: fetch_equity_daily_fuyao(
+                    fuyao_source=src,
+                    control_store=control_store,
+                    target_date=target_date,
+                ),
+                tag_fallback=True,
             )
         return _run_batch(
             "equity_daily",
@@ -273,10 +244,15 @@ def _build_tushare_wave_handlers(
 
     def _index_daily_batch(target_date: date) -> WaveFetchBatch:
         if fallback_guard is not None and fallback_guard.is_enabled():
-            return _fetch_fuyao_index_batch(
-                ts_settings=ts_settings,
+            return _fetch_fuyao_batch(
+                dataset_key="index_daily",
+                source_settings=ts_settings,
                 fallback_guard=fallback_guard,
                 target_date=target_date,
+                fetch_fn=lambda src: fetch_index_daily_fuyao(
+                    fuyao_source=src,
+                    target_date=target_date,
+                ),
             )
         return _run_batch(
             "index_daily",
@@ -331,6 +307,7 @@ def _build_tushare_wave_handlers(
                 control_store=control_store,
                 start_date=d - timedelta(days=_FINANCIAL_WAVE_LOOKBACK_DAYS),
                 end_date=d,
+                lake_reader=lake_reader,
             ),
             partition_key=str(d.year),
         ),
@@ -367,7 +344,7 @@ def _build_tushare_wave_handlers(
             lambda c: fetch_etf_dividend_range(
                 client=c,
                 control_store=control_store,
-                start_date=d,
+                start_date=d - timedelta(days=_ETF_DIVIDEND_LOOKBACK_DAYS),
                 end_date=d,
             ),
             partition_key="all",
@@ -576,16 +553,27 @@ def build_lake_v2_wave_handlers(
                 )
             )
         elif source_settings.fuyao_api_key and fallback_guard is not None:
-            handlers["equity_daily"] = lambda d: _fetch_fuyao_equity_batch(
-                control_store=control_store,
-                ts_settings=source_settings,
+            handlers["equity_daily"] = lambda d: _fetch_fuyao_batch(
+                dataset_key="equity_daily",
+                source_settings=source_settings,
                 fallback_guard=fallback_guard,
                 target_date=d,
+                fetch_fn=lambda src: fetch_equity_daily_fuyao(
+                    fuyao_source=src,
+                    control_store=control_store,
+                    target_date=d,
+                ),
+                tag_fallback=True,
             )
-            handlers["index_daily"] = lambda d: _fetch_fuyao_index_batch(
-                ts_settings=source_settings,
+            handlers["index_daily"] = lambda d: _fetch_fuyao_batch(
+                dataset_key="index_daily",
+                source_settings=source_settings,
                 fallback_guard=fallback_guard,
                 target_date=d,
+                fetch_fn=lambda src: fetch_index_daily_fuyao(
+                    fuyao_source=src,
+                    target_date=d,
+                ),
             )
 
     return handlers

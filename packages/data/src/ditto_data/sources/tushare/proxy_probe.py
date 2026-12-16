@@ -24,6 +24,7 @@ from ditto_data.errors.network import (
     DataSourceError,
     SourceAuthenticationError,
     SourceFetchError,
+    SourceRateLimitError,
 )
 
 __all__ = [
@@ -42,19 +43,24 @@ type ProxyProbeStatus = Literal["available", "empty", "forbidden", "error"]
 
 CFFEX_INDEX_FUTURES_PREFIXES: tuple[str, ...] = ("IF", "IC", "IM", "IH")
 _CFFEX_CONTRACT_PATTERN = re.compile(r"^(IF|IC|IM|IH)(\d{4})?\.CFX$")
+_HTTP_FORBIDDEN = 403
+_TUSHARE_NO_PERMISSION_CODE = 2002
+_HTTP_403_PATTERN = re.compile(
+    r"\bhttp\s*403\b|\b403\s+forbidden\b|\bstatus[=:\s]+403\b",
+    re.IGNORECASE,
+)
 _PERMISSION_DENIED_MARKERS = (
-    "403",
     "forbidden",
-    "权限",
     "没有接口访问权限",
-    "unauthorized",
-    "permission",
-    "积分",
+    "没有权限",
+    "权限不足",
+    "积分不足",
+    "permission denied",
     "source_permission_denied",
     "source_unsupported",
-    "40203",
+    "不支持该接口",
 )
-_FORBIDDEN_MARKERS = (*_PERMISSION_DENIED_MARKERS, "token")
+_FORBIDDEN_MARKERS = (*_PERMISSION_DENIED_MARKERS, "403", "unauthorized", "token")
 
 
 class ProxyProbeClientProtocol(Protocol):
@@ -228,24 +234,39 @@ DEFAULT_PROXY_PROBE_SPECS: tuple[ProxyEndpointProbeSpec, ...] = (
 
 
 def is_permission_denied_error(exc: Exception) -> bool:
-    """Return True for Tushare 401/403, points-limit, or unsupported-API errors."""
+    """
+    Return True only for per-endpoint 403/points/unsupported-API denials.
+
+    Rate limits (including Tushare ``code=40203`` frequency caps) and global
+    authentication failures (HTTP 401, ``code=40101``, expired/invalid tokens)
+    return ``False`` so they fail closed instead of degrading to ``optional_skip``.
+    """
+    if isinstance(exc, SourceRateLimitError):
+        return False
     if isinstance(exc, SourceAuthenticationError):
-        return True
+        status_code = exc.details.get("status_code") or exc.details.get("http_status")
+        return (
+            status_code == _HTTP_FORBIDDEN
+            or exc.details.get("code") == _TUSHARE_NO_PERMISSION_CODE
+        )
     if isinstance(exc, DataSourceError):
         status_code = exc.details.get("status_code") or exc.details.get("http_status")
-        if status_code in (401, 403):
-            return True
         failure_code = str(exc.details.get("failure_code") or "").upper()
-        if failure_code in ("SOURCE_PERMISSION_DENIED", "SOURCE_UNSUPPORTED"):
+        if (
+            status_code == _HTTP_FORBIDDEN
+            or failure_code in ("SOURCE_PERMISSION_DENIED", "SOURCE_UNSUPPORTED")
+            or exc.details.get("code") == _TUSHARE_NO_PERMISSION_CODE
+        ):
             return True
-        if exc.details.get("code") in (2002, 40101, 40203):
-            return True
-    text = str(exc).casefold()
-    return any(marker in text for marker in _PERMISSION_DENIED_MARKERS)
+    text = str(exc)
+    folded = text.casefold()
+    return bool(_HTTP_403_PATTERN.search(text)) or any(
+        marker in folded for marker in _PERMISSION_DENIED_MARKERS
+    )
 
 
 def _is_forbidden_error(exc: Exception) -> bool:
-    if is_permission_denied_error(exc):
+    if isinstance(exc, SourceAuthenticationError) or is_permission_denied_error(exc):
         return True
     text = str(exc).casefold()
     return any(marker in text for marker in _FORBIDDEN_MARKERS)

@@ -156,6 +156,26 @@ class DataLakeWaveScheduler:
                 return run.rows_fetched
         return None
 
+    def _resolve_fetch_date(
+        self,
+        dataset_key: str,
+        *,
+        target_date: date,
+        effective_wave: str,
+    ) -> tuple[date, bool]:
+        """Resolve fetch date and whether pre-open wave skips EMPTY_SUSPECT."""
+        spec = LAKE_DATASET_SPECS[dataset_key]
+        is_pre_open_post_close_refresh = (
+            effective_wave == "wave4" and spec.wave != "wave4"
+        )
+        if is_pre_open_post_close_refresh and spec.high_cardinality_daily:
+            try:
+                prev_day = self._store.prev_trading_day(target_date)
+            except LookupError:
+                return target_date, True
+            return prev_day, True
+        return target_date, is_pre_open_post_close_refresh
+
     def _invoke_handler_guarded(
         self,
         dataset_key: str,
@@ -165,8 +185,23 @@ class DataLakeWaveScheduler:
         effective_wave: str,
     ) -> WaveTaskPayload:
         spec = LAKE_DATASET_SPECS[dataset_key]
-        first = handler(target_date)
-        if not spec.high_cardinality_daily or first.optional_skip:
+        fetch_date, is_pre_open_refresh = self._resolve_fetch_date(
+            dataset_key, target_date=target_date, effective_wave=effective_wave
+        )
+        first = handler(fetch_date)
+        if is_pre_open_refresh and first.frame.is_empty():
+            return WaveTaskPayload(
+                frame=first.frame,
+                partition_key=first.partition_key,
+                source=first.source,
+                degraded_reason=None,
+                optional_skip=True,
+            )
+        if (
+            not spec.high_cardinality_daily
+            or first.optional_skip
+            or is_pre_open_refresh
+        ):
             return first
 
         last_payload: list[WaveTaskPayload] = [first]
@@ -177,7 +212,7 @@ class DataLakeWaveScheduler:
             if not used_first:
                 used_first = True
                 return first.frame
-            batch = handler(target_date)
+            batch = handler(fetch_date)
             if batch.optional_skip:
                 raise _OptionalSkipSignal(batch)
             last_payload[0] = batch
@@ -212,7 +247,14 @@ class DataLakeWaveScheduler:
         effective_wave: str,
         elapsed_ms: float,
     ) -> WaveTaskOutcome:
-        reason = payload.degraded_reason or "optional_skip"
+        is_pre_open_noop = (
+            effective_wave == "wave4"
+            and LAKE_DATASET_SPECS[dataset_key].wave != "wave4"
+            and payload.degraded_reason is None
+        )
+        reason = payload.degraded_reason or (
+            "pre_open_refresh_noop" if is_pre_open_noop else "optional_skip"
+        )
         self._store.record_ingestion_run(
             IngestionRunInput(
                 wave=effective_wave,
@@ -224,8 +266,8 @@ class DataLakeWaveScheduler:
                 rows_written=0,
                 duration_ms=elapsed_ms,
                 error_message=reason,
-                update_watermark_status="optional_skip",
-                optional_skip=True,
+                update_watermark_status=None if is_pre_open_noop else "optional_skip",
+                optional_skip=not is_pre_open_noop,
             )
         )
         if payload.degraded_reason:
@@ -256,28 +298,7 @@ class DataLakeWaveScheduler:
         partition_key: str,
         options: LakeWriteOptions,
     ) -> LakeWriteReceipt:
-        spec = LAKE_DATASET_SPECS[dataset_key]
-        if spec.partitioned_by_year and not frame.is_empty():
-            year_expr = (
-                pl.coalesce(["f_ann_date", "ann_date"]).dt.year()
-                if spec.date_column == "f_ann_date" and "ann_date" in frame.columns
-                else pl.col(spec.date_column).dt.year()
-            )
-            years = {
-                str(int(y))
-                for y in frame.select(year_expr.alias("_y"))
-                .get_column("_y")
-                .drop_nulls()
-                .unique()
-                .to_list()
-            }
-            if years and (partition_key == "auto" or years != {partition_key}):
-                receipts = self._writer.write_yearly_frame(
-                    dataset_key, frame, options=options
-                )
-                if receipts:
-                    return receipts[-1]
-        return self._writer.write_partition(
+        return self._writer.write_dataset_frame(
             dataset_key,
             frame,
             partition_key=partition_key,
@@ -331,6 +352,19 @@ class DataLakeWaveScheduler:
         filtered = part_df.filter(pl.col("trade_date") < cutoff_date)
         if target_ids is not None and "instrument_id" in filtered.columns:
             filtered = filtered.filter(pl.col("instrument_id").is_in(list(target_ids)))
+        if "close" in filtered.columns:
+            filtered = filtered.filter(
+                pl.col("close").is_not_null() & (pl.col("close") > 0.0)
+            )
+        adj_col = (
+            "adj_factor"
+            if "adj_factor" in filtered.columns
+            else ("fund_adj" if "fund_adj" in filtered.columns else None)
+        )
+        if adj_col is not None:
+            filtered = filtered.filter(
+                pl.col(adj_col).is_not_null() & (pl.col(adj_col) > 0.0)
+            )
         if filtered.is_empty():
             return None
         return (

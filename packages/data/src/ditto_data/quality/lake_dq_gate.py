@@ -198,9 +198,18 @@ class LakeDQGateService:
                 )
             raise LakeDQGateError(dataset_key, str(exc)) from exc
 
-        # L2: Row-level quarantine for unexplained adj_factor / fund_adj jumps
+        # L2: Row-level quarantine for unexplained adj_factor / fund_adj jumps.
+        # Emergency fallback raw OHLCV bars (``fuyao_fallback``) intentionally
+        # carry ``adj_factor=None`` / ``adj_status="MISSING"`` as L3 degraded
+        # market bars and must NOT be hidden as ``SUSPECT_JUMP``.
         quarantined: tuple[AdjJumpAnomaly, ...] = ()
-        if dataset_key in {"equity_daily", "etf_daily"}:
+        is_fuyao_equity = (
+            dataset_key == "equity_daily"
+            and not aligned.is_empty()
+            and "source" in aligned.columns
+            and bool((aligned["source"] == "fuyao_fallback").all())
+        )
+        if dataset_key in {"equity_daily", "etf_daily"} and not is_fuyao_equity:
             adj_col = "adj_factor" if dataset_key == "equity_daily" else "fund_adj"
             q_result = quarantine_adj_factor_jumps(
                 aligned,

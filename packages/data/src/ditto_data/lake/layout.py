@@ -62,6 +62,7 @@ class LakeDatasetSpec:
     visibility_rule: VisibilityRule
     high_cardinality_daily: bool = False
     quarantine_column: str | None = None
+    auxiliary_permission_degradable: bool = False
 
     def partition_path(self, lake_root: Path, partition_key: str = "all") -> Path:
         """Resolve absolute physical Parquet path for ``partition_key``."""
@@ -121,6 +122,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         wave="wave2",
         visibility_rule="post_close_trade_date",
         high_cardinality_daily=True,
+        auxiliary_permission_degradable=True,
     ),
     LakeDatasetSpec(
         dataset_key="equity_cyq_perf",
@@ -133,6 +135,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         wave="wave2",
         visibility_rule="post_close_trade_date",
         high_cardinality_daily=True,
+        auxiliary_permission_degradable=True,
     ),
     LakeDatasetSpec(
         dataset_key="equity_financial_raw",
@@ -171,6 +174,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("instrument_id", "event_type", "end_date", "ann_date"),
         wave="wave2",
         visibility_rule="event_ann_date",
+        auxiliary_permission_degradable=True,
     ),
     # --- Smart Money & Corporate Events (8 physical paths, 4 families) ---
     LakeDatasetSpec(
@@ -183,6 +187,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("instrument_id", "trade_date", "limit_type"),
         wave="wave2",
         visibility_rule="post_close_trade_date",
+        auxiliary_permission_degradable=True,
     ),
     LakeDatasetSpec(
         dataset_key="smart_top_list_inst",
@@ -200,6 +205,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         ),
         wave="wave2",
         visibility_rule="post_close_trade_date",
+        auxiliary_permission_degradable=True,
     ),
     LakeDatasetSpec(
         dataset_key="smart_industry_flow",
@@ -211,6 +217,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("ts_code", "trade_date"),
         wave="wave2",
         visibility_rule="post_close_trade_date",
+        auxiliary_permission_degradable=True,
     ),
     LakeDatasetSpec(
         dataset_key="smart_pledge_margin",
@@ -222,6 +229,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("instrument_id", "trade_date", "record_type"),
         wave="wave4",
         visibility_rule="pledge_margin_composite",
+        auxiliary_permission_degradable=True,
     ),
     LakeDatasetSpec(
         dataset_key="smart_share_float",
@@ -233,6 +241,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("instrument_id", "ann_date", "float_date", "holder_name"),
         wave="wave2",
         visibility_rule="event_ann_date",
+        auxiliary_permission_degradable=True,
     ),
     LakeDatasetSpec(
         dataset_key="smart_repurchase",
@@ -244,6 +253,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("instrument_id", "ann_date", "proc"),
         wave="wave2",
         visibility_rule="event_ann_date",
+        auxiliary_permission_degradable=True,
     ),
     LakeDatasetSpec(
         dataset_key="smart_holder_number",
@@ -255,6 +265,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("instrument_id", "end_date", "ann_date"),
         wave="weekly",
         visibility_rule="event_ann_date",
+        auxiliary_permission_degradable=True,
     ),
     LakeDatasetSpec(
         dataset_key="smart_holder_trade",
@@ -266,6 +277,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("instrument_id", "ann_date", "holder_name", "in_de"),
         wave="wave2",
         visibility_rule="event_ann_date",
+        auxiliary_permission_degradable=True,
     ),
     # --- ETF (2 physical paths, 1 family) ---
     LakeDatasetSpec(
@@ -291,6 +303,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("instrument_id", "ann_date", "ex_date"),
         wave="wave2",
         visibility_rule="event_ann_date",
+        auxiliary_permission_degradable=True,
     ),
     # --- Index & Futures Basis (4 physical paths, 3 families) ---
     LakeDatasetSpec(
@@ -314,6 +327,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("index_code", "instrument_id", "obs_date"),
         wave="monthly",
         visibility_rule="index_weights_next_pre_open",
+        auxiliary_permission_degradable=True,
     ),
     LakeDatasetSpec(
         dataset_key="index_valuation",
@@ -336,6 +350,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("product", "trade_date"),
         wave="wave1",
         visibility_rule="post_close_trade_date",
+        auxiliary_permission_degradable=True,
     ),
     # --- Macro (3 physical paths, 3 families) ---
     LakeDatasetSpec(
@@ -370,6 +385,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("symbol", "trade_date"),
         wave="wave4",
         visibility_rule="next_pre_open_trade_date",
+        auxiliary_permission_degradable=True,
     ),
     # --- Reference (2 physical paths, 1 family) ---
     LakeDatasetSpec(
@@ -382,6 +398,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("instrument_id", "ann_date", "ex_date"),
         wave="wave2",
         visibility_rule="event_ann_date",
+        auxiliary_permission_degradable=True,
     ),
     LakeDatasetSpec(
         dataset_key="ref_industry_member",
@@ -393,6 +410,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("instrument_id", "industry_code", "effective_from"),
         wave="monthly",
         visibility_rule="industry_half_open",
+        auxiliary_permission_degradable=True,
     ),
 )
 

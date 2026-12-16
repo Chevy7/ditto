@@ -17,6 +17,10 @@ from typing import Final
 import polars as pl
 
 from ditto_data.config import DataSourceSettings
+from ditto_data.errors.network import (
+    SourceAuthenticationError,
+    SourceRateLimitError,
+)
 from ditto_data.ingestion.guards import (
     DEFAULT_PROVIDER_PAGE_CAPS,
     fetch_with_bisection_guard,
@@ -158,6 +162,8 @@ def _safe_query(
 ) -> pl.DataFrame:
     try:
         return client.query(api_name=api_name, fields=fields, **params)
+    except (SourceAuthenticationError, SourceRateLimitError):
+        raise
     except Exception as exc:
         if propagate_permission and is_permission_denied_error(exc):
             raise
@@ -172,20 +178,19 @@ def _query_range_with_bisection(
     start_date: date,
     end_date: date,
     extra_params: dict[str, str] | None = None,
-    propagate_permission: bool = False,
+    propagate_permission: bool = True,
 ) -> pl.DataFrame:
-    """Fetch a date-range Tushare endpoint guarded against silent page truncation."""
+    """Fetch a date-range Tushare endpoint fail-closed with page-cap bisection."""
+    _ = propagate_permission
     cap = DEFAULT_PROVIDER_PAGE_CAPS.get(
         api_name, DEFAULT_PROVIDER_PAGE_CAPS["default"]
     )
     extra = extra_params or {}
 
     def _fetch_window(win_start: date, win_end: date) -> pl.DataFrame:
-        return _safe_query(
-            client,
-            api_name,
-            fields,
-            propagate_permission=propagate_permission,
+        return client.query(
+            api_name=api_name,
+            fields=fields,
             start_date=win_start.strftime("%Y%m%d"),
             end_date=win_end.strftime("%Y%m%d"),
             **extra,
@@ -207,21 +212,45 @@ def _collect_daily_parts(
     *,
     date_param: str = "trade_date",
     propagate_permission: bool = False,
+    fail_closed: bool = False,
 ) -> pl.DataFrame:
     parts: list[pl.DataFrame] = []
     for td in trade_dates:
-        raw = _safe_query(
-            client,
-            api_name,
-            fields,
-            propagate_permission=propagate_permission,
-            **{date_param: td.strftime("%Y%m%d")},
-        )
+        if fail_closed:
+            raw = client.query(
+                api_name=api_name,
+                fields=fields,
+                **{date_param: td.strftime("%Y%m%d")},
+            )
+        else:
+            raw = _safe_query(
+                client,
+                api_name,
+                fields,
+                propagate_permission=propagate_permission,
+                **{date_param: td.strftime("%Y%m%d")},
+            )
         if not raw.is_empty():
             parts.append(raw)
     if not parts:
         return pl.DataFrame()
     return pl.concat(parts, how="diagonal_relaxed")
+
+
+def _price_limit_rule_expr(is_st_expr: pl.Expr) -> pl.Expr:
+    return (
+        pl.when(is_st_expr)
+        .then(pl.lit("st_5pct"))
+        .when(pl.col("ts_code").str.ends_with(".BJ"))
+        .then(pl.lit("bse_30pct"))
+        .when(
+            pl.col("ts_code").str.starts_with("688")
+            | pl.col("ts_code").str.starts_with("300")
+            | pl.col("ts_code").str.starts_with("301")
+        )
+        .then(pl.lit("star_chinext_20pct"))
+        .otherwise(pl.lit("main_10pct"))
+    )
 
 
 def _left_join_ts_date(
@@ -542,18 +571,7 @@ def _normalize_equity_daily(joined: pl.DataFrame) -> pl.DataFrame:
         _opt_float(joined, "adj_factor").alias("adj_factor"),
         up_col.alias("up_limit"),
         down_col.alias("down_limit"),
-        pl.when(is_st_expr)
-        .then(pl.lit("st_5pct"))
-        .when(pl.col("ts_code").str.ends_with(".BJ"))
-        .then(pl.lit("bse_30pct"))
-        .when(
-            pl.col("ts_code").str.starts_with("688")
-            | pl.col("ts_code").str.starts_with("300")
-            | pl.col("ts_code").str.starts_with("301")
-        )
-        .then(pl.lit("star_chinext_20pct"))
-        .otherwise(pl.lit("main_10pct"))
-        .alias("limit_rule"),
+        _price_limit_rule_expr(is_st_expr).alias("limit_rule"),
         ((vol_shares.fill_null(0.0) <= 0.0) | susp_announced).alias("is_suspended"),
         is_st_expr.alias("is_st"),
         is_lim_up.alias("is_limit_up"),

@@ -51,7 +51,6 @@ class BusinessUseSpec:
     ]
     label: str
     required_datasets: tuple[str, ...]
-    optional_datasets: tuple[str, ...] = ()
 
 
 BUSINESS_USE_REQUIREMENTS: Final[tuple[BusinessUseSpec, ...]] = (
@@ -64,7 +63,6 @@ BUSINESS_USE_REQUIREMENTS: Final[tuple[BusinessUseSpec, ...]] = (
             "index_daily",
             "macro_cn_macro",
         ),
-        optional_datasets=("smart_limit_list", "smart_industry_flow"),
     ),
     BusinessUseSpec(
         use_key="selection",
@@ -74,11 +72,6 @@ BUSINESS_USE_REQUIREMENTS: Final[tuple[BusinessUseSpec, ...]] = (
             "equity_daily_basic",
             "equity_financial_ttm",
             "etf_daily",
-        ),
-        optional_datasets=(
-            "equity_moneyflow",
-            "equity_cyq_perf",
-            "smart_holder_number",
         ),
     ),
     BusinessUseSpec(
@@ -91,11 +84,6 @@ BUSINESS_USE_REQUIREMENTS: Final[tuple[BusinessUseSpec, ...]] = (
             "equity_financial_ttm",
             "index_daily",
         ),
-        optional_datasets=(
-            "ref_industry_member",
-            "equity_moneyflow",
-            "index_weights",
-        ),
     ),
     BusinessUseSpec(
         use_key="next_day_signals",
@@ -107,11 +95,6 @@ BUSINESS_USE_REQUIREMENTS: Final[tuple[BusinessUseSpec, ...]] = (
             "index_daily",
             "equity_financial_ttm",
         ),
-        optional_datasets=(
-            "smart_limit_list",
-            "equity_earnings_events",
-            "smart_holder_trade",
-        ),
     ),
     BusinessUseSpec(
         use_key="review",
@@ -122,11 +105,6 @@ BUSINESS_USE_REQUIREMENTS: Final[tuple[BusinessUseSpec, ...]] = (
             "index_daily",
             "index_valuation",
             "macro_cn_macro",
-        ),
-        optional_datasets=(
-            "index_futures_basis",
-            "macro_us_fred",
-            "macro_fx_commodity",
         ),
     ),
 )
@@ -248,39 +226,63 @@ class SystemDataHealthView:
     use_readiness: tuple[UseReadinessEntry, ...] = ()
 
 
+def _is_populated_watermark(wm: DatasetWatermarkRow | None) -> bool:
+    return wm is not None and wm.latest_business_date is not None and wm.row_count > 0
+
+
 def _evaluate_one_use(
     spec: BusinessUseSpec,
     watermarks_by_key: dict[str, DatasetWatermarkRow],
     *,
     calendar_seeded: bool,
     fallback_enabled: bool,
+    any_populated_required: bool,
 ) -> UseReadinessEntry:
     failed_req: list[str] = []
     missing_req: list[str] = []
     degraded_req: list[str] = []
-    available_dates: list[date] = []
+    usable_dates: list[date] = []
 
     for ds in spec.required_datasets:
         wm = watermarks_by_key.get(ds)
-        if wm is not None and wm.latest_business_date is not None:
-            available_dates.append(wm.latest_business_date)
-        if wm is not None and wm.status in {"failed", "empty_suspect"}:
-            failed_req.append(ds)
-        elif wm is None or wm.status == "pending" or wm.latest_business_date is None:
+        if wm is None or not _is_populated_watermark(wm):
             missing_req.append(ds)
-        elif wm.status == "degraded":
+            continue
+        if wm.status in {"failed", "empty_suspect"}:
+            failed_req.append(ds)
+            continue
+        if wm.latest_business_date is not None and wm.status in {
+            "ready",
+            "degraded",
+            "optional_skip",
+        }:
+            usable_dates.append(wm.latest_business_date)
+        if wm.status == "degraded":
             degraded_req.append(ds)
 
-    latest_date = min(available_dates) if available_dates else None
-    if failed_req:
-        status: UseReadinessStatus = "blocked"
-        action: str | None = f"refetch:{failed_req[0]}"
-    elif not calendar_seeded or missing_req:
-        status = "not_initialized"
-        if not calendar_seeded or len(missing_req) == len(spec.required_datasets):
-            action = "bootstrap_lake"
+    latest_date = (
+        min(usable_dates)
+        if (
+            calendar_seeded
+            and not missing_req
+            and not failed_req
+            and len(usable_dates) == len(spec.required_datasets)
+        )
+        else None
+    )
+    if not calendar_seeded or missing_req:
+        status: UseReadinessStatus = "not_initialized"
+        if (
+            not calendar_seeded
+            or not any_populated_required
+            or len(missing_req) == len(spec.required_datasets)
+        ):
+            action: str | None = "bootstrap_lake"
         else:
             action = f"trigger_wave:{LAKE_DATASET_SPECS[missing_req[0]].wave}"
+    elif failed_req:
+        status = "blocked"
+        action = f"refetch:{failed_req[0]}"
     elif degraded_req or fallback_enabled:
         status = "degraded"
         action = (
@@ -308,9 +310,12 @@ def _pick_recommended_action(
     use_readiness: tuple[UseReadinessEntry, ...],
     *,
     calendar_seeded: bool,
+    any_populated_required: bool,
     fallback_enabled: bool,
     failed_datasets: list[str],
 ) -> str | None:
+    if not calendar_seeded or not any_populated_required:
+        return "bootstrap_lake"
     blocked_action = next(
         (u.recovery_action for u in use_readiness if u.status == "blocked"), None
     )
@@ -319,11 +324,6 @@ def _pick_recommended_action(
     if failed_datasets:
         return f"refetch:{failed_datasets[0]}"
     uninit = [entry for entry in use_readiness if entry.status == "not_initialized"]
-    if not calendar_seeded or (
-        len(uninit) == len(use_readiness)
-        and all(entry.recovery_action == "bootstrap_lake" for entry in uninit)
-    ):
-        return "bootstrap_lake"
     if uninit:
         return uninit[0].recovery_action
     if fallback_enabled:
@@ -518,17 +518,24 @@ class SystemDataHealthQueryService:
             has_degraded = True
             affected_uses.add("trading_calendar_unseeded")
 
+        all_required = {
+            ds for spec in BUSINESS_USE_REQUIREMENTS for ds in spec.required_datasets
+        }
+        any_populated_required = any(
+            _is_populated_watermark(watermarks_by_key.get(ds)) for ds in all_required
+        )
         use_readiness = tuple(
             _evaluate_one_use(
                 spec,
                 watermarks_by_key,
                 calendar_seeded=calendar_seeded,
                 fallback_enabled=fb_state.enabled,
+                any_populated_required=any_populated_required,
             )
             for spec in BUSINESS_USE_REQUIREMENTS
         )
         lake_initialized = calendar_seeded and all(
-            entry.status != "not_initialized" for entry in use_readiness
+            _is_populated_watermark(watermarks_by_key.get(ds)) for ds in all_required
         )
         if not lake_initialized:
             has_degraded = True
@@ -563,6 +570,7 @@ class SystemDataHealthQueryService:
             recommended_action=_pick_recommended_action(
                 use_readiness,
                 calendar_seeded=calendar_seeded,
+                any_populated_required=any_populated_required,
                 fallback_enabled=fb_state.enabled,
                 failed_datasets=failed_datasets,
             ),

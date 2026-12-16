@@ -21,6 +21,7 @@ import {
 	useSystemRefetchMutation,
 	useSystemTriggerWaveMutation,
 } from "../hooks/use-system-data-health";
+import { type ParsedRecoveryAction, parseRecoveryAction } from "../lib/recovery-action";
 
 type ActionReceipt =
 	| { readonly kind: "wave"; readonly data: TriggerWaveActionReceipt }
@@ -249,7 +250,7 @@ export function SystemPage() {
 		);
 	};
 
-	const handleDatasetRefetch = (datasetKey: string, wave: string) => {
+	const handleDatasetRefetch = (datasetKey: string, wave?: string) => {
 		if (refetchMutation.isPending) return;
 		setRefetchingKey(datasetKey);
 		const validWave =
@@ -273,6 +274,30 @@ export function SystemPage() {
 				onSettled: () => setRefetchingKey(null),
 			},
 		);
+	};
+
+	const recommendedRecovery = parseRecoveryAction(health?.recommended_action);
+
+	const handleRecoveryAction = (parsed: ParsedRecoveryAction) => {
+		if (parsed.kind === "trigger_wave") {
+			handleTriggerWave(parsed.wave);
+			return;
+		}
+		if (parsed.kind === "refetch") {
+			const matchedWave = health?.datasets.find((d) => d.dataset_key === parsed.datasetKey)?.wave;
+			handleDatasetRefetch(parsed.datasetKey, matchedWave);
+			return;
+		}
+		if (parsed.kind === "restore_primary" && canToggleFallback) {
+			setPendingFallbackConfirm(true);
+		}
+	};
+
+	const isRecoveryPending = (parsed: ParsedRecoveryAction): boolean => {
+		if (parsed.kind === "trigger_wave") return triggerWaveMutation.isPending;
+		if (parsed.kind === "refetch") return refetchMutation.isPending;
+		if (parsed.kind === "restore_primary") return !canToggleFallback;
+		return true;
 	};
 
 	return (
@@ -444,13 +469,25 @@ export function SystemPage() {
 											{health.anomalies.length} 条隔离记录 · {health.drift_logs.length} 条漂移日志
 										</span>
 									</div>
-									{health.recommended_action && (
-										<p
+									{recommendedRecovery && (
+										<div
 											data-testid="system-recommended-action"
-											className="mt-1.5 font-data text-xs text-(--color-foreground)"
+											className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5 text-xs"
 										>
-											建议修复动作：{health.recommended_action}
-										</p>
+											<span className="text-(--color-foreground)">建议修复：{recommendedRecovery.description}</span>
+											{recommendedRecovery.buttonLabel && (
+												<Button
+													type="button"
+													size="xs"
+													variant="default"
+													data-testid="system-recommended-action-btn"
+													disabled={isRecoveryPending(recommendedRecovery)}
+													onClick={() => handleRecoveryAction(recommendedRecovery)}
+												>
+													{recommendedRecovery.buttonLabel}
+												</Button>
+											)}
+										</div>
 									)}
 									{health.affected_uses && health.affected_uses.length > 0 ? (
 										<ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-(--color-foreground)">
@@ -490,11 +527,28 @@ export function SystemPage() {
 															缺：{useItem.missing_datasets.join(", ")}
 														</p>
 													)}
-													{useItem.recovery_action && (
-														<p className="mt-0.5 truncate font-data text-(--color-foreground-tertiary)">
-															修复：{useItem.recovery_action}
-														</p>
-													)}
+													{(() => {
+														const useRecovery = parseRecoveryAction(useItem.recovery_action);
+														if (!useRecovery) return null;
+														return useRecovery.buttonLabel ? (
+															<div className="mt-1.5">
+																<Button
+																	type="button"
+																	size="xs"
+																	variant="outline"
+																	data-testid={`system-use-recover-${useItem.use_key}`}
+																	disabled={isRecoveryPending(useRecovery)}
+																	onClick={() => handleRecoveryAction(useRecovery)}
+																>
+																	{useRecovery.buttonLabel}
+																</Button>
+															</div>
+														) : (
+															<p className="mt-0.5 truncate font-data text-(--color-foreground-tertiary)">
+																修复：{useRecovery.description}
+															</p>
+														);
+													})()}
 												</article>
 											))}
 										</div>

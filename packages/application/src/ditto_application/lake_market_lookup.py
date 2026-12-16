@@ -6,6 +6,7 @@ import math
 from datetime import date, timedelta
 from decimal import Decimal
 
+import polars as pl
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
@@ -38,7 +39,8 @@ def load_close_prices_on(
         if df.is_empty() or "close" not in df.columns:
             continue
         latest = (
-            df.sort(["instrument_id", "trade_date"])
+            df.filter(pl.col("close").is_not_null() & (pl.col("close") > 0.0))
+            .sort(["instrument_id", "trade_date"])
             .group_by("instrument_id", maintain_order=True)
             .tail(1)
         )

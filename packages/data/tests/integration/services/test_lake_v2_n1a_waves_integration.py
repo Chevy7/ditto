@@ -1,11 +1,11 @@
-"""TDD tests for local-193 Batch N1A: 26/26 waves, suspend_d, CN macro 6 series."""
+"""Integration & PIT tests for local-193 Batch N1A Data Lake v2 waves and guards."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Self, cast
 
 import polars as pl
 import pytest
@@ -129,7 +129,7 @@ def _seed_store(tmp_path: Path) -> StateControlStore:
     return store
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq(
     tmp_path: Path,
 ) -> None:
@@ -208,7 +208,7 @@ def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq
     assert outcome.degraded_reason is None
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 @pytest.mark.pit
 def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
     tmp_path: Path,
@@ -216,6 +216,9 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
 ) -> None:
     """macro_cn_macro wave covers bond curve + 6 CN series with empirical PIT lags."""
     store = _seed_store(tmp_path)
+    store.upsert_trading_calendar(
+        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+    )
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
@@ -332,6 +335,21 @@ def _seven_new_tables_stub_handler(
         return fx_map.get(str(params.get("ts_code")), pl.DataFrame())
     if api_name == "index_weight" and params.get("index_code") != "000300.SH":
         return pl.DataFrame()
+    if api_name == "fina_indicator_vip":
+        if params.get("period") != "20260331":
+            return pl.DataFrame()
+        return pl.DataFrame(
+            {
+                "ts_code": ["000001.SZ"],
+                "ann_date": ["20260420"],
+                "end_date": ["20260331"],
+                "update_flag": [0],
+                "profit_dedt": [250.0],
+                "q_roe": [1.8],
+            }
+        )
+    if api_name == "fund_div" and params.get("ann_date") != "20260420":
+        return pl.DataFrame()
     static_map: dict[str, pl.DataFrame] = {
         "income_vip": pl.DataFrame(
             {
@@ -369,16 +387,6 @@ def _seven_new_tables_stub_handler(
                 "report_type": [1],
                 "update_flag": [0],
                 "n_cashflow_act": [300.0],
-            }
-        ),
-        "fina_indicator_vip": pl.DataFrame(
-            {
-                "ts_code": ["000001.SZ"],
-                "ann_date": ["20260420"],
-                "end_date": ["20260331"],
-                "update_flag": [0],
-                "profit_dedt": [250.0],
-                "q_roe": [1.8],
             }
         ),
         "top_inst": pl.DataFrame(
@@ -431,7 +439,7 @@ def _seven_new_tables_stub_handler(
     return static_map.get(api_name, pl.DataFrame())
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 @pytest.mark.pit
 def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     tmp_path: Path,
@@ -439,6 +447,9 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
 ) -> None:
     """All 26/26 golden lake datasets are registered; financial + event waves pass."""
     store = _seed_store(tmp_path)
+    store.upsert_trading_calendar(
+        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+    )
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
@@ -532,7 +543,7 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     assert div_dq.frame["div_cash"][0] == pytest.approx(0.052)
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 @pytest.mark.pit
 def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
     tmp_path: Path,
@@ -540,6 +551,9 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
 ) -> None:
     """index_weights and macro_fx_commodity normalize units and obey next PRE_OPEN."""
     store = _seed_store(tmp_path)
+    store.upsert_trading_calendar(
+        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+    )
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
@@ -614,7 +628,7 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
     )
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_fuyao_fallback_toggle_switches_equity_and_index_daily_live(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -752,7 +766,7 @@ def test_fuyao_fallback_toggle_switches_equity_and_index_daily_live(
     assert "daily" in tushare_calls
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_bisection_guard_splits_range_fetcher_hitting_page_cap(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -809,7 +823,7 @@ def test_bisection_guard_splits_range_fetcher_hitting_page_cap(
     assert len(windows_queried) > 1
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_auxiliary_table_permission_denied_degrades_to_optional_skip(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -822,10 +836,12 @@ def test_auxiliary_table_permission_denied_degrades_to_optional_skip(
 
     def _perm_handler(api_name: str, _params: dict[str, Any]) -> pl.DataFrame:
         if api_name == "cyq_perf":
-            raise SourceAuthenticationError(
+            err = SourceAuthenticationError(
                 message="HTTP 403 积分不足无法访问 cyq_perf",
                 source="tushare",
             )
+            err.details["http_status"] = 403
+            raise err
         if api_name == "top_inst":
             raise SourceFetchError(
                 message="没有接口访问权限",
@@ -863,7 +879,7 @@ def test_auxiliary_table_permission_denied_degrades_to_optional_skip(
     assert fred_batch.degraded_reason == "fred_api_key_unconfigured"
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
     tmp_path: Path,
 ) -> None:
@@ -873,6 +889,9 @@ def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
     )
 
     store = _seed_store(tmp_path)
+    store.upsert_trading_calendar(
+        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+    )
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
@@ -950,7 +969,7 @@ def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
     assert old_row["profit_dedt_ttm"][0] == pytest.approx(888.0)
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_extended_fetchers_empty_malformed_and_permission_classifier_edges(
     tmp_path: Path,
 ) -> None:
@@ -1073,7 +1092,7 @@ def test_extended_fetchers_empty_malformed_and_permission_classifier_edges(
                 pl.DataFrame(
                     {
                         "month": [None, "2026", "202613", "202605"],
-                        "nt_yoy": [1.0, 1.0, 1.0, "bad"],
+                        "nt_yoy": ["1.0", "1.0", "1.0", "bad"],
                     }
                 )
                 if api == "cn_cpi"
@@ -1131,7 +1150,384 @@ def test_extended_fetchers_empty_malformed_and_permission_classifier_edges(
     assert is_permission_denied_error(
         DataSourceError("forbidden", source="tushare", details={"http_status": 403})
     )
-    assert is_permission_denied_error(
-        DataSourceError("denied", source="tushare", details={"code": 40203})
-    )
     assert not is_permission_denied_error(RuntimeError("connection reset by peer"))
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_financial_raw_cross_wave_null_erasure_coalesces_and_logs_anomaly(
+    tmp_path: Path,
+) -> None:
+    """Correctness #4: partial-NULL revision preserves prior non-null fields."""
+    from ditto_data.services._lake_v2_extended_fetchers import (
+        fetch_equity_financial_raw_window,
+    )
+
+    store = _seed_store(tmp_path)
+    store.upsert_trading_calendar(
+        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+    )
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+
+    writer.write_partition(
+        "equity_financial_raw",
+        pl.DataFrame(
+            {
+                "instrument_id": [1_000_001],
+                "ts_code": ["000001.SZ"],
+                "end_date": [date(2026, 3, 31)],
+                "f_ann_date": [date(2026, 4, 20)],
+                "ann_date": [date(2026, 4, 20)],
+                "statement_type": ["income"],
+                "report_type": [1],
+                "update_flag": [0],
+                "total_revenue": [1100.0],
+                "operate_profit": [350.0],
+                "n_income": [260.0],
+                "basic_eps": [0.6],
+                "total_assets": [None],
+                "total_liab": [None],
+                "total_hldr_eqy_exc_min_int": [None],
+                "n_cashflow_act": [None],
+            }
+        ),
+        partition_key="2026",
+    )
+
+    def _partial_null_handler(api_name: str, _params: dict[str, Any]) -> pl.DataFrame:
+        if api_name != "income_vip":
+            return pl.DataFrame()
+        return pl.DataFrame(
+            {
+                "ts_code": ["000001.SZ"],
+                "ann_date": ["20260420"],
+                "f_ann_date": ["20260420"],
+                "end_date": ["20260331"],
+                "report_type": [1],
+                "update_flag": [1],
+                "total_revenue": [1150.0],
+                "operate_profit": [None],
+                "n_income_attr_p": [None],
+                "basic_eps": [0.62],
+            }
+        )
+
+    out = fetch_equity_financial_raw_window(
+        client=cast(TushareClient, _DispatchTushareClient(_partial_null_handler)),
+        control_store=store,
+        start_date=date(2026, 4, 7),
+        end_date=date(2026, 4, 21),
+        lake_reader=reader,
+    )
+    assert out.height == 1
+    assert out["total_revenue"][0] == pytest.approx(1150.0)
+    assert out["operate_profit"][0] == pytest.approx(350.0)
+    assert out["n_income"][0] == pytest.approx(260.0)
+    anomalies = store.list_dq_anomalies(dataset_key="equity_financial_raw")
+    assert any(a.rule_code == "FINANCIAL_NULL_ERASE_BACKFILLED" for a in anomalies)
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_incremental_ttm_queries_fina_indicator_by_period_and_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """Correctness #5 & Spec (c).1: trailing periods compute TTM and fail closed."""
+    from ditto_data.services._lake_v2_extended_fetchers import (
+        fetch_equity_financial_ttm_incremental,
+    )
+
+    store = _seed_store(tmp_path)
+    store.upsert_trading_calendar(
+        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+    )
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+
+    writer.write_partition(
+        "equity_financial_raw",
+        pl.DataFrame(
+            {
+                "instrument_id": [1_000_001, 1_000_001, 1_000_001],
+                "ts_code": ["000001.SZ", "000001.SZ", "000001.SZ"],
+                "end_date": [date(2025, 3, 31), date(2025, 12, 31), date(2026, 3, 31)],
+                "f_ann_date": [date(2025, 4, 20), date(2026, 3, 20), date(2026, 4, 20)],
+                "ann_date": [date(2025, 4, 20), date(2026, 3, 20), date(2026, 4, 20)],
+                "statement_type": ["income", "income", "income"],
+                "report_type": [1, 1, 1],
+                "update_flag": [0, 0, 0],
+                "total_revenue": [1000.0, 4200.0, 1100.0],
+                "operate_profit": [300.0, 1250.0, 350.0],
+                "n_income": [220.0, 920.0, 260.0],
+                "basic_eps": [0.5, 2.0, 0.6],
+                "total_assets": [None, None, None],
+                "total_liab": [None, None, None],
+                "total_hldr_eqy_exc_min_int": [None, None, None],
+                "n_cashflow_act": [None, None, None],
+            }
+        ),
+        partition_key="2026",
+    )
+
+    queried_periods: list[str] = []
+    fina_by_period = {
+        "20250331": pl.DataFrame(
+            {
+                "ts_code": ["000001.SZ"],
+                "ann_date": ["20250420"],
+                "end_date": ["20250331"],
+                "update_flag": [0],
+                "profit_dedt": [200.0],
+                "fcff": [100.0],
+                "q_roe": [1.5],
+            }
+        ),
+        "20251231": pl.DataFrame(
+            {
+                "ts_code": ["000001.SZ"],
+                "ann_date": ["20260320"],
+                "end_date": ["20251231"],
+                "update_flag": [0],
+                "profit_dedt": [850.0],
+                "fcff": [450.0],
+                "q_roe": [2.0],
+            }
+        ),
+        "20260331": pl.DataFrame(
+            {
+                "ts_code": ["000001.SZ"],
+                "ann_date": ["20260420"],
+                "end_date": ["20260331"],
+                "update_flag": [0],
+                "profit_dedt": [250.0],
+                "fcff": [120.0],
+                "q_roe": [1.8],
+            }
+        ),
+    }
+
+    def _period_handler(api_name: str, params: dict[str, Any]) -> pl.DataFrame:
+        if api_name != "fina_indicator_vip":
+            return pl.DataFrame()
+        assert "period" in params
+        assert "start_date" not in params
+        period = str(params["period"])
+        queried_periods.append(period)
+        return fina_by_period.get(period, pl.DataFrame())
+
+    rebuilt = fetch_equity_financial_ttm_incremental(
+        client=cast(TushareClient, _DispatchTushareClient(_period_handler)),
+        control_store=store,
+        target_date=date(2026, 4, 20),
+        lake_reader=reader,
+    )
+    assert "20260331" in queried_periods
+    assert "20251231" in queried_periods
+    assert "20250331" in queried_periods
+    q1_row = rebuilt.filter(pl.col("end_date") == date(2026, 3, 31))
+    assert q1_row.height == 1
+    assert q1_row["profit_dedt_ttm"][0] == pytest.approx(900.0)
+    assert q1_row["fcff_ttm"][0] == pytest.approx(470.0)
+
+    def _failing_handler(api_name: str, _params: dict[str, Any]) -> pl.DataFrame:
+        if api_name == "fina_indicator_vip":
+            raise RuntimeError("fina_indicator_vip timeout")
+        return pl.DataFrame()
+
+    with pytest.raises(RuntimeError, match="fina_indicator_vip timeout"):
+        fetch_equity_financial_ttm_incremental(
+            client=cast(TushareClient, _DispatchTushareClient(_failing_handler)),
+            control_store=store,
+            target_date=date(2026, 4, 25),
+            lake_reader=reader,
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_etf_dividend_catches_weekend_and_imp_anndate_without_pit_leak(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Correctness #8: weekend announcements, imp_anndate finalization, and PIT lag."""
+    store = _seed_store(tmp_path)
+    store.upsert_trading_calendar(
+        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+    )
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    lake_query = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+
+    def _fund_div_handler(api_name: str, params: dict[str, Any]) -> pl.DataFrame:
+        if api_name != "fund_div":
+            return pl.DataFrame()
+        ann = str(params.get("ann_date", ""))
+        if ann == "20260418":
+            return pl.DataFrame(
+                {
+                    "ts_code": ["510300.SH"],
+                    "ann_date": ["20260418"],
+                    "imp_anndate": ["20260418"],
+                    "ex_date": ["20260424"],
+                    "record_date": ["20260423"],
+                    "pay_date": ["20260427"],
+                    "div_cash": [0.04],
+                    "div_proc": ["实施"],
+                }
+            )
+        if ann == "20260415":
+            return pl.DataFrame(
+                {
+                    "ts_code": ["510300.SH"],
+                    "ann_date": ["20260415"],
+                    "imp_anndate": ["20260417"],
+                    "ex_date": ["20260422"],
+                    "record_date": ["20260421"],
+                    "pay_date": ["20260425"],
+                    "div_cash": [0.055],
+                    "div_proc": ["实施"],
+                }
+            )
+        if ann == "20140115":
+            return pl.DataFrame(
+                {
+                    "ts_code": ["510300.SH"],
+                    "ann_date": ["20140115"],
+                    "imp_anndate": ["20140116"],
+                    "ex_date": ["20140121"],
+                    "record_date": ["20140120"],
+                    "pay_date": ["20140124"],
+                    "div_cash": [0.06],
+                    "div_proc": ["实施"],
+                }
+            )
+        return pl.DataFrame()
+
+    monkeypatch.setattr(
+        "ditto_data.services.lake_v2_runtime.TushareClient",
+        lambda **_kw: _DispatchTushareClient(_fund_div_handler),
+    )
+    handlers = build_lake_v2_wave_handlers(
+        control_store=store,
+        cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
+        source_settings=DataSourceSettings(tushare_token="tok"),
+    )
+
+    mon_batch = handlers["etf_dividend"](date(2026, 4, 20))
+    assert mon_batch.frame.height == 2
+    assert set(mon_batch.frame["ann_date"].to_list()) == {
+        date(2026, 4, 17),
+        date(2026, 4, 18),
+    }
+
+    pre_batch = handlers["etf_dividend"](date(2014, 1, 15))
+    assert pre_batch.frame.is_empty()
+
+    imp_batch = handlers["etf_dividend"](date(2014, 1, 16))
+    assert imp_batch.frame.height == 1
+    assert imp_batch.frame["ann_date"][0] == date(2014, 1, 16)
+    writer.write_partition("etf_dividend", imp_batch.frame, partition_key="all")
+    assert lake_query.query(
+        "etf_dividend", clock=QueryClock.post_close(date(2014, 1, 15))
+    ).is_empty()
+    visible = lake_query.query(
+        "etf_dividend", clock=QueryClock.post_close(date(2014, 1, 16))
+    )
+    assert visible.height == 1
+
+
+@pytest.mark.integration
+def test_fuyao_only_handlers_fail_closed_while_guard_is_standby(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Correctness #9 & Spec (c).2: Fuyao-only handlers enforce fallback_guard state."""
+    from ditto_data.errors.network import DataSourceError
+    from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+
+    store = _seed_store(tmp_path)
+    fb_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
+    day = date(2026, 6, 5)
+    fuyao_called = False
+
+    class _StubFuyaoClient:
+        def __init__(self, **_kw: Any) -> None:
+            nonlocal fuyao_called
+            fuyao_called = True
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+    class _StubFuyaoSource:
+        def __init__(self, *, client: Any) -> None:
+            _ = client
+
+        def fetch_stock_daily(self, *, trade_date: str) -> pl.DataFrame:
+            _ = trade_date
+            return pl.DataFrame(
+                {
+                    "source_ticker": ["000001.SZ"],
+                    "trade_date": [day],
+                    "open": [10.0],
+                    "high": [10.3],
+                    "low": [9.9],
+                    "close": [10.2],
+                    "pre_close": [10.0],
+                    "volume": [1000.0],
+                    "amount": [10200.0],
+                }
+            )
+
+        def fetch_index_daily_bars(
+            self, thscodes: list[str], trade_date: str
+        ) -> pl.DataFrame:
+            _ = (thscodes, trade_date)
+            return pl.DataFrame(
+                {
+                    "ticker": ["000300.SH"],
+                    "trade_date": [day],
+                    "open": [3800.0],
+                    "high": [3820.0],
+                    "low": [3790.0],
+                    "close": [3810.0],
+                    "volume": [5000.0],
+                    "amount": [100000.0],
+                }
+            )
+
+    monkeypatch.setattr(
+        "ditto_data.services.lake_v2_runtime.FuyaoClient", _StubFuyaoClient
+    )
+    monkeypatch.setattr(
+        "ditto_data.services.lake_v2_runtime.FuyaoSource", _StubFuyaoSource
+    )
+
+    handlers = build_lake_v2_wave_handlers(
+        control_store=store,
+        cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
+        source_settings=DataSourceSettings(tushare_token="", fuyao_api_key="fy-key"),
+        fallback_guard=fb_guard,
+    )
+
+    with pytest.raises(DataSourceError, match="standby"):
+        handlers["equity_daily"](day)
+    with pytest.raises(DataSourceError, match="standby"):
+        handlers["index_daily"](day)
+    assert fuyao_called is False
+
+    fb_guard.set_enabled(True, reason="primary_down")
+    eq_batch = handlers["equity_daily"](day)
+    idx_batch = handlers["index_daily"](day)
+    assert fuyao_called is True
+    assert eq_batch.source == "fuyao_fallback"
+    assert idx_batch.source == "fuyao_fallback"
