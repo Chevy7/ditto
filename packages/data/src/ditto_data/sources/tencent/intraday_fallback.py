@@ -1,0 +1,300 @@
+"""Lightweight Tencent ifzq emergency fallback provider for 15m/60m intraday bars."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
+from typing import Any, Final, cast
+from zoneinfo import ZoneInfo
+
+import httpx
+import orjson
+import polars as pl
+
+from ditto_data.config.data_source import DataSourceSettings
+from ditto_data.errors import DataValidationError, SourceFetchError
+from ditto_data.intraday_cache.protocols import (
+    BARS_5M_SCHEMA,
+    IntradayBarFetchResult,
+    IntradayFallbackPeriod,
+)
+
+__all__ = ["TENCENT_IFZQ_SOURCE_NAME", "TencentIfzqFallbackSource"]
+
+TENCENT_IFZQ_SOURCE_NAME: Final = "tencent_ifzq"
+_SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
+_MKLINE_PATH: Final = "/appstock/app/kline/mkline"
+_MAX_FALLBACK_BARS: Final = 320
+_LOTS_TO_SHARES: Final = 100.0
+_MIN_ROW_FIELDS: Final = 6
+_AMOUNT_FIELD_INDEX: Final = 7
+_TS_CODE_RE: Final = re.compile(r"^(\d{6})\.(SH|SZ|BJ)$", re.IGNORECASE)
+_TDX_CODE_RE: Final = re.compile(r"^(sh|sz|bj)(\d{6})$", re.IGNORECASE)
+_PERIOD_TO_KEY: Final[dict[IntradayFallbackPeriod, str]] = {
+    "15m": "m15",
+    "60m": "m60",
+}
+
+
+def _default_cst_now() -> datetime:
+    return datetime.now(_SHANGHAI_TZ)
+
+
+def _to_tencent_symbol(symbol: str) -> str:
+    cleaned = symbol.strip()
+    if match := _TS_CODE_RE.fullmatch(cleaned):
+        return f"{match.group(2).lower()}{match.group(1)}"
+    if match := _TDX_CODE_RE.fullmatch(cleaned):
+        return f"{match.group(1).lower()}{match.group(2)}"
+    raise DataValidationError(
+        f"Invalid A-share/ETF symbol for tencent_ifzq: {symbol!r}",
+        source=TENCENT_IFZQ_SOURCE_NAME,
+        field="symbol",
+    )
+
+
+def _parse_bar_end(raw: object) -> datetime | None:
+    text = str(raw).strip()
+    if len(text) == len("202612110945") and text.isdigit():
+        return datetime.strptime(text, "%Y%m%d%H%M").replace(tzinfo=_SHANGHAI_TZ)
+    if len(text) == len("20261211094500") and text.isdigit():
+        return datetime.strptime(text, "%Y%m%d%H%M%S").replace(tzinfo=_SHANGHAI_TZ)
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=_SHANGHAI_TZ)
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_float(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        parsed = float(value)
+        return parsed if math.isfinite(parsed) else None
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        try:
+            parsed = float(cleaned)
+        except ValueError:
+            return None
+        return parsed if math.isfinite(parsed) else None
+    return None
+
+
+def _parse_mkline_row(raw_row: object) -> dict[str, object] | None:
+    if not isinstance(raw_row, Sequence) or isinstance(raw_row, (str, bytes)):
+        return None
+    if len(raw_row) < _MIN_ROW_FIELDS:
+        return None
+    bar_end = _parse_bar_end(raw_row[0])
+    if bar_end is None:
+        return None
+    # Tencent ifzq mkline row order: [time, open, close, high, low, volume_hands, ...]
+    open_px = _parse_float(raw_row[1])
+    close_px = _parse_float(raw_row[2])
+    high_px = _parse_float(raw_row[3])
+    low_px = _parse_float(raw_row[4])
+    vol_hands = _parse_float(raw_row[5])
+    if (
+        open_px is None
+        or close_px is None
+        or high_px is None
+        or low_px is None
+        or vol_hands is None
+        or min(open_px, close_px, high_px, low_px) <= 0.0
+        or vol_hands <= 0.0
+    ):
+        return None
+    volume_shares = vol_hands * _LOTS_TO_SHARES
+    explicit_amount = (
+        _parse_float(raw_row[_AMOUNT_FIELD_INDEX])
+        if len(raw_row) > _AMOUNT_FIELD_INDEX
+        else None
+    )
+    amount = (
+        explicit_amount
+        if explicit_amount is not None and explicit_amount >= 0.0
+        else ((high_px + low_px + close_px) / 3.0) * volume_shares
+    )
+    return {
+        "bar_end": bar_end,
+        "trade_date": bar_end.date(),
+        "open": open_px,
+        "high": high_px,
+        "low": low_px,
+        "close": close_px,
+        "volume": volume_shares,
+        "amount": amount,
+    }
+
+
+def _extract_raw_rows(
+    envelope: Mapping[str, Any],
+    *,
+    tencent_code: str,
+    period_key: str,
+) -> Sequence[object]:
+    code = envelope.get("code")
+    if code != 0:
+        raise SourceFetchError(
+            f"tencent_ifzq business error: code={code} msg={envelope.get('msg')}",
+            source=TENCENT_IFZQ_SOURCE_NAME,
+        )
+    data = envelope.get("data")
+    if not isinstance(data, Mapping):
+        raise SourceFetchError(
+            "tencent_ifzq returned empty data object",
+            source=TENCENT_IFZQ_SOURCE_NAME,
+        )
+    symbol_payload = data.get(tencent_code)
+    if not isinstance(symbol_payload, Mapping):
+        raise SourceFetchError(
+            f"tencent_ifzq missing symbol payload for {tencent_code}",
+            source=TENCENT_IFZQ_SOURCE_NAME,
+        )
+    rows = symbol_payload.get(period_key)
+    if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
+        raise SourceFetchError(
+            f"tencent_ifzq missing {period_key} rows for {tencent_code}",
+            source=TENCENT_IFZQ_SOURCE_NAME,
+        )
+    return rows
+
+
+class TencentIfzqFallbackSource:
+    """Emergency HTTP fallback fetching recent 15m/60m bars from ``ifzq.gtimg.cn``."""
+
+    def __init__(
+        self,
+        *,
+        settings: DataSourceSettings,
+        transport: httpx.BaseTransport | None = None,
+        cst_clock: Callable[[], datetime] = _default_cst_now,
+    ) -> None:
+        self._settings = settings
+        self._cst_clock = cst_clock
+        self._client = httpx.Client(
+            base_url=settings.tencent_ifzq_base_url.rstrip("/"),
+            timeout=settings.tencent_ifzq_timeout_seconds,
+            transport=transport,
+        )
+
+    def fetch_bars(
+        self,
+        symbol: str,
+        *,
+        period: IntradayFallbackPeriod,
+        count: int = _MAX_FALLBACK_BARS,
+        now_cst: datetime | None = None,
+    ) -> IntradayBarFetchResult:
+        """Fetch 15m/60m bars marked with ``degraded_source='tencent_ifzq'``."""
+        if not self._settings.tencent_intraday_fallback_enabled:
+            raise SourceFetchError(
+                "tencent_ifzq intraday fallback is disabled",
+                source=TENCENT_IFZQ_SOURCE_NAME,
+            )
+        if period not in _PERIOD_TO_KEY:
+            raise SourceFetchError(
+                f"tencent_ifzq only supports 15m/60m fallback, got {period!r}",
+                source=TENCENT_IFZQ_SOURCE_NAME,
+            )
+        tencent_code = _to_tencent_symbol(symbol)
+        period_key = _PERIOD_TO_KEY[period]
+        capped_count = max(1, min(_MAX_FALLBACK_BARS, count))
+        resolved_now = now_cst or self._cst_clock()
+        cutoff = (
+            resolved_now.replace(tzinfo=_SHANGHAI_TZ)
+            if resolved_now.tzinfo is None
+            else resolved_now.astimezone(_SHANGHAI_TZ)
+        )
+        envelope = self._request_json(tencent_code, period_key, capped_count)
+        raw_rows = _extract_raw_rows(
+            envelope,
+            tencent_code=tencent_code,
+            period_key=period_key,
+        )
+        parsed_rows = [
+            parsed for row in raw_rows if (parsed := _parse_mkline_row(row)) is not None
+        ]
+        if not parsed_rows:
+            empty = pl.DataFrame(schema=BARS_5M_SCHEMA)
+            return IntradayBarFetchResult(
+                closed_bars=empty,
+                in_progress_bar=None,
+                source=TENCENT_IFZQ_SOURCE_NAME,
+                degraded_source=TENCENT_IFZQ_SOURCE_NAME,
+                is_partial_depth=True,
+                fetched_at=cutoff,
+            )
+
+        frame = (
+            pl.DataFrame(parsed_rows, schema=BARS_5M_SCHEMA)
+            .unique(subset=["bar_end"], keep="last")
+            .sort("bar_end")
+        )
+        closed = frame.filter(pl.col("bar_end") <= cutoff)
+        in_flight = frame.filter(pl.col("bar_end") > cutoff)
+        return IntradayBarFetchResult(
+            closed_bars=closed,
+            in_progress_bar=in_flight if in_flight.height > 0 else None,
+            source=TENCENT_IFZQ_SOURCE_NAME,
+            degraded_source=TENCENT_IFZQ_SOURCE_NAME,
+            is_partial_depth=True,
+            fetched_at=cutoff,
+        )
+
+    def _request_json(
+        self,
+        tencent_code: str,
+        period_key: str,
+        count: int,
+    ) -> Mapping[str, Any]:
+        param = f"{tencent_code},{period_key},,{count}"
+        try:
+            response = self._client.get(_MKLINE_PATH, params={"param": param})
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            raise SourceFetchError(
+                f"tencent_ifzq http error {status} for {tencent_code}",
+                source=TENCENT_IFZQ_SOURCE_NAME,
+                cause=exc,
+            ) from exc
+        except httpx.RequestError as exc:
+            raise SourceFetchError(
+                f"tencent_ifzq network error for {tencent_code}: {exc}",
+                source=TENCENT_IFZQ_SOURCE_NAME,
+                cause=exc,
+            ) from exc
+        try:
+            payload: object = orjson.loads(response.content)
+        except ValueError as exc:
+            raise SourceFetchError(
+                f"tencent_ifzq returned non-JSON payload for {tencent_code}",
+                source=TENCENT_IFZQ_SOURCE_NAME,
+                cause=exc,
+            ) from exc
+        if not isinstance(payload, Mapping):
+            raise SourceFetchError(
+                "tencent_ifzq returned non-object JSON envelope",
+                source=TENCENT_IFZQ_SOURCE_NAME,
+            )
+        return cast("Mapping[str, Any]", payload)
+
+    def close(self) -> None:
+        """Close the underlying httpx client idempotently."""
+        self._client.close()
+
+    def __enter__(self) -> TencentIfzqFallbackSource:
+        """Enter managed lifecycle."""
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        """Close on context exit."""
+        self.close()

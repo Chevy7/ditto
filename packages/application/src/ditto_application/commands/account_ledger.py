@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from pathlib import PurePosixPath
 from typing import Final, Literal
+from zoneinfo import ZoneInfo
 
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
@@ -57,6 +59,18 @@ _ALLOWED_ATTACHMENT_EXTS: Final[frozenset[str]] = frozenset(
     {"png", "jpg", "jpeg", "webp", "md"}
 )
 _LEGACY_EXTERNAL_REF_EXTS: Final[frozenset[str]] = frozenset({"pdf", "csv", "txt"})
+_SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
+_CSV_EXECUTED_AT_COLUMNS: Final[tuple[str, ...]] = (
+    "executed_at",
+    "成交时间",
+    "成交时刻",
+    "委托成交时间",
+)
+_HMS_RE: Final = re.compile(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$")
+_COMPACT_HMS_RE: Final = re.compile(r"^(\d{2})(\d{2})(\d{2})$")
+_DT_TIME_SUFFIX_RE: Final = re.compile(
+    r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}[T\s]+(\d{1,2}:\d{2}(?::\d{2})?)$"
+)
 
 
 def _classify_attachment_ref(ref: str) -> bool:
@@ -144,6 +158,7 @@ class TradeEventTerms:
     price: Decimal
     fees: Decimal = Decimal("0")
     tax: Decimal = Decimal("0")
+    executed_at: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -172,6 +187,7 @@ class ManualEventInput:
     risk_1r: Decimal | None = None
     tags: tuple[str, ...] = ()
     signal_id: str | None = None
+    executed_at: str | None = None
     source: AccountEventSource = AccountEventSource.MANUAL_ENTRY
 
     @staticmethod
@@ -219,6 +235,7 @@ class ManualEventInput:
             price=terms.price,
             fees=terms.fees,
             tax=terms.tax,
+            executed_at=terms.executed_at,
         )
 
     @classmethod
@@ -550,7 +567,14 @@ class ManualAccountCommandHandler:
             account.account_id,
             input_.idempotency_key,
         )
-        recorded_at = existing.recorded_at if existing is not None else self._clock()
+        now = self._clock()
+        if existing is None and input_.executed_at is not None:
+            _validate_executed_at_clock(
+                trade_date=input_.trade_date,
+                executed_at=input_.executed_at,
+                now=now,
+            )
+        recorded_at = existing.recorded_at if existing is not None else now
         event_id = (
             existing.event_id
             if existing is not None
@@ -631,6 +655,7 @@ def _event_draft(
         risk_1r=input_.risk_1r,
         tags=input_.tags,
         signal_id=input_.signal_id,
+        executed_at=input_.executed_at,
     )
 
 
@@ -668,6 +693,7 @@ def _parse_csv_event_row(
     raw_flow = _cell("flow_position")
     flow_pos = ManualEventInput.parse_flow_position(raw_flow) if raw_flow else None
     row_idem = _cell("idempotency_key") or f"{batch_key}:row:{row_index}"
+    executed_at = _extract_csv_executed_at(row)
     return ManualEventInput(
         event_type=event_type,
         trade_date=trade_date,
@@ -694,7 +720,69 @@ def _parse_csv_event_row(
         risk_1r=Decimal(_cell("risk_1r")) if _cell("risk_1r") else None,
         tags=tags,
         signal_id=_cell("signal_id") or None,
+        executed_at=executed_at,
     )
+
+
+def _validate_executed_at_clock(
+    *,
+    trade_date: str,
+    executed_at: str,
+    now: datetime,
+) -> None:
+    """Reject same-day (or future-day) future execution timestamps in CST."""
+    cleaned = executed_at.strip()
+    try:
+        parsed_time = time.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise AppCommandError("executed_at must be HH:MM:SS") from exc
+    if len(cleaned) != len("09:30:00"):
+        raise AppCommandError("executed_at must be HH:MM:SS")
+    try:
+        trade_day = date.fromisoformat(trade_date)
+    except ValueError as exc:
+        raise AppCommandError("trade_date must be YYYY-MM-DD") from exc
+    now_cst = now.astimezone(_SHANGHAI_TZ)
+    today_cst = now_cst.date()
+    normalized_ts = parsed_time.strftime("%H:%M:%S")
+    if trade_day > today_cst or (
+        trade_day == today_cst and normalized_ts > now_cst.strftime("%H:%M:%S")
+    ):
+        raise AppCommandError(
+            f"executed_at {normalized_ts} cannot be in the future "
+            + f"for {trade_date} (now CST {now_cst.strftime('%H:%M:%S')})"
+        )
+
+
+def _normalize_csv_executed_at(raw: str) -> str:
+    """Normalize common broker CSV execution time formats into ``HH:MM:SS``."""
+    cleaned = raw.strip()
+    if dt_match := _DT_TIME_SUFFIX_RE.fullmatch(cleaned):
+        cleaned = dt_match.group(1)
+    if compact := _COMPACT_HMS_RE.fullmatch(cleaned):
+        h, m, s = (int(compact.group(1)), int(compact.group(2)), int(compact.group(3)))
+    elif hms := _HMS_RE.fullmatch(cleaned):
+        h = int(hms.group(1))
+        m = int(hms.group(2))
+        s = int(hms.group(3)) if hms.group(3) is not None else 0
+    else:
+        raise AppCommandError(f"invalid executed_at time: {raw!r}")
+    try:
+        return time(h, m, s).strftime("%H:%M:%S")
+    except ValueError as exc:
+        raise AppCommandError(f"invalid executed_at time: {raw!r}") from exc
+
+
+def _extract_csv_executed_at(row: dict[str, str | None]) -> str | None:
+    """Auto-detect and normalize an optional execution-time column from CSV."""
+    normalized_keys = {
+        key.strip(): val for key, val in row.items() if isinstance(key, str)
+    }
+    for col in _CSV_EXECUTED_AT_COLUMNS:
+        raw = normalized_keys.get(col)
+        if isinstance(raw, str) and raw.strip():
+            return _normalize_csv_executed_at(raw)
+    return None
 
 
 def _event_id(account_id: str, idempotency_key: str) -> str:

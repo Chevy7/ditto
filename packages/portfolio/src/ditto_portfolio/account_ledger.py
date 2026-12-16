@@ -14,9 +14,10 @@ validation, hashing, and the journal port; projections live in account_projectio
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
 from hashlib import sha256
@@ -250,6 +251,7 @@ class AccountEventDraft:
     risk_1r: Decimal | None = None
     tags: tuple[str, ...] = ()
     signal_id: str | None = None
+    executed_at: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -287,6 +289,7 @@ class AccountEvent:
     risk_1r: Decimal | None = None
     tags: tuple[str, ...] = ()
     signal_id: str | None = None
+    executed_at: str | None = None
     event_hash: str
 
 
@@ -371,6 +374,7 @@ def _attach_optional_phase3_fields(
     Decimal | None,
     tuple[str, ...],
     str | None,
+    str | None,
 ]:
     normalized_planned_entry = (
         _price(draft.planned_entry) if draft.planned_entry is not None else None
@@ -384,13 +388,15 @@ def _attach_optional_phase3_fields(
     normalized_risk_1r = _money(draft.risk_1r) if draft.risk_1r is not None else None
     normalized_tags = _normalize_tags(draft.tags)
     normalized_signal_id = _normalize_optional_id(draft.signal_id, "signal_id")
-    # Absent-when-unset keeps all pre-Phase-3 event hashes byte-stable.
+    normalized_executed_at = _normalize_executed_at(draft.executed_at)
+    # Absent-when-unset keeps all pre-Phase-3/4 event hashes byte-stable.
     for key, val in (
         ("planned_entry", normalized_planned_entry),
         ("planned_stop", normalized_planned_stop),
         ("planned_target", normalized_planned_target),
         ("risk_1r", normalized_risk_1r),
         ("signal_id", normalized_signal_id),
+        ("executed_at", normalized_executed_at),
     ):
         if val is not None:
             values[key] = val
@@ -403,6 +409,7 @@ def _attach_optional_phase3_fields(
         normalized_risk_1r,
         normalized_tags,
         normalized_signal_id,
+        normalized_executed_at,
     )
 
 
@@ -483,6 +490,7 @@ def create_account_event(
         normalized_risk_1r,
         normalized_tags,
         normalized_signal_id,
+        normalized_executed_at,
     ) = _attach_optional_phase3_fields(values, draft)
     _validate_event_values(values)
     event_hash = _event_hash(values)
@@ -519,6 +527,7 @@ def create_account_event(
         risk_1r=normalized_risk_1r,
         tags=normalized_tags,
         signal_id=normalized_signal_id,
+        executed_at=normalized_executed_at,
         event_hash=event_hash,
     )
     account.assert_accepts(event)
@@ -575,7 +584,13 @@ def _validate_reversal(values: Mapping[str, object]) -> None:
         raise AccountLedgerError("reverses_event_id is required")
     if values["corrects_event_id"] or replacement_type is not None:
         raise AccountLedgerError("reversal cannot carry correction fields")
-    for field_name in ("planned_entry", "planned_stop", "planned_target", "risk_1r"):
+    for field_name in (
+        "planned_entry",
+        "planned_stop",
+        "planned_target",
+        "risk_1r",
+        "executed_at",
+    ):
         if values.get(field_name) is not None:
             raise AccountLedgerError(f"reversal cannot carry {field_name}")
     _require_zero_business_fields(values)
@@ -722,6 +737,8 @@ def _event_values(event: AccountEvent) -> dict[str, object]:
         values["tags"] = event.tags
     if event.signal_id is not None:
         values["signal_id"] = event.signal_id
+    if event.executed_at is not None:
+        values["executed_at"] = event.executed_at
     return values
 
 
@@ -823,6 +840,9 @@ def _normalize_tags(raw: Iterable[str]) -> tuple[str, ...]:
     return tuple(out)
 
 
+_EXECUTED_AT_RE: Final = re.compile(r"^\d{2}:\d{2}:\d{2}$")
+
+
 def _normalize_optional_id(value: str | None, field_name: str) -> str | None:
     if value is None:
         return None
@@ -830,6 +850,19 @@ def _normalize_optional_id(value: str | None, field_name: str) -> str | None:
     if not cleaned:
         raise AccountLedgerError(f"{field_name} must be non-empty when set")
     return cleaned
+
+
+def _normalize_executed_at(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not _EXECUTED_AT_RE.fullmatch(cleaned):
+        raise AccountLedgerError("executed_at must be HH:MM:SS")
+    try:
+        parsed = time.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise AccountLedgerError("executed_at must be a valid HH:MM:SS time") from exc
+    return parsed.strftime("%H:%M:%S")
 
 
 # See the constant aliases above.  Keeping projection mechanics out of

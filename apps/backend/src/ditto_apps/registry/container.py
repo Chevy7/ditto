@@ -18,6 +18,7 @@ from ditto_strategy.di import get_strategy_providers
 
 from .account_review import AccountPeriodReviewCompositionProvider
 from .infra._factory import get_infra_providers
+from .infra.intraday import IntradayProvider
 from .infra.risk_persistence import RiskPersistenceProvider
 from .infra.trading_storage import TradingStorageProvider
 from .manual_attachments import (
@@ -45,6 +46,7 @@ def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, 
         *get_analysis_providers(),  # Analysis 存储层
         *get_execution_providers(),  # Execution 存储层
         TradingStorageProvider(),  # 将 execution 绑定到独立 trading 恢复单元
+        IntradayProvider(),  # 绑定隔离的 eltdx/Tencent 源与 Tier-2.5/3 日内缓存
         NextDayPlanCompositionProvider(),  # Analysis→Application 计划记录适配
         ResearchJudgmentCompositionProvider(),  # Analysis→Application 研究判断适配
         ValidationCompositionProvider(),  # Analysis→Application 防过拟合校验适配

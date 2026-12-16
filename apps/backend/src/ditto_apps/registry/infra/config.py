@@ -12,7 +12,11 @@ from typing import Any
 from dishka import Provider, Scope, provide
 from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
-from ditto_data.config import DataSourceSettings, FileStorageSettings
+from ditto_data.config import (
+    DataSourceSettings,
+    FileStorageSettings,
+    IntradayCacheSettings,
+)
 from ditto_data.config.data_source_validation import DataSourceValidationProvider
 from ditto_data.config.data_store import DataStoreSettings as _DataStoreSettings
 from ditto_data.quality.config import DQSettings
@@ -346,6 +350,17 @@ class ConfigProvider(Provider):
         return load_data_store_settings(config_loader, runtime_paths)
 
     @provide
+    def intraday_cache_settings(
+        self,
+        config_loader: ConfigLoader,
+        runtime_paths: RuntimePaths,
+    ) -> IntradayCacheSettings:
+        """加载日内缓存配置，物理宿主绑定 ``cache_root / 'intraday'``。"""
+        values: dict[str, Any] = load_env_file(config_loader, "intraday_cache")
+        values["cache_dir"] = runtime_paths.intraday_cache_root
+        return IntradayCacheSettings.model_validate(values)
+
+    @provide
     def feature_artifact_store_settings(
         self,
         data_store_settings: _DataStoreSettings,
@@ -425,6 +440,7 @@ class ConfigProvider(Provider):
     def notification_settings(
         self,
         config_loader: ConfigLoader,
+        environment: Environment,
     ) -> NotificationSettings:
         """加载通知配置。"""
         values = load_env_file(config_loader, "notification")
@@ -443,6 +459,14 @@ class ConfigProvider(Provider):
             os.getenv("DITTO_TELEGRAM_CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
         ):
             values["telegram_chat_id"] = tg_chat
+        raw_macos = os.getenv("DITTO_MACOS_NOTIFICATION_ENABLED", "").strip().lower()
+        if raw_macos in {"1", "true", "yes"}:
+            values["macos_notification_enabled"] = True
+        elif raw_macos in {"0", "false", "no"} or (
+            environment == Environment.TESTING
+            and "macos_notification_enabled" not in values
+        ):
+            values["macos_notification_enabled"] = False
         return NotificationSettings.model_validate(values)
 
     @provide

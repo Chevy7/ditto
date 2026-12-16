@@ -262,6 +262,7 @@ dependencies = [
     { name = "cachebox" },
     { name = "cvxpy" },
     { name = "dishka" },
+    { name = "eltdx" },
     { name = "fastapi" },
     { name = "filelock" },
     { name = "granian" },
@@ -317,6 +318,7 @@ requires-dist = [
     { name = "cachebox", specifier = ">=5.0,<6" },
     { name = "cvxpy", specifier = ">=1.9,<2" },
     { name = "dishka", specifier = ">=1.8,<2" },
+    { name = "eltdx", specifier = ">=3.3.8,<4" },
     { name = "fastapi", specifier = ">=0.139,<1" },
     { name = "filelock", specifier = ">=4.2,<5" },
     { name = "granian", specifier = ">=2.0,<3" },
@@ -362,6 +364,17 @@ dev = [
     { name = "time-machine", specifier = "==2.19.0" },
     { name = "ty", specifier = "==1.4.0" },
     { name = "types-pyyaml", specifier = ">=6.0,<7" },
+]
+
+[[package]]
+name = "eltdx"
+version = "3.3.8"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/0a/7a/cbf191ba9609327fd3b07c125c9223555797b5178e472fa2c652b234b286/eltdx-3.3.8.tar.gz", hash = "sha256:cd09976c7652cd649e146a7244ceb55a3c4ebf9ec32c1b6b453400cbaf78dc1d", size = 1542170, upload-time = "2026-12-10T04:14:16.976Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/44/a5/4c69cab658e3806a9948b0e7832aa0a25fb3905ca609ffa4eee1c23405fb/eltdx-3.3.8-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:b61e204f404b5fadb8d830544342004401116276a970dc3806fa16b18a8012d4", size = 2586491, upload-time = "2026-12-10T04:14:10.297Z" },
+    { url = "https://files.pythonhosted.org/packages/57/00/04aff71c061fd68775fc1c59eb3d997b1969c02ca926568faf66ae8fff10/eltdx-3.3.8-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:54788f7481fbaf4114ff3997d866f5ec3e815690326c616e41f9a5f5fdb1ac4a", size = 2688569, upload-time = "2026-12-10T04:14:11.886Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/5b/48353f3e2f7bb34fd1ebbd128a93715245c21f089423055343ec790910ce/eltdx-3.3.8-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:3124e3ef47429470ee06edb337c68dd72475e8aa3ceaa65113953186c8600f6c", size = 2710020, upload-time = "2026-12-10T04:14:13.592Z" },
 ]
 
 [[package]]
