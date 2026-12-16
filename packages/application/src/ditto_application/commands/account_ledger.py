@@ -71,6 +71,15 @@ _LEGACY_EXTERNAL_REF_EXTS: Final[frozenset[str]] = frozenset({"pdf", "csv", "txt
 _SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
 
 
+def _coerce_instrument_id(value: InstrumentId | None) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise AppCommandError(f"invalid instrument_id: {value!r}") from exc
+
+
 def _classify_attachment_ref(ref: str) -> bool:
     """Validate one ref and return True when it requires local snapshot store checks."""
     has_drive_prefix = (
@@ -627,11 +636,7 @@ class ManualAccountCommandHandler:
             event_type=manual_inp.event_type.value,
             trade_date=manual_inp.trade_date,
             executed_at=manual_inp.executed_at,
-            instrument_id=(
-                int(manual_inp.instrument_id)
-                if manual_inp.instrument_id is not None
-                else None
-            ),
+            instrument_id=_coerce_instrument_id(manual_inp.instrument_id),
             raw_symbol=item.raw_symbol,
             raw_security_name=item.raw_security_name,
             raw_operation=item.raw_operation,

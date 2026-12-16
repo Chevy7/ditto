@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from datetime import datetime
 
 from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_execution.contracts import (
     CalendarCustomEventRecord,
@@ -175,6 +176,8 @@ class SqliteMarketWorkspaceStore:
 
     def get_watchlist_item(self, instrument_id: int) -> WatchlistItemRecord | None:
         """Return one watchlist item by ``instrument_id``."""
+        if not is_sqlite_int64(instrument_id):
+            return None
         row = self._client.fetchone(
             """
             SELECT instrument_id, sort_order, planned_entry, planned_stop,
@@ -280,6 +283,8 @@ class SqliteMarketWorkspaceStore:
 
     def delete_watchlist_item(self, instrument_id: int) -> bool:
         """Delete one watchlist item; return True if a row was removed."""
+        if not is_sqlite_int64(instrument_id):
+            return False
         cursor = self._client.execute(
             "DELETE FROM watchlist_items WHERE instrument_id = ?",
             (instrument_id,),
@@ -342,7 +347,11 @@ class SqliteMarketWorkspaceStore:
         limit: int = 100,
     ) -> tuple[InstrumentObservationRecord, ...]:
         """List saved instrument observations newest first."""
+        if not is_sqlite_int64(limit):
+            return ()
         if instrument_id is not None:
+            if not is_sqlite_int64(instrument_id):
+                return ()
             rows = self._client.fetchall(
                 """
                 SELECT observation_id, instrument_id, observation_ts,
@@ -441,6 +450,8 @@ class SqliteMarketWorkspaceStore:
         instrument_id: int | None = None,
     ) -> tuple[CalendarCustomEventRecord, ...]:
         """List custom calendar events ordered by ``event_date ASC, event_id ASC``."""
+        if instrument_id is not None and not is_sqlite_int64(instrument_id):
+            return ()
         rows = self._client.fetchall(
             """
             SELECT event_id, event_date, title, category, instrument_id,

@@ -305,7 +305,7 @@ depends_on = ["ditto_execution", "ditto_kernel", "ditto_platform", "ditto_portfo
 
 [[modules]]
 path = "ditto_execution.storage"
-depends_on = ["ditto_execution", "ditto_platform"]
+depends_on = ["ditto_execution", "ditto_platform", "ditto_platform.foundation.storage"]
 
 [[modules]]
 path = "ditto_execution.paper.session"
@@ -637,7 +637,7 @@ depends_on = ["ditto_application.builders", "ditto_application.commands", "ditto
 
 [[modules]]
 path = "ditto_application.providers_lake_v2"
-depends_on = ["ditto_application", "ditto_application.commands", "ditto_application.processes", "ditto_application.queries", "ditto_data.config", "ditto_data.ingestion.guards", "ditto_data.lake", "ditto_data.lake.query_service", "ditto_data.services", "ditto_data.sources.bond", "ditto_data.state.control_store", "ditto_execution.paper.session", "ditto_platform.foundation.storage", "ditto_portfolio.account_ledger", "ditto_strategy", "ditto_strategy.contracts", "ditto_strategy.storage", "ditto_strategy.storage.sqlite.services.strategy_run_service"]
+depends_on = ["ditto_application", "ditto_application.commands", "ditto_application.processes", "ditto_application.queries", "ditto_data.config", "ditto_data.ingestion.guards", "ditto_data.lake", "ditto_data.lake.query_service", "ditto_data.services", "ditto_data.sources.bond", "ditto_data.state.control_store", "ditto_execution", "ditto_execution.paper.session", "ditto_platform.foundation.storage", "ditto_portfolio.account_ledger", "ditto_strategy", "ditto_strategy.contracts", "ditto_strategy.storage", "ditto_strategy.storage.sqlite.services.strategy_run_service"]
 
 [[modules]]
 path = "ditto_application.providers_paper"

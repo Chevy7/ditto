@@ -11,7 +11,6 @@ from typing import Protocol, cast
 from uuid import uuid4
 
 import orjson
-from dishka import Provider, Scope, provide
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import StateControlStore
 from ditto_execution.contracts import (
@@ -65,7 +64,6 @@ __all__ = [
     "CreateStudyDraftCommand",
     "LockBlindReplayCommand",
     "ResearchStudyDraftView",
-    "ResearchWorkspaceProcessProvider",
     "ResearchWorkspaceService",
     "StepBlindReplayCommand",
     "UpdatePrivateNoteCommand",
@@ -1341,37 +1339,3 @@ def _derive_monthly_points_from_diagnostics(
             )
         )
     return tuple(points)
-
-
-class ResearchWorkspaceProcessProvider(Provider):
-    """Dishka provider binding N3C Research Workspace & Blind Replay service."""
-
-    scope = Scope.APP
-
-    @provide
-    def default_blind_replay_intraday_bar_loader(
-        self,
-    ) -> BlindReplayIntradayBarLoader | None:
-        """Default optional 5m bar loader (overridden by composition root)."""
-        return None
-
-    @provide
-    def research_workspace_service(
-        self,
-        research_store: ResearchWorkspaceStorePort,
-        math_port: ResearchMathPort,
-        factor_lab: FactorLabService,
-        lake_query: LakeQueryService,
-        control_store: StateControlStore,
-        intraday_bar_loader: BlindReplayIntradayBarLoader | None,
-    ) -> ResearchWorkspaceService:
-        """Provide study drafts, hypotheses, notes, ablation & blind replay."""
-        return ResearchWorkspaceService(
-            research_store=research_store,
-            math_port=math_port,
-            factor_lab=factor_lab,
-            lake_query=lake_query,
-            control_store=control_store,
-            clock_fn=lambda: datetime.now(UTC),
-            intraday_bar_loader=intraday_bar_loader,
-        )

@@ -1,7 +1,7 @@
 """
 App 层 DI Provider — 应用编排服务注册。
 
-十个 Provider 按职责分离：
+九个 Provider 按职责分离：
 - AppAccountLedgerProvider: 账户账本命令与精确查询
 - AppPaperProvider: Paper 账户、会话、撮合、恢复与对账用例
 - AppCommandProvider: Command Handler 注册（providers_command 模块）
@@ -23,10 +23,7 @@ from ditto_application.providers_builder import (
     get_trading_calendar_range,
 )
 from ditto_application.providers_command import AppCommandProvider
-from ditto_application.providers_lake_v2 import (
-    AppLakeV2Provider,
-    get_lake_v2_providers,
-)
+from ditto_application.providers_lake_v2 import AppLakeV2Provider
 from ditto_application.providers_market import AppMarketQueryProvider
 from ditto_application.providers_paper import AppPaperProvider
 from ditto_application.providers_portfolio import AppPortfolioQueryProvider
@@ -54,7 +51,7 @@ def get_app_providers() -> list[Provider]:
         AppAccountLedgerProvider(),
         AppPaperProvider(),
         AppCommandProvider(),
-        *get_lake_v2_providers(),
+        AppLakeV2Provider(),
         AppMarketQueryProvider(),
         AppStrategyQueryProvider(),
         AppPortfolioQueryProvider(),

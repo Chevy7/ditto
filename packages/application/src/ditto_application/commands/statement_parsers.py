@@ -370,23 +370,25 @@ def _detect_delimiter_and_headers(text: str) -> tuple[str, list[str], int]:
     raise AppCommandError("CSV header row is required")
 
 
+def _instrument_id_int(value: InstrumentId) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise AppCommandError(f"invalid instrument_id: {value!r}") from exc
+
+
 def _normalize_executed_at(raw: str) -> str:
     cleaned = _clean_cell(raw)
     if dt_match := _DT_TIME_SUFFIX_RE.fullmatch(cleaned):
         cleaned = dt_match.group(1)
     if compact := _COMPACT_HMS_RE.fullmatch(cleaned):
-        h, m, s = (
-            int(compact.group(1)),
-            int(compact.group(2)),
-            int(compact.group(3)),
-        )
+        parts = (compact.group(1), compact.group(2), compact.group(3))
     elif hms := _HMS_RE.fullmatch(cleaned):
-        h = int(hms.group(1))
-        m = int(hms.group(2))
-        s = int(hms.group(3)) if hms.group(3) is not None else 0
+        parts = (hms.group(1), hms.group(2), hms.group(3) or "0")
     else:
         raise AppCommandError(f"invalid executed_at time: {raw!r}")
     try:
+        h, m, s = int(parts[0]), int(parts[1]), int(parts[2])
         return time(h, m, s).strftime("%H:%M:%S")
     except ValueError as exc:
         raise AppCommandError(f"invalid executed_at time: {raw!r}") from exc
@@ -400,13 +402,17 @@ def _normalize_trade_date(raw: str) -> str:
         cleaned = cleaned.split(" ", 1)[0]
     if "T" in cleaned:
         cleaned = cleaned.split("T", 1)[0]
-    if compact := _COMPACT_DATE_RE.fullmatch(cleaned):
-        y, m, d = int(compact.group(1)), int(compact.group(2)), int(compact.group(3))
-        return date(y, m, d).isoformat()
-    if sep := _SEP_DATE_RE.fullmatch(cleaned):
-        y, m, d = int(sep.group(1)), int(sep.group(2)), int(sep.group(3))
-        return date(y, m, d).isoformat()
     try:
+        if compact := _COMPACT_DATE_RE.fullmatch(cleaned):
+            y, m, d = (
+                int(compact.group(1)),
+                int(compact.group(2)),
+                int(compact.group(3)),
+            )
+            return date(y, m, d).isoformat()
+        if sep := _SEP_DATE_RE.fullmatch(cleaned):
+            y, m, d = int(sep.group(1)), int(sep.group(2)), int(sep.group(3))
+            return date(y, m, d).isoformat()
         return date.fromisoformat(cleaned).isoformat()
     except ValueError as exc:
         raise AppCommandError(f"invalid trade_date: {raw!r}") from exc
@@ -459,7 +465,7 @@ def _event_chronological_sort_key(
         ev.executed_at or "",
         _SAME_TIME_PRIORITY.get(ev.event_type, 50),
         ev.event_type.value,
-        int(ev.instrument_id) if ev.instrument_id is not None else -1,
+        _instrument_id_int(ev.instrument_id) if ev.instrument_id is not None else -1,
         order_id or "",
         str(ev.quantity.normalize()),
         str(ev.price.normalize()),
@@ -483,7 +489,11 @@ def _business_fingerprint(
             event.event_type.value,
             event.trade_date,
             event.executed_at or "",
-            str(int(event.instrument_id)) if event.instrument_id is not None else "",
+            (
+                str(_instrument_id_int(event.instrument_id))
+                if event.instrument_id is not None
+                else ""
+            ),
             order_id or "",
             str(event.quantity.normalize()),
             str(event.price.normalize()),
@@ -1142,7 +1152,7 @@ class TonghuashunStatementParser:
                 key: _MergeKey = (
                     r.trade_date,
                     r.order_id,
-                    int(r.instrument_id),
+                    _instrument_id_int(r.instrument_id),
                     r.event_type,
                 )
                 if key not in grouped:

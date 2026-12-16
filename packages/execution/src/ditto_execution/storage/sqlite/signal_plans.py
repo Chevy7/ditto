@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import orjson
 from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_execution.contracts import (
     ConfirmedPendingLegRecord,
@@ -365,6 +366,8 @@ class SqliteSignalExecutionPlanStore:
         status: str | None = None,
     ) -> tuple[SignalExecutionPlanRecord, ...]:
         """List execution plans matching optional filters."""
+        if instrument_id is not None and not is_sqlite_int64(instrument_id):
+            return ()
         conn = self._client.conn
         rows = conn.execute(
             _LIST_PLANS,

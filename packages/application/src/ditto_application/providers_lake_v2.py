@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 
 from dishka import Provider, Scope, provide
 from ditto_data.config import DataSourceSettings, DataStoreSettings
@@ -18,6 +18,11 @@ from ditto_data.services.lake_v2_runtime import (
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.state.control_store import StateControlStore
+from ditto_execution.contracts import (
+    MarketWorkspaceStorePort,
+    ResearchWorkspaceStorePort,
+    SignalExecutionPlanStorePort,
+)
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
@@ -78,15 +83,20 @@ from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveTaskPayload,
 )
+from ditto_application.processes.markets.calendar_workspace import (
+    MarketsCalendarService,
+)
 from ditto_application.processes.markets.market_workspace import (
-    MarketWorkspaceProcessProvider,
+    MarketWorkspaceService,
 )
 from ditto_application.processes.portfolio.signal_plans import (
     ManualLedgerMutationPort,
-    SignalPlanProcessProvider,
+    SignalBatchSimulationService,
+    SignalExecutionPlanService,
 )
 from ditto_application.processes.research.workspace import (
-    ResearchWorkspaceProcessProvider,
+    BlindReplayIntradayBarLoader,
+    ResearchWorkspaceService,
 )
 from ditto_application.processes.strategy_v3.portfolio_service import (
     StrategyPortfolioDeps,
@@ -112,6 +122,7 @@ from ditto_application.queries.signals_v2 import SignalsV2QueryService
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_application.queries.today_summary import TodaySummaryQueryService
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
+from ditto_application.research_workspace_contracts import ResearchMathPort
 from ditto_application.review_cockpit_contracts import IsolatedTrack2Snapshot
 from ditto_application.validation_contracts import ValidationToolsPort
 
@@ -120,7 +131,6 @@ __all__ = [
     "LiveBacktestDriftRuntimeDeps",
     "ReviewCockpitRuntimeDeps",
     "WaveSchedulerSources",
-    "get_lake_v2_providers",
 ]
 
 
@@ -665,12 +675,99 @@ class AppLakeV2Provider(Provider):
             backtest_query=backtest_query,
         )
 
+    @provide
+    def signal_execution_plan_service(
+        self,
+        store: SignalExecutionPlanStorePort,
+        manual_ledger: ManualLedgerMutationPort,
+    ) -> SignalExecutionPlanService:
+        """Provide multi-fill signal execution plan orchestrator."""
+        return SignalExecutionPlanService(
+            store=store,
+            manual_ledger=manual_ledger,
+            clock=lambda: datetime.now(UTC),
+        )
 
-def get_lake_v2_providers() -> list[Provider]:
-    """Return Data Layer v2, signal plan, calendar & research workspace providers."""
-    return [
-        AppLakeV2Provider(),
-        SignalPlanProcessProvider(),
-        MarketWorkspaceProcessProvider(),
-        ResearchWorkspaceProcessProvider(),
-    ]
+    @provide
+    def signal_batch_simulation_service(
+        self,
+        store: SignalExecutionPlanStorePort,
+        account_journal: AccountEventJournalPort,
+        lake_query: LakeQueryService,
+        control_store: StateControlStore,
+    ) -> SignalBatchSimulationService:
+        """Provide deterministic batch what-if & veto preview service."""
+        return SignalBatchSimulationService(
+            plan_store=store,
+            account_journal=account_journal,
+            lake_query=lake_query,
+            control_store=control_store,
+        )
+
+    @provide
+    def markets_calendar_service(
+        self,
+        lake_query: LakeQueryService,
+        control_store: StateControlStore,
+        account_journal: AccountEventJournalPort,
+        plan_store: SignalExecutionPlanStorePort,
+        market_store: MarketWorkspaceStorePort,
+    ) -> MarketsCalendarService:
+        """Provide 3-source PIT Markets Event Calendar & personal events service."""
+        return MarketsCalendarService(
+            lake_query=lake_query,
+            control_store=control_store,
+            account_journal=account_journal,
+            plan_store=plan_store,
+            market_store=market_store,
+            clock_fn=lambda: datetime.now(UTC),
+        )
+
+    @provide
+    def market_workspace_service(
+        self,
+        market_store: MarketWorkspaceStorePort,
+        plan_store: SignalExecutionPlanStorePort,
+        screener_store: SQLiteScreenerV2Store,
+        signal_store: SQLiteEodSignalV3Store,
+        control_store: StateControlStore,
+        lake_query: LakeQueryService,
+    ) -> MarketWorkspaceService:
+        """Provide Watchlist CRUD, legacy import, observations & Chart dual-context."""
+        return MarketWorkspaceService(
+            market_store=market_store,
+            plan_store=plan_store,
+            screener_store=screener_store,
+            signal_store=signal_store,
+            control_store=control_store,
+            lake_query=lake_query,
+            clock_fn=lambda: datetime.now(UTC),
+        )
+
+    @provide
+    def default_blind_replay_intraday_bar_loader(
+        self,
+    ) -> BlindReplayIntradayBarLoader | None:
+        """Default optional 5m bar loader (overridden by composition root)."""
+        return None
+
+    @provide
+    def research_workspace_service(
+        self,
+        research_store: ResearchWorkspaceStorePort,
+        math_port: ResearchMathPort,
+        factor_lab: FactorLabService,
+        lake_query: LakeQueryService,
+        control_store: StateControlStore,
+        intraday_bar_loader: BlindReplayIntradayBarLoader | None,
+    ) -> ResearchWorkspaceService:
+        """Provide study drafts, hypotheses, notes, ablation & blind replay."""
+        return ResearchWorkspaceService(
+            research_store=research_store,
+            math_port=math_port,
+            factor_lab=factor_lab,
+            lake_query=lake_query,
+            control_store=control_store,
+            clock_fn=lambda: datetime.now(UTC),
+            intraday_bar_loader=intraday_bar_loader,
+        )

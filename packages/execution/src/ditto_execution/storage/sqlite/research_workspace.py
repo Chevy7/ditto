@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import cast
 
 from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_execution.contracts import (
     BlindReplayCaliber,
@@ -658,6 +659,8 @@ class SqliteResearchWorkspaceStore:
         instrument_id: int | None = None,
     ) -> tuple[BlindReplaySessionRecord, ...]:
         """List blind replay sessions ordered newest updated first."""
+        if instrument_id is not None and not is_sqlite_int64(instrument_id):
+            return ()
         rows = self._client.fetchall(
             """
             SELECT session_id, account_id, trade_ref, instrument_id,

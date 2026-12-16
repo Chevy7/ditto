@@ -9,7 +9,6 @@ from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
-from dishka import Provider, Scope, provide
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import StateControlStore
 from ditto_execution.contracts import (
@@ -20,7 +19,6 @@ from ditto_execution.contracts import (
     WatchlistItemRecord,
 )
 from ditto_kernel.query_clock import QueryClock
-from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_portfolio.signal_execution_plan import (
     ConfirmedPendingLeg,
     SignalExecutionPlan,
@@ -31,14 +29,9 @@ from ditto_portfolio.signal_execution_plan import (
 from ditto_strategy.spec_v3.store import (
     EodSignalV3StorePort,
     ScreenerV2StorePort,
-    SQLiteEodSignalV3Store,
-    SQLiteScreenerV2Store,
 )
 
 from ditto_application.exceptions import AppCommandError, AppNotFoundError
-from ditto_application.processes.markets.calendar_workspace import (
-    MarketsCalendarService,
-)
 
 __all__ = [
     "CreateObservationCommand",
@@ -49,7 +42,6 @@ __all__ = [
     "ImportLegacyWatchlistResult",
     "InstrumentDualContextView",
     "LegacyWatchlistItemInput",
-    "MarketWorkspaceProcessProvider",
     "MarketWorkspaceService",
     "UpsertWatchlistItemCommand",
     "WatchlistItemView",
@@ -781,50 +773,4 @@ class MarketWorkspaceService:
             has_both_objects=(candidate_obj is not None and today_plan_obj is not None),
             candidate_object=candidate_obj,
             today_plan_object=today_plan_obj,
-        )
-
-
-class MarketWorkspaceProcessProvider(Provider):
-    """Dishka provider binding N3B Calendar & Market Workspace services."""
-
-    scope = Scope.APP
-
-    @provide
-    def markets_calendar_service(
-        self,
-        lake_query: LakeQueryService,
-        control_store: StateControlStore,
-        account_journal: AccountEventJournalPort,
-        plan_store: SignalExecutionPlanStorePort,
-        market_store: MarketWorkspaceStorePort,
-    ) -> MarketsCalendarService:
-        """Provide 3-source PIT Markets Event Calendar & personal events service."""
-        return MarketsCalendarService(
-            lake_query=lake_query,
-            control_store=control_store,
-            account_journal=account_journal,
-            plan_store=plan_store,
-            market_store=market_store,
-            clock_fn=lambda: datetime.now(UTC),
-        )
-
-    @provide
-    def market_workspace_service(
-        self,
-        market_store: MarketWorkspaceStorePort,
-        plan_store: SignalExecutionPlanStorePort,
-        screener_store: SQLiteScreenerV2Store,
-        signal_store: SQLiteEodSignalV3Store,
-        control_store: StateControlStore,
-        lake_query: LakeQueryService,
-    ) -> MarketWorkspaceService:
-        """Provide Watchlist CRUD, legacy import, observations & Chart dual-context."""
-        return MarketWorkspaceService(
-            market_store=market_store,
-            plan_store=plan_store,
-            screener_store=screener_store,
-            signal_store=signal_store,
-            control_store=control_store,
-            lake_query=lake_query,
-            clock_fn=lambda: datetime.now(UTC),
         )

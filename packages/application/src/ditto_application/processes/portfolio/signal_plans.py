@@ -5,12 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, Protocol
 from uuid import uuid4
 
-from dishka import Provider, Scope, provide
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import StateControlStore
 from ditto_execution.contracts import (
@@ -84,7 +83,6 @@ __all__ = [
     "SaveOrderDraftBatchCommand",
     "SignalBatchSimulationService",
     "SignalExecutionPlanService",
-    "SignalPlanProcessProvider",
     "SignalPlanView",
     "UndoLastBookedLegCommand",
     "UndoLastBookedLegResult",
@@ -1110,38 +1108,3 @@ class SignalBatchSimulationService:
             )
         except ValueError as exc:
             raise AppQueryError(str(exc), code="VETO_PREVIEW_INVALID") from exc
-
-
-class SignalPlanProcessProvider(Provider):
-    """Dishka provider binding execution plan & batch simulation services."""
-
-    scope = Scope.APP
-
-    @provide
-    def signal_execution_plan_service(
-        self,
-        store: SignalExecutionPlanStorePort,
-        manual_ledger: ManualLedgerMutationPort,
-    ) -> SignalExecutionPlanService:
-        """Provide multi-fill signal execution plan orchestrator."""
-        return SignalExecutionPlanService(
-            store=store,
-            manual_ledger=manual_ledger,
-            clock=lambda: datetime.now(UTC),
-        )
-
-    @provide
-    def signal_batch_simulation_service(
-        self,
-        store: SignalExecutionPlanStorePort,
-        account_journal: AccountEventJournalPort,
-        lake_query: LakeQueryService,
-        control_store: StateControlStore,
-    ) -> SignalBatchSimulationService:
-        """Provide deterministic batch what-if & veto preview service."""
-        return SignalBatchSimulationService(
-            plan_store=store,
-            account_journal=account_journal,
-            lake_query=lake_query,
-            control_store=control_store,
-        )
