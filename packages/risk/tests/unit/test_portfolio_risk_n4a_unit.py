@@ -1,0 +1,223 @@
+"""Unit tests for N4A 120d correlation matrix, 10% ADV liquidity & covariance VaR."""
+
+from __future__ import annotations
+
+import math
+from datetime import date, timedelta
+
+import numpy as np
+import pytest
+from ditto_risk.portfolio_risk import (
+    PositionLiquidityInput,
+    compute_holdings_correlation_matrix,
+    compute_liquidity_days_to_liquidate,
+    compute_scenario_covariance_risk,
+)
+
+
+def _trading_days(start: date, count: int) -> list[date]:
+    days: list[date] = []
+    cur = start
+    while len(days) < count:
+        if cur.weekday() < 5:
+            days.append(cur)
+        cur += timedelta(days=1)
+    return days
+
+
+def test_holdings_correlation_matrix_120d_symmetry_top3_and_insufficient_overlap() -> (
+    None
+):
+    days = _trading_days(date(2024, 1, 2), 60)
+    rng = np.random.default_rng(7)
+    base_r = rng.normal(0.001, 0.015, size=len(days) - 1)
+    # Stock 1 & 2 nearly perfectly correlated; Stock 3 negatively correlated;
+    # Stock 4 independent; Stock 5 has only 2 price bars (1 return < min_overlap=5)
+    r1 = base_r
+    r2 = 0.98 * base_r + rng.normal(0.0, 0.001, size=len(base_r))
+    r3 = -0.95 * base_r + rng.normal(0.0, 0.002, size=len(base_r))
+    r4 = rng.normal(0.0, 0.012, size=len(base_r))
+
+    def _to_prices(rets: np.ndarray) -> list[tuple[date, float]]:
+        px = 10.0
+        out = [(days[0], px)]
+        for d, r in zip(days[1:], rets, strict=True):
+            px *= 1.0 + float(r)
+            out.append((d, px))
+        return out
+
+    series = {
+        1: _to_prices(r1),
+        2: _to_prices(r2),
+        3: _to_prices(r3),
+        4: _to_prices(r4),
+        5: [(days[-2], 10.0), (days[-1], 10.2)],
+    }
+    instruments = (
+        (1, "600001.SH", "Alpha"),
+        (2, "600002.SH", "Beta"),
+        (3, "600003.SH", "Gamma"),
+        (4, "600004.SH", "Delta"),
+        (5, "600005.SH", "Thin"),
+    )
+    res = compute_holdings_correlation_matrix(
+        instruments=instruments,
+        adjusted_closes_by_instrument=series,
+        window_days=120,
+        top_pairs_limit=3,
+        min_overlap_days=5,
+    )
+
+    assert res.window_days == 120
+    assert res.sample_days == len(days) - 1
+    assert res.symbols == (
+        "600001.SH",
+        "600002.SH",
+        "600003.SH",
+        "600004.SH",
+        "600005.SH",
+    )
+    assert len(res.matrix) == 5
+    for i in range(5):
+        assert res.matrix[i][i] == pytest.approx(1.0)
+        for j in range(5):
+            assert res.matrix[i][j] == res.matrix[j][i]
+
+    assert res.matrix[0][1] is not None
+    assert res.matrix[0][1] > 0.95
+    assert res.matrix[0][2] is not None
+    assert res.matrix[0][2] < -0.90
+    # Insufficient overlap for stock 5 returns honest None
+    assert res.matrix[0][4] is None
+
+    # Top-3 highest positive correlation pairs led by (1, 2)
+    assert len(res.top_pairs) == 3
+    assert res.top_pairs[0].instrument_id_a == 1
+    assert res.top_pairs[0].instrument_id_b == 2
+    assert res.top_pairs[0].correlation > 0.95
+    assert (
+        res.top_pairs[0].correlation
+        >= res.top_pairs[1].correlation
+        >= res.top_pairs[2].correlation
+    )
+
+
+def test_liquidity_days_to_liquidate_exact_10pct_adv_and_industry_aggregation() -> None:
+    positions = (
+        # 500k / (0.10 * 1,000,000) = 5.0 days -> critical
+        PositionLiquidityInput(
+            instrument_id=1,
+            symbol="600001.SH",
+            name="SmallCapA",
+            industry="电子",
+            position_value=500_000.0,
+            adv_20_cny=1_000_000.0,
+        ),
+        # 300k / (0.10 * 1,500,000) = 2.0 days -> elevated
+        PositionLiquidityInput(
+            instrument_id=2,
+            symbol="600002.SH",
+            name="MidCapB",
+            industry="电子",
+            position_value=300_000.0,
+            adv_20_cny=1_500_000.0,
+        ),
+        # 200k / (0.10 * 20,000,000) = 0.1 days -> ok
+        PositionLiquidityInput(
+            instrument_id=3,
+            symbol="600003.SH",
+            name="LargeBank",
+            industry="银行",
+            position_value=200_000.0,
+            adv_20_cny=20_000_000.0,
+        ),
+        # Missing ADV -> honest None, status=missing_adv
+        PositionLiquidityInput(
+            instrument_id=4,
+            symbol="510999.SH",
+            name="ColdETF",
+            industry="ETF",
+            position_value=100_000.0,
+            adv_20_cny=None,
+        ),
+    )
+    summary = compute_liquidity_days_to_liquidate(positions, participation_rate=0.10)
+
+    assert summary.participation_rate == pytest.approx(0.10)
+    assert summary.adv_window_days == 20
+    assert summary.portfolio_max_days == pytest.approx(5.0, abs=1e-4)
+    # Weighted avg across finite holdings:
+    # (500k*5.0 + 300k*2.0 + 200k*0.1) / 1,000,000 = 3.12
+    assert summary.portfolio_weighted_avg_days == pytest.approx(3.12, abs=1e-4)
+
+    by_id = {h.instrument_id: h for h in summary.holdings}
+    assert by_id[1].days_to_liquidate == pytest.approx(5.0, abs=1e-4)
+    assert by_id[1].status == "critical"
+    assert by_id[2].days_to_liquidate == pytest.approx(2.0, abs=1e-4)
+    assert by_id[2].status == "elevated"
+    assert by_id[3].days_to_liquidate == pytest.approx(0.1, abs=1e-4)
+    assert by_id[3].status == "ok"
+    assert by_id[4].days_to_liquidate is None
+    assert by_id[4].status == "missing_adv"
+
+    by_ind = {item.industry: item for item in summary.by_industry}
+    # Electronics: (500k*5.0 + 300k*2.0) / 800k = 3.875, max=5.0
+    assert by_ind["电子"].position_count == 2
+    assert by_ind["电子"].weighted_avg_days == pytest.approx(3.875, abs=1e-4)
+    assert by_ind["电子"].max_days == pytest.approx(5.0, abs=1e-4)
+    assert by_ind["银行"].max_days == pytest.approx(0.1, abs=1e-4)
+    assert by_ind["ETF"].weighted_avg_days is None
+    assert by_ind["ETF"].max_days is None
+
+
+def test_scenario_covariance_risk_var95_diversification_and_3tier_stress_shocks() -> (
+    None
+):
+    # Two uncorrelated assets each with 2% daily vol (var = 0.0004)
+    cov = np.array([[0.0004, 0.0], [0.0, 0.0004]], dtype=np.float64)
+    z95 = 1.6448536269514722
+
+    # 1. Single-asset 100% weight -> daily vol = 2%, VaR95 = -z95 * 2%
+    single = compute_scenario_covariance_risk(
+        weights=[1.0, 0.0],
+        covariance=cov,
+        total_equity=1_000_000.0,
+        asset_betas=[1.2, 0.8],
+    )
+    assert single.daily_volatility_pct == pytest.approx(2.0, abs=1e-4)
+    assert single.annualized_volatility_pct == pytest.approx(
+        2.0 * math.sqrt(244.0), abs=1e-2
+    )
+    assert single.var_95_daily_pct == pytest.approx(-z95 * 2.0, abs=1e-2)
+    assert single.portfolio_beta == pytest.approx(1.2, abs=1e-4)
+    assert len(single.stress_shocks) == 3
+    # -10% market shock * beta 1.2 = -12% return = -120,000 CNY
+    mid_shock = single.stress_shocks[1]
+    assert mid_shock.market_shock_pct == pytest.approx(-10.0)
+    assert mid_shock.estimated_return_pct == pytest.approx(-12.0, abs=1e-2)
+    assert mid_shock.estimated_pnl_cny == pytest.approx(-120_000.0, abs=1.0)
+
+    # 2. Equal-weight 50/50 diversified -> daily vol = 2% / sqrt(2) = 1.4142%
+    diversified = compute_scenario_covariance_risk(
+        weights=[0.5, 0.5],
+        covariance=cov,
+        total_equity=1_000_000.0,
+        asset_betas=[1.2, 0.8],
+    )
+    assert diversified.daily_volatility_pct == pytest.approx(
+        2.0 / math.sqrt(2.0), abs=1e-4
+    )
+    assert abs(diversified.var_95_daily_pct) < abs(single.var_95_daily_pct)
+
+    # 3. 50% cash cushion -> gross 50%, cash 50%, stress shocks halved
+    half_cash = compute_scenario_covariance_risk(
+        weights=[0.5, 0.0],
+        covariance=cov,
+        total_equity=1_000_000.0,
+        asset_betas=[1.2, 0.8],
+    )
+    assert half_cash.gross_exposure_pct == pytest.approx(50.0, abs=1e-4)
+    assert half_cash.cash_weight_pct == pytest.approx(50.0, abs=1e-4)
+    assert half_cash.stress_shocks[1].estimated_return_pct == pytest.approx(
+        -6.0, abs=1e-2
+    )

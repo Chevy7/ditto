@@ -17,7 +17,7 @@ import orjson
 import polars as pl
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.data_feed import ProviderBackedDataFeed, SnapshotProviders
-from ditto_backtest.simulation import BrokerageModel
+from ditto_backtest.simulation import BrokerageModel, SlippageModel
 from ditto_backtest.simulation.fill import AShareFillModel
 from ditto_backtest.simulation.settlement import AShareSettlementModel
 from ditto_backtest.statistics import BacktestReport
@@ -103,6 +103,11 @@ from ditto_application.processes.execution.wave2_signal_automation import (
     spec_v3_to_preprocess_config,
 )
 from ditto_application.processes.strategy_v3.inputs import RuleTriggerSummary
+from ditto_application.review_cockpit_contracts import (
+    AppDriftBlockedOrder,
+    AppDriftTradeFill,
+    IsolatedTrack2Snapshot,
+)
 from ditto_application.validation_contracts import DeflatedSharpeView
 
 __all__ = [
@@ -110,6 +115,8 @@ __all__ = [
     "Track2V3RunOutput",
     "Track2V3RunRequest",
     "run_strategy_v3_track2",
+    "run_strategy_v3_track2_isolated",
+    "run_strategy_v3_track2_isolated_snapshot",
 ]
 
 _ZERO_TOL = 1e-12
@@ -195,7 +202,7 @@ class _Track2Env:
     brokerage: BacktestBrokerage
     rule_provider: InMemoryRuleProvider
     fee_model: FeeModel
-    slippage_model: object
+    slippage_model: SlippageModel
     display_map: dict[InstrumentId, str]
     window_dates: tuple[str, ...]
     next_session_map: dict[str, str]
@@ -1410,4 +1417,167 @@ def run_strategy_v3_track2(
         rule_triggers=triggers,
         total_trades=len(report.fill_log),
         final_nav=report.final_nav,
+    )
+
+
+def run_strategy_v3_track2_isolated(
+    request: Track2V3RunRequest,
+    *,
+    lake_market: LakeMarketReader,
+    dual_speed: DualSpeedBacktestService,
+) -> BacktestReport:
+    """Run an isolated in-memory Track 2 backtest with ZERO DB/artifact/trial writes."""
+    spec = request.spec
+    effective_as_of = request.as_of_date or request.end_date
+    cutoff = min(request.end_date, effective_as_of)
+    if cutoff < request.start_date:
+        raise AppCommandError("as_of_date/end_date cannot precede start_date")
+    clock = QueryClock.post_close(effective_as_of)
+
+    causal = _build_causal_context(
+        spec=spec,
+        dual_speed=dual_speed,
+        clock=clock,
+        start_date=request.start_date,
+        cutoff=cutoff,
+    )
+    env = _build_track2_env(
+        spec=spec,
+        start_date=request.start_date,
+        cutoff=cutoff,
+        clock=clock,
+        initial_cash=request.initial_cash,
+        lake_market=lake_market,
+    )
+
+    run_id = f"drift-iso-{uuid.uuid4().hex[:8]}"
+    canonical_hex = _canonical_hex64(spec.spec_hash)
+    param_hash = canonical_parameter_hash(())
+    counters = _StrategyRuleCounters()
+    bundle_planner = _StrategyV3BundlePlanner(
+        spec=spec,
+        run_id=run_id,
+        window_dates=env.window_dates,
+        next_session_map=env.next_session_map,
+        causal=causal,
+        counters=counters,
+    )
+    service_cfg = BacktestServiceConfig(
+        strategy_id=spec.strategy_id,
+        strategy_version=str(spec.version),
+        run_id=run_id,
+        start_date=request.start_date.isoformat(),
+        end_date=cutoff.isoformat(),
+        initial_cash=request.initial_cash,
+        rebalance_freq="daily",
+        execution_delay=1,
+        knowledge_lag_days=0,
+        price_mode=spec.execution.price_mode,
+        max_adv_participation=spec.execution.max_adv_participation,
+        spec_hash=canonical_hex,
+        base_spec_hash=canonical_hex,
+        parameter_hash=param_hash,
+        effective_parameters=(),
+        research_snapshot_id=None,
+        research_snapshot_manifest_hash=None,
+    )
+    service_opts = BacktestServiceOptions(
+        fee_model=env.fee_model,
+        slippage_model=env.slippage_model,
+        rule_provider=env.rule_provider,
+        display_map=env.display_map,
+        input_bundle_builder=bundle_planner,
+    )
+    service = BacktestService(
+        config=service_cfg,
+        pipeline=StrategyPipeline(stages=[_PassThroughWeightStage()]),
+        planner=SimpleExecutionPlanner(),
+        brokerage=env.brokerage,
+        pre_trade_check=CompositePreTradeCheck(
+            checks=(
+                PriceValidityCheck(),
+                LotSizeCheck(),
+                NoShortSellCheck(),
+                BuyingPowerCheck(),
+            )
+        ),
+        data_feed=env.data_feed,
+        options=service_opts,
+    )
+    return service.run()
+
+
+_HALT_LIMIT_HINTS: tuple[str, ...] = (
+    "suspend",
+    "halt",
+    "limit",
+    "one_word",
+    "停牌",
+    "涨停",
+    "跌停",
+    "一字板",
+)
+
+
+def run_strategy_v3_track2_isolated_snapshot(
+    *,
+    strategy_id: str,
+    strategy_store: object,
+    start_date: date,
+    end_date: date,
+    initial_cash: float,
+    lake_market: LakeMarketReader,
+    dual_speed: DualSpeedBacktestService,
+) -> IsolatedTrack2Snapshot:
+    """Load StrategySpecV3 by ID and execute an isolated Track 2 snapshot."""
+    getter = getattr(strategy_store, "get", None)
+    if not callable(getter):
+        raise AppCommandError("strategy_store does not expose get()")
+    spec = getter(strategy_id)
+    if not isinstance(spec, StrategySpecV3):
+        raise AppCommandError(f"strategy v3 not found: {strategy_id}")
+    report = run_strategy_v3_track2_isolated(
+        Track2V3RunRequest(
+            spec=spec,
+            start_date=start_date,
+            end_date=end_date,
+            as_of_date=end_date,
+            initial_cash=initial_cash,
+        ),
+        lake_market=lake_market,
+        dual_speed=dual_speed,
+    )
+    inst_codes = lake_market.control_store.get_ts_codes_by_ids(
+        {int(f.instrument_id) for f in report.fill_log}
+        | {int(g.instrument_id) for g in (report.order_execution_gaps or ())}
+    )
+    fills = tuple(
+        AppDriftTradeFill(
+            trade_date=f.event_time.date(),
+            instrument_id=int(f.instrument_id),
+            ts_code=inst_codes.get(int(f.instrument_id), f"{int(f.instrument_id):06d}"),
+            side="sell" if f.direction.value.lower() == "sell" else "buy",
+            quantity=float(f.filled_quantity),
+            price=float(f.fill_price),
+            fees=float(f.fee),
+        )
+        for f in report.fill_log
+    )
+    blocked = tuple(
+        AppDriftBlockedOrder(
+            trade_date=date.fromisoformat(g.trade_date[:10]),
+            instrument_id=int(g.instrument_id),
+            ts_code=inst_codes.get(int(g.instrument_id), f"{int(g.instrument_id):06d}"),
+            side="buy",
+            target_quantity=0.0,
+            reason=g.reason,
+            is_halt_or_limit=any(k in g.reason.lower() for k in _HALT_LIMIT_HINTS),
+        )
+        for g in (report.order_execution_gaps or ())
+    )
+    return IsolatedTrack2Snapshot(
+        run_id=report.run_id,
+        nav_series=report.nav_series,
+        fills=fills,
+        blocked_orders=blocked,
     )

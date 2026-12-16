@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -19,8 +20,12 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
 )
 from ditto_portfolio.account_projection import (
+    CONSOLIDATED_MANUAL_ACCOUNT_ID,
+    CONSOLIDATED_MANUAL_ACCOUNT_NAME,
     AccountLedgerRebuilder,
     PortfolioSnapshot,
+    consolidate_portfolio_snapshots,
+    is_consolidated_manual_account_id,
     resolve_effective_events,
 )
 from ditto_risk.portfolio_risk import classify_market_cap_cny
@@ -39,6 +44,7 @@ from ditto_application.queries._review_cockpit_attribution import (
     BrinsonAssemblyContext,
     ReviewStrategySpecLike,
     build_multi_period_brinson_inputs,
+    build_multi_period_style_attribution_inputs,
     build_veto_counterfactual_inputs,
     compute_rebalancing_model_return,
     resolve_benchmark_index_code,
@@ -64,6 +70,7 @@ from ditto_application.review_cockpit_contracts import (
     AppRelativeVolumePoint,
     AppSegmentReturnInput,
     AppSegmentReturnSummary,
+    AppStyleAttributionReport,
     AppSwingPoint,
     AppTagExpectancyRow,
     AppTimingTradeInput,
@@ -194,6 +201,7 @@ class ReviewCockpitView:
     plan_deviations: tuple[PlanDeviationItem, ...]
     trade_count: int
     r_sample_count: int
+    style_attribution: AppStyleAttributionReport | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +232,47 @@ class ReviewCockpitReaders:
 
     plan_reader: NextDayPlanReader
     review_reader: AccountPeriodReviewReader | None = None
+
+
+class _ConsolidatedManualRebuilder(AccountLedgerRebuilder):
+    """Replay events across multiple MANUAL accounts and merge snapshots."""
+
+    def __init__(
+        self,
+        *,
+        inner: AccountLedgerRebuilder,
+        accounts: dict[str, AccountDefinition],
+    ) -> None:
+        super().__init__()
+        self._inner = inner
+        self._accounts = accounts
+
+    def rebuild(
+        self,
+        *,
+        account: AccountDefinition,
+        events: Iterable[AccountEvent],
+        as_of: str,
+        valuation_prices: Mapping[InstrumentId, Decimal] | None = None,
+    ) -> PortfolioSnapshot:
+        """Replay each MANUAL account's events and consolidate under one snapshot."""
+        del account
+        by_acct: dict[str, list[AccountEvent]] = {
+            acct_id: [] for acct_id in self._accounts
+        }
+        for ev in events:
+            if ev.account_id in by_acct:
+                by_acct[ev.account_id].append(ev)
+        snaps = [
+            self._inner.rebuild(
+                account=acct,
+                events=by_acct[acct_id],
+                as_of=as_of,
+                valuation_prices=valuation_prices,
+            )
+            for acct_id, acct in sorted(self._accounts.items())
+        ]
+        return consolidate_portfolio_snapshots(snaps, as_of=as_of)
 
 
 class ReviewCockpitQueryService:
@@ -262,20 +311,19 @@ class ReviewCockpitQueryService:
     ) -> ReviewCockpitView:
         """Assemble Weekly Review identity, 8-step Waterfall, Carino Brinson & plans."""
         self._validate_date_range(start_date, end_date)
-        account = self._require_account(account_id)
-        all_events = tuple(self._journal.list_events(account_id))
+        account, all_events, rebuilder = self._resolve_account_stream(account_id)
         prior_day = start_date - timedelta(days=1)
 
         start_prices = load_close_prices_on(self._lake_query, prior_day)
         end_prices = load_close_prices_on(self._lake_query, end_date)
 
-        opening_snap = self._rebuilder.rebuild(
+        opening_snap = rebuilder.rebuild(
             account=account,
             events=all_events,
             as_of=prior_day.isoformat(),
             valuation_prices=start_prices,
         )
-        ending_snap = self._rebuilder.rebuild(
+        ending_snap = rebuilder.rebuild(
             account=account,
             events=all_events,
             as_of=end_date.isoformat(),
@@ -283,7 +331,10 @@ class ReviewCockpitQueryService:
         )
         # PIT invariant: strictly truncate control events at trade_date <= end_date!
         visible_events = _events_up_to(all_events, end_date)
-        effective_visible = resolve_effective_events(visible_events)
+        effective_visible = self._resolve_effective_for_stream(
+            account_id=account_id,
+            visible_events=visible_events,
+        )
         period_events = tuple(
             e
             for e in effective_visible
@@ -325,7 +376,7 @@ class ReviewCockpitQueryService:
                 nav_basis=nav_basis,
             )
         )
-        brinson, top_contributors, segment_returns = (
+        brinson, top_contributors, segment_returns, style_attribution = (
             self._build_brinson_contributors_and_segments(
                 _BrinsonInputs(
                     account=account,
@@ -339,7 +390,8 @@ class ReviewCockpitQueryService:
                     start_date=start_date,
                     end_date=end_date,
                     benchmark_index_code=resolved_benchmark,
-                )
+                ),
+                rebuilder=rebuilder,
             )
         )
         plan_deviations = self._build_plan_deviations(
@@ -363,6 +415,7 @@ class ReviewCockpitQueryService:
             plan_deviations=plan_deviations,
             trade_count=len(trades),
             r_sample_count=r_count,
+            style_attribution=style_attribution,
         )
 
     def list_trades(
@@ -377,10 +430,10 @@ class ReviewCockpitQueryService:
     ) -> ReviewTradesView:
         """Return round-trip trades with MAE/MFE, exact 1R, & PIT overlays."""
         self._validate_date_range(start_date, end_date)
-        self._require_account(account_id)
-        all_events = tuple(self._journal.list_events(account_id))
-        effective_visible = resolve_effective_events(
-            _events_up_to(all_events, end_date)
+        _account, all_events, _rebuilder = self._resolve_account_stream(account_id)
+        effective_visible = self._resolve_effective_for_stream(
+            account_id=account_id,
+            visible_events=_events_up_to(all_events, end_date),
         )
         end_prices = load_close_prices_on(self._lake_query, end_date)
         trades = self._extract_trade_metrics(
@@ -450,10 +503,10 @@ class ReviewCockpitQueryService:
     ) -> tuple[AppCalendarDayCell, ...]:
         """Build review calendar heatmap with realized PnL, discipline & notes."""
         self._validate_date_range(start_date, end_date)
-        self._require_account(account_id)
-        all_events = tuple(self._journal.list_events(account_id))
-        effective_visible = resolve_effective_events(
-            _events_up_to(all_events, end_date)
+        _account, all_events, _rebuilder = self._resolve_account_stream(account_id)
+        effective_visible = self._resolve_effective_for_stream(
+            account_id=account_id,
+            visible_events=_events_up_to(all_events, end_date),
         )
         end_prices = load_close_prices_on(self._lake_query, end_date)
         trades = self._extract_trade_metrics(
@@ -513,6 +566,72 @@ class ReviewCockpitQueryService:
                 "end_date cannot precede start_date",
                 code="REVIEW_DATE_RANGE_INVALID",
             )
+
+    def _resolve_account_stream(
+        self,
+        account_id: str,
+    ) -> tuple[AccountDefinition, tuple[AccountEvent, ...], AccountLedgerRebuilder]:
+        if is_consolidated_manual_account_id(account_id):
+            manual_accounts = sorted(
+                (
+                    acct
+                    for acct in self._journal.list_accounts()
+                    if acct.kind is AccountKind.MANUAL
+                ),
+                key=lambda a: a.account_id,
+            )
+            if not manual_accounts:
+                raise AppQueryError(
+                    "no MANUAL accounts available for ALL_MANUAL review",
+                    code="ACCOUNT_NOT_FOUND",
+                )
+            accounts_map = {a.account_id: a for a in manual_accounts}
+            events: list[AccountEvent] = []
+            for acct in manual_accounts:
+                events.extend(self._journal.list_events(acct.account_id))
+            events.sort(
+                key=lambda ev: (
+                    ev.trade_date,
+                    ev.recorded_at,
+                    ev.account_id,
+                    ev.event_id,
+                )
+            )
+            virtual = AccountDefinition(
+                account_id=CONSOLIDATED_MANUAL_ACCOUNT_ID,
+                kind=AccountKind.MANUAL,
+                name=CONSOLIDATED_MANUAL_ACCOUNT_NAME,
+                opened_at=min(a.opened_at for a in manual_accounts),
+                currency="CNY",
+            )
+            return (
+                virtual,
+                tuple(events),
+                _ConsolidatedManualRebuilder(
+                    inner=self._rebuilder, accounts=accounts_map
+                ),
+            )
+        account = self._require_account(account_id)
+        return account, tuple(self._journal.list_events(account_id)), self._rebuilder
+
+    @staticmethod
+    def _resolve_effective_for_stream(
+        *,
+        account_id: str,
+        visible_events: tuple[AccountEvent, ...],
+    ) -> tuple[AccountEvent, ...]:
+        if not is_consolidated_manual_account_id(account_id):
+            return resolve_effective_events(visible_events)
+        by_acct: dict[str, list[AccountEvent]] = {}
+        for ev in visible_events:
+            by_acct.setdefault(ev.account_id, []).append(ev)
+        effective: list[AccountEvent] = []
+        for acct_id in sorted(by_acct):
+            effective.extend(resolve_effective_events(by_acct[acct_id]))
+        effective.sort(
+            key=lambda ev: (ev.trade_date, ev.recorded_at, ev.account_id, ev.event_id)
+        )
+        return tuple(effective)
 
     def _require_account(self, account_id: str) -> AccountDefinition:
         account = self._journal.get_account(account_id)
@@ -785,10 +904,13 @@ class ReviewCockpitQueryService:
     def _build_brinson_contributors_and_segments(
         self,
         ctx: _BrinsonInputs,
+        *,
+        rebuilder: AccountLedgerRebuilder | None = None,
     ) -> tuple[
         AppBrinsonReport,
         tuple[AppContributionItem, ...],
         tuple[AppSegmentReturnSummary, ...],
+        AppStyleAttributionReport | None,
     ]:
         ind_map = load_industry_map(self._lake_query, ctx.end_date)
         mv_map = load_market_cap_cny_map(self._lake_query, ctx.end_date)
@@ -843,19 +965,18 @@ class ReviewCockpitQueryService:
             segment_obs.append(AppSegmentReturnInput(cap_label, "market_cap", pos_ret))
             segment_obs.append(AppSegmentReturnInput(ind, "industry", pos_ret))
 
-        brinson_inputs = build_multi_period_brinson_inputs(
-            BrinsonAssemblyContext(
-                account=ctx.account,
-                visible_events=ctx.visible_events,
-                effective_visible=ctx.effective_visible,
-                rebuilder=self._rebuilder,
-                lake_query=self._lake_query,
-                control_store=self._control_store,
-                start_date=ctx.start_date,
-                end_date=ctx.end_date,
-                benchmark_index_code=ctx.benchmark_index_code,
-            )
+        assembly_ctx = BrinsonAssemblyContext(
+            account=ctx.account,
+            visible_events=ctx.visible_events,
+            effective_visible=ctx.effective_visible,
+            rebuilder=rebuilder or self._rebuilder,
+            lake_query=self._lake_query,
+            control_store=self._control_store,
+            start_date=ctx.start_date,
+            end_date=ctx.end_date,
+            benchmark_index_code=ctx.benchmark_index_code,
         )
+        brinson_inputs = build_multi_period_brinson_inputs(assembly_ctx)
         raw_brinson = self._math.compute_brinson(brinson_inputs.periods)
         brinson = replace(
             raw_brinson,
@@ -863,11 +984,17 @@ class ReviewCockpitQueryService:
             benchmark_caliber=brinson_inputs.benchmark_caliber,
             benchmark_fallback_reason=brinson_inputs.benchmark_fallback_reason,
         )
+        style_periods = build_multi_period_style_attribution_inputs(assembly_ctx)
+        style_attribution = (
+            self._math.compute_style_attribution(style_periods)
+            if style_periods
+            else None
+        )
         top_contributors = self._math.compute_top_contributors(contrib_inputs, top_n=10)
         segment_returns = (
             self._math.compute_segment_returns(segment_obs) if segment_obs else ()
         )
-        return brinson, top_contributors, segment_returns
+        return brinson, top_contributors, segment_returns, style_attribution
 
     def _build_plan_deviations(
         self,

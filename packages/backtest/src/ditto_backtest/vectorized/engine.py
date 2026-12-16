@@ -50,18 +50,66 @@ _RISK_PARITY_MIN_OBS = 5
 _RISK_PARITY_ITERS = 30
 
 
-def _weekly_rebalance_mask(dates: tuple[str, ...]) -> BoolArray1D:
+def _weekly_rebalance_mask(
+    dates: tuple[str, ...],
+    weekday_offset: int | None = None,
+) -> BoolArray1D:
     mask = np.zeros(len(dates), dtype=np.bool_)
-    prev_yw: tuple[int, int] | None = None
+    if weekday_offset is None:
+        prev_yw: tuple[int, int] | None = None
+        try:
+            for idx, dt_str in enumerate(dates):
+                iso = _date.fromisoformat(dt_str[:10]).isocalendar()
+                yw = (iso.year, iso.week)
+                if yw != prev_yw:
+                    mask[idx] = True
+                    prev_yw = yw
+        except ValueError:
+            mask[::_WEEKLY_DAYS] = True
+        return mask
+
+    target_wd = max(0, min(4, int(weekday_offset)))
+    groups: list[list[tuple[int, int]]] = []
+    prev_group_yw: tuple[int, int] | None = None
     try:
         for idx, dt_str in enumerate(dates):
-            iso = _date.fromisoformat(dt_str[:10]).isocalendar()
+            parsed = _date.fromisoformat(dt_str[:10])
+            iso = parsed.isocalendar()
             yw = (iso.year, iso.week)
-            if yw != prev_yw:
-                mask[idx] = True
-                prev_yw = yw
+            if yw != prev_group_yw:
+                groups.append([])
+                prev_group_yw = yw
+            groups[-1].append((idx, parsed.weekday()))
     except ValueError:
-        mask[::_WEEKLY_DAYS] = True
+        start = target_wd % _WEEKLY_DAYS
+        mask[start::_WEEKLY_DAYS] = True
+        return mask
+
+    for grp in groups:
+        chosen = next((i for i, wd in grp if wd >= target_wd), grp[-1][0])
+        mask[chosen] = True
+    return mask
+
+
+def _monthly_rebalance_mask(
+    dates: tuple[str, ...],
+    *,
+    weekday_offset: int | None = None,
+) -> BoolArray1D:
+    mask = np.zeros(len(dates), dtype=np.bool_)
+    month_groups: list[list[int]] = []
+    prev_ym = ""
+    for idx, dt_str in enumerate(dates):
+        ym = dt_str[:7]
+        if ym != prev_ym:
+            month_groups.append([])
+            prev_ym = ym
+        month_groups[-1].append(idx)
+    off = 0 if weekday_offset is None else max(0, int(weekday_offset))
+    for m_grp in month_groups:
+        mask[m_grp[min(off, len(m_grp) - 1)]] = True
+    if not mask.any():
+        mask[::_MONTHLY_DAYS] = True
     return mask
 
 
@@ -69,6 +117,7 @@ def select_rebalance_mask(
     dates: tuple[str, ...],
     freq: RebalanceFreq,
     interval_days: int | None = None,
+    weekday_offset: int | None = None,
 ) -> BoolArray1D:
     """Return boolean vector of length ``T`` marking rebalance execution days."""
     t_len = len(dates)
@@ -76,23 +125,19 @@ def select_rebalance_mask(
     if t_len == 0:
         return mask
     if interval_days is not None and interval_days >= 1:
-        mask[::interval_days] = True
+        start = (
+            max(0, int(weekday_offset)) % interval_days
+            if weekday_offset is not None
+            else 0
+        )
+        mask[start::interval_days] = True
         return mask
     if freq == "daily":
         mask[:] = True
         return mask
     if freq == "weekly":
-        return _weekly_rebalance_mask(dates)
-    # Monthly: first trading day of each calendar month (or fallback every 21 days)
-    prev_ym = ""
-    for idx, dt_str in enumerate(dates):
-        ym = dt_str[:7]
-        if ym != prev_ym:
-            mask[idx] = True
-            prev_ym = ym
-    if not mask.any():
-        mask[::_MONTHLY_DAYS] = True
-    return mask
+        return _weekly_rebalance_mask(dates, weekday_offset=weekday_offset)
+    return _monthly_rebalance_mask(dates, weekday_offset=weekday_offset)
 
 
 def _select_buffered_row(
@@ -673,7 +718,10 @@ class VectorizedBacktestEngine:
             )
 
         rebal_mask = select_rebalance_mask(
-            panel.dates, cfg.rebalance_freq, cfg.rebalance_interval_days
+            panel.dates,
+            cfg.rebalance_freq,
+            cfg.rebalance_interval_days,
+            weekday_offset=cfg.rebalance_weekday_offset,
         )
         weights_mat, row_cap_clips, row_min_drops = self._resolve_weights(
             panel, signals, target_weights, cfg, active_rows=rebal_mask

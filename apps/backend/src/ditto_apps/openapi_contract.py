@@ -27,6 +27,7 @@ from ditto_apps.api.routes import (
     backtest,
     backtest_divergence,
     backtest_dual_speed_routes,
+    backtest_robustness,
     blind_replay,
     capital,
     commodity,
@@ -125,8 +126,10 @@ def _include_contract_router(
 
 _V1_ROUTERS = (
     account_ledger.router,
+    account_ledger.statement_router,
     account_review_routes.router,
     backtest_dual_speed_routes.router,
+    backtest_robustness.router,
     backtest.router,
     capital.router,
     commodity.router,
