@@ -149,6 +149,8 @@ export async function importManualCsv(
 			csv_text: body.csv_text,
 			actor: body.actor ?? "local-user",
 			batch_id: body.batch_id ?? null,
+			merge_same_order: true,
+			parser_format: "auto",
 		},
 	});
 }

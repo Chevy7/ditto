@@ -53,6 +53,7 @@ const MOCK_SPEC: StrategyV3Response = {
 	regime: {
 		macro_regime_filter: "none",
 		breadth_min_pct: null,
+		trailing_stop_mode: "none",
 		trailing_stop_pct: 0.08,
 		april_small_cap_empty: false,
 		benchmark_ma_window: 20,

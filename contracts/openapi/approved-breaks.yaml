@@ -90,3 +90,53 @@ breaks:
     approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
     added: "2026-12-17"
     note: "GET /api/v1/portfolio/risk/overview data.var_95_daily_pct returns null when account is missing, empty, or lacks history"
+  - fingerprint: db063743fcea
+    id: response-property-enum-value-added
+    approved-by: "local-196 Stage N4A/N4B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-058.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/research/factors/combine data.block2_draft.combine_method adds Stage N4A rolling_ridge method"
+  - fingerprint: e7a4ef29be84
+    id: response-property-enum-value-added
+    approved-by: "local-196 Stage N4A/N4B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-058.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/research/factors/combine data.method adds Stage N4A rolling_ridge method"
+  - fingerprint: 1eb547024fb4
+    id: response-property-enum-value-added
+    approved-by: "local-196 Stage N4A/N4B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-058.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/markets/screener/to-strategy-draft data.allocation.allocation_method adds Stage N4B cvxpy_turnover_penalized"
+  - fingerprint: 8e9b080dc9eb
+    id: response-property-enum-value-added
+    approved-by: "local-196 Stage N4A/N4B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-058.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/strategies/v3/specs data.strategies[].allocation.allocation_method adds Stage N4B cvxpy_turnover_penalized"
+  - fingerprint: 2af97cae248a
+    id: response-property-enum-value-added
+    approved-by: "local-196 Stage N4A/N4B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-058.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/strategies/v3/specs data.allocation.allocation_method adds Stage N4B cvxpy_turnover_penalized"
+  - fingerprint: e54e80eb9928
+    id: response-property-enum-value-added
+    approved-by: "local-196 Stage N4A/N4B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-058.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/strategies/v3/specs/{strategy_id} data.allocation.allocation_method adds Stage N4B cvxpy_turnover_penalized"
+  - fingerprint: b2977f22635c
+    id: response-property-enum-value-added
+    approved-by: "local-196 Stage N4A/N4B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-058.md)"
+    added: "2026-12-17"
+    note: "PUT /api/v1/strategies/v3/specs/{strategy_id} data.allocation.allocation_method adds Stage N4B cvxpy_turnover_penalized"
+  - fingerprint: 2b5a61d0f001
+    id: response-property-enum-value-added
+    approved-by: "local-196 Stage N4A/N4B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-058.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/strategies/v3/specs/{strategy_id}/activate data.allocation.allocation_method adds Stage N4B cvxpy_turnover_penalized"
+  - fingerprint: 763b4bf01269
+    id: response-property-enum-value-added
+    approved-by: "local-196 Stage N4A/N4B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-058.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/strategies/v3/specs/{strategy_id}/archive data.allocation.allocation_method adds Stage N4B cvxpy_turnover_penalized"
+  - fingerprint: 140566db3604
+    id: response-property-enum-value-added
+    approved-by: "local-196 Stage N4A/N4B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-058.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/strategies/v3/specs/{strategy_id}/clone data.allocation.allocation_method adds Stage N4B cvxpy_turnover_penalized"

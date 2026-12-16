@@ -40,7 +40,7 @@ from ditto_apps.models.strategy_portfolios import (
     UpdateStrategyPortfolioBody,
 )
 
-router = APIRouter(prefix="/strategies/portfolios", tags=["strategies"])
+router = APIRouter(prefix="/strategies/v3/portfolios", tags=["strategies"])
 
 
 def _raise_portfolio_error(exc: Exception) -> Never:

@@ -65,6 +65,7 @@ export const CLASSIC_STRATEGY_V3_RECIPES: readonly StrategyV3Recipe[] = [
 			regime: {
 				macro_regime_filter: "none",
 				breadth_min_pct: null,
+				trailing_stop_mode: "none",
 				trailing_stop_pct: 0.08,
 				april_small_cap_empty: false,
 				benchmark_ma_window: 20,
@@ -130,6 +131,7 @@ export const CLASSIC_STRATEGY_V3_RECIPES: readonly StrategyV3Recipe[] = [
 			regime: {
 				macro_regime_filter: "none",
 				breadth_min_pct: 35,
+				trailing_stop_mode: "none",
 				trailing_stop_pct: 0.12,
 				april_small_cap_empty: true,
 				benchmark_ma_window: 60,
@@ -192,6 +194,7 @@ export const CLASSIC_STRATEGY_V3_RECIPES: readonly StrategyV3Recipe[] = [
 			regime: {
 				macro_regime_filter: "risk_on_only",
 				breadth_min_pct: 40,
+				trailing_stop_mode: "none",
 				trailing_stop_pct: 0.1,
 				april_small_cap_empty: false,
 				benchmark_ma_window: 60,

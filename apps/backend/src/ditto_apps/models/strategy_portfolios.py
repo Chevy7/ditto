@@ -43,7 +43,7 @@ class PortfolioMemberBody(BaseModel):
 
 
 class CreateStrategyPortfolioBody(BaseModel):
-    """Request body for POST /api/v1/strategies/portfolios."""
+    """Request body for POST /api/v1/strategies/v3/portfolios."""
 
     model_config = _REQUEST_CONFIG
 
@@ -55,7 +55,7 @@ class CreateStrategyPortfolioBody(BaseModel):
 
 
 class UpdateStrategyPortfolioBody(BaseModel):
-    """Request body for PUT /api/v1/strategies/portfolios/{portfolio_id}."""
+    """Request body for PUT /api/v1/strategies/v3/portfolios/{portfolio_id}."""
 
     model_config = _REQUEST_CONFIG
 

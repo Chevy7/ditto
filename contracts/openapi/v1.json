@@ -575,6 +575,47 @@
         "title": "APIResponse[BlindReplaySessionListResponse]",
         "type": "object"
       },
+      "APIResponse_BlockBootstrapResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BlockBootstrapResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[BlockBootstrapResponse]",
+        "type": "object"
+      },
       "APIResponse_BookSignalPlanLegResponse_": {
         "properties": {
           "data": {
@@ -985,6 +1026,47 @@
         "title": "APIResponse[ConcentrationAblationResponse]",
         "type": "object"
       },
+      "APIResponse_CostSensitivityResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CostSensitivityResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[CostSensitivityResponse]",
+        "type": "object"
+      },
       "APIResponse_CsvImportResponse_": {
         "properties": {
           "data": {
@@ -1311,6 +1393,47 @@
           "data"
         ],
         "title": "APIResponse[DeleteResearchResourceResponse]",
+        "type": "object"
+      },
+      "APIResponse_DeleteStrategyPortfolioResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DeleteStrategyPortfolioResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[DeleteStrategyPortfolioResponse]",
         "type": "object"
       },
       "APIResponse_DeleteWatchlistItemResponse_": {
@@ -2666,6 +2789,47 @@
         "title": "APIResponse[LineageResponse]",
         "type": "object"
       },
+      "APIResponse_LiveBacktestDriftResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LiveBacktestDriftResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[LiveBacktestDriftResponse]",
+        "type": "object"
+      },
       "APIResponse_LiveMicrostructureResponse_": {
         "properties": {
           "data": {
@@ -3937,6 +4101,47 @@
         "title": "APIResponse[PortfolioRiskOverviewResponse]",
         "type": "object"
       },
+      "APIResponse_PortfolioRiskScenarioRecomputeResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PortfolioRiskScenarioRecomputeResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[PortfolioRiskScenarioRecomputeResponse]",
+        "type": "object"
+      },
       "APIResponse_PortfolioScenarioPreviewResponse_": {
         "properties": {
           "data": {
@@ -4140,6 +4345,47 @@
           "data"
         ],
         "title": "APIResponse[PrivateResearchNoteResponse]",
+        "type": "object"
+      },
+      "APIResponse_RebalanceTimingSensitivityResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RebalanceTimingSensitivityResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[RebalanceTimingSensitivityResponse]",
         "type": "object"
       },
       "APIResponse_RefetchActionReceiptResponse_": {
@@ -4632,6 +4878,47 @@
           "data"
         ],
         "title": "APIResponse[ReviewCockpitResponse]",
+        "type": "object"
+      },
+      "APIResponse_ReviewMarkdownExportResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ReviewMarkdownExportResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[ReviewMarkdownExportResponse]",
         "type": "object"
       },
       "APIResponse_ReviewTagStatsResponse_": {
@@ -5167,6 +5454,47 @@
         "title": "APIResponse[SignalVetoResponse]",
         "type": "object"
       },
+      "APIResponse_StatementImportPreviewResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StatementImportPreviewResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[StatementImportPreviewResponse]",
+        "type": "object"
+      },
       "APIResponse_StrategyActiveResponse_": {
         "properties": {
           "data": {
@@ -5206,6 +5534,170 @@
           "data"
         ],
         "title": "APIResponse[StrategyActiveResponse]",
+        "type": "object"
+      },
+      "APIResponse_StrategyPortfolioAnalyticsResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StrategyPortfolioAnalyticsResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[StrategyPortfolioAnalyticsResponse]",
+        "type": "object"
+      },
+      "APIResponse_StrategyPortfolioListResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StrategyPortfolioListResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[StrategyPortfolioListResponse]",
+        "type": "object"
+      },
+      "APIResponse_StrategyPortfolioNettedSignalsResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StrategyPortfolioNettedSignalsResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[StrategyPortfolioNettedSignalsResponse]",
+        "type": "object"
+      },
+      "APIResponse_StrategyPortfolioResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StrategyPortfolioResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[StrategyPortfolioResponse]",
         "type": "object"
       },
       "APIResponse_StrategyResponse_": {
@@ -8851,7 +9343,8 @@
               "equal_weight",
               "inverse_vol",
               "score_weight",
-              "risk_parity"
+              "risk_parity",
+              "cvxpy_turnover_penalized"
             ],
             "title": "Allocation Method",
             "type": "string"
@@ -8876,6 +9369,19 @@
             "minimum": 1.0,
             "title": "Exit Rank",
             "type": "integer"
+          },
+          "max_industry_weight": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Industry Weight"
           },
           "max_single_weight": {
             "default": 0.25,
@@ -8913,6 +9419,18 @@
               }
             ],
             "title": "Rebalance Interval Days"
+          },
+          "turnover_penalty_lambda": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Penalty Lambda"
           }
         },
         "title": "AllocationRebalanceBlockBody",
@@ -8926,7 +9444,8 @@
               "equal_weight",
               "inverse_vol",
               "score_weight",
-              "risk_parity"
+              "risk_parity",
+              "cvxpy_turnover_penalized"
             ],
             "title": "Allocation Method",
             "type": "string"
@@ -8942,6 +9461,17 @@
           "exit_rank": {
             "title": "Exit Rank",
             "type": "integer"
+          },
+          "max_industry_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Industry Weight"
           },
           "max_single_weight": {
             "title": "Max Single Weight",
@@ -8970,6 +9500,17 @@
               }
             ],
             "title": "Rebalance Interval Days"
+          },
+          "turnover_penalty_lambda": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Penalty Lambda"
           }
         },
         "required": [
@@ -9352,6 +9893,41 @@
           }
         },
         "title": "AlphaStatsResponse",
+        "type": "object"
+      },
+      "AnnualIcRowResponse": {
+        "additionalProperties": false,
+        "description": "Year-by-year Rank IC, ICIR, and hit rate stability row.",
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "hit_rate": {
+            "title": "Hit Rate",
+            "type": "number"
+          },
+          "ic_ir": {
+            "title": "Ic Ir",
+            "type": "number"
+          },
+          "mean_ic": {
+            "title": "Mean Ic",
+            "type": "number"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year",
+          "mean_ic",
+          "ic_ir",
+          "hit_rate",
+          "days"
+        ],
+        "title": "AnnualIcRowResponse",
         "type": "object"
       },
       "AssetClass": {
@@ -12084,6 +12660,183 @@
         "title": "BlindReplayStepViewResponse",
         "type": "object"
       },
+      "BlockBootstrapRequestBody": {
+        "additionalProperties": false,
+        "description": "Deterministic Block Bootstrap Monte Carlo stress request.",
+        "properties": {
+          "block_size": {
+            "default": 10,
+            "maximum": 252.0,
+            "minimum": 1.0,
+            "title": "Block Size",
+            "type": "integer"
+          },
+          "daily_returns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 20000,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Returns"
+          },
+          "initial_nav": {
+            "default": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Initial Nav",
+            "type": "number"
+          },
+          "n_samples": {
+            "default": 1000,
+            "maximum": 10000.0,
+            "minimum": 50.0,
+            "title": "N Samples",
+            "type": "integer"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "seed": {
+            "default": 42,
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "title": "BlockBootstrapRequestBody",
+        "type": "object"
+      },
+      "BlockBootstrapResponse": {
+        "additionalProperties": false,
+        "description": "Deterministic Block Bootstrap drawdown & terminal NAV confidence intervals.",
+        "properties": {
+          "block_size": {
+            "title": "Block Size",
+            "type": "integer"
+          },
+          "bootstrap_mean_lag1_autocorr": {
+            "title": "Bootstrap Mean Lag1 Autocorr",
+            "type": "number"
+          },
+          "effective_block_size": {
+            "title": "Effective Block Size",
+            "type": "integer"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "number"
+          },
+          "initial_nav": {
+            "title": "Initial Nav",
+            "type": "number"
+          },
+          "max_drawdown_pct": {
+            "$ref": "#/components/schemas/BootstrapQuantilesResponse"
+          },
+          "n_observations": {
+            "title": "N Observations",
+            "type": "integer"
+          },
+          "n_samples": {
+            "title": "N Samples",
+            "type": "integer"
+          },
+          "observed_lag1_autocorr": {
+            "title": "Observed Lag1 Autocorr",
+            "type": "number"
+          },
+          "observed_max_drawdown_pct": {
+            "title": "Observed Max Drawdown Pct",
+            "type": "number"
+          },
+          "observed_sharpe": {
+            "title": "Observed Sharpe",
+            "type": "number"
+          },
+          "observed_terminal_nav": {
+            "title": "Observed Terminal Nav",
+            "type": "number"
+          },
+          "observed_terminal_return_pct": {
+            "title": "Observed Terminal Return Pct",
+            "type": "number"
+          },
+          "prob_loss": {
+            "title": "Prob Loss",
+            "type": "number"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          },
+          "sharpe": {
+            "$ref": "#/components/schemas/BootstrapQuantilesResponse"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "terminal_nav": {
+            "$ref": "#/components/schemas/BootstrapQuantilesResponse"
+          },
+          "terminal_return_pct": {
+            "$ref": "#/components/schemas/BootstrapQuantilesResponse"
+          }
+        },
+        "required": [
+          "source",
+          "run_id",
+          "seed",
+          "block_size",
+          "effective_block_size",
+          "n_samples",
+          "n_observations",
+          "initial_nav",
+          "observed_max_drawdown_pct",
+          "observed_terminal_return_pct",
+          "observed_terminal_nav",
+          "observed_sharpe",
+          "observed_lag1_autocorr",
+          "bootstrap_mean_lag1_autocorr",
+          "prob_loss",
+          "max_drawdown_pct",
+          "terminal_return_pct",
+          "terminal_nav",
+          "sharpe",
+          "elapsed_ms"
+        ],
+        "title": "BlockBootstrapResponse",
+        "type": "object"
+      },
       "BookSignalPlanLegBody": {
         "additionalProperties": false,
         "description": "Book the currently confirmed pending leg into the immutable Manual ledger.",
@@ -12245,6 +12998,51 @@
           "seed"
         ],
         "title": "BootstrapCi95Response",
+        "type": "object"
+      },
+      "BootstrapQuantilesResponse": {
+        "additionalProperties": false,
+        "description": "Monotonic quantile confidence summary across Monte Carlo realizations.",
+        "properties": {
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "p01": {
+            "title": "P01",
+            "type": "number"
+          },
+          "p05": {
+            "title": "P05",
+            "type": "number"
+          },
+          "p50": {
+            "title": "P50",
+            "type": "number"
+          },
+          "p95": {
+            "title": "P95",
+            "type": "number"
+          },
+          "p99": {
+            "title": "P99",
+            "type": "number"
+          },
+          "std": {
+            "title": "Std",
+            "type": "number"
+          }
+        },
+        "required": [
+          "p01",
+          "p05",
+          "p50",
+          "p95",
+          "p99",
+          "mean",
+          "std"
+        ],
+        "title": "BootstrapQuantilesResponse",
         "type": "object"
       },
       "BrinsonAttributionResponse": {
@@ -15478,7 +16276,8 @@
         "enum": [
           "equal_weight",
           "icir_weighted",
-          "sequential_orthogonalize"
+          "sequential_orthogonalize",
+          "rolling_ridge"
         ],
         "type": "string"
       },
@@ -16091,6 +16890,55 @@
         "title": "CorrectManualEventBody",
         "type": "object"
       },
+      "CorrelatedPairResponse": {
+        "description": "One top correlated pair of current holdings.",
+        "properties": {
+          "correlation": {
+            "title": "Correlation",
+            "type": "number"
+          },
+          "instrument_id_a": {
+            "title": "Instrument Id A",
+            "type": "integer"
+          },
+          "instrument_id_b": {
+            "title": "Instrument Id B",
+            "type": "integer"
+          },
+          "name_a": {
+            "title": "Name A",
+            "type": "string"
+          },
+          "name_b": {
+            "title": "Name B",
+            "type": "string"
+          },
+          "overlap_days": {
+            "title": "Overlap Days",
+            "type": "integer"
+          },
+          "symbol_a": {
+            "title": "Symbol A",
+            "type": "string"
+          },
+          "symbol_b": {
+            "title": "Symbol B",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument_id_a",
+          "symbol_a",
+          "name_a",
+          "instrument_id_b",
+          "symbol_b",
+          "name_b",
+          "correlation",
+          "overlap_days"
+        ],
+        "title": "CorrelatedPairResponse",
+        "type": "object"
+      },
       "CostConfigRequest": {
         "description": "成本模型配置请求 — A 股标准费率默认值.",
         "properties": {
@@ -16173,6 +17021,321 @@
           }
         },
         "title": "CostConfigRequest",
+        "type": "object"
+      },
+      "CostSensitivityPointResponse": {
+        "additionalProperties": false,
+        "description": "Strategy metrics at one slippage & market-impact cost multiplier.",
+        "properties": {
+          "annual_return_pct": {
+            "title": "Annual Return Pct",
+            "type": "number"
+          },
+          "base_slippage_bps": {
+            "title": "Base Slippage Bps",
+            "type": "number"
+          },
+          "calmar": {
+            "title": "Calmar",
+            "type": "number"
+          },
+          "cost_drag_pct": {
+            "title": "Cost Drag Pct",
+            "type": "number"
+          },
+          "impact_y": {
+            "title": "Impact Y",
+            "type": "number"
+          },
+          "max_drawdown_pct": {
+            "title": "Max Drawdown Pct",
+            "type": "number"
+          },
+          "multiplier": {
+            "title": "Multiplier",
+            "type": "number"
+          },
+          "nav_preview": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Nav Preview",
+            "type": "array"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          },
+          "total_fees": {
+            "title": "Total Fees",
+            "type": "number"
+          },
+          "total_return_pct": {
+            "title": "Total Return Pct",
+            "type": "number"
+          },
+          "total_slippage": {
+            "title": "Total Slippage",
+            "type": "number"
+          },
+          "total_turnover": {
+            "title": "Total Turnover",
+            "type": "number"
+          }
+        },
+        "required": [
+          "multiplier",
+          "base_slippage_bps",
+          "impact_y",
+          "total_return_pct",
+          "annual_return_pct",
+          "sharpe",
+          "max_drawdown_pct",
+          "calmar",
+          "total_turnover",
+          "total_fees",
+          "total_slippage",
+          "cost_drag_pct",
+          "nav_preview"
+        ],
+        "title": "CostSensitivityPointResponse",
+        "type": "object"
+      },
+      "CostSensitivityRequestBody": {
+        "additionalProperties": false,
+        "description": "Transaction cost slippage & impact multiplier sensitivity request.",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam",
+            "default": "stock"
+          },
+          "base_slippage_bps": {
+            "default": 2.0,
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Base Slippage Bps",
+            "type": "number"
+          },
+          "commission_rate": {
+            "default": 0.0003,
+            "maximum": 0.05,
+            "minimum": 0.0,
+            "title": "Commission Rate",
+            "type": "number"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "expression": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expression"
+          },
+          "impact_y": {
+            "default": 0.25,
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Impact Y",
+            "type": "number"
+          },
+          "initial_cash": {
+            "default": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Initial Cash",
+            "type": "number"
+          },
+          "instrument_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Ids"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/FactorMaskConfigRequest"
+          },
+          "max_adv_participation": {
+            "default": 0.05,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Max Adv Participation",
+            "type": "number"
+          },
+          "multipliers": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 10,
+            "minItems": 2,
+            "title": "Multipliers",
+            "type": "array"
+          },
+          "preprocess": {
+            "$ref": "#/components/schemas/FactorPreprocessConfigRequest"
+          },
+          "price_mode": {
+            "$ref": "#/components/schemas/PriceModeParam",
+            "default": "next_open"
+          },
+          "rebalance_freq": {
+            "$ref": "#/components/schemas/RebalanceFreqParam",
+            "default": "weekly"
+          },
+          "rebalance_interval_days": {
+            "anyOf": [
+              {
+                "maximum": 244.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebalance Interval Days"
+          },
+          "stamp_duty_rate": {
+            "default": 0.0005,
+            "maximum": 0.05,
+            "minimum": 0.0,
+            "title": "Stamp Duty Rate",
+            "type": "number"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "top_k": {
+            "default": 20,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          },
+          "transfer_fee_rate": {
+            "default": 1e-05,
+            "maximum": 0.01,
+            "minimum": 0.0,
+            "title": "Transfer Fee Rate",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "CostSensitivityRequestBody",
+        "type": "object"
+      },
+      "CostSensitivityResponse": {
+        "additionalProperties": false,
+        "description": "Transaction cost decay curve with interpolated breakeven cost multiple.",
+        "properties": {
+          "baseline_sharpe": {
+            "title": "Baseline Sharpe",
+            "type": "number"
+          },
+          "breakeven_cost_multiple": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breakeven Cost Multiple"
+          },
+          "breakeven_status": {
+            "enum": [
+              "interpolated",
+              "extrapolated",
+              "already_negative",
+              "insensitive"
+            ],
+            "title": "Breakeven Status",
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "number"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/CostSensitivityPointResponse"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "worst_sharpe": {
+            "title": "Worst Sharpe",
+            "type": "number"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "points",
+          "breakeven_cost_multiple",
+          "breakeven_status",
+          "baseline_sharpe",
+          "worst_sharpe",
+          "elapsed_ms"
+        ],
+        "title": "CostSensitivityResponse",
         "type": "object"
       },
       "CreateAccountReviewBody": {
@@ -17389,6 +18552,54 @@
         "title": "CreateSavedComparisonEvidenceBody",
         "type": "object"
       },
+      "CreateStrategyPortfolioBody": {
+        "additionalProperties": false,
+        "description": "Request body for POST /api/v1/strategies/v3/portfolios.",
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/PortfolioMemberBody"
+            },
+            "maxItems": 5,
+            "minItems": 2,
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "portfolio_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Id"
+          },
+          "rebalance_sync_mode": {
+            "$ref": "#/components/schemas/RebalanceSyncModeDTO",
+            "default": "unified"
+          },
+          "weighting_mode": {
+            "$ref": "#/components/schemas/WeightingModeDTO",
+            "default": "fixed"
+          }
+        },
+        "required": [
+          "name",
+          "members"
+        ],
+        "title": "CreateStrategyPortfolioBody",
+        "type": "object"
+      },
       "CreateStrategyRequest": {
         "description": "创建策略请求.",
         "properties": {
@@ -17828,7 +19039,7 @@
         "type": "object"
       },
       "CsvImportErrorRowResponse": {
-        "description": "One rejected CSV statement row.",
+        "description": "One rejected CSV/TSV statement row.",
         "properties": {
           "reason": {
             "title": "Reason",
@@ -17847,10 +19058,15 @@
         "type": "object"
       },
       "CsvImportResponse": {
-        "description": "Summary of an idempotent broker statement CSV import.",
+        "description": "Summary of an idempotent broker statement CSV/TSV import.",
         "properties": {
           "account_id": {
             "title": "Account Id",
+            "type": "string"
+          },
+          "detected_encoding": {
+            "default": "utf-8",
+            "title": "Detected Encoding",
             "type": "string"
           },
           "errors": {
@@ -17875,9 +19091,31 @@
             "title": "Imported Count",
             "type": "integer"
           },
+          "merged_order_groups": {
+            "default": 0,
+            "title": "Merged Order Groups",
+            "type": "integer"
+          },
+          "parser_format_used": {
+            "default": "ditto_csv",
+            "enum": [
+              "ditto_csv",
+              "tonghuashun"
+            ],
+            "title": "Parser Format Used",
+            "type": "string"
+          },
           "replayed_count": {
             "title": "Replayed Count",
             "type": "integer"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -18765,6 +20003,84 @@
         "title": "DataLineageRunResponse",
         "type": "object"
       },
+      "DataRevisionLogResponse": {
+        "description": "Historical lake revision entry overlapping the reconciliation window.",
+        "properties": {
+          "business_date_max": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Date Max"
+          },
+          "business_date_min": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Date Min"
+          },
+          "dataset_key": {
+            "title": "Dataset Key",
+            "type": "string"
+          },
+          "drift_id": {
+            "title": "Drift Id",
+            "type": "integer"
+          },
+          "partition_key": {
+            "title": "Partition Key",
+            "type": "string"
+          },
+          "recorded_at": {
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "rows_added": {
+            "title": "Rows Added",
+            "type": "integer"
+          },
+          "rows_modified": {
+            "title": "Rows Modified",
+            "type": "integer"
+          },
+          "rows_removed": {
+            "title": "Rows Removed",
+            "type": "integer"
+          },
+          "sample_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "drift_id",
+          "dataset_key",
+          "partition_key",
+          "business_date_min",
+          "business_date_max",
+          "rows_added",
+          "rows_removed",
+          "rows_modified",
+          "sample_keys",
+          "recorded_at"
+        ],
+        "title": "DataRevisionLogResponse",
+        "type": "object"
+      },
       "DatabaseHealthSummaryResponse": {
         "description": "Connectivity, schema version, and size for one active SQLite database.",
         "properties": {
@@ -19217,6 +20533,25 @@
           "deleted"
         ],
         "title": "DeleteResearchResourceResponse",
+        "type": "object"
+      },
+      "DeleteStrategyPortfolioResponse": {
+        "description": "Delete receipt for StrategyPortfolio.",
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "portfolio_id": {
+            "title": "Portfolio Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "portfolio_id",
+          "deleted"
+        ],
+        "title": "DeleteStrategyPortfolioResponse",
         "type": "object"
       },
       "DeleteWatchlistItemResponse": {
@@ -20057,6 +21392,196 @@
           "underwater_days"
         ],
         "title": "DrawdownAnatomyResponse",
+        "type": "object"
+      },
+      "DriftDailyPointResponse": {
+        "description": "Daily Paper vs Backtest NAV alignment and 3-cause drift decomposition.",
+        "properties": {
+          "backtest_cumulative_return": {
+            "title": "Backtest Cumulative Return",
+            "type": "number"
+          },
+          "backtest_daily_return": {
+            "title": "Backtest Daily Return",
+            "type": "number"
+          },
+          "backtest_nav": {
+            "title": "Backtest Nav",
+            "type": "number"
+          },
+          "cumulative_drift": {
+            "title": "Cumulative Drift",
+            "type": "number"
+          },
+          "daily_drift": {
+            "title": "Daily Drift",
+            "type": "number"
+          },
+          "data_revision_drift": {
+            "title": "Data Revision Drift",
+            "type": "number"
+          },
+          "fill_price_spread_drift": {
+            "title": "Fill Price Spread Drift",
+            "type": "number"
+          },
+          "has_data_revision": {
+            "title": "Has Data Revision",
+            "type": "boolean"
+          },
+          "has_fill_spread": {
+            "title": "Has Fill Spread",
+            "type": "boolean"
+          },
+          "has_missed_fill": {
+            "title": "Has Missed Fill",
+            "type": "boolean"
+          },
+          "missed_fill_drift": {
+            "title": "Missed Fill Drift",
+            "type": "number"
+          },
+          "paper_cumulative_return": {
+            "title": "Paper Cumulative Return",
+            "type": "number"
+          },
+          "paper_daily_return": {
+            "title": "Paper Daily Return",
+            "type": "number"
+          },
+          "paper_nav": {
+            "title": "Paper Nav",
+            "type": "number"
+          },
+          "trade_date": {
+            "format": "date",
+            "title": "Trade Date",
+            "type": "string"
+          },
+          "unexplained_residual": {
+            "title": "Unexplained Residual",
+            "type": "number"
+          }
+        },
+        "required": [
+          "trade_date",
+          "paper_nav",
+          "backtest_nav",
+          "paper_daily_return",
+          "backtest_daily_return",
+          "daily_drift",
+          "paper_cumulative_return",
+          "backtest_cumulative_return",
+          "cumulative_drift",
+          "data_revision_drift",
+          "fill_price_spread_drift",
+          "missed_fill_drift",
+          "unexplained_residual",
+          "has_data_revision",
+          "has_fill_spread",
+          "has_missed_fill"
+        ],
+        "title": "DriftDailyPointResponse",
+        "type": "object"
+      },
+      "DriftTradeMismatchResponse": {
+        "description": "Trade-level fill price spread or halt/limit missed-fill attribution item.",
+        "properties": {
+          "backtest_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backtest Price"
+          },
+          "backtest_quantity": {
+            "title": "Backtest Quantity",
+            "type": "number"
+          },
+          "cause": {
+            "enum": [
+              "fill_price_spread",
+              "missed_fill_halt_limit",
+              "unmatched_fill"
+            ],
+            "title": "Cause",
+            "type": "string"
+          },
+          "detail_note": {
+            "title": "Detail Note",
+            "type": "string"
+          },
+          "estimated_drift_impact": {
+            "title": "Estimated Drift Impact",
+            "type": "number"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "paper_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Price"
+          },
+          "paper_quantity": {
+            "title": "Paper Quantity",
+            "type": "number"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "spread_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread Bps"
+          },
+          "trade_date": {
+            "format": "date",
+            "title": "Trade Date",
+            "type": "string"
+          },
+          "ts_code": {
+            "title": "Ts Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date",
+          "instrument_id",
+          "ts_code",
+          "side",
+          "cause",
+          "paper_quantity",
+          "backtest_quantity",
+          "paper_price",
+          "backtest_price",
+          "spread_bps",
+          "estimated_drift_impact",
+          "detail_note"
+        ],
+        "title": "DriftTradeMismatchResponse",
         "type": "object"
       },
       "DropOneContributionResponse": {
@@ -22120,6 +23645,33 @@
           "preprocess": {
             "$ref": "#/components/schemas/FactorPreprocessConfigRequest"
           },
+          "ridge_alphas": {
+            "default": [
+              0.1,
+              1.0,
+              10.0,
+              100.0
+            ],
+            "items": {
+              "type": "number"
+            },
+            "title": "Ridge Alphas",
+            "type": "array"
+          },
+          "ridge_rebalance_step": {
+            "default": 20,
+            "maximum": 244.0,
+            "minimum": 1.0,
+            "title": "Ridge Rebalance Step",
+            "type": "integer"
+          },
+          "ridge_train_window": {
+            "default": 60,
+            "maximum": 504.0,
+            "minimum": 15.0,
+            "title": "Ridge Train Window",
+            "type": "integer"
+          },
           "start_date": {
             "format": "date",
             "title": "Start Date",
@@ -22166,6 +23718,14 @@
           "n_dates": {
             "title": "N Dates",
             "type": "integer"
+          },
+          "rolling_weights": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RollingRidgeFoldResponse"
+            },
+            "title": "Rolling Weights",
+            "type": "array"
           },
           "weights": {
             "additionalProperties": {
@@ -22445,6 +24005,37 @@
           "preprocess": {
             "$ref": "#/components/schemas/FactorPreprocessConfigRequest"
           },
+          "regime_dimension": {
+            "$ref": "#/components/schemas/MacroRegimeDimensionParam",
+            "default": "erp"
+          },
+          "ridge_alphas": {
+            "default": [
+              0.1,
+              1.0,
+              10.0,
+              100.0
+            ],
+            "items": {
+              "type": "number"
+            },
+            "title": "Ridge Alphas",
+            "type": "array"
+          },
+          "ridge_rebalance_step": {
+            "default": 20,
+            "maximum": 244.0,
+            "minimum": 1.0,
+            "title": "Ridge Rebalance Step",
+            "type": "integer"
+          },
+          "ridge_train_window": {
+            "default": 60,
+            "maximum": 504.0,
+            "minimum": 15.0,
+            "title": "Ridge Train Window",
+            "type": "integer"
+          },
           "rolling_ir_window": {
             "default": 60,
             "maximum": 244.0,
@@ -22477,6 +24068,14 @@
         "additionalProperties": false,
         "description": "Complete Factor Lab single-factor A-share practical diagnostics output.",
         "properties": {
+          "annual_ic_matrix": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AnnualIcRowResponse"
+            },
+            "title": "Annual Ic Matrix",
+            "type": "array"
+          },
           "avg_cross_section": {
             "title": "Avg Cross Section",
             "type": "number"
@@ -22513,6 +24112,16 @@
           "expression": {
             "title": "Expression",
             "type": "string"
+          },
+          "fama_macbeth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FamaMacBethSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "horizon_decay": {
             "items": {
@@ -22674,12 +24283,43 @@
             "title": "Rank Autocorrelation",
             "type": "array"
           },
+          "regime_dimension": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regime Dimension"
+          },
+          "regime_fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regime Fallback Reason"
+          },
           "regime_ic": {
             "items": {
               "$ref": "#/components/schemas/RegimeIcPointResponse"
             },
             "title": "Regime Ic",
             "type": "array"
+          },
+          "regime_source": {
+            "default": "return_20d_fallback",
+            "enum": [
+              "macro_quadrant",
+              "return_20d_fallback"
+            ],
+            "title": "Regime Source",
+            "type": "string"
           },
           "top_holdings": {
             "items": {
@@ -23620,6 +25260,10 @@
             "title": "Mad Multiplier",
             "type": "number"
           },
+          "neutralization_mode": {
+            "$ref": "#/components/schemas/NeutralizationModeParam",
+            "default": "none"
+          },
           "neutralize_industry_size": {
             "default": false,
             "title": "Neutralize Industry Size",
@@ -23864,6 +25508,46 @@
           "created_at"
         ],
         "title": "FalsifiedHypothesisResponse",
+        "type": "object"
+      },
+      "FamaMacBethSummaryResponse": {
+        "additionalProperties": false,
+        "description": "Fama-MacBeth cross-sectional regression summary with Newey-West HAC t-stat.",
+        "properties": {
+          "mean_slope": {
+            "title": "Mean Slope",
+            "type": "number"
+          },
+          "nw_lags": {
+            "default": 0,
+            "title": "Nw Lags",
+            "type": "integer"
+          },
+          "nw_t_stat": {
+            "title": "Nw T Stat",
+            "type": "number"
+          },
+          "p_value": {
+            "title": "P Value",
+            "type": "number"
+          },
+          "periods": {
+            "title": "Periods",
+            "type": "integer"
+          },
+          "r_squared_avg": {
+            "default": 0.0,
+            "title": "R Squared Avg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mean_slope",
+          "nw_t_stat",
+          "p_value",
+          "periods"
+        ],
+        "title": "FamaMacBethSummaryResponse",
         "type": "object"
       },
       "FastScreenRequestBody": {
@@ -24967,6 +26651,37 @@
           }
         },
         "title": "FxQuery",
+        "type": "object"
+      },
+      "GenerateNettedSignalsBody": {
+        "additionalProperties": false,
+        "description": "Request body for generating cross-strategy netted signals.",
+        "properties": {
+          "persist": {
+            "default": true,
+            "title": "Persist",
+            "type": "boolean"
+          },
+          "signal_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Date"
+          },
+          "total_capital_cny": {
+            "default": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Total Capital Cny",
+            "type": "number"
+          }
+        },
+        "title": "GenerateNettedSignalsBody",
         "type": "object"
       },
       "GrossForwardReturnsResponse": {
@@ -26214,6 +27929,144 @@
         "title": "HolderTradeEventResponse",
         "type": "object"
       },
+      "HoldingLiquidityItemResponse": {
+        "description": "Single holding exit days at 10% of 20d ADV.",
+        "properties": {
+          "adv_20_cny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adv 20 Cny"
+          },
+          "days_to_liquidate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days To Liquidate"
+          },
+          "industry": {
+            "title": "Industry",
+            "type": "string"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "position_value": {
+            "title": "Position Value",
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "elevated",
+              "critical",
+              "missing_adv"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "symbol",
+          "name",
+          "industry",
+          "position_value",
+          "adv_20_cny",
+          "days_to_liquidate",
+          "status"
+        ],
+        "title": "HoldingLiquidityItemResponse",
+        "type": "object"
+      },
+      "HoldingsCorrelationMatrixResponse": {
+        "description": "120-day pairwise return correlation matrix and Top-3 correlated pairs.",
+        "properties": {
+          "instrument_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Instrument Ids",
+            "type": "array"
+          },
+          "matrix": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Matrix",
+            "type": "array"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "sample_days": {
+            "title": "Sample Days",
+            "type": "integer"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Symbols",
+            "type": "array"
+          },
+          "top_pairs": {
+            "items": {
+              "$ref": "#/components/schemas/CorrelatedPairResponse"
+            },
+            "title": "Top Pairs",
+            "type": "array"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "sample_days",
+          "instrument_ids",
+          "symbols",
+          "names",
+          "matrix",
+          "top_pairs"
+        ],
+        "title": "HoldingsCorrelationMatrixResponse",
+        "type": "object"
+      },
       "HorizonDecayPointResponse": {
         "additionalProperties": false,
         "description": "IC and long-only excess across forward holding horizons.",
@@ -26459,7 +28312,7 @@
       },
       "ImportManualCsvBody": {
         "additionalProperties": false,
-        "description": "Idempotent broker CSV statement import request.",
+        "description": "Idempotent broker statement CSV/TSV/Tonghuashun import request.",
         "properties": {
           "actor": {
             "default": "csv-import",
@@ -26481,16 +28334,48 @@
             ],
             "title": "Batch Id"
           },
+          "content_base64": {
+            "anyOf": [
+              {
+                "maxLength": 3000000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Base64"
+          },
           "csv_text": {
-            "maxLength": 2000000,
-            "minLength": 1,
-            "title": "Csv Text",
+            "anyOf": [
+              {
+                "maxLength": 2000000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Csv Text"
+          },
+          "merge_same_order": {
+            "default": true,
+            "title": "Merge Same Order",
+            "type": "boolean"
+          },
+          "parser_format": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "ditto_csv",
+              "tonghuashun"
+            ],
+            "title": "Parser Format",
             "type": "string"
           }
         },
-        "required": [
-          "csv_text"
-        ],
         "title": "ImportManualCsvBody",
         "type": "object"
       },
@@ -27212,6 +29097,54 @@
           "total_circ_mv"
         ],
         "title": "IndustryHeatmapResponse",
+        "type": "object"
+      },
+      "IndustryLiquidityItemResponse": {
+        "description": "Shenwan L1 industry aggregate 10% ADV liquidation horizon.",
+        "properties": {
+          "industry": {
+            "title": "Industry",
+            "type": "string"
+          },
+          "max_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Days"
+          },
+          "position_count": {
+            "title": "Position Count",
+            "type": "integer"
+          },
+          "total_position_value": {
+            "title": "Total Position Value",
+            "type": "number"
+          },
+          "weighted_avg_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weighted Avg Days"
+          }
+        },
+        "required": [
+          "industry",
+          "position_count",
+          "total_position_value",
+          "weighted_avg_days",
+          "max_days"
+        ],
+        "title": "IndustryLiquidityItemResponse",
         "type": "object"
       },
       "IngestionHistoryItem": {
@@ -29204,6 +31137,160 @@
         "title": "LiquiditySweepResponse",
         "type": "object"
       },
+      "LiveBacktestDriftReportResponse": {
+        "description": "Carino-linked cumulative & daily drift decomposition report.",
+        "properties": {
+          "aligned_days": {
+            "title": "Aligned Days",
+            "type": "integer"
+          },
+          "backtest_cumulative_return": {
+            "title": "Backtest Cumulative Return",
+            "type": "number"
+          },
+          "daily_points": {
+            "items": {
+              "$ref": "#/components/schemas/DriftDailyPointResponse"
+            },
+            "title": "Daily Points",
+            "type": "array"
+          },
+          "data_revision_drift": {
+            "title": "Data Revision Drift",
+            "type": "number"
+          },
+          "dominant_cause": {
+            "enum": [
+              "aligned",
+              "data_revision",
+              "fill_price_spread",
+              "missed_fill_halt_limit",
+              "unexplained_residual"
+            ],
+            "title": "Dominant Cause",
+            "type": "string"
+          },
+          "fill_price_spread_drift": {
+            "title": "Fill Price Spread Drift",
+            "type": "number"
+          },
+          "identity_error": {
+            "title": "Identity Error",
+            "type": "number"
+          },
+          "missed_fill_drift": {
+            "title": "Missed Fill Drift",
+            "type": "number"
+          },
+          "paper_cumulative_return": {
+            "title": "Paper Cumulative Return",
+            "type": "number"
+          },
+          "revision_events": {
+            "items": {
+              "$ref": "#/components/schemas/DataRevisionLogResponse"
+            },
+            "title": "Revision Events",
+            "type": "array"
+          },
+          "total_cumulative_drift": {
+            "title": "Total Cumulative Drift",
+            "type": "number"
+          },
+          "trade_mismatches": {
+            "items": {
+              "$ref": "#/components/schemas/DriftTradeMismatchResponse"
+            },
+            "title": "Trade Mismatches",
+            "type": "array"
+          },
+          "unexplained_residual": {
+            "title": "Unexplained Residual",
+            "type": "number"
+          }
+        },
+        "required": [
+          "aligned_days",
+          "paper_cumulative_return",
+          "backtest_cumulative_return",
+          "total_cumulative_drift",
+          "data_revision_drift",
+          "fill_price_spread_drift",
+          "missed_fill_drift",
+          "unexplained_residual",
+          "identity_error",
+          "dominant_cause",
+          "daily_points",
+          "trade_mismatches",
+          "revision_events"
+        ],
+        "title": "LiveBacktestDriftReportResponse",
+        "type": "object"
+      },
+      "LiveBacktestDriftResponse": {
+        "description": "Complete Live/Paper vs Backtest daily drift reconciliation response.",
+        "properties": {
+          "backtest_run_id": {
+            "title": "Backtest Run Id",
+            "type": "string"
+          },
+          "backtest_source": {
+            "enum": [
+              "isolated_track2",
+              "persisted_run"
+            ],
+            "title": "Backtest Source",
+            "type": "string"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "initial_nav": {
+            "title": "Initial Nav",
+            "type": "number"
+          },
+          "paper_account_id": {
+            "title": "Paper Account Id",
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/LiveBacktestDriftReportResponse"
+          },
+          "spec_hash": {
+            "title": "Spec Hash",
+            "type": "string"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "strategy_version": {
+            "title": "Strategy Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "paper_account_id",
+          "strategy_id",
+          "strategy_version",
+          "spec_hash",
+          "start_date",
+          "end_date",
+          "backtest_source",
+          "backtest_run_id",
+          "initial_nav",
+          "report"
+        ],
+        "title": "LiveBacktestDriftResponse",
+        "type": "object"
+      },
       "LiveMicrostructureAuctionSummaryResponse": {
         "description": "Compact call-auction summary attached to live microstructure response.",
         "properties": {
@@ -30023,6 +32110,15 @@
         "title": "MacroQuadrantsResponse",
         "type": "object"
       },
+      "MacroRegimeDimensionParam": {
+        "enum": [
+          "erp",
+          "net_liquidity",
+          "breadth",
+          "volatility"
+        ],
+        "type": "string"
+      },
       "MacroSentimentPulseResponse": {
         "description": "Latest PIT-visible global macro & China equity sentiment pulse.",
         "properties": {
@@ -30161,6 +32257,40 @@
           "limit_down_count"
         ],
         "title": "MacroSentimentPulseResponse",
+        "type": "object"
+      },
+      "MacroStressShockTierResponse": {
+        "description": "Estimated return & PnL under one macro shock tier.",
+        "properties": {
+          "estimated_pnl_cny": {
+            "title": "Estimated Pnl Cny",
+            "type": "number"
+          },
+          "estimated_return_pct": {
+            "title": "Estimated Return Pct",
+            "type": "number"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "market_shock_pct": {
+            "title": "Market Shock Pct",
+            "type": "number"
+          },
+          "tier_id": {
+            "title": "Tier Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tier_id",
+          "label",
+          "market_shock_pct",
+          "estimated_return_pct",
+          "estimated_pnl_cny"
+        ],
+        "title": "MacroStressShockTierResponse",
         "type": "object"
       },
       "ManifestDiffResponse": {
@@ -31764,6 +33894,50 @@
         "title": "MemberResponse",
         "type": "object"
       },
+      "MemberSymbolContributionResponse": {
+        "description": "Single member strategy's contribution to one symbol's net target.",
+        "properties": {
+          "strategy_current_weight": {
+            "title": "Strategy Current Weight",
+            "type": "number"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "strategy_target_weight": {
+            "title": "Strategy Target Weight",
+            "type": "number"
+          },
+          "strategy_weight": {
+            "title": "Strategy Weight",
+            "type": "number"
+          },
+          "weighted_current_weight": {
+            "title": "Weighted Current Weight",
+            "type": "number"
+          },
+          "weighted_delta_weight": {
+            "title": "Weighted Delta Weight",
+            "type": "number"
+          },
+          "weighted_target_weight": {
+            "title": "Weighted Target Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "strategy_weight",
+          "strategy_current_weight",
+          "strategy_target_weight",
+          "weighted_current_weight",
+          "weighted_target_weight",
+          "weighted_delta_weight"
+        ],
+        "title": "MemberSymbolContributionResponse",
+        "type": "object"
+      },
       "ModelHistoryResponse": {
         "description": "Complete replayable MODEL target-replay result.",
         "properties": {
@@ -32318,6 +34492,175 @@
         ],
         "title": "NavPointResponse",
         "type": "object"
+      },
+      "NettedSignalItemResponse": {
+        "description": "Unified netted signal item for next-session execution.",
+        "properties": {
+          "direction": {
+            "enum": [
+              "buy",
+              "sell",
+              "hold"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "has_recent_unlock_30d": {
+            "title": "Has Recent Unlock 30D",
+            "type": "boolean"
+          },
+          "industry": {
+            "title": "Industry",
+            "type": "string"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "is_one_word_limit": {
+            "title": "Is One Word Limit",
+            "type": "boolean"
+          },
+          "is_suspended": {
+            "title": "Is Suspended",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "reference_price": {
+            "title": "Reference Price",
+            "type": "number"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "signal_id": {
+            "title": "Signal Id",
+            "type": "string"
+          },
+          "target_weight": {
+            "title": "Target Weight",
+            "type": "number"
+          },
+          "ts_code": {
+            "title": "Ts Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal_id",
+          "instrument_id",
+          "ts_code",
+          "name",
+          "direction",
+          "target_weight",
+          "score",
+          "rank",
+          "reference_price",
+          "is_one_word_limit",
+          "is_suspended",
+          "has_recent_unlock_30d",
+          "industry"
+        ],
+        "title": "NettedSignalItemResponse",
+        "type": "object"
+      },
+      "NettedSymbolDetailResponse": {
+        "description": "Per-instrument cross-strategy netting breakdown and offset savings.",
+        "properties": {
+          "contributions": {
+            "items": {
+              "$ref": "#/components/schemas/MemberSymbolContributionResponse"
+            },
+            "title": "Contributions",
+            "type": "array"
+          },
+          "current_net_weight": {
+            "title": "Current Net Weight",
+            "type": "number"
+          },
+          "gross_buy_weight": {
+            "title": "Gross Buy Weight",
+            "type": "number"
+          },
+          "gross_sell_weight": {
+            "title": "Gross Sell Weight",
+            "type": "number"
+          },
+          "gross_turnover_weight": {
+            "title": "Gross Turnover Weight",
+            "type": "number"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "net_delta_weight": {
+            "title": "Net Delta Weight",
+            "type": "number"
+          },
+          "net_turnover_weight": {
+            "title": "Net Turnover Weight",
+            "type": "number"
+          },
+          "offset_weight": {
+            "title": "Offset Weight",
+            "type": "number"
+          },
+          "saved_notional_cny": {
+            "title": "Saved Notional Cny",
+            "type": "number"
+          },
+          "saved_turnover_weight": {
+            "title": "Saved Turnover Weight",
+            "type": "number"
+          },
+          "target_net_weight": {
+            "title": "Target Net Weight",
+            "type": "number"
+          },
+          "ts_code": {
+            "title": "Ts Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "ts_code",
+          "name",
+          "current_net_weight",
+          "target_net_weight",
+          "net_delta_weight",
+          "gross_buy_weight",
+          "gross_sell_weight",
+          "offset_weight",
+          "gross_turnover_weight",
+          "net_turnover_weight",
+          "saved_turnover_weight",
+          "saved_notional_cny",
+          "contributions"
+        ],
+        "title": "NettedSymbolDetailResponse",
+        "type": "object"
+      },
+      "NeutralizationModeParam": {
+        "enum": [
+          "none",
+          "industry_size",
+          "cne6_lite"
+        ],
+        "type": "string"
       },
       "NextDayPlanCandidateNoteResponse": {
         "additionalProperties": false,
@@ -35799,6 +38142,141 @@
         "title": "PortfolioDriftResponse",
         "type": "object"
       },
+      "PortfolioLiquiditySummaryResponse": {
+        "description": "Portfolio and SW L1 industry 10% ADV days-to-liquidate summary.",
+        "properties": {
+          "adv_window_days": {
+            "title": "Adv Window Days",
+            "type": "integer"
+          },
+          "by_industry": {
+            "items": {
+              "$ref": "#/components/schemas/IndustryLiquidityItemResponse"
+            },
+            "title": "By Industry",
+            "type": "array"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/HoldingLiquidityItemResponse"
+            },
+            "title": "Holdings",
+            "type": "array"
+          },
+          "participation_rate": {
+            "title": "Participation Rate",
+            "type": "number"
+          },
+          "portfolio_max_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Max Days"
+          },
+          "portfolio_weighted_avg_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Weighted Avg Days"
+          }
+        },
+        "required": [
+          "participation_rate",
+          "adv_window_days",
+          "portfolio_weighted_avg_days",
+          "portfolio_max_days",
+          "holdings",
+          "by_industry"
+        ],
+        "title": "PortfolioLiquiditySummaryResponse",
+        "type": "object"
+      },
+      "PortfolioMemberBody": {
+        "additionalProperties": false,
+        "description": "Single member strategy entry when creating or updating a portfolio.",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fixed_weight": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Weight"
+          },
+          "strategy_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Strategy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id"
+        ],
+        "title": "PortfolioMemberBody",
+        "type": "object"
+      },
+      "PortfolioMemberResponse": {
+        "description": "Serialized StrategyPortfolio member with strategy status metadata.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fixed_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Weight"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "strategy_name": {
+            "title": "Strategy Name",
+            "type": "string"
+          },
+          "strategy_state": {
+            "title": "Strategy State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "strategy_name",
+          "strategy_state",
+          "fixed_weight",
+          "enabled"
+        ],
+        "title": "PortfolioMemberResponse",
+        "type": "object"
+      },
       "PortfolioPositionSnapshotResponse": {
         "description": "One rebuilt holding with settlement-aware availability.",
         "properties": {
@@ -35905,6 +38383,16 @@
             ],
             "title": "Cash Weight Pct"
           },
+          "correlation_matrix_120d": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HoldingsCorrelationMatrixResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "current_holdings_simulated_120d_risk": {
             "$ref": "#/components/schemas/SimulatedHoldingsRiskResponse"
           },
@@ -35925,6 +38413,16 @@
             },
             "title": "Industry Exposures",
             "type": "array"
+          },
+          "liquidity_days_to_liquidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PortfolioLiquiditySummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "market_cap_exposures": {
             "items": {
@@ -35962,6 +38460,12 @@
           "realized_account_observation_days": {
             "title": "Realized Account Observation Days",
             "type": "integer"
+          },
+          "scenario_var_status": {
+            "const": "uncomputed",
+            "default": "uncomputed",
+            "title": "Scenario Var Status",
+            "type": "string"
           },
           "top1_weight_pct": {
             "title": "Top1 Weight Pct",
@@ -36013,6 +38517,243 @@
           "factor_health"
         ],
         "title": "PortfolioRiskOverviewResponse",
+        "type": "object"
+      },
+      "PortfolioRiskScenarioRecomputeRequest": {
+        "additionalProperties": false,
+        "description": "On-demand custom scenario covariance VaR & 3-tier macro stress request.",
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "as_of_date": {
+            "format": "date",
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "covariance_method": {
+            "default": "cne6_lite",
+            "enum": [
+              "cne6_lite",
+              "ledoit_wolf"
+            ],
+            "title": "Covariance Method",
+            "type": "string"
+          },
+          "target_weights": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Weights"
+          },
+          "trades": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ScenarioTradeDraftRequest"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
+          "window_days": {
+            "default": 120,
+            "maximum": 504.0,
+            "minimum": 20.0,
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "as_of_date"
+        ],
+        "title": "PortfolioRiskScenarioRecomputeRequest",
+        "type": "object"
+      },
+      "PortfolioRiskScenarioRecomputeResponse": {
+        "description": "On-demand custom scenario 95% covariance VaR & 3-tier macro stress output.",
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "as_of_date": {
+            "format": "date",
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "baseline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScenarioCovarianceRiskResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "baseline_weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Baseline Weights",
+            "type": "object"
+          },
+          "covariance_method_requested": {
+            "enum": [
+              "cne6_lite",
+              "ledoit_wolf"
+            ],
+            "title": "Covariance Method Requested",
+            "type": "string"
+          },
+          "covariance_method_used": {
+            "enum": [
+              "cne6_lite",
+              "ledoit_wolf",
+              "insufficient_history"
+            ],
+            "title": "Covariance Method Used",
+            "type": "string"
+          },
+          "delta_annualized_volatility_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Annualized Volatility Pct"
+          },
+          "delta_var_95_daily_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Var 95 Daily Pct"
+          },
+          "min_covariance_eigenvalue": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Covariance Eigenvalue"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "sample_days": {
+            "title": "Sample Days",
+            "type": "integer"
+          },
+          "scenario": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScenarioCovarianceRiskResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scenario_liquidity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PortfolioLiquiditySummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scenario_weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Scenario Weights",
+            "type": "object"
+          },
+          "shrinkage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shrinkage"
+          },
+          "status": {
+            "enum": [
+              "computed",
+              "insufficient_history"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total_equity": {
+            "title": "Total Equity",
+            "type": "number"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_id",
+          "as_of_date",
+          "status",
+          "covariance_method_requested",
+          "covariance_method_used",
+          "window_days",
+          "sample_days",
+          "total_equity",
+          "baseline_weights",
+          "scenario_weights",
+          "baseline",
+          "scenario",
+          "delta_var_95_daily_pct",
+          "delta_annualized_volatility_pct",
+          "scenario_liquidity",
+          "min_covariance_eigenvalue",
+          "shrinkage"
+        ],
+        "title": "PortfolioRiskScenarioRecomputeResponse",
         "type": "object"
       },
       "PortfolioScenarioBody": {
@@ -36290,6 +39031,14 @@
         ],
         "title": "PortfolioSnapshotResponse",
         "type": "object"
+      },
+      "PortfolioStatusDTO": {
+        "enum": [
+          "active",
+          "paused",
+          "archived"
+        ],
+        "type": "string"
       },
       "Post5dImpactContributorResponse": {
         "description": "Per-instrument post-5d impact strictly excluding divergence day.",
@@ -37088,6 +39837,75 @@
         "title": "PreviewReversalBody",
         "type": "object"
       },
+      "PreviewStatementImportBody": {
+        "additionalProperties": false,
+        "description": "Dry-run broker statement parsing & idempotent deduplication preview request.",
+        "properties": {
+          "actor": {
+            "default": "csv-import",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Actor",
+            "type": "string"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
+          "content_base64": {
+            "anyOf": [
+              {
+                "maxLength": 3000000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Base64"
+          },
+          "csv_text": {
+            "anyOf": [
+              {
+                "maxLength": 2000000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Csv Text"
+          },
+          "merge_same_order": {
+            "default": true,
+            "title": "Merge Same Order",
+            "type": "boolean"
+          },
+          "parser_format": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "ditto_csv",
+              "tonghuashun"
+            ],
+            "title": "Parser Format",
+            "type": "string"
+          }
+        },
+        "title": "PreviewStatementImportBody",
+        "type": "object"
+      },
       "PriceModeParam": {
         "enum": [
           "next_open",
@@ -37430,6 +40248,355 @@
         ],
         "type": "string"
       },
+      "RebalanceSyncModeDTO": {
+        "enum": [
+          "unified",
+          "independent"
+        ],
+        "type": "string"
+      },
+      "RebalanceTimingSensitivityRequestBody": {
+        "additionalProperties": false,
+        "description": "5-slot weekday rebalance-timing sensitivity request.",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam",
+            "default": "stock"
+          },
+          "base_slippage_bps": {
+            "default": 2.0,
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Base Slippage Bps",
+            "type": "number"
+          },
+          "commission_rate": {
+            "default": 0.0003,
+            "maximum": 0.05,
+            "minimum": 0.0,
+            "title": "Commission Rate",
+            "type": "number"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "expression": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expression"
+          },
+          "impact_y": {
+            "default": 0.25,
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Impact Y",
+            "type": "number"
+          },
+          "initial_cash": {
+            "default": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Initial Cash",
+            "type": "number"
+          },
+          "instrument_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Ids"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/FactorMaskConfigRequest"
+          },
+          "max_adv_participation": {
+            "default": 0.05,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Max Adv Participation",
+            "type": "number"
+          },
+          "preprocess": {
+            "$ref": "#/components/schemas/FactorPreprocessConfigRequest"
+          },
+          "price_mode": {
+            "$ref": "#/components/schemas/PriceModeParam",
+            "default": "next_open"
+          },
+          "rebalance_freq": {
+            "$ref": "#/components/schemas/RebalanceFreqParam",
+            "default": "weekly"
+          },
+          "rebalance_interval_days": {
+            "anyOf": [
+              {
+                "maximum": 244.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebalance Interval Days"
+          },
+          "slots": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Slots",
+            "type": "array"
+          },
+          "stamp_duty_rate": {
+            "default": 0.0005,
+            "maximum": 0.05,
+            "minimum": 0.0,
+            "title": "Stamp Duty Rate",
+            "type": "number"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "top_k": {
+            "default": 20,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          },
+          "transfer_fee_rate": {
+            "default": 1e-05,
+            "maximum": 0.01,
+            "minimum": 0.0,
+            "title": "Transfer Fee Rate",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "RebalanceTimingSensitivityRequestBody",
+        "type": "object"
+      },
+      "RebalanceTimingSensitivityResponse": {
+        "additionalProperties": false,
+        "description": "5-slot weekday rebalance-timing sensitivity matrix and robustness verdict.",
+        "properties": {
+          "annual_return_mean_pct": {
+            "title": "Annual Return Mean Pct",
+            "type": "number"
+          },
+          "annual_return_range_pct": {
+            "title": "Annual Return Range Pct",
+            "type": "number"
+          },
+          "annual_return_std_pct": {
+            "title": "Annual Return Std Pct",
+            "type": "number"
+          },
+          "assessment_note": {
+            "title": "Assessment Note",
+            "type": "string"
+          },
+          "best_slot_index": {
+            "title": "Best Slot Index",
+            "type": "integer"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "number"
+          },
+          "max_drawdown_worst_pct": {
+            "title": "Max Drawdown Worst Pct",
+            "type": "number"
+          },
+          "rebalance_freq": {
+            "title": "Rebalance Freq",
+            "type": "string"
+          },
+          "robustness_grade": {
+            "enum": [
+              "robust",
+              "moderate",
+              "luck_sensitive"
+            ],
+            "title": "Robustness Grade",
+            "type": "string"
+          },
+          "sharpe_max": {
+            "title": "Sharpe Max",
+            "type": "number"
+          },
+          "sharpe_mean": {
+            "title": "Sharpe Mean",
+            "type": "number"
+          },
+          "sharpe_min": {
+            "title": "Sharpe Min",
+            "type": "number"
+          },
+          "sharpe_range": {
+            "title": "Sharpe Range",
+            "type": "number"
+          },
+          "sharpe_std": {
+            "title": "Sharpe Std",
+            "type": "number"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/RebalanceTimingSlotResponse"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "worst_slot_index": {
+            "title": "Worst Slot Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "rebalance_freq",
+          "slots",
+          "sharpe_mean",
+          "sharpe_std",
+          "sharpe_min",
+          "sharpe_max",
+          "sharpe_range",
+          "annual_return_mean_pct",
+          "annual_return_std_pct",
+          "annual_return_range_pct",
+          "max_drawdown_worst_pct",
+          "best_slot_index",
+          "worst_slot_index",
+          "robustness_grade",
+          "assessment_note",
+          "elapsed_ms"
+        ],
+        "title": "RebalanceTimingSensitivityResponse",
+        "type": "object"
+      },
+      "RebalanceTimingSlotResponse": {
+        "additionalProperties": false,
+        "description": "Single weekday/offset slot performance in the rebalance luck matrix.",
+        "properties": {
+          "annual_return_pct": {
+            "title": "Annual Return Pct",
+            "type": "number"
+          },
+          "calmar": {
+            "title": "Calmar",
+            "type": "number"
+          },
+          "max_drawdown_pct": {
+            "title": "Max Drawdown Pct",
+            "type": "number"
+          },
+          "nav_preview": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Nav Preview",
+            "type": "array"
+          },
+          "rebalance_count": {
+            "title": "Rebalance Count",
+            "type": "integer"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          },
+          "slot_index": {
+            "title": "Slot Index",
+            "type": "integer"
+          },
+          "total_return_pct": {
+            "title": "Total Return Pct",
+            "type": "number"
+          },
+          "total_turnover": {
+            "title": "Total Turnover",
+            "type": "number"
+          },
+          "weekday_label": {
+            "title": "Weekday Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot_index",
+          "weekday_label",
+          "annual_return_pct",
+          "total_return_pct",
+          "sharpe",
+          "max_drawdown_pct",
+          "calmar",
+          "total_turnover",
+          "rebalance_count",
+          "nav_preview"
+        ],
+        "title": "RebalanceTimingSlotResponse",
+        "type": "object"
+      },
       "ReconcilePaperSessionBody": {
         "additionalProperties": false,
         "description": "Request one exact EOD reconciliation.",
@@ -37740,6 +40907,18 @@
             ],
             "title": "Breadth Min Pct"
           },
+          "defensive_asset_instrument_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defensive Asset Instrument Id"
+          },
           "macro_regime_filter": {
             "default": "none",
             "enum": [
@@ -37748,6 +40927,28 @@
               "defensive_cash"
             ],
             "title": "Macro Regime Filter",
+            "type": "string"
+          },
+          "target_vol_annual": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Vol Annual"
+          },
+          "trailing_stop_mode": {
+            "default": "none",
+            "enum": [
+              "none",
+              "hwm_pct",
+              "atr_multiple"
+            ],
+            "title": "Trailing Stop Mode",
             "type": "string"
           },
           "trailing_stop_pct": {
@@ -37762,6 +40963,18 @@
               }
             ],
             "title": "Trailing Stop Pct"
+          },
+          "trailing_stop_value": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trailing Stop Value"
           }
         },
         "title": "RegimeExitBlockBody",
@@ -37796,6 +41009,17 @@
             ],
             "title": "Breadth Min Pct"
           },
+          "defensive_asset_instrument_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defensive Asset Instrument Id"
+          },
           "macro_regime_filter": {
             "enum": [
               "none",
@@ -37803,6 +41027,27 @@
               "defensive_cash"
             ],
             "title": "Macro Regime Filter",
+            "type": "string"
+          },
+          "target_vol_annual": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Vol Annual"
+          },
+          "trailing_stop_mode": {
+            "default": "none",
+            "enum": [
+              "none",
+              "hwm_pct",
+              "atr_multiple"
+            ],
+            "title": "Trailing Stop Mode",
             "type": "string"
           },
           "trailing_stop_pct": {
@@ -37815,6 +41060,17 @@
               }
             ],
             "title": "Trailing Stop Pct"
+          },
+          "trailing_stop_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trailing Stop Value"
           }
         },
         "required": [
@@ -39060,6 +42316,16 @@
             "title": "Start Date",
             "type": "string"
           },
+          "style_attribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StyleAttributionResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "top_contributors": {
             "items": {
               "$ref": "#/components/schemas/ContributionItemResponse"
@@ -39144,6 +42410,50 @@
         "title": "ReviewComparabilityResponse",
         "type": "object"
       },
+      "ReviewMarkdownExportResponse": {
+        "description": "Structured Markdown periodic review report export payload.",
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "sections_included": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sections Included",
+            "type": "array"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "start_date",
+          "end_date",
+          "filename",
+          "markdown",
+          "sections_included"
+        ],
+        "title": "ReviewMarkdownExportResponse",
+        "type": "object"
+      },
       "ReviewTagStatsResponse": {
         "description": "PA/ICT/Wyckoff & discipline tag expectancy matrix.",
         "properties": {
@@ -39218,6 +42528,35 @@
           "overlays_by_instrument"
         ],
         "title": "ReviewTradesResponse",
+        "type": "object"
+      },
+      "RollingCorrelationResponse": {
+        "description": "Single rolling pairwise correlation data point.",
+        "properties": {
+          "correlation": {
+            "title": "Correlation",
+            "type": "number"
+          },
+          "strategy_a": {
+            "title": "Strategy A",
+            "type": "string"
+          },
+          "strategy_b": {
+            "title": "Strategy B",
+            "type": "string"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date",
+          "strategy_a",
+          "strategy_b",
+          "correlation"
+        ],
+        "title": "RollingCorrelationResponse",
         "type": "object"
       },
       "RollingIrPointResponse": {
@@ -39316,6 +42655,44 @@
         "title": "RollingMetricPointResponse",
         "type": "object"
       },
+      "RollingRidgeFoldResponse": {
+        "additionalProperties": false,
+        "description": "Single walk-forward Ridge fold regularization alpha and factor weights.",
+        "properties": {
+          "alpha": {
+            "title": "Alpha",
+            "type": "number"
+          },
+          "effective_date": {
+            "title": "Effective Date",
+            "type": "string"
+          },
+          "train_end_date": {
+            "title": "Train End Date",
+            "type": "string"
+          },
+          "train_start_date": {
+            "title": "Train Start Date",
+            "type": "string"
+          },
+          "weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Weights",
+            "type": "object"
+          }
+        },
+        "required": [
+          "effective_date",
+          "train_start_date",
+          "train_end_date",
+          "alpha",
+          "weights"
+        ],
+        "title": "RollingRidgeFoldResponse",
+        "type": "object"
+      },
       "RuleTriggerSummaryResponse": {
         "description": "Deterministic Block 3/4 and A-share execution rule trigger counts.",
         "properties": {
@@ -39372,6 +42749,11 @@
           "trailing_stop_exits": {
             "default": 0,
             "title": "Trailing Stop Exits",
+            "type": "integer"
+          },
+          "vol_target_de_risk_days": {
+            "default": 0,
+            "title": "Vol Target De Risk Days",
             "type": "integer"
           }
         },
@@ -39870,6 +43252,53 @@
         "title": "SavedComparisonEvidenceResponse",
         "type": "object"
       },
+      "ScenarioCovarianceRiskResponse": {
+        "description": "Covariance-implied parametric 95% daily VaR and 3-tier macro stress shocks.",
+        "properties": {
+          "annualized_volatility_pct": {
+            "title": "Annualized Volatility Pct",
+            "type": "number"
+          },
+          "cash_weight_pct": {
+            "title": "Cash Weight Pct",
+            "type": "number"
+          },
+          "daily_volatility_pct": {
+            "title": "Daily Volatility Pct",
+            "type": "number"
+          },
+          "gross_exposure_pct": {
+            "title": "Gross Exposure Pct",
+            "type": "number"
+          },
+          "portfolio_beta": {
+            "title": "Portfolio Beta",
+            "type": "number"
+          },
+          "stress_shocks": {
+            "items": {
+              "$ref": "#/components/schemas/MacroStressShockTierResponse"
+            },
+            "title": "Stress Shocks",
+            "type": "array"
+          },
+          "var_95_daily_pct": {
+            "title": "Var 95 Daily Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "gross_exposure_pct",
+          "cash_weight_pct",
+          "daily_volatility_pct",
+          "annualized_volatility_pct",
+          "var_95_daily_pct",
+          "portfolio_beta",
+          "stress_shocks"
+        ],
+        "title": "ScenarioCovarianceRiskResponse",
+        "type": "object"
+      },
       "ScenarioExposureResponse": {
         "description": "Before or after deterministic risk exposure.",
         "properties": {
@@ -39948,6 +43377,56 @@
           "constraint_findings"
         ],
         "title": "ScenarioRiskPreviewResponse",
+        "type": "object"
+      },
+      "ScenarioTradeDraftRequest": {
+        "additionalProperties": false,
+        "description": "Single proposed buy/sell trade delta for custom scenario VaR recomputation.",
+        "properties": {
+          "amount_cny": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Cny"
+          },
+          "instrument_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "weight_delta": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Delta"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "side"
+        ],
+        "title": "ScenarioTradeDraftRequest",
         "type": "object"
       },
       "SchedulerHealthResponse": {
@@ -42023,6 +45502,278 @@
         "title": "SpecFieldDiffResponse",
         "type": "object"
       },
+      "StatementImportPreviewResponse": {
+        "description": "Structured dry-run preview & diff warnings before committing statement import.",
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "after_cash_available": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "After Cash Available",
+            "type": "string"
+          },
+          "before_cash_available": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Before Cash Available",
+            "type": "string"
+          },
+          "can_commit": {
+            "title": "Can Commit",
+            "type": "boolean"
+          },
+          "cash_delta": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cash Delta",
+            "type": "string"
+          },
+          "conflict_count": {
+            "title": "Conflict Count",
+            "type": "integer"
+          },
+          "delimiter": {
+            "title": "Delimiter",
+            "type": "string"
+          },
+          "detected_encoding": {
+            "title": "Detected Encoding",
+            "type": "string"
+          },
+          "duplicate_count": {
+            "title": "Duplicate Count",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/CsvImportErrorRowResponse"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "failed_count": {
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StatementPreviewRowResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "merged_order_groups": {
+            "title": "Merged Order Groups",
+            "type": "integer"
+          },
+          "new_count": {
+            "title": "New Count",
+            "type": "integer"
+          },
+          "parser_format_used": {
+            "enum": [
+              "ditto_csv",
+              "tonghuashun"
+            ],
+            "title": "Parser Format Used",
+            "type": "string"
+          },
+          "total_rows": {
+            "title": "Total Rows",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "account_id",
+          "parser_format_used",
+          "detected_encoding",
+          "delimiter",
+          "total_rows",
+          "new_count",
+          "duplicate_count",
+          "conflict_count",
+          "failed_count",
+          "merged_order_groups",
+          "can_commit",
+          "before_cash_available",
+          "after_cash_available",
+          "cash_delta",
+          "items",
+          "errors",
+          "warnings"
+        ],
+        "title": "StatementImportPreviewResponse",
+        "type": "object"
+      },
+      "StatementPreviewRowResponse": {
+        "description": "One parsed statement item preview with dedup status and merge metadata.",
+        "properties": {
+          "business_fingerprint": {
+            "title": "Business Fingerprint",
+            "type": "string"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "executed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executed At"
+          },
+          "fees": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Fees",
+            "type": "string"
+          },
+          "gross_amount": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Gross Amount",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "instrument_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Id"
+          },
+          "merged_fill_count": {
+            "title": "Merged Fill Count",
+            "type": "integer"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "price": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Price",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "raw_operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Operation"
+          },
+          "raw_security_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Security Name"
+          },
+          "raw_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Symbol"
+          },
+          "row_numbers": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Row Numbers",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "new",
+              "duplicate",
+              "conflict"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tax": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Tax",
+            "type": "string"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "row_numbers",
+          "status",
+          "event_type",
+          "trade_date",
+          "executed_at",
+          "instrument_id",
+          "raw_symbol",
+          "raw_security_name",
+          "raw_operation",
+          "order_id",
+          "quantity",
+          "price",
+          "gross_amount",
+          "fees",
+          "tax",
+          "merged_fill_count",
+          "business_fingerprint",
+          "idempotency_key"
+        ],
+        "title": "StatementPreviewRowResponse",
+        "type": "object"
+      },
       "StepBlindReplayBody": {
         "additionalProperties": false,
         "description": "Advance or rewind blind replay cursor, optionally saving per-step draft.",
@@ -42230,6 +45981,290 @@
           "price_mode"
         ],
         "title": "StrategyPaperBindingReceiptResponse",
+        "type": "object"
+      },
+      "StrategyPortfolioAnalyticsResponse": {
+        "description": "Member weights, correlation matrix & combined synthetic performance.",
+        "properties": {
+          "annual_return": {
+            "title": "Annual Return",
+            "type": "number"
+          },
+          "annual_volatility": {
+            "title": "Annual Volatility",
+            "type": "number"
+          },
+          "as_of_date": {
+            "format": "date",
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "calmar": {
+            "title": "Calmar",
+            "type": "number"
+          },
+          "correlation_matrix": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Correlation Matrix",
+            "type": "array"
+          },
+          "diversification_ratio": {
+            "title": "Diversification Ratio",
+            "type": "number"
+          },
+          "lookback_days": {
+            "title": "Lookback Days",
+            "type": "integer"
+          },
+          "max_drawdown": {
+            "title": "Max Drawdown",
+            "type": "number"
+          },
+          "member_weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Member Weights",
+            "type": "object"
+          },
+          "nav_series": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Nav Series",
+            "type": "array"
+          },
+          "portfolio_id": {
+            "title": "Portfolio Id",
+            "type": "string"
+          },
+          "rolling_correlations": {
+            "items": {
+              "$ref": "#/components/schemas/RollingCorrelationResponse"
+            },
+            "title": "Rolling Correlations",
+            "type": "array"
+          },
+          "rolling_window": {
+            "title": "Rolling Window",
+            "type": "integer"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          },
+          "strategy_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Strategy Ids",
+            "type": "array"
+          },
+          "total_return": {
+            "title": "Total Return",
+            "type": "number"
+          },
+          "weighting_mode": {
+            "$ref": "#/components/schemas/WeightingModeDTO"
+          }
+        },
+        "required": [
+          "portfolio_id",
+          "weighting_mode",
+          "as_of_date",
+          "lookback_days",
+          "rolling_window",
+          "strategy_ids",
+          "member_weights",
+          "correlation_matrix",
+          "rolling_correlations",
+          "total_return",
+          "annual_return",
+          "annual_volatility",
+          "sharpe",
+          "max_drawdown",
+          "calmar",
+          "diversification_ratio",
+          "nav_series"
+        ],
+        "title": "StrategyPortfolioAnalyticsResponse",
+        "type": "object"
+      },
+      "StrategyPortfolioListResponse": {
+        "description": "Collection envelope for listing StrategyPortfolios.",
+        "properties": {
+          "portfolios": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyPortfolioResponse"
+            },
+            "title": "Portfolios",
+            "type": "array"
+          }
+        },
+        "required": [
+          "portfolios"
+        ],
+        "title": "StrategyPortfolioListResponse",
+        "type": "object"
+      },
+      "StrategyPortfolioNettedSignalsResponse": {
+        "description": "Netted signal package & cross-strategy turnover savings report.",
+        "properties": {
+          "gross_turnover": {
+            "title": "Gross Turnover",
+            "type": "number"
+          },
+          "intended_trade_date": {
+            "format": "date",
+            "title": "Intended Trade Date",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NettedSignalItemResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "member_weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Member Weights",
+            "type": "object"
+          },
+          "net_turnover": {
+            "title": "Net Turnover",
+            "type": "number"
+          },
+          "netting_efficiency_pct": {
+            "title": "Netting Efficiency Pct",
+            "type": "number"
+          },
+          "netting_saved_cny": {
+            "title": "Netting Saved Cny",
+            "type": "number"
+          },
+          "package_id": {
+            "title": "Package Id",
+            "type": "string"
+          },
+          "portfolio_id": {
+            "title": "Portfolio Id",
+            "type": "string"
+          },
+          "portfolio_name": {
+            "title": "Portfolio Name",
+            "type": "string"
+          },
+          "saved_turnover": {
+            "title": "Saved Turnover",
+            "type": "number"
+          },
+          "signal_date": {
+            "format": "date",
+            "title": "Signal Date",
+            "type": "string"
+          },
+          "symbol_details": {
+            "items": {
+              "$ref": "#/components/schemas/NettedSymbolDetailResponse"
+            },
+            "title": "Symbol Details",
+            "type": "array"
+          },
+          "total_capital_cny": {
+            "title": "Total Capital Cny",
+            "type": "number"
+          },
+          "weighting_mode": {
+            "$ref": "#/components/schemas/WeightingModeDTO"
+          }
+        },
+        "required": [
+          "portfolio_id",
+          "portfolio_name",
+          "package_id",
+          "signal_date",
+          "intended_trade_date",
+          "weighting_mode",
+          "total_capital_cny",
+          "member_weights",
+          "gross_turnover",
+          "net_turnover",
+          "saved_turnover",
+          "netting_saved_cny",
+          "netting_efficiency_pct",
+          "items",
+          "symbol_details"
+        ],
+        "title": "StrategyPortfolioNettedSignalsResponse",
+        "type": "object"
+      },
+      "StrategyPortfolioResponse": {
+        "description": "Serialized multi-strategy StrategyPortfolio.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/PortfolioMemberResponse"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "portfolio_id": {
+            "title": "Portfolio Id",
+            "type": "string"
+          },
+          "rebalance_sync_mode": {
+            "$ref": "#/components/schemas/RebalanceSyncModeDTO"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PortfolioStatusDTO"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "weighting_mode": {
+            "$ref": "#/components/schemas/WeightingModeDTO"
+          }
+        },
+        "required": [
+          "portfolio_id",
+          "name",
+          "weighting_mode",
+          "rebalance_sync_mode",
+          "status",
+          "members",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "StrategyPortfolioResponse",
         "type": "object"
       },
       "StrategyResponse": {
@@ -42975,6 +47010,87 @@
           "exclusion_reason"
         ],
         "title": "StudyValidationScopeRowResponse",
+        "type": "object"
+      },
+      "StyleAttributionResponse": {
+        "description": "Multi-period Carino-linked industry + 6-style + specific residual attribution.",
+        "properties": {
+          "benchmark_return": {
+            "title": "Benchmark Return",
+            "type": "number"
+          },
+          "excess_return": {
+            "title": "Excess Return",
+            "type": "number"
+          },
+          "industry_contribution": {
+            "title": "Industry Contribution",
+            "type": "number"
+          },
+          "periods_count": {
+            "title": "Periods Count",
+            "type": "integer"
+          },
+          "portfolio_return": {
+            "title": "Portfolio Return",
+            "type": "number"
+          },
+          "residual_error": {
+            "title": "Residual Error",
+            "type": "number"
+          },
+          "specific_contribution": {
+            "title": "Specific Contribution",
+            "type": "number"
+          },
+          "style_total_contribution": {
+            "title": "Style Total Contribution",
+            "type": "number"
+          },
+          "styles": {
+            "items": {
+              "$ref": "#/components/schemas/StyleContributionItemResponse"
+            },
+            "title": "Styles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "portfolio_return",
+          "benchmark_return",
+          "excess_return",
+          "industry_contribution",
+          "style_total_contribution",
+          "specific_contribution",
+          "residual_error",
+          "periods_count",
+          "styles"
+        ],
+        "title": "StyleAttributionResponse",
+        "type": "object"
+      },
+      "StyleContributionItemResponse": {
+        "description": "Carino-linked contribution and mean active exposure for one CNE6-Lite style.",
+        "properties": {
+          "avg_active_exposure": {
+            "title": "Avg Active Exposure",
+            "type": "number"
+          },
+          "contribution": {
+            "title": "Contribution",
+            "type": "number"
+          },
+          "style": {
+            "title": "Style",
+            "type": "string"
+          }
+        },
+        "required": [
+          "style",
+          "avg_active_exposure",
+          "contribution"
+        ],
+        "title": "StyleContributionItemResponse",
         "type": "object"
       },
       "SweepParamValue": {
@@ -46275,6 +50391,45 @@
         "title": "UpdatePrivateNoteBody",
         "type": "object"
       },
+      "UpdateStrategyPortfolioBody": {
+        "additionalProperties": false,
+        "description": "Request body for PUT /api/v1/strategies/v3/portfolios/{portfolio_id}.",
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/PortfolioMemberBody"
+            },
+            "maxItems": 5,
+            "minItems": 2,
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "rebalance_sync_mode": {
+            "$ref": "#/components/schemas/RebalanceSyncModeDTO",
+            "default": "unified"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PortfolioStatusDTO",
+            "default": "active"
+          },
+          "weighting_mode": {
+            "$ref": "#/components/schemas/WeightingModeDTO",
+            "default": "fixed"
+          }
+        },
+        "required": [
+          "name",
+          "members"
+        ],
+        "title": "UpdateStrategyPortfolioBody",
+        "type": "object"
+      },
       "UpdateStrategyRequest": {
         "description": "更新策略请求.",
         "properties": {
@@ -48355,6 +52510,14 @@
         "title": "WaveHealthSummaryResponse",
         "type": "object"
       },
+      "WeightingModeDTO": {
+        "enum": [
+          "fixed",
+          "inverse_vol",
+          "risk_parity"
+        ],
+        "type": "string"
+      },
       "WithdrawSignalPlanConfirmResponse": {
         "description": "Outcome of clearing ``confirmed_pending`` (zero Manual ledger writes).",
         "properties": {
@@ -48757,6 +52920,123 @@
         "x-ditto-maturity": "infrastructure"
       }
     },
+    "/api/v1/backtests/block-bootstrap": {
+      "post": {
+        "description": "Run deterministic 10-day Block Bootstrap Monte Carlo drawdown & NAV CIs.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "backtest_block_bootstrap",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlockBootstrapRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_BlockBootstrapResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Run Block Bootstrap Route",
+        "tags": [
+          "backtests"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
     "/api/v1/backtests/capacity-curve": {
       "post": {
         "description": "Compute strategy capacity curve across capital tiers (e.g. 500k/5M/20M CNY).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
@@ -49019,6 +53299,123 @@
           }
         },
         "summary": "Compare Backtest Divergence",
+        "tags": [
+          "backtests"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/backtests/cost-sensitivity": {
+      "post": {
+        "description": "Evaluate strategy return/Sharpe/drawdown across slippage & impact multipliers.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "backtest_cost_sensitivity",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CostSensitivityRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_CostSensitivityResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Run Cost Sensitivity Route",
         "tags": [
           "backtests"
         ],
@@ -49834,6 +54231,123 @@
           }
         },
         "summary": "Run Parameter Sweep",
+        "tags": [
+          "backtests"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/backtests/rebalance-timing-sensitivity": {
+      "post": {
+        "description": "Evaluate 5-slot weekday rebalance-timing luck dispersion under PIT clock.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "backtest_rebalance_timing_sensitivity",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebalanceTimingSensitivityRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_RebalanceTimingSensitivityResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Run Rebalance Timing Sensitivity Route",
         "tags": [
           "backtests"
         ],
@@ -56280,9 +60794,19 @@
     },
     "/api/v1/manual/accounts": {
       "get": {
-        "description": "List every MANUAL account in deterministic id order.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "List MANUAL accounts in deterministic id order (optionally with ALL_MANUAL).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "manual_list_accounts",
         "parameters": [
+          {
+            "in": "query",
+            "name": "include_consolidated",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Consolidated",
+              "type": "boolean"
+            }
+          },
           {
             "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
             "in": "header",
@@ -56883,7 +61407,7 @@
     },
     "/api/v1/manual/accounts/{account_id}/history": {
       "get": {
-        "description": "Replay one exact ledger revision into a flow-adjusted return series.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Replay one ledger revision (or ALL_MANUAL aggregate) into a return series.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "manual_get_history",
         "parameters": [
           {
@@ -56967,6 +61491,16 @@
               "minLength": 1,
               "title": "Ledger Hash",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "consolidated_manual",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Consolidated Manual",
+              "type": "boolean"
             }
           },
           {
@@ -57073,7 +61607,7 @@
     },
     "/api/v1/manual/accounts/{account_id}/import-csv": {
       "post": {
-        "description": "Import broker statement CSV rows into the MANUAL account journal idempotently.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Import broker statement CSV/TSV/Tonghuashun rows into MANUAL journal.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "manual_import_csv",
         "parameters": [
           {
@@ -57200,7 +61734,7 @@
     },
     "/api/v1/manual/accounts/{account_id}/ledger": {
       "get": {
-        "description": "Rebuild one exact MANUAL account view at an explicit as-of date.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Rebuild one MANUAL account view (or virtual ALL_MANUAL aggregate).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "manual_get_ledger",
         "parameters": [
           {
@@ -57238,6 +61772,16 @@
                 }
               ],
               "title": "Recorded Through"
+            }
+          },
+          {
+            "in": "query",
+            "name": "consolidated_manual",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Consolidated Manual",
+              "type": "boolean"
             }
           },
           {
@@ -65618,6 +70162,133 @@
         "x-ditto-maturity": "initial-focus"
       }
     },
+    "/api/v1/portfolio/manual-accounts/{account_id}/import-statement/preview": {
+      "post": {
+        "description": "Dry-run broker statement parsing (Ditto CSV/Tonghuashun), dedup & diff.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "portfolio_manual_preview_statement_import",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewStatementImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_StatementImportPreviewResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Preview Manual Statement Import",
+        "tags": [
+          "portfolio"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
     "/api/v1/portfolio/model-history": {
       "get": {
         "description": "Replay saved strategy targets into a cost-free historical series.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
@@ -67218,6 +71889,379 @@
         "x-ditto-maturity": "initial-focus"
       }
     },
+    "/api/v1/portfolio/review/live-backtest-drift": {
+      "get": {
+        "description": "Align Paper NAV vs isolated same-window Track 2 backtest & decompose drift.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "portfolio_review_live_backtest_drift",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "paper_account_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Paper Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "strategy_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Strategy Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "backtest_run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Backtest Run Id"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_LiveBacktestDriftResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Live Backtest Drift",
+        "tags": [
+          "portfolio"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/portfolio/review/report-markdown": {
+      "get": {
+        "description": "Generate a structured Markdown periodic review report across review views.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "portfolio_review_export_markdown",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Start Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "End Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "paper_account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Paper Account Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "strategy_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Strategy Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "benchmark_index_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Benchmark Index Code"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ReviewMarkdownExportResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Export Review Markdown",
+        "tags": [
+          "portfolio"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
     "/api/v1/portfolio/review/tag-stats": {
       "get": {
         "description": "Return PA/ICT/Wyckoff & discipline tag expectancy strictly over risk_1r > 0.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
@@ -67922,6 +72966,18 @@
             }
           },
           {
+            "description": "是否以 ALL_MANUAL 合并全部实盘只读视角汇总",
+            "in": "query",
+            "name": "consolidated_manual",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "是否以 ALL_MANUAL 合并全部实盘只读视角汇总",
+              "title": "Consolidated Manual",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
             "in": "header",
             "name": "X-Ditto-API-Contract-Version",
@@ -68017,6 +73073,123 @@
           }
         },
         "summary": "Get Portfolio Risk Overview",
+        "tags": [
+          "portfolio"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/portfolio/risk/scenario-recompute": {
+      "post": {
+        "description": "On-demand recompute of scenario 95% covariance VaR and 3-tier macro shocks.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "portfolio_risk_scenario_recompute",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortfolioRiskScenarioRecomputeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_PortfolioRiskScenarioRecomputeResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Recompute Portfolio Risk Scenario",
         "tags": [
           "portfolio"
         ],
@@ -74298,6 +79471,896 @@
           }
         },
         "summary": "Create Strategy",
+        "tags": [
+          "strategies"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/strategies/v3/portfolios": {
+      "get": {
+        "description": "List multi-strategy portfolios optionally filtered by lifecycle status.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "strategy_portfolios_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "paused",
+                    "archived"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_StrategyPortfolioListResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "List Strategy Portfolios",
+        "tags": [
+          "strategies"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      },
+      "post": {
+        "description": "Create a 2-5 Active-strategy portfolio for unified netting.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "strategy_portfolios_create",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStrategyPortfolioBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_StrategyPortfolioResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Create Strategy Portfolio",
+        "tags": [
+          "strategies"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/strategies/v3/portfolios/{portfolio_id}": {
+      "delete": {
+        "description": "Delete a multi-strategy portfolio and its member weights.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "strategy_portfolios_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "portfolio_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Portfolio Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_DeleteStrategyPortfolioResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Delete Strategy Portfolio",
+        "tags": [
+          "strategies"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      },
+      "get": {
+        "description": "Retrieve one multi-strategy portfolio with member metadata.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "strategy_portfolios_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "portfolio_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Portfolio Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_StrategyPortfolioResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Strategy Portfolio",
+        "tags": [
+          "strategies"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      },
+      "put": {
+        "description": "Update a portfolio's weighting mode, sync mode, status, and members.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "strategy_portfolios_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "portfolio_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Portfolio Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStrategyPortfolioBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_StrategyPortfolioResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Update Strategy Portfolio",
+        "tags": [
+          "strategies"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/strategies/v3/portfolios/{portfolio_id}/analytics": {
+      "get": {
+        "description": "Compute PIT-safe member weights, pairwise correlation matrix & combined NAV.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "strategy_portfolios_analytics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "portfolio_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Portfolio Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "as_of_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lookback_days",
+            "required": false,
+            "schema": {
+              "default": 60,
+              "maximum": 500,
+              "minimum": 5,
+              "title": "Lookback Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rolling_window",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 120,
+              "minimum": 2,
+              "title": "Rolling Window",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_StrategyPortfolioAnalyticsResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Strategy Portfolio Analytics",
+        "tags": [
+          "strategies"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/strategies/v3/portfolios/{portfolio_id}/netted-signals": {
+      "post": {
+        "description": "Generate unified cross-strategy netted signal package & turnover savings.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "strategy_portfolios_netted_signals",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "portfolio_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Portfolio Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateNettedSignalsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_StrategyPortfolioNettedSignalsResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Generate Strategy Portfolio Netted Signals",
         "tags": [
           "strategies"
         ],

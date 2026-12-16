@@ -108,6 +108,7 @@ const DEMO_STRATEGY: strategyV3Api.StrategyV3Response = {
 		macro_regime_filter: "none",
 		breadth_min_pct: null,
 		benchmark_ma_window: null,
+		trailing_stop_mode: "none",
 		trailing_stop_pct: null,
 		april_small_cap_empty: false,
 	},

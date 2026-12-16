@@ -88,6 +88,7 @@ const DRAFT_SPEC: strategyV3Api.StrategyV3Response = {
 	regime: {
 		macro_regime_filter: "none",
 		breadth_min_pct: null,
+		trailing_stop_mode: "none",
 		trailing_stop_pct: 0.1,
 		april_small_cap_empty: true,
 		benchmark_ma_window: 60,

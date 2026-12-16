@@ -92,6 +92,7 @@ const BASE_SPEC: strategyV3Api.StrategyV3Response = {
 	regime: {
 		macro_regime_filter: "none",
 		breadth_min_pct: null,
+		trailing_stop_mode: "none",
 		trailing_stop_pct: 0.1,
 		april_small_cap_empty: true,
 		benchmark_ma_window: 60,
@@ -151,6 +152,7 @@ function makeFullBacktestResponse(
 			limit_blocks: 0,
 			suspension_deferrals: 2,
 			adv_capped_orders: 0,
+			vol_target_de_risk_days: 0,
 		},
 		screen: {
 			strategy_family: "strat-n1c",

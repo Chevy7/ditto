@@ -254,6 +254,10 @@ export const portfolioHandlers: RequestHandler[] = [
 					failed_count: 0,
 					errors: [],
 					event_ids: ["manual-csv-evt-1"],
+					parser_format_used: "ditto_csv",
+					detected_encoding: "utf-8",
+					merged_order_groups: 0,
+					warnings: [],
 				} satisfies CsvImportResponse,
 			},
 			{ status: 201 },
@@ -747,6 +751,7 @@ export const portfolioHandlers: RequestHandler[] = [
 						evaluation_status: "warning",
 					},
 				],
+				scenario_var_status: "uncomputed",
 			} satisfies PortfolioRiskOverviewResponse,
 		});
 	}),
