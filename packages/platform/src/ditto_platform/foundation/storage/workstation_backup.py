@@ -709,6 +709,11 @@ class WorkstationBackupService:
 
         staging_parent = self._state_root / "backups"
         staging_parent.mkdir(parents=True, exist_ok=True)
+        self._check_restore_free_space(
+            target_dir=staging_parent,
+            archive_path=resolved_archive,
+            requested_db_filter=requested_db_filter,
+        )
         with tempfile.TemporaryDirectory(
             prefix=".restore-staging-",
             dir=staging_parent,
@@ -728,9 +733,16 @@ class WorkstationBackupService:
             logical_hashes: dict[str, str] = {}
             replaced_dbs: list[tuple[Path, Path | None]] = []
             replaced_extras: list[tuple[Path, Path | None]] = []
-            lock_stack, locked_conns = self._hold_restore_locks(
-                [target for _, _, target, _ in plan.staged_dbs]
-            )
+            try:
+                lock_stack, locked_conns = self._hold_restore_locks(
+                    [target for _, _, target, _ in plan.staged_dbs]
+                )
+            except WorkstationBackupError:
+                raise
+            except (sqlite3.Error, OSError) as exc:
+                raise WorkstationBackupError(
+                    f"Workstation restore failed while acquiring locks: {exc}"
+                ) from exc
             with lock_stack:
                 try:
                     self._replace_all_sqlite_atomically(
@@ -764,12 +776,43 @@ class WorkstationBackupService:
                         if include_artifacts
                         else 0
                     )
-                except BaseException:
-                    _rollback_restored_state(
+                except BaseException as exc:
+                    # Reclaim extracted archive space before rolling back so
+                    # recovery succeeds even under tight disk pressure.
+                    shutil.rmtree(staging, ignore_errors=True)
+                    rollback_failures = _rollback_restored_state(
                         replaced_dbs=replaced_dbs,
                         replaced_extras=replaced_extras,
                         locked_conns=locked_conns,
                     )
+                    if rollback_failures:
+                        rescue_dir = _preserve_rollback_rescue_dir(
+                            rollback_dir=rollback_dir,
+                            backup_root=staging_parent,
+                            stamp=self._clock()
+                            .astimezone(UTC)
+                            .strftime("%Y%m%dT%H%M%S%fZ"),
+                        )
+                        logger.critical(
+                            "Workstation restore rollback encountered errors; "
+                            "preserved rollback snapshots",
+                            event="workstation_restore_rollback_preserved",
+                            failures=rollback_failures,
+                            rescue_dir=str(rescue_dir) if rescue_dir else None,
+                        )
+                        rescue_hint = (
+                            f"; pre-restore snapshots preserved at {rescue_dir}"
+                            if rescue_dir is not None
+                            else ""
+                        )
+                        raise WorkstationBackupError(
+                            "Restore failed and rollback was incomplete ("
+                            f"{'; '.join(rollback_failures)}){rescue_hint}"
+                        ) from exc
+                    if isinstance(exc, sqlite3.Error):
+                        raise WorkstationBackupError(
+                            f"Workstation restore failed due to SQLite error: {exc}"
+                        ) from exc
                     raise
 
         restored_at = self._clock().astimezone(UTC).isoformat()
@@ -990,6 +1033,40 @@ class WorkstationBackupService:
             free_bytes=effective_free,
         )
         raise WorkstationBackupSpaceError(detail)
+
+    def _check_restore_free_space(
+        self,
+        *,
+        target_dir: Path,
+        archive_path: Path,
+        requested_db_filter: set[WorkstationDbName] | None,
+    ) -> int:
+        extracted_bytes, max_member_bytes = _estimate_tar_uncompressed_bytes(
+            archive_path
+        )
+        live_db_bytes = 0
+        largest_db_bytes = 0
+        for db_name, db_path in self._db_paths.items():
+            if requested_db_filter is not None and db_name not in requested_db_filter:
+                continue
+            db_total = _sqlite_file_family_bytes(db_path)
+            live_db_bytes += db_total
+            largest_db_bytes = max(largest_db_bytes, db_total)
+        replace_headroom = max(largest_db_bytes, max_member_bytes)
+        required_free = max(
+            self._min_free_bytes,
+            extracted_bytes + live_db_bytes + replace_headroom,
+        )
+        current_free = int(self._disk_usage_fn(target_dir).free)
+        if current_free >= required_free:
+            return current_free
+        raise WorkstationBackupSpaceError(
+            f"Restore aborted (fail-closed): free space {current_free} bytes "
+            f"is below required threshold {required_free} bytes "
+            f"(min_free={self._min_free_bytes}, "
+            f"extracted={extracted_bytes}, live_rollback={live_db_bytes}, "
+            f"replace_headroom={replace_headroom})"
+        )
 
     def _verify_staged_restore_plan(
         self,
@@ -1253,7 +1330,9 @@ class WorkstationBackupService:
             for db_path in target_dbs:
                 if not db_path.is_file() or db_path in locked_conns:
                     continue
-                locked_conns[db_path] = _acquire_exclusive_sqlite_lock(stack, db_path)
+                conn = _acquire_exclusive_sqlite_lock(stack, db_path)
+                if conn is not None:
+                    locked_conns[db_path] = conn
         except BaseException:
             stack.close()
             raise
@@ -1273,9 +1352,30 @@ class WorkstationBackupService:
         backups: list[tuple[Path, Path | None]] = []
         for idx, (_, _, target_path, _) in enumerate(staged_dbs):
             locked_conn = locked_conns.get(target_path)
+            snap = rollback_dir / f"{idx}_{target_path.name}"
             if locked_conn is not None:
-                snap = rollback_dir / f"{idx}_{target_path.name}"
-                _snapshot_live_db_for_rollback(locked_conn, snap)
+                try:
+                    _snapshot_live_db_for_rollback(locked_conn, snap)
+                except sqlite3.OperationalError:
+                    # OperationalError (e.g. SQLITE_FULL / I/O / lock) is NOT DB
+                    # corruption; abort restore without releasing exclusive lock.
+                    snap.unlink(missing_ok=True)
+                    raise
+                except sqlite3.DatabaseError as exc:
+                    logger.warning(
+                        "Live target SQLite snapshot failed due to corruption; "
+                        "falling back to raw file rollback copy",
+                        event="workstation_restore_corrupt_target_snapshot",
+                        db_path=str(target_path),
+                        error=str(exc),
+                    )
+                    with suppress(Exception):
+                        locked_conn.close()
+                    snap.unlink(missing_ok=True)
+                    _snapshot_raw_corrupt_target(target_path, snap)
+                backups.append((target_path, snap))
+            elif target_path.is_file():
+                _snapshot_raw_corrupt_target(target_path, snap)
                 backups.append((target_path, snap))
             else:
                 backups.append((target_path, None))
@@ -1288,7 +1388,8 @@ class WorkstationBackupService:
         ) in enumerate(staged_dbs):
             locked_conn = locked_conns.get(target_path)
             if locked_conn is not None:
-                locked_conn.close()
+                with suppress(Exception):
+                    locked_conn.close()
             replaced_dbs.append(backups[idx])
             self._atomic_replace_sqlite(
                 staged_path=staged_path,
@@ -1704,11 +1805,24 @@ def _restore_extra_tree(
     return restored
 
 
+def _restore_snapshot_file(snap: Path, dst: Path) -> None:
+    """Restore snapshot via zero-copy same-device rename, else atomic copy."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        same_dev = snap.stat().st_dev == dst.parent.stat().st_dev
+    except OSError:
+        same_dev = False
+    if same_dev:
+        snap.replace(dst)
+    else:
+        _atomic_copy_file(snap, dst)
+
+
 def _rollback_extra_file(dst_file: Path, snap: Path | None) -> None:
     if snap is None:
         dst_file.unlink(missing_ok=True)
     elif snap.is_file():
-        _atomic_copy_file(snap, dst_file)
+        _restore_snapshot_file(snap, dst_file)
 
 
 def _rollback_restored_state(
@@ -1716,15 +1830,22 @@ def _rollback_restored_state(
     replaced_dbs: Sequence[tuple[Path, Path | None]],
     replaced_extras: Sequence[tuple[Path, Path | None]],
     locked_conns: Mapping[Path, sqlite3.Connection],
-) -> None:
-    """Best-effort rollback of every mutated extra file and SQLite DB."""
+) -> list[str]:
+    """
+    Best-effort rollback of every mutated extra file and SQLite DB.
+
+    Returns human-readable failure descriptions when any rollback step fails so
+    callers can preserve remaining rollback snapshots instead of deleting them.
+    """
+    failures: list[str] = []
     for conn in locked_conns.values():
         with suppress(Exception):
             conn.close()
     for dst_file, snap in reversed(replaced_extras):
         try:
             _rollback_extra_file(dst_file, snap)
-        except Exception:
+        except Exception as exc:
+            failures.append(f"{dst_file.name}: {exc}")
             logger.exception(
                 "Failed to roll back restored file",
                 event="workstation_restore_rollback_extra_failed",
@@ -1733,12 +1854,41 @@ def _rollback_restored_state(
     for target_path, snap in reversed(replaced_dbs):
         try:
             _rollback_sqlite_file(target_path, snap)
-        except Exception:
+        except Exception as exc:
+            failures.append(f"{target_path.name}: {exc}")
             logger.exception(
                 "Failed to roll back restored SQLite database",
                 event="workstation_restore_rollback_db_failed",
                 path=str(target_path),
             )
+    return failures
+
+
+def _preserve_rollback_rescue_dir(
+    *,
+    rollback_dir: Path,
+    backup_root: Path,
+    stamp: str,
+) -> Path | None:
+    """Move non-empty rollback_dir out of temp staging into durable backup root."""
+    if not rollback_dir.is_dir() or not any(
+        p.is_file() for p in rollback_dir.rglob("*")
+    ):
+        return None
+    candidate = backup_root / f"rollback-rescue-{stamp}"
+    suffix = 1
+    while candidate.exists():
+        candidate = backup_root / f"rollback-rescue-{stamp}-{suffix}"
+        suffix += 1
+    try:
+        rollback_dir.replace(candidate)
+        return candidate
+    except OSError:
+        try:
+            shutil.copytree(rollback_dir, candidate)
+            return candidate
+        except OSError:
+            return None
 
 
 def _match_archive_manifest(
@@ -1879,19 +2029,38 @@ def _acquire_nonblocking_exclusive_lock(
 
 def _acquire_exclusive_sqlite_lock(
     stack: ExitStack, db_path: Path
-) -> sqlite3.Connection:
-    """Acquire an exclusive SQLite lock, failing closed on idle WAL/reader/writer."""
-    conn = sqlite3.connect(str(db_path), timeout=0.0, isolation_level=None)
+) -> sqlite3.Connection | None:
+    """
+    Acquire an exclusive SQLite lock, failing closed on idle WAL/reader/writer.
+
+    Returns ``None`` when the existing file is unreadable/corrupt (``DatabaseError``
+    that is not a lock/busy ``OperationalError``) so disaster-recovery restore can
+    proceed under the already-held workstation, server, and lake exclusive locks.
+    """
+    conn: sqlite3.Connection | None = None
     try:
+        conn = sqlite3.connect(str(db_path), timeout=0.0, isolation_level=None)
         conn.execute("PRAGMA busy_timeout = 0")
         conn.execute("PRAGMA locking_mode = EXCLUSIVE")
         conn.execute("BEGIN EXCLUSIVE")
         conn.execute("COMMIT")
     except sqlite3.OperationalError as exc:
-        conn.close()
+        if conn is not None:
+            conn.close()
         raise WorkstationRestoreLockError(
             f"Refusing restore: active SQLite connection or lock detected on {db_path}"
         ) from exc
+    except sqlite3.DatabaseError as exc:
+        if conn is not None:
+            conn.close()
+        logger.warning(
+            "Target SQLite database appears corrupt; allowing disaster-recovery "
+            "restore under exclusive workstation locks",
+            event="workstation_restore_corrupt_target",
+            db_path=str(db_path),
+            error=str(exc),
+        )
+        return None
     stack.callback(conn.close)
     return conn
 
@@ -1907,20 +2076,39 @@ def _snapshot_live_db_for_rollback(
         dst_conn.close()
 
 
+def _snapshot_raw_corrupt_target(target_path: Path, snap: Path) -> None:
+    """Copy a corrupt target SQLite file (and sidecars) raw for rollback safety."""
+    shutil.copy2(target_path, snap)
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = Path(f"{target_path}{suffix}")
+        if sidecar.is_file():
+            shutil.copy2(sidecar, Path(f"{snap}{suffix}"))
+
+
 def _rollback_sqlite_file(target_path: Path, snap: Path | None) -> None:
     sidecars = (
-        Path(f"{target_path}-wal"),
-        Path(f"{target_path}-shm"),
-        Path(f"{target_path}-journal"),
+        ("-wal", Path(f"{target_path}-wal")),
+        ("-shm", Path(f"{target_path}-shm")),
+        ("-journal", Path(f"{target_path}-journal")),
     )
-    for sidecar in sidecars:
-        sidecar.unlink(missing_ok=True)
     if snap is None:
         target_path.unlink(missing_ok=True)
-    elif snap.is_file():
-        _atomic_copy_file(snap, target_path)
-    for sidecar in sidecars:
-        sidecar.unlink(missing_ok=True)
+        for _, sidecar in sidecars:
+            sidecar.unlink(missing_ok=True)
+        return
+    if not snap.is_file():
+        raise WorkstationBackupError(
+            f"Rollback snapshot missing for {target_path}: {snap}"
+        )
+    # Replace target FIRST (zero-copy same-device rename when possible) so
+    # we never strip live WAL sidecars before replacement succeeds.
+    _restore_snapshot_file(snap, target_path)
+    for suffix, sidecar in sidecars:
+        snap_sidecar = Path(f"{snap}{suffix}")
+        if snap_sidecar.is_file():
+            _restore_snapshot_file(snap_sidecar, sidecar)
+        else:
+            sidecar.unlink(missing_ok=True)
 
 
 def _compute_combined_logical_sha256(
@@ -2020,6 +2208,45 @@ def _resolve_inside(root: Path, relative: str) -> Path:
             f"Archive member escapes target root: {relative!r}"
         ) from exc
     return candidate
+
+
+def _sqlite_file_family_bytes(db_path: Path) -> int:
+    total = 0
+    for candidate in (
+        db_path,
+        Path(f"{db_path}-wal"),
+        Path(f"{db_path}-shm"),
+        Path(f"{db_path}-journal"),
+    ):
+        try:
+            if candidate.is_file():
+                total += candidate.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _estimate_tar_uncompressed_bytes(archive: Path) -> tuple[int, int]:
+    total = 0
+    largest = 0
+    try:
+        with tarfile.open(archive, mode="r:gz") as tar:
+            for info in tar.getmembers():
+                if info.issym() or info.islnk() or info.isdev() or info.isfifo():
+                    raise WorkstationBackupError(
+                        f"Refusing unsafe tar entry type: {info.name!r}"
+                    )
+                if info.isfile():
+                    size = max(0, int(info.size))
+                    total += size
+                    largest = max(largest, size)
+    except WorkstationBackupError:
+        raise
+    except (OSError, tarfile.TarError, gzip.BadGzipFile) as exc:
+        raise WorkstationBackupError(
+            f"Failed to unpack backup archive {archive.name}: {exc}"
+        ) from exc
+    return total, largest
 
 
 def _safe_extract_tar_gz(archive: Path, destination: Path) -> None:

@@ -896,6 +896,15 @@ def test_mise_launchd_and_release_docker_build_args() -> None:
     )
     args_exp = ["serve", "--host", "127.0.0.1", "--port", "8100", "--workers", "1"]
     assert pl["ProgramArguments"][1:8] == args_exp
+    assert pl["ProcessType"] == "Interactive"
+    assert pl["SoftResourceLimits"]["NumberOfFiles"] >= 4096
+    assert pl["EnvironmentVariables"]["LOG_TO_CONSOLE"] == "false"
+    ci_wf = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text("utf-8"))
+    wq_steps = str(ci_wf["jobs"]["web-quality"]["steps"])
+    assert "git diff --exit-code -- apps/web/src/routes" in wq_steps
+    assert "routes:check" in wq_steps
+    web_pkg = json.loads((ROOT / "apps/web/package.json").read_text("utf-8"))
+    assert str(web_pkg["devDependencies"]["@types/node"]).startswith("^24.")
     rc = artifact_gate.ReleaseCoordinates("1.2.3", "a" * 40, "v1", "b" * 64)
     bargs = artifact_gate._docker_build_arguments(
         "docker",

@@ -1,8 +1,8 @@
 # local-192 · 个人工作站现网止血与第一梯队工程封板规格
 
 - 本地 ID：`local-192`
-- 状态：已定稿待执行（2026-12-16 维护者确认 2 条验收接缝、执行顺序及 Keychain 密钥托管决策；阶段一先完成本机现网修复，阶段二以单 PR 合入全部第一梯队代码收口后正式封板工程基建）
-- 标签：`ready-for-agent`
+- 状态：阶段一（本机现网止血与迁稳）与阶段二（第一梯队全部 6 项代码修复、对抗审查收口与双接缝验真）已全部完成，待 PR 远端双门全绿后由维护者确认合并并正式封板
+- 标签：`ready-for-review`
 - 负责人：antigravity
 - 父票：[local-187](local-187.md)
 - 关联：[ADR 0023](../../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [local-188](local-188.md) · [local-189](local-189.md) · [local-190](local-190.md)
@@ -138,6 +138,17 @@ Step 0: 落盘 local-192 规格票与更新本地任务索引（当前）
         → 推送 PR 等 GitHub 并行双门全绿 → 维护者确认合并
         → 同步升级本机稳定发布目录至封板主干提交 → 正式工程封板！
 ```
+
+### 交付与验证记录（2026-12-16）
+
+- **阶段一（本机现网止血与稳态迁移）**：
+  - 停机窗口内冷备 `data/state/ditto.sqlite` 至 `.cache/local-192-ops/ditto-pre-seed.sqlite`（含 `.sha256`），经官方 `StateControlStore.upsert_trading_calendar("SSE", ...)` 从同机已验 `metadata.sqlite` 幂等补种 **5,844 行**交易日历（`2012-01-01`–`2027-12-31`，`integrity_check = ok`，`2026-12-16 open = True`）；重启后嵌入式调度器立即自动补跑 `wave1`（7/7）、`wave2`、`wave3`（自动核心热备触发 `skipped_unchanged`）与 `wave4`；
+  - 将在线发布目录迁离临时 `.codex/worktrees/ditto-release-1331c936c`（926 MiB，已移除）至稳定目录 `~/.local/share/ditto/releases/1331c936c`（521 MiB，零 `node_modules`），建立独立配置根 `~/.config/ditto`（设置 `LOG_TO_CONSOLE=false`，确认 `launchd-stdout.log` 停止增长、`ditto.jsonl` 正常轮转写入）；
+  - 三组外部数据源密钥与邮件通知密钥全部迁入 macOS Keychain（`preload_runtime_secrets()` 实测 26 ms 静默预加载、派生子进程 `keyring` 调用 0 次），现网 `0600` LaunchAgent plist 零明文密钥并启用 `ProcessType=Interactive` 与 `SoftResourceLimits.NumberOfFiles=4096`，实盘 `/readyz` 8/8 绿且 Tushare 真实拉取成功；
+  - 清理可重建缓存（`uv cache prune`、`pnpm store prune`、`ms-playwright`）与旧临时发布工作树后，本机数据卷可用空间由 `5.5 GiB` 恢复至 `7.5 GiB`（未触碰任何历史业务数据）。
+- **阶段二（第一梯队单 PR 代码封板，分支 `codex/local-192-tier1-sealoff`）**：
+  - 独立对抗性正确性审查首审检出 4 项阻断边角（回滚快照 `OperationalError` 分流、高风险部分 PIT 遗漏、`git switch` 跨子目录/主干建分支、`sh -c --`）及若干非阻断项，全部一次收口并补齐回归测试；
+  - 本地验证：`task fmt-check`、`task lint`、`task type`、`task type -- --tests`、`task arch-check`、`task harness-check`、Python 3.9.6 兼容检查、接缝 1/2 全部 147 项单测与集成测试、`task web-static` + `git diff --exit-code -- apps/web/src/routes` + `routes:check` + `industry-treemap`（6ms）、`task check-contract`（384 passed）、`task pit`（367 + 19 passed）全绿。
 
 ### 正式工程封板宣言
 完成上述 Step 1 与 Step 2 后，Ditto 个人量化工作站工程底座正式封板；后续默认冻结工具链与基础设施重构，将 90%+ 精力聚焦于数据质量、因子研究、策略验证（Phase 4 日内微结构/TCA）与日常实盘决策闭环。

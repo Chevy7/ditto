@@ -1619,3 +1619,58 @@ def test_subprocess_executor_shutdown_handles_closed_worker() -> None:
     assert hung.killed is True
     assert hung.alive is False
     assert hung.join_calls >= 2
+
+
+def test_reconcile_due_waves_defers_wave2_when_same_day_wave1_fails_or_cools_down(
+    tmp_path: Path,
+) -> None:
+    """Transient wave1 failure must defer same-day wave2 until wave1 succeeds."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store)
+    probe = WaveCatchupProbe(store, state_root=tmp_path)
+
+    clock = [datetime(2026, 6, 16, 21, 0, tzinfo=SHANGHAI_TZ)]
+    dispatched: list[tuple[WaveName, date]] = []
+    fail_wave1 = [True]
+
+    def _runner(wave: WaveName, target_date: date) -> WaveExecutionOutcome:
+        dispatched.append((wave, target_date))
+        status = "failed" if (wave == "wave1" and fail_wave1[0]) else "success"
+        now_iso = clock[0].isoformat()
+        return WaveExecutionOutcome(
+            wave=wave,
+            target_date=target_date.isoformat(),
+            status=status,
+            started_at=now_iso,
+            finished_at=now_iso,
+            duration_ms=10.0,
+            error_message="transient network error" if status == "failed" else None,
+        )
+
+    sched = EmbeddedWaveScheduler(
+        state_root=tmp_path,
+        catchup_probe=probe,
+        wave_runner=_runner,
+        clock=lambda: clock[0],
+        options=SchedulerOptions(
+            run_in_subprocess=False,
+            max_auto_retries=2,
+            retry_backoff_seconds=(120.0, 300.0),
+        ),
+    )
+
+    # Pass 1 (21:00): wave1 fails -> same-day wave2 must NOT execute in this loop!
+    asyncio.run(sched.reconcile_due_waves(reason="wakeup"))
+    assert ("wave1", date(2026, 6, 16)) in dispatched
+    assert ("wave2", date(2026, 6, 16)) not in dispatched
+
+    # Pass 2 (21:01, wave1 still cooling down < 120s): wave2 must STILL stay deferred!
+    clock[0] = datetime(2026, 6, 16, 21, 1, tzinfo=SHANGHAI_TZ)
+    asyncio.run(sched.reconcile_due_waves(reason="patrol"))
+    assert ("wave2", date(2026, 6, 16)) not in dispatched
+
+    # Pass 3 (21:03, backoff elapsed & wave1 succeeds): wave2 now executes cleanly!
+    fail_wave1[0] = False
+    clock[0] = datetime(2026, 6, 16, 21, 3, tzinfo=SHANGHAI_TZ)
+    asyncio.run(sched.reconcile_due_waves(reason="patrol"))
+    assert ("wave2", date(2026, 6, 16)) in dispatched

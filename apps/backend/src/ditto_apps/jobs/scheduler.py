@@ -646,7 +646,23 @@ class EmbeddedWaveScheduler:
 
             outcomes: list[WaveExecutionOutcome] = []
             caught_up: list[str] = []
+            blocked_wave2_dates: set[str] = {
+                target_iso
+                for wave_name, target_iso in (failed_keys | cooling_down_keys)
+                if wave_name == "wave1"
+            }
             for wave, item_date in work_items:
+                item_iso = item_date.isoformat()
+                if wave == "wave2" and item_iso in blocked_wave2_dates:
+                    logger.warning(
+                        "Deferring dependent catch-up wave because upstream wave1 "
+                        "has not succeeded for target date",
+                        event="scheduler_catchup_dependent_wave_deferred",
+                        wave=wave,
+                        target_date=item_iso,
+                        reason=reason,
+                    )
+                    continue
                 outcome = await self._run_one_wave_under_lock(
                     wave=wave,
                     target_date=item_date,
@@ -656,6 +672,11 @@ class EmbeddedWaveScheduler:
                 if outcome is not None:
                     outcomes.append(outcome)
                     caught_up.append(wave)
+                    if wave == "wave1":
+                        if outcome.status == "failed":
+                            blocked_wave2_dates.add(item_iso)
+                        else:
+                            blocked_wave2_dates.discard(item_iso)
 
             if caught_up:
                 self._last_catchup_at = self._now().isoformat()

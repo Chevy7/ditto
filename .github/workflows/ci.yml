@@ -245,6 +245,10 @@ jobs:
           workspace: web
       - name: Web CI
         run: task web-quality
+      - name: Verify route tree and tracked route files are clean
+        run: |
+          git diff --exit-code -- apps/web/src/routes
+          pnpm --dir apps/web run routes:check
       - name: Web PR patch coverage gate
         if: ${{ github.event_name == 'pull_request' }}
         env:

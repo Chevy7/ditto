@@ -18,7 +18,8 @@
             ~/.local/state/ditto/logs
    cp -R config/default config/production ~/.config/ditto/config/
    ```
-3. 密钥约定：**严禁将 `TUSHARE_TOKEN`、`FRED_API_KEY`、`FUYAO_API_KEY` 或通知密钥提交进仓库**。推荐通过 macOS Keychain 授权 `.venv/bin/python` 静默读取，或在仅限本人可读（`chmod 600`）的本地 `~/Library/LaunchAgents/org.ditto.workstation.plist` 副本的 `EnvironmentVariables` 中注入环境变量（环境变量优先于钥匙串读取，不会在无 GUI 场景触发授权弹框）。
+3. 密钥约定：**严禁将 `TUSHARE_TOKEN`、`FRED_API_KEY`、`FUYAO_API_KEY` 或通知密钥提交进仓库**。推荐将三组密钥存入 macOS Keychain（由父进程 `preload_runtime_secrets()` 在启动时预加载并透传给 `spawn` 子进程，本地 plist 零明文密钥），或在仅限本人可读（`chmod 600`）的本地 `~/Library/LaunchAgents/org.ditto.workstation.plist` 副本中注入环境变量。
+4. 模板默认配置 `ProcessType=Interactive`（避免 macOS 后台 QoS 节流 SQLite/Parquet I/O）、`SoftResourceLimits.NumberOfFiles=4096`（高于 launchd 默认 256）与 `LOG_TO_CONSOLE=false`（停止向无轮转 `launchd-stdout.log` 双写日志，保留 Loguru 轮转压缩的 `ditto.jsonl` / `ditto_error.log`）。发布目录推荐使用独立稳定路径（如 `~/.local/share/ditto/releases/<sha>`），避免指向易被清理的临时代理工作树。
 
 ## 渲染并启用 LaunchAgent
 

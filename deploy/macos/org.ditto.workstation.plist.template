@@ -48,6 +48,17 @@
         <string>__DITTO_GIT_SHA__</string>
         <key>DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH</key>
         <string>__DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH__</string>
+        <key>LOG_TO_CONSOLE</key>
+        <string>false</string>
+    </dict>
+
+    <key>ProcessType</key>
+    <string>Interactive</string>
+
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
     </dict>
 
     <key>RunAtLoad</key>

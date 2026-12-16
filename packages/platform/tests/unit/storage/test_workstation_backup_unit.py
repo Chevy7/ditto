@@ -1073,9 +1073,10 @@ def test_restore_enforces_lake_writer_lock_creation_server_lock_and_handle_close
     orig_acquire = wb_mod._acquire_exclusive_sqlite_lock
     acquired_conns: list[sqlite3.Connection] = []
 
-    def _track_acquire(stack: Any, db_path: Path) -> sqlite3.Connection:
+    def _track_acquire(stack: Any, db_path: Path) -> sqlite3.Connection | None:
         conn = orig_acquire(stack, db_path)
-        acquired_conns.append(conn)
+        if conn is not None:
+            acquired_conns.append(conn)
         return conn
 
     def _inspect_with_conn_check(
@@ -1348,3 +1349,130 @@ def test_backup_and_restore_are_mutually_exclusive_during_restore(
     monkeypatch.undo()
     post_restore_backup = svc.backup(profile="full", force=True)
     assert post_restore_backup.status == "completed"
+
+
+def test_restore_preflight_free_space_check_fails_closed_before_mutation(
+    tmp_path: Path,
+) -> None:
+    """Abort restore before extracting or mutating live DBs when free space is low."""
+    dbs = _seed_workstation(tmp_path)
+    backup_svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    receipt = backup_svc.backup(profile="core")
+    assert receipt.archive_path is not None
+
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        conn.execute("UPDATE ledger SET val = 777 WHERE id = 1")
+        conn.commit()
+
+    tight_svc = WorkstationBackupService(
+        tmp_path,
+        policy=WorkstationBackupPolicy(min_free_bytes=10 * 1024**3),
+        disk_usage_fn=lambda _: _FakeUsage(100 * 1024**3, 99 * 1024**3, 1024),
+    )
+    with pytest.raises(WorkstationBackupSpaceError, match="Restore aborted"):
+        tight_svc.restore(receipt.archive_path)
+
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (777,)
+
+
+def test_restore_rollback_preserves_rescue_dir_when_rollback_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preserve snapshots in rescue dir when rollback itself fails (e.g. ENOSPC)."""
+    import ditto_platform.foundation.storage.workstation_backup as wb
+
+    dbs = _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    receipt = svc.backup(profile="core")
+    assert receipt.archive_path is not None
+
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        conn.execute("UPDATE ledger SET val = 777 WHERE id = 1")
+        conn.commit()
+
+    orig_check = wb._integrity_and_row_counts
+
+    def _fail_post_replace(conn: sqlite3.Connection) -> tuple[str, dict[str, int]]:
+        db_file = conn.execute("PRAGMA database_list").fetchone()[2]
+        if Path(db_file).resolve() == dbs["trading"].resolve():
+            raise RuntimeError("injected post-replace verification failure")
+        return orig_check(conn)
+
+    def _fail_rollback(_target: Path, _snap: Path | None) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(wb, "_integrity_and_row_counts", _fail_post_replace)
+    monkeypatch.setattr(wb, "_rollback_sqlite_file", _fail_rollback)
+
+    with pytest.raises(
+        WorkstationBackupError,
+        match=r"pre-restore snapshots preserved at .*rollback-rescue-",
+    ):
+        svc.restore(receipt.archive_path)
+
+    rescue_dirs = list((tmp_path / "backups").glob("rollback-rescue-*"))
+    assert len(rescue_dirs) == 1
+    rescued_snaps = list(rescue_dirs[0].glob("*trading.sqlite"))
+    assert len(rescued_snaps) == 1
+    with closing(sqlite3.connect(rescued_snaps[0])) as conn:
+        assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (777,)
+
+
+def test_restore_recovers_corrupt_header_and_corrupt_snapshot_target_dbs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Disaster-recovery restore must recover corrupt live SQLite files cleanly."""
+    import ditto_platform.foundation.storage.workstation_backup as wb
+
+    dbs = _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    receipt = svc.backup(profile="core")
+    assert receipt.archive_path is not None
+
+    # Case 1: Header-corrupt live DB ("file is not a database")
+    dbs["trading"].write_bytes(b"NOT_A_VALID_SQLITE_HEADER" * 128)
+    restored = svc.restore(receipt.archive_path)
+    assert restored.status == "completed"
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (100,)
+
+    # Case 2: Readable header, interior page corruption discovered during backup()
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        conn.execute("UPDATE ledger SET val = 555 WHERE id = 1")
+        conn.commit()
+
+    def _malformed_snapshot(_src: sqlite3.Connection, _dst: Path) -> None:
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(wb, "_snapshot_live_db_for_rollback", _malformed_snapshot)
+    restored2 = svc.restore(receipt.archive_path)
+    assert restored2.status == "completed"
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (100,)
+
+    # Case 3: OperationalError (e.g. disk full) during rollback snapshot is NOT
+    # misdiagnosed as corruption; restore aborts wrapped as WorkstationBackupError.
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        conn.execute("UPDATE ledger SET val = 666 WHERE id = 1")
+        conn.commit()
+
+    def _disk_full_snapshot(_src: sqlite3.Connection, _dst: Path) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(wb, "_snapshot_live_db_for_rollback", _disk_full_snapshot)
+    with pytest.raises(WorkstationBackupError, match="database or disk is full"):
+        svc.restore(receipt.archive_path)
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (666,)

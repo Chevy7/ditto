@@ -541,3 +541,104 @@ def test_blocks_mid_wrapper_redirections_and_heredoc_ansi_c_bypasses(
     ):
         assert policy.policy_violation(safe, "feat") is None, safe
         assert _bash(other, safe) == {}, safe
+
+
+def test_local_192_high_frequency_shell_guards_and_validated_docs_routing(
+    tmp_path: Path,
+) -> None:
+    """Cover local-192 high-frequency PreToolUse guards and validated-doc routing."""
+    main_r, other = tmp_path / "main", tmp_path / "other"
+    _init_repo(main_r, "main")
+    _git(main_r, "worktree", "add", "-q", "-b", "feat", str(other))
+
+    blocked_cmds = (
+        # 1. Uppercase -R and GNU trailing-flag rm -rf
+        "rm -Rf build",
+        "rm -fR build",
+        "rm build -rf",
+        # 2. Sub-shells (incl. -c --), eval, timeout/nice/builtin, workspace runners
+        'sh -c "git commit --no-verify -m bypass"',
+        'sh -c -- "git commit --no-verify -m bypass"',
+        'bash -lc "git push --force origin feat"',
+        'bash -c -- "git push --force origin feat"',
+        'zsh -c "pip install requests"',
+        'eval "git push --force origin feat"',
+        "timeout 5 git push --force origin feat",
+        "nice -n 5 git push --force origin feat",
+        "builtin command git commit -n -m bypass",
+        "uv run --no-sync python -m pip install requests",
+        "uv run --no-sync git push --force origin feat",
+        "uv run -m pip install requests",
+        "uv run --no-sync --module=pip install requests",
+        "pnpm exec git push --force origin feat",
+        # 3. Git config/env hook & alias escapes, global value opts, push --all
+        "git -c core.hooksPath=/dev/null commit -m bypass",
+        "git -ccore.hooksPath=/dev/null commit -m bypass",
+        'git -c alias.p="push --force" p origin feat',
+        "GIT_CONFIG_PARAMETERS=\"'core.hooksPath=/dev/null'\" git commit -m bypass",
+        "GIT_CONFIG_COUNT=1 git commit -m bypass",
+        "git --namespace foo push --force origin feat",
+        "git --attr-source HEAD push --force origin feat",
+        "git push --all origin",
+        # 4. Intra-chain switch to main (--conflict, attached flags, subdir)
+        "git switch main && git commit -m bypass",
+        "git checkout main && git push origin HEAD",
+        "git switch --conflict merge main && git commit -m bypass",
+        "git checkout --conflict diff3 main && git commit -m bypass",
+        "git switch -cmain && git commit -m bypass",
+        "git checkout -Bmain && git commit -m bypass",
+        "git switch main && cd sub && git commit -m bypass",
+        "git -C sub switch main && git commit -m bypass",
+    )
+    (other / "sub").mkdir()
+    for cmd in blocked_cmds:
+        assert policy.policy_violation(cmd, "feat") is not None, cmd
+        assert _is_denied(_bash(other, cmd)), cmd
+
+    # Standard branch creation from main must stay allowed (zero false positive).
+    for main_safe in (
+        "git checkout -b feat/new && git commit -m ok",
+        "git switch -c feat/new && git commit -m ok",
+    ):
+        assert policy.policy_violation(main_safe, "main") is None, main_safe
+        assert _bash(main_r, main_safe) == {}, main_safe
+
+    # 5. Direct destructive operations and sub-shell redirects (incl. -c -- & cd)
+    for lease_cmd in (
+        "rm -f uv.lock",
+        "unlink pnpm-lock.yaml",
+        "truncate -s 0 uv.lock",
+        "ln -sf /tmp/fake uv.lock",
+        "dd if=/tmp/fake of=uv.lock",
+        "git restore uv.lock",
+        "git checkout -- pnpm-lock.yaml",
+        'sh -c "printf x > uv.lock"',
+        'sh -c -- "printf x > uv.lock"',
+        'sh -c "cd sub && printf x > ../uv.lock"',
+        "uv run --no-sync cp /tmp/fake uv.lock",
+    ):
+        assert _is_denied(_bash(other, lease_cmd)), lease_cmd
+
+    # Safe controls must never false-positive.
+    for safe_cmd in (
+        "rm -f scratch.tmp",
+        "rm -r empty_dir",
+        'git commit -am "-n"',
+        'sh -c "git status"',
+        "uv run --no-sync pytest -q",
+        "pnpm exec tsc --version",
+        "git switch feat && git status",
+        "git push origin feat",
+    ):
+        assert policy.policy_violation(safe_cmd, "feat") is None, safe_cmd
+        assert _bash(other, safe_cmd) == {}, safe_cmd
+
+    # Validated engineering docs route to "skills" so harness-validate always runs.
+    for doc_path in (
+        "CONTEXT.md",
+        "docs/engineering/agent-harness.md",
+        "docs/engineering/toolchain.md",
+        "docs/engineering/testing.md",
+    ):
+        assert policy.path_categories(doc_path) == {"skills"}, doc_path
+        assert policy.classify_diff([doc_path]) == "skills", doc_path
