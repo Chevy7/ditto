@@ -52,7 +52,11 @@ from ditto_application.next_day_plan_contracts import NextDayPlanView
 from ditto_application.queries.portfolio_risk_v2 import (
     PortfolioRiskOverviewQueryService,
 )
-from ditto_application.queries.review_cockpit import ReviewCockpitQueryService
+from ditto_application.queries.review_cockpit import (
+    ReviewCockpitQueryService,
+    ReviewCockpitReaders,
+    ReviewCockpitView,
+)
 from ditto_application.queries.signals_v2 import (
     SignalsV2QueryService,
     Size1RQueryRequest,
@@ -83,6 +87,7 @@ from ditto_application.review_cockpit_contracts import (
     AppTradeReplayMetrics,
     AppVetoSignalInput,
     AppWaterfallLeg,
+    AppWaterfallStep,
 )
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
@@ -114,6 +119,8 @@ from ditto_strategy.spec_v3.models import (
     UniverseMaskBlock,
 )
 from ditto_strategy.spec_v3.store import (
+    EodSignalItemV3,
+    EodSignalPackageV3,
     SQLiteEodSignalV3Store,
     SQLiteStrategySpecV3Store,
 )
@@ -242,14 +249,18 @@ class _DirectMathAdapter:
             ],
             vetoed_signals=[
                 VetoSignalInput(
-                    v.veto_id,
-                    v.signal_id,
-                    v.instrument_id,
-                    v.direction,
-                    v.signal_weight,
-                    v.reference_price,
-                    v.period_end_price,
-                    v.cash_return,
+                    veto_id=v.veto_id,
+                    signal_id=v.signal_id,
+                    instrument_id=v.instrument_id,
+                    direction=v.direction,
+                    signal_weight=v.signal_weight,
+                    reference_price=v.reference_price,
+                    period_end_price=v.period_end_price,
+                    cash_return=v.cash_return,
+                    slippage_bps=v.slippage_bps,
+                    commission_rate=v.commission_rate,
+                    stamp_duty_rate=v.stamp_duty_rate,
+                    transfer_fee_rate=v.transfer_fee_rate,
                 )
                 for v in vetoed_signals
             ],
@@ -270,6 +281,7 @@ class _DirectMathAdapter:
             discretionary_return=res.discretionary_return,
             early_exit_return=res.early_exit_return,
             residual_override_return=res.residual_override_return,
+            delta_unexplained_residual=res.delta_unexplained_residual,
             identity_error=res.identity_error,
             legs=tuple(
                 AppWaterfallLeg(
@@ -281,6 +293,21 @@ class _DirectMathAdapter:
                     detail_note=leg.detail_note,
                 )
                 for leg in res.legs
+            ),
+            steps=tuple(
+                AppWaterfallStep(
+                    step_index=step.step_index,
+                    step_id=step.step_id,
+                    step_kind=step.step_kind,
+                    label=step.label,
+                    start_value=step.start_value,
+                    end_value=step.end_value,
+                    delta_return=step.delta_return,
+                    linked_trade_ids=step.linked_trade_ids,
+                    linked_veto_ids=step.linked_veto_ids,
+                    detail_note=step.detail_note,
+                )
+                for step in res.steps
             ),
         )
 
@@ -499,16 +526,19 @@ class _DirectMathAdapter:
             as_of_date=as_of_date,
         )
         return AppFactorHealthLight(
-            res.strategy_id,
-            res.factor_name,
-            res.as_of_date,
-            res.sample_count,
-            res.rolling_ic_20d,
-            res.rolling_ic_60d,
-            res.rolling_ic_252d,
-            res.icir_60d,
-            res.decay_ratio_60d_vs_252d,
-            res.status,
+            strategy_id=res.strategy_id,
+            factor_name=res.factor_name,
+            as_of_date=res.as_of_date,
+            sample_count=res.sample_count,
+            valid_days=res.valid_days,
+            target_window_days=res.target_window_days,
+            rolling_ic_20d=res.rolling_ic_20d,
+            rolling_ic_60d=res.rolling_ic_60d,
+            rolling_ic_252d=res.rolling_ic_252d,
+            icir_60d=res.icir_60d,
+            decay_ratio_60d_vs_252d=res.decay_ratio_60d_vs_252d,
+            status=res.status,
+            evaluation_status=res.evaluation_status,
         )
 
 
@@ -567,10 +597,10 @@ class _StubFactorLab:
         self.seen_expressions.append(request.expression)
         is_negated = request.expression.strip().startswith("-(")
         ic_val = 0.08 if is_negated else -0.08
-        base = request.end_date - timedelta(days=70)
+        base = request.end_date - timedelta(days=260)
         pts = tuple(
             _FakeIcPoint((base + timedelta(days=i)).isoformat(), ic_val)
-            for i in range(65)
+            for i in range(260)
         )
         return _FakeEvalOut(diagnostics=_FakeDiag(ic_series=pts))
 
@@ -987,6 +1017,76 @@ def _seed_cockpit_ledger_and_metadata(
     return acct, pure_obs_plan, manual_plan, saved_review
 
 
+def _seed_regression_model_strategy(
+    strat_store: SQLiteStrategySpecV3Store,
+    sig_store: SQLiteEodSignalV3Store,
+) -> None:
+    strat_store.save(
+        StrategySpecV3(
+            strategy_id="s1",
+            version=1,
+            name="Regression Model",
+            universe=UniverseMaskBlock(asset_class="stock"),
+            alpha=AlphaRankingBlock(
+                factors=(AlphaFactorTerm(name="mom", expression="eq.close"),),
+                top_k=5,
+            ),
+            regime=RegimeExitBlock(),
+            allocation=AllocationRebalanceBlock(enter_rank=5, exit_rank=10),
+            execution=ExecutionAssumptionsBlock(),
+            state="active",
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+    )
+    sig_store.save_package(
+        EodSignalPackageV3(
+            package_id="pkg-s1-2026-03-02",
+            strategy_id="s1",
+            strategy_version=1,
+            strategy_name="Regression Model",
+            signal_date=date(2026, 3, 2),
+            intended_trade_date=date(2026, 3, 3),
+            spec_hash="strategy-spec-v3:sha256:" + "a" * 64,
+            created_at=_NOW,
+            items=(
+                EodSignalItemV3(
+                    signal_id="sig-unscoped",
+                    instrument_id=1,
+                    ts_code="000001.SZ",
+                    name="BankA",
+                    direction="buy",
+                    target_weight=0.20,
+                    score=1.0,
+                    rank=1,
+                    reference_price=10.0,
+                ),
+            ),
+        )
+    )
+
+
+def _assert_cockpit_comparability_and_waterfall(
+    svc: ReviewCockpitQueryService,
+    start_d: date,
+    end_d: date,
+    cockpit_before: ReviewCockpitView,
+) -> None:
+    incomp = svc.get_cockpit(
+        account_id="manual-reg",
+        start_date=start_d,
+        end_date=end_d,
+        paper_account_id="paper-reg",
+    )
+    assert incomp.comparability.is_comparable is False
+    assert incomp.alpha_waterfall is None
+    assert cockpit_before.comparability.is_comparable is True
+    wf = cockpit_before.alpha_waterfall
+    assert wf is not None
+    assert wf.paper_return > 0.0
+    assert wf.delta_veto != 0.0
+
+
 @pytest.mark.pit
 def test_review_cockpit_fifo_pit_reversals_transfers_brinson_and_plans(
     tmp_path: Path,
@@ -996,8 +1096,11 @@ def test_review_cockpit_fifo_pit_reversals_transfers_brinson_and_plans(
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     pool = SQLitePool(str(tmp_path / "strat.sqlite"))
     try:
+        strat_store = SQLiteStrategySpecV3Store(pool)
+        strat_store.init_schema()
         sig_store = SQLiteEodSignalV3Store(pool)
         sig_store.init_schema()
+        _seed_regression_model_strategy(strat_store, sig_store)
         acct, pure_obs_plan, manual_plan, saved_review = (
             _seed_cockpit_ledger_and_metadata(journal, control)
         )
@@ -1006,8 +1109,11 @@ def test_review_cockpit_fifo_pit_reversals_transfers_brinson_and_plans(
             lake_query=lake_query,
             control_store=control,
             signal_store=sig_store,
-            plan_reader=_MemPlanReader((pure_obs_plan, manual_plan)),
-            review_reader=_MemReviewReader((saved_review,)),
+            strategy_store=strat_store,
+            readers=ReviewCockpitReaders(
+                plan_reader=_MemPlanReader((pure_obs_plan, manual_plan)),
+                review_reader=_MemReviewReader((saved_review,)),
+            ),
             math_port=_DirectMathAdapter(),
         )
 
@@ -1017,6 +1123,7 @@ def test_review_cockpit_fifo_pit_reversals_transfers_brinson_and_plans(
             start_date=start_d,
             end_date=end_d,
             paper_account_id="paper-reg",
+            strategy_id="s1",
         )
         trades_before = svc.list_trades(
             account_id="manual-reg", start_date=start_d, end_date=end_d
@@ -1051,8 +1158,7 @@ def test_review_cockpit_fifo_pit_reversals_transfers_brinson_and_plans(
         assert len(cockpit_before.segment_returns) > 0
 
         # 4. Paper start-day funded account yields positive return & unscoped veto!
-        assert cockpit_before.alpha_waterfall.paper_return > 0.0
-        assert cockpit_before.alpha_waterfall.delta_veto != 0.0
+        _assert_cockpit_comparability_and_waterfall(svc, start_d, end_d, cockpit_before)
 
         # 5. Pure observation plan excluded; clean manual fill = waiting_as_planned.
         assert len(cockpit_before.plan_deviations) == 1
@@ -1083,6 +1189,7 @@ def test_review_cockpit_fifo_pit_reversals_transfers_brinson_and_plans(
             start_date=start_d,
             end_date=end_d,
             paper_account_id="paper-reg",
+            strategy_id="s1",
         )
         trades_after = svc.list_trades(
             account_id="manual-reg", start_date=start_d, end_date=end_d

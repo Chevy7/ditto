@@ -47,7 +47,10 @@ from ditto_application.providers_lake_v2 import ReviewCockpitRuntimeDeps
 from ditto_application.queries.portfolio_risk_v2 import (
     PortfolioRiskOverviewQueryService,
 )
-from ditto_application.queries.review_cockpit import ReviewCockpitQueryService
+from ditto_application.queries.review_cockpit import (
+    ReviewCockpitQueryService,
+    ReviewCockpitReaders,
+)
 from ditto_application.review_cockpit_contracts import (
     AppBrinsonBucketAttribution,
     AppBrinsonPeriodInput,
@@ -74,6 +77,7 @@ from ditto_application.review_cockpit_contracts import (
     AppTradeReplayMetrics,
     AppVetoSignalInput,
     AppWaterfallLeg,
+    AppWaterfallStep,
     ReviewCockpitMathPort,
 )
 
@@ -221,6 +225,10 @@ class AnalysisReviewCockpitAdapter:
                     reference_price=v.reference_price,
                     period_end_price=v.period_end_price,
                     cash_return=v.cash_return,
+                    slippage_bps=v.slippage_bps,
+                    commission_rate=v.commission_rate,
+                    stamp_duty_rate=v.stamp_duty_rate,
+                    transfer_fee_rate=v.transfer_fee_rate,
                 )
                 for v in vetoed_signals
             ],
@@ -245,6 +253,7 @@ class AnalysisReviewCockpitAdapter:
             discretionary_return=wf.discretionary_return,
             early_exit_return=wf.early_exit_return,
             residual_override_return=wf.residual_override_return,
+            delta_unexplained_residual=wf.delta_unexplained_residual,
             identity_error=wf.identity_error,
             legs=tuple(
                 AppWaterfallLeg(
@@ -256,6 +265,21 @@ class AnalysisReviewCockpitAdapter:
                     detail_note=leg.detail_note,
                 )
                 for leg in wf.legs
+            ),
+            steps=tuple(
+                AppWaterfallStep(
+                    step_index=step.step_index,
+                    step_id=step.step_id,
+                    step_kind=step.step_kind,
+                    label=step.label,
+                    start_value=step.start_value,
+                    end_value=step.end_value,
+                    delta_return=step.delta_return,
+                    linked_trade_ids=step.linked_trade_ids,
+                    linked_veto_ids=step.linked_veto_ids,
+                    detail_note=step.detail_note,
+                )
+                for step in wf.steps
             ),
         )
 
@@ -489,12 +513,15 @@ class AnalysisReviewCockpitAdapter:
             factor_name=res.factor_name,
             as_of_date=res.as_of_date,
             sample_count=res.sample_count,
+            valid_days=res.valid_days,
+            target_window_days=res.target_window_days,
             rolling_ic_20d=res.rolling_ic_20d,
             rolling_ic_60d=res.rolling_ic_60d,
             rolling_ic_252d=res.rolling_ic_252d,
             icir_60d=res.icir_60d,
             decay_ratio_60d_vs_252d=res.decay_ratio_60d_vs_252d,
             status=res.status,
+            evaluation_status=res.evaluation_status,
         )
 
 
@@ -522,8 +549,11 @@ class ReviewCockpitCompositionProvider(Provider):
             lake_query=deps.lake_query,
             control_store=deps.control_store,
             signal_store=deps.signal_store,
-            plan_reader=plan_reader,
-            review_reader=review_reader,
+            strategy_store=deps.strategy_store,
+            readers=ReviewCockpitReaders(
+                plan_reader=plan_reader,
+                review_reader=review_reader,
+            ),
             math_port=math_port,
         )
 

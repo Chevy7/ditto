@@ -510,6 +510,16 @@ class EodSignalV3StorePort(Protocol):
         """Read latest signal package for a strategy on or before cutoff."""
         ...
 
+    def list_for_strategy_range(
+        self,
+        strategy_id: str,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> tuple[EodSignalPackageV3, ...]:
+        """List signal packages for a strategy in ascending ``signal_date`` order."""
+        ...
+
 
 class SQLiteStrategySpecV3Store:
     """SQLite store for 5-block StrategySpecV3 versions and 3-state governance."""
@@ -1184,6 +1194,36 @@ class SQLiteEodSignalV3Store:
         return (
             _deserialize_eod_pkg(str(row["payload_json"])) if row is not None else None
         )
+
+    def list_for_strategy_range(
+        self,
+        strategy_id: str,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> tuple[EodSignalPackageV3, ...]:
+        """List latest-version EOD signal packages per date within date bounds."""
+        start_s = start_date.isoformat() if start_date is not None else None
+        end_s = end_date.isoformat() if end_date is not None else None
+        rows = self._client.fetchall(
+            """
+            SELECT signal_date, payload_json FROM eod_signal_packages_v3
+            WHERE strategy_id = ?
+              AND (? IS NULL OR signal_date >= ?)
+              AND (? IS NULL OR signal_date <= ?)
+            ORDER BY signal_date ASC, strategy_version DESC
+            """,
+            (strategy_id, start_s, start_s, end_s, end_s),
+        )
+        seen_dates: set[str] = set()
+        out: list[EodSignalPackageV3] = []
+        for row in rows:
+            s_day = str(row["signal_date"])
+            if s_day in seen_dates:
+                continue
+            seen_dates.add(s_day)
+            out.append(_deserialize_eod_pkg(str(row["payload_json"])))
+        return tuple(out)
 
 
 def _deserialize_eod_pkg(payload_json: str) -> EodSignalPackageV3:

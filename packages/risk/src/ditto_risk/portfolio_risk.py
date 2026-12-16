@@ -2,27 +2,33 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Final
+from typing import Final, Literal
 
 __all__ = [
+    "AccountEquityPoint",
     "MarketCapBucketThresholds",
     "PortfolioConcentrationSummary",
     "PortfolioExposureBar",
     "PortfolioRiskSnapshotMetrics",
     "PortfolioTailRiskSummary",
     "PositionRiskInput",
+    "RealizedAccountDrawdownSummary",
     "classify_market_cap_cny",
     "compute_exposure_bars",
     "compute_portfolio_concentration",
     "compute_portfolio_tail_risk",
+    "compute_realized_account_max_drawdown",
 ]
 
 _EPS: Final[float] = 1e-6
 _MIN_VOL_DAYS: Final[int] = 2
+_MIN_EQUITY_POINTS: Final[int] = 2
+_DEFAULT_SIMULATED_WINDOW_DAYS: Final[int] = 120
 _TRADING_DAYS_PER_YEAR: Final[float] = 244.0
 _CNY_PER_YI: Final[float] = 100_000_000.0
 
@@ -70,9 +76,33 @@ class PortfolioExposureBar:
 class PortfolioTailRiskSummary:
     """Historical holding-weighted drawdown, annualized vol & 95% daily VaR."""
 
-    max_drawdown_pct: float
-    annualized_volatility_pct: float
-    var_95_daily_pct: float
+    max_drawdown_pct: float | None
+    annualized_volatility_pct: float | None
+    var_95_daily_pct: float | None
+    sample_days: int = 0
+    window_days: int = _DEFAULT_SIMULATED_WINDOW_DAYS
+    is_simulated_current_holdings: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class AccountEquityPoint:
+    """One dated account total equity observation paired with external flow."""
+
+    trade_date: date
+    total_equity: float
+    net_external_flow: float = 0.0
+    flow_position: Literal["start_of_day", "end_of_day", "intraday"] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RealizedAccountDrawdownSummary:
+    """Realized account max drawdown over flow-adjusted historical equity curve."""
+
+    max_drawdown_pct: float | None
+    peak_date: date | None
+    trough_date: date | None
+    observation_days: int
+    method: str = "flow_adjusted_account_equity"
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,20 +222,23 @@ def compute_portfolio_tail_risk(
     *,
     weights_by_instrument: Mapping[int, float],
     adjusted_closes_by_instrument: Mapping[int, Sequence[tuple[date, float]]],
+    window_days: int = _DEFAULT_SIMULATED_WINDOW_DAYS,
 ) -> PortfolioTailRiskSummary:
     """
     Compute holding-weighted max drawdown, annualized volatility & 95% daily VaR.
 
     ``adjusted_closes_by_instrument`` must supply split-adjusted positive close
     series sorted (or sortable) by ``trade_date`` strictly ``<= as_of_date``.
-    Zero, negative, or non-finite prices are skipped fail-safe so no ``Inf`` or
-    ``NaN`` can poison metrics.
+    Returns ``None`` (never fabricated ``0.0``) when holdings are empty or fewer
+    than two valid portfolio return observations exist.
     """
     if not weights_by_instrument:
         return PortfolioTailRiskSummary(
-            max_drawdown_pct=0.0,
-            annualized_volatility_pct=0.0,
-            var_95_daily_pct=0.0,
+            max_drawdown_pct=None,
+            annualized_volatility_pct=None,
+            var_95_daily_pct=None,
+            sample_days=0,
+            window_days=window_days,
         )
 
     daily_port: dict[date, float] = {}
@@ -223,9 +256,11 @@ def compute_portfolio_tail_risk(
     series = [daily_port[d] for d in sorted(daily_port)]
     if len(series) < _MIN_VOL_DAYS:
         return PortfolioTailRiskSummary(
-            max_drawdown_pct=0.0,
-            annualized_volatility_pct=0.0,
-            var_95_daily_pct=0.0,
+            max_drawdown_pct=None,
+            annualized_volatility_pct=None,
+            var_95_daily_pct=None,
+            sample_days=len(series),
+            window_days=window_days,
         )
 
     mean_r = sum(series) / len(series)
@@ -248,4 +283,112 @@ def compute_portfolio_tail_risk(
         max_drawdown_pct=round(max_dd * 100.0, 2),
         annualized_volatility_pct=round(ann_vol, 2),
         var_95_daily_pct=round(var_95, 2),
+        sample_days=len(series),
+        window_days=window_days,
+    )
+
+
+def _flow_adjusted_step_return(
+    prev: AccountEquityPoint,
+    curr: AccountEquityPoint,
+) -> float | None:
+    if not (math.isfinite(prev.total_equity) and math.isfinite(curr.total_equity)):
+        return None
+    flow = curr.net_external_flow if math.isfinite(curr.net_external_flow) else 0.0
+    if curr.flow_position == "end_of_day":
+        denom = prev.total_equity
+        num = curr.total_equity - flow
+    elif curr.flow_position == "start_of_day":
+        denom = prev.total_equity + flow
+        num = curr.total_equity
+    elif flow >= 0.0:
+        # Inflow added to opening basis: exact 0% for pure deposits.
+        denom = prev.total_equity + flow
+        num = curr.total_equity
+    else:
+        # Outflow removed from ending equity: exact 0% for partial/full withdrawals.
+        denom = prev.total_equity
+        num = curr.total_equity - flow
+
+    if denom <= _EPS:
+        return None
+    ret = (num / denom) - 1.0
+    return ret if math.isfinite(ret) else None
+
+
+def _walk_equity_drawdown(
+    active: Sequence[AccountEquityPoint],
+) -> tuple[float, date, date, int]:
+    nav = 1.0
+    peak = 1.0
+    peak_date = active[0].trade_date
+    best_dd = 0.0
+    best_peak = active[0].trade_date
+    best_trough = active[0].trade_date
+    chain_points = 1
+
+    for prev, curr in itertools.pairwise(active):
+        step_r = _flow_adjusted_step_return(prev, curr)
+        if step_r is None:
+            continue
+        nav *= max(0.0, 1.0 + step_r)
+        chain_points += 1
+        if nav > peak:
+            peak = nav
+            peak_date = curr.trade_date
+        elif peak > _EPS:
+            dd = (nav - peak) / peak
+            if dd < best_dd:
+                best_dd = dd
+                best_peak = peak_date
+                best_trough = curr.trade_date
+    return best_dd, best_peak, best_trough, chain_points
+
+
+def compute_realized_account_max_drawdown(
+    points: Sequence[AccountEquityPoint],
+) -> RealizedAccountDrawdownSummary:
+    """
+    Compute realized account max drawdown from flow-adjusted equity observations.
+
+    Returns ``max_drawdown_pct=None`` when fewer than two valid valued equity
+    observations exist. Pure external deposits/withdrawals never fabricate fake
+    drawdowns.
+    """
+    dedup: dict[date, AccountEquityPoint] = {
+        pt.trade_date: pt for pt in points if math.isfinite(pt.total_equity)
+    }
+    ordered = [dedup[d] for d in sorted(dedup)]
+    first_funded = next(
+        (idx for idx, p in enumerate(ordered) if p.total_equity > _EPS), None
+    )
+    if first_funded is None:
+        return RealizedAccountDrawdownSummary(
+            max_drawdown_pct=None,
+            peak_date=None,
+            trough_date=None,
+            observation_days=0,
+        )
+    active = ordered[first_funded:]
+    if len(active) < _MIN_EQUITY_POINTS:
+        return RealizedAccountDrawdownSummary(
+            max_drawdown_pct=None,
+            peak_date=None,
+            trough_date=None,
+            observation_days=len(active),
+        )
+
+    best_dd, best_peak, best_trough, chain_points = _walk_equity_drawdown(active)
+    if chain_points < _MIN_EQUITY_POINTS:
+        return RealizedAccountDrawdownSummary(
+            max_drawdown_pct=None,
+            peak_date=None,
+            trough_date=None,
+            observation_days=chain_points,
+        )
+    return RealizedAccountDrawdownSummary(
+        max_drawdown_pct=round(best_dd * 100.0, 2),
+        peak_date=best_peak,
+        trough_date=best_trough,
+        observation_days=chain_points,
     )
