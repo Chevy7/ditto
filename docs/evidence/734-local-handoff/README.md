@@ -4,17 +4,25 @@
 
 用户要求全部切换为本地记录，等待 GitHub 恢复。当前规则见[任务记录约定](../../agents/issue-tracker.md)；本目录继续承接本地票，历史远端编号保留作关联。本次切换仅涉及任务记录，不新增 commit/push/merge 或真实数据操作授权；下方旧交付 playbook 按其历史上下文阅读，执行权限仍以当前 AGENTS 为准。
 
-### 2026-12-15 交付可靠性收口、退役全局 Merge Freeze 与真 A+ 封板主线（当前最高优先级）
+### 2026-12-16 个人工作站现网止血与第一梯队工程封板（当前唯一收尾 Frontier）
+
+2026-12-16 终审四视角复评（基于 `50f1e576e`）确认 [ADR 0023](../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) 四批改造已使工程体系跃升至 A- 级；维护者拍板先解决本机现网日历补种、磁盘/日志防膨胀与常驻发布迁稳（含 macOS Keychain 去明文密钥），再以单 PR 完成第一梯队 6 项高价值代码加固后**正式封板工程基建**，暂不开启第二梯队（`v0.1.0` 对外发版与真实大模型盲测）：
+
+| 本地记录 | 阶段与依赖 | 标签与当前状态 |
+| --- | --- | --- |
+| [local-192 · 个人工作站现网止血与第一梯队工程封板规格](local-tickets/local-192.md) | 最终工程封板 Spec（父票 `local-187`）· Blocked by 无 | `ready-for-agent` · **当前唯一 Frontier**：阶段一本机现网修复 → 阶段二第一梯队单 PR 代码封板 |
+
+### 2026-12-15 交付可靠性收口、退役全局 Merge Freeze 与真 A+ 封板主线
 
 2026-12-15 综合两组独立背靠背全面复评（四维全景复审 + 独立实测复评）与维护者拍板 [ADR 0023](../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md)：**保留现有技术架构、暂停大规模工具链重构**，集中通过四批精准收尾彻底闭合实际交付风险（修账本恢复覆盖回滚/备份脑裂/macOS `spawn` 丢密钥/Docker `/tmp` 256M 雷、开启 GitHub 服务端 `ditto-main` Ruleset、退役并发不安全的 `DEEP_LAYER_MERGE_FREEZE` 改 PR 并行等适用 `Deep CI`、废除 15K 硬行号卡线回补 `policy.py` 与统一 JUnit 证据、专属端口避让与本机真机升级演练、拉齐 `uv.lock` 三平台分裂、SLSA 一次构建同 digest `v0.1.0` 发布与零泄题真实模型盲测 Eval）：
 
 | 本地记录 | 阶段与依赖 | 标签与当前状态 |
 | --- | --- | --- |
-| [local-187 · 交付可靠性收口、退役全局 Merge Freeze 与真 A+ 封板总纲规格](local-tickets/local-187.md) | 总纲 Spec（父票，对应 ADR 0023） | `ready-for-agent` · 规格与 4 条测试接缝已定稿，按 4 批精准收尾 |
-| [local-188 · 收尾 1（P0）账本恢复防覆盖回滚、单一备份真相源、macOS `spawn` 密钥透传与运行时补洞](local-tickets/local-188.md) | 收尾 1 · Blocked by 无 | `ready-for-agent` · **当前 Frontier**，可直接开分支实施 |
-| [local-189 · 收尾 2（P0）GitHub 服务端 Ruleset、退役 Merge Freeze、Code Scanning 清零与 CI/Harness 补洞](local-tickets/local-189.md) | 收尾 2 · Blocked by local-188 | `ready-for-agent` · 等待收尾 1 合入 |
-| [local-190 · 收尾 3（P0）专属端口避让、跨平台 `uv.lock` 统一瘦身与本机真机平稳升级演练](local-tickets/local-190.md) | 收尾 3 · Blocked by local-189 | `ready-for-agent` · 等待收尾 2 合入 |
-| [local-191 · 收尾 4（P1）SLSA 一次构建同 Digest 双架构 `v0.1.0` 发布与零泄题真实模型盲测 Eval](local-tickets/local-191.md) | 收尾 4 · Blocked by local-190 | `ready-for-agent` · 等待收尾 3 合入（正式分发前收官） |
+| [local-187 · 交付可靠性收口、退役全局 Merge Freeze 与真 A+ 封板总纲规格](local-tickets/local-187.md) | 总纲 Spec（父票，对应 ADR 0023） | `in-progress` · 全部 P0 批次及代码已合入（PR #55–#60），收口至 [local-192](local-tickets/local-192.md) 后正式封板 |
+| [local-188 · 收尾 1（P0）账本恢复防覆盖回滚、单一备份真相源、macOS `spawn` 密钥透传与运行时补洞](local-tickets/local-188.md) | 收尾 1 · Blocked by 无 | `done` · 已通过 PR #55（`e357deb6d`）合入 `main` |
+| [local-189 · 收尾 2（P0）GitHub 服务端 Ruleset、退役 Merge Freeze、Code Scanning 清零与 CI/Harness 补洞](local-tickets/local-189.md) | 收尾 2 · Blocked by local-188 | `done` · 已通过 PR #56（`e1027c1f7`）合入 `main`，远端 Ruleset/Freeze/Code Scanning 全部验真 |
+| [local-190 · 收尾 3（P0）专属端口避让、跨平台 `uv.lock` 统一瘦身与本机真机平稳升级演练](local-tickets/local-190.md) | 收尾 3 · Blocked by local-189 | `done` · PR #57（`ff588b505`）、PR #59（`1331c936c`）、PR #60（`50f1e576e`）合入且完成 T3.3 `8100` 真机切换 |
+| [local-191 · 收尾 4（P1）SLSA 一次构建同 Digest 双架构 `v0.1.0` 发布与零泄题真实模型盲测 Eval](local-tickets/local-191.md) | 收尾 4 · Blocked by local-190 | `in-progress` · 代码已通过 PR #58（`3ee1672b2`）合入 `main`；`v0.1.0` tag 与真实模型盲测按维护者决定延后至对外分发前 |
 
 ### 2026-12-14 A+ 个人量化工程底座封板主线（单包原生 `tach` · 单运行时 `pnpm 10` · 嵌入式调度 · 双端同构交付）
 
