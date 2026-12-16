@@ -40,7 +40,8 @@
 
 - 统一 `uv.lock` 跨 `linux/x86_64`、`linux/aarch64`、`darwin/arm64` 47 处包版本分裂，并将零使用的 `jupyter`/`ipykernel` 移出默认 `dev` 组。
 - 重构 `release.yml` 为**每架构仅构建一次获得不可变 digest → 按同一 digest 执行 Trivy / Syft SBOM / 冒烟 → 合并 OCI Index → 同时为 Index 与双架构 manifest digest 签名并发布双份 SBOM**，消除扫/推二次构建摘要漂移，实打 `v0.1.0` 完成首次分发验真（如近期仅本机原生使用，可按需排在本地实盘切换验收之后执行）。
-- 升级 `scripts/evals/` 至包含全部 3 个项目 Skill 的主干基线，将故障注入改为无父历史提交彻底杜绝 `git diff` / `git checkout` 泄题，补全防篡改文件恢复与超时控制，并运行归档首份真实模型开/关 Skill 盲测基线；修正 `replay.py` 分母口径。
+- 升级 `scripts/evals/` 至包含全部 3 个项目 Skill 的主干基线，将故障注入改为无父历史提交彻底杜绝 `git diff` / `git checkout` 泄题，补全防篡改文件恢复与超时控制，并修正 `replay.py` 分母口径。
+  - **2026-12-16 定性补充**：上述 `scripts/evals/` 零泄题加固与 `replay.py` 口径修正已完成并冻结为**按需诊断工具**（不再把实跑 LLM 榜单或扩充评测框架列为待办债务；仅在换模型、比对 Agent CLI 或大改 `AGENTS.md`/Skills 时按需运行），治理细则见 [Ditto Agent Harness](../engineering/agent-harness.md)。
 
 ## 后果
 
