@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal, Protocol
 
@@ -28,6 +28,9 @@ __all__ = [
     "AppRelativeVolumePoint",
     "AppSegmentReturnInput",
     "AppSegmentReturnSummary",
+    "AppStyleAttributionPeriodInput",
+    "AppStyleAttributionReport",
+    "AppStyleContributionItem",
     "AppSwingPoint",
     "AppTagExpectancyRow",
     "AppTimingTradeInput",
@@ -119,6 +122,48 @@ class AppBrinsonReport:
         "equal_weight_fallback"
     )
     benchmark_fallback_reason: str | None = None
+
+
+def _empty_float_dict() -> dict[str, float]:
+    return {}
+
+
+@dataclass(frozen=True, slots=True)
+class AppStyleAttributionPeriodInput:
+    """Single-period active industry + 6-style contribution input for Carino linking."""
+
+    period_label: str
+    portfolio_return: float
+    benchmark_return: float
+    industry_contribution: float
+    style_contributions: Mapping[str, float]
+    style_active_exposures: Mapping[str, float] = field(
+        default_factory=_empty_float_dict
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AppStyleContributionItem:
+    """Multi-period Carino-linked contribution for one CNE6-Lite style."""
+
+    style: str
+    avg_active_exposure: float
+    contribution: float
+
+
+@dataclass(frozen=True, slots=True)
+class AppStyleAttributionReport:
+    """Multi-period Carino-linked industry + 6-style + specific residual report."""
+
+    portfolio_return: float
+    benchmark_return: float
+    excess_return: float
+    industry_contribution: float
+    style_total_contribution: float
+    specific_contribution: float
+    residual_error: float
+    periods_count: int
+    styles: tuple[AppStyleContributionItem, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -452,6 +497,12 @@ class ReviewCockpitMathPort(Protocol):
         self, periods: Sequence[AppBrinsonPeriodInput]
     ) -> AppBrinsonReport:
         """Compute Carino-linked Brinson-Fachler attribution."""
+        ...
+
+    def compute_style_attribution(
+        self, periods: Sequence[AppStyleAttributionPeriodInput]
+    ) -> AppStyleAttributionReport:
+        """Compute Carino-linked industry + 6-style + specific attribution."""
         ...
 
     def compute_top_contributors(

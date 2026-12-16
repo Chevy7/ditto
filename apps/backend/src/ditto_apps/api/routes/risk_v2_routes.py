@@ -9,12 +9,20 @@ from typing import Annotated, Never
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppError, AppQueryError
-from ditto_application.queries.review_cockpit import PortfolioRiskOverviewQueryService
+from ditto_application.queries.portfolio_risk_v2 import (
+    PortfolioRiskOverviewQueryService,
+    PortfolioRiskScenarioRecomputeInput,
+    ScenarioTradeDraftInput,
+)
 from fastapi import APIRouter, Query
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse
-from ditto_apps.models.review_cockpit import PortfolioRiskOverviewResponse
+from ditto_apps.models.review_cockpit import (
+    PortfolioRiskOverviewResponse,
+    PortfolioRiskScenarioRecomputeRequest,
+    PortfolioRiskScenarioRecomputeResponse,
+)
 
 router = APIRouter(prefix="/portfolio/risk", tags=["portfolio"])
 
@@ -52,5 +60,42 @@ async def get_portfolio_risk_overview(
         _raise_risk_error(exc)
     return APIResponse(
         data=PortfolioRiskOverviewResponse.model_validate(view),
+        read_semantics="pit_asof",
+    )
+
+
+@router.post(
+    "/scenario-recompute",
+    response_model=APIResponse[PortfolioRiskScenarioRecomputeResponse],
+    operation_id="portfolio_risk_scenario_recompute",
+)
+@inject
+async def recompute_portfolio_risk_scenario(
+    body: PortfolioRiskScenarioRecomputeRequest,
+    query: Annotated[PortfolioRiskOverviewQueryService, FromComponent()],
+) -> APIResponse[PortfolioRiskScenarioRecomputeResponse]:
+    """On-demand recompute of scenario 95% covariance VaR and 3-tier macro shocks."""
+    req = PortfolioRiskScenarioRecomputeInput(
+        as_of_date=body.as_of_date,
+        account_id=body.account_id,
+        trades=tuple(
+            ScenarioTradeDraftInput(
+                instrument_id=t.instrument_id,
+                side=t.side,
+                amount_cny=t.amount_cny,
+                weight_delta=t.weight_delta,
+            )
+            for t in body.trades
+        ),
+        target_weights=body.target_weights,
+        window_days=body.window_days,
+        covariance_method=body.covariance_method,
+    )
+    try:
+        view = await asyncio.to_thread(query.recompute_scenario_risk, req)
+    except (AppError, ValueError) as exc:
+        _raise_risk_error(exc)
+    return APIResponse(
+        data=PortfolioRiskScenarioRecomputeResponse.model_validate(view),
         read_semantics="pit_asof",
     )

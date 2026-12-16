@@ -39,6 +39,7 @@ from ditto_application.queries._review_cockpit_attribution import (
     BrinsonAssemblyContext,
     ReviewStrategySpecLike,
     build_multi_period_brinson_inputs,
+    build_multi_period_style_attribution_inputs,
     build_veto_counterfactual_inputs,
     compute_rebalancing_model_return,
     resolve_benchmark_index_code,
@@ -64,6 +65,7 @@ from ditto_application.review_cockpit_contracts import (
     AppRelativeVolumePoint,
     AppSegmentReturnInput,
     AppSegmentReturnSummary,
+    AppStyleAttributionReport,
     AppSwingPoint,
     AppTagExpectancyRow,
     AppTimingTradeInput,
@@ -194,6 +196,7 @@ class ReviewCockpitView:
     plan_deviations: tuple[PlanDeviationItem, ...]
     trade_count: int
     r_sample_count: int
+    style_attribution: AppStyleAttributionReport | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,7 +328,7 @@ class ReviewCockpitQueryService:
                 nav_basis=nav_basis,
             )
         )
-        brinson, top_contributors, segment_returns = (
+        brinson, top_contributors, segment_returns, style_attribution = (
             self._build_brinson_contributors_and_segments(
                 _BrinsonInputs(
                     account=account,
@@ -363,6 +366,7 @@ class ReviewCockpitQueryService:
             plan_deviations=plan_deviations,
             trade_count=len(trades),
             r_sample_count=r_count,
+            style_attribution=style_attribution,
         )
 
     def list_trades(
@@ -789,6 +793,7 @@ class ReviewCockpitQueryService:
         AppBrinsonReport,
         tuple[AppContributionItem, ...],
         tuple[AppSegmentReturnSummary, ...],
+        AppStyleAttributionReport | None,
     ]:
         ind_map = load_industry_map(self._lake_query, ctx.end_date)
         mv_map = load_market_cap_cny_map(self._lake_query, ctx.end_date)
@@ -843,19 +848,18 @@ class ReviewCockpitQueryService:
             segment_obs.append(AppSegmentReturnInput(cap_label, "market_cap", pos_ret))
             segment_obs.append(AppSegmentReturnInput(ind, "industry", pos_ret))
 
-        brinson_inputs = build_multi_period_brinson_inputs(
-            BrinsonAssemblyContext(
-                account=ctx.account,
-                visible_events=ctx.visible_events,
-                effective_visible=ctx.effective_visible,
-                rebuilder=self._rebuilder,
-                lake_query=self._lake_query,
-                control_store=self._control_store,
-                start_date=ctx.start_date,
-                end_date=ctx.end_date,
-                benchmark_index_code=ctx.benchmark_index_code,
-            )
+        assembly_ctx = BrinsonAssemblyContext(
+            account=ctx.account,
+            visible_events=ctx.visible_events,
+            effective_visible=ctx.effective_visible,
+            rebuilder=self._rebuilder,
+            lake_query=self._lake_query,
+            control_store=self._control_store,
+            start_date=ctx.start_date,
+            end_date=ctx.end_date,
+            benchmark_index_code=ctx.benchmark_index_code,
         )
+        brinson_inputs = build_multi_period_brinson_inputs(assembly_ctx)
         raw_brinson = self._math.compute_brinson(brinson_inputs.periods)
         brinson = replace(
             raw_brinson,
@@ -863,11 +867,17 @@ class ReviewCockpitQueryService:
             benchmark_caliber=brinson_inputs.benchmark_caliber,
             benchmark_fallback_reason=brinson_inputs.benchmark_fallback_reason,
         )
+        style_periods = build_multi_period_style_attribution_inputs(assembly_ctx)
+        style_attribution = (
+            self._math.compute_style_attribution(style_periods)
+            if style_periods
+            else None
+        )
         top_contributors = self._math.compute_top_contributors(contrib_inputs, top_n=10)
         segment_returns = (
             self._math.compute_segment_returns(segment_obs) if segment_obs else ()
         )
-        return brinson, top_contributors, segment_returns
+        return brinson, top_contributors, segment_returns, style_attribution
 
     def _build_plan_deviations(
         self,

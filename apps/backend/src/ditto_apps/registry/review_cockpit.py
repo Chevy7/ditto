@@ -17,8 +17,10 @@ from ditto_analysis.review_cockpit.brinson import (
     BrinsonPeriodInput,
     ContributionInput,
     SegmentReturnInput,
+    StyleAttributionPeriodInput,
     compute_brinson_attribution,
     compute_segment_returns,
+    compute_style_attribution,
     compute_top_contributors,
 )
 from ditto_analysis.review_cockpit.calendar_heatmap import (
@@ -70,6 +72,9 @@ from ditto_application.review_cockpit_contracts import (
     AppRelativeVolumePoint,
     AppSegmentReturnInput,
     AppSegmentReturnSummary,
+    AppStyleAttributionPeriodInput,
+    AppStyleAttributionReport,
+    AppStyleContributionItem,
     AppSwingPoint,
     AppTagExpectancyRow,
     AppTimingTradeInput,
@@ -131,6 +136,41 @@ class AnalysisReviewCockpitAdapter:
                     total_effect=b.total_effect,
                 )
                 for b in rep.buckets
+            ),
+        )
+
+    def compute_style_attribution(
+        self, periods: Sequence[AppStyleAttributionPeriodInput]
+    ) -> AppStyleAttributionReport:
+        """Compute Carino-linked industry + 6-style + specific attribution."""
+        raw_periods = [
+            StyleAttributionPeriodInput(
+                period_label=p.period_label,
+                portfolio_return=p.portfolio_return,
+                benchmark_return=p.benchmark_return,
+                industry_contribution=p.industry_contribution,
+                style_contributions=dict(p.style_contributions),
+                style_active_exposures=dict(p.style_active_exposures),
+            )
+            for p in periods
+        ]
+        rep = compute_style_attribution(raw_periods)
+        return AppStyleAttributionReport(
+            portfolio_return=rep.portfolio_return,
+            benchmark_return=rep.benchmark_return,
+            excess_return=rep.excess_return,
+            industry_contribution=rep.industry_contribution,
+            style_total_contribution=rep.style_total_contribution,
+            specific_contribution=rep.specific_contribution,
+            residual_error=rep.residual_error,
+            periods_count=rep.periods_count,
+            styles=tuple(
+                AppStyleContributionItem(
+                    style=s.style,
+                    avg_active_exposure=s.avg_active_exposure,
+                    contribution=s.contribution,
+                )
+                for s in rep.styles
             ),
         )
 

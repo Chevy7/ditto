@@ -13,6 +13,7 @@ from ditto_analysis.review_cockpit.alpha_waterfall import (
     compute_execution_alpha_waterfall,
 )
 from ditto_analysis.review_cockpit.brinson import (
+    STYLE_ATTRIBUTION_ORDER,
     BrinsonAttributionReport,
     BrinsonBucketAttribution,
     BrinsonBucketInput,
@@ -21,8 +22,12 @@ from ditto_analysis.review_cockpit.brinson import (
     ContributionItem,
     SegmentReturnInput,
     SegmentReturnSummary,
+    StyleAttributionPeriodInput,
+    StyleAttributionReport,
+    StyleContributionItem,
     compute_brinson_attribution,
     compute_segment_returns,
+    compute_style_attribution,
     compute_top_contributors,
 )
 from ditto_analysis.review_cockpit.calendar_heatmap import (
@@ -59,6 +64,7 @@ from ditto_analysis.review_cockpit.trade_replay import (
 
 __all__ = [
     "PRESET_REVIEW_TAGS",
+    "STYLE_ATTRIBUTION_ORDER",
     "BrinsonAttributionReport",
     "BrinsonBucketAttribution",
     "BrinsonBucketInput",
@@ -80,6 +86,9 @@ __all__ = [
     "RelativeVolumePoint",
     "SegmentReturnInput",
     "SegmentReturnSummary",
+    "StyleAttributionPeriodInput",
+    "StyleAttributionReport",
+    "StyleContributionItem",
     "SwingPoint",
     "TagExpectancyRow",
     "TimingTradeInput",
@@ -97,6 +106,7 @@ __all__ = [
     "compute_pnl_discipline_calendar",
     "compute_relative_volume",
     "compute_segment_returns",
+    "compute_style_attribution",
     "compute_tag_expectancy",
     "compute_top_contributors",
     "compute_trade_replay_metrics",

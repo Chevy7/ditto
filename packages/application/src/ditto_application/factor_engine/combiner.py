@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 import polars as pl
 from ditto_features.derived_types import (
@@ -15,7 +15,10 @@ from ditto_features.derived_types import (
 from ditto_features.evaluation.practical_diagnostics import (
     CombineMethod,
     DropOneContribution,
+    RollingRidgeConfig,
+    RollingRidgeFold,
     combine_factors_with_drop_one,
+    combine_factors_with_rolling_ridge,
 )
 from ditto_features.expression.ast import LetBlockNode
 from ditto_features.expression.compiler import ExpressionCompiler
@@ -73,6 +76,9 @@ class FactorCombineRequest:
     preprocess: PreprocessConfig = field(default_factory=PreprocessConfig)
     holding_period: int = 5
     n_quantiles: int = 5
+    ridge_train_window: int = 60
+    ridge_rebalance_step: int = 20
+    ridge_alphas: tuple[float, ...] = (0.1, 1.0, 10.0, 100.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +104,7 @@ class FactorCombineOutput:
     n_dates: int
     drop_one: tuple[DropOneContribution, ...]
     block2_draft: StrategyBlock2Draft
+    rolling_weights: tuple[RollingRidgeFold, ...] = ()
 
 
 class FactorCombinerService:
@@ -139,7 +146,10 @@ class FactorCombinerService:
                 dep for _, comp in compiled for dep in comp.analysis.dependencies
             )
         )
+        needs_cne6 = request.preprocess.resolved_neutralization_mode == "cne6_lite"
         max_lb = max((comp.analysis.lookback for _, comp in compiled), default=0)
+        if needs_cne6:
+            max_lb = max(max_lb, 260)
         panel = self._panel_builder.build_panel(
             PanelBuildRequest(
                 clock=request.clock,
@@ -165,13 +175,26 @@ class FactorCombinerService:
                 block2_draft=self._build_draft(request, empty_weights),
             )
 
+        market_daily_returns = (
+            self._panel_builder.load_market_daily_returns(
+                clock=request.clock,
+                benchmark_code="000300.SH",
+                start_date=request.start_date - timedelta(days=400),
+                end_date=request.end_date,
+            )
+            if needs_cne6
+            else None
+        )
         working, _ = apply_tradable_mask(panel, request.mask)
         col_map: list[tuple[str, str]] = []
         for idx, (item, comp) in enumerate(compiled):
             col_name = f"__comb_{idx}"
             working = comp.evaluate(working, output=col_name)
             working = apply_factor_preprocessing(
-                working, factor_col=col_name, config=request.preprocess
+                working,
+                factor_col=col_name,
+                config=request.preprocess,
+                benchmark_returns=market_daily_returns,
             )
             col_map.append((item.name, col_name))
 
@@ -193,14 +216,28 @@ class FactorCombinerService:
         )
         fwd = in_window.select("trade_date", "instrument_id", "forward_return")
         names = tuple(item.name for item in request.factors)
-        result = combine_factors_with_drop_one(
-            wide,
-            fwd,
-            factor_names=names,
-            method=request.method,
-            holding_period=request.holding_period,
-            n_quantiles=request.n_quantiles,
-        )
+        if request.method == "rolling_ridge":
+            result = combine_factors_with_rolling_ridge(
+                wide,
+                fwd,
+                factor_names=names,
+                holding_period=request.holding_period,
+                n_quantiles=request.n_quantiles,
+                ridge_config=RollingRidgeConfig(
+                    train_window=request.ridge_train_window,
+                    rebalance_step=request.ridge_rebalance_step,
+                    alphas=request.ridge_alphas,
+                ),
+            )
+        else:
+            result = combine_factors_with_drop_one(
+                wide,
+                fwd,
+                factor_names=names,
+                method=request.method,
+                holding_period=request.holding_period,
+                n_quantiles=request.n_quantiles,
+            )
         return FactorCombineOutput(
             method=result.method,
             weights=result.weights,
@@ -210,6 +247,7 @@ class FactorCombinerService:
             n_dates=result.n_dates,
             drop_one=result.drop_one,
             block2_draft=self._build_draft(request, result.weights),
+            rolling_weights=result.rolling_weights,
         )
 
     def _build_draft(

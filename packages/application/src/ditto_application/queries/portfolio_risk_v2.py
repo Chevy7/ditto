@@ -4,13 +4,27 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Final, Literal, Protocol
 
+import numpy as np
+import polars as pl
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import StateControlStore
+from ditto_features.risk_estimation.cne6_lite import (
+    CNE6LiteConfig,
+    estimate_cne6_lite_model,
+    project_asset_covariance_cne6_lite,
+)
+from ditto_features.risk_estimation.covariance import (
+    ReturnMatrixRequest,
+    RiskEstimationError,
+    RiskEstimationEvidence,
+    ShrinkageCovarianceEstimator,
+)
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_portfolio.account_ledger import (
@@ -25,13 +39,20 @@ from ditto_portfolio.account_projection import (
 )
 from ditto_risk.portfolio_risk import (
     AccountEquityPoint,
+    HoldingsCorrelationMatrix,
+    PortfolioLiquiditySummary,
+    PositionLiquidityInput,
     PositionRiskInput,
     RealizedAccountDrawdownSummary,
+    ScenarioCovarianceRiskSummary,
     classify_market_cap_cny,
     compute_exposure_bars,
+    compute_holdings_correlation_matrix,
+    compute_liquidity_days_to_liquidate,
     compute_portfolio_concentration,
     compute_portfolio_tail_risk,
     compute_realized_account_max_drawdown,
+    compute_scenario_covariance_risk,
 )
 from ditto_strategy.spec_v3.store import StrategySpecV3StorePort
 
@@ -44,7 +65,9 @@ from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
 from ditto_application.lake_market_lookup import (
     latest_series_value_on_or_before,
     load_adjusted_close_series,
+    load_adv_20_cny_map,
     load_close_prices_on,
+    load_cne6_lite_market_panel,
     load_industry_map,
     load_market_cap_cny_map,
     load_raw_close_series,
@@ -61,7 +84,10 @@ __all__ = [
     "FactorEvaluatorPort",
     "PortfolioRiskOverviewQueryService",
     "PortfolioRiskOverviewView",
+    "PortfolioRiskScenarioRecomputeInput",
+    "PortfolioRiskScenarioRecomputeView",
     "RiskAccountState",
+    "ScenarioTradeDraftInput",
     "SimulatedHoldingsRiskView",
 ]
 
@@ -74,6 +100,11 @@ type RiskAccountState = Literal[
 
 _LOGGER: Final = logging.getLogger(__name__)
 _EPS: Final[float] = 1e-6
+_WEIGHT_TOL: Final[float] = 1e-4
+_MIN_CNE6_UNIVERSE: Final[int] = 2
+_MIN_COV_OBSERVATIONS: Final[int] = 5
+_MIN_BETA_OBSERVATIONS: Final[int] = 10
+_BETA_VAR_TOL: Final[float] = 1e-12
 _SIMULATED_WINDOW_DAYS: Final[int] = 120
 _SIMULATED_RISK_LABEL: Final[str] = "现仓回推120日模拟风险"
 
@@ -148,6 +179,55 @@ class PortfolioRiskOverviewView:
     industry_exposures: tuple[ExposureBarItem, ...]
     market_cap_exposures: tuple[ExposureBarItem, ...]
     factor_health: tuple[AppFactorHealthLight, ...]
+    correlation_matrix_120d: HoldingsCorrelationMatrix | None = None
+    liquidity_days_to_liquidate: PortfolioLiquiditySummary | None = None
+    scenario_var_status: Literal["uncomputed"] = "uncomputed"
+
+
+@dataclass(frozen=True, slots=True)
+class ScenarioTradeDraftInput:
+    """Single proposed buy/sell trade delta for custom risk scenario recomputation."""
+
+    instrument_id: int
+    side: Literal["buy", "sell"]
+    amount_cny: float | None = None
+    weight_delta: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioRiskScenarioRecomputeInput:
+    """On-demand custom scenario VaR & 3-tier macro stress recompute request."""
+
+    as_of_date: date
+    account_id: str | None = None
+    trades: tuple[ScenarioTradeDraftInput, ...] = ()
+    target_weights: Mapping[int, float] | None = None
+    window_days: int = 120
+    covariance_method: Literal["cne6_lite", "ledoit_wolf"] = "cne6_lite"
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioRiskScenarioRecomputeView:
+    """On-demand covariance 95% VaR & 3-tier macro stress comparison output."""
+
+    account_id: str
+    as_of_date: date
+    status: Literal["computed", "insufficient_history"]
+    covariance_method_requested: Literal["cne6_lite", "ledoit_wolf"]
+    covariance_method_used: Literal["cne6_lite", "ledoit_wolf", "insufficient_history"]
+    window_days: int
+    sample_days: int
+    total_equity: float
+    baseline_weights: dict[str, float]
+    scenario_weights: dict[str, float]
+    baseline: ScenarioCovarianceRiskSummary | None
+    scenario: ScenarioCovarianceRiskSummary | None
+    delta_var_95_daily_pct: float | None
+    delta_annualized_volatility_pct: float | None
+    scenario_liquidity: PortfolioLiquiditySummary | None
+    min_covariance_eigenvalue: float | None
+    shrinkage: float | None
+    note: str | None = None
 
 
 class PortfolioRiskOverviewQueryService:
@@ -286,6 +366,11 @@ class PortfolioRiskOverviewQueryService:
             window_days=_SIMULATED_WINDOW_DAYS,
         )
 
+        corr_matrix, liquidity_summary = self._build_overview_corr_and_liquidity(
+            risk_positions=risk_positions,
+            as_of_date=as_of_date,
+        )
+
         account_state: RiskAccountState
         if not weights_by_iid:
             account_state = "empty_positions"
@@ -338,7 +423,560 @@ class PortfolioRiskOverviewQueryService:
                 for b in cap_bars
             ),
             factor_health=factor_health,
+            correlation_matrix_120d=corr_matrix,
+            liquidity_days_to_liquidate=liquidity_summary,
+            scenario_var_status="uncomputed",
         )
+
+    def recompute_scenario_risk(
+        self,
+        request: PortfolioRiskScenarioRecomputeInput,
+    ) -> PortfolioRiskScenarioRecomputeView:
+        """On-demand parametric covariance 95% VaR & 3-tier macro stress recompute."""
+        resolved_id = request.account_id
+        if resolved_id is None:
+            accounts = self._journal.list_accounts()
+            resolved_id = accounts[0].account_id if accounts else ""
+        if not resolved_id:
+            raise AppQueryError(
+                "no account available for scenario recompute", code="ACCOUNT_NOT_FOUND"
+            )
+        account = self._journal.get_account(resolved_id)
+        if account is None:
+            raise AppQueryError(
+                f"account not found: {resolved_id}",
+                code="ACCOUNT_NOT_FOUND",
+            )
+
+        events = tuple(self._journal.list_events(resolved_id))
+        val_prices = load_close_prices_on(self._lake_query, request.as_of_date)
+        snap = self._rebuilder.rebuild(
+            account=account,
+            events=events,
+            as_of=request.as_of_date.isoformat(),
+            valuation_prices=val_prices,
+        )
+        total_equity = float(snap.total_value)
+        baseline_w: dict[int, float] = {}
+        if total_equity > _EPS:
+            for p in snap.positions:
+                w = float(p.market_value) / total_equity
+                if w > _EPS:
+                    baseline_w[int(p.instrument_id)] = w
+
+        scenario_w = self._resolve_scenario_weights(
+            baseline_w=baseline_w,
+            total_equity=total_equity,
+            request=request,
+        )
+        ordered_iids = sorted(set(baseline_w) | set(scenario_w))
+        baseline_str_w = {str(k): round(v, 6) for k, v in sorted(baseline_w.items())}
+        scenario_str_w = {str(k): round(v, 6) for k, v in sorted(scenario_w.items())}
+
+        scenario_liq = self._compute_scenario_liquidity(
+            scenario_w=scenario_w,
+            total_equity=total_equity,
+            as_of_date=request.as_of_date,
+        )
+
+        if not ordered_iids:
+            empty_cov = np.zeros((0, 0), dtype=np.float64)
+            zero_risk = compute_scenario_covariance_risk(
+                weights=(), covariance=empty_cov, total_equity=total_equity
+            )
+            return PortfolioRiskScenarioRecomputeView(
+                account_id=resolved_id,
+                as_of_date=request.as_of_date,
+                status="computed",
+                covariance_method_requested=request.covariance_method,
+                covariance_method_used=request.covariance_method,
+                window_days=request.window_days,
+                sample_days=0,
+                total_equity=round(total_equity, 2),
+                baseline_weights=baseline_str_w,
+                scenario_weights=scenario_str_w,
+                baseline=zero_risk,
+                scenario=zero_risk,
+                delta_var_95_daily_pct=0.0,
+                delta_annualized_volatility_pct=0.0,
+                scenario_liquidity=scenario_liq,
+                min_covariance_eigenvalue=None,
+                shrinkage=None,
+                note="100% cash baseline and scenario",
+            )
+
+        cov_mat, method_used, sample_days, shrinkage, min_eig, betas, note = (
+            self._estimate_scenario_covariance_and_betas(
+                instrument_ids=ordered_iids,
+                as_of_date=request.as_of_date,
+                window_days=request.window_days,
+                method=request.covariance_method,
+            )
+        )
+        if cov_mat is None:
+            return PortfolioRiskScenarioRecomputeView(
+                account_id=resolved_id,
+                as_of_date=request.as_of_date,
+                status="insufficient_history",
+                covariance_method_requested=request.covariance_method,
+                covariance_method_used="insufficient_history",
+                window_days=request.window_days,
+                sample_days=sample_days,
+                total_equity=round(total_equity, 2),
+                baseline_weights=baseline_str_w,
+                scenario_weights=scenario_str_w,
+                baseline=None,
+                scenario=None,
+                delta_var_95_daily_pct=None,
+                delta_annualized_volatility_pct=None,
+                scenario_liquidity=scenario_liq,
+                min_covariance_eigenvalue=None,
+                shrinkage=None,
+                note=note or "insufficient aligned historical return observations",
+            )
+
+        base_vec = [baseline_w.get(iid, 0.0) for iid in ordered_iids]
+        scen_vec = [scenario_w.get(iid, 0.0) for iid in ordered_iids]
+        base_risk = compute_scenario_covariance_risk(
+            weights=base_vec,
+            covariance=cov_mat,
+            total_equity=total_equity,
+            asset_betas=betas,
+        )
+        scen_risk = compute_scenario_covariance_risk(
+            weights=scen_vec,
+            covariance=cov_mat,
+            total_equity=total_equity,
+            asset_betas=betas,
+        )
+        return PortfolioRiskScenarioRecomputeView(
+            account_id=resolved_id,
+            as_of_date=request.as_of_date,
+            status="computed",
+            covariance_method_requested=request.covariance_method,
+            covariance_method_used=method_used,
+            window_days=request.window_days,
+            sample_days=sample_days,
+            total_equity=round(total_equity, 2),
+            baseline_weights=baseline_str_w,
+            scenario_weights=scenario_str_w,
+            baseline=base_risk,
+            scenario=scen_risk,
+            delta_var_95_daily_pct=round(
+                scen_risk.var_95_daily_pct - base_risk.var_95_daily_pct, 4
+            ),
+            delta_annualized_volatility_pct=round(
+                scen_risk.annualized_volatility_pct
+                - base_risk.annualized_volatility_pct,
+                2,
+            ),
+            scenario_liquidity=scenario_liq,
+            min_covariance_eigenvalue=min_eig,
+            shrinkage=round(shrinkage, 6) if shrinkage is not None else None,
+            note=note,
+        )
+
+    def _build_overview_corr_and_liquidity(
+        self,
+        *,
+        risk_positions: Sequence[PositionRiskInput],
+        as_of_date: date,
+    ) -> tuple[HoldingsCorrelationMatrix | None, PortfolioLiquiditySummary | None]:
+        if not risk_positions:
+            return None, None
+        inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
+        ordered_pos = sorted(
+            risk_positions, key=lambda p: (-p.market_value, p.instrument_id)
+        )
+        instruments_spec = tuple(
+            (
+                p.instrument_id,
+                (
+                    inst_meta[p.instrument_id].ts_code
+                    if p.instrument_id in inst_meta
+                    else f"{p.instrument_id:06d}"
+                ),
+                (
+                    inst_meta[p.instrument_id].name
+                    if p.instrument_id in inst_meta
+                    else f"Instrument-{p.instrument_id}"
+                ),
+            )
+            for p in ordered_pos
+        )
+        corr_series = load_adjusted_close_series(
+            self._lake_query,
+            instrument_ids=[p.instrument_id for p in ordered_pos],
+            start_date=shift_date_clamped(as_of_date, -190),
+            end_date=as_of_date,
+        )
+        corr_matrix = compute_holdings_correlation_matrix(
+            instruments=instruments_spec,
+            adjusted_closes_by_instrument=corr_series,
+            window_days=_SIMULATED_WINDOW_DAYS,
+            top_pairs_limit=3,
+        )
+        adv_map = load_adv_20_cny_map(
+            self._lake_query,
+            as_of_date,
+            instrument_ids=[p.instrument_id for p in ordered_pos],
+        )
+        liq_inputs = tuple(
+            PositionLiquidityInput(
+                instrument_id=p.instrument_id,
+                symbol=sym,
+                name=nm,
+                industry=p.industry,
+                position_value=p.market_value,
+                adv_20_cny=adv_map.get(p.instrument_id),
+            )
+            for p, (_iid, sym, nm) in zip(ordered_pos, instruments_spec, strict=True)
+        )
+        liquidity_summary = compute_liquidity_days_to_liquidate(
+            liq_inputs, participation_rate=0.10, adv_window_days=20
+        )
+        return corr_matrix, liquidity_summary
+
+    @staticmethod
+    def _resolve_target_weights(
+        target_weights: Mapping[int, float],
+    ) -> dict[int, float]:
+        resolved: dict[int, float] = {}
+        for raw_iid, raw_w in target_weights.items():
+            iid = int(raw_iid)
+            w = float(raw_w)
+            if iid <= 0 or not math.isfinite(w) or w < -_EPS:
+                raise AppQueryError(
+                    f"invalid target weight for instrument {iid}",
+                    code="PORTFOLIO_SCENARIO_INVALID",
+                )
+            if w > _EPS:
+                resolved[iid] = w
+        if sum(resolved.values()) > 1.0 + _WEIGHT_TOL:
+            raise AppQueryError(
+                "scenario target_weights sum exceeds 1.0",
+                code="PORTFOLIO_SCENARIO_INVALID",
+            )
+        return resolved
+
+    @staticmethod
+    def _resolve_trade_magnitude(
+        trade: ScenarioTradeDraftInput,
+        *,
+        total_equity: float,
+    ) -> float:
+        if trade.instrument_id <= 0:
+            raise AppQueryError(
+                "trade instrument_id must be positive",
+                code="PORTFOLIO_SCENARIO_INVALID",
+            )
+        if trade.weight_delta is not None:
+            mag = float(trade.weight_delta)
+        elif trade.amount_cny is not None:
+            if total_equity <= _EPS:
+                raise AppQueryError(
+                    "cannot convert amount_cny draft when account equity is zero",
+                    code="PORTFOLIO_SCENARIO_INVALID",
+                )
+            mag = float(trade.amount_cny) / total_equity
+        else:
+            raise AppQueryError(
+                "scenario trade requires either weight_delta or amount_cny",
+                code="PORTFOLIO_SCENARIO_INVALID",
+            )
+        if not math.isfinite(mag) or mag < 0.0:
+            raise AppQueryError(
+                "scenario trade size must be finite and non-negative",
+                code="PORTFOLIO_SCENARIO_INVALID",
+            )
+        return mag
+
+    @staticmethod
+    def _resolve_scenario_weights(
+        *,
+        baseline_w: Mapping[int, float],
+        total_equity: float,
+        request: PortfolioRiskScenarioRecomputeInput,
+    ) -> dict[int, float]:
+        if request.target_weights is not None:
+            return PortfolioRiskOverviewQueryService._resolve_target_weights(
+                request.target_weights
+            )
+
+        updated = dict(baseline_w)
+        for trade in request.trades:
+            mag = PortfolioRiskOverviewQueryService._resolve_trade_magnitude(
+                trade, total_equity=total_equity
+            )
+            signed = mag if trade.side == "buy" else -mag
+            next_w = updated.get(trade.instrument_id, 0.0) + signed
+            if next_w < -_WEIGHT_TOL:
+                msg = (
+                    "scenario sell exceeds holding weight for instrument "
+                    f"{trade.instrument_id}"
+                )
+                raise AppQueryError(msg, code="PORTFOLIO_SCENARIO_INVALID")
+            if next_w <= _EPS:
+                updated.pop(trade.instrument_id, None)
+            else:
+                updated[trade.instrument_id] = next_w
+
+        if sum(updated.values()) > 1.0 + _WEIGHT_TOL:
+            raise AppQueryError(
+                "scenario proposed gross weight exceeds 1.0 (cash exhausted)",
+                code="PORTFOLIO_SCENARIO_INVALID",
+            )
+        return updated
+
+    def _compute_scenario_liquidity(
+        self,
+        *,
+        scenario_w: Mapping[int, float],
+        total_equity: float,
+        as_of_date: date,
+    ) -> PortfolioLiquiditySummary | None:
+        if not scenario_w or total_equity <= _EPS:
+            return None
+        iids = sorted(scenario_w)
+        inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
+        ind_map = load_industry_map(self._lake_query, as_of_date)
+        adv_map = load_adv_20_cny_map(self._lake_query, as_of_date, instrument_ids=iids)
+        liq_inputs = tuple(
+            PositionLiquidityInput(
+                instrument_id=iid,
+                symbol=(inst_meta[iid].ts_code if iid in inst_meta else f"{iid:06d}"),
+                name=(inst_meta[iid].name if iid in inst_meta else f"Instrument-{iid}"),
+                industry=ind_map.get(iid, "Unclassified"),
+                position_value=scenario_w[iid] * total_equity,
+                adv_20_cny=adv_map.get(iid),
+            )
+            for iid in iids
+        )
+        return compute_liquidity_days_to_liquidate(
+            liq_inputs, participation_rate=0.10, adv_window_days=20
+        )
+
+    def _try_cne6_lite_covariance(
+        self,
+        *,
+        instrument_ids: Sequence[int],
+        as_of_date: date,
+        window_days: int,
+        cal_pad: int,
+    ) -> tuple[np.ndarray, int, float | None, float] | None:
+        panel, bench_df = load_cne6_lite_market_panel(
+            self._lake_query,
+            start_date=shift_date_clamped(as_of_date, -max(cal_pad, 380)),
+            end_date=as_of_date,
+        )
+        if panel.is_empty():
+            return None
+        covered = set(panel["instrument_id"].unique().to_list())
+        if not (
+            set(instrument_ids).issubset(covered) and len(covered) >= _MIN_CNE6_UNIVERSE
+        ):
+            return None
+        model = estimate_cne6_lite_model(
+            panel,
+            benchmark_returns=bench_df if not bench_df.is_empty() else None,
+            config=CNE6LiteConfig(
+                min_beta_obs=_MIN_COV_OBSERVATIONS,
+                min_momentum_obs=_MIN_COV_OBSERVATIONS,
+                min_cross_section=_MIN_CNE6_UNIVERSE,
+                covariance_lookback=window_days,
+                min_covariance_obs=_MIN_COV_OBSERVATIONS,
+            ),
+            mask_col=None,
+            as_of_date=as_of_date,
+        )
+        proj_cov = project_asset_covariance_cne6_lite(
+            model, instrument_ids, as_of_date=as_of_date
+        )
+        if proj_cov is None or model.n_dates < _MIN_COV_OBSERVATIONS:
+            return None
+        min_eig = float(np.min(np.linalg.eigvalsh(proj_cov)))
+        return proj_cov, model.n_dates, model.shrinkage, min_eig
+
+    @staticmethod
+    def _build_asset_return_rows(
+        instrument_ids: Sequence[int],
+        adj_series: Mapping[int, Sequence[tuple[date, float]]],
+    ) -> list[dict[str, object]]:
+        long_rows: list[dict[str, object]] = []
+        for iid in instrument_ids:
+            ordered = sorted(adj_series.get(iid, ()), key=lambda p: p[0])
+            prev_px: float | None = None
+            for td, px in ordered:
+                if not math.isfinite(px) or px <= 0.0:
+                    prev_px = None
+                    continue
+                if prev_px is not None and prev_px > 0.0:
+                    ret = (px / prev_px) - 1.0
+                    if math.isfinite(ret):
+                        obs_dt = datetime(td.year, td.month, td.day, 15, 0, tzinfo=UTC)
+                        long_rows.append(
+                            {
+                                "instrument_id": int(iid),
+                                "observation_time": obs_dt,
+                                "knowledge_time": obs_dt,
+                                "publication_time": obs_dt,
+                                "source_snapshot_id": "lake_v2_pit",
+                                "return": ret,
+                            }
+                        )
+                prev_px = px
+        return long_rows
+
+    def _estimate_scenario_covariance_and_betas(
+        self,
+        *,
+        instrument_ids: Sequence[int],
+        as_of_date: date,
+        window_days: int,
+        method: Literal["cne6_lite", "ledoit_wolf"],
+    ) -> tuple[
+        np.ndarray | None,
+        Literal["cne6_lite", "ledoit_wolf", "insufficient_history"],
+        int,
+        float | None,
+        float | None,
+        tuple[float, ...],
+        str | None,
+    ]:
+        note: str | None = None
+        cal_pad = max(window_days * 2, 200)
+        adj_series = load_adjusted_close_series(
+            self._lake_query,
+            instrument_ids=instrument_ids,
+            start_date=shift_date_clamped(as_of_date, -cal_pad),
+            end_date=as_of_date,
+        )
+        betas = self._estimate_asset_betas(
+            instrument_ids=instrument_ids,
+            adj_series=adj_series,
+            as_of_date=as_of_date,
+            lookback_cal_days=cal_pad,
+        )
+
+        if method == "cne6_lite":
+            cne6_res = self._try_cne6_lite_covariance(
+                instrument_ids=instrument_ids,
+                as_of_date=as_of_date,
+                window_days=window_days,
+                cal_pad=cal_pad,
+            )
+            if cne6_res is not None:
+                proj_cov, n_dates, shrinkage, min_eig = cne6_res
+                return proj_cov, "cne6_lite", n_dates, shrinkage, min_eig, betas, None
+            note = "cne6_lite_universe_incomplete_fallback_to_ledoit_wolf"
+
+        long_rows = self._build_asset_return_rows(instrument_ids, adj_series)
+        if not long_rows:
+            return None, "insufficient_history", 0, None, None, betas, note
+
+        decision_dt = datetime(
+            as_of_date.year, as_of_date.month, as_of_date.day, 0, 0, tzinfo=UTC
+        ) + timedelta(days=1)
+        evidence = RiskEstimationEvidence(
+            decision_time=decision_dt,
+            knowledge_cutoff=decision_dt,
+            publication_cutoff=decision_dt,
+            source_snapshot_ids=("lake_v2_pit",),
+        )
+        estimator = ShrinkageCovarianceEstimator()
+        try:
+            est = estimator.estimate(
+                ReturnMatrixRequest(
+                    frame=pl.DataFrame(long_rows),
+                    instrument_ids=tuple(InstrumentId(i) for i in instrument_ids),
+                    evidence=evidence,
+                    lookback_sessions=window_days,
+                    min_observations=_MIN_COV_OBSERVATIONS,
+                )
+            )
+        except RiskEstimationError as exc:
+            return None, "insufficient_history", 0, None, None, betas, str(exc)
+
+        min_eig = float(np.min(np.linalg.eigvalsh(est.covariance)))
+        return (
+            est.covariance,
+            "ledoit_wolf",
+            est.observation_count,
+            est.shrinkage,
+            min_eig,
+            betas,
+            note,
+        )
+
+    def _load_csi300_returns(
+        self,
+        *,
+        as_of_date: date,
+        lookback_cal_days: int,
+    ) -> dict[date, float]:
+        clock = QueryClock.post_close(as_of_date)
+        idx_df = self._lake_query.query(
+            "index_daily",
+            clock=clock,
+            start_date=shift_date_clamped(as_of_date, -lookback_cal_days),
+            end_date=as_of_date,
+        )
+        mkt_rets: dict[date, float] = {}
+        if idx_df.is_empty() or "index_code" not in idx_df.columns:
+            return mkt_rets
+        csi = idx_df.filter(pl.col("index_code") == "000300.SH").sort("trade_date")
+        prev_c: float | None = None
+        for row in csi.select("trade_date", "close").iter_rows(named=True):
+            td = row["trade_date"]
+            c_raw = row["close"]
+            if not isinstance(td, date) or c_raw is None:
+                prev_c = None
+                continue
+            c_val = float(c_raw)
+            if not math.isfinite(c_val) or c_val <= 0.0:
+                prev_c = None
+                continue
+            if prev_c is not None and prev_c > 0.0:
+                mkt_rets[td] = (c_val / prev_c) - 1.0
+            prev_c = c_val
+        return mkt_rets
+
+    def _estimate_asset_betas(
+        self,
+        *,
+        instrument_ids: Sequence[int],
+        adj_series: Mapping[int, Sequence[tuple[date, float]]],
+        as_of_date: date,
+        lookback_cal_days: int,
+    ) -> tuple[float, ...]:
+        mkt_rets = self._load_csi300_returns(
+            as_of_date=as_of_date, lookback_cal_days=lookback_cal_days
+        )
+        out_betas: list[float] = []
+        for iid in instrument_ids:
+            ordered = sorted(adj_series.get(iid, ()), key=lambda p: p[0])
+            xs: list[float] = []
+            ys: list[float] = []
+            prev_px: float | None = None
+            for td, px in ordered:
+                if not math.isfinite(px) or px <= 0.0:
+                    prev_px = None
+                    continue
+                if prev_px is not None and prev_px > 0.0 and td in mkt_rets:
+                    xs.append(mkt_rets[td])
+                    ys.append((px / prev_px) - 1.0)
+                prev_px = px
+            beta = 1.0
+            if len(xs) >= _MIN_BETA_OBSERVATIONS:
+                x_arr = np.asarray(xs, dtype=np.float64)
+                y_arr = np.asarray(ys, dtype=np.float64)
+                x_c = x_arr - float(np.mean(x_arr))
+                y_c = y_arr - float(np.mean(y_arr))
+                var_x = float(np.dot(x_c, x_c))
+                if var_x > _BETA_VAR_TOL:
+                    beta = max(0.2, min(2.5, float(np.dot(x_c, y_c) / var_x)))
+            out_betas.append(beta)
+        return tuple(out_betas)
 
     def _compute_realized_account_drawdown(
         self,

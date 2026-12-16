@@ -39,6 +39,7 @@ def to_preprocess_config(req: FactorPreprocessConfigRequest) -> PreprocessConfig
         mad_multiplier=req.mad_multiplier,
         fill_industry_median=req.fill_industry_median,
         neutralize_industry_size=req.neutralize_industry_size,
+        neutralization_mode=req.neutralization_mode,
         standardize=req.standardize,
     )
 
