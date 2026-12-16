@@ -25,7 +25,9 @@ from ditto_apps.api.routes import (
     account_ledger,
     account_review_routes,
     backtest,
+    backtest_divergence,
     backtest_dual_speed_routes,
+    blind_replay,
     capital,
     commodity,
     datasets,
@@ -37,6 +39,8 @@ from ditto_apps.api.routes import (
     macro,
     market,
     market_intraday,
+    market_workspace,
+    markets_calendar,
     markets_v2,
     metadata,
     paper,
@@ -45,6 +49,7 @@ from ditto_apps.api.routes import (
     research_catalog_routes,
     research_factor_evaluation_routes,
     research_judgment_routes,
+    research_workspace,
     review_cockpit_routes,
     risk_v2_routes,
     screener_v2_routes,
@@ -157,6 +162,12 @@ _V1_ROUTERS = (
     today.router,
     today_intraday.router,
     universe.router,
+    # Stage N3B + N3C routers
+    backtest_divergence.router,
+    blind_replay.router,
+    market_workspace.router,
+    markets_calendar.router,
+    research_workspace.router,
 )
 
 

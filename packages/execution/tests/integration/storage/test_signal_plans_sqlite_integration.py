@@ -80,15 +80,15 @@ def test_trading_sqlite_v1_to_v2_upgrade_preserves_existing_rows(
         )
         conn.commit()
 
-    # 2. Upgrade to v2 via initialize_execution_storage.
+    # 2. Upgrade to latest version via initialize_execution_storage.
     pool = SQLitePool(str(db_path))
     try:
         initialize_execution_storage(pool)
-        assert pool.user_version() == 2
+        assert pool.user_version() == 3
 
         # Re-running migration is idempotent.
         initialize_execution_storage(pool)
-        assert pool.user_version() == 2
+        assert pool.user_version() == 3
 
         conn = pool.get_connection()
         tables = {
@@ -291,7 +291,7 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
 
     restored_pool = SQLitePool(str(sandbox_root / "trading" / "trading.sqlite"))
     try:
-        assert restored_pool.user_version() == 2
+        assert restored_pool.user_version() == 3
         restored_store = SqliteSignalExecutionPlanStore(SQLiteClient(restored_pool))
         assert restored_store.get_plan("plan-will-700") == plan
         assert restored_store.get_draft_batch("batch-20261215-01") == batch

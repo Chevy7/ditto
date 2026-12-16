@@ -40,6 +40,7 @@ __all__ = [
     "ScreenerRunSnapshotResponse",
     "ScreenerSpecBody",
     "ScreenerSpecResponse",
+    "ScreenerTemporalContextResponse",
     "ScreenerToStrategyDraftBody",
     "ScreenerWatchedListResponse",
     "SpecFieldDiffResponse",
@@ -534,6 +535,16 @@ class RunScreenerV2Body(BaseModel):
     save_run: bool = True
 
 
+class ScreenerTemporalContextResponse(BaseModel):
+    """Explicit dual-temporal triad for screener runs and daily changes."""
+
+    model_config = _RESPONSE_CONFIG
+
+    observation_date: date
+    basis_close_date: date
+    earliest_executable_date: date
+
+
 class ScreenerCandidateResponse(BaseModel):
     """One ranked candidate returned by Screener v2."""
 
@@ -550,6 +561,10 @@ class ScreenerCandidateResponse(BaseModel):
     is_tradable: bool
     close: float | None
     sparkline_10d: tuple[float, ...]
+    prev_rank: int | None = None
+    stay_days: int = 1
+    entry_rank_threshold: int | None = None
+    exit_rank_threshold: int | None = None
 
 
 class ScreenerRunSnapshotResponse(BaseModel):
@@ -565,6 +580,9 @@ class ScreenerRunSnapshotResponse(BaseModel):
     as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"]
     candidates: tuple[ScreenerCandidateResponse, ...]
     created_at: datetime
+    entry_rank_threshold: int | None = None
+    exit_rank_threshold: int | None = None
+    temporal_context: ScreenerTemporalContextResponse | None = None
 
 
 class ScreenerChangeSourceResponse(BaseModel):
@@ -582,6 +600,10 @@ class ScreenerChangeSourceResponse(BaseModel):
     hit_value: float | None
     threshold: float | None
     metric_label: str
+    prev_rank: int | None = None
+    stay_days: int | None = None
+    entry_rank_threshold: int | None = None
+    exit_rank_threshold: int | None = None
 
 
 class ScreenerChangeItemResponse(BaseModel):
@@ -612,6 +634,7 @@ class ScreenerChangeListResponse(BaseModel):
     items: tuple[ScreenerChangeItemResponse, ...]
     comparable_screener_count: int
     watched_screener_count: int
+    temporal_context: ScreenerTemporalContextResponse | None = None
 
 
 class ScreenerToStrategyDraftBody(BaseModel):

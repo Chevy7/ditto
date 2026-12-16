@@ -1,0 +1,822 @@
+"""Integration & PIT tests for N3B/N3C Calendar, Workspace, Research & Blind Replay."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import polars as pl
+import pytest
+from ditto_application.commands.account_ledger import (
+    CreateAccountCommand,
+    CreateAccountHandler,
+    ManualAccountCommandHandler,
+    ManualEventInput,
+    RecordManualEventCommand,
+)
+from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
+from ditto_application.factor_engine.pipeline import FactorLabService
+from ditto_application.processes.markets.calendar_workspace import (
+    CreateCalendarCustomEventCommand,
+    MarketsCalendarService,
+)
+from ditto_application.processes.markets.market_workspace import (
+    CreateObservationCommand,
+    LegacyWatchlistItemInput,
+    MarketWorkspaceService,
+    UpsertWatchlistItemCommand,
+)
+from ditto_application.processes.research.workspace import (
+    ConcentrationAblationRequest,
+    CreateBlindReplaySessionCommand,
+    CreateFalsifiedHypothesisCommand,
+    CreatePrivateNoteCommand,
+    CreateSavedComparisonEvidenceCommand,
+    CreateStudyDraftCommand,
+    LockBlindReplayCommand,
+    ResearchWorkspaceService,
+    StepBlindReplayCommand,
+    UpdateStudyDraftCommand,
+)
+from ditto_application.queries.research import AnalysisResearchMathAdapter
+from ditto_application.research_workspace_contracts import (
+    AppBlindReplayBar,
+    AppMonthlyReturnPoint,
+)
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_execution.contracts import (
+    ConfirmedPendingLegRecord,
+    SignalExecutionPlanRecord,
+    SignalPlanFillLegRecord,
+)
+from ditto_execution.di.storage import initialize_execution_storage
+from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
+from ditto_execution.storage.sqlite.research_workspace import (
+    SqliteResearchWorkspaceStore,
+)
+from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
+from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_portfolio.account_ledger import AccountEventType
+from ditto_strategy.spec_v3.models import (
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    UniverseMaskBlock,
+)
+from ditto_strategy.spec_v3.screener import (
+    ScreenerCandidate,
+    ScreenerRunSnapshot,
+    ScreenerSpec,
+    ScreenerTemporalContext,
+)
+from ditto_strategy.spec_v3.store import (
+    SQLiteEodSignalV3Store,
+    SQLiteScreenerV2Store,
+)
+
+_NOW = datetime(2026, 12, 16, 7, 0, tzinfo=UTC)  # 15:00 CST
+
+
+def _seed_workspace(tmp_path: Path):
+    trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
+    initialize_execution_storage(trading_pool)
+    trading_client = SQLiteClient(trading_pool)
+    journal = SqliteAccountEventJournal(trading_client, ensure_schema=False)
+    plan_store = SqliteSignalExecutionPlanStore(trading_client, ensure_schema=False)
+    market_store = SqliteMarketWorkspaceStore(trading_client, ensure_schema=False)
+    research_store = SqliteResearchWorkspaceStore(trading_client, ensure_schema=False)
+
+    meta_pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    screener_store = SQLiteScreenerV2Store(meta_pool)
+    screener_store.init_schema()
+    signal_store = SQLiteEodSignalV3Store(meta_pool)
+    signal_store.init_schema()
+
+    control_store = StateControlStore(tmp_path / "state")
+    control_store.upsert_trading_calendar(
+        "SSE",
+        [
+            (date(2026, 12, 11), True),
+            (date(2026, 12, 14), True),
+            (date(2026, 12, 15), True),
+            (date(2026, 12, 16), True),
+            (date(2026, 12, 17), True),
+            (date(2026, 12, 18), True),
+            (date(2026, 12, 21), True),
+        ],
+    )
+    control_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=603501,
+                ts_code="603501.SH",
+                ticker="603501",
+                name="韦尔股份",
+                asset_class="stock",
+                exchange="SSE",
+                board="MAIN",
+                list_date=date(2017, 5, 4),
+            ),
+            InstrumentMasterRow(
+                instrument_id=688981,
+                ts_code="688981.SH",
+                ticker="688981",
+                name="中芯国际",
+                asset_class="stock",
+                exchange="SSE",
+                board="STAR",
+                list_date=date(2020, 7, 16),
+            ),
+        ]
+    )
+
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=control_store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    lake_query = LakeQueryService(
+        control_store=control_store,
+        cache=LakeHotCache(reader=reader, control_store=control_store),
+    )
+
+    # Seed PIT-visible & future-sentinel corporate events in Lake v2.
+    writer.write_partition(
+        "ref_dividend",
+        pl.DataFrame(
+            {
+                "instrument_id": [603501, 688981, 688981],
+                "ts_code": ["603501.SH", "688981.SH", "688981.SH"],
+                "ann_date": [
+                    date(2026, 12, 14),
+                    date(2026, 12, 14),
+                    date(2026, 12, 18),
+                ],
+                "ex_date": [date(2026, 12, 18), date(2026, 12, 21), date(2026, 12, 22)],
+                "record_date": [
+                    date(2026, 12, 17),
+                    date(2026, 12, 18),
+                    date(2026, 12, 21),
+                ],
+                "pay_date": [
+                    date(2026, 12, 18),
+                    date(2026, 12, 21),
+                    date(2026, 12, 22),
+                ],
+                "cash_div_tax": [
+                    0.50,
+                    1.25,
+                    99.99,
+                ],  # 3rd row is future sentinel (ann=12-18)!
+                "stk_div": [0.0, 0.0, 0.0],
+                "div_proc": ["实施", "实施", "实施"],
+            }
+        ),
+        partition_key="all",
+        source="tushare",
+    )
+    writer.write_partition(
+        "smart_share_float",
+        pl.DataFrame(
+            {
+                "instrument_id": [688981],
+                "ts_code": ["688981.SH"],
+                "ann_date": [date(2026, 12, 14)],
+                "float_date": [date(2026, 12, 21)],
+                "float_share": [10_000_000.0],
+                "float_ratio": [0.045],
+                "holder_name": ["Strategic Fund"],
+                "share_type": ["首发原股东限售股份"],
+            }
+        ),
+        partition_key="all",
+        source="tushare",
+    )
+
+    # Seed Manual account: buy 700 shares of 603501 and 1000 shares of 688981.
+    CreateAccountHandler(journal=journal).handle(
+        CreateAccountCommand.manual(
+            account_id="manual-1",
+            name="Primary Manual",
+            opened_at=datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
+        )
+    )
+    manual_handler = ManualAccountCommandHandler(journal=journal, clock=lambda: _NOW)
+    manual_handler.record(
+        RecordManualEventCommand(
+            account_id="manual-1",
+            event=ManualEventInput(
+                event_type=AccountEventType.OPENING_CASH,
+                trade_date="2026-12-10",
+                settlement_date="2026-12-10",
+                idempotency_key="open-1",
+                actor="tester",
+                gross_amount=Decimal("500000.00"),
+            ),
+        )
+    )
+    manual_handler.record(
+        RecordManualEventCommand(
+            account_id="manual-1",
+            event=ManualEventInput(
+                event_type=AccountEventType.BUY,
+                trade_date="2026-12-11",
+                settlement_date="2026-12-11",
+                idempotency_key="buy-will",
+                actor="tester",
+                instrument_id=InstrumentId(603501),
+                quantity=Decimal("700"),
+                price=Decimal("100.00"),
+                executed_at="10:00:00",
+            ),
+        )
+    )
+    manual_handler.record(
+        RecordManualEventCommand(
+            account_id="manual-1",
+            event=ManualEventInput(
+                event_type=AccountEventType.BUY,
+                trade_date="2026-12-11",
+                settlement_date="2026-12-11",
+                idempotency_key="buy-smic",
+                actor="tester",
+                instrument_id=InstrumentId(688981),
+                quantity=Decimal("1000"),
+                price=Decimal("95.00"),
+                executed_at="10:05:00",
+            ),
+        )
+    )
+
+    return {
+        "trading_pool": trading_pool,
+        "meta_pool": meta_pool,
+        "journal": journal,
+        "manual_handler": manual_handler,
+        "plan_store": plan_store,
+        "market_store": market_store,
+        "research_store": research_store,
+        "screener_store": screener_store,
+        "signal_store": signal_store,
+        "control_store": control_store,
+        "lake_query": lake_query,
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_calendar_3source_pit_dividend_payout_and_exited_holding_transition(
+    tmp_path: Path,
+) -> None:
+    """Calendar enforces PIT sentinel, dividend payout & exited holding transition."""
+    ctx = _seed_workspace(tmp_path)
+    try:
+        cal_svc = MarketsCalendarService(
+            lake_query=ctx["lake_query"],
+            control_store=ctx["control_store"],
+            account_journal=ctx["journal"],
+            plan_store=ctx["plan_store"],
+            market_store=ctx["market_store"],
+            clock_fn=lambda: _NOW,
+        )
+
+        # Add a personal custom event linked to 688981.
+        cal_svc.create_custom_event(
+            CreateCalendarCustomEventCommand(
+                event_date="2026-12-19",
+                title="中芯调研复核",
+                category="research_memo",
+                instrument_id=688981,
+                notes="跟踪产能利用率",
+            )
+        )
+
+        # Create active partial-exit plan for 603501 (300/700 booked).
+        ctx["plan_store"].save_plan(
+            SignalExecutionPlanRecord(
+                plan_id="plan-exit-will",
+                account_id="manual-1",
+                signal_date="2026-12-14",
+                basis_close_date="2026-12-14",
+                earliest_executable_date="2026-12-15",
+                instrument_id=603501,
+                side="sell",
+                planned_shares=700,
+                plan_price=Decimal("106.90"),
+                stop_price=None,
+                target_price=None,
+                risk_1r=None,
+                plan_version=1,
+                status="partially_booked",
+                confirmed_pending=None,
+                legs=(
+                    SignalPlanFillLegRecord(
+                        leg_id="leg-1",
+                        plan_id="plan-exit-will",
+                        leg_seq=1,
+                        manual_entry_id="evt-1",
+                        shares=300,
+                        price=Decimal("106.90"),
+                        executed_at="10:15:00",
+                        status="active",
+                        reversal_entry_id=None,
+                        created_at=_NOW,
+                    ),
+                ),
+                created_at=_NOW,
+                updated_at=_NOW,
+            )
+        )
+
+        # At POST_CLOSE(2026-12-15): future sentinel (ann=12-18) MUST be excluded!
+        view1 = cal_svc.get_calendar(
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 31),
+            clock=QueryClock.post_close(date(2026, 12, 15)),
+        )
+        sources = {ev.source for ev in view1.events}
+        assert sources == {"lake_corporate", "macro_calendar", "custom"}
+
+        # Future sentinel row (99.99 dividend announced 2026-12-18) MUST NOT leak!
+        div_events = [ev for ev in view1.events if ev.category == "dividend"]
+        assert len(div_events) == 2
+        assert all(ev.cash_div_per_share != pytest.approx(99.99) for ev in div_events)
+
+        smic_div = next(ev for ev in div_events if ev.instrument_id == 688981)
+        assert smic_div.holding_alert_status == "holding"
+        assert smic_div.holding_alert_active is True
+        assert smic_div.current_shares == 1000
+        assert smic_div.estimated_dividend_payout == pytest.approx(
+            1250.0
+        )  # 1000 * 1.25
+
+        will_div = next(ev for ev in div_events if ev.instrument_id == 603501)
+        assert will_div.holding_alert_status == "exiting"
+        assert will_div.plan_progress is not None
+        assert will_div.plan_progress.booked_shares == 300
+        assert will_div.plan_progress.remaining_shares == 400
+        assert will_div.estimated_dividend_payout == pytest.approx(350.0)  # 700 * 0.50
+
+        # Sell all 700 shares of 603501 -> event remains, status -> "exited".
+        ctx["manual_handler"].record(
+            RecordManualEventCommand(
+                account_id="manual-1",
+                event=ManualEventInput(
+                    event_type=AccountEventType.SELL,
+                    trade_date="2026-12-16",
+                    settlement_date="2026-12-16",
+                    idempotency_key="sell-will-all",
+                    actor="tester",
+                    instrument_id=InstrumentId(603501),
+                    quantity=Decimal("700"),
+                    price=Decimal("107.00"),
+                    executed_at="10:30:00",
+                ),
+            )
+        )
+        view2 = cal_svc.get_calendar(
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 31),
+            clock=QueryClock.post_close(date(2026, 12, 16)),
+        )
+        will_div_after = next(
+            ev
+            for ev in view2.events
+            if ev.category == "dividend" and ev.instrument_id == 603501
+        )
+        assert will_div_after.holding_alert_status == "exited"
+        assert will_div_after.holding_alert_active is False
+        assert will_div_after.current_shares == 0
+        assert will_div_after.estimated_dividend_payout == pytest.approx(0.0)
+
+        # Monotonicity check: at POST_CLOSE(2026-12-18), the 12-18 dividend IS visible!
+        view3 = cal_svc.get_calendar(
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 31),
+            clock=QueryClock.post_close(date(2026, 12, 18)),
+        )
+        assert len([ev for ev in view3.events if ev.category == "dividend"]) == 3
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+def test_watchlist_import_legacy_observations_and_instrument_dual_context(
+    tmp_path: Path,
+) -> None:
+    """Idempotent import-legacy & dual-context return both candidate & today plan."""
+    ctx = _seed_workspace(tmp_path)
+    try:
+        ws = MarketWorkspaceService(
+            market_store=ctx["market_store"],
+            plan_store=ctx["plan_store"],
+            screener_store=ctx["screener_store"],
+            signal_store=ctx["signal_store"],
+            control_store=ctx["control_store"],
+            lake_query=ctx["lake_query"],
+            clock_fn=lambda: _NOW,
+        )
+
+        # Idempotent import-legacy with duplicate inside batch.
+        r1 = ws.import_legacy_watchlist(
+            (
+                LegacyWatchlistItemInput(
+                    instrument_id=603501,
+                    sort_order=0,
+                    planned_entry=102.0,
+                    planned_stop=96.0,
+                    planned_target=120.0,
+                    thesis="Original legacy thesis",
+                    invalidation_condition="Close < 96",
+                ),
+                LegacyWatchlistItemInput(
+                    instrument_id=603501,
+                    sort_order=5,
+                    thesis="Duplicate should skip",
+                ),
+            )
+        )
+        assert r1.imported_count == 1
+        assert r1.skipped_count == 1
+
+        # Update item in SQLite, then re-run import-legacy -> must NOT overwrite!
+        ws.upsert_watchlist_item(
+            UpsertWatchlistItemCommand(
+                instrument_id=603501,
+                sort_order=0,
+                planned_entry=103.5,
+                planned_stop=97.0,
+                planned_target=122.0,
+                thesis="Updated SQLite thesis",
+                invalidation_condition="Close < 97",
+            )
+        )
+        r2 = ws.import_legacy_watchlist(
+            (
+                LegacyWatchlistItemInput(
+                    instrument_id=603501,
+                    sort_order=0,
+                    thesis="Old browser cache",
+                ),
+            )
+        )
+        assert r2.imported_count == 0
+        assert r2.skipped_count == 1
+        assert r2.items[0].thesis == "Updated SQLite thesis"
+
+        # Seed observation + screener snapshot + today multi-fill plan for 603501.
+        ws.create_observation(
+            CreateObservationCommand(
+                instrument_id=603501,
+                basis_close_date="2026-12-15",
+                earliest_executable_date="2026-12-16",
+                source_view="screener",
+                thesis="Crossed K1 #8",
+                invalidation_condition="Drop > #30",
+            )
+        )
+        spec = ScreenerSpec(
+            screener_id="scr-1",
+            name="Momentum",
+            universe=UniverseMaskBlock(asset_class="stock"),
+            alpha=AlphaRankingBlock(
+                factors=(AlphaFactorTerm(name="mom", expression="close"),),
+                composite_expression="close",
+                top_k=10,
+            ),
+        )
+        ctx["screener_store"].save_run(
+            ScreenerRunSnapshot(
+                run_id="scr-run-1",
+                screener_id="scr-1",
+                screener_name="Momentum",
+                spec_hash=spec.spec_hash,
+                trade_date=date(2026, 12, 15),
+                as_of_phase="POST_CLOSE",
+                entry_rank_threshold=10,
+                exit_rank_threshold=30,
+                temporal_context=ScreenerTemporalContext(
+                    observation_date=date(2026, 12, 15),
+                    basis_close_date=date(2026, 12, 15),
+                    earliest_executable_date=date(2026, 12, 16),
+                ),
+                candidates=(
+                    ScreenerCandidate(
+                        instrument_id=603501,
+                        ts_code="603501.SH",
+                        name="韦尔股份",
+                        rank=8,
+                        prev_rank=15,
+                        stay_days=1,
+                        entry_rank_threshold=10,
+                        exit_rank_threshold=30,
+                        score=1.42,
+                    ),
+                ),
+                created_at=_NOW,
+            )
+        )
+        ctx["plan_store"].save_plan(
+            SignalExecutionPlanRecord(
+                plan_id="plan-dual-603501",
+                account_id="manual-1",
+                signal_date="2026-12-14",
+                basis_close_date="2026-12-14",
+                earliest_executable_date="2026-12-15",
+                instrument_id=603501,
+                side="sell",
+                planned_shares=700,
+                plan_price=Decimal("106.90"),
+                stop_price=Decimal("98.50"),
+                target_price=Decimal("125.00"),
+                risk_1r=Decimal("5880.00"),
+                plan_version=1,
+                status="partially_booked",
+                confirmed_pending=ConfirmedPendingLegRecord(
+                    shares=200,
+                    price=Decimal("107.10"),
+                    executed_at="10:40:00",
+                    confirmed_at=_NOW,
+                ),
+                legs=(
+                    SignalPlanFillLegRecord(
+                        leg_id="leg-d1",
+                        plan_id="plan-dual-603501",
+                        leg_seq=1,
+                        manual_entry_id="evt-d1",
+                        shares=300,
+                        price=Decimal("106.90"),
+                        executed_at="10:15:00",
+                        status="active",
+                        reversal_entry_id=None,
+                        created_at=_NOW,
+                    ),
+                ),
+                created_at=_NOW,
+                updated_at=_NOW,
+            )
+        )
+
+        dual = ws.get_instrument_dual_context(
+            603501,
+            clock=QueryClock.post_close(date(2026, 12, 15)),
+        )
+        assert dual.has_both_objects is True
+        assert dual.candidate_object is not None
+        assert dual.candidate_object.rank == 8
+        assert dual.candidate_object.prev_rank == 15
+        assert dual.candidate_object.temporal_context.basis_close_date == "2026-12-15"
+        assert (
+            dual.candidate_object.temporal_context.earliest_executable_date
+            == "2026-12-16"
+        )
+
+        assert dual.today_plan_object is not None
+        assert dual.today_plan_object.plan_id == "plan-dual-603501"
+        assert dual.today_plan_object.basis_close_date == "2026-12-14"
+        assert dual.today_plan_object.progress is not None
+        assert dual.today_plan_object.progress.booked_shares == 300
+        assert dual.today_plan_object.progress.confirmed_pending_shares == 200
+        assert dual.today_plan_object.progress.remaining_shares == 200
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+def _make_research_service(
+    *,
+    research_store: SqliteResearchWorkspaceStore,
+    lake_query: LakeQueryService,
+    control_store: StateControlStore,
+) -> ResearchWorkspaceService:
+    panel_builder = FactorPanelBuilder(
+        lake_query=lake_query, control_store=control_store
+    )
+    factor_lab = FactorLabService(panel_builder=panel_builder)
+    return ResearchWorkspaceService(
+        research_store=research_store,
+        math_port=AnalysisResearchMathAdapter(),
+        factor_lab=factor_lab,
+        lake_query=lake_query,
+        control_store=control_store,
+        clock_fn=lambda: _NOW,
+    )
+
+
+@pytest.mark.integration
+def test_research_study_drafts_scope_search_notes_and_ablation(
+    tmp_path: Path,
+) -> None:
+    """Study drafts 3/3->2/3, Cmd+K month search, notes & concentration ablation."""
+    ctx = _seed_workspace(tmp_path)
+    try:
+        svc = _make_research_service(
+            research_store=ctx["research_store"],
+            lake_query=ctx["lake_query"],
+            control_store=ctx["control_store"],
+        )
+
+        # 1. Study draft with 3 crash months -> switch 3/3 to 2/3 & search by '26-09'.
+        draft = svc.create_study_draft(
+            CreateStudyDraftCommand(
+                preset_key="mom_20d",
+                formula="cs_rank(ts_pct_change(close, 20))",
+                universe_scope="csi800",
+                date_start="2025-01-01",
+                date_end="2026-12-15",
+                cost_bps=15.0,
+                question_type="crash_breadth",
+                regime_highlight="crash",
+                validation_scope="all_crash_3of3",
+                observation_months=("2026-03", "2026-06", "2026-09"),
+                active_month="2026-09",
+                origin_snapshot={
+                    "monthly_observations": [
+                        {
+                            "month": "2026-03",
+                            "raw_ic": -0.09,
+                            "post_filter_ic": 0.01,
+                            "regime": "crash",
+                        },
+                        {
+                            "month": "2026-06",
+                            "raw_ic": -0.05,
+                            "post_filter_ic": None,
+                            "regime": "crash",
+                        },
+                        {
+                            "month": "2026-09",
+                            "raw_ic": 0.10,
+                            "post_filter_ic": 0.12,
+                            "regime": "crash",
+                        },
+                    ]
+                },
+            )
+        )
+        assert draft.scope_evaluation is not None
+        assert draft.scope_evaluation.scope_ratio_label == "3 / 3"
+
+        updated = svc.update_study_draft(
+            draft.study_id,
+            UpdateStudyDraftCommand(validation_scope="failed_only_2of3"),
+        )
+        assert updated.scope_evaluation is not None
+        assert updated.scope_evaluation.scope_ratio_label == "2 / 3"
+        assert [r.month for r in updated.scope_evaluation.rows] == [
+            "2026-03",
+            "2026-06",
+            "2026-09",
+        ]
+        assert updated.scope_evaluation.rows[2].included is False
+        assert updated.scope_evaluation.rows[2].post_filter_ic is None
+
+        # Cmd+K shorthand month search '26-09' matches '2026-09'!
+        hits = svc.list_study_drafts(month_query="26-09")
+        assert len(hits) == 1
+        assert hits[0].study_id == draft.study_id
+        assert svc.list_study_drafts(month_query="2026-11") == ()
+
+        # 2. Falsified hypothesis, comparison evidence, and snapshot-bound private note.
+        hyp = svc.create_falsified_hypothesis(
+            CreateFalsifiedHypothesisCommand(
+                formula="cs_rank(turnover_5d)",
+                universe_scope="csi1000",
+                evidence_summary="Fails net of 15bps cost",
+                archived_date="2026-12-15",
+            )
+        )
+        assert len(svc.list_falsified_hypotheses()) == 1
+        assert svc.delete_falsified_hypothesis(hyp.hypothesis_id) is True
+
+        evi = svc.create_comparison_evidence(
+            CreateSavedComparisonEvidenceCommand(
+                baseline_run_id="run-a",
+                variant_run_id="run-b",
+                active_tab="divergence",
+                cursor_date="2026-10-12",
+                zoom_start="2026-10-08",
+                zoom_end="2026-10-20",
+                snapshot_readings={"same_day_diff_pp": 1.98},
+                user_judgment="Variant avoided gap-down",
+            )
+        )
+        assert len(svc.list_comparison_evidences(baseline_run_id="run-a")) == 1
+        assert svc.delete_comparison_evidence(evi.evidence_id) is True
+
+        note = svc.create_private_note(
+            CreatePrivateNoteCommand(
+                snapshot_as_of_date="2026-09-30",
+                subject_type="screener",
+                subject_id="603501",
+                content="Historical mode private observation",
+            )
+        )
+        assert len(svc.list_private_notes(snapshot_as_of_date="2026-09-30")) == 1
+        assert svc.delete_private_note(note.note_id) is True
+
+        # 3. Top-2 concentration ablation + Q4/Q5 inversion.
+        ablation = svc.compute_concentration_ablation(
+            ConcentrationAblationRequest(
+                monthly_points=(
+                    AppMonthlyReturnPoint("2026-01", 0.15, 0.04),
+                    AppMonthlyReturnPoint("2026-02", -0.02, 0.03),
+                    AppMonthlyReturnPoint("2026-03", 0.12, 0.05),
+                ),
+                top_k=2,
+            )
+        )
+        assert ablation.ablation.ablated_months == ("2026-01", "2026-03")
+        assert len(ablation.q4_q5_inversions) == 1
+        assert ablation.q4_q5_inversions[0].month == "2026-02"
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+def test_blind_replay_anti_peeking_watermark_and_calibers(tmp_path: Path) -> None:
+    """Blind replay enforces monotonic watermark, zero future leak & calibers."""
+    ctx = _seed_workspace(tmp_path)
+    try:
+        svc = _make_research_service(
+            research_store=ctx["research_store"],
+            lake_query=ctx["lake_query"],
+            control_store=ctx["control_store"],
+        )
+        bars = tuple(
+            AppBlindReplayBar(
+                bar_index=i,
+                timestamp=f"2026-12-15 09:{35 + i * 5:02d}:00",
+                open=100.0 + i,
+                high=101.0 + i,
+                low=99.0 + i,
+                close=100.5 + i,
+                volume=5000.0,
+            )
+            for i in range(6)
+        )
+        created = svc.create_blind_replay_session(
+            CreateBlindReplaySessionCommand(
+                account_id="manual-1",
+                trade_ref="evt-1",
+                instrument_id=603501,
+                entry_bar_index=1,
+                bars=bars,
+            )
+        )
+        assert created.step_view.current_step == 1
+        assert created.step_view.replay_seen_watermark == 1
+        assert [b.bar_index for b in created.step_view.visible_bars] == [0, 1]
+        assert created.step_view.revealed_outcome is None
+
+        # Advance to step 4 -> watermark=4, still zero future bars (index 5 hidden!).
+        step4 = svc.step_blind_replay_session(
+            created.session_id,
+            StepBlindReplayCommand(requested_step=4, draft_note="Strong bid"),
+        )
+        assert step4.step_view.replay_seen_watermark == 4
+        assert [b.bar_index for b in step4.step_view.visible_bars] == [0, 1, 2, 3, 4]
+        assert step4.step_view.revealed_outcome is None
+
+        # Rewind to step 2 & lock -> caliber MUST be "rewind_review", outcome revealed.
+        locked = svc.lock_blind_replay_session(
+            created.session_id,
+            LockBlindReplayCommand(
+                decision_step=2,
+                action="trim_half",
+                rationale="Rewound to inspect earlier pullback",
+            ),
+        )
+        assert locked.judgment_caliber == "rewind_review"
+        assert locked.step_view.revealed_outcome is not None
+        assert [b.bar_index for b in locked.step_view.revealed_outcome.future_bars] == [
+            3,
+            4,
+            5,
+        ]
+
+        # Retry -> watermark pinned to 5, attempt=2, next lock -> retry_practice.
+        retried = svc.retry_blind_replay_session(created.session_id)
+        assert retried.step_view.replay_seen_watermark == 5
+        assert retried.step_view.attempt_number == 2
+        assert retried.step_view.revealed_outcome is None
+        assert [b.bar_index for b in retried.step_view.visible_bars] == [0, 1]
+        locked_retry = svc.lock_blind_replay_session(
+            created.session_id,
+            LockBlindReplayCommand(
+                decision_step=5,
+                action="exit_all",
+                rationale="Retry exit",
+            ),
+        )
+        assert locked_retry.judgment_caliber == "retry_practice"
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()

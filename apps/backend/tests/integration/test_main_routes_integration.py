@@ -57,6 +57,11 @@ EXPECTED_ROUTE_MODULES: tuple[str, ...] = (
     "today",
     "today_intraday",
     "universe",
+    "backtest_divergence",
+    "blind_replay",
+    "market_workspace",
+    "markets_calendar",
+    "research_workspace",
 )
 
 

@@ -240,7 +240,7 @@ def _assert_restored_state_matches(state_root: Path) -> None:
     reopened_state = StateControlStore(state_root / "state")
     try:
         assert reopened_trading.ping() is True
-        assert reopened_trading.user_version() == 2
+        assert reopened_trading.user_version() == 3
         with reopened_trading.get_connection() as conn:
             row = conn.execute("SELECT note FROM seam2_marker").fetchone()
             assert row is not None
@@ -407,7 +407,7 @@ def test_seam2_part2_sqlite_sequential_migrations_upgrade_and_atomic_rollback(
     state_store = StateControlStore(tmp_path / "state")
     try:
         assert meta_pool.user_version() >= 0
-        assert trading_pool.user_version() == 2
+        assert trading_pool.user_version() == 3
         assert state_store.user_version() == 2
     finally:
         meta_pool.close_all()
@@ -663,7 +663,7 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
     legacy_pool = SQLitePool(str(legacy_trading))
     try:
         initialize_execution_storage(legacy_pool)
-        assert legacy_pool.user_version() == 2
+        assert legacy_pool.user_version() == 3
         cols = {
             str(row[1])
             for row in legacy_pool.get_connection().execute(
@@ -778,7 +778,7 @@ async def _assert_live_lifespan_readyz_v1() -> None:
             checks = body["checks"]
             expected_details = {
                 "metadata_db": "ok (v2)",
-                "trading_db": "ok (v2)",
+                "trading_db": "ok (v3)",
                 "state_db": "ok (v2)",
             }
             for key, expected_detail in expected_details.items():

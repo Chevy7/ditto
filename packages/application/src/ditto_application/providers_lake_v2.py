@@ -73,9 +73,15 @@ from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveTaskPayload,
 )
+from ditto_application.processes.markets.market_workspace import (
+    MarketWorkspaceProcessProvider,
+)
 from ditto_application.processes.portfolio.signal_plans import (
     ManualLedgerMutationPort,
     SignalPlanProcessProvider,
+)
+from ditto_application.processes.research.workspace import (
+    ResearchWorkspaceProcessProvider,
 )
 from ditto_application.processes.strategy_v3.service import (
     ScreenerV2Service,
@@ -554,5 +560,10 @@ class AppLakeV2Provider(Provider):
 
 
 def get_lake_v2_providers() -> list[Provider]:
-    """Return Data Layer v2 and signal execution plan application providers."""
-    return [AppLakeV2Provider(), SignalPlanProcessProvider()]
+    """Return Data Layer v2, signal plan, calendar & research workspace providers."""
+    return [
+        AppLakeV2Provider(),
+        SignalPlanProcessProvider(),
+        MarketWorkspaceProcessProvider(),
+        ResearchWorkspaceProcessProvider(),
+    ]
