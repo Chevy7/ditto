@@ -1,4 +1,9 @@
-import type { FactorMaskConfig, FactorPreprocessConfig, TradableMaskSummary } from "../api/factor-lab";
+import type {
+	FactorMaskConfig,
+	FactorPreprocessConfig,
+	NeutralizationModeParam,
+	TradableMaskSummary,
+} from "../api/factor-lab";
 
 export interface FactorMaskPreprocessBarProps {
 	readonly mask: FactorMaskConfig;
@@ -13,6 +18,12 @@ const BOARD_OPTIONS = [
 	{ id: "CHINEXT", label: "创业板" },
 	{ id: "STAR", label: "科创板" },
 	{ id: "BSE", label: "北交所" },
+] as const;
+
+const NEUTRALIZATION_OPTIONS: readonly { readonly id: NeutralizationModeParam; readonly label: string }[] = [
+	{ id: "none", label: "无中性化" },
+	{ id: "industry_size", label: "行业+市值" },
+	{ id: "cne6_lite", label: "CNE6-Lite 6 风格+行业" },
 ] as const;
 
 export function FactorMaskPreprocessBar({
@@ -132,8 +143,6 @@ export function FactorMaskPreprocessBar({
 					[
 						{ field: "winsorizeMad", label: `MAD 去极值 (${preprocess.madMultiplier}×)` },
 						{ field: "fillIndustryMedian", label: "行业中位数填充" },
-						{ field: "neutralizeIndustrySize", label: "申万一级+log(circ_mv) OLS 中性化" },
-						{ field: "standardize", label: "Z-Score 标准化" },
 					] as const
 				).map((step, idx) => {
 					const active = preprocess[step.field];
@@ -157,6 +166,54 @@ export function FactorMaskPreprocessBar({
 						</span>
 					);
 				})}
+				<span className="text-(--color-foreground-secondary)">→</span>
+				<fieldset
+					aria-label="中性化模式"
+					data-testid="factor-neutralization-selector"
+					className="inline-flex flex-wrap items-center gap-1 border-0 p-0"
+				>
+					{NEUTRALIZATION_OPTIONS.map((option) => {
+						const active = preprocess.neutralizationMode === option.id;
+						return (
+							<button
+								key={option.id}
+								type="button"
+								aria-pressed={active}
+								data-testid={`factor-neutralization-${option.id}`}
+								onClick={() =>
+									onPreprocessChange({
+										...preprocess,
+										neutralizationMode: option.id,
+										neutralizeIndustrySize: option.id === "industry_size",
+									})
+								}
+								className={`rounded-(--radius-sm) border px-2 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+									active
+										? "border-(--brand-accent) bg-(--color-surface-0) font-medium text-(--brand-accent)"
+										: "border-(--color-border-subtle) text-(--color-foreground-secondary)"
+								}`}
+							>
+								{active ? "✓ " : ""}
+								{option.label}
+							</button>
+						);
+					})}
+				</fieldset>
+				<span className="text-(--color-foreground-secondary)">→</span>
+				<button
+					type="button"
+					aria-pressed={preprocess.standardize}
+					data-testid="factor-preprocess-standardize"
+					onClick={() => onPreprocessChange({ ...preprocess, standardize: !preprocess.standardize })}
+					className={`rounded-(--radius-sm) border px-2 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+						preprocess.standardize
+							? "border-(--brand-accent) bg-(--color-surface-0) font-medium text-(--brand-accent)"
+							: "border-(--color-border-subtle) text-(--color-foreground-secondary)"
+					}`}
+				>
+					{preprocess.standardize ? "✓ " : ""}
+					Z-Score 标准化
+				</button>
 			</div>
 		</section>
 	);

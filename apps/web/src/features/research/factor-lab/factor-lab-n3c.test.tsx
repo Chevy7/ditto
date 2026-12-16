@@ -93,6 +93,8 @@ const N3C_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 		{ year: 2026, month: 9, days: 20, meanIc: 0.1 },
 		{ year: 2026, month: 10, days: 10, meanIc: 0.034 },
 	],
+	annualIcMatrix: [{ year: 2026, meanIc: 0.036, icIr: 0.53, hitRate: 0.61, days: 180 }],
+	famaMacbeth: { meanSlope: 0.003, nwTStat: 2.4, pValue: 0.017, periods: 180, nwLags: 5, rSquaredAvg: 0.018 },
 	quantiles: [
 		{ quantile: 1, annualReturn: -0.04, meanPeriodReturn: -0.002, avgCount: 60 },
 		{ quantile: 2, annualReturn: 0.02, meanPeriodReturn: 0.001, avgCount: 60 },
@@ -119,6 +121,9 @@ const N3C_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 		{ regime: "上行", meanIc: 0.072, icIr: 0.91, longOnlyExcessAnnual: 0.18, days: 80 },
 		{ regime: "震荡", meanIc: 0.031, icIr: 0.45, longOnlyExcessAnnual: 0.07, days: 40 },
 	],
+	regimeDimension: "erp",
+	regimeSource: "macro_quadrant",
+	regimeFallbackReason: null,
 	topHoldings: [],
 	bottomHoldings: [],
 	industryDeviations: [],

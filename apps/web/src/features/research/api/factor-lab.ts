@@ -3,6 +3,9 @@ import { apiClient, LONG_API_TIMEOUT_MS } from "@/api/transport";
 
 export type AssetClassParam = components["schemas"]["AssetClassParam"];
 export type CombineMethodParam = components["schemas"]["CombineMethodParam"];
+export type NeutralizationModeParam = components["schemas"]["NeutralizationModeParam"];
+export type MacroRegimeDimensionParam = components["schemas"]["MacroRegimeDimensionParam"];
+export type RegimeSourceParam = components["schemas"]["FactorEvaluateResponse"]["regime_source"];
 
 export type FactorSchemaField = {
 	readonly name: string;
@@ -53,6 +56,7 @@ export type FactorMaskConfig = {
 export type FactorPreprocessConfig = {
 	readonly fillIndustryMedian: boolean;
 	readonly madMultiplier: number;
+	readonly neutralizationMode: NeutralizationModeParam;
 	readonly neutralizeIndustrySize: boolean;
 	readonly standardize: boolean;
 	readonly winsorizeMad: boolean;
@@ -74,6 +78,7 @@ export const DEFAULT_FACTOR_PREPROCESS: FactorPreprocessConfig = {
 	winsorizeMad: true,
 	madMultiplier: 3.0,
 	fillIndustryMedian: true,
+	neutralizationMode: "none",
 	neutralizeIndustrySize: false,
 	standardize: true,
 };
@@ -150,6 +155,31 @@ export type FactorDeviationItem = {
 	readonly deviation: number;
 };
 
+export type FamaMacBethSummary = {
+	readonly meanSlope: number;
+	readonly nwTStat: number;
+	readonly pValue: number;
+	readonly periods: number;
+	readonly nwLags: number;
+	readonly rSquaredAvg: number;
+};
+
+export type AnnualIcRow = {
+	readonly year: number;
+	readonly meanIc: number;
+	readonly icIr: number;
+	readonly hitRate: number;
+	readonly days: number;
+};
+
+export type RollingRidgeFold = {
+	readonly effectiveDate: string;
+	readonly trainStartDate: string;
+	readonly trainEndDate: string;
+	readonly alpha: number;
+	readonly weights: Readonly<Record<string, number>>;
+};
+
 export type FactorEvaluateResult = {
 	readonly expression: string;
 	readonly dependencies: readonly string[];
@@ -174,6 +204,8 @@ export type FactorEvaluateResult = {
 	readonly dates: readonly string[];
 	readonly icSeries: readonly FactorIcPoint[];
 	readonly monthlyIc: readonly FactorMonthlyIcPoint[];
+	readonly annualIcMatrix: readonly AnnualIcRow[];
+	readonly famaMacbeth: FamaMacBethSummary | null;
 	readonly quantiles: readonly FactorQuantileSummary[];
 	readonly quantileNav: Readonly<Record<string, readonly (number | null)[]>>;
 	readonly longOnlyExcessNav: readonly (number | null)[];
@@ -181,6 +213,9 @@ export type FactorEvaluateResult = {
 	readonly horizonDecay: readonly FactorHorizonDecayPoint[];
 	readonly rankAutocorrelation: readonly FactorRankAutocorrPoint[];
 	readonly regimeIc: readonly FactorRegimeIcPoint[];
+	readonly regimeDimension: string | null;
+	readonly regimeSource: RegimeSourceParam;
+	readonly regimeFallbackReason: string | null;
 	readonly topHoldings: readonly FactorCrossSectionEntry[];
 	readonly bottomHoldings: readonly FactorCrossSectionEntry[];
 	readonly industryDeviations: readonly FactorDeviationItem[];
@@ -223,6 +258,7 @@ export type FactorCombineResult = {
 	readonly compositeLongOnlyExcess: number;
 	readonly nDates: number;
 	readonly dropOne: readonly DropOneContribution[];
+	readonly rollingWeights: readonly RollingRidgeFold[];
 	readonly block2Draft: StrategyBlock2Draft;
 };
 
@@ -241,11 +277,12 @@ function toMaskBody(mask: FactorMaskConfig): components["schemas"]["FactorMaskCo
 }
 
 function toPreprocessBody(preprocess: FactorPreprocessConfig): components["schemas"]["FactorPreprocessConfigRequest"] {
+	const mode = preprocess.neutralizationMode;
 	return {
 		fill_industry_median: preprocess.fillIndustryMedian,
 		mad_multiplier: preprocess.madMultiplier,
-		neutralization_mode: "none",
-		neutralize_industry_size: preprocess.neutralizeIndustrySize,
+		neutralization_mode: mode,
+		neutralize_industry_size: mode === "industry_size",
 		standardize: preprocess.standardize,
 		winsorize_mad: preprocess.winsorizeMad,
 	};
@@ -300,6 +337,7 @@ export interface EvaluateFactorInput {
 	readonly topK?: number;
 	readonly instrumentIds?: readonly number[] | null;
 	readonly benchmarkCode?: string | null;
+	readonly regimeDimension?: MacroRegimeDimensionParam;
 	readonly mask?: FactorMaskConfig;
 	readonly preprocess?: FactorPreprocessConfig;
 }
@@ -319,7 +357,7 @@ export async function evaluateFactorExpression(
 			rolling_ir_window: input.rollingIrWindow ?? 60,
 			cost_bps_one_way: input.costBpsOneWay ?? 15,
 			top_k: input.topK ?? 20,
-			regime_dimension: "erp",
+			regime_dimension: input.regimeDimension ?? "erp",
 			ridge_alphas: [0.1, 1.0, 10.0, 100.0],
 			ridge_rebalance_step: 20,
 			ridge_train_window: 60,
@@ -378,6 +416,23 @@ export async function evaluateFactorExpression(
 			days: p.days,
 			meanIc: p.mean_ic,
 		})),
+		annualIcMatrix: (dto.annual_ic_matrix ?? []).map((row) => ({
+			year: row.year,
+			meanIc: row.mean_ic,
+			icIr: row.ic_ir,
+			hitRate: row.hit_rate,
+			days: row.days,
+		})),
+		famaMacbeth: dto.fama_macbeth
+			? {
+					meanSlope: dto.fama_macbeth.mean_slope,
+					nwTStat: dto.fama_macbeth.nw_t_stat,
+					pValue: dto.fama_macbeth.p_value,
+					periods: dto.fama_macbeth.periods,
+					nwLags: dto.fama_macbeth.nw_lags,
+					rSquaredAvg: dto.fama_macbeth.r_squared_avg,
+				}
+			: null,
 		quantiles: dto.quantiles.map((q) => ({
 			quantile: q.quantile,
 			annualReturn: q.annual_return,
@@ -404,6 +459,9 @@ export async function evaluateFactorExpression(
 			longOnlyExcessAnnual: r.long_only_excess_annual,
 			days: r.days,
 		})),
+		regimeDimension: dto.regime_dimension ?? null,
+		regimeSource: dto.regime_source ?? "return_20d_fallback",
+		regimeFallbackReason: dto.regime_fallback_reason ?? null,
 		topHoldings: dto.top_holdings.map((h) => ({
 			instrumentId: h.instrument_id,
 			tsCode: h.ts_code,
@@ -486,6 +544,9 @@ export async function combineFactors(
 		readonly instrumentIds?: readonly number[] | null;
 		readonly mask?: FactorMaskConfig;
 		readonly preprocess?: FactorPreprocessConfig;
+		readonly ridgeAlphas?: readonly number[];
+		readonly ridgeTrainWindow?: number;
+		readonly ridgeRebalanceStep?: number;
 	},
 	signal?: AbortSignal,
 ): Promise<FactorCombineResult> {
@@ -498,9 +559,9 @@ export async function combineFactors(
 			asset_class: input.assetClass,
 			holding_period: input.holdingPeriod,
 			n_quantiles: input.nQuantiles ?? 5,
-			ridge_alphas: [0.1, 1.0, 10.0, 100.0],
-			ridge_rebalance_step: 20,
-			ridge_train_window: 60,
+			ridge_alphas: input.ridgeAlphas ? [...input.ridgeAlphas] : [0.1, 1.0, 10.0, 100.0],
+			ridge_rebalance_step: input.ridgeRebalanceStep ?? 20,
+			ridge_train_window: input.ridgeTrainWindow ?? 60,
 			...(input.asOfDate ? { as_of_date: input.asOfDate } : {}),
 			...(input.instrumentIds && input.instrumentIds.length > 0 ? { instrument_ids: [...input.instrumentIds] } : {}),
 			...(input.mask ? { mask: toMaskBody(input.mask) } : {}),
@@ -528,6 +589,13 @@ export async function combineFactors(
 			fullLongOnlyExcess: item.full_long_only_excess,
 			withoutLongOnlyExcess: item.without_long_only_excess,
 			deltaLongOnlyExcess: item.delta_long_only_excess,
+		})),
+		rollingWeights: (dto.rolling_weights ?? []).map((fold) => ({
+			effectiveDate: fold.effective_date,
+			trainStartDate: fold.train_start_date,
+			trainEndDate: fold.train_end_date,
+			alpha: fold.alpha,
+			weights: fold.weights,
 		})),
 		block2Draft: {
 			combineMethod: dto.block2_draft.combine_method,

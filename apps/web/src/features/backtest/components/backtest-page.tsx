@@ -56,6 +56,11 @@ const LazyBacktestMultiRunCompare = lazy(() =>
 const LazyBacktestParameterSweep = lazy(() =>
 	import("./backtest-parameter-sweep").then((module) => ({ default: module.BacktestParameterSweep })),
 );
+const LazyBacktestRobustnessPanel = lazy(() =>
+	import("./backtest-robustness-panel").then((module) => ({ default: module.BacktestRobustnessPanel })),
+);
+
+type BacktestWorkspaceTab = BacktestDetailTab | "robustness";
 
 export interface BacktestPageProps {
 	readonly routeSearch?: BacktestRouteSearch;
@@ -139,7 +144,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 	}, [runId, sessionCompareIds, urlCompareIds]);
 
 	const [compareNotice, setCompareNotice] = useState("");
-	const [tab, setTab] = useState<BacktestDetailTab>(() => routeSearch.tab ?? "overview");
+	const [tab, setTab] = useState<BacktestWorkspaceTab>(() => routeSearch.tab ?? "overview");
 	const [activeOverlay, setActiveOverlay] = useState<BacktestOverlayId | null>(null);
 	const [caliberOpen, setCaliberOpen] = useState(false);
 	const [copiedId, setCopiedId] = useState(false);
@@ -304,7 +309,11 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 				</div>
 			</ShellHeaderExtension>
 
-			<Tabs value={tab} onValueChange={(value) => setTab(value as BacktestDetailTab)} className="min-h-0 flex-1 gap-0">
+			<Tabs
+				value={tab}
+				onValueChange={(value) => setTab(value as BacktestWorkspaceTab)}
+				className="min-h-0 flex-1 gap-0"
+			>
 				<ObjectHubLayout
 					className="grid-rows-[auto_40px_minmax(0,1fr)_32px]"
 					meta={
@@ -465,6 +474,9 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 								<TabsTrigger value="sweep" data-testid="backtest-tab-sweep">
 									2D 参数热图
 								</TabsTrigger>
+								<TabsTrigger value="robustness" data-testid="backtest-tab-robustness">
+									稳健性压测 3 件套
+								</TabsTrigger>
 								<TabsTrigger value="audit">审计证据</TabsTrigger>
 							</TabsList>
 						</nav>
@@ -611,7 +623,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 													initialFromDate={routeSearch.from ?? null}
 													initialToDate={routeSearch.to ?? null}
 													initialPinnedDate={routeSearch.pinnedDate ?? null}
-													activeSubTab={tab}
+													activeSubTab={tab === "robustness" ? "compare" : tab}
 													suppressContinuePersist={isIndependentTab}
 													onContextChange={setCompareCtx}
 													onRestoreEvidenceTab={(nextTab) => {
@@ -621,7 +633,8 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 															nextTab === "trades" ||
 															nextTab === "audit" ||
 															nextTab === "compare" ||
-															nextTab === "sweep"
+															nextTab === "sweep" ||
+															nextTab === "robustness"
 														) {
 															setTab(nextTab);
 														}
@@ -654,6 +667,28 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 										}
 									>
 										<LazyBacktestParameterSweep defaultStrategyFamily={run.strategyId} />
+									</Suspense>
+								</WorkbenchPanel>
+							</TabsContent>
+							<TabsContent value="robustness" className="m-0 h-full min-h-0 overflow-y-auto">
+								<WorkbenchPanel
+									title="SOTA 稳健性压测 3 件套"
+									description="调仓日运气偏移矩阵、1×–3× 成本倍数敏感度曲线与 10 日块状 Block Bootstrap 蒙特卡洛。"
+								>
+									<Suspense
+										fallback={
+											<p className="py-4 text-center text-xs text-(--color-foreground-secondary)">
+												正在加载稳健性压测 3 件套…
+											</p>
+										}
+									>
+										<LazyBacktestRobustnessPanel
+											runId={run.runId}
+											strategyId={run.strategyId}
+											defaultStartDate={report?.periodStart ?? null}
+											defaultEndDate={report?.periodEnd ?? null}
+											defaultRebalanceFreq={report?.rebalanceFreq ?? null}
+										/>
 									</Suspense>
 								</WorkbenchPanel>
 							</TabsContent>

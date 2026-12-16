@@ -188,6 +188,226 @@ export const researchHandlers: RequestHandler[] = [
 			],
 		}),
 	),
+	http.post("/api/v1/research/factors/evaluate", async ({ request }) => {
+		const body = (await request.json()) as {
+			readonly expression?: string;
+			readonly regime_dimension?: string;
+			readonly preprocess?: { readonly neutralization_mode?: string };
+		};
+		const dimension = body.regime_dimension ?? "erp";
+		const isCne6 = body.preprocess?.neutralization_mode === "cne6_lite";
+		const regimeRowsByDim: Record<
+			string,
+			readonly {
+				readonly regime: string;
+				readonly mean_ic: number;
+				readonly ic_ir: number;
+				readonly long_only_excess_annual: number;
+				readonly days: number;
+			}[]
+		> = {
+			erp: [
+				{ regime: "高ERP低估区", mean_ic: 0.058, ic_ir: 0.82, long_only_excess_annual: 0.145, days: 112 },
+				{ regime: "中性ERP区", mean_ic: 0.036, ic_ir: 0.51, long_only_excess_annual: 0.088, days: 86 },
+				{ regime: "低ERP拥挤区", mean_ic: 0.011, ic_ir: 0.16, long_only_excess_annual: 0.022, days: 46 },
+			],
+			net_liquidity: [
+				{ regime: "净流动性扩张", mean_ic: 0.064, ic_ir: 0.91, long_only_excess_annual: 0.162, days: 134 },
+				{ regime: "净流动性收缩", mean_ic: 0.019, ic_ir: 0.28, long_only_excess_annual: 0.038, days: 110 },
+			],
+			breadth: [
+				{ regime: "高市场宽度(>60%)", mean_ic: 0.052, ic_ir: 0.74, long_only_excess_annual: 0.128, days: 148 },
+				{ regime: "低市场宽度(<40%)", mean_ic: -0.014, ic_ir: -0.21, long_only_excess_annual: -0.031, days: 96 },
+			],
+			volatility: [
+				{ regime: "低波稳态", mean_ic: 0.054, ic_ir: 0.79, long_only_excess_annual: 0.132, days: 152 },
+				{ regime: "高波冲击", mean_ic: 0.018, ic_ir: 0.24, long_only_excess_annual: 0.041, days: 92 },
+			],
+		};
+		return HttpResponse.json({
+			data: {
+				expression: body.expression ?? "cs_rank(fin.roe_ttm)",
+				dependencies: ["fin.roe_ttm", "eq.close"],
+				lookback: 20,
+				elapsed_ms: 280,
+				n_dates: 244,
+				avg_cross_section: 2850,
+				latest_date: "2026-10-15",
+				mask_summary: {
+					total_rows: 32000,
+					eligible_rows: 29400,
+					excluded_st: 500,
+					excluded_suspended: 420,
+					excluded_new_listing: 310,
+					excluded_one_word_limit: 190,
+					excluded_board: 680,
+					excluded_low_adv: 500,
+					excluded_unlock: 0,
+					excluded_holder_reduce: 0,
+					excluded_earnings_loss: 0,
+				},
+				mean_rank_ic: isCne6 ? 0.039 : 0.046,
+				ic_std: 0.068,
+				ic_ir: isCne6 ? 0.57 : 0.68,
+				ic_t_stat: isCne6 ? 2.85 : 3.42,
+				ic_win_rate: 0.63,
+				mean_pearson_ic: isCne6 ? 0.035 : 0.042,
+				long_only_top_annual_return: 0.194,
+				long_only_excess_annual: 0.118,
+				long_only_net_excess_annual: 0.098,
+				long_only_excess_sharpe: 1.41,
+				avg_top_turnover: 0.21,
+				monotonicity: 0.91,
+				dates: ["2026-10-14", "2026-10-15"],
+				ic_series: [
+					{ trade_date: "2026-10-14", ic: 0.042, rolling_ir: 0.61 },
+					{ trade_date: "2026-10-15", ic: 0.051, rolling_ir: 0.68 },
+				],
+				monthly_ic: [
+					{ year: 2025, month: 12, days: 22, mean_ic: 0.041 },
+					{ year: 2026, month: 9, days: 20, mean_ic: 0.053 },
+				],
+				annual_ic_matrix: [
+					{ year: 2024, mean_ic: 0.038, ic_ir: 0.56, hit_rate: 0.59, days: 242 },
+					{ year: 2025, mean_ic: 0.044, ic_ir: 0.66, hit_rate: 0.63, days: 244 },
+					{ year: 2026, mean_ic: 0.049, ic_ir: 0.72, hit_rate: 0.65, days: 190 },
+				],
+				fama_macbeth: {
+					mean_slope: isCne6 ? 0.0031 : 0.0042,
+					nw_t_stat: isCne6 ? 2.64 : 3.18,
+					p_value: isCne6 ? 0.0083 : 0.0015,
+					periods: 244,
+					nw_lags: 5,
+					r_squared_avg: 0.022,
+				},
+				quantiles: [
+					{ quantile: 1, annual_return: -0.03, mean_period_return: -0.001, avg_count: 570 },
+					{ quantile: 5, annual_return: 0.194, mean_period_return: 0.004, avg_count: 570 },
+				],
+				quantile_nav: { Q1: [1, 0.99], Q5: [1, 1.03] },
+				long_only_excess_nav: [1, 1.02],
+				long_only_net_excess_nav: [1, 1.015],
+				horizon_decay: [
+					{ horizon: 1, mean_ic: 0.029, ic_ir: 0.43, long_only_excess_annual: 0.072 },
+					{ horizon: 5, mean_ic: 0.046, ic_ir: 0.68, long_only_excess_annual: 0.118 },
+					{ horizon: 10, mean_ic: 0.041, ic_ir: 0.61, long_only_excess_annual: 0.102 },
+				],
+				rank_autocorrelation: [{ lag: 1, autocorr: 0.88 }],
+				regime_dimension: dimension,
+				regime_source: "macro_quadrant",
+				regime_fallback_reason: null,
+				regime_ic: regimeRowsByDim[dimension] ?? regimeRowsByDim["erp"],
+				top_holdings: [
+					{
+						instrument_id: 1,
+						ts_code: "600519.SH",
+						name: "贵州茅台",
+						industry: "食品饮料",
+						factor_value: 2.34,
+						close: 1620.5,
+						circ_mv: 2.03e12,
+						pct_change: 1.12,
+					},
+				],
+				bottom_holdings: [],
+				industry_deviations: [{ label: "食品饮料", top_weight: 0.18, universe_weight: 0.09, deviation: 0.09 }],
+				mcap_deviations: [{ label: "中盘", top_weight: 0.36, universe_weight: 0.25, deviation: 0.11 }],
+			},
+		});
+	}),
+	http.post("/api/v1/research/factors/correlation-matrix", async ({ request }) => {
+		const body = (await request.json()) as { readonly factors?: readonly { readonly name: string }[] };
+		const names = (body.factors ?? [{ name: "f1" }, { name: "f2" }]).map((f) => f.name);
+		const matrix = names.map((_, r) => names.map((__, c) => (r === c ? 1 : 0.24)));
+		return HttpResponse.json({
+			data: { factor_names: names, matrix, n_dates: 244 },
+		});
+	}),
+	http.post("/api/v1/research/factors/combine", async ({ request }) => {
+		const body = (await request.json()) as {
+			readonly method?: string;
+			readonly factors?: readonly { readonly name: string; readonly expression: string }[];
+		};
+		const factors = body.factors ?? [
+			{ name: "f1", expression: "cs_rank(fin.roe_ttm)" },
+			{ name: "f2", expression: "cs_rank(eq.close / ts_delay(eq.close, 20) - 1)" },
+		];
+		const method = body.method ?? "icir_weighted";
+		const equalW = Number((1 / Math.max(1, factors.length)).toFixed(4));
+		const weights = Object.fromEntries(factors.map((f) => [f.name, equalW]));
+		const rollingWeights =
+			method === "rolling_ridge"
+				? [
+						{
+							effective_date: "2025-04-01",
+							train_start_date: "2025-01-02",
+							train_end_date: "2025-03-31",
+							alpha: 1.0,
+							weights: Object.fromEntries(
+								factors.map((f, idx) => [
+									f.name,
+									Number((idx === 0 ? 0.6 : 0.4 / Math.max(1, factors.length - 1)).toFixed(3)),
+								]),
+							),
+						},
+						{
+							effective_date: "2025-07-01",
+							train_start_date: "2025-04-01",
+							train_end_date: "2025-06-30",
+							alpha: 10.0,
+							weights: Object.fromEntries(
+								factors.map((f, idx) => [
+									f.name,
+									Number((idx === 0 ? 0.52 : 0.48 / Math.max(1, factors.length - 1)).toFixed(3)),
+								]),
+							),
+						},
+						{
+							effective_date: "2025-10-08",
+							train_start_date: "2025-07-01",
+							train_end_date: "2025-09-30",
+							alpha: 10.0,
+							weights: Object.fromEntries(
+								factors.map((f, idx) => [
+									f.name,
+									Number((idx === 0 ? 0.64 : 0.36 / Math.max(1, factors.length - 1)).toFixed(3)),
+								]),
+							),
+						},
+					]
+				: [];
+		return HttpResponse.json({
+			data: {
+				method,
+				weights,
+				composite_ic: 0.058,
+				composite_ir: 0.86,
+				composite_long_only_excess: 0.152,
+				n_dates: 244,
+				drop_one: factors.map((f) => ({
+					factor_name: f.name,
+					weight: equalW,
+					full_ic: 0.058,
+					without_ic: 0.041,
+					delta_ic: 0.017,
+					full_ir: 0.86,
+					without_ir: 0.62,
+					delta_ir: 0.24,
+					full_long_only_excess: 0.152,
+					without_long_only_excess: 0.104,
+					delta_long_only_excess: 0.048,
+				})),
+				rolling_weights: rollingWeights,
+				block2_draft: {
+					combine_method: method,
+					asset_class: "stock",
+					factors: factors.map((f) => ({ name: f.name, expression: f.expression, weight: equalW })),
+					holding_period: 5,
+					composite_expression: factors.map((f) => `${equalW} * (${f.expression})`).join(" + "),
+				},
+			},
+		});
+	}),
 
 	// Stage N3C Research Workspace APIs
 	http.get("/api/v1/research/study-drafts", ({ request }) => {

@@ -28,6 +28,7 @@ import {
 	type FactorEvaluateResult,
 	type FactorMaskConfig,
 	type FactorPreprocessConfig,
+	type MacroRegimeDimensionParam,
 	type StrategyBlock2Draft,
 } from "../api/factor-lab";
 import type { UniverseDefinition } from "../api/universes";
@@ -117,6 +118,7 @@ export function FactorLabPage({
 	const [endDate, setEndDate] = useState<string>(() => initialResume?.endDate ?? initialDates.end);
 	const [mask, setMask] = useState<FactorMaskConfig>(DEFAULT_FACTOR_MASK);
 	const [preprocess, setPreprocess] = useState<FactorPreprocessConfig>(DEFAULT_FACTOR_PREPROCESS);
+	const [regimeDimension, setRegimeDimension] = useState<MacroRegimeDimensionParam>("erp");
 
 	const [selectedUniverse, setSelectedUniverse] = useState<UniverseDefinition | null>(null);
 	const [resumedContext, setResumedContext] = useState<FactorResumeContext | null>(initialResume);
@@ -249,6 +251,7 @@ export function FactorLabPage({
 			readonly expression?: string;
 			readonly assetClass?: AssetClassParam;
 			readonly holdingPeriod?: number;
+			readonly regimeDimension?: MacroRegimeDimensionParam;
 		}) => {
 			const expr = (override?.expression ?? expression).trim();
 			if (!expr) {
@@ -271,6 +274,7 @@ export function FactorLabPage({
 			setErrorLocation(null);
 			const nextAsset = override?.assetClass ?? assetClass;
 			const nextHorizon = override?.holdingPeriod ?? holdingPeriod;
+			const nextRegimeDimension = override?.regimeDimension ?? regimeDimension;
 			const { start: clampedStart, end: clampedEnd } = clampDateWindow(startDate, endDate, effectiveClockCutoff);
 
 			evaluateMutation.mutate(
@@ -282,6 +286,7 @@ export function FactorLabPage({
 						asOfDate: effectiveClockCutoff,
 						assetClass: nextAsset,
 						holdingPeriod: nextHorizon,
+						regimeDimension: nextRegimeDimension,
 						instrumentIds: universeCheck.instrumentIds,
 						mask,
 						preprocess,
@@ -355,6 +360,7 @@ export function FactorLabPage({
 			holdingPeriod,
 			mask,
 			preprocess,
+			regimeDimension,
 			resolveUniverseConstraint,
 			selectedUniverse?.name,
 			selectedUniverse?.universeId,
@@ -699,6 +705,11 @@ export function FactorLabPage({
 					onOpenFalsifiedArchive={() => setFalsifiedArchiveOpen(true)}
 					onNavigateToStrategyLibrary={() => {
 						void navigate({ to: "/research/strategies" });
+					}}
+					regimeDimension={regimeDimension}
+					onRegimeDimensionChange={(nextDim) => {
+						setRegimeDimension(nextDim);
+						runEvaluation({ regimeDimension: nextDim });
 					}}
 				/>
 			) : (

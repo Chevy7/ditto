@@ -100,6 +100,8 @@ const MOCK_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 		{ year: 2024, month: 10, days: 18, meanIc: -0.02 },
 		{ year: 2024, month: 11, days: 11, meanIc: 0.06 },
 	],
+	annualIcMatrix: [{ year: 2024, meanIc: 0.051, icIr: 0.71, hitRate: 0.63, days: 244 }],
+	famaMacbeth: { meanSlope: 0.004, nwTStat: 2.9, pValue: 0.004, periods: 244, nwLags: 5, rSquaredAvg: 0.02 },
 	quantiles: [
 		{ quantile: 1, annualReturn: -0.04, meanPeriodReturn: -0.001, avgCount: 24 },
 		{ quantile: 5, annualReturn: 0.21, meanPeriodReturn: 0.004, avgCount: 24 },
@@ -120,6 +122,9 @@ const MOCK_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 		{ regime: "低波上行", meanIc: 0.062, icIr: 0.84, longOnlyExcessAnnual: 0.14, days: 140 },
 		{ regime: "高波震荡", meanIc: -0.012, icIr: -0.18, longOnlyExcessAnnual: -0.02, days: 104 },
 	],
+	regimeDimension: "erp",
+	regimeSource: "macro_quadrant",
+	regimeFallbackReason: null,
 	topHoldings: [
 		{
 			instrumentId: 101,
@@ -277,6 +282,7 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 			compositeIr: 0.91,
 			compositeLongOnlyExcess: 0.15,
 			nDates: 244,
+			rollingWeights: [],
 			dropOne: [
 				{
 					factorName: "current_factor",

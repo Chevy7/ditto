@@ -196,4 +196,197 @@ export const backtestHandlers: RequestHandler[] = [
 			? HttpResponse.json({ data: mockBacktestAudit })
 			: HttpResponse.json({ detail: "audit not found", error_code: "BACKTEST_AUDIT_NOT_FOUND" }, { status: 404 }),
 	),
+	// Stage N4 Backtests Robustness 3-Pack handlers
+	http.post("/api/v1/backtests/rebalance-timing-sensitivity", async ({ request }) => {
+		const body = (await request.json()) as {
+			readonly strategy_id?: string | null;
+			readonly rebalance_freq?: string;
+		};
+		return HttpResponse.json({
+			data: {
+				strategy_id: body.strategy_id ?? null,
+				rebalance_freq: body.rebalance_freq ?? "weekly",
+				slots: [
+					{
+						slot_index: 0,
+						weekday_label: "周一",
+						annual_return_pct: 19.4,
+						total_return_pct: 42.5,
+						sharpe: 1.56,
+						max_drawdown_pct: -8.3,
+						calmar: 2.34,
+						total_turnover: 3.1,
+						rebalance_count: 102,
+						nav_preview: [1.0, 1.18, 1.425],
+					},
+					{
+						slot_index: 1,
+						weekday_label: "周二",
+						annual_return_pct: 18.8,
+						total_return_pct: 40.9,
+						sharpe: 1.51,
+						max_drawdown_pct: -8.6,
+						calmar: 2.19,
+						total_turnover: 3.1,
+						rebalance_count: 102,
+						nav_preview: [1.0, 1.17, 1.409],
+					},
+					{
+						slot_index: 2,
+						weekday_label: "周三",
+						annual_return_pct: 17.6,
+						total_return_pct: 38.1,
+						sharpe: 1.42,
+						max_drawdown_pct: -9.2,
+						calmar: 1.91,
+						total_turnover: 3.2,
+						rebalance_count: 102,
+						nav_preview: [1.0, 1.15, 1.381],
+					},
+					{
+						slot_index: 3,
+						weekday_label: "周四",
+						annual_return_pct: 18.2,
+						total_return_pct: 39.6,
+						sharpe: 1.47,
+						max_drawdown_pct: -8.9,
+						calmar: 2.04,
+						total_turnover: 3.1,
+						rebalance_count: 102,
+						nav_preview: [1.0, 1.16, 1.396],
+					},
+					{
+						slot_index: 4,
+						weekday_label: "周五",
+						annual_return_pct: 19.0,
+						total_return_pct: 41.5,
+						sharpe: 1.53,
+						max_drawdown_pct: -8.5,
+						calmar: 2.24,
+						total_turnover: 3.0,
+						rebalance_count: 102,
+						nav_preview: [1.0, 1.18, 1.415],
+					},
+				],
+				sharpe_mean: 1.5,
+				sharpe_std: 0.05,
+				sharpe_min: 1.42,
+				sharpe_max: 1.56,
+				sharpe_range: 0.14,
+				annual_return_mean_pct: 18.6,
+				annual_return_std_pct: 0.65,
+				annual_return_range_pct: 1.8,
+				max_drawdown_worst_pct: -9.2,
+				best_slot_index: 0,
+				worst_slot_index: 2,
+				robustness_grade: "robust",
+				assessment_note: "周一至周五 5 组调仓夏普极差 0.14、标准差 0.05，策略无显著调仓日运气偏差。",
+				elapsed_ms: 420,
+			},
+		});
+	}),
+	http.post("/api/v1/backtests/cost-sensitivity", async ({ request }) => {
+		const body = (await request.json()) as {
+			readonly strategy_id?: string | null;
+			readonly base_slippage_bps?: number;
+			readonly impact_y?: number;
+			readonly multipliers?: readonly number[];
+		};
+		const baseBps = body.base_slippage_bps ?? 2.0;
+		const baseY = body.impact_y ?? 0.25;
+		const mults = body.multipliers ?? [1.0, 1.5, 2.0, 3.0];
+		return HttpResponse.json({
+			data: {
+				strategy_id: body.strategy_id ?? null,
+				points: mults.map((m) => ({
+					multiplier: m,
+					base_slippage_bps: Number((baseBps * m).toFixed(2)),
+					impact_y: Number((baseY * m).toFixed(3)),
+					total_return_pct: Number((45.0 - m * 6.5).toFixed(2)),
+					annual_return_pct: Number((20.8 - m * 2.9).toFixed(2)),
+					sharpe: Number((1.75 - m * 0.24).toFixed(2)),
+					max_drawdown_pct: Number((-8.0 - m * 0.7).toFixed(2)),
+					calmar: Number((2.5 - m * 0.35).toFixed(2)),
+					total_turnover: 3.1,
+					total_fees: 1200,
+					total_slippage: Number((500 * m).toFixed(0)),
+					cost_drag_pct: Number((0.45 * m).toFixed(2)),
+					nav_preview: [1.0, Number((1.45 - m * 0.065).toFixed(3))],
+				})),
+				breakeven_cost_multiple: 4.85,
+				breakeven_status: "extrapolated",
+				baseline_sharpe: 1.51,
+				worst_sharpe: 1.03,
+				elapsed_ms: 360,
+			},
+		});
+	}),
+	http.post("/api/v1/backtests/block-bootstrap", async ({ request }) => {
+		const body = (await request.json()) as {
+			readonly run_id?: string | null;
+			readonly block_size?: number;
+			readonly n_samples?: number;
+			readonly seed?: number;
+			readonly initial_nav?: number;
+		};
+		const seed = body.seed ?? 42;
+		const blockSize = body.block_size ?? 10;
+		const nSamples = body.n_samples ?? 1000;
+		return HttpResponse.json({
+			data: {
+				source: body.run_id ? "backtest_run" : "daily_returns",
+				run_id: body.run_id ?? null,
+				seed,
+				block_size: blockSize,
+				effective_block_size: blockSize,
+				n_samples: nSamples,
+				n_observations: 244,
+				initial_nav: body.initial_nav ?? 1.0,
+				observed_max_drawdown_pct: 10.4,
+				observed_terminal_return_pct: 18.2,
+				observed_terminal_nav: 1.182,
+				observed_sharpe: 1.62,
+				observed_lag1_autocorr: 0.084,
+				bootstrap_mean_lag1_autocorr: 0.078,
+				prob_loss: 0.082,
+				max_drawdown_pct: {
+					p01: 5.1,
+					p05: 6.8,
+					p50: 11.6,
+					p95: 18.4,
+					p99: 23.1,
+					mean: 12.0,
+					std: 3.5,
+				},
+				terminal_return_pct: {
+					p01: -7.9,
+					p05: -1.8,
+					p50: 17.9,
+					p95: 38.6,
+					p99: 47.2,
+					mean: 18.1,
+					std: 11.8,
+				},
+				terminal_nav: {
+					p01: 0.921,
+					p05: 0.982,
+					p50: 1.179,
+					p95: 1.386,
+					p99: 1.472,
+					mean: 1.181,
+					std: 0.118,
+				},
+				sharpe: {
+					p01: -0.38,
+					p05: 0.19,
+					p50: 1.56,
+					p95: 2.71,
+					p99: 3.18,
+					mean: 1.54,
+					std: 0.71,
+				},
+				elapsed_ms: 132,
+			},
+		});
+	}),
 ];

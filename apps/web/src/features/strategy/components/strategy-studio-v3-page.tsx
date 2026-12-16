@@ -1104,6 +1104,111 @@ export function StrategyStudioV3Page({
 							/>
 						</label>
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							追踪止损模式
+							<select
+								disabled={!isDraft}
+								data-testid="strategy-v3-trailing-stop-mode"
+								value={draft.regime.trailing_stop_mode ?? "none"}
+								onChange={(e) => {
+									const mode = e.currentTarget.value as StrategyV3Response["regime"]["trailing_stop_mode"];
+									patchDraft((p) => ({
+										...p,
+										regime: {
+											...p.regime,
+											trailing_stop_mode: mode,
+											...(mode === "none" ? { trailing_stop_value: null } : {}),
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							>
+								<option value="none">无</option>
+								<option value="hwm_pct">高水位追踪止损 HWM</option>
+								<option value="atr_multiple">ATR 动态止损</option>
+							</select>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							追踪止损阈值（
+							{draft.regime.trailing_stop_mode === "atr_multiple" ? "ATR_20 倍数，如 2.5" : "比例，如 0.1 = 10%"}
+							）
+							<input
+								disabled={!isDraft || (draft.regime.trailing_stop_mode ?? "none") === "none"}
+								data-testid="strategy-v3-trailing-stop-value"
+								type="number"
+								step={draft.regime.trailing_stop_mode === "atr_multiple" ? "0.1" : "0.01"}
+								min={draft.regime.trailing_stop_mode === "atr_multiple" ? "0.1" : "0.01"}
+								placeholder={
+									draft.regime.trailing_stop_mode === "atr_multiple"
+										? "如 2.5×ATR_20"
+										: draft.regime.trailing_stop_mode === "hwm_pct"
+											? "如 0.10 = 10% 回撤"
+											: "启用追踪止损后填写"
+								}
+								value={draft.regime.trailing_stop_value ?? ""}
+								onChange={(e) => {
+									const raw = e.currentTarget.value;
+									const parsed = Number(raw);
+									patchDraft((p) => ({
+										...p,
+										regime: {
+											...p.regime,
+											trailing_stop_value: raw === "" || !Number.isFinite(parsed) || parsed <= 0 ? null : parsed,
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							年化目标波动率 (Vol Targeting)
+							<input
+								disabled={!isDraft}
+								data-testid="strategy-v3-target-vol-annual"
+								type="number"
+								step="0.01"
+								min="0.01"
+								placeholder="留空不控仓，如 0.15 = 15%"
+								value={draft.regime.target_vol_annual ?? ""}
+								onChange={(e) => {
+									const raw = e.currentTarget.value;
+									const parsed = Number(raw);
+									patchDraft((p) => ({
+										...p,
+										regime: {
+											...p.regime,
+											target_vol_annual: raw === "" || !Number.isFinite(parsed) || parsed <= 0 ? null : parsed,
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							防御替代资产（国债/短融/黄金 ETF ID）
+							<input
+								disabled={!isDraft}
+								data-testid="strategy-v3-defensive-asset-id"
+								type="number"
+								step="1"
+								min="1"
+								placeholder="留空切现金，如国债/短融/黄金 ETF ID"
+								value={draft.regime.defensive_asset_instrument_id ?? ""}
+								onChange={(e) => {
+									const raw = e.currentTarget.value.trim();
+									const parsed = Number.parseInt(raw, 10);
+									patchDraft((p) => ({
+										...p,
+										regime: {
+											...p.regime,
+											defensive_asset_instrument_id:
+												raw === "" || !Number.isInteger(parsed) || parsed < 1 ? null : parsed,
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
 							移动止损（比例，如 0.1 = 10%）
 							<input
 								disabled={!isDraft}
@@ -1176,6 +1281,7 @@ export function StrategyStudioV3Page({
 								<option value="inverse_vol">波动率倒数 Inverse Vol</option>
 								<option value="risk_parity">风险平价 Risk Parity (ERC)</option>
 								<option value="score_weight">得分加权</option>
+								<option value="cvxpy_turnover_penalized">CVXPY 换手惩罚优化</option>
 							</select>
 						</label>
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
@@ -1248,6 +1354,56 @@ export function StrategyStudioV3Page({
 									patchDraft((p) => ({
 										...p,
 										allocation: { ...p.allocation, exit_rank: exitRank },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							换手惩罚系数 λ (CVXPY)
+							<input
+								disabled={!isDraft}
+								data-testid="strategy-v3-turnover-penalty-lambda"
+								type="number"
+								step="0.005"
+								min="0"
+								placeholder="留空默认，如 0.02"
+								value={draft.allocation.turnover_penalty_lambda ?? ""}
+								onChange={(e) => {
+									const raw = e.currentTarget.value;
+									const parsed = Number(raw);
+									patchDraft((p) => ({
+										...p,
+										allocation: {
+											...p.allocation,
+											turnover_penalty_lambda: raw === "" || !Number.isFinite(parsed) || parsed < 0 ? null : parsed,
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							申万一级行业集中度上限
+							<input
+								disabled={!isDraft}
+								data-testid="strategy-v3-max-industry-weight"
+								type="number"
+								step="0.01"
+								min="0.01"
+								max="1"
+								placeholder="留空不限，如 0.25 = 25%"
+								value={draft.allocation.max_industry_weight ?? ""}
+								onChange={(e) => {
+									const raw = e.currentTarget.value;
+									const parsed = Number(raw);
+									patchDraft((p) => ({
+										...p,
+										allocation: {
+											...p.allocation,
+											max_industry_weight:
+												raw === "" || !Number.isFinite(parsed) || parsed <= 0 || parsed > 1 ? null : parsed,
+										},
 									}));
 								}}
 								className={INPUT_CLASS}
@@ -1508,6 +1664,7 @@ export function StrategyStudioV3Page({
 							<span>· 涨跌停拦截 {fullResult.rule_triggers.limit_blocks}</span>
 							<span>· 停牌顺延 {fullResult.rule_triggers.suspension_deferrals}</span>
 							<span>· 移动止损 {fullResult.rule_triggers.trailing_stop_exits}</span>
+							<span>· 目标波动降仓 {fullResult.rule_triggers.vol_target_de_risk_days ?? 0} 天</span>
 							<span>· ADV限流 {fullResult.rule_triggers.adv_capped_orders}</span>
 						</div>
 					)}
