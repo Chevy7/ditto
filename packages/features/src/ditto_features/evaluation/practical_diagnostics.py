@@ -505,6 +505,8 @@ def _compute_latest_cross_section(
     tuple[DeviationBarItem, ...],
 ]:
     """Extract latest date Top-K / Bottom-K stocks and industry/mcap deviation bars."""
+    if panel.is_empty() or factor_col not in panel.columns:
+        return None, (), (), (), ()
     valid = panel.filter(pl.col(factor_col).cast(pl.Float64, strict=False).is_finite())
     if valid.is_empty():
         return None, (), (), (), ()

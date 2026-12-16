@@ -132,7 +132,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 			startDate: bounds.startDate,
 			endDate: bounds.endDate,
 			asOfDate: isHistorical && clockAsOfDate ? clockAsOfDate : undefined,
-			phase: clockPhase,
+			phase: isHistorical && clockAsOfDate ? clockPhase : undefined,
 			accountId,
 			category: category === "all" ? undefined : category,
 			holdingsOnly,

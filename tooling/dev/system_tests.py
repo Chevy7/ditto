@@ -79,6 +79,8 @@ _LANE_SPECS = (
     ("watchlist_chart_app:app", "ditto-sys-wl-", "watchlist-instrument-chart.spec.ts"),
     ("backtest_nav_app:app", "ditto-sys-bt-", "backtest-research-loop.spec.ts"),
     ("factor_series_app:app", "ditto-sys-fac-", "factor-charts.spec.ts"),
+    ("n3_v15_workbench_app:app", "ditto-sys-n3-", "n3-v15-decision-workbench.spec.ts"),
+    ("n4_sota_workbench_app:app", "ditto-sys-n4-", "n4-sota-quant-workbench.spec.ts"),
 )
 FIXTURE_LANES = tuple(_FixtureLane(f"{_F_MOD}{t}", p, s) for t, p, s in _LANE_SPECS)
 _LANES_BY_NAME = {ln.name: ln for ln in FIXTURE_LANES}

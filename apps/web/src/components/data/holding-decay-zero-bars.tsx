@@ -117,7 +117,7 @@ export function HoldingDecayZeroBars({
 			) : (
 				<svg
 					viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-					role="img"
+					role={onSelect ? "group" : "img"}
 					aria-label={`${title}（共用零基线比例柱图）`}
 					className="h-44 w-full"
 				>

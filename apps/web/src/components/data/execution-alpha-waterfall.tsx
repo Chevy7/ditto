@@ -369,13 +369,25 @@ export function ExecutionAlphaWaterfall({
 						moveStepTo(bridgeBars.length - 1);
 					}
 				}}
+				onClick={(event) => {
+					const legId = (event.target as Element | null)?.closest?.("[data-leg-id]")?.getAttribute("data-leg-id");
+					if (legId && isInteractiveLegId(legId) && onSelectLeg) {
+						onSelectLeg(selectedLegId === legId ? null : legId);
+					}
+				}}
+				onMouseMove={(event) => {
+					const legId =
+						(event.target as Element | null)?.closest?.("[data-leg-id]")?.getAttribute("data-leg-id") ?? null;
+					setHoveredId(legId);
+				}}
+				onMouseLeave={() => setHoveredId(null)}
 				className="mt-2 overflow-x-auto rounded-(--radius-sm) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 			>
 				<svg
 					viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
 					className="h-56 w-full min-w-[520px]"
 					data-testid={`${testId}-svg`}
-					aria-label="8 步闭合执行 Alpha 瀑布图"
+					aria-hidden="true"
 				>
 					<title>8 步闭合执行 Alpha 瀑布图</title>
 					<line
@@ -402,11 +414,6 @@ export function ExecutionAlphaWaterfall({
 						const connectorY = toY(bar.endVal);
 						const nextCenterX = PAD_X + slotWidth * (index + 1) + slotWidth / 2;
 						const canInteract = Boolean(leg && onSelectLeg);
-
-						const handleToggle = () => {
-							if (!leg || !onSelectLeg) return;
-							onSelectLeg(isSelected ? null : leg.legId);
-						};
 
 						return (
 							<g key={bar.id}>
@@ -455,21 +462,16 @@ export function ExecutionAlphaWaterfall({
 										>
 											{bar.axisLabel}
 										</text>
-										<foreignObject x={slotX} y={0} width={slotWidth} height={CHART_HEIGHT}>
-											<button
-												type="button"
-												tabIndex={-1}
-												data-testid={`${testId}-svg-hit-${leg.legId}`}
-												aria-label={`点击瀑布柱筛选 ${leg.label}（${formatSignedPct(bar.displayValue)}）`}
-												aria-pressed={isSelected}
-												onClick={handleToggle}
-												onMouseEnter={() => setHoveredId(leg.legId)}
-												onMouseLeave={() => setHoveredId((prev) => (prev === leg.legId ? null : prev))}
-												onFocus={() => setHoveredId(leg.legId)}
-												onBlur={() => setHoveredId((prev) => (prev === leg.legId ? null : prev))}
-												className="block h-full w-full cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
-											/>
-										</foreignObject>
+										<rect
+											x={slotX}
+											y={0}
+											width={slotWidth}
+											height={CHART_HEIGHT}
+											fill="transparent"
+											data-leg-id={leg.legId}
+											data-testid={`${testId}-svg-hit-${leg.legId}`}
+											className="cursor-pointer"
+										/>
 									</g>
 								) : (
 									<g data-testid={bar.interactiveLeg ? `${testId}-svg-${bar.id}` : `${testId}-bar-${bar.id}`}>

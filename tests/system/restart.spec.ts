@@ -67,5 +67,68 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 	await expect(page.getByTestId("today-canvas")).toBeVisible();
 	await expect(page.getByText("今日工作台")).toBeVisible();
 	await expectNoSeriousA11yBothThemes(page);
+
+	// Stage N3 SQLite restart persistence verification: Watchlist, Calendar event, Observation, Study Draft, Private Note & Blind Replay
+	const wlRes = await request.get(`${apiOrigin}/api/v1/market/watchlist/items`, { headers: contractHeaders });
+	expect(wlRes.status()).toBe(200);
+	await expect(wlRes.json()).resolves.toMatchObject({
+		data: {
+			items: expect.arrayContaining([expect.objectContaining({ instrument_id: 600519 })]),
+		},
+	});
+
+	const obsRes = await request.get(`${apiOrigin}/api/v1/market/observations?instrument_id=600519`, {
+		headers: contractHeaders,
+	});
+	expect(obsRes.status()).toBe(200);
+	await expect(obsRes.json()).resolves.toMatchObject({
+		data: {
+			observations: expect.arrayContaining([
+				expect.objectContaining({ observation_id: "obs-restart-001", thesis: "重启观察保留验证" }),
+			]),
+		},
+	});
+
+	const draftsRes = await request.get(`${apiOrigin}/api/v1/research/study-drafts`, { headers: contractHeaders });
+	expect(draftsRes.status()).toBe(200);
+	await expect(draftsRes.json()).resolves.toMatchObject({
+		data: {
+			drafts: expect.arrayContaining([
+				expect.objectContaining({ study_id: "study-restart-001", active_month: "2026-09" }),
+			]),
+		},
+	});
+
+	const notesRes = await request.get(
+		`${apiOrigin}/api/v1/research/private-notes?snapshot_as_of_date=2026-09-04&subject_type=backtest`,
+		{ headers: contractHeaders },
+	);
+	expect(notesRes.status()).toBe(200);
+	await expect(notesRes.json()).resolves.toMatchObject({
+		data: {
+			notes: expect.arrayContaining([
+				expect.objectContaining({ note_id: "note-restart-001", content: "历史快照下私人研究手记重启持久验证" }),
+			]),
+		},
+	});
+
+	const brRes = await request.get(`${apiOrigin}/api/v1/portfolio/review/blind-replay/sessions`, {
+		headers: contractHeaders,
+	});
+	expect(brRes.status()).toBe(200);
+	await expect(brRes.json()).resolves.toMatchObject({
+		data: {
+			sessions: expect.arrayContaining([
+				expect.objectContaining({ session_id: "br-restart-001", trade_ref: "trade-restart-001" }),
+			]),
+		},
+	});
+
+	// Reload 17th route /markets/calendar in browser and assert personal event survived real API restart
+	await page.goto("/markets/calendar", { waitUntil: "networkidle" });
+	await expect(
+		page.getByRole("region", { name: "即将到来事件倒计时清单" }).getByText("重启持久化复查日"),
+	).toBeVisible();
+	await expectNoSeriousA11yBothThemes(page);
 	expect(browserErrors).toEqual([]);
 });

@@ -178,6 +178,13 @@ export function FactorMonthlyIcSlider({
 						stepTo(observations.length - 1);
 					}
 				}}
+				onClick={(event) => {
+					const ym = (event.target as Element | null)?.closest?.("[data-month-ym]")?.getAttribute("data-month-ym");
+					if (ym) {
+						onObservationMonthChange(ym);
+						sliderRef.current?.focus({ preventScroll: true });
+					}
+				}}
 				className="cursor-pointer rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-1 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 			>
 				<svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="h-28 w-full" aria-hidden="true">
@@ -235,18 +242,15 @@ export function FactorMonthlyIcSlider({
 								>
 									{obs.ym.slice(2)}
 								</text>
-								<foreignObject x={slotX} y={0} width={slotW} height={SVG_H}>
-									<button
-										type="button"
-										tabIndex={-1}
-										aria-label={`选择观察月 ${obs.ym}`}
-										onClick={() => {
-											onObservationMonthChange(obs.ym);
-											sliderRef.current?.focus({ preventScroll: true });
-										}}
-										className="block h-full w-full cursor-pointer border-0 bg-transparent p-0"
-									/>
-								</foreignObject>
+								<rect
+									x={slotX}
+									y={0}
+									width={slotW}
+									height={SVG_H}
+									fill="transparent"
+									data-month-ym={obs.ym}
+									className="cursor-pointer"
+								/>
 							</g>
 						);
 					})}

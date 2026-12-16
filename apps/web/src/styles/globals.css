@@ -550,40 +550,52 @@ tr[data-selected="true"],
 		var(--stat-missing-stripe) 3px,
 		var(--stat-missing-stripe) 4px
 	);
+	color: var(--color-foreground);
 }
 /* Exact 0.000: neutral gray midpoint (never mapped to positive bucket) */
 .heat-cell[data-heat="zero"] {
 	background: var(--stat-zero);
+	color: var(--st-0-fg);
 }
 .heat-cell[data-heat="neg-1"] {
 	background: var(--stat-neg-1);
+	color: var(--st-n1-fg);
 }
 .heat-cell[data-heat="neg-2"] {
 	background: var(--stat-neg-2);
+	color: var(--st-n2-fg);
 }
 .heat-cell[data-heat="neg-3"] {
 	background: var(--stat-neg-3);
+	color: var(--st-n3-fg);
 }
 .heat-cell[data-heat="neg-4"] {
 	background: var(--stat-neg-4);
+	color: var(--st-n4-fg);
 }
 .heat-cell[data-heat="neg-5"] {
 	background: var(--stat-neg-5);
+	color: var(--st-n4-fg);
 }
 .heat-cell[data-heat="pos-1"] {
 	background: var(--stat-pos-1);
+	color: var(--st-p1-fg);
 }
 .heat-cell[data-heat="pos-2"] {
 	background: var(--stat-pos-2);
+	color: var(--st-p2-fg);
 }
 .heat-cell[data-heat="pos-3"] {
 	background: var(--stat-pos-3);
+	color: var(--st-p3-fg);
 }
 .heat-cell[data-heat="pos-4"] {
 	background: var(--stat-pos-4);
+	color: var(--st-p4-fg);
 }
 .heat-cell[data-heat="pos-5"] {
 	background: var(--stat-pos-5);
+	color: var(--st-p4-fg);
 }
 
 /* ── Portfolio drift chart: 单 as_of 三组合两两权重漂移发散条 ──

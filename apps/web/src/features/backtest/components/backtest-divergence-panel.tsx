@@ -174,13 +174,16 @@ function RealCalendarDualSvg({
 
 	const hlX1 = highlightStart ? Math.max(PAD_X, Math.min(SVG_W - PAD_X, toX(highlightStart))) : null;
 	const hlX2 = highlightEnd ? Math.max(PAD_X, Math.min(SVG_W - PAD_X, toX(highlightEnd))) : null;
-	const cursorX = cursorDate && dates.includes(cursorDate) ? toX(cursorDate) : null;
+	const cursorIdx = cursorDate ? dates.indexOf(cursorDate) : -1;
+	const cursorX = cursorIdx >= 0 ? toX(dates[cursorIdx]!) : null;
+	const resolvedCursorIdx = cursorIdx >= 0 ? cursorIdx : Math.max(0, dates.length - 1);
 
-	return (
+	const svgElement = (
 		<svg
 			data-testid={testId}
-			role="img"
-			aria-label={ariaLabel}
+			role={onSelectDate ? undefined : "img"}
+			aria-label={onSelectDate ? undefined : ariaLabel}
+			aria-hidden={onSelectDate ? "true" : undefined}
 			viewBox={`0 0 ${SVG_W} ${height}`}
 			className="w-full rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas)"
 		>
@@ -259,7 +262,7 @@ function RealCalendarDualSvg({
 				/>
 			)}
 
-			{/* Clickable semantic date markers */}
+			{/* Clickable semantic date markers (event-delegated to outer slider — zero nested interactive controls) */}
 			{onSelectDate &&
 				dates.map((iso) => {
 					const cx = toX(iso);
@@ -271,19 +274,61 @@ function RealCalendarDualSvg({
 								r={3}
 								fill={iso === cursorDate ? "var(--border-focus)" : "var(--chart-axis-text)"}
 							/>
-							<foreignObject x={cx - 6} y={height - 14} width={12} height={14}>
-								<button
-									type="button"
-									tabIndex={-1}
-									aria-label={`定位交易日 ${iso}`}
-									onClick={() => onSelectDate(iso)}
-									className="block h-full w-full cursor-pointer border-0 bg-transparent p-0"
-								/>
-							</foreignObject>
+							<rect
+								x={cx - 6}
+								y={height - 14}
+								width={12}
+								height={14}
+								fill="transparent"
+								data-iso-date={iso}
+								className="cursor-pointer"
+							/>
 						</g>
 					);
 				})}
 		</svg>
+	);
+
+	if (!onSelectDate) return svgElement;
+
+	const stepDate = (nextIdx: number) => {
+		const clamped = Math.max(0, Math.min(dates.length - 1, nextIdx));
+		const targetIso = dates[clamped];
+		if (targetIso) onSelectDate(targetIso);
+	};
+
+	return (
+		<div
+			role="slider"
+			tabIndex={0}
+			aria-label={ariaLabel}
+			aria-valuemin={0}
+			aria-valuemax={Math.max(0, dates.length - 1)}
+			aria-valuenow={resolvedCursorIdx}
+			aria-valuetext={dates[resolvedCursorIdx] ?? ""}
+			onKeyDown={(event) => {
+				if (event.key === "ArrowLeft") {
+					event.preventDefault();
+					stepDate(resolvedCursorIdx - 1);
+				} else if (event.key === "ArrowRight") {
+					event.preventDefault();
+					stepDate(resolvedCursorIdx + 1);
+				} else if (event.key === "Home") {
+					event.preventDefault();
+					stepDate(0);
+				} else if (event.key === "End") {
+					event.preventDefault();
+					stepDate(dates.length - 1);
+				}
+			}}
+			onClick={(event) => {
+				const iso = (event.target as Element | null)?.closest?.("[data-iso-date]")?.getAttribute("data-iso-date");
+				if (iso) onSelectDate(iso);
+			}}
+			className="rounded-(--radius-3) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+		>
+			{svgElement}
+		</div>
 	);
 }
 

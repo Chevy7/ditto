@@ -610,4 +610,109 @@ test.describe
 				expect(arrayField(payload, "data")).toEqual([]);
 			}
 		});
+
+		test("persists Stage N3 SQLite Watchlist (import-legacy), personal Calendar event, Observation, Study Draft, Private Note & Blind Replay before restart", async ({
+			page,
+			request,
+		}) => {
+			const browserErrors = captureBrowserErrors(page);
+
+			// 1. SQLite Watchlist import-legacy from localStorage
+			await page.addInitScript(() => {
+				if (!window.sessionStorage.getItem("__n3_legacy_seeded")) {
+					window.sessionStorage.setItem("__n3_legacy_seeded", "1");
+					window.localStorage.setItem("ditto.market-watchlist.v1", JSON.stringify([600519]));
+				}
+			});
+			await page.goto("/markets/watchlist", { waitUntil: "networkidle" });
+			await expect
+				.poll(async () => page.evaluate(() => window.localStorage.getItem("ditto.market-watchlist.v1")))
+				.toBeNull();
+			const wlRes = await expectJson(
+				await request.get(`${apiOrigin}/api/v1/market/watchlist/items`, { headers: contractHeaders }),
+				200,
+			);
+			expect(arrayField(objectField(wlRes, "data"), "items")).toEqual(
+				expect.arrayContaining([expect.objectContaining({ instrument_id: 600519 })]),
+			);
+
+			// 2. 17th route /markets/calendar: create personal event via real UI + dual-theme Axe
+			await page.goto("/markets/calendar", { waitUntil: "networkidle" });
+			await page.getByLabel("事件标题").fill("重启持久化复查日");
+			await page.getByLabel("事件备注").fill("重启后端后仍须从 SQLite 完整读回");
+			await page.getByTestId("calendar-personal-submit").click();
+			await expect(
+				page.getByRole("region", { name: "即将到来事件倒计时清单" }).getByText("重启持久化复查日"),
+			).toBeVisible();
+			await expectNoSeriousAccessibilityViolations(page);
+
+			// 3. Observation, Study Draft, Private Research Note & Blind Replay Session persisted in SQLite
+			await expectJson(
+				await request.post(`${apiOrigin}/api/v1/market/observations`, {
+					headers: contractHeaders,
+					data: {
+						observation_id: "obs-restart-001",
+						instrument_id: 600519,
+						basis_close_date: "2026-09-04",
+						earliest_executable_date: "2026-09-07",
+						source_view: "chart",
+						thesis: "重启观察保留验证",
+						invalidation_condition: "跌破前低",
+					},
+				}),
+				201,
+			);
+			await expectJson(
+				await request.post(`${apiOrigin}/api/v1/research/study-drafts`, {
+					headers: contractHeaders,
+					data: {
+						study_id: "study-restart-001",
+						preset_key: "restart-topic",
+						formula: "cs_rank(fin.roe_ttm)",
+						universe_scope: "csi800",
+						date_start: "2025-01-01",
+						date_end: "2026-09-04",
+						cost_bps: 15,
+						question_type: "crash_breadth",
+						regime_highlight: "急跌",
+						validation_scope: "all_crash_3of3",
+						observation_months: ["2026-03", "2026-06", "2026-09"],
+						active_month: "2026-09",
+					},
+				}),
+				201,
+			);
+			await expectJson(
+				await request.post(`${apiOrigin}/api/v1/research/private-notes`, {
+					headers: contractHeaders,
+					data: {
+						note_id: "note-restart-001",
+						snapshot_as_of_date: "2026-09-04",
+						subject_type: "backtest",
+						subject_id: "restart-run",
+						content: "历史快照下私人研究手记重启持久验证",
+					},
+				}),
+				201,
+			);
+			await expectJson(
+				await request.post(`${apiOrigin}/api/v1/portfolio/review/blind-replay/sessions`, {
+					headers: contractHeaders,
+					data: {
+						session_id: "br-restart-001",
+						account_id: "system-manual",
+						trade_ref: "trade-restart-001",
+						instrument_id: 600519,
+						entry_bar_index: 1,
+						bars: [
+							{ bar_index: 0, timestamp: "2026-09-04T09:35:00+08:00", open: 100, high: 101, low: 99, close: 100.5, volume: 1000 },
+							{ bar_index: 1, timestamp: "2026-09-04T09:40:00+08:00", open: 100.5, high: 102, low: 100, close: 101.5, volume: 1200 },
+							{ bar_index: 2, timestamp: "2026-09-04T09:45:00+08:00", open: 101.5, high: 103, low: 101, close: 102.5, volume: 1400 },
+						],
+					},
+				}),
+				201,
+			);
+			expect(browserErrors.filter((line) => !line.includes("status of 404"))).toEqual([]);
+		});
 	});

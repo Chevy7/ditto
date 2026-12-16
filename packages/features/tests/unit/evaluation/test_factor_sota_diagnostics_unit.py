@@ -159,3 +159,19 @@ def test_practical_diagnostics_surfaces_fama_macbeth_and_annual_ic_matrix() -> N
     assert diag_macro.regime_dimension == "erp"
     assert diag_macro.regime_fallback_reason is None
     assert {p.regime for p in diag_macro.regime_ic} == {"erp_high", "erp_low"}
+
+
+def test_empty_panel_without_factor_column_returns_empty_diagnostics() -> None:
+    """Empty panel before DSL evaluation must fail-soft with empty diagnostics."""
+    empty_panel = pl.DataFrame(
+        schema={
+            "instrument_id": pl.Int64,
+            "trade_date": pl.Date,
+            "close": pl.Float64,
+        }
+    )
+    diag = compute_practical_factor_diagnostics(empty_panel)
+    assert diag.n_dates == 0
+    assert diag.latest_date is None
+    assert diag.top_holdings == ()
+    assert diag.bottom_holdings == ()

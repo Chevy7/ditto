@@ -225,6 +225,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 	const detail = useInstrumentDetail(id);
 	const clockMode = useQueryClockStore((state) => state.mode);
 	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
+	const clockPhase = useQueryClockStore((state) => state.phase);
 	const intradaySelected = isIntradayBarPeriod(period);
 	const numericInstrumentId = Number(id);
 	const validInstrumentId = Number.isInteger(numericInstrumentId) && numericInstrumentId > 0;
@@ -320,14 +321,15 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 	});
 	const activeMicroItem = liveMicrostructure.query.data?.items?.[0] ?? null;
 
+	const dualContextClockParams =
+		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate)
+			? { asOfDate: clockAsOfDate, phase: clockPhase }
+			: anchoredEndDate
+				? { asOfDate: anchoredEndDate, phase: clockPhase }
+				: {};
 	const dualContextQuery = useQuery({
-		queryKey: dualContextKeys.context(validInstrumentId ? numericInstrumentId : 0, {
-			asOfDate: effectiveEndDate,
-		}),
-		queryFn: () =>
-			fetchInstrumentDualContext(numericInstrumentId, {
-				asOfDate: effectiveEndDate,
-			}),
+		queryKey: dualContextKeys.context(validInstrumentId ? numericInstrumentId : 0, dualContextClockParams),
+		queryFn: () => fetchInstrumentDualContext(numericInstrumentId, dualContextClockParams),
 		enabled: validInstrumentId,
 		retry: false,
 	});
@@ -753,6 +755,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 
 	const activeTodayPlanProgress = syncedPlan?.progress ?? dualContext?.today_plan_object?.progress ?? null;
 	const activeTodayPlanMeta = syncedPlan ?? dualContext?.today_plan_object ?? null;
+	const activeTodayPlanAccountId = syncedPlan?.account_id ?? undefined;
 	const draftHref = useMemo(() => {
 		const params = new URLSearchParams({
 			tab: "manual",
@@ -761,6 +764,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 			draft_name: detail.data?.name ?? dualContext?.name ?? String(numericInstrumentId),
 			draft_side: activeTodayPlanMeta?.side ?? "buy",
 		});
+		if (activeTodayPlanAccountId) params.set("account_id", activeTodayPlanAccountId);
 		if (activeTodayPlanMeta?.plan_price) params.set("draft_price", String(activeTodayPlanMeta.plan_price));
 		if (activeTodayPlanMeta?.stop_price) params.set("draft_stop", String(activeTodayPlanMeta.stop_price));
 		if (activeTodayPlanMeta?.target_price) params.set("draft_target", String(activeTodayPlanMeta.target_price));
@@ -771,6 +775,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 			);
 		return `/portfolio/accounts?${params.toString()}`;
 	}, [
+		activeTodayPlanAccountId,
 		activeTodayPlanMeta,
 		activeTodayPlanProgress,
 		detail.data?.name,
@@ -1473,6 +1478,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 											to="/portfolio/accounts"
 											search={{
 												tab: "manual",
+												...(activeTodayPlanAccountId ? { account_id: activeTodayPlanAccountId } : {}),
 												draft_instrument_id: numericInstrumentId,
 												draft_ts_code: detail.data?.ticker ?? dualContext.ts_code,
 												draft_name: detail.data?.name ?? dualContext.name,

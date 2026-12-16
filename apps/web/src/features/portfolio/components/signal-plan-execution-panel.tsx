@@ -449,22 +449,24 @@ export function SignalPlanExecutionPanel({
 			{/* Fixed-height 4dp 1R + SW L1 industry verdict strip BELOW price input (guarantees 0px input jump) */}
 			<div
 				data-testid="plan-1r-ratio-4dp"
-				className="grid min-h-10 grid-cols-2 items-center gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-2.5 py-1.5 font-data tabular-nums"
+				className="grid h-12 grid-cols-2 items-center gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-2.5 py-1 font-data tabular-nums"
 			>
-				<div>
-					<span className="text-(--text-tertiary)">单票 1R 占比：</span>
-					<span
-						className={
-							riskEval.exceedsBudget ? "font-semibold text-(--status-danger-fg)" : "font-medium text-(--text-primary)"
-						}
-					>
-						{riskEval.riskPct4dp !== null ? `${riskEval.riskPct4dp.toFixed(4)}%` : "—"}
-					</span>
-					<span className="ml-1.5 text-(--status-danger-fg)">
-						{riskEval.exceedsBudget ? `超预算 +¥${fmtMoney(riskEval.excessCny)}` : ""}
-					</span>
+				<div className="min-w-0">
+					<div className="truncate">
+						<span className="text-(--text-tertiary)">单票 1R 占比：</span>
+						<span
+							className={
+								riskEval.exceedsBudget ? "font-semibold text-(--status-danger-fg)" : "font-medium text-(--text-primary)"
+							}
+						>
+							{riskEval.riskPct4dp !== null ? `${riskEval.riskPct4dp.toFixed(4)}%` : "—"}
+						</span>
+					</div>
+					<div className="h-4 truncate text-xs text-(--status-danger-fg)">
+						{riskEval.exceedsBudget ? `超预算 +¥${fmtMoney(riskEval.excessCny)}` : "\u00a0"}
+					</div>
 				</div>
-				<div className="text-right text-(--text-secondary)">
+				<div className="truncate text-right text-(--text-secondary)">
 					申万一级 {signal.industry || "未分类"} · 拟占 {riskEval.industryWeightPct.toFixed(1)}%
 				</div>
 			</div>

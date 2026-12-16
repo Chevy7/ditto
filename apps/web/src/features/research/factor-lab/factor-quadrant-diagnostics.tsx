@@ -635,34 +635,38 @@ export function FactorQuadrantDiagnostics({
 						) : null}
 					</div>
 					{result.famaMacbeth ? (
-						<dl className="grid grid-cols-2 gap-2 font-data tabular-nums sm:grid-cols-4">
-							<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
-								<dt className="font-sans text-(--color-foreground-secondary)">均值斜率</dt>
-								<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
-									{formatSigned(result.famaMacbeth.meanSlope, 4)}
-								</dd>
-							</div>
-							<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
-								<dt className="font-sans text-(--color-foreground-secondary)">Newey-West t 值</dt>
-								<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
-									{formatSigned(result.famaMacbeth.nwTStat, 2)}
-								</dd>
-							</div>
-							<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
-								<dt className="font-sans text-(--color-foreground-secondary)">双尾 p 值</dt>
-								<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
-									{result.famaMacbeth.pValue.toFixed(4)}
-								</dd>
-							</div>
-							<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
-								<dt className="font-sans text-(--color-foreground-secondary)">有效横截面期数</dt>
-								<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">{result.famaMacbeth.periods}</dd>
-							</div>
-							<div className="col-span-2 text-(--color-foreground-secondary) sm:col-span-4">
+						<div className="space-y-2 font-data tabular-nums">
+							<dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">均值斜率</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
+										{formatSigned(result.famaMacbeth.meanSlope, 4)}
+									</dd>
+								</div>
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">Newey-West t 值</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
+										{formatSigned(result.famaMacbeth.nwTStat, 2)}
+									</dd>
+								</div>
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">双尾 p 值</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
+										{result.famaMacbeth.pValue.toFixed(4)}
+									</dd>
+								</div>
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">有效横截面期数</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
+										{result.famaMacbeth.periods}
+									</dd>
+								</div>
+							</dl>
+							<p className="text-(--color-foreground-secondary)">
 								HAC 滞后阶数 lag={result.famaMacbeth.nwLags} · 横截面平均 R²{" "}
 								{(result.famaMacbeth.rSquaredAvg * 100).toFixed(2)}%
-							</div>
-						</dl>
+							</p>
+						</div>
 					) : (
 						<p className="text-(--color-foreground-secondary)">
 							当前区间横截面样本不足，暂无法计算 Fama-MacBeth Newey-West HAC 回归统计。

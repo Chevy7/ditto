@@ -64,11 +64,29 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		await page.reload();
 		await expect(page.getByRole("link", { name: FAR_STOCK_NAME })).toBeVisible();
 		await expect(page.locator('[data-info-unit="watchlist-row"]')).toHaveCount(1);
-		const stored = await page.evaluate(
-			(key: string) => window.localStorage.getItem(key),
-			WATCHLIST_STORAGE_KEY,
+		// Stage N3B: Watchlist persists in SQLite (not legacy localStorage)
+		const sqliteRes = await page.request.get(`${apiOrigin}/api/v1/market/watchlist/items`, {
+			headers: { "X-Ditto-API-Contract-Version": "v1" },
+		});
+		expect(sqliteRes.status()).toBe(200);
+		const sqliteItems = ((await sqliteRes.json()).data.items as Array<{ instrument_id: number }>).map(
+			(item) => item.instrument_id,
 		);
-		expect(JSON.parse(stored ?? "[]")).toEqual([FAR_STOCK_ID]);
+		expect(sqliteItems).toEqual([FAR_STOCK_ID]);
+
+		// Stage N3B: Edit PriceRuler levels + thesis/invalidation and verify SQLite reload persistence
+		await page.getByTestId(`watchlist-edit-plan-${FAR_STOCK_ID}`).click();
+		await page.getByLabel("计划入场价").fill("100");
+		await page.getByLabel("计划止损价").fill("92");
+		await page.getByLabel("计划目标价").fill("120");
+		await page.getByLabel("关注逻辑").fill("突破量能确认回踩");
+		await page.getByLabel("失效条件").fill("跌破 92 放量");
+		await page.getByTestId(`watchlist-save-plan-${FAR_STOCK_ID}`).click();
+		await expect(page.getByText("突破量能确认回踩")).toBeVisible();
+		await expect(page.getByRole("img", { name: /止损 92\.00.*入场 100\.00.*目标 120\.00/ })).toBeVisible();
+		await page.reload();
+		await expect(page.getByText("突破量能确认回踩")).toBeVisible();
+		await expect(page.getByRole("img", { name: /止损 92\.00.*入场 100\.00.*目标 120\.00/ })).toBeVisible();
 
 		// Round-trip into instrument detail and back preserves watchlist state
 		await page.getByRole("link", { name: FAR_STOCK_NAME }).click();
@@ -92,12 +110,15 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		await expect(evidence).toContainText("共 120 项 · 已加载 40");
 		await page.keyboard.press("Escape");
 
-		// Explicit unknown and delisted state handling
+		// Stage N3B: Automatic one-time import-legacy from localStorage into SQLite + unknown/delisted handling
 		await page.evaluate(
 			([key, ids]: [string, string]) => window.localStorage.setItem(key, ids),
 			[WATCHLIST_STORAGE_KEY, JSON.stringify([9999999, DELISTED_ID])] as [string, string],
 		);
 		await page.reload();
+		await expect
+			.poll(async () => page.evaluate((key: string) => window.localStorage.getItem(key), WATCHLIST_STORAGE_KEY))
+			.toBeNull();
 		const unknownRow = page.locator('[data-info-unit="watchlist-row"][data-row-state="unknown"]');
 		await expect(unknownRow).toBeVisible();
 		await expect(unknownRow).toContainText("目录中未找到");
@@ -105,6 +126,14 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		await expect(delistedRow).toBeVisible();
 		await expect(delistedRow).toContainText(DELISTED_NAME);
 		await expect(delistedRow.getByText("已退出")).toBeVisible();
+		const migratedRes = await page.request.get(`${apiOrigin}/api/v1/market/watchlist/items`, {
+			headers: { "X-Ditto-API-Contract-Version": "v1" },
+		});
+		expect(migratedRes.status()).toBe(200);
+		const migratedIds = ((await migratedRes.json()).data.items as Array<{ instrument_id: number }>).map(
+			(item) => item.instrument_id,
+		);
+		expect(migratedIds).toEqual(expect.arrayContaining([FAR_STOCK_ID, 9999999, DELISTED_ID]));
 
 		await expectNoSeriousA11yBothThemes(page);
 		// Unknown instrument id 9999999 intentionally probes GET /api/v1/metadata/instruments/9999999 -> 404.
