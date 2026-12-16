@@ -30,6 +30,10 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
 
 from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.alerts import (
+    AlertChannelTransport,
+    AlertManagerTransport,
+)
 from ditto_application.processes.execution.backtest_audit import (
     BacktestReportRecovery,
     recover_backtest_report,
@@ -222,3 +226,11 @@ class AppProcessProvider(Provider):
     def factor_bridge(self) -> FactorBridge:
         """因子桥接服务."""
         return FactorBridge()
+
+    @provide
+    def alert_channel_transport(
+        self,
+        alert_manager: AlertManager,
+    ) -> AlertChannelTransport:
+        """Adapt platform AlertManager to the Q11 TieredAlertService transport port."""
+        return AlertManagerTransport(alert_manager)

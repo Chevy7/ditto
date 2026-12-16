@@ -16,6 +16,7 @@ from ditto_platform.foundation import logger
 from ditto_platform.services import (
     AlertManager,
     EmailSender,
+    MacOSNotificationSender,
     NotificationSender,
     NotificationSettings,
     TelegramSender,
@@ -89,6 +90,11 @@ class NotificationProvider(Provider):
 
         """
         senders: list[NotificationSender] = []
+
+        # macOS 原生通知发送器（非 Darwin 宿主下安全降级，禁用时不注册）
+        if notification_settings.macos_notification_enabled:
+            senders.append(MacOSNotificationSender(notification_settings))
+            logger.info("macOS notification sender initialized")
 
         # Email 发送器
         if notification_settings.email_to:

@@ -1,0 +1,597 @@
+"""Tests for Q11 TieredAlertService, evaluators, and backup DI wiring."""
+
+from __future__ import annotations
+
+import subprocess
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import NamedTuple
+from unittest.mock import patch
+
+import ditto_platform.services.notification.channels.email as email_module
+import polars as pl
+import pytest
+from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.alerts import (
+    ALERT_RULE_CATALOG,
+    AlertManagerTransport,
+    AlertPreferenceUpdateItem,
+    IntradayStopBreachCandidate,
+    PreopenAuctionAnomaly,
+    TieredAlertService,
+    WatchlistBreakoutCandidate,
+    Wave2SignalSummary,
+    evaluate_upcoming_corporate_events_3d,
+)
+from ditto_application.providers_lake_v2 import AppLakeV2Provider
+from ditto_application.providers_process import AppProcessProvider
+from ditto_data.config import DataStoreSettings
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_execution.di.storage import initialize_execution_storage
+from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_kernel import InstrumentId
+from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupSpaceError,
+)
+from ditto_platform.services.notification import (
+    AlertManager,
+    EmailSender,
+    MacOSNotificationSender,
+    NotificationSettings,
+    TemplateEngine,
+)
+from ditto_portfolio.account_ledger import (
+    AccountDefinition,
+    AccountEventDraft,
+    AccountEventSource,
+    AccountEventType,
+    AccountKind,
+    FlowPosition,
+    create_account_event,
+)
+
+
+def _make_service(
+    tmp_path: Path,
+    *,
+    clock_box: list[datetime] | None = None,
+    email_to: str = "ops@example.test",
+    macos_enabled: bool = True,
+) -> tuple[
+    TieredAlertService, StateControlStore, list[list[str]], list[dict[str, str]]
+]:
+    store = StateControlStore(tmp_path / "state")
+    macos_calls: list[list[str]] = []
+    email_calls: list[dict[str, str]] = []
+
+    settings = NotificationSettings(
+        macos_notification_enabled=macos_enabled,
+        email_smtp_host="smtp.invalid",
+        email_smtp_port=2525,
+        email_from="ditto@example.test",
+        email_to=email_to,
+    )
+    senders = []
+    if macos_enabled:
+        senders.append(
+            MacOSNotificationSender(
+                settings,
+                platform_name="darwin",
+                runner=lambda args: (
+                    macos_calls.append(list(args))
+                    or subprocess.CompletedProcess(args, 0, "", "")
+                ),
+            )
+        )
+    if email_to:
+        senders.append(EmailSender(settings))
+
+    manager = AlertManager(TemplateEngine([tmp_path]), senders)
+    transport = AlertManagerTransport(manager)
+    clock_fn = (
+        (lambda: clock_box[0])
+        if clock_box is not None
+        else (lambda: datetime(2026, 6, 12, 10, 0, tzinfo=UTC))
+    )
+    service = TieredAlertService(
+        control_store=store,
+        transport=transport,
+        clock=clock_fn,
+    )
+    return service, store, macos_calls, email_calls
+
+
+def test_p0_ops_rules_default_to_dual_channel_with_cooldown_anti_storm(
+    tmp_path: Path,
+) -> None:
+    clock = [datetime(2026, 6, 12, 9, 0, tzinfo=UTC)]
+    service, _store, macos_calls, _ = _make_service(tmp_path, clock_box=clock)
+
+    assert len(ALERT_RULE_CATALOG) == 9
+
+    with patch.object(email_module.smtplib, "SMTP") as smtp:
+        server = smtp.return_value.__enter__.return_value
+        server.send_message.return_value = {}
+
+        first = service.notify_wave_failure(
+            wave="wave1",
+            target_date="2026-06-12",
+            detail="Tushare 503",
+        )
+        assert first.dispatched is True
+        assert first.tier == "P0"
+        assert first.channel_results["macos"].ok is True
+        assert first.channel_results["email"].ok is True
+        assert len(macos_calls) == 1
+        assert server.send_message.call_count == 1
+
+        # Repeat 15 minutes later (within 60m cooldown) -> suppressed!
+        clock[0] = clock[0] + timedelta(minutes=15)
+        suppressed = service.notify_wave_failure(
+            wave="wave1",
+            target_date="2026-06-12",
+            detail="Tushare 503 again",
+        )
+        assert suppressed.dispatched is False
+        assert suppressed.suppressed_reason == "cooldown_active"
+        assert len(macos_calls) == 1
+        assert server.send_message.call_count == 1
+
+        # Different subject (wave2) IS NOT suppressed by wave1 cooldown.
+        other_wave = service.notify_wave_failure(
+            wave="wave2",
+            target_date="2026-06-12",
+            detail="Moneyflow missing",
+        )
+        assert other_wave.dispatched is True
+        assert len(macos_calls) == 2
+        assert server.send_message.call_count == 2
+
+        # After 60 minutes from wave1's first dispatch -> fires again!
+        clock[0] = datetime(2026, 6, 12, 10, 1, tzinfo=UTC)
+        after_cooldown = service.notify_wave_failure(
+            wave="wave1",
+            target_date="2026-06-12",
+            detail="Still failing",
+        )
+        assert after_cooldown.dispatched is True
+        assert len(macos_calls) == 3
+        assert server.send_message.call_count == 3
+
+
+def test_p1_decision_rules_default_macos_only_and_honor_preference_overrides(
+    tmp_path: Path,
+) -> None:
+    clock = [datetime(2026, 6, 12, 12, 20, tzinfo=UTC)]
+    service, _store, macos_calls, _ = _make_service(tmp_path, clock_box=clock)
+
+    with patch.object(email_module.smtplib, "SMTP") as smtp:
+        server = smtp.return_value.__enter__.return_value
+        server.send_message.return_value = {}
+
+        # Default P1 Wave 2 summary -> macOS only, zero email!
+        res = service.notify_wave2_signals_ready(
+            Wave2SignalSummary(
+                signal_date=date(2026, 6, 12),
+                buy_count=3,
+                sell_count=2,
+                screened_count=1,
+                strategy_count=2,
+            )
+        )
+        assert res.dispatched is True
+        assert res.tier == "P1"
+        assert list(res.channel_results.keys()) == ["macos"]
+        assert len(macos_calls) == 1
+        assert server.send_message.call_count == 0
+        # macOS body includes buy/sell/screened counts.
+        assert "3" in macos_calls[0][4]
+        assert "2" in macos_calls[0][4]
+        assert "1" in macos_calls[0][4]
+
+        # Enable email on Wave 2 summary and dispatch for next day -> dual push!
+        service.update_preferences(
+            [
+                AlertPreferenceUpdateItem(
+                    rule_key="decision_wave2_signals_ready",
+                    enabled=True,
+                    macos_enabled=True,
+                    email_enabled=True,
+                    cooldown_minutes=0,
+                )
+            ]
+        )
+        res_next = service.notify_wave2_signals_ready(
+            Wave2SignalSummary(
+                signal_date=date(2026, 6, 15),
+                buy_count=1,
+                sell_count=0,
+                screened_count=0,
+                strategy_count=1,
+            )
+        )
+        assert res_next.dispatched is True
+        assert set(res_next.channel_results.keys()) == {"macos", "email"}
+        assert server.send_message.call_count == 1
+
+        # Disabling a rule suppresses all channels.
+        service.update_preferences(
+            [
+                AlertPreferenceUpdateItem(
+                    rule_key="decision_watchlist_entry_breakout",
+                    enabled=False,
+                    macos_enabled=True,
+                    email_enabled=False,
+                    cooldown_minutes=0,
+                )
+            ]
+        )
+        suppressed = service.notify_watchlist_entry_breakout(
+            date(2026, 6, 15),
+            WatchlistBreakoutCandidate(
+                ts_code="600519.SH",
+                name="贵州茅台",
+                last_price=1610.0,
+                entry_price=1600.0,
+            ),
+        )
+        assert suppressed is not None
+        assert suppressed.dispatched is False
+        assert suppressed.suppressed_reason == "rule_disabled"
+
+    # Unknown rule key fails closed with AppProcessError.
+    with pytest.raises(AppProcessError):
+        service.update_preferences(
+            [
+                AlertPreferenceUpdateItem(
+                    rule_key="unknown_rule",
+                    enabled=True,
+                    macos_enabled=True,
+                    email_enabled=False,
+                    cooldown_minutes=0,
+                )
+            ]
+        )
+
+
+def test_intraday_1r_stop_breach_and_watchlist_dedup_once_per_symbol_per_trade_date(
+    tmp_path: Path,
+) -> None:
+    service, _store, macos_calls, _ = _make_service(tmp_path)
+
+    # Price above stop -> no breach, returns None
+    no_breach = service.notify_intraday_1r_stop_breach(
+        date(2026, 6, 12),
+        IntradayStopBreachCandidate(
+            ts_code="600519.SH",
+            name="贵州茅台",
+            last_price=1550.0,
+            stop_price=1500.0,
+        ),
+    )
+    assert no_breach is None
+
+    # First breach on 2026-06-12 -> fires
+    first = service.notify_intraday_1r_stop_breach(
+        date(2026, 6, 12),
+        IntradayStopBreachCandidate(
+            ts_code="600519.SH",
+            name="贵州茅台",
+            last_price=1495.0,
+            stop_price=1500.0,
+        ),
+    )
+    assert first is not None
+    assert first.dispatched is True
+    assert len(macos_calls) == 1
+
+    # Second tick same symbol same trade_date -> suppressed!
+    second = service.notify_intraday_1r_stop_breach(
+        date(2026, 6, 12),
+        IntradayStopBreachCandidate(
+            ts_code="600519.SH",
+            name="贵州茅台",
+            last_price=1480.0,
+            stop_price=1500.0,
+        ),
+    )
+    assert second is not None
+    assert second.dispatched is False
+    assert second.suppressed_reason == "deduped_daily"
+    assert len(macos_calls) == 1
+
+    # Different symbol same day -> fires!
+    other_sym = service.notify_intraday_1r_stop_breach(
+        date(2026, 6, 12),
+        IntradayStopBreachCandidate(
+            ts_code="000001.SZ",
+            name="平安银行",
+            last_price=10.5,
+            stop_price=10.8,
+        ),
+    )
+    assert other_sym is not None
+    assert other_sym.dispatched is True
+    assert len(macos_calls) == 2
+
+    # Same symbol next trade_date -> fires again!
+    next_day = service.notify_intraday_1r_stop_breach(
+        date(2026, 6, 15),
+        IntradayStopBreachCandidate(
+            ts_code="600519.SH",
+            name="贵州茅台",
+            last_price=1470.0,
+            stop_price=1500.0,
+        ),
+    )
+    assert next_day is not None
+    assert next_day.dispatched is True
+    assert len(macos_calls) == 3
+
+
+def test_preopen_auction_only_triggers_on_one_word_suspended_or_gap_atr_over_1_5(
+    tmp_path: Path,
+) -> None:
+    service, _store, macos_calls, _ = _make_service(tmp_path)
+
+    # Normal auction gap (Gap_ATR <= 1.5, not suspended, not one-word) -> zero noise!
+    quiet = service.notify_preopen_auction_anomalies(
+        date(2026, 6, 12),
+        [
+            PreopenAuctionAnomaly(
+                ts_code="000001.SZ",
+                name="平安银行",
+                is_one_word_limit=False,
+                is_suspended=False,
+                gap_atr=1.5,
+            )
+        ],
+    )
+    assert quiet is None
+    assert macos_calls == []
+
+    # Qualifying anomalies (Gap_ATR > 1.5 and one-word limit) -> triggers!
+    alerted = service.notify_preopen_auction_anomalies(
+        date(2026, 6, 12),
+        [
+            PreopenAuctionAnomaly(
+                ts_code="600519.SH",
+                name="贵州茅台",
+                gap_atr=2.1,
+            ),
+            PreopenAuctionAnomaly(
+                ts_code="300750.SZ",
+                name="宁德时代",
+                is_one_word_limit=True,
+            ),
+        ],
+    )
+    assert alerted is not None
+    assert alerted.dispatched is True
+    assert len(macos_calls) == 1
+    assert "600519.SH" in macos_calls[0][4]
+    assert "300750.SZ" in macos_calls[0][4]
+
+
+def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
+    tmp_path: Path,
+) -> None:
+    store = StateControlStore(tmp_path / "state")
+    # Fri 2026-06-12 -> next 3 trading days are Mon 15, Tue 16, Wed 17 (Thu 18 is +4).
+    store.upsert_trading_calendar(
+        "SSE",
+        [
+            (date(2026, 6, 10), True),
+            (date(2026, 6, 11), True),
+            (date(2026, 6, 12), True),
+            (date(2026, 6, 13), False),
+            (date(2026, 6, 14), False),
+            (date(2026, 6, 15), True),
+            (date(2026, 6, 16), True),
+            (date(2026, 6, 17), True),
+            (date(2026, 6, 18), True),
+        ],
+    )
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1001,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="MAIN",
+                is_active=True,
+            ),
+        ]
+    )
+
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    cache = LakeHotCache(reader=reader, control_store=store)
+    lake_query = LakeQueryService(cache=cache, control_store=store)
+
+    # Seed share unlocks:
+    # - 2026-06-16 (within 3 trading days, ann_date=2026-06-10)
+    # - 2026-06-18 (beyond 3 trading days)
+    # - 2026-06-17 (future-announced PIT sentinel, ann_date=2026-06-15)
+    writer.write_partition(
+        dataset_key="smart_share_float",
+        partition_key="all",
+        frame=pl.DataFrame(
+            {
+                "instrument_id": [1001, 1001, 1001],
+                "ts_code": ["600519.SH", "600519.SH", "600519.SH"],
+                "ann_date": [
+                    date(2026, 6, 10),
+                    date(2026, 6, 10),
+                    date(2026, 6, 15),
+                ],
+                "float_date": [
+                    date(2026, 6, 16),
+                    date(2026, 6, 18),
+                    date(2026, 6, 17),
+                ],
+                "float_share": [1000.0, 2000.0, 3000.0],
+                "float_ratio": [0.06, 0.02, 0.03],
+                "holder_name": ["HolderA", "HolderFar", "HolderFutureAnn"],
+                "share_type": [
+                    "首发原股东限售股份",
+                    "定向增发机构配售股份",
+                    "股权激励限售股份",
+                ],
+            }
+        ),
+    )
+    # Seed dividend ex_date inside 3 trading days (2026-06-15).
+    writer.write_partition(
+        dataset_key="ref_dividend",
+        partition_key="all",
+        frame=pl.DataFrame(
+            {
+                "instrument_id": [1001],
+                "ts_code": ["600519.SH"],
+                "ann_date": [date(2026, 6, 10)],
+                "ex_date": [date(2026, 6, 15)],
+                "record_date": [date(2026, 6, 12)],
+                "pay_date": [date(2026, 6, 16)],
+                "cash_div_tax": [25.0],
+                "stk_div": [0.0],
+                "div_proc": ["实施"],
+            }
+        ),
+    )
+
+    # Seed Manual account holding 1001 on 2026-06-12.
+    (tmp_path / "trading").mkdir(parents=True, exist_ok=True)
+    from ditto_platform.foundation.db.sqlite_pool import SQLitePool
+
+    trading_pool = SQLitePool(str(tmp_path / "trading" / "trading.sqlite"))
+    initialize_execution_storage(trading_pool)
+    journal = SqliteAccountEventJournal(SQLiteClient(trading_pool))
+    acct = journal.create_account(
+        AccountDefinition(
+            account_id="manual-primary",
+            kind=AccountKind.MANUAL,
+            name="Primary Manual",
+            opened_at=datetime(2026, 6, 1, 0, 0, tzinfo=UTC),
+            currency="CNY",
+        )
+    )
+    dep = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_id="evt-dep",
+            event_type=AccountEventType.DEPOSIT,
+            trade_date="2026-06-01",
+            settlement_date="2026-06-01",
+            recorded_at=datetime(2026, 6, 1, 9, 0, tzinfo=UTC),
+            idempotency_key="dep-1",
+            actor="user",
+            source=AccountEventSource.MANUAL_ENTRY,
+            gross_amount=Decimal("500000"),
+            net_cash=Decimal("500000"),
+            flow_position=FlowPosition.START_OF_DAY,
+        ),
+    )
+    journal.append(dep)
+    buy = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_id="evt-buy",
+            event_type=AccountEventType.BUY,
+            trade_date="2026-06-10",
+            settlement_date="2026-06-10",
+            recorded_at=datetime(2026, 6, 10, 10, 0, tzinfo=UTC),
+            idempotency_key="buy-1",
+            actor="user",
+            source=AccountEventSource.MANUAL_ENTRY,
+            instrument_id=InstrumentId(1001),
+            quantity=Decimal("100"),
+            price=Decimal("1500"),
+            gross_amount=Decimal("150000"),
+            net_cash=Decimal("-150000"),
+        ),
+    )
+    journal.append(buy)
+
+    events = evaluate_upcoming_corporate_events_3d(
+        control_store=store,
+        lake_query=lake_query,
+        account_journal=journal,
+        trade_date=date(2026, 6, 12),
+    )
+    types_and_dates = {(ev.event_type, ev.event_date) for ev in events}
+    assert types_and_dates == {
+        ("share_unlock", date(2026, 6, 16)),
+        ("dividend_ex_date", date(2026, 6, 15)),
+    }
+
+
+def test_workstation_backup_di_wiring_triggers_p0_space_breaker_alert(
+    tmp_path: Path,
+) -> None:
+    """AppLakeV2Provider wires on_failure_alert so low-disk backup triggers P0 alert."""
+
+    class _LowDisk(NamedTuple):
+        total: int
+        used: int
+        free: int
+
+    data_root = tmp_path / "workstation"
+    store = StateControlStore(data_root / "state")
+    macos_calls: list[list[str]] = []
+    settings = NotificationSettings(
+        macos_notification_enabled=True,
+        email_smtp_host="smtp.invalid",
+        email_smtp_port=2525,
+        email_from="ditto@example.test",
+        email_to="ops@example.test",
+    )
+    manager = AlertManager(
+        TemplateEngine([tmp_path]),
+        [
+            MacOSNotificationSender(
+                settings,
+                platform_name="darwin",
+                runner=lambda args: (
+                    macos_calls.append(list(args))
+                    or subprocess.CompletedProcess(args, 0, "", "")
+                ),
+            ),
+            EmailSender(settings),
+        ],
+    )
+    process_provider = AppProcessProvider()
+    lake_provider = AppLakeV2Provider()
+    transport = process_provider.alert_channel_transport(manager)
+    alert_service = lake_provider.tiered_alert_service(store, transport)
+    backup_service = lake_provider.workstation_backup_service(
+        store,
+        DataStoreSettings(data_root=data_root),
+        alert_service=alert_service,
+    )
+    # Inject low-disk usage to trip the 2 GiB free-space circuit breaker.
+    backup_service._disk_usage_fn = lambda _p: _LowDisk(
+        100 * 1024**3, 99 * 1024**3, 512 * 1024**2
+    )
+
+    with patch.object(email_module.smtplib, "SMTP") as smtp:
+        server = smtp.return_value.__enter__.return_value
+        server.send_message.return_value = {}
+        with pytest.raises(WorkstationBackupSpaceError):
+            backup_service.backup(profile="core", dbs=("ditto",))
+
+    assert len(macos_calls) == 1
+    assert server.send_message.call_count == 1
+    logs = store.list_alert_dispatch_log(rule_key="ops_disk_low_circuit_breaker")
+    assert len(logs) == 2
+    assert {row.channel for row in logs} == {"macos", "email"}

@@ -8,6 +8,12 @@ class NotificationSettings(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
+    # macOS native notification settings
+    macos_notification_enabled: bool = Field(
+        default=True,
+        description="Enable macOS native Notification Center delivery on Darwin",
+    )
+
     # Email settings
     email_smtp_host: str = Field(default="localhost", description="SMTP server host")
     email_smtp_port: int = Field(default=587, description="SMTP server port")

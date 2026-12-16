@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any
 
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FileSystemLoader, TemplateNotFound, select_autoescape
 
 from ditto_platform.services.notification.message import Notification
 
@@ -32,6 +32,15 @@ class TemplateEngine:
             autoescape=select_autoescape(["html", "xml"]),
             enable_async=False,  # Use sync rendering for now
         )
+
+    def has_template(self, template: str, channel: str) -> bool:
+        """Return whether ``{template}_{channel}.j2`` exists in configured paths."""
+        template_name = f"{template}_{channel}.j2"
+        try:
+            self._env.get_template(template_name)
+        except TemplateNotFound:
+            return False
+        return True
 
     def render(
         self,
