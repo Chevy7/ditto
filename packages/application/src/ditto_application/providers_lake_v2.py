@@ -41,6 +41,9 @@ from ditto_application.factor_engine.combiner import FactorCombinerService
 from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
 from ditto_application.factor_engine.pipeline import FactorLabService
 from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.execution.backtest_process import (
+    BacktestServiceOptions,
+)
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
 )
@@ -62,6 +65,7 @@ from ditto_application.processes.ingestion.wave_scheduler import (
 )
 from ditto_application.processes.strategy_v3.service import (
     ScreenerV2Service,
+    StrategyV3RuntimeDeps,
     StrategyV3Service,
 )
 from ditto_application.queries.instrument_risk_profile import (
@@ -385,9 +389,24 @@ class AppLakeV2Provider(Provider):
         self,
         strategy_store: SQLiteStrategySpecV3Store,
         dual_speed: DualSpeedBacktestService,
+        lake_market: LakeMarketReader,
+        backtest_services: BacktestServiceOptions,
+        store: StateControlStore,
+        paper_store: PaperSessionStorePort,
+        account_journal: AccountEventJournalPort,
     ) -> StrategyV3Service:
         """Provide 5-block StrategySpecV3 CRUD, diff, lifecycle & backtest service."""
-        return StrategyV3Service(store=strategy_store, dual_speed=dual_speed)
+        return StrategyV3Service(
+            store=strategy_store,
+            dual_speed=dual_speed,
+            runtime=StrategyV3RuntimeDeps(
+                lake_market=lake_market,
+                backtest_services=backtest_services,
+                control_store=store,
+                paper_store=paper_store,
+                account_journal=account_journal,
+            ),
+        )
 
     @provide
     def screener_v2_service(

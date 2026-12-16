@@ -23,6 +23,7 @@ from ditto_application.processes.strategy_v3.inputs import (
     ExecutionAssumptionsInput,
     FullBacktestV3Request,
     RegimeExitInput,
+    StrategyPaperBindingReceipt,
     StrategyV3CreateInput,
     StrategyV3UpdateInput,
 )
@@ -60,9 +61,11 @@ from ditto_apps.models.strategy_v3 import (
     CreateStrategyV3Body,
     ExecutionAssumptionsBlockBody,
     RegimeExitBlockBody,
+    RuleTriggerSummaryResponse,
     RunStrategyV3FastScreenBody,
     RunStrategyV3FullBacktestBody,
     SpecFieldDiffResponse,
+    StrategyPaperBindingReceiptResponse,
     StrategyV3DiffResponse,
     StrategyV3FullBacktestResponse,
     StrategyV3ListResponse,
@@ -79,11 +82,27 @@ def _raise_strategy_error(exc: Exception) -> Never:
     if isinstance(exc, AppNotFoundError):
         raise NotFoundError(str(exc)) from exc
     if isinstance(exc, AppConflictError):
-        raise ConflictError(str(exc), error_code="STRATEGY_V3_CONFLICT") from exc
+        code = str(exc.details.get("code") or "STRATEGY_V3_CONFLICT")
+        details = {k: v for k, v in exc.details.items() if k != "code"} or None
+        raise ConflictError(str(exc), error_code=code, details=details) from exc
     raise UnprocessableEntityError(
         str(exc),
         error_code="STRATEGY_V3_INVALID",
     ) from exc
+
+
+def _to_strategy_v3_response(
+    spec: object,
+    binding: StrategyPaperBindingReceipt | None = None,
+) -> StrategyV3Response:
+    base = StrategyV3Response.model_validate(spec)
+    if binding is None:
+        return base
+    return base.model_copy(
+        update={
+            "paper_binding": StrategyPaperBindingReceiptResponse.model_validate(binding)
+        }
+    )
 
 
 def _to_regime(body: RegimeExitBlockBody) -> RegimeExitInput:
@@ -167,8 +186,15 @@ def _to_fast_screen_response(out: FastScreenOutput) -> FastScreenResponse:
         adv_capped_orders=res.adv_capped_orders,
         blocked_orders=res.blocked_buys + res.blocked_sells,
         nav_series=list(zip(res.dates, res.nav, strict=True)),
-        dsr=DeflatedSharpeResponse.model_validate(out.dsr),
+        dsr=DeflatedSharpeResponse.model_validate(out.dsr).model_copy(
+            update={
+                "trial_incremented": out.trial_incremented,
+                "trial_note": out.trial_note,
+            }
+        ),
         tearsheet=_to_tearsheet(out.tearsheet),
+        trial_incremented=out.trial_incremented,
+        trial_note=out.trial_note,
     )
 
 
@@ -196,8 +222,16 @@ def _to_walk_forward_response(out: WalkForwardOutput) -> WalkForwardResponse:
         is_oos_sharpe_ratio=s.is_oos_sharpe_ratio,
         combined_oos_return_pct=s.combined_oos_return_pct,
         combined_oos_sharpe=s.combined_oos_sharpe,
-        dsr=DeflatedSharpeResponse.model_validate(out.dsr),
+        dsr=DeflatedSharpeResponse.model_validate(out.dsr).model_copy(
+            update={
+                "trial_incremented": out.trial_incremented,
+                "trial_note": out.trial_note,
+            }
+        ),
         elapsed_ms=out.elapsed_ms,
+        verification_status=out.verification_status,
+        required_min_days=out.required_min_days,
+        observed_days=out.observed_days,
     )
 
 
@@ -213,9 +247,12 @@ async def list_strategies_v3(
 ) -> APIResponse[StrategyV3ListResponse]:
     """List latest StrategySpecV3 records optionally filtered by lifecycle state."""
     items = await asyncio.to_thread(service.list_strategies, state=state)
+    bindings = await asyncio.to_thread(service.list_paper_bindings)
     return APIResponse(
         data=StrategyV3ListResponse(
-            strategies=tuple(StrategyV3Response.model_validate(s) for s in items)
+            strategies=tuple(
+                _to_strategy_v3_response(s, bindings.get(s.strategy_id)) for s in items
+            )
         )
     )
 
@@ -278,9 +315,10 @@ async def get_strategy_v3(
         spec = await asyncio.to_thread(
             service.get_strategy, strategy_id, version=version
         )
+        binding = await asyncio.to_thread(service.get_paper_binding, strategy_id)
     except (AppError, ValueError) as exc:
         _raise_strategy_error(exc)
-    return APIResponse(data=StrategyV3Response.model_validate(spec))
+    return APIResponse(data=_to_strategy_v3_response(spec, binding))
 
 
 @router.put(
@@ -371,15 +409,21 @@ async def activate_strategy_v3(
 ) -> APIResponse[StrategyV3Response]:
     """Transition Draft -> Active (idempotent on Active; rejects Archived)."""
     try:
-        activated = await asyncio.to_thread(
-            service.activate,
+        outcome = await asyncio.to_thread(
+            service.activate_with_binding,
             strategy_id,
             auto_follow_paper=body.auto_follow_paper,
             paper_price_mode=body.paper_price_mode,
+            paper_binding_mode=body.paper_binding_mode,
+            target_paper_account_id=body.target_paper_account_id,
+            initial_cash=body.initial_cash,
+            confirm_rebind=body.confirm_rebind,
         )
     except (AppError, ValueError) as exc:
         _raise_strategy_error(exc)
-    return APIResponse(data=StrategyV3Response.model_validate(activated))
+    return APIResponse(
+        data=_to_strategy_v3_response(outcome.spec, outcome.paper_binding)
+    )
 
 
 @router.post(
@@ -512,6 +556,16 @@ async def full_backtest_strategy_v3(
                 if out.capacity is not None
                 else None
             ),
+            run_id=out.run_id,
+            engine_track=out.engine_track,
+            verified_spec_hash=out.verified_spec_hash,
+            rule_triggers=(
+                RuleTriggerSummaryResponse.model_validate(out.rule_triggers)
+                if out.rule_triggers is not None
+                else None
+            ),
+            total_trades=out.total_trades,
+            final_nav=out.final_nav,
         ),
         read_semantics="pit_asof",
     )

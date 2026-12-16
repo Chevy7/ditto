@@ -12,6 +12,8 @@ from ditto_backtest._constants import TRADING_DAYS_PER_YEAR
 
 __all__ = [
     "TRADING_DAYS_PER_YEAR",
+    "AllocationMethod",
+    "MacroRegimeFilter",
     "ParameterAxis",
     "ParameterSweepCell",
     "ParameterSweepResult",
@@ -26,6 +28,11 @@ __all__ = [
 
 type PriceMode = Literal["next_open", "next_vwap", "close"]
 type RebalanceFreq = Literal["daily", "weekly", "monthly"]
+type AllocationMethod = Literal[
+    "equal_weight", "inverse_vol", "score_weight", "risk_parity"
+]
+type MacroRegimeFilter = Literal["none", "risk_on_only", "defensive_cash"]
+type FloatArray1D = npt.NDArray[np.float64]
 type FloatArray2D = npt.NDArray[np.float64]
 type BoolArray2D = npt.NDArray[np.bool_]
 
@@ -45,6 +52,8 @@ class VectorizedMarketPanel:
     is_limit_down: BoolArray2D
     adv_20d: FloatArray2D
     volatility_20d: FloatArray2D
+    breadth_pct: FloatArray1D | None = None
+    pre_window_index_close: FloatArray1D | None = None
 
     def __post_init__(self) -> None:
         """Validate all panel matrices share shape ``(len(dates), len(ids))``."""
@@ -69,11 +78,17 @@ class VectorizedMarketPanel:
                     f"does not match expected {expected}"
                 )
                 raise ValueError(msg)
+        if self.breadth_pct is not None and self.breadth_pct.shape != (t_len,):
+            msg = (
+                f"VectorizedMarketPanel.breadth_pct shape {self.breadth_pct.shape} "
+                f"does not match expected {(t_len,)}"
+            )
+            raise ValueError(msg)
 
 
 @dataclass(frozen=True, slots=True)
 class VectorizedBacktestConfig:
-    """Execution, rebalance, cost, and impact assumptions for Track 1."""
+    """Execution, rebalance, Block 3/4 overlays, cost, and impact assumptions."""
 
     initial_cash: float = 1_000_000.0
     rebalance_freq: RebalanceFreq = "weekly"
@@ -82,6 +97,15 @@ class VectorizedBacktestConfig:
     top_k: int = 20
     exit_rank: int | None = None
     weight_scheme: Literal["equal", "score_weighted"] = "equal"
+    allocation_method: AllocationMethod | None = None
+    cash_target: float = 0.0
+    max_single_weight: float = 1.0
+    min_weight: float = 0.0
+    macro_regime_filter: MacroRegimeFilter = "none"
+    breadth_min_pct: float | None = None
+    april_small_cap_empty: bool = False
+    benchmark_ma_window: int | None = None
+    trailing_stop_pct: float | None = None
     commission_rate: float = 0.0003
     stamp_duty_rate: float = 0.0005
     transfer_fee_rate: float = 0.00001
@@ -116,6 +140,13 @@ class VectorizedBacktestResult:
     blocked_sells: int
     adv_capped_orders: int
     elapsed_ms: float
+    single_weight_cap_clips: int = 0
+    min_weight_drops: int = 0
+    breadth_de_risk_days: int = 0
+    april_empty_days: int = 0
+    benchmark_ma_off_days: int = 0
+    macro_defensive_days: int = 0
+    trailing_stop_exits: int = 0
 
 
 @dataclass(frozen=True, slots=True)

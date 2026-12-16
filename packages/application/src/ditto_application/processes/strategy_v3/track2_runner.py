@@ -1,0 +1,1413 @@
+"""Real Track 2 event-driven backtest runner for 5-block StrategySpecV3."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import time
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import date, timedelta
+from typing import Literal, Protocol, cast
+
+import numpy as np
+import numpy.typing as npt
+import orjson
+import polars as pl
+from ditto_backtest.brokerage import BacktestBrokerage
+from ditto_backtest.data_feed import ProviderBackedDataFeed, SnapshotProviders
+from ditto_backtest.simulation import BrokerageModel
+from ditto_backtest.simulation.fill import AShareFillModel
+from ditto_backtest.simulation.settlement import AShareSettlementModel
+from ditto_backtest.statistics import BacktestReport
+from ditto_backtest.steps import StepContext
+from ditto_backtest.tearsheet_analytics import build_tearsheet_analytics
+from ditto_backtest.vectorized.engine import (
+    apply_weight_constraints,
+    compute_risk_parity_weights_np,
+    select_rebalance_mask,
+)
+from ditto_backtest.vectorized.models import VectorizedBacktestResult
+from ditto_data.services.market_types import AdjType
+from ditto_execution.orders.book import OrderBook
+from ditto_execution.orders.journal import InMemoryOrderEventJournal
+from ditto_execution.planner import SimpleExecutionPlanner
+from ditto_execution.reality.fee import AShareFeeModel
+from ditto_execution.rules import InMemoryRuleProvider
+from ditto_features.derived_types import (
+    DerivedRole,
+    DerivedSpec,
+    MaterializationProfile,
+)
+from ditto_features.expression.compiler import ExpressionCompiler
+from ditto_features.expression.diagnostics import ExpressionCompileError
+from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.strategy import ImpactModel
+from ditto_kernel.trading import FeeModel, InstrumentRules
+from ditto_portfolio.accounting import Account, CashBook
+from ditto_risk.pre_trade import (
+    BuyingPowerCheck,
+    CompositePreTradeCheck,
+    LotSizeCheck,
+    NoShortSellCheck,
+    PriceValidityCheck,
+)
+from ditto_strategy.alpha.context import StrategyContext
+from ditto_strategy.alpha.parameters import canonical_parameter_hash
+from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
+from ditto_strategy.runs.models import StrategyRunRecord
+from ditto_strategy.spec_v3.buffer import apply_buffer_selection, rank_scores
+from ditto_strategy.spec_v3.models import StrategySpecV3
+
+from ditto_application.contracts import CostConfig
+from ditto_application.exceptions import AppCommandError, AppProcessError
+from ditto_application.factor_engine.panel_builder import PanelBuildRequest
+from ditto_application.factor_engine.pipeline import (
+    apply_factor_preprocessing,
+    wrap_compile_error,
+)
+from ditto_application.factor_engine.tradable_mask import (
+    TRADABLE_MASK_COL,
+    apply_tradable_mask,
+)
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.execution._lake_backtest_provider import (
+    LakeBacktestDataProvider,
+    build_lake_etf_instrument_rules,
+    build_lake_instrument_rules,
+    load_lake_cash_dividends,
+    load_lake_etf_reference,
+    load_lake_etf_share_conversions,
+    load_lake_stock_status,
+    resolve_lake_roster,
+)
+from ditto_application.processes.execution.backtest_process import (
+    BacktestService,
+    BacktestServiceConfig,
+    BacktestServiceOptions,
+)
+from ditto_application.processes.execution.dual_speed_backtest import (
+    DualSpeedBacktestService,
+    FastScreenOutput,
+    extra_filter_dependencies,
+    mask_ineligible_scores,
+)
+from ditto_application.processes.execution.fee_override import (
+    OverrideFeeModel,
+    build_slippage_model,
+)
+from ditto_application.processes.execution.wave2_signal_automation import (
+    spec_v3_to_mask_config,
+    spec_v3_to_preprocess_config,
+)
+from ditto_application.processes.strategy_v3.inputs import RuleTriggerSummary
+from ditto_application.validation_contracts import DeflatedSharpeView
+
+__all__ = [
+    "RuleTriggerSummary",
+    "Track2V3RunOutput",
+    "Track2V3RunRequest",
+    "run_strategy_v3_track2",
+]
+
+_ZERO_TOL = 1e-12
+_ONE_WORD_TOL = 1e-9
+_MIN_VOL_FLOOR = 1e-6
+_SHA256_HEX_LEN = 64
+_ISO_MONTH_END = 7
+_STOCK_MIN_COMMISSION = 5.0
+_ETF_MIN_COMMISSION = 0.0
+_BREADTH_MA_WINDOW = 20
+_BREADTH_MIN_SAMPLES = 5
+_RISK_ON_MAX_WINDOW = 60
+_RISK_ON_MIN_SAMPLES = 5
+_RISK_PARITY_LOOKBACK = 60
+_CALENDAR_BUFFER_DAYS = 31
+_SETTLEMENT_PAD_DAYS = 5
+_WEEKEND_WEEKDAY = 5
+
+
+@dataclass(frozen=True, slots=True)
+class Track2V3RunRequest:
+    """Bundled inputs for running a real Track 2 verification on StrategySpecV3."""
+
+    spec: StrategySpecV3
+    start_date: date
+    end_date: date
+    as_of_date: date | None
+    initial_cash: float
+
+
+@dataclass(frozen=True, slots=True)
+class Track2V3RunOutput:
+    """Full Track 2 verification outcome with persisted run_id & rule triggers."""
+
+    run_id: str
+    engine_track: Literal["track2"]
+    verified_spec_hash: str
+    screen: FastScreenOutput
+    rule_triggers: RuleTriggerSummary
+    total_trades: int
+    final_nav: float
+
+
+class _RunListerProtocol(Protocol):
+    def list_runs(
+        self,
+        *,
+        strategy_id: str | None = None,
+        mode: str | None = None,
+        status: str | None = None,
+    ) -> list[StrategyRunRecord]: ...
+
+
+@dataclass(slots=True)
+class _StrategyRuleCounters:
+    breadth_de_risk_days: int = 0
+    macro_de_risk_days: int = 0
+    benchmark_ma_de_risk_days: int = 0
+    april_empty_days: int = 0
+    trailing_stop_exits: int = 0
+    single_weight_cap_clips: int = 0
+    min_weight_drops: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _CausalContextData:
+    scores_by_date: dict[str, dict[int, float]]
+    vol20_by_date: dict[str, dict[int, float]]
+    close_history_dates: tuple[str, ...]
+    close_history_ids: tuple[int, ...]
+    close_history_idx: dict[str, int]
+    close_id_col: dict[int, int]
+    close_matrix: npt.NDArray[np.float64]
+    breadth_by_date: dict[str, float]
+    bench_below_by_date: dict[str, bool]
+    macro_risk_off_by_date: dict[str, bool]
+    one_word_bars: frozenset[tuple[str, int]]
+
+
+@dataclass(frozen=True, slots=True)
+class _Track2Env:
+    data_feed: ProviderBackedDataFeed
+    brokerage: BacktestBrokerage
+    rule_provider: InMemoryRuleProvider
+    fee_model: FeeModel
+    slippage_model: object
+    display_map: dict[InstrumentId, str]
+    window_dates: tuple[str, ...]
+    next_session_map: dict[str, str]
+
+
+class _PassThroughWeightStage:
+    """Minimal DecisionStage passing pre-validated (instrument_id, weight) through."""
+
+    @property
+    def name(self) -> str:
+        return "strategy_v3_weights"
+
+    def process(self, frame: pl.DataFrame, context: StrategyContext) -> pl.DataFrame:
+        _ = context
+        return frame
+
+
+class _StrategyV3LakeProvider(LakeBacktestDataProvider):
+    """LakeBacktestDataProvider using open_trading_dates directly for StrategyV3."""
+
+    def get_schedule(self, start: str, end: str) -> pl.DataFrame:
+        open_days = self._lake_market.open_trading_dates(
+            date.fromisoformat(start), date.fromisoformat(end)
+        )
+        return pl.DataFrame(
+            {"trade_date": [d.isoformat() for d in open_days]},
+            schema={"trade_date": pl.String},
+        )
+
+
+def _canonical_hex64(spec_hash: str) -> str:
+    candidate = spec_hash.rsplit(":", 1)[-1].lower()
+    if len(candidate) == _SHA256_HEX_LEN and all(
+        c in "0123456789abcdef" for c in candidate
+    ):
+        return candidate
+    return hashlib.sha256(spec_hash.encode("utf-8")).hexdigest()
+
+
+def _is_april_date(day_str: str) -> bool:
+    return len(day_str) >= _ISO_MONTH_END and day_str[5:7] == "04"
+
+
+def _has_prior_identical_run(
+    run_service: object,
+    *,
+    strategy_id: str,
+    spec_hash: str,
+    start_date: date,
+    end_date: date,
+) -> bool:
+    """Check persisted completed runs so restarts do not inflate DSR N."""
+    if not hasattr(run_service, "list_runs"):
+        return False
+    lister = cast(_RunListerProtocol, run_service)
+    start_s = start_date.isoformat()
+    end_s = end_date.isoformat()
+    for rec in lister.list_runs(strategy_id=strategy_id, status="completed"):
+        if not rec.config_json:
+            continue
+        try:
+            decoded: object = orjson.loads(rec.config_json)
+        except orjson.JSONDecodeError:
+            continue
+        if not isinstance(decoded, dict):
+            continue
+        cfg = cast("dict[str, object]", decoded)
+        if (
+            cfg.get("v3_spec_hash") == spec_hash
+            and cfg.get("start_date") == start_s
+            and cfg.get("end_date") == end_s
+        ):
+            return True
+    return False
+
+
+def _required_lookback(spec: StrategySpecV3, expr_lookback: int) -> int:
+    lookback = max(expr_lookback, 20)
+    if spec.regime.benchmark_ma_window is not None:
+        lookback = max(lookback, int(spec.regime.benchmark_ma_window) + 5)
+    if spec.regime.macro_regime_filter == "risk_on_only":
+        lookback = max(lookback, _RISK_ON_MAX_WINDOW + 5)
+    if spec.allocation.allocation_method == "risk_parity":
+        lookback = max(lookback, _RISK_PARITY_LOOKBACK + 5)
+    return lookback
+
+
+def _build_causal_context(
+    *,
+    spec: StrategySpecV3,
+    dual_speed: DualSpeedBacktestService,
+    clock: QueryClock,
+    start_date: date,
+    cutoff: date,
+) -> _CausalContextData:
+    compiler = ExpressionCompiler()
+    try:
+        compiled = compiler.get_or_compile(
+            DerivedSpec(
+                id=f"strategy_v3_track2.{spec.strategy_id}",
+                version=spec.version,
+                role=DerivedRole.FACTOR,
+                materialization_profile=MaterializationProfile.SERIES,
+                expression=spec.alpha.composite_expression,
+            ),
+            membership_column=TRADABLE_MASK_COL,
+        )
+    except ExpressionCompileError as exc:
+        raise wrap_compile_error(exc) from exc
+
+    mask_cfg = spec_v3_to_mask_config(spec)
+    deps = tuple(
+        dict.fromkeys(
+            (
+                *compiled.analysis.dependencies,
+                *extra_filter_dependencies(
+                    min_market_cap=spec.universe.min_market_cap,
+                    max_market_cap=spec.universe.max_market_cap,
+                    filter_rules=spec.alpha.filter_rules,
+                ),
+            )
+        )
+    )
+    panel = dual_speed.panel_builder.build_panel(
+        PanelBuildRequest(
+            clock=clock,
+            start_date=start_date,
+            end_date=cutoff,
+            asset_class=spec.universe.asset_class,
+            dependencies=deps,
+            lookback_days=_required_lookback(spec, compiled.analysis.lookback),
+            instrument_ids=spec.universe.instrument_ids,
+            mask_config=mask_cfg,
+        )
+    )
+    if panel.is_empty():
+        raise AppCommandError(
+            f"no market panel rows available for {spec.strategy_id} "
+            f"in {start_date.isoformat()}..{cutoff.isoformat()}"
+        )
+
+    masked, _ = apply_tradable_mask(panel, mask_cfg)
+    evaluated = compiled.evaluate(masked, output="factor_value")
+    preprocessed = apply_factor_preprocessing(
+        evaluated,
+        factor_col="factor_value",
+        config=spec_v3_to_preprocess_config(spec),
+    )
+    in_win = preprocessed.filter(
+        (pl.col("trade_date") >= start_date) & (pl.col("trade_date") <= cutoff)
+    )
+    eligible = mask_ineligible_scores(
+        in_win,
+        factor_col="factor_value",
+        min_market_cap=spec.universe.min_market_cap,
+        max_market_cap=spec.universe.max_market_cap,
+        filter_rules=spec.alpha.filter_rules,
+    )
+
+    scores_by_date: dict[str, dict[int, float]] = {}
+    if not eligible.is_empty():
+        valid_scores = eligible.filter(
+            pl.col("factor_value").is_not_null() & pl.col("factor_value").is_finite()
+        ).select("trade_date", "instrument_id", "factor_value")
+        for row in valid_scores.iter_rows(named=True):
+            day_s = str(row["trade_date"])
+            scores_by_date.setdefault(day_s, {})[int(row["instrument_id"])] = float(
+                row["factor_value"]
+            )
+
+    close_col = "close" if "close" in masked.columns else "eq.close"
+    hist = masked.filter(pl.col("trade_date") <= cutoff).sort(
+        ["instrument_id", "trade_date"]
+    )
+    vol20_by_date, close_dates, close_ids, close_mat = _extract_vol_and_close_history(
+        hist, close_col=close_col, start_date=start_date
+    )
+    breadth_by_date = _extract_breadth_map(hist, close_col=close_col)
+    bench_below, macro_off = _extract_index_regime_maps(
+        hist,
+        close_col=close_col,
+        benchmark_ma_window=spec.regime.benchmark_ma_window,
+        macro_regime_filter=spec.regime.macro_regime_filter,
+    )
+    return _CausalContextData(
+        scores_by_date=scores_by_date,
+        vol20_by_date=vol20_by_date,
+        close_history_dates=close_dates,
+        close_history_ids=close_ids,
+        close_history_idx={d: i for i, d in enumerate(close_dates)},
+        close_id_col={iid: j for j, iid in enumerate(close_ids)},
+        close_matrix=close_mat,
+        breadth_by_date=breadth_by_date,
+        bench_below_by_date=bench_below,
+        macro_risk_off_by_date=macro_off,
+        one_word_bars=_extract_one_word_bars(in_win),
+    )
+
+
+def _extract_vol_and_close_history(
+    hist: pl.DataFrame,
+    *,
+    close_col: str,
+    start_date: date,
+) -> tuple[
+    dict[str, dict[int, float]],
+    tuple[str, ...],
+    tuple[int, ...],
+    npt.NDArray[np.float64],
+]:
+    vol20_by_date: dict[str, dict[int, float]] = {}
+    if hist.is_empty() or close_col not in hist.columns:
+        return vol20_by_date, (), (), np.empty((0, 0), dtype=np.float64)
+
+    with_vol = hist.with_columns(
+        pl.col(close_col)
+        .cast(pl.Float64, strict=False)
+        .pct_change()
+        .over("instrument_id")
+        .rolling_std(window_size=20, min_samples=2)
+        .over("instrument_id")
+        .alias("__vol20__")
+    )
+    vol_win = with_vol.filter(
+        (pl.col("trade_date") >= start_date)
+        & pl.col("__vol20__").is_not_null()
+        & pl.col("__vol20__").is_finite()
+    ).select("trade_date", "instrument_id", "__vol20__")
+    for row in vol_win.iter_rows(named=True):
+        vol20_by_date.setdefault(str(row["trade_date"]), {})[
+            int(row["instrument_id"])
+        ] = float(row["__vol20__"])
+
+    dates = tuple(
+        sorted(str(d) for d in hist.get_column("trade_date").unique().to_list())
+    )
+    iids = tuple(
+        sorted(int(x) for x in hist.get_column("instrument_id").unique().to_list())
+    )
+    d_idx = {d: i for i, d in enumerate(dates)}
+    i_idx = {iid: j for j, iid in enumerate(iids)}
+    mat = np.full((len(dates), len(iids)), np.nan, dtype=np.float64)
+    for row in hist.select("trade_date", "instrument_id", close_col).iter_rows(
+        named=True
+    ):
+        val = row[close_col]
+        if val is not None:
+            ti = d_idx.get(str(row["trade_date"]))
+            ci = i_idx.get(int(row["instrument_id"]))
+            if ti is not None and ci is not None:
+                mat[ti, ci] = float(val)
+    return vol20_by_date, dates, iids, mat
+
+
+def _extract_breadth_map(hist: pl.DataFrame, *, close_col: str) -> dict[str, float]:
+    breadth_by_date: dict[str, float] = {}
+    if hist.is_empty() or close_col not in hist.columns:
+        return breadth_by_date
+    with_ma = hist.with_columns(
+        pl.col(close_col)
+        .cast(pl.Float64, strict=False)
+        .rolling_mean(window_size=_BREADTH_MA_WINDOW, min_samples=_BREADTH_MIN_SAMPLES)
+        .over("instrument_id")
+        .alias("__ma20__")
+    )
+    tradable_expr = (
+        pl.col(TRADABLE_MASK_COL).fill_null(False)
+        if TRADABLE_MASK_COL in with_ma.columns
+        else pl.lit(True)
+    )
+    valid_b = with_ma.filter(
+        tradable_expr
+        & pl.col("__ma20__").is_not_null()
+        & pl.col(close_col).is_not_null()
+    )
+    if valid_b.is_empty():
+        return breadth_by_date
+    grouped = (
+        valid_b.with_columns(
+            (pl.col(close_col) > pl.col("__ma20__")).cast(pl.Float64).alias("__up")
+        )
+        .group_by("trade_date")
+        .agg((pl.col("__up").mean() * 100.0).alias("__breadth"))
+    )
+    for row in grouped.iter_rows(named=True):
+        bval = row["__breadth"]
+        if bval is not None:
+            breadth_by_date[str(row["trade_date"])] = float(bval)
+    return breadth_by_date
+
+
+def _rolling_below_ma_map(
+    dates: Sequence[str],
+    vals: npt.NDArray[np.float64],
+    *,
+    window: int,
+    min_samples: int,
+) -> dict[str, bool]:
+    valid = np.isfinite(vals) & (vals > _ZERO_TOL)
+    cs_v = np.cumsum(np.where(valid, vals, 0.0))
+    cs_c = np.cumsum(valid.astype(np.int64))
+    w_sum = cs_v.copy()
+    w_cnt = cs_c.copy()
+    if vals.size > window:
+        w_sum[window:] = cs_v[window:] - cs_v[:-window]
+        w_cnt[window:] = cs_c[window:] - cs_c[:-window]
+    w_ma = np.where(w_cnt >= min_samples, w_sum / np.maximum(w_cnt, 1), np.nan)
+    return {
+        day_s: bool(vals[i] < w_ma[i])
+        for i, day_s in enumerate(dates)
+        if valid[i] and math.isfinite(float(w_ma[i]))
+    }
+
+
+def _extract_index_regime_maps(
+    hist: pl.DataFrame,
+    *,
+    close_col: str,
+    benchmark_ma_window: int | None,
+    macro_regime_filter: str,
+) -> tuple[dict[str, bool], dict[str, bool]]:
+    if hist.is_empty() or close_col not in hist.columns:
+        return {}, {}
+    idx_df = (
+        hist.group_by("trade_date")
+        .agg(pl.col(close_col).cast(pl.Float64, strict=False).mean().alias("__idx"))
+        .sort("trade_date")
+    )
+    if idx_df.is_empty():
+        return {}, {}
+    idx_dates = [str(d) for d in idx_df["trade_date"].to_list()]
+    idx_vals = idx_df["__idx"].fill_null(float("nan")).to_numpy().astype(np.float64)
+    bench_below: dict[str, bool] = {}
+    if benchmark_ma_window is not None:
+        bwin = max(2, int(benchmark_ma_window))
+        bench_below = _rolling_below_ma_map(
+            idx_dates, idx_vals, window=bwin, min_samples=bwin
+        )
+    macro_off: dict[str, bool] = {}
+    if macro_regime_filter == "risk_on_only":
+        macro_off = _rolling_below_ma_map(
+            idx_dates,
+            idx_vals,
+            window=_RISK_ON_MAX_WINDOW,
+            min_samples=_RISK_ON_MIN_SAMPLES,
+        )
+    return bench_below, macro_off
+
+
+def _extract_one_word_bars(frame: pl.DataFrame) -> frozenset[tuple[str, int]]:
+    if frame.is_empty():
+        return frozenset()
+    if "is_one_word_limit" in frame.columns:
+        ow = frame.filter(pl.col("is_one_word_limit").fill_null(False)).select(
+            "trade_date", "instrument_id"
+        )
+        return frozenset(
+            (str(r["trade_date"]), int(r["instrument_id"]))
+            for r in ow.iter_rows(named=True)
+        )
+    if {"high", "low", "close", "up_limit", "down_limit"}.issubset(frame.columns):
+        ow = frame.filter(
+            (pl.col("high") > 0)
+            & ((pl.col("high") - pl.col("low")).abs() <= _ONE_WORD_TOL)
+            & (
+                (pl.col("close") >= pl.col("up_limit") - _MIN_VOL_FLOOR)
+                | (pl.col("close") <= pl.col("down_limit") + _MIN_VOL_FLOOR)
+            )
+        ).select("trade_date", "instrument_id")
+        return frozenset(
+            (str(r["trade_date"]), int(r["instrument_id"]))
+            for r in ow.iter_rows(named=True)
+        )
+    return frozenset()
+
+
+def _compute_raw_weights_for_day(
+    *,
+    spec: StrategySpecV3,
+    day_s: str,
+    selected_ids: Sequence[int],
+    scores: Mapping[int, float],
+    causal: _CausalContextData,
+) -> npt.NDArray[np.float64]:
+    k = len(selected_ids)
+    if k == 0:
+        return np.zeros(0, dtype=np.float64)
+    method = spec.allocation.allocation_method
+    if method == "score_weight":
+        vals = np.asarray([scores[i] for i in selected_ids], dtype=np.float64)
+        shifted = vals - float(vals.min()) + _MIN_VOL_FLOOR
+        total = float(shifted.sum())
+        return shifted / total if total > _ZERO_TOL else np.full(k, 1.0 / k)
+    if method == "inverse_vol":
+        vols = causal.vol20_by_date.get(day_s, {})
+        raw_v = np.asarray([vols.get(i, 0.02) for i in selected_ids], dtype=np.float64)
+        safe = np.where(np.isfinite(raw_v) & (raw_v > _MIN_VOL_FLOOR), raw_v, 0.02)
+        inv = 1.0 / safe
+        return inv / float(inv.sum())
+    if method == "risk_parity":
+        t_idx = causal.close_history_idx.get(day_s)
+        vols = causal.vol20_by_date.get(day_s, {})
+        fallback_v = np.asarray(
+            [vols.get(i, 0.02) for i in selected_ids], dtype=np.float64
+        )
+        if t_idx is not None and all(i in causal.close_id_col for i in selected_ids):
+            cols = [causal.close_id_col[i] for i in selected_ids]
+            start = max(0, t_idx - _RISK_PARITY_LOOKBACK)
+            close_win = causal.close_matrix[start : t_idx + 1, cols]
+            return compute_risk_parity_weights_np(close_win, fallback_v)
+        safe = np.where(
+            np.isfinite(fallback_v) & (fallback_v > _MIN_VOL_FLOOR), fallback_v, 0.02
+        )
+        inv = 1.0 / safe
+        return inv / float(inv.sum())
+    return np.full(k, 1.0 / float(k), dtype=np.float64)
+
+
+def _evaluate_regime_gate(
+    *,
+    spec: StrategySpecV3,
+    decision_date: str,
+    exec_date: str,
+    causal: _CausalContextData,
+    counters: _StrategyRuleCounters,
+) -> bool:
+    if spec.regime.macro_regime_filter == "defensive_cash":
+        counters.macro_de_risk_days += 1
+        return True
+    if spec.regime.macro_regime_filter == "risk_on_only" and (
+        causal.macro_risk_off_by_date.get(decision_date, False)
+    ):
+        counters.macro_de_risk_days += 1
+        return True
+    if spec.regime.april_small_cap_empty and (
+        _is_april_date(exec_date) or _is_april_date(decision_date)
+    ):
+        counters.april_empty_days += 1
+        return True
+    if spec.regime.breadth_min_pct is not None:
+        bval = causal.breadth_by_date.get(decision_date)
+        if (
+            bval is not None
+            and math.isfinite(bval)
+            and bval < spec.regime.breadth_min_pct
+        ):
+            counters.breadth_de_risk_days += 1
+            return True
+    if spec.regime.benchmark_ma_window is not None and causal.bench_below_by_date.get(
+        decision_date, False
+    ):
+        counters.benchmark_ma_de_risk_days += 1
+        return True
+    return False
+
+
+class _StrategyV3BundlePlanner:
+    """Stateful per-day decision planner bridging 5-block StrategyV3 to Track 2."""
+
+    def __init__(
+        self,
+        *,
+        spec: StrategySpecV3,
+        run_id: str,
+        window_dates: tuple[str, ...],
+        next_session_map: Mapping[str, str],
+        causal: _CausalContextData,
+        counters: _StrategyRuleCounters,
+    ) -> None:
+        self._spec = spec
+        self._run_id = run_id
+        self._next_session_map = next_session_map
+        self._causal = causal
+        self._counters = counters
+        rebal_mask = select_rebalance_mask(
+            window_dates,
+            spec.allocation.rebalance_freq,
+            spec.allocation.rebalance_interval_days,
+        )
+        self._rebal_dates = {
+            day
+            for day, active in zip(window_dates, rebal_mask, strict=True)
+            if bool(active)
+        }
+        self._peak_close: dict[int, float] = {}
+        self._empty_inst = pl.DataFrame(
+            schema={"instrument_id": pl.Int64, "weight": pl.Float64}
+        )
+        self._empty_mkt = pl.DataFrame(
+            schema={"instrument_id": pl.Int64, "close": pl.Float64}
+        )
+
+    def _update_peaks_and_stops(self, ctx: StepContext) -> tuple[set[int], set[int]]:
+        account = ctx.account_view
+        held_ids = (
+            {int(iid) for iid, pos in account.positions.items() if pos.quantity > 0}
+            if account is not None
+            else set()
+        )
+        for stale in list(self._peak_close):
+            if stale not in held_ids:
+                del self._peak_close[stale]
+
+        stopped: set[int] = set()
+        stop_pct = self._spec.regime.trailing_stop_pct
+        for iid in held_ids:
+            bar = ctx.bars.get(InstrumentId(iid))
+            if bar is None or not math.isfinite(bar.close) or bar.close <= _ZERO_TOL:
+                continue
+            prev_peak = self._peak_close.get(iid, bar.close)
+            if (
+                stop_pct is not None
+                and bar.close <= prev_peak * (1.0 - stop_pct) + _ZERO_TOL
+            ):
+                stopped.add(iid)
+            self._peak_close[iid] = max(prev_peak, bar.close)
+        return held_ids, stopped
+
+    def _bundle_from_weights(
+        self, day_s: str, weights_map: Mapping[int, float]
+    ) -> StrategyInputBundle:
+        if not weights_map:
+            inst_df = self._empty_inst
+        else:
+            sorted_items = sorted(weights_map.items())
+            inst_df = pl.DataFrame(
+                {
+                    "instrument_id": [i for i, _ in sorted_items],
+                    "weight": [float(w) for _, w in sorted_items],
+                },
+                schema={"instrument_id": pl.Int64, "weight": pl.Float64},
+            )
+        return StrategyInputBundle(
+            trade_date=day_s,
+            strategy_id=self._spec.strategy_id,
+            run_id=self._run_id,
+            instruments=inst_df,
+            market_data=self._empty_mkt,
+            require_canonical_target_ids=True,
+        )
+
+    def _compute_rebalance_targets(
+        self,
+        *,
+        day_s: str,
+        exec_date: str,
+        held_ids: set[int],
+        stopped_ids: set[int],
+    ) -> dict[int, float]:
+        if _evaluate_regime_gate(
+            spec=self._spec,
+            decision_date=day_s,
+            exec_date=exec_date,
+            causal=self._causal,
+            counters=self._counters,
+        ):
+            return {}
+
+        day_scores = self._causal.scores_by_date.get(day_s, {})
+        if not day_scores:
+            return {}
+
+        ranked = rank_scores(day_scores)
+        buf = apply_buffer_selection(
+            current_holdings=held_ids,
+            ranked_candidates=ranked,
+            enter_rank=self._spec.allocation.enter_rank,
+            exit_rank=self._spec.allocation.exit_rank,
+        )
+        if stopped_ids:
+            self._counters.trailing_stop_exits += len(stopped_ids)
+            selected = [iid for iid in buf.selected if iid not in stopped_ids]
+        else:
+            selected = list(buf.selected)
+        if not selected:
+            return {}
+
+        raw_w = _compute_raw_weights_for_day(
+            spec=self._spec,
+            day_s=day_s,
+            selected_ids=selected,
+            scores=day_scores,
+            causal=self._causal,
+        )
+        investable = max(0.0, 1.0 - float(self._spec.allocation.cash_target))
+        final_w, cap_clips, min_drops = apply_weight_constraints(
+            raw_w,
+            investable=investable,
+            max_single_weight=self._spec.allocation.max_single_weight,
+            min_weight=self._spec.allocation.min_weight,
+        )
+        self._counters.single_weight_cap_clips += cap_clips
+        self._counters.min_weight_drops += min_drops
+        return {
+            iid: float(w)
+            for iid, w in zip(selected, final_w, strict=True)
+            if float(w) > _ZERO_TOL
+        }
+
+    def __call__(self, ctx: StepContext) -> StrategyInputBundle:
+        day_s = ctx.time_context.trade_date
+        exec_date = self._next_session_map.get(day_s, day_s)
+        held_ids, stopped_ids = self._update_peaks_and_stops(ctx)
+        is_rebal = day_s in self._rebal_dates
+        april_force = (
+            self._spec.regime.april_small_cap_empty
+            and (_is_april_date(exec_date) or _is_april_date(day_s))
+            and bool(held_ids)
+        )
+        if not is_rebal and not april_force and not stopped_ids:
+            return StrategyInputBundle(
+                trade_date=day_s,
+                strategy_id=self._spec.strategy_id,
+                run_id=self._run_id,
+                instruments=self._empty_inst,
+                market_data=self._empty_mkt,
+                decision_data_unavailable=True,
+            )
+
+        if not is_rebal and not april_force and stopped_ids:
+            self._counters.trailing_stop_exits += len(stopped_ids)
+            raw_weights = (
+                ctx.account_view.position_weights()
+                if ctx.account_view is not None
+                else None
+            )
+            cur_weights = raw_weights or {}
+            kept = {
+                int(iid): float(w)
+                for iid, w in cur_weights.items()
+                if int(iid) not in stopped_ids and w > _ZERO_TOL
+            }
+            return self._bundle_from_weights(day_s, kept)
+
+        targets = self._compute_rebalance_targets(
+            day_s=day_s,
+            exec_date=exec_date,
+            held_ids=held_ids,
+            stopped_ids=stopped_ids,
+        )
+        return self._bundle_from_weights(day_s, targets)
+
+
+def _extend_settlement_calendar(
+    open_days: Sequence[str], end_date: date
+) -> tuple[str, ...]:
+    days = list(open_days)
+    last_d = date.fromisoformat(days[-1]) if days else end_date
+    cur = max(last_d, end_date) + timedelta(days=1)
+    added = 0
+    while added < _SETTLEMENT_PAD_DAYS:
+        if cur.weekday() < _WEEKEND_WEEKDAY:
+            days.append(cur.isoformat())
+            added += 1
+        cur += timedelta(days=1)
+    return tuple(days)
+
+
+def _classify_block_reason(
+    reason: str | None,
+    *,
+    is_one_word_bar: bool,
+) -> Literal["susp", "one_word", "limit", "adv", "none"]:
+    if not reason:
+        return "none"
+    if reason in {"suspended", "zero_volume"}:
+        return "susp"
+    if reason in {"one_word_limit_up_no_buy", "one_word_limit_down_no_sell"}:
+        return "one_word"
+    if reason in {"limit_up_no_buy", "limit_down_no_sell"}:
+        return "one_word" if is_one_word_bar else "limit"
+    if reason == "adv_participation_cap":
+        return "adv"
+    return "none"
+
+
+def _aggregate_rule_triggers(
+    *,
+    report: BacktestReport,
+    counters: _StrategyRuleCounters,
+    one_word_bars: frozenset[tuple[str, int]],
+) -> RuleTriggerSummary:
+    counts = {"susp": 0, "one_word": 0, "limit": 0, "adv": 0}
+    for rec in report.pre_trade_log:
+        if rec.decision != "rejected":
+            continue
+        kind = _classify_block_reason(
+            rec.reason,
+            is_one_word_bar=(rec.trade_date, int(rec.instrument_id)) in one_word_bars,
+        )
+        if kind != "none":
+            counts[kind] += 1
+
+    for gap in report.order_execution_gaps or ():
+        kind = _classify_block_reason(gap.reason, is_one_word_bar=False)
+        if kind != "none":
+            counts[kind] += 1
+
+    return RuleTriggerSummary(
+        breadth_de_risk_days=counters.breadth_de_risk_days,
+        macro_de_risk_days=counters.macro_de_risk_days,
+        benchmark_ma_de_risk_days=counters.benchmark_ma_de_risk_days,
+        april_empty_days=counters.april_empty_days,
+        trailing_stop_exits=counters.trailing_stop_exits,
+        single_weight_cap_clips=counters.single_weight_cap_clips,
+        min_weight_drops=counters.min_weight_drops,
+        suspension_deferrals=counts["susp"],
+        one_word_limit_blocks=counts["one_word"],
+        limit_blocks=counts["limit"],
+        adv_capped_orders=counts["adv"],
+    )
+
+
+def _report_to_vectorized_result(
+    *,
+    report: BacktestReport,
+    initial_cash: float,
+    triggers: RuleTriggerSummary,
+    elapsed_ms: float,
+) -> VectorizedBacktestResult:
+    dates = tuple(day for day, _ in report.nav_series)
+    navs = tuple(float(v) for _, v in report.nav_series)
+    daily_rets: list[float] = []
+    prev = initial_cash
+    for nav_val in navs:
+        ret = (nav_val - prev) / prev if prev > _ZERO_TOL else 0.0
+        daily_rets.append(float(ret) if math.isfinite(ret) else 0.0)
+        prev = nav_val
+
+    alpha = report.alpha_stats
+    total_return = (
+        (report.final_nav / initial_cash - 1.0) if initial_cash > _ZERO_TOL else 0.0
+    )
+    blocked_total = (
+        triggers.suspension_deferrals
+        + triggers.one_word_limit_blocks
+        + triggers.limit_blocks
+    )
+    return VectorizedBacktestResult(
+        dates=dates,
+        nav=navs,
+        daily_returns=tuple(daily_rets),
+        total_return=total_return,
+        annual_return=alpha.annualized_return / 100.0,
+        annual_volatility=alpha.annualized_volatility / 100.0,
+        sharpe=alpha.sharpe_ratio,
+        max_drawdown=alpha.max_drawdown / 100.0,
+        calmar=alpha.calmar_ratio,
+        total_turnover=alpha.total_turnover,
+        total_fees=alpha.total_fees,
+        total_slippage=alpha.total_slippage,
+        cost_drag_pct=alpha.cost_drag,
+        blocked_buys=blocked_total,
+        blocked_sells=0,
+        adv_capped_orders=triggers.adv_capped_orders,
+        elapsed_ms=elapsed_ms,
+        single_weight_cap_clips=triggers.single_weight_cap_clips,
+        min_weight_drops=triggers.min_weight_drops,
+        breadth_de_risk_days=triggers.breadth_de_risk_days,
+        april_empty_days=triggers.april_empty_days,
+        benchmark_ma_off_days=triggers.benchmark_ma_de_risk_days,
+        macro_defensive_days=triggers.macro_de_risk_days,
+        trailing_stop_exits=triggers.trailing_stop_exits,
+    )
+
+
+def _build_track2_env(
+    *,
+    spec: StrategySpecV3,
+    start_date: date,
+    cutoff: date,
+    clock: QueryClock,
+    initial_cash: float,
+    lake_market: LakeMarketReader,
+) -> _Track2Env:
+    asset_class: Literal["stock", "etf"] = (
+        "etf" if spec.universe.asset_class == "etf" else "stock"
+    )
+    roster_rows = resolve_lake_roster(
+        lake_market,
+        asset_class=asset_class,
+        start=start_date,
+        end=cutoff,
+        instrument_ids=spec.universe.instrument_ids,
+    )
+    universe_ids = sorted(row.instrument_id for row in roster_rows)
+    tickers = tuple(row.ts_code for row in roster_rows)
+    id_map = {row.ts_code: InstrumentId(row.instrument_id) for row in roster_rows}
+    display_map = {
+        InstrumentId(row.instrument_id): f"{row.ticker}.{row.exchange}"
+        for row in roster_rows
+    }
+
+    cal_min, cal_max = lake_market.control_store.calendar_bounds()
+    warmup_start_d = start_date - timedelta(days=45)
+    if cal_min is not None and warmup_start_d < cal_min:
+        warmup_start_d = cal_min
+    warmup_start_d = min(warmup_start_d, start_date)
+    warmup_start_s = warmup_start_d.isoformat()
+    start_s = start_date.isoformat()
+    cutoff_s = cutoff.isoformat()
+    calendar_end_d = cutoff + timedelta(days=_CALENDAR_BUFFER_DAYS)
+    if cal_max is not None and calendar_end_d > cal_max:
+        calendar_end_d = cal_max
+    calendar_end_s = max(calendar_end_d, cutoff).isoformat()
+
+    provider = _StrategyV3LakeProvider(
+        lake_market=lake_market,
+        asset_class=asset_class,
+        clock=clock,
+        id_map=id_map,
+        default_adj=AdjType.NONE,
+    )
+    if asset_class == "stock":
+        stock_status = load_lake_stock_status(
+            lake_market,
+            clock=clock,
+            start=warmup_start_d,
+            end=cutoff,
+            instrument_ids=universe_ids,
+        )
+        if stock_status is not None:
+            provider.bind_stock_status(
+                stock_status,
+                roster_bounds={
+                    row.instrument_id: (row.list_date, row.delist_date)
+                    for row in roster_rows
+                },
+            )
+
+    all_trading_days = [
+        str(d) for d in provider.get_schedule(warmup_start_s, cutoff_s)["trade_date"]
+    ]
+    window_dates = tuple(d for d in all_trading_days if start_s <= d <= cutoff_s)
+    if not window_dates:
+        raise AppCommandError(
+            f"no open trading days in {start_s}..{cutoff_s} for {spec.strategy_id}"
+        )
+
+    ext_days = [
+        str(d)
+        for d in provider.get_schedule(warmup_start_s, calendar_end_s)["trade_date"]
+    ]
+    settlement_days = _extend_settlement_calendar(ext_days or all_trading_days, cutoff)
+    next_session_map = {
+        window_dates[i]: window_dates[i + 1] for i in range(len(window_dates) - 1)
+    }
+
+    if asset_class == "etf":
+        etf_ref = load_lake_etf_reference(
+            lake_market, id_map=id_map, instrument_ids=universe_ids
+        )
+        rule_provider = build_lake_etf_instrument_rules(
+            roster_rows,
+            start=warmup_start_s,
+            end=cutoff_s,
+            trading_days=all_trading_days,
+            commission_rate=spec.execution.commission_rate,
+            etf_reference=etf_ref,
+        )
+    else:
+        rule_provider = build_lake_instrument_rules(
+            roster_rows,
+            asset_class="stock",
+            start=warmup_start_s,
+            end=cutoff_s,
+            trading_days=all_trading_days,
+            commission_rate=spec.execution.commission_rate,
+        )
+
+    def _rules_getter(iid: InstrumentId, trade_date: str) -> InstrumentRules:
+        rules = rule_provider.get_rules(trade_date, [iid])
+        if iid not in rules:
+            raise AppProcessError(f"missing instrument rule: {iid} {trade_date}")
+        return rules[iid]
+
+    is_etf = asset_class == "etf"
+    fee_model = OverrideFeeModel(
+        _inner=AShareFeeModel(),
+        _commission_rate=spec.execution.commission_rate,
+        _min_commission=_ETF_MIN_COMMISSION if is_etf else _STOCK_MIN_COMMISSION,
+        _stamp_duty_rate=0.0 if is_etf else spec.execution.stamp_duty_rate,
+        _transfer_fee_rate=0.0 if is_etf else spec.execution.transfer_fee_rate,
+    )
+    slippage_model = build_slippage_model(
+        CostConfig(
+            commission_rate=spec.execution.commission_rate,
+            commission_min=_ETF_MIN_COMMISSION if is_etf else _STOCK_MIN_COMMISSION,
+            stamp_duty_rate=0.0 if is_etf else spec.execution.stamp_duty_rate,
+            slippage_bps=spec.execution.base_slippage_bps,
+            impact_model=ImpactModel(spec.execution.impact_model),
+            impact_y=spec.execution.impact_y,
+            price_mode=spec.execution.price_mode,
+        )
+    )
+    dividends = load_lake_cash_dividends(
+        lake_market,
+        asset_class=asset_class,
+        clock=clock,
+        start=start_date,
+        end=cutoff,
+        instrument_ids=universe_ids,
+    )
+    conversions = (
+        load_lake_etf_share_conversions(
+            lake_market,
+            clock=clock,
+            start=start_date,
+            end=cutoff,
+            id_map=id_map,
+        )[0]
+        if is_etf
+        else ()
+    )
+    brokerage = BacktestBrokerage(
+        account=Account(
+            cash=CashBook(available=initial_cash, settled=initial_cash, frozen=0.0),
+            floor_fractional_shares=True,
+            dividends=dividends,
+            conversions=conversions,
+        ),
+        order_book=OrderBook(journal=InMemoryOrderEventJournal()),
+        model=BrokerageModel(
+            fill_model=AShareFillModel(
+                price_mode=spec.execution.price_mode,
+                max_adv_participation=spec.execution.max_adv_participation,
+            ),
+            fee_model=fee_model,
+            slippage_model=slippage_model,
+            settlement_model=AShareSettlementModel(trading_calendar=settlement_days),
+        ),
+        rules_getter=_rules_getter,
+        record_execution_gaps=True,
+    )
+    data_feed = ProviderBackedDataFeed(
+        provider,
+        tickers=tickers,
+        start_date=warmup_start_s,
+        end_date=cutoff_s,
+        id_map=id_map,
+        snapshot_providers=SnapshotProviders(
+            require_source_snapshot_lineage=True,
+            execution_calendar_end=calendar_end_s,
+        ),
+    )
+    return _Track2Env(
+        data_feed=data_feed,
+        brokerage=brokerage,
+        rule_provider=rule_provider,
+        fee_model=fee_model,
+        slippage_model=slippage_model,
+        display_map=display_map,
+        window_dates=window_dates,
+        next_session_map=next_session_map,
+    )
+
+
+def _preregister_track2_run(
+    *,
+    backtest_services: BacktestServiceOptions,
+    run_id: str,
+    request: Track2V3RunRequest,
+    cutoff_s: str,
+    canonical_hex: str,
+    param_hash: str,
+) -> None:
+    run_svc = backtest_services.run_service
+    if run_svc is None:
+        return
+    spec = request.spec
+    config_json = orjson.dumps(
+        {
+            "start_date": request.start_date.isoformat(),
+            "end_date": cutoff_s,
+            "initial_cash": request.initial_cash,
+            "strategy_version": str(spec.version),
+            "base_spec_hash": canonical_hex,
+            "spec_hash": canonical_hex,
+            "v3_spec_hash": spec.spec_hash,
+            "parameter_hash": param_hash,
+            "engine_track": "track2",
+            "rebalance_freq": spec.allocation.rebalance_freq,
+            "price_mode": spec.execution.price_mode,
+            "execution_delay": 1,
+            "knowledge_lag_days": 0,
+        }
+    ).decode()
+    run_svc.create_run(
+        run_id=run_id,
+        strategy_id=spec.strategy_id,
+        strategy_version=str(spec.version),
+        mode="backtest",
+        parent_run_id="",
+        config_json=config_json,
+    )
+
+
+type _PostMetrics = tuple[
+    RuleTriggerSummary,
+    VectorizedBacktestResult,
+    int,
+    DeflatedSharpeView,
+    bool,
+    str,
+]
+
+
+def _make_post_metrics_evaluator(
+    *,
+    t0: float,
+    request: Track2V3RunRequest,
+    cutoff: date,
+    counters: _StrategyRuleCounters,
+    one_word_bars: frozenset[tuple[str, int]],
+    dual_speed: DualSpeedBacktestService,
+    prior_identical: bool,
+) -> Callable[[BacktestReport], _PostMetrics]:
+    cached: list[_PostMetrics] = []
+    spec = request.spec
+
+    def _evaluate(report: BacktestReport) -> _PostMetrics:
+        if cached:
+            return cached[0]
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        triggers = _aggregate_rule_triggers(
+            report=report, counters=counters, one_word_bars=one_word_bars
+        )
+        vec_res = _report_to_vectorized_result(
+            report=report,
+            initial_cash=request.initial_cash,
+            triggers=triggers,
+            elapsed_ms=elapsed_ms,
+        )
+        trial_count, trial_samples, incremented, trial_note = (
+            dual_speed.record_or_dedup_trial(
+                strategy_family=spec.strategy_id,
+                spec_fingerprint=spec.spec_hash,
+                start_date=request.start_date,
+                end_date=cutoff,
+                sharpe=vec_res.sharpe,
+                record=True,
+                already_persisted=prior_identical,
+            )
+        )
+        dsr = dual_speed.validation_port.compute_deflated_sharpe(
+            vec_res.daily_returns,
+            n_trials=trial_count,
+            trial_sharpes=trial_samples,
+        )
+        result: _PostMetrics = (
+            triggers,
+            vec_res,
+            trial_count,
+            dsr,
+            incremented,
+            trial_note,
+        )
+        cached.append(result)
+        return result
+
+    return _evaluate
+
+
+def run_strategy_v3_track2(
+    request: Track2V3RunRequest,
+    *,
+    lake_market: LakeMarketReader,
+    dual_speed: DualSpeedBacktestService,
+    backtest_services: BacktestServiceOptions,
+) -> Track2V3RunOutput:
+    """Execute real Track 2 BacktestService for StrategySpecV3 and persist artifacts."""
+    t0 = time.perf_counter()
+    spec = request.spec
+    effective_as_of = request.as_of_date or request.end_date
+    cutoff = min(request.end_date, effective_as_of)
+    if cutoff < request.start_date:
+        raise AppCommandError("as_of_date/end_date cannot precede start_date")
+    clock = QueryClock.post_close(effective_as_of)
+
+    causal = _build_causal_context(
+        spec=spec,
+        dual_speed=dual_speed,
+        clock=clock,
+        start_date=request.start_date,
+        cutoff=cutoff,
+    )
+    env = _build_track2_env(
+        spec=spec,
+        start_date=request.start_date,
+        cutoff=cutoff,
+        clock=clock,
+        initial_cash=request.initial_cash,
+        lake_market=lake_market,
+    )
+
+    run_id = f"v3-{uuid.uuid4().hex[:8]}"
+    canonical_hex = _canonical_hex64(spec.spec_hash)
+    param_hash = canonical_parameter_hash(())
+    prior_identical = _has_prior_identical_run(
+        backtest_services.run_service,
+        strategy_id=spec.strategy_id,
+        spec_hash=spec.spec_hash,
+        start_date=request.start_date,
+        end_date=cutoff,
+    )
+    _preregister_track2_run(
+        backtest_services=backtest_services,
+        run_id=run_id,
+        request=request,
+        cutoff_s=cutoff.isoformat(),
+        canonical_hex=canonical_hex,
+        param_hash=param_hash,
+    )
+
+    counters = _StrategyRuleCounters()
+    bundle_planner = _StrategyV3BundlePlanner(
+        spec=spec,
+        run_id=run_id,
+        window_dates=env.window_dates,
+        next_session_map=env.next_session_map,
+        causal=causal,
+        counters=counters,
+    )
+    compute_post = _make_post_metrics_evaluator(
+        t0=t0,
+        request=request,
+        cutoff=cutoff,
+        counters=counters,
+        one_word_bars=causal.one_word_bars,
+        dual_speed=dual_speed,
+        prior_identical=prior_identical,
+    )
+
+    def _extra_report_fields(report: BacktestReport) -> dict[str, object]:
+        triggers, _, trial_count, dsr, incremented, trial_note = compute_post(report)
+        return {
+            "engine_track": "track2",
+            "verified_spec_hash": spec.spec_hash,
+            "rule_triggers": triggers.to_dict(),
+            "trial_count": trial_count,
+            "dsr": dsr.deflated_sharpe_prob,
+            "trial_incremented": incremented,
+            "trial_note": trial_note,
+        }
+
+    service_cfg = BacktestServiceConfig(
+        strategy_id=spec.strategy_id,
+        strategy_version=str(spec.version),
+        run_id=run_id,
+        start_date=request.start_date.isoformat(),
+        end_date=cutoff.isoformat(),
+        initial_cash=request.initial_cash,
+        rebalance_freq="daily",
+        execution_delay=1,
+        knowledge_lag_days=0,
+        price_mode=spec.execution.price_mode,
+        max_adv_participation=spec.execution.max_adv_participation,
+        spec_hash=canonical_hex,
+        base_spec_hash=canonical_hex,
+        parameter_hash=param_hash,
+        effective_parameters=(),
+        research_snapshot_id=None,
+        research_snapshot_manifest_hash=None,
+    )
+    service_opts = replace(
+        backtest_services,
+        fee_model=env.fee_model,
+        slippage_model=env.slippage_model,
+        rule_provider=env.rule_provider,
+        display_map=env.display_map,
+        input_bundle_builder=bundle_planner,
+        extra_report_fields_factory=_extra_report_fields,
+    )
+    service = BacktestService(
+        config=service_cfg,
+        pipeline=StrategyPipeline(stages=[_PassThroughWeightStage()]),
+        planner=SimpleExecutionPlanner(),
+        brokerage=env.brokerage,
+        pre_trade_check=CompositePreTradeCheck(
+            checks=(
+                PriceValidityCheck(),
+                LotSizeCheck(),
+                NoShortSellCheck(),
+                BuyingPowerCheck(),
+            )
+        ),
+        data_feed=env.data_feed,
+        options=service_opts,
+    )
+    report = service.run()
+
+    triggers, vec_res, trial_count, dsr, incremented, trial_note = compute_post(report)
+    tearsheet = build_tearsheet_analytics(
+        report.nav_series,
+        initial_cash=request.initial_cash,
+    )
+    screen_out = FastScreenOutput(
+        result=vec_res,
+        tearsheet=tearsheet,
+        dsr=dsr,
+        trial_count=trial_count,
+        strategy_family=spec.strategy_id,
+        elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+        trial_incremented=incremented,
+        trial_note=trial_note,
+    )
+    return Track2V3RunOutput(
+        run_id=run_id,
+        engine_track="track2",
+        verified_spec_hash=spec.spec_hash,
+        screen=screen_out,
+        rule_triggers=triggers,
+        total_trades=len(report.fill_log),
+        final_nav=report.final_nav,
+    )

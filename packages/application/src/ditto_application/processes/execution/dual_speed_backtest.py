@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import Protocol
+from typing import Literal, Protocol
 
 import numpy as np
 import numpy.typing as npt
+import orjson
 import polars as pl
 from ditto_backtest.tearsheet_analytics import (
     DEFAULT_CAPACITY_LEVELS,
@@ -24,6 +26,8 @@ from ditto_backtest.vectorized.engine import (
     build_panel_from_dataframe,
 )
 from ditto_backtest.vectorized.models import (
+    AllocationMethod,
+    MacroRegimeFilter,
     ParameterAxis,
     ParameterSweepResult,
     PriceMode,
@@ -47,7 +51,9 @@ from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.contracts import CompiledDerivedExpression
 from ditto_features.expression.diagnostics import ExpressionCompileError
 from ditto_kernel.query_clock import QueryClock
+from ditto_strategy.spec_v3.models import ScreenerFilterRule
 
+from ditto_application.exceptions import AppCommandError
 from ditto_application.factor_engine.panel_builder import (
     AssetClass,
     FactorPanelBuilder,
@@ -69,6 +75,7 @@ from ditto_application.validation_contracts import (
     ValidationToolsPort,
     WalkForwardFoldSpec,
     WalkForwardSummaryView,
+    WalkForwardVerificationStatus,
 )
 
 __all__ = [
@@ -85,7 +92,9 @@ __all__ = [
     "TearsheetAnalyticsView",
     "WalkForwardOutput",
     "WalkForwardRequest",
+    "extra_filter_dependencies",
     "list_classic_backtest_recipes",
+    "mask_ineligible_scores",
 ]
 
 
@@ -147,10 +156,20 @@ class DualSpeedScreenConfig:
     price_mode: PriceMode = "next_open"
     top_k: int = 20
     exit_rank: int | None = None
+    allocation_method: AllocationMethod | None = None
+    cash_target: float = 0.0
+    max_single_weight: float = 1.0
+    min_weight: float = 0.0
+    macro_regime_filter: MacroRegimeFilter = "none"
+    breadth_min_pct: float | None = None
+    april_small_cap_empty: bool = False
+    benchmark_ma_window: int | None = None
+    trailing_stop_pct: float | None = None
     commission_rate: float = 0.0003
     stamp_duty_rate: float = 0.0005
     transfer_fee_rate: float = 0.00001
     base_slippage_bps: float = 2.0
+    impact_model: Literal["none", "square_root"] = "square_root"
     impact_y: float = 0.25
     max_adv_participation: float = 0.05
     is_etf: bool = False
@@ -164,10 +183,20 @@ class DualSpeedScreenConfig:
             price_mode=self.price_mode,
             top_k=self.top_k,
             exit_rank=self.exit_rank,
+            allocation_method=self.allocation_method,
+            cash_target=self.cash_target,
+            max_single_weight=self.max_single_weight,
+            min_weight=self.min_weight,
+            macro_regime_filter=self.macro_regime_filter,
+            breadth_min_pct=self.breadth_min_pct,
+            april_small_cap_empty=self.april_small_cap_empty,
+            benchmark_ma_window=self.benchmark_ma_window,
+            trailing_stop_pct=self.trailing_stop_pct,
             commission_rate=self.commission_rate,
             stamp_duty_rate=self.stamp_duty_rate,
             transfer_fee_rate=self.transfer_fee_rate,
             base_slippage_bps=self.base_slippage_bps,
+            impact_model=self.impact_model,
             impact_y=self.impact_y,
             max_adv_participation=self.max_adv_participation,
             is_etf=is_etf,
@@ -293,6 +322,10 @@ class FastScreenRequest:
     mask: TradableMaskConfig = field(default_factory=TradableMaskConfig)
     preprocess: PreprocessConfig = field(default_factory=PreprocessConfig)
     config: DualSpeedScreenConfig = field(default_factory=DualSpeedScreenConfig)
+    min_market_cap: float | None = None
+    max_market_cap: float | None = None
+    filter_rules: tuple[ScreenerFilterRule, ...] = ()
+    spec_hash: str | None = None
     record_trial: bool = True
 
 
@@ -306,6 +339,8 @@ class FastScreenOutput:
     trial_count: int
     strategy_family: str
     elapsed_ms: float
+    trial_incremented: bool = False
+    trial_note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,6 +361,9 @@ class ParameterSweepRequest:
     mask: TradableMaskConfig = field(default_factory=TradableMaskConfig)
     preprocess: PreprocessConfig = field(default_factory=PreprocessConfig)
     base_config: DualSpeedScreenConfig = field(default_factory=DualSpeedScreenConfig)
+    min_market_cap: float | None = None
+    max_market_cap: float | None = None
+    filter_rules: tuple[ScreenerFilterRule, ...] = ()
     record_trials: bool = True
 
 
@@ -362,6 +400,11 @@ class WalkForwardRequest:
     mask: TradableMaskConfig = field(default_factory=TradableMaskConfig)
     preprocess: PreprocessConfig = field(default_factory=PreprocessConfig)
     base_config: DualSpeedScreenConfig = field(default_factory=DualSpeedScreenConfig)
+    min_market_cap: float | None = None
+    max_market_cap: float | None = None
+    filter_rules: tuple[ScreenerFilterRule, ...] = ()
+    spec_hash: str | None = None
+    record_trials: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -371,6 +414,11 @@ class WalkForwardOutput:
     summary: WalkForwardSummaryView
     dsr: DeflatedSharpeView
     elapsed_ms: float
+    verification_status: WalkForwardVerificationStatus = "verified"
+    required_min_days: int | None = None
+    observed_days: int | None = None
+    trial_incremented: bool = False
+    trial_note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -387,6 +435,9 @@ class CapacityCurveRequest:
     mask: TradableMaskConfig = field(default_factory=TradableMaskConfig)
     preprocess: PreprocessConfig = field(default_factory=PreprocessConfig)
     base_config: DualSpeedScreenConfig = field(default_factory=DualSpeedScreenConfig)
+    min_market_cap: float | None = None
+    max_market_cap: float | None = None
+    filter_rules: tuple[ScreenerFilterRule, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -469,7 +520,235 @@ def _slice_panel(
         is_limit_down=np.ascontiguousarray(panel.is_limit_down[idx]),
         adv_20d=np.ascontiguousarray(panel.adv_20d[idx]),
         volatility_20d=np.ascontiguousarray(panel.volatility_20d[idx]),
+        breadth_pct=(
+            np.ascontiguousarray(panel.breadth_pct[idx])
+            if panel.breadth_pct is not None
+            else None
+        ),
     )
+
+
+def extra_filter_dependencies(
+    *,
+    min_market_cap: float | None,
+    max_market_cap: float | None,
+    filter_rules: Sequence[ScreenerFilterRule],
+) -> tuple[str, ...]:
+    """Return extra Lake v2 panel columns needed by market-cap & filter rules."""
+    deps: list[str] = []
+    if min_market_cap is not None or max_market_cap is not None:
+        deps.append("eq.total_mv")
+    for rule in filter_rules:
+        col = rule.column.strip()
+        if col.startswith(("eq.", "fin.", "etf.", "macro.")):
+            deps.append(col)
+    return tuple(dict.fromkeys(deps))
+
+
+_extra_filter_dependencies = extra_filter_dependencies
+
+
+def _config_required_lookback(cfg: DualSpeedScreenConfig) -> int:
+    lb = 0
+    if cfg.breadth_min_pct is not None:
+        lb = max(lb, 20)
+    if cfg.benchmark_ma_window is not None:
+        lb = max(lb, int(cfg.benchmark_ma_window))
+    if (
+        cfg.allocation_method == "risk_parity"
+        or cfg.macro_regime_filter == "risk_on_only"
+    ):
+        lb = max(lb, 60)
+    return lb
+
+
+def _compute_panel_warmup_regime(
+    masked_panel: pl.DataFrame,
+    *,
+    vec_panel: VectorizedMarketPanel,
+    start_date: date,
+    cutoff: date,
+) -> tuple[npt.NDArray[np.float64] | None, npt.NDArray[np.float64] | None]:
+    """Precompute strictly causal breadth & pre-window equal-weight index."""
+    if masked_panel.is_empty() or not vec_panel.dates:
+        return None, None
+    close_col = (
+        "adj_close"
+        if "adj_close" in masked_panel.columns
+        else ("close" if "close" in masked_panel.columns else None)
+    )
+    if close_col is None:
+        return None, None
+    hist = masked_panel.filter(pl.col("trade_date") <= cutoff)
+    if hist.is_empty():
+        return None, None
+
+    with_ma = hist.sort(["instrument_id", "trade_date"]).with_columns(
+        pl.col(close_col)
+        .cast(pl.Float64, strict=False)
+        .rolling_mean(window_size=20, min_samples=5)
+        .over("instrument_id")
+        .alias("__ma20__")
+    )
+    tradable_expr = (
+        pl.col(TRADABLE_MASK_COL).fill_null(False)
+        if TRADABLE_MASK_COL in with_ma.columns
+        else pl.lit(True)
+    )
+    valid_b = with_ma.filter(
+        tradable_expr
+        & pl.col("__ma20__").is_not_null()
+        & pl.col(close_col).is_not_null()
+        & (pl.col("trade_date") >= start_date)
+    )
+    breadth_arr = np.full(len(vec_panel.dates), np.nan, dtype=np.float64)
+    if not valid_b.is_empty():
+        grouped = (
+            valid_b.with_columns(
+                (pl.col(close_col) > pl.col("__ma20__")).cast(pl.Float64).alias("__up")
+            )
+            .group_by("trade_date")
+            .agg((pl.col("__up").mean() * 100.0).alias("__breadth"))
+        )
+        date_idx = {d: i for i, d in enumerate(vec_panel.dates)}
+        for row in grouped.iter_rows(named=True):
+            ti = date_idx.get(str(row["trade_date"]))
+            bval = row["__breadth"]
+            if ti is not None and bval is not None:
+                breadth_arr[ti] = float(bval)
+
+    pre_df = (
+        hist.filter(pl.col("trade_date") < start_date)
+        .group_by("trade_date")
+        .agg(pl.col(close_col).cast(pl.Float64, strict=False).mean().alias("__idx"))
+        .sort("trade_date")
+    )
+    pre_idx: npt.NDArray[np.float64] | None = None
+    if not pre_df.is_empty():
+        pre_idx = pre_df["__idx"].fill_null(float("nan")).to_numpy().astype(np.float64)
+    return breadth_arr, pre_idx
+
+
+def _filter_rule_expr(
+    frame: pl.DataFrame,
+    rule: ScreenerFilterRule,
+) -> pl.Expr:
+    col_name = rule.column.strip()
+    if col_name not in frame.columns:
+        raise AppCommandError(f"unknown filter rule column: {col_name!r}")
+    col = pl.col(col_name).cast(pl.Float64, strict=False)
+    op_map = {
+        "gt": col > rule.threshold,
+        "gte": col >= rule.threshold,
+        "lt": col < rule.threshold,
+        "lte": col <= rule.threshold,
+    }
+    return col.is_not_null() & op_map.get(rule.operator, col <= rule.threshold)
+
+
+def mask_ineligible_scores(
+    frame: pl.DataFrame,
+    *,
+    factor_col: str,
+    min_market_cap: float | None,
+    max_market_cap: float | None,
+    filter_rules: Sequence[ScreenerFilterRule],
+) -> pl.DataFrame:
+    """Null out ``factor_col`` on ineligible rows while keeping price bars intact."""
+    if frame.is_empty():
+        return frame
+    eligible: pl.Expr = (
+        pl.col(TRADABLE_MASK_COL).fill_null(False)
+        if TRADABLE_MASK_COL in frame.columns
+        else pl.lit(True)
+    )
+    if min_market_cap is not None or max_market_cap is not None:
+        mv_col = next(
+            (c for c in ("eq.total_mv", "total_mv") if c in frame.columns), None
+        )
+        if mv_col is None:
+            raise AppCommandError(
+                "market-cap filter requires 'eq.total_mv' or 'total_mv' column in panel"
+            )
+        mv = pl.col(mv_col).cast(pl.Float64, strict=False)
+        eligible = eligible & mv.is_not_null() & mv.is_finite()
+        if min_market_cap is not None:
+            eligible = eligible & (mv >= min_market_cap)
+        if max_market_cap is not None:
+            eligible = eligible & (mv <= max_market_cap)
+
+    for rule in filter_rules:
+        eligible = eligible & _filter_rule_expr(frame, rule)
+
+    return frame.with_columns(
+        pl.when(eligible)
+        .then(pl.col(factor_col))
+        .otherwise(pl.lit(None, dtype=pl.Float64))
+        .alias(factor_col)
+    )
+
+
+def _canonical_fast_screen_fingerprint(request: FastScreenRequest) -> str:
+    if request.spec_hash:
+        return request.spec_hash
+    payload = {
+        "expression": request.expression,
+        "asset_class": request.asset_class,
+        "instrument_ids": list(request.instrument_ids)
+        if request.instrument_ids is not None
+        else None,
+        "min_market_cap": request.min_market_cap,
+        "max_market_cap": request.max_market_cap,
+        "filter_rules": [r.to_canonical_dict() for r in request.filter_rules],
+        "rebalance_freq": request.config.rebalance_freq,
+        "rebalance_interval_days": request.config.rebalance_interval_days,
+        "price_mode": request.config.price_mode,
+        "top_k": request.config.top_k,
+        "exit_rank": request.config.exit_rank,
+        "allocation_method": request.config.allocation_method,
+        "cash_target": request.config.cash_target,
+        "max_single_weight": request.config.max_single_weight,
+        "min_weight": request.config.min_weight,
+        "macro_regime_filter": request.config.macro_regime_filter,
+        "breadth_min_pct": request.config.breadth_min_pct,
+        "april_small_cap_empty": request.config.april_small_cap_empty,
+        "benchmark_ma_window": request.config.benchmark_ma_window,
+        "trailing_stop_pct": request.config.trailing_stop_pct,
+        "initial_cash": request.config.initial_cash,
+        "impact_y": request.config.impact_y,
+        "max_adv_participation": request.config.max_adv_participation,
+    }
+    digest = hashlib.sha256(
+        orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+    ).hexdigest()
+    return f"fast-screen:sha256:{digest}"
+
+
+@dataclass(frozen=True, slots=True)
+class _PanelLoadSpec:
+    expressions: Sequence[str]
+    clock: QueryClock
+    start_date: date
+    end_date: date
+    asset_class: AssetClass
+    instrument_ids: tuple[int, ...] | None
+    mask: TradableMaskConfig
+    min_market_cap: float | None = None
+    max_market_cap: float | None = None
+    filter_rules: Sequence[ScreenerFilterRule] = ()
+    extra_lookback: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _SignalEvalSpec:
+    full_masked_panel: pl.DataFrame
+    vec_panel: VectorizedMarketPanel
+    start_date: date
+    cutoff: date
+    preprocess: PreprocessConfig
+    min_market_cap: float | None = None
+    max_market_cap: float | None = None
+    filter_rules: Sequence[ScreenerFilterRule] = ()
 
 
 class DualSpeedBacktestService:
@@ -488,6 +767,71 @@ class DualSpeedBacktestService:
         self._validation = validation
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
         self._engine = VectorizedBacktestEngine()
+        self._recorded_trial_keys: set[str] = set()
+
+    @property
+    def panel_builder(self) -> FactorPanelBuilder:
+        """Expose the configured FactorPanelBuilder for StrategyV3 Track 2."""
+        return self._panel_builder
+
+    @property
+    def validation_port(self) -> ValidationToolsPort:
+        """Expose the ValidationToolsPort for StrategyV3 Track 2 DSR."""
+        return self._validation
+
+    def record_or_dedup_trial(
+        self,
+        *,
+        strategy_family: str,
+        spec_fingerprint: str,
+        start_date: date,
+        end_date: date,
+        sharpe: float,
+        record: bool = True,
+        already_persisted: bool = False,
+    ) -> tuple[int, tuple[float, ...], bool, str]:
+        """Record a hypothesis trial once per (family, spec_hash, start, end)."""
+        dedup_key = (
+            f"{strategy_family.strip()}\x00{spec_fingerprint}\x00"
+            f"{start_date.isoformat()}\x00{end_date.isoformat()}"
+        )
+        if not record:
+            count, samples = self._record_or_read_trials(
+                strategy_family, [sharpe], record=False, min_count=1
+            )
+            return (
+                count,
+                samples,
+                False,
+                (
+                    "Trial recording disabled (record_trial=false); "
+                    "DSR evaluated against existing N."
+                ),
+            )
+        if already_persisted or dedup_key in self._recorded_trial_keys:
+            self._recorded_trial_keys.add(dedup_key)
+            count, samples = self._record_or_read_trials(
+                strategy_family, [sharpe], record=False, min_count=1
+            )
+            return (
+                count,
+                samples,
+                False,
+                (
+                    "Identical (strategy_family, spec_hash, start_date, end_date) "
+                    f"re-run; trial count unchanged (N={count})."
+                ),
+            )
+        count, samples = self._record_or_read_trials(
+            strategy_family, [sharpe], record=True, min_count=1
+        )
+        self._recorded_trial_keys.add(dedup_key)
+        return (
+            count,
+            samples,
+            True,
+            f"Recorded +1 new hypothesis trial for '{strategy_family}' (N={count}).",
+        )
 
     def list_recipes(self) -> tuple[ClassicBacktestRecipe, ...]:
         """Return built-in classic A-share/ETF backtest recipes."""
@@ -516,101 +860,138 @@ class DualSpeedBacktestService:
 
     def _load_evaluated_panel(
         self,
-        *,
-        expressions: Sequence[str],
-        clock: QueryClock,
-        start_date: date,
-        end_date: date,
-        asset_class: AssetClass,
-        instrument_ids: tuple[int, ...] | None,
-        mask: TradableMaskConfig,
+        spec: _PanelLoadSpec,
     ) -> tuple[pl.DataFrame, VectorizedMarketPanel, pl.DataFrame]:
         compiled_list = [
-            self._compile(expr, key=f"ds_{i}") for i, expr in enumerate(expressions)
+            self._compile(expr, key=f"ds_{i}")
+            for i, expr in enumerate(spec.expressions)
         ]
-        all_deps = tuple(
-            dict.fromkeys(
-                dep for comp in compiled_list for dep in comp.analysis.dependencies
-            )
+        extra_deps = _extra_filter_dependencies(
+            min_market_cap=spec.min_market_cap,
+            max_market_cap=spec.max_market_cap,
+            filter_rules=spec.filter_rules,
         )
-        max_lb = max((comp.analysis.lookback for comp in compiled_list), default=0)
+        expr_deps = (
+            dep for comp in compiled_list for dep in comp.analysis.dependencies
+        )
+        all_deps = tuple(dict.fromkeys([*expr_deps, *extra_deps]))
+        max_lb = max(
+            (comp.analysis.lookback for comp in compiled_list),
+            default=0,
+        )
         raw_panel = self._panel_builder.build_panel(
             PanelBuildRequest(
-                clock=clock,
-                start_date=start_date,
-                end_date=end_date,
-                asset_class=asset_class,
+                clock=spec.clock,
+                start_date=spec.start_date,
+                end_date=spec.end_date,
+                asset_class=spec.asset_class,
                 dependencies=all_deps,
-                lookback_days=max_lb,
-                instrument_ids=instrument_ids,
-                mask_config=mask,
+                lookback_days=max(max_lb, spec.extra_lookback),
+                instrument_ids=spec.instrument_ids,
+                mask_config=spec.mask,
             )
         )
-        masked_panel, _ = apply_tradable_mask(raw_panel, mask)
-        cutoff = min(end_date, clock.as_of_date)
+        masked_panel, _ = apply_tradable_mask(raw_panel, spec.mask)
+        cutoff = min(spec.end_date, spec.clock.as_of_date)
         window_df = (
             masked_panel.filter(
-                (pl.col("trade_date") >= start_date) & (pl.col("trade_date") <= cutoff)
+                (pl.col("trade_date") >= spec.start_date)
+                & (pl.col("trade_date") <= cutoff)
             )
             if not masked_panel.is_empty()
             else masked_panel
         )
         vec_panel, _ = build_panel_from_dataframe(window_df)
+        breadth_arr, pre_idx = _compute_panel_warmup_regime(
+            masked_panel,
+            vec_panel=vec_panel,
+            start_date=spec.start_date,
+            cutoff=cutoff,
+        )
+        if breadth_arr is not None or pre_idx is not None:
+            vec_panel = replace(
+                vec_panel,
+                breadth_pct=breadth_arr,
+                pre_window_index_close=pre_idx,
+            )
         return masked_panel, vec_panel, window_df
 
     def _evaluate_signal_on_panel(
         self,
         expression: str,
-        *,
-        full_masked_panel: pl.DataFrame,
-        vec_panel: VectorizedMarketPanel,
-        start_date: date,
-        cutoff: date,
-        preprocess: PreprocessConfig,
+        spec: _SignalEvalSpec,
     ) -> npt.NDArray[np.float64]:
-        if full_masked_panel.is_empty() or not vec_panel.dates:
-            return np.empty((len(vec_panel.dates), len(vec_panel.instrument_ids)))
+        if spec.full_masked_panel.is_empty() or not spec.vec_panel.dates:
+            return np.empty(
+                (len(spec.vec_panel.dates), len(spec.vec_panel.instrument_ids))
+            )
         comp = self._compile(expression, key="eval")
-        evaluated = comp.evaluate(full_masked_panel, output="factor_value")
+        evaluated = comp.evaluate(spec.full_masked_panel, output="factor_value")
         pre = apply_factor_preprocessing(
             evaluated,
             factor_col="factor_value",
-            config=preprocess,
+            config=spec.preprocess,
         )
         in_win = pre.filter(
-            (pl.col("trade_date") >= start_date) & (pl.col("trade_date") <= cutoff)
+            (pl.col("trade_date") >= spec.start_date)
+            & (pl.col("trade_date") <= spec.cutoff)
         )
-        return _extract_signal_matrix(in_win, vec_panel, factor_col="factor_value")
+        eligible_win = mask_ineligible_scores(
+            in_win,
+            factor_col="factor_value",
+            min_market_cap=spec.min_market_cap,
+            max_market_cap=spec.max_market_cap,
+            filter_rules=spec.filter_rules,
+        )
+        return _extract_signal_matrix(
+            eligible_win, spec.vec_panel, factor_col="factor_value"
+        )
 
     def run_fast_screen(self, request: FastScreenRequest) -> FastScreenOutput:
         """Run Track 1 vectorized screening, record trial counter, and compute DSR."""
         t0 = time.perf_counter()
         masked_panel, vec_panel, _ = self._load_evaluated_panel(
-            expressions=(request.expression,),
-            clock=request.clock,
-            start_date=request.start_date,
-            end_date=request.end_date,
-            asset_class=request.asset_class,
-            instrument_ids=request.instrument_ids,
-            mask=request.mask,
+            _PanelLoadSpec(
+                expressions=(request.expression,),
+                clock=request.clock,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                asset_class=request.asset_class,
+                instrument_ids=request.instrument_ids,
+                mask=request.mask,
+                min_market_cap=request.min_market_cap,
+                max_market_cap=request.max_market_cap,
+                filter_rules=request.filter_rules,
+                extra_lookback=_config_required_lookback(request.config),
+            )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)
         signals = self._evaluate_signal_on_panel(
             request.expression,
-            full_masked_panel=masked_panel,
-            vec_panel=vec_panel,
-            start_date=request.start_date,
-            cutoff=cutoff,
-            preprocess=request.preprocess,
+            _SignalEvalSpec(
+                full_masked_panel=masked_panel,
+                vec_panel=vec_panel,
+                start_date=request.start_date,
+                cutoff=cutoff,
+                preprocess=request.preprocess,
+                min_market_cap=request.min_market_cap,
+                max_market_cap=request.max_market_cap,
+                filter_rules=request.filter_rules,
+            ),
         )
         cfg = request.config.to_vectorized(is_etf=(request.asset_class == "etf"))
         res = self._engine.run(vec_panel, signals=signals, config=cfg)
 
-        trial_count, trial_samples = self._record_or_read_trials(
-            request.strategy_family,
-            [res.sharpe],
-            record=request.record_trial,
-            min_count=1,
+        fingerprint = _canonical_fast_screen_fingerprint(request)
+        trial_count, trial_samples, incremented, trial_note = (
+            self.record_or_dedup_trial(
+                strategy_family=request.strategy_family,
+                spec_fingerprint=fingerprint,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                sharpe=res.sharpe,
+                record=request.record_trial,
+            )
         )
 
         dsr = self._validation.compute_deflated_sharpe(
@@ -630,6 +1011,8 @@ class DualSpeedBacktestService:
             trial_count=trial_count,
             strategy_family=request.strategy_family,
             elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            trial_incremented=incremented,
+            trial_note=trial_note,
         )
 
     def _record_or_read_trials(
@@ -695,24 +1078,33 @@ class DualSpeedBacktestService:
             )
         )
         masked_panel, vec_panel, _ = self._load_evaluated_panel(
-            expressions=rendered_exprs,
-            clock=request.clock,
-            start_date=request.start_date,
-            end_date=request.end_date,
-            asset_class=request.asset_class,
-            instrument_ids=request.instrument_ids,
-            mask=request.mask,
+            _PanelLoadSpec(
+                expressions=rendered_exprs,
+                clock=request.clock,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                asset_class=request.asset_class,
+                instrument_ids=request.instrument_ids,
+                mask=request.mask,
+                min_market_cap=request.min_market_cap,
+                max_market_cap=request.max_market_cap,
+                filter_rules=request.filter_rules,
+                extra_lookback=_config_required_lookback(request.base_config),
+            )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)
+        eval_spec = _SignalEvalSpec(
+            full_masked_panel=masked_panel,
+            vec_panel=vec_panel,
+            start_date=request.start_date,
+            cutoff=cutoff,
+            preprocess=request.preprocess,
+            min_market_cap=request.min_market_cap,
+            max_market_cap=request.max_market_cap,
+            filter_rules=request.filter_rules,
+        )
         expr_cache = {
-            expr: self._evaluate_signal_on_panel(
-                expr,
-                full_masked_panel=masked_panel,
-                vec_panel=vec_panel,
-                start_date=request.start_date,
-                cutoff=cutoff,
-                preprocess=request.preprocess,
-            )
+            expr: self._evaluate_signal_on_panel(expr, eval_spec)
             for expr in rendered_exprs
         }
 
@@ -779,27 +1171,38 @@ class DualSpeedBacktestService:
             )
         )
         masked_panel, vec_panel, _ = self._load_evaluated_panel(
-            expressions=rendered_exprs,
-            clock=request.clock,
-            start_date=request.start_date,
-            end_date=request.end_date,
-            asset_class=request.asset_class,
-            instrument_ids=request.instrument_ids,
-            mask=request.mask,
+            _PanelLoadSpec(
+                expressions=rendered_exprs,
+                clock=request.clock,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                asset_class=request.asset_class,
+                instrument_ids=request.instrument_ids,
+                mask=request.mask,
+                min_market_cap=request.min_market_cap,
+                max_market_cap=request.max_market_cap,
+                filter_rules=request.filter_rules,
+                extra_lookback=_config_required_lookback(request.base_config),
+            )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)
+        eval_spec = _SignalEvalSpec(
+            full_masked_panel=masked_panel,
+            vec_panel=vec_panel,
+            start_date=request.start_date,
+            cutoff=cutoff,
+            preprocess=request.preprocess,
+            min_market_cap=request.min_market_cap,
+            max_market_cap=request.max_market_cap,
+            filter_rules=request.filter_rules,
+        )
         expr_signals = {
-            expr: self._evaluate_signal_on_panel(
-                expr,
-                full_masked_panel=masked_panel,
-                vec_panel=vec_panel,
-                start_date=request.start_date,
-                cutoff=cutoff,
-                preprocess=request.preprocess,
-            )
+            expr: self._evaluate_signal_on_panel(expr, eval_spec)
             for expr in rendered_exprs
         }
 
+        required_min_days = request.train_days + request.test_days
+        observed_days = len(vec_panel.dates)
         splits = self._validation.build_walk_forward_splits(
             vec_panel.dates,
             train_days=request.train_days,
@@ -882,12 +1285,16 @@ class DualSpeedBacktestService:
         summary = self._validation.summarize_walk_forward(
             fold_metrics,
             combined_oos_daily_returns=stitched_oos_rets,
+            required_min_days=required_min_days,
+            observed_days=observed_days,
         )
-        trial_count, trial_samples = self._record_or_read_trials(
-            request.strategy_family,
-            is_trial_sharpes,
-            record=bool(is_trial_sharpes),
-            min_count=max(1, len(request.param_values)),
+        trial_count, trial_samples, trial_incremented, trial_note = (
+            self._record_walk_forward_trials(
+                request=request,
+                is_trial_sharpes=is_trial_sharpes,
+                observed_days=observed_days,
+                required_min_days=required_min_days,
+            )
         )
         dsr = self._validation.compute_deflated_sharpe(
             stitched_oos_rets,
@@ -898,6 +1305,74 @@ class DualSpeedBacktestService:
             summary=summary,
             dsr=dsr,
             elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            verification_status=summary.verification_status,
+            required_min_days=required_min_days,
+            observed_days=observed_days,
+            trial_incremented=trial_incremented,
+            trial_note=trial_note,
+        )
+
+    def _record_walk_forward_trials(
+        self,
+        *,
+        request: WalkForwardRequest,
+        is_trial_sharpes: Sequence[float],
+        observed_days: int,
+        required_min_days: int,
+    ) -> tuple[int, tuple[float, ...], bool, str]:
+        should_record = bool(is_trial_sharpes) and request.record_trials
+        wf_dedup_key = (
+            f"wf\x00{request.strategy_family.strip()}\x00"
+            f"{request.spec_hash or request.expression_template}\x00"
+            f"{request.start_date.isoformat()}\x00{request.end_date.isoformat()}\x00"
+            f"{request.train_days}:{request.test_days}:{request.param_name}:"
+            f"{','.join(str(v) for v in request.param_values)}"
+        )
+        if not is_trial_sharpes:
+            trial_count, trial_samples = self._record_or_read_trials(
+                request.strategy_family, (), record=False, min_count=1
+            )
+            return (
+                trial_count,
+                trial_samples,
+                False,
+                (
+                    f"Walk-Forward window insufficient ({observed_days} < "
+                    f"{required_min_days} days); 0 folds, "
+                    f"trial count unchanged (N={trial_count})."
+                ),
+            )
+        if not should_record or wf_dedup_key in self._recorded_trial_keys:
+            trial_count, trial_samples = self._record_or_read_trials(
+                request.strategy_family,
+                is_trial_sharpes,
+                record=False,
+                min_count=max(1, len(request.param_values)),
+            )
+            note = (
+                f"Walk-Forward trials not incremented (N={trial_count})."
+                if not should_record
+                else (
+                    "Identical Walk-Forward window and spec already recorded; "
+                    f"trial count unchanged (N={trial_count})."
+                )
+            )
+            return trial_count, trial_samples, False, note
+        trial_count, trial_samples = self._record_or_read_trials(
+            request.strategy_family,
+            is_trial_sharpes,
+            record=True,
+            min_count=max(1, len(request.param_values)),
+        )
+        self._recorded_trial_keys.add(wf_dedup_key)
+        return (
+            trial_count,
+            trial_samples,
+            True,
+            (
+                f"Recorded +{len(is_trial_sharpes)} Walk-Forward IS trials "
+                f"for '{request.strategy_family}' (N={trial_count})."
+            ),
         )
 
     def run_capacity_curve(
@@ -907,22 +1382,33 @@ class DualSpeedBacktestService:
         """Compute 500k / 5M / 20M CNY capacity degradation curve on one panel."""
         t0 = time.perf_counter()
         masked_panel, vec_panel, _ = self._load_evaluated_panel(
-            expressions=(request.expression,),
-            clock=request.clock,
-            start_date=request.start_date,
-            end_date=request.end_date,
-            asset_class=request.asset_class,
-            instrument_ids=request.instrument_ids,
-            mask=request.mask,
+            _PanelLoadSpec(
+                expressions=(request.expression,),
+                clock=request.clock,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                asset_class=request.asset_class,
+                instrument_ids=request.instrument_ids,
+                mask=request.mask,
+                min_market_cap=request.min_market_cap,
+                max_market_cap=request.max_market_cap,
+                filter_rules=request.filter_rules,
+                extra_lookback=_config_required_lookback(request.base_config),
+            )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)
         signals = self._evaluate_signal_on_panel(
             request.expression,
-            full_masked_panel=masked_panel,
-            vec_panel=vec_panel,
-            start_date=request.start_date,
-            cutoff=cutoff,
-            preprocess=request.preprocess,
+            _SignalEvalSpec(
+                full_masked_panel=masked_panel,
+                vec_panel=vec_panel,
+                start_date=request.start_date,
+                cutoff=cutoff,
+                preprocess=request.preprocess,
+                min_market_cap=request.min_market_cap,
+                max_market_cap=request.max_market_cap,
+                filter_rules=request.filter_rules,
+            ),
         )
         cfg = request.base_config.to_vectorized(is_etf=(request.asset_class == "etf"))
         points = compute_capacity_curve(

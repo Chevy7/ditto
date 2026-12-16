@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
+from zoneinfo import ZoneInfo
 
 import orjson
 from ditto_execution.paper.session import PaperSessionStorePort
@@ -82,6 +83,7 @@ __all__ = [
     "HistoryQuality",
     "HistorySegmentView",
     "PaperHistoryRequest",
+    "PaperHistoryResolveInput",
 ]
 
 _LEDGER_HASH_PREFIX = "account-ledger:sha256:"
@@ -165,6 +167,21 @@ class PaperHistoryRequest(AccountHistoryRequest):
     def result_identity(self) -> dict[str, object]:
         """Extend the replay identity with the bound session."""
         return {**super().result_identity(), "session_id": self.session_id}
+
+
+@dataclass(frozen=True, kw_only=True)
+class PaperHistoryResolveInput:
+    """Optional-context request for interactive PAPER history resolution."""
+
+    account_id: str
+    start_date: str
+    end_date: str
+    session_id: str | None = None
+    knowledge_cutoff: datetime | None = None
+    publication_cutoff: datetime | None = None
+    data_version_ids: tuple[str, ...] | None = None
+    ledger_event_count: int | None = None
+    ledger_hash_value: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -368,6 +385,16 @@ class _AccountHistoryEngine:
         self._lake_market = lake_market
         self._rebuilder = rebuilder
         self._flavor = flavor
+
+    @property
+    def journal(self) -> AccountEventJournalPort:
+        """Expose read-only access to the bound account journal."""
+        return self._journal
+
+    @property
+    def lake_market(self) -> LakeMarketReader:
+        """Expose read-only access to the bound LakeMarketReader."""
+        return self._lake_market
 
     def history(self, request: AccountHistoryRequest) -> AccountHistoryView:
         """Return the exact replayable series or fail closed."""
@@ -693,3 +720,105 @@ class GetPaperHistoryQuery:
                 session_account_id=session.account_id,
             )
         return self._engine.history(request)
+
+    def _resolve_session_id(self, account_id: str, session_id: str | None) -> str:
+        if session_id is not None:
+            return session_id
+        sessions = self._session_store.list_sessions(account_id)
+        if not sessions:
+            raise _error(
+                _PAPER_FLAVOR,
+                "SESSION_NOT_FOUND",
+                "paper account has no sessions",
+                account_id=account_id,
+            )
+        return sessions[-1].session_id
+
+    def _resolve_ledger_revision(
+        self,
+        *,
+        account_id: str,
+        ledger_event_count: int | None,
+        ledger_hash_value: str | None,
+    ) -> tuple[int, str, datetime | None]:
+        if (ledger_event_count is None) != (ledger_hash_value is None):
+            raise _error(
+                _PAPER_FLAVOR,
+                "REQUEST_INVALID",
+                "ledger_event_count and ledger_hash must be supplied together",
+            )
+        if ledger_event_count is not None and ledger_hash_value is not None:
+            return ledger_event_count, ledger_hash_value, None
+        events = self._engine.journal.list_events(account_id)
+        if not events:
+            raise _error(
+                _PAPER_FLAVOR,
+                "LEDGER_EMPTY",
+                "paper account has no ledger events",
+                account_id=account_id,
+            )
+        return len(events), ledger_hash(events), max(ev.recorded_at for ev in events)
+
+    def _resolve_data_versions(
+        self, data_version_ids: tuple[str, ...] | None
+    ) -> tuple[str, ...]:
+        if data_version_ids:
+            return data_version_ids
+        versions = [
+            self._engine.lake_market.version_id(ds)
+            for ds in ("equity_daily", "etf_daily")
+            if self._engine.lake_market.control_store.get_watermark(ds) is not None
+        ]
+        if not versions:
+            versions.append(self._engine.lake_market.version_id("equity_daily"))
+        return tuple(dict.fromkeys(versions))
+
+    def resolve_and_history(
+        self,
+        request: PaperHistoryResolveInput,
+    ) -> AccountHistoryView:
+        """Resolve omitted interactive context params, then replay fail-closed."""
+        resolved_session = self._resolve_session_id(
+            request.account_id, request.session_id
+        )
+        resolved_count, resolved_hash, latest_recorded = self._resolve_ledger_revision(
+            account_id=request.account_id,
+            ledger_event_count=request.ledger_event_count,
+            ledger_hash_value=request.ledger_hash_value,
+        )
+        end_d = _parse_request_date(request.end_date, "end_date", _PAPER_FLAVOR)
+        default_eod = datetime(
+            end_d.year,
+            end_d.month,
+            end_d.day,
+            23,
+            59,
+            59,
+            tzinfo=ZoneInfo("Asia/Shanghai"),
+        )
+        resolved_pc = request.publication_cutoff or (
+            request.knowledge_cutoff
+            if request.knowledge_cutoff is not None
+            else default_eod
+        )
+        if request.knowledge_cutoff is not None:
+            resolved_kc = request.knowledge_cutoff
+        elif latest_recorded is not None and latest_recorded > resolved_pc:
+            resolved_kc = latest_recorded
+        else:
+            resolved_kc = resolved_pc
+        resolved_versions = self._resolve_data_versions(request.data_version_ids)
+
+        return self.history(
+            PaperHistoryRequest(
+                account_id=request.account_id,
+                session_id=resolved_session,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                knowledge_cutoff=resolved_kc,
+                publication_cutoff=resolved_pc,
+                data_version_ids=resolved_versions,
+                ledger_event_count=resolved_count,
+                ledger_hash=resolved_hash,
+            )
+        )

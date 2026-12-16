@@ -17,6 +17,7 @@ from ditto_backtest.simulation.slippage import (
 )
 from ditto_execution.orders.model import Order
 from ditto_execution.reality.fee import AShareFeeModel
+from ditto_kernel.order import OrderSide
 from ditto_kernel.trading import FeeModel, FeeSchedule
 
 from ditto_application.contracts import CostConfig
@@ -33,6 +34,7 @@ class OverrideFeeModel:
     _commission_rate: float
     _min_commission: float
     _stamp_duty_rate: float
+    _transfer_fee_rate: float | None = None
 
     def calculate(
         self,
@@ -55,8 +57,32 @@ class OverrideFeeModel:
         overridden = self._override(fee_schedule)
         return self._inner.estimate(order, estimated_price, overridden)
 
+    def effective_schedule(self, fee_schedule: FeeSchedule) -> FeeSchedule:
+        """返回应用覆盖费率后的 FeeSchedule。"""
+        return self._override(fee_schedule)
+
+    def components(
+        self,
+        price: float,
+        quantity: int,
+        direction: OrderSide,
+        fee_schedule: FeeSchedule,
+    ) -> tuple[float, float, float]:
+        """返回覆盖费率下的 (佣金, 印花税, 过户费) 三元组。"""
+        return self._inner.components(
+            price, quantity, direction, self._override(fee_schedule)
+        )
+
     def _override(self, fee_schedule: FeeSchedule) -> FeeSchedule:
-        """替换 FeeSchedule 中佣金/印花税字段."""
+        """替换 FeeSchedule 中佣金/印花税/过户费字段."""
+        if self._transfer_fee_rate is not None:
+            return dataclasses.replace(
+                fee_schedule,
+                commission_rate=self._commission_rate,
+                min_commission=self._min_commission,
+                stamp_duty_rate=self._stamp_duty_rate,
+                transfer_fee_rate=self._transfer_fee_rate,
+            )
         return dataclasses.replace(
             fee_schedule,
             commission_rate=self._commission_rate,

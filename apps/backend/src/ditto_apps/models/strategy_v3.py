@@ -27,6 +27,7 @@ __all__ = [
     "ExecutionAssumptionsBlockResponse",
     "RegimeExitBlockBody",
     "RegimeExitBlockResponse",
+    "RuleTriggerSummaryResponse",
     "RunScreenerV2Body",
     "RunStrategyV3FastScreenBody",
     "RunStrategyV3FullBacktestBody",
@@ -42,6 +43,7 @@ __all__ = [
     "ScreenerToStrategyDraftBody",
     "ScreenerWatchedListResponse",
     "SpecFieldDiffResponse",
+    "StrategyPaperBindingReceiptResponse",
     "StrategyV3DiffResponse",
     "StrategyV3FullBacktestResponse",
     "StrategyV3ListResponse",
@@ -305,12 +307,20 @@ class UpdateStrategyV3Body(BaseModel):
 
 
 class ActivateStrategyV3Body(BaseModel):
-    """Optional overrides when activating a Draft strategy."""
+    """Optional overrides and 1:1 Paper account binding on Draft activation."""
 
     model_config = _REQUEST_CONFIG
 
     auto_follow_paper: bool | None = None
     paper_price_mode: Literal["next_open", "next_vwap"] | None = None
+    paper_binding_mode: (
+        Literal["auto_create_dedicated", "bind_existing", "none"] | None
+    ) = None
+    target_paper_account_id: str | None = Field(
+        default=None, min_length=1, max_length=128
+    )
+    initial_cash: float = Field(default=1_000_000.0, gt=0.0)
+    confirm_rebind: bool = False
 
 
 class CloneStrategyV3Body(BaseModel):
@@ -352,6 +362,22 @@ class RunStrategyV3FullBacktestBody(BaseModel):
     )
 
 
+class StrategyPaperBindingReceiptResponse(BaseModel):
+    """Readback & activation receipt for 1:1 StrategyV3 -> Paper account binding."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    account_name: str
+    auto_follow: bool
+    price_mode: Literal["next_open", "next_vwap"]
+    account_created: bool = False
+    initial_cash: float | None = None
+    next_signal_date: str | None = None
+    rebound_from_strategy_id: str | None = None
+    rebound_from_strategy_name: str | None = None
+
+
 class StrategyV3Response(BaseModel):
     """Immutable 5-block StrategySpecV3 read model."""
 
@@ -375,6 +401,7 @@ class StrategyV3Response(BaseModel):
     spec_hash: str
     created_at: datetime
     updated_at: datetime
+    paper_binding: StrategyPaperBindingReceiptResponse | None = None
 
 
 class StrategyV3ListResponse(BaseModel):
@@ -410,6 +437,24 @@ class StrategyV3DiffResponse(BaseModel):
     diffs: tuple[SpecFieldDiffResponse, ...]
 
 
+class RuleTriggerSummaryResponse(BaseModel):
+    """Deterministic Block 3/4 and A-share execution rule trigger counts."""
+
+    model_config = _RESPONSE_CONFIG
+
+    breadth_de_risk_days: int = 0
+    macro_de_risk_days: int = 0
+    benchmark_ma_de_risk_days: int = 0
+    april_empty_days: int = 0
+    trailing_stop_exits: int = 0
+    single_weight_cap_clips: int = 0
+    min_weight_drops: int = 0
+    suspension_deferrals: int = 0
+    one_word_limit_blocks: int = 0
+    limit_blocks: int = 0
+    adv_capped_orders: int = 0
+
+
 class StrategyV3FullBacktestResponse(BaseModel):
     """Full realistic backtest bundle for a 5-block StrategySpecV3."""
 
@@ -421,6 +466,12 @@ class StrategyV3FullBacktestResponse(BaseModel):
     screen: FastScreenResponse
     walk_forward: WalkForwardResponse | None
     capacity: CapacityCurveResponse | None
+    run_id: str | None = None
+    engine_track: Literal["track1", "track2"] = "track2"
+    verified_spec_hash: str | None = None
+    rule_triggers: RuleTriggerSummaryResponse | None = None
+    total_trades: int = 0
+    final_nav: float | None = None
 
 
 # ── Screener v2 DTOs (reusing Block 1 + Block 2) ──────────────────────────

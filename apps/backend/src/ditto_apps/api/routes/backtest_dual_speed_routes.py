@@ -163,8 +163,15 @@ async def run_fast_screen(
             adv_capped_orders=res.adv_capped_orders,
             blocked_orders=res.blocked_buys + res.blocked_sells,
             nav_series=list(zip(res.dates, res.nav, strict=True)),
-            dsr=DeflatedSharpeResponse.model_validate(out.dsr),
+            dsr=DeflatedSharpeResponse.model_validate(out.dsr).model_copy(
+                update={
+                    "trial_incremented": out.trial_incremented,
+                    "trial_note": out.trial_note,
+                }
+            ),
             tearsheet=_to_tearsheet_response(out.tearsheet),
+            trial_incremented=out.trial_incremented,
+            trial_note=out.trial_note,
         )
     )
 
@@ -336,8 +343,16 @@ async def run_walk_forward(
             is_oos_sharpe_ratio=s.is_oos_sharpe_ratio,
             combined_oos_return_pct=s.combined_oos_return_pct,
             combined_oos_sharpe=s.combined_oos_sharpe,
-            dsr=DeflatedSharpeResponse.model_validate(out.dsr),
+            dsr=DeflatedSharpeResponse.model_validate(out.dsr).model_copy(
+                update={
+                    "trial_incremented": out.trial_incremented,
+                    "trial_note": out.trial_note,
+                }
+            ),
             elapsed_ms=out.elapsed_ms,
+            verification_status=out.verification_status,
+            required_min_days=out.required_min_days,
+            observed_days=out.observed_days,
         )
     )
 

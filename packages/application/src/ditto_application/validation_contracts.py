@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
 __all__ = [
     "CscvPboView",
@@ -13,7 +13,10 @@ __all__ = [
     "WalkForwardFoldSpec",
     "WalkForwardSplitView",
     "WalkForwardSummaryView",
+    "WalkForwardVerificationStatus",
 ]
+
+type WalkForwardVerificationStatus = Literal["verified", "insufficient_window"]
 
 
 class DeflatedSharpeView(Protocol):
@@ -222,6 +225,21 @@ class WalkForwardSummaryView(Protocol):
         """Annualized Sharpe over stitched OOS daily returns."""
         ...
 
+    @property
+    def verification_status(self) -> WalkForwardVerificationStatus:
+        """Honest verification status: ``verified`` or ``insufficient_window``."""
+        ...
+
+    @property
+    def required_min_days(self) -> int | None:
+        """Minimum trading sessions required for >=1 Walk-Forward fold."""
+        ...
+
+    @property
+    def observed_days(self) -> int | None:
+        """Observed trading sessions available in the evaluated window."""
+        ...
+
 
 class ValidationToolsPort(Protocol):
     """Port binding DSR, CSCV PBO, and Purge/Embargo Walk-Forward math."""
@@ -264,6 +282,8 @@ class ValidationToolsPort(Protocol):
         folds: Sequence[WalkForwardFoldSpec],
         *,
         combined_oos_daily_returns: Sequence[float],
+        required_min_days: int | None = None,
+        observed_days: int | None = None,
     ) -> WalkForwardSummaryView:
         """Aggregate fold metrics and stitched OOS performance."""
         ...

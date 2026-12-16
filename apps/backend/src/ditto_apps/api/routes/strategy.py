@@ -155,6 +155,7 @@ def to_active_response(active: StrategyActiveInfo) -> StrategyActiveResponse:
     "",
     response_model=APIResponse[StrategyResponse],
     operation_id="strategies_create_strategy",
+    deprecated=True,
 )
 @inject
 async def create_strategy(
@@ -189,6 +190,7 @@ async def create_strategy(
     "",
     response_model=APIResponse[list[StrategyResponse]],
     operation_id="strategies_list_strategies",
+    deprecated=True,
 )
 @inject
 async def list_strategies(
@@ -204,6 +206,7 @@ async def list_strategies(
     "/{strategy_id}",
     response_model=APIResponse[StrategyResponse],
     operation_id="strategies_get_strategy",
+    deprecated=True,
 )
 @inject
 async def get_strategy(
@@ -221,6 +224,7 @@ async def get_strategy(
     "/{strategy_id}",
     response_model=APIResponse[StrategyResponse],
     operation_id="strategies_update_strategy",
+    deprecated=True,
 )
 @inject
 async def update_strategy(
@@ -259,6 +263,7 @@ async def update_strategy(
     "/{strategy_id}/versions",
     response_model=APIResponse[list[StrategyVersionResponse]],
     operation_id="strategies_list_strategy_versions",
+    deprecated=True,
 )
 @inject
 async def list_strategy_versions(
@@ -274,6 +279,7 @@ async def list_strategy_versions(
     "/{strategy_id}/versions/{version}",
     response_model=APIResponse[StrategyVersionDetailResponse],
     operation_id="design_strategy_version_detail",
+    deprecated=True,
 )
 @inject
 async def get_strategy_version_detail(
@@ -296,6 +302,7 @@ async def get_strategy_version_detail(
     "/{strategy_id}/active",
     response_model=APIResponse[StrategyActiveResponse],
     operation_id="strategies_get_active_strategy",
+    deprecated=True,
 )
 @inject
 async def get_active_strategy(
@@ -351,6 +358,7 @@ def to_diff_response(
     "/{strategy_id}/versions/{version}/validate",
     response_model=APIResponse[StrategySpecValidationResponse],
     operation_id="strategies_validate_strategy_version",
+    deprecated=True,
 )
 @inject
 async def validate_strategy_version(
@@ -375,6 +383,7 @@ async def validate_strategy_version(
     "/{strategy_id}/versions/{version}/diff",
     response_model=APIResponse[StrategyVersionDiffResponse],
     operation_id="strategies_diff_strategy_version",
+    deprecated=True,
 )
 @inject
 async def diff_strategy_version(

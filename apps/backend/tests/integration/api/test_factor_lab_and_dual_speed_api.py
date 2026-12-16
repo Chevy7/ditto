@@ -608,3 +608,68 @@ def test_dual_speed_wf_overlap_and_config_sweep_axes(tmp_path: Path) -> None:
             assert len({round(c["total_turnover"], 6) for c in cfg_cells}) > 1
     finally:
         pool.close_all()
+
+
+def test_walk_forward_zero_fold_honesty_and_dsr_trial_dedup(tmp_path: Path) -> None:
+    """0-fold WF reports insufficient_window; identical reruns do not inflate N."""
+    app, pool, store = _build_test_app(tmp_path)
+    try:
+        with TestClient(app) as client:
+            # 1. Walk-Forward with required 304d > ~75d -> 0-fold insufficient_window
+            r_wf_short = client.post(
+                "/api/v1/backtests/walk-forward",
+                json={
+                    "expression_template": "ts_pct_change(eq.close, 5)",
+                    "start_date": "2024-02-01",
+                    "end_date": "2024-04-20",
+                    "strategy_family": "wf_short_family",
+                    "param_name": "top_k",
+                    "param_values": [2, 4],
+                    "train_days": 244,
+                    "test_days": 60,
+                    "mask": {"min_listing_days": 0, "min_adv_20d": 0},
+                },
+            )
+            assert r_wf_short.status_code == 200, r_wf_short.text
+            wf_short = r_wf_short.json()["data"]
+            assert wf_short["folds"] == []
+            assert wf_short["verification_status"] == "insufficient_window"
+            assert wf_short["required_min_days"] == 304
+            assert wf_short["observed_days"] is not None
+            assert 0 < wf_short["observed_days"] < 304
+            assert store.get_strategy_trial_counter("wf_short_family") is None
+
+            # 2. Identical fast-screen re-run does not spuriously inflate N
+            payload = {
+                "expression": "ts_pct_change(eq.close, 5)",
+                "start_date": "2024-02-01",
+                "end_date": "2024-04-20",
+                "strategy_family": "dedup_family",
+                "top_k": 3,
+                "mask": {"min_listing_days": 0, "min_adv_20d": 0},
+            }
+            r1 = client.post("/api/v1/backtests/fast-screen", json=payload)
+            assert r1.status_code == 200, r1.text
+            d1 = r1.json()["data"]
+            assert d1["trial_count"] == 1
+            assert d1["trial_incremented"] is True
+            assert d1["trial_note"]
+            assert d1["dsr"]["trial_incremented"] is True
+
+            r2 = client.post("/api/v1/backtests/fast-screen", json=payload)
+            assert r2.status_code == 200, r2.text
+            d2 = r2.json()["data"]
+            assert d2["trial_count"] == 1
+            assert d2["trial_incremented"] is False
+            assert d2["trial_note"]
+            assert d2["dsr"]["trial_incremented"] is False
+
+            # Changing a parameter (new hypothesis) increments N -> 2
+            payload_v2 = {**payload, "top_k": 5}
+            r3 = client.post("/api/v1/backtests/fast-screen", json=payload_v2)
+            assert r3.status_code == 200, r3.text
+            d3 = r3.json()["data"]
+            assert d3["trial_count"] == 2
+            assert d3["trial_incremented"] is True
+    finally:
+        pool.close_all()

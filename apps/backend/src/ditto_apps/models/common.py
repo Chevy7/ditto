@@ -155,6 +155,7 @@ class ErrorResponse(BaseModel):
     error: str
     detail: str | None = None
     error_code: str | None = None
+    details: dict[str, object] | None = None
     request_id: str | None = None
     timestamp: float | None = None
 

@@ -20,6 +20,7 @@ from ditto_application.validation_contracts import (
     WalkForwardFoldSpec,
     WalkForwardSplitView,
     WalkForwardSummaryView,
+    WalkForwardVerificationStatus,
 )
 
 __all__ = [
@@ -39,6 +40,9 @@ class _WalkForwardSummaryAdapter:
     is_oos_sharpe_ratio: float
     combined_oos_return_pct: float
     combined_oos_sharpe: float
+    verification_status: WalkForwardVerificationStatus = "verified"
+    required_min_days: int | None = None
+    observed_days: int | None = None
 
 
 class AnalysisValidationAdapter:
@@ -94,6 +98,8 @@ class AnalysisValidationAdapter:
         folds: Sequence[WalkForwardFoldSpec],
         *,
         combined_oos_daily_returns: Sequence[float],
+        required_min_days: int | None = None,
+        observed_days: int | None = None,
     ) -> WalkForwardSummaryView:
         """Aggregate Walk-Forward OOS folds via ditto_analysis.validation."""
         analysis_folds = [
@@ -114,6 +120,8 @@ class AnalysisValidationAdapter:
         summary = summarize_walk_forward(
             analysis_folds,
             combined_oos_daily_returns=combined_oos_daily_returns,
+            required_min_days=required_min_days,
+            observed_days=observed_days,
         )
         return _WalkForwardSummaryAdapter(
             folds=tuple(folds),
@@ -123,6 +131,9 @@ class AnalysisValidationAdapter:
             is_oos_sharpe_ratio=summary.is_oos_sharpe_ratio,
             combined_oos_return_pct=summary.combined_oos_return_pct,
             combined_oos_sharpe=summary.combined_oos_sharpe,
+            verification_status=summary.verification_status,
+            required_min_days=summary.required_min_days,
+            observed_days=summary.observed_days,
         )
 
 

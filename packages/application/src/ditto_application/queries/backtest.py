@@ -78,6 +78,8 @@ class RunSummary:
     config_json: str = ""
     report_state: Literal["available", "missing", "no_trades"] | None = None
     frequency_issue: str | None = None
+    spec_hash: str | None = None
+    engine_track: Literal["track1", "track2"] | None = None
 
 
 @dataclass(frozen=True)
@@ -97,8 +99,32 @@ class ReplayEvidenceSummary:
     missing_sections: tuple[str, ...] = ()
 
 
+def _extract_run_identity(
+    config_json: str,
+) -> tuple[str | None, Literal["track1", "track2"] | None]:
+    if not config_json:
+        return None, None
+    try:
+        decoded: object = orjson.loads(config_json)
+    except orjson.JSONDecodeError:
+        return None, None
+    if not isinstance(decoded, dict):
+        return None, None
+    fields = cast("dict[str, object]", decoded)
+    raw_hash = fields.get("v3_spec_hash") or fields.get("spec_hash")
+    spec_hash = raw_hash if isinstance(raw_hash, str) and raw_hash else None
+    raw_track = fields.get("engine_track")
+    engine_track: Literal["track1", "track2"] | None = None
+    if raw_track == "track1":
+        engine_track = "track1"
+    elif raw_track == "track2":
+        engine_track = "track2"
+    return spec_hash, engine_track
+
+
 def to_run_summary(record: StrategyRunRecord) -> RunSummary:
     """将 Data Record 转换为 App DTO."""
+    spec_hash, engine_track = _extract_run_identity(record.config_json)
     return RunSummary(
         run_id=record.run_id,
         strategy_id=record.strategy_id,
@@ -114,6 +140,8 @@ def to_run_summary(record: StrategyRunRecord) -> RunSummary:
         completed_days=record.completed_days,
         total_days=record.total_days,
         config_json=record.config_json,
+        spec_hash=spec_hash,
+        engine_track=engine_track,
     )
 
 

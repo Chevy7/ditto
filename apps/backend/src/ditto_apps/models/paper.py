@@ -73,16 +73,18 @@ class CreatePaperSessionBody(BaseModel):
 
     model_config = _REQUEST_CONFIG
 
-    session_id: str = Field(min_length=1, max_length=128)
     account_id: str = Field(min_length=1, max_length=128)
-    strategy_id: str = Field(min_length=1, max_length=128)
     trade_date: date = Field(strict=False)
-    idempotency_key: str = Field(min_length=1, max_length=256)
+    session_id: str | None = Field(default=None, min_length=1, max_length=128)
+    strategy_id: str | None = Field(default=None, min_length=1, max_length=128)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
     start_immediately: bool = True
 
     @field_validator("strategy_id")
     @classmethod
-    def _reject_governed_prefix(cls, value: str) -> str:
+    def _reject_governed_prefix(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         # 受管会话身份只能由交接端点铸造（票 775 对抗轴）：自由文本
         # strategy_id 不得伪造 strategy:/etf-allocation: 保留前缀。
         for prefix in ("strategy:", "etf-allocation:"):
@@ -231,7 +233,7 @@ class PaperAccountIdentityResponse(BaseModel):
 
 
 class PaperAccountCatalogEntryResponse(BaseModel):
-    """One selectable PAPER account identity."""
+    """One selectable PAPER account identity with binding & session context."""
 
     model_config = _RESPONSE_CONFIG
 
@@ -240,6 +242,15 @@ class PaperAccountCatalogEntryResponse(BaseModel):
     account_name: str
     opened_at: datetime
     currency: Literal["CNY"]
+    bound_strategy_id: str | None = None
+    bound_strategy_name: str | None = None
+    auto_follow: bool = False
+    price_mode: str | None = None
+    latest_session_id: str | None = None
+    latest_session_trade_date: str | None = None
+    latest_session_status: str | None = None
+    ledger_event_count: int = 0
+    ledger_hash: str | None = None
 
 
 class PaperAccountCatalogResponse(BaseModel):
@@ -510,20 +521,21 @@ class PaperHistoryQueryParams(BaseModel):
     """
     GET query identity for one exact PAPER historical series.
 
-    Query strings arrive as plain text, so coercion stays lax here; the
-    application query still rejects every invalid identity fail-closed.
+    Interactive callers may pass only ``start_date`` and ``end_date`` to let
+    the query resolve the latest session, ledger revision, and Lake v2 version;
+    explicit replay pins remain strictly fail-closed.
     """
 
     model_config = _QUERY_CONFIG
 
-    session_id: str = Field(min_length=1)
     start_date: date = Field(strict=False)
     end_date: date = Field(strict=False)
-    knowledge_cutoff: datetime = Field(strict=False)
-    publication_cutoff: datetime = Field(strict=False)
-    data_version_ids: tuple[str, ...] = Field(min_length=1, strict=False)
-    ledger_event_count: int = Field(ge=1, strict=False)
-    ledger_hash: str = Field(min_length=1)
+    session_id: str | None = Field(default=None, min_length=1)
+    knowledge_cutoff: datetime | None = Field(default=None, strict=False)
+    publication_cutoff: datetime | None = Field(default=None, strict=False)
+    data_version_ids: tuple[str, ...] | None = Field(default=None, strict=False)
+    ledger_event_count: int | None = Field(default=None, ge=1, strict=False)
+    ledger_hash: str | None = Field(default=None, min_length=1)
 
 
 class PaperHistoryResponse(BaseModel):

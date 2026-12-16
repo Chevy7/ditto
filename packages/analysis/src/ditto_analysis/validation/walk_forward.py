@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 
@@ -12,9 +13,12 @@ __all__ = [
     "WalkForwardFoldMetrics",
     "WalkForwardSplit",
     "WalkForwardSummary",
+    "WalkForwardVerificationStatus",
     "build_walk_forward_splits",
     "summarize_walk_forward",
 ]
+
+type WalkForwardVerificationStatus = Literal["verified", "insufficient_window"]
 
 _TRADING_DAYS_PER_YEAR = 244
 _MIN_RETURNS = 2
@@ -63,6 +67,9 @@ class WalkForwardSummary:
     is_oos_sharpe_ratio: float
     combined_oos_return_pct: float
     combined_oos_sharpe: float
+    verification_status: WalkForwardVerificationStatus = "verified"
+    required_min_days: int | None = None
+    observed_days: int | None = None
 
 
 def build_walk_forward_splits(
@@ -149,6 +156,8 @@ def summarize_walk_forward(
     *,
     combined_oos_daily_returns: Sequence[float] = (),
     periods_per_year: int = _TRADING_DAYS_PER_YEAR,
+    required_min_days: int | None = None,
+    observed_days: int | None = None,
 ) -> WalkForwardSummary:
     """Aggregate fold-level IS/OOS metrics and stitched OOS daily returns."""
     fold_tuple = tuple(folds)
@@ -161,6 +170,9 @@ def summarize_walk_forward(
             is_oos_sharpe_ratio=0.0,
             combined_oos_return_pct=0.0,
             combined_oos_sharpe=0.0,
+            verification_status="insufficient_window",
+            required_min_days=required_min_days,
+            observed_days=observed_days,
         )
 
     is_arr = np.array([f.in_sample_sharpe for f in fold_tuple], dtype=np.float64)
@@ -193,4 +205,7 @@ def summarize_walk_forward(
         is_oos_sharpe_ratio=ratio,
         combined_oos_return_pct=combined_ret_pct,
         combined_oos_sharpe=combined_sharpe,
+        verification_status="verified",
+        required_min_days=required_min_days,
+        observed_days=observed_days,
     )

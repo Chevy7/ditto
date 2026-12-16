@@ -113,6 +113,13 @@ class RunResponse(BaseModel):
     frequency_issue: str | None = Field(
         default=None, description="已由订单审计证实错配的原声明频率"
     )
+    spec_hash: str | None = Field(
+        default=None,
+        description="策略配置规范指纹 (StrategySpecV3 或 canonical SHA-256)",
+    )
+    engine_track: Literal["track1", "track2"] | None = Field(
+        default=None, description="回测引擎轨道 (track1 向量初筛 / track2 事件终验)"
+    )
 
     model_config = ConfigDict(strict=True, extra="ignore")
 

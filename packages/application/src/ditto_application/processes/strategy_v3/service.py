@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
 from typing import Literal
 
 import polars as pl
 from ditto_data.state.control_store import StateControlStore
+from ditto_execution.paper.session import (
+    PaperAutoFollowBinding,
+    PaperSessionStorePort,
+)
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -16,6 +23,16 @@ from ditto_features.derived_types import (
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.diagnostics import ExpressionCompileError
 from ditto_kernel.query_clock import QueryClock
+from ditto_portfolio.account_ledger import (
+    AccountDefinition,
+    AccountEventDraft,
+    AccountEventJournalPort,
+    AccountEventSource,
+    AccountEventType,
+    AccountKind,
+    AccountLedgerError,
+    create_account_event,
+)
 from ditto_strategy.spec_v3.diff import SpecFieldDiff, compute_spec_diff
 from ditto_strategy.spec_v3.lifecycle import StrategyLifecycleError
 from ditto_strategy.spec_v3.models import (
@@ -59,6 +76,10 @@ from ditto_application.factor_engine.tradable_mask import (
     TradableMaskConfig,
     apply_tradable_mask,
 )
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.execution.backtest_process import (
+    BacktestServiceOptions,
+)
 from ditto_application.processes.execution.dual_speed_backtest import (
     CapacityCurveOutput,
     CapacityCurveRequest,
@@ -76,7 +97,11 @@ from ditto_application.processes.execution.wave2_signal_automation import (
 from ditto_application.processes.strategy_v3.inputs import (
     FullBacktestV3Output,
     FullBacktestV3Request,
+    PaperBindingMode,
+    RuleTriggerSummary,
     ScreenerSpecInput,
+    StrategyActivationOutput,
+    StrategyPaperBindingReceipt,
     StrategyV3CreateInput,
     StrategyV3UpdateInput,
     to_allocation_block,
@@ -86,11 +111,41 @@ from ditto_application.processes.strategy_v3.inputs import (
     to_screener_spec,
     to_universe_block,
 )
+from ditto_application.processes.strategy_v3.track2_runner import (
+    Track2V3RunRequest,
+    run_strategy_v3_track2,
+)
 
 __all__ = [
     "ScreenerV2Service",
+    "StrategyV3RuntimeDeps",
     "StrategyV3Service",
 ]
+
+_WEEKEND_WEEKDAY = 5
+
+
+@dataclass(frozen=True, slots=True)
+class StrategyV3RuntimeDeps:
+    """Optional Track-2 backtest, calendar, and Paper binding runtime dependencies."""
+
+    lake_market: LakeMarketReader | None = None
+    backtest_services: BacktestServiceOptions | None = None
+    control_store: StateControlStore | None = None
+    paper_store: PaperSessionStorePort | None = None
+    account_journal: AccountEventJournalPort | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _PaperBindingActivation:
+    current: StrategySpecV3
+    now: datetime
+    auto_follow_paper: bool | None
+    paper_price_mode: PaperPriceModeV3 | None
+    paper_binding_mode: Literal["auto_create_dedicated", "bind_existing"]
+    target_paper_account_id: str | None
+    initial_cash: float
+    confirm_rebind: bool
 
 
 class StrategyV3Service:
@@ -101,11 +156,106 @@ class StrategyV3Service:
         *,
         store: StrategySpecV3StorePort,
         dual_speed: DualSpeedBacktestService,
+        runtime: StrategyV3RuntimeDeps | None = None,
         clock_fn: Callable[[], datetime] | None = None,
     ) -> None:
+        deps = runtime if runtime is not None else StrategyV3RuntimeDeps()
         self._store = store
         self._dual_speed = dual_speed
+        self._lake_market = deps.lake_market
+        self._backtest_services = deps.backtest_services
+        self._control_store = deps.control_store
+        self._paper_store = deps.paper_store
+        self._account_journal = deps.account_journal
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
+
+    def resolve_strategy_name(self, strategy_id: str) -> str | None:
+        """Resolve display name for a StrategySpecV3 without throwing on missing IDs."""
+        spec = self._store.get(strategy_id)
+        return spec.name if spec is not None else None
+
+    def get_paper_binding(self, strategy_id: str) -> StrategyPaperBindingReceipt | None:
+        """Read current Paper account binding for ``strategy_id``, if any."""
+        if self._paper_store is None:
+            return None
+        bindings = self._paper_store.list_auto_follow_bindings(
+            enabled_only=False, strategy_id=strategy_id
+        )
+        if not bindings:
+            return None
+        chosen = next((b for b in bindings if b.auto_follow), bindings[0])
+        return self._receipt_from_binding(chosen)
+
+    def list_paper_bindings(self) -> dict[str, StrategyPaperBindingReceipt]:
+        """Map strategy_id -> current Paper account binding receipt."""
+        if self._paper_store is None:
+            return {}
+        result: dict[str, StrategyPaperBindingReceipt] = {}
+        for binding in self._paper_store.list_auto_follow_bindings(enabled_only=False):
+            existing = result.get(binding.strategy_id)
+            if existing is None or (binding.auto_follow and not existing.auto_follow):
+                result[binding.strategy_id] = self._receipt_from_binding(binding)
+        return result
+
+    def _receipt_from_binding(
+        self,
+        binding: PaperAutoFollowBinding,
+        *,
+        account_created: bool = False,
+        initial_cash: float | None = None,
+        rebound_from_strategy_id: str | None = None,
+        rebound_from_strategy_name: str | None = None,
+    ) -> StrategyPaperBindingReceipt:
+        acct = (
+            self._account_journal.get_account(binding.account_id)
+            if self._account_journal is not None
+            else None
+        )
+        acct_name = acct.name if acct is not None else binding.account_id
+        resolved_cash = initial_cash
+        if resolved_cash is None and self._account_journal is not None:
+            for ev in self._account_journal.list_events(binding.account_id):
+                if ev.event_type is AccountEventType.OPENING_CASH:
+                    resolved_cash = float(ev.gross_amount)
+                    break
+        return StrategyPaperBindingReceipt(
+            account_id=binding.account_id,
+            account_name=acct_name,
+            auto_follow=binding.auto_follow,
+            price_mode=binding.price_mode,
+            account_created=account_created,
+            initial_cash=resolved_cash,
+            next_signal_date=self._resolve_next_signal_date(self._clock_fn().date()),
+            rebound_from_strategy_id=rebound_from_strategy_id,
+            rebound_from_strategy_name=rebound_from_strategy_name,
+        )
+
+    def _resolve_next_signal_date(self, ref_date: date) -> str:
+        if self._control_store is not None:
+            try:
+                if self._control_store.is_trading_day(ref_date):
+                    return ref_date.isoformat()
+                return self._control_store.next_trading_day(ref_date).isoformat()
+            except LookupError:
+                pass
+        cur = ref_date
+        while cur.weekday() >= _WEEKEND_WEEKDAY:
+            cur += timedelta(days=1)
+        return cur.isoformat()
+
+    def _resolve_opening_trade_date(self, ref_date: date) -> str:
+        if self._control_store is not None:
+            try:
+                if self._control_store.is_trading_day(ref_date):
+                    return ref_date.isoformat()
+                return self._control_store.prev_trading_day(ref_date).isoformat()
+            except LookupError:
+                cal_min, cal_max = self._control_store.calendar_bounds()
+                if cal_max is not None:
+                    return min(ref_date, cal_max).isoformat()
+                if cal_min is not None:
+                    return cal_min.isoformat()
+        return ref_date.isoformat()
 
     def list_strategies(
         self,
@@ -229,10 +379,33 @@ class StrategyV3Service:
         paper_price_mode: PaperPriceModeV3 | None = None,
     ) -> StrategySpecV3:
         """Atomically activate latest Draft and archive any prior Active version."""
+        return self.activate_with_binding(
+            strategy_id,
+            auto_follow_paper=auto_follow_paper,
+            paper_price_mode=paper_price_mode,
+        ).spec
+
+    def _require_paper_stores(
+        self,
+    ) -> tuple[PaperSessionStorePort, AccountEventJournalPort]:
+        if self._paper_store is None or self._account_journal is None:
+            raise AppCommandError(
+                "Paper account binding requires paper_store and account_journal"
+            )
+        return self._paper_store, self._account_journal
+
+    def _activate_metadata_only(
+        self,
+        *,
+        strategy_id: str,
+        now: datetime,
+        auto_follow_paper: bool | None,
+        paper_price_mode: PaperPriceModeV3 | None,
+    ) -> StrategyActivationOutput:
         try:
             activated = self._store.activate_version(
                 strategy_id,
-                now=self._clock_fn(),
+                now=now,
                 auto_follow_paper=auto_follow_paper,
                 paper_price_mode=paper_price_mode,
             )
@@ -240,7 +413,263 @@ class StrategyV3Service:
             raise AppConflictError(str(exc)) from exc
         if activated is None:
             raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
-        return activated
+        return StrategyActivationOutput(
+            spec=activated,
+            paper_binding=self.get_paper_binding(strategy_id),
+        )
+
+    def activate_with_binding(
+        self,
+        strategy_id: str,
+        *,
+        auto_follow_paper: bool | None = None,
+        paper_price_mode: PaperPriceModeV3 | None = None,
+        paper_binding_mode: PaperBindingMode | None = None,
+        target_paper_account_id: str | None = None,
+        initial_cash: float = 1_000_000.0,
+        confirm_rebind: bool = False,
+    ) -> StrategyActivationOutput:
+        """Activate Draft with optional 1:1 Paper account binding and rollback."""
+        now = self._clock_fn()
+        current = self._store.get(strategy_id)
+        if current is None:
+            raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
+        if current.state == "archived":
+            raise AppConflictError(
+                f"cannot activate archived strategy: {strategy_id}",
+                code="STRATEGY_V3_CONFLICT",
+            )
+        if paper_binding_mode is None:
+            return self._activate_metadata_only(
+                strategy_id=strategy_id,
+                now=now,
+                auto_follow_paper=auto_follow_paper,
+                paper_price_mode=paper_price_mode,
+            )
+        if paper_binding_mode == "none":
+            eff_follow = False if auto_follow_paper is None else auto_follow_paper
+            return self._activate_metadata_only(
+                strategy_id=strategy_id,
+                now=now,
+                auto_follow_paper=eff_follow,
+                paper_price_mode=paper_price_mode,
+            )
+        return self._activate_with_paper_binding(
+            _PaperBindingActivation(
+                current=current,
+                now=now,
+                auto_follow_paper=auto_follow_paper,
+                paper_price_mode=paper_price_mode,
+                paper_binding_mode=paper_binding_mode,
+                target_paper_account_id=target_paper_account_id,
+                initial_cash=initial_cash,
+                confirm_rebind=confirm_rebind,
+            )
+        )
+
+    def _activate_with_paper_binding(
+        self,
+        req: _PaperBindingActivation,
+    ) -> StrategyActivationOutput:
+        paper_store, _ = self._require_paper_stores()
+        if req.initial_cash <= 0.0:
+            raise AppCommandError("initial_cash must be positive")
+
+        current = req.current
+        eff_price_mode: PaperPriceModeV3 = (
+            req.paper_price_mode or current.paper_price_mode
+        )
+        (
+            acct_id,
+            needs_create,
+            prior_binding,
+            rebound_from_id,
+            rebound_from_name,
+        ) = self._preflight_paper_binding(
+            spec=current,
+            mode=req.paper_binding_mode,
+            target_paper_account_id=req.target_paper_account_id,
+            confirm_rebind=req.confirm_rebind,
+        )
+
+        account_created = False
+        if needs_create:
+            self._create_dedicated_paper_account(
+                account_id=acct_id,
+                account_name=f"模拟盘 · {current.name}",
+                initial_cash=req.initial_cash,
+                now=req.now,
+            )
+            account_created = True
+
+        new_binding = PaperAutoFollowBinding(
+            account_id=acct_id,
+            strategy_id=current.strategy_id,
+            auto_follow=True,
+            price_mode=eff_price_mode,
+            slippage_bps=float(current.execution.base_slippage_bps),
+            updated_at=req.now,
+        )
+        saved_binding = paper_store.upsert_auto_follow_binding(new_binding)
+
+        try:
+            activated = self._store.activate_version(
+                current.strategy_id,
+                now=req.now,
+                auto_follow_paper=(
+                    True if req.auto_follow_paper is None else req.auto_follow_paper
+                ),
+                paper_price_mode=eff_price_mode,
+            )
+        except Exception as exc:
+            self._compensate_paper_binding(
+                prior_binding=prior_binding,
+                written_binding=saved_binding,
+            )
+            if isinstance(exc, StrategyLifecycleError):
+                raise AppConflictError(str(exc)) from exc
+            raise
+
+        if activated is None:
+            self._compensate_paper_binding(
+                prior_binding=prior_binding,
+                written_binding=saved_binding,
+            )
+            raise AppNotFoundError(f"strategy v3 not found: {current.strategy_id}")
+
+        receipt = self._receipt_from_binding(
+            saved_binding,
+            account_created=account_created,
+            initial_cash=req.initial_cash if account_created else None,
+            rebound_from_strategy_id=rebound_from_id,
+            rebound_from_strategy_name=rebound_from_name,
+        )
+        return StrategyActivationOutput(spec=activated, paper_binding=receipt)
+
+    def _preflight_paper_binding(
+        self,
+        *,
+        spec: StrategySpecV3,
+        mode: Literal["auto_create_dedicated", "bind_existing"],
+        target_paper_account_id: str | None,
+        confirm_rebind: bool,
+    ) -> tuple[
+        str,
+        bool,
+        PaperAutoFollowBinding | None,
+        str | None,
+        str | None,
+    ]:
+        paper_store, account_journal = self._require_paper_stores()
+        if mode == "auto_create_dedicated":
+            acct_id = f"paper:{spec.strategy_id}"
+            existing_acct = account_journal.get_account(acct_id)
+            if (
+                existing_acct is not None
+                and existing_acct.kind is not AccountKind.PAPER
+            ):
+                raise AppConflictError(
+                    f"dedicated account '{acct_id}' exists with non-PAPER kind"
+                )
+            needs_create = existing_acct is None
+        else:
+            if not target_paper_account_id or not target_paper_account_id.strip():
+                raise AppCommandError(
+                    "target_paper_account_id is required when "
+                    "paper_binding_mode='bind_existing'"
+                )
+            acct_id = target_paper_account_id.strip()
+            existing_acct = account_journal.get_account(acct_id)
+            if existing_acct is None:
+                raise AppNotFoundError(f"paper account not found: {acct_id}")
+            if existing_acct.kind is not AccountKind.PAPER:
+                raise AppConflictError(
+                    f"target account '{acct_id}' is not a PAPER account"
+                )
+            needs_create = False
+
+        prior_binding = paper_store.get_auto_follow_binding(acct_id)
+        rebound_from_id: str | None = None
+        rebound_from_name: str | None = None
+        if (
+            prior_binding is not None
+            and prior_binding.auto_follow
+            and prior_binding.strategy_id != spec.strategy_id
+        ):
+            bound_spec = self._store.get(prior_binding.strategy_id)
+            bound_name = (
+                bound_spec.name if bound_spec is not None else prior_binding.strategy_id
+            )
+            if not confirm_rebind:
+                raise AppConflictError(
+                    f"Paper account '{acct_id}' is already bound to strategy "
+                    f"'{bound_name}' ({prior_binding.strategy_id}). "
+                    "Set confirm_rebind=true to confirm rebinding.",
+                    code="PAPER_ACCOUNT_BOUND_CONFLICT",
+                    target_paper_account_id=acct_id,
+                    bound_strategy_id=prior_binding.strategy_id,
+                    bound_strategy_name=bound_name,
+                )
+            rebound_from_id = prior_binding.strategy_id
+            rebound_from_name = bound_name
+
+        return acct_id, needs_create, prior_binding, rebound_from_id, rebound_from_name
+
+    def _create_dedicated_paper_account(
+        self,
+        *,
+        account_id: str,
+        account_name: str,
+        initial_cash: float,
+        now: datetime,
+    ) -> None:
+        _, account_journal = self._require_paper_stores()
+        trade_date_s = self._resolve_opening_trade_date(now.date())
+        idem_key = f"strategy-v3-auto:{account_id}"
+        event_key = f"paper-opening:{idem_key}"
+        digest = sha256(f"{account_id}\x00{idem_key}".encode()).hexdigest()
+        try:
+            acct = account_journal.create_account(
+                AccountDefinition(
+                    account_id=account_id,
+                    kind=AccountKind.PAPER,
+                    name=account_name,
+                    opened_at=now,
+                    currency="CNY",
+                )
+            )
+            event = create_account_event(
+                account=acct,
+                draft=AccountEventDraft(
+                    event_type=AccountEventType.OPENING_CASH,
+                    event_id=f"account-event:{digest[:32]}",
+                    trade_date=trade_date_s,
+                    settlement_date=trade_date_s,
+                    recorded_at=now,
+                    idempotency_key=event_key,
+                    actor="paper-engine:strategy-v3-activate",
+                    source=AccountEventSource.PAPER_ENGINE,
+                    gross_amount=Decimal(str(initial_cash)),
+                ),
+            )
+            account_journal.append(event)
+        except AccountLedgerError as exc:
+            raise AppCommandError(str(exc)) from exc
+
+    def _compensate_paper_binding(
+        self,
+        *,
+        prior_binding: PaperAutoFollowBinding | None,
+        written_binding: PaperAutoFollowBinding,
+    ) -> None:
+        if self._paper_store is None:
+            return
+        if prior_binding is not None:
+            self._paper_store.upsert_auto_follow_binding(prior_binding)
+        else:
+            self._paper_store.upsert_auto_follow_binding(
+                replace(written_binding, auto_follow=False)
+            )
 
     def archive(self, strategy_id: str) -> StrategySpecV3:
         """Atomically archive latest version AND any remaining Active versions."""
@@ -283,10 +712,20 @@ class StrategyV3Service:
             price_mode=spec.execution.price_mode,
             top_k=spec.allocation.enter_rank,
             exit_rank=spec.allocation.exit_rank,
+            allocation_method=spec.allocation.allocation_method,
+            cash_target=spec.allocation.cash_target,
+            max_single_weight=spec.allocation.max_single_weight,
+            min_weight=spec.allocation.min_weight,
+            macro_regime_filter=spec.regime.macro_regime_filter,
+            breadth_min_pct=spec.regime.breadth_min_pct,
+            april_small_cap_empty=spec.regime.april_small_cap_empty,
+            benchmark_ma_window=spec.regime.benchmark_ma_window,
+            trailing_stop_pct=spec.regime.trailing_stop_pct,
             commission_rate=spec.execution.commission_rate,
             stamp_duty_rate=spec.execution.stamp_duty_rate,
             transfer_fee_rate=spec.execution.transfer_fee_rate,
             base_slippage_bps=spec.execution.base_slippage_bps,
+            impact_model=spec.execution.impact_model,
             impact_y=(
                 spec.execution.impact_y
                 if spec.execution.impact_model == "square_root"
@@ -322,6 +761,10 @@ class StrategyV3Service:
                 mask=spec_v3_to_mask_config(spec),
                 preprocess=spec_v3_to_preprocess_config(spec),
                 config=cfg,
+                min_market_cap=spec.universe.min_market_cap,
+                max_market_cap=spec.universe.max_market_cap,
+                filter_rules=spec.alpha.filter_rules,
+                spec_hash=spec.spec_hash,
                 record_trial=record_trial,
             )
         )
@@ -331,37 +774,82 @@ class StrategyV3Service:
         strategy_id: str,
         request: FullBacktestV3Request,
     ) -> FullBacktestV3Output:
-        """Run realistic Track-2 validation (impact + ADV + Buffer + WF + Capacity)."""
+        """Run realistic Track-2 validation (event-driven engine + WF + Capacity)."""
         spec = self.get_strategy(strategy_id)
-        screen = self.run_fast_screen(
-            strategy_id,
-            start_date=request.start_date,
-            end_date=request.end_date,
-            as_of_date=request.as_of_date,
-            initial_cash=request.initial_cash,
-            record_trial=True,
-        )
         clock = QueryClock.post_close(request.as_of_date or request.end_date)
         cfg = self._build_screen_config(spec, initial_cash=request.initial_cash)
+
+        run_id: str | None = None
+        engine_track: Literal["track1", "track2"] = "track2"
+        verified_spec_hash: str | None = spec.spec_hash
+        rule_triggers: RuleTriggerSummary | None = None
+        total_trades = 0
+        final_nav: float | None = None
+
+        if self._lake_market is not None and self._backtest_services is not None:
+            t2 = run_strategy_v3_track2(
+                Track2V3RunRequest(
+                    spec=spec,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                    as_of_date=request.as_of_date,
+                    initial_cash=request.initial_cash,
+                ),
+                lake_market=self._lake_market,
+                dual_speed=self._dual_speed,
+                backtest_services=self._backtest_services,
+            )
+            screen = t2.screen
+            run_id = t2.run_id
+            engine_track = t2.engine_track
+            verified_spec_hash = t2.verified_spec_hash
+            rule_triggers = t2.rule_triggers
+            total_trades = t2.total_trades
+            final_nav = t2.final_nav
+        else:
+            screen = self.run_fast_screen(
+                strategy_id,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                as_of_date=request.as_of_date,
+                initial_cash=request.initial_cash,
+                record_trial=True,
+            )
+            res = screen.result
+            engine_track = "track1"
+            final_nav = res.nav[-1] if res.nav else request.initial_cash
+            rule_triggers = RuleTriggerSummary(
+                breadth_de_risk_days=res.breadth_de_risk_days,
+                macro_de_risk_days=res.macro_defensive_days,
+                benchmark_ma_de_risk_days=res.benchmark_ma_off_days,
+                april_empty_days=res.april_empty_days,
+                trailing_stop_exits=res.trailing_stop_exits,
+                single_weight_cap_clips=res.single_weight_cap_clips,
+                min_weight_drops=res.min_weight_drops,
+                adv_capped_orders=res.adv_capped_orders,
+            )
+
         wf_out: WalkForwardOutput | None = None
         if request.include_walk_forward:
-            try:
-                wf_out = self._dual_speed.run_walk_forward(
-                    WalkForwardRequest(
-                        expression_template=spec.alpha.composite_expression,
-                        clock=clock,
-                        start_date=request.start_date,
-                        end_date=request.end_date,
-                        asset_class=spec.universe.asset_class,
-                        strategy_family=spec.strategy_id,
-                        instrument_ids=spec.universe.instrument_ids,
-                        mask=spec_v3_to_mask_config(spec),
-                        preprocess=spec_v3_to_preprocess_config(spec),
-                        base_config=cfg,
-                    )
+            wf_out = self._dual_speed.run_walk_forward(
+                WalkForwardRequest(
+                    expression_template=spec.alpha.composite_expression,
+                    clock=clock,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                    asset_class=spec.universe.asset_class,
+                    strategy_family=spec.strategy_id,
+                    instrument_ids=spec.universe.instrument_ids,
+                    mask=spec_v3_to_mask_config(spec),
+                    preprocess=spec_v3_to_preprocess_config(spec),
+                    base_config=cfg,
+                    min_market_cap=spec.universe.min_market_cap,
+                    max_market_cap=spec.universe.max_market_cap,
+                    filter_rules=spec.alpha.filter_rules,
+                    spec_hash=spec.spec_hash,
+                    record_trials=False,
                 )
-            except (AppCommandError, ValueError):
-                wf_out = None
+            )
         cap_out: CapacityCurveOutput | None = None
         if request.include_capacity_curve:
             try:
@@ -377,6 +865,9 @@ class StrategyV3Service:
                         preprocess=spec_v3_to_preprocess_config(spec),
                         base_config=cfg,
                         capital_levels=request.capital_tiers,
+                        min_market_cap=spec.universe.min_market_cap,
+                        max_market_cap=spec.universe.max_market_cap,
+                        filter_rules=spec.alpha.filter_rules,
                     )
                 )
             except (AppCommandError, ValueError):
@@ -388,6 +879,12 @@ class StrategyV3Service:
             screen=screen,
             walk_forward=wf_out,
             capacity=cap_out,
+            run_id=run_id,
+            engine_track=engine_track,
+            verified_spec_hash=verified_spec_hash,
+            rule_triggers=rule_triggers,
+            total_trades=total_trades,
+            final_nav=final_nav,
         )
 
 

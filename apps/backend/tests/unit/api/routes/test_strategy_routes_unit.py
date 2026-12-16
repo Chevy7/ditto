@@ -200,3 +200,13 @@ async def test_query_validate_and_diff_routes_map_read_models() -> None:
     )
     assert len(diff.data.changes) == 1
     assert diff.data.changes[0].path == "/params/top_k"
+
+
+async def test_legacy_strategy_routes_marked_deprecated() -> None:
+    """All legacy /api/v1/strategies/* routes carry FastAPI deprecated=True."""
+    from ditto_apps.api.routes.strategy import router as legacy_router
+    from fastapi.routing import APIRoute
+
+    api_routes = [r for r in legacy_router.routes if isinstance(r, APIRoute)]
+    assert len(api_routes) == 9
+    assert all(r.deprecated is True for r in api_routes)

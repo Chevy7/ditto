@@ -77,6 +77,8 @@ class DeflatedSharpeResponse(BaseModel):
     skewness: float
     excess_kurtosis: float
     is_statistically_significant: bool
+    trial_incremented: bool = False
+    trial_note: str | None = None
 
 
 class CscvPboResponse(BaseModel):
@@ -226,6 +228,8 @@ class FastScreenResponse(BaseModel):
     nav_series: list[tuple[str, float]]
     dsr: DeflatedSharpeResponse
     tearsheet: TearsheetAnalyticsResponse
+    trial_incremented: bool = False
+    trial_note: str | None = None
 
 
 class ParameterSweepRequestBody(BaseModel):
@@ -366,6 +370,9 @@ class WalkForwardResponse(BaseModel):
     combined_oos_sharpe: float
     dsr: DeflatedSharpeResponse
     elapsed_ms: float
+    verification_status: Literal["verified", "insufficient_window"] = "verified"
+    required_min_days: int | None = None
+    observed_days: int | None = None
 
 
 class CapacityCurveRequestBody(BaseModel):
