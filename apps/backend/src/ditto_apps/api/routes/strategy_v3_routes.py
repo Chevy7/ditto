@@ -112,6 +112,10 @@ def _to_regime(body: RegimeExitBlockBody) -> RegimeExitInput:
         trailing_stop_pct=body.trailing_stop_pct,
         april_small_cap_empty=body.april_small_cap_empty,
         benchmark_ma_window=body.benchmark_ma_window,
+        trailing_stop_mode=body.trailing_stop_mode,
+        trailing_stop_value=body.trailing_stop_value,
+        target_vol_annual=body.target_vol_annual,
+        defensive_asset_instrument_id=body.defensive_asset_instrument_id,
     )
 
 
@@ -125,6 +129,8 @@ def _to_allocation(body: AllocationRebalanceBlockBody) -> AllocationRebalanceInp
         min_weight=body.min_weight,
         enter_rank=body.enter_rank,
         exit_rank=body.exit_rank,
+        turnover_penalty_lambda=body.turnover_penalty_lambda,
+        max_industry_weight=body.max_industry_weight,
     )
 
 

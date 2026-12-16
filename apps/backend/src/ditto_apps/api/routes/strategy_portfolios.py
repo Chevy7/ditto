@@ -1,0 +1,242 @@
+"""Multi-strategy StrategyPortfolio & cross-strategy netting HTTP routes."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date
+from typing import Annotated, Literal, Never
+
+from dishka import FromComponent
+from dishka.integrations.fastapi import inject
+from ditto_application.exceptions import (
+    AppConflictError,
+    AppError,
+    AppNotFoundError,
+    AppValidationError,
+)
+from ditto_application.processes.strategy_v3.portfolio_service import (
+    CreateStrategyPortfolioInput,
+    PortfolioMemberInput,
+    StrategyPortfolioService,
+    UpdateStrategyPortfolioInput,
+)
+from fastapi import APIRouter, Path, Query, status
+
+from ditto_apps.api.errors import (
+    ConflictError,
+    NotFoundError,
+    UnprocessableEntityError,
+)
+from ditto_apps.models.common import APIResponse
+from ditto_apps.models.strategy_portfolios import (
+    CreateStrategyPortfolioBody,
+    DeleteStrategyPortfolioResponse,
+    GenerateNettedSignalsBody,
+    PortfolioMemberBody,
+    StrategyPortfolioAnalyticsResponse,
+    StrategyPortfolioListResponse,
+    StrategyPortfolioNettedSignalsResponse,
+    StrategyPortfolioResponse,
+    UpdateStrategyPortfolioBody,
+)
+
+router = APIRouter(prefix="/strategies/portfolios", tags=["strategies"])
+
+
+def _raise_portfolio_error(exc: Exception) -> Never:
+    if isinstance(exc, AppNotFoundError):
+        raise NotFoundError(str(exc)) from exc
+    if isinstance(exc, AppConflictError):
+        code = str(exc.details.get("code") or "STRATEGY_PORTFOLIO_CONFLICT")
+        details = {k: v for k, v in exc.details.items() if k != "code"} or None
+        raise ConflictError(str(exc), error_code=code, details=details) from exc
+    if isinstance(exc, AppValidationError):
+        raise UnprocessableEntityError(
+            str(exc),
+            error_code="STRATEGY_PORTFOLIO_INVALID",
+        ) from exc
+    raise UnprocessableEntityError(
+        str(exc),
+        error_code="STRATEGY_PORTFOLIO_ERROR",
+    ) from exc
+
+
+def _to_member_inputs(
+    members: list[PortfolioMemberBody],
+) -> tuple[PortfolioMemberInput, ...]:
+    return tuple(
+        PortfolioMemberInput(
+            strategy_id=m.strategy_id,
+            fixed_weight=m.fixed_weight,
+            enabled=m.enabled,
+        )
+        for m in members
+    )
+
+
+@router.get(
+    "",
+    response_model=APIResponse[StrategyPortfolioListResponse],
+    operation_id="strategy_portfolios_list",
+)
+@inject
+async def list_strategy_portfolios(
+    service: Annotated[StrategyPortfolioService, FromComponent()],
+    portfolio_status: Annotated[
+        Literal["active", "paused", "archived"] | None, Query(alias="status")
+    ] = None,
+) -> APIResponse[StrategyPortfolioListResponse]:
+    """List multi-strategy portfolios optionally filtered by lifecycle status."""
+    views = await asyncio.to_thread(service.list_portfolios, status=portfolio_status)
+    return APIResponse(
+        data=StrategyPortfolioListResponse(
+            portfolios=tuple(StrategyPortfolioResponse.model_validate(v) for v in views)
+        )
+    )
+
+
+@router.post(
+    "",
+    response_model=APIResponse[StrategyPortfolioResponse],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="strategy_portfolios_create",
+)
+@inject
+async def create_strategy_portfolio(
+    body: CreateStrategyPortfolioBody,
+    service: Annotated[StrategyPortfolioService, FromComponent()],
+) -> APIResponse[StrategyPortfolioResponse]:
+    """Create a 2-5 Active-strategy portfolio for unified netting."""
+    try:
+        view = await asyncio.to_thread(
+            service.create_portfolio,
+            CreateStrategyPortfolioInput(
+                portfolio_id=body.portfolio_id,
+                name=body.name,
+                weighting_mode=body.weighting_mode,
+                rebalance_sync_mode=body.rebalance_sync_mode,
+                members=_to_member_inputs(body.members),
+            ),
+        )
+    except AppError as exc:
+        _raise_portfolio_error(exc)
+    return APIResponse(data=StrategyPortfolioResponse.model_validate(view))
+
+
+@router.get(
+    "/{portfolio_id}",
+    response_model=APIResponse[StrategyPortfolioResponse],
+    operation_id="strategy_portfolios_get",
+)
+@inject
+async def get_strategy_portfolio(
+    portfolio_id: Annotated[str, Path(min_length=1, max_length=128)],
+    service: Annotated[StrategyPortfolioService, FromComponent()],
+) -> APIResponse[StrategyPortfolioResponse]:
+    """Retrieve one multi-strategy portfolio with member metadata."""
+    try:
+        view = await asyncio.to_thread(service.get_portfolio, portfolio_id)
+    except AppError as exc:
+        _raise_portfolio_error(exc)
+    return APIResponse(data=StrategyPortfolioResponse.model_validate(view))
+
+
+@router.put(
+    "/{portfolio_id}",
+    response_model=APIResponse[StrategyPortfolioResponse],
+    operation_id="strategy_portfolios_update",
+)
+@inject
+async def update_strategy_portfolio(
+    portfolio_id: Annotated[str, Path(min_length=1, max_length=128)],
+    body: UpdateStrategyPortfolioBody,
+    service: Annotated[StrategyPortfolioService, FromComponent()],
+) -> APIResponse[StrategyPortfolioResponse]:
+    """Update a portfolio's weighting mode, sync mode, status, and members."""
+    try:
+        view = await asyncio.to_thread(
+            service.update_portfolio,
+            portfolio_id,
+            UpdateStrategyPortfolioInput(
+                name=body.name,
+                weighting_mode=body.weighting_mode,
+                rebalance_sync_mode=body.rebalance_sync_mode,
+                status=body.status,
+                members=_to_member_inputs(body.members),
+            ),
+        )
+    except AppError as exc:
+        _raise_portfolio_error(exc)
+    return APIResponse(data=StrategyPortfolioResponse.model_validate(view))
+
+
+@router.delete(
+    "/{portfolio_id}",
+    response_model=APIResponse[DeleteStrategyPortfolioResponse],
+    operation_id="strategy_portfolios_delete",
+)
+@inject
+async def delete_strategy_portfolio(
+    portfolio_id: Annotated[str, Path(min_length=1, max_length=128)],
+    service: Annotated[StrategyPortfolioService, FromComponent()],
+) -> APIResponse[DeleteStrategyPortfolioResponse]:
+    """Delete a multi-strategy portfolio and its member weights."""
+    try:
+        deleted = await asyncio.to_thread(service.delete_portfolio, portfolio_id)
+    except AppError as exc:
+        _raise_portfolio_error(exc)
+    return APIResponse(
+        data=DeleteStrategyPortfolioResponse(portfolio_id=portfolio_id, deleted=deleted)
+    )
+
+
+@router.get(
+    "/{portfolio_id}/analytics",
+    response_model=APIResponse[StrategyPortfolioAnalyticsResponse],
+    operation_id="strategy_portfolios_analytics",
+)
+@inject
+async def get_strategy_portfolio_analytics(
+    portfolio_id: Annotated[str, Path(min_length=1, max_length=128)],
+    service: Annotated[StrategyPortfolioService, FromComponent()],
+    as_of_date: Annotated[date | None, Query()] = None,
+    lookback_days: Annotated[int, Query(ge=5, le=500)] = 60,
+    rolling_window: Annotated[int, Query(ge=2, le=120)] = 20,
+) -> APIResponse[StrategyPortfolioAnalyticsResponse]:
+    """Compute PIT-safe member weights, pairwise correlation matrix & combined NAV."""
+    try:
+        view = await asyncio.to_thread(
+            service.get_analytics,
+            portfolio_id,
+            as_of_date=as_of_date,
+            lookback_days=lookback_days,
+            rolling_window=rolling_window,
+        )
+    except AppError as exc:
+        _raise_portfolio_error(exc)
+    return APIResponse(data=StrategyPortfolioAnalyticsResponse.model_validate(view))
+
+
+@router.post(
+    "/{portfolio_id}/netted-signals",
+    response_model=APIResponse[StrategyPortfolioNettedSignalsResponse],
+    operation_id="strategy_portfolios_netted_signals",
+)
+@inject
+async def generate_strategy_portfolio_netted_signals(
+    portfolio_id: Annotated[str, Path(min_length=1, max_length=128)],
+    body: GenerateNettedSignalsBody,
+    service: Annotated[StrategyPortfolioService, FromComponent()],
+) -> APIResponse[StrategyPortfolioNettedSignalsResponse]:
+    """Generate unified cross-strategy netted signal package & turnover savings."""
+    try:
+        view = await asyncio.to_thread(
+            service.generate_netted_signals,
+            portfolio_id,
+            signal_date=body.signal_date,
+            total_capital_cny=body.total_capital_cny,
+            persist=body.persist,
+        )
+    except AppError as exc:
+        _raise_portfolio_error(exc)
+    return APIResponse(data=StrategyPortfolioNettedSignalsResponse.model_validate(view))

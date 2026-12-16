@@ -10,6 +10,11 @@ from datetime import date as _date
 import numpy as np
 import numpy.typing as npt
 import polars as pl
+from ditto_portfolio.rebalancing.turnover_optimizer import (
+    TurnoverOptimizationInput,
+    estimate_causal_covariance,
+    solve_turnover_penalized_weights,
+)
 
 from ditto_backtest.vectorized.models import (
     TRADING_DAYS_PER_YEAR,
@@ -27,6 +32,8 @@ __all__ = [
     "VectorizedBacktestEngine",
     "apply_weight_constraints",
     "build_panel_from_dataframe",
+    "compute_causal_atr_20",
+    "compute_portfolio_realized_vol_annual",
     "compute_risk_parity_weights_np",
     "select_rebalance_mask",
     "signals_to_target_weights",
@@ -48,6 +55,76 @@ _RISK_ON_MIN_SAMPLES = 5
 _RISK_PARITY_LOOKBACK = 60
 _RISK_PARITY_MIN_OBS = 5
 _RISK_PARITY_ITERS = 30
+_ATR_WINDOW = 20
+_ATR_MIN_SAMPLES = 2
+_VOL_TARGET_WINDOW = 20
+_VOL_TARGET_MIN_OBS = 5
+
+
+def compute_causal_atr_20(panel: VectorizedMarketPanel) -> FloatArray2D:
+    """Compute strictly causal 20-day Average True Range matrix ``[T x N]``."""
+    if panel.atr_20 is not None:
+        return panel.atr_20
+    close = panel.close
+    t_len, n_len = close.shape
+    if t_len == 0 or n_len == 0:
+        return np.zeros((t_len, n_len), dtype=np.float64)
+    prev_close = np.full((t_len, n_len), np.nan, dtype=np.float64)
+    if t_len > 1:
+        prev_close[1:] = close[:-1]
+    if panel.high is not None and panel.low is not None:
+        hl = np.abs(panel.high - panel.low)
+        hc = np.abs(panel.high - prev_close)
+        lc = np.abs(panel.low - prev_close)
+        tr = np.where(
+            np.isfinite(prev_close),
+            np.maximum(hl, np.maximum(hc, lc)),
+            hl,
+        )
+    else:
+        tr = np.abs(close - prev_close)
+    valid = np.isfinite(tr) & (tr >= 0.0)
+    cs_v = np.cumsum(np.where(valid, tr, 0.0), axis=0)
+    cs_c = np.cumsum(valid.astype(np.int64), axis=0)
+    win_sum = cs_v.copy()
+    win_cnt = cs_c.copy()
+    if t_len > _ATR_WINDOW:
+        win_sum[_ATR_WINDOW:] = cs_v[_ATR_WINDOW:] - cs_v[:-_ATR_WINDOW]
+        win_cnt[_ATR_WINDOW:] = cs_c[_ATR_WINDOW:] - cs_c[:-_ATR_WINDOW]
+    return np.where(
+        win_cnt >= _ATR_MIN_SAMPLES,
+        win_sum / np.maximum(win_cnt, 1),
+        np.nan,
+    )
+
+
+def compute_portfolio_realized_vol_annual(
+    panel: VectorizedMarketPanel,
+    row_idx: int,
+    weights: FloatArray1D,
+) -> float:
+    """Compute strictly causal annualized realized vol of ``weights`` at ``row_idx``."""
+    active = np.flatnonzero(np.isfinite(weights) & (weights > _ZERO_TOL))
+    if active.size == 0 or row_idx < 0:
+        return 0.0
+    w_act = weights[active]
+    start = max(0, row_idx - _VOL_TARGET_WINDOW)
+    close_win = panel.close[start : row_idx + 1, active]
+    if close_win.shape[0] >= _VOL_TARGET_MIN_OBS + 1:
+        prev = close_win[:-1]
+        curr = close_win[1:]
+        valid = np.isfinite(prev) & np.isfinite(curr) & (prev > _ZERO_TOL)
+        if int(np.count_nonzero(np.any(valid, axis=1))) >= _VOL_TARGET_MIN_OBS:
+            rets = np.where(valid, (curr - prev) / np.where(valid, prev, 1.0), 0.0)
+            port_rets = rets @ w_act
+            daily_std = float(np.std(port_rets, ddof=1))
+            if math.isfinite(daily_std) and daily_std > _ZERO_TOL:
+                return daily_std * math.sqrt(TRADING_DAYS_PER_YEAR)
+    vols = panel.volatility_20d[row_idx, active]
+    safe_v = np.where(np.isfinite(vols) & (vols > _MIN_VOL_FLOOR), vols, 0.02)
+    return math.sqrt(float(np.sum((w_act * safe_v) ** 2))) * math.sqrt(
+        TRADING_DAYS_PER_YEAR
+    )
 
 
 def _weekly_rebalance_mask(
@@ -320,6 +397,53 @@ class _TargetWeightSpec:
     cash_target: float = 0.0
     max_single_weight: float = 1.0
     min_weight: float = 0.0
+    turnover_penalty_lambda: float | None = None
+    max_industry_weight: float | None = None
+
+
+def _solve_cvxpy_row_weights(
+    *,
+    panel: VectorizedMarketPanel | None,
+    row_idx: int,
+    chosen_idx: npt.NDArray[np.intp] | npt.NDArray[np.int64],
+    chosen_vals: FloatArray1D,
+    prev_full_weights: FloatArray1D,
+    spec: _TargetWeightSpec,
+) -> FloatArray1D:
+    take = chosen_idx.size
+    if take == 0:
+        return np.zeros(0, dtype=np.float64)
+    if panel is not None:
+        start = max(0, row_idx - _RISK_PARITY_LOOKBACK)
+        close_win = panel.close[start : row_idx + 1, chosen_idx]
+        fallback_vol = panel.volatility_20d[row_idx, chosen_idx]
+        cov = estimate_causal_covariance(close_win, fallback_vol)
+        ids = tuple(int(panel.instrument_ids[int(c)]) for c in chosen_idx.tolist())
+        industries = (
+            tuple(panel.industries[int(c)] for c in chosen_idx.tolist())
+            if panel.industries is not None
+            else None
+        )
+    else:
+        cov = np.eye(take, dtype=np.float64) * 0.0004
+        ids = tuple(int(c) + 1 for c in chosen_idx.tolist())
+        industries = None
+    current_w = tuple(float(prev_full_weights[int(c)]) for c in chosen_idx.tolist())
+    solved = solve_turnover_penalized_weights(
+        TurnoverOptimizationInput(
+            instrument_ids=ids,
+            scores=tuple(float(v) for v in chosen_vals.tolist()),
+            covariance=cov,
+            current_weights=current_w,
+            industries=industries,
+            cash_target=spec.cash_target,
+            max_single_weight=spec.max_single_weight,
+            min_weight=spec.min_weight,
+            turnover_penalty_lambda=spec.turnover_penalty_lambda,
+            max_industry_weight=spec.max_industry_weight,
+        )
+    )
+    return np.asarray(solved.weights, dtype=np.float64)
 
 
 def _compute_target_weights_and_counts(
@@ -342,6 +466,7 @@ def _compute_target_weights_and_counts(
     use_buffer = spec.exit_rank is not None and spec.exit_rank > k
     k2 = min(spec.exit_rank, n_len) if use_buffer and spec.exit_rank is not None else k
     prev_held: set[int] = set()
+    prev_weights = np.zeros(n_len, dtype=np.float64)
     row_indices = (
         np.flatnonzero(active_rows) if active_rows is not None else range(t_len)
     )
@@ -351,6 +476,7 @@ def _compute_target_weights_and_counts(
         finite_idx = np.flatnonzero(np.isfinite(row))
         if finite_idx.size == 0:
             prev_held = set()
+            prev_weights = np.zeros(n_len, dtype=np.float64)
             continue
         vals = row[finite_idx]
         if use_buffer:
@@ -370,20 +496,33 @@ def _compute_target_weights_and_counts(
             chosen_idx = finite_idx[part]
             chosen_vals = vals[part]
 
-        raw_w = _raw_row_weights(
-            panel=panel,
-            row_idx=row_idx,
-            chosen_idx=chosen_idx,
-            chosen_vals=chosen_vals,
-            method=method,
-        )
-        final_w, clips, drops = apply_weight_constraints(
-            raw_w,
-            investable=investable,
-            max_single_weight=spec.max_single_weight,
-            min_weight=spec.min_weight,
-        )
+        if method == "cvxpy_turnover_penalized":
+            final_w = _solve_cvxpy_row_weights(
+                panel=panel,
+                row_idx=row_idx,
+                chosen_idx=chosen_idx,
+                chosen_vals=chosen_vals,
+                prev_full_weights=prev_weights,
+                spec=spec,
+            )
+            clips = 0
+            drops = 0
+        else:
+            raw_w = _raw_row_weights(
+                panel=panel,
+                row_idx=row_idx,
+                chosen_idx=chosen_idx,
+                chosen_vals=chosen_vals,
+                method=method,
+            )
+            final_w, clips, drops = apply_weight_constraints(
+                raw_w,
+                investable=investable,
+                max_single_weight=spec.max_single_weight,
+                min_weight=spec.min_weight,
+            )
         weights[row_idx, chosen_idx] = final_w
+        prev_weights = weights[row_idx].copy()
         row_cap_clips[row_idx] = clips
         row_min_drops[row_idx] = drops
     return weights, row_cap_clips, row_min_drops
@@ -409,6 +548,8 @@ def signals_to_target_weights(
             cash_target=config.cash_target,
             max_single_weight=config.max_single_weight,
             min_weight=config.min_weight,
+            turnover_penalty_lambda=config.turnover_penalty_lambda,
+            max_industry_weight=config.max_industry_weight,
         )
         if config is not None
         else _TargetWeightSpec(
@@ -540,9 +681,23 @@ class _RegimeSignals:
     macro_risk_off: BoolArray1D
 
 
+def _resolve_defensive_col(
+    panel: VectorizedMarketPanel,
+    cfg: VectorizedBacktestConfig,
+) -> int | None:
+    if cfg.defensive_asset_instrument_id is None:
+        return None
+    try:
+        return panel.instrument_ids.index(int(cfg.defensive_asset_instrument_id))
+    except ValueError:
+        return None
+
+
 def _compute_causal_breadth(
     panel: VectorizedMarketPanel,
     cfg: VectorizedBacktestConfig,
+    *,
+    exclude_col: int | None = None,
 ) -> FloatArray1D:
     t_len = len(panel.dates)
     if panel.breadth_pct is not None:
@@ -551,6 +706,9 @@ def _compute_causal_breadth(
         return np.full(t_len, np.nan, dtype=np.float64)
     close = panel.close
     finite = np.isfinite(close) & (close > _ZERO_TOL)
+    if exclude_col is not None and 0 <= exclude_col < close.shape[1]:
+        finite = finite.copy()
+        finite[:, exclude_col] = False
     vals = np.where(finite, close, 0.0)
     cs_val = np.cumsum(vals, axis=0)
     cs_cnt = np.cumsum(finite.astype(np.int64), axis=0)
@@ -590,9 +748,11 @@ def _rolling_below_ma(
 def _compute_causal_regime(
     panel: VectorizedMarketPanel,
     cfg: VectorizedBacktestConfig,
+    *,
+    exclude_col: int | None = None,
 ) -> _RegimeSignals:
     t_len = len(panel.dates)
-    breadth = _compute_causal_breadth(panel, cfg)
+    breadth = _compute_causal_breadth(panel, cfg, exclude_col=exclude_col)
     bench_below = np.zeros(t_len, dtype=np.bool_)
     macro_off = np.zeros(t_len, dtype=np.bool_)
     need_idx = (
@@ -601,6 +761,9 @@ def _compute_causal_regime(
     if need_idx and t_len > 0:
         close = panel.close
         finite = np.isfinite(close) & (close > _ZERO_TOL)
+        if exclude_col is not None and 0 <= exclude_col < close.shape[1]:
+            finite = finite.copy()
+            finite[:, exclude_col] = False
         cnt = np.sum(finite, axis=1)
         idx_close = np.where(
             cnt > 0,
@@ -645,9 +808,9 @@ class _SimState:
     peak_close: FloatArray1D
     cash: float
     comm_rate: float
-    stamp_rate: float
-    transfer_rate: float
-    t_plus_1: bool
+    stamp_rate_vec: FloatArray1D
+    transfer_rate_vec: FloatArray1D
+    t_plus_1_vec: BoolArray1D
     total_notional: float = 0.0
     total_fees: float = 0.0
     total_slippage: float = 0.0
@@ -661,6 +824,7 @@ class _SimState:
     benchmark_ma_off_days: int = 0
     macro_defensive_days: int = 0
     trailing_stop_exits: int = 0
+    vol_target_de_risk_days: int = 0
 
 
 def _cap_by_adv(
@@ -678,6 +842,44 @@ def _cap_by_adv(
 
 def _is_april_date(date_str: str) -> bool:
     return len(date_str) >= _ISO_MONTH_END and date_str[5:7] == "04"
+
+
+def _defensive_weights(
+    n_len: int,
+    defensive_col: int | None,
+    investable: float,
+) -> FloatArray1D:
+    w = np.zeros(n_len, dtype=np.float64)
+    if (
+        defensive_col is not None
+        and 0 <= defensive_col < n_len
+        and investable > _ZERO_TOL
+    ):
+        w[defensive_col] = investable
+    return w
+
+
+def _init_sim_state(
+    panel: VectorizedMarketPanel,
+    cfg: VectorizedBacktestConfig,
+    n_len: int,
+) -> _SimState:
+    etf_cols = (
+        panel.is_etf_mask.astype(np.bool_, copy=False)
+        if panel.is_etf_mask is not None
+        else np.full(n_len, bool(cfg.is_etf), dtype=np.bool_)
+    )
+    return _SimState(
+        shares=np.zeros(n_len, dtype=np.float64),
+        bought_today=np.zeros(n_len, dtype=np.float64),
+        last_valid_close=np.zeros(n_len, dtype=np.float64),
+        peak_close=np.zeros(n_len, dtype=np.float64),
+        cash=float(cfg.initial_cash),
+        comm_rate=max(0.0, cfg.commission_rate),
+        stamp_rate_vec=np.where(etf_cols, 0.0, max(0.0, cfg.stamp_duty_rate)),
+        transfer_rate_vec=np.where(etf_cols, 0.0, max(0.0, cfg.transfer_fee_rate)),
+        t_plus_1_vec=np.where(etf_cols, False, bool(cfg.enforce_t_plus_1)),
+    )
 
 
 class VectorizedBacktestEngine:
@@ -723,24 +925,20 @@ class VectorizedBacktestEngine:
             cfg.rebalance_interval_days,
             weekday_offset=cfg.rebalance_weekday_offset,
         )
+        def_col = _resolve_defensive_col(panel, cfg)
+        exclude_def = def_col if (def_col is not None and not cfg.is_etf) else None
         weights_mat, row_cap_clips, row_min_drops = self._resolve_weights(
             panel, signals, target_weights, cfg, active_rows=rebal_mask
         )
-        regime = _compute_causal_regime(panel, cfg)
-        exec_prices = _select_execution_prices(panel, cfg.price_mode)
-        zero_weights = np.zeros(n_len, dtype=np.float64)
-
-        state = _SimState(
-            shares=np.zeros(n_len, dtype=np.float64),
-            bought_today=np.zeros(n_len, dtype=np.float64),
-            last_valid_close=np.zeros(n_len, dtype=np.float64),
-            peak_close=np.zeros(n_len, dtype=np.float64),
-            cash=float(cfg.initial_cash),
-            comm_rate=max(0.0, cfg.commission_rate),
-            stamp_rate=0.0 if cfg.is_etf else max(0.0, cfg.stamp_duty_rate),
-            transfer_rate=0.0 if cfg.is_etf else max(0.0, cfg.transfer_fee_rate),
-            t_plus_1=cfg.enforce_t_plus_1 and not cfg.is_etf,
+        regime = _compute_causal_regime(panel, cfg, exclude_col=exclude_def)
+        atr_mat = (
+            compute_causal_atr_20(panel)
+            if cfg.trailing_stop_mode == "atr_multiple"
+            else None
         )
+        exec_prices = _select_execution_prices(panel, cfg.price_mode)
+        investable = max(0.0, 1.0 - float(cfg.cash_target))
+        state = _init_sim_state(panel, cfg, n_len)
         nav_arr = np.empty(t_len, dtype=np.float64)
 
         for t in range(t_len):
@@ -752,12 +950,23 @@ class VectorizedBacktestEngine:
             )
 
             sig_idx = t - cfg.signal_lag
-            stopped = self._check_trailing_stops(panel, sig_idx, state, cfg)
+            stopped = self._check_trailing_stops(
+                panel,
+                sig_idx,
+                state,
+                cfg,
+                atr_mat=atr_mat,
+                defensive_col=def_col,
+            )
+            non_def_held = state.shares > _ZERO_TOL
+            if def_col is not None:
+                non_def_held = non_def_held.copy()
+                non_def_held[def_col] = False
             april_force_exit = (
                 cfg.april_small_cap_empty
                 and _is_april_date(panel.dates[t])
                 and sig_idx >= 0
-                and bool(np.any(state.shares > _ZERO_TOL))
+                and bool(np.any(non_def_held))
             )
 
             if sig_idx >= 0 and (rebal_mask[sig_idx] or april_force_exit):
@@ -769,15 +978,24 @@ class VectorizedBacktestEngine:
                     cfg=cfg,
                 )
                 if gated:
-                    target_w = zero_weights
+                    target_w = _defensive_weights(n_len, def_col, investable)
                 else:
-                    target_w = weights_mat[sig_idx]
+                    target_w = weights_mat[sig_idx].copy()
                     state.single_weight_cap_clips += int(row_cap_clips[sig_idx])
                     state.min_weight_drops += int(row_min_drops[sig_idx])
                     if stopped is not None and np.any(stopped):
-                        target_w = target_w.copy()
                         target_w[stopped] = 0.0
                         state.trailing_stop_exits += int(np.count_nonzero(stopped))
+                    if cfg.target_vol_annual is not None:
+                        target_w = self._apply_vol_targeting(
+                            panel=panel,
+                            sig_idx=sig_idx,
+                            target_w=target_w,
+                            investable=investable,
+                            defensive_col=def_col,
+                            state=state,
+                            cfg=cfg,
+                        )
                 self._execute_rebalance_day(
                     panel=panel,
                     t=t,
@@ -851,6 +1069,7 @@ class VectorizedBacktestEngine:
             benchmark_ma_off_days=state.benchmark_ma_off_days,
             macro_defensive_days=state.macro_defensive_days,
             trailing_stop_exits=state.trailing_stop_exits,
+            vol_target_de_risk_days=state.vol_target_de_risk_days,
         )
 
     @staticmethod
@@ -884,20 +1103,69 @@ class VectorizedBacktestEngine:
         return False
 
     @staticmethod
+    def _apply_vol_targeting(
+        *,
+        panel: VectorizedMarketPanel,
+        sig_idx: int,
+        target_w: FloatArray1D,
+        investable: float,
+        defensive_col: int | None,
+        state: _SimState,
+        cfg: VectorizedBacktestConfig,
+    ) -> FloatArray1D:
+        if cfg.target_vol_annual is None or cfg.target_vol_annual <= _ZERO_TOL:
+            return target_w
+        realized_vol = compute_portfolio_realized_vol_annual(panel, sig_idx, target_w)
+        if realized_vol <= cfg.target_vol_annual + _ZERO_TOL:
+            return target_w
+        scale = max(0.0, min(1.0, float(cfg.target_vol_annual) / realized_vol))
+        scaled = target_w * scale
+        state.vol_target_de_risk_days += 1
+        if defensive_col is not None and 0 <= defensive_col < scaled.size:
+            freed = max(0.0, investable - float(np.sum(scaled)))
+            scaled[defensive_col] += freed
+        return scaled
+
+    @staticmethod
     def _check_trailing_stops(
         panel: VectorizedMarketPanel,
         sig_idx: int,
         state: _SimState,
         cfg: VectorizedBacktestConfig,
+        *,
+        atr_mat: FloatArray2D | None = None,
+        defensive_col: int | None = None,
     ) -> BoolArray1D | None:
-        if cfg.trailing_stop_pct is None or sig_idx < 0:
+        mode = cfg.trailing_stop_mode
+        if sig_idx < 0 or (mode == "none" and cfg.trailing_stop_pct is None):
             return None
         held = (state.shares > _ZERO_TOL) & (state.peak_close > _ZERO_TOL)
+        if defensive_col is not None and 0 <= defensive_col < held.size:
+            held = held.copy()
+            held[defensive_col] = False
         if not np.any(held):
             return None
         close_sig = panel.close[sig_idx]
         valid_sig = np.isfinite(close_sig) & (close_sig > _ZERO_TOL)
-        threshold = state.peak_close * (1.0 - float(cfg.trailing_stop_pct))
+        if mode == "atr_multiple":
+            if (
+                atr_mat is None
+                or cfg.trailing_stop_value is None
+                or cfg.trailing_stop_value <= 0.0
+            ):
+                return None
+            atr_row = atr_mat[sig_idx]
+            valid_atr = np.isfinite(atr_row) & (atr_row > _ZERO_TOL)
+            threshold = state.peak_close - float(cfg.trailing_stop_value) * atr_row
+            return held & valid_sig & valid_atr & (close_sig <= threshold + _ZERO_TOL)
+        stop_pct = (
+            cfg.trailing_stop_value
+            if mode == "hwm_pct" and cfg.trailing_stop_value is not None
+            else cfg.trailing_stop_pct
+        )
+        if stop_pct is None:
+            return None
+        threshold = state.peak_close * (1.0 - float(stop_pct))
         return held & valid_sig & (close_sig <= threshold + _ZERO_TOL)
 
     def _execute_stop_sells(
@@ -976,6 +1244,8 @@ class VectorizedBacktestEngine:
                 cash_target=cfg.cash_target,
                 max_single_weight=cfg.max_single_weight,
                 min_weight=cfg.min_weight,
+                turnover_penalty_lambda=cfg.turnover_penalty_lambda,
+                max_industry_weight=cfg.max_industry_weight,
             ),
             panel=panel,
             active_rows=active_rows,
@@ -1055,11 +1325,12 @@ class VectorizedBacktestEngine:
         cfg: VectorizedBacktestConfig,
     ) -> None:
         sell_val = np.where(sell_mask, -day.delta_val, 0.0)
-        if state.t_plus_1:
-            sellable = np.maximum(state.shares - state.bought_today, 0.0)
-            sell_val = np.minimum(sell_val, sellable * day.mtm_exec)
-        else:
-            sell_val = np.minimum(sell_val, state.shares * day.mtm_exec)
+        sellable = np.where(
+            state.t_plus_1_vec,
+            np.maximum(state.shares - state.bought_today, 0.0),
+            state.shares,
+        )
+        sell_val = np.minimum(sell_val, sellable * day.mtm_exec)
 
         sell_val, capped = _cap_by_adv(sell_val, day.adv_row, cfg.max_adv_participation)
         state.adv_capped += capped
@@ -1080,11 +1351,11 @@ class VectorizedBacktestEngine:
             sell_shares = np.floor((sell_shares * (1.0 + _ZERO_TOL)) / lot) * lot
         sell_shares = np.minimum(sell_shares, state.shares)
         actual_val = sell_shares * day.exec_p
-        fee_rate = state.comm_rate + state.stamp_rate + state.transfer_rate
+        fee_rate_vec = state.comm_rate + state.stamp_rate_vec + state.transfer_rate_vec
         # Sell execution price cannot fall below zero: cap sell slippage so net
         # sell proceeds (actual_val - fees - slip_cost) are strictly non-negative.
-        capped_sell_slip = np.minimum(sell_slip, max(0.0, 1.0 - fee_rate))
-        fees = float(np.sum(actual_val * fee_rate))
+        capped_sell_slip = np.minimum(sell_slip, np.maximum(0.0, 1.0 - fee_rate_vec))
+        fees = float(np.sum(actual_val * fee_rate_vec))
         slip_cost = float(np.sum(actual_val * capped_sell_slip))
         state.shares -= sell_shares
         state.cash += float(np.sum(actual_val)) - fees - slip_cost
@@ -1111,8 +1382,8 @@ class VectorizedBacktestEngine:
             impact_model=cfg.impact_model,
             impact_y=cfg.impact_y,
         )
-        fee_rate = state.comm_rate + state.transfer_rate
-        required = float(np.sum(buy_val * (1.0 + fee_rate + buy_slip)))
+        fee_rate_vec = state.comm_rate + state.transfer_rate_vec
+        required = float(np.sum(buy_val * (1.0 + fee_rate_vec + buy_slip)))
         if required > state.cash and required > _ZERO_TOL:
             buy_val = buy_val * max(0.0, state.cash / required)
             buy_slip = _slippage_rate_vec(
@@ -1131,7 +1402,7 @@ class VectorizedBacktestEngine:
             lot = float(cfg.lot_size)
             buy_shares = np.floor((buy_shares * (1.0 + _ZERO_TOL)) / lot) * lot
         actual_val = buy_shares * day.exec_p
-        fees = float(np.sum(actual_val * fee_rate))
+        fees = float(np.sum(actual_val * fee_rate_vec))
         slip_cost = float(np.sum(actual_val * buy_slip))
         outflow = float(np.sum(actual_val)) + fees + slip_cost
         if outflow > state.cash + _ZERO_TOL and outflow > _ZERO_TOL:
@@ -1141,7 +1412,7 @@ class VectorizedBacktestEngine:
                 lot = float(cfg.lot_size)
                 buy_shares = np.floor(buy_shares / lot) * lot
             actual_val = buy_shares * day.exec_p
-            fees = float(np.sum(actual_val * fee_rate))
+            fees = float(np.sum(actual_val * fee_rate_vec))
             slip_cost = float(np.sum(actual_val * buy_slip))
             outflow = float(np.sum(actual_val)) + fees + slip_cost
 
@@ -1231,31 +1502,9 @@ def build_panel_from_dataframe(
             out[row_t, row_i] = vals
         return out
 
-    close_col = "adj_close" if "adj_close" in ordered.columns else "close"
-    if close_col == "adj_close":
-        open_col = (
-            "adj_open"
-            if "adj_open" in ordered.columns
-            else (
-                "eq.open"
-                if "eq.open" in ordered.columns
-                else ("etf.open" if "etf.open" in ordered.columns else "open")
-            )
-        )
-        vwap_col = (
-            "adj_vwap"
-            if "adj_vwap" in ordered.columns
-            else (
-                "eq.vwap"
-                if "eq.vwap" in ordered.columns
-                else ("etf.vwap" if "etf.vwap" in ordered.columns else "vwap")
-            )
-        )
-    else:
-        open_col = "open"
-        vwap_col = "vwap"
-    adv_col = "adv_20d" if "adv_20d" in ordered.columns else "eq.adv_20d"
-
+    close_col, open_col, vwap_col, adv_col, high_col, low_col = _resolve_panel_columns(
+        ordered.columns
+    )
     if "volatility_20d" not in ordered.columns and close_col in ordered.columns:
         ordered = (
             ordered.sort(["instrument_id", "trade_date"])
@@ -1275,9 +1524,12 @@ def build_panel_from_dataframe(
     close_mat = _fill_float(close_col)
     open_mat = _fill_float(open_col, fallback=close_mat)
     vwap_mat = _fill_float(vwap_col, fallback=close_mat)
+    high_mat = _fill_float(high_col, fallback=close_mat) if high_col else None
+    low_mat = _fill_float(low_col, fallback=close_mat) if low_col else None
     adv_mat = _fill_float(adv_col)
     vol_mat = _fill_float("volatility_20d")
     vol_mat = np.where(np.isfinite(vol_mat), vol_mat, 0.02)
+    industries_tuple = _extract_latest_industries(ordered, inst_ids)
 
     panel = VectorizedMarketPanel(
         dates=dates,
@@ -1291,6 +1543,58 @@ def build_panel_from_dataframe(
         is_limit_down=_fill_bool("is_limit_down", default=False),
         adv_20d=adv_mat,
         volatility_20d=vol_mat,
+        high=high_mat,
+        low=low_mat,
+        industries=industries_tuple,
     )
     sig_mat = _fill_float(signal_col) if signal_col is not None else None
     return panel, sig_mat
+
+
+def _resolve_panel_columns(
+    columns: list[str],
+) -> tuple[str, str, str, str, str | None, str | None]:
+    col_set = set(columns)
+    close_col = "adj_close" if "adj_close" in col_set else "close"
+    if close_col == "adj_close":
+        open_col = next(
+            (c for c in ("adj_open", "eq.open", "etf.open") if c in col_set), "open"
+        )
+        vwap_col = next(
+            (c for c in ("adj_vwap", "eq.vwap", "etf.vwap") if c in col_set), "vwap"
+        )
+    else:
+        open_col = "open"
+        vwap_col = "vwap"
+    adv_col = "adv_20d" if "adv_20d" in col_set else "eq.adv_20d"
+    high_col = next(
+        (c for c in ("eq.high", "etf.high", "market.high", "high") if c in col_set),
+        None,
+    )
+    low_col = next(
+        (c for c in ("eq.low", "etf.low", "market.low", "low") if c in col_set), None
+    )
+    return close_col, open_col, vwap_col, adv_col, high_col, low_col
+
+
+def _extract_latest_industries(
+    ordered: pl.DataFrame,
+    inst_ids: tuple[int, ...],
+) -> tuple[str, ...] | None:
+    ind_col = (
+        "industry"
+        if "industry" in ordered.columns
+        else ("eq.industry" if "eq.industry" in ordered.columns else None)
+    )
+    if ind_col is None:
+        return None
+    latest_ind = (
+        ordered.select("instrument_id", ind_col)
+        .group_by("instrument_id", maintain_order=True)
+        .tail(1)
+    )
+    ind_map = {
+        int(r["instrument_id"]): str(r[ind_col] or "Unclassified")
+        for r in latest_ind.iter_rows(named=True)
+    }
+    return tuple(ind_map.get(iid, "Unclassified") for iid in inst_ids)
