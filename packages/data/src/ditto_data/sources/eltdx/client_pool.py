@@ -74,6 +74,7 @@ class EldtxClientPool:
         self._consecutive_failures = 0
         self._circuit_opened_at: float | None = None
         self._last_error: str | None = None
+        self._last_latency_ms: float | None = None
 
     def _check_available_or_raise(self) -> None:
         with self._state_lock:
@@ -102,11 +103,13 @@ class EldtxClientPool:
                     },
                 )
 
-    def _record_success(self) -> None:
+    def _record_success(self, latency_ms: float | None = None) -> None:
         with self._state_lock:
             self._consecutive_failures = 0
             self._circuit_opened_at = None
             self._last_error = None
+            if latency_ms is not None:
+                self._last_latency_ms = round(max(0.0, latency_ms), 2)
 
     def _record_failure(self, exc: Exception) -> None:
         with self._state_lock:
@@ -169,10 +172,11 @@ class EldtxClientPool:
             raise err
         client: object | None = None
         broken = False
+        started = self._clock()
         try:
             client = self._acquire_client()
             result = fn(client)
-            self._record_success()
+            self._record_success((self._clock() - started) * 1000.0)
             return result
         except DataValidationError:
             # Payload-level L1 fail-closed errors must not trip transport breaker.
@@ -214,6 +218,7 @@ class EldtxClientPool:
                 "circuit_open": circuit_open,
                 "consecutive_failures": self._consecutive_failures,
                 "cooldown_remaining_seconds": round(remaining, 2),
+                "last_latency_ms": self._last_latency_ms,
                 "last_error": self._last_error,
             }
 

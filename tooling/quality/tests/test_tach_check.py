@@ -268,10 +268,29 @@ def test_probe_rejects_intraday_isolation_violations_including_type_checking(
         "ditto_data.intraday_cache.protocols",
         "ditto_data.sources.eltdx",
         "ditto_data.sources.tencent",
+        "ditto_analysis.intraday",
+        "ditto_application.queries.intraday",
     }
     assert intraday_modules <= set(deps_by_path)
-    # Intraday modules themselves must never depend on Tier-1 lake or Tier-2 state.
-    for mod in intraday_modules:
+    # Pure zero-I/O analysis intraday module may only depend on ditto_kernel or nothing.
+    assert deps_by_path["ditto_analysis.intraday"] <= {"ditto_kernel"}
+    # Application intraday queries must never import concrete upstream drivers.
+    assert not (
+        deps_by_path["ditto_application.queries.intraday"]
+        & {
+            "ditto_data.sources.eltdx",
+            "ditto_data.sources.tencent",
+            "ditto_application.processes",
+            "ditto_backtest",
+        }
+    )
+    # Data intraday modules themselves must never depend on Tier-1 lake or Tier-2 state.
+    for mod in (
+        "ditto_data.intraday_cache",
+        "ditto_data.intraday_cache.protocols",
+        "ditto_data.sources.eltdx",
+        "ditto_data.sources.tencent",
+    ):
         assert not (
             deps_by_path[mod]
             & {
@@ -291,6 +310,7 @@ def test_probe_rejects_intraday_isolation_violations_including_type_checking(
         "ditto_data.state",
         "ditto_data.state.control_store",
         "ditto_application.processes",
+        "ditto_application.queries",
         "ditto_application",
     )
     for mod in forbidden_importers:
@@ -302,8 +322,8 @@ def test_probe_rejects_intraday_isolation_violations_including_type_checking(
     iso_toml = (
         "exact = true\nignore_type_checking_imports = false\n"
         'forbid_circular_dependencies = true\nroot_module = "ignore"\n'
-        'source_roots = ["packages/data/src","packages/features/src",'
-        '"packages/strategy/src","packages/backtest/src",'
+        'source_roots = ["packages/data/src","packages/analysis/src",'
+        '"packages/features/src","packages/strategy/src","packages/backtest/src",'
         '"packages/application/src"]\n'
         '[rules]\nunused_ignore_directives = "error"\n'
         'require_ignore_directive_reasons = "error"\n'
@@ -312,10 +332,14 @@ def test_probe_rejects_intraday_isolation_violations_including_type_checking(
         '[[modules]]\npath = "ditto_data.intraday_cache"\ndepends_on = []\n'
         '[[modules]]\npath = "ditto_data.sources.eltdx"\n'
         'depends_on = ["ditto_data.intraday_cache"]\n'
+        '[[modules]]\npath = "ditto_analysis.intraday"\ndepends_on = []\n'
         '[[modules]]\npath = "ditto_features"\ndepends_on = []\n'
         '[[modules]]\npath = "ditto_strategy"\ndepends_on = []\n'
         '[[modules]]\npath = "ditto_backtest"\ndepends_on = []\n'
         '[[modules]]\npath = "ditto_application.processes"\ndepends_on = []\n'
+        '[[modules]]\npath = "ditto_application.queries"\ndepends_on = []\n'
+        '[[modules]]\npath = "ditto_application.queries.intraday"\n'
+        'depends_on = ["ditto_analysis.intraday","ditto_data.intraday_cache"]\n'
         '[[interfaces]]\nfrom = [".*"]\n'
         'expose = ["^[A-Za-z][A-Za-z0-9_]*(\\\\.[A-Za-z][A-Za-z0-9_]*)*$"]\n'
     )
@@ -326,10 +350,17 @@ def test_probe_rejects_intraday_isolation_violations_including_type_checking(
         "packages/data/src/ditto_data/sources/eltdx/__init__.py": (
             "from ditto_data.intraday_cache import CACHE\nTDX = CACHE\n"
         ),
+        "packages/analysis/src/ditto_analysis/intraday/__init__.py": "MATH = 1\n",
         "packages/features/src/ditto_features/__init__.py": "F = 1\n",
         "packages/strategy/src/ditto_strategy/__init__.py": "S = 1\n",
         "packages/backtest/src/ditto_backtest/__init__.py": "B = 1\n",
         "packages/application/src/ditto_application/processes/__init__.py": "P = 1\n",
+        "packages/application/src/ditto_application/queries/__init__.py": "Q = 1\n",
+        "packages/application/src/ditto_application/queries/intraday/__init__.py": (
+            "from ditto_analysis.intraday import MATH\n"
+            "from ditto_data.intraday_cache import CACHE\n"
+            "IQ = MATH + CACHE\n"
+        ),
     }
     clean_res = run_tach_check(_seed(tmp_path / "iso_clean", clean_iso, iso_toml))
     assert clean_res.exit_code == 0
@@ -344,12 +375,18 @@ def test_probe_rejects_intraday_isolation_violations_including_type_checking(
             "processes",
             "packages/application/src/ditto_application/processes/leak.py",
         ),
+        (
+            "queries",
+            "packages/application/src/ditto_application/queries/leak.py",
+        ),
     )
     tc_prefix = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import "
     for mod_tag, rel_path in probe_dirs:
         for target_tag, target_mod in (
             ("cache", "ditto_data.intraday_cache"),
             ("eltdx", "ditto_data.sources.eltdx"),
+            ("analysis_intraday", "ditto_analysis.intraday"),
+            ("queries_intraday", "ditto_application.queries.intraday"),
         ):
             for mode_tag, src in (
                 ("direct", f"import {target_mod}\n"),

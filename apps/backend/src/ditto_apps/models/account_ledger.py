@@ -121,6 +121,7 @@ class ManualEventBody(BaseModel):
     risk_1r: Decimal | None = Field(default=None, gt=0, strict=False)
     tags: tuple[str, ...] | None = Field(default=None, strict=False)
     signal_id: str | None = Field(default=None, max_length=256)
+    executed_at: str | None = Field(default=None, max_length=16)
 
 
 class CorrectManualEventBody(BaseModel):
@@ -213,6 +214,7 @@ class AccountEventResponse(BaseModel):
     risk_1r: Decimal | None = None
     tags: tuple[str, ...] = ()
     signal_id: str | None = None
+    executed_at: str | None = None
     event_hash: str
 
 

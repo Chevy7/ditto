@@ -18,7 +18,7 @@ from ditto_strategy.di import get_strategy_providers
 
 from .account_review import AccountPeriodReviewCompositionProvider
 from .infra._factory import get_infra_providers
-from .infra.intraday import IntradayProvider
+from .infra.intraday import IntradayCompositionProvider, IntradayProvider
 from .infra.risk_persistence import RiskPersistenceProvider
 from .infra.trading_storage import TradingStorageProvider
 from .manual_attachments import (
@@ -57,6 +57,7 @@ def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, 
         # Analysis→Application 账户期间复盘适配
         AccountPeriodReviewCompositionProvider(),
         *get_app_providers(),  # App 层
+        IntradayCompositionProvider(),  # 日内查询、复权保护与实盘告警评估器
         ManualAccountAttachmentWiringProvider(),  # 绑定磁盘附件安全校验到手工账本命令
         RiskPersistenceProvider(),  # 显式覆盖 V3 fail-closed reader
         RuntimeHandlesProvider(),  # 组合 3 库探针、补跑探针与通知管理器

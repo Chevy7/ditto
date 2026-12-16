@@ -6,6 +6,14 @@ from pathlib import Path
 
 import pytest
 from dishka import make_container
+from ditto_application.processes.alerts import SchedulerAlertEvaluators
+from ditto_application.queries.intraday import (
+    IntradayMarketQueryService,
+    IntradayOpsQueryService,
+    IntradayTcaQueryService,
+    LivePulseQueryService,
+    PreOpenCheckQueryService,
+)
 from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.infra.config import ConfigProvider
@@ -17,6 +25,7 @@ from ditto_data.intraday_cache import (
     IntradayTickCacheStore,
 )
 from ditto_data.intraday_cache.protocols import (
+    AdjFactorReaderPort,
     EphemeralLiveSourcePort,
     IntradayBarSourcePort,
     IntradayFallbackBarSourcePort,
@@ -98,8 +107,27 @@ def test_app_container_exposes_intraday_stores_without_network_io(
     try:
         pool = container.get(EldtxClientPool)
         assert pool.health_snapshot()["connected_clients"] == 0
+        assert isinstance(container.get(AdjFactorReaderPort), AdjFactorReaderPort)
         assert isinstance(container.get(IntradayBarCacheStore), IntradayBarCacheStore)
         assert isinstance(container.get(EphemeralLiveStore), EphemeralLiveStore)
+        assert isinstance(
+            container.get(IntradayMarketQueryService), IntradayMarketQueryService
+        )
+        assert isinstance(
+            container.get(IntradayTcaQueryService), IntradayTcaQueryService
+        )
+        assert isinstance(
+            container.get(PreOpenCheckQueryService), PreOpenCheckQueryService
+        )
+        assert isinstance(container.get(LivePulseQueryService), LivePulseQueryService)
+        assert isinstance(
+            container.get(IntradayOpsQueryService), IntradayOpsQueryService
+        )
+        evaluators = container.get(SchedulerAlertEvaluators)
+        assert evaluators.preopen_auction is not None
+        assert evaluators.intraday_stop_breaches is not None
+        assert evaluators.watchlist_breakouts is not None
+        assert pool.health_snapshot()["connected_clients"] == 0
     finally:
         container.close()
     assert pool.health_snapshot()["closed"] is True

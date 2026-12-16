@@ -124,6 +124,10 @@ path = "ditto_analysis.errors"
 depends_on = ["ditto_kernel.exceptions"]
 
 [[modules]]
+path = "ditto_analysis.intraday"
+depends_on = []
+
+[[modules]]
 path = "ditto_analysis.research.judgments"
 depends_on = []
 
@@ -556,6 +560,10 @@ path = "ditto_backtest"
 depends_on = ["ditto_data.provider", "ditto_data.services.market_status", "ditto_execution", "ditto_kernel", "ditto_kernel.exceptions", "ditto_portfolio", "ditto_risk", "ditto_strategy.alpha", "ditto_strategy.errors"]
 
 [[modules]]
+path = "ditto_application.queries.intraday"
+depends_on = ["ditto_analysis.intraday", "ditto_application", "ditto_data.errors", "ditto_data.intraday_cache", "ditto_data.intraday_cache.protocols", "ditto_data.lake.query_service", "ditto_data.state.control_store", "ditto_kernel", "ditto_portfolio.account_ledger", "ditto_portfolio.account_projection", "ditto_strategy"]
+
+[[modules]]
 path = "ditto_application.queries.research"
 depends_on = ["ditto_analysis", "ditto_application", "ditto_features.errors"]
 
@@ -681,7 +689,7 @@ depends_on = ["ditto_application.processes", "ditto_platform", "ditto_risk.conti
 
 [[modules]]
 path = "ditto_apps.registry.infra.intraday"
-depends_on = ["ditto_data.config.data_source", "ditto_data.config.intraday_cache", "ditto_data.intraday_cache", "ditto_data.intraday_cache.protocols", "ditto_data.sources.eltdx", "ditto_data.sources.tencent"]
+depends_on = ["ditto_application", "ditto_application.processes", "ditto_application.queries.intraday", "ditto_data.config.data_source", "ditto_data.config.intraday_cache", "ditto_data.intraday_cache", "ditto_data.intraday_cache.protocols", "ditto_data.lake.query_service", "ditto_data.sources.eltdx", "ditto_data.sources.tencent", "ditto_data.state.control_store", "ditto_platform.foundation.observability", "ditto_portfolio.account_ledger", "ditto_strategy"]
 
 [[modules]]
 path = "ditto_apps.registry.infra.trading_storage"
@@ -761,7 +769,7 @@ depends_on = ["ditto_application.processes", "ditto_application.processes.resear
 
 [[modules]]
 path = "ditto_apps"
-depends_on = ["ditto_application", "ditto_application.commands", "ditto_application.processes", "ditto_application.processes.execution.replay_process", "ditto_application.processes.quality", "ditto_application.processes.research.create_factor_evaluation_run", "ditto_application.queries", "ditto_apps.config", "ditto_apps.operations", "ditto_apps.registry", "ditto_apps.registry.container", "ditto_apps.registry.contexts.bundle", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.contexts.universe", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.infra.observability", "ditto_apps.registry.infra.protocol_adapters", "ditto_apps.registry.live.q4_accelerated_paper_acceptance_runtime", "ditto_apps.registry.live.q4_live_account_acceptance_runtime", "ditto_apps.registry.runtime_handles", "ditto_kernel", "ditto_kernel.exceptions", "ditto_platform", "ditto_platform.foundation.concurrency", "ditto_platform.foundation.observability", "ditto_platform.foundation.storage"]
+depends_on = ["ditto_application", "ditto_application.commands", "ditto_application.processes", "ditto_application.processes.execution.replay_process", "ditto_application.processes.quality", "ditto_application.processes.research.create_factor_evaluation_run", "ditto_application.queries", "ditto_application.queries.intraday", "ditto_apps.config", "ditto_apps.operations", "ditto_apps.registry", "ditto_apps.registry.container", "ditto_apps.registry.contexts.bundle", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.contexts.universe", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.infra.observability", "ditto_apps.registry.infra.protocol_adapters", "ditto_apps.registry.live.q4_accelerated_paper_acceptance_runtime", "ditto_apps.registry.live.q4_live_account_acceptance_runtime", "ditto_apps.registry.runtime_handles", "ditto_kernel", "ditto_kernel.exceptions", "ditto_platform", "ditto_platform.foundation.concurrency", "ditto_platform.foundation.observability", "ditto_platform.foundation.storage"]
 
 [[interfaces]]
 from = [".*"]
@@ -788,9 +796,9 @@ expose = [".*"]
 visibility = ["ditto_risk", "ditto_risk.continuous_gate", "ditto_risk.observability.metrics"]
 
 [[interfaces]]
-from = ["ditto_analysis", "ditto_analysis.di", "ditto_analysis.errors", "ditto_analysis.research.judgments", "ditto_analysis.research.plans", "ditto_analysis.research.reviews", "ditto_analysis.review_cockpit.alpha_waterfall", "ditto_analysis.review_cockpit.brinson", "ditto_analysis.review_cockpit.calendar_heatmap", "ditto_analysis.review_cockpit.factor_health", "ditto_analysis.review_cockpit.tag_expectancy", "ditto_analysis.review_cockpit.trade_replay", "ditto_analysis.storage.sqlite.research", "ditto_analysis.validation.cscv_pbo", "ditto_analysis.validation.deflated_sharpe", "ditto_analysis.validation.walk_forward"]
+from = ["ditto_analysis", "ditto_analysis.di", "ditto_analysis.errors", "ditto_analysis.intraday", "ditto_analysis.research.judgments", "ditto_analysis.research.plans", "ditto_analysis.research.reviews", "ditto_analysis.review_cockpit.alpha_waterfall", "ditto_analysis.review_cockpit.brinson", "ditto_analysis.review_cockpit.calendar_heatmap", "ditto_analysis.review_cockpit.factor_health", "ditto_analysis.review_cockpit.tag_expectancy", "ditto_analysis.review_cockpit.trade_replay", "ditto_analysis.storage.sqlite.research", "ditto_analysis.validation.cscv_pbo", "ditto_analysis.validation.deflated_sharpe", "ditto_analysis.validation.walk_forward"]
 expose = [".*"]
-visibility = ["ditto_analysis", "ditto_analysis.di", "ditto_analysis.errors", "ditto_analysis.research.judgments", "ditto_analysis.research.plans", "ditto_analysis.research.reviews", "ditto_analysis.review_cockpit.alpha_waterfall", "ditto_analysis.review_cockpit.brinson", "ditto_analysis.review_cockpit.calendar_heatmap", "ditto_analysis.review_cockpit.factor_health", "ditto_analysis.review_cockpit.tag_expectancy", "ditto_analysis.review_cockpit.trade_replay", "ditto_analysis.storage.sqlite.research", "ditto_analysis.validation.cscv_pbo", "ditto_analysis.validation.deflated_sharpe", "ditto_analysis.validation.walk_forward"]
+visibility = ["ditto_analysis", "ditto_analysis.di", "ditto_analysis.errors", "ditto_analysis.intraday", "ditto_analysis.research.judgments", "ditto_analysis.research.plans", "ditto_analysis.research.reviews", "ditto_analysis.review_cockpit.alpha_waterfall", "ditto_analysis.review_cockpit.brinson", "ditto_analysis.review_cockpit.calendar_heatmap", "ditto_analysis.review_cockpit.factor_health", "ditto_analysis.review_cockpit.tag_expectancy", "ditto_analysis.review_cockpit.trade_replay", "ditto_analysis.storage.sqlite.research", "ditto_analysis.validation.cscv_pbo", "ditto_analysis.validation.deflated_sharpe", "ditto_analysis.validation.walk_forward"]
 
 [[interfaces]]
 from = ["ditto_features", "ditto_features.config", "ditto_features.derived_types", "ditto_features.di", "ditto_features.errors", "ditto_features.expression", "ditto_features.materialization", "ditto_features.observability.metrics", "ditto_features.technical_analysis", "ditto_features.technical_analysis.contracts", "ditto_features.technical_analysis.registry", "ditto_features.technical_analysis.service", "ditto_features.validation"]
@@ -818,9 +826,9 @@ expose = [".*"]
 visibility = ["ditto_backtest", "ditto_backtest.observability.metrics"]
 
 [[interfaces]]
-from = ["ditto_application", "ditto_application.builders", "ditto_application.commands", "ditto_application.eod_request", "ditto_application.processes", "ditto_application.processes.execution.replay_process", "ditto_application.processes.quality", "ditto_application.processes.quality.types", "ditto_application.processes.research.create_factor_evaluation_run", "ditto_application.processes.research_dataset", "ditto_application.processes.research_dataset_helpers", "ditto_application.providers", "ditto_application.providers_account_ledger", "ditto_application.providers_builder", "ditto_application.providers_command", "ditto_application.providers_lake_v2", "ditto_application.providers_market", "ditto_application.providers_paper", "ditto_application.providers_portfolio", "ditto_application.providers_process", "ditto_application.providers_strategy", "ditto_application.queries", "ditto_application.queries.research"]
+from = ["ditto_application", "ditto_application.builders", "ditto_application.commands", "ditto_application.eod_request", "ditto_application.processes", "ditto_application.processes.execution.replay_process", "ditto_application.processes.quality", "ditto_application.processes.quality.types", "ditto_application.processes.research.create_factor_evaluation_run", "ditto_application.processes.research_dataset", "ditto_application.processes.research_dataset_helpers", "ditto_application.providers", "ditto_application.providers_account_ledger", "ditto_application.providers_builder", "ditto_application.providers_command", "ditto_application.providers_lake_v2", "ditto_application.providers_market", "ditto_application.providers_paper", "ditto_application.providers_portfolio", "ditto_application.providers_process", "ditto_application.providers_strategy", "ditto_application.queries", "ditto_application.queries.intraday", "ditto_application.queries.research"]
 expose = [".*"]
-visibility = ["ditto_application", "ditto_application.builders", "ditto_application.commands", "ditto_application.eod_request", "ditto_application.processes", "ditto_application.processes.execution.replay_process", "ditto_application.processes.quality", "ditto_application.processes.quality.types", "ditto_application.processes.research.create_factor_evaluation_run", "ditto_application.processes.research_dataset", "ditto_application.processes.research_dataset_helpers", "ditto_application.providers", "ditto_application.providers_account_ledger", "ditto_application.providers_builder", "ditto_application.providers_command", "ditto_application.providers_lake_v2", "ditto_application.providers_market", "ditto_application.providers_paper", "ditto_application.providers_portfolio", "ditto_application.providers_process", "ditto_application.providers_strategy", "ditto_application.queries", "ditto_application.queries.research"]
+visibility = ["ditto_application", "ditto_application.builders", "ditto_application.commands", "ditto_application.eod_request", "ditto_application.processes", "ditto_application.processes.execution.replay_process", "ditto_application.processes.quality", "ditto_application.processes.quality.types", "ditto_application.processes.research.create_factor_evaluation_run", "ditto_application.processes.research_dataset", "ditto_application.processes.research_dataset_helpers", "ditto_application.providers", "ditto_application.providers_account_ledger", "ditto_application.providers_builder", "ditto_application.providers_command", "ditto_application.providers_lake_v2", "ditto_application.providers_market", "ditto_application.providers_paper", "ditto_application.providers_portfolio", "ditto_application.providers_process", "ditto_application.providers_strategy", "ditto_application.queries", "ditto_application.queries.intraday", "ditto_application.queries.research"]
 
 [[interfaces]]
 from = ["ditto_apps", "ditto_apps.config", "ditto_apps.operations", "ditto_apps.registry", "ditto_apps.registry.account_review", "ditto_apps.registry.container", "ditto_apps.registry.contexts.bundle", "ditto_apps.registry.contexts.strategy", "ditto_apps.registry.contexts.universe", "ditto_apps.registry.fresh_runtime", "ditto_apps.registry.infra", "ditto_apps.registry.infra.config", "ditto_apps.registry.infra.init_providers", "ditto_apps.registry.infra.intraday", "ditto_apps.registry.infra.observability", "ditto_apps.registry.infra.protocol_adapters", "ditto_apps.registry.infra.risk_persistence", "ditto_apps.registry.infra.trading_storage", "ditto_apps.registry.live.q4_accelerated_paper_acceptance_runtime", "ditto_apps.registry.live.q4_live_account_acceptance_runtime", "ditto_apps.registry.live.q4_live_account_acceptance_store", "ditto_apps.registry.manual_attachments", "ditto_apps.registry.next_day_plan", "ditto_apps.registry.performance_probes", "ditto_apps.registry.research_judgment", "ditto_apps.registry.review_cockpit", "ditto_apps.registry.runtime_handles", "ditto_apps.registry.validation", "ditto_apps.scripts.data_live_gate"]
