@@ -1,7 +1,10 @@
 # Local Trajectory-Level Agent Eval Suite (`scripts/evals/`)
 
 Lightweight, local-only blind regression suite of 6 real historical Ditto tasks (ADR 0022 / ADR 0023 / `local-191` T4.2).
-**Policy**: Runs locally on demand; never enters blocking CI and requires no cloud eval service.
+
+- **Status (2026-12-16)**: **Frozen / On-Demand Diagnostic Tool**（维护态冻结，不再持续投入扩建，完整治理定性见 [Ditto Agent Harness](../../docs/engineering/agent-harness.md)）。
+- **Policy**: Runs locally on demand only; never enters blocking/scheduled CI, requires no cloud eval service, does not expand the task bank or chase rolling baselines per PR, and does not add new eval-framework features.
+- **When to run / revisit**: Run an on-demand `skills-on` vs `skills-off` A/B check only when switching primary models/Agent CLIs or substantially rewriting `AGENTS.md` / `.agents/skills/`; only consider adding a regression case if the same high-risk domain bug recurs 2–3 times under normal Agent work.
 
 ## Task Coverage
 

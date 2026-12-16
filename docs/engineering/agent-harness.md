@@ -148,7 +148,15 @@ task integrator-lease -- release
 adversarial case registry(`evals/v1/cases.json`)与 grader 已于 2026-09-13 退役:
 其路径→策略维度由 `tests/test_hook.py` 的 `classify_diff` 断言覆盖(含 cross-stack
 fail-closed、契约、PIT、unknown)，全部 11 处 PreToolUse 命令/跨工作树防绕过与误杀回归由独立的 `tests/test_hook_regressions.py` 守护。
-真实 agent 效果以实际任务结果、`scripts/evals/` 轨迹评测与工具日志判断。
+真实 agent 效果以实际任务结果、工具日志与按需触发的轨迹评测判断。
+
+### 轨迹评测与增量回放定性（2026-12-16 冻结为按需工具）
+
+[scripts/evals/](../../scripts/evals/README.md)（6 题零泄题本地轨迹评测）与 `tooling/agent_harness/replay.py`（历史提交增量选测回放）均已完成防作弊与口径收口，自 **2026-12-16 起正式定性为冻结态按需诊断工具（on-demand / maintenance-only）**，不再作为常规工程迭代项持续投入，主线精力全面回归数据补齐、因子研究、策略回测与实盘/Paper 工作流：
+
+- **明确不做**：不接入 PR/定时 CI 门禁，不扩充题库，不随每个 PR 滚动评测基线，不再为评测框架本身追加新特性或榜单系统。
+- **`scripts/evals/` 使用与再评估条件**：仅在**切换主力大模型、对比外部 Agent CLI 或大幅改写 `AGENTS.md` / `.agents/skills/`** 时按需运行一次 `skills-on` vs `skills-off` 盲测对照；仅当某类业务高危 Bug（如新的资金、撮合或 PIT 口径错误）被 Agent 连续复发 2–3 次时，才考虑顺手补 1 道回归题。
+- **`replay.py` 使用与再评估条件**：日常零维护保留；待后续正常业务开发积累 20–30 个非重构提交后按需执行一次 `--limit 30` 核查真实增量命中率，未出现明显漏测或高频回退全量时不调优 `impact_scope.py`。
 
 ## 分支保护
 
