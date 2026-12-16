@@ -51,6 +51,7 @@ class V2CliCredentials:
     tushare_token: str | None = None
     fred_api_key: str | None = None
     http_base_url: str | None = None
+    fuyao_api_key: str | None = None
 
 
 def _adapt_wave_handler(
@@ -73,20 +74,25 @@ def _build_source_settings(
     credentials: V2CliCredentials | None,
 ) -> DataSourceSettings | None:
     if credentials is None or (
-        not credentials.tushare_token and not credentials.fred_api_key
+        not credentials.tushare_token
+        and not credentials.fred_api_key
+        and not credentials.fuyao_api_key
     ):
         return None
     token = credentials.tushare_token or ""
     fred_key = credentials.fred_api_key or ""
+    fuyao_key = credentials.fuyao_api_key or ""
     if credentials.http_base_url:
         return DataSourceSettings(
             http_base_url=credentials.http_base_url,
             tushare_token=token,
             fred_api_key=fred_key,
+            fuyao_api_key=fuyao_key,
         )
     return DataSourceSettings(
         tushare_token=token,
         fred_api_key=fred_key,
+        fuyao_api_key=fuyao_key,
     )
 
 
@@ -172,6 +178,8 @@ def build_v2_cli_services(
         control_store=bundle.control_store,
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
+        lake_reader=bundle.partition_reader,
+        fallback_guard=bundle.fallback_guard,
     )
     explicit_trading = trading_sqlite_path is not None
     scheduler = DataLakeWaveScheduler(

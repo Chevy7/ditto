@@ -75,7 +75,16 @@ from ditto_application.queries.today_summary import TodaySummaryQueryService
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
 from ditto_application.validation_contracts import ValidationToolsPort
 
-__all__ = ["AppLakeV2Provider", "ReviewCockpitRuntimeDeps"]
+__all__ = ["AppLakeV2Provider", "ReviewCockpitRuntimeDeps", "WaveSchedulerSources"]
+
+
+@dataclass(frozen=True, slots=True)
+class WaveSchedulerSources:
+    """Upstream source and emergency-fallback bundle for Data Lake v2 waves."""
+
+    cn_bond_provider: CnBondYieldProvider
+    source_settings: DataSourceSettings
+    fallback_guard: FuyaoEmergencyFallbackGuard
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,21 +172,36 @@ class AppLakeV2Provider(Provider):
         )
 
     @provide
+    def wave_scheduler_sources(
+        self,
+        cn_bond_provider: CnBondYieldProvider,
+        source_settings: DataSourceSettings,
+        fallback_guard: FuyaoEmergencyFallbackGuard,
+    ) -> WaveSchedulerSources:
+        """Bundle upstream providers and emergency fallback guard for wave handlers."""
+        return WaveSchedulerSources(
+            cn_bond_provider=cn_bond_provider,
+            source_settings=source_settings,
+            fallback_guard=fallback_guard,
+        )
+
+    @provide
     def data_lake_wave_scheduler(
         self,
         store: StateControlStore,
         writer: LakePartitionWriter,
         lake_reader: LakePartitionReader,
         backup: WorkstationBackupService,
-        cn_bond_provider: CnBondYieldProvider,
-        source_settings: DataSourceSettings,
+        wave_sources: WaveSchedulerSources,
         eod_signal_automation: Wave2EodSignalAutomation,
     ) -> DataLakeWaveScheduler:
         """Provide decoupled 4-wave Data Layer v2 scheduler with Wave 2 signal hook."""
         raw_handlers = build_lake_v2_wave_handlers(
             control_store=store,
-            cn_bond_provider=cn_bond_provider,
-            source_settings=source_settings,
+            cn_bond_provider=wave_sources.cn_bond_provider,
+            source_settings=wave_sources.source_settings,
+            lake_reader=lake_reader,
+            fallback_guard=wave_sources.fallback_guard,
         )
 
         def _on_eod_signal_ready(target_date: date) -> None:

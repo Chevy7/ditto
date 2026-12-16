@@ -583,13 +583,15 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     lake_market = app_provider.lake_market_reader(lake_query, store)
     assert isinstance(lake_market, LakeMarketReader)
     doc = app_provider.data_lake_doctor(reader, store, backup)
+    wave_sources = app_provider.wave_scheduler_sources(
+        bond, DataSourceSettings(), fallback
+    )
     sched = app_provider.data_lake_wave_scheduler(
         store,
         writer,
         reader,
         backup,
-        bond,
-        DataSourceSettings(),
+        wave_sources,
         cast(Wave2EodSignalAutomation, object()),
     )
     _ = app_provider.system_v2_operator_actions(sched, doc, backup, fallback)
@@ -831,7 +833,7 @@ def test_wave_scheduler_passes_prior_day_frame_to_dq_gate_for_cross_day_adj_scan
 def test_system_data_health_degrades_when_trading_calendar_unseeded(
     tmp_path: Path,
 ) -> None:
-    """Empty trading_calendar must surface as degraded instead of silently healthy."""
+    """Empty lake and unseeded calendar must never report overall_status='healthy'."""
     store = StateControlStore(tmp_path / "state")
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
     health_svc = SystemDataHealthQueryService(
@@ -839,10 +841,362 @@ def test_system_data_health_degrades_when_trading_calendar_unseeded(
     )
 
     unseeded = health_svc.get_data_health()
+    assert unseeded.service_alive is True
+    assert unseeded.lake_initialized is False
     assert unseeded.overall_status == "degraded"
+    assert unseeded.latest_available_date is None
+    assert unseeded.recommended_action == "bootstrap_lake"
     assert "trading_calendar_unseeded" in unseeded.affected_uses
+    assert {u.use_key for u in unseeded.use_readiness} == {
+        "market_watch",
+        "selection",
+        "factor_research",
+        "next_day_signals",
+        "review",
+    }
+    assert all(u.status == "not_initialized" for u in unseeded.use_readiness)
 
+    # Calendar seeded alone with 26 pending tables MUST still stay degraded!
     store.upsert_trading_calendar("SSE", [(date(2026, 12, 16), True)])
-    seeded = health_svc.get_data_health()
-    assert seeded.overall_status == "healthy"
-    assert "trading_calendar_unseeded" not in seeded.affected_uses
+    cal_only = health_svc.get_data_health()
+    assert cal_only.service_alive is True
+    assert cal_only.lake_initialized is False
+    assert cal_only.overall_status == "degraded"
+    assert "trading_calendar_unseeded" not in cal_only.affected_uses
+    assert all(u.status == "not_initialized" for u in cal_only.use_readiness)
+
+
+@pytest.mark.integration
+def test_system_data_health_use_readiness_transitions_partial_ready_and_blocked(
+    tmp_path: Path,
+) -> None:
+    """Use-level readiness tracks partial lake, full core readiness, and core blocks."""
+    from ditto_data.state.control_store import IngestionRunInput, LakeCommitRecord
+
+    store = StateControlStore(tmp_path / "state")
+    day = date(2026, 6, 5)
+    store.upsert_trading_calendar("SSE", [(day, True)])
+    fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
+    health_svc = SystemDataHealthQueryService(
+        control_store=store, fallback_guard=fallback_guard
+    )
+
+    def _seed_ready(dataset_key: str) -> None:
+        spec = LAKE_DATASET_SPECS[dataset_key]
+        store.commit_lake_write(
+            LakeCommitRecord(
+                dataset_key=dataset_key,
+                partition_key=str(day.year) if spec.partitioned_by_year else "all",
+                wave=spec.wave,
+                latest_business_date=day,
+                row_count=100,
+                checksum_sha256="abc123",
+                source="tushare",
+                status="ready",
+            )
+        )
+
+    # 1. Partial lake: seed market_watch required tables only
+    for ds in ("equity_daily", "etf_daily", "index_daily", "macro_cn_macro"):
+        _seed_ready(ds)
+    partial = health_svc.get_data_health()
+    by_use = {u.use_key: u for u in partial.use_readiness}
+    assert partial.service_alive is True
+    assert partial.lake_initialized is False
+    assert partial.overall_status == "degraded"
+    assert partial.latest_available_date == day
+    assert by_use["market_watch"].status == "ready"
+    assert by_use["market_watch"].latest_available_date == day
+    assert by_use["market_watch"].recovery_action is None
+    assert by_use["factor_research"].status == "not_initialized"
+    assert "equity_financial_ttm" in by_use["factor_research"].missing_datasets
+    assert by_use["factor_research"].recovery_action is not None
+
+    # 2. Full core datasets ready + auxiliary optional_skip -> overall healthy
+    for ds in (
+        "equity_daily_basic",
+        "equity_financial_raw",
+        "equity_financial_ttm",
+        "index_valuation",
+    ):
+        _seed_ready(ds)
+    store.record_ingestion_run(
+        IngestionRunInput(
+            wave="wave2",
+            dataset_key="equity_cyq_perf",
+            target_date=day,
+            status="skipped",
+            source="tushare",
+            error_message="tushare_permission_denied: 403",
+            update_watermark_status="optional_skip",
+            optional_skip=True,
+        )
+    )
+    ready = health_svc.get_data_health()
+    assert ready.service_alive is True
+    assert ready.lake_initialized is True
+    assert ready.overall_status == "healthy"
+    assert ready.affected_uses == ()
+    assert ready.recommended_action is None
+    assert ready.latest_available_date == day
+    assert all(u.status == "ready" for u in ready.use_readiness)
+
+    # 3. Fallback active -> overall degraded with restore_primary_source recommendation
+    fallback_guard.set_enabled(True, reason="maintenance")
+    fb_view = health_svc.get_data_health()
+    assert fb_view.overall_status == "degraded"
+    assert fb_view.recommended_action == "restore_primary_source"
+    assert all(u.status == "degraded" for u in fb_view.use_readiness)
+    fallback_guard.set_enabled(False, reason="recovered")
+
+    # 4. Core dataset failure -> critical & dependent uses blocked with refetch action
+    store.record_ingestion_run(
+        IngestionRunInput(
+            wave="wave1",
+            dataset_key="equity_daily",
+            target_date=day,
+            status="empty_suspect",
+            source="tushare",
+            error_message="EMPTY_SUSPECT: 0 rows",
+            update_watermark_status="empty_suspect",
+        )
+    )
+    blocked = health_svc.get_data_health()
+    assert blocked.service_alive is True
+    assert blocked.overall_status == "critical"
+    assert blocked.recommended_action == "refetch:equity_daily"
+    blocked_by_use = {u.use_key: u for u in blocked.use_readiness}
+    assert blocked_by_use["market_watch"].status == "blocked"
+    assert blocked_by_use["market_watch"].recovery_action == "refetch:equity_daily"
+
+
+@pytest.mark.integration
+def test_wave_scheduler_empty_suspect_retries_and_baseline_drop_guard(
+    tmp_path: Path,
+) -> None:
+    """High-cardinality open-day 0-row or >30% drops retry 3x and fail closed."""
+    store = StateControlStore(tmp_path / "state")
+    d1 = date(2026, 6, 4)  # open
+    d2 = date(2026, 6, 5)  # open
+    d_closed = date(2026, 6, 6)  # closed Saturday
+    store.upsert_trading_calendar("SSE", [(d1, True), (d2, True), (d_closed, False)])
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "data" / "lake", control_store=store
+    )
+
+    def _n_rows(day: date, n: int) -> pl.DataFrame:
+        return pl.DataFrame(
+            {
+                "instrument_id": list(range(1, n + 1)),
+                "trade_date": [day] * n,
+                "ts_code": [f"{i:06d}.SZ" for i in range(1, n + 1)],
+                "board": ["MAIN"] * n,
+                "open": [10.0] * n,
+                "high": [10.5] * n,
+                "low": [9.8] * n,
+                "close": [10.2] * n,
+                "pre_close": [10.0] * n,
+                "volume": [1000.0] * n,
+                "amount": [10200.0] * n,
+                "adj_factor": [1.0] * n,
+                "up_limit": [11.0] * n,
+                "down_limit": [9.0] * n,
+                "limit_rule": ["main_10pct"] * n,
+                "is_suspended": [False] * n,
+                "is_st": [False] * n,
+                "is_limit_up": [False] * n,
+                "is_limit_down": [False] * n,
+                "is_one_word_limit": [False] * n,
+                "adj_status": ["OK"] * n,
+                "source": ["tushare"] * n,
+            }
+        )
+
+    calls: list[date] = []
+    mode = "empty"
+
+    def _handler(day: date) -> WaveTaskPayload:
+        calls.append(day)
+        if mode == "empty":
+            return WaveTaskPayload(
+                frame=_n_rows(day, 0),
+                partition_key=str(day.year),
+            )
+        if mode == "full":
+            return WaveTaskPayload(
+                frame=_n_rows(day, 10),
+                partition_key=str(day.year),
+            )
+        # mode == "drop": 5 rows vs single-day baseline 10 (50% drop > 30%)
+        return WaveTaskPayload(
+            frame=_n_rows(day, 5),
+            partition_key=str(day.year),
+        )
+
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        task_handlers={"equity_daily": _handler},
+    ).with_empty_suspect_policy(max_attempts=3, backoff_seconds=0.0)
+
+    # 1. Open trading day with 0 rows -> retries 3x, fails closed, no watermark date
+    out_empty = scheduler.run_single_dataset("equity_daily", target_date=d1)
+    assert out_empty.status == "empty_suspect"
+    assert len(calls) == 3
+    wm = store.get_watermark("equity_daily")
+    assert wm is not None
+    assert wm.status == "empty_suspect"
+    assert wm.latest_business_date is None
+    assert any(
+        a.rule_code == "EMPTY_SUSPECT" and a.severity == "L1_REJECT_WRITE"
+        for a in store.list_dq_anomalies(dataset_key="equity_daily")
+    )
+
+    # 2. Closed day with 0 rows -> passes without EMPTY_SUSPECT retry
+    calls.clear()
+    out_closed = scheduler.run_single_dataset("equity_daily", target_date=d_closed)
+    assert out_closed.status == "success"
+    assert len(calls) == 1
+
+    # 3. Healthy Day 1 (10 rows) -> advances watermark to d1; Day 2 with 5 rows ->
+    # 50% drop vs single-day baseline 10 triggers 3 retries & preserves d1 watermark!
+    mode = "full"
+    calls.clear()
+    out_d1 = scheduler.run_single_dataset("equity_daily", target_date=d1)
+    assert out_d1.status == "success"
+    assert len(calls) == 1
+
+    mode = "drop"
+    calls.clear()
+    out_drop = scheduler.run_single_dataset("equity_daily", target_date=d2)
+    assert out_drop.status == "empty_suspect"
+    assert len(calls) == 3
+    wm_after = store.get_watermark("equity_daily")
+    assert wm_after is not None
+    assert wm_after.status == "empty_suspect"
+    assert wm_after.latest_business_date == d1
+
+
+@pytest.mark.integration
+def test_wave_scheduler_optional_skip_logs_l3_and_unblocks_wave2_signal(
+    tmp_path: Path,
+) -> None:
+    """Permission-skipped auxiliary table logs L3 and unblocks Wave 2 signals."""
+    store = StateControlStore(tmp_path / "state")
+    day = date(2026, 6, 5)
+    store.upsert_trading_calendar("SSE", [(day, True)])
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "data" / "lake", control_store=store
+    )
+    eod_signals: list[date] = []
+
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        task_handlers={
+            "equity_cyq_perf": lambda d: WaveTaskPayload(
+                frame=pl.DataFrame(),
+                partition_key=str(d.year),
+                degraded_reason="tushare_permission_denied: 403 积分不足",
+                optional_skip=True,
+            ),
+            "equity_moneyflow": lambda d: WaveTaskPayload(
+                frame=pl.DataFrame(
+                    {
+                        "instrument_id": [1],
+                        "trade_date": [d],
+                        "ts_code": ["000001.SZ"],
+                        "source_caliber": ["tushare_standard"],
+                        "net_amount": [1e6],
+                        "buy_elg_amount": [5e5],
+                        "sell_elg_amount": [2e5],
+                        "buy_lg_amount": [4e5],
+                        "sell_lg_amount": [2e5],
+                        "buy_md_amount": [3e5],
+                        "sell_md_amount": [2e5],
+                        "buy_sm_amount": [2e5],
+                        "sell_sm_amount": [1e5],
+                        "net_amount_rate": [None],
+                    }
+                ),
+                partition_key=str(d.year),
+            ),
+        },
+        on_eod_signal_ready=eod_signals.append,
+    ).with_empty_suspect_policy(backoff_seconds=0.0)
+
+    report = scheduler.run_wave(
+        "wave2",
+        target_date=day,
+        only_datasets=("equity_cyq_perf", "equity_moneyflow"),
+    )
+    assert report.failed_datasets == ()
+    assert report.skipped_datasets == ("equity_cyq_perf",)
+    assert report.triggered_downstream_signal is True
+    assert eod_signals == [day]
+
+    wm = store.get_watermark("equity_cyq_perf")
+    assert wm is not None
+    assert wm.status == "optional_skip"
+    assert wm.optional_skip is True
+    assert wm.degraded_reason is not None
+    assert "403" in wm.degraded_reason
+
+    anomalies = store.list_dq_anomalies(dataset_key="equity_cyq_perf")
+    assert any(
+        a.severity == "L3_DEGRADE_WITH_BADGE"
+        and a.rule_code == "OPTIONAL_SKIP_DEGRADED"
+        for a in anomalies
+    )
+
+
+@pytest.mark.integration
+def test_wave_scheduler_splits_cross_year_frame_into_separate_yearly_partitions(
+    tmp_path: Path,
+) -> None:
+    """Year-partitioned Dec->Jan lookback writes 2025.parquet and 2026.parquet."""
+    store = StateControlStore(tmp_path / "state")
+    day = date(2026, 1, 5)
+    store.upsert_trading_calendar("SSE", [(day, True)])
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+
+    cross_year = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "ts_code": ["000001.SZ", "000001.SZ"],
+            "end_date": [date(2025, 9, 30), date(2025, 12, 31)],
+            "f_ann_date": [date(2025, 12, 28), date(2026, 1, 4)],
+            "ann_date": [date(2025, 12, 28), date(2026, 1, 4)],
+            "statement_type": ["income", "income"],
+            "report_type": [1, 1],
+            "update_flag": [0, 0],
+            "total_revenue": [1000.0, 1500.0],
+            "operate_profit": [300.0, 450.0],
+            "n_income": [200.0, 300.0],
+            "basic_eps": [0.5, 0.8],
+            "total_assets": [None, None],
+            "total_liab": [None, None],
+            "total_hldr_eqy_exc_min_int": [None, None],
+            "n_cashflow_act": [None, None],
+        }
+    )
+
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={
+            "equity_financial_raw": lambda d: WaveTaskPayload(
+                frame=cross_year, partition_key=str(d.year)
+            )
+        },
+    )
+    out = scheduler.run_single_dataset("equity_financial_raw", target_date=day)
+    assert out.status == "success"
+    assert reader.list_partitions("equity_financial_raw") == ("2025", "2026")
+    p2025 = reader.read_partition("equity_financial_raw", "2025")
+    p2026 = reader.read_partition("equity_financial_raw", "2026")
+    assert p2025["f_ann_date"].to_list() == [date(2025, 12, 28)]
+    assert p2026["f_ann_date"].to_list() == [date(2026, 1, 4)]

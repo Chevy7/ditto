@@ -2,6 +2,7 @@ import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 
 export type SystemDataHealth = components["schemas"]["SystemDataHealthResponse"];
+export type UseReadinessEntry = components["schemas"]["UseReadinessEntryResponse"];
 export type QueryClockBoundary = components["schemas"]["QueryClockBoundaryResponse"];
 export type WaveHealthSummary = components["schemas"]["WaveHealthSummaryResponse"];
 export type DatasetHealthEntry = components["schemas"]["DatasetHealthEntryResponse"];

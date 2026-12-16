@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Final
 
 import polars as pl
 
@@ -18,7 +19,20 @@ from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.etf_rules import classify_etf_rules
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.services._lake_v2_extended_fetchers import (
+    fetch_cn_macro_series_range,
+    fetch_equity_cyq_perf_dates,
+    fetch_equity_daily_fuyao,
+    fetch_equity_financial_raw_window,
+    fetch_equity_financial_ttm_incremental,
+    fetch_etf_dividend_range,
+    fetch_index_daily_fuyao,
+    fetch_index_weights_range,
+    fetch_macro_fx_commodity_range,
+    fetch_smart_top_list_inst_dates,
+)
 from ditto_data.services._lake_v2_fetchers import (
     CORE_CN_INDICES,
     fetch_equity_daily_basic_dates,
@@ -44,14 +58,18 @@ from ditto_data.services._lake_v2_fetchers import (
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
 from ditto_data.sources.fred.indicators import FRED_INDICATORS
+from ditto_data.sources.fuyao.client import FuyaoClient
+from ditto_data.sources.fuyao.source import FuyaoSource
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import (
     ProxyProbeReport,
     TushareProxyProbe,
+    is_permission_denied_error,
 )
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 
 __all__ = [
+    "AUXILIARY_PERMISSION_DATASETS",
     "LakeV2BootstrapFetchers",
     "LakeV2RuntimeBundle",
     "WaveFetchBatch",
@@ -60,6 +78,34 @@ __all__ = [
     "build_lake_v2_wave_handlers",
     "run_readonly_proxy_probe",
 ]
+
+AUXILIARY_PERMISSION_DATASETS: Final[frozenset[str]] = frozenset(
+    {
+        "equity_moneyflow",
+        "equity_cyq_perf",
+        "equity_earnings_events",
+        "smart_limit_list",
+        "smart_top_list_inst",
+        "smart_industry_flow",
+        "smart_pledge_margin",
+        "smart_share_float",
+        "smart_repurchase",
+        "smart_holder_number",
+        "smart_holder_trade",
+        "etf_dividend",
+        "index_weights",
+        "index_futures_basis",
+        "macro_fx_commodity",
+        "ref_dividend",
+        "ref_industry_member",
+    }
+)
+
+_FINANCIAL_WAVE_LOOKBACK_DAYS: Final[int] = 14
+_EVENT_WAVE_LOOKBACK_DAYS: Final[int] = 7
+_INDEX_WEIGHTS_LOOKBACK_DAYS: Final[int] = 35
+_CN_MACRO_WAVE_LOOKBACK_DAYS: Final[int] = 95
+_FRED_WAVE_LOOKBACK_DAYS: Final[int] = 35
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,22 +167,124 @@ def build_lake_v2_runtime(
     )
 
 
+def _fetch_fuyao_equity_batch(
+    *,
+    control_store: StateControlStore,
+    ts_settings: DataSourceSettings,
+    fallback_guard: FuyaoEmergencyFallbackGuard,
+    target_date: date,
+) -> WaveFetchBatch:
+    fb_state = fallback_guard.get_state()
+    reason = f"fuyao_emergency_fallback: {fb_state.reason or 'operator_enabled'}"
+    with FuyaoClient(
+        base_url=ts_settings.fuyao_base_url,
+        api_key=ts_settings.fuyao_api_key,
+        timeout=ts_settings.http_timeout,
+    ) as fuyao_client:
+        fuyao_source = FuyaoSource(client=fuyao_client)
+        frame = fetch_equity_daily_fuyao(
+            fuyao_source=fuyao_source,
+            control_store=control_store,
+            target_date=target_date,
+        )
+    return WaveFetchBatch(
+        frame=fallback_guard.tag_fallback_frame(frame),
+        partition_key=str(target_date.year),
+        source="fuyao_fallback",
+        degraded_reason=reason,
+    )
+
+
+def _fetch_fuyao_index_batch(
+    *,
+    ts_settings: DataSourceSettings,
+    fallback_guard: FuyaoEmergencyFallbackGuard,
+    target_date: date,
+) -> WaveFetchBatch:
+    fb_state = fallback_guard.get_state()
+    reason = f"fuyao_emergency_fallback: {fb_state.reason or 'operator_enabled'}"
+    with FuyaoClient(
+        base_url=ts_settings.fuyao_base_url,
+        api_key=ts_settings.fuyao_api_key,
+        timeout=ts_settings.http_timeout,
+    ) as fuyao_client:
+        fuyao_source = FuyaoSource(client=fuyao_client)
+        frame = fetch_index_daily_fuyao(
+            fuyao_source=fuyao_source,
+            target_date=target_date,
+        )
+    return WaveFetchBatch(
+        frame=frame,
+        partition_key=str(target_date.year),
+        source="fuyao_fallback",
+        degraded_reason=reason,
+    )
+
+
 def _build_tushare_wave_handlers(
     *,
     control_store: StateControlStore,
     ts_settings: DataSourceSettings,
+    lake_reader: LakePartitionReader | None = None,
+    fallback_guard: FuyaoEmergencyFallbackGuard | None = None,
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
     def _run_batch(
+        dataset_key: str,
         fn: Callable[[TushareClient], pl.DataFrame],
         *,
         partition_key: str,
         source: str = "tushare",
     ) -> WaveFetchBatch:
-        with TushareClient(
-            settings=ts_settings, token=ts_settings.tushare_token
-        ) as client:
-            frame = fn(client)
+        try:
+            with TushareClient(
+                settings=ts_settings, token=ts_settings.tushare_token
+            ) as client:
+                frame = fn(client)
+        except Exception as exc:
+            if (
+                dataset_key in AUXILIARY_PERMISSION_DATASETS
+                and is_permission_denied_error(exc)
+            ):
+                return WaveFetchBatch(
+                    frame=empty_lake_frame(dataset_key),
+                    partition_key=partition_key,
+                    source=source,
+                    degraded_reason=f"tushare_permission_denied: {exc}",
+                    optional_skip=True,
+                )
+            raise
         return WaveFetchBatch(frame=frame, partition_key=partition_key, source=source)
+
+    def _equity_daily_batch(target_date: date) -> WaveFetchBatch:
+        if fallback_guard is not None and fallback_guard.is_enabled():
+            return _fetch_fuyao_equity_batch(
+                control_store=control_store,
+                ts_settings=ts_settings,
+                fallback_guard=fallback_guard,
+                target_date=target_date,
+            )
+        return _run_batch(
+            "equity_daily",
+            lambda c: fetch_equity_daily_dates(
+                client=c, control_store=control_store, trade_dates=(target_date,)
+            ),
+            partition_key=str(target_date.year),
+        )
+
+    def _index_daily_batch(target_date: date) -> WaveFetchBatch:
+        if fallback_guard is not None and fallback_guard.is_enabled():
+            return _fetch_fuyao_index_batch(
+                ts_settings=ts_settings,
+                fallback_guard=fallback_guard,
+                target_date=target_date,
+            )
+        return _run_batch(
+            "index_daily",
+            lambda c: fetch_index_daily_range(
+                client=c, start_date=target_date, end_date=target_date
+            ),
+            partition_key=str(target_date.year),
+        )
 
     def _basis_batch(target_date: date) -> WaveFetchBatch:
         def _fetch(client: TushareClient) -> pl.DataFrame:
@@ -151,82 +299,149 @@ def _build_tushare_wave_handlers(
                 spot_index_daily=spot,
             )
 
-        return _run_batch(_fetch, partition_key="all")
+        return _run_batch("index_futures_basis", _fetch, partition_key="all")
 
     return {
-        "equity_daily": lambda d: _run_batch(
-            lambda c: fetch_equity_daily_dates(
-                client=c, control_store=control_store, trade_dates=(d,)
-            ),
-            partition_key=str(d.year),
-        ),
+        "equity_daily": _equity_daily_batch,
         "equity_daily_basic": lambda d: _run_batch(
+            "equity_daily_basic",
             lambda c: fetch_equity_daily_basic_dates(
                 client=c, control_store=control_store, trade_dates=(d,)
             ),
             partition_key=str(d.year),
         ),
         "equity_moneyflow": lambda d: _run_batch(
+            "equity_moneyflow",
             lambda c: fetch_equity_moneyflow_dates(
                 client=c, control_store=control_store, trade_dates=(d,)
             ),
             partition_key=str(d.year),
         ),
+        "equity_cyq_perf": lambda d: _run_batch(
+            "equity_cyq_perf",
+            lambda c: fetch_equity_cyq_perf_dates(
+                client=c, control_store=control_store, trade_dates=(d,)
+            ),
+            partition_key=str(d.year),
+        ),
+        "equity_financial_raw": lambda d: _run_batch(
+            "equity_financial_raw",
+            lambda c: fetch_equity_financial_raw_window(
+                client=c,
+                control_store=control_store,
+                start_date=d - timedelta(days=_FINANCIAL_WAVE_LOOKBACK_DAYS),
+                end_date=d,
+            ),
+            partition_key=str(d.year),
+        ),
+        "equity_financial_ttm": lambda d: _run_batch(
+            "equity_financial_ttm",
+            lambda c: fetch_equity_financial_ttm_incremental(
+                client=c,
+                control_store=control_store,
+                target_date=d,
+                lake_reader=lake_reader,
+                lookback_days=_FINANCIAL_WAVE_LOOKBACK_DAYS,
+            ),
+            partition_key="all",
+        ),
         "equity_earnings_events": lambda d: _run_batch(
+            "equity_earnings_events",
             lambda c: fetch_equity_earnings_events_range(
                 client=c,
                 control_store=control_store,
-                start_date=d - timedelta(days=7),
+                start_date=d - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
                 end_date=d,
             ),
             partition_key="all",
         ),
         "etf_daily": lambda d: _run_batch(
+            "etf_daily",
             lambda c: fetch_etf_daily_dates(
                 client=c, control_store=control_store, trade_dates=(d,)
             ),
             partition_key=str(d.year),
         ),
-        "index_daily": lambda d: _run_batch(
-            lambda c: fetch_index_daily_range(client=c, start_date=d, end_date=d),
+        "etf_dividend": lambda d: _run_batch(
+            "etf_dividend",
+            lambda c: fetch_etf_dividend_range(
+                client=c,
+                control_store=control_store,
+                start_date=d,
+                end_date=d,
+            ),
+            partition_key="all",
+        ),
+        "index_daily": _index_daily_batch,
+        "index_weights": lambda d: _run_batch(
+            "index_weights",
+            lambda c: fetch_index_weights_range(
+                client=c,
+                control_store=control_store,
+                start_date=d - timedelta(days=_INDEX_WEIGHTS_LOOKBACK_DAYS),
+                end_date=d,
+            ),
             partition_key=str(d.year),
         ),
         "index_valuation": lambda d: _run_batch(
+            "index_valuation",
             lambda c: fetch_index_valuation_range(client=c, start_date=d, end_date=d),
             partition_key="all",
         ),
         "index_futures_basis": _basis_batch,
+        "macro_fx_commodity": lambda d: _run_batch(
+            "macro_fx_commodity",
+            lambda c: fetch_macro_fx_commodity_range(
+                client=c,
+                start_date=d - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
+                end_date=d,
+            ),
+            partition_key="all",
+            source="tushare_fxcm",
+        ),
         "smart_limit_list": lambda d: _run_batch(
+            "smart_limit_list",
             lambda c: fetch_smart_limit_list_dates(
                 client=c, control_store=control_store, trade_dates=(d,)
             ),
             partition_key=str(d.year),
         ),
+        "smart_top_list_inst": lambda d: _run_batch(
+            "smart_top_list_inst",
+            lambda c: fetch_smart_top_list_inst_dates(
+                client=c, control_store=control_store, trade_dates=(d,)
+            ),
+            partition_key=str(d.year),
+        ),
         "smart_pledge_margin": lambda d: _run_batch(
+            "smart_pledge_margin",
             lambda c: fetch_smart_pledge_margin_dates(
                 client=c, control_store=control_store, trade_dates=(d,)
             ),
             partition_key=str(d.year),
         ),
         "smart_share_float": lambda d: _run_batch(
+            "smart_share_float",
             lambda c: fetch_smart_share_float_range(
                 client=c,
                 control_store=control_store,
-                start_date=d - timedelta(days=7),
+                start_date=d - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
                 end_date=d,
             ),
             partition_key="all",
         ),
         "smart_repurchase": lambda d: _run_batch(
+            "smart_repurchase",
             lambda c: fetch_smart_repurchase_range(
                 client=c,
                 control_store=control_store,
-                start_date=d - timedelta(days=7),
+                start_date=d - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
                 end_date=d,
             ),
             partition_key="all",
         ),
         "smart_industry_flow": lambda d: _run_batch(
+            "smart_industry_flow",
             lambda c: fetch_smart_industry_flow_day(
                 settings=ts_settings, client=c, target_date=d
             ),
@@ -234,6 +449,7 @@ def _build_tushare_wave_handlers(
             source="tushare_ths",
         ),
         "smart_holder_number": lambda d: _run_batch(
+            "smart_holder_number",
             lambda c: fetch_smart_holder_window(
                 settings=ts_settings,
                 client=c,
@@ -244,6 +460,7 @@ def _build_tushare_wave_handlers(
             partition_key="all",
         ),
         "smart_holder_trade": lambda d: _run_batch(
+            "smart_holder_trade",
             lambda c: fetch_smart_holder_window(
                 settings=ts_settings,
                 client=c,
@@ -254,16 +471,31 @@ def _build_tushare_wave_handlers(
             partition_key="all",
         ),
         "ref_dividend": lambda d: _run_batch(
+            "ref_dividend",
             lambda c: fetch_ref_dividend_range(
                 client=c, control_store=control_store, target_date=d
             ),
             partition_key="all",
         ),
         "ref_industry_member": lambda _d: _run_batch(
+            "ref_industry_member",
             lambda c: fetch_ref_industry_member(client=c, control_store=control_store),
             partition_key="all",
         ),
     }
+
+
+def _combine_cn_macro_frames(
+    bond_frame: pl.DataFrame,
+    cn_series_frame: pl.DataFrame,
+) -> pl.DataFrame:
+    if cn_series_frame.is_empty():
+        return bond_frame
+    if bond_frame.is_empty():
+        return cn_series_frame
+    return pl.concat([bond_frame, cn_series_frame], how="diagonal_relaxed").unique(
+        subset=["indicator_code", "obs_date"], keep="last"
+    )
 
 
 def build_lake_v2_wave_handlers(
@@ -271,49 +503,90 @@ def build_lake_v2_wave_handlers(
     control_store: StateControlStore,
     cn_bond_provider: CnBondYieldProvider,
     source_settings: DataSourceSettings | None = None,
+    lake_reader: LakePartitionReader | None = None,
+    fallback_guard: FuyaoEmergencyFallbackGuard | None = None,
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
     """Build Data Layer v2 dataset fetch handlers from configured upstream sources."""
 
-    def _fetch_cn_bond_day(target_date: date) -> WaveFetchBatch:
+    def _fetch_cn_macro_day(target_date: date) -> WaveFetchBatch:
         result = cn_bond_provider.fetch(start_date=target_date, end_date=target_date)
+        frame = result.frame
+        if source_settings is not None and source_settings.tushare_token:
+            with TushareClient(
+                settings=source_settings, token=source_settings.tushare_token
+            ) as client:
+                lookback_start = target_date - timedelta(
+                    days=_CN_MACRO_WAVE_LOOKBACK_DAYS
+                )
+                cn_series = fetch_cn_macro_series_range(
+                    client=client,
+                    start_date=lookback_start,
+                    end_date=target_date,
+                )
+            frame = _combine_cn_macro_frames(frame, cn_series)
         return WaveFetchBatch(
-            frame=result.frame,
+            frame=frame,
             partition_key="all",
             source=result.provider_used,
             degraded_reason=result.degraded_reason,
         )
 
     handlers: dict[str, Callable[[date], WaveFetchBatch]] = {
-        "macro_cn_macro": _fetch_cn_bond_day,
+        "macro_cn_macro": _fetch_cn_macro_day,
     }
 
-    if source_settings is not None and source_settings.fred_api_key:
-        fred_key = source_settings.fred_api_key
+    if source_settings is not None:
+        if source_settings.fred_api_key:
+            fred_key = source_settings.fred_api_key
 
-        def _fetch_us_fred(target_date: date) -> WaveFetchBatch:
-            window_start = (target_date - timedelta(days=35)).isoformat()
-            adapter = MacroFredAdapter(api_key=fred_key)
-            with adapter:
-                frame = adapter.fetch_alfred_vintages(
-                    list(FRED_INDICATORS),
-                    start_date=window_start,
-                    end_date=target_date.isoformat(),
+            def _fetch_us_fred(target_date: date) -> WaveFetchBatch:
+                window_start = (
+                    target_date - timedelta(days=_FRED_WAVE_LOOKBACK_DAYS)
+                ).isoformat()
+                adapter = MacroFredAdapter(api_key=fred_key)
+                with adapter:
+                    frame = adapter.fetch_alfred_vintages(
+                        list(FRED_INDICATORS),
+                        start_date=window_start,
+                        end_date=target_date.isoformat(),
+                    )
+                return WaveFetchBatch(
+                    frame=frame,
+                    partition_key="all",
+                    source="fred_alfred",
                 )
-            return WaveFetchBatch(
-                frame=frame,
+
+            handlers["macro_us_fred"] = _fetch_us_fred
+        elif source_settings.tushare_token:
+            handlers["macro_us_fred"] = lambda _d: WaveFetchBatch(
+                frame=empty_lake_frame("macro_us_fred"),
                 partition_key="all",
                 source="fred_alfred",
+                degraded_reason="fred_api_key_unconfigured",
+                optional_skip=True,
             )
 
-        handlers["macro_us_fred"] = _fetch_us_fred
-
-    if source_settings is not None and source_settings.tushare_token:
-        handlers.update(
-            _build_tushare_wave_handlers(
+        if source_settings.tushare_token:
+            handlers.update(
+                _build_tushare_wave_handlers(
+                    control_store=control_store,
+                    ts_settings=source_settings,
+                    lake_reader=lake_reader,
+                    fallback_guard=fallback_guard,
+                )
+            )
+        elif source_settings.fuyao_api_key and fallback_guard is not None:
+            handlers["equity_daily"] = lambda d: _fetch_fuyao_equity_batch(
                 control_store=control_store,
                 ts_settings=source_settings,
+                fallback_guard=fallback_guard,
+                target_date=d,
             )
-        )
+            handlers["index_daily"] = lambda d: _fetch_fuyao_index_batch(
+                ts_settings=source_settings,
+                fallback_guard=fallback_guard,
+                target_date=d,
+            )
 
     return handlers
 
@@ -665,8 +938,13 @@ def _build_bootstrap_dispatch(
         return raw_y
 
     return {
-        "macro_cn_macro": lambda _y: (
-            cn_bond_provider.fetch(start_date=full_start, end_date=full_end).frame
+        "macro_cn_macro": lambda _y: _combine_cn_macro_frames(
+            cn_bond_provider.fetch(start_date=full_start, end_date=full_end).frame,
+            _ts(
+                lambda c: fetch_cn_macro_series_range(
+                    client=c, start_date=full_start, end_date=full_end
+                )
+            ),
         ),
         "macro_us_fred": lambda _y: _fetch_fred_bootstrap_range(
             source_settings, full_start, full_end

@@ -111,6 +111,14 @@ _CN_SERIES_META: tuple[dict[str, object], ...] = (
         "source": "tushare",
     },
     {
+        "code": "LPR_5Y",
+        "name": "5年期LPR",
+        "category": "rates",
+        "frequency": "monthly",
+        "need_pit": False,
+        "source": "tushare",
+    },
+    {
         "code": "SHIBOR_ON",
         "name": "隔夜SHIBOR",
         "category": "rates",

@@ -17,6 +17,10 @@ from typing import Final
 import polars as pl
 
 from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.guards import (
+    DEFAULT_PROVIDER_PAGE_CAPS,
+    fetch_with_bisection_guard,
+)
 from ditto_data.lake.financial_ttm import (
     build_financial_ttm,
     deduplicate_financial_disclosures,
@@ -33,6 +37,7 @@ from ditto_data.sources.tushare.adapters.smart_money_v2 import (
     SmartMoneyV2TushareAdapter,
 )
 from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 
 __all__ = [
@@ -147,12 +152,51 @@ def _safe_query(
     client: TushareClient,
     api_name: str,
     fields: str,
+    *,
+    propagate_permission: bool = False,
     **params: str,
 ) -> pl.DataFrame:
     try:
         return client.query(api_name=api_name, fields=fields, **params)
-    except Exception:
+    except Exception as exc:
+        if propagate_permission and is_permission_denied_error(exc):
+            raise
         return pl.DataFrame()
+
+
+def _query_range_with_bisection(
+    client: TushareClient,
+    api_name: str,
+    fields: str,
+    *,
+    start_date: date,
+    end_date: date,
+    extra_params: dict[str, str] | None = None,
+    propagate_permission: bool = False,
+) -> pl.DataFrame:
+    """Fetch a date-range Tushare endpoint guarded against silent page truncation."""
+    cap = DEFAULT_PROVIDER_PAGE_CAPS.get(
+        api_name, DEFAULT_PROVIDER_PAGE_CAPS["default"]
+    )
+    extra = extra_params or {}
+
+    def _fetch_window(win_start: date, win_end: date) -> pl.DataFrame:
+        return _safe_query(
+            client,
+            api_name,
+            fields,
+            propagate_permission=propagate_permission,
+            start_date=win_start.strftime("%Y%m%d"),
+            end_date=win_end.strftime("%Y%m%d"),
+            **extra,
+        )
+
+    return fetch_with_bisection_guard(
+        _fetch_window,
+        start_date=start_date,
+        end_date=end_date,
+        page_cap=cap,
+    )
 
 
 def _collect_daily_parts(
@@ -162,11 +206,16 @@ def _collect_daily_parts(
     trade_dates: Sequence[date],
     *,
     date_param: str = "trade_date",
+    propagate_permission: bool = False,
 ) -> pl.DataFrame:
     parts: list[pl.DataFrame] = []
     for td in trade_dates:
         raw = _safe_query(
-            client, api_name, fields, **{date_param: td.strftime("%Y%m%d")}
+            client,
+            api_name,
+            fields,
+            propagate_permission=propagate_permission,
+            **{date_param: td.strftime("%Y%m%d")},
         )
         if not raw.is_empty():
             parts.append(raw)
@@ -258,6 +307,90 @@ def _attach_pit_names(
     )
 
 
+def _fetch_suspended_keys(
+    client: TushareClient,
+    trade_dates: Sequence[date],
+) -> pl.DataFrame:
+    """Query Tushare ``suspend_d`` for ``suspend_type='S'`` halts on ``trade_dates``."""
+    empty = pl.DataFrame(
+        schema={
+            "ts_code": pl.String,
+            "trade_date": pl.Date,
+            "_is_suspend_announced": pl.Boolean,
+        }
+    )
+    parts: list[pl.DataFrame] = []
+    for td in trade_dates:
+        raw = _safe_query(
+            client,
+            "suspend_d",
+            "ts_code,trade_date,suspend_type,suspend_timing",
+            trade_date=td.strftime("%Y%m%d"),
+            suspend_type="S",
+        )
+        if not raw.is_empty():
+            parts.append(raw)
+    if not parts:
+        return empty
+    combined = pl.concat(parts, how="diagonal_relaxed")
+    if "ts_code" not in combined.columns or "trade_date" not in combined.columns:
+        return empty
+    if "suspend_type" in combined.columns:
+        combined = combined.filter(
+            pl.col("suspend_type").cast(pl.String).str.strip_chars().str.to_uppercase()
+            == "S"
+        )
+    if combined.is_empty():
+        return empty
+    return (
+        combined.select(
+            pl.col("ts_code").cast(pl.String).alias("ts_code"),
+            _date_expr("trade_date").alias("trade_date"),
+        )
+        .drop_nulls(subset=["ts_code", "trade_date"])
+        .unique(subset=["ts_code", "trade_date"])
+        .with_columns(pl.lit(True, dtype=pl.Boolean).alias("_is_suspend_announced"))
+    )
+
+
+def _merge_suspended_equity_rows(
+    bars_all: pl.DataFrame,
+    suspended_keys: pl.DataFrame,
+    inst_df: pl.DataFrame,
+) -> pl.DataFrame:
+    """Combine ``daily`` bars with intraday & full-day ``suspend_d`` halt records."""
+    if suspended_keys.is_empty():
+        return bars_all.with_columns(
+            pl.lit(False, dtype=pl.Boolean).alias("_is_suspend_announced")
+        )
+    missing_full_day = (
+        suspended_keys.select("ts_code", "trade_date")
+        .join(inst_df.select("ts_code"), on="ts_code", how="inner")
+        .join(
+            bars_all.select("ts_code", "trade_date"),
+            on=["ts_code", "trade_date"],
+            how="anti",
+        )
+    )
+    merged_bars = bars_all
+    if not missing_full_day.is_empty():
+        full_day_rows = missing_full_day.with_columns(
+            pl.lit(None, dtype=pl.Float64).alias("open"),
+            pl.lit(None, dtype=pl.Float64).alias("high"),
+            pl.lit(None, dtype=pl.Float64).alias("low"),
+            pl.lit(None, dtype=pl.Float64).alias("close"),
+            pl.lit(None, dtype=pl.Float64).alias("pre_close"),
+            pl.lit(0.0, dtype=pl.Float64).alias("vol"),
+            pl.lit(0.0, dtype=pl.Float64).alias("amount"),
+        )
+        merged_bars = pl.concat([bars_all, full_day_rows], how="diagonal_relaxed")
+    return merged_bars.join(
+        suspended_keys,
+        on=["ts_code", "trade_date"],
+        how="left",
+    ).with_columns(pl.col("_is_suspend_announced").fill_null(False))
+
+
 def fetch_equity_daily_dates(
     *,
     client: TushareClient,
@@ -266,7 +399,7 @@ def fetch_equity_daily_dates(
     dividend_ex_dates: pl.DataFrame | None = None,
     namechange: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
-    """Fetch A-share daily OHLCV + adj_factor + stk_limit and run L2 adj quarantine."""
+    """Fetch A-share daily OHLCV + suspend_d + adj_factor + stk_limit with L2 gate."""
     if not trade_dates:
         return empty_lake_frame("equity_daily")
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
@@ -292,6 +425,8 @@ def fetch_equity_daily_dates(
         .drop_nulls(subset=["ts_code", "trade_date"])
         .unique(subset=["ts_code", "trade_date"], keep="last")
     )
+    suspended_keys = _fetch_suspended_keys(client, trade_dates)
+    bars_all = _merge_suspended_equity_rows(bars_all, suspended_keys, inst_df)
     adj_raw = _collect_daily_parts(
         client, "adj_factor", "ts_code,trade_date,adj_factor", trade_dates
     )
@@ -387,6 +522,11 @@ def _normalize_equity_daily(joined: pl.DataFrame) -> pl.DataFrame:
         & low_col.is_not_null()
         & ((high_col - low_col).abs() < _LIMIT_EPSILON)
     )
+    susp_announced = (
+        pl.col("_is_suspend_announced").fill_null(False)
+        if "_is_suspend_announced" in joined.columns
+        else pl.lit(False)
+    )
     return joined.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
@@ -414,7 +554,7 @@ def _normalize_equity_daily(joined: pl.DataFrame) -> pl.DataFrame:
         .then(pl.lit("star_chinext_20pct"))
         .otherwise(pl.lit("main_10pct"))
         .alias("limit_rule"),
-        (vol_shares.fill_null(0.0) <= 0.0).alias("is_suspended"),
+        ((vol_shares.fill_null(0.0) <= 0.0) | susp_announced).alias("is_suspended"),
         is_st_expr.alias("is_st"),
         is_lim_up.alias("is_limit_up"),
         is_lim_down.alias("is_limit_down"),
@@ -495,7 +635,13 @@ def fetch_equity_moneyflow_dates(
         "sell_md_amount,buy_lg_amount,sell_lg_amount,buy_elg_amount,"
         "sell_elg_amount,net_mf_amount"
     )
-    raw = _collect_daily_parts(client, "moneyflow", fields, trade_dates)
+    raw = _collect_daily_parts(
+        client,
+        "moneyflow",
+        fields,
+        trade_dates,
+        propagate_permission=True,
+    )
     if raw.is_empty():
         return empty_lake_frame("equity_moneyflow")
     merged = (
@@ -735,18 +881,16 @@ def fetch_index_daily_range(
     end_date: date,
     index_codes: Sequence[str] = CORE_CN_INDICES,
 ) -> pl.DataFrame:
-    """Fetch CN core benchmark index daily OHLCV."""
+    """Fetch CN core benchmark index daily OHLCV with bisection guard."""
     parts: list[pl.DataFrame] = []
-    c_start = start_date.strftime("%Y%m%d")
-    c_end = end_date.strftime("%Y%m%d")
     for code in index_codes:
-        raw = _safe_query(
+        raw = _query_range_with_bisection(
             client,
             "index_daily",
             "ts_code,trade_date,open,high,low,close,pre_close,vol,amount,pct_chg",
-            ts_code=code,
-            start_date=c_start,
-            end_date=c_end,
+            start_date=start_date,
+            end_date=end_date,
+            extra_params={"ts_code": code},
         )
         if not raw.is_empty():
             parts.append(raw)
@@ -781,16 +925,14 @@ def fetch_index_valuation_range(
 ) -> pl.DataFrame:
     """Fetch index_dailybasic valuation (PE, PE_TTM, PB, total_mv, float_mv)."""
     parts: list[pl.DataFrame] = []
-    c_start = start_date.strftime("%Y%m%d")
-    c_end = end_date.strftime("%Y%m%d")
     for code in index_codes:
-        raw = _safe_query(
+        raw = _query_range_with_bisection(
             client,
             "index_dailybasic",
             "ts_code,trade_date,total_mv,float_mv,pe,pe_ttm,pb,turnover_rate",
-            ts_code=code,
-            start_date=c_start,
-            end_date=c_end,
+            start_date=start_date,
+            end_date=end_date,
+            extra_params={"ts_code": code},
         )
         if not raw.is_empty():
             parts.append(raw)
@@ -1078,16 +1220,15 @@ def fetch_equity_earnings_events_range(
     )
     if inst_df.is_empty():
         return empty_lake_frame("equity_earnings_events")
-    c_start = start_date.strftime("%Y%m%d")
-    c_end = end_date.strftime("%Y%m%d")
     parts: list[pl.DataFrame] = []
-    fc = _safe_query(
+    fc = _query_range_with_bisection(
         client,
         "forecast_vip",
         "ts_code,ann_date,end_date,p_change_min,p_change_max,"
         + "net_profit_min,net_profit_max,summary",
-        start_date=c_start,
-        end_date=c_end,
+        start_date=start_date,
+        end_date=end_date,
+        propagate_permission=True,
     )
     if not fc.is_empty():
         parts.append(
@@ -1105,12 +1246,13 @@ def fetch_equity_earnings_events_range(
                 _opt_str(fc, "summary").alias("summary"),
             )
         )
-    ex = _safe_query(
+    ex = _query_range_with_bisection(
         client,
         "express_vip",
         "ts_code,ann_date,end_date,revenue,n_income,perf_summary",
-        start_date=c_start,
-        end_date=c_end,
+        start_date=start_date,
+        end_date=end_date,
+        propagate_permission=True,
     )
     if not ex.is_empty():
         parts.append(
@@ -1159,6 +1301,7 @@ def fetch_smart_limit_list_dates(
         "ts_code,trade_date,limit,close,pct_chg,amount,limit_amount,"
         + "open_times,limit_times",
         trade_dates,
+        propagate_permission=True,
     )
     if raw.is_empty():
         return empty_lake_frame("smart_limit_list")
@@ -1201,7 +1344,11 @@ def fetch_smart_pledge_margin_dates(
     if inst_df.is_empty() or not trade_dates:
         return empty_lake_frame("smart_pledge_margin")
     raw = _collect_daily_parts(
-        client, "margin_detail", "ts_code,trade_date,rzye,rqye,rzmre,rqmcl", trade_dates
+        client,
+        "margin_detail",
+        "ts_code,trade_date,rzye,rqye,rzmre,rqmcl",
+        trade_dates,
+        propagate_permission=True,
     )
     if raw.is_empty():
         return empty_lake_frame("smart_pledge_margin")
@@ -1242,12 +1389,13 @@ def fetch_smart_share_float_range(
     )
     if inst_df.is_empty():
         return empty_lake_frame("smart_share_float")
-    raw = _safe_query(
+    raw = _query_range_with_bisection(
         client,
         "share_float",
         "ts_code,ann_date,float_date,float_share,float_ratio,holder_name,share_type",
-        start_date=start_date.strftime("%Y%m%d"),
-        end_date=end_date.strftime("%Y%m%d"),
+        start_date=start_date,
+        end_date=end_date,
+        propagate_permission=True,
     )
     if raw.is_empty():
         return empty_lake_frame("smart_share_float")
@@ -1289,12 +1437,13 @@ def fetch_smart_repurchase_range(
     )
     if inst_df.is_empty():
         return empty_lake_frame("smart_repurchase")
-    raw = _safe_query(
+    raw = _query_range_with_bisection(
         client,
         "repurchase",
         "ts_code,ann_date,end_date,exp_date,proc,vol,amount",
-        start_date=start_date.strftime("%Y%m%d"),
-        end_date=end_date.strftime("%Y%m%d"),
+        start_date=start_date,
+        end_date=end_date,
+        propagate_permission=True,
     )
     if raw.is_empty():
         return empty_lake_frame("smart_repurchase")
@@ -1338,6 +1487,7 @@ def fetch_ref_dividend_range(
         client,
         "dividend",
         "ts_code,ann_date,ex_date,record_date,pay_date,cash_div_tax,stk_div,div_proc",
+        propagate_permission=True,
         ann_date=target_date.strftime("%Y%m%d"),
     )
     if raw.is_empty():
@@ -1383,6 +1533,7 @@ def fetch_ref_industry_member(
         client,
         "index_member_all",
         "l1_code,l1_name,ts_code,in_date,out_date",
+        propagate_permission=True,
         is_new="Y",
     )
     if raw.is_empty():
@@ -1431,12 +1582,26 @@ def fetch_smart_holder_window(
     """Fetch holder number or holder trade disclosures over a short lookback window."""
     dataset_key = "smart_holder_number" if kind == "number" else "smart_holder_trade"
     adapter = SmartMoneyV2TushareAdapter(settings=settings, _client=client)
-    c_start = (target_date - timedelta(days=lookback_days)).strftime("%Y%m%d")
-    c_end = target_date.strftime("%Y%m%d")
-    raw = (
-        adapter.fetch_holder_number(start_date=c_start, end_date=c_end)
-        if kind == "number"
-        else adapter.fetch_holder_trade(start_date=c_start, end_date=c_end)
+    win_start = target_date - timedelta(days=lookback_days)
+    api_name = "stk_holdernumber" if kind == "number" else "stk_holdertrade"
+    cap = DEFAULT_PROVIDER_PAGE_CAPS.get(
+        api_name, DEFAULT_PROVIDER_PAGE_CAPS["default"]
+    )
+
+    def _fetch_slice(s: date, e: date) -> pl.DataFrame:
+        c_start = s.strftime("%Y%m%d")
+        c_end = e.strftime("%Y%m%d")
+        return (
+            adapter.fetch_holder_number(start_date=c_start, end_date=c_end)
+            if kind == "number"
+            else adapter.fetch_holder_trade(start_date=c_start, end_date=c_end)
+        )
+
+    raw = fetch_with_bisection_guard(
+        _fetch_slice,
+        start_date=win_start,
+        end_date=target_date,
+        page_cap=cap,
     )
     if raw.is_empty() or "ts_code" not in raw.columns:
         return empty_lake_frame(dataset_key)

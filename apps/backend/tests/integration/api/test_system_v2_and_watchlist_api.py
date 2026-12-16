@@ -452,6 +452,19 @@ def _assert_system_v2_routes(client: TestClient) -> None:
     health_body = r_health.json()["data"]
     assert len(health_body["datasets"]) == 26
     assert health_body["sqlite_within_budget"] is True
+    assert health_body["service_alive"] is True
+    assert health_body["lake_initialized"] is False
+    assert health_body["overall_status"] == "degraded"
+    assert health_body["latest_available_date"] == "2026-06-10"
+    assert health_body["recommended_action"] is not None
+    assert len(health_body["use_readiness"]) == 5
+    assert {u["use_key"] for u in health_body["use_readiness"]} == {
+        "market_watch",
+        "selection",
+        "factor_research",
+        "next_day_signals",
+        "review",
+    }
 
     r_bak = client.post("/api/v1/system/actions/backup-sqlite")
     assert r_bak.status_code == 200

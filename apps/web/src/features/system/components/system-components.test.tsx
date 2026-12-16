@@ -33,6 +33,10 @@ describe("SystemPage v2", () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
 
 		expect(await screen.findByTestId("system-affected-banner")).toHaveTextContent("ETF 盘后净值与情绪待 Wave 2/3 同步");
+		expect(screen.getByTestId("system-affected-banner")).toHaveTextContent("service:alive");
+		expect(screen.getByTestId("system-use-readiness")).toHaveTextContent("看盘");
+		expect(screen.getByTestId("system-use-readiness")).toHaveTextContent("因子研究");
+		expect(screen.getByTestId("system-use-next_day_signals")).toHaveTextContent("degraded");
 		expect(screen.getByTestId("system-waves-timeline")).toHaveTextContent("Wave 1 · 盘后行情");
 		expect(screen.getByTestId("system-wave-wave4")).toHaveTextContent("08:45");
 		expect(screen.getByTestId("system-scheduler-card")).toHaveTextContent("Asia/Shanghai");
@@ -128,6 +132,49 @@ describe("SystemPage v2", () => {
 		await waitFor(() => {
 			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("定点重拉回执 · equity_daily");
 		});
+	});
+
+	it("renders uninitialized lake state distinctly from service liveness with recovery action", async () => {
+		server.use(
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({
+					data: {
+						overall_status: "degraded",
+						service_alive: true,
+						lake_initialized: false,
+						latest_available_date: null,
+						recommended_action: "bootstrap_lake",
+						use_readiness: [
+							{
+								use_key: "market_watch",
+								label: "看盘",
+								status: "not_initialized",
+								latest_available_date: null,
+								required_datasets: ["equity_daily"],
+								missing_datasets: ["equity_daily"],
+								degraded_datasets: [],
+								recovery_action: "bootstrap_lake",
+							},
+						],
+						affected_uses: ["market_watch", "trading_calendar_unseeded"],
+						current_clock: { as_of_date: "2026-10-16", phase: "POST_CLOSE" },
+						waves: [],
+						datasets: [],
+						anomalies: [],
+						drift_logs: [],
+						sqlite_size_bytes: 1_048_576,
+						sqlite_budget_bytes: 52_428_800,
+						sqlite_within_budget: true,
+						upstream_sources: [],
+					},
+				}),
+			),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+		expect(await screen.findByTestId("system-affected-banner")).toHaveTextContent("数据湖尚未完成初始化");
+		expect(screen.getByTestId("system-affected-banner")).toHaveTextContent("service:alive");
+		expect(screen.getByTestId("system-recommended-action")).toHaveTextContent("bootstrap_lake");
+		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent("not_initialized");
 	});
 
 	it("renders fail-closed error state when data-health API fails and keeps fallback disabled", async () => {

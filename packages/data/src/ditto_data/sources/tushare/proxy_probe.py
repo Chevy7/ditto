@@ -35,22 +35,26 @@ __all__ = [
     "ProxyProbeReport",
     "ProxyProbeStatus",
     "TushareProxyProbe",
+    "is_permission_denied_error",
 ]
 
 type ProxyProbeStatus = Literal["available", "empty", "forbidden", "error"]
 
 CFFEX_INDEX_FUTURES_PREFIXES: tuple[str, ...] = ("IF", "IC", "IM", "IH")
 _CFFEX_CONTRACT_PATTERN = re.compile(r"^(IF|IC|IM|IH)(\d{4})?\.CFX$")
-_FORBIDDEN_MARKERS = (
+_PERMISSION_DENIED_MARKERS = (
     "403",
     "forbidden",
     "权限",
     "没有接口访问权限",
-    "token",
     "unauthorized",
     "permission",
     "积分",
+    "source_permission_denied",
+    "source_unsupported",
+    "40203",
 )
+_FORBIDDEN_MARKERS = (*_PERMISSION_DENIED_MARKERS, "token")
 
 
 class ProxyProbeClientProtocol(Protocol):
@@ -223,13 +227,26 @@ DEFAULT_PROXY_PROBE_SPECS: tuple[ProxyEndpointProbeSpec, ...] = (
 )
 
 
-def _is_forbidden_error(exc: Exception) -> bool:
+def is_permission_denied_error(exc: Exception) -> bool:
+    """Return True for Tushare 401/403, points-limit, or unsupported-API errors."""
     if isinstance(exc, SourceAuthenticationError):
         return True
     if isinstance(exc, DataSourceError):
-        status_code = exc.details.get("status_code")
+        status_code = exc.details.get("status_code") or exc.details.get("http_status")
         if status_code in (401, 403):
             return True
+        failure_code = str(exc.details.get("failure_code") or "").upper()
+        if failure_code in ("SOURCE_PERMISSION_DENIED", "SOURCE_UNSUPPORTED"):
+            return True
+        if exc.details.get("code") in (2002, 40101, 40203):
+            return True
+    text = str(exc).casefold()
+    return any(marker in text for marker in _PERMISSION_DENIED_MARKERS)
+
+
+def _is_forbidden_error(exc: Exception) -> bool:
+    if is_permission_denied_error(exc):
+        return True
     text = str(exc).casefold()
     return any(marker in text for marker in _FORBIDDEN_MARKERS)
 
