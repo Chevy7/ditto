@@ -240,6 +240,11 @@ class SystemDataHealthQueryService:
             has_degraded = True
             affected_uses.add("emergency_fallback_active")
 
+        cal_min, cal_max = self._store.calendar_bounds()
+        if cal_min is None or cal_max is None:
+            has_degraded = True
+            affected_uses.add("trading_calendar_unseeded")
+
         upstream_sources = (
             UpstreamSourceStatusView(
                 provider="tushare",

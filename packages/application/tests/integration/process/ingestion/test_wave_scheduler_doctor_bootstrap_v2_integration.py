@@ -826,3 +826,23 @@ def test_wave_scheduler_passes_prior_day_frame_to_dq_gate_for_cross_day_adj_scan
     assert status_by_id[2] == "OK"
     anomalies = store.list_instrument_dq_anomalies(1, disposition="quarantined")
     assert any(row["rule_code"] == "ADJ_SUSPECT_JUMP" for row in anomalies)
+
+
+def test_system_data_health_degrades_when_trading_calendar_unseeded(
+    tmp_path: Path,
+) -> None:
+    """Empty trading_calendar must surface as degraded instead of silently healthy."""
+    store = StateControlStore(tmp_path / "state")
+    fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
+    health_svc = SystemDataHealthQueryService(
+        control_store=store, fallback_guard=fallback_guard
+    )
+
+    unseeded = health_svc.get_data_health()
+    assert unseeded.overall_status == "degraded"
+    assert "trading_calendar_unseeded" in unseeded.affected_uses
+
+    store.upsert_trading_calendar("SSE", [(date(2026, 12, 16), True)])
+    seeded = health_svc.get_data_health()
+    assert seeded.overall_status == "healthy"
+    assert "trading_calendar_unseeded" not in seeded.affected_uses

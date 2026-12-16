@@ -41,19 +41,43 @@ def _deny(reason: str) -> dict[str, Any]:
     }
 
 
+def _repo_root_for(directory: Path, fallback: Path, cache: dict[Path, Path]) -> Path:
+    if directory in cache:
+        return cache[directory]
+    try:
+        resolved = pm.git_root(directory)
+    except (OSError, subprocess.SubprocessError):
+        resolved = fallback
+    cache[directory] = resolved
+    return resolved
+
+
 def _pre_tool_result(
     payload: dict[str, Any], root: Path, branch: str, *, now: datetime | None = None
 ) -> tuple[dict[str, Any], str]:
     try:
         if payload.get("tool_name") == "Bash":
+            root_cache: dict[Path, Path] = {root: root}
+            branch_by_root: dict[Path, str] = {root: branch}
             for tokens, directory in pm.shell_commands(payload, root):
                 gcmd = pm.git_command(tokens, directory)
                 cmd_dir = gcmd[2] if gcmd is not None else directory
-                cmd_branch = branch
-                if gcmd is not None and cmd_dir != root:
-                    cmd_branch = pm.current_branch(cmd_dir)
+                repo_root = (
+                    _repo_root_for(cmd_dir, root, root_cache)
+                    if gcmd is not None
+                    else root
+                )
+                if repo_root in branch_by_root:
+                    cmd_branch = branch_by_root[repo_root]
+                else:
+                    cmd_branch = pm.current_branch(repo_root)
+                    branch_by_root[repo_root] = cmd_branch
                 if v := pm.segment_violation(tokens, cmd_branch):
                     return _deny(f"Bash cwd {cmd_dir}: {v}"), "bash-policy"
+                if gcmd is not None:
+                    branch_by_root[repo_root] = pm.branch_after_git_segment(
+                        tokens, cmd_branch
+                    )
         grouped = pm.group_targets(pm.extract_edited_paths(payload, root), root)
         for target_root, paths in grouped.items():
             if not (decision := authorize_paths(target_root, paths, now=now)).allowed:

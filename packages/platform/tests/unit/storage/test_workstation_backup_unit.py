@@ -1073,9 +1073,10 @@ def test_restore_enforces_lake_writer_lock_creation_server_lock_and_handle_close
     orig_acquire = wb_mod._acquire_exclusive_sqlite_lock
     acquired_conns: list[sqlite3.Connection] = []
 
-    def _track_acquire(stack: Any, db_path: Path) -> sqlite3.Connection:
+    def _track_acquire(stack: Any, db_path: Path) -> sqlite3.Connection | None:
         conn = orig_acquire(stack, db_path)
-        acquired_conns.append(conn)
+        if conn is not None:
+            acquired_conns.append(conn)
         return conn
 
     def _inspect_with_conn_check(
@@ -1348,3 +1349,284 @@ def test_backup_and_restore_are_mutually_exclusive_during_restore(
     monkeypatch.undo()
     post_restore_backup = svc.backup(profile="full", force=True)
     assert post_restore_backup.status == "completed"
+
+
+def test_restore_preflight_free_space_check_fails_closed_before_mutation(
+    tmp_path: Path,
+) -> None:
+    """Abort restore before extracting or mutating live DBs when free space is low."""
+    dbs = _seed_workstation(tmp_path)
+    backup_svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    receipt = backup_svc.backup(profile="core")
+    assert receipt.archive_path is not None
+
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        conn.execute("UPDATE ledger SET val = 777 WHERE id = 1")
+        conn.commit()
+
+    tight_svc = WorkstationBackupService(
+        tmp_path,
+        policy=WorkstationBackupPolicy(min_free_bytes=10 * 1024**3),
+        disk_usage_fn=lambda _: _FakeUsage(100 * 1024**3, 99 * 1024**3, 1024),
+    )
+    with pytest.raises(WorkstationBackupSpaceError, match="Restore aborted"):
+        tight_svc.restore(receipt.archive_path)
+
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (777,)
+
+
+def test_restore_rollback_preserves_rescue_dir_when_rollback_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preserve snapshots in rescue dir when rollback itself fails (e.g. ENOSPC)."""
+    import ditto_platform.foundation.storage.workstation_backup as wb
+
+    dbs = _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    receipt = svc.backup(profile="core")
+    assert receipt.archive_path is not None
+
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        conn.execute("UPDATE ledger SET val = 777 WHERE id = 1")
+        conn.commit()
+
+    orig_check = wb._integrity_and_row_counts
+
+    def _fail_post_replace(conn: sqlite3.Connection) -> tuple[str, dict[str, int]]:
+        db_file = conn.execute("PRAGMA database_list").fetchone()[2]
+        if Path(db_file).resolve() == dbs["trading"].resolve():
+            raise RuntimeError("injected post-replace verification failure")
+        return orig_check(conn)
+
+    def _fail_rollback(_target: Path, _snap: Path | None) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(wb, "_integrity_and_row_counts", _fail_post_replace)
+    monkeypatch.setattr(wb, "_rollback_sqlite_file", _fail_rollback)
+
+    with pytest.raises(
+        WorkstationBackupError,
+        match=r"pre-restore snapshots preserved at .*rollback-rescue-",
+    ):
+        svc.restore(receipt.archive_path)
+
+    rescue_dirs = list((tmp_path / "backups").glob("rollback-rescue-*"))
+    assert len(rescue_dirs) == 1
+    rescued_snaps = list(rescue_dirs[0].glob("*trading.sqlite"))
+    assert len(rescued_snaps) == 1
+    with closing(sqlite3.connect(rescued_snaps[0])) as conn:
+        assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (777,)
+
+
+def test_restore_recovers_corrupt_header_and_corrupt_snapshot_target_dbs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Disaster-recovery restore must recover corrupt live SQLite files cleanly."""
+    import ditto_platform.foundation.storage.workstation_backup as wb
+
+    dbs = _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    receipt = svc.backup(profile="core")
+    assert receipt.archive_path is not None
+
+    # Case 1: Header-corrupt live DB ("file is not a database")
+    dbs["trading"].write_bytes(b"NOT_A_VALID_SQLITE_HEADER" * 128)
+    restored = svc.restore(receipt.archive_path)
+    assert restored.status == "completed"
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (100,)
+
+    # Case 2: Readable header, interior page corruption discovered during backup()
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        conn.execute("UPDATE ledger SET val = 555 WHERE id = 1")
+        conn.commit()
+
+    def _malformed_snapshot(_src: sqlite3.Connection, _dst: Path) -> None:
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(wb, "_snapshot_live_db_for_rollback", _malformed_snapshot)
+    restored2 = svc.restore(receipt.archive_path)
+    assert restored2.status == "completed"
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (100,)
+
+    # Case 3: OperationalError (e.g. disk full) during rollback snapshot is NOT
+    # misdiagnosed as corruption; restore aborts wrapped as WorkstationBackupError.
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        conn.execute("UPDATE ledger SET val = 666 WHERE id = 1")
+        conn.commit()
+
+    def _disk_full_snapshot(_src: sqlite3.Connection, _dst: Path) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(wb, "_snapshot_live_db_for_rollback", _disk_full_snapshot)
+    with pytest.raises(WorkstationBackupError, match="database or disk is full"):
+        svc.restore(receipt.archive_path)
+    with closing(sqlite3.connect(dbs["trading"])) as conn:
+        assert conn.execute("SELECT val FROM ledger WHERE id = 1").fetchone() == (666,)
+
+
+def test_restore_lock_acquisition_error_wrapping_and_sidecar_stat_race(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wrap unexpected OS/SQLite lock errors and tolerate vanishing sidecars."""
+    _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    receipt = svc.backup(profile="core")
+    assert receipt.archive_path is not None
+
+    def _boom_locks(_targets: object) -> object:
+        raise OSError("simulated lock open failure")
+
+    monkeypatch.setattr(svc, "_hold_restore_locks", _boom_locks)
+    with pytest.raises(
+        WorkstationBackupError,
+        match="Workstation restore failed while acquiring locks",
+    ):
+        svc.restore(receipt.archive_path)
+
+    # _sqlite_file_family_bytes skips a sidecar that vanishes between is_file and stat.
+    race_db = tmp_path / "race.sqlite"
+    race_db.write_bytes(b"x" * 128)
+    vanished_wal = Path(f"{race_db}-wal")
+    orig_is_file = Path.is_file
+
+    def _toctou_is_file(self: Path, *, follow_symlinks: bool = True) -> bool:
+        if self == vanished_wal:
+            return True
+        return orig_is_file(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "is_file", _toctou_is_file)
+    family_bytes = wb_mod._sqlite_file_family_bytes(race_db)
+    assert family_bytes == 128
+
+
+def test_restore_rollback_cross_device_sidecar_and_extra_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise cross-device fallback, raw WAL restore, and extra failure isolation."""
+    # 1. _restore_snapshot_file falls back to atomic copy when stat() raises OSError.
+    snap_a = tmp_path / "snap_a.bin"
+    snap_a.write_bytes(b"payload-a")
+    dst_a = tmp_path / "target" / "dst_a.bin"
+    orig_stat = Path.stat
+
+    def _stat_oserror_on_snap_a(
+        self: Path, *, follow_symlinks: bool = True
+    ) -> os.stat_result:
+        if self == snap_a:
+            raise OSError("stat unavailable")
+        return orig_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", _stat_oserror_on_snap_a)
+    wb_mod._restore_snapshot_file(snap_a, dst_a)
+    assert dst_a.read_bytes() == b"payload-a"
+    monkeypatch.undo()
+
+    # 2. _rollback_sqlite_file rejects missing snapshot and restores raw -wal sidecar.
+    db_target = tmp_path / "live" / "trading.sqlite"
+    db_target.parent.mkdir(parents=True, exist_ok=True)
+    db_target.write_bytes(b"new-db")
+    with pytest.raises(WorkstationBackupError, match="Rollback snapshot missing"):
+        wb_mod._rollback_sqlite_file(db_target, tmp_path / "does-not-exist.sqlite")
+
+    raw_snap = tmp_path / "snaps" / "raw.sqlite"
+    raw_snap.parent.mkdir(parents=True, exist_ok=True)
+    raw_snap.write_bytes(b"orig-corrupt-db")
+    Path(f"{raw_snap}-wal").write_bytes(b"orig-corrupt-wal")
+    wb_mod._rollback_sqlite_file(db_target, raw_snap)
+    assert db_target.read_bytes() == b"orig-corrupt-db"
+    assert Path(f"{db_target}-wal").read_bytes() == b"orig-corrupt-wal"
+
+    # 3. _rollback_restored_state records extra-file error and still rolls back DBs.
+    extra_target = tmp_path / "extra.txt"
+    extra_snap = tmp_path / "extra.snap"
+    extra_snap.write_text("old", encoding="utf-8")
+    db_target2 = tmp_path / "live" / "ditto.sqlite"
+    db_target2.write_bytes(b"mutated")
+    db_snap2 = tmp_path / "snaps" / "ditto.sqlite"
+    db_snap2.write_bytes(b"restored-ok")
+
+    def _fail_extra(_dst: Path, _snap: Path | None) -> None:
+        raise OSError("extra rollback permission denied")
+
+    monkeypatch.setattr(wb_mod, "_rollback_extra_file", _fail_extra)
+    failures = wb_mod._rollback_restored_state(
+        replaced_dbs=[(db_target2, db_snap2)],
+        replaced_extras=[(extra_target, extra_snap)],
+        locked_conns={},
+    )
+    assert any("extra.txt" in msg for msg in failures)
+    assert db_target2.read_bytes() == b"restored-ok"
+
+
+def test_preserve_rollback_rescue_dir_edge_cases(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise rescue dir empty, collision suffix, copytree fallback, and failure."""
+    backup_root = tmp_path / "backups"
+    backup_root.mkdir(parents=True, exist_ok=True)
+    empty_dir = tmp_path / "empty_rb"
+    empty_dir.mkdir()
+    assert (
+        wb_mod._preserve_rollback_rescue_dir(
+            rollback_dir=empty_dir, backup_root=backup_root, stamp="20261216T000000Z"
+        )
+        is None
+    )
+
+    # Collision with existing rollback-rescue-<stamp> allocates -1 suffix.
+    (backup_root / "rollback-rescue-20261216T000000Z").mkdir()
+    rb1 = tmp_path / "rb1"
+    rb1.mkdir()
+    (rb1 / "a.sqlite").write_bytes(b"snap1")
+    rescued1 = wb_mod._preserve_rollback_rescue_dir(
+        rollback_dir=rb1, backup_root=backup_root, stamp="20261216T000000Z"
+    )
+    assert rescued1 == backup_root / "rollback-rescue-20261216T000000Z-1"
+    assert (rescued1 / "a.sqlite").read_bytes() == b"snap1"
+
+    # EXDEV replace OSError falls back to shutil.copytree.
+    rb2 = tmp_path / "rb2"
+    rb2.mkdir()
+    (rb2 / "b.sqlite").write_bytes(b"snap2")
+
+    def _fail_replace(self: Path, target: Any) -> Path:
+        raise OSError(18, "Invalid cross-device link")
+
+    monkeypatch.setattr(Path, "replace", _fail_replace)
+    rescued2 = wb_mod._preserve_rollback_rescue_dir(
+        rollback_dir=rb2, backup_root=backup_root, stamp="20261216T000001Z"
+    )
+    assert rescued2 == backup_root / "rollback-rescue-20261216T000001Z"
+    assert (rescued2 / "b.sqlite").read_bytes() == b"snap2"
+
+    # Both replace and copytree failing returns None without raising.
+    def _fail_copytree(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copytree", _fail_copytree)
+    assert (
+        wb_mod._preserve_rollback_rescue_dir(
+            rollback_dir=rb2, backup_root=backup_root, stamp="20261216T000002Z"
+        )
+        is None
+    )

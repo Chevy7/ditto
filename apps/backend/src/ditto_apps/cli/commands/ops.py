@@ -292,7 +292,7 @@ def restore_workstation(
             }
         )
         raise typer.Exit(1) from exc
-    except WorkstationBackupError as exc:
+    except (WorkstationBackupError, OSError) as exc:
         output_json_dict(
             {
                 "status": "failed",

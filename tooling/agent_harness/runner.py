@@ -359,8 +359,9 @@ def _verify_lane_junits(
     plan: AffectedPlan,
     *,
     failed_non5_lanes: set[str] | frozenset[str] = frozenset(),
-) -> list[str]:
-    """Strictly validate every passed test lane JUnit (unified with CI evidence)."""
+    escalating_fast: bool = False,
+) -> tuple[list[str], bool]:
+    """Strictly validate every passed test lane JUnit and report PIT coverage."""
     contract_files = tuple(
         p for p in plan.selected if p.startswith("apps/backend/tests/contract/")
     )
@@ -385,30 +386,39 @@ def _verify_lane_junits(
             )
         except EvidenceError as err:
             errors.append(str(err))
+    pit_fully_verified = (
+        "pit" in reports
+        and not errors
+        and not missing_required_files([reports["pit"]], plan.pit_files)
+    )
     if (
-        not ({"fast", "pit"} & failed_non5_lanes)
+        not escalating_fast
+        and not ({"fast", "pit"} & failed_non5_lanes)
         and plan.pit_files
-        and (pit_reps := [reports[k] for k in ("fast", "pit") if k in reports])
-        and (miss_pit := missing_required_files(pit_reps, plan.pit_files))
     ):
-        joined = ", ".join(miss_pit[:10])
-        errors.append(f"pit: mandatory planned file(s) missing from junit: {joined}")
+        pit_reps = [reports[k] for k in ("fast", "pit") if k in reports]
+        if miss_pit := missing_required_files(pit_reps, plan.pit_files):
+            joined = ", ".join(miss_pit[:10])
+            errors.append(
+                f"pit: mandatory planned file(s) missing from junit: {joined}"
+            )
     if (
-        not ({"fast", "contract"} & failed_non5_lanes)
+        not escalating_fast
+        and not ({"fast", "contract"} & failed_non5_lanes)
         and contract_files
-        and (con_reps := [reports[k] for k in ("fast", "contract") if k in reports])
-        and (miss_con := missing_required_files(con_reps, contract_files))
     ):
-        joined = ", ".join(miss_con[:10])
-        errors.append(
-            f"contract: mandatory planned file(s) missing from junit: {joined}"
-        )
-    return errors
+        con_reps = [reports[k] for k in ("fast", "contract") if k in reports]
+        if miss_con := missing_required_files(con_reps, contract_files):
+            joined = ", ".join(miss_con[:10])
+            errors.append(
+                f"contract: mandatory planned file(s) missing from junit: {joined}"
+            )
+    return errors, pit_fully_verified
 
 
 def _needs_escalation(
     outcomes: list[_Outcome], junits: dict[str, Path], plan: AffectedPlan
-) -> tuple[bool, list[_Outcome], list[str]]:
+) -> tuple[bool, list[_Outcome], list[str], bool]:
     no_t = _PYTEST_NO_TESTS
     failed = [
         o
@@ -421,15 +431,24 @@ def _needs_escalation(
         if o[0].lane in _EVIDENCE_LANES and o[1] not in {0, no_t}
     }
     passed = {o[0].lane for o in outcomes if o[0].lane in _EVIDENCE_LANES and o[1] == 0}
-    if passed and (
-        evidence_errors := _verify_lane_junits(
-            passed, junits, plan, failed_non5_lanes=failed_non5_lanes
+    will_escalate = bool(failed) and all(
+        o[0].lane == "fast" and o[1] == no_t for o in failed
+    )
+    has_evidence_lane = any(o[0].lane in _EVIDENCE_LANES for o in outcomes)
+    pit_fully_verified = False
+    if passed or (has_evidence_lane and not will_escalate):
+        evidence_errors, pit_fully_verified = _verify_lane_junits(
+            passed,
+            junits,
+            plan,
+            failed_non5_lanes=failed_non5_lanes,
+            escalating_fast=will_escalate,
         )
-    ):
-        return False, [], evidence_errors
+        if evidence_errors:
+            return False, [], evidence_errors, False
     if failed:
-        return all(o[0].lane == "fast" and o[1] == no_t for o in failed), failed, []
-    return False, [], []
+        return will_escalate, failed, [], pit_fully_verified
+    return False, [], [], pit_fully_verified
 
 
 def _record_evidence_failure(
@@ -443,6 +462,33 @@ def _record_evidence_failure(
     print(format_failure_summary(summary), file=log_to, flush=True)
     if failures_out is not None:
         failures_out.append(summary)
+
+
+def _run_escalation(
+    plan: AffectedPlan,
+    root: Path,
+    env: dict[str, str],
+    *,
+    pit_fully_verified: bool,
+    out_format: str,
+    log_to: Any,
+    failures_out: list[dict[str, Any]] | None,
+) -> int:
+    escalation_steps = [AffectedStep("check", ["task", "check"])]
+    if (plan.level == "high-risk" or plan.pit_files) and not pit_fully_verified:
+        escalation_steps.append(AffectedStep("pit", ["task", "pit"]))
+    for esc in escalation_steps:
+        print(
+            f"verify: escalating to {' '.join(esc.command)}",
+            file=log_to,
+            flush=True,
+        )
+        rc, text = _run_cmd(esc.command, root, env, out_format == "json")
+        if rc != 0:
+            if failures_out is not None:
+                failures_out.append(summarize_failure(esc, rc, text))
+            return rc
+    return 0
 
 
 def run_affected(
@@ -463,7 +509,9 @@ def run_affected(
             for has_lane in (False, True):
                 if grp := [s for s in plan.steps if bool(s.lane) is has_lane]:
                     outcomes.extend(_run_group(pool, root, grp, env, junits, log_to))
-        escalate, failed, evidence_errors = _needs_escalation(outcomes, junits, plan)
+        escalate, failed, evidence_errors, pit_fully_verified = _needs_escalation(
+            outcomes, junits, plan
+        )
         if evidence_errors:
             _record_evidence_failure(evidence_errors, log_to, failures_out)
             return 1
@@ -472,11 +520,15 @@ def run_affected(
                 failures_out.extend(summarize_failure(o[0], o[1], o[2]) for o in failed)
             return 1
         if escalate:
-            print("verify: escalating to task check", file=log_to, flush=True)
-            chk = AffectedStep("check", ["task", "check"])
-            rc_final, text = _run_cmd(chk.command, root, env, out_format == "json")
-            if rc_final != 0 and failures_out is not None:
-                failures_out.append(summarize_failure(chk, rc_final, text))
+            rc_final = _run_escalation(
+                plan,
+                root,
+                env,
+                pit_fully_verified=pit_fully_verified,
+                out_format=out_format,
+                log_to=log_to,
+                failures_out=failures_out,
+            )
             return rc_final
         top = sorted(outcomes, key=lambda o: -o[3])
         summ = ", ".join(f"{o[0].label} {o[3]:.0f}s" for o in top)

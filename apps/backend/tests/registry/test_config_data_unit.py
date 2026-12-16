@@ -441,3 +441,42 @@ def _spawn_child_resolve_secrets(queue: Any) -> None:
         ),
     }
     queue.put((resolved, calls))
+
+
+def test_settings_log_to_console_env_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LOG_TO_CONSOLE / DITTO_LOG_TO_CONSOLE env vars override observability.env."""
+    from ditto_platform.foundation.config.environment import Environment
+
+    prod_dir = tmp_path / "config" / "production"
+    prod_dir.mkdir(parents=True)
+    (prod_dir / "system.env").write_text(
+        "ENVIRONMENT=production\nTIMEZONE=Asia/Shanghai\nDEBUG=false\n",
+        encoding="utf-8",
+    )
+    (prod_dir / "observability.env").write_text(
+        "LOG_LEVEL=INFO\nLOG_FORMAT=json\nLOG_TO_CONSOLE=true\nLOG_TO_FILE=true\n",
+        encoding="utf-8",
+    )
+    loader = ConfigLoader(Environment.PRODUCTION, config_root=tmp_path)
+    provider = ConfigProvider()
+
+    monkeypatch.delenv("DITTO_LOG_TO_CONSOLE", raising=False)
+    monkeypatch.delenv("LOG_TO_CONSOLE", raising=False)
+    assert (
+        provider.settings(loader, Environment.PRODUCTION).observability.log_to_console
+        is True
+    )
+
+    monkeypatch.setenv("LOG_TO_CONSOLE", "false")
+    assert (
+        provider.settings(loader, Environment.PRODUCTION).observability.log_to_console
+        is False
+    )
+
+    monkeypatch.setenv("DITTO_LOG_TO_CONSOLE", "true")
+    assert (
+        provider.settings(loader, Environment.PRODUCTION).observability.log_to_console
+        is True
+    )

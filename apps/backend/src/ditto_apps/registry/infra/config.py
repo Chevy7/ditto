@@ -328,6 +328,10 @@ class ConfigProvider(Provider):
         system = system.model_copy(update={"environment": environment})
 
         observability_values = load_env_file(config_loader, "observability")
+        for env_key in ("DITTO_LOG_TO_CONSOLE", "LOG_TO_CONSOLE"):
+            if (raw_console := os.getenv(env_key)) is not None and raw_console.strip():
+                observability_values["log_to_console"] = raw_console.strip()
+                break
         observability = ObservabilitySettings.model_validate(observability_values)
 
         return Settings(system=system, observability=observability)

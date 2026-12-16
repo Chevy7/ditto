@@ -1081,3 +1081,104 @@ def test_replay_limit_zero_orphan_since_fixture_widening_and_git_dir_isolation(
     assert rows_with_git_dir[0].level == "backend"
     assert rows_with_git_dir[0].category == "affected_verified"
     assert rows_with_git_dir[0].unreached == []
+
+
+def test_high_risk_dual_exit5_escalates_check_and_pit_and_solo_pit_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """High-risk exit-5 must never skip task pit; solo pit exit-5 must fail closed."""
+    pit_file = "packages/data/tests/unit/test_pit_guard.py"
+    plan = rm.AffectedPlan(
+        "high-risk",
+        (
+            rm.AffectedStep("fast-tests", ["pytest", "fast"], lane="fast"),
+            rm.AffectedStep("pit-tests", ["pytest", "pit"], lane="pit"),
+        ),
+        (),
+        (pit_file,),
+        1,
+        pit_files=(pit_file,),
+    )
+
+    # Case 1: fast + pit both exit 5 -> escalate to both `task check` and `task pit`.
+    executed_cmds: list[list[str]] = []
+
+    def _fake_run_cmd(
+        cmd: Any, _root: Path, _env: dict[str, str], _quiet: bool
+    ) -> tuple[int, str]:
+        cmd_list = list(cmd)
+        executed_cmds.append(cmd_list)
+        if cmd_list[:2] == ["pytest", "fast"] or cmd_list[:2] == ["pytest", "pit"]:
+            return 5, "no tests ran"
+        return 0, "ok"
+
+    monkeypatch.setattr(rm, "_run_cmd", _fake_run_cmd)
+    rc = rm.run_affected(tmp_path, plan, {}, out_format="text")
+    assert rc == 0
+    assert ["task", "check"] in executed_cmds
+    assert ["task", "pit"] in executed_cmds
+
+    # Case 2: Solo pit lane exits 5 (no fast escalation) -> fail closed on evidence.
+    solo_plan = rm.AffectedPlan(
+        "high-risk",
+        (rm.AffectedStep("pit-tests", ["pytest", "pit"], lane="pit"),),
+        (),
+        (pit_file,),
+        1,
+        pit_files=(pit_file,),
+    )
+    executed_cmds.clear()
+    failures: list[dict[str, object]] = []
+    rc_solo = rm.run_affected(
+        tmp_path, solo_plan, {}, out_format="text", failures_out=failures
+    )
+    assert rc_solo == 1
+    assert len(executed_cmds) == 1
+    assert executed_cmds[0][:2] == ["pytest", "pit"]
+    assert any(
+        "mandatory planned file(s) missing" in str(f.get("root_cause", ""))
+        for f in failures
+    )
+
+    # Case 3: fast exits 5 while pit passes with only 1 of 2 planned PIT files ->
+    # escalation MUST still run `task pit` (never trust incomplete pit pass).
+    pit_a = "packages/data/tests/unit/test_pit_a.py"
+    pit_b = "packages/data/tests/unit/test_pit_b.py"
+    partial_plan = rm.AffectedPlan(
+        "high-risk",
+        (
+            rm.AffectedStep("fast-tests", ["pytest", "fast"], lane="fast"),
+            rm.AffectedStep("pit-tests", ["pytest", "pit"], lane="pit"),
+        ),
+        (),
+        (pit_a, pit_b),
+        2,
+        pit_files=(pit_a, pit_b),
+    )
+    executed_cmds.clear()
+
+    def _fake_partial_pit(
+        cmd: Any, _root: Path, _env: dict[str, str], _quiet: bool
+    ) -> tuple[int, str]:
+        cmd_list = list(cmd)
+        executed_cmds.append(cmd_list)
+        if cmd_list[:2] == ["pytest", "fast"]:
+            return 5, "no tests ran"
+        if cmd_list[:2] == ["pytest", "pit"]:
+            junit = next(
+                a.split("=", 1)[1] for a in cmd_list if a.startswith("--junitxml=")
+            )
+            Path(junit).write_text(
+                '<testsuites><testsuite tests="1" errors="0" failures="0" skipped="0">'
+                '<testcase classname="packages.data.tests.unit.test_pit_b"'
+                ' name="test_b"/></testsuite></testsuites>',
+                encoding="utf-8",
+            )
+            return 0, "1 passed"
+        return 0, "ok"
+
+    monkeypatch.setattr(rm, "_run_cmd", _fake_partial_pit)
+    rc_partial = rm.run_affected(tmp_path, partial_plan, {}, out_format="text")
+    assert rc_partial == 0
+    assert ["task", "check"] in executed_cmds
+    assert ["task", "pit"] in executed_cmds

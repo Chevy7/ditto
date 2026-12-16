@@ -24,7 +24,29 @@ _PIP_RE = re.compile(r"^pip(?:\d+(?:\.\d+)*)?$")
 _PY_RE = re.compile(r"^python(?:\d+(?:\.\d+)*)?$")
 _ENV_RE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*=.*")
 _ENV_VALUE_OPTIONS = frozenset({"-u", "--unset", "-C", "--chdir"})
-_GIT_BLOCKED_ENV_VARS = frozenset({"GIT_DIR", "GIT_WORK_TREE"})
+_GIT_BLOCKED_ENV_VARS = frozenset(
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+    }
+)
+_GIT_GLOBAL_VALUE_OPTIONS = frozenset(
+    {"-c", "--namespace", "--attr-source", "--config-env"}
+)
+_SUBSHELL_EXECUTABLES = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+_VALIDATED_DOC_PATHS = frozenset(
+    {
+        "CONTEXT.md",
+        "docs/engineering/agent-harness.md",
+        "docs/engineering/toolchain.md",
+        "docs/engineering/testing.md",
+    }
+)
+_MAX_WRAPPER_DEPTH = 3
 _COREPACK_RUNNERS = frozenset({"pnpm", "yarn", "npm", "npx", "pnpx", "bun", "bunx"})
 _DIRECT_GEN_SCRIPTS = frozenset(
     {"gen-api.sh", "generate-route-tree.mjs", "export-tokens.ts"}
@@ -536,6 +558,28 @@ def _skip_wrapper_flags(tokens: Sequence[str], index: int, *, wrapper: str = "")
     return index
 
 
+def _skip_nice_options(tokens: Sequence[str], index: int) -> int:
+    while index < len(tokens) and tokens[index].startswith("-"):
+        option = tokens[index]
+        index += 1
+        if option == "--":
+            break
+        if option in {"-n", "--adjustment"} and index < len(tokens):
+            index += 1
+    return index
+
+
+def _skip_timeout_options(tokens: Sequence[str], index: int) -> int:
+    while index < len(tokens) and tokens[index].startswith("-"):
+        option = tokens[index]
+        index += 1
+        if option == "--":
+            break
+        if option in {"-k", "--kill-after", "-s", "--signal"} and index < len(tokens):
+            index += 1
+    return index + 1 if index < len(tokens) else index
+
+
 def _is_corepack_runner(tokens: Sequence[str], index: int) -> bool:
     return index + 1 < len(tokens) and Path(tokens[index + 1]).name in _COREPACK_RUNNERS
 
@@ -567,8 +611,14 @@ def _unwrap_index(
                 return None, "", [], split_flag, chdirs, env_vars
             i = next_i
             continue
-        if name in {"exec", "time", "nohup"}:
+        if name in {"exec", "time", "nohup", "builtin"}:
             i = _skip_wrapper_flags(clean, i + 1, wrapper=name)
+            continue
+        if name == "nice":
+            i = _skip_nice_options(clean, i + 1)
+            continue
+        if name == "timeout":
+            i = _skip_timeout_options(clean, i + 1)
             continue
         if name == "corepack" and _is_corepack_runner(clean, i):
             i += 1
@@ -609,6 +659,34 @@ def env_directory(tokens: Sequence[str], directory: Path) -> Path:
     return _apply_chdirs(directory, chdirs)
 
 
+def _consume_git_global_option(
+    args: Sequence[str], index: int, cur: Path
+) -> tuple[int, Path]:
+    option = args[index]
+    if option == "-C":
+        if index + 1 >= len(args):
+            raise ValueError("git -C needs a directory")
+        return index + 2, (cur / args[index + 1]).resolve()
+    if option.startswith("-C") and len(option) > len("-C"):
+        return index + 1, (cur / option[2:]).resolve()
+    if option.startswith(("--git-dir", "--work-tree")):
+        raise ValueError("Use git -C with an explicit worktree")
+    if option in {"-c", "--config-env"}:
+        if index + 1 < len(args) and _is_blocked_git_config(args[index + 1]):
+            raise ValueError("git -c core.hooksPath/alias override is blocked")
+        return index + 2, cur
+    if option.startswith(("-c", "--config-env=")):
+        cfg_val = (
+            option.split("=", 1)[1]
+            if option.startswith("--config-env=")
+            else option[2:]
+        )
+        if _is_blocked_git_config(cfg_val):
+            raise ValueError("git -c core.hooksPath/alias override is blocked")
+        return index + 1, cur
+    return index + (2 if option in _GIT_GLOBAL_VALUE_OPTIONS else 1), cur
+
+
 def git_command(
     tokens: Sequence[str], base: Path
 ) -> tuple[str, list[str], Path] | None:
@@ -620,21 +698,16 @@ def git_command(
     cur = _apply_chdirs(base, chdirs)
     i = 0
     while i < len(args) and args[i].startswith("-"):
-        option = args[i]
-        if option == "--":
+        if args[i] == "--":
             i += 1
             break
-        if option == "-C":
-            if i + 1 >= len(args):
-                raise ValueError("git -C needs a directory")
-            cur, i = (cur / args[i + 1]).resolve(), i + 2
-        elif option.startswith("-C") and len(option) > len("-C"):
-            cur, i = (cur / option[2:]).resolve(), i + 1
-        elif option.startswith(("--git-dir", "--work-tree")):
-            raise ValueError("Use git -C with an explicit worktree")
-        else:
-            i += 2 if option == "-c" else 1
+        i, cur = _consume_git_global_option(args, i, cur)
     return (args[i], args[i + 1 :], cur) if i < len(args) else ("", [], cur)
+
+
+def _is_blocked_git_config(spec: str) -> bool:
+    key = spec.split("=", 1)[0].strip().lower()
+    return key == "core.hookspath" or key.startswith("alias.")
 
 
 def _first_pos(args: Sequence[str], val_opts: frozenset[str] = frozenset()) -> str:
@@ -700,35 +773,40 @@ def _git_violation(tokens: Sequence[str], branch: str) -> str | None:
         or (a.startswith("-") and not a.startswith("--") and "f" in a[1:])
         for a in flag_args
     )
+    reason: str | None = None
     if sub == "push" and (
         force or "--mirror" in flag_args or any(a.startswith("+") for a in args)
     ):
-        return "force push is blocked; publish a normal branch update"
-    if sub == "reset" and "--hard" in flag_args:
-        return "git reset --hard is blocked because it can discard work"
-    if (sub == "commit" and _commit_has_no_verify(args)) or (
+        reason = "force push is blocked; publish a normal branch update"
+    elif sub == "reset" and "--hard" in flag_args:
+        reason = "git reset --hard is blocked because it can discard work"
+    elif (sub == "commit" and _commit_has_no_verify(args)) or (
         sub == "push" and "--no-verify" in flag_args
     ):
-        return "--no-verify is blocked; fix or report the failing gate"
-    push_main = sub == "push" and any(
-        a.split(":")[-1] in {"main", "refs/heads/main"} for a in args
-    )
-    if (branch == "main" and sub in {"commit", "push"}) or push_main:
-        return "commit and push are blocked on main; create a feature branch"
-    return None
+        reason = "--no-verify is blocked; fix or report the failing gate"
+    elif sub == "push" and "--all" in flag_args:
+        reason = "git push --all is blocked; push your feature branch explicitly"
+    elif (branch == "main" and sub in {"commit", "push"}) or (
+        sub == "push"
+        and any(a.split(":")[-1] in {"main", "refs/heads/main"} for a in args)
+    ):
+        reason = "commit and push are blocked on main; create a feature branch"
+    return reason
 
 
 def _is_rm_rf(args: Sequence[str]) -> bool:
     flags: set[str] = set()
     for a in args:
-        if a == "--" or not a.startswith("-"):
+        if a == "--":
             break
+        if not a.startswith("-") or a == "-":
+            continue
         flags.update(
             (a[2],)
             if a in {"--recursive", "--force"}
             else (() if a.startswith("--") else a[1:])
         )
-    return {"r", "f"} <= flags
+    return bool({"r", "R"} & flags) and "f" in flags
 
 
 def _python_m_pip_arguments(arguments: Sequence[str]) -> list[str] | None:
@@ -787,6 +865,8 @@ def _uv_run_split(
             break
         if option.startswith("--script="):
             return options, [option.split("=", 1)[1], *arguments[cursor + 1 :]], True
+        if option.startswith("--module="):
+            return options, [option.split("=", 1)[1], *arguments[cursor + 1 :]], True
         if option in {"-m", "--module", "--script"}:
             return options, list(arguments[cursor + 1 :]), True
         options.append(option)
@@ -832,7 +912,160 @@ def _python_env_violation(
     return None
 
 
-def segment_violation(tokens: Sequence[str], branch: str) -> str | None:
+def _subshell_command_string(exe: str, args: Sequence[str]) -> str | None:
+    if exe == "eval":
+        body = list(args[1:]) if args and args[0] == "--" else list(args)
+        return " ".join(body).strip() or None
+    if exe not in _SUBSHELL_EXECUTABLES:
+        return None
+    has_c, index = False, 0
+    while index < len(args) and args[index].startswith(("-", "+")):
+        arg = args[index]
+        if arg == "--":
+            index += 1
+            break
+        if arg == "-c" or (
+            arg.startswith("-") and not arg.startswith("--") and "c" in arg[1:]
+        ):
+            has_c = True
+            index += 1
+            continue
+        index += 2 if arg in {"-o", "+o", "--rcfile", "--init-file"} else 1
+    return args[index] if has_c and index < len(args) else None
+
+
+def _uv_run_inner_tokens(tokens: Sequence[str]) -> list[str] | None:
+    inv = _uv_invocation(tokens)
+    if inv is None or inv[0] != "run":
+        return None
+    _, target_cmd, is_mod_or_script = _uv_run_split(inv[2])
+    if not target_cmd:
+        return None
+    if is_mod_or_script:
+        for opt in inv[2]:
+            if opt in {"-m", "--module"} or opt.startswith("--module="):
+                return ["python", "-m", *target_cmd]
+            if opt == "--" or not opt.startswith("-"):
+                break
+        return None
+    return target_cmd
+
+
+def _pnpm_exec_inner_tokens(args: Sequence[str]) -> list[str] | None:
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        opt = args[index]
+        if opt == "--":
+            index += 1
+            break
+        index += 2 if opt in _PNPM_VALUE_OPTIONS else 1
+    if index >= len(args) or args[index] != "exec":
+        return None
+    rest = list(args[index + 1 :])
+    if rest and rest[0] == "--":
+        rest = rest[1:]
+    return rest or None
+
+
+def _runner_inner_tokens(
+    tokens: Sequence[str], exe: str, args: Sequence[str]
+) -> list[str] | None:
+    if exe == "uv":
+        return _uv_run_inner_tokens(tokens)
+    if exe == "pnpm":
+        return _pnpm_exec_inner_tokens(args)
+    return None
+
+
+def _extract_attached_branch(
+    arg: str, short_flags: frozenset[str], long_prefixes: tuple[str, ...]
+) -> str | None:
+    for prefix in long_prefixes:
+        if arg.startswith(prefix) and len(arg) > len(prefix):
+            return arg[len(prefix) :]
+    if (
+        arg.startswith("-")
+        and not arg.startswith("--")
+        and len(arg) > _CD_TOKEN_COUNT
+        and arg[1] in short_flags
+    ):
+        return arg[2:]
+    return None
+
+
+def _normalize_branch_target(target: str) -> str:
+    return "main" if target in {"main", "refs/heads/main"} else target
+
+
+def _git_switch_target(sub: str, args: Sequence[str]) -> str | None:
+    create_opts = (
+        frozenset({"-c", "-C", "--create", "--force-create", "--orphan"})
+        if sub == "switch"
+        else frozenset({"-b", "-B", "--orphan"})
+    )
+    short_flags = frozenset({"c", "C"}) if sub == "switch" else frozenset({"b", "B"})
+    long_prefixes = (
+        ("--create=", "--force-create=", "--orphan=")
+        if sub == "switch"
+        else ("--orphan=",)
+    )
+    skip_val_opts = frozenset({"--conflict", "-U", "--unified"})
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            return None
+        if arg in create_opts:
+            return args[index + 1] if index + 1 < len(args) else None
+        if attached := _extract_attached_branch(arg, short_flags, long_prefixes):
+            return attached
+        if arg in skip_val_opts:
+            index += 2
+            continue
+        if arg.startswith("-"):
+            index += 1
+            continue
+        return arg
+    return None
+
+
+def branch_after_git_segment(tokens: Sequence[str], current_branch: str) -> str:
+    try:
+        inv = git_command(tokens, Path())
+    except ValueError:
+        return current_branch
+    if inv is None or inv[0] not in {"switch", "checkout"}:
+        return current_branch
+    target = _git_switch_target(inv[0], inv[1])
+    return _normalize_branch_target(target) if target else current_branch
+
+
+def _nested_segment_violation(
+    tokens: Sequence[str],
+    exe: str,
+    args: Sequence[str],
+    branch: str,
+    *,
+    _depth: int,
+) -> str | None:
+    if _depth >= _MAX_WRAPPER_DEPTH:
+        return None
+    inner_cmd = _subshell_command_string(exe, args)
+    if inner_cmd and (
+        v := _policy_violation_impl(inner_cmd, branch, _depth=_depth + 1)
+    ):
+        return v
+    inner_tokens = _runner_inner_tokens(tokens, exe, args)
+    return (
+        segment_violation(inner_tokens, branch, _depth=_depth + 1)
+        if inner_tokens
+        else None
+    )
+
+
+def segment_violation(
+    tokens: Sequence[str], branch: str, *, _depth: int = 0
+) -> str | None:
     exe, args, split_flag, _, _ = _unwrap(tokens)
     if split_flag:
         return "env -S/--split-string is blocked; run the command directly"
@@ -840,23 +1073,33 @@ def segment_violation(tokens: Sequence[str], branch: str) -> str | None:
         return v
     if exe == "rm" and _is_rm_rf(args):
         return "recursive forced deletion is blocked; use an exact recoverable op"
-    return _js_env_violation(exe, args) or _python_env_violation(tokens, exe, args)
+    return (
+        _js_env_violation(exe, args)
+        or _python_env_violation(tokens, exe, args)
+        or _nested_segment_violation(tokens, exe, args, branch, _depth=_depth)
+    )
 
 
-def policy_violation(command: str, branch: str) -> str | None:
+def _policy_violation_impl(command: str, branch: str, *, _depth: int = 0) -> str | None:
     if not " ".join(command.split()):
         return None
     try:
         segments = _tokenized_segments(command)
     except ValueError as err:
         return str(err)
+    effective_branch = branch
     for seg in segments:
         try:
-            if v := segment_violation(seg, branch):
+            if v := segment_violation(seg, effective_branch, _depth=_depth):
                 return v
         except ValueError as err:
             return str(err)
+        effective_branch = branch_after_git_segment(seg, effective_branch)
     return None
+
+
+def policy_violation(command: str, branch: str) -> str | None:
+    return _policy_violation_impl(command, branch, _depth=0)
 
 
 def effective_cwd(payload: dict[str, Any], fallback: Path) -> Path:
@@ -1029,25 +1272,110 @@ def _sed_is_in_place(arguments: Sequence[str]) -> bool:
     return False
 
 
-def _direct_write_targets(tokens: Sequence[str], directory: Path) -> list[str]:
-    exe, args, _, _, _ = _unwrap(tokens)
-    candidates: list[str] = []
-    if exe in {"cp", "install", "mv"}:
-        candidates.extend(_copy_move_targets(exe, args, directory))
-    elif exe == "tee":
-        after_dd = False
-        for arg in args:
-            if not after_dd and arg == "--":
-                after_dd = True
-                continue
-            if after_dd or not arg.startswith("-"):
-                candidates.append(arg)
-    elif exe == "sed" and _sed_is_in_place(args):
-        candidates.extend(args)
+def _positional_targets(
+    arguments: Sequence[str], *, value_options: frozenset[str] = frozenset()
+) -> list[str]:
+    targets: list[str] = []
+    index = 0
+    while index < len(arguments):
+        arg = arguments[index]
+        if arg == "--":
+            targets.extend(arguments[index + 1 :])
+            break
+        if arg.startswith("-") and arg != "-":
+            index += 2 if arg in value_options else 1
+            continue
+        targets.append(arg)
+        index += 1
+    return targets
+
+
+def _git_write_targets(tokens: Sequence[str], directory: Path) -> list[str]:
+    try:
+        inv = git_command(tokens, directory)
+    except ValueError:
+        return []
+    if inv is None:
+        return []
+    sub, args, cur = inv
+    paths: list[str] = []
+    if sub == "restore":
+        paths = _positional_targets(
+            args, value_options=frozenset({"-s", "--source", "--conflict"})
+        )
+    elif sub == "checkout" and "--" in args:
+        paths = list(args[args.index("--") + 1 :])
+    return [str(Path(p) if Path(p).is_absolute() else cur / p) for p in paths]
+
+
+def _command_direct_candidates(
+    exe: str, args: Sequence[str], directory: Path
+) -> list[str]:
+    if exe in {"cp", "install", "mv", "ln"}:
+        copy_key = "cp" if exe == "ln" else exe
+        return _copy_move_targets(copy_key, args, directory)
+    if exe in {"tee", "rm", "unlink"}:
+        return _positional_targets(args)
+    if exe == "truncate":
+        return _positional_targets(
+            args, value_options=frozenset({"-s", "--size", "-r", "--reference"})
+        )
+    if exe == "dd":
+        return [
+            arg.split("=", 1)[1]
+            for arg in args
+            if arg.startswith("of=") and len(arg) > len("of=")
+        ]
+    if exe == "sed" and _sed_is_in_place(args):
+        return list(args)
+    return []
+
+
+def _nested_write_targets(
+    tokens: Sequence[str],
+    exe: str,
+    args: Sequence[str],
+    directory: Path,
+    *,
+    _depth: int,
+) -> list[str]:
+    if _depth >= _MAX_WRAPPER_DEPTH:
+        return []
     out: list[str] = []
-    for candidate in candidates:
-        p = Path(candidate)
-        out.append(str(p if p.is_absolute() else directory / p))
+    if inner_cmd := _subshell_command_string(exe, args):
+        try:
+            inner_dir = directory
+            for inner_seg in _tokenized_segments(inner_cmd):
+                clean_seg = _strip_redirections(inner_seg)
+                if (
+                    clean_seg
+                    and clean_seg[0] == "cd"
+                    and len(clean_seg) == _CD_TOKEN_COUNT
+                ):
+                    inner_dir = (inner_dir / clean_seg[1]).resolve()
+                    continue
+                for redir in _redirection_targets(inner_seg):
+                    rp = Path(redir)
+                    out.append(str(rp if rp.is_absolute() else inner_dir / rp))
+                out.extend(
+                    _direct_write_targets(inner_seg, inner_dir, _depth=_depth + 1)
+                )
+        except ValueError:
+            pass
+    if inner_tokens := _runner_inner_tokens(tokens, exe, args):
+        out.extend(_direct_write_targets(inner_tokens, directory, _depth=_depth + 1))
+    return out
+
+
+def _direct_write_targets(
+    tokens: Sequence[str], directory: Path, *, _depth: int = 0
+) -> list[str]:
+    exe, args, _, _, _ = _unwrap(tokens)
+    candidates = _command_direct_candidates(exe, args, directory)
+    out = [str(Path(c) if Path(c).is_absolute() else directory / c) for c in candidates]
+    if exe == "git":
+        out.extend(_git_write_targets(tokens, directory))
+    out.extend(_nested_write_targets(tokens, exe, args, directory, _depth=_depth))
     return out
 
 
@@ -1353,6 +1681,7 @@ def _special_cat(path: str) -> str | None:
     if (
         path == "AGENTS.md"
         or path.endswith("/AGENTS.md")
+        or path in _VALIDATED_DOC_PATHS
         or (path.startswith(".agents/skills/") and path.endswith(skill_ext))
     ):
         return "skills"
