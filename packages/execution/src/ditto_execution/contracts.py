@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Protocol, runtime_checkable
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal, Protocol, runtime_checkable
 
 from ditto_execution.audit.models import (
     PreTradeDecisionPayload,
@@ -15,6 +18,11 @@ from ditto_execution.models import BrokerEventRecord
 
 __all__ = [
     "BrokerEventDataPort",
+    "ConfirmedPendingLegRecord",
+    "OrderDraftBatchRecord",
+    "SignalExecutionPlanRecord",
+    "SignalExecutionPlanStorePort",
+    "SignalPlanFillLegRecord",
     "TradeAuditor",
 ]
 
@@ -79,4 +87,114 @@ class BrokerEventDataPort(Protocol):
         end_date: str | None = None,
     ) -> list[BrokerEventRecord]:
         """按运行、事件类型、关联键和日期查询标准化券商事件."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmedPendingLegRecord:
+    """Persisted confirmed-but-unbooked fill leg snapshot inside a plan."""
+
+    shares: int
+    price: Decimal
+    executed_at: str
+    confirmed_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SignalPlanFillLegRecord:
+    """Persisted fill leg row in ``signal_plan_fill_legs`` (append + status only)."""
+
+    leg_id: str
+    plan_id: str
+    leg_seq: int
+    manual_entry_id: str
+    shares: int
+    price: Decimal
+    executed_at: str
+    status: Literal["active", "reversed"]
+    reversal_entry_id: str | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SignalExecutionPlanRecord:
+    """Persisted execution plan aggregate from ``signal_execution_plans`` & legs."""
+
+    plan_id: str
+    account_id: str
+    signal_date: str
+    basis_close_date: str
+    earliest_executable_date: str
+    instrument_id: int
+    side: Literal["buy", "sell"]
+    planned_shares: int
+    plan_price: Decimal
+    stop_price: Decimal | None
+    target_price: Decimal | None
+    risk_1r: Decimal | None
+    plan_version: int
+    status: Literal["pending", "partially_booked", "fully_booked", "vetoed", "blocked"]
+    confirmed_pending: ConfirmedPendingLegRecord | None
+    legs: tuple[SignalPlanFillLegRecord, ...]
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class OrderDraftBatchRecord:
+    """Persisted non-ledger batch draft receipt in ``order_draft_batches``."""
+
+    batch_id: str
+    account_id: str
+    signal_date: str
+    items: tuple[dict[str, object], ...]
+    cash_summary: dict[str, object]
+    created_at: datetime
+    updated_at: datetime
+
+
+class SignalExecutionPlanStorePort(Protocol):
+    """Persistence port for signal execution plans, fill legs, and draft batches."""
+
+    def get_plan(self, plan_id: str) -> SignalExecutionPlanRecord | None:
+        """Return one execution plan with all fill legs ordered by ``leg_seq``."""
+        ...
+
+    def list_plans(
+        self,
+        *,
+        account_id: str | None = None,
+        signal_date: str | None = None,
+        instrument_id: int | None = None,
+        status: str | None = None,
+    ) -> tuple[SignalExecutionPlanRecord, ...]:
+        """List execution plans matching optional filters."""
+        ...
+
+    def save_plan(
+        self,
+        plan: SignalExecutionPlanRecord,
+    ) -> SignalExecutionPlanRecord:
+        """Atomically persist plan header & fill legs (never deletes leg rows)."""
+        ...
+
+    def get_draft_batch(self, batch_id: str) -> OrderDraftBatchRecord | None:
+        """Return one saved order draft batch by ``batch_id``."""
+        ...
+
+    def save_draft_batch(
+        self,
+        batch: OrderDraftBatchRecord,
+    ) -> OrderDraftBatchRecord:
+        """Upsert one non-ledger order draft batch."""
+        ...
+
+    def list_draft_batches(
+        self,
+        *,
+        account_id: str | None = None,
+        signal_date: str | None = None,
+        limit: int = 50,
+    ) -> tuple[OrderDraftBatchRecord, ...]:
+        """List saved non-ledger order draft batches newest first."""
         ...

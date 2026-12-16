@@ -44,6 +44,7 @@ EXPECTED_ROUTE_MODULES: tuple[str, ...] = (
     "review_cockpit_routes",
     "risk_v2_routes",
     "screener_v2_routes",
+    "signal_plans",
     "signals_v2_routes",
     "source",
     "strategy",
