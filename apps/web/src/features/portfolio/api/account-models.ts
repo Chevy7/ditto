@@ -700,6 +700,12 @@ export interface PaperSignalSuggestions {
 	readonly suggestions: readonly PaperSignalSuggestion[];
 }
 
+export const CONSOLIDATED_MANUAL_ACCOUNT_ID = "ALL_MANUAL" as const;
+
+export function isConsolidatedManualAccountId(accountId: string | null | undefined): boolean {
+	return typeof accountId === "string" && accountId.trim() === CONSOLIDATED_MANUAL_ACCOUNT_ID;
+}
+
 export function sameSnapshotSet(left: readonly string[], right: readonly string[]): boolean {
 	const sortedLeft = [...left].sort();
 	const sortedRight = [...right].sort();

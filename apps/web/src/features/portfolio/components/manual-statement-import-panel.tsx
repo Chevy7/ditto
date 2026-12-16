@@ -1,23 +1,22 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
-import { type ManualAccountEvent, type ManualEventBody, recordManualAccountEvent } from "../api/manual-accounts";
-import { downloadTextBlob } from "../lib/download";
 import {
-	type DuplicateSource,
-	findDuplicateRows,
-	hashStatementContent,
-	type ImportRow,
-	importIdempotencyKey,
-	importRowToEventBody,
-	parseStatementCsv,
-	toStatementTemplateCsv,
-} from "../lib/statement-import";
+	type CsvImportResponse,
+	importManualStatement,
+	type ManualAccountEvent,
+	type ManualStatementImportBody,
+	previewManualStatementImport,
+	type StatementImportPreviewResponse,
+	type StatementParserFormat,
+	type StatementPreviewRowResponse,
+} from "../api/manual-accounts";
+import { downloadTextBlob } from "../lib/download";
+import { toStatementTemplateCsv } from "../lib/statement-import";
 
 const INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60";
 
-// 展示层千分位（票 772 视觉门）：与账本/快照同 Intl 口径；非数字原样显示。
 const money = (value: string): string => {
 	const parsed = Number(value);
 	if (value.trim() === "" || !Number.isFinite(parsed)) return value;
@@ -42,117 +41,147 @@ const EVENT_LABELS: Readonly<Record<string, string>> = {
 	other_corporate_action: "其他公司行动",
 };
 
-interface ImportOutcome {
-	readonly created: number;
-	readonly replayed: number;
-	readonly failures: readonly string[];
+const PARSER_FORMAT_LABELS: Readonly<Record<StatementImportPreviewResponse["parser_format_used"], string>> = {
+	tonghuashun: "同花顺交割单",
+	ditto_csv: "Ditto 标准 CSV",
+};
+
+const ROW_STATUS_BADGE: Readonly<
+	Record<StatementPreviewRowResponse["status"], { readonly label: string; readonly cls: string }>
+> = {
+	new: {
+		label: "可入账",
+		cls: "text-(--color-status-healthy-fg)",
+	},
+	duplicate: {
+		label: "重复指纹（跳过）",
+		cls: "text-(--color-risk-warning-fg)",
+	},
+	conflict: {
+		label: "冲突需核对",
+		cls: "text-(--color-risk-critical-fg) font-semibold",
+	},
+};
+
+function bytesToBase64(bytes: Uint8Array): string {
+	let binary = "";
+	const chunkSize = 0x8000;
+	for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+		const slice = bytes.subarray(offset, offset + chunkSize);
+		binary += String.fromCharCode(...slice);
+	}
+	return btoa(binary);
 }
 
-interface PreviewState {
-	readonly fileHash: string;
-	readonly rows: readonly ImportRow[];
-	readonly duplicates: ReadonlyMap<number, DuplicateSource>;
-	readonly truncated: boolean;
+async function readFileAsBase64(file: File): Promise<string> {
+	if (typeof file.arrayBuffer === "function") {
+		const buffer = await file.arrayBuffer();
+		return bytesToBase64(new Uint8Array(buffer));
+	}
+	return new Promise<string>((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => {
+			if (reader.result instanceof ArrayBuffer) {
+				resolve(bytesToBase64(new Uint8Array(reader.result)));
+			} else {
+				reject(new Error("无法读取二进制文件内容"));
+			}
+		};
+		reader.onerror = () => reject(reader.error ?? new Error("文件读取失败"));
+		reader.readAsArrayBuffer(file);
+	});
+}
+
+interface ActivePayload {
+	readonly body: ManualStatementImportBody;
+	readonly sourceLabel: string;
 }
 
 /**
- * 对账单流水导入（票 772）：上传/粘贴 → 预览（逐行校验 + 疑似重复标记）→
- * 确认入账。解析与重复检测都在本地完成（解析不是财务重算，账本事件由工作面
- * 提供）；确认逐行复用现有 record-event 端点，幂等键 import:<文件哈希>:<行序>
- * 由文件内容派生——同一文件重复确认=服务端精确重放，零双记。
+ * 可插拔对账单 / 同花顺交割单预览与导入（Stage N4D）：
+ * 支持格式选择（自动识别 / 同花顺交割单 / Ditto 标准 CSV）、合并同委托分拆成交、
+ * GBK/UTF-8 原始字节 base64 无损上传、服务端干跑预览（业务分类、重复指纹、现金影响与告警）
+ * 及一键幂等入账。
  */
 export function ManualStatementImportPanel({
 	accountId,
-	events,
+	events: _events,
 	onImported,
 }: {
 	readonly accountId: string;
-	/** 当前账本事件：预览时用于「疑似重复」检测（同类型+同日+同额+同 instrument）。 */
 	readonly events: readonly ManualAccountEvent[];
-	/** 入账完成后由工作面重读账本（导入的事件与重复标记立即回到同一事实源）。 */
 	readonly onImported: () => Promise<void> | void;
 }) {
+	const [parserFormat, setParserFormat] = useState<StatementParserFormat>("auto");
+	const [mergeSameOrder, setMergeSameOrder] = useState<boolean>(true);
 	const [file, setFile] = useState<File | null>(null);
 	const [pasted, setPasted] = useState("");
-	const [preview, setPreview] = useState<PreviewState | null>(null);
-	const [excluded, setExcluded] = useState<ReadonlySet<number>>(() => new Set());
-	const [outcome, setOutcome] = useState<ImportOutcome | null>(null);
+	const [activePayload, setActivePayload] = useState<ActivePayload | null>(null);
+	const [preview, setPreview] = useState<StatementImportPreviewResponse | null>(null);
+	const [outcome, setOutcome] = useState<CsvImportResponse | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
-	const summary = useMemo(() => {
-		if (preview === null) return null;
-		let valid = 0;
-		let invalid = 0;
-		for (const row of preview.rows) {
-			if (row.kind === "valid") valid += 1;
-			else invalid += 1;
-		}
-		return { valid, invalid, duplicates: preview.duplicates.size };
-	}, [preview]);
-
 	async function startPreview(): Promise<void> {
+		setBusy(true);
 		setError(null);
 		setOutcome(null);
 		try {
-			const text = file !== null ? await file.text() : pasted;
-			const fileHash = await hashStatementContent(text);
-			const parsed = parseStatementCsv(text);
-			setPreview({
-				fileHash,
-				rows: parsed.rows,
-				duplicates: findDuplicateRows(parsed.rows, events),
-				truncated: parsed.truncated,
-			});
-			setExcluded(new Set());
+			let body: ManualStatementImportBody;
+			let sourceLabel: string;
+			if (file !== null) {
+				const contentBase64 = await readFileAsBase64(file);
+				body = {
+					content_base64: contentBase64,
+					csv_text: null,
+					parser_format: parserFormat,
+					merge_same_order: mergeSameOrder,
+				};
+				sourceLabel = file.name;
+			} else {
+				body = {
+					csv_text: pasted,
+					content_base64: null,
+					parser_format: parserFormat,
+					merge_same_order: mergeSameOrder,
+				};
+				sourceLabel = "粘贴内容";
+			}
+			const result = await previewManualStatementImport(accountId, body);
+			setActivePayload({ body, sourceLabel });
+			setPreview(result);
 		} catch (cause) {
 			setPreview(null);
-			setError(cause instanceof Error ? cause.message : "解析失败");
+			setActivePayload(null);
+			setError(cause instanceof Error ? cause.message : "预览解析失败");
+		} finally {
+			setBusy(false);
 		}
 	}
 
 	async function confirmImport(): Promise<void> {
-		if (preview === null) return;
-		const rows = preview.rows.filter(
-			(row): row is Extract<ImportRow, { kind: "valid" }> => row.kind === "valid" && !excluded.has(row.rowIndex),
-		);
-		if (rows.length === 0) return;
+		if (!preview || !activePayload || !preview.can_commit) return;
 		setBusy(true);
 		setError(null);
-		let created = 0;
-		let replayed = 0;
-		const failures: string[] = [];
-		// 逐行顺序提交：每行独立幂等键，单行失败不吞掉其余行，失败原因按行汇报。
-		for (const row of rows) {
-			const body: ManualEventBody = importRowToEventBody(row, importIdempotencyKey(preview.fileHash, row.rowIndex));
-			try {
-				const receipt = await recordManualAccountEvent(accountId, body);
-				if (receipt.status === "replayed") replayed += 1;
-				else created += 1;
-			} catch (cause) {
-				failures.push(
-					`第 ${row.lineNumber} 行（${EVENT_LABELS[row.eventType] ?? row.eventType}）：${cause instanceof Error ? cause.message : String(cause)}`,
-				);
-			}
+		try {
+			const result = await importManualStatement(accountId, activePayload.body);
+			setOutcome(result);
+			await onImported();
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : "确认入账失败");
+		} finally {
+			setBusy(false);
 		}
-		setOutcome({ created, replayed, failures });
-		setBusy(false);
-		await onImported();
 	}
 
 	function resetToInput(): void {
 		setFile(null);
 		setPasted("");
+		setActivePayload(null);
 		setPreview(null);
-		setExcluded(new Set());
 		setOutcome(null);
 		setError(null);
 	}
-
-	const includedValidRows =
-		preview?.rows.filter(
-			(row): row is Extract<ImportRow, { kind: "valid" }> => row.kind === "valid" && !excluded.has(row.rowIndex),
-		) ?? [];
 
 	return (
 		<section
@@ -163,7 +192,8 @@ export function ManualStatementImportPanel({
 				<div>
 					<h2 className="text-sm font-semibold text-(--color-foreground)">对账单流水导入</h2>
 					<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
-						CSV 一行一条事件；先预览逐行核对，确认后才入账。同一文件重复确认会精确重放，不会重复入账。
+						支持同花顺交割单（GBK / UTF-8 自动探测与同委托分拆合并）及 Ditto 标准
+						CSV；先干跑预览核对业务指纹，确认后幂等入账。
 					</p>
 				</div>
 				<Button
@@ -178,170 +208,278 @@ export function ManualStatementImportPanel({
 
 			{preview === null ? (
 				<div className="grid gap-3 p-4">
+					<div className="flex flex-wrap items-center gap-4 text-xs">
+						<label className="flex items-center gap-2 text-(--color-foreground-secondary)">
+							交割单格式
+							<select
+								aria-label="交割单格式"
+								data-testid="statement-parser-format"
+								value={parserFormat}
+								disabled={busy}
+								onChange={(event) => setParserFormat(event.currentTarget.value as StatementParserFormat)}
+								className={INPUT_CLASS}
+							>
+								<option value="auto">自动识别（同花顺 / Ditto CSV）</option>
+								<option value="tonghuashun">同花顺交割单</option>
+								<option value="ditto_csv">Ditto 标准 CSV</option>
+							</select>
+						</label>
+						<label className="inline-flex items-center gap-1.5 text-(--color-foreground)">
+							<input
+								type="checkbox"
+								aria-label="合并同委托分拆成交"
+								data-testid="statement-merge-same-order"
+								checked={mergeSameOrder}
+								disabled={busy}
+								onChange={(event) => setMergeSameOrder(event.currentTarget.checked)}
+							/>
+							合并同委托分拆成交
+						</label>
+					</div>
+
 					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 						选择对账单 CSV 文件
 						<input
 							aria-label="选择对账单 CSV 文件"
 							type="file"
-							accept=".csv,text/csv"
+							accept=".csv,.tsv,.txt,.xls,text/csv,text/tab-separated-values,text/plain"
 							className="font-data text-xs text-(--color-foreground-secondary)"
 							onChange={(event) => setFile(event.currentTarget.files?.[0] ?? null)}
 						/>
+						<span className="text-(--color-foreground-tertiary)">
+							文件将以原始字节 Base64 无损传输，完整保留同花顺 GBK / GB18030 或 UTF-8 编码。
+						</span>
 					</label>
+
 					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 						或粘贴 CSV 内容
 						<textarea
 							aria-label="或粘贴 CSV 内容"
 							className={`${INPUT_CLASS} min-h-24 resize-y font-sans`}
-							placeholder="event_type,trade_date,…"
+							placeholder="支持粘贴 Ditto 标准 CSV 或同花顺制表符交割单文本…"
 							value={pasted}
 							onChange={(event) => setPasted(event.currentTarget.value)}
 						/>
 					</label>
+
 					<div className="flex items-center gap-3">
 						<Button
 							type="button"
 							disabled={busy || (file === null && pasted.trim() === "")}
 							onClick={() => void startPreview()}
 						>
-							解析预览
+							{busy ? "解析预览中…" : "解析预览"}
 						</Button>
-						<span className="text-xs text-(--color-foreground-tertiary)">解析在本地完成；文件内容不会自动入账。</span>
+						<span className="text-xs text-(--color-foreground-tertiary)">
+							预览为干跑校验，不改动账本；确认入账前可核对每条业务类别与幂等指纹。
+						</span>
 					</div>
 				</div>
 			) : (
-				<div className="grid gap-3 p-4">
-					<p role="status" className="text-xs text-(--color-foreground-secondary)">
-						共 {preview.rows.length} 行：{summary?.valid ?? 0} 行可入账
-						{summary && summary.duplicates > 0 ? `（其中 ${summary.duplicates} 行疑似重复）` : ""}、
-						{summary?.invalid ?? 0} 行解析错误
-						{file !== null ? `（来源：${file.name}）` : "（来源：粘贴内容）"}
-					</p>
-					{preview.truncated && (
-						<p
-							role="alert"
+				<div data-testid="statement-import-preview" className="grid gap-3 p-4">
+					<div
+						role="status"
+						className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs text-(--color-foreground-secondary)"
+					>
+						<div className="flex flex-wrap items-center gap-2">
+							<span className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-1.5 py-0.5 font-medium text-(--color-foreground)">
+								{PARSER_FORMAT_LABELS[preview.parser_format_used]}
+							</span>
+							<span className="font-data">编码 {preview.detected_encoding}</span>
+							{preview.merged_order_groups > 0 && (
+								<span className="rounded-(--radius-sm) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 text-(--brand-accent-stamp-fg)">
+									合并同委托 {preview.merged_order_groups} 组
+								</span>
+							)}
+							<span>
+								共 {preview.total_rows} 行：{preview.new_count} 条可入账 · {preview.duplicate_count} 条重复指纹 ·{" "}
+								{preview.conflict_count} 条冲突 · {preview.failed_count} 条解析错误
+								{activePayload ? `（来源：${activePayload.sourceLabel}）` : ""}
+							</span>
+						</div>
+						<span className="font-data tabular-nums text-(--color-foreground)">
+							可用现金：¥{money(preview.before_cash_available)} → ¥{money(preview.after_cash_available)}（
+							{money(preview.cash_delta)}）
+						</span>
+					</div>
+
+					{preview.warnings.length > 0 && (
+						<div
+							data-testid="statement-import-warnings"
+							role="status"
 							className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-risk-warning-bg) px-3 py-2 text-xs text-(--color-risk-warning-fg)"
 						>
-							存在未闭合引号：错误行之后的剩余内容未解析，修复后重新预览。
-						</p>
+							<p className="font-medium">导入预览提示：</p>
+							<ul className="mt-1 list-inside list-disc space-y-0.5">
+								{preview.warnings.map((warning) => (
+									<li key={warning}>{warning}</li>
+								))}
+							</ul>
+						</div>
 					)}
+
+					{preview.errors.length > 0 && (
+						<div
+							data-testid="statement-import-errors"
+							role="alert"
+							className="rounded-(--radius-sm) border border-(--color-risk-critical-fg)/40 bg-(--color-risk-critical-bg) px-3 py-2 text-xs text-(--color-risk-critical-fg)"
+						>
+							<p className="font-medium">解析失败行（{preview.errors.length} 条）：</p>
+							<ul className="mt-1 list-inside list-disc space-y-0.5 font-data">
+								{preview.errors.map((err) => (
+									<li key={`${err.row_number}-${err.reason}`}>
+										第 {err.row_number} 行：{err.reason}
+									</li>
+								))}
+							</ul>
+						</div>
+					)}
+
 					<DittoTable
 						tableId="manual-statement-import-preview"
 						caption="对账单导入预览"
 						tableAriaLabel="对账单导入预览"
-						rows={preview.rows}
+						rows={preview.items}
 						columns={
 							[
 								{
-									id: "include",
-									header: "入账",
+									id: "rows",
+									header: "源行号",
 									sticky: true,
 									alwaysVisible: true,
-									render: (row) =>
-										row.kind === "valid" ? (
-											<input
-												aria-label={`排除第 ${row.lineNumber} 行`}
-												type="checkbox"
-												checked={!excluded.has(row.rowIndex)}
-												onChange={(event) => {
-													const next = new Set(excluded);
-													if (event.currentTarget.checked) next.delete(row.rowIndex);
-													else next.add(row.rowIndex);
-													setExcluded(next);
-												}}
-											/>
-										) : (
-											<span aria-hidden="true">—</span>
-										),
+									render: (row) => <span className="font-data">{row.row_numbers.join(",")}</span>,
 								},
 								{
-									id: "line",
-									header: "行",
-									numeric: true,
-									sortKey: "lineNumber",
-									render: (row) => <span className="font-data">{row.lineNumber}</span>,
+									id: "category",
+									header: "业务类别",
+									alwaysVisible: true,
+									render: (row) => (
+										<div className="flex flex-col">
+											<span className="font-semibold text-(--color-foreground)">
+												{EVENT_LABELS[row.event_type] ?? row.event_type}
+											</span>
+											{row.raw_operation && row.raw_operation !== row.event_type && (
+												<span className="text-xs text-(--color-foreground-tertiary)">{row.raw_operation}</span>
+											)}
+										</div>
+									),
 								},
 								{
-									id: "type",
-									header: "类型",
-									render: (row) =>
-										row.kind === "valid" ? (
-											<span className="font-semibold">{EVENT_LABELS[row.eventType] ?? row.eventType}</span>
-										) : (
-											<span className="font-medium text-(--color-risk-warning-fg)">解析失败</span>
-										),
+									id: "security",
+									header: "标的",
+									render: (row) => (
+										<div className="flex flex-col">
+											<span className="font-data text-(--color-foreground)">
+												{row.raw_symbol ?? (row.instrument_id !== null ? `#${row.instrument_id}` : "—")}
+											</span>
+											{row.raw_security_name && (
+												<span className="text-xs text-(--color-foreground-secondary)">{row.raw_security_name}</span>
+											)}
+										</div>
+									),
 								},
 								{
 									id: "date",
-									header: "日期",
-									render: (row) => <span className="font-data">{row.kind === "valid" ? row.tradeDate : "—"}</span>,
-								},
-								{
-									id: "gross",
-									header: "总额",
-									numeric: true,
-									render: (row) => (row.kind === "valid" ? money(row.grossAmount) : "—"),
-								},
-								{
-									id: "fees",
-									header: "费用 / 税费",
-									numeric: true,
-									render: (row) => (row.kind === "valid" ? `${money(row.fees)} / ${money(row.tax)}` : "—"),
+									header: "日期 / 时间",
+									render: (row) => (
+										<span className="font-data">
+											{row.trade_date}
+											{row.executed_at ? ` ${row.executed_at}` : ""}
+										</span>
+									),
 								},
 								{
 									id: "quantity",
 									header: "数量",
 									numeric: true,
-									render: (row) => (row.kind === "valid" ? row.quantity : "—"),
-								},
-								{
-									id: "instrument",
-									header: "Instrument",
 									render: (row) => (
-										<span className="font-data">
-											{row.kind === "valid" ? (row.instrumentId === null ? "—" : row.instrumentId) : "—"}
+										<span className="inline-flex items-center gap-1 font-data tabular-nums">
+											<span>{row.quantity}</span>
+											{row.merged_fill_count > 1 && (
+												<span className="rounded-(--radius-sm) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1 text-xs text-(--brand-accent-stamp-fg)">
+													合并 {row.merged_fill_count} 笔
+												</span>
+											)}
 										</span>
 									),
 								},
 								{
-									id: "status",
-									header: "状态",
+									id: "gross",
+									header: "均价 / 总额",
+									numeric: true,
+									render: (row) => (
+										<span className="font-data tabular-nums">
+											{money(row.price)} / {money(row.gross_amount)}
+										</span>
+									),
+								},
+								{
+									id: "fees",
+									header: "费用 / 税费",
+									numeric: true,
+									render: (row) => (
+										<span className="font-data tabular-nums">
+											{money(row.fees)} / {money(row.tax)}
+										</span>
+									),
+								},
+								{
+									id: "fingerprint",
+									header: "幂等指纹与状态",
+									alwaysVisible: true,
 									render: (row) => {
-										if (row.kind === "error") {
-											return <span>解析失败：{row.message}</span>;
-										}
-										const duplicate = preview.duplicates.get(row.rowIndex);
-										return duplicate === undefined ? (
-											<span className="text-(--color-status-healthy-fg)">可入账</span>
-										) : (
-											<span className="text-(--color-risk-warning-fg)">
-												疑似重复（{duplicate === "ledger" ? "与账本已有事件一致" : "与文件内更早一行一致"}）
-											</span>
+										const badge = ROW_STATUS_BADGE[row.status] ?? ROW_STATUS_BADGE.new;
+										return (
+											<div className="flex flex-col gap-0.5">
+												<span className={badge.cls}>{badge.label}</span>
+												<span
+													className="max-w-44 truncate font-data text-xs text-(--color-foreground-tertiary)"
+													title={row.business_fingerprint}
+												>
+													{row.business_fingerprint}
+												</span>
+												{row.warnings.length > 0 && (
+													<span className="text-xs text-(--color-risk-warning-fg)">{row.warnings.join("；")}</span>
+												)}
+											</div>
 										);
 									},
 								},
-							] satisfies readonly DittoTableColumn<(typeof preview.rows)[number]>[]
+							] satisfies readonly DittoTableColumn<StatementPreviewRowResponse>[]
 						}
-						getRowKey={(row) => String(row.rowIndex)}
+						getRowKey={(row) => `${row.idempotency_key}-${row.row_numbers.join("-")}`}
 						getRowClassName={(row) =>
-							row.kind === "error" ? "bg-(--color-risk-warning-bg) text-(--color-risk-warning-fg)" : undefined
+							row.status === "conflict"
+								? "bg-(--color-risk-critical-bg)"
+								: row.status === "duplicate"
+									? "bg-(--color-risk-warning-bg)"
+									: undefined
 						}
 						showPresetBar={false}
+						emptyMessage="预览中暂无可识别的业务流水行。"
 					/>
+
 					<div className="flex flex-wrap items-center gap-3">
 						<Button
 							type="button"
-							disabled={busy || includedValidRows.length === 0}
+							data-testid="statement-confirm-import-btn"
+							disabled={busy || !preview.can_commit || preview.items.length === 0}
 							onClick={() => void confirmImport()}
 						>
-							{busy ? "入账中…" : `确认入账（${includedValidRows.length} 行）`}
+							{busy
+								? "入账中…"
+								: preview.new_count > 0
+									? `确认入账（${preview.new_count} 条新增）`
+									: `确认入账（${preview.items.length} 条幂等核对）`}
 						</Button>
 						<Button type="button" variant="outline" disabled={busy} onClick={resetToInput}>
 							重新选择文件
 						</Button>
-						<span className="text-xs text-(--color-foreground-tertiary)">
-							取消勾选即排除该行；解析错误的行不会提交。幂等键按文件内容派生，同文件重复确认=精确重放。
-						</span>
+						{!preview.can_commit && (
+							<span role="alert" className="text-xs text-(--color-risk-critical-fg)">
+								存在冲突或阻断性错误，暂不可提交入账，请先修正源文件后重新预览。
+							</span>
+						)}
 					</div>
 				</div>
 			)}
@@ -352,13 +490,24 @@ export function ManualStatementImportPanel({
 					className="border-t border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-3 text-xs text-(--color-foreground-secondary)"
 				>
 					<p>
-						导入完成：新入账 {outcome.created} 行、重放 {outcome.replayed} 行
-						{outcome.failures.length > 0 ? `、失败 ${outcome.failures.length} 行` : ""}。
+						导入完成：新入账 {outcome.imported_count} 条、重放 {outcome.replayed_count} 条
+						{outcome.failed_count > 0 ? `、失败 ${outcome.failed_count} 条` : ""}（
+						{PARSER_FORMAT_LABELS[outcome.parser_format_used]} · {outcome.detected_encoding}
+						{outcome.merged_order_groups > 0 ? ` · 合并同委托 ${outcome.merged_order_groups} 组` : ""}）。
 					</p>
-					{outcome.failures.length > 0 && (
+					{outcome.warnings && outcome.warnings.length > 0 && (
 						<ul className="mt-1 list-inside list-disc text-(--color-risk-warning-fg)">
-							{outcome.failures.map((failure) => (
-								<li key={failure}>{failure}</li>
+							{outcome.warnings.map((warning) => (
+								<li key={warning}>{warning}</li>
+							))}
+						</ul>
+					)}
+					{outcome.errors.length > 0 && (
+						<ul className="mt-1 list-inside list-disc text-(--color-risk-critical-fg)">
+							{outcome.errors.map((err) => (
+								<li key={`${err.row_number}-${err.reason}`}>
+									第 {err.row_number} 行：{err.reason}
+								</li>
 							))}
 						</ul>
 					)}

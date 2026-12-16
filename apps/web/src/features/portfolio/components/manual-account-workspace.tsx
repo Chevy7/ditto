@@ -11,10 +11,12 @@ import { useQueryClockStore } from "@/features/shell";
 import { useLiveQuotes } from "@/hooks/use-live-quotes";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import {
+	CONSOLIDATED_MANUAL_ACCOUNT_ID,
 	correctManualAccountEvent,
 	createManualAccount,
 	fetchManualAccountLedger,
 	fetchManualAccounts,
+	isConsolidatedManualAccountId,
 	type ManualAccountEvent,
 	type ManualAccountLedger,
 	type ManualEventBody,
@@ -24,6 +26,7 @@ import {
 	reverseManualAccountEvent,
 } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
+import { fetchPortfolioRiskOverview, riskV2Keys } from "../api/risk-v2";
 import type { IncomingManualPlanDraft } from "../lib/manual-drafts.store";
 import { AccountIdentityStrip } from "./account-identity-strip";
 import { ManualAccountEventComposer } from "./manual-account-event-composer";
@@ -248,8 +251,12 @@ function ManualAccountSelector({
 }) {
 	const accountsQuery = useQuery({
 		queryKey: tradingKeys.manualAccounts(),
-		queryFn: fetchManualAccounts,
+		queryFn: () => fetchManualAccounts(),
 	});
+	const realAccounts = useMemo(
+		() => (accountsQuery.data ?? []).filter((account) => !isConsolidatedManualAccountId(account.account_id)),
+		[accountsQuery.data],
+	);
 	return (
 		<section
 			aria-label="选择 MANUAL 账户"
@@ -275,14 +282,37 @@ function ManualAccountSelector({
 					</Button>
 				</div>
 			)}
-			{accountsQuery.data && accountsQuery.data.length === 0 && (
+			{accountsQuery.data && realAccounts.length === 0 && (
 				<p className="mt-4 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-4 text-xs text-(--color-foreground-secondary)">
 					还没有 MANUAL 账户；可在下方创建第一个。
 				</p>
 			)}
-			{accountsQuery.data && accountsQuery.data.length > 0 && (
+			{accountsQuery.data && realAccounts.length > 0 && (
 				<ul className="mt-4 divide-y divide-(--color-border-subtle)">
-					{accountsQuery.data.map((account) => (
+					<li className="flex items-center justify-between gap-3 rounded-(--radius-sm) bg-(--color-surface-strip) px-3 py-2.5">
+						<div className="min-w-0">
+							<div className="flex flex-wrap items-center gap-2">
+								<p className="truncate text-sm font-semibold text-(--color-foreground)">全部实盘合并 (ALL_MANUAL)</p>
+								<span className="rounded-(--radius-sm) border border-(--chart-combo-manual)/50 px-1.5 py-0.5 text-xs font-medium text-(--chart-combo-manual)">
+									只读聚合 · {realAccounts.length} 个实盘账户
+								</span>
+							</div>
+							<p className="mt-0.5 truncate text-xs text-(--color-foreground-tertiary)">
+								汇总全部活跃 Manual 账户总净资产、现金占比、合并持仓与申万行业集中度（禁止写操作）
+							</p>
+						</div>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							data-testid="open-all-manual-consolidated"
+							aria-label="打开全部实盘合并 (ALL_MANUAL)"
+							onClick={() => onAccountSelected?.(CONSOLIDATED_MANUAL_ACCOUNT_ID)}
+						>
+							查看合并总览
+						</Button>
+					</li>
+					{realAccounts.map((account) => (
 						<li key={account.account_id} className="flex items-center justify-between gap-3 py-2.5">
 							<div className="min-w-0">
 								<p className="truncate text-sm font-medium text-(--color-foreground)">{account.account_name}</p>
@@ -472,16 +502,45 @@ function WorkspaceEntry({
 	);
 }
 
-function SnapshotSummary({ snapshot }: { readonly snapshot: ManualAccountLedger["snapshot"] }) {
-	const metrics = [
-		["总资产", formatMoney(snapshot.total_value)],
-		["可用现金", formatMoney(snapshot.cash.available)],
-		["已实现 PnL", formatMoney(snapshot.realized_pnl)],
-		["未实现 PnL", formatMoney(snapshot.unrealized_pnl)],
-		["累计费用", formatMoney(snapshot.total_fees)],
-	] as const;
+function SnapshotSummary({
+	snapshot,
+	showCashRatio = false,
+	testId,
+}: {
+	readonly snapshot: ManualAccountLedger["snapshot"];
+	readonly showCashRatio?: boolean | undefined;
+	readonly testId?: string | undefined;
+}) {
+	const totalVal = Number(snapshot.total_value);
+	const cashVal = Number(snapshot.cash.available);
+	const cashRatioText =
+		Number.isFinite(totalVal) && totalVal > 0 && Number.isFinite(cashVal)
+			? `${((cashVal / totalVal) * 100).toFixed(1)}%`
+			: "—";
+	const metrics = showCashRatio
+		? ([
+				["合并总权益", formatMoney(snapshot.total_value)],
+				["合并可用现金", formatMoney(snapshot.cash.available)],
+				["现金占比", cashRatioText],
+				["已实现 PnL", formatMoney(snapshot.realized_pnl)],
+				["未实现 PnL", formatMoney(snapshot.unrealized_pnl)],
+				["累计费用", formatMoney(snapshot.total_fees)],
+			] as const)
+		: ([
+				["总资产", formatMoney(snapshot.total_value)],
+				["可用现金", formatMoney(snapshot.cash.available)],
+				["已实现 PnL", formatMoney(snapshot.realized_pnl)],
+				["未实现 PnL", formatMoney(snapshot.unrealized_pnl)],
+				["累计费用", formatMoney(snapshot.total_fees)],
+			] as const);
 	return (
-		<section aria-label="账户快照" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+		<section
+			aria-label="账户快照"
+			data-testid={testId}
+			className={
+				showCashRatio ? "grid gap-2 sm:grid-cols-2 xl:grid-cols-6" : "grid gap-2 sm:grid-cols-2 xl:grid-cols-5"
+			}
+		>
 			{metrics.map(([label, value]) => (
 				<div
 					key={label}
@@ -624,6 +683,7 @@ function LedgerPanel({
 	ledgerHash,
 	valuationComplete,
 	busy,
+	readOnly = false,
 	reversalTarget,
 	reversalReason,
 	reversalPreview,
@@ -639,6 +699,7 @@ function LedgerPanel({
 	readonly ledgerHash: string;
 	readonly valuationComplete: boolean;
 	readonly busy: boolean;
+	readonly readOnly?: boolean | undefined;
 	readonly reversalTarget?: ManualAccountEvent | undefined;
 	/** 冲正原因提升到工作面：与目标、幂等键构成同一份草稿（票 773）。 */
 	readonly reversalReason: string;
@@ -688,9 +749,11 @@ function LedgerPanel({
 				<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">
 					<IdentityText value={ledgerHash} />
 				</p>
-				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">不可直接编辑；冲正和更正会追加新事件</p>
+				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
+					{readOnly ? "全部实盘合并只读审计流水；更正或冲正须切换至具体单账户" : "不可直接编辑；冲正和更正会追加新事件"}
+				</p>
 			</header>
-			{reversalTarget && (
+			{!readOnly && reversalTarget && (
 				<div className="border-b border-(--color-border-subtle) bg-(--color-risk-warning-bg) p-3">
 					<p className="text-xs font-medium text-(--color-risk-warning-fg)">冲正 {reversalTarget.event_id}</p>
 					{reversalPreviewLoading && (
@@ -765,8 +828,8 @@ function LedgerPanel({
 					const corrected = correctedIds.has(event.event_id);
 					// 入口拆分（票 local-004）：未被控制=更正+冲正；已更正未冲正=仅冲正
 					//（服务端允许 kill chain 撤销整条更正链，但拒绝二次更正）；已冲正=无入口（死亡事件）。
-					const canCorrect = isBusinessEvent && !reversed && !corrected;
-					const canReverse = isBusinessEvent && !reversed;
+					const canCorrect = !readOnly && isBusinessEvent && !reversed && !corrected;
+					const canReverse = !readOnly && isBusinessEvent && !reversed;
 					return (
 						<article key={event.event_id} className="border-b border-(--color-border-subtle) px-4 py-3 last:border-b-0">
 							<div className="flex items-start justify-between gap-3">
@@ -881,6 +944,7 @@ export function ManualAccountWorkspace({
 	readonly onConsumeIncomingDraft?: (() => void) | undefined;
 }) {
 	const effectiveAsOf = asOf ?? localIsoDate();
+	const isConsolidated = isConsolidatedManualAccountId(accountId);
 	const queryClient = useQueryClient();
 	const [message, setMessage] = useState<string | null>(null);
 	const [explanation, setExplanation] = useState<ExplanationState>();
@@ -894,8 +958,20 @@ export function ManualAccountWorkspace({
 	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 	const ledgerQuery = useQuery({
 		queryKey: tradingKeys.manualLedger(accountId ?? "unselected", effectiveAsOf),
-		queryFn: () => fetchManualAccountLedger(accountId ?? "", effectiveAsOf),
+		queryFn: () =>
+			fetchManualAccountLedger(accountId ?? "", effectiveAsOf, undefined, { consolidatedManual: isConsolidated }),
 		enabled: Boolean(accountId),
+	});
+	const consolidatedRiskQuery = useQuery({
+		queryKey: riskV2Keys.overview(effectiveAsOf, CONSOLIDATED_MANUAL_ACCOUNT_ID, true),
+		queryFn: () =>
+			fetchPortfolioRiskOverview({
+				asOfDate: effectiveAsOf,
+				accountId: CONSOLIDATED_MANUAL_ACCOUNT_ID,
+				consolidatedManual: true,
+			}),
+		enabled: isConsolidated,
+		retry: false,
 	});
 	const positionInstrumentIds = useMemo(
 		() => (ledgerQuery.data?.snapshot.positions ?? []).map((p) => p.instrument_id),
@@ -908,13 +984,13 @@ export function ManualAccountWorkspace({
 		enabled: Boolean(accountId),
 	});
 	const { byInstrumentId: planByInstrumentId } = useSignalPlansProgress({
-		accountId,
-		enabled: Boolean(accountId),
+		accountId: isConsolidated ? undefined : accountId,
+		enabled: Boolean(accountId) && !isConsolidated,
 	});
 	const reversalPreviewQuery = useQuery({
 		queryKey: ["manual-reversal-preview", accountId, activeReversalDraft?.target.event_id, effectiveAsOf],
 		queryFn: () => previewManualReversal(accountId ?? "", activeReversalDraft?.target.event_id ?? "", effectiveAsOf),
-		enabled: Boolean(accountId && activeReversalDraft?.target.event_id),
+		enabled: !isConsolidated && Boolean(accountId && activeReversalDraft?.target.event_id),
 		retry: false,
 	});
 	const refresh = async () => {
@@ -1074,27 +1150,103 @@ export function ManualAccountWorkspace({
 	return (
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="manual" accountId={account.account_id} accountName={account.name} />
-			{onSwitchAccount && (
-				<div className="flex justify-end px-4 pt-3">
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						aria-label={`切换账户（当前 ${account.name}）`}
-						onClick={onSwitchAccount}
-					>
-						切换账户
-					</Button>
+			{(onSwitchAccount || (!isConsolidated && onAccountSelected)) && (
+				<div className="flex flex-wrap justify-end gap-2 px-4 pt-3">
+					{!isConsolidated && onAccountSelected && (
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							data-testid="switch-to-all-manual-btn"
+							onClick={() => onAccountSelected(CONSOLIDATED_MANUAL_ACCOUNT_ID)}
+						>
+							全部实盘合并 (ALL_MANUAL)
+						</Button>
+					)}
+					{onSwitchAccount && (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							aria-label={`切换账户（当前 ${account.name}）`}
+							onClick={onSwitchAccount}
+						>
+							切换账户
+						</Button>
+					)}
 				</div>
 			)}
 			<div className="grid gap-4 p-4">
-				<SnapshotSummary snapshot={snapshot} />
+				{isConsolidated && (
+					<div
+						data-testid="manual-consolidated-readonly-banner"
+						className="rounded-(--radius-md) border border-(--chart-combo-manual)/50 bg-(--color-surface-strip) px-4 py-3 text-xs"
+					>
+						<p className="font-semibold text-(--color-foreground)">全部实盘合并 (ALL_MANUAL) · 虚拟只读聚合视图</p>
+						<p className="mt-1 text-(--color-foreground-secondary)">
+							已汇总全部活跃 Manual
+							实盘账户的总净资产、现金占比、合并持仓与申万一级行业集中度；任何录单、出入金、冲正、更正或交割单导入均已强制隐藏，请切换至具体单账户操作。
+						</p>
+					</div>
+				)}
+				<SnapshotSummary
+					snapshot={snapshot}
+					showCashRatio={isConsolidated}
+					testId={isConsolidated ? "manual-consolidated-summary" : undefined}
+				/>
+				{isConsolidated && consolidatedRiskQuery.data && (
+					<section
+						aria-label="合并申万一级行业集中度"
+						data-testid="manual-consolidated-industry-exposure"
+						className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4 space-y-2.5 text-xs"
+					>
+						<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
+							<h2 className="text-sm font-semibold text-(--color-foreground)">合并申万一级行业集中度</h2>
+							<span className="font-data tabular-nums text-(--color-foreground-secondary)">
+								Top-1 {consolidatedRiskQuery.data.top1_weight_pct.toFixed(1)}% · Top-5{" "}
+								{consolidatedRiskQuery.data.top5_weight_pct.toFixed(1)}% · HHI{" "}
+								{consolidatedRiskQuery.data.hhi.toFixed(3)}
+							</span>
+						</div>
+						{consolidatedRiskQuery.data.industry_exposures.length === 0 ? (
+							<p className="text-(--color-foreground-secondary)">当前合并持仓暂无行业暴露。</p>
+						) : (
+							<div className="space-y-2">
+								{consolidatedRiskQuery.data.industry_exposures.map((item) => {
+									const pct = Math.max(0, Math.min(100, item.weight_pct));
+									return (
+										<div key={item.label} className="space-y-1">
+											<div className="flex items-center justify-between gap-2">
+												<span className="font-medium text-(--color-foreground)">
+													{item.label}（{item.position_count} 只）
+												</span>
+												<span className="font-data tabular-nums text-(--color-foreground-secondary)">
+													{item.weight_pct.toFixed(1)}% · ¥
+													{new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(item.market_value)}
+												</span>
+											</div>
+											<svg
+												viewBox="0 0 100 6"
+												preserveAspectRatio="none"
+												className="h-1.5 w-full rounded-xs"
+												aria-hidden="true"
+											>
+												<rect x={0} y={0} width={100} height={6} fill="var(--risk-gauge-track)" />
+												<rect x={0} y={0} width={pct} height={6} fill="var(--chart-combo-manual)" />
+											</svg>
+										</div>
+									);
+								})}
+							</div>
+						)}
+					</section>
+				)}
 				<ManualCashFlowPanel
 					decomposition={ledgerQuery.data.cash_flow}
 					realizedPnl={snapshot.realized_pnl}
 					unrealizedPnl={snapshot.unrealized_pnl}
 				/>
-				{message && (
+				{!isConsolidated && message && (
 					<div
 						role="status"
 						className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs text-(--color-foreground-secondary)"
@@ -1102,37 +1254,42 @@ export function ManualAccountWorkspace({
 						{message}
 					</div>
 				)}
-				{activeExplanation && <LedgerChangeExplanationStrip explanation={activeExplanation} />}
+				{!isConsolidated && activeExplanation && <LedgerChangeExplanationStrip explanation={activeExplanation} />}
 				<ManualHistoryPanel
 					accountId={account.account_id}
 					asOf={effectiveAsOf}
 					ledgerRevision={ledgerQuery.data.ledger_revision}
 					defaultDataVersionIds={availableDataVersionIds}
+					consolidatedManual={isConsolidated}
 				/>
 				<div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.75fr)]">
 					<div className="grid content-start gap-4">
-						<ManualAccountEventComposer
-							key={`${account.account_id}:${activeCorrectionTarget?.event_id ?? "new-event"}`}
-							accountId={account.account_id}
-							asOf={effectiveAsOf}
-							busy={busy}
-							positions={snapshot.positions}
-							instrumentOptions={instrumentOptions}
-							isSearchingInstruments={isSearchingInstruments}
-							onInstrumentSearchChange={onInstrumentSearchChange}
-							correctionTarget={activeCorrectionTarget}
-							incomingPlanDraft={incomingPlanDraft}
-							onConsumeIncomingDraft={onConsumeIncomingDraft}
-							onSubmit={submitEvent}
-							onCancelCorrection={() => setCorrectionTarget(undefined)}
-						/>
-						{/* 对账单流水导入（票 772）：与单笔录入同一事件端点与幂等语义。 */}
-						<ManualStatementImportPanel
-							key={account.account_id}
-							accountId={account.account_id}
-							events={events}
-							onImported={refresh}
-						/>
+						{!isConsolidated && (
+							<>
+								<ManualAccountEventComposer
+									key={`${account.account_id}:${activeCorrectionTarget?.event_id ?? "new-event"}`}
+									accountId={account.account_id}
+									asOf={effectiveAsOf}
+									busy={busy}
+									positions={snapshot.positions}
+									instrumentOptions={instrumentOptions}
+									isSearchingInstruments={isSearchingInstruments}
+									onInstrumentSearchChange={onInstrumentSearchChange}
+									correctionTarget={activeCorrectionTarget}
+									incomingPlanDraft={incomingPlanDraft}
+									onConsumeIncomingDraft={onConsumeIncomingDraft}
+									onSubmit={submitEvent}
+									onCancelCorrection={() => setCorrectionTarget(undefined)}
+								/>
+								{/* 对账单流水导入（Stage N4D：同花顺/Ditto 可插拔预览与幂等入账）。 */}
+								<ManualStatementImportPanel
+									key={account.account_id}
+									accountId={account.account_id}
+									events={events}
+									onImported={refresh}
+								/>
+							</>
+						)}
 						<PositionsTable
 							snapshot={snapshot}
 							liveQuotes={liveQuotes.quoteByInstrumentId}
@@ -1147,10 +1304,11 @@ export function ManualAccountWorkspace({
 						ledgerHash={snapshot.ledger_hash}
 						valuationComplete={snapshot.valuation_complete}
 						busy={busy}
-						reversalTarget={activeReversalDraft?.target}
+						readOnly={isConsolidated}
+						reversalTarget={isConsolidated ? undefined : activeReversalDraft?.target}
 						reversalReason={activeReversalDraft?.reason ?? ""}
-						reversalPreview={reversalPreviewQuery.data ?? null}
-						reversalPreviewLoading={reversalPreviewQuery.isLoading}
+						reversalPreview={isConsolidated ? null : (reversalPreviewQuery.data ?? null)}
+						reversalPreviewLoading={isConsolidated ? false : reversalPreviewQuery.isLoading}
 						onConfirmReversal={reverse}
 						onReversalReasonChange={(value) =>
 							// 原因是冲正载荷的一部分：改原因即新草稿换新键，

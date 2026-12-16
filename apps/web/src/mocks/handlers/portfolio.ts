@@ -19,6 +19,25 @@ type IntradayTcaResponse = components["schemas"]["IntradayTcaResponse"];
 type PreOpenCheckRequest = components["schemas"]["PreOpenCheckRequest"];
 type PreOpenCheckResponse = components["schemas"]["PreOpenCheckResponse"];
 type PortfolioRiskOverviewResponse = components["schemas"]["PortfolioRiskOverviewResponse"];
+type PortfolioRiskScenarioRecomputeRequest = components["schemas"]["PortfolioRiskScenarioRecomputeRequest"];
+type PortfolioRiskScenarioRecomputeResponse = components["schemas"]["PortfolioRiskScenarioRecomputeResponse"];
+type LiveBacktestDriftResponse = components["schemas"]["LiveBacktestDriftResponse"];
+type ReviewMarkdownExportResponse = components["schemas"]["ReviewMarkdownExportResponse"];
+type PreviewStatementImportBody = components["schemas"]["PreviewStatementImportBody"];
+type StatementImportPreviewResponse = components["schemas"]["StatementImportPreviewResponse"];
+type ImportManualCsvBody = components["schemas"]["ImportManualCsvBody"];
+
+const CONSOLIDATED_MANUAL_ID = "ALL_MANUAL";
+
+function consolidatedReadOnlyError() {
+	return HttpResponse.json(
+		{
+			detail: "ALL_MANUAL is a virtual consolidated read-only view and cannot be mutated",
+			error_code: "CONSOLIDATED_ACCOUNT_READ_ONLY",
+		},
+		{ status: 422 },
+	);
+}
 
 const manualAccountLedger: ManualAccountLedger = {
 	account: {
@@ -106,6 +125,86 @@ const manualAccountLedger: ManualAccountLedger = {
 	},
 };
 
+const consolidatedManualLedger: ManualAccountLedger = {
+	account: {
+		account_id: CONSOLIDATED_MANUAL_ID,
+		currency: "CNY",
+		kind: "manual",
+		name: "全部实盘合并 (ALL_MANUAL)",
+		opened_at: "2026-08-01T00:00:00+08:00",
+	},
+	cash_flow: {
+		opening_cash: "280000.00",
+		external_inflows: "20000.00",
+		external_outflows: "0.00",
+		fees: "0.00",
+		taxes: "0.00",
+		interest: "0.00",
+		dividends: "0.00",
+		trade_net_cash: "-128960.00",
+		security_transfer_count: 0,
+		corporate_action_count: 0,
+		derived_cash_total: "171040.00",
+		snapshot_cash_total: "171040.00",
+		reconciles: true,
+	},
+	events: [
+		manualAccountLedger.events[0]!,
+		{
+			...manualAccountLedger.events[0]!,
+			account_id: "manual-b",
+			event_id: "manual-b-opening-cash",
+			event_hash: "account-event:sha256:9b2ec104a7d1",
+			idempotency_key: "manual-b:opening-cash:v1",
+			gross_amount: "180000.00",
+			net_cash: "180000.00",
+			note: "副实盘账户期初余额",
+		},
+	],
+	ledger_revision: {
+		event_count: 2,
+		ledger_hash: "account-ledger:sha256:allmanual00000002",
+	},
+	snapshot: {
+		account_id: CONSOLIDATED_MANUAL_ID,
+		account_kind: "manual",
+		as_of: "2026-08-31",
+		cash: { available: "171040.00", frozen: "0.00", settled: "171040.00", total: "171040.00" },
+		currency: "CNY",
+		event_count: 2,
+		ledger_hash: "account-ledger:sha256:allmanual00000002",
+		positions: [
+			{
+				available_quantity: "250",
+				average_cost: "194.2000",
+				instrument_id: 42,
+				last_price: "201.6000",
+				market_value: "50400.00",
+				quantity: "250",
+				realized_pnl: "1200.00",
+				total_fees: "15.00",
+				unrealized_pnl: "1850.00",
+			},
+			{
+				available_quantity: "1200",
+				average_cost: "64.5000",
+				instrument_id: 1000002,
+				last_price: "67.8000",
+				market_value: "81360.00",
+				quantity: "1200",
+				realized_pnl: "0.00",
+				total_fees: "24.00",
+				unrealized_pnl: "3960.00",
+			},
+		],
+		realized_pnl: "1200.00",
+		total_fees: "39.00",
+		total_value: "302800.00",
+		unrealized_pnl: "5810.00",
+		valuation_complete: true,
+	},
+};
+
 export const portfolioHandlers: RequestHandler[] = [
 	http.get("/api/v1/paper/accounts", () => {
 		return HttpResponse.json({ data: { accounts: [] } });
@@ -154,50 +253,73 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/manual/accounts", () => {
+	http.get("/api/v1/manual/accounts", ({ request }) => {
+		const includeConsolidated = new URL(request.url).searchParams.get("include_consolidated") === "true";
+		const baseAccounts = [
+			{
+				account_id: manualAccountLedger.account.account_id,
+				account_name: manualAccountLedger.account.name,
+				kind: "manual",
+				currency: manualAccountLedger.account.currency,
+				opened_at: manualAccountLedger.account.opened_at,
+				event_count: 1,
+				latest_trade_date: "2026-08-31",
+			},
+		];
 		return HttpResponse.json({
 			data: {
-				accounts: [
-					{
-						account_id: manualAccountLedger.account.account_id,
-						account_name: manualAccountLedger.account.name,
-						kind: "manual",
-						currency: manualAccountLedger.account.currency,
-						opened_at: manualAccountLedger.account.opened_at,
-						event_count: 1,
-						latest_trade_date: "2026-08-31",
-					},
-				],
+				accounts: includeConsolidated
+					? [
+							{
+								account_id: CONSOLIDATED_MANUAL_ID,
+								account_name: "全部实盘合并 (ALL_MANUAL)",
+								kind: "manual",
+								currency: "CNY",
+								opened_at: manualAccountLedger.account.opened_at,
+								event_count: 2,
+								latest_trade_date: "2026-08-31",
+							},
+							...baseAccounts,
+						]
+					: baseAccounts,
 			},
 		});
 	}),
 
-	http.get("/api/v1/manual/accounts/:accountId/ledger", () => {
-		return HttpResponse.json({ data: manualAccountLedger });
+	http.get("/api/v1/manual/accounts/:accountId/ledger", ({ params, request }) => {
+		const accountId = String(params["accountId"]);
+		const consolidated =
+			accountId === CONSOLIDATED_MANUAL_ID || new URL(request.url).searchParams.get("consolidated_manual") === "true";
+		return HttpResponse.json({ data: consolidated ? consolidatedManualLedger : manualAccountLedger });
 	}),
 
-	http.post("/api/v1/manual/accounts", () => {
+	http.post("/api/v1/manual/accounts", async ({ request }) => {
+		const body = (await request.json().catch(() => ({}))) as { account_id?: string };
+		if (body.account_id === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		return HttpResponse.json(
 			{ data: { account: manualAccountLedger.account, event: null, status: "created" } },
 			{ status: 201 },
 		);
 	}),
 
-	http.post("/api/v1/manual/accounts/:accountId/events", () => {
+	http.post("/api/v1/manual/accounts/:accountId/events", ({ params }) => {
+		if (String(params["accountId"]) === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		return HttpResponse.json(
 			{ data: { account: manualAccountLedger.account, event: manualAccountLedger.events[0], status: "created" } },
 			{ status: 201 },
 		);
 	}),
 
-	http.post("/api/v1/manual/accounts/:accountId/corrections", () => {
+	http.post("/api/v1/manual/accounts/:accountId/corrections", ({ params }) => {
+		if (String(params["accountId"]) === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		return HttpResponse.json(
 			{ data: { account: manualAccountLedger.account, event: manualAccountLedger.events[0], status: "created" } },
 			{ status: 201 },
 		);
 	}),
 
-	http.post("/api/v1/manual/accounts/:accountId/reversals", () => {
+	http.post("/api/v1/manual/accounts/:accountId/reversals", ({ params }) => {
+		if (String(params["accountId"]) === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		return HttpResponse.json(
 			{ data: { account: manualAccountLedger.account, event: manualAccountLedger.events[0], status: "created" } },
 			{ status: 201 },
@@ -205,6 +327,7 @@ export const portfolioHandlers: RequestHandler[] = [
 	}),
 
 	http.post("/api/v1/manual/accounts/:accountId/reversals:preview", async ({ params, request }) => {
+		if (String(params["accountId"]) === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		const body = (await request.json()) as { reverses_event_id?: string; as_of?: string };
 		return HttpResponse.json({
 			data: {
@@ -229,6 +352,7 @@ export const portfolioHandlers: RequestHandler[] = [
 	}),
 
 	http.post("/api/v1/manual/accounts/:accountId/attachments", ({ params }) => {
+		if (String(params["accountId"]) === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		return HttpResponse.json(
 			{
 				data: {
@@ -244,19 +368,129 @@ export const portfolioHandlers: RequestHandler[] = [
 		);
 	}),
 
-	http.post("/api/v1/manual/accounts/:accountId/import-csv", ({ params }) => {
+	http.post("/api/v1/portfolio/manual-accounts/:accountId/import-statement/preview", async ({ params, request }) => {
+		const accountId = String(params["accountId"]);
+		if (accountId === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
+		const body = (await request.json().catch(() => ({}))) as Partial<PreviewStatementImportBody>;
+		const isThs =
+			body.parser_format === "tonghuashun" ||
+			(body.parser_format !== "ditto_csv" &&
+				(Boolean(body.content_base64) ||
+					(body.csv_text ?? "").includes("成交日期") ||
+					(body.csv_text ?? "").includes("业务名称")));
+		const mergeOrders = body.merge_same_order ?? true;
+		return HttpResponse.json({
+			data: {
+				account_id: accountId,
+				parser_format_used: isThs ? "tonghuashun" : "ditto_csv",
+				detected_encoding: body.content_base64 ? "gb18030" : "utf-8",
+				delimiter: isThs ? "\t" : ",",
+				total_rows: isThs ? 3 : 1,
+				merged_order_groups: isThs && mergeOrders ? 1 : 0,
+				new_count: isThs ? (mergeOrders ? 1 : 2) : 1,
+				duplicate_count: isThs ? 1 : 0,
+				conflict_count: 0,
+				failed_count: 0,
+				can_commit: true,
+				before_cash_available: "80885.00",
+				after_cash_available: isThs ? "75575.00" : "79260.00",
+				cash_delta: isThs ? "-5310.00" : "-1625.00",
+				warnings: isThs ? ["已识别 1 笔重复业务指纹，确认入账时将幂等跳过"] : [],
+				errors: [],
+				items: isThs
+					? [
+							{
+								row_numbers: mergeOrders ? [2, 3] : [2],
+								event_type: "buy",
+								trade_date: "2026-10-14",
+								executed_at: "09:35:00",
+								instrument_id: 1000001,
+								raw_symbol: "600519",
+								raw_security_name: "贵州茅台",
+								raw_operation: "证券买入",
+								quantity: mergeOrders ? "500" : "200",
+								price: mergeOrders ? "10.6000" : "10.0000",
+								gross_amount: mergeOrders ? "5300.00" : "2000.00",
+								fees: mergeOrders ? "10.05" : "5.02",
+								tax: "0.00",
+								order_id: "HT8801",
+								merged_fill_count: mergeOrders ? 2 : 1,
+								business_fingerprint: "ths:buy:600519:HT8801:500",
+								idempotency_key: "stmt:ths:buy:600519:HT8801:500",
+								status: "new",
+								warnings: [],
+							},
+							{
+								row_numbers: [4],
+								event_type: "dividend",
+								trade_date: "2026-10-15",
+								executed_at: null,
+								instrument_id: 1000001,
+								raw_symbol: "600519",
+								raw_security_name: "贵州茅台",
+								raw_operation: "股息入账",
+								quantity: "0",
+								price: "0.0000",
+								gross_amount: "150.00",
+								fees: "0.00",
+								tax: "0.00",
+								order_id: null,
+								merged_fill_count: 1,
+								business_fingerprint: "ths:dividend:600519:2026-10-15:150",
+								idempotency_key: "stmt:ths:dividend:600519:2026-10-15:150",
+								status: "duplicate",
+								warnings: ["与账本已有事件指纹一致"],
+							},
+						]
+					: [
+							{
+								row_numbers: [2],
+								event_type: "buy",
+								trade_date: "2026-10-14",
+								executed_at: null,
+								instrument_id: 1000002,
+								raw_symbol: null,
+								raw_security_name: null,
+								raw_operation: "buy",
+								quantity: "100",
+								price: "16.2000",
+								gross_amount: "1620.00",
+								fees: "5.00",
+								tax: "0.00",
+								order_id: null,
+								merged_fill_count: 1,
+								business_fingerprint: "ditto:buy:1000002:2026-10-14:1620",
+								idempotency_key: "stmt:ditto:buy:1000002:2026-10-14:1620",
+								status: "new",
+								warnings: [],
+							},
+						],
+			} satisfies StatementImportPreviewResponse,
+		});
+	}),
+
+	http.post("/api/v1/manual/accounts/:accountId/import-csv", async ({ params, request }) => {
+		const accountId = String(params["accountId"]);
+		if (accountId === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
+		const body = (await request.json().catch(() => ({}))) as Partial<ImportManualCsvBody>;
+		const isThs =
+			body.parser_format === "tonghuashun" ||
+			(body.parser_format !== "ditto_csv" &&
+				(Boolean(body.content_base64) ||
+					(body.csv_text ?? "").includes("成交日期") ||
+					(body.csv_text ?? "").includes("业务名称")));
 		return HttpResponse.json(
 			{
 				data: {
-					account_id: String(params["accountId"]),
+					account_id: accountId,
 					imported_count: 1,
-					replayed_count: 0,
+					replayed_count: isThs ? 1 : 0,
 					failed_count: 0,
 					errors: [],
 					event_ids: ["manual-csv-evt-1"],
-					parser_format_used: "ditto_csv",
-					detected_encoding: "utf-8",
-					merged_order_groups: 0,
+					parser_format_used: isThs ? "tonghuashun" : "ditto_csv",
+					detected_encoding: body.content_base64 ? "gb18030" : "utf-8",
+					merged_order_groups: isThs && (body.merge_same_order ?? true) ? 1 : 0,
 					warnings: [],
 				} satisfies CsvImportResponse,
 			},
@@ -575,6 +809,24 @@ export const portfolioHandlers: RequestHandler[] = [
 					},
 				],
 				segment_returns: [],
+				style_attribution: {
+					portfolio_return: 0.027,
+					benchmark_return: 0.015,
+					excess_return: 0.012,
+					industry_contribution: 0.0038,
+					style_total_contribution: 0.0046,
+					specific_contribution: 0.0036,
+					residual_error: 0,
+					periods_count: 10,
+					styles: [
+						{ style: "Size", avg_active_exposure: -0.45, contribution: 0.0022 },
+						{ style: "Beta", avg_active_exposure: 0.12, contribution: 0.0005 },
+						{ style: "Momentum", avg_active_exposure: 0.62, contribution: 0.0028 },
+						{ style: "Volatility", avg_active_exposure: -0.31, contribution: -0.0006 },
+						{ style: "Value", avg_active_exposure: 0.18, contribution: 0.0004 },
+						{ style: "Liquidity", avg_active_exposure: -0.25, contribution: -0.0007 },
+					],
+				},
 				plan_deviations: [
 					{
 						plan_id: "plan-1",
@@ -685,36 +937,330 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/portfolio/risk/overview", () => {
+	http.get("/api/v1/portfolio/review/live-backtest-drift", ({ request }) => {
+		const sp = new URL(request.url).searchParams;
+		const paperAccountId = sp.get("paper_account_id") ?? "paper-1";
+		const strategyId = sp.get("strategy_id") ?? "strat-v3-1";
+		const startDate = sp.get("start_date") ?? "2026-10-01";
+		const endDate = sp.get("end_date") ?? "2026-10-15";
 		return HttpResponse.json({
 			data: {
-				as_of_date: "2026-10-15",
-				account_id: "manual-a",
+				paper_account_id: paperAccountId,
+				strategy_id: strategyId,
+				strategy_version: 3,
+				spec_hash: "spec:sha256:9f84b2c10e7a",
+				backtest_run_id: sp.get("backtest_run_id") ?? "isolated-track2-run",
+				backtest_source: sp.get("backtest_run_id") ? "persisted_run" : "isolated_track2",
+				start_date: startDate,
+				end_date: endDate,
+				initial_nav: 1.0,
+				report: {
+					aligned_days: 5,
+					paper_cumulative_return: 0.028,
+					backtest_cumulative_return: 0.034,
+					total_cumulative_drift: -0.006,
+					data_revision_drift: -0.0015,
+					fill_price_spread_drift: -0.0028,
+					missed_fill_drift: -0.0014,
+					unexplained_residual: -0.0003,
+					identity_error: 0,
+					dominant_cause: "fill_price_spread",
+					daily_points: [
+						{
+							trade_date: "2026-10-08",
+							paper_nav: 1.0,
+							backtest_nav: 1.0,
+							paper_daily_return: 0,
+							backtest_daily_return: 0,
+							paper_cumulative_return: 0,
+							backtest_cumulative_return: 0,
+							daily_drift: 0,
+							cumulative_drift: 0,
+							data_revision_drift: 0,
+							fill_price_spread_drift: 0,
+							missed_fill_drift: 0,
+							unexplained_residual: 0,
+							has_data_revision: false,
+							has_fill_spread: false,
+							has_missed_fill: false,
+						},
+						{
+							trade_date: "2026-10-09",
+							paper_nav: 1.011,
+							backtest_nav: 1.014,
+							paper_daily_return: 0.011,
+							backtest_daily_return: 0.014,
+							paper_cumulative_return: 0.011,
+							backtest_cumulative_return: 0.014,
+							daily_drift: -0.003,
+							cumulative_drift: -0.003,
+							data_revision_drift: -0.0015,
+							fill_price_spread_drift: -0.0015,
+							missed_fill_drift: 0,
+							unexplained_residual: 0,
+							has_data_revision: true,
+							has_fill_spread: true,
+							has_missed_fill: false,
+						},
+						{
+							trade_date: "2026-10-14",
+							paper_nav: 1.028,
+							backtest_nav: 1.034,
+							paper_daily_return: 0.0168,
+							backtest_daily_return: 0.0197,
+							paper_cumulative_return: 0.028,
+							backtest_cumulative_return: 0.034,
+							daily_drift: -0.003,
+							cumulative_drift: -0.006,
+							data_revision_drift: 0,
+							fill_price_spread_drift: -0.0013,
+							missed_fill_drift: -0.0014,
+							unexplained_residual: -0.0003,
+							has_data_revision: false,
+							has_fill_spread: true,
+							has_missed_fill: true,
+						},
+					],
+					revision_events: [
+						{
+							drift_id: 101,
+							dataset_key: "equity_daily",
+							partition_key: "2026",
+							business_date_min: "2026-10-08",
+							business_date_max: "2026-10-09",
+							rows_added: 0,
+							rows_modified: 4,
+							rows_removed: 0,
+							sample_keys: ["600519.SH|2026-10-09"],
+							recorded_at: "2026-10-10T18:05:00+08:00",
+						},
+					],
+					trade_mismatches: [
+						{
+							trade_date: "2026-10-09",
+							instrument_id: 1000001,
+							ts_code: "600519.SH",
+							side: "buy",
+							cause: "fill_price_spread",
+							paper_price: 1512.0,
+							backtest_price: 1506.0,
+							paper_quantity: 100,
+							backtest_quantity: 100,
+							spread_bps: 39.8,
+							estimated_drift_impact: -0.0028,
+							detail_note: "实盘次日开盘成交高于回测基准 39.8 bps",
+						},
+						{
+							trade_date: "2026-10-14",
+							instrument_id: 1000002,
+							ts_code: "000001.SZ",
+							side: "buy",
+							cause: "missed_fill_halt_limit",
+							paper_price: null,
+							backtest_price: 11.4,
+							paper_quantity: 0,
+							backtest_quantity: 1000,
+							spread_bps: null,
+							estimated_drift_impact: -0.0014,
+							detail_note: "一字涨停未成交漏单",
+						},
+					],
+				},
+			} satisfies LiveBacktestDriftResponse,
+		});
+	}),
+
+	http.get("/api/v1/portfolio/review/report-markdown", ({ request }) => {
+		const sp = new URL(request.url).searchParams;
+		const accountId = sp.get("account_id") ?? "manual-a";
+		const startDate = sp.get("start_date") ?? "2026-10-01";
+		const endDate = sp.get("end_date") ?? "2026-10-15";
+		const markdown = [
+			`# Ditto 周期复盘报告（${accountId} · ${startDate} ~ ${endDate}）`,
+			"",
+			"## 0. 周期元数据",
+			`- 账户：\`${accountId}\` · 区间：\`${startDate}\` ~ \`${endDate}\``,
+			"",
+			"## 1. 资金恒等式",
+			"- 期初 240,000.00 + 净入金 +10,000.00 + 扣费后损益 -2,000.00 = 期末 248,000.00（对平）",
+			"",
+			"## 2. 执行 Alpha 8 步归因瀑布",
+			"- Model +3.20% → Paper +2.80% → Manual +2.70%（闭合误差 0.00 bps）",
+			"",
+			"## 3. Brinson 行业/选股归因与 CNE6-Lite 六大风格归因",
+			"- 总超额 +1.20% = 行业 +0.38% + 六大风格 +0.46% + 特质选股 +0.36%",
+			"",
+			"## 4. 日内执行 TCA 时段统计",
+			"- 等权相对 VWAP +14.2 bps，额权 +18.5 bps",
+			"",
+			"## 5. 纪律与结构标签期望",
+			"- `PA_BOS_Retest`：1 笔，胜率 100.0%，期望 +1.60R",
+			"",
+			"## 6. 实盘/Paper vs 回测漂移摘要",
+			"- 主导原因：成交价差（-28 bps）",
+			"",
+			"## 7. 未解复查清单与下周期行动项",
+			"- [ ] 核对 600519.SH 未等回踩追高偏差并补充纪律规则",
+		].join("\n");
+		return HttpResponse.json({
+			data: {
+				account_id: accountId,
+				start_date: startDate,
+				end_date: endDate,
+				filename: `ditto-periodic-review-${accountId}-${startDate}-${endDate}.md`,
+				sections_included: [
+					"metadata",
+					"cash_identity",
+					"alpha_waterfall",
+					"brinson_and_style",
+					"intraday_tca",
+					"tag_expectancy",
+					"live_backtest_drift",
+					"action_checklist",
+				],
+				markdown,
+			} satisfies ReviewMarkdownExportResponse,
+		});
+	}),
+
+	http.get("/api/v1/portfolio/risk/overview", ({ request }) => {
+		const sp = new URL(request.url).searchParams;
+		const reqAccountId = sp.get("account_id") ?? "manual-a";
+		const consolidated = reqAccountId === CONSOLIDATED_MANUAL_ID || sp.get("consolidated_manual") === "true";
+		const asOfDate = sp.get("as_of_date") ?? "2026-10-15";
+		return HttpResponse.json({
+			data: {
+				as_of_date: asOfDate,
+				account_id: consolidated ? CONSOLIDATED_MANUAL_ID : reqAccountId,
 				account_state: "ready",
-				total_equity: 248_000,
-				cash_weight_pct: 18.5,
-				position_count: 4,
-				top1_weight_pct: 28.0,
-				top3_weight_pct: 68.0,
-				top5_weight_pct: 81.5,
-				hhi: 0.22,
-				var_95_daily_pct: 1.85,
-				annualized_volatility_pct: 17.4,
-				max_drawdown_pct: -6.4,
-				realized_account_max_drawdown: -4.2,
+				total_equity: consolidated ? 302_800 : 248_000,
+				cash_weight_pct: consolidated ? 24.2 : 18.5,
+				position_count: consolidated ? 5 : 4,
+				top1_weight_pct: consolidated ? 25.5 : 28.0,
+				top3_weight_pct: consolidated ? 61.0 : 68.0,
+				top5_weight_pct: consolidated ? 75.8 : 81.5,
+				hhi: consolidated ? 0.19 : 0.22,
+				var_95_daily_pct: consolidated ? 1.62 : 1.85,
+				annualized_volatility_pct: consolidated ? 15.8 : 17.4,
+				max_drawdown_pct: consolidated ? -5.8 : -6.4,
+				realized_account_max_drawdown: consolidated ? -3.9 : -4.2,
 				realized_account_observation_days: 60,
 				current_holdings_simulated_120d_risk: {
 					label: "120d_current_holdings_simulation",
 					window_days: 120,
 					sample_days: 120,
-					max_drawdown_pct: -6.4,
-					annualized_volatility_pct: 17.4,
-					var_95_daily_pct: 1.85,
+					max_drawdown_pct: consolidated ? -5.8 : -6.4,
+					annualized_volatility_pct: consolidated ? 15.8 : 17.4,
+					var_95_daily_pct: consolidated ? 1.62 : 1.85,
 				},
-				industry_exposures: [
-					{ label: "食品饮料", market_value: 69_440, weight_pct: 28.0, position_count: 1 },
-					{ label: "电子", market_value: 59_520, weight_pct: 24.0, position_count: 1 },
-				],
+				correlation_matrix_120d: {
+					window_days: 120,
+					sample_days: 118,
+					instrument_ids: [1000001, 1000002, 1000003],
+					symbols: ["600519.SH", "000858.SZ", "300750.SZ"],
+					names: ["贵州茅台", "五粮液", "宁德时代"],
+					matrix: [
+						[1.0, 0.84, 0.28],
+						[0.84, 1.0, 0.31],
+						[0.28, 0.31, 1.0],
+					],
+					top_pairs: [
+						{
+							instrument_id_a: 1000001,
+							symbol_a: "600519.SH",
+							name_a: "贵州茅台",
+							instrument_id_b: 1000002,
+							symbol_b: "000858.SZ",
+							name_b: "五粮液",
+							correlation: 0.84,
+							overlap_days: 118,
+						},
+						{
+							instrument_id_a: 1000002,
+							symbol_a: "000858.SZ",
+							name_a: "五粮液",
+							instrument_id_b: 1000003,
+							symbol_b: "300750.SZ",
+							name_b: "宁德时代",
+							correlation: 0.31,
+							overlap_days: 118,
+						},
+						{
+							instrument_id_a: 1000001,
+							symbol_a: "600519.SH",
+							name_a: "贵州茅台",
+							instrument_id_b: 1000003,
+							symbol_b: "300750.SZ",
+							name_b: "宁德时代",
+							correlation: 0.28,
+							overlap_days: 118,
+						},
+					],
+				},
+				liquidity_days_to_liquidate: {
+					adv_window_days: 20,
+					participation_rate: 0.1,
+					portfolio_max_days: 6.4,
+					portfolio_weighted_avg_days: 1.85,
+					by_industry: [
+						{
+							industry: "食品饮料",
+							position_count: 2,
+							total_position_value: 112_000,
+							weighted_avg_days: 0.45,
+							max_days: 0.6,
+						},
+						{
+							industry: "电子",
+							position_count: 1,
+							total_position_value: 59_520,
+							weighted_avg_days: 6.4,
+							max_days: 6.4,
+						},
+					],
+					holdings: [
+						{
+							instrument_id: 1000001,
+							symbol: "600519.SH",
+							name: "贵州茅台",
+							industry: "食品饮料",
+							position_value: 69_440,
+							adv_20_cny: 3_200_000_000,
+							days_to_liquidate: 0.02,
+							status: "ok",
+						},
+						{
+							instrument_id: 1000002,
+							symbol: "000858.SZ",
+							name: "五粮液",
+							industry: "食品饮料",
+							position_value: 42_560,
+							adv_20_cny: 180_000,
+							days_to_liquidate: 2.36,
+							status: "elevated",
+						},
+						{
+							instrument_id: 1000003,
+							symbol: "688999.SH",
+							name: "微盘电子",
+							industry: "电子",
+							position_value: 59_520,
+							adv_20_cny: 93_000,
+							days_to_liquidate: 6.4,
+							status: "critical",
+						},
+					],
+				},
+				industry_exposures: consolidated
+					? [
+							{ label: "食品饮料", market_value: 92_000, weight_pct: 30.4, position_count: 2 },
+							{ label: "电子", market_value: 68_000, weight_pct: 22.5, position_count: 2 },
+							{ label: "医药生物", market_value: 44_000, weight_pct: 14.5, position_count: 1 },
+						]
+					: [
+							{ label: "食品饮料", market_value: 69_440, weight_pct: 28.0, position_count: 1 },
+							{ label: "电子", market_value: 59_520, weight_pct: 24.0, position_count: 1 },
+						],
 				market_cap_exposures: [
 					{ label: "大盘 (>500亿)", market_value: 153_760, weight_pct: 62.0, position_count: 2 },
 					{ label: "中盘 (100-500亿)", market_value: 48_360, weight_pct: 19.5, position_count: 2 },
@@ -723,7 +1269,7 @@ export const portfolioHandlers: RequestHandler[] = [
 					{
 						strategy_id: "strat-v3-1",
 						factor_name: "20日动量",
-						as_of_date: "2026-10-15",
+						as_of_date: asOfDate,
 						rolling_ic_20d: 0.055,
 						rolling_ic_60d: 0.048,
 						rolling_ic_252d: 0.041,
@@ -738,7 +1284,7 @@ export const portfolioHandlers: RequestHandler[] = [
 					{
 						strategy_id: "strat-v3-1",
 						factor_name: "5日反转",
-						as_of_date: "2026-10-15",
+						as_of_date: asOfDate,
 						rolling_ic_20d: -0.012,
 						rolling_ic_60d: 0.011,
 						rolling_ic_252d: 0.025,
@@ -753,6 +1299,93 @@ export const portfolioHandlers: RequestHandler[] = [
 				],
 				scenario_var_status: "uncomputed",
 			} satisfies PortfolioRiskOverviewResponse,
+		});
+	}),
+
+	http.post("/api/v1/portfolio/risk/scenario-recompute", async ({ request }) => {
+		const body = (await request.json()) as PortfolioRiskScenarioRecomputeRequest;
+		const method = body.covariance_method ?? "cne6_lite";
+		return HttpResponse.json({
+			data: {
+				account_id: body.account_id ?? "manual-a",
+				as_of_date: body.as_of_date,
+				status: "computed",
+				covariance_method_requested: method,
+				covariance_method_used: method,
+				window_days: body.window_days ?? 120,
+				sample_days: 118,
+				total_equity: 248_000,
+				shrinkage: 0.14,
+				min_covariance_eigenvalue: 0.00018,
+				delta_var_95_daily_pct: 0.27,
+				delta_annualized_volatility_pct: 1.85,
+				baseline_weights: { "1000001": 0.28, "1000002": 0.24 },
+				scenario_weights: { "1000001": 0.36, "1000002": 0.24 },
+				baseline: {
+					var_95_daily_pct: 1.85,
+					daily_volatility_pct: 1.12,
+					annualized_volatility_pct: 17.4,
+					portfolio_beta: 0.94,
+					gross_exposure_pct: 81.5,
+					cash_weight_pct: 18.5,
+					stress_shocks: [
+						{
+							tier_id: "mild",
+							label: "温和回调 (-5%)",
+							market_shock_pct: -5,
+							estimated_return_pct: -3.83,
+							estimated_pnl_cny: -9_498,
+						},
+						{
+							tier_id: "moderate",
+							label: "中度压力 (-10%)",
+							market_shock_pct: -10,
+							estimated_return_pct: -7.66,
+							estimated_pnl_cny: -18_997,
+						},
+						{
+							tier_id: "extreme",
+							label: "极端股灾 (-20%)",
+							market_shock_pct: -20,
+							estimated_return_pct: -15.32,
+							estimated_pnl_cny: -37_994,
+						},
+					],
+				},
+				scenario: {
+					var_95_daily_pct: 2.12,
+					daily_volatility_pct: 1.29,
+					annualized_volatility_pct: 19.25,
+					portfolio_beta: 1.05,
+					gross_exposure_pct: 89.5,
+					cash_weight_pct: 10.5,
+					stress_shocks: [
+						{
+							tier_id: "mild",
+							label: "温和回调 (-5%)",
+							market_shock_pct: -5,
+							estimated_return_pct: -4.7,
+							estimated_pnl_cny: -11_656,
+						},
+						{
+							tier_id: "moderate",
+							label: "中度压力 (-10%)",
+							market_shock_pct: -10,
+							estimated_return_pct: -9.4,
+							estimated_pnl_cny: -23_312,
+						},
+						{
+							tier_id: "extreme",
+							label: "极端股灾 (-20%)",
+							market_shock_pct: -20,
+							estimated_return_pct: -18.8,
+							estimated_pnl_cny: -46_624,
+						},
+					],
+				},
+				scenario_liquidity: null,
+				note: null,
+			} satisfies PortfolioRiskScenarioRecomputeResponse,
 		});
 	}),
 
