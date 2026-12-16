@@ -212,7 +212,7 @@ function LedgerChangeExplanationStrip({ explanation }: { readonly explanation: L
 			<p className="mt-1 font-data tabular-nums">
 				账面现金 {formatMoney(explanation.cashBefore)} → {formatMoney(explanation.cashAfter)}
 			</p>
-			<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+			<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 				余额、成本与收益以重建后的快照与资金构成分解为准；本条只对比两次服务端读数，不在前端重算金融规则。
 			</p>
 		</section>
@@ -481,7 +481,7 @@ function SnapshotSummary({ snapshot }: { readonly snapshot: ManualAccountLedger[
 					key={label}
 					className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-panel-base) px-3 py-2.5"
 				>
-					<p className="text-[11px] text-(--color-foreground-tertiary)">{label}</p>
+					<p className="text-xs text-(--color-foreground-tertiary)">{label}</p>
 					<p className="mt-1 text-right font-data text-base font-semibold tabular-nums text-(--color-foreground)">
 						{value}
 					</p>
@@ -620,7 +620,7 @@ function LedgerPanel({
 				<div className="flex items-center justify-between gap-3">
 					<h2 className="text-sm font-semibold text-(--color-foreground)">流水与数据完整性</h2>
 					<span
-						className={`rounded-full px-2 py-0.5 text-[11px] ${events.length === snapshotEventCount && valuationComplete ? "bg-(--color-status-healthy-bg) text-(--color-status-healthy-fg)" : "bg-(--color-risk-warning-bg) text-(--color-risk-warning-fg)"}`}
+						className={`rounded-full px-2 py-0.5 text-xs ${events.length === snapshotEventCount && valuationComplete ? "bg-(--color-status-healthy-bg) text-(--color-status-healthy-fg)" : "bg-(--color-risk-warning-bg) text-(--color-risk-warning-fg)"}`}
 					>
 						{events.length === snapshotEventCount && valuationComplete ? "重建完整" : "需要核对"}
 					</span>
@@ -628,7 +628,7 @@ function LedgerPanel({
 				<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">
 					<IdentityText value={ledgerHash} />
 				</p>
-				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">不可直接编辑；冲正和更正会追加新事件</p>
+				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">不可直接编辑；冲正和更正会追加新事件</p>
 			</header>
 			{reversalTarget && (
 				<div className="border-b border-(--color-border-subtle) bg-(--color-risk-warning-bg) p-3">
@@ -665,7 +665,7 @@ function LedgerPanel({
 						</div>
 					)}
 					{reversalCorrections.length > 0 && (
-						<div className="mt-2 text-[11px] text-(--color-risk-warning-fg)">
+						<div className="mt-2 text-xs text-(--color-risk-warning-fg)">
 							{/* 再冲正守卫（票 local-004）：目标是已更正原事件时，先看清将一并废止的更正链与影响。 */}
 							<p>本次影响：冲正将使原事件与其更正一并退出重建，原文保留可审计。</p>
 							<p className="mt-1 font-data">
@@ -693,7 +693,7 @@ function LedgerPanel({
 							确认追加冲正
 						</Button>
 					</div>
-					<p className="mt-2 text-[11px] text-(--color-risk-warning-fg)">
+					<p className="mt-2 text-xs text-(--color-risk-warning-fg)">
 						同一冲正草稿重试复用同一幂等键，服务端精确重放不重复入账；修改原因视为新草稿（票 773）。
 					</p>
 				</div>
@@ -734,17 +734,17 @@ function LedgerPanel({
 										</p>
 									)}
 									{reversed && (
-										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+										<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 											已冲正：不再参与重建，原文保留可审计
 										</p>
 									)}
 									{!reversed && corrected && (
-										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+										<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 											已更正：按更正事件重建，原文保留可审计
 										</p>
 									)}
 									{!reversed && corrected && (
-										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+										<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 											可再冲正：冲正原事件将一并废止其更正，用于撤销错误更正
 										</p>
 									)}

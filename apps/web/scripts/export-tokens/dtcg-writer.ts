@@ -4,7 +4,7 @@
 // and per-theme override files.
 // ─────────────────────────────────────────────
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { oklchToHex, parseOklchString } from "./oklch-converter.ts";
 import { parseTokenValue } from "./reference-resolver.ts";
@@ -15,11 +15,15 @@ import { TOKEN_LAYERS } from "./types.ts";
 
 /** Theme file mapping: output filename → CSS selector pattern. */
 const THEME_FILE_MAP = [
-	{ filename: "light.json", selectorPattern: '[data-theme="light"]', excludePatterns: ["data-domain"] },
-	{ filename: "domain-signatures.json", selectorPattern: "data-domain", excludePatterns: ['data-theme="light"'] },
-	{ filename: "market-intl.json", selectorPattern: "data-market-region", excludePatterns: [] },
-	{ filename: "density-comfortable.json", selectorPattern: 'data-density="comfortable"', excludePatterns: [] },
-	{ filename: "density-dense.json", selectorPattern: 'data-density="dense"', excludePatterns: [] },
+	{ filename: "carbon.json", selectorPattern: '[data-theme="carbon"]', excludePatterns: ["data-market-region"] },
+	{ filename: "market-intl.json", selectorPattern: "data-market-region", excludePatterns: ['data-theme="carbon"'] },
+	{
+		filename: "carbon-intl.json",
+		selectorPattern: '[data-theme="carbon"][data-market-region="intl"]',
+		excludePatterns: [],
+	},
+	{ filename: "density-compact.json", selectorPattern: 'data-density="compact"', excludePatterns: [] },
+	{ filename: "density-relaxed.json", selectorPattern: 'data-density="relaxed"', excludePatterns: [] },
 ] as const;
 
 // ── Path Utilities ───────────────────────────
@@ -126,12 +130,6 @@ export function tokenNameToNestedPath(name: string): string[] {
 		"drifting",
 		"invalid",
 		"candidate",
-		// Agent sub-types
-		"idle",
-		"running",
-		"waiting",
-		"blocked",
-		"failed",
 		// Motion sub-types
 		"duration",
 		"easing",
@@ -294,20 +292,8 @@ export function groupBySelector(tokens: RawCssToken[]): Map<string, RawCssToken[
 	return groups;
 }
 
-// ── Domain Extraction Utility ────────────────
-
 /**
- * Extract domain name from a selector like `[data-domain="trading"]`
- * or `[data-theme="light"][data-domain="markets"]`.
- * Returns `undefined` if the selector does not target a specific domain.
- */
-function extractDomainName(selector: string): string | undefined {
-	const match = selector.match(/data-domain="([^"]+)"/);
-	return match?.[1];
-}
-
-/**
- * Extract density preset name from a selector like `[data-density="comfortable"]`.
+ * Extract density preset name from a selector like `[data-density="compact"]`.
  * Returns `undefined` if the selector does not target a density preset.
  */
 function extractDensityPreset(selector: string): string | undefined {
@@ -347,13 +333,13 @@ function writeTokenFiles(tokensDir: string, tokensByLayer: Map<TokenLayer, Map<s
  * Build and write all theme override files to `outputDir/themes/`.
  *
  * This handles the five non-trivial theme files:
- *   - light.json
- *   - domain-signatures.json
+ *   - carbon.json
  *   - market-intl.json
- *   - density-comfortable.json
- *   - density-dense.json
+ *   - carbon-intl.json
+ *   - density-compact.json
+ *   - density-relaxed.json
  *
- * Plus the empty dark.json (since `:root` defaults ARE dark).
+ * Plus the empty mist.json (since `:root` defaults ARE Mist light).
  */
 export function buildThemeFiles(
 	tokens: RawCssToken[],
@@ -361,6 +347,7 @@ export function buildThemeFiles(
 	outputDir: string,
 ): void {
 	const themesDir = join(outputDir, "themes");
+	mkdirSync(themesDir, { recursive: true });
 
 	// Filter to tokens with non-default context (not `:root`)
 	const overrideTokens = tokens.filter((t) => t.selector !== ":root");
@@ -383,8 +370,8 @@ export function buildThemeFiles(
 		}
 	}
 
-	// Resolve theme override values from their raw CSS
-	// Each override token has its own value that may differ from default
+	// Resolve theme override values from their raw CSS, keyed by `${selector}::${name}`
+	// so compound selectors (e.g. carbon+intl) never clobber single-selector overrides.
 	const overrideDtcg = new Map<string, DtcgToken>();
 	for (const token of overrideTokens) {
 		const parsed = parseTokenValue(token.value);
@@ -407,10 +394,17 @@ export function buildThemeFiles(
 		} else if (parsed.type === "relativeOklch") {
 			// Relative oklch in theme overrides — keep raw for now
 			dtcg = { $value: token.value, $type: "color" };
+		} else if (parsed.type === "transparent") {
+			dtcg = { $value: "transparent", $type: "color" };
+		} else if (parsed.type === "dimension") {
+			dtcg = { $value: parsed.value, $type: "dimension" };
+		} else if (parsed.type === "number") {
+			dtcg = { $value: String(parsed.value), $type: "number" };
 		} else if (parsed.type === "composite-shadow") {
 			dtcg = { $value: token.value, $type: "composite" };
 		} else if (parsed.type === "reference") {
-			const refPath = nameToDtcg.get(parsed.variableName);
+			const sameSelectorRef = overrideDtcg.get(`${token.selector}::${parsed.variableName}`);
+			const refPath = sameSelectorRef ?? nameToDtcg.get(parsed.variableName);
 			dtcg = refPath ? { $value: refPath.$value, $type: refPath.$type } : { $value: token.value, $type: "other" };
 		} else if (parsed.type === "composite-border") {
 			dtcg = { $value: token.value, $type: "composite" };
@@ -418,89 +412,38 @@ export function buildThemeFiles(
 			dtcg = { $value: token.value, $type: "other" };
 		}
 
-		overrideDtcg.set(token.name, dtcg);
+		overrideDtcg.set(`${token.selector}::${token.name}`, dtcg);
 	}
 
-	// Write empty dark.json — `:root` IS the dark default
-	writeFileSync(join(themesDir, "dark.json"), "{}\n");
+	const lookupOverride = (token: RawCssToken): DtcgToken | undefined =>
+		overrideDtcg.get(`${token.selector}::${token.name}`) ?? nameToDtcg.get(token.name);
 
-	// ── light.json ──────────────────────────────
-	const lightObj: Record<string, unknown> = {};
-	const lightSelectors = filterSelectors(bySelector, (sel) => {
-		return sel === '[data-theme="light"]';
+	// Write empty mist.json — `:root` IS the Mist light default
+	writeFileSync(join(themesDir, "mist.json"), "{}\n");
+
+	// ── carbon.json ─────────────────────────────
+	const carbonObj: Record<string, unknown> = {};
+	const carbonSelectors = filterSelectors(bySelector, (sel) => {
+		return sel === '[data-theme="carbon"]';
 	});
 
-	for (const token of lightSelectors) {
-		const dtcg = overrideDtcg.get(token.name) ?? nameToDtcg.get(token.name);
+	for (const token of carbonSelectors) {
+		const dtcg = lookupOverride(token);
 		if (!dtcg) continue;
 
 		const path = tokenNameToNestedPath(token.name);
-		setNestedValue(lightObj, path, dtcg);
+		setNestedValue(carbonObj, path, dtcg);
 	}
-	writeFileSync(join(themesDir, "light.json"), serializeJson(lightObj));
+	writeFileSync(join(themesDir, "carbon.json"), serializeJson(carbonObj));
 
-	// ── domain-signatures.json ──────────────────
-	const domainObj: Record<string, unknown> = {};
-	const domainSelectors = filterSelectors(bySelector, (sel) => {
-		return sel.includes("data-domain") && !sel.includes('data-theme="light"');
-	});
-
-	for (const token of domainSelectors) {
-		const domain = extractDomainName(token.selector);
-		if (!domain) continue;
-
-		const dtcg = overrideDtcg.get(token.name) ?? nameToDtcg.get(token.name);
-		if (!dtcg) continue;
-
-		if (!domainObj[domain]) {
-			domainObj[domain] = {};
-		}
-
-		const path = tokenNameToNestedPath(token.name);
-		setNestedValue(domainObj[domain] as Record<string, unknown>, path, dtcg);
-	}
-	writeFileSync(join(themesDir, "domain-signatures.json"), serializeJson(domainObj));
-
-	// ── light-domain overrides ──────────────────
-	const lightDomainSelectors = filterSelectors(bySelector, (sel) => {
-		return sel.includes('data-theme="light"') && sel.includes("data-domain");
-	});
-
-	if (lightDomainSelectors.length > 0) {
-		const lightDomainsObj: Record<string, unknown> = {};
-		for (const token of lightDomainSelectors) {
-			const domain = extractDomainName(token.selector);
-			if (!domain) continue;
-
-			const dtcg = overrideDtcg.get(token.name) ?? nameToDtcg.get(token.name);
-			if (!dtcg) continue;
-
-			if (!lightDomainsObj[domain]) {
-				lightDomainsObj[domain] = {};
-			}
-
-			const path = tokenNameToNestedPath(token.name);
-			setNestedValue(lightDomainsObj[domain] as Record<string, unknown>, path, dtcg);
-		}
-
-		if (Object.keys(lightDomainsObj).length > 0) {
-			const domainFile = JSON.parse(readExistingFile(join(themesDir, "domain-signatures.json"))) as Record<
-				string,
-				unknown
-			>;
-			domainFile["$light"] = lightDomainsObj;
-			writeFileSync(join(themesDir, "domain-signatures.json"), serializeJson(domainFile));
-		}
-	}
-
-	// ── market-intl.json ────────────────────────
+	// ── market-intl.json (Mist + Intl) ──────────
 	const intlObj: Record<string, unknown> = {};
 	const intlSelectors = filterSelectors(bySelector, (sel) => {
-		return sel.includes("data-market-region");
+		return sel.includes("data-market-region") && !sel.includes("data-theme");
 	});
 
 	for (const token of intlSelectors) {
-		const dtcg = overrideDtcg.get(token.name) ?? nameToDtcg.get(token.name);
+		const dtcg = lookupOverride(token);
 		if (!dtcg) continue;
 
 		const path = tokenNameToNestedPath(token.name);
@@ -508,11 +451,26 @@ export function buildThemeFiles(
 	}
 	writeFileSync(join(themesDir, "market-intl.json"), serializeJson(intlObj));
 
-	// ── density-comfortable.json ────────────────
-	writeDensityFile({ themesDir, bySelector, overrideDtcg, nameToDtcg, preset: "comfortable" });
+	// ── carbon-intl.json (Carbon + Intl) ────────
+	const carbonIntlObj: Record<string, unknown> = {};
+	const carbonIntlSelectors = filterSelectors(bySelector, (sel) => {
+		return sel.includes('data-theme="carbon"') && sel.includes("data-market-region");
+	});
 
-	// ── density-dense.json ──────────────────────
-	writeDensityFile({ themesDir, bySelector, overrideDtcg, nameToDtcg, preset: "dense" });
+	for (const token of carbonIntlSelectors) {
+		const dtcg = lookupOverride(token);
+		if (!dtcg) continue;
+
+		const path = tokenNameToNestedPath(token.name);
+		setNestedValue(carbonIntlObj, path, dtcg);
+	}
+	writeFileSync(join(themesDir, "carbon-intl.json"), serializeJson(carbonIntlObj));
+
+	// ── density-compact.json ────────────────────
+	writeDensityFile({ themesDir, bySelector, overrideDtcg, nameToDtcg, preset: "compact" });
+
+	// ── density-relaxed.json ────────────────────
+	writeDensityFile({ themesDir, bySelector, overrideDtcg, nameToDtcg, preset: "relaxed" });
 }
 
 /**
@@ -532,7 +490,7 @@ function writeDensityFile(options: {
 	});
 
 	for (const token of densitySelectors) {
-		const dtcg = overrideDtcg.get(token.name) ?? nameToDtcg.get(token.name);
+		const dtcg = overrideDtcg.get(`${token.selector}::${token.name}`) ?? nameToDtcg.get(token.name);
 		if (!dtcg) continue;
 
 		const path = tokenNameToNestedPath(token.name);
@@ -563,16 +521,6 @@ function filterSelectors(
 	return result;
 }
 
-// ── File Read Helper ─────────────────────────
-
-/**
- * Read an existing file synchronously. Used to re-read a file we just wrote
- * when we need to augment it (e.g. appending `$light` domain overrides).
- */
-function readExistingFile(filePath: string): string {
-	return readFileSync(filePath, "utf-8");
-}
-
 // ── Main Entry Point ─────────────────────────
 
 /**
@@ -596,8 +544,9 @@ export function writeDtcgFiles(
 	const tokensDir = join(outputDir, "tokens");
 	const themesDir = join(outputDir, "themes");
 
-	// Ensure directory structure exists
+	// Ensure directory structure exists (clean stale theme artifacts before writing)
 	mkdirSync(tokensDir, { recursive: true });
+	rmSync(themesDir, { recursive: true, force: true });
 	mkdirSync(themesDir, { recursive: true });
 
 	// Write per-layer token files
@@ -616,7 +565,7 @@ export function writeDtcgFiles(
 		buildThemeFiles(allRawTokens, resolvedTokens, outputDir);
 	} else {
 		// Write empty theme files if no raw tokens provided
-		writeFileSync(join(themesDir, "dark.json"), "{}\n");
+		writeFileSync(join(themesDir, "mist.json"), "{}\n");
 		for (const themeFile of THEME_FILE_MAP) {
 			writeFileSync(join(themesDir, themeFile.filename), "{}\n");
 		}

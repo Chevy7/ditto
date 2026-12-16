@@ -3,6 +3,9 @@
 	"private": true,
 	"version": "0.1.0",
 	"type": "module",
+	"sideEffects": [
+		"*.css"
+	],
 	"scripts": {
 		"dev": "vite",
 		"build": "pnpm run routes:generate && tsc -b && vite build && pnpm run build:budget",

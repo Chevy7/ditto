@@ -45,7 +45,7 @@ const RUNTIME_DYNAMIC_RE =
 const MULTI_VAR_RE = /^(var\([^)]+\)\s+)+var\([^)]+\)$/;
 
 /** Font family: contains comma-separated values with at least one quoted string. */
-const FONT_FAMILY_RE = /'.+'/;
+const FONT_FAMILY_RE = /['"].+['"]/;
 
 /** CSS string value: quoted or escaped. Matches `'\25B2'` or `'foo'`. */
 const CSS_STRING_RE = /^'[^']*'$|^"[^"]*"$/;

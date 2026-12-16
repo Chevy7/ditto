@@ -2,7 +2,7 @@ import { useParams } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ObjectHubLayout, StatusBar } from "@/features/shell";
+import { ObjectHubLayout } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { addToLocalWatchlist, toggleLocalWatchlist } from "@/lib/local-watchlist";
 import type { InstrumentDrillContext } from "../types";
@@ -90,7 +90,6 @@ export function InstrumentHubPage({
 		<>
 			<Tabs value={activeTab} onValueChange={handleTabChange} className="h-full">
 				<ObjectHubLayout
-					className="pb-(--height-status-bar)"
 					meta={
 						<div data-info-level="l1" data-info-unit="instrument-meta">
 							<InstrumentMetaStrip id={instrumentId} observeDate={search.observeDate} />
@@ -154,7 +153,6 @@ export function InstrumentHubPage({
 					}
 				/>
 			</Tabs>
-			<StatusBar />
 			<InstrumentPageOverlays
 				active={activeOverlay}
 				instrumentId={instrumentId}

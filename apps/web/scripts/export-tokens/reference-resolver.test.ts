@@ -295,7 +295,7 @@ describe("reference-resolver", () => {
 			const duration = resolved.get("{base.motion.duration.fast}");
 			expect(duration).toBeDefined();
 			expect(duration!.$type).toBe("duration");
-			expect(duration!.$value).toBe("100ms");
+			expect(duration!.$value).toBe("90ms");
 		});
 
 		it("resolves cubic-bezier tokens correctly", () => {
@@ -318,19 +318,19 @@ describe("reference-resolver", () => {
 		it("resolves var() references — --prefix stripped correctly", () => {
 			const tokens = parseAllTokenFiles(TOKENS_DIR);
 			const resolved = resolveAllTokens(tokens);
-			const borderFocus = resolved.get("{semantic.border.focus}");
-			expect(borderFocus).toBeDefined();
-			expect(borderFocus!.$value).toBe("{semantic.brand.accent}");
-			expect(borderFocus!.$type).toBe("color");
+			const iconBrand = resolved.get("{semantic.icon.brand}");
+			expect(iconBrand).toBeDefined();
+			expect(iconBrand!.$value).toBe("{semantic.brand.accent}");
+			expect(iconBrand!.$type).toBe("color");
 		});
 
 		it("resolves oklch with alpha to 8-digit hex", () => {
 			const tokens = parseAllTokenFiles(TOKENS_DIR);
 			const resolved = resolveAllTokens(tokens);
-			const upBg = resolved.get("{domain.market.up.bg}");
-			expect(upBg).toBeDefined();
-			expect(upBg!.$type).toBe("color");
-			expect(upBg!.$value).toMatch(/^#[0-9a-f]{8}$/);
+			const upSubtle = resolved.get("{domain.market.up.subtle}");
+			expect(upSubtle).toBeDefined();
+			expect(upSubtle!.$type).toBe("color");
+			expect(upSubtle!.$value).toMatch(/^#[0-9a-f]{8}$/);
 		});
 
 		it("stores oklch in extensions for color tokens", () => {
@@ -340,9 +340,9 @@ describe("reference-resolver", () => {
 			expect(brand500).toBeDefined();
 			const ext = brand500!.$extensions?.["com.ditto-app"];
 			expect(ext).toBeDefined();
-			// Only :root tokens are processed, so this is the Graphite G dark mineral blue value
+			// Only :root tokens are processed, so this is the V15 Mist Steel Blue value
 			expect(ext?.oklch).toContain("oklch(0.");
-			expect(ext?.oklch).toContain("242.522");
+			expect(ext?.oklch).toContain("246.584");
 		});
 
 		it("stores source file and layer in extensions", () => {
@@ -373,18 +373,18 @@ describe("reference-resolver", () => {
 			expect(border!.$type).toBe("composite");
 		});
 
-		it("resolves solid focus ring reference and relative oklch area tokens", () => {
+		it("resolves solid focus ring reference and domain status bg references", () => {
 			const tokens = parseAllTokenFiles(TOKENS_DIR);
 			const resolved = resolveAllTokens(tokens);
 			const focusRing = resolved.get("{interaction.focus.ring}");
 			expect(focusRing).toBeDefined();
 			expect(focusRing!.$type).toBe("color");
-			expect(focusRing!.$value).toBe("{semantic.brand.accent}");
+			expect(focusRing!.$value).toBe("{semantic.border.focus}");
 
 			const riskLowBg = resolved.get("{domain.risk.low.bg}");
 			expect(riskLowBg).toBeDefined();
 			expect(riskLowBg!.$type).toBe("color");
-			expect(riskLowBg!.$value).toMatch(/^#[0-9a-f]{8}$/);
+			expect(riskLowBg!.$value).toBe("{domain.status.ok.bg}");
 		});
 
 		it("only includes :root (default) tokens — theme overrides excluded", () => {

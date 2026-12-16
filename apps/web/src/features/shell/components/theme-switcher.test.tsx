@@ -6,7 +6,7 @@ import { ThemeSwitcher } from "./theme-switcher";
 
 describe("ThemeSwitcher", () => {
 	beforeEach(() => {
-		useUIPreferences.setState({ theme: "dark", density: "compact", marketRegion: "cn" });
+		useUIPreferences.setState({ theme: "mist", density: "standard", marketRegion: "cn" });
 	});
 
 	it("renders the account-scoped view preferences trigger", () => {
@@ -24,6 +24,6 @@ describe("ThemeSwitcher", () => {
 		await user.click(screen.getByRole("button", { name: "账户与视图偏好" }));
 
 		expect(screen.getByRole("menuitemradio", { name: "紧凑" })).toBeInTheDocument();
-		expect(screen.getByRole("menuitemradio", { name: "亮色" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "纯炭" })).toBeInTheDocument();
 	});
 });

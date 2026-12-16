@@ -60,12 +60,12 @@ export function ManualCashFlowPanel({
 			<header className="flex items-center justify-between gap-3 border-b border-(--color-border-subtle) px-4 py-3">
 				<div>
 					<h2 className="text-sm font-semibold text-(--color-foreground)">资金构成与来源</h2>
-					<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+					<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 						外部资金流、费用与投资损益分开解释；入金与分红不重复计作投资收益
 					</p>
 				</div>
 				<span
-					className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${decomposition.reconciles ? "bg-(--color-status-healthy-bg) text-(--color-status-healthy-fg)" : "bg-(--color-risk-warning-bg) text-(--color-risk-warning-fg)"}`}
+					className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${decomposition.reconciles ? "bg-(--color-status-healthy-bg) text-(--color-status-healthy-fg)" : "bg-(--color-risk-warning-bg) text-(--color-risk-warning-fg)"}`}
 				>
 					{decomposition.reconciles ? "现金构成对平" : "现金构成不一致"}
 				</span>
@@ -106,7 +106,7 @@ export function ManualCashFlowPanel({
 							<dd className="font-data tabular-nums text-(--color-foreground)">{formatMoney(unrealizedPnl)}</dd>
 						</div>
 					</dl>
-					<p className="mt-3 text-[11px] leading-5 text-(--color-foreground-tertiary)">
+					<p className="mt-3 text-xs leading-5 text-(--color-foreground-tertiary)">
 						入金与取出只改变现金来源，不计入投资损益；分红与利息作为现金收入单列，不重复计入收益；
 						证券过户与拆分合并不制造交易损益。
 					</p>

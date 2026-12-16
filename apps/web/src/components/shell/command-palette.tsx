@@ -51,7 +51,7 @@ export function CommandPalette({
 	placeholder = "跳转代码 / 中文名 / 拼音首字母 / 页面，或输入 > 执行动作",
 }: CommandPaletteProps) {
 	const [query, setQuery] = useState(initialQuery);
-	const [activeIndex, setActiveIndex] = useState(0);
+	const [activeIndex, setActiveIndex] = useState(-1);
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	const returnFocusRef = useRef<HTMLElement | null>(null);
 	const listboxId = useId();
@@ -64,15 +64,15 @@ export function CommandPalette({
 			returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 			setQuery(initialQuery);
 			onQueryChangeRef.current?.(initialQuery);
-			setActiveIndex(0);
+			setActiveIndex(-1);
 			requestAnimationFrame(() => {
-				inputRef.current?.focus();
+				inputRef.current?.focus({ preventScroll: true });
 			});
 		} else if (returnFocusRef.current) {
 			const previous = returnFocusRef.current;
 			returnFocusRef.current = null;
 			if (previous.isConnected) {
-				previous.focus();
+				previous.focus({ preventScroll: true });
 			}
 		}
 	}, [open, initialQuery]);
@@ -86,20 +86,23 @@ export function CommandPalette({
 		return [...matched].sort((left, right) => KIND_ORDER.indexOf(left.kind) - KIND_ORDER.indexOf(right.kind));
 	}, [isActionMode, items, normalizedQuery]);
 
-	const clampedIndex = filteredItems.length === 0 ? -1 : Math.min(activeIndex, filteredItems.length - 1);
+	// Visually highlight item 0 as the default Enter target when activeIndex === -1 (matching V15).
+	const clampedIndex =
+		filteredItems.length === 0 ? -1 : activeIndex < 0 ? 0 : Math.min(activeIndex, filteredItems.length - 1);
 	const activeOptionId = clampedIndex >= 0 ? `${listboxId}-option-${clampedIndex}` : undefined;
 
 	useEffect(() => {
 		if (!open || !activeOptionId) return;
+		if (activeIndex < 0) return;
 		const el = document.getElementById(activeOptionId);
 		if (el && typeof el.scrollIntoView === "function") {
 			el.scrollIntoView({ block: "nearest" });
 		}
-	}, [open, activeOptionId]);
+	}, [open, activeIndex, activeOptionId]);
 
 	const handleQueryInput = (nextValue: string) => {
 		setQuery(nextValue);
-		setActiveIndex(0);
+		setActiveIndex(-1);
 		onQueryChange?.(nextValue);
 	};
 
@@ -118,22 +121,25 @@ export function CommandPalette({
 		if (event.key === "ArrowDown") {
 			event.preventDefault();
 			if (filteredItems.length > 0) {
-				setActiveIndex((prev) => (prev + 1) % filteredItems.length);
+				setActiveIndex((prev) => (prev < 0 ? 0 : (prev + 1) % filteredItems.length));
 			}
 			return;
 		}
 		if (event.key === "ArrowUp") {
 			event.preventDefault();
 			if (filteredItems.length > 0) {
-				setActiveIndex((prev) => (prev - 1 + filteredItems.length) % filteredItems.length);
+				setActiveIndex((prev) =>
+					prev < 0 ? filteredItems.length - 1 : (prev - 1 + filteredItems.length) % filteredItems.length,
+				);
 			}
 			return;
 		}
-		if (event.key === "Enter" && clampedIndex >= 0) {
+		if (event.key === "Enter") {
+			event.preventDefault();
+			event.stopPropagation();
+			if (filteredItems.length === 0 || clampedIndex < 0) return;
 			const selected = filteredItems[clampedIndex];
 			if (selected) {
-				event.preventDefault();
-				event.stopPropagation();
 				executeItem(selected);
 			}
 		}
@@ -146,26 +152,26 @@ export function CommandPalette({
 			<DialogPrimitive.Portal>
 				<DialogPrimitive.Overlay
 					data-slot="command-palette-backdrop"
-					className="fixed inset-0 z-50 bg-(--color-surface-overlay)"
+					className="fixed inset-0 z-50 bg-(--surface-modal-backdrop)"
 				/>
 				<DialogPrimitive.Content
 					aria-label="命令面板"
 					data-testid="command-palette-dialog"
 					onOpenAutoFocus={(event) => {
 						event.preventDefault();
-						inputRef.current?.focus();
+						inputRef.current?.focus({ preventScroll: true });
 					}}
 					onCloseAutoFocus={(event) => {
 						event.preventDefault();
 						const previous = returnFocusRef.current;
 						if (previous?.isConnected) {
-							previous.focus();
+							previous.focus({ preventScroll: true });
 						}
 					}}
 					onEscapeKeyDown={(event) => {
 						event.stopPropagation();
 					}}
-					className="fixed top-16 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-strong) bg-(--color-surface-2) focus:outline-none"
+					className="fixed top-16 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-(--radius-4) border border-(--border-strong) bg-(--surface-overlay) shadow-(--interaction-popover-shadow) focus:outline-none"
 				>
 					<DialogPrimitive.Title className="sr-only">命令面板</DialogPrimitive.Title>
 					<DialogPrimitive.Description className="sr-only">

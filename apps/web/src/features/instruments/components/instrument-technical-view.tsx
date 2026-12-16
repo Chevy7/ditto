@@ -109,11 +109,11 @@ export function InstrumentTechnicalView({
 									<h2 className="font-semibold">技术证据快照</h2>
 									<StatusBadge label={snapshot.status.toUpperCase()} size="sm" variant={statusVariant} />
 								</div>
-								<p className="mt-1 font-mono text-[11px] text-(--color-foreground-tertiary)">
+								<p className="mt-1 font-mono text-xs text-(--color-foreground-tertiary)">
 									<IdentityText value={snapshot.snapshot_id} />
 								</p>
 							</div>
-							<p className="max-w-md text-right text-[11px] leading-5 text-(--color-foreground-tertiary)">
+							<p className="max-w-md text-right text-xs leading-5 text-(--color-foreground-tertiary)">
 								仅基于 cutoff 前可见的日线；所有指标、价位与冲突均来自同一内容寻址快照。
 							</p>
 						</header>
@@ -201,7 +201,7 @@ export function InstrumentTechnicalView({
 					>
 						<div className="flex items-center justify-between border-b border-(--color-border-subtle) px-4 py-2.5">
 							<h3 className="font-semibold">指标矩阵</h3>
-							<span className="text-[11px] text-(--color-foreground-tertiary)">固定 v1 注册表 · warm-up 显式呈现</span>
+							<span className="text-xs text-(--color-foreground-tertiary)">固定 v1 注册表 · warm-up 显式呈现</span>
 						</div>
 						<DittoTable
 							tableId="instrument-technical-readings"
@@ -305,7 +305,7 @@ export function InstrumentTechnicalView({
 
 					<Panel>
 						<PanelHeader title="LINEAGE" subtitle="exact identities" />
-						<PanelBody className="space-y-3 p-4 text-[11px]">
+						<PanelBody className="space-y-3 p-4 text-xs">
 							<div className="flex items-center gap-2 text-(--color-foreground-secondary)">
 								<span aria-hidden="true" className="font-mono">
 									∷

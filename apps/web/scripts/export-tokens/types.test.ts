@@ -79,28 +79,28 @@ describe("types", () => {
 			expect(themeContextFromSelector(":root")).toBe("default");
 		});
 
-		it('classifies [data-theme="light"] as light', () => {
-			expect(themeContextFromSelector('[data-theme="light"]')).toBe("light");
-		});
-
-		it('classifies [data-domain="trading"] as domain', () => {
-			expect(themeContextFromSelector('[data-domain="trading"]')).toBe("domain");
+		it('classifies [data-theme="carbon"] as carbon', () => {
+			expect(themeContextFromSelector('[data-theme="carbon"]')).toBe("carbon");
 		});
 
 		it('classifies [data-density="compact"] as density', () => {
 			expect(themeContextFromSelector('[data-density="compact"]')).toBe("density");
 		});
 
+		it('classifies [data-density="relaxed"] as density', () => {
+			expect(themeContextFromSelector('[data-density="relaxed"]')).toBe("density");
+		});
+
 		it('classifies [data-market-region="intl"] as intl', () => {
 			expect(themeContextFromSelector('[data-market-region="intl"]')).toBe("intl");
 		});
 
-		it('classifies [data-theme="light"][data-domain="markets"] as lightDomain', () => {
-			expect(themeContextFromSelector('[data-theme="light"][data-domain="markets"]')).toBe("lightDomain");
+		it('classifies [data-theme="carbon"][data-market-region="intl"] as carbonIntl', () => {
+			expect(themeContextFromSelector('[data-theme="carbon"][data-market-region="intl"]')).toBe("carbonIntl");
 		});
 
-		it("classifies compound light+domain with spaces as lightDomain", () => {
-			expect(themeContextFromSelector('[data-theme="light"] [data-domain="markets"]')).toBe("lightDomain");
+		it("classifies compound carbon+intl with reversed order as carbonIntl", () => {
+			expect(themeContextFromSelector('[data-market-region="intl"][data-theme="carbon"]')).toBe("carbonIntl");
 		});
 
 		it("classifies market-intl selector as intl", () => {

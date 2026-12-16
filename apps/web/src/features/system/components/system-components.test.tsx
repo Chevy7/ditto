@@ -352,9 +352,9 @@ describe("SystemPage v2", () => {
 	});
 });
 
-describe("SystemSettingsPage v2", () => {
-	it("updates Graphite G theme, CN/Intl market colors, density, and home account, and displays read-only upstream sources & TradingView attribution", async () => {
-		useUIPreferences.getState().setDefaultHomeAccount("model");
+describe("SystemSettingsPage v15", () => {
+	it("updates V15 Mist/Carbon theme, CN/Intl market colors, 35/42/50px density, home account, and live collapsible Token & De-colorized Corner Inspector", async () => {
+		useUIPreferences.setState({ theme: "mist", density: "standard", marketRegion: "cn", defaultHomeAccount: "model" });
 		render(
 			<SystemSettingsPage
 				availableAccounts={[
@@ -372,22 +372,39 @@ describe("SystemSettingsPage v2", () => {
 		expect(screen.getByTestId("settings-tradingview-link")).toHaveAttribute("href", "https://www.tradingview.com/");
 		expect(screen.queryByText("暂不可用")).not.toBeInTheDocument();
 
-		fireEvent.click(screen.getByTestId("settings-theme-light"));
-		expect(document.documentElement).toHaveAttribute("data-theme", "light");
+		fireEvent.click(screen.getByTestId("settings-theme-carbon"));
+		expect(document.documentElement).toHaveAttribute("data-theme", "carbon");
 
 		fireEvent.click(screen.getByTestId("settings-region-intl"));
 		expect(document.documentElement).toHaveAttribute("data-market-region", "intl");
 
-		fireEvent.click(screen.getByTestId("settings-density-dense"));
-		expect(document.documentElement).toHaveAttribute("data-density", "dense");
-		expect(screen.getByTestId("settings-density-dense")).toHaveTextContent("紧凑 (34px)");
-		expect(screen.getByTestId("settings-density-compact")).toHaveTextContent("标准 (36px)");
-		expect(screen.getByTestId("settings-density-comfortable")).toHaveTextContent("宽松 (42px)");
+		fireEvent.click(screen.getByTestId("settings-density-compact"));
+		expect(document.documentElement).toHaveAttribute("data-density", "compact");
+		expect(screen.getByTestId("settings-density-compact")).toHaveTextContent("紧凑 (35px)");
+		expect(screen.getByTestId("settings-density-standard")).toHaveTextContent("标准 (42px)");
+		expect(screen.getByTestId("settings-density-relaxed")).toHaveTextContent("宽松 (50px)");
 
 		expect(screen.getByTestId("settings-home-account-fallback")).toHaveTextContent("手工主账户");
 		const accountSelect = screen.getByTestId("settings-home-account-select");
 		fireEvent.change(accountSelect, { target: { value: "paper-01" } });
 		expect(accountSelect).toHaveValue("paper-01");
 		expect(screen.queryByTestId("settings-home-account-fallback")).not.toBeInTheDocument();
+
+		// Collapsible live Token & De-colorized Corner Inspector
+		const inspectorToggle = screen.getByTestId("settings-token-inspector-toggle");
+		expect(inspectorToggle).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(inspectorToggle);
+		expect(inspectorToggle).toHaveAttribute("aria-expanded", "true");
+
+		const canvas = screen.getByTestId("token-inspector-canvas");
+		expect(canvas).toHaveTextContent("行情热图");
+		expect(canvas).toHaveTextContent("统计发散");
+		expect(canvas).toHaveTextContent("纳斯达克 100 ETF");
+		expect(canvas.className).not.toContain("grayscale");
+
+		const grayToggle = screen.getByTestId("token-inspector-grayscale-toggle");
+		fireEvent.click(grayToggle);
+		expect(grayToggle).toHaveAttribute("aria-pressed", "true");
+		expect(canvas.className).toContain("grayscale");
 	});
 });

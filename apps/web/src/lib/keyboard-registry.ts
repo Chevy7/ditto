@@ -36,9 +36,10 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
 	{
 		title: "全局",
 		items: [
-			{ keys: ["⌘K", "Ctrl+K"], label: "打开命令面板（支持 > 执行动作）", scope: "全局" },
+			{ keys: ["⌘K", "Ctrl+K"], label: "打开无损覆盖式命令面板（支持 > 执行动作）", scope: "全局" },
+			{ keys: ["T"], label: "瞬切冰川银雾 / 纯炭主题", scope: "全局" },
 			{ keys: ["?"], label: "打开/关闭快捷键速查", scope: "全局" },
-			{ keys: ["Esc"], label: "关闭浮层或收起侧栏并还焦", scope: "全局" },
+			{ keys: ["Esc"], label: "逐层退出浮层、侧栏或沿返回栈退回上一视图", scope: "全局" },
 		],
 	},
 	{
@@ -122,9 +123,10 @@ function isEnterNativeControlTarget(target: EventTarget | null): boolean {
 }
 
 export interface GlobalShortcutHandlers {
-	readonly priority?: "modal" | "default";
+	readonly priority?: "modal" | "default" | "fallback";
 	readonly onOpenCommandPalette?: () => void;
 	readonly onToggleCheatsheet?: () => void;
+	readonly onToggleTheme?: () => void;
 	readonly onEscape?: () => boolean | undefined;
 	readonly onNavigate?: (path: string) => void;
 	readonly onStepClock?: (delta: -1 | 1) => void;
@@ -213,10 +215,12 @@ function getOrCreateDispatcher(target: EventTarget): TargetDispatcher {
 
 		if (key === "Escape") {
 			clearChord();
-			// Modal-priority subscribers dismiss topmost overlays first, then default LIFO subscribers.
+			// Strict layered unwind: 1) modal (CommandPalette / topbar popovers) -> 2) default (local drawers/splits) -> 3) fallback (trail.pop).
+			const reversed = [...state.subscribers].reverse();
 			const ordered = [
-				...[...state.subscribers].reverse().filter((s) => s.handlers.priority === "modal"),
-				...[...state.subscribers].reverse().filter((s) => s.handlers.priority !== "modal"),
+				...reversed.filter((s) => s.handlers.priority === "modal"),
+				...reversed.filter((s) => s.handlers.priority !== "modal" && s.handlers.priority !== "fallback"),
+				...reversed.filter((s) => s.handlers.priority === "fallback"),
 			];
 			for (const sub of ordered) {
 				if (sub.handlers.onEscape?.()) {
@@ -251,6 +255,15 @@ function getOrCreateDispatcher(target: EventTarget): TargetDispatcher {
 			if (state.chordTimer !== null) clearTimeout(state.chordTimer);
 			const windowMs = state.subscribers.findLast((s) => Boolean(s.handlers.onNavigate))?.chordWindowMs ?? 800;
 			state.chordTimer = setTimeout(clearChord, windowMs);
+			return;
+		}
+
+		if (lower === "t" && !event.shiftKey) {
+			const toggleTheme = findLatestHandler(state.subscribers, "onToggleTheme");
+			if (toggleTheme) {
+				event.preventDefault();
+				toggleTheme();
+			}
 			return;
 		}
 

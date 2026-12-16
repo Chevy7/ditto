@@ -1,28 +1,62 @@
-import { useQuery } from "@tanstack/react-query";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
+import { useContext } from "react";
 import { verifyBackendCompatibility } from "@/api/bootstrap";
 import { CompatibilityError } from "@/api/compatibility";
 import { isMockRuntime } from "@/api/runtime-config";
+import { useUIPreferences } from "../hooks/use-ui-preferences";
+import { useQueryClockStore } from "../stores/query-clock-store";
 
 function formatTime(date: Date): string {
 	return date.toLocaleString("zh-CN", { hour12: false });
 }
 
-/**
- * StatusBar -- VS Code-style bottom status bar.
- *
- * Fixed-positioned overlay floating outside the grid, matching prototype architecture.
- * Each page decides whether to render it via page-contracts `hasStatusBar`.
- * Pages that use StatusBar must add `pb-[var(--height-status-bar)]` to their layout root
- * to prevent content from being hidden behind the bar.
- */
-export function StatusBar({
-	spanRail = false,
-	reserveRightRail = false,
-}: {
-	readonly spanRail?: boolean;
-	readonly reserveRightRail?: boolean;
-}) {
+interface StatusBarViewProps {
+	readonly label: string;
+	readonly dotClass: string;
+	readonly canRetry: boolean;
+	readonly isFetching: boolean;
+	readonly onRetry?: () => void;
+}
+
+function StatusBarView({ label, dotClass, canRetry, isFetching, onRetry }: StatusBarViewProps) {
+	const theme = useUIPreferences((state) => state.theme);
+	const marketRegion = useUIPreferences((state) => state.marketRegion);
+	const themeBadge = `Ditto · ${theme === "mist" ? "银雾" : "纯炭"}${marketRegion === "intl" ? " · 国际色" : ""}`;
+
+	return (
+		<div
+			data-slot="status-bar"
+			role="status"
+			aria-label="系统状态"
+			className="col-start-2 row-start-3 flex h-(--height-status-bar) shrink-0 items-center gap-3 border-t border-(--border-subtle) bg-(--surface-chrome) px-4 text-xs text-(--text-tertiary)"
+		>
+			<span aria-hidden="true" className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
+			<span className="truncate">{label}</span>
+			<span className="hidden text-(--text-tertiary) md:inline">T 主题 · ? 快捷键 · Esc 逐层退回</span>
+			<span className="flex-1" />
+			{canRetry && onRetry && (
+				<button
+					type="button"
+					aria-label="检查 API 连接"
+					aria-disabled={isFetching}
+					onClick={() => {
+						if (!isFetching) onRetry();
+					}}
+					className="rounded-(--radius-2) px-1.5 text-(--text-secondary) transition-colors duration-(--duration-fast) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+				>
+					重新检查
+				</button>
+			)}
+			<span data-testid="status-bar-theme-badge" className="shrink-0 font-data text-(--text-secondary)">
+				{themeBadge}
+			</span>
+		</div>
+	);
+}
+
+function StatusBarWithQuery() {
 	const mock = isMockRuntime();
+	const clockMode = useQueryClockStore((state) => state.mode);
 	const connection = useQuery({
 		queryKey: ["shell", "api-connection"],
 		queryFn: () => verifyBackendCompatibility({ release: import.meta.env.PROD }),
@@ -34,6 +68,7 @@ export function StatusBar({
 		refetchOnWindowFocus: true,
 		refetchOnReconnect: true,
 	});
+
 	const label = mock
 		? "样例模式 · 未检查 API"
 		: connection.isFetching
@@ -46,39 +81,36 @@ export function StatusBar({
 					? `API 最近检查通过 · ${formatTime(new Date(connection.dataUpdatedAt))} 本地时间`
 					: "API 尚未检查";
 
+	const dotClass =
+		clockMode === "historical"
+			? "bg-(--status-warn-fg)"
+			: !mock && connection.isError
+				? "bg-(--status-danger-fg)"
+				: "bg-(--status-ok-fg)";
+
 	return (
-		<div
-			data-slot="status-bar"
-			role="status"
-			aria-label="系统状态"
-			className={
-				"fixed bottom-0 z-50 " +
-				(reserveRightRail
-					? "left-0 right-(--width-rail) "
-					: spanRail
-						? "left-0 right-0 "
-						: "left-(--width-rail) right-0 ") +
-				"flex items-center gap-4 px-3 " +
-				"h-[var(--height-status-bar)] " +
-				"bg-(--color-surface-0) border-t border-(--color-border-subtle) " +
-				"text-xs text-(--color-foreground-tertiary)"
-			}
-		>
-			<span>{label}</span>
-			<span className="flex-1" />
-			{!mock && (
-				<button
-					type="button"
-					aria-label="检查 API 连接"
-					aria-disabled={connection.isFetching}
-					onClick={() => {
-						if (!connection.isFetching) void connection.refetch();
-					}}
-					className="rounded px-1 text-(--color-foreground-secondary) focus-visible:outline-2 focus-visible:outline-(--color-accent)"
-				>
-					重新检查
-				</button>
-			)}
-		</div>
+		<StatusBarView
+			label={label}
+			dotClass={dotClass}
+			canRetry={!mock}
+			isFetching={connection.isFetching}
+			onRetry={() => {
+				void connection.refetch();
+			}}
+		/>
 	);
+}
+
+/**
+ * StatusBar — V15 unified 28px global shell status bar (`grid-row: 3; grid-column: 2`).
+ * Mounted once inside WorkspaceShell (never fixed-positioned or duplicated per page).
+ */
+export function StatusBar() {
+	const queryClient = useContext(QueryClientContext);
+	if (!queryClient) {
+		return (
+			<StatusBarView label="样例模式 · 未检查 API" dotClass="bg-(--status-ok-fg)" canRetry={false} isFetching={false} />
+		);
+	}
+	return <StatusBarWithQuery />;
 }

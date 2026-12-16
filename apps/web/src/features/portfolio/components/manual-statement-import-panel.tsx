@@ -206,9 +206,7 @@ export function ManualStatementImportPanel({
 						>
 							解析预览
 						</Button>
-						<span className="text-[11px] text-(--color-foreground-tertiary)">
-							解析在本地完成；文件内容不会自动入账。
-						</span>
+						<span className="text-xs text-(--color-foreground-tertiary)">解析在本地完成；文件内容不会自动入账。</span>
 					</div>
 				</div>
 			) : (
@@ -341,7 +339,7 @@ export function ManualStatementImportPanel({
 						<Button type="button" variant="outline" disabled={busy} onClick={resetToInput}>
 							重新选择文件
 						</Button>
-						<span className="text-[11px] text-(--color-foreground-tertiary)">
+						<span className="text-xs text-(--color-foreground-tertiary)">
 							取消勾选即排除该行；解析错误的行不会提交。幂等键按文件内容派生，同文件重复确认=精确重放。
 						</span>
 					</div>

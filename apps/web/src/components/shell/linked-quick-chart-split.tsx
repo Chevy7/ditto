@@ -76,7 +76,7 @@ export function LinkedQuickChartSplit({
 		onClose();
 		requestAnimationFrame(() => {
 			if (returnFocusEl?.isConnected) {
-				returnFocusEl.focus();
+				returnFocusEl.focus({ preventScroll: true });
 			}
 		});
 	}, [onClose, returnFocusEl]);
@@ -129,8 +129,18 @@ export function LinkedQuickChartSplit({
 	};
 
 	return (
-		<div ref={containerRef} data-slot="linked-quick-chart-split" className="flex min-h-0 flex-1 flex-col lg:flex-row">
-			<div className="min-w-0 flex-1">{children}</div>
+		<div
+			ref={containerRef}
+			data-slot="linked-quick-chart-split"
+			className={
+				open
+					? "flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden"
+					: "flex min-h-0 flex-1 flex-col lg:flex-row"
+			}
+		>
+			<div data-scroll-pane="primary" className={open ? "min-h-0 min-w-0 flex-1 lg:overflow-y-auto" : "min-w-0 flex-1"}>
+				{children}
+			</div>
 			{open && (
 				<>
 					<button
@@ -179,7 +189,9 @@ export function LinkedQuickChartSplit({
 								</button>
 							</div>
 						</div>
-						<div className="min-h-0 flex-1 overflow-y-auto p-3">{chartContent}</div>
+						<div data-scroll-pane="quick-chart" className="min-h-0 flex-1 overflow-y-auto p-3">
+							{chartContent}
+						</div>
 					</aside>
 				</>
 			)}

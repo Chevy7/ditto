@@ -1,70 +1,70 @@
 /* ─────────────────────────────────────────────
- * Ditto Design Tokens — Foundation Layer (Graphite G)
- * Layer 1: Physical primitives (color, type, space, radius, icons)
- * These values carry NO business semantics.
+ * Ditto Design Tokens — Tier 1 Primitives (V15 Mist / Carbon)
+ * Layer 1: Physical primitives (color, rem type scale >=12px, space, radius, z-index, motion)
+ * These values carry NO business semantics — features/** must NEVER reference Tier 1 directly.
  * ───────────────────────────────────────────── */
 
 :root {
-	/* ── Neutral Primitives (15 levels) — Graphite G cool slate ── */
-	--neutral-0: oklch(0.22354 0.01233 248.378);
-	--neutral-25: oklch(0.24063 0.01211 248.33);
-	--neutral-50: oklch(0.26114 0.01044 242.105);
-	--neutral-75: oklch(0.27405 0.00801 240.149);
-	--neutral-100: oklch(0.31686 0.01444 244.092);
-	--neutral-150: oklch(0.35111 0.01499 240.352);
-	--neutral-200: oklch(0.37574 0.01874 235.937);
-	--neutral-300: oklch(0.44 0.02 236);
-	--neutral-400: oklch(0.48403 0.02252 236.155);
-	--neutral-500: oklch(0.64913 0.02019 237.946);
-	--neutral-600: oklch(0.72764 0.01442 226.637);
-	--neutral-700: oklch(0.785 0.011 224);
-	--neutral-800: oklch(0.82434 0.00979 222.078);
-	--neutral-900: oklch(0.94664 0.00507 228.82);
-	--neutral-950: oklch(0.98 0.003 228);
+	/* ── Neutral Primitives — Glacier Mist (Light Default) ── */
+	--neutral-0: oklch(0.94241 0.00457 258.325);
+	--neutral-25: oklch(0.96424 0.00414 271.369);
+	--neutral-50: oklch(0.97295 0.00287 264.542);
+	--neutral-75: oklch(0.99135 0.00132 286.376);
+	--neutral-100: oklch(0.96048 0.00455 258.325);
+	--neutral-150: oklch(0.92105 0.00751 260.732);
+	--neutral-200: oklch(0.84015 0.01415 258.349);
+	--neutral-300: oklch(0.735 0.016 259);
+	--neutral-400: oklch(0.615 0.02 259);
+	--neutral-500: oklch(0.48641 0.02516 259.182);
+	--neutral-600: oklch(0.41029 0.02628 259.167);
+	--neutral-700: oklch(0.33909 0.01942 260.657);
+	--neutral-800: oklch(0.28848 0.01968 264.199);
+	--neutral-900: oklch(0.2042 0.01287 264.235);
+	--neutral-950: oklch(0.18687 0.01068 268.112);
 
-	/* ── Brand Primitives — Graphite G Mineral Blue ── */
-	--brand-300: oklch(0.86567 0.04744 238.522);
-	--brand-400: oklch(0.82 0.056 241);
-	--brand-500: oklch(0.78081 0.06101 242.522);
-	--brand-600: oklch(0.66 0.068 245);
-	--brand-700: oklch(0.4729 0.08099 248.293);
+	/* ── Brand Primitives — V15 Steel Blue (Analysis / Plan / Reference) ── */
+	--brand-300: oklch(0.62 0.072 246);
+	--brand-400: oklch(0.51 0.076 246.5);
+	--brand-500: oklch(0.43275 0.0762 246.584);
+	--brand-600: oklch(0.38676 0.06692 247.236);
+	--brand-700: oklch(0.33067 0.05467 246.287);
 
-	/* ── Functional Primitives (calibrated for Graphite G dark surfaces ≥4.5:1) ── */
-	/* Green */
-	--green-400: oklch(0.54 0.095 156);
-	--green-500: oklch(0.735 0.118 155.5);
-	--green-600: oklch(0.77 0.122 153.5);
-	/* Red */
-	--red-400: oklch(0.56 0.12 18);
-	--red-500: oklch(0.715 0.158 22);
-	--red-600: oklch(0.73 0.155 21.5);
-	/* Amber */
-	--amber-400: oklch(0.58 0.085 80);
-	--amber-500: oklch(0.775 0.118 79);
-	--amber-600: oklch(0.8 0.114 77);
-	/* Orange */
-	--orange-400: oklch(0.56 0.092 49);
-	--orange-500: oklch(0.755 0.125 50);
-	--orange-600: oklch(0.77 0.122 49.5);
+	/* ── Functional Primitives (calibrated for Mist light surfaces >=4.5:1) ── */
+	/* Emerald (Green) */
+	--green-400: oklch(0.5357 0.10331 165.637);
+	--green-500: oklch(0.471 0.09142 165.92);
+	--green-600: oklch(0.43619 0.08492 166.512);
+	/* Vermilion (Red) */
+	--red-400: oklch(0.56292 0.15409 28.281);
+	--red-500: oklch(0.50188 0.17758 27.044);
+	--red-600: oklch(0.47641 0.16117 29.484);
+	/* Burnished Brass (Amber / Warning) */
+	--amber-400: oklch(0.6 0.105 68);
+	--amber-500: oklch(0.52364 0.10977 65.867);
+	--amber-600: oklch(0.45902 0.09456 67.621);
+	/* Ochre (Orange) */
+	--orange-400: oklch(0.56 0.12 48);
+	--orange-500: oklch(0.49 0.125 48);
+	--orange-600: oklch(0.44 0.115 48);
 	/* Cyan */
-	--cyan-400: oklch(0.69 0.1 221);
-	--cyan-500: oklch(0.775 0.105 220);
-	--cyan-600: oklch(0.825 0.088 218.5);
-	/* Purple */
-	--purple-400: oklch(0.56 0.095 299);
-	--purple-500: oklch(0.77 0.112 298);
-	--purple-600: oklch(0.82 0.086 298);
+	--cyan-400: oklch(0.52 0.105 212);
+	--cyan-500: oklch(0.445 0.11 212);
+	--cyan-600: oklch(0.4 0.1 214);
+	/* Slate Purple */
+	--purple-400: oklch(0.54 0.08 295);
+	--purple-500: oklch(0.4638 0.07748 294.682);
+	--purple-600: oklch(0.415 0.075 295);
 
-	/* ── Typography Scale (9 levels, strictly rem-based for root scaling) ── */
-	--font-size-10: 0.625rem;
-	--font-size-11: 0.6875rem;
+	/* ── Typography Scale (integer-aligned rem @ 16px root; hard 0.75rem / 12px floor — PF-3) ── */
 	--font-size-12: 0.75rem;
 	--font-size-13: 0.8125rem;
 	--font-size-14: 0.875rem;
+	--font-size-15: 0.9375rem;
 	--font-size-16: 1rem;
 	--font-size-18: 1.125rem;
 	--font-size-20: 1.25rem;
 	--font-size-24: 1.5rem;
+	--font-size-34: 2.125rem;
 	--letter-spacing-tight: 0;
 	--letter-spacing-normal: 0.02em;
 	--letter-spacing-heading: 0;
@@ -73,14 +73,14 @@
 	--font-weight-medium: 500;
 	--font-weight-semibold: 600;
 
-	/* ── Font Families ── */
+	/* ── Local Webfont Families (bundled WOFF2 + CJK fallback — PF-3) ── */
 	--font-family-ui:
-		"Inter", "Noto Sans SC Variable", "Source Han Sans SC", "PingFang SC", system-ui, -apple-system, sans-serif;
+		"Inter", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
 	--font-family-heading:
-		"Geist Sans", "Inter", "Noto Sans SC Variable", "Source Han Sans SC", "PingFang SC", system-ui, -apple-system,
+		"Geist Sans", "Inter", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", system-ui,
 		sans-serif;
-	--font-family-numeric: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
-	--font-family-code: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+	--font-family-numeric: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+	--font-family-code: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
 	/* ── Icon Optical Weights ── */
 	--icon-size-nav: 18px;
@@ -91,7 +91,7 @@
 	--icon-size-action: 14px;
 	--icon-stroke-action: 2.25;
 
-	/* ── Spacing Scale (4pt base, rem) ── */
+	/* ── Spacing Scale (V15 4/8/12/16/22/28px rhythm in rem) ── */
 	--space-2: 0.125rem;
 	--space-3: 0.1875rem;
 	--space-4: 0.25rem;
@@ -101,10 +101,12 @@
 	--space-12: 0.75rem;
 	--space-16: 1rem;
 	--space-20: 1.25rem;
+	--space-22: 1.375rem;
 	--space-24: 1.5rem;
+	--space-28: 1.75rem;
 	--space-32: 2rem;
 
-	/* ── Radius Scale ── */
+	/* ── Radius Scale (V15 2/3/4px precision corners) ── */
 	--radius-2: 0.125rem;
 	--radius-3: 0.1875rem;
 	--radius-4: 0.25rem;
@@ -112,12 +114,23 @@
 	--radius-8: 0.5rem;
 	--radius-12: 0.75rem;
 
-	/* ── Motion (restrained 150–200ms state feedback only) ── */
-	--motion-duration-fast: 100ms;
-	--motion-duration-normal: 180ms;
+	/* ── Z-Index Tiers ── */
+	--z-base: 0;
+	--z-sticky: 10;
+	--z-rail: 20;
+	--z-header: 30;
+	--z-popover: 90;
+	--z-modal: 100;
+	--z-toast: 120;
+
+	/* ── Motion (V15 90/150/190ms detent ratchet curves) ── */
+	--motion-duration-fast: 90ms;
+	--motion-duration-normal: 150ms;
+	--motion-duration-split: 190ms;
 	--motion-duration-slow: 220ms;
-	--motion-easing-standard: cubic-bezier(0.4, 0, 0.2, 1);
-	--motion-easing-emphasis: cubic-bezier(0.2, 0, 0, 1);
+	--motion-easing-detent: cubic-bezier(0.22, 1, 0.36, 1);
+	--motion-easing-standard: cubic-bezier(0.22, 1, 0.36, 1);
+	--motion-easing-emphasis: cubic-bezier(0.22, 1, 0.36, 1);
 
 	/* ── Accessibility: Non-color indicators ── */
 	--indicator-up-sym: "\25B2";
@@ -127,28 +140,48 @@
 	--indicator-warn-sym: "\26A0";
 }
 
-/* ── Light Mode Primitives (Graphite G Light: neutral warm-gray × deep mineral blue) ── */
-[data-theme="light"] {
-	--neutral-0: oklch(0.94724 0.00542 117.926);
-	--neutral-25: oklch(0.95955 0.00411 121.562);
-	--neutral-50: oklch(0.98427 0.00395 106.472);
-	--neutral-75: oklch(0.9989 0.00525 106.494);
-	--neutral-100: oklch(0.93391 0.00512 145.534);
-	--neutral-150: oklch(0.88087 0.00606 170.426);
-	--neutral-200: oklch(0.82 0.01 190);
-	--neutral-300: oklch(0.76432 0.01371 208.757);
-	--neutral-400: oklch(0.61053 0.02408 235.262);
-	--neutral-500: oklch(0.5185 0.02308 234.24);
-	--neutral-600: oklch(0.43725 0.02304 236.266);
-	--neutral-700: oklch(0.365 0.021 236.3);
-	--neutral-800: oklch(0.28187 0.01993 236.341);
-	--neutral-900: oklch(0.22 0.018 236.3);
-	--neutral-950: oklch(0.16 0.014 236.3);
+/* ── Carbon Mode Primitives (Zero-Blue-Tint Pure Obsidian Carbon) ── */
+[data-theme="carbon"] {
+	--neutral-0: oklch(0.15999 0.00418 285.918);
+	--neutral-25: oklch(0.18808 0.00603 285.806);
+	--neutral-50: oklch(0.18309 0.00404 285.994);
+	--neutral-75: oklch(0.20593 0.00589 285.871);
+	--neutral-100: oklch(0.23717 0.0095 285.653);
+	--neutral-150: oklch(0.25868 0.01116 285.594);
+	--neutral-200: oklch(0.34853 0.01728 285.469);
+	--neutral-300: oklch(0.45 0.017 285.5);
+	--neutral-400: oklch(0.56 0.018 282);
+	--neutral-500: oklch(0.70502 0.01896 278.922);
+	--neutral-600: oklch(0.76951 0.01995 279.43);
+	--neutral-700: oklch(0.81113 0.01531 286.054);
+	--neutral-800: oklch(0.90539 0.0081 286.237);
+	--neutral-900: oklch(0.95327 0.00533 286.298);
+	--neutral-950: oklch(0.962 0.00399 286.324);
 
-	/* ── Brand Primitives — Deep Mineral Blue ── */
-	--brand-300: oklch(0.62 0.07 246);
-	--brand-400: oklch(0.54 0.078 247.5);
-	--brand-500: oklch(0.4729 0.08099 248.293);
-	--brand-600: oklch(0.39296 0.06596 245.708);
-	--brand-700: oklch(0.33 0.058 245);
+	/* ── Brand Primitives — Carbon Steel Blue ── */
+	--brand-300: oklch(0.82 0.062 244);
+	--brand-400: oklch(0.77931 0.05465 247.67);
+	--brand-500: oklch(0.70494 0.06813 244.737);
+	--brand-600: oklch(0.64 0.065 245);
+	--brand-700: oklch(0.47 0.062 246);
+
+	/* ── Functional Primitives (calibrated for Carbon dark surfaces >=5.5:1) ── */
+	--green-400: oklch(0.62 0.11 170);
+	--green-500: oklch(0.71542 0.12482 170.553);
+	--green-600: oklch(0.75361 0.12241 171.902);
+	--red-400: oklch(0.6 0.145 27);
+	--red-500: oklch(0.69628 0.15505 26.506);
+	--red-600: oklch(0.71889 0.14407 25.858);
+	--amber-400: oklch(0.68 0.105 80);
+	--amber-500: oklch(0.76897 0.11317 80.749);
+	--amber-600: oklch(0.81 0.11 81);
+	--orange-400: oklch(0.67 0.12 52);
+	--orange-500: oklch(0.76 0.13 52);
+	--orange-600: oklch(0.8 0.125 52);
+	--cyan-400: oklch(0.66 0.11 212);
+	--cyan-500: oklch(0.74 0.12 212);
+	--cyan-600: oklch(0.79 0.11 212);
+	--purple-400: oklch(0.63 0.072 295);
+	--purple-500: oklch(0.71211 0.0686 295.336);
+	--purple-600: oklch(0.77 0.07 295);
 }

@@ -84,7 +84,7 @@ function PortfolioColumnCard({ portfolio }: { readonly portfolio: PortfolioColum
 					{formatMoney(portfolio.total_value)}
 				</p>
 				<p
-					className="mt-1 truncate font-data text-[11px] text-(--color-foreground-tertiary)"
+					className="mt-1 truncate font-data text-xs text-(--color-foreground-tertiary)"
 					title={portfolio.portfolio_id}
 				>
 					{portfolio.portfolio_id}
@@ -107,20 +107,20 @@ function PortfolioColumnCard({ portfolio }: { readonly portfolio: PortfolioColum
 					<div key={position.instrument_id} className="grid grid-cols-[1fr_auto] gap-3 px-4 py-3 text-sm">
 						<div className="min-w-0">
 							<p className="font-data font-medium text-(--color-foreground)">#{position.instrument_id}</p>
-							<p className="mt-0.5 truncate text-[11px] text-(--color-foreground-tertiary)">
+							<p className="mt-0.5 truncate text-xs text-(--color-foreground-tertiary)">
 								{position.industry ?? "未分类"} · {position.quantity} 股
 							</p>
 						</div>
 						<div className="text-right">
 							<p className="font-data tabular-nums text-(--color-foreground)">{formatPercent(position.weight)}</p>
-							<p className="mt-0.5 font-data text-[11px] tabular-nums text-(--color-foreground-tertiary)">
+							<p className="mt-0.5 font-data text-xs tabular-nums text-(--color-foreground-tertiary)">
 								{formatMoney(position.market_value)}
 							</p>
 						</div>
 					</div>
 				))}
 			</div>
-			<footer className="grid grid-cols-3 gap-2 border-t border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-3 text-[11px]">
+			<footer className="grid grid-cols-3 gap-2 border-t border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-3 text-xs">
 				<div>
 					<p className="text-(--color-foreground-tertiary)">已实现</p>
 					<p className="mt-1 font-data tabular-nums text-(--color-foreground)">{formatMoney(portfolio.realized_pnl)}</p>
@@ -222,7 +222,7 @@ function ScenarioResult({ preview }: { readonly preview: PortfolioScenarioPrevie
 					</span>
 				))}
 			</div>
-			<p className="mt-3 border-t border-(--color-border-subtle) pt-2 text-[11px] text-(--color-foreground-tertiary)">
+			<p className="mt-3 border-t border-(--color-border-subtle) pt-2 text-xs text-(--color-foreground-tertiary)">
 				仅预演，不写入任何账户或 target
 			</p>
 		</div>
@@ -314,7 +314,7 @@ function ScenarioPanel({ identity }: { readonly identity: PortfolioComparisonIde
 						<Button type="submit" size="sm" disabled={scenario.isPending}>
 							{scenario.isPending ? "计算中…" : "运行只读预演"}
 						</Button>
-						<span className="text-[11px] text-(--color-foreground-tertiary)">约束与压力由 host 确定性服务计算</span>
+						<span className="text-xs text-(--color-foreground-tertiary)">约束与压力由 host 确定性服务计算</span>
 					</div>
 					{scenario.isError && (
 						<p role="alert" className="col-span-2 text-xs text-(--color-risk-critical-fg) lg:col-span-5">

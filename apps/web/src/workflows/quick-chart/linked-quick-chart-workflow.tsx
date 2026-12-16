@@ -1,11 +1,14 @@
 import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useMemo } from "react";
-import { ChartCockpit, type CockpitMarker, type CockpitPriceZone } from "@/components/chart";
+import { lazy, Suspense, useMemo } from "react";
+import type { CockpitMarker, CockpitPriceZone } from "@/components/chart";
 import { LinkedQuickChartSplit } from "@/components/shell";
 import { toCockpitBars, tradeDateToUnix, useInstrumentChart } from "@/features/instruments";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
+
+const LazyChartCockpit = lazy(() => import("@/components/chart").then((module) => ({ default: module.ChartCockpit })));
 
 export interface LinkedQuickChartTarget {
 	readonly instrumentId: number;
@@ -97,6 +100,12 @@ export function LinkedQuickChartWorkflow({
 			onExpandFullScreen={
 				target
 					? () => {
+							const currentRoute = typeof window !== "undefined" ? window.location.pathname : "/";
+							useNavigationTrailStore.getState().pushFrame({
+								route: currentRoute,
+								label: target.name || target.ticker,
+								selectionKey: target.ticker,
+							});
 							void navigate({
 								to: "/instruments/$id",
 								params: { id: String(target.instrumentId) },
@@ -131,35 +140,46 @@ export function LinkedQuickChartWorkflow({
 							当前观察区间内暂无可用 K 线记录
 						</div>
 					) : (
-						<ChartCockpit
-							key={target?.instrumentId ?? "none"}
-							chartId={`quick-chart-${target?.instrumentId ?? "none"}`}
-							rangeId={`quick-chart-range-${target?.instrumentId ?? "none"}`}
-							ariaLabel={`${target?.ticker ?? ""} ${target?.name ?? ""} 联动 K 线快查`}
-							series={[
-								{
-									id: "price",
-									label: target?.ticker ?? "价格",
-									kind: "candle",
-									color: "var(--chart-series-up)",
-									bars,
-								},
-							]}
-							showVolumePane
-							height={340}
-							{...(target?.markers && target.markers.length > 0 ? { markers: target.markers } : {})}
-							{...(target?.priceZones && target.priceZones.length > 0 ? { priceZones: target.priceZones } : {})}
-							{...(target?.initialFocusTime !== undefined ? { initialFocusTime: target.initialFocusTime } : {})}
-							asOf={asOfTime !== null ? { time: asOfTime, label: `QueryClock ${clockAsOfDate}` } : null}
-							asOfIsDecisionClock={clockMode === "historical"}
-							identity={{
-								dataSourceName: chartQuery.data?.sources.join(",") || "ditto-lake",
-								asOfIso: chartQuery.data?.as_of ?? null,
-								snapshotId: chartQuery.data?.source_snapshot_ids.join(",") ?? null,
-								adjustment: chartQuery.data?.adjustment ?? "none",
-								period: chartQuery.data?.period ?? "daily",
-							}}
-						/>
+						<Suspense
+							fallback={
+								<div
+									data-testid="quick-chart-loading"
+									className="py-8 text-center text-xs text-(--color-foreground-secondary)"
+								>
+									正在初始化 K 线视图…
+								</div>
+							}
+						>
+							<LazyChartCockpit
+								key={target?.instrumentId ?? "none"}
+								chartId={`quick-chart-${target?.instrumentId ?? "none"}`}
+								rangeId={`quick-chart-range-${target?.instrumentId ?? "none"}`}
+								ariaLabel={`${target?.ticker ?? ""} ${target?.name ?? ""} 联动 K 线快查`}
+								series={[
+									{
+										id: "price",
+										label: target?.ticker ?? "价格",
+										kind: "candle",
+										color: "var(--chart-series-up)",
+										bars,
+									},
+								]}
+								showVolumePane
+								height={340}
+								{...(target?.markers && target.markers.length > 0 ? { markers: target.markers } : {})}
+								{...(target?.priceZones && target.priceZones.length > 0 ? { priceZones: target.priceZones } : {})}
+								{...(target?.initialFocusTime !== undefined ? { initialFocusTime: target.initialFocusTime } : {})}
+								asOf={asOfTime !== null ? { time: asOfTime, label: `QueryClock ${clockAsOfDate}` } : null}
+								asOfIsDecisionClock={clockMode === "historical"}
+								identity={{
+									dataSourceName: chartQuery.data?.sources.join(",") || "ditto-lake",
+									asOfIso: chartQuery.data?.as_of ?? null,
+									snapshotId: chartQuery.data?.source_snapshot_ids.join(",") ?? null,
+									adjustment: chartQuery.data?.adjustment ?? "none",
+									period: chartQuery.data?.period ?? "daily",
+								}}
+							/>
+						</Suspense>
 					)}
 					{target?.extraPanels && <div data-testid="quick-chart-extra-panels">{target.extraPanels}</div>}
 				</div>

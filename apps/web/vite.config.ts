@@ -110,9 +110,19 @@ export default defineConfig(({ mode }) => {
 								priority: 30,
 							},
 							{
+								name: "vendor-lwc",
+								test: /[\\/]node_modules[\\/]lightweight-charts[\\/]/u,
+								priority: 25,
+							},
+							{
 								name: "vendor-tanstack",
 								test: /[\\/]node_modules[\\/]@tanstack[\\/]/u,
 								priority: 20,
+							},
+							{
+								name: "vendor-radix",
+								test: /[\\/]node_modules[\\/](?:radix-ui|@radix-ui)[\\/]/u,
+								priority: 15,
 							},
 						],
 					},
