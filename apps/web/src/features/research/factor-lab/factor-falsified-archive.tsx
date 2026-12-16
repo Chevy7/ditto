@@ -28,6 +28,7 @@ export function FactorFalsifiedArchiveDrawer({
 }: FactorFalsifiedArchiveDrawerProps) {
 	const queryClient = useQueryClient();
 	const [evidenceSummary, setEvidenceSummary] = useState("");
+	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 	const queryKey = researchWorkspaceKeys.falsifiedHypotheses();
 
 	const listQuery = useQuery({
@@ -52,6 +53,7 @@ export function FactorFalsifiedArchiveDrawer({
 	const deleteMutation = useMutation({
 		mutationFn: (hypothesisId: string) => deleteFalsifiedHypothesis(hypothesisId),
 		onSuccess: () => {
+			setConfirmDeleteId(null);
 			void queryClient.invalidateQueries({ queryKey });
 		},
 	});
@@ -97,12 +99,32 @@ export function FactorFalsifiedArchiveDrawer({
 						>
 							{createMutation.isPending ? "归档中…" : "确认归档至证伪库"}
 						</Button>
+						{createMutation.isError && (
+							<p role="alert" className="text-xs text-(--status-danger-fg)">
+								归档失败：{String(createMutation.error)}
+							</p>
+						)}
 					</div>
 
 					<div className="space-y-2">
 						<h3 className="font-semibold text-(--text-primary)">历史已证伪记录（{hypotheses.length}）</h3>
+						{deleteMutation.isError && (
+							<p role="alert" className="text-xs text-(--status-danger-fg)">
+								删除记录失败：{String(deleteMutation.error)}
+							</p>
+						)}
 						{listQuery.isLoading ? (
 							<p className="text-(--text-tertiary)">正在读取证伪库…</p>
+						) : listQuery.isError ? (
+							<div
+								role="alert"
+								className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--status-danger-fg)/50 bg-(--status-danger-bg) px-2.5 py-2 text-xs text-(--status-danger-fg)"
+							>
+								<span>读取证伪库失败：{String(listQuery.error)}</span>
+								<Button type="button" size="xs" variant="outline" onClick={() => void listQuery.refetch()}>
+									重试
+								</Button>
+							</div>
 						) : hypotheses.length === 0 ? (
 							<p className="text-(--text-tertiary)">暂无已证伪假设记录。</p>
 						) : (
@@ -115,15 +137,33 @@ export function FactorFalsifiedArchiveDrawer({
 									>
 										<div className="flex items-start justify-between gap-2">
 											<code className="break-all font-mono text-xs text-(--text-primary)">{item.formula}</code>
-											<button
-												type="button"
-												data-testid={`falsified-delete-${item.hypothesis_id}`}
-												disabled={deleteMutation.isPending}
-												onClick={() => deleteMutation.mutate(item.hypothesis_id)}
-												className="shrink-0 text-xs text-(--status-danger-fg) hover:underline"
-											>
-												删除
-											</button>
+											{confirmDeleteId === item.hypothesis_id ? (
+												<span className="inline-flex shrink-0 items-center gap-1">
+													<Button
+														type="button"
+														size="xs"
+														variant="destructive"
+														data-testid={`falsified-delete-confirm-${item.hypothesis_id}`}
+														disabled={deleteMutation.isPending}
+														onClick={() => deleteMutation.mutate(item.hypothesis_id)}
+													>
+														确认删除
+													</Button>
+													<Button type="button" size="xs" variant="outline" onClick={() => setConfirmDeleteId(null)}>
+														取消
+													</Button>
+												</span>
+											) : (
+												<button
+													type="button"
+													data-testid={`falsified-delete-${item.hypothesis_id}`}
+													disabled={deleteMutation.isPending}
+													onClick={() => setConfirmDeleteId(item.hypothesis_id)}
+													className="shrink-0 text-xs text-(--status-danger-fg) hover:underline"
+												>
+													删除
+												</button>
+											)}
 										</div>
 										<p className="text-(--text-secondary)">{item.evidence_summary}</p>
 										<p className="font-data text-xs text-(--text-tertiary)">

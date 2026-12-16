@@ -34,6 +34,7 @@ export function PrivateResearchNotesPanel({
 	const [draft, setDraft] = useState("");
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editDraft, setEditDraft] = useState("");
+	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
 	const queryParams = { snapshotAsOfDate, subjectType, subjectId };
 	const queryKey = researchWorkspaceKeys.privateNotes(queryParams);
@@ -71,6 +72,7 @@ export function PrivateResearchNotesPanel({
 	const deleteMutation = useMutation({
 		mutationFn: (noteId: string) => deletePrivateNote(noteId),
 		onSuccess: () => {
+			setConfirmDeleteId(null);
 			void queryClient.invalidateQueries({ queryKey });
 		},
 	});
@@ -126,9 +128,29 @@ export function PrivateResearchNotesPanel({
 					保存手记失败：{String(createMutation.error)}
 				</p>
 			)}
+			{updateMutation.isError && (
+				<p role="alert" className="text-xs text-(--status-danger-fg)">
+					更新手记失败：{String(updateMutation.error)}
+				</p>
+			)}
+			{deleteMutation.isError && (
+				<p role="alert" className="text-xs text-(--status-danger-fg)">
+					删除手记失败：{String(deleteMutation.error)}
+				</p>
+			)}
 
 			{notesQuery.isLoading ? (
 				<p className="text-(--text-tertiary)">正在读取该快照日私人手记…</p>
+			) : notesQuery.isError ? (
+				<div
+					role="alert"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--status-danger-fg)/50 bg-(--status-danger-bg) px-2.5 py-2 text-xs text-(--status-danger-fg)"
+				>
+					<span>读取私人手记失败：{String(notesQuery.error)}</span>
+					<Button type="button" size="xs" variant="outline" onClick={() => void notesQuery.refetch()}>
+						重试
+					</Button>
+				</div>
 			) : notes.length === 0 ? (
 				<p className="text-(--text-tertiary)">快照日 {snapshotAsOfDate} 暂无私人手记。</p>
 			) : (
@@ -158,7 +180,15 @@ export function PrivateResearchNotesPanel({
 										>
 											更新
 										</Button>
-										<Button type="button" size="xs" variant="outline" onClick={() => setEditingId(null)}>
+										<Button
+											type="button"
+											size="xs"
+											variant="outline"
+											onClick={() => {
+												setEditingId(null);
+												updateMutation.reset();
+											}}
+										>
 											取消
 										</Button>
 									</div>
@@ -174,6 +204,7 @@ export function PrivateResearchNotesPanel({
 											<button
 												type="button"
 												onClick={() => {
+													setConfirmDeleteId(null);
 													setEditingId(note.note_id);
 													setEditDraft(note.content);
 												}}
@@ -181,15 +212,33 @@ export function PrivateResearchNotesPanel({
 											>
 												编辑
 											</button>
-											<button
-												type="button"
-												data-testid={`private-note-delete-${note.note_id}`}
-												disabled={deleteMutation.isPending}
-												onClick={() => deleteMutation.mutate(note.note_id)}
-												className="text-xs text-(--status-danger-fg) hover:underline"
-											>
-												删除
-											</button>
+											{confirmDeleteId === note.note_id ? (
+												<span className="inline-flex items-center gap-1">
+													<Button
+														type="button"
+														size="xs"
+														variant="destructive"
+														data-testid={`private-note-delete-confirm-${note.note_id}`}
+														disabled={deleteMutation.isPending}
+														onClick={() => deleteMutation.mutate(note.note_id)}
+													>
+														确认删除
+													</Button>
+													<Button type="button" size="xs" variant="outline" onClick={() => setConfirmDeleteId(null)}>
+														取消
+													</Button>
+												</span>
+											) : (
+												<button
+													type="button"
+													data-testid={`private-note-delete-${note.note_id}`}
+													disabled={deleteMutation.isPending}
+													onClick={() => setConfirmDeleteId(note.note_id)}
+													className="text-xs text-(--status-danger-fg) hover:underline"
+												>
+													删除
+												</button>
+											)}
 										</div>
 									</div>
 								)}

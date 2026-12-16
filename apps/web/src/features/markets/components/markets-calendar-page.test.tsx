@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
+import { server } from "@/mocks/server";
 import { MarketsCalendarPage } from "./markets-calendar-page";
 
 vi.mock("@tanstack/react-router", async () => {
@@ -41,6 +43,7 @@ function createWrapper() {
 }
 
 afterEach(() => {
+	server.resetHandlers();
 	useQueryClockStore.getState().returnToLive();
 });
 
@@ -93,11 +96,17 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		fireEvent.click(screen.getByTestId("calendar-personal-submit"));
 		expect(await within(list).findByText("调仓复查日（已更新）")).toBeInTheDocument();
 
-		// Delete the personal event
+		// Delete the personal event requires two-step inline confirmation (V-07)
 		const updatedCard = within(list)
 			.getByText("调仓复查日（已更新）")
 			.closest("[data-event-editable='true']") as HTMLElement;
 		fireEvent.click(within(updatedCard).getByRole("button", { name: "删除" }));
+		expect(within(list).getByText("调仓复查日（已更新）")).toBeInTheDocument();
+		fireEvent.click(within(updatedCard).getByRole("button", { name: "取消" }));
+		expect(within(updatedCard).queryByRole("button", { name: "确认删除" })).not.toBeInTheDocument();
+
+		fireEvent.click(within(updatedCard).getByRole("button", { name: "删除" }));
+		fireEvent.click(within(updatedCard).getByRole("button", { name: "确认删除" }));
 		await waitFor(() => expect(within(list).queryByText("调仓复查日（已更新）")).not.toBeInTheDocument());
 	});
 
@@ -113,5 +122,33 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		fireEvent.click(screen.getByRole("button", { name: "宏观" }));
 		await waitFor(() => expect(within(list).queryByText("贵州茅台 现金分红除权除息")).not.toBeInTheDocument());
 		expect(within(list).getByText("美联储 FOMC 利率决议")).toBeInTheDocument();
+	});
+
+	it("shows role=alert with retry on calendar query error and recovers on retry (V-07)", async () => {
+		let failOnce = true;
+		server.use(
+			http.get("/api/v1/markets/calendar", () => {
+				if (failOnce) {
+					failOnce = false;
+					return HttpResponse.json({ detail: "calendar query error" }, { status: 500 });
+				}
+				return HttpResponse.json({
+					data: {
+						month: "2026-10",
+						start_date: "2026-10-01",
+						end_date: "2026-10-31",
+						active_holding_alert_count: 0,
+						exited_holding_event_count: 0,
+						events: [],
+					},
+				});
+			}),
+		);
+
+		render(<MarketsCalendarPage initialMonth="2026-10" />, { wrapper: createWrapper() });
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("日历加载失败");
+		fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
+		expect(await screen.findByText("当前月份及筛选条件下暂无事件。")).toBeInTheDocument();
 	});
 });

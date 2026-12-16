@@ -57,9 +57,9 @@ function DualNavSvgChart({ points }: { readonly points: readonly DriftDailyPoint
 	const geometry = useMemo(() => {
 		if (points.length === 0) return null;
 		const width = 640;
-		const height = 180;
-		const padX = 40;
-		const padY = 18;
+		const height = 186;
+		const padX = 48;
+		const padY = 20;
 		const innerW = width - padX * 2;
 		const innerH = height - padY * 2;
 		const navs = points.flatMap((p) => [p.paper_nav, p.backtest_nav]);
@@ -154,21 +154,21 @@ function DualNavSvgChart({ points }: { readonly points: readonly DriftDailyPoint
 						</title>
 					</circle>
 				))}
-				<text x={4} y={geometry.padY + 4} fill="var(--chart-axis-text)" fontSize={10}>
+				<text x={4} y={geometry.padY + 4} fill="var(--chart-axis-text)" fontSize={12}>
 					{geometry.yMax.toFixed(3)}
 				</text>
-				<text x={4} y={geometry.height - geometry.padY} fill="var(--chart-axis-text)" fontSize={10}>
+				<text x={4} y={geometry.height - geometry.padY} fill="var(--chart-axis-text)" fontSize={12}>
 					{geometry.yMin.toFixed(3)}
 				</text>
-				<text x={geometry.padX} y={geometry.height - 3} fill="var(--chart-axis-text)" fontSize={10}>
+				<text x={geometry.padX} y={geometry.height - 4} fill="var(--chart-axis-text)" fontSize={12}>
 					{firstDate}
 				</text>
 				<text
 					x={geometry.width - geometry.padX}
-					y={geometry.height - 3}
+					y={geometry.height - 4}
 					textAnchor="end"
 					fill="var(--chart-axis-text)"
-					fontSize={10}
+					fontSize={12}
 				>
 					{lastDate}
 				</text>

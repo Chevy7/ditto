@@ -15,8 +15,10 @@ import {
 	watchlistItemsKeys,
 } from "@/api/watchlist-items";
 import { PriceRuler } from "@/components/data";
+import { HistoricalIndependentBanner } from "@/components/domain";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { Button } from "@/components/ui/button";
+import { useNavigationTrailStore } from "@/features/navigation";
 import {
 	CatalogLayout,
 	Panel,
@@ -344,6 +346,12 @@ export function WatchlistPage({
 		if (selectedId === null) return;
 		const quoteItem = quoteByInstrument.get(selectedId);
 		const observeDate = mode === "common_date" ? commonTradeDate : (quoteItem?.quote_date ?? null);
+		useNavigationTrailStore.getState().pushFrame({
+			route: "/markets/watchlist",
+			label: "自选清单",
+			selectionKey: String(selectedId),
+			focusSelector: `[data-trail-selection-key="${selectedId}"]`,
+		});
 		void navigate({
 			to: "/instruments/$id",
 			params: { id: String(selectedId) },
@@ -397,6 +405,11 @@ export function WatchlistPage({
 
 	const mainContent = (
 		<div className="flex h-full min-h-0 flex-col">
+			{isHistoricalClock && (
+				<div className="shrink-0 border-b border-(--color-border-subtle) px-4 py-2">
+					<HistoricalIndependentBanner isHistorical={isHistoricalClock} asOfDate={clockAsOfDate} />
+				</div>
+			)}
 			<section
 				aria-label="观察列表摘要"
 				className="grid shrink-0 grid-cols-1 divide-y divide-(--color-border-subtle) border-b border-(--color-border-subtle) bg-(--color-surface-panel-base) md:grid-cols-3 md:divide-x md:divide-y-0"
@@ -795,8 +808,17 @@ function WatchlistEntryRow({
 							to="/instruments/$id"
 							params={{ id: String(instrument.instrument_id) }}
 							{...(linkSearch ? { search: linkSearch } : {})}
+							data-trail-selection-key={String(instrument.instrument_id)}
 							onFocus={onSelect}
-							onClick={onSelect}
+							onClick={() => {
+								onSelect();
+								useNavigationTrailStore.getState().pushFrame({
+									route: "/markets/watchlist",
+									label: "自选清单",
+									selectionKey: String(instrument.instrument_id),
+									focusSelector: `[data-trail-selection-key="${instrument.instrument_id}"]`,
+								});
+							}}
 							className="font-medium hover:text-(--color-accent)"
 						>
 							{instrument.name}
@@ -1176,7 +1198,7 @@ function WatchlistSearchForm({
 				<button
 					type="submit"
 					disabled={draft.trim().length === 0}
-					className="w-full rounded-md bg-(--brand-accent) px-3 py-2 text-sm font-medium text-(--brand-accent-fg) disabled:opacity-50"
+					className="w-full rounded-md bg-(--action-primary-bg) px-3 py-2 text-sm font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover) disabled:opacity-50"
 				>
 					检索
 				</button>

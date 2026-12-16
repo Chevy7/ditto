@@ -154,7 +154,7 @@ function RollingCorrelationChart({ points }: { readonly points: readonly Rolling
 							x={padL - 6}
 							y={t.y + 3}
 							textAnchor="end"
-							fontSize="10"
+							fontSize="12"
 							fill="var(--chart-axis-text)"
 							className="font-data"
 						>
@@ -178,7 +178,7 @@ function RollingCorrelationChart({ points }: { readonly points: readonly Rolling
 							x={toX(0)}
 							y={height - 6}
 							textAnchor="start"
-							fontSize="10"
+							fontSize="12"
 							fill="var(--chart-axis-text)"
 							className="font-data"
 						>
@@ -189,7 +189,7 @@ function RollingCorrelationChart({ points }: { readonly points: readonly Rolling
 								x={toX(dates.length - 1)}
 								y={height - 6}
 								textAnchor="end"
-								fontSize="10"
+								fontSize="12"
 								fill="var(--chart-axis-text)"
 								className="font-data"
 							>

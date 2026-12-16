@@ -485,7 +485,7 @@ export function PreTrade1RCalculator({
 								risk1r: displayedRisk1r,
 							})
 						}
-						className="rounded-(--radius-sm) bg-(--brand-accent) px-3 py-1.5 text-xs font-medium text-(--brand-accent-fg) disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+						className="rounded-(--radius-sm) bg-(--action-primary-bg) px-3 py-1.5 text-xs font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover) disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 					>
 						{disabledWrite
 							? "历史只读 · 禁录单"

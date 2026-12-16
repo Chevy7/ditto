@@ -145,10 +145,10 @@ export function HoldingDecayZeroBars({
 							/>
 							<text
 								x={(bracketFrom.centerX + bracketTo.centerX) / 2}
-								y={Math.max(10, bracketY - 3)}
+								y={Math.max(12, bracketY - 3)}
 								textAnchor="middle"
 								fill="var(--status-warn-fg)"
-								fontSize={10}
+								fontSize={12}
 								fontWeight={600}
 								className="font-data tabular-nums"
 							>
@@ -178,7 +178,7 @@ export function HoldingDecayZeroBars({
 									y={labelY}
 									textAnchor="middle"
 									fill="var(--text-primary)"
-									fontSize={10}
+									fontSize={12}
 									fontWeight={isActive ? 700 : 500}
 									className="font-data tabular-nums"
 								>
@@ -189,7 +189,7 @@ export function HoldingDecayZeroBars({
 									y={CHART_HEIGHT - 14}
 									textAnchor="middle"
 									fill={isActive ? "var(--text-primary)" : "var(--text-secondary)"}
-									fontSize={11}
+									fontSize={12}
 									fontWeight={isActive ? 600 : 400}
 									className="font-data"
 								>

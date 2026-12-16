@@ -447,7 +447,7 @@ export function ExecutionAlphaWaterfall({
 											y={Math.max(14, rectY - 6)}
 											textAnchor="middle"
 											fill="var(--text-primary)"
-											fontSize={11}
+											fontSize={12}
 											className="font-data tabular-nums"
 										>
 											{formatSignedPct(bar.displayValue)}
@@ -457,7 +457,7 @@ export function ExecutionAlphaWaterfall({
 											y={CHART_HEIGHT - 14}
 											textAnchor="middle"
 											fill={isSelected || isHovered ? "var(--text-primary)" : "var(--text-secondary)"}
-											fontSize={11}
+											fontSize={12}
 											fontWeight={isSelected ? 600 : 400}
 										>
 											{bar.axisLabel}
@@ -490,7 +490,7 @@ export function ExecutionAlphaWaterfall({
 											y={Math.max(14, rectY - 6)}
 											textAnchor="middle"
 											fill="var(--text-primary)"
-											fontSize={11}
+											fontSize={12}
 											className="font-data tabular-nums"
 										>
 											{formatSignedPct(bar.displayValue)}
@@ -500,7 +500,7 @@ export function ExecutionAlphaWaterfall({
 											y={CHART_HEIGHT - 14}
 											textAnchor="middle"
 											fill="var(--text-secondary)"
-											fontSize={11}
+											fontSize={12}
 										>
 											{bar.axisLabel}
 										</text>

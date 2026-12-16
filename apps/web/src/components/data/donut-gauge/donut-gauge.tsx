@@ -67,7 +67,7 @@ export function DonutGauge({
 					textAnchor="middle"
 					dominantBaseline="central"
 					className={cn("font-data tabular-nums fill-[var(--color-foreground)]")}
-					fontSize={size * 0.2}
+					fontSize={Math.max(12, size * 0.2)}
 				>
 					{`${percentage}%`}
 				</text>

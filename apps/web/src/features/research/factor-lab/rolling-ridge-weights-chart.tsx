@@ -126,7 +126,7 @@ export function RollingRidgeWeightsChart({
 							x={PAD_LEFT - 6}
 							y={tick.y + 3}
 							textAnchor="end"
-							fontSize="10"
+							fontSize="12"
 							fill="var(--chart-axis-text)"
 							className="font-data"
 						>
@@ -166,7 +166,7 @@ export function RollingRidgeWeightsChart({
 							x={item.x}
 							y={HEIGHT - 8}
 							textAnchor="middle"
-							fontSize="10"
+							fontSize="12"
 							fill="var(--chart-axis-text)"
 							className="font-data"
 						>

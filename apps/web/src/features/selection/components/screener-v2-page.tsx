@@ -6,7 +6,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPlanProgressShort } from "@/api/signal-plans";
 import { DittoTable, type DittoTableColumn, RankCrossingLegend, RankCrossingPlot } from "@/components/data";
 import { MiniSparkline } from "@/components/data-viz";
+import { PrivateResearchNotesPanel } from "@/components/domain";
 import { Button } from "@/components/ui/button";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
@@ -586,6 +588,14 @@ export function ScreenerV2Page({
 				render: (row) => {
 					const dates = [...new Set(row.sources.map((s) => s.comparison_date))];
 					const chartHref = `/instruments/${row.instrument_id}?tab=chart&source=screener&observeDate=${encodeURIComponent(observationDate)}`;
+					const pushScreenerTrail = () => {
+						useNavigationTrailStore.getState().pushFrame({
+							route: "/markets/screener",
+							label: "选股器",
+							selectionKey: String(row.instrument_id),
+							focusSelector: `[data-testid="screener-open-chart-${row.instrument_id}"]`,
+						});
+					};
 					return (
 						<div className="flex flex-col items-start gap-1">
 							<span className="font-data text-xs text-(--color-foreground-secondary)">较 {dates.join(" / ")}</span>
@@ -595,6 +605,8 @@ export function ScreenerV2Page({
 									params={{ id: String(row.instrument_id) }}
 									search={{ tab: "chart", source: "screener", observeDate: observationDate }}
 									data-testid={`screener-open-chart-${row.instrument_id}`}
+									data-trail-selection-key={String(row.instrument_id)}
+									onClick={pushScreenerTrail}
 									className="text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
 								>
 									看图（明日候选）→
@@ -603,6 +615,8 @@ export function ScreenerV2Page({
 								<a
 									href={chartHref}
 									data-testid={`screener-open-chart-${row.instrument_id}`}
+									data-trail-selection-key={String(row.instrument_id)}
+									onClick={pushScreenerTrail}
 									className="text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
 								>
 									看图（明日候选）→
@@ -1220,6 +1234,16 @@ export function ScreenerV2Page({
 						emptyMessage="点击右上角「运行筛选」即可按 Block 1+2 规则产出最新候选排名。"
 					/>
 				</section>
+			)}
+
+			{isHistoricalReadOnly && (
+				<PrivateResearchNotesPanel
+					snapshotAsOfDate={clockAsOfDate ?? observationDate}
+					subjectType="screener"
+					subjectId={screenerId.trim() || "all"}
+					isHistoricalMode={isHistoricalReadOnly}
+					title="选股私人研究手记（绑定快照日）"
+				/>
 			)}
 
 			{/* §1.4 Next-Day Plan Modal with Radix Dialog focus trap & return-focus + scrollTop preservation */}

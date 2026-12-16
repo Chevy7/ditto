@@ -3,7 +3,9 @@ import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { formatPlanProgressShort } from "@/api/signal-plans";
 import { ShareConservationScale } from "@/components/data";
+import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
@@ -123,6 +125,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 	const [formCategory, setFormCategory] = useState("personal");
 	const [formInstrumentId, setFormInstrumentId] = useState("");
 	const [formNotes, setFormNotes] = useState("");
+	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
 
 	const bounds = useMemo(() => monthBounds(monthIso), [monthIso]);
@@ -198,6 +201,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 			return deleteCalendarCustomEvent(eventId);
 		},
 		onSuccess: () => {
+			setConfirmDeleteId(null);
 			setFeedback({ kind: "ok", text: "已删除个人日历事件。" });
 			void queryClient.invalidateQueries({ queryKey: marketsCalendarKeys.all });
 		},
@@ -321,6 +325,8 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 				</div>
 			</header>
 
+			<HistoricalIndependentBanner isHistorical={isHistorical} asOfDate={clockAsOfDate} />
+
 			{/* Filter bar */}
 			<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
 				<fieldset className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0" aria-label="事件类别筛选">
@@ -380,8 +386,14 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 						{calendarQuery.isLoading ? (
 							<p className="p-4 text-xs text-(--text-secondary)">正在聚合事件日历…</p>
 						) : calendarQuery.isError ? (
-							<div role="alert" className="p-4 text-xs text-(--status-danger-fg)">
-								日历加载失败：{String(calendarQuery.error)}
+							<div
+								role="alert"
+								className="flex flex-wrap items-center justify-between gap-2 p-4 text-xs text-(--status-danger-fg)"
+							>
+								<span>日历加载失败：{String(calendarQuery.error)}</span>
+								<Button type="button" size="xs" variant="outline" onClick={() => void calendarQuery.refetch()}>
+									重试
+								</Button>
 							</div>
 						) : events.length === 0 ? (
 							<p className="p-4 text-xs text-(--text-tertiary)">当前月份及筛选条件下暂无事件。</p>
@@ -435,17 +447,42 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 												</div>
 												{ev.editable && (
 													<div className="flex shrink-0 items-center gap-1">
-														<Button size="sm" variant="ghost" disabled={isHistorical} onClick={() => startEditing(ev)}>
-															编辑
-														</Button>
 														<Button
 															size="sm"
 															variant="ghost"
-															disabled={isHistorical || deleteEventMutation.isPending}
-															onClick={() => deleteEventMutation.mutate(ev.event_id)}
+															disabled={isHistorical}
+															onClick={() => {
+																setConfirmDeleteId(null);
+																startEditing(ev);
+															}}
 														>
-															删除
+															编辑
 														</Button>
+														{confirmDeleteId === ev.event_id ? (
+															<span className="inline-flex items-center gap-1">
+																<Button
+																	size="sm"
+																	variant="destructive"
+																	data-testid={`calendar-event-delete-confirm-${ev.event_id}`}
+																	disabled={isHistorical || deleteEventMutation.isPending}
+																	onClick={() => deleteEventMutation.mutate(ev.event_id)}
+																>
+																	确认删除
+																</Button>
+																<Button size="sm" variant="outline" onClick={() => setConfirmDeleteId(null)}>
+																	取消
+																</Button>
+															</span>
+														) : (
+															<Button
+																size="sm"
+																variant="ghost"
+																disabled={isHistorical || deleteEventMutation.isPending}
+																onClick={() => setConfirmDeleteId(ev.event_id)}
+															>
+																删除
+															</Button>
+														)}
 													</div>
 												)}
 											</div>
@@ -683,6 +720,19 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 													<Link
 														to="/instruments/$id"
 														params={{ id: String(ev.instrument_id) }}
+														data-trail-selection-key={ev.event_id}
+														onClick={() =>
+															useNavigationTrailStore.getState().pushFrame({
+																route: "/markets/calendar",
+																search: {
+																	month: monthIso,
+																	...(accountId ? { account_id: accountId } : {}),
+																},
+																label: "事件日历",
+																selectionKey: ev.event_id,
+																focusSelector: `[data-trail-selection-key="${ev.event_id}"]`,
+															})
+														}
 														className="text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
 													>
 														查看标的 K 线 →

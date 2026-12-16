@@ -131,10 +131,10 @@ export class AsOfWatermark implements IPanePrimitive<Time> {
 					ctx.lineTo(px, height);
 					ctx.stroke();
 					ctx.setLineDash([]);
-					ctx.font = "10px sans-serif";
+					ctx.font = "12px sans-serif";
 					const textWidth = ctx.measureText(label).width;
 					ctx.fillStyle = labelColor;
-					ctx.fillText(label, Math.max(2, Math.min(px + 3, scope.mediaSize.width - textWidth - 2)), 11);
+					ctx.fillText(label, Math.max(2, Math.min(px + 3, scope.mediaSize.width - textWidth - 2)), 13);
 					ctx.restore();
 				});
 			},

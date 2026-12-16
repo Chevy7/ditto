@@ -60,6 +60,7 @@ export function restoreTrailFrameDom(frame: TrailFrame, root?: ParentNode | null
 			scope.scrollTop = scrollTop;
 		}
 	}
+	let focused = false;
 	if (frame.focusSelector) {
 		try {
 			const target =
@@ -67,9 +68,30 @@ export function restoreTrailFrameDom(frame: TrailFrame, root?: ParentNode | null
 				document.querySelector<HTMLElement>(frame.focusSelector);
 			if (target?.isConnected) {
 				target.focus({ preventScroll: true });
+				focused = true;
 			}
 		} catch {
 			// Ignore malformed selector from stale route state.
+		}
+	}
+	if (frame.selectionKey) {
+		try {
+			const escaped = CSS.escape(frame.selectionKey);
+			const selectionTarget =
+				scope.querySelector<HTMLElement>(`[data-trail-selection-key="${escaped}"]`) ??
+				scope.querySelector<HTMLElement>(`[data-row-key="${escaped}"]`) ??
+				document.querySelector<HTMLElement>(`[data-trail-selection-key="${escaped}"]`) ??
+				document.querySelector<HTMLElement>(`[data-row-key="${escaped}"]`);
+			if (selectionTarget?.isConnected) {
+				if (typeof selectionTarget.scrollIntoView === "function") {
+					selectionTarget.scrollIntoView({ block: "nearest" });
+				}
+				if (!focused) {
+					selectionTarget.focus({ preventScroll: true });
+				}
+			}
+		} catch {
+			// Ignore malformed selection key.
 		}
 	}
 }

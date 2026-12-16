@@ -20,10 +20,10 @@ export interface FactorMonthlyIcSliderProps {
 }
 
 const SVG_W = 540;
-const SVG_H = 128;
+const SVG_H = 132;
 const PAD_X = 18;
 const PAD_TOP = 20;
-const PAD_BOTTOM = 24;
+const PAD_BOTTOM = 26;
 const PLOT_H = SVG_H - PAD_TOP - PAD_BOTTOM;
 
 function pad2(n: number): string {
@@ -231,17 +231,22 @@ export function FactorMonthlyIcSlider({
 									stroke={isActive ? "var(--border-focus)" : "none"}
 									strokeWidth={isActive ? 1.5 : 0}
 								/>
-								<text
-									x={centerX}
-									y={SVG_H - 6}
-									textAnchor="middle"
-									fill={isActive ? "var(--text-primary)" : "var(--text-tertiary)"}
-									fontSize={9}
-									fontWeight={isActive ? 700 : 400}
-									className="font-data"
-								>
-									{obs.ym.slice(2)}
-								</text>
+								{(isActive ||
+									idx === 0 ||
+									idx === observations.length - 1 ||
+									idx % Math.max(1, Math.ceil(observations.length / 10)) === 0) && (
+									<text
+										x={centerX}
+										y={SVG_H - 6}
+										textAnchor="middle"
+										fill={isActive ? "var(--text-primary)" : "var(--text-tertiary)"}
+										fontSize={12}
+										fontWeight={isActive ? 700 : 400}
+										className="font-data"
+									>
+										{obs.ym.slice(2)}
+									</text>
+								)}
 								<rect
 									x={slotX}
 									y={0}

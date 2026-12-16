@@ -9,7 +9,8 @@ const buttonVariants = cva(
 	{
 		variants: {
 			variant: {
-				default: "bg-(--color-accent) text-(--color-accent-fg) [a]:hover:bg-(--color-accent)",
+				default:
+					"bg-(--action-primary-bg) text-(--action-primary-fg) hover:bg-(--action-primary-hover) [a]:hover:bg-(--action-primary-hover)",
 				outline:
 					"border-(--color-border-default) bg-(--color-surface-panel-base) text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg) hover:text-(--color-foreground) aria-expanded:bg-(--color-interaction-active-bg) aria-expanded:text-(--color-foreground)",
 				secondary:

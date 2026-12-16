@@ -13,12 +13,14 @@ vi.mock("@tanstack/react-router", () => ({
 		search,
 		children,
 		className,
+		...rest
 	}: {
 		to: string;
 		params?: unknown;
 		search?: unknown;
 		children: ReactNode;
 		className?: string;
+		[key: string]: unknown;
 	}) => {
 		capturedLinks.push({ to, params, search });
 		const qs =
@@ -29,7 +31,7 @@ vi.mock("@tanstack/react-router", () => ({
 				: "";
 		const href = qs ? `${to}?${qs}` : to;
 		return (
-			<a href={href} className={className} data-to={to}>
+			<a href={href} className={className} data-to={to} {...rest}>
 				{children}
 			</a>
 		);
@@ -124,5 +126,41 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 			params: { id: "run:2025:1" },
 			search: { tab: "compare", baseline: "run:2025:1", variant: "run:2025:2" },
 		});
+	});
+
+	it("renders a direct counterexample-month research jump card linking to /research/factors?month=...&studyId=... (Spec A8)", () => {
+		render(
+			<TodayContinueRail
+				studyDrafts={[
+					{
+						study_id: "study-small-cap-3of3",
+						preset_key: "small-cap-quality-rev",
+						formula: "cs_rank(fin.roe_ttm) - cs_rank(eq.close / ts_delay(eq.close, 20) - 1)",
+						universe_scope: "csi800",
+						date_start: "2024-01-01",
+						date_end: "2026-09-30",
+						cost_bps: 15,
+						question_type: "crash_breadth",
+						regime_highlight: "急跌",
+						validation_scope: "all_crash_3of3",
+						ablated_months: [],
+						observation_months: ["2026-03", "2026-06", "2026-09"],
+						active_month: "2026-09",
+						trial_max_weight: 0.08,
+						checked_at: "2026-09-30",
+						origin_snapshot: {},
+						updated_at: "2026-09-30T15:30:00Z",
+						scope_evaluation: null,
+					},
+				]}
+			/>,
+		);
+
+		const card = screen.getByTestId("today-counterexample-research-card");
+		expect(card).toHaveTextContent("2026-09");
+		const jumpLink = screen.getByTestId("today-counterexample-jump-link");
+		expect(jumpLink.getAttribute("href")).toContain("/research/factors");
+		expect(jumpLink.getAttribute("href")).toContain("month=2026-09");
+		expect(jumpLink.getAttribute("href")).toContain("studyId=study-small-cap-3of3");
 	});
 });

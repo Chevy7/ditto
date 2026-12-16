@@ -354,6 +354,7 @@ export function BacktestDivergencePanel({
 	const patternId = useId();
 	const [judgmentInput, setJudgmentInput] = useState("");
 	const [savedReceipt, setSavedReceipt] = useState<SavedComparisonEvidenceResponse | null>(null);
+	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
 	const divergenceQuery = useQuery({
 		queryKey: backtestDivergenceKeys.compare(baselineRunId, variantRunId),
@@ -395,6 +396,7 @@ export function BacktestDivergencePanel({
 	const deleteEvidenceMutation = useMutation({
 		mutationFn: (evidenceId: string) => deleteComparisonEvidence(evidenceId),
 		onSuccess: () => {
+			setConfirmDeleteId(null);
 			void queryClient.invalidateQueries({ queryKey: evidencesQueryKey });
 		},
 	});
@@ -447,7 +449,7 @@ export function BacktestDivergencePanel({
 						{divergenceQuery.isLoading
 							? "正在扫描两版净值首分歧日与 4 项费用明细…"
 							: divergenceQuery.isError
-								? `首分歧日分析读取失败：${String(divergenceQuery.error)}`
+								? "首分歧日分析读取失败"
 								: (analysis?.summary_sentence ?? "未检测到显著分歧。")}
 					</p>
 				</div>
@@ -463,6 +465,19 @@ export function BacktestDivergencePanel({
 					</Button>
 				)}
 			</header>
+
+			{divergenceQuery.isError && (
+				<div
+					role="alert"
+					data-testid="divergence-query-error"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--status-danger-fg)/50 bg-(--status-danger-bg) px-2.5 py-2 text-xs text-(--status-danger-fg)"
+				>
+					<span>首分歧日分析读取失败：{String(divergenceQuery.error)}</span>
+					<Button type="button" size="xs" variant="outline" onClick={() => void divergenceQuery.refetch()}>
+						重试
+					</Button>
+				</div>
+			)}
 
 			{/* Strictly Separated Same-Day Diff vs Post-5d Impact (NEVER summed!) */}
 			{analysis && (
@@ -633,6 +648,18 @@ export function BacktestDivergencePanel({
 					</Button>
 				</div>
 
+				{(saveEvidenceMutation.isError || deleteEvidenceMutation.isError) && (
+					<p
+						role="alert"
+						data-testid="evidence-mutation-error"
+						className="rounded-(--radius-3) border border-(--status-danger-fg)/50 bg-(--status-danger-bg) px-2.5 py-1.5 text-xs text-(--status-danger-fg)"
+					>
+						{saveEvidenceMutation.isError
+							? `保存比较证据失败：${String(saveEvidenceMutation.error)}`
+							: `删除比较证据失败：${String(deleteEvidenceMutation.error)}`}
+					</p>
+				)}
+
 				{savedReceipt && (
 					<div
 						role="status"
@@ -644,7 +671,24 @@ export function BacktestDivergencePanel({
 					</div>
 				)}
 
-				{evidences.length > 0 && (
+				{evidencesQuery.isError ? (
+					<div
+						role="alert"
+						data-testid="evidence-query-error"
+						className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--status-danger-fg)/50 bg-(--status-danger-bg) px-2.5 py-2 text-xs text-(--status-danger-fg)"
+					>
+						<span>读取已保存比较证据失败：{String(evidencesQuery.error)}</span>
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="evidence-query-retry"
+							onClick={() => void evidencesQuery.refetch()}
+						>
+							重试
+						</Button>
+					</div>
+				) : evidences.length > 0 ? (
 					<ul className="space-y-1.5">
 						{evidences.map((ev) => (
 							<li
@@ -668,18 +712,38 @@ export function BacktestDivergencePanel({
 									>
 										原样重开
 									</Button>
-									<button
-										type="button"
-										onClick={() => deleteEvidenceMutation.mutate(ev.evidence_id)}
-										className="text-xs text-(--status-danger-fg) hover:underline"
-									>
-										删除
-									</button>
+									{confirmDeleteId === ev.evidence_id ? (
+										<span className="inline-flex items-center gap-1">
+											<Button
+												type="button"
+												size="xs"
+												variant="destructive"
+												data-testid={`evidence-delete-confirm-${ev.evidence_id}`}
+												disabled={deleteEvidenceMutation.isPending}
+												onClick={() => deleteEvidenceMutation.mutate(ev.evidence_id)}
+											>
+												确认删除
+											</Button>
+											<Button type="button" size="xs" variant="outline" onClick={() => setConfirmDeleteId(null)}>
+												取消
+											</Button>
+										</span>
+									) : (
+										<button
+											type="button"
+											data-testid={`evidence-delete-${ev.evidence_id}`}
+											disabled={deleteEvidenceMutation.isPending}
+											onClick={() => setConfirmDeleteId(ev.evidence_id)}
+											className="text-xs text-(--status-danger-fg) hover:underline"
+										>
+											删除
+										</button>
+									)}
 								</div>
 							</li>
 						))}
 					</ul>
-				)}
+				) : null}
 			</div>
 		</section>
 	);

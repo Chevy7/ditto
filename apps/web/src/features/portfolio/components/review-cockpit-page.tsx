@@ -14,6 +14,7 @@ import {
 } from "@/components/data";
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { fetchManualAccounts } from "../api/manual-accounts";
@@ -1109,6 +1110,21 @@ export function ReviewCockpitPage({
 										review_account_kind: activeAccountKind,
 										review_plan_id: expandedPlanId ?? undefined,
 									}}
+									data-trail-selection-key="review-net-inflow"
+									onClick={() =>
+										useNavigationTrailStore.getState().pushFrame({
+											route: "/portfolio/review",
+											search: {
+												account_id: effectiveAccountId,
+												account_kind: activeAccountKind,
+												start_date: startDate,
+												end_date: endDate,
+											},
+											label: "复盘驾驶舱",
+											selectionKey: selectedLegId ?? expandedPlanId ?? "review-net-inflow",
+											focusSelector: '[data-trail-selection-key="review-net-inflow"]',
+										})
+									}
 									className="flex items-center justify-between px-3 py-2 hover:bg-(--color-interaction-hover-subtle-bg)"
 								>
 									<span className="text-(--color-foreground-secondary)">外部净入金（绩效中性）</span>
@@ -1132,6 +1148,21 @@ export function ReviewCockpitPage({
 										review_account_kind: activeAccountKind,
 										review_plan_id: expandedPlanId ?? undefined,
 									}}
+									data-trail-selection-key="review-investment-pnl"
+									onClick={() =>
+										useNavigationTrailStore.getState().pushFrame({
+											route: "/portfolio/review",
+											search: {
+												account_id: effectiveAccountId,
+												account_kind: activeAccountKind,
+												start_date: startDate,
+												end_date: endDate,
+											},
+											label: "复盘驾驶舱",
+											selectionKey: selectedLegId ?? expandedPlanId ?? "review-investment-pnl",
+											focusSelector: '[data-trail-selection-key="review-investment-pnl"]',
+										})
+									}
 									className="flex items-center justify-between px-3 py-2 hover:bg-(--color-interaction-hover-subtle-bg)"
 								>
 									<span className="text-(--color-foreground-secondary)">扣费后投资损益</span>

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -336,19 +336,46 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		await waitFor(() => {
 			expect(createdFalsified).toBe(true);
 		});
-		const deleteButtons = screen.queryAllByTestId(/^falsified-delete-/);
+		const deleteButtons = screen.queryAllByTestId(/^falsified-delete-(?!confirm-)/);
 		if (deleteButtons.length > 0) {
 			await user.click(deleteButtons[0]!);
+			const confirmButtons = screen.queryAllByTestId(/^falsified-delete-confirm-/);
+			if (confirmButtons.length > 0) {
+				await user.click(confirmButtons[0]!);
+			}
 		}
 	});
 
-	it("renders HistoricalIndependentBanner and writable PrivateResearchNotesPanel in historical QueryClock mode", async () => {
+	it("renders HistoricalIndependentBanner and writable PrivateResearchNotesPanel in historical QueryClock mode without clamping independent date range (C6)", async () => {
+		const evalSpy = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(N3C_EVAL_RESULT);
 		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
-		useQueryClockStore.getState().enterHistorical("2026-09-18", "POST_CLOSE");
 
 		renderWithQuery(<FactorLabPage />);
-		expect(screen.getByTestId("historical-independent-banner")).toHaveTextContent("独立时段 · 账本与计划只读");
+
+		const startInput = screen.getByLabelText("评估起始日") as HTMLInputElement;
+		const endInput = screen.getByLabelText("评估截止日") as HTMLInputElement;
+		fireEvent.change(startInput, { target: { value: "2025-01-01" } });
+		fireEvent.change(endInput, { target: { value: "2026-06-05" } });
+		expect(startInput.value).toBe("2025-01-01");
+		expect(endInput.value).toBe("2026-06-05");
+
+		// Roll QueryClock back to historical 2024-10-31 -> Factor Lab keeps its independent analysis window!
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2024-10-31", "POST_CLOSE");
+		});
+
+		expect(await screen.findByTestId("historical-independent-banner")).toHaveTextContent("独立时段 · 账本与计划只读");
 		expect(screen.getByTestId("private-notes-panel")).toBeInTheDocument();
-		expect(screen.getByTestId("private-notes-snapshot-badge")).toHaveTextContent("2026-09-18");
+		expect(screen.getByTestId("private-notes-snapshot-badge")).toHaveTextContent("2024-10-31");
+
+		expect(startInput.value).toBe("2025-01-01");
+		expect(endInput.value).toBe("2026-06-05");
+		expect(endInput.getAttribute("max")).toBeNull();
+
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		await waitFor(() => expect(evalSpy).toHaveBeenCalledTimes(1));
+		expect(evalSpy.mock.calls[0]?.[0].startDate).toBe("2025-01-01");
+		expect(evalSpy.mock.calls[0]?.[0].endDate).toBe("2026-06-05");
+		expect(evalSpy.mock.calls[0]?.[0].asOfDate).toBeNull();
 	});
 });

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { Link, useRouter } from "@tanstack/react-router";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchLiveMicrostructure, type LiveMicrostructureItemResponse } from "@/api/intraday";
 import {
@@ -28,6 +29,7 @@ import {
 	TriStateDecisionGlyph,
 } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { useLiveMicrostructure, useLiveQuotes } from "@/hooks/use-live-quotes";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
@@ -167,6 +169,7 @@ interface VetoDraft {
 
 export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	const queryClient = useQueryClient();
+	const router = useRouter({ warn: false });
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
@@ -445,14 +448,16 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	}, [preOpenResult]);
 
 	const activeMicroItem = useMemo<LiveMicrostructureItemResponse | null>(() => {
-		if (!selectedSignal) return null;
-		const polled = liveMicro.query.data?.items?.find((item) => item.instrument_id === selectedSignal.instrument_id);
-		if (polled) return polled;
+		if (!selectedSignal || isHistoricalReadOnly) return null;
+		if (liveMicro.isActive) {
+			const polled = liveMicro.query.data?.items?.find((item) => item.instrument_id === selectedSignal.instrument_id);
+			if (polled) return polled;
+		}
 		if (checkedMicrostructure && checkedMicrostructure.instrument_id === selectedSignal.instrument_id) {
 			return checkedMicrostructure;
 		}
 		return null;
-	}, [checkedMicrostructure, liveMicro.query.data?.items, selectedSignal]);
+	}, [checkedMicrostructure, isHistoricalReadOnly, liveMicro.isActive, liveMicro.query.data?.items, selectedSignal]);
 
 	const preOpenMutation = useMutation({
 		mutationFn: async () => {
@@ -1013,6 +1018,15 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 							: plan?.confirmed_pending
 								? "simulated"
 								: "planned";
+					const chartHref = `/instruments/${row.instrument_id}?tab=chart&source=signals&observeDate=${encodeURIComponent(signalDate)}`;
+					const pushSignalsTrail = () => {
+						useNavigationTrailStore.getState().pushFrame({
+							route: "/portfolio/signals",
+							label: "今日信号",
+							selectionKey: row.signal_id,
+							focusSelector: `[data-testid="signal-open-chart-${row.instrument_id}"]`,
+						});
+					};
 					return (
 						<div className="flex flex-col gap-0.5">
 							<div className="flex items-center gap-1.5">
@@ -1020,6 +1034,35 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 								<span className="font-data font-medium text-(--color-foreground)">
 									{row.ts_code} {row.name}
 								</span>
+								{router ? (
+									<Link
+										to="/instruments/$id"
+										params={{ id: String(row.instrument_id) }}
+										search={{ tab: "chart", source: "signals", observeDate: signalDate }}
+										data-testid={`signal-open-chart-${row.instrument_id}`}
+										data-trail-selection-key={row.signal_id}
+										onClick={(e: ReactMouseEvent) => {
+											e.stopPropagation();
+											pushSignalsTrail();
+										}}
+										className="text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+									>
+										看图 →
+									</Link>
+								) : (
+									<a
+										href={chartHref}
+										data-testid={`signal-open-chart-${row.instrument_id}`}
+										data-trail-selection-key={row.signal_id}
+										onClick={(e: ReactMouseEvent) => {
+											e.stopPropagation();
+											pushSignalsTrail();
+										}}
+										className="text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+									>
+										看图 →
+									</a>
+								)}
 							</div>
 							<span className="text-xs text-(--color-foreground-secondary)">
 								{row.strategy_name} · #{row.rank} · {row.industry || "未分类"}
@@ -1213,6 +1256,8 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			openFillDraftFromRow,
 			openVetoForRow,
 			preOpenByInstrumentId,
+			router,
+			signalDate,
 			toggleBatchSelection,
 			unvetoMutation,
 		],
@@ -1500,7 +1545,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 							onCalculateServer={(input) => sizeMutation.mutate(input)}
 							onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
 						/>
-						{activeMicroItem && (
+						{!isHistoricalReadOnly && (liveMicro.isActive || checkedMicrostructure !== null) && activeMicroItem && (
 							<OrderBookDepthLadder
 								buyLevels={activeMicroItem.buy_levels ?? []}
 								sellLevels={activeMicroItem.sell_levels ?? []}
