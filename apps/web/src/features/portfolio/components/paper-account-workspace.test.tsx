@@ -597,20 +597,32 @@ describe("PaperAccountWorkspace", () => {
 			}),
 		);
 
-		render(<PaperAccountWorkspace asOf="2026-08-31" onWorkspaceSelected={selected} />, {
-			wrapper: createWrapper(),
-		});
-		await user.type(screen.getByLabelText("Paper 账户 ID"), "paper-a");
+		render(
+			<PaperAccountWorkspace
+				asOf="2026-08-31"
+				strategyOptions={[{ strategyId: "strategy-1", name: "测试动量策略", version: 1 }]}
+				onWorkspaceSelected={selected}
+			/>,
+			{
+				wrapper: createWrapper(),
+			},
+		);
 		await user.type(screen.getByLabelText("Paper 账户名称"), "主 Paper 账户");
-		await user.type(screen.getByLabelText("Paper 会话 ID"), "paper-s-1");
-		await user.type(screen.getByLabelText("策略 ID"), "strategy-1");
+		await user.selectOptions(screen.getByLabelText("选择跟跑策略"), "strategy-1");
+		await user.clear(screen.getByLabelText("期初现金"));
 		await user.type(screen.getByLabelText("期初现金"), "100000");
 		await user.click(screen.getByRole("button", { name: "创建 PAPER 账户并启动会话" }));
 
 		await waitFor(() => expect(bodies).toHaveLength(2));
-		expect(bodies[0]).toMatchObject({ account_id: "paper-a", initial_cash: "100000" });
-		expect(bodies[1]).toMatchObject({ account_id: "paper-a", session_id: "paper-s-1", start_immediately: true });
-		expect(selected).toHaveBeenCalledWith("paper-a", "paper-s-1");
+		const accountBody = bodies[0] as { account_id: string; initial_cash: string; name: string };
+		expect(accountBody.account_id).toMatch(/^paper-/);
+		expect(accountBody).toMatchObject({ name: "主 Paper 账户", initial_cash: "100000" });
+		expect(bodies[1]).toMatchObject({
+			account_id: accountBody.account_id,
+			strategy_id: "strategy-1",
+			start_immediately: true,
+		});
+		expect(selected).toHaveBeenCalledWith(accountBody.account_id, "paper-s-1");
 	});
 
 	it("labels strategy handoff sessions with honest manual-simulation semantics", async () => {

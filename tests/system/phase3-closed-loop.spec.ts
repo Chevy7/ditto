@@ -87,21 +87,51 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByText("趋势反转观察 Draft")).toBeVisible();
 		await expectNoSeriousA11yBothThemes(page);
 
-		// Open seeded draft strategy in 5-Block Strategy Studio v3 -> Fast Screen -> Activate -> Clone -> Archive
+		// Open seeded draft strategy in 5-Block Strategy Studio v3 -> Track 2 Full Backtest -> Stale Guard -> Auto-Save No-Revert -> 1:1 Dedicated Paper Activation -> Persisted Run Readback -> Clone -> Archive
 		await page.goto(`${webOrigin}/research/strategies/strat-v3-draft`, { waitUntil: "networkidle" });
 		await expect(page.getByTestId("strategy-studio-v3-page")).toBeVisible();
 		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText(/Draft/i);
 
 		await page.getByLabel("回测开始日").fill("2026-01-15");
 		await page.getByLabel("回测结束日").fill("2026-06-05");
-		await page.getByTestId("strategy-v3-fast-screen").click();
+		await page.getByTestId("strategy-v3-full-backtest").click();
 		await expect(page.getByTestId("strategy-v3-backtest-results")).toBeVisible({ timeout: 20_000 });
 		await expect(page.getByTestId("strategy-v3-dsr-card")).toBeVisible();
+		await expect(page.getByTestId("strategy-v3-backtest-results")).toContainText("Track 2");
+		await expect(page.getByTestId("strategy-v3-track2-meta")).toContainText(/成交 \d+ 笔/);
+		await expect(page.getByTestId("strategy-v3-track2-meta")).toContainText("spec_hash");
+		await expect(page.getByTestId("strategy-v3-wf-summary")).toContainText("样本不足 · 未验证");
+		const persistedRunLink = page.getByTestId("strategy-v3-persisted-run-link");
+		await expect(persistedRunLink).toBeVisible();
+		const persistedRunHref = await persistedRunLink.getAttribute("href");
+		expect(persistedRunHref).toMatch(/\/research\/backtests\/.+/);
 
-		// Activate Draft -> Active (single confirmation step), then Clone -> new Draft with parent diff
+		// Mutate 单票权重上限 (0.25 -> 0.15): old KPIs immediately mark stale and block activation until re-verified
+		const maxWeightInput = page.getByLabel("单票权重上限");
+		await maxWeightInput.fill("0.15");
+		await expect(page.getByTestId("strategy-v3-stale-badge")).toContainText("配置已变更 · 结果过期");
+		await expect(page.getByTestId("strategy-v3-activate")).toBeDisabled();
+
+		// Re-run Track 2 Full Backtest: auto-saves cleanly WITHOUT reverting edited 0.15, clears stale badge, re-enables activation
+		await page.getByTestId("strategy-v3-full-backtest").click();
+		await expect(page.getByTestId("strategy-v3-stale-badge")).toHaveCount(0, { timeout: 20_000 });
+		await expect(maxWeightInput).toHaveValue("0.15");
+		await expect(page.getByTestId("strategy-v3-activate")).toBeEnabled();
+
+		// Activate Draft -> Active with 1:1 dedicated Paper account (editable initial cash 300,000) + step readback
+		await page.getByLabel("专属模拟盘初始资金").fill("300000");
 		await page.getByTestId("strategy-v3-activate").click();
 		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText(/Active/i);
+		const readback = page.getByTestId("strategy-v3-activation-readback");
+		await expect(readback).toBeVisible();
+		await expect(readback).toContainText("300,000");
 		await expectNoSeriousA11yBothThemes(page);
+
+		// Verify Track 2 persisted backtest run readback page opens cleanly from link
+		await page.getByTestId("strategy-v3-persisted-run-link").click();
+		await expect(page).toHaveURL(/\/research\/backtests\/.+/);
+		await page.goBack({ waitUntil: "networkidle" });
+		await expect(page.getByTestId("strategy-studio-v3-page")).toBeVisible();
 
 		await page.getByTestId("strategy-v3-clone").click();
 		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText(/Draft/i);
@@ -130,13 +160,34 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByTestId("signal-fill-btn-sig-2026-06-05-100001")).toBeVisible();
 		await expect(page.getByTestId("signal-veto-btn-sig-2026-06-05-100003")).toBeVisible();
 
-		// Run server-side 1R calculation & industry concentration check on 000001.SZ (100-share lot rounding)
+		// Signals 1R single-source parity: change total capital to 50,000 in top calculator, verify inline fill matches identically
+		const capitalInput = page.getByLabel("总资金");
+		await capitalInput.fill("50000");
 		await page.getByRole("button", { name: "核算行业集中度" }).click();
-		await expect(page.getByTestId("pre-trade-1r-calculator-shares")).toContainText(/股/);
+		const topSharesText = (await page.getByTestId("pre-trade-1r-calculator-shares").innerText()).trim();
+		const topSharesMatch = topSharesText.replace(/,/g, "").match(/(\d+)/u);
+		const expectedShares = topSharesMatch?.[1];
+		expect(expectedShares).toBeTruthy();
+		if (!expectedShares) throw new Error(`Expected numeric share count from: ${topSharesText}`);
 
-		// Record Manual fill from signal with 1R metadata + tag
+		// Open inline fill -> target account pill highlights manual-exec AND planned/actual qty matches top 1R calculator identically
 		await page.getByTestId("signal-fill-btn-sig-2026-06-05-100001").click();
-		await expect(page.getByTestId("signal-manual-fill-panel")).toBeVisible();
+		const fillPanel = page.getByTestId("signal-manual-fill-panel");
+		await expect(fillPanel).toBeVisible();
+		await expect(page.getByTestId("signal-fill-target-account")).toContainText("实盘演练手工账户");
+		await expect(page.getByTestId("signal-fill-planned-summary")).toContainText(
+			new RegExp(Number(expectedShares).toLocaleString("en-US")),
+		);
+		await expect(fillPanel.getByLabel("实盘成交股数")).toHaveValue(expectedShares);
+
+		// Draft isolation: switching top Manual account MUST immediately close/clear open fillDraft
+		await page.getByLabel("对照 Manual 账户").selectOption("manual-review");
+		await expect(fillPanel).toHaveCount(0);
+
+		// Switch back to manual-exec, re-open fill, and submit cleanly
+		await page.getByLabel("对照 Manual 账户").selectOption("manual-exec");
+		await page.getByTestId("signal-fill-btn-sig-2026-06-05-100001").click();
+		await expect(fillPanel).toBeVisible();
 		await page.getByTestId("signal-fill-submit").click();
 		await expect(page.getByTestId("signals-feedback")).toContainText("已记入 Manual 实盘账本");
 
@@ -238,18 +289,44 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByTestId("review-cash-equation")).toContainText("240,000");
 		await expect(page.getByTestId("review-cash-equation")).toContainText("248,000");
 
-		// 4-leg Execution Alpha Waterfall + interactive leg click cross-filters trades table, then clears cleanly
+		// Honest comparability guard: without explicit Paper + Model comparators, hide waterfall & show binding prompt while keeping cash/Brinson/tags
+		const comparabilityBanner = page.getByTestId("execution-alpha-waterfall-incomparable");
+		await expect(comparabilityBanner).toBeVisible();
+		await expect(comparabilityBanner).toContainText("独立 Paper 模拟账户");
+		await expect(comparabilityBanner).toContainText("对照 Model 策略基线");
+		await expect(page.getByTestId("execution-alpha-waterfall")).toHaveCount(0);
+
+		// Bind Paper + Model comparators inline -> 8-step closed Execution Alpha Waterfall renders
+		await page.getByLabel("绑定对照 Paper 账户").selectOption("paper-review");
+		await page.getByLabel("绑定对照 Model 策略").selectOption("strat-v3-live");
 		const waterfall = page.getByTestId("execution-alpha-waterfall");
 		await expect(waterfall).toBeVisible();
 		await expect(page.getByTestId("execution-alpha-waterfall-reconcile")).toBeVisible();
 		const tradesSection = page.getByRole("region", { name: "周期逐笔交易复盘表" });
 		await expect(tradesSection).toContainText(/（[1-9]\d* 笔）/);
-		const vetoBar = page.getByTestId("execution-alpha-waterfall-bar-veto");
-		await vetoBar.click();
-		const clearFilterBtn = page.getByRole("button", { name: /当前按瀑布腿「veto」过滤/ });
-		await expect(clearFilterBtn).toBeVisible();
-		await clearFilterBtn.click();
-		await expect(clearFilterBtn).toHaveCount(0);
+
+		// Real Chromium unified SVG coordinate hit accuracy across BOTH 1280px and 1600px widths
+		for (const width of [1280, 1600]) {
+			await page.setViewportSize({ width, height: 860 });
+			const vetoVisualRect = page.locator('[data-testid="execution-alpha-waterfall-svg-veto"] rect').first();
+			const vetoHitButton = page.getByTestId("execution-alpha-waterfall-svg-hit-veto");
+			await vetoVisualRect.scrollIntoViewIfNeeded();
+			await expect(vetoVisualRect).toBeVisible();
+			const box = await vetoVisualRect.boundingBox();
+			const hitBox = await vetoHitButton.boundingBox();
+			expect(box).not.toBeNull();
+			expect(hitBox).not.toBeNull();
+			if (!box || !hitBox) throw new Error("Expected waterfall visual rect and hit slot bounding boxes");
+			// Hitbox and visual bar share exact SVG coordinate geometry (visual rect lies strictly inside hit slot)
+			expect(box.x).toBeGreaterThanOrEqual(hitBox.x - 1);
+			expect(box.x + box.width).toBeLessThanOrEqual(hitBox.x + hitBox.width + 1);
+			await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+			const clearFilterBtn = page.getByRole("button", { name: /当前按瀑布腿「veto」过滤/ });
+			await expect(clearFilterBtn).toBeVisible();
+			await clearFilterBtn.click();
+			await expect(clearFilterBtn).toHaveCount(0);
+		}
+		await page.setViewportSize({ width: 1366, height: 768 });
 		await expect(tradesSection).toContainText(/（[1-9]\d* 笔）/);
 
 		const brinson = page.getByTestId("brinson-attribution-chart");
@@ -270,11 +347,14 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await page.getByTestId("monthly-pnl-calendar-day-2026-06-03").click();
 		await expect(page.getByTestId("review-calendar-day-detail")).toBeVisible();
 
-		// Deviation-first Next-Day Plans: confirmed_deviation sorted before waiting_as_planned
+		// Deviation-first Next-Day Plans: confirmed_deviation sorted before waiting_as_planned & displays real security name/code (no bare #100002)
 		const planSection = page.getByTestId("review-plan-deviations");
 		await expect(planSection).toBeVisible();
 		const planItems = planSection.locator("[data-testid^='review-plan-']");
 		await expect(planItems.first()).toContainText("确认偏差");
+		await expect(planItems.first()).toContainText("贵州茅台");
+		await expect(planItems.first()).toContainText("600519.SH");
+		await expect(planItems.first()).not.toContainText("#100002");
 
 		// PA/ICT/Wyckoff Trade Replay Drawer + Bar Replay ([ / ] step index verification without future leakage)
 		const firstReplayBtn = page.locator("[data-testid^='review-replay-btn-']").first();
@@ -345,10 +425,66 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await page.getByLabel("评估账户").selectOption("manual-review");
 
 		await expect(page.getByText("¥248,000")).toBeVisible();
+		await expect(page.getByTestId("risk-realized-drawdown")).toBeVisible();
+		await expect(page.getByTestId("risk-simulated-120d")).toBeVisible();
 		await expect(page.getByRole("region", { name: "申万一级行业暴露" })).toContainText("银行");
-		await expect(page.getByTestId("factor-health-strat-v3-live-mom_5d")).toBeVisible();
+		const factorHealthBadge = page.getByTestId("factor-health-strat-v3-live-mom_5d");
+		await expect(factorHealthBadge).toBeVisible();
+		await expect(factorHealthBadge).toContainText("样本不足 · 暂不评价长期状态");
+		await expect(factorHealthBadge.locator("xpath=ancestor::tr")).toContainText(/\/\s*252/);
 
 		await expectNoSeriousA11yBothThemes(page);
+		expect(browserErrors).toEqual([]);
+	});
+
+	test("4. Global QueryClock Portal popover & 4-page historical readonly rollback (Screener, Signals, Risk, Review)", async ({
+		page,
+	}) => {
+		const browserErrors = captureBrowserErrors(page);
+		await page.setViewportSize({ width: 1366, height: 768 });
+
+		// 1. Open Screener v2, dial QueryClock back via Portal popover to 2026-06-03 POST_CLOSE
+		await page.goto(`${webOrigin}/markets/screener`, { waitUntil: "networkidle" });
+		await expect(page.getByTestId("screener-v2-page")).toBeVisible();
+
+		await page.getByTestId("query-clock-pill").click();
+		const popover = page.getByTestId("query-clock-popover");
+		await expect(popover).toBeVisible();
+		// Popover mounts outside <header> via Portal to escape header z-10 stacking trap
+		const insideHeader = await popover.evaluate((el) => Boolean(el.closest("header")));
+		expect(insideHeader).toBe(false);
+
+		await page.getByTestId("query-clock-date-input").fill("2026-06-03");
+		await page.getByTestId("query-clock-phase-POST_CLOSE").click();
+		await page.keyboard.press("Escape");
+
+		await expect(page.getByTestId("query-clock-time-travel-banner")).toContainText("2026-06-03");
+		await expect(page.getByTestId("screener-historical-readonly-badge")).toBeVisible();
+		await expect(page.getByTestId("screener-to-strategy-draft")).toBeDisabled();
+		expect(await page.getByLabel("选股观察日").inputValue()).toBe("2026-06-03");
+
+		// 2. Signals Workbench: clamps signalDate <= 2026-06-03 & shows readonly badge
+		await page.getByRole("link", { name: "组合" }).click();
+		await page.getByRole("link", { name: "今日信号" }).click();
+		await expect(page.getByTestId("portfolio-signals-page")).toBeVisible();
+		await expect(page.getByTestId("signals-historical-readonly-badge")).toBeVisible();
+		expect((await page.getByLabel("信号日期").inputValue()) <= "2026-06-03").toBe(true);
+
+		// 3. Portfolio Risk: clamps risk date <= 2026-06-03 & shows readonly badge
+		await page.getByRole("link", { name: "组合风险" }).click();
+		await expect(page.getByTestId("portfolio-risk-v2-page")).toBeVisible();
+		await expect(page.getByTestId("risk-historical-readonly-badge")).toBeVisible();
+		expect((await page.getByLabel("风险评估日").inputValue()) <= "2026-06-03").toBe(true);
+
+		// 4. Review Cockpit: clamps end date <= 2026-06-03 & shows readonly badge
+		await page.getByRole("link", { name: "深度复盘" }).click();
+		await expect(page.getByTestId("review-cockpit-page")).toBeVisible();
+		await expect(page.getByTestId("review-historical-readonly-badge")).toBeVisible();
+		expect((await page.getByLabel("复盘结束日期").inputValue()) <= "2026-06-03").toBe(true);
+
+		// Return to live clears time-travel banner cleanly
+		await page.getByTestId("query-clock-banner-return-live").click();
+		await expect(page.getByTestId("query-clock-time-travel-banner")).toHaveCount(0);
 		expect(browserErrors).toEqual([]);
 	});
 });

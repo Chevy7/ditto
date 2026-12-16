@@ -21,7 +21,11 @@ export {
 	toggleFallbackSource,
 	triggerSystemRefetch,
 } from "./api/system-v2";
-export { SystemSettingsPage } from "./components/settings-page";
+export {
+	type SettingsAccountOption,
+	SystemSettingsPage,
+	type SystemSettingsPageProps,
+} from "./components/settings-page";
 export { SystemPage } from "./components/system-page";
 export {
 	systemDataHealthKeys,

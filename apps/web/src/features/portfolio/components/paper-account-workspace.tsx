@@ -70,49 +70,66 @@ function formatMoney(value: string | number): string {
 	return new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(parsed);
 }
 
+export interface PaperStrategyOption {
+	readonly strategyId: string;
+	readonly name: string;
+	readonly version?: number | undefined;
+}
+
 type OnboardingProps = {
 	readonly asOf: string;
+	readonly strategyOptions?: readonly PaperStrategyOption[] | undefined;
 	readonly onWorkspaceSelected?: ((accountId: string, sessionId: string) => void) | undefined;
 };
 
-function ManualOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
-	const [accountId, setAccountId] = useState("");
+function mintSlugId(prefix: string): string {
+	const raw = crypto.randomUUID().replaceAll("-", "").slice(0, 10);
+	return `${prefix}-${raw}`;
+}
+
+function ManualOnboarding({ asOf, strategyOptions = [], onWorkspaceSelected }: OnboardingProps) {
 	const [accountName, setAccountName] = useState("");
-	const [sessionId, setSessionId] = useState("");
-	const [strategyId, setStrategyId] = useState("");
-	const [initialCash, setInitialCash] = useState("");
+	const [strategyId, setStrategyId] = useState(() => strategyOptions[0]?.strategyId ?? "");
+	const [initialCash, setInitialCash] = useState("1000000");
 	const [tradeDate, setTradeDate] = useState(asOf);
 	const [message, setMessage] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 
-	const ready = [accountId, accountName, sessionId, strategyId, initialCash, tradeDate].every((value) => value.trim());
+	const effectiveStrategyId = strategyId || strategyOptions[0]?.strategyId || "";
+	const ready =
+		accountName.trim() !== "" &&
+		initialCash.trim() !== "" &&
+		Number(initialCash) > 0 &&
+		tradeDate.trim() !== "" &&
+		(strategyOptions.length === 0 || effectiveStrategyId !== "");
 
 	async function create(): Promise<void> {
 		if (!ready) return;
 		setBusy(true);
 		setMessage(null);
 		try {
-			const normalizedAccount = accountId.trim();
-			const normalizedSession = sessionId.trim();
+			const generatedAccountId = mintSlugId("paper");
+			const generatedSessionId = mintSlugId(`session-${tradeDate.replaceAll("-", "")}`);
+			const resolvedStrategyId = effectiveStrategyId || "manual-paper-sandbox";
 			await createPaperAccount({
-				account_id: normalizedAccount,
+				account_id: generatedAccountId,
 				currency: "CNY",
-				idempotency_key: `${normalizedAccount}:create:v1`,
+				idempotency_key: `${generatedAccountId}:create:v1`,
 				initial_cash: initialCash,
 				name: accountName.trim(),
 				opened_at: `${tradeDate}T09:00:00+08:00`,
 				trade_date: tradeDate,
 			});
-			await createPaperSession({
-				account_id: normalizedAccount,
-				idempotency_key: `${normalizedSession}:create:v1`,
-				session_id: normalizedSession,
+			const sessionReceipt = await createPaperSession({
+				account_id: generatedAccountId,
+				idempotency_key: `${generatedSessionId}:create:v1`,
+				session_id: generatedSessionId,
 				start_immediately: true,
-				strategy_id: strategyId.trim(),
+				strategy_id: resolvedStrategyId,
 				trade_date: tradeDate,
 			});
 			setMessage("PAPER 账户已隔离创建，会话已启动");
-			onWorkspaceSelected?.(normalizedAccount, normalizedSession);
+			onWorkspaceSelected?.(generatedAccountId, sessionReceipt.session.session_id || generatedSessionId);
 		} catch (error) {
 			setMessage(errorMessage(error));
 		} finally {
@@ -123,30 +140,43 @@ function ManualOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
 	return (
 		<div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.65fr)]">
 			<section className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5">
-				<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--color-risk-warning-fg)">
-					PAPER SESSION
-				</p>
+				<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--chart-combo-paper)">PAPER SESSION</p>
 				<h1 className="mt-2 text-xl font-semibold text-(--color-foreground)">创建隔离的模拟账户</h1>
 				<p className="mt-2 max-w-2xl text-sm leading-6 text-(--color-foreground-secondary)">
-					账户只接收 Ditto 模拟撮合产生的事实。订单、成交假设、行情快照和账本事件都保留独立哈希，不连接券商。
+					账户只接收 Ditto 模拟撮合产生的事实。账户与会话编号由系统自动生成，无需手填内部
+					ID，订单、成交假设与账本事件均保留独立哈希。
 				</p>
 				<div className="mt-5 grid gap-3 sm:grid-cols-2">
-					{[
-						["Paper 账户 ID", accountId, setAccountId],
-						["Paper 账户名称", accountName, setAccountName],
-						["Paper 会话 ID", sessionId, setSessionId],
-						["策略 ID", strategyId, setStrategyId],
-					].map(([label, value, setter]) => (
-						<label key={label as string} className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-							{label as string}
-							<input
-								aria-label={label as string}
-								className={INPUT_CLASS}
-								value={value as string}
-								onChange={(event) => (setter as (next: string) => void)(event.currentTarget.value)}
-							/>
-						</label>
-					))}
+					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+						Paper 账户名称
+						<input
+							aria-label="Paper 账户名称"
+							placeholder="例如：动量轮动专属模拟盘"
+							className={INPUT_CLASS}
+							value={accountName}
+							onChange={(event) => setAccountName(event.currentTarget.value)}
+						/>
+					</label>
+					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+						跟跑策略（按名称与版本选择）
+						<select
+							aria-label="选择跟跑策略"
+							className={INPUT_CLASS}
+							value={effectiveStrategyId}
+							onChange={(event) => setStrategyId(event.currentTarget.value)}
+						>
+							{strategyOptions.length === 0 ? (
+								<option value="">独立模拟盘（暂不绑定策略）</option>
+							) : (
+								strategyOptions.map((opt) => (
+									<option key={opt.strategyId} value={opt.strategyId}>
+										{opt.name}
+										{opt.version !== undefined ? ` (v${opt.version})` : ""}
+									</option>
+								))
+							)}
+						</select>
+					</label>
 					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 						交易日
 						<input
@@ -182,7 +212,7 @@ function ManualOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
 			<aside className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-strip) p-5">
 				<h2 className="text-sm font-semibold text-(--color-foreground)">运行边界</h2>
 				<ol className="mt-3 space-y-3 text-xs leading-5 text-(--color-foreground-secondary)">
-					<li>1. 每个会话固定一个账户、策略和交易日。</li>
+					<li>1. 账户与会话编号自动生成，按策略名称选择绑定关系。</li>
 					<li>2. 行情可见性、手数、T+1、涨跌停和停牌规则 fail closed。</li>
 					<li>3. 执行先持久化，再写账本；中断后由恢复入口补齐。</li>
 					<li>4. 日终必须核对成交与账本数量和哈希。</li>
@@ -322,14 +352,14 @@ function SessionResumeCard({
 	);
 }
 
-function PaperOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
+function PaperOnboarding({ asOf, strategyOptions, onWorkspaceSelected }: OnboardingProps) {
 	return (
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="paper" />
 			<div className="mx-auto max-w-6xl p-6">
 				<SessionResumeCard onWorkspaceSelected={onWorkspaceSelected} />
 				<div className="mt-5">
-					<ManualOnboarding asOf={asOf} onWorkspaceSelected={onWorkspaceSelected} />
+					<ManualOnboarding asOf={asOf} strategyOptions={strategyOptions} onWorkspaceSelected={onWorkspaceSelected} />
 				</div>
 			</div>
 		</div>
@@ -1075,11 +1105,13 @@ export function PaperAccountWorkspace({
 	accountId,
 	sessionId,
 	asOf,
+	strategyOptions = [],
 	onWorkspaceSelected,
 }: {
 	readonly accountId?: string | undefined;
 	readonly sessionId?: string | undefined;
 	readonly asOf?: string | undefined;
+	readonly strategyOptions?: readonly PaperStrategyOption[] | undefined;
 	readonly onWorkspaceSelected?: ((accountId: string, sessionId: string) => void) | undefined;
 }) {
 	const effectiveAsOf = asOf ?? localIsoDate();
@@ -1130,7 +1162,13 @@ export function PaperAccountWorkspace({
 		operateMutation.isPending || pauseMutation.isPending || reconcileMutation.isPending || recoverMutation.isPending;
 
 	if (!accountId || !sessionId)
-		return <PaperOnboarding asOf={effectiveAsOf} onWorkspaceSelected={onWorkspaceSelected} />;
+		return (
+			<PaperOnboarding
+				asOf={effectiveAsOf}
+				strategyOptions={strategyOptions}
+				onWorkspaceSelected={onWorkspaceSelected}
+			/>
+		);
 	const selectedAccountId = accountId;
 	const selectedSessionId = sessionId;
 
@@ -1345,6 +1383,7 @@ export function PaperAccountWorkspace({
 							scopeLabel="模拟成交（Paper）"
 							scopeNote={`只读重放：模拟账本修订 ${ledger.snapshot.event_count} 条事件；会话 ${selectedSessionId} 已绑定账户，不读取实盘账本${governedEtf ? "" : "；全部为模拟撮合产物，未经行情核验"}`}
 							asOf={session.session.trade_date}
+							autoResolveContext
 							ledgerRevision={{
 								event_count: ledger.snapshot.event_count,
 								ledger_hash: ledger.snapshot.ledger_hash,

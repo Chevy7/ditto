@@ -81,6 +81,19 @@ test.describe.serial("Factor Lab v2 live evaluation stack & retired /research/fa
 		await page.keyboard.press("Escape");
 		await expect(page.getByRole("dialog")).toBeHidden();
 
+		// Factor Lab resume from Today: navigating to / shows saved factor snapshot & clicking '一键续研 →' restores full state
+		await page.goto(`${webOrigin}/`, { waitUntil: "networkidle" });
+		const continueRail = page.getByTestId("today-continue-rail");
+		await expect(continueRail).toContainText("ts_slope(etf.close, 10)");
+		await continueRail.getByRole("link", { name: /一键续研/ }).click();
+		await expect(page).toHaveURL(/\/research\/factors\?.*resume=(?:1|%221%22)/);
+		const resumedBanner = page.getByTestId("factor-lab-resumed-banner");
+		await expect(resumedBanner).toBeVisible();
+		await expect(resumedBanner).toContainText("ts_slope(etf.close, 10)");
+		await expect(resumedBanner).toContainText(START_DATE);
+		await expect(resumedBanner).toContainText(END_DATE);
+		await expect(page.getByTestId("factor-asset-etf")).toHaveAttribute("aria-pressed", "true");
+
 		await expectNoSeriousAccessibilityViolations(page);
 		expect(browserErrors).toEqual([]);
 	});

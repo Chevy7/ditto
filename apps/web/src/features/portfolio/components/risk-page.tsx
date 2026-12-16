@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { useQueryClockStore } from "@/features/shell";
 import { shanghaiTodayIso } from "@/lib/format-market";
@@ -15,30 +15,66 @@ import {
 const INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground) focus-visible:outline-2 focus-visible:outline-(--border-focus)";
 
-const HEALTH_BADGE: Readonly<
-	Record<FactorHealthLightResponse["status"], { readonly label: string; readonly symbol: string; readonly cls: string }>
+const EVALUATION_BADGE: Readonly<
+	Record<
+		FactorHealthLightResponse["evaluation_status"],
+		{ readonly label: string; readonly symbol: string; readonly cls: string }
+	>
 > = {
 	healthy: {
 		label: "健康 Healthy",
 		symbol: "●",
 		cls: "border-(--model-stable-fg)/40 bg-(--model-stable-bg) text-(--model-stable-fg)",
 	},
-	degrading: {
+	warning: {
 		label: "衰减预警 Degrading",
 		symbol: "▲",
 		cls: "border-(--model-degrading-fg)/40 bg-(--model-degrading-bg) text-(--model-degrading-fg)",
 	},
-	broken: {
+	decay: {
 		label: "失效 Broken",
 		symbol: "■",
 		cls: "border-(--model-invalid-fg)/40 bg-(--model-invalid-bg) text-(--model-invalid-fg)",
 	},
-	insufficient_history: {
-		label: "样本不足",
+	insufficient_sample: {
+		label: "样本不足 · 暂不评价长期状态",
 		symbol: "○",
 		cls: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary)",
 	},
 };
+
+const ACCOUNT_STATE_COPY: Readonly<
+	Record<
+		"missing_account" | "empty_positions" | "insufficient_history" | "ready",
+		{ readonly title: string; readonly detail: string; readonly tone: string }
+	>
+> = {
+	missing_account: {
+		title: "账户不存在 · 风险指标不可计算",
+		detail: "未检测到可用实盘账户，现金占比、集中度与全部尾险指标均不可计算，请先前往「三账户账本」创建实盘账户。",
+		tone: "border-(--risk-medium-fg)/50 bg-(--risk-medium-bg) text-(--risk-medium-fg)",
+	},
+	empty_positions: {
+		title: "真实空仓（0 只持仓）· 尾险不可计算",
+		detail: "当前评估日账户持有 0 只标的，组合波动率、最大回撤与 95% 日 VaR 均不可计算，已诚实标为 —。",
+		tone: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary)",
+	},
+	insufficient_history: {
+		title: "账户历史实绩样本不足 · 区分实绩与现仓回推估算",
+		detail:
+			"账户历史净值观测天数不足以稳定计算实绩最大回撤（已标为 —）；下方单列「现仓回推 120 日模拟尾险」仅供静态敞口参考。",
+		tone: "border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) text-(--risk-medium-fg)",
+	},
+	ready: {
+		title: "实盘持仓与历史实绩就绪",
+		detail: "账户历史实绩最大回撤与现仓回推 120 日模拟尾险已分列展示。",
+		tone: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary)",
+	},
+};
+
+function fmtPctOrDash(val: number | null | undefined, digits = 2): string {
+	return val !== null && val !== undefined && Number.isFinite(val) ? `${val.toFixed(digits)}%` : "—";
+}
 
 function fmtOpt(val: number | null, digits = 3): string {
 	return val !== null ? val.toFixed(digits) : "—";
@@ -110,7 +146,7 @@ const FACTOR_HEALTH_COLUMNS: readonly DittoTableColumn<FactorHealthLightResponse
 		header: "IC 衰减健康灯",
 		alwaysVisible: true,
 		render: (row) => {
-			const badge = HEALTH_BADGE[row.status];
+			const badge = EVALUATION_BADGE[row.evaluation_status] ?? EVALUATION_BADGE.insufficient_sample;
 			return (
 				<span
 					data-testid={`factor-health-${row.strategy_id}-${row.factor_name}`}
@@ -155,9 +191,14 @@ const FACTOR_HEALTH_COLUMNS: readonly DittoTableColumn<FactorHealthLightResponse
 	},
 	{
 		id: "samples",
-		header: "样本天数",
+		header: "有效样本 / 目标窗口",
 		numeric: true,
-		render: (row) => String(row.sample_count),
+		render: (row) => (
+			<span className="font-data tabular-nums">
+				{row.valid_days} / {row.target_window_days} 日
+				{row.evaluation_status === "insufficient_sample" ? " · 暂不评价" : ""}
+			</span>
+		),
 	},
 ];
 
@@ -168,10 +209,24 @@ const FACTOR_HEALTH_COLUMNS: readonly DittoTableColumn<FactorHealthLightResponse
 export function RiskPage() {
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
+	const isHistoricalReadOnly = clockMode === "historical";
 	const [asOfDate, setAsOfDate] = useState(() =>
-		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso(),
+		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso()),
 	);
 	const [accountId, setAccountId] = useState("");
+
+	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
+	useEffect(() => {
+		const nextSig = `${clockMode}|${clockAsOfDate ?? ""}`;
+		if (nextSig === prevClockSigRef.current) return;
+		prevClockSigRef.current = nextSig;
+		if (clockMode === "historical" && clockAsOfDate) {
+			setAsOfDate(clockAsOfDate);
+		} else if (clockMode === "live" && clockLiveDate) {
+			setAsOfDate(clockLiveDate);
+		}
+	}, [clockAsOfDate, clockLiveDate, clockMode]);
 
 	const accountsQuery = useQuery({
 		queryKey: tradingKeys.manualAccounts(),
@@ -180,12 +235,16 @@ export function RiskPage() {
 	const effectiveAccountId = accountId || accountsQuery.data?.[0]?.account_id || undefined;
 
 	const riskQuery = useQuery({
-		queryKey: riskV2Keys.overview(asOfDate, effectiveAccountId),
+		queryKey: [...riskV2Keys.overview(asOfDate, effectiveAccountId), clockMode, clockAsOfDate ?? ""] as const,
 		queryFn: () => fetchPortfolioRiskOverview({ asOfDate, accountId: effectiveAccountId }),
 		enabled: Boolean(asOfDate),
 	});
 
-	const overview = riskQuery.data;
+	const rawOverview = riskQuery.data;
+	const overview =
+		rawOverview && isHistoricalReadOnly && clockAsOfDate && rawOverview.as_of_date > clockAsOfDate
+			? undefined
+			: rawOverview;
 
 	return (
 		<div data-testid="portfolio-risk-v2-page" className="grid gap-(--density-gutter) p-(--density-panel-padding)">
@@ -195,7 +254,17 @@ export function RiskPage() {
 				className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border-subtle) pb-3"
 			>
 				<div>
-					<h1 className="text-lg font-semibold text-(--color-foreground)">实盘风险中心 · 集中度与因子衰减监测</h1>
+					<div className="flex flex-wrap items-center gap-2">
+						<h1 className="text-lg font-semibold text-(--color-foreground)">实盘风险中心 · 集中度与因子衰减监测</h1>
+						{isHistoricalReadOnly && (
+							<span
+								data-testid="risk-historical-readonly-badge"
+								className="rounded-(--radius-sm) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-2 py-0.5 text-xs font-medium text-(--risk-medium-fg)"
+							>
+								历史快照只读（≤ {clockAsOfDate}）
+							</span>
+						)}
+					</div>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
 						真实持仓 Top-N / HHI 集中度、申万一级行业与市值暴露、滚动回撤与尾险，以及 Active 策略因子滚动 IC
 						衰减健康灯。
@@ -207,8 +276,13 @@ export function RiskPage() {
 						<input
 							aria-label="风险评估日"
 							type="date"
+							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
 							value={asOfDate}
-							onChange={(e) => setAsOfDate(e.currentTarget.value)}
+							onChange={(e) => {
+								const raw = e.currentTarget.value;
+								const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
+								setAsOfDate(clamped);
+							}}
 							className={INPUT_CLASS}
 						/>
 					</label>
@@ -241,38 +315,114 @@ export function RiskPage() {
 				</div>
 			) : (
 				<>
-					{/* Concentration & Tail Risk KPI Strip */}
-					<section
-						aria-label="集中度与尾险指标"
-						className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 text-xs"
-					>
-						{[
-							[
-								"总权益",
-								`¥${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(overview.total_equity)}`,
-							],
-							["现金占比", overview.cash_weight_pct !== null ? `${overview.cash_weight_pct.toFixed(1)}%` : "—"],
-							["持仓标的", `${overview.position_count} 只`],
-							["Top-1 / Top-5", `${overview.top1_weight_pct.toFixed(1)}% / ${overview.top5_weight_pct.toFixed(1)}%`],
-							["HHI 集中度", overview.hhi.toFixed(3)],
-							["最大回撤", overview.max_drawdown_pct !== null ? `${overview.max_drawdown_pct.toFixed(2)}%` : "—"],
-							[
-								"年化波动率",
-								overview.annualized_volatility_pct !== null ? `${overview.annualized_volatility_pct.toFixed(2)}%` : "—",
-							],
-							["95% 日 VaR", overview.var_95_daily_pct !== null ? `${overview.var_95_daily_pct.toFixed(2)}%` : "—"],
-						].map(([label, val]) => (
-							<div
-								key={label}
-								className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5"
-							>
-								<div className="text-(--color-foreground-secondary)">{label}</div>
-								<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-									{val}
+					{/* Explicit Account State Honesty Banner */}
+					{(() => {
+						const stateMeta = ACCOUNT_STATE_COPY[overview.account_state];
+						const noPositions =
+							overview.account_state === "missing_account" || overview.account_state === "empty_positions";
+						const sim = overview.current_holdings_simulated_120d_risk;
+						return (
+							<>
+								<div
+									data-testid="risk-account-state-banner"
+									data-account-state={overview.account_state}
+									className={`rounded-(--radius-md) border px-3 py-2 text-xs ${stateMeta.tone}`}
+								>
+									<span className="font-semibold">{stateMeta.title}</span>
+									<span className="ml-2">{stateMeta.detail}</span>
 								</div>
-							</div>
-						))}
-					</section>
+
+								{/* Concentration & Realized Account Risk Strip */}
+								<section
+									aria-label="集中度与账户实绩指标"
+									className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 text-xs"
+								>
+									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+										<div className="text-(--color-foreground-secondary)">总权益</div>
+										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
+											{overview.account_state === "missing_account"
+												? "—"
+												: `¥${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(overview.total_equity)}`}
+										</div>
+									</div>
+									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+										<div className="text-(--color-foreground-secondary)">现金占比</div>
+										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
+											{overview.account_state === "missing_account" ? "—" : fmtPctOrDash(overview.cash_weight_pct, 1)}
+										</div>
+									</div>
+									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+										<div className="text-(--color-foreground-secondary)">持仓标的</div>
+										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
+											{overview.account_state === "missing_account" ? "—" : `${overview.position_count} 只`}
+										</div>
+									</div>
+									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+										<div className="text-(--color-foreground-secondary)">Top-1 / Top-5</div>
+										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
+											{noPositions
+												? "—"
+												: `${overview.top1_weight_pct.toFixed(1)}% / ${overview.top5_weight_pct.toFixed(1)}%`}
+										</div>
+									</div>
+									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+										<div className="text-(--color-foreground-secondary)">HHI 集中度</div>
+										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
+											{noPositions ? "—" : overview.hhi.toFixed(3)}
+										</div>
+									</div>
+									<div
+										data-testid="risk-realized-drawdown"
+										className="rounded-(--radius-sm) border border-(--chart-combo-manual)/40 bg-(--color-surface-1) p-2.5"
+									>
+										<div className="text-(--color-foreground-secondary)">账户历史实绩最大回撤</div>
+										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
+											{fmtPctOrDash(overview.realized_account_max_drawdown, 2)}
+										</div>
+										<div className="mt-0.5 font-data text-[11px] text-(--color-foreground-tertiary)">
+											实绩净值观测 {overview.realized_account_observation_days} 日
+										</div>
+									</div>
+								</section>
+
+								{/* Current Holdings Simulated 120d Tail Risk (strictly separated from realized drawdown) */}
+								<section
+									aria-label="现仓回推 120 日模拟尾险"
+									data-testid="risk-simulated-120d"
+									className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+								>
+									<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
+										<h2 className="text-sm font-semibold text-(--color-foreground)">
+											现仓回推 {sim.window_days} 日模拟尾险（静态持仓历史估算 · 非账户实绩）
+										</h2>
+										<span className="font-data text-(--color-foreground-secondary)">
+											模拟样本 {sim.sample_days} / {sim.window_days} 日
+										</span>
+									</div>
+									<div className="mt-2.5 grid gap-2 sm:grid-cols-3">
+										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
+											<div className="text-(--color-foreground-secondary)">现仓模拟最大回撤</div>
+											<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
+												{fmtPctOrDash(sim.max_drawdown_pct, 2)}
+											</div>
+										</div>
+										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
+											<div className="text-(--color-foreground-secondary)">现仓模拟年化波动率</div>
+											<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
+												{fmtPctOrDash(sim.annualized_volatility_pct, 2)}
+											</div>
+										</div>
+										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
+											<div className="text-(--color-foreground-secondary)">现仓模拟 95% 日 VaR</div>
+											<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
+												{fmtPctOrDash(sim.var_95_daily_pct, 2)}
+											</div>
+										</div>
+									</div>
+								</section>
+							</>
+						);
+					})()}
 
 					{/* SW L1 Industry & Market-Cap Exposures */}
 					<div className="grid gap-3 lg:grid-cols-2">

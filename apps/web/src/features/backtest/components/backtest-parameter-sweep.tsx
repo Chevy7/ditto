@@ -305,7 +305,7 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 
 				{(recipesQuery.data ?? []).length > 0 && (
 					<div className="flex flex-wrap items-center gap-2 border-t border-(--color-border-subtle) pt-2">
-						<span className="font-medium text-(--color-foreground-secondary)">冷启动经典配方：</span>
+						<span className="font-medium text-(--color-foreground-secondary)">内置经典配方：</span>
 						{(recipesQuery.data ?? []).map((recipe) => (
 							<button
 								key={recipe.recipeId}

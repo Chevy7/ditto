@@ -68,13 +68,57 @@ const DENSITY_OPTIONS: ReadonlyArray<{ readonly value: Density; readonly label: 
 	{ value: "comfortable", label: "宽松 (42px)" },
 ];
 
-const HOME_ACCOUNT_OPTIONS = [
-	{ value: "manual", label: "手工账户" },
-	{ value: "paper", label: "模拟账户" },
-	{ value: "model", label: "模型组合" },
-] as const;
+export interface SettingsAccountOption {
+	readonly accountId: string;
+	readonly name: string;
+	readonly kind: "manual" | "paper";
+}
 
-export function SystemSettingsPage() {
+export interface SystemSettingsPageProps {
+	readonly availableAccounts?: readonly SettingsAccountOption[];
+	readonly accountsLoading?: boolean;
+	readonly accountsDegraded?: boolean;
+}
+
+const LEGACY_ACCOUNT_LABELS: Readonly<Record<string, string>> = {
+	model: "模型组合（历史占位）",
+	manual: "手工账户（类别占位）",
+	paper: "模拟账户（类别占位）",
+};
+
+function computeHomeAccountFallbackNotice(
+	defaultHomeAccount: string,
+	availableAccounts: readonly SettingsAccountOption[],
+): string | null {
+	const trimmed = defaultHomeAccount.trim();
+	if (!trimmed) return null;
+	if (availableAccounts.some((acc) => acc.accountId === trimmed)) return null;
+	const fallbackTarget = availableAccounts[0]?.name ?? "服务端默认账户";
+	if (trimmed === "model") {
+		return `模型组合无独立当日持仓损益账本，今日驾驶舱将自动回退展示「${fallbackTarget}」。建议改选具体手工或模拟账户。`;
+	}
+	if (trimmed === "manual" || trimmed === "paper") {
+		const matched = availableAccounts.find((acc) => acc.kind === trimmed);
+		const kindLabel = trimmed === "manual" ? "手工账户" : "模拟账户";
+		if (matched) {
+			return `当前按旧类别「${kindLabel}」自动匹配「${matched.name}」，建议改选具体账户避免歧义。`;
+		}
+		if (availableAccounts.length > 0) {
+			return `偏好类别「${kindLabel}」下暂无账户，将自动回退展示「${fallbackTarget}」。`;
+		}
+		return null;
+	}
+	if (availableAccounts.length > 0) {
+		return `已保存的账户「${trimmed}」未在当前账户列表中找到，将自动回退展示「${fallbackTarget}」。`;
+	}
+	return null;
+}
+
+export function SystemSettingsPage({
+	availableAccounts = [],
+	accountsLoading = false,
+	accountsDegraded = false,
+}: SystemSettingsPageProps = {}) {
 	const {
 		theme,
 		setTheme,
@@ -89,6 +133,9 @@ export function SystemSettingsPage() {
 	const { runtime } = useSystemSettings();
 
 	const upstreamSources = healthQuery.data?.upstream_sources ?? [];
+	const trimmedAccount = defaultHomeAccount.trim();
+	const hasExactAccount = availableAccounts.some((acc) => acc.accountId === trimmedAccount);
+	const fallbackNotice = computeHomeAccountFallbackNotice(defaultHomeAccount, availableAccounts);
 
 	return (
 		<OpsConsoleLayout
@@ -130,13 +177,50 @@ export function SystemSettingsPage() {
 								onChange={setDensity}
 								testIdPrefix="settings-density"
 							/>
-							<SegmentedChoice
-								label="今日驾驶舱默认账户"
-								options={HOME_ACCOUNT_OPTIONS}
-								value={defaultHomeAccount}
-								onChange={setDefaultHomeAccount}
-								testIdPrefix="settings-home-account"
-							/>
+							<div className="space-y-1.5 border-t border-(--color-border-subtle) px-3 py-2.5">
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<label htmlFor="settings-home-account-select" className="text-xs text-(--color-foreground-secondary)">
+										今日驾驶舱默认账户
+									</label>
+									<select
+										id="settings-home-account-select"
+										aria-label="今日驾驶舱默认账户"
+										data-testid="settings-home-account-select"
+										value={trimmedAccount}
+										onChange={(e) => setDefaultHomeAccount(e.target.value)}
+										className="h-7 min-w-52 rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-1) px-2 text-xs text-(--color-foreground)"
+									>
+										<option value="">自动选择（优先首个可用实盘/模拟账户）</option>
+										{trimmedAccount && !hasExactAccount && (
+											<option value={trimmedAccount}>
+												当前保存：{LEGACY_ACCOUNT_LABELS[trimmedAccount] ?? trimmedAccount}（将自动回退）
+											</option>
+										)}
+										{availableAccounts.map((acc) => (
+											<option key={acc.accountId} value={acc.accountId}>
+												[{acc.kind === "manual" ? "Manual" : "Paper"}] {acc.name}
+											</option>
+										))}
+									</select>
+								</div>
+								{accountsLoading && (
+									<p className="text-xs text-(--color-foreground-tertiary)">正在读取可用实盘与模拟账户列表…</p>
+								)}
+								{accountsDegraded && (
+									<p role="status" className="text-xs text-(--text-warning)">
+										部分账户目录读取失败，列表可能不完整。
+									</p>
+								)}
+								{fallbackNotice && (
+									<p
+										role="status"
+										data-testid="settings-home-account-fallback"
+										className="rounded-(--radius-xs) border border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg) px-2 py-1 text-xs text-(--color-foreground-secondary)"
+									>
+										{fallbackNotice}
+									</p>
+								)}
+							</div>
 						</PanelBody>
 					</Panel>
 

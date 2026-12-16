@@ -57,7 +57,12 @@ export { AccountReviewReturnStrip } from "./components/account-review-return-str
 export { ManualAccountWorkspace } from "./components/manual-account-workspace";
 export { PaperAccountWorkspace } from "./components/paper-account-workspace";
 export { PortfolioComparisonWorkspace } from "./components/portfolio-comparison-workspace";
-export { ReviewCockpitPage } from "./components/review-cockpit-page";
+export {
+	ReviewCockpitPage,
+	type ReviewCockpitPageProps,
+	type ReviewInstrumentLabel,
+	type ReviewStrategyOption,
+} from "./components/review-cockpit-page";
 export { RiskPage } from "./components/risk-page";
 export { SignalsPage } from "./components/signals-page";
 export {

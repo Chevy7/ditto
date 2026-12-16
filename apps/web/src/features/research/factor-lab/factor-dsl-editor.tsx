@@ -322,7 +322,7 @@ export function FactorDslEditor({
 					data-testid="factor-presets-bar"
 					className="flex flex-wrap items-center gap-2 border-b border-(--color-border-subtle) bg-(--color-surface-0) px-3 py-1.5 text-xs"
 				>
-					<span className="font-medium text-(--color-foreground-secondary)">冷启动经典配方：</span>
+					<span className="font-medium text-(--color-foreground-secondary)">内置经典配方：</span>
 					{presets.map((preset) => (
 						<button
 							key={preset.presetId}

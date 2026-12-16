@@ -34,8 +34,9 @@ function formatCapitalWan(capitalCny: number): string {
 
 export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 	const navQuery = useBacktestNav(jobId);
-	const benchmarkQuery = useBacktestBenchmark(jobId);
 	const reportQuery = useBacktestReport(jobId);
+	const shouldFetchBenchmark = !reportQuery.isLoading && reportQuery.data?.benchmarkStatus !== "not_configured";
+	const benchmarkQuery = useBacktestBenchmark(jobId, shouldFetchBenchmark);
 	const runQuery = useBacktestRun(jobId);
 
 	const navBars = useMemo(() => normalizedNavPoints(navQuery.data ?? []), [navQuery.data]);

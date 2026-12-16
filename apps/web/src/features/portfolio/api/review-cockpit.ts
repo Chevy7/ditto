@@ -19,6 +19,7 @@ export const reviewCockpitKeys = {
 		readonly endDate: string;
 		readonly paperAccountId?: string | undefined;
 		readonly strategyId?: string | undefined;
+		readonly benchmarkIndexCode?: string | undefined;
 	}) => [...reviewCockpitKeys.all, "cockpit", params] as const,
 	trades: (params: {
 		readonly accountId: string;
@@ -38,6 +39,7 @@ export async function fetchReviewCockpit(params: {
 	readonly endDate: string;
 	readonly paperAccountId?: string | undefined;
 	readonly strategyId?: string | undefined;
+	readonly benchmarkIndexCode?: string | undefined;
 }): Promise<ReviewCockpitResponse> {
 	return apiClient.get("/api/v1/portfolio/review/cockpit", {
 		params: {
@@ -47,6 +49,7 @@ export async function fetchReviewCockpit(params: {
 				end_date: params.endDate,
 				...(params.paperAccountId ? { paper_account_id: params.paperAccountId } : {}),
 				...(params.strategyId ? { strategy_id: params.strategyId } : {}),
+				...(params.benchmarkIndexCode ? { benchmark_index_code: params.benchmarkIndexCode } : {}),
 			},
 		},
 	});

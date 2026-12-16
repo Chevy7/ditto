@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { Popover as PopoverPrimitive } from "radix-ui";
+import { useEffect, useState } from "react";
 import { type QueryClockPhase, useQueryClockStore } from "@/features/shell";
 import { useSystemDataHealth } from "@/features/system";
 
@@ -7,9 +8,13 @@ function phaseLabel(phase: QueryClockPhase): string {
 	return phase === "PRE_OPEN" ? "盘前 PRE_OPEN" : "盘后 POST_CLOSE";
 }
 
-function statusDotClass(status: "healthy" | "degraded" | "critical" | undefined, isHistorical: boolean): string {
+function statusDotClass(
+	status: "healthy" | "degraded" | "critical" | undefined,
+	isHistorical: boolean,
+	isHealthError: boolean,
+): string {
 	if (isHistorical) return "bg-(--color-risk-warning)";
-	if (status === "critical") return "bg-(--color-risk-critical)";
+	if (isHealthError || status === "critical") return "bg-(--color-risk-critical)";
 	if (status === "degraded") return "bg-(--color-risk-warning)";
 	return "bg-(--color-foreground-tertiary)";
 }
@@ -31,9 +36,10 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 	const stepTradingDay = useQueryClockStore((state) => state.stepTradingDay);
 	const returnToLive = useQueryClockStore((state) => state.returnToLive);
 
-	const containerRef = useRef<HTMLDivElement | null>(null);
 	const isHistorical = mode === "historical" && asOfDate !== null;
-	const activeDate = isHistorical ? asOfDate : (liveDate ?? healthQuery.data?.current_clock.as_of_date ?? "");
+	const isHealthError = healthQuery.isError;
+	const lastGoodDate = liveDate ?? healthQuery.data?.current_clock.as_of_date ?? "";
+	const activeDate = isHistorical ? asOfDate : lastGoodDate;
 	const activePhase = isHistorical ? phase : livePhase;
 	const [draftDate, setDraftDate] = useState(activeDate);
 
@@ -43,69 +49,67 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 		}
 	}, [activeDate]);
 
-	useEffect(() => {
-		if (!open) return;
-		const onMouseDown = (event: MouseEvent) => {
-			if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-				onOpenChange(false);
-			}
-		};
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") {
-				onOpenChange(false);
-			}
-		};
-		document.addEventListener("mousedown", onMouseDown);
-		document.addEventListener("keydown", onKeyDown);
-		return () => {
-			document.removeEventListener("mousedown", onMouseDown);
-			document.removeEventListener("keydown", onKeyDown);
-		};
-	}, [open, onOpenChange]);
-
 	const overallStatus = healthQuery.data?.overall_status;
 	const waves = healthQuery.data?.waves ?? [];
+	const pillLabel = isHistorical
+		? `历史 ${asOfDate} · ${phase === "PRE_OPEN" ? "盘前" : "盘后"}`
+		: isHealthError
+			? activeDate
+				? `${activeDate} · 同步异常`
+				: "时钟连接异常"
+			: activeDate
+				? `${activeDate} · ${activePhase === "PRE_OPEN" ? "盘前" : "盘后"}`
+				: "时钟同步中";
 
 	return (
-		<div ref={containerRef} className="relative">
-			<button
-				type="button"
-				aria-expanded={open}
-				aria-haspopup="dialog"
-				data-testid="query-clock-pill"
-				data-clock-mode={mode}
-				onClick={() => onOpenChange(!open)}
-				className={`inline-flex h-8 items-center gap-2 rounded-md border px-2.5 font-data text-xs transition-colors ${
-					isHistorical
-						? "border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg) text-(--color-foreground)"
-						: "border-(--color-border) bg-(--color-surface-1) text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg) hover:text-(--color-foreground)"
-				}`}
-			>
-				<span
-					aria-hidden="true"
-					className={`inline-block size-2 rounded-full ${statusDotClass(overallStatus, isHistorical)}`}
-				/>
-				<span className="whitespace-nowrap">
-					{isHistorical
-						? `历史 ${asOfDate} · ${phase === "PRE_OPEN" ? "盘前" : "盘后"}`
-						: activeDate
-							? `${activeDate} · ${activePhase === "PRE_OPEN" ? "盘前" : "盘后"}`
-							: "时钟同步中"}
-				</span>
-			</button>
+		<PopoverPrimitive.Root open={open} onOpenChange={onOpenChange}>
+			<PopoverPrimitive.Trigger asChild>
+				<button
+					type="button"
+					aria-expanded={open}
+					aria-haspopup="dialog"
+					data-testid="query-clock-pill"
+					data-clock-mode={mode}
+					className={`inline-flex h-8 items-center gap-2 rounded-md border px-2.5 font-data text-xs transition-colors ${
+						isHistorical
+							? "border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg) text-(--color-foreground)"
+							: isHealthError
+								? "border-(--risk-critical-fg)/60 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
+								: "border-(--color-border) bg-(--color-surface-1) text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg) hover:text-(--color-foreground)"
+					}`}
+				>
+					<span
+						aria-hidden="true"
+						className={`inline-block size-2 rounded-full ${statusDotClass(overallStatus, isHistorical, isHealthError)}`}
+					/>
+					<span className="whitespace-nowrap">{pillLabel}</span>
+				</button>
+			</PopoverPrimitive.Trigger>
 
-			{open && (
-				<div
+			<PopoverPrimitive.Portal>
+				<PopoverPrimitive.Content
 					role="dialog"
 					aria-label="QueryClock 时点与 4 波次健康"
 					data-testid="query-clock-popover"
-					className="absolute right-0 z-40 mt-2 w-80 rounded-lg border border-(--color-border-strong) bg-(--color-surface-2) p-3"
+					align="end"
+					side="bottom"
+					sideOffset={8}
+					collisionPadding={12}
+					avoidCollisions
+					onEscapeKeyDown={(event) => {
+						event.stopPropagation();
+					}}
+					className="z-50 w-80 max-w-[calc(100vw-24px)] rounded-lg border border-(--color-border-strong) bg-(--color-surface-2) p-3 shadow-lg focus:outline-none"
 				>
 					<div className="flex items-center justify-between border-b border-(--color-border-subtle) pb-2">
 						<div>
 							<p className="text-xs font-semibold text-(--color-foreground)">QueryClock 时间边界</p>
 							<p className="font-data text-xs text-(--color-foreground-tertiary)">
-								{isHistorical ? `历史视图 · ${asOfDate} ${phase}` : `实时边界 · ${activeDate || "—"} ${activePhase}`}
+								{isHistorical
+									? `历史视图 · ${asOfDate} ${phase}`
+									: isHealthError
+										? `最近已知边界 · ${activeDate || "未同步"}`
+										: `实时边界 · ${activeDate || "—"} ${activePhase}`}
 							</p>
 						</div>
 						<Link
@@ -203,9 +207,28 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 					<div className="mt-2.5">
 						<div className="mb-1.5 flex items-center justify-between text-xs text-(--color-foreground-tertiary)">
 							<span>4 波次数据湖水位</span>
-							<span className="font-data">{overallStatus ?? "loading"}</span>
+							<span className="font-data">{overallStatus ?? (isHealthError ? "连接异常" : "同步中")}</span>
 						</div>
-						{waves.length === 0 ? (
+						{isHealthError ? (
+							<div
+								role="alert"
+								data-testid="query-clock-health-error"
+								className="space-y-2 rounded border border-(--risk-critical-fg)/50 bg-(--risk-critical-bg) p-2 text-xs text-(--risk-critical-fg)"
+							>
+								<p>健康接口请求失败，无法刷新实时交易日边界（最近已知：{lastGoodDate || "暂无"}）。</p>
+								<button
+									type="button"
+									data-testid="query-clock-health-retry"
+									disabled={healthQuery.isFetching}
+									onClick={() => {
+										void healthQuery.refetch();
+									}}
+									className="rounded border border-(--risk-critical-fg)/50 bg-(--color-surface-1) px-2 py-1 text-xs font-medium text-(--color-foreground) hover:bg-(--color-surface-2) disabled:opacity-50"
+								>
+									{healthQuery.isFetching ? "重试中…" : "重新同步时钟"}
+								</button>
+							</div>
+						) : waves.length === 0 ? (
 							<p className="text-xs text-(--color-foreground-tertiary)">暂无波次状态回报</p>
 						) : (
 							<ul className="space-y-1">
@@ -225,9 +248,9 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 							</ul>
 						)}
 					</div>
-				</div>
-			)}
-		</div>
+				</PopoverPrimitive.Content>
+			</PopoverPrimitive.Portal>
+		</PopoverPrimitive.Root>
 	);
 }
 

@@ -6,9 +6,15 @@ export interface FactorLabWorkflowProps {
 	readonly initialFactor?: FactorLabPageProps["initialFactor"];
 	readonly initialPreset?: FactorLabPageProps["initialPreset"];
 	readonly initialTab?: FactorLabPageProps["initialTab"];
+	readonly resumeFromRecent?: FactorLabPageProps["resumeFromRecent"];
 }
 
-export function FactorLabWorkflow({ initialFactor, initialPreset, initialTab }: FactorLabWorkflowProps) {
+export function FactorLabWorkflow({
+	initialFactor,
+	initialPreset,
+	initialTab,
+	resumeFromRecent,
+}: FactorLabWorkflowProps) {
 	const [quickTarget, setQuickTarget] = useState<LinkedQuickChartTarget | null>(null);
 	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
 
@@ -56,6 +62,7 @@ export function FactorLabWorkflow({ initialFactor, initialPreset, initialTab }: 
 				{...(initialFactor !== undefined ? { initialFactor } : {})}
 				{...(initialPreset !== undefined ? { initialPreset } : {})}
 				{...(initialTab !== undefined ? { initialTab } : {})}
+				{...(resumeFromRecent !== undefined ? { resumeFromRecent } : {})}
 				onOpenQuickChart={handleOpenQuickChart}
 			/>
 		</LinkedQuickChartWorkflow>

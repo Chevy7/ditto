@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
+import { useUIPreferences } from "@/features/shell";
 import { systemHandlers } from "@/mocks/handlers/system";
 import { server } from "@/mocks/server";
 import { SystemSettingsPage } from "./settings-page";
@@ -353,7 +354,16 @@ describe("SystemPage v2", () => {
 
 describe("SystemSettingsPage v2", () => {
 	it("updates Graphite G theme, CN/Intl market colors, density, and home account, and displays read-only upstream sources & TradingView attribution", async () => {
-		render(<SystemSettingsPage />, { wrapper: createWrapper() });
+		useUIPreferences.getState().setDefaultHomeAccount("model");
+		render(
+			<SystemSettingsPage
+				availableAccounts={[
+					{ accountId: "manual-main", name: "手工主账户", kind: "manual" },
+					{ accountId: "paper-01", name: "趋势模拟盘", kind: "paper" },
+				]}
+			/>,
+			{ wrapper: createWrapper() },
+		);
 
 		await waitFor(() => {
 			expect(screen.getByTestId("settings-upstream-sources")).toHaveTextContent("tushare");
@@ -374,8 +384,10 @@ describe("SystemSettingsPage v2", () => {
 		expect(screen.getByTestId("settings-density-compact")).toHaveTextContent("标准 (36px)");
 		expect(screen.getByTestId("settings-density-comfortable")).toHaveTextContent("宽松 (42px)");
 
-		expect(screen.getByTestId("settings-home-account-model")).toHaveAttribute("aria-pressed", "true");
-		fireEvent.click(screen.getByTestId("settings-home-account-paper"));
-		expect(screen.getByTestId("settings-home-account-paper")).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByTestId("settings-home-account-fallback")).toHaveTextContent("手工主账户");
+		const accountSelect = screen.getByTestId("settings-home-account-select");
+		fireEvent.change(accountSelect, { target: { value: "paper-01" } });
+		expect(accountSelect).toHaveValue("paper-01");
+		expect(screen.queryByTestId("settings-home-account-fallback")).not.toBeInTheDocument();
 	});
 });

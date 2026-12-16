@@ -76,7 +76,7 @@ export const useUIPreferences = create<UIPreferences>()(
 				theme: "dark",
 				density: "compact",
 				marketRegion: "cn",
-				defaultHomeAccount: "model",
+				defaultHomeAccount: "",
 				sidebarCollapsed: false,
 
 				setTheme: (theme: Theme) => {
@@ -124,7 +124,7 @@ export const useUIPreferences = create<UIPreferences>()(
 							theme: "dark" as const,
 							density: "compact" as const,
 							marketRegion: "cn" as const,
-							defaultHomeAccount: "model",
+							defaultHomeAccount: "",
 							sidebarCollapsed: false,
 						};
 					}
@@ -134,7 +134,7 @@ export const useUIPreferences = create<UIPreferences>()(
 						theme: raw["theme"] === "light" ? ("light" as const) : ("dark" as const),
 						density: normalizeDensity(raw["density"]),
 						marketRegion: normalizeMarketRegion(raw["marketRegion"]),
-						defaultHomeAccount: rawAccount || "model",
+						defaultHomeAccount: rawAccount,
 						sidebarCollapsed: Boolean(raw["sidebarCollapsed"]),
 					};
 				},
@@ -152,7 +152,7 @@ export const useUIPreferences = create<UIPreferences>()(
 								? normalizeMarketRegion(raw["marketRegion"])
 								: currentState.marketRegion,
 						defaultHomeAccount:
-							typeof raw["defaultHomeAccount"] === "string" && raw["defaultHomeAccount"].trim().length > 0
+							typeof raw["defaultHomeAccount"] === "string"
 								? raw["defaultHomeAccount"].trim()
 								: currentState.defaultHomeAccount,
 						sidebarCollapsed:

@@ -1,3 +1,4 @@
+import { Dialog as DialogPrimitive } from "radix-ui";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 export type CommandPaletteItemKind = "recent" | "instrument" | "route" | "action";
@@ -86,6 +87,15 @@ export function CommandPalette({
 	}, [isActionMode, items, normalizedQuery]);
 
 	const clampedIndex = filteredItems.length === 0 ? -1 : Math.min(activeIndex, filteredItems.length - 1);
+	const activeOptionId = clampedIndex >= 0 ? `${listboxId}-option-${clampedIndex}` : undefined;
+
+	useEffect(() => {
+		if (!open || !activeOptionId) return;
+		const el = document.getElementById(activeOptionId);
+		if (el && typeof el.scrollIntoView === "function") {
+			el.scrollIntoView({ block: "nearest" });
+		}
+	}, [open, activeOptionId]);
 
 	const handleQueryInput = (nextValue: string) => {
 		setQuery(nextValue);
@@ -131,115 +141,128 @@ export function CommandPalette({
 
 	if (!open) return null;
 
-	const activeOptionId = clampedIndex >= 0 ? `${listboxId}-option-${clampedIndex}` : undefined;
-
 	return (
-		<div data-slot="command-palette-backdrop" className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-16">
-			<button
-				type="button"
-				tabIndex={-1}
-				aria-label="关闭命令面板"
-				onClick={() => onOpenChange(false)}
-				className="fixed inset-0 bg-(--color-surface-overlay)"
-			/>
-			<div
-				role="dialog"
-				aria-modal="true"
-				aria-label="命令面板"
-				data-testid="command-palette-dialog"
-				className="relative z-10 flex w-full max-w-xl flex-col overflow-hidden rounded-lg border border-(--color-border-strong) bg-(--color-surface-2)"
-			>
-				<div className="flex items-center gap-2 border-b border-(--color-border) px-3 py-2.5">
-					<span
-						data-testid="command-palette-mode"
-						className="rounded border border-(--color-border) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-xs text-(--color-foreground-secondary)"
-					>
-						{isActionMode ? "动作 >" : "跳转"}
-					</span>
-					<input
-						ref={inputRef}
-						type="text"
-						role="combobox"
-						aria-expanded="true"
-						aria-controls={listboxId}
-						aria-activedescendant={activeOptionId}
-						aria-label="搜索命令或标的"
-						data-testid="command-palette-input"
-						value={query}
-						onChange={(event) => handleQueryInput(event.target.value)}
-						onKeyDown={handleKeyDown}
-						placeholder={placeholder}
-						className="w-full rounded-(--radius-xs) bg-transparent text-sm text-(--color-foreground) placeholder:text-(--color-foreground-tertiary) focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2"
-					/>
-					<kbd className="rounded border border-(--color-border) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-xs text-(--color-foreground-tertiary)">
-						Esc
-					</kbd>
-				</div>
-
-				<div id={listboxId} role="listbox" aria-label="命令列表" className="max-h-96 overflow-y-auto py-1">
-					{filteredItems.length === 0 ? (
-						<div
-							data-testid="command-palette-empty"
-							className="px-4 py-6 text-center text-sm text-(--color-foreground-tertiary)"
+		<DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+			<DialogPrimitive.Portal>
+				<DialogPrimitive.Overlay
+					data-slot="command-palette-backdrop"
+					className="fixed inset-0 z-50 bg-(--color-surface-overlay)"
+				/>
+				<DialogPrimitive.Content
+					aria-label="命令面板"
+					data-testid="command-palette-dialog"
+					onOpenAutoFocus={(event) => {
+						event.preventDefault();
+						inputRef.current?.focus();
+					}}
+					onCloseAutoFocus={(event) => {
+						event.preventDefault();
+						const previous = returnFocusRef.current;
+						if (previous?.isConnected) {
+							previous.focus();
+						}
+					}}
+					onEscapeKeyDown={(event) => {
+						event.stopPropagation();
+					}}
+					className="fixed top-16 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-strong) bg-(--color-surface-2) focus:outline-none"
+				>
+					<DialogPrimitive.Title className="sr-only">命令面板</DialogPrimitive.Title>
+					<DialogPrimitive.Description className="sr-only">
+						搜索并跳转标的、页面或输入 &gt; 执行快捷动作
+					</DialogPrimitive.Description>
+					<div className="flex items-center gap-2 border-b border-(--color-border) px-3 py-2.5">
+						<span
+							data-testid="command-palette-mode"
+							className="rounded border border-(--color-border) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-xs text-(--color-foreground-secondary)"
 						>
-							未找到匹配的{isActionMode ? "可执行动作" : "标的、页面或动作"}
-						</div>
-					) : (
-						filteredItems.map((item, index) => {
-							const prev = filteredItems[index - 1];
-							const showHeader = !prev || prev.kind !== item.kind;
-							const isSelected = index === clampedIndex;
-							return (
-								<div key={item.id}>
-									{showHeader && (
-										<div className="px-3 pt-2 pb-1 text-xs font-medium text-(--color-foreground-tertiary)">
-											{KIND_LABELS[item.kind]}
-										</div>
-									)}
-									<button
-										id={`${listboxId}-option-${index}`}
-										type="button"
-										role="option"
-										aria-selected={isSelected}
-										data-testid={`command-item-${item.id}`}
-										onMouseEnter={() => setActiveIndex(index)}
-										onClick={() => executeItem(item)}
-										className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm transition-colors ${
-											isSelected
-												? "border-l-2 border-(--brand-accent) bg-(--interaction-selected-bg) text-(--color-foreground)"
-												: "border-l-2 border-transparent text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
-										}`}
-									>
-										<div className="min-w-0 flex-1">
-											<div className="flex items-center gap-2">
-												<span className="truncate font-medium text-(--color-foreground)">{item.label}</span>
-												{item.badge && (
-													<span className="rounded border border-(--color-border-subtle) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-xs text-(--color-foreground-tertiary)">
-														{item.badge}
-													</span>
+							{isActionMode ? "动作 >" : "跳转"}
+						</span>
+						<input
+							ref={inputRef}
+							type="text"
+							role="combobox"
+							aria-expanded="true"
+							aria-controls={listboxId}
+							aria-activedescendant={activeOptionId}
+							aria-label="搜索命令或标的"
+							data-testid="command-palette-input"
+							value={query}
+							onChange={(event) => handleQueryInput(event.target.value)}
+							onKeyDown={handleKeyDown}
+							placeholder={placeholder}
+							className="w-full rounded-(--radius-xs) bg-transparent text-sm text-(--color-foreground) placeholder:text-(--color-foreground-tertiary) focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2"
+						/>
+						<kbd className="rounded border border-(--color-border) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-xs text-(--color-foreground-tertiary)">
+							Esc
+						</kbd>
+					</div>
+
+					<div id={listboxId} role="listbox" aria-label="命令列表" className="max-h-96 overflow-y-auto py-1">
+						{filteredItems.length === 0 ? (
+							<div
+								data-testid="command-palette-empty"
+								className="px-4 py-6 text-center text-sm text-(--color-foreground-tertiary)"
+							>
+								未找到匹配的{isActionMode ? "可执行动作" : "标的、页面或动作"}
+							</div>
+						) : (
+							filteredItems.map((item, index) => {
+								const prev = filteredItems[index - 1];
+								const showHeader = !prev || prev.kind !== item.kind;
+								const isSelected = index === clampedIndex;
+								return (
+									<div key={item.id}>
+										{showHeader && (
+											<div className="px-3 pt-2 pb-1 text-xs font-medium text-(--color-foreground-tertiary)">
+												{KIND_LABELS[item.kind]}
+											</div>
+										)}
+										<button
+											id={`${listboxId}-option-${index}`}
+											type="button"
+											role="option"
+											aria-selected={isSelected}
+											data-testid={`command-item-${item.id}`}
+											onMouseEnter={() => setActiveIndex(index)}
+											onClick={() => executeItem(item)}
+											className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm transition-colors ${
+												isSelected
+													? "border-l-2 border-(--brand-accent) bg-(--interaction-selected-bg) text-(--color-foreground)"
+													: "border-l-2 border-transparent text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+											}`}
+										>
+											<div className="min-w-0 flex-1">
+												<div className="flex items-center gap-2">
+													<span className="truncate font-medium text-(--color-foreground)">{item.label}</span>
+													{item.badge && (
+														<span className="rounded border border-(--color-border-subtle) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-xs text-(--color-foreground-tertiary)">
+															{item.badge}
+														</span>
+													)}
+												</div>
+												{item.description && (
+													<p className="truncate text-xs text-(--color-foreground-tertiary)">{item.description}</p>
 												)}
 											</div>
-											{item.description && (
-												<p className="truncate text-xs text-(--color-foreground-tertiary)">{item.description}</p>
+											{item.shortcut && (
+												<kbd className="shrink-0 rounded border border-(--color-border) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-xs text-(--color-foreground-tertiary)">
+													{item.shortcut}
+												</kbd>
 											)}
-										</div>
-										{item.shortcut && (
-											<kbd className="shrink-0 rounded border border-(--color-border) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-xs text-(--color-foreground-tertiary)">
-												{item.shortcut}
-											</kbd>
-										)}
-									</button>
-								</div>
-							);
-						})
-					)}
-				</div>
+										</button>
+									</div>
+								);
+							})
+						)}
+					</div>
 
-				<div className="flex items-center justify-between border-t border-(--color-border-subtle) bg-(--color-surface-1) px-3 py-1.5 text-xs text-(--color-foreground-tertiary)">
-					<span>↑/↓ 选择 · Enter 执行 · 输入 &gt; 仅看动作</span>
-					<span className="font-data">{filteredItems.length} 项</span>
-				</div>
-			</div>
-		</div>
+					<div className="flex items-center justify-between border-t border-(--color-border-subtle) bg-(--color-surface-1) px-3 py-1.5 text-xs text-(--color-foreground-tertiary)">
+						<span>↑/↓ 选择 · Enter 执行 · 输入 &gt; 仅看动作</span>
+						<span className="font-data">{filteredItems.length} 项</span>
+					</div>
+				</DialogPrimitive.Content>
+			</DialogPrimitive.Portal>
+		</DialogPrimitive.Root>
 	);
 }

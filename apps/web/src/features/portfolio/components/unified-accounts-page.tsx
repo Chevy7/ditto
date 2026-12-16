@@ -34,7 +34,10 @@ export interface UnifiedAccountsPageProps {
 	readonly initialAccountId?: string | undefined;
 	readonly initialSessionId?: string | undefined;
 	readonly returnToReview?: ReturnToReviewContext | undefined;
-	readonly strategyOptions?: readonly { readonly strategyId: string; readonly name: string }[] | undefined;
+	readonly strategyOptions?:
+		| readonly { readonly strategyId: string; readonly name: string; readonly version?: number | undefined }[]
+		| undefined;
+	readonly availableDataVersionIds?: readonly string[] | undefined;
 	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
 	readonly isSearchingInstruments?: boolean | undefined;
 	readonly onInstrumentSearchChange?: ((query: string) => void) | undefined;
@@ -292,6 +295,7 @@ export function UnifiedAccountsPage({
 	initialSessionId,
 	returnToReview,
 	strategyOptions = [],
+	availableDataVersionIds = [],
 	instrumentOptions = [],
 	isSearchingInstruments = false,
 	onInstrumentSearchChange,
@@ -367,7 +371,7 @@ export function UnifiedAccountsPage({
 				<div>
 					<h1 className="text-lg font-semibold text-(--color-foreground)">三账户统一工作台 · Model / Paper / Manual</h1>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-						零刷新切换三类账户并严格锁定全站账户专色（Model 矿蓝 / Paper 灰紫 / Manual 暖琥珀）。
+						零刷新切换 Model（矿蓝）/ Paper（灰紫）/ Manual（暖琥珀）三类账户。
 					</p>
 				</div>
 				<div role="tablist" aria-label="三账户切换" className="flex flex-wrap items-center gap-2">
@@ -417,6 +421,7 @@ export function UnifiedAccountsPage({
 							accountId={selectedPaperAccountId}
 							sessionId={selectedPaperSessionId}
 							asOf={effectiveAsOf}
+							strategyOptions={strategyOptions}
 							onWorkspaceSelected={(accId, sessId) => {
 								setSelectedPaperAccountId(accId);
 								setSelectedPaperSessionId(sessId);
@@ -433,6 +438,7 @@ export function UnifiedAccountsPage({
 						instrumentOptions={instrumentOptions}
 						isSearchingInstruments={isSearchingInstruments}
 						onInstrumentSearchChange={onInstrumentSearchChange}
+						availableDataVersionIds={availableDataVersionIds}
 					/>
 				)}
 			</div>

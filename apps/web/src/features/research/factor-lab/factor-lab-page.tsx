@@ -2,7 +2,12 @@ import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClockStore } from "@/features/shell";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
-import { type FactorLabSubTab, saveRecentResearchSnapshot } from "@/lib/recent-research";
+import {
+	type FactorLabSubTab,
+	type FactorResumeContext,
+	readRecentResearchSnapshot,
+	saveRecentResearchSnapshot,
+} from "@/lib/recent-research";
 import type { FactorCatalogItem } from "../api/factor-catalog";
 import {
 	type AssetClassParam,
@@ -24,7 +29,7 @@ import {
 	useFactorPresets,
 	useFactorSchemaDictionary,
 } from "../hooks/use-factor-lab";
-import { useUniverseMembers } from "../hooks/use-universes";
+import { useUniverseMembers, useUniverses } from "../hooks/use-universes";
 import { type DslErrorLocation, parseDslErrorLocation } from "./dsl-syntax";
 import { FactorDslEditor } from "./factor-dsl-editor";
 import { FactorCatalogDrawer, FactorUniverseDrawer } from "./factor-lab-drawers";
@@ -41,6 +46,7 @@ export interface FactorLabPageProps {
 	readonly initialFactor?: string;
 	readonly initialPreset?: string;
 	readonly initialTab?: FactorLabSubTab;
+	readonly resumeFromRecent?: boolean;
 	readonly onOpenQuickChart?: (selection: FactorQuickChartSelection) => void;
 }
 
@@ -71,6 +77,7 @@ export function FactorLabPage({
 	initialFactor,
 	initialPreset,
 	initialTab = "cross-section",
+	resumeFromRecent = false,
 	onOpenQuickChart,
 }: FactorLabPageProps) {
 	const navigate = useNavigate();
@@ -79,19 +86,28 @@ export function FactorLabPage({
 	const effectiveClockCutoff =
 		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate) ? clockAsOfDate : null;
 
+	const initialResume = useMemo<FactorResumeContext | null>(() => {
+		if (!resumeFromRecent || initialFactor || initialPreset) return null;
+		const snapshot = readRecentResearchSnapshot();
+		return snapshot?.kind === "factor" ? (snapshot.factorResumeContext ?? null) : null;
+	}, [initialFactor, initialPreset, resumeFromRecent]);
+
 	const initialDates = useMemo(() => defaultDateRange(effectiveClockCutoff), [effectiveClockCutoff]);
-	const [expression, setExpression] = useState<string>(() => (initialFactor ? initialFactor : DEFAULT_EXPRESSION));
-	const [assetClass, setAssetClass] = useState<AssetClassParam>("stock");
-	const [holdingPeriod, setHoldingPeriod] = useState<number>(5);
-	const [startDate, setStartDate] = useState<string>(initialDates.start);
-	const [endDate, setEndDate] = useState<string>(initialDates.end);
+	const [expression, setExpression] = useState<string>(() =>
+		initialFactor ? initialFactor : (initialResume?.expression ?? DEFAULT_EXPRESSION),
+	);
+	const [assetClass, setAssetClass] = useState<AssetClassParam>(() => initialResume?.assetClass ?? "stock");
+	const [holdingPeriod, setHoldingPeriod] = useState<number>(() => initialResume?.holdingPeriod ?? 5);
+	const [startDate, setStartDate] = useState<string>(() => initialResume?.startDate ?? initialDates.start);
+	const [endDate, setEndDate] = useState<string>(() => initialResume?.endDate ?? initialDates.end);
 	const [mask, setMask] = useState<FactorMaskConfig>(DEFAULT_FACTOR_MASK);
 	const [preprocess, setPreprocess] = useState<FactorPreprocessConfig>(DEFAULT_FACTOR_PREPROCESS);
 
 	const [selectedUniverse, setSelectedUniverse] = useState<UniverseDefinition | null>(null);
+	const [resumedContext, setResumedContext] = useState<FactorResumeContext | null>(initialResume);
 	const [universeDrawerOpen, setUniverseDrawerOpen] = useState(false);
 	const [catalogDrawerOpen, setCatalogDrawerOpen] = useState(false);
-	const [bottomTab, setBottomTab] = useState<FactorLabSubTab>(initialTab);
+	const [bottomTab, setBottomTab] = useState<FactorLabSubTab>(() => initialResume?.bottomTab ?? initialTab);
 
 	const [evalResult, setEvalResult] = useState<FactorEvaluateResult | null>(null);
 	const [errorLocation, setErrorLocation] = useState<DslErrorLocation | null>(null);
@@ -116,6 +132,7 @@ export function FactorLabPage({
 
 	const dictionaryQuery = useFactorSchemaDictionary();
 	const presetsQuery = useFactorPresets();
+	const universesQuery = useUniverses();
 	const evaluateMutation = useEvaluateFactorMutation();
 	const correlationMutation = useFactorCorrelationMutation();
 	const combineMutation = useFactorCombineMutation();
@@ -124,6 +141,16 @@ export function FactorLabPage({
 	const corrAbortRef = useRef<AbortController | null>(null);
 	const combineAbortRef = useRef<AbortController | null>(null);
 	const presetAppliedRef = useRef(false);
+	const resumedUniverseAppliedRef = useRef(false);
+
+	useEffect(() => {
+		if (!resumedContext?.universeId || resumedUniverseAppliedRef.current || !universesQuery.data) return;
+		const matched = universesQuery.data.find((u) => u.universeId === resumedContext.universeId);
+		if (matched) {
+			resumedUniverseAppliedRef.current = true;
+			setSelectedUniverse(matched);
+		}
+	}, [resumedContext?.universeId, universesQuery.data]);
 
 	// Clamp BOTH endDate and startDate whenever QueryClock enters historical mode earlier than current window
 	useEffect(() => {
@@ -234,7 +261,7 @@ export function FactorLabPage({
 						saveRecentResearchSnapshot({
 							title: `因子评估：${res.expression.slice(0, 32)}`,
 							kind: "factor",
-							href: `/research/factors?tab=${bottomTab}`,
+							href: `/research/factors?tab=${bottomTab}&resume=1`,
 							dateRange: `${clampedStart} → ${clampedEnd}`,
 							pinnedDate: res.latestDate,
 							baselineLabel: "扣费净超额",
@@ -242,7 +269,25 @@ export function FactorLabPage({
 							dates: res.dates.slice(-40),
 							baselineValues: res.longOnlyNetExcessNav.slice(-40),
 							variantValues: res.longOnlyExcessNav.slice(-40),
+							factorResumeContext: {
+								expression: res.expression,
+								assetClass: nextAsset,
+								startDate: clampedStart,
+								endDate: clampedEnd,
+								holdingPeriod: nextHorizon,
+								universeId: selectedUniverse?.universeId ?? null,
+								universeName: selectedUniverse?.name ?? null,
+								bottomTab,
+								summary: {
+									meanRankIc: res.meanRankIc,
+									icIr: res.icIr,
+									longOnlyNetExcessAnnual: res.longOnlyNetExcessAnnual,
+									avgTopTurnover: res.avgTopTurnover,
+									latestDate: res.latestDate,
+								},
+							},
 						});
+						setResumedContext(null);
 					},
 					onError: (err) => {
 						if (abortRef.current !== controller) return;
@@ -263,6 +308,8 @@ export function FactorLabPage({
 			mask,
 			preprocess,
 			resolveUniverseConstraint,
+			selectedUniverse?.name,
+			selectedUniverse?.universeId,
 			startDate,
 		],
 	);
@@ -487,6 +534,58 @@ export function FactorLabPage({
 				maskSummary={evalResult?.maskSummary ?? null}
 			/>
 
+			{resumedContext && !evalResult && (
+				<section
+					data-testid="factor-lab-resumed-banner"
+					className="flex flex-wrap items-center justify-between gap-3 rounded-(--radius-md) border border-(--brand-accent) bg-(--color-surface-2) px-3 py-2.5 text-xs text-(--color-foreground)"
+				>
+					<div className="min-w-0 space-y-1">
+						<div className="flex flex-wrap items-center gap-2">
+							<span className="font-semibold">已恢复上次因子研究上下文</span>
+							<span className="font-data text-(--color-foreground-secondary)">
+								区间 {resumedContext.startDate} → {resumedContext.endDate} ·{" "}
+								{resumedContext.assetClass === "etf" ? "ETF" : "A股"} · 持有 {resumedContext.holdingPeriod}d
+								{resumedContext.universeName ? ` · 资产池：${resumedContext.universeName}` : ""}
+							</span>
+						</div>
+						<p className="truncate font-data text-(--color-foreground-secondary)">公式：{resumedContext.expression}</p>
+						{resumedContext.summary && (
+							<div className="flex flex-wrap gap-3 font-data text-(--color-foreground-secondary) tabular-nums">
+								<span>
+									上次 Rank IC：
+									{resumedContext.summary.meanRankIc !== null ? resumedContext.summary.meanRankIc.toFixed(3) : "—"}
+								</span>
+								<span>ICIR：{resumedContext.summary.icIr !== null ? resumedContext.summary.icIr.toFixed(2) : "—"}</span>
+								<span>
+									扣费年化超额：
+									{resumedContext.summary.longOnlyNetExcessAnnual !== null
+										? `${(resumedContext.summary.longOnlyNetExcessAnnual * 100).toFixed(1)}%`
+										: "—"}
+								</span>
+								{resumedContext.summary.latestDate && <span>截面日：{resumedContext.summary.latestDate}</span>}
+							</div>
+						)}
+					</div>
+					<div className="flex shrink-0 items-center gap-2">
+						<button
+							type="button"
+							data-testid="factor-lab-resumed-rerun-btn"
+							onClick={() => runEvaluation()}
+							className="rounded-(--radius-sm) bg-(--brand-accent) px-2.5 py-1 text-xs font-medium text-(--brand-accent-fg) hover:bg-(--brand-accent-hover)"
+						>
+							立即重算当前配方
+						</button>
+						<button
+							type="button"
+							onClick={() => setResumedContext(null)}
+							className="rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-2 py-1 text-xs text-(--color-foreground-secondary)"
+						>
+							收起
+						</button>
+					</div>
+				</section>
+			)}
+
 			{evalResult ? (
 				<FactorQuadrantDiagnostics
 					result={evalResult}
@@ -526,7 +625,7 @@ export function FactorLabPage({
 					className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-6 text-center"
 				>
 					<p className="text-sm font-medium text-(--color-foreground)">
-						选择上方任一冷启动经典配方，或在编辑器中按 ⌘Enter 即时运行内存因子评估
+						选择上方任一内置经典配方，或在编辑器中按 ⌘Enter 即时运行内存因子评估
 					</p>
 					<p className="mt-1 text-xs text-(--color-foreground-secondary)">
 						无需提前物化快照或填写 Snapshot ID；将同步产出 IC/滚动 IR、多期秩衰减、A 股纯多头净超额、宏观 Regime

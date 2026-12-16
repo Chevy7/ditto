@@ -10,7 +10,7 @@ import { ErrorState } from "@/lib/error-boundary";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import type { RecentResearchSnapshot } from "@/lib/recent-research";
-import type { HomeAccountOption, WatchlistAlertResponse } from "../api/today-summary";
+import { type HomeAccountOption, resolveHomeAccountSelection, type WatchlistAlertResponse } from "../api/today-summary";
 import { useTodaySummary } from "../hooks";
 import { TodayAccountSection } from "./today-account-section";
 import { TodayContinueRail } from "./today-continue-rail";
@@ -60,6 +60,10 @@ export function HomePage({
 	renderQuickChartSplit,
 }: HomePageProps) {
 	const defaultHomeAccount = useUIPreferences((state) => state.defaultHomeAccount);
+	const accountSelection = useMemo(
+		() => resolveHomeAccountSelection(defaultHomeAccount, availableAccounts),
+		[availableAccounts, defaultHomeAccount],
+	);
 	const summaryQuery = useTodaySummary(defaultHomeAccount, availableAccounts);
 	const navigate = useNavigate();
 
@@ -319,6 +323,7 @@ export function HomePage({
 							<TodayAccountSection
 								accountPnl={summary.account_pnl ?? null}
 								accountsDegraded={accountsDegraded}
+								fallbackReason={accountSelection.fallbackReason}
 								activeInstrumentId={activeInstrumentId}
 								onFocusInstrument={setActiveInstrumentId}
 								onOpenInstrument={openInstrumentFullScreen}

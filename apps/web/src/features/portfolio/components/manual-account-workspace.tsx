@@ -803,6 +803,7 @@ export function ManualAccountWorkspace({
 	instrumentOptions = [],
 	isSearchingInstruments = false,
 	onInstrumentSearchChange,
+	availableDataVersionIds = [],
 }: {
 	readonly accountId?: string | undefined;
 	readonly asOf?: string | undefined;
@@ -812,6 +813,7 @@ export function ManualAccountWorkspace({
 	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
 	readonly isSearchingInstruments?: boolean | undefined;
 	readonly onInstrumentSearchChange?: ((query: string) => void) | undefined;
+	readonly availableDataVersionIds?: readonly string[] | undefined;
 }) {
 	const effectiveAsOf = asOf ?? localIsoDate();
 	const queryClient = useQueryClient();
@@ -1024,6 +1026,7 @@ export function ManualAccountWorkspace({
 					accountId={account.account_id}
 					asOf={effectiveAsOf}
 					ledgerRevision={ledgerQuery.data.ledger_revision}
+					defaultDataVersionIds={availableDataVersionIds}
 				/>
 				<div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.75fr)]">
 					<div className="grid content-start gap-4">

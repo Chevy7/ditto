@@ -2,9 +2,32 @@ import { useId, useMemo, useState } from "react";
 
 export type ExecutionAlphaLegId = "friction" | "timing" | "veto" | "override_exit" | "unexplained_residual";
 
+export type ExecutionAlphaStepId =
+	| "model"
+	| "friction"
+	| "paper"
+	| "timing"
+	| "veto"
+	| "override_exit"
+	| "unexplained_residual"
+	| "manual";
+
 export interface ExecutionAlphaLegItem {
 	readonly legId: ExecutionAlphaLegId;
 	readonly label: string;
+	readonly deltaReturn: number;
+	readonly linkedTradeIds: readonly string[];
+	readonly linkedVetoIds: readonly string[];
+	readonly detailNote: string;
+}
+
+export interface ExecutionAlphaStepItem {
+	readonly stepIndex: number;
+	readonly stepId: ExecutionAlphaStepId;
+	readonly stepKind: "anchor" | "delta";
+	readonly label: string;
+	readonly startValue: number;
+	readonly endValue: number;
 	readonly deltaReturn: number;
 	readonly linkedTradeIds: readonly string[];
 	readonly linkedVetoIds: readonly string[];
@@ -16,10 +39,35 @@ export interface ExecutionAlphaWaterfallProps {
 	readonly paperReturn: number;
 	readonly manualReturn: number;
 	readonly legs: readonly ExecutionAlphaLegItem[];
+	readonly steps?: readonly ExecutionAlphaStepItem[] | undefined;
 	readonly identityError: number;
+	readonly modelBasis?: string | undefined;
+	readonly vetoCounterfactualRule?: string | undefined;
+	readonly vetoCoverageText?: string | undefined;
 	readonly selectedLegId?: ExecutionAlphaLegId | null | undefined;
 	readonly onSelectLeg?: ((legId: ExecutionAlphaLegId | null) => void) | undefined;
 	readonly testId?: string | undefined;
+}
+
+const SHORT_AXIS_LABELS: Readonly<Record<string, string>> = {
+	model: "Model",
+	friction: "摩擦",
+	paper: "Paper",
+	timing: "择时",
+	veto: "否决",
+	override_exit: "覆盖",
+	unexplained_residual: "残差",
+	manual: "Manual",
+};
+
+function shortAxisLabel(id: string, fullLabel: string): string {
+	return SHORT_AXIS_LABELS[id] ?? (fullLabel.length > 4 ? `${fullLabel.slice(0, 3)}…` : fullLabel);
+}
+
+function isInteractiveLegId(id: string): id is ExecutionAlphaLegId {
+	return (
+		id === "friction" || id === "timing" || id === "veto" || id === "override_exit" || id === "unexplained_residual"
+	);
 }
 
 function formatSignedPct(fraction: number): string {
@@ -34,16 +82,18 @@ function formatSignedBps(fraction: number): string {
 	return `${sign}${Math.abs(bps).toFixed(1)} bps`;
 }
 
-const CHART_WIDTH = 640;
-const CHART_HEIGHT = 216;
-const PAD_TOP = 26;
-const PAD_BOTTOM = 38;
+const CHART_WIDTH = 760;
+const CHART_HEIGHT = 224;
+const PAD_TOP = 28;
+const PAD_BOTTOM = 40;
 const PAD_X = 24;
 const PLOT_HEIGHT = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
 
 interface BridgeBar {
 	readonly id: string;
-	readonly label: string;
+	readonly axisLabel: string;
+	readonly fullLabel: string;
+	readonly isAnchor: boolean;
 	readonly startVal: number;
 	readonly endVal: number;
 	readonly displayValue: number;
@@ -51,16 +101,29 @@ interface BridgeBar {
 	readonly interactiveLeg?: ExecutionAlphaLegItem | undefined;
 }
 
+function fillTokenForBar(id: string, deltaReturn: number): string {
+	if (id === "model") return "var(--chart-combo-model)";
+	if (id === "paper") return "var(--chart-combo-paper)";
+	if (id === "manual") return "var(--chart-combo-manual)";
+	if (id === "friction") return "var(--chart-combo-paper)";
+	if (id === "unexplained_residual") return "var(--color-foreground-tertiary)";
+	return deltaReturn >= 0 ? "var(--market-up-fg)" : "var(--market-down-fg)";
+}
+
 /**
- * 4-leg Model → Paper → Manual Execution Alpha Waterfall bridge chart.
- * Pure SVG with Graphite G account identity + market direction tokens; no inline styles.
+ * 8-step closed Model → Paper → Manual Execution Alpha Waterfall bridge chart.
+ * Bars and interactive hitboxes share identical SVG <g> coordinates (zero viewport drift).
  */
 export function ExecutionAlphaWaterfall({
 	modelReturn,
 	paperReturn,
 	manualReturn,
 	legs,
+	steps,
 	identityError,
+	modelBasis,
+	vetoCounterfactualRule,
+	vetoCoverageText,
 	selectedLegId = null,
 	onSelectLeg,
 	testId = "execution-alpha-waterfall",
@@ -69,10 +132,42 @@ export function ExecutionAlphaWaterfall({
 	const [hoveredId, setHoveredId] = useState<string | null>(null);
 
 	const bridgeBars = useMemo<readonly BridgeBar[]>(() => {
+		const legById = new Map(legs.map((leg) => [leg.legId, leg]));
+
+		if (steps && steps.length > 0) {
+			return [...steps]
+				.sort((a, b) => a.stepIndex - b.stepIndex)
+				.map((step) => {
+					const interactiveLeg = isInteractiveLegId(step.stepId)
+						? (legById.get(step.stepId) ?? {
+								legId: step.stepId,
+								label: step.label,
+								deltaReturn: step.deltaReturn,
+								linkedTradeIds: step.linkedTradeIds,
+								linkedVetoIds: step.linkedVetoIds,
+								detailNote: step.detailNote,
+							})
+						: undefined;
+					return {
+						id: step.stepId,
+						axisLabel: shortAxisLabel(step.stepId, step.label),
+						fullLabel: step.label,
+						isAnchor: step.stepKind === "anchor",
+						startVal: step.startValue,
+						endVal: step.endValue,
+						displayValue: step.stepKind === "anchor" ? step.endValue : step.deltaReturn,
+						fillToken: fillTokenForBar(step.stepId, step.deltaReturn),
+						interactiveLeg,
+					};
+				});
+		}
+
 		const bars: BridgeBar[] = [
 			{
 				id: "model",
-				label: "Model",
+				axisLabel: "Model",
+				fullLabel: "Model 理论收益",
+				isAnchor: true,
 				startVal: 0,
 				endVal: modelReturn,
 				displayValue: modelReturn,
@@ -80,35 +175,60 @@ export function ExecutionAlphaWaterfall({
 			},
 		];
 		let running = modelReturn;
+		let paperInserted = false;
 		for (const leg of legs) {
 			const next = running + leg.deltaReturn;
-			const fillToken =
-				leg.legId === "friction"
-					? "var(--chart-combo-paper)"
-					: leg.deltaReturn >= 0
-						? "var(--market-up-fg)"
-						: "var(--market-down-fg)";
 			bars.push({
 				id: leg.legId,
-				label: leg.label,
+				axisLabel: shortAxisLabel(leg.legId, leg.label),
+				fullLabel: leg.label,
+				isAnchor: false,
 				startVal: running,
 				endVal: next,
 				displayValue: leg.deltaReturn,
-				fillToken,
+				fillToken: fillTokenForBar(leg.legId, leg.deltaReturn),
 				interactiveLeg: leg,
 			});
 			running = next;
+			if (leg.legId === "friction") {
+				bars.push({
+					id: "paper",
+					axisLabel: "Paper",
+					fullLabel: "Paper 模拟收益",
+					isAnchor: true,
+					startVal: 0,
+					endVal: paperReturn,
+					displayValue: paperReturn,
+					fillToken: "var(--chart-combo-paper)",
+				});
+				running = paperReturn;
+				paperInserted = true;
+			}
+		}
+		if (!paperInserted) {
+			bars.push({
+				id: "paper",
+				axisLabel: "Paper",
+				fullLabel: "Paper 模拟收益",
+				isAnchor: true,
+				startVal: 0,
+				endVal: paperReturn,
+				displayValue: paperReturn,
+				fillToken: "var(--chart-combo-paper)",
+			});
 		}
 		bars.push({
 			id: "manual",
-			label: "Manual",
+			axisLabel: "Manual",
+			fullLabel: "Manual 实盘收益",
+			isAnchor: true,
 			startVal: 0,
 			endVal: manualReturn,
 			displayValue: manualReturn,
 			fillToken: "var(--chart-combo-manual)",
 		});
 		return bars;
-	}, [legs, manualReturn, modelReturn]);
+	}, [legs, manualReturn, modelReturn, paperReturn, steps]);
 
 	const { minVal, maxVal } = useMemo(() => {
 		const points = [0, modelReturn, paperReturn, manualReturn];
@@ -147,10 +267,11 @@ export function ExecutionAlphaWaterfall({
 			<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
 				<div>
 					<h3 id={headingId} className="text-sm font-semibold text-(--color-foreground)">
-						Model → Paper → Manual 四腿执行 Alpha 瀑布
+						Model → Paper → Manual 8 步闭合执行 Alpha 瀑布
 					</h3>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-						点击任意执行腿联动筛选下方成交表 · 恒等式 ΔManual−Model = {formatSignedPct(totalGap)}
+						点击任意归因柱联动筛选下方成交表 · 恒等式 ΔManual−Model = {formatSignedPct(totalGap)}
+						{modelBasis ? ` · Model 口径：${modelBasis}` : ""}
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-3 font-data text-xs tabular-nums">
@@ -179,13 +300,14 @@ export function ExecutionAlphaWaterfall({
 				</div>
 			</div>
 
-			<div className="relative mt-2 overflow-x-auto">
+			<div className="mt-2 overflow-x-auto">
 				<svg
 					viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-					className="h-52 w-full min-w-[460px]"
-					role="img"
-					aria-label="四腿执行 Alpha 瀑布图"
+					className="h-56 w-full min-w-[520px]"
+					data-testid={`${testId}-svg`}
+					aria-label="8 步闭合执行 Alpha 瀑布图"
 				>
+					<title>8 步闭合执行 Alpha 瀑布图</title>
 					<line
 						x1={PAD_X}
 						x2={CHART_WIDTH - PAD_X}
@@ -196,21 +318,29 @@ export function ExecutionAlphaWaterfall({
 						strokeDasharray="3 3"
 					/>
 					{bridgeBars.map((bar, index) => {
-						const centerX = PAD_X + slotWidth * index + slotWidth / 2;
+						const slotX = PAD_X + slotWidth * index;
+						const centerX = slotX + slotWidth / 2;
 						const x = centerX - barWidth / 2;
 						const y1 = toY(bar.startVal);
 						const y2 = toY(bar.endVal);
 						const rectY = Math.min(y1, y2);
 						const rectH = Math.max(4, Math.abs(y2 - y1));
-						const isSelected = bar.interactiveLeg !== undefined && selectedLegId === bar.interactiveLeg.legId;
+						const leg = bar.interactiveLeg;
+						const isSelected = leg !== undefined && selectedLegId === leg.legId;
 						const isHovered = hoveredId === bar.id;
 						const nextBar = bridgeBars[index + 1];
 						const connectorY = toY(bar.endVal);
 						const nextCenterX = PAD_X + slotWidth * (index + 1) + slotWidth / 2;
+						const canInteract = Boolean(leg && onSelectLeg);
+
+						const handleToggle = () => {
+							if (!leg || !onSelectLeg) return;
+							onSelectLeg(isSelected ? null : leg.legId);
+						};
 
 						return (
 							<g key={bar.id}>
-								{nextBar && index < bridgeBars.length - 2 && (
+								{nextBar && !nextBar.isAnchor && (
 									<line
 										x1={x + barWidth}
 										x2={nextCenterX - barWidth / 2}
@@ -221,69 +351,107 @@ export function ExecutionAlphaWaterfall({
 										strokeDasharray="2 2"
 									/>
 								)}
-								<g data-testid={bar.interactiveLeg ? `${testId}-svg-${bar.id}` : `${testId}-bar-${bar.id}`}>
-									<rect
-										x={x}
-										y={rectY}
-										width={barWidth}
-										height={rectH}
-										rx={2}
-										fill={bar.fillToken}
-										fillOpacity={isSelected || isHovered ? 1 : 0.86}
-										stroke={isSelected ? "var(--border-focus)" : "none"}
-										strokeWidth={isSelected ? 2 : 0}
-									/>
-									<text
-										x={centerX}
-										y={Math.max(14, rectY - 6)}
-										textAnchor="middle"
-										fill="var(--text-primary)"
-										fontSize={11}
-										className="font-data tabular-nums"
-									>
-										{formatSignedPct(bar.displayValue)}
-									</text>
-									<text
-										x={centerX}
-										y={CHART_HEIGHT - 14}
-										textAnchor="middle"
-										fill="var(--text-secondary)"
-										fontSize={11}
-									>
-										{bar.label}
-									</text>
-								</g>
+								{canInteract && leg ? (
+									<g data-testid={`${testId}-svg-${bar.id}`}>
+										<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue)}`}</title>
+										<rect
+											x={x}
+											y={rectY}
+											width={barWidth}
+											height={rectH}
+											rx={2}
+											fill={bar.fillToken}
+											fillOpacity={isSelected || isHovered ? 1 : 0.86}
+											stroke={isSelected ? "var(--border-focus)" : "none"}
+											strokeWidth={isSelected ? 2 : 0}
+										/>
+										<text
+											x={centerX}
+											y={Math.max(14, rectY - 6)}
+											textAnchor="middle"
+											fill="var(--text-primary)"
+											fontSize={11}
+											className="font-data tabular-nums"
+										>
+											{formatSignedPct(bar.displayValue)}
+										</text>
+										<text
+											x={centerX}
+											y={CHART_HEIGHT - 14}
+											textAnchor="middle"
+											fill={isSelected || isHovered ? "var(--text-primary)" : "var(--text-secondary)"}
+											fontSize={11}
+											fontWeight={isSelected ? 600 : 400}
+										>
+											{bar.axisLabel}
+										</text>
+										<foreignObject x={slotX} y={0} width={slotWidth} height={CHART_HEIGHT}>
+											<button
+												type="button"
+												data-testid={`${testId}-svg-hit-${leg.legId}`}
+												aria-label={`点击瀑布柱筛选 ${leg.label}（${formatSignedPct(bar.displayValue)}）`}
+												aria-pressed={isSelected}
+												onClick={handleToggle}
+												onMouseEnter={() => setHoveredId(leg.legId)}
+												onMouseLeave={() => setHoveredId((prev) => (prev === leg.legId ? null : prev))}
+												onFocus={() => setHoveredId(leg.legId)}
+												onBlur={() => setHoveredId((prev) => (prev === leg.legId ? null : prev))}
+												className="block h-full w-full cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+											/>
+										</foreignObject>
+									</g>
+								) : (
+									<g data-testid={bar.interactiveLeg ? `${testId}-svg-${bar.id}` : `${testId}-bar-${bar.id}`}>
+										<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue)}`}</title>
+										<rect
+											x={x}
+											y={rectY}
+											width={barWidth}
+											height={rectH}
+											rx={2}
+											fill={bar.fillToken}
+											fillOpacity={0.9}
+										/>
+										<text
+											x={centerX}
+											y={Math.max(14, rectY - 6)}
+											textAnchor="middle"
+											fill="var(--text-primary)"
+											fontSize={11}
+											className="font-data tabular-nums"
+										>
+											{formatSignedPct(bar.displayValue)}
+										</text>
+										<text
+											x={centerX}
+											y={CHART_HEIGHT - 14}
+											textAnchor="middle"
+											fill="var(--text-secondary)"
+											fontSize={11}
+										>
+											{bar.axisLabel}
+										</text>
+									</g>
+								)}
 							</g>
 						);
 					})}
 				</svg>
-				{onSelectLeg && (
-					<div className="pointer-events-none absolute inset-0 grid min-w-[460px] grid-cols-6 px-4 py-3">
-						{bridgeBars.map((bar) => {
-							const leg = bar.interactiveLeg;
-							if (!leg) return <span key={`hit-${bar.id}`} aria-hidden="true" />;
-							const isSelected = selectedLegId === leg.legId;
-							return (
-								<button
-									key={`hit-${bar.id}`}
-									type="button"
-									data-testid={`${testId}-svg-hit-${leg.legId}`}
-									aria-label={`点击瀑布柱筛选 ${leg.label}`}
-									aria-pressed={isSelected}
-									onClick={() => onSelectLeg(isSelected ? null : leg.legId)}
-									onMouseEnter={() => setHoveredId(leg.legId)}
-									onMouseLeave={() => setHoveredId((prev) => (prev === leg.legId ? null : prev))}
-									onFocus={() => setHoveredId(leg.legId)}
-									onBlur={() => setHoveredId((prev) => (prev === leg.legId ? null : prev))}
-									className="pointer-events-auto h-full w-full cursor-pointer rounded-xs bg-transparent focus-visible:outline-2 focus-visible:outline-(--border-focus)"
-								/>
-							);
-						})}
-					</div>
-				)}
 			</div>
 
-			<div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+			{vetoCounterfactualRule && (
+				<div
+					data-testid={`${testId}-veto-rule`}
+					className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1.5 text-xs text-(--color-foreground-secondary)"
+				>
+					<span>
+						否决反事实口径：<span className="font-data text-(--color-foreground)">{vetoCounterfactualRule}</span>
+					</span>
+					{vetoCoverageText && <span className="font-data">{vetoCoverageText}</span>}
+				</div>
+			)}
+
+			<div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-5">
 				{legs.map((leg) => {
 					const isSelected = selectedLegId === leg.legId;
 					const handleToggle = () => {
@@ -347,7 +515,7 @@ export function ExecutionAlphaWaterfall({
 					</>
 				) : (
 					<span className="text-(--color-foreground-secondary)">
-						悬停或点击摩擦 / 择时 / 否决 / 主观覆盖与离场柱体，可查看明细并交叉过滤成交表。
+						悬停或点击摩擦 / 择时 / 否决 / 主观覆盖 / 残差柱体，可展开完整名称并交叉过滤成交表。
 					</span>
 				)}
 			</div>

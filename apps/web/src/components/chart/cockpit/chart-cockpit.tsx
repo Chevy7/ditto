@@ -31,6 +31,7 @@ import {
 	lastNonNullClose,
 	mergedGapRanges,
 	splitByFreshness,
+	splitContiguousLineRuns,
 	toCandleSeriesData,
 	toCsvExport,
 	toHistogramSeriesData,
@@ -665,6 +666,44 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		let primary: ISeriesApi<"Line", Time> | null = null;
 		let primaryCandle: ISeriesApi<"Candlestick", Time> | null = null;
 		const seriesApiById = new Map<string, ISeriesApi<"Line", Time>>();
+		const addGapSafeLineSeries = (
+			points: readonly CockpitBar[],
+			options: Parameters<typeof chart.addSeries<"Line">>[1],
+			paneIndex: number,
+		): ISeriesApi<"Line", Time> => {
+			const runs = splitContiguousLineRuns(points);
+			if (runs.length <= 1) {
+				const single = chart.addSeries(LineSeries, options, paneIndex);
+				single.setData(toLineSeriesData(points));
+				contentSeriesRef.current.push(single);
+				return single;
+			}
+			// Preserve full whitespace timeline so LWC 5.x reserves gap width without drawing a connecting bridge line.
+			const anchor = chart.addSeries(
+				LineSeries,
+				{
+					color: "transparent",
+					lineVisible: false,
+					priceLineVisible: false,
+					lastValueVisible: false,
+					crosshairMarkerVisible: false,
+					...(options?.priceScaleId ? { priceScaleId: options.priceScaleId } : {}),
+				},
+				paneIndex,
+			);
+			const sortedTimeline = [...points].sort((a, b) => a.time - b.time).map((bar) => ({ time: bar.time as Time }));
+			anchor.setData(sortedTimeline);
+			contentSeriesRef.current.push(anchor);
+			let lastSeries: ISeriesApi<"Line", Time> = anchor;
+			for (const run of runs) {
+				const runSeries = chart.addSeries(LineSeries, options, paneIndex);
+				runSeries.setData(toLineSeriesData(run));
+				contentSeriesRef.current.push(runSeries);
+				lastSeries = runSeries;
+			}
+			return lastSeries;
+		};
+
 		for (const spec of series) {
 			if (spec.kind === "candle") {
 				// 蜡烛为 EOD 语义：不做 freshness 分段（时变透明度仅用于实时线序列）。
@@ -691,8 +730,8 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				? splitByFreshness(spec.bars, effectiveNowMs)
 				: [{ bucket: "live", points: spec.bars }];
 			for (const segment of segments) {
-				const line = chart.addSeries(
-					LineSeries,
+				const line = addGapSafeLineSeries(
+					segment.points,
 					{
 						color: withAlpha(baseColor, theme.freshness[segment.bucket]),
 						lineWidth: spec.lineWidth ?? 2,
@@ -704,8 +743,6 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					},
 					0,
 				);
-				line.setData(toLineSeriesData(segment.points));
-				contentSeriesRef.current.push(line);
 				seriesApiById.set(spec.id, line);
 				if (!primary) {
 					primary = line;
@@ -717,10 +754,10 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		// stretch 随销毁丢失，不重设会回退均分（主图不再占主导）。
 		chart.panes()[0]?.setStretchFactor(PRICE_PANE_STRETCH);
 
-		// 主图叠加线（MA/Donchian/净值等）：pane 0，warm-up 断口由 whitespace 语义承载。
+		// 主图叠加线（MA/Donchian/净值等）：pane 0，断口拆段防止 LWC 5.x 桥接缺失区间。
 		for (const overlay of overlays) {
-			const line = chart.addSeries(
-				LineSeries,
+			addGapSafeLineSeries(
+				overlay.points,
 				{
 					color: theme.resolve(overlay.color),
 					lineWidth: overlay.lineWidth ?? 1,
@@ -731,8 +768,6 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				},
 				0,
 			);
-			line.setData(toLineSeriesData(overlay.points));
-			contentSeriesRef.current.push(line);
 		}
 
 		let nextPaneIndex = 1;
@@ -770,8 +805,8 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					contentSeriesRef.current.push(histogram);
 					continue;
 				}
-				const line = chart.addSeries(
-					LineSeries,
+				addGapSafeLineSeries(
+					paneSeries.points,
 					{
 						color: theme.resolve(paneSeries.color),
 						lineWidth: 2,
@@ -782,8 +817,6 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					},
 					nextPaneIndex,
 				);
-				line.setData(toLineSeriesData(paneSeries.points));
-				contentSeriesRef.current.push(line);
 			}
 			chart.panes()[nextPaneIndex]?.setStretchFactor((pane.height ?? SUB_PANE_HEIGHT) / SUB_PANE_HEIGHT);
 			nextPaneIndex += 1;
