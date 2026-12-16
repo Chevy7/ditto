@@ -49,6 +49,7 @@ export interface ManualEventBody {
 	risk_1r?: number | string | null;
 	tags?: string[] | null;
 	signal_id?: string | null;
+	executed_at?: string | null;
 }
 
 export interface CorrectManualEventBody {
@@ -83,6 +84,7 @@ export interface ManualAccountEvent {
 	readonly event_hash: string;
 	readonly event_id: string;
 	readonly event_type: ManualAccountEventType;
+	readonly executed_at?: string | null;
 	readonly external_reference: string | null;
 	readonly fees: string;
 	readonly flow_position: ManualFlowPosition | null;

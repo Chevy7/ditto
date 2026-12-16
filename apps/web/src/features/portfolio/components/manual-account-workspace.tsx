@@ -1,10 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
+import type { LiveQuoteItemResponse } from "@/api/intraday";
 import { DittoTable, type DittoTableColumn, type InstrumentAutocompleteOption } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
+import { useQueryClockStore } from "@/features/shell";
+import { useLiveQuotes } from "@/hooks/use-live-quotes";
 import {
 	correctManualAccountEvent,
 	createManualAccount,
@@ -491,11 +494,31 @@ function SnapshotSummary({ snapshot }: { readonly snapshot: ManualAccountLedger[
 	);
 }
 
-function PositionsTable({ snapshot }: { readonly snapshot: ManualAccountLedger["snapshot"] }) {
+function PositionsTable({
+	snapshot,
+	liveQuotes,
+	liveQuotesActive,
+	liveQuotesFetching,
+}: {
+	readonly snapshot: ManualAccountLedger["snapshot"];
+	readonly liveQuotes: ReadonlyMap<number, LiveQuoteItemResponse>;
+	readonly liveQuotesActive: boolean;
+	readonly liveQuotesFetching: boolean;
+}) {
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
-			<header className="flex items-center justify-between border-b border-(--color-border-subtle) px-4 py-3">
-				<h2 className="text-sm font-semibold text-(--color-foreground)">持仓</h2>
+			<header className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) px-4 py-3">
+				<div className="flex items-center gap-2">
+					<h2 className="text-sm font-semibold text-(--color-foreground)">持仓</h2>
+					{liveQuotesActive && (
+						<span
+							data-testid="accounts-live-reference-badge"
+							className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
+						>
+							盘中实时参考{liveQuotesFetching ? " · 刷新中" : ""}
+						</span>
+					)}
+				</div>
 				<span className="font-data text-xs text-(--color-foreground-tertiary)">{snapshot.positions.length} 只</span>
 			</header>
 			<DittoTable
@@ -525,7 +548,24 @@ function PositionsTable({ snapshot }: { readonly snapshot: ManualAccountLedger["
 							id: "cost",
 							header: "成本 / 估值",
 							numeric: true,
-							render: (p) => `${p.average_cost} / ${p.last_price}`,
+							render: (p) => {
+								const live = liveQuotesActive ? liveQuotes.get(p.instrument_id) : undefined;
+								return (
+									<div className="flex flex-col items-end">
+										<span>
+											{p.average_cost} / {p.last_price}
+										</span>
+										{live && (
+											<span
+												data-testid={`manual-position-live-${p.instrument_id}`}
+												className="font-data text-xs text-(--brand-accent)"
+											>
+												实时 {live.last_price.toFixed(2)}
+											</span>
+										)}
+									</div>
+								);
+							},
 						},
 						{
 							id: "market_value",
@@ -719,8 +759,9 @@ function LedgerPanel({
 									</div>
 									<p className="mt-1 text-xs text-(--color-foreground-secondary)">{event.note || "无备注"}</p>
 									<p className="mt-1 font-data text-xs text-(--color-foreground-tertiary)">
-										{event.trade_date} · 净现金 {formatMoney(event.net_cash)} · 数量 {formatQuantity(event.quantity)} ·
-										费用 {formatMoney(event.fees)}
+										{event.trade_date}
+										{event.executed_at ? ` ${event.executed_at}` : ""} · 净现金 {formatMoney(event.net_cash)} · 数量{" "}
+										{formatQuantity(event.quantity)} · 费用 {formatMoney(event.fees)}
 									</p>
 									{/* 追溯链可见：控制事件指向原事件，原事件标注生效状态（票 773）。 */}
 									{event.corrects_event_id && (
@@ -825,9 +866,21 @@ export function ManualAccountWorkspace({
 	const activeExplanation = explanation?.accountId === accountId ? explanation?.value : undefined;
 	const activeCorrectionTarget = correctionTarget?.account_id === accountId ? correctionTarget : undefined;
 	const activeReversalDraft = reversalDraft?.target.account_id === accountId ? reversalDraft : undefined;
+	const clockMode = useQueryClockStore((state) => state.mode);
+	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 	const ledgerQuery = useQuery({
 		queryKey: tradingKeys.manualLedger(accountId ?? "unselected", effectiveAsOf),
 		queryFn: () => fetchManualAccountLedger(accountId ?? "", effectiveAsOf),
+		enabled: Boolean(accountId),
+	});
+	const positionInstrumentIds = useMemo(
+		() => (ledgerQuery.data?.snapshot.positions ?? []).map((p) => p.instrument_id),
+		[ledgerQuery.data?.snapshot.positions],
+	);
+	const liveQuotes = useLiveQuotes({
+		instrumentIds: positionInstrumentIds,
+		clockMode,
+		asOfDate: clockAsOfDate,
 		enabled: Boolean(accountId),
 	});
 	const reversalPreviewQuery = useQuery({
@@ -1050,7 +1103,12 @@ export function ManualAccountWorkspace({
 							events={events}
 							onImported={refresh}
 						/>
-						<PositionsTable snapshot={snapshot} />
+						<PositionsTable
+							snapshot={snapshot}
+							liveQuotes={liveQuotes.quoteByInstrumentId}
+							liveQuotesActive={liveQuotes.isActive}
+							liveQuotesFetching={liveQuotes.isLiveFetching}
+						/>
 					</div>
 					<LedgerPanel
 						events={events}

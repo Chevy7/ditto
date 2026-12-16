@@ -33,7 +33,11 @@ export function fetchInstrumentIdentity(value: string): Promise<InstrumentIdenti
 	});
 }
 
-export async function fetchInstrumentBars(value: string, range: InstrumentBarRange): Promise<InstrumentChart> {
+export async function fetchInstrumentBars(
+	value: string,
+	range: InstrumentBarRange,
+	signal?: AbortSignal,
+): Promise<InstrumentChart> {
 	const instrumentId = parseInstrumentId(value);
 	if (!range.startDate || !range.endDate || range.startDate > range.endDate) {
 		throw new Error("行情查询日期范围无效");
@@ -55,5 +59,6 @@ export async function fetchInstrumentBars(value: string, range: InstrumentBarRan
 			...(range.asOf ? { as_of: range.asOf } : {}),
 			...(range.asOfDate && range.phase ? { as_of_date: range.asOfDate, phase: range.phase } : {}),
 		},
+		...(signal ? { signal } : {}),
 	});
 }

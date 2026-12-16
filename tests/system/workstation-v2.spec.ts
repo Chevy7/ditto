@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { expectNoSeriousA11yBothThemes } from "./axe-helper";
+import { expectNoSeriousA11yBothThemes, expectNoSeriousA11yFourWay } from "./axe-helper";
 
 function requiredEnvironment(name: string): string {
 	const value = process.env[name]?.trim();
@@ -18,44 +18,72 @@ function captureBrowserErrors(page: Page): string[] {
 	return errors;
 }
 
-test.describe.serial("Workstation v2 (Batch 1A-2) shell, Graphite G, QueryClock, System v2, and local-129", () => {
-	test("renders 48px five-domain shell + 36px sub-nav without Rail/NoiseLayer across 1536, 1366, 1200, and 390 viewports", async ({
+test.describe.serial("Workstation V15 shell (52px/44px/28px), Mist/Carbon, QueryClock, and System v2", () => {
+	test("renders V15 52px five-domain rail + 44px topbar + 28px status bar with single scroll pane across desktop viewports", async ({
 		page,
 	}) => {
 		const browserErrors = captureBrowserErrors(page);
 		const viewports = [
-			{ width: 1536, height: 900 },
+			{ width: 1536, height: 920 },
 			{ width: 1366, height: 768 },
 			{ width: 1200, height: 800 },
-			{ width: 390, height: 844 },
 		];
 
 		for (const viewport of viewports) {
 			await page.setViewportSize(viewport);
 			await page.goto(`${webOrigin}/system`, { waitUntil: "networkidle" });
 
+			const rail = page.locator("[data-slot='rail']");
 			const header = page.getByRole("banner");
+			const statusBar = page.locator("[data-slot='status-bar']");
+			await expect(rail).toBeVisible();
 			await expect(header).toBeVisible();
-			await expect(page.locator("[data-slot='rail']")).toHaveCount(0);
+			await expect(statusBar).toBeVisible();
 			await expect(page.locator("[data-slot='noise-layer']")).toHaveCount(0);
 			await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();
 			await expect(page.getByRole("navigation", { name: "系统子导航" })).toBeVisible();
 
+			// Exact V15 desktop geometry: 52px rail, 44px topbar, 28px status bar
+			const railBox = await rail.boundingBox();
+			const headerBox = await header.boundingBox();
+			const statusBox = await statusBar.boundingBox();
+			expect(railBox).not.toBeNull();
+			expect(headerBox).not.toBeNull();
+			expect(statusBox).not.toBeNull();
+			expect(Math.round(railBox!.width)).toBe(52);
+			expect(Math.round(headerBox!.height)).toBe(44);
+			expect(Math.round(statusBox!.height)).toBe(28);
+
 			const mainBox = await page.getByRole("main").boundingBox();
 			expect(mainBox).not.toBeNull();
-			expect(mainBox!.width).toBeGreaterThanOrEqual(viewport.width - 2);
+			expect(Math.round(mainBox!.width)).toBeGreaterThanOrEqual(viewport.width - 54);
 
-			// Portfolio viewport must remain scrollable (no overflow-hidden clipping).
+			// Single scroll container: [data-scroll-pane="main"] scrolls, body has no overflow scrollbar
 			await page.goto(`${webOrigin}/portfolio`, { waitUntil: "networkidle" });
-			const mainOverflowY = await page
-				.getByRole("main")
-				.evaluate((el) => window.getComputedStyle(el).overflowY);
-			expect(["auto", "scroll"]).toContain(mainOverflowY);
+			const scrollInfo = await page.evaluate(() => {
+				const pane = document.querySelector("[data-scroll-pane='main']");
+				const paneStyle = pane ? window.getComputedStyle(pane) : null;
+				return {
+					paneOverflowY: paneStyle?.overflowY ?? null,
+					docHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+				};
+			});
+			expect(["auto", "scroll"]).toContain(scrollInfo.paneOverflowY);
+			expect(scrollInfo.docHorizontalOverflow).toBe(false);
 		}
 
-		// Today (/) omits 36px sub-nav; Research (/research) keeps persistent 36px sub-nav.
+		// 200% zoom check (683x384 viewport): zero horizontal overflow on / and /system/settings
+		await page.setViewportSize({ width: 683, height: 384 });
+		for (const route of ["/", "/system/settings"]) {
+			await page.goto(`${webOrigin}${route}`, { waitUntil: "networkidle" });
+			const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+			expect(overflow).toBe(false);
+		}
+
+		// Today (/) displays Today tab cleanly without domain sub-nav; Research (/research) keeps research sub-nav.
 		await page.setViewportSize({ width: 1366, height: 768 });
 		await page.goto(`${webOrigin}/`, { waitUntil: "networkidle" });
+		await expect(page.getByTestId("today-subtab")).toBeVisible();
 		await expect(page.locator("nav[aria-label$='子导航']")).toHaveCount(0);
 
 		await page.goto(`${webOrigin}/research`, { waitUntil: "networkidle" });
@@ -63,30 +91,54 @@ test.describe.serial("Workstation v2 (Batch 1A-2) shell, Graphite G, QueryClock,
 		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
 	});
 
-	test("Graphite G theme, CN/Intl toggle, 2px solid keyboard focus, executable Cmd+K, ?, and QueryClock time-travel", async ({
+	test("V15 Mist/Carbon theme + T toggle, CN/Intl toggle, 2px solid focus, Cmd+K lossless focus restore, ?, and QueryClock time-travel", async ({
 		page,
 	}) => {
 		const browserErrors = captureBrowserErrors(page);
 		await page.setViewportSize({ width: 1366, height: 768 });
 		await page.goto(`${webOrigin}/system/settings`, { waitUntil: "networkidle" });
 
-		// Verify real settings controls & TradingView Apache 2.0 attribution link.
+		// Verify real settings controls, live corner preview, alerts panel & TradingView attribution link.
+		await expect(page.getByTestId("settings-live-corner-preview")).toBeVisible();
+		await expect(page.getByTestId("settings-alerts-panel")).toBeVisible();
 		await expect(page.getByTestId("settings-upstream-sources")).toBeVisible();
 		const tvLink = page.getByTestId("settings-tradingview-link");
 		await expect(tvLink).toHaveAttribute("href", "https://www.tradingview.com/");
 		await expect(page.getByText("暂不可用")).toHaveCount(0);
 
-		// Toggle Graphite G light/dark and CN/Intl market region, and verify reload DOM sync.
-		await page.getByTestId("settings-theme-light").click();
-		await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+		// Default Mist -> toggle Carbon via button, verify reload persistence, then test T key toggle.
+		await page.getByTestId("settings-theme-carbon").click();
+		await expect(page.locator("html")).toHaveAttribute("data-theme", "carbon");
 		await page.getByTestId("settings-region-intl").click();
 		await expect(page.locator("html")).toHaveAttribute("data-market-region", "intl");
 
 		await page.reload({ waitUntil: "networkidle" });
-		await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+		await expect(page.locator("html")).toHaveAttribute("data-theme", "carbon");
 		await expect(page.locator("html")).toHaveAttribute("data-market-region", "intl");
 
-		await page.getByTestId("settings-theme-dark").click();
+		// Verify live corner preview reacts to density & alerts table persists toggles and sends test notification
+		const preview = page.getByTestId("settings-live-corner-preview");
+		await expect(preview).toContainText("国泰中证全指证券公司交易型开放式指数证券投资基金");
+		await page.getByTestId("settings-density-relaxed").click();
+		await expect(preview).toContainText("宽松 (50px)");
+		await page.getByTestId("settings-density-standard").click();
+
+		const ruleToggle = page.getByTestId("alert-rule-enabled-ops_wave_failure");
+		await expect(ruleToggle).toBeVisible();
+		const beforePressed = await ruleToggle.getAttribute("aria-pressed");
+		await ruleToggle.click();
+		await expect(ruleToggle).toHaveAttribute("aria-pressed", beforePressed === "true" ? "false" : "true");
+		// Restore original toggle state
+		await ruleToggle.click();
+		await expect(ruleToggle).toHaveAttribute("aria-pressed", beforePressed ?? "true");
+
+		await page.getByTestId("settings-send-test-alert").click();
+		await expect(page.getByTestId("settings-test-alert-receipt")).toBeVisible();
+
+		// Press T key (outside input) to instant-toggle Carbon -> Mist (avoid clicking inside 52px rail!)
+		await page.getByText("系统设置与工作台偏好").click();
+		await page.keyboard.press("t");
+		await expect(page.locator("html")).toHaveAttribute("data-theme", "mist");
 		await page.getByTestId("settings-region-cn").click();
 
 		// Verify 2px solid keyboard focus outline via Tab navigation.
@@ -103,7 +155,15 @@ test.describe.serial("Workstation v2 (Batch 1A-2) shell, Graphite G, QueryClock,
 		expect(focusOutline?.style).toBe("solid");
 		expect(focusOutline?.width).toBe("2px");
 
-		// Open executable Cmd+K command palette, filter action mode (>), run doctor, verify receipt toast.
+		// Cmd+K open & cancel restores focus losslessly to prior trigger
+		await cmdBtn.focus();
+		await cmdBtn.click();
+		await expect(page.getByTestId("command-palette-dialog")).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(page.getByTestId("command-palette-dialog")).toHaveCount(0);
+		await expect(cmdBtn).toBeFocused();
+
+		// Executable Cmd+K command palette: filter action mode (>), run doctor, verify receipt toast.
 		await cmdBtn.click();
 		await expect(page.getByTestId("command-palette-dialog")).toBeVisible();
 		await page.getByTestId("command-palette-input").fill(">doctor");
@@ -116,7 +176,7 @@ test.describe.serial("Workstation v2 (Batch 1A-2) shell, Graphite G, QueryClock,
 		await page.keyboard.press("Escape");
 		await expect(page.getByTestId("shortcut-cheatsheet-dialog")).toHaveCount(0);
 
-		// QueryClock pill -> historical time-travel bright-amber banner -> one-click return to live.
+		// QueryClock pill -> historical time-travel banner -> one-click return to live.
 		const clockPill = page.getByTestId("query-clock-pill");
 		await expect(clockPill).toBeVisible();
 		await clockPill.click();
@@ -130,11 +190,11 @@ test.describe.serial("Workstation v2 (Batch 1A-2) shell, Graphite G, QueryClock,
 		await page.getByTestId("query-clock-banner-return-live").click();
 		await expect(banner).toHaveCount(0);
 
-		await expectNoSeriousA11yBothThemes(page);
+		await expectNoSeriousA11yFourWay(page);
 		expect(browserErrors).toEqual([]);
 	});
 
-	test("System v2 scrolls cleanly and executes real doctor, backup-sqlite, and confirmed fallback actions", async ({
+	test("System v2 renders business hero, 08:00-23:00 clock axis, intraday health, cache prune, doctor, and backup", async ({
 		page,
 	}) => {
 		const browserErrors = captureBrowserErrors(page);
@@ -147,8 +207,10 @@ test.describe.serial("Workstation v2 (Batch 1A-2) shell, Graphite G, QueryClock,
 			.evaluate((el) => window.getComputedStyle(el).overflowY);
 		expect(["auto", "scroll"]).toContain(systemMainOverflow);
 
+		await expect(page.getByTestId("system-business-status-hero")).toBeVisible();
 		await expect(page.getByTestId("system-affected-banner")).toBeVisible();
 		await expect(page.getByTestId("system-waves-timeline")).toBeVisible();
+		await expect(page.getByTestId("system-proportional-clock-axis")).toBeVisible();
 		await expect(page.getByTestId("system-watermarks-table")).toBeVisible();
 		await expect(page.getByTestId("system-anomalies-table")).toBeVisible();
 		await page.getByTestId("system-drift-panel").scrollIntoViewIfNeeded();
@@ -159,6 +221,12 @@ test.describe.serial("Workstation v2 (Batch 1A-2) shell, Graphite G, QueryClock,
 
 		await page.getByTestId("system-action-backup").click();
 		await expect(page.getByTestId("system-action-receipt")).toContainText("SQLite 热备完成");
+
+		// Intraday telemetry & one-click cache prune
+		const intradayPanel = page.getByTestId("system-intraday-health-panel");
+		await expect(intradayPanel).toBeVisible();
+		await page.getByTestId("system-prune-intraday-cache").click();
+		await expect(page.getByTestId("system-action-receipt")).toContainText("日内缓存清理完成");
 
 		await expectNoSeriousA11yBothThemes(page);
 		expect(browserErrors).toEqual([]);

@@ -1,14 +1,30 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+	fetchIntradayBars,
+	fetchIntradayVolumeProfile,
+	type IntradayOverlayLiteral,
+	intradayQueryKeys,
+} from "@/api/intraday";
+import {
+	type BarPeriod,
 	ChartCockpit,
 	type CockpitBar,
 	type CockpitMarker,
 	type CockpitPriceZone,
 	type CockpitSubPane,
+	type CollisionPriceLabelSpec,
 } from "@/components/chart";
 import { Button } from "@/components/ui/button";
 import { useBarReplay } from "@/hooks/use-bar-replay";
+import {
+	anchorFillMinuteBarTime,
+	INTRADAY_LABEL_PRIORITY,
+	INTRADAY_PERIOD_OPTIONS,
+	isIntradayBarPeriod,
+	mapIntradayBarsToCockpit,
+	mapVolumeProfileToSpec,
+} from "@/lib/intraday-chart-mapping";
 import {
 	fetchReplayMoneyflow,
 	type TradeOverlayBundleResponse,
@@ -27,17 +43,32 @@ function fmtSignedPct(val: number): string {
 export interface TradeReplayDrawerProps {
 	readonly trade: TradeReplayMetricsResponse;
 	readonly overlayBundle: TradeOverlayBundleResponse | null;
+	/** Optional exact HH:MM:SS fill timestamp (Asia/Shanghai) for minute-bar drill-down anchoring. */
+	readonly executedAt?: string | null | undefined;
+	/** Optional initial timeframe (defaults to daily; set "5m" when drilling from Intraday TCA). */
+	readonly initialPeriod?: BarPeriod | undefined;
 	readonly onClose: () => void;
 }
 
-export function TradeReplayDrawer({ trade, overlayBundle, onClose }: TradeReplayDrawerProps) {
+export function TradeReplayDrawer({
+	trade,
+	overlayBundle,
+	executedAt = null,
+	initialPeriod = "daily",
+	onClose,
+}: TradeReplayDrawerProps) {
+	const [period, setPeriod] = useState<BarPeriod>(initialPeriod);
 	const [showSwing, setShowSwing] = useState(false);
 	const [showFvg, setShowFvg] = useState(false);
 	const [showRvol, setShowRvol] = useState(false);
 	const [showSmartMoney, setShowSmartMoney] = useState(false);
+	const [showVwap, setShowVwap] = useState(true);
+	const [showVpoc, setShowVpoc] = useState(true);
 
+	const intradaySelected = isIntradayBarPeriod(period);
 	const barDateStart = overlayBundle?.bars[0]?.trade_date ?? trade.entry_date;
 	const barDateEnd = overlayBundle?.bars.at(-1)?.trade_date ?? trade.exit_date ?? trade.entry_date;
+
 	const moneyflowQuery = useQuery({
 		queryKey: ["portfolio-review-replay-moneyflow", trade.instrument_id, barDateStart, barDateEnd],
 		queryFn: () =>
@@ -46,10 +77,64 @@ export function TradeReplayDrawer({ trade, overlayBundle, onClose }: TradeReplay
 				startDate: barDateStart,
 				endDate: barDateEnd,
 			}),
-		enabled: showSmartMoney && Boolean(trade.instrument_id),
+		enabled: !intradaySelected && showSmartMoney && Boolean(trade.instrument_id),
 	});
 
-	const rawBars = useMemo<readonly CockpitBar[]>(
+	const intradayOverlays = useMemo<readonly IntradayOverlayLiteral[]>(() => {
+		const list: IntradayOverlayLiteral[] = ["reference_lines"];
+		if (showVwap) list.push("vwap");
+		if (showFvg || showSwing) list.push("structure_events");
+		return list;
+	}, [showFvg, showSwing, showVwap]);
+
+	const intradayQuery = useQuery({
+		queryKey: intradayQueryKeys.intradayBars({
+			instrumentId: trade.instrument_id,
+			period: intradaySelected ? period : "5m",
+			adjustment: "none",
+			clockMode: "historical",
+			asOfDate: trade.entry_date,
+			overlays: intradayOverlays,
+		}),
+		queryFn: ({ signal }) =>
+			fetchIntradayBars(
+				{
+					instrument_id: trade.instrument_id,
+					period: intradaySelected ? period : "5m",
+					adjustment: "none",
+					clock_mode: "historical",
+					as_of_date: trade.entry_date,
+					lookback_days: 3,
+					overlays: [...intradayOverlays],
+					refresh: false,
+				},
+				signal,
+			),
+		enabled: intradaySelected && Boolean(trade.instrument_id),
+		retry: false,
+	});
+
+	const intradayFallbackActive =
+		intradaySelected && (intradayQuery.isError || Boolean(intradayQuery.data?.fallback_to_daily));
+	const usingIntraday = intradaySelected && !intradayFallbackActive && (intradayQuery.data?.bars?.length ?? 0) > 0;
+
+	const vpQuery = useQuery({
+		queryKey: intradayQueryKeys.volumeProfile(trade.instrument_id, trade.entry_date, trade.entry_date),
+		queryFn: ({ signal }) =>
+			fetchIntradayVolumeProfile(
+				{
+					instrument_id: trade.instrument_id,
+					trade_date: trade.entry_date,
+					num_bins: 32,
+					as_of_date: trade.entry_date,
+				},
+				signal,
+			),
+		enabled: usingIntraday && showVpoc && Boolean(trade.instrument_id),
+		retry: false,
+	});
+
+	const rawDailyBars = useMemo<readonly CockpitBar[]>(
 		() =>
 			(overlayBundle?.bars ?? []).map((b) => ({
 				time: isoToUnix(b.trade_date),
@@ -62,7 +147,45 @@ export function TradeReplayDrawer({ trade, overlayBundle, onClose }: TradeReplay
 		[overlayBundle?.bars],
 	);
 
+	const mappedIntraday = useMemo(
+		() =>
+			usingIntraday
+				? mapIntradayBarsToCockpit(intradayQuery.data, {
+						showReferenceLines: true,
+						showVwap,
+						showStructure: showFvg || showSwing,
+					})
+				: null,
+		[intradayQuery.data, showFvg, showSwing, showVwap, usingIntraday],
+	);
+
+	const intradayVolumeProfile = useMemo(
+		() => (usingIntraday && showVpoc ? mapVolumeProfileToSpec(vpQuery.data) : null),
+		[showVpoc, usingIntraday, vpQuery.data],
+	);
+
+	const anchoredFillBarTime = useMemo(
+		() => (mappedIntraday ? anchorFillMinuteBarTime(mappedIntraday.bars, trade.entry_date, executedAt) : null),
+		[executedAt, mappedIntraday, trade.entry_date],
+	);
+
+	const rawBars = mappedIntraday ? mappedIntraday.bars : rawDailyBars;
+
 	const rawMarkers = useMemo<readonly CockpitMarker[]>(() => {
+		if (mappedIntraday) {
+			const list: CockpitMarker[] = [...mappedIntraday.markers];
+			if (anchoredFillBarTime !== null) {
+				list.push({
+					id: `buy-minute-${trade.trade_id}`,
+					time: anchoredFillBarTime,
+					kind: "buy",
+					label: executedAt
+						? `成交 ${executedAt} @${trade.entry_price.toFixed(2)}`
+						: `入场 @${trade.entry_price.toFixed(2)}`,
+				});
+			}
+			return list;
+		}
 		const list: CockpitMarker[] = [];
 		const entryTime = isoToUnix(trade.entry_date);
 		if (trade.signal_id) {
@@ -100,12 +223,13 @@ export function TradeReplayDrawer({ trade, overlayBundle, onClose }: TradeReplay
 			}
 		}
 		return list;
-	}, [overlayBundle, showSwing, trade]);
+	}, [anchoredFillBarTime, executedAt, mappedIntraday, overlayBundle, showSwing, trade]);
 
 	const rawPriceZones = useMemo<readonly CockpitPriceZone[]>(() => {
+		if (mappedIntraday) return mappedIntraday.priceZones;
 		const zones: CockpitPriceZone[] = [];
 		const entryTime = isoToUnix(trade.entry_date);
-		const endTime = trade.exit_date ? isoToUnix(trade.exit_date) : (rawBars.at(-1)?.time ?? entryTime);
+		const endTime = trade.exit_date ? isoToUnix(trade.exit_date) : (rawDailyBars.at(-1)?.time ?? entryTime);
 		if (trade.mae_price > 0 && trade.mfe_price > trade.mae_price) {
 			zones.push({
 				id: `mae-mfe-${trade.trade_id}`,
@@ -120,7 +244,7 @@ export function TradeReplayDrawer({ trade, overlayBundle, onClose }: TradeReplay
 			});
 		}
 		if (showFvg && overlayBundle) {
-			const lastTime = rawBars.at(-1)?.time ?? endTime;
+			const lastTime = rawDailyBars.at(-1)?.time ?? endTime;
 			for (const fvg of overlayBundle.fvg_zones) {
 				zones.push({
 					id: `fvg-${fvg.start_date}-${fvg.kind}`,
@@ -135,9 +259,10 @@ export function TradeReplayDrawer({ trade, overlayBundle, onClose }: TradeReplay
 			}
 		}
 		return zones;
-	}, [overlayBundle, rawBars, showFvg, trade]);
+	}, [mappedIntraday, overlayBundle, rawDailyBars, showFvg, trade]);
 
 	const rawSubPanes = useMemo<readonly CockpitSubPane[]>(() => {
+		if (mappedIntraday) return [];
 		const panes: CockpitSubPane[] = [];
 		if (showRvol && overlayBundle && overlayBundle.relative_volume.length > 0) {
 			panes.push({
@@ -185,14 +310,47 @@ export function TradeReplayDrawer({ trade, overlayBundle, onClose }: TradeReplay
 			}
 		}
 		return panes;
-	}, [moneyflowQuery.data, overlayBundle, showRvol, showSmartMoney]);
+	}, [mappedIntraday, moneyflowQuery.data, overlayBundle, showRvol, showSmartMoney]);
+
+	const tradePriceLabels = useMemo<readonly CollisionPriceLabelSpec[]>(() => {
+		const labels: CollisionPriceLabelSpec[] = [...(mappedIntraday?.priceLabels ?? [])];
+		labels.push({
+			id: "trade-fill",
+			label: "成交",
+			price: trade.entry_price,
+			valueText: trade.entry_price.toFixed(2),
+			color: "var(--action-primary-bg)",
+			priority: INTRADAY_LABEL_PRIORITY.cost,
+			solid: true,
+		});
+		if (trade.planned_stop != null) {
+			labels.push({
+				id: "trade-stop",
+				label: "止损",
+				price: trade.planned_stop,
+				valueText: trade.planned_stop.toFixed(2),
+				color: "var(--status-danger-fg)",
+				priority: INTRADAY_LABEL_PRIORITY.stop,
+			});
+		}
+		return labels;
+	}, [mappedIntraday?.priceLabels, trade.entry_price, trade.planned_stop]);
 
 	const replay = useBarReplay({
 		bars: rawBars,
+		overlays: mappedIntraday?.overlays ?? [],
 		markers: rawMarkers,
 		priceZones: rawPriceZones,
 		subPanes: rawSubPanes,
+		referenceLines: mappedIntraday?.referenceLines ?? [],
+		volumeProfile: intradayVolumeProfile,
 	});
+	const { stopReplay } = replay;
+	useEffect(() => {
+		if (period || trade.trade_id) {
+			stopReplay();
+		}
+	}, [period, stopReplay, trade.trade_id]);
 
 	const entryUnix = isoToUnix(trade.entry_date);
 	const exitUnix = trade.exit_date ? isoToUnix(trade.exit_date) : null;
@@ -226,6 +384,14 @@ export function TradeReplayDrawer({ trade, overlayBundle, onClose }: TradeReplay
 				<div>
 					<h3 className="text-sm font-semibold text-(--color-foreground)">
 						K 线交易回放 · {trade.ts_code} {trade.name}
+						{executedAt ? (
+							<span
+								data-testid="review-replay-executed-at"
+								className="ml-2 rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs text-(--brand-accent-stamp-fg)"
+							>
+								成交时刻 {executedAt}
+							</span>
+						) : null}
 					</h3>
 					<p
 						data-testid="review-replay-header-metrics"
@@ -250,26 +416,62 @@ export function TradeReplayDrawer({ trade, overlayBundle, onClose }: TradeReplay
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-2 text-xs">
-					<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
-						<input type="checkbox" checked={showSwing} onChange={(e) => setShowSwing(e.currentTarget.checked)} />
-						Swing H/L
-					</label>
-					<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
-						<input type="checkbox" checked={showFvg} onChange={(e) => setShowFvg(e.currentTarget.checked)} />
-						ICT FVG
-					</label>
-					<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
-						<input type="checkbox" checked={showRvol} onChange={(e) => setShowRvol(e.currentTarget.checked)} />
-						相对量 RVOL
-					</label>
-					<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
-						<input
-							type="checkbox"
-							checked={showSmartMoney}
-							onChange={(e) => setShowSmartMoney(e.currentTarget.checked)}
-						/>
-						主力资金流
-					</label>
+					<fieldset
+						aria-label="复盘回放周期"
+						className="inline-flex overflow-hidden rounded-(--radius-3) border border-(--border-strong) p-0"
+					>
+						{INTRADAY_PERIOD_OPTIONS.map((opt) => (
+							<button
+								key={opt.value}
+								type="button"
+								aria-pressed={period === opt.value}
+								data-testid={`review-replay-period-${opt.value}`}
+								onClick={() => setPeriod(opt.value)}
+								className={`min-h-6 min-w-6 px-2 py-1 text-xs transition-colors ${
+									period === opt.value
+										? "bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
+										: "bg-(--surface-panel-base) text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg)"
+								}`}
+							>
+								{opt.label}
+							</button>
+						))}
+					</fieldset>
+					{intradaySelected ? (
+						<>
+							<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
+								<input type="checkbox" checked={showVwap} onChange={(e) => setShowVwap(e.currentTarget.checked)} />
+								VWAP
+							</label>
+							<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
+								<input type="checkbox" checked={showVpoc} onChange={(e) => setShowVpoc(e.currentTarget.checked)} />
+								VPOC
+							</label>
+						</>
+					) : (
+						<>
+							<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
+								<input type="checkbox" checked={showSwing} onChange={(e) => setShowSwing(e.currentTarget.checked)} />
+								Swing H/L
+							</label>
+							<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
+								<input type="checkbox" checked={showFvg} onChange={(e) => setShowFvg(e.currentTarget.checked)} />
+								ICT FVG
+							</label>
+							<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
+								<input type="checkbox" checked={showRvol} onChange={(e) => setShowRvol(e.currentTarget.checked)} />
+								相对量 RVOL
+							</label>
+							<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
+								<input
+									type="checkbox"
+									checked={showSmartMoney}
+									onChange={(e) => setShowSmartMoney(e.currentTarget.checked)}
+								/>
+								主力资金流
+							</label>
+						</>
+					)}
 					<Button
 						size="sm"
 						variant={replay.replayActive ? "default" : "secondary"}
@@ -294,10 +496,21 @@ export function TradeReplayDrawer({ trade, overlayBundle, onClose }: TradeReplay
 				</div>
 			</div>
 
+			{intradayFallbackActive && (
+				<div
+					role="status"
+					data-testid="review-replay-intraday-fallback"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--feedback-banner-warning-border) bg-(--status-warn-bg) px-3 py-1.5 text-xs text-(--status-warn-fg)"
+				>
+					<span>分钟源暂不可用，已自动回退日线回放（保留所选周期 {period}）</span>
+					<Button type="button" size="xs" variant="outline" onClick={() => void intradayQuery.refetch()}>
+						恢复分钟源
+					</Button>
+				</div>
+			)}
+
 			{replay.visibleBars.length === 0 ? (
-				<p className="py-6 text-center text-xs text-(--color-foreground-secondary)">
-					该交易区间内暂无本地日 K 线快照。
-				</p>
+				<p className="py-6 text-center text-xs text-(--color-foreground-secondary)">该交易区间内暂无本地 K 线快照。</p>
 			) : (
 				<ChartCockpit
 					chartId={`review-replay-${trade.trade_id}`}
@@ -312,14 +525,23 @@ export function TradeReplayDrawer({ trade, overlayBundle, onClose }: TradeReplay
 							bars: replay.visibleBars,
 						},
 					]}
+					overlays={replay.visibleOverlays}
 					markers={replay.visibleMarkers}
 					priceZones={replay.visiblePriceZones}
 					subPanes={replay.visibleSubPanes}
+					referenceLines={replay.visibleReferenceLines}
+					volumeProfile={replay.visibleVolumeProfile}
+					priceLabels={tradePriceLabels}
+					timeVisible={usingIntraday}
+					initialFocusTime={usingIntraday ? anchoredFillBarTime : null}
 					showVolumePane
 					height={340}
 					identity={{
-						dataSourceName: `ReviewReplay ${trade.trade_id}`,
+						dataSourceName: usingIntraday
+							? `ReviewReplay ${trade.trade_id} (${period})`
+							: `ReviewReplay ${trade.trade_id}`,
 						asOfIso: trade.exit_date ?? trade.entry_date,
+						period: usingIntraday ? period : "daily",
 					}}
 				/>
 			)}

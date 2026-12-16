@@ -14,6 +14,9 @@ type ReviewCockpitResponse = components["schemas"]["ReviewCockpitResponse"];
 type ReviewTradesResponse = components["schemas"]["ReviewTradesResponse"];
 type ReviewTagStatsResponse = components["schemas"]["ReviewTagStatsResponse"];
 type ReviewCalendarResponse = components["schemas"]["ReviewCalendarResponse"];
+type IntradayTcaResponse = components["schemas"]["IntradayTcaResponse"];
+type PreOpenCheckRequest = components["schemas"]["PreOpenCheckRequest"];
+type PreOpenCheckResponse = components["schemas"]["PreOpenCheckResponse"];
 type PortfolioRiskOverviewResponse = components["schemas"]["PortfolioRiskOverviewResponse"];
 
 const manualAccountLedger: ManualAccountLedger = {
@@ -744,6 +747,250 @@ export const portfolioHandlers: RequestHandler[] = [
 					},
 				],
 			} satisfies PortfolioRiskOverviewResponse,
+		});
+	}),
+
+	http.get("/api/v1/portfolio/review/intraday-tca", ({ request }) => {
+		const url = new URL(request.url);
+		const accountId = url.searchParams.get("account_id") ?? "manual-a";
+		const startDate = url.searchParams.get("start_date") ?? "2026-10-01";
+		const endDate = url.searchParams.get("end_date") ?? "2026-10-16";
+		const asOfDate = url.searchParams.get("as_of_date");
+		return HttpResponse.json({
+			data: {
+				account_id: accountId,
+				start_date: startDate,
+				end_date: endDate,
+				as_of_date: asOfDate,
+				freshness_semantics: "intraday_cached_non_pit",
+				generated_at: "2026-10-16T15:10:00+08:00",
+				degraded_trade_count: 0,
+				total_trades: 14,
+				with_executed_at_count: 11,
+				missing_executed_at_count: 3,
+				executed_at_coverage_ratio: 11 / 14,
+				vwap_sample_count: 14,
+				insufficient_sample_warning: true,
+				insufficient_sample_message: "样本不足（N=14 < 20），统计置信度受限，仅供个案复核",
+				equal_weighted_vs_vwap_bps: 14.2,
+				equal_weighted_net_excess_bps: 8.6,
+				equal_weighted_vs_vwap_ci95: {
+					point_estimate: 14.2,
+					lower: -3.5,
+					upper: 31.8,
+					sample_size: 14,
+					bootstrap_iters: 1000,
+					seed: 42,
+				},
+				value_weighted_vs_vwap_bps: 18.5,
+				value_weighted_net_excess_bps: 12.9,
+				value_weighted_vs_vwap_ci95: {
+					point_estimate: 18.5,
+					lower: 1.2,
+					upper: 36.4,
+					sample_size: 14,
+					bootstrap_iters: 1000,
+					seed: 42,
+				},
+				median_timing_vs_vwap_bps: 12.0,
+				avg_overnight_gap_bps: -22.4,
+				avg_timing_vs_open_bps: 9.8,
+				avg_t0_lockin_mae_pct: -0.0115,
+				avg_t0_lockin_mae_r: -0.24,
+				avg_t0_lockin_mfe_pct: 0.0192,
+				avg_t0_lockin_mfe_r: 0.41,
+				t0_lockin_sample_count: 11,
+				total_price_diff_cny: 1_240.0,
+				total_fees_cny: 310.0,
+				total_net_excess_cny: 930.0,
+				orthogonality_note:
+					"日内 TCA（相对当日真实逐笔 VWAP）与四腿执行 Alpha 瀑布（相对信号基准开盘价）属于两个正交观测视角，不可直接相加。",
+				time_buckets: [
+					{
+						bucket_key: "open_30m",
+						label: "开盘 09:30–10:00",
+						trade_count: 4,
+						equal_weighted_vs_vwap_bps: -8.5,
+						value_weighted_vs_vwap_bps: -5.2,
+						vs_vwap_ci95: {
+							point_estimate: -8.5,
+							lower: -26.0,
+							upper: 9.4,
+							sample_size: 4,
+							bootstrap_iters: 1000,
+							seed: 42,
+						},
+						win_rate: 0.5,
+						expectancy_r: 0.15,
+						avg_t0_lockin_mae_r: -0.35,
+						insufficient_sample_warning: true,
+					},
+					{
+						bucket_key: "morning_mid",
+						label: "早盘 10:00–11:30",
+						trade_count: 3,
+						equal_weighted_vs_vwap_bps: 22.4,
+						value_weighted_vs_vwap_bps: 25.1,
+						vs_vwap_ci95: {
+							point_estimate: 22.4,
+							lower: 4.1,
+							upper: 40.5,
+							sample_size: 3,
+							bootstrap_iters: 1000,
+							seed: 42,
+						},
+						win_rate: 0.67,
+						expectancy_r: 0.48,
+						avg_t0_lockin_mae_r: -0.18,
+						insufficient_sample_warning: true,
+					},
+					{
+						bucket_key: "afternoon_open",
+						label: "午后 13:00–14:00",
+						trade_count: 2,
+						equal_weighted_vs_vwap_bps: 16.0,
+						value_weighted_vs_vwap_bps: 18.2,
+						vs_vwap_ci95: null,
+						win_rate: 0.5,
+						expectancy_r: 0.22,
+						avg_t0_lockin_mae_r: -0.2,
+						insufficient_sample_warning: true,
+					},
+					{
+						bucket_key: "tail_30m",
+						label: "尾盘 14:00–14:57",
+						trade_count: 2,
+						equal_weighted_vs_vwap_bps: 31.2,
+						value_weighted_vs_vwap_bps: 34.0,
+						vs_vwap_ci95: null,
+						win_rate: 1.0,
+						expectancy_r: 0.62,
+						avg_t0_lockin_mae_r: -0.08,
+						insufficient_sample_warning: true,
+					},
+					{
+						bucket_key: "closing_auction",
+						label: "收盘竞价 14:57–15:00",
+						trade_count: 0,
+						equal_weighted_vs_vwap_bps: null,
+						value_weighted_vs_vwap_bps: null,
+						vs_vwap_ci95: null,
+						win_rate: null,
+						expectancy_r: null,
+						avg_t0_lockin_mae_r: null,
+						insufficient_sample_warning: true,
+					},
+				],
+				trades: [
+					{
+						trade_id: "trade-600519-1",
+						instrument_id: 1,
+						ts_code: "600519.SH",
+						name: "贵州茅台",
+						side: "buy",
+						trade_date: "2026-10-14",
+						executed_at: "10:15:20",
+						has_exact_timestamp: true,
+						session_bucket: "morning_mid",
+						quantity: 100,
+						fill_price: 1510.0,
+						notional_cny: 151_000.0,
+						prev_close: 1502.0,
+						open_price: 1508.0,
+						day_vwap: 1514.5,
+						vwap_caliber: "tick_exact",
+						overnight_gap_bps: -39.9,
+						timing_vs_open_bps: -13.3,
+						timing_vs_vwap_bps: 29.7,
+						price_diff_cny: 450.0,
+						price_diff_bps: 29.7,
+						fees_cny: 45.3,
+						fees_bps: 3.0,
+						net_excess_cny: 404.7,
+						net_excess_bps: 26.7,
+						t0_lockin_mae_pct: -0.0082,
+						t0_lockin_mae_r: -0.18,
+						t0_lockin_mfe_pct: 0.0215,
+						t0_lockin_mfe_r: 0.45,
+						fill_day_range_pct: 0.34,
+						fill_va_position: "inside_va",
+					},
+				],
+			} satisfies IntradayTcaResponse,
+		});
+	}),
+
+	http.post("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
+		const body = (await request.json()) as PreOpenCheckRequest;
+		const items = body.items.map((item, idx) => {
+			const verdict: components["schemas"]["PrecheckVerdictLiteral"] =
+				idx === 0
+					? "executable"
+					: idx === 1
+						? "chase_warning"
+						: idx === 2
+							? "tight_liquidity"
+							: "halted_or_limit_blocked";
+			return {
+				instrument_id: item.instrument_id,
+				ts_code: item.instrument_id === 1 ? "600519.SH" : `000${String(item.instrument_id).padStart(3, "0")}.SZ`,
+				name: item.instrument_id === 1 ? "贵州茅台" : `信号标的 ${item.instrument_id}`,
+				side: item.side,
+				verdict,
+				reasons:
+					verdict === "executable"
+						? ["竞价温和平稳，5 档流动性充足"]
+						: verdict === "chase_warning"
+							? ["Gap_ATR = 1.72 > 1.50，存在开盘追高风险"]
+							: verdict === "tight_liquidity"
+								? ["计划金额占同侧 5 档深度 31.5% > 25%，建议限价拆单"]
+								: ["触发临时停牌 / 一字板拦截"],
+				pre_close: 95.0,
+				open_price: verdict === "chase_warning" ? 99.6 : 95.4,
+				last_price: verdict === "chase_warning" ? 99.6 : 95.4,
+				gap_pct: verdict === "chase_warning" ? 4.84 : 0.42,
+				atr_20: 2.68,
+				gap_atr: verdict === "chase_warning" ? 1.72 : 0.15,
+				auction_vol_ratio: verdict === "chase_warning" ? 2.85 : 1.12,
+				adv_20_shares: 1_200_000,
+				auction_trend_0920_0925: verdict === "chase_warning" ? ("rising" as const) : ("flat" as const),
+				auction_price_change_0920_0925_pct: verdict === "chase_warning" ? 1.45 : 0.08,
+				auction_unmatched_bias: verdict === "chase_warning" ? ("buy_imbalance" as const) : ("balanced" as const),
+				spread_bps: verdict === "tight_liquidity" ? 36.2 : 8.4,
+				obi_5: 0.24,
+				bid_depth_5_cny: 1_250_000,
+				ask_depth_5_cny: verdict === "tight_liquidity" ? 120_000 : 1_180_000,
+				same_side_depth_5_cny: verdict === "tight_liquidity" ? 120_000 : 1_180_000,
+				planned_order_cny: item.planned_order_cny ?? null,
+				order_to_depth_ratio:
+					verdict === "tight_liquidity"
+						? 0.315
+						: item.planned_order_cny
+							? Number((item.planned_order_cny / 1_180_000).toFixed(4))
+							: 0.03,
+				is_suspended: verdict === "halted_or_limit_blocked",
+				is_st: false,
+				is_one_word_limit: false,
+				is_limit_up_blocked: false,
+				is_limit_down_blocked: false,
+			};
+		});
+		return HttpResponse.json({
+			data: {
+				as_of_date: body.as_of_date,
+				account_id: body.account_id ?? null,
+				freshness_semantics: "intraday_live_ephemeral",
+				market_session: body.clock_mode === "historical" ? "HISTORICAL" : "PRE_OPEN",
+				short_circuited: body.clock_mode === "historical",
+				short_circuit_reason: body.clock_mode === "historical" ? "historical_clock_mode" : null,
+				fetched_at: `${body.as_of_date}T09:24:15+08:00`,
+				degraded_reason: null,
+				executable_count: items.filter((i) => i.verdict === "executable").length,
+				chase_warning_count: items.filter((i) => i.verdict === "chase_warning").length,
+				tight_liquidity_count: items.filter((i) => i.verdict === "tight_liquidity").length,
+				blocked_count: items.filter((i) => i.verdict === "halted_or_limit_blocked").length,
+				items,
+			} satisfies PreOpenCheckResponse,
 		});
 	}),
 ];

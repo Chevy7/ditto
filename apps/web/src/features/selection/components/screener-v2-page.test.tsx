@@ -157,6 +157,7 @@ describe("ScreenerV2Page", () => {
 					is_tradable: true,
 					close: 4.12,
 					sparkline_10d: [4.0, 4.05, 4.12],
+					stay_days: 1,
 				},
 			],
 		});
@@ -357,6 +358,7 @@ describe("ScreenerV2Page", () => {
 					threshold: 1.0,
 					metric_label: "mom_20d",
 					is_tradable: true,
+					stay_days: 1,
 				},
 				{
 					instrument_id: 300750,
@@ -370,6 +372,7 @@ describe("ScreenerV2Page", () => {
 					threshold: null,
 					metric_label: "mom_20d",
 					is_tradable: false,
+					stay_days: 1,
 				},
 			],
 		});

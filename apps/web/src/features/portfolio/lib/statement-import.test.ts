@@ -425,4 +425,38 @@ describe("toStatementTemplateCsv", () => {
 			flow_position: null,
 		});
 	});
+
+	it("accepts optional executed_at (and Chinese alias 成交时间) and rejects invalid HH:MM:SS values", () => {
+		const headerWithTime = `${HEADER},成交时间`;
+		const validRow = `${csvRow({
+			event_type: "buy",
+			trade_date: "2026-06-10",
+			instrument_id: "42",
+			quantity: "100",
+			price: "10.00",
+			gross_amount: "1000.00",
+		})},09:35:12`;
+		const invalidRow = `${csvRow({
+			event_type: "buy",
+			trade_date: "2026-06-10",
+			instrument_id: "42",
+			quantity: "100",
+			price: "10.00",
+			gross_amount: "1000.00",
+		})},25:99:00`;
+
+		const parsed = parseStatementCsv(`${headerWithTime}\n${validRow}\n${invalidRow}`);
+		expect(parsed.rows).toHaveLength(2);
+		const first = parsed.rows[0];
+		const second = parsed.rows[1];
+		expect(first?.kind).toBe("valid");
+		if (first?.kind === "valid") {
+			expect(first.executedAt).toBe("09:35:12");
+			expect(importRowToEventBody(first, "import:abc:0").executed_at).toBe("09:35:12");
+		}
+		expect(second?.kind).toBe("error");
+		if (second?.kind === "error") {
+			expect(second.message).toContain("成交时间");
+		}
+	});
 });

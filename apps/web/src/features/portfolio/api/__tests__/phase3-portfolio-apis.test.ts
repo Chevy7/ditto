@@ -4,12 +4,20 @@ import { server } from "@/mocks/server";
 import {
 	fetchReviewCalendar,
 	fetchReviewCockpit,
+	fetchReviewIntradayTca,
 	fetchReviewTagStats,
 	fetchReviewTrades,
 	reviewCockpitKeys,
 } from "../review-cockpit";
 import { fetchPortfolioRiskOverview, riskV2Keys } from "../risk-v2";
-import { fetchSignalVetoes, fetchTodaySignals, recordSignalVeto, signalsV2Keys, sizePreTrade1R } from "../signals-v2";
+import {
+	fetchSignalVetoes,
+	fetchTodaySignals,
+	recordSignalVeto,
+	runSignalsPreOpenCheck,
+	signalsV2Keys,
+	sizePreTrade1R,
+} from "../signals-v2";
 
 afterEach(() => {
 	server.resetHandlers();
@@ -266,5 +274,42 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 			"2026-10-15",
 			"manual-b",
 		]);
+	});
+
+	it("covers intraday TCA and pre-open check adapters and query keys", async () => {
+		const tca = await fetchReviewIntradayTca({
+			accountId: "manual-a",
+			startDate: "2026-10-01",
+			endDate: "2026-10-16",
+			asOfDate: "2026-10-16",
+			bootstrapIters: 500,
+			seed: 7,
+		});
+		expect(tca.account_id).toBe("manual-a");
+		expect(tca.time_buckets).toHaveLength(5);
+		expect(tca.orthogonality_note.length).toBeGreaterThan(0);
+
+		const tcaMinimal = await fetchReviewIntradayTca({
+			accountId: "manual-a",
+			startDate: "2026-10-01",
+			endDate: "2026-10-16",
+		});
+		expect(tcaMinimal.total_trades).toBeGreaterThan(0);
+		expect(
+			reviewCockpitKeys.intradayTca({
+				accountId: "manual-a",
+				startDate: "2026-10-01",
+				endDate: "2026-10-16",
+			}),
+		).toHaveLength(3);
+
+		const check = await runSignalsPreOpenCheck({
+			as_of_date: "2026-10-16",
+			clock_mode: "live",
+			account_id: "manual-a",
+			items: [{ instrument_id: 1, side: "buy", planned_order_cny: 40_000 }],
+		});
+		expect(check.items).toHaveLength(1);
+		expect(check.items?.[0]?.verdict).toBeDefined();
 	});
 });

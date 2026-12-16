@@ -32,6 +32,15 @@ export const IMPORT_COLUMNS = [
 ] as const;
 
 const IMPORT_COLUMN_SET = new Set<string>(IMPORT_COLUMNS);
+const EXECUTED_AT_COLUMN_ALIASES = new Set<string>([
+	"executed_at",
+	"成交时间",
+	"成交时刻",
+	"trade_time",
+	"execution_time",
+	"fill_time",
+]);
+const TIME_HMS_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/u;
 
 /** 附件引用在单元格内用分号分隔，避免与 CSV 逗号歧义。 */
 const ATTACHMENT_REF_SEPARATOR = ";";
@@ -118,6 +127,7 @@ export interface ImportRowValid {
 	readonly externalReference: string | null;
 	readonly note: string;
 	readonly attachmentRefs: readonly string[];
+	readonly executedAt?: string | null;
 }
 
 export type ImportRow = ImportRowError | ImportRowValid;
@@ -291,14 +301,25 @@ export function parseStatementCsv(rawText: string): StatementParseResult {
 	const headerCells = header.map((cell) => cell.trim());
 	const headerSet = new Set(headerCells);
 	const missing = IMPORT_COLUMNS.filter((column) => !headerSet.has(column));
-	const extra = [...new Set(headerCells)].filter((cell) => cell !== "" && !IMPORT_COLUMN_SET.has(cell));
-	if (missing.length > 0 || extra.length > 0 || headerCells.length !== IMPORT_COLUMNS.length) {
+	const executedAtHeaders = headerCells.filter((cell) => EXECUTED_AT_COLUMN_ALIASES.has(cell));
+	const extra = [...new Set(headerCells)].filter(
+		(cell) => cell !== "" && !IMPORT_COLUMN_SET.has(cell) && !EXECUTED_AT_COLUMN_ALIASES.has(cell),
+	);
+	const expectedColumnCount = IMPORT_COLUMNS.length + (executedAtHeaders.length === 1 ? 1 : 0);
+	if (
+		missing.length > 0 ||
+		extra.length > 0 ||
+		executedAtHeaders.length > 1 ||
+		headerCells.length !== expectedColumnCount
+	) {
 		const detail =
 			missing.length > 0
 				? `缺少列：${missing.join("、")}`
 				: extra.length > 0
 					? `未知列：${extra.join("、")}`
-					: `列数 ${headerCells.length}，应为 ${IMPORT_COLUMNS.length}`;
+					: executedAtHeaders.length > 1
+						? `重复成交时间列：${executedAtHeaders.join("、")}`
+						: `列数 ${headerCells.length}，应为 ${expectedColumnCount}`;
 		return {
 			rows: [
 				{
@@ -312,6 +333,7 @@ export function parseStatementCsv(rawText: string): StatementParseResult {
 		};
 	}
 	const columnIndex = new Map<string, number>(headerCells.map((column, position) => [column, position] as const));
+	const executedAtColName = executedAtHeaders[0] ?? null;
 	const cellOf = (cells: readonly string[], column: (typeof IMPORT_COLUMNS)[number]): string =>
 		(cells[columnIndex.get(column) ?? -1] ?? "").trim();
 
@@ -321,12 +343,12 @@ export function parseStatementCsv(rawText: string): StatementParseResult {
 		if (record === undefined) break;
 		const rowIndex = dataRowIndex;
 		const lineNumber = record.lineNumber;
-		if (record.cells.length !== IMPORT_COLUMNS.length) {
+		if (record.cells.length !== expectedColumnCount) {
 			rows.push({
 				kind: "error",
 				rowIndex,
 				lineNumber,
-				message: `列数 ${record.cells.length}，应为 ${IMPORT_COLUMNS.length}（与表头一致）`,
+				message: `列数 ${record.cells.length}，应为 ${expectedColumnCount}（与表头一致）`,
 			});
 			continue;
 		}
@@ -375,6 +397,17 @@ export function parseStatementCsv(rawText: string): StatementParseResult {
 			.split(ATTACHMENT_REF_SEPARATOR)
 			.map((value) => value.trim())
 			.filter(Boolean);
+		const executedAtRaw = executedAtColName
+			? (record.cells[columnIndex.get(executedAtColName) ?? -1] ?? "").trim()
+			: "";
+		let executedAt: string | null = null;
+		if (executedAtRaw !== "") {
+			if (!TIME_HMS_PATTERN.test(executedAtRaw)) {
+				errors.push(`成交时间「${executedAtRaw}」无效（需 HH:MM:SS）`);
+			} else {
+				executedAt = executedAtRaw;
+			}
+		}
 
 		if (errors.length > 0) {
 			rows.push({ kind: "error", rowIndex, lineNumber, message: errors.join("；") });
@@ -404,6 +437,7 @@ export function parseStatementCsv(rawText: string): StatementParseResult {
 			externalReference: externalReference === "" ? null : externalReference,
 			note,
 			attachmentRefs,
+			...(executedAt !== null ? { executedAt } : {}),
 		};
 		validateBusinessRules(row, errors);
 		if (errors.length > 0) {
@@ -520,6 +554,7 @@ export function importRowToEventBody(row: ImportRowValid, idempotencyKey: string
 		tax: row.tax,
 		trade_date: row.tradeDate,
 		flow_position: row.flowPosition,
+		...(row.executedAt ? { executed_at: row.executedAt } : {}),
 	};
 }
 

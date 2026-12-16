@@ -79,12 +79,17 @@ const paneStubs = [
 	},
 ];
 
+const seriesAttachPrimitive = vi.fn<(primitive: object) => void>();
+const seriesDetachPrimitive = vi.fn<(primitive: object) => void>();
+
 const chartStub = {
 	addSeries: vi.fn((_definition: unknown, _options: unknown, _paneIndex?: number) => {
 		return {
 			setData: vi.fn((data: unknown[]) => {
 				seriesDataCalls.push(data);
 			}),
+			attachPrimitive: seriesAttachPrimitive,
+			detachPrimitive: seriesDetachPrimitive,
 			remove: vi.fn(),
 		};
 	}),
@@ -1299,5 +1304,75 @@ describe("ChartCockpit 导出", () => {
 			expect.objectContaining({ time: 200, shape: "circle", position: "aboveBar", text: "SH" }),
 			expect.objectContaining({ time: 300, shape: "circle", position: "belowBar", text: "SL" }),
 		]);
+	});
+
+	it("displays Asia/Shanghai MM-DD HH:mm Data Window and cleanly detaches/re-attaches 4 ISeriesPrimitives across removeSeries", () => {
+		seriesAttachPrimitive.mockClear();
+		seriesDetachPrimitive.mockClear();
+		const t1015 = Math.floor(Date.parse("2026-10-16T10:15:00+08:00") / 1000);
+		const t1030 = Math.floor(Date.parse("2026-10-16T10:30:00+08:00") / 1000);
+		const minuteBars = [
+			{ time: t1015, open: 95.0, high: 95.8, low: 94.9, close: 95.6, volume: 120_000, isComplete: true },
+			{ time: t1030, open: 95.6, high: 96.4, low: 95.4, close: 96.2, volume: 95_000, isComplete: false },
+		];
+		const props = {
+			chartId: "intraday-prim",
+			rangeId: "intraday-prim",
+			ariaLabel: "分钟图原语测试",
+			timeVisible: true,
+			series: [{ id: "ohlc", kind: "candle" as const, color: "var(--chart-series-up)", bars: minuteBars }],
+			referenceLines: [{ id: "pdh", label: "PDH", price: 96.8, color: "var(--brand-accent)" }],
+			volumeProfile: {
+				vpocPrice: 95.5,
+				vahPrice: 96.1,
+				valPrice: 95.0,
+				bins: [{ priceLow: 95.0, priceHigh: 96.0, totalVolume: 215_000 }],
+			},
+			priceLabels: [
+				{
+					id: "stop",
+					label: "止损",
+					price: 93.0,
+					valueText: "93.00",
+					color: "var(--status-danger-fg)",
+					priority: 0 as const,
+				},
+			],
+			offsetBracket: {
+				planPrice: 94.8,
+				measurePrice: 96.2,
+				label: "偏离 +1.40",
+				color: "var(--status-warn-fg)",
+				planColor: "var(--brand-accent)",
+			},
+			identity: { dataSourceName: "eltdx", period: "15m" },
+		};
+
+		const { rerender, unmount } = render(<ChartCockpit {...props} />);
+		expect(screen.getByTestId("chart-data-window-intraday-prim").textContent).toContain("10-16 10:30");
+		expect(seriesAttachPrimitive).toHaveBeenCalledTimes(4);
+
+		// Re-render with updated bars triggers removeSeries -> must detach old 4 primitives before re-attaching 4 new ones
+		rerender(
+			<ChartCockpit
+				{...props}
+				series={[
+					{
+						id: "ohlc",
+						kind: "candle",
+						color: "var(--chart-series-up)",
+						bars: [
+							...minuteBars,
+							{ time: t1030 + 900, open: 96.2, high: 96.9, low: 96.1, close: 96.7, volume: 110_000, isComplete: false },
+						],
+					},
+				]}
+			/>,
+		);
+		expect(seriesDetachPrimitive).toHaveBeenCalledTimes(4);
+		expect(seriesAttachPrimitive).toHaveBeenCalledTimes(8);
+
+		unmount();
+		expect(seriesDetachPrimitive).toHaveBeenCalledTimes(8);
 	});
 });

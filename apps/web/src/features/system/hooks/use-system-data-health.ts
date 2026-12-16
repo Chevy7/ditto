@@ -2,19 +2,27 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useQueryClockStore } from "@/features/shell";
 import {
+	type AlertPreferencesUpdateRequest,
 	backupSystemSqlite,
 	type FallbackSourceActionRequest,
+	fetchAlertPreferences,
 	fetchSystemDataHealth,
+	type IntradayCachePruneRequest,
+	pruneIntradayCache,
 	type RefetchActionRequest,
 	runSystemDoctor,
+	sendTestAlert,
+	type TestAlertRequest,
 	type TriggerWaveActionRequest,
 	toggleFallbackSource,
 	triggerSystemRefetch,
 	triggerSystemWave,
+	updateAlertPreferences,
 } from "../api/system-v2";
 
 export const systemDataHealthKeys = {
 	all: ["system", "data-health"] as const,
+	alertPreferences: ["system", "alerts", "preferences"] as const,
 };
 
 export function useSystemDataHealth() {
@@ -82,5 +90,39 @@ export function useSystemFallbackSourceMutation() {
 		onSuccess: () => {
 			void queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.all });
 		},
+	});
+}
+
+export function usePruneIntradayCacheMutation() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (request?: IntradayCachePruneRequest) => pruneIntradayCache(request),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.all });
+		},
+	});
+}
+
+export function useAlertPreferences() {
+	return useQuery({
+		queryKey: systemDataHealthKeys.alertPreferences,
+		queryFn: fetchAlertPreferences,
+		staleTime: 30_000,
+	});
+}
+
+export function useUpdateAlertPreferencesMutation() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (request: AlertPreferencesUpdateRequest) => updateAlertPreferences(request),
+		onSuccess: (updated) => {
+			queryClient.setQueryData(systemDataHealthKeys.alertPreferences, updated);
+		},
+	});
+}
+
+export function useSendTestAlertMutation() {
+	return useMutation({
+		mutationFn: (request: TestAlertRequest) => sendTestAlert(request),
 	});
 }

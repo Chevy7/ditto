@@ -142,7 +142,7 @@ export function useInstrumentChart(id: string, range: InstrumentBarRange) {
 			: range;
 	return useQuery({
 		queryKey: instrumentKeys.bars(id, effectiveRange, clock),
-		queryFn: () => fetchInstrumentBars(id, effectiveRange),
+		queryFn: ({ signal }) => fetchInstrumentBars(id, effectiveRange, signal),
 		enabled: hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
 	});
 }

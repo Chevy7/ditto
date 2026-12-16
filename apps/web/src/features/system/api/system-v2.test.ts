@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
 	backupSystemSqlite,
+	fetchAlertPreferences,
 	fetchSystemDataHealth,
+	pruneIntradayCache,
 	runSystemDoctor,
+	sendTestAlert,
 	toggleFallbackSource,
 	triggerSystemRefetch,
 	triggerSystemWave,
+	updateAlertPreferences,
 } from "./system-v2";
 
 describe("system-v2 api", () => {
@@ -77,5 +81,40 @@ describe("system-v2 api", () => {
 		expect(disabled.ok).toBe(true);
 		expect(disabled.enabled).toBe(false);
 		expect(disabled.active_source).toBe("tushare");
+	});
+
+	it("prunes intraday cache and reads/updates/tests Q11 alert preferences", async () => {
+		const health = await fetchSystemDataHealth();
+		expect(health.intraday?.primary_source.provider).toBe("eltdx");
+		expect(health.intraday?.cache.max_total_bytes).toBeGreaterThan(0);
+
+		const pruned = await pruneIntradayCache({ blocking: true });
+		expect(pruned.evicted_count).toBeGreaterThanOrEqual(0);
+		expect(pruned.bytes_reclaimed).toBeGreaterThanOrEqual(0);
+
+		const defaultPrune = await pruneIntradayCache();
+		expect(defaultPrune.total_bytes_after).toBeLessThanOrEqual(defaultPrune.total_bytes_before);
+
+		const prefs = await fetchAlertPreferences();
+		expect(prefs.rules.length).toBeGreaterThan(0);
+		expect(typeof prefs.channels.macos_available).toBe("boolean");
+
+		const firstRule = prefs.rules[0]!;
+		const updated = await updateAlertPreferences({
+			rules: [
+				{
+					rule_key: firstRule.rule_key,
+					enabled: !firstRule.enabled,
+					macos_enabled: firstRule.macos_enabled,
+					email_enabled: !firstRule.email_enabled,
+					cooldown_minutes: firstRule.cooldown_minutes,
+				},
+			],
+		});
+		expect(updated.rules.find((r) => r.rule_key === firstRule.rule_key)?.enabled).toBe(!firstRule.enabled);
+
+		const testReceipt = await sendTestAlert({ channel: "both", title: "测试通知", body: "通道检查" });
+		expect(testReceipt.ok).toBe(true);
+		expect(testReceipt.results.length).toBeGreaterThan(0);
 	});
 });

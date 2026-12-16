@@ -58,7 +58,10 @@ from ditto_application.queries.market_context_source import (
     PublishedMarketContextSource,
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_application.queries.research import ResearchDatasetQuery
+from ditto_application.queries.research import (
+    AnalysisResearchMathAdapter,
+    ResearchDatasetQuery,
+)
 from ditto_application.queries.source import SourceDataPort, SourceQueryFacade
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
@@ -71,6 +74,7 @@ from ditto_application.queries.technical_analysis_source import (
 )
 from ditto_application.queries.universe import UniverseQueryFacade
 from ditto_application.research_dataset_inputs import verify_lake_input_version
+from ditto_application.research_workspace_contracts import ResearchMathPort
 
 __all__ = ["AppMarketQueryProvider"]
 
@@ -374,3 +378,8 @@ class AppMarketQueryProvider(Provider):
             lake_market=lake_market,
             data_catalog_reader=data_catalog_reader,
         )
+
+    @provide
+    def research_math_port(self) -> ResearchMathPort:
+        """Bind pure zero-I/O N3C ablation, divergence & blind replay math."""
+        return AnalysisResearchMathAdapter()
