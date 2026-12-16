@@ -251,13 +251,16 @@ export function RiskPage() {
 								"总权益",
 								`¥${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(overview.total_equity)}`,
 							],
-							["现金占比", `${overview.cash_weight_pct.toFixed(1)}%`],
+							["现金占比", overview.cash_weight_pct !== null ? `${overview.cash_weight_pct.toFixed(1)}%` : "—"],
 							["持仓标的", `${overview.position_count} 只`],
 							["Top-1 / Top-5", `${overview.top1_weight_pct.toFixed(1)}% / ${overview.top5_weight_pct.toFixed(1)}%`],
 							["HHI 集中度", overview.hhi.toFixed(3)],
-							["最大回撤", `${overview.max_drawdown_pct.toFixed(2)}%`],
-							["年化波动率", `${overview.annualized_volatility_pct.toFixed(2)}%`],
-							["95% 日 VaR", `${overview.var_95_daily_pct.toFixed(2)}%`],
+							["最大回撤", overview.max_drawdown_pct !== null ? `${overview.max_drawdown_pct.toFixed(2)}%` : "—"],
+							[
+								"年化波动率",
+								overview.annualized_volatility_pct !== null ? `${overview.annualized_volatility_pct.toFixed(2)}%` : "—",
+							],
+							["95% 日 VaR", overview.var_95_daily_pct !== null ? `${overview.var_95_daily_pct.toFixed(2)}%` : "—"],
 						].map(([label, val]) => (
 							<div
 								key={label}

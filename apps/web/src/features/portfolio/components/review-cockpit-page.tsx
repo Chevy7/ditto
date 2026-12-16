@@ -93,7 +93,9 @@ function buildReviewMarkdown(params: {
 		"",
 		`- PIT 口径：账户 \`${accountId}\`（${cockpit.account_kind}），复盘区间 \`${startDate}\` 至 \`${endDate}\``,
 		`- 资金恒等式：期初 ${fmtMoney(ci.opening_equity)} + 净入金 ${fmtSignedMoney(ci.net_external_inflow)} + 扣费后损益 ${fmtSignedMoney(ci.net_pnl_after_fees)} = 期末 ${fmtMoney(ci.ending_equity)}（总变化 ${fmtSignedMoney(ci.total_change)} 元）`,
-		`- 四腿执行 Alpha：Model ${(wf.model_return * 100).toFixed(2)}% → Paper ${(wf.paper_return * 100).toFixed(2)}% → Manual ${(wf.manual_return * 100).toFixed(2)}%（摩擦 ${(wf.delta_friction * 100).toFixed(2)}% / 择时 ${(wf.delta_timing * 100).toFixed(2)}% / 否决 ${(wf.delta_veto * 100).toFixed(2)}% / 覆盖与离场 ${(wf.delta_override_exit * 100).toFixed(2)}%）`,
+		wf
+			? `- 四腿执行 Alpha：Model ${(wf.model_return * 100).toFixed(2)}% → Paper ${(wf.paper_return * 100).toFixed(2)}% → Manual ${(wf.manual_return * 100).toFixed(2)}%（摩擦 ${(wf.delta_friction * 100).toFixed(2)}% / 择时 ${(wf.delta_timing * 100).toFixed(2)}% / 否决 ${(wf.delta_veto * 100).toFixed(2)}% / 覆盖与离场 ${(wf.delta_override_exit * 100).toFixed(2)}%）`
+			: "- 执行 Alpha 瀑布：当前缺少独立 Paper 对照或策略信号基线，未满足三轨可比条件",
 		`- Brinson 归因：超额 ${(br.excess_return * 100).toFixed(2)}% = 配置 ${(br.total_allocation * 100).toFixed(2)}% + 选股 ${(br.total_selection * 100).toFixed(2)}% + 交互 ${(br.total_interaction * 100).toFixed(2)}%`,
 		"",
 		"## PA / ICT / 威科夫标签 1R 期望矩阵",
@@ -174,7 +176,9 @@ function exportSummaryPng(params: {
 		142,
 	);
 	ctx.fillText(
-		`Model ${(wf.model_return * 100).toFixed(2)}% -> Paper ${(wf.paper_return * 100).toFixed(2)}% -> Manual ${(wf.manual_return * 100).toFixed(2)}%`,
+		wf
+			? `Model ${(wf.model_return * 100).toFixed(2)}% -> Paper ${(wf.paper_return * 100).toFixed(2)}% -> Manual ${(wf.manual_return * 100).toFixed(2)}%`
+			: "Model / Paper / Manual: 未满足三轨可比条件",
 		32,
 		194,
 	);
@@ -620,7 +624,7 @@ export function ReviewCockpitPage({
 	const allTrades = tradesQuery.data?.trades ?? [];
 	const filteredTrades = useMemo(() => {
 		if (!selectedLegId || !cockpitQuery.data) return allTrades;
-		const leg = cockpitQuery.data.alpha_waterfall.legs.find((l) => l.leg_id === selectedLegId);
+		const leg = cockpitQuery.data.alpha_waterfall?.legs.find((l) => l.leg_id === selectedLegId);
 		if (!leg) return allTrades;
 		if (leg.linked_trade_ids.length === 0) return [];
 		const idSet = new Set(leg.linked_trade_ids);
@@ -1085,22 +1089,32 @@ export function ReviewCockpitPage({
 							</p>
 						</section>
 
-						<ExecutionAlphaWaterfall
-							modelReturn={cockpit.alpha_waterfall.model_return}
-							paperReturn={cockpit.alpha_waterfall.paper_return}
-							manualReturn={cockpit.alpha_waterfall.manual_return}
-							identityError={cockpit.alpha_waterfall.identity_error}
-							selectedLegId={selectedLegId}
-							onSelectLeg={setSelectedLegId}
-							legs={cockpit.alpha_waterfall.legs.map((leg) => ({
-								legId: leg.leg_id,
-								label: leg.label,
-								deltaReturn: leg.delta_return,
-								linkedTradeIds: leg.linked_trade_ids,
-								linkedVetoIds: leg.linked_veto_ids,
-								detailNote: leg.detail_note,
-							}))}
-						/>
+						{cockpit.alpha_waterfall ? (
+							<ExecutionAlphaWaterfall
+								modelReturn={cockpit.alpha_waterfall.model_return}
+								paperReturn={cockpit.alpha_waterfall.paper_return}
+								manualReturn={cockpit.alpha_waterfall.manual_return}
+								identityError={cockpit.alpha_waterfall.identity_error}
+								selectedLegId={selectedLegId}
+								onSelectLeg={setSelectedLegId}
+								legs={cockpit.alpha_waterfall.legs.map((leg) => ({
+									legId: leg.leg_id,
+									label: leg.label,
+									deltaReturn: leg.delta_return,
+									linkedTradeIds: leg.linked_trade_ids,
+									linkedVetoIds: leg.linked_veto_ids,
+									detailNote: leg.detail_note,
+								}))}
+							/>
+						) : (
+							<section
+								data-testid="execution-alpha-waterfall-incomparable"
+								className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs text-(--color-foreground-secondary)"
+							>
+								<h3 className="text-sm font-semibold text-(--color-foreground)">执行 Alpha 瀑布</h3>
+								<p className="mt-1">当前复盘区间缺少可比的独立 Paper 对照或策略信号基线，暂不展示三轨执行差瀑布。</p>
+							</section>
+						)}
 					</div>
 
 					{/* Middle row: Brinson + Top-10 Contributors + Tag Expectancy */}

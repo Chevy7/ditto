@@ -267,13 +267,23 @@ export async function diffStrategyV3(strategyId: string, version?: number): Prom
 	});
 }
 
+export type ActivateStrategyV3Input = Omit<ActivateStrategyV3Body, "initial_cash" | "confirm_rebind"> & {
+	readonly initial_cash?: number;
+	readonly confirm_rebind?: boolean;
+};
+
 export async function activateStrategyV3(
 	strategyId: string,
-	body: ActivateStrategyV3Body = {},
+	body: ActivateStrategyV3Input = {},
 ): Promise<StrategyV3Response> {
+	const { initial_cash = 1_000_000, confirm_rebind = false, ...rest } = body;
 	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/activate", {
 		params: { path: { strategy_id: strategyId } },
-		body,
+		body: {
+			...rest,
+			initial_cash,
+			confirm_rebind,
+		},
 	});
 }
 

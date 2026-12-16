@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 40619c0c1d8fe5e28681aae4b19f87c233c687577fb8a30527676c662cafbd35
+ * Schema SHA-256: d8f774df60b4c2e8dd17edd2ca1cf4d841f61f8fa486af5fa11fb6d5102fbe33
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -2411,7 +2411,7 @@ export interface paths {
         };
         /**
          * Get Review Cockpit
-         * @description Return Weekly Review cash identity, 4-leg Alpha Waterfall, Brinson & plans.
+         * @description Return Weekly Review identity, 8-step Alpha Waterfall, Carino Brinson & plans.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -2985,6 +2985,7 @@ export interface paths {
         };
         /**
          * List Strategies
+         * @deprecated
          * @description 列出策略.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -2993,6 +2994,7 @@ export interface paths {
         put?: never;
         /**
          * Create Strategy
+         * @deprecated
          * @description 创建策略.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3201,6 +3203,7 @@ export interface paths {
         };
         /**
          * Get Strategy
+         * @deprecated
          * @description 获取策略详情.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3208,6 +3211,7 @@ export interface paths {
         get: operations["strategies_get_strategy"];
         /**
          * Update Strategy
+         * @deprecated
          * @description 更新策略.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3229,6 +3233,7 @@ export interface paths {
         };
         /**
          * Get Active Strategy
+         * @deprecated
          * @description 获取 active pointer + published payload；无 active pointer 返回 404.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3251,6 +3256,7 @@ export interface paths {
         };
         /**
          * List Strategy Versions
+         * @deprecated
          * @description 列出策略的版本历史（newest first）.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3273,6 +3279,7 @@ export interface paths {
         };
         /**
          * Get Strategy Version Detail
+         * @deprecated
          * @description Return one immutable canonical version and its catalog state.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3295,6 +3302,7 @@ export interface paths {
         };
         /**
          * Diff Strategy Version
+         * @deprecated
          * @description 返回 version v 相对 parent_version 的 canonical spec 字段级 diff.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -3319,6 +3327,7 @@ export interface paths {
         put?: never;
         /**
          * Validate Strategy Version
+         * @deprecated
          * @description 校验 candidate spec_json（pre-save），返回 canonical hash + 合法性 + 变更检测.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
@@ -5728,13 +5737,27 @@ export interface components {
         };
         /**
          * ActivateStrategyV3Body
-         * @description Optional overrides when activating a Draft strategy.
+         * @description Optional overrides and 1:1 Paper account binding on Draft activation.
          */
         ActivateStrategyV3Body: {
             /** Auto Follow Paper */
             auto_follow_paper?: boolean | null;
+            /**
+             * Confirm Rebind
+             * @default false
+             */
+            confirm_rebind: boolean;
+            /**
+             * Initial Cash
+             * @default 1000000
+             */
+            initial_cash: number;
+            /** Paper Binding Mode */
+            paper_binding_mode?: ("auto_create_dedicated" | "bind_existing" | "none") | null;
             /** Paper Price Mode */
             paper_price_mode?: ("next_open" | "next_vwap") | null;
+            /** Target Paper Account Id */
+            target_paper_account_id?: string | null;
         };
         /**
          * Adjustment
@@ -6854,6 +6877,15 @@ export interface components {
          * @description Complete Carino-linked Brinson-Fachler attribution report.
          */
         BrinsonAttributionResponse: {
+            /**
+             * Benchmark Caliber
+             * @enum {string}
+             */
+            benchmark_caliber: "index_weights" | "equal_weight_fallback";
+            /** Benchmark Fallback Reason */
+            benchmark_fallback_reason: string | null;
+            /** Benchmark Index Code */
+            benchmark_index_code: string;
             /** Benchmark Return */
             benchmark_return: number;
             /** Buckets */
@@ -8601,16 +8633,16 @@ export interface components {
             /** Account Id */
             account_id: string;
             /** Idempotency Key */
-            idempotency_key: string;
+            idempotency_key?: string | null;
             /** Session Id */
-            session_id: string;
+            session_id?: string | null;
             /**
              * Start Immediately
              * @default true
              */
             start_immediately: boolean;
             /** Strategy Id */
-            strategy_id: string;
+            strategy_id?: string | null;
             /**
              * Trade Date
              * Format: date
@@ -9486,6 +9518,13 @@ export interface components {
             sharpe_std_error: number;
             /** Skewness */
             skewness: number;
+            /**
+             * Trial Incremented
+             * @default false
+             */
+            trial_incremented: boolean;
+            /** Trial Note */
+            trial_note?: string | null;
         };
         /** DelistingValuationResponse */
         DelistingValuationResponse: {
@@ -10092,6 +10131,10 @@ export interface components {
         ErrorResponse: {
             /** Detail */
             detail?: string | null;
+            /** Details */
+            details?: {
+                [key: string]: unknown;
+            } | null;
             /** Error */
             error: string;
             /** Error Code */
@@ -10185,7 +10228,7 @@ export interface components {
         };
         /**
          * ExecutionAlphaLegResponse
-         * @description One bridge bar of the 4-leg Model -> Paper -> Manual Execution Waterfall.
+         * @description One delta leg of the 8-step closed Execution Alpha Waterfall.
          */
         ExecutionAlphaLegResponse: {
             /** Delta Return */
@@ -10198,15 +10241,47 @@ export interface components {
              * Leg Id
              * @enum {string}
              */
-            leg_id: "friction" | "timing" | "veto" | "override_exit";
+            leg_id: "friction" | "timing" | "veto" | "override_exit" | "unexplained_residual";
             /** Linked Trade Ids */
             linked_trade_ids: string[];
             /** Linked Veto Ids */
             linked_veto_ids: string[];
         };
         /**
+         * ExecutionAlphaStepResponse
+         * @description One explicit step in the 8-step closed Execution Alpha Waterfall.
+         */
+        ExecutionAlphaStepResponse: {
+            /** Delta Return */
+            delta_return: number;
+            /** Detail Note */
+            detail_note: string;
+            /** End Value */
+            end_value: number;
+            /** Label */
+            label: string;
+            /** Linked Trade Ids */
+            linked_trade_ids: string[];
+            /** Linked Veto Ids */
+            linked_veto_ids: string[];
+            /** Start Value */
+            start_value: number;
+            /**
+             * Step Id
+             * @enum {string}
+             */
+            step_id: "model" | "friction" | "paper" | "timing" | "veto" | "override_exit" | "unexplained_residual" | "manual";
+            /** Step Index */
+            step_index: number;
+            /**
+             * Step Kind
+             * @enum {string}
+             */
+            step_kind: "anchor" | "delta";
+        };
+        /**
          * ExecutionAlphaWaterfallResponse
-         * @description 4-leg execution alpha decomposition satisfying sum(legs) == manual - model.
+         * @description 8-step closed execution alpha decomposition with independent residual leg.
          */
         ExecutionAlphaWaterfallResponse: {
             /** Delta Friction */
@@ -10215,6 +10290,8 @@ export interface components {
             delta_override_exit: number;
             /** Delta Timing */
             delta_timing: number;
+            /** Delta Unexplained Residual */
+            delta_unexplained_residual: number;
             /** Delta Veto */
             delta_veto: number;
             /** Discretionary Return */
@@ -10233,6 +10310,8 @@ export interface components {
             paper_return: number;
             /** Residual Override Return */
             residual_override_return: number;
+            /** Steps */
+            steps: components["schemas"]["ExecutionAlphaStepResponse"][];
             /** Total Gap Return */
             total_gap_return: number;
         };
@@ -10842,7 +10921,7 @@ export interface components {
         };
         /**
          * FactorHealthLightResponse
-         * @description Rolling 20d/60d/252d Rank IC health light for one active Block 2 factor.
+         * @description Rolling 20d/60d/252d Rank IC health light with explicit sample denominator.
          */
         FactorHealthLightResponse: {
             /**
@@ -10852,6 +10931,11 @@ export interface components {
             as_of_date: string;
             /** Decay Ratio 60D Vs 252D */
             decay_ratio_60d_vs_252d: number | null;
+            /**
+             * Evaluation Status
+             * @enum {string}
+             */
+            evaluation_status: "healthy" | "warning" | "decay" | "insufficient_sample";
             /** Factor Name */
             factor_name: string;
             /** Icir 60D */
@@ -10871,6 +10955,10 @@ export interface components {
             status: "healthy" | "degrading" | "broken" | "insufficient_history";
             /** Strategy Id */
             strategy_id: string;
+            /** Target Window Days */
+            target_window_days: number;
+            /** Valid Days */
+            valid_days: number;
         };
         /**
          * FactorLabPresetResponse
@@ -11173,6 +11261,13 @@ export interface components {
             total_turnover: number;
             /** Trial Count */
             trial_count: number;
+            /**
+             * Trial Incremented
+             * @default false
+             */
+            trial_incremented: boolean;
+            /** Trial Note */
+            trial_note?: string | null;
         };
         /**
          * FedLiquidityPointResponse
@@ -13972,7 +14067,7 @@ export interface components {
         };
         /**
          * PaperAccountCatalogEntryResponse
-         * @description One selectable PAPER account identity.
+         * @description One selectable PAPER account identity with binding & session context.
          */
         PaperAccountCatalogEntryResponse: {
             /** Account Id */
@@ -13985,15 +14080,39 @@ export interface components {
             /** Account Name */
             account_name: string;
             /**
+             * Auto Follow
+             * @default false
+             */
+            auto_follow: boolean;
+            /** Bound Strategy Id */
+            bound_strategy_id?: string | null;
+            /** Bound Strategy Name */
+            bound_strategy_name?: string | null;
+            /**
              * Currency
              * @constant
              */
             currency: "CNY";
+            /** Latest Session Id */
+            latest_session_id?: string | null;
+            /** Latest Session Status */
+            latest_session_status?: string | null;
+            /** Latest Session Trade Date */
+            latest_session_trade_date?: string | null;
+            /**
+             * Ledger Event Count
+             * @default 0
+             */
+            ledger_event_count: number;
+            /** Ledger Hash */
+            ledger_hash?: string | null;
             /**
              * Opened At
              * Format: date-time
              */
             opened_at: string;
+            /** Price Mode */
+            price_mode?: string | null;
         };
         /**
          * PaperAccountCatalogResponse
@@ -15033,20 +15152,26 @@ export interface components {
         };
         /**
          * PortfolioRiskOverviewResponse
-         * @description Live portfolio concentration, SW L1/cap exposure, tail risk & IC health.
+         * @description Live portfolio concentration, exposures, honest tail risk & IC health.
          */
         PortfolioRiskOverviewResponse: {
             /** Account Id */
             account_id: string;
+            /**
+             * Account State
+             * @enum {string}
+             */
+            account_state: "missing_account" | "empty_positions" | "insufficient_history" | "ready";
             /** Annualized Volatility Pct */
-            annualized_volatility_pct: number;
+            annualized_volatility_pct: number | null;
             /**
              * As Of Date
              * Format: date
              */
             as_of_date: string;
             /** Cash Weight Pct */
-            cash_weight_pct: number;
+            cash_weight_pct: number | null;
+            current_holdings_simulated_120d_risk: components["schemas"]["SimulatedHoldingsRiskResponse"];
             /** Factor Health */
             factor_health: components["schemas"]["FactorHealthLightResponse"][];
             /** Hhi */
@@ -15056,9 +15181,13 @@ export interface components {
             /** Market Cap Exposures */
             market_cap_exposures: components["schemas"]["ExposureBarItemResponse"][];
             /** Max Drawdown Pct */
-            max_drawdown_pct: number;
+            max_drawdown_pct: number | null;
             /** Position Count */
             position_count: number;
+            /** Realized Account Max Drawdown */
+            realized_account_max_drawdown: number | null;
+            /** Realized Account Observation Days */
+            realized_account_observation_days: number;
             /** Top1 Weight Pct */
             top1_weight_pct: number;
             /** Top3 Weight Pct */
@@ -15068,7 +15197,7 @@ export interface components {
             /** Total Equity */
             total_equity: number;
             /** Var 95 Daily Pct */
-            var_95_daily_pct: number;
+            var_95_daily_pct: number | null;
         };
         /**
          * PortfolioScenarioBody
@@ -15977,9 +16106,10 @@ export interface components {
             account_id: string;
             /** Account Kind */
             account_kind: string;
-            alpha_waterfall: components["schemas"]["ExecutionAlphaWaterfallResponse"];
+            alpha_waterfall: components["schemas"]["ExecutionAlphaWaterfallResponse"] | null;
             brinson: components["schemas"]["BrinsonAttributionResponse"];
             cash_identity: components["schemas"]["CashIdentitySummaryResponse"];
+            comparability: components["schemas"]["ReviewComparabilityResponse"];
             /**
              * End Date
              * Format: date
@@ -16000,6 +16130,26 @@ export interface components {
             top_contributors: components["schemas"]["ContributionItemResponse"][];
             /** Trade Count */
             trade_count: number;
+        };
+        /**
+         * ReviewComparabilityResponse
+         * @description Explicit 3-track (Model / Paper / Manual) comparability contract.
+         */
+        ReviewComparabilityResponse: {
+            /** Is Comparable */
+            is_comparable: boolean;
+            /** Missing Comparators */
+            missing_comparators: string[];
+            /** Model Basis */
+            model_basis: string;
+            /** Veto Counterfactual Rule */
+            veto_counterfactual_rule: string;
+            /** Veto Coverage Ratio */
+            veto_coverage_ratio: number | null;
+            /** Veto Evaluated Count */
+            veto_evaluated_count: number;
+            /** Veto Total Count */
+            veto_total_count: number;
         };
         /**
          * ReviewTagStatsResponse
@@ -16072,6 +16222,67 @@ export interface components {
             trade_date: string;
         };
         /**
+         * RuleTriggerSummaryResponse
+         * @description Deterministic Block 3/4 and A-share execution rule trigger counts.
+         */
+        RuleTriggerSummaryResponse: {
+            /**
+             * Adv Capped Orders
+             * @default 0
+             */
+            adv_capped_orders: number;
+            /**
+             * April Empty Days
+             * @default 0
+             */
+            april_empty_days: number;
+            /**
+             * Benchmark Ma De Risk Days
+             * @default 0
+             */
+            benchmark_ma_de_risk_days: number;
+            /**
+             * Breadth De Risk Days
+             * @default 0
+             */
+            breadth_de_risk_days: number;
+            /**
+             * Limit Blocks
+             * @default 0
+             */
+            limit_blocks: number;
+            /**
+             * Macro De Risk Days
+             * @default 0
+             */
+            macro_de_risk_days: number;
+            /**
+             * Min Weight Drops
+             * @default 0
+             */
+            min_weight_drops: number;
+            /**
+             * One Word Limit Blocks
+             * @default 0
+             */
+            one_word_limit_blocks: number;
+            /**
+             * Single Weight Cap Clips
+             * @default 0
+             */
+            single_weight_cap_clips: number;
+            /**
+             * Suspension Deferrals
+             * @default 0
+             */
+            suspension_deferrals: number;
+            /**
+             * Trailing Stop Exits
+             * @default 0
+             */
+            trailing_stop_exits: number;
+        };
+        /**
          * RunResponse
          * @description 运行记录响应.
          */
@@ -16099,6 +16310,11 @@ export interface components {
              * @default
              */
             current_step: string;
+            /**
+             * Engine Track
+             * @description 回测引擎轨道 (track1 向量初筛 / track2 事件终验)
+             */
+            engine_track?: ("track1" | "track2") | null;
             /**
              * Error Message
              * @description 错误信息
@@ -16138,6 +16354,11 @@ export interface components {
              * @description 运行唯一标识
              */
             run_id: string;
+            /**
+             * Spec Hash
+             * @description 策略配置规范指纹 (StrategySpecV3 或 canonical SHA-256)
+             */
+            spec_hash?: string | null;
             /**
              * Started At
              * @description 开始时间 (ISO 8601)
@@ -16670,6 +16891,24 @@ export interface components {
             veto_tags: string[];
         };
         /**
+         * SimulatedHoldingsRiskResponse
+         * @description Explicitly labeled 120d current-holdings back-projected risk simulation.
+         */
+        SimulatedHoldingsRiskResponse: {
+            /** Annualized Volatility Pct */
+            annualized_volatility_pct: number | null;
+            /** Label */
+            label: string;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number | null;
+            /** Sample Days */
+            sample_days: number;
+            /** Var 95 Daily Pct */
+            var_95_daily_pct: number | null;
+            /** Window Days */
+            window_days: number;
+        };
+        /**
          * SourceDataResponse
          * @description Source API 响应模型.
          */
@@ -16780,6 +17019,36 @@ export interface components {
             weight: number;
         };
         /**
+         * StrategyPaperBindingReceiptResponse
+         * @description Readback & activation receipt for 1:1 StrategyV3 -> Paper account binding.
+         */
+        StrategyPaperBindingReceiptResponse: {
+            /**
+             * Account Created
+             * @default false
+             */
+            account_created: boolean;
+            /** Account Id */
+            account_id: string;
+            /** Account Name */
+            account_name: string;
+            /** Auto Follow */
+            auto_follow: boolean;
+            /** Initial Cash */
+            initial_cash?: number | null;
+            /** Next Signal Date */
+            next_signal_date?: string | null;
+            /**
+             * Price Mode
+             * @enum {string}
+             */
+            price_mode: "next_open" | "next_vwap";
+            /** Rebound From Strategy Id */
+            rebound_from_strategy_id?: string | null;
+            /** Rebound From Strategy Name */
+            rebound_from_strategy_name?: string | null;
+        };
+        /**
          * StrategyResponse
          * @description 策略响应.
          */
@@ -16867,6 +17136,17 @@ export interface components {
          */
         StrategyV3FullBacktestResponse: {
             capacity: components["schemas"]["CapacityCurveResponse"] | null;
+            /**
+             * Engine Track
+             * @default track2
+             * @enum {string}
+             */
+            engine_track: "track1" | "track2";
+            /** Final Nav */
+            final_nav?: number | null;
+            rule_triggers?: components["schemas"]["RuleTriggerSummaryResponse"] | null;
+            /** Run Id */
+            run_id?: string | null;
             screen: components["schemas"]["FastScreenResponse"];
             /** Spec Hash */
             spec_hash: string;
@@ -16874,6 +17154,13 @@ export interface components {
             strategy_id: string;
             /** Strategy Version */
             strategy_version: number;
+            /**
+             * Total Trades
+             * @default 0
+             */
+            total_trades: number;
+            /** Verified Spec Hash */
+            verified_spec_hash?: string | null;
             walk_forward: components["schemas"]["WalkForwardResponse"] | null;
         };
         /**
@@ -16903,6 +17190,7 @@ export interface components {
             execution: components["schemas"]["ExecutionAssumptionsBlockResponse"];
             /** Name */
             name: string;
+            paper_binding?: components["schemas"]["StrategyPaperBindingReceiptResponse"] | null;
             /**
              * Paper Price Mode
              * @enum {string}
@@ -18477,12 +18765,22 @@ export interface components {
             folds: components["schemas"]["WalkForwardFoldResponse"][];
             /** Is Oos Sharpe Ratio */
             is_oos_sharpe_ratio: number;
+            /** Observed Days */
+            observed_days?: number | null;
             /** Oos Positive Fold Ratio */
             oos_positive_fold_ratio: number;
             /** Oos Sharpe Mean */
             oos_sharpe_mean: number;
             /** Oos Sharpe Median */
             oos_sharpe_median: number;
+            /** Required Min Days */
+            required_min_days?: number | null;
+            /**
+             * Verification Status
+             * @default verified
+             * @enum {string}
+             */
+            verification_status: "verified" | "insufficient_window";
         };
         /**
          * WatchlistAlertResponse
@@ -27000,14 +27298,14 @@ export interface operations {
     paper_get_account_history: {
         parameters: {
             query: {
-                session_id: string;
                 start_date: string;
                 end_date: string;
-                knowledge_cutoff: string;
-                publication_cutoff: string;
-                data_version_ids: string[];
-                ledger_event_count: number;
-                ledger_hash: string;
+                session_id?: string | null;
+                knowledge_cutoff?: string | null;
+                publication_cutoff?: string | null;
+                data_version_ids?: string[] | null;
+                ledger_event_count?: number | null;
+                ledger_hash?: string | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -28305,6 +28603,7 @@ export interface operations {
                 end_date: string;
                 paper_account_id?: string | null;
                 strategy_id?: string | null;
+                benchmark_index_code?: string | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */

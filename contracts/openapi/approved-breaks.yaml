@@ -1,2 +1,92 @@
 schema: ditto.approved-breaks.v1
-breaks: []
+breaks:
+  - fingerprint: 74e0af076518
+    id: response-property-type-changed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall becomes nullable when Model/Paper/Manual comparability is not met"
+  - fingerprint: ea0e3026ec1b
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.delta_friction nested inside nullable union"
+  - fingerprint: 965c54ee3266
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.delta_override_exit nested inside nullable union"
+  - fingerprint: cc1eb8d9ec0d
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.delta_timing nested inside nullable union"
+  - fingerprint: cfb40c856cc0
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.delta_veto nested inside nullable union"
+  - fingerprint: e06ea1af35db
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.discretionary_return nested inside nullable union"
+  - fingerprint: 9713fbc21676
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.early_exit_return nested inside nullable union"
+  - fingerprint: 12e0aef53bbc
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.identity_error nested inside nullable union"
+  - fingerprint: 5e9e6d62930a
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.legs nested inside nullable union"
+  - fingerprint: 7005616fe22e
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.manual_return nested inside nullable union"
+  - fingerprint: 94a39d9d5f5c
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.model_return nested inside nullable union"
+  - fingerprint: c8b7ae3aec42
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.paper_return nested inside nullable union"
+  - fingerprint: 17596b6c21f5
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.residual_override_return nested inside nullable union"
+  - fingerprint: 3bfdd6aa3b58
+    id: response-required-property-removed
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/review/cockpit data.alpha_waterfall.total_gap_return nested inside nullable union"
+  - fingerprint: 8a1d3a12e940
+    id: response-property-list-of-types-widened
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/risk/overview data.annualized_volatility_pct returns null when account is missing, empty, or lacks history"
+  - fingerprint: fa9c02a6c826
+    id: response-property-list-of-types-widened
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/risk/overview data.cash_weight_pct returns null when account is missing"
+  - fingerprint: e4aa5e5c8d74
+    id: response-property-list-of-types-widened
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/risk/overview data.max_drawdown_pct returns null when account is missing, empty, or lacks history"
+  - fingerprint: 0bf381f7dec0
+    id: response-property-list-of-types-widened
+    approved-by: "local-193 Batch N1B (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-193.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/portfolio/risk/overview data.var_95_daily_pct returns null when account is missing, empty, or lacks history"

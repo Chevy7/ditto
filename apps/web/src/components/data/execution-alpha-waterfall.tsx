@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 
-export type ExecutionAlphaLegId = "friction" | "timing" | "veto" | "override_exit";
+export type ExecutionAlphaLegId = "friction" | "timing" | "veto" | "override_exit" | "unexplained_residual";
 
 export interface ExecutionAlphaLegItem {
 	readonly legId: ExecutionAlphaLegId;

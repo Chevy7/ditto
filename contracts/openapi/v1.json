@@ -6611,7 +6611,7 @@
       },
       "ActivateStrategyV3Body": {
         "additionalProperties": false,
-        "description": "Optional overrides when activating a Draft strategy.",
+        "description": "Optional overrides and 1:1 Paper account binding on Draft activation.",
         "properties": {
           "auto_follow_paper": {
             "anyOf": [
@@ -6623,6 +6623,33 @@
               }
             ],
             "title": "Auto Follow Paper"
+          },
+          "confirm_rebind": {
+            "default": false,
+            "title": "Confirm Rebind",
+            "type": "boolean"
+          },
+          "initial_cash": {
+            "default": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Initial Cash",
+            "type": "number"
+          },
+          "paper_binding_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto_create_dedicated",
+                  "bind_existing",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Binding Mode"
           },
           "paper_price_mode": {
             "anyOf": [
@@ -6638,6 +6665,19 @@
               }
             ],
             "title": "Paper Price Mode"
+          },
+          "target_paper_account_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Paper Account Id"
           }
         },
         "title": "ActivateStrategyV3Body",
@@ -9026,6 +9066,29 @@
       "BrinsonAttributionResponse": {
         "description": "Complete Carino-linked Brinson-Fachler attribution report.",
         "properties": {
+          "benchmark_caliber": {
+            "enum": [
+              "index_weights",
+              "equal_weight_fallback"
+            ],
+            "title": "Benchmark Caliber",
+            "type": "string"
+          },
+          "benchmark_fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Fallback Reason"
+          },
+          "benchmark_index_code": {
+            "title": "Benchmark Index Code",
+            "type": "string"
+          },
           "benchmark_return": {
             "title": "Benchmark Return",
             "type": "number"
@@ -9075,7 +9138,10 @@
           "total_interaction",
           "residual_error",
           "periods_count",
-          "buckets"
+          "buckets",
+          "benchmark_index_code",
+          "benchmark_caliber",
+          "benchmark_fallback_reason"
         ],
         "title": "BrinsonAttributionResponse",
         "type": "object"
@@ -12923,16 +12989,30 @@
             "type": "string"
           },
           "idempotency_key": {
-            "maxLength": 256,
-            "minLength": 1,
-            "title": "Idempotency Key",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
           },
           "session_id": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Session Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
           },
           "start_immediately": {
             "default": true,
@@ -12940,10 +13020,17 @@
             "type": "boolean"
           },
           "strategy_id": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Strategy Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
           },
           "trade_date": {
             "format": "date",
@@ -12952,11 +13039,8 @@
           }
         },
         "required": [
-          "session_id",
           "account_id",
-          "strategy_id",
-          "trade_date",
-          "idempotency_key"
+          "trade_date"
         ],
         "title": "CreatePaperSessionBody",
         "type": "object"
@@ -14668,6 +14752,22 @@
           "skewness": {
             "title": "Skewness",
             "type": "number"
+          },
+          "trial_incremented": {
+            "default": false,
+            "title": "Trial Incremented",
+            "type": "boolean"
+          },
+          "trial_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Note"
           }
         },
         "required": [
@@ -16426,6 +16526,18 @@
             ],
             "title": "Detail"
           },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          },
           "error": {
             "title": "Error",
             "type": "string"
@@ -16626,7 +16738,7 @@
         "type": "object"
       },
       "ExecutionAlphaLegResponse": {
-        "description": "One bridge bar of the 4-leg Model -> Paper -> Manual Execution Waterfall.",
+        "description": "One delta leg of the 8-step closed Execution Alpha Waterfall.",
         "properties": {
           "delta_return": {
             "title": "Delta Return",
@@ -16645,7 +16757,8 @@
               "friction",
               "timing",
               "veto",
-              "override_exit"
+              "override_exit",
+              "unexplained_residual"
             ],
             "title": "Leg Id",
             "type": "string"
@@ -16676,8 +16789,87 @@
         "title": "ExecutionAlphaLegResponse",
         "type": "object"
       },
+      "ExecutionAlphaStepResponse": {
+        "description": "One explicit step in the 8-step closed Execution Alpha Waterfall.",
+        "properties": {
+          "delta_return": {
+            "title": "Delta Return",
+            "type": "number"
+          },
+          "detail_note": {
+            "title": "Detail Note",
+            "type": "string"
+          },
+          "end_value": {
+            "title": "End Value",
+            "type": "number"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "linked_trade_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Linked Trade Ids",
+            "type": "array"
+          },
+          "linked_veto_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Linked Veto Ids",
+            "type": "array"
+          },
+          "start_value": {
+            "title": "Start Value",
+            "type": "number"
+          },
+          "step_id": {
+            "enum": [
+              "model",
+              "friction",
+              "paper",
+              "timing",
+              "veto",
+              "override_exit",
+              "unexplained_residual",
+              "manual"
+            ],
+            "title": "Step Id",
+            "type": "string"
+          },
+          "step_index": {
+            "title": "Step Index",
+            "type": "integer"
+          },
+          "step_kind": {
+            "enum": [
+              "anchor",
+              "delta"
+            ],
+            "title": "Step Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_index",
+          "step_id",
+          "step_kind",
+          "label",
+          "start_value",
+          "end_value",
+          "delta_return",
+          "linked_trade_ids",
+          "linked_veto_ids",
+          "detail_note"
+        ],
+        "title": "ExecutionAlphaStepResponse",
+        "type": "object"
+      },
       "ExecutionAlphaWaterfallResponse": {
-        "description": "4-leg execution alpha decomposition satisfying sum(legs) == manual - model.",
+        "description": "8-step closed execution alpha decomposition with independent residual leg.",
         "properties": {
           "delta_friction": {
             "title": "Delta Friction",
@@ -16689,6 +16881,10 @@
           },
           "delta_timing": {
             "title": "Delta Timing",
+            "type": "number"
+          },
+          "delta_unexplained_residual": {
+            "title": "Delta Unexplained Residual",
             "type": "number"
           },
           "delta_veto": {
@@ -16730,6 +16926,13 @@
             "title": "Residual Override Return",
             "type": "number"
           },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionAlphaStepResponse"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
           "total_gap_return": {
             "title": "Total Gap Return",
             "type": "number"
@@ -16747,8 +16950,10 @@
           "discretionary_return",
           "early_exit_return",
           "residual_override_return",
+          "delta_unexplained_residual",
           "identity_error",
-          "legs"
+          "legs",
+          "steps"
         ],
         "title": "ExecutionAlphaWaterfallResponse",
         "type": "object"
@@ -18214,7 +18419,7 @@
         "type": "object"
       },
       "FactorHealthLightResponse": {
-        "description": "Rolling 20d/60d/252d Rank IC health light for one active Block 2 factor.",
+        "description": "Rolling 20d/60d/252d Rank IC health light with explicit sample denominator.",
         "properties": {
           "as_of_date": {
             "format": "date",
@@ -18231,6 +18436,16 @@
               }
             ],
             "title": "Decay Ratio 60D Vs 252D"
+          },
+          "evaluation_status": {
+            "enum": [
+              "healthy",
+              "warning",
+              "decay",
+              "insufficient_sample"
+            ],
+            "title": "Evaluation Status",
+            "type": "string"
           },
           "factor_name": {
             "title": "Factor Name",
@@ -18297,6 +18512,14 @@
           "strategy_id": {
             "title": "Strategy Id",
             "type": "string"
+          },
+          "target_window_days": {
+            "title": "Target Window Days",
+            "type": "integer"
+          },
+          "valid_days": {
+            "title": "Valid Days",
+            "type": "integer"
           }
         },
         "required": [
@@ -18304,12 +18527,15 @@
           "factor_name",
           "as_of_date",
           "sample_count",
+          "valid_days",
+          "target_window_days",
           "rolling_ic_20d",
           "rolling_ic_60d",
           "rolling_ic_252d",
           "icir_60d",
           "decay_ratio_60d_vs_252d",
-          "status"
+          "status",
+          "evaluation_status"
         ],
         "title": "FactorHealthLightResponse",
         "type": "object"
@@ -18848,6 +19074,22 @@
           "trial_count": {
             "title": "Trial Count",
             "type": "integer"
+          },
+          "trial_incremented": {
+            "default": false,
+            "title": "Trial Incremented",
+            "type": "boolean"
+          },
+          "trial_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Note"
           }
         },
         "required": [
@@ -25686,7 +25928,7 @@
         "type": "object"
       },
       "PaperAccountCatalogEntryResponse": {
-        "description": "One selectable PAPER account identity.",
+        "description": "One selectable PAPER account identity with binding & session context.",
         "properties": {
           "account_id": {
             "title": "Account Id",
@@ -25701,15 +25943,102 @@
             "title": "Account Name",
             "type": "string"
           },
+          "auto_follow": {
+            "default": false,
+            "title": "Auto Follow",
+            "type": "boolean"
+          },
+          "bound_strategy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bound Strategy Id"
+          },
+          "bound_strategy_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bound Strategy Name"
+          },
           "currency": {
             "const": "CNY",
             "title": "Currency",
             "type": "string"
           },
+          "latest_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Session Id"
+          },
+          "latest_session_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Session Status"
+          },
+          "latest_session_trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Session Trade Date"
+          },
+          "ledger_event_count": {
+            "default": 0,
+            "title": "Ledger Event Count",
+            "type": "integer"
+          },
+          "ledger_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ledger Hash"
+          },
           "opened_at": {
             "format": "date-time",
             "title": "Opened At",
             "type": "string"
+          },
+          "price_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Mode"
           }
         },
         "required": [
@@ -28194,15 +28523,32 @@
         "type": "object"
       },
       "PortfolioRiskOverviewResponse": {
-        "description": "Live portfolio concentration, SW L1/cap exposure, tail risk & IC health.",
+        "description": "Live portfolio concentration, exposures, honest tail risk & IC health.",
         "properties": {
           "account_id": {
             "title": "Account Id",
             "type": "string"
           },
+          "account_state": {
+            "enum": [
+              "missing_account",
+              "empty_positions",
+              "insufficient_history",
+              "ready"
+            ],
+            "title": "Account State",
+            "type": "string"
+          },
           "annualized_volatility_pct": {
-            "title": "Annualized Volatility Pct",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annualized Volatility Pct"
           },
           "as_of_date": {
             "format": "date",
@@ -28210,8 +28556,18 @@
             "type": "string"
           },
           "cash_weight_pct": {
-            "title": "Cash Weight Pct",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Weight Pct"
+          },
+          "current_holdings_simulated_120d_risk": {
+            "$ref": "#/components/schemas/SimulatedHoldingsRiskResponse"
           },
           "factor_health": {
             "items": {
@@ -28239,11 +28595,33 @@
             "type": "array"
           },
           "max_drawdown_pct": {
-            "title": "Max Drawdown Pct",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Pct"
           },
           "position_count": {
             "title": "Position Count",
+            "type": "integer"
+          },
+          "realized_account_max_drawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Account Max Drawdown"
+          },
+          "realized_account_observation_days": {
+            "title": "Realized Account Observation Days",
             "type": "integer"
           },
           "top1_weight_pct": {
@@ -28263,12 +28641,20 @@
             "type": "number"
           },
           "var_95_daily_pct": {
-            "title": "Var 95 Daily Pct",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Var 95 Daily Pct"
           }
         },
         "required": [
           "account_id",
+          "account_state",
           "as_of_date",
           "total_equity",
           "cash_weight_pct",
@@ -28280,6 +28666,9 @@
           "max_drawdown_pct",
           "annualized_volatility_pct",
           "var_95_daily_pct",
+          "realized_account_max_drawdown",
+          "realized_account_observation_days",
+          "current_holdings_simulated_120d_risk",
           "industry_exposures",
           "market_cap_exposures",
           "factor_health"
@@ -30496,13 +30885,23 @@
             "type": "string"
           },
           "alpha_waterfall": {
-            "$ref": "#/components/schemas/ExecutionAlphaWaterfallResponse"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExecutionAlphaWaterfallResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "brinson": {
             "$ref": "#/components/schemas/BrinsonAttributionResponse"
           },
           "cash_identity": {
             "$ref": "#/components/schemas/CashIdentitySummaryResponse"
+          },
+          "comparability": {
+            "$ref": "#/components/schemas/ReviewComparabilityResponse"
           },
           "end_date": {
             "format": "date",
@@ -30550,6 +30949,7 @@
           "start_date",
           "end_date",
           "cash_identity",
+          "comparability",
           "alpha_waterfall",
           "brinson",
           "top_contributors",
@@ -30559,6 +30959,60 @@
           "r_sample_count"
         ],
         "title": "ReviewCockpitResponse",
+        "type": "object"
+      },
+      "ReviewComparabilityResponse": {
+        "description": "Explicit 3-track (Model / Paper / Manual) comparability contract.",
+        "properties": {
+          "is_comparable": {
+            "title": "Is Comparable",
+            "type": "boolean"
+          },
+          "missing_comparators": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Comparators",
+            "type": "array"
+          },
+          "model_basis": {
+            "title": "Model Basis",
+            "type": "string"
+          },
+          "veto_counterfactual_rule": {
+            "title": "Veto Counterfactual Rule",
+            "type": "string"
+          },
+          "veto_coverage_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Veto Coverage Ratio"
+          },
+          "veto_evaluated_count": {
+            "title": "Veto Evaluated Count",
+            "type": "integer"
+          },
+          "veto_total_count": {
+            "title": "Veto Total Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "is_comparable",
+          "missing_comparators",
+          "model_basis",
+          "veto_counterfactual_rule",
+          "veto_total_count",
+          "veto_evaluated_count",
+          "veto_coverage_ratio"
+        ],
+        "title": "ReviewComparabilityResponse",
         "type": "object"
       },
       "ReviewTagStatsResponse": {
@@ -30733,6 +31187,68 @@
         "title": "RollingMetricPointResponse",
         "type": "object"
       },
+      "RuleTriggerSummaryResponse": {
+        "description": "Deterministic Block 3/4 and A-share execution rule trigger counts.",
+        "properties": {
+          "adv_capped_orders": {
+            "default": 0,
+            "title": "Adv Capped Orders",
+            "type": "integer"
+          },
+          "april_empty_days": {
+            "default": 0,
+            "title": "April Empty Days",
+            "type": "integer"
+          },
+          "benchmark_ma_de_risk_days": {
+            "default": 0,
+            "title": "Benchmark Ma De Risk Days",
+            "type": "integer"
+          },
+          "breadth_de_risk_days": {
+            "default": 0,
+            "title": "Breadth De Risk Days",
+            "type": "integer"
+          },
+          "limit_blocks": {
+            "default": 0,
+            "title": "Limit Blocks",
+            "type": "integer"
+          },
+          "macro_de_risk_days": {
+            "default": 0,
+            "title": "Macro De Risk Days",
+            "type": "integer"
+          },
+          "min_weight_drops": {
+            "default": 0,
+            "title": "Min Weight Drops",
+            "type": "integer"
+          },
+          "one_word_limit_blocks": {
+            "default": 0,
+            "title": "One Word Limit Blocks",
+            "type": "integer"
+          },
+          "single_weight_cap_clips": {
+            "default": 0,
+            "title": "Single Weight Cap Clips",
+            "type": "integer"
+          },
+          "suspension_deferrals": {
+            "default": 0,
+            "title": "Suspension Deferrals",
+            "type": "integer"
+          },
+          "trailing_stop_exits": {
+            "default": 0,
+            "title": "Trailing Stop Exits",
+            "type": "integer"
+          }
+        },
+        "title": "RuleTriggerSummaryResponse",
+        "type": "object"
+      },
       "RunResponse": {
         "description": "运行记录响应.",
         "properties": {
@@ -30765,6 +31281,22 @@
             "description": "当前步骤描述",
             "title": "Current Step",
             "type": "string"
+          },
+          "engine_track": {
+            "anyOf": [
+              {
+                "enum": [
+                  "track1",
+                  "track2"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "回测引擎轨道 (track1 向量初筛 / track2 事件终验)",
+            "title": "Engine Track"
           },
           "error_message": {
             "default": "",
@@ -30823,6 +31355,18 @@
             "description": "运行唯一标识",
             "title": "Run Id",
             "type": "string"
+          },
+          "spec_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "策略配置规范指纹 (StrategySpecV3 或 canonical SHA-256)",
+            "title": "Spec Hash"
           },
           "started_at": {
             "default": "",
@@ -32048,6 +32592,66 @@
         "title": "SignalVetoResponse",
         "type": "object"
       },
+      "SimulatedHoldingsRiskResponse": {
+        "description": "Explicitly labeled 120d current-holdings back-projected risk simulation.",
+        "properties": {
+          "annualized_volatility_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annualized Volatility Pct"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Pct"
+          },
+          "sample_days": {
+            "title": "Sample Days",
+            "type": "integer"
+          },
+          "var_95_daily_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Var 95 Daily Pct"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "window_days",
+          "sample_days",
+          "max_drawdown_pct",
+          "annualized_volatility_pct",
+          "var_95_daily_pct"
+        ],
+        "title": "SimulatedHoldingsRiskResponse",
+        "type": "object"
+      },
       "SourceDataResponse": {
         "description": "Source API 响应模型.",
         "properties": {
@@ -32314,6 +32918,88 @@
         "title": "StrategyBlock2FactorResponse",
         "type": "object"
       },
+      "StrategyPaperBindingReceiptResponse": {
+        "description": "Readback & activation receipt for 1:1 StrategyV3 -> Paper account binding.",
+        "properties": {
+          "account_created": {
+            "default": false,
+            "title": "Account Created",
+            "type": "boolean"
+          },
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "account_name": {
+            "title": "Account Name",
+            "type": "string"
+          },
+          "auto_follow": {
+            "title": "Auto Follow",
+            "type": "boolean"
+          },
+          "initial_cash": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Cash"
+          },
+          "next_signal_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Signal Date"
+          },
+          "price_mode": {
+            "enum": [
+              "next_open",
+              "next_vwap"
+            ],
+            "title": "Price Mode",
+            "type": "string"
+          },
+          "rebound_from_strategy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebound From Strategy Id"
+          },
+          "rebound_from_strategy_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebound From Strategy Name"
+          }
+        },
+        "required": [
+          "account_id",
+          "account_name",
+          "auto_follow",
+          "price_mode"
+        ],
+        "title": "StrategyPaperBindingReceiptResponse",
+        "type": "object"
+      },
       "StrategyResponse": {
         "description": "策略响应.",
         "properties": {
@@ -32498,6 +33184,47 @@
               }
             ]
           },
+          "engine_track": {
+            "default": "track2",
+            "enum": [
+              "track1",
+              "track2"
+            ],
+            "title": "Engine Track",
+            "type": "string"
+          },
+          "final_nav": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Nav"
+          },
+          "rule_triggers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuleTriggerSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
           "screen": {
             "$ref": "#/components/schemas/FastScreenResponse"
           },
@@ -32512,6 +33239,22 @@
           "strategy_version": {
             "title": "Strategy Version",
             "type": "integer"
+          },
+          "total_trades": {
+            "default": 0,
+            "title": "Total Trades",
+            "type": "integer"
+          },
+          "verified_spec_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Spec Hash"
           },
           "walk_forward": {
             "anyOf": [
@@ -32580,6 +33323,16 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "paper_binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrategyPaperBindingReceiptResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "paper_price_mode": {
             "enum": [
@@ -36302,6 +37055,17 @@
             "title": "Is Oos Sharpe Ratio",
             "type": "number"
           },
+          "observed_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Days"
+          },
           "oos_positive_fold_ratio": {
             "title": "Oos Positive Fold Ratio",
             "type": "number"
@@ -36313,6 +37077,26 @@
           "oos_sharpe_median": {
             "title": "Oos Sharpe Median",
             "type": "number"
+          },
+          "required_min_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Min Days"
+          },
+          "verification_status": {
+            "default": "verified",
+            "enum": [
+              "verified",
+              "insufficient_window"
+            ],
+            "title": "Verification Status",
+            "type": "string"
           }
         },
         "required": [
@@ -49683,16 +50467,6 @@
           },
           {
             "in": "query",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "title": "Session Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
             "name": "start_date",
             "required": true,
             "schema": {
@@ -49713,55 +50487,106 @@
           },
           {
             "in": "query",
-            "name": "knowledge_cutoff",
-            "required": true,
+            "name": "session_id",
+            "required": false,
             "schema": {
-              "format": "date-time",
-              "title": "Knowledge Cutoff",
-              "type": "string"
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "knowledge_cutoff",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Knowledge Cutoff"
             }
           },
           {
             "in": "query",
             "name": "publication_cutoff",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "date-time",
-              "title": "Publication Cutoff",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Publication Cutoff"
             }
           },
           {
             "in": "query",
             "name": "data_version_ids",
-            "required": true,
+            "required": false,
             "schema": {
-              "items": {
-                "type": "string"
-              },
-              "minItems": 1,
-              "title": "Data Version Ids",
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Data Version Ids"
             }
           },
           {
             "in": "query",
             "name": "ledger_event_count",
-            "required": true,
+            "required": false,
             "schema": {
-              "minimum": 1,
-              "title": "Ledger Event Count",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ledger Event Count"
             }
           },
           {
             "in": "query",
             "name": "ledger_hash",
-            "required": true,
+            "required": false,
             "schema": {
-              "minLength": 1,
-              "title": "Ledger Hash",
-              "type": "string"
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ledger Hash"
             }
           },
           {
@@ -51906,7 +52731,7 @@
     },
     "/api/v1/portfolio/review/cockpit": {
       "get": {
-        "description": "Return Weekly Review cash identity, 4-leg Alpha Waterfall, Brinson & plans.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Return Weekly Review identity, 8-step Alpha Waterfall, Carino Brinson & plans.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "portfolio_review_get_cockpit",
         "parameters": [
           {
@@ -51971,6 +52796,23 @@
                 }
               ],
               "title": "Strategy Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "benchmark_index_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Benchmark Index Code"
             }
           },
           {
@@ -55558,6 +56400,7 @@
     },
     "/api/v1/strategies": {
       "get": {
+        "deprecated": true,
         "description": "列出策略.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_list_strategies",
         "parameters": [
@@ -55690,6 +56533,7 @@
         "x-ditto-maturity": "initial-focus"
       },
       "post": {
+        "deprecated": true,
         "description": "创建策略.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_create_strategy",
         "parameters": [
@@ -57077,6 +57921,7 @@
     },
     "/api/v1/strategies/{strategy_id}": {
       "get": {
+        "deprecated": true,
         "description": "获取策略详情.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_get_strategy",
         "parameters": [
@@ -57191,6 +58036,7 @@
         "x-ditto-maturity": "initial-focus"
       },
       "put": {
+        "deprecated": true,
         "description": "更新策略.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_update_strategy",
         "parameters": [
@@ -57326,6 +58172,7 @@
     },
     "/api/v1/strategies/{strategy_id}/active": {
       "get": {
+        "deprecated": true,
         "description": "获取 active pointer + published payload；无 active pointer 返回 404.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_get_active_strategy",
         "parameters": [
@@ -57442,6 +58289,7 @@
     },
     "/api/v1/strategies/{strategy_id}/versions": {
       "get": {
+        "deprecated": true,
         "description": "列出策略的版本历史（newest first）.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_list_strategy_versions",
         "parameters": [
@@ -57558,6 +58406,7 @@
     },
     "/api/v1/strategies/{strategy_id}/versions/{version}": {
       "get": {
+        "deprecated": true,
         "description": "Return one immutable canonical version and its catalog state.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "design_strategy_version_detail",
         "parameters": [
@@ -57684,6 +58533,7 @@
     },
     "/api/v1/strategies/{strategy_id}/versions/{version}/diff": {
       "get": {
+        "deprecated": true,
         "description": "返回 version v 相对 parent_version 的 canonical spec 字段级 diff.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_diff_strategy_version",
         "parameters": [
@@ -57809,6 +58659,7 @@
     },
     "/api/v1/strategies/{strategy_id}/versions/{version}/validate": {
       "post": {
+        "deprecated": true,
         "description": "校验 candidate spec_json（pre-save），返回 canonical hash + 合法性 + 变更检测.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_validate_strategy_version",
         "parameters": [

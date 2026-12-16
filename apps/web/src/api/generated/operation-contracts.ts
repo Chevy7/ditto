@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 40619c0c1d8fe5e28681aae4b19f87c233c687577fb8a30527676c662cafbd35
+ * Schema SHA-256: d8f774df60b4c2e8dd17edd2ca1cf4d841f61f8fa486af5fa11fb6d5102fbe33
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -2110,7 +2110,7 @@ export const operationRequestContracts = {
   "get /api/v1/portfolio/review/cockpit": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["account_id", "end_date", "paper_account_id", "start_date", "strategy_id"],
+      "query": ["account_id", "benchmark_index_code", "end_date", "paper_account_id", "start_date", "strategy_id"],
     },
   },
   "get /api/v1/portfolio/review/tag-stats": {
