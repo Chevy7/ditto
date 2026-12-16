@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { LinkedQuickChartWorkflow } from "./linked-quick-chart-workflow";
 
 const mockNavigate = vi.fn();
@@ -34,7 +35,13 @@ vi.mock("@/features/instruments", () => ({
 }));
 
 describe("LinkedQuickChartWorkflow extensions", () => {
-	it("forwards markers, priceZones, initialFocusTime, and renders extraPanels", () => {
+	beforeEach(() => {
+		mockNavigate.mockReset();
+		useNavigationTrailStore.getState().clearTrail();
+		window.history.replaceState({}, "", "/markets");
+	});
+
+	it("forwards markers, priceZones, initialFocusTime, renders extraPanels, and pushes a TrailFrame on expand", async () => {
 		capturedCockpitProps.length = 0;
 		render(
 			<LinkedQuickChartWorkflow
@@ -65,11 +72,17 @@ describe("LinkedQuickChartWorkflow extensions", () => {
 			</LinkedQuickChartWorkflow>,
 		);
 
-		expect(screen.getByTestId("mock-quick-cockpit")).toBeInTheDocument();
+		expect(await screen.findByTestId("mock-quick-cockpit")).toBeInTheDocument();
 		expect(screen.getByTestId("quick-chart-extra-panels")).toHaveTextContent("排雷胶囊与成交证据");
 		const lastProps = capturedCockpitProps[capturedCockpitProps.length - 1]!;
 		expect(lastProps["markers"]).toHaveLength(1);
 		expect(lastProps["priceZones"]).toHaveLength(1);
 		expect(lastProps["initialFocusTime"]).toBe(1731024000);
+
+		fireEvent.click(screen.getByTestId("quick-chart-expand"));
+		expect(useNavigationTrailStore.getState().frames).toHaveLength(1);
+		expect(useNavigationTrailStore.getState().frames[0]?.route).toBe("/markets");
+		expect(useNavigationTrailStore.getState().frames[0]?.selectionKey).toBe("000001.SZ");
+		expect(mockNavigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/instruments/$id", params: { id: "1" } }));
 	});
 });

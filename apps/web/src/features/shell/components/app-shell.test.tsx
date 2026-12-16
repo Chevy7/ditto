@@ -1,5 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useNavigationTrailStore } from "@/features/navigation";
+import { useUIPreferences } from "../hooks/use-ui-preferences";
 import { WorkspaceShell } from "./workspace-shell";
 
 const mockUseLocation = vi.fn().mockReturnValue({ pathname: "/" });
@@ -20,38 +22,49 @@ vi.mock("@tanstack/react-router", async () => {
 	};
 });
 
-describe("WorkspaceShell", () => {
+describe("WorkspaceShell (V15 52px rail + 44px topbar + 28px status bar)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockUseLocation.mockReturnValue({ pathname: "/" });
+		useNavigationTrailStore.getState().clearTrail();
+		useUIPreferences.setState({ theme: "mist", density: "standard", marketRegion: "cn" });
 	});
 
-	it("renders vertical flex layout with 48px top header, zero left Rail, and zero NoiseLayer", () => {
+	it("renders V15 CSS grid with 52px 5-domain left rail, 44px single-row topbar, and 28px unified status bar", () => {
 		const { container } = render(<WorkspaceShell>Page Content</WorkspaceShell>);
 		const shell = container.firstChild as HTMLElement;
-		expect(shell.className).toContain("flex");
-		expect(shell.className).toContain("flex-col");
+		expect(shell.className).toContain("grid");
+		expect(shell.className).toContain("grid-cols-[var(--width-rail)_minmax(0,1fr)]");
+		expect(shell.className).toContain("grid-rows-[var(--height-topbar)_minmax(0,1fr)_var(--height-status-bar)]");
 		expect(shell.className).toContain("h-screen");
 		expect(shell.className).toContain("w-screen");
+		expect(shell.className).toContain("overflow-hidden");
 
-		expect(screen.getByRole("banner")).toBeInTheDocument();
+		expect(container.querySelector("[data-slot='rail']")).toBeInTheDocument();
 		expect(screen.getByRole("navigation", { name: "主导航" })).toBeInTheDocument();
-		expect(container.querySelector("[data-slot='rail']")).toBeNull();
+		expect(screen.getByRole("banner")).toBeInTheDocument();
+		expect(container.querySelector("[data-slot='status-bar']")).toBeInTheDocument();
+		expect(container.querySelector("[data-slot='status-bar']")?.className).not.toContain("fixed");
 		expect(container.querySelector("[data-slot='noise-layer']")).toBeNull();
 		expect(screen.getByText("Page Content")).toBeInTheDocument();
 	});
 
-	it("provides a scrollable main viewport (min-h-0 flex-1 overflow-y-auto) to prevent Portfolio clipping", () => {
-		render(<WorkspaceShell>Long Portfolio Ledger</WorkspaceShell>);
+	it("provides a single main scroll container without nested double overflow-y-auto on <main>", () => {
+		const { container } = render(<WorkspaceShell>Long Portfolio Ledger</WorkspaceShell>);
 		const main = screen.getByRole("main");
-		expect(main.className).toContain("min-h-0");
-		expect(main.className).toContain("flex-1");
-		expect(main.className).toContain("overflow-y-auto");
+		expect(main.className).toContain("overflow-hidden");
+		expect(main.className).not.toContain("overflow-y-auto");
+		const scrollPane = container.querySelector("[data-scroll-pane='main']") as HTMLElement;
+		expect(scrollPane).toBeInTheDocument();
+		expect(scrollPane.className).toContain("overflow-y-auto");
+		expect(scrollPane.className).toContain("min-h-0");
+		expect(scrollPane.className).toContain("flex-1");
 	});
 
-	it("renders persistent 36px sub-navigation for non-Today domains and hides it on Today", () => {
+	it("renders domain sub-tabs inside the single 44px topbar and Today label on '/'", () => {
 		const { rerender } = render(<WorkspaceShell>Today</WorkspaceShell>);
 		expect(screen.queryByRole("navigation", { name: /子导航/ })).not.toBeInTheDocument();
+		expect(screen.getByTestId("today-subtab")).toHaveTextContent("今日驾驶舱");
 
 		mockUseLocation.mockReturnValue({ pathname: "/research/strategies/strat-001" });
 		rerender(<WorkspaceShell>Strategy</WorkspaceShell>);
@@ -59,16 +72,16 @@ describe("WorkspaceShell", () => {
 		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
 	});
 
-	it("renders optional timeTravelBanner and overlays slots", () => {
+	it("renders optional timeTravelBanner inside main viewport and overlays slot", () => {
 		render(
 			<WorkspaceShell
-				timeTravelBanner={<div role="status">历史时点视图 · 2026-06-15 POST_CLOSE</div>}
+				timeTravelBanner={<div data-testid="time-travel-banner">历史时点视图 · 2026-06-15 POST_CLOSE</div>}
 				overlays={<div data-testid="shell-overlays" />}
 			>
 				Content
 			</WorkspaceShell>,
 		);
-		expect(screen.getByRole("status")).toHaveTextContent("历史时点视图");
+		expect(screen.getByTestId("time-travel-banner")).toHaveTextContent("历史时点视图");
 		expect(screen.getByTestId("shell-overlays")).toBeInTheDocument();
 	});
 });

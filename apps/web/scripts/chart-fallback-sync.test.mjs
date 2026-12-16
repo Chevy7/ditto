@@ -60,7 +60,7 @@ function toEngineColor(raw, tokens) {
 }
 
 describe("chart fallback colors stay in sync with design tokens", () => {
-	test("every fallback equals the resolved dark :root token value", () => {
+	test("every fallback equals the resolved Mist :root token value", () => {
 		const tokens = buildTokenMap();
 		for (const [cssVar, fallback] of Object.entries(CHART_FALLBACK_COLORS)) {
 			// cssVar 形如 "var(--chart-bg)"；extractTokensFromCss 的键不带 -- 前缀

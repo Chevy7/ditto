@@ -72,7 +72,7 @@ export function ModelHistoryPanel({ strategyId, asOf }: { readonly strategyId: s
 						<AccountComparisonEntry kind="model" identity={{ strategyId }} />
 					</span>
 				</div>
-				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 					只读重放当时保存的目标与生效时间；缺目标的日期留空，不以当前权重倒算，重放无费用与分红假设
 				</p>
 			</header>
@@ -182,7 +182,7 @@ export function ModelHistoryPanel({ strategyId, asOf }: { readonly strategyId: s
 								key={target.artifact_id}
 								className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2"
 							>
-								<p className="text-[11px] text-(--color-foreground-tertiary)">{target.signal_date} 的保存目标</p>
+								<p className="text-xs text-(--color-foreground-tertiary)">{target.signal_date} 的保存目标</p>
 								<p className="mt-1 break-all font-data text-xs text-(--color-foreground-secondary)">
 									{target.artifact_id}
 								</p>

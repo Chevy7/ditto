@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type { InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
@@ -13,10 +13,19 @@ import {
 } from "../api/paper-accounts";
 import type { PortfolioComparisonIdentity } from "../api/portfolio-comparison";
 import { tradingKeys } from "../api/query-keys";
-import { HistoryComparisonPanel } from "./history-comparison-panel";
-import { ManualAccountWorkspace } from "./manual-account-workspace";
-import { PaperAccountWorkspace } from "./paper-account-workspace";
-import { PortfolioComparisonWorkspace } from "./portfolio-comparison-workspace";
+
+const LazyHistoryComparisonPanel = lazy(() =>
+	import("./history-comparison-panel").then((module) => ({ default: module.HistoryComparisonPanel })),
+);
+const LazyManualAccountWorkspace = lazy(() =>
+	import("./manual-account-workspace").then((module) => ({ default: module.ManualAccountWorkspace })),
+);
+const LazyPaperAccountWorkspace = lazy(() =>
+	import("./paper-account-workspace").then((module) => ({ default: module.PaperAccountWorkspace })),
+);
+const LazyPortfolioComparisonWorkspace = lazy(() =>
+	import("./portfolio-comparison-workspace").then((module) => ({ default: module.PortfolioComparisonWorkspace })),
+);
 
 export type UnifiedAccountTab = "model" | "paper" | "manual";
 
@@ -403,44 +412,52 @@ export function UnifiedAccountsPage({
 			</header>
 
 			<div role="tabpanel" aria-label={`${currentTab} 账户面板`}>
-				{currentTab === "model" &&
-					(exactComparisonIdentity ? (
-						<PortfolioComparisonWorkspace identity={exactComparisonIdentity} />
-					) : (
-						<HistoryComparisonPanel />
-					))}
-				{currentTab === "paper" && (
-					<div className="space-y-3">
-						<PaperAutoFollowCard
-							key={activePaperId || "paper-none"}
-							accountId={activePaperId}
-							strategyOptions={strategyOptions}
-							asOfDate={effectiveAsOf}
-						/>
-						<PaperAccountWorkspace
-							accountId={selectedPaperAccountId}
-							sessionId={selectedPaperSessionId}
+				<Suspense
+					fallback={
+						<div className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-4 text-center text-xs text-(--text-secondary)">
+							正在加载账户工作区…
+						</div>
+					}
+				>
+					{currentTab === "model" &&
+						(exactComparisonIdentity ? (
+							<LazyPortfolioComparisonWorkspace identity={exactComparisonIdentity} />
+						) : (
+							<LazyHistoryComparisonPanel />
+						))}
+					{currentTab === "paper" && (
+						<div className="space-y-3">
+							<PaperAutoFollowCard
+								key={activePaperId || "paper-none"}
+								accountId={activePaperId}
+								strategyOptions={strategyOptions}
+								asOfDate={effectiveAsOf}
+							/>
+							<LazyPaperAccountWorkspace
+								accountId={selectedPaperAccountId}
+								sessionId={selectedPaperSessionId}
+								asOf={effectiveAsOf}
+								strategyOptions={strategyOptions}
+								onWorkspaceSelected={(accId, sessId) => {
+									setSelectedPaperAccountId(accId);
+									setSelectedPaperSessionId(sessId);
+								}}
+							/>
+						</div>
+					)}
+					{currentTab === "manual" && (
+						<LazyManualAccountWorkspace
+							accountId={selectedManualAccountId}
 							asOf={effectiveAsOf}
-							strategyOptions={strategyOptions}
-							onWorkspaceSelected={(accId, sessId) => {
-								setSelectedPaperAccountId(accId);
-								setSelectedPaperSessionId(sessId);
-							}}
+							onAccountSelected={(accId) => setSelectedManualAccountId(accId)}
+							onSwitchAccount={() => setSelectedManualAccountId(undefined)}
+							instrumentOptions={instrumentOptions}
+							isSearchingInstruments={isSearchingInstruments}
+							onInstrumentSearchChange={onInstrumentSearchChange}
+							availableDataVersionIds={availableDataVersionIds}
 						/>
-					</div>
-				)}
-				{currentTab === "manual" && (
-					<ManualAccountWorkspace
-						accountId={selectedManualAccountId}
-						asOf={effectiveAsOf}
-						onAccountSelected={(accId) => setSelectedManualAccountId(accId)}
-						onSwitchAccount={() => setSelectedManualAccountId(undefined)}
-						instrumentOptions={instrumentOptions}
-						isSearchingInstruments={isSearchingInstruments}
-						onInstrumentSearchChange={onInstrumentSearchChange}
-						availableDataVersionIds={availableDataVersionIds}
-					/>
-				)}
+					)}
+				</Suspense>
 			</div>
 		</div>
 	);

@@ -36,17 +36,19 @@ export function layerFromFilename(filename: string): TokenLayer {
 // ── Theme Context ─────────────────────────────
 // CSS selectors that define token overrides per context.
 
-export const THEME_CONTEXTS = ["default", "light", "domain", "density", "intl", "lightDomain"] as const;
+export const THEME_CONTEXTS = ["default", "carbon", "intl", "carbonIntl", "density"] as const;
 
 export type ThemeContext = (typeof THEME_CONTEXTS)[number];
 
 /** Classify a CSS selector into a ThemeContext. */
 export function themeContextFromSelector(selector: string): ThemeContext {
 	if (selector === ":root") return "default";
-	if (selector.includes("light")) return selector.includes("domain") ? "lightDomain" : "light";
-	if (selector.includes("domain")) return "domain";
+	const hasCarbon = selector.includes('data-theme="carbon"') || selector.includes("data-theme='carbon'");
+	const hasIntl = selector.includes("intl") || selector.includes("market-intl");
+	if (hasCarbon && hasIntl) return "carbonIntl";
+	if (hasCarbon) return "carbon";
+	if (hasIntl) return "intl";
 	if (selector.includes("density")) return "density";
-	if (selector.includes("intl") || selector.includes("market-intl")) return "intl";
 	return "default";
 }
 

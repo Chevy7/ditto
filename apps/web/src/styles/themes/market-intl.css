@@ -1,6 +1,8 @@
-/* 国际市场色覆盖（绿涨红跌） */
-/* 注意：共享 token（design-tokens/tokens-domain.css）已包含 [data-market-region="intl"] 覆盖
- * 此文件保留 React 专用的 Tailwind namespace 别名覆盖 */
+/* 国际市场色覆盖（绿涨红跌）
+ * 注意：共享 token（design-tokens/tokens-domain.css）已包含 [data-market-region="intl"]
+ * 与 [data-theme="carbon"][data-market-region="intl"] 的成对前景+背景+热力图+印章翻转。
+ * 此文件保留 React 专用的 Tailwind namespace 别名覆盖。
+ */
 [data-market-region="intl"] {
 	--color-market-up: var(--market-up-fg);
 	--color-market-down: var(--market-down-fg);
@@ -8,8 +10,8 @@
 	--color-market-down-fg: var(--market-down-fg);
 	--color-market-up-bg: var(--market-up-bg);
 	--color-market-down-bg: var(--market-down-bg);
-	--color-market-limit-up: var(--market-weak-fg);
-	--color-market-limit-down: var(--market-strong-fg);
+	--color-market-limit-up: var(--market-strong-fg);
+	--color-market-limit-down: var(--market-weak-fg);
 	--color-signal-buy: var(--market-up-fg);
 	--color-signal-sell: var(--market-down-fg);
 }

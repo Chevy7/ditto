@@ -52,7 +52,7 @@ describe("css-parser", () => {
 			const tokens = parseAllTokenFiles(TOKENS_DIR);
 			const brand500 = tokens.find((t) => t.name === "brand-500" && t.selector === ":root");
 			expect(brand500).toBeDefined();
-			expect(brand500!.value).toBe("oklch(0.78081 0.06101 242.522)");
+			expect(brand500!.value).toBe("oklch(0.43275 0.0762 246.584)");
 			expect(brand500!.layer).toBe("base");
 		});
 
@@ -74,11 +74,11 @@ describe("css-parser", () => {
 			const tokens = parseAllTokenFiles(TOKENS_DIR);
 			const duration = tokens.find((t) => t.name === "motion-duration-fast" && t.selector === ":root");
 			expect(duration).toBeDefined();
-			expect(duration!.value).toBe("100ms");
+			expect(duration!.value).toBe("90ms");
 
-			const easing = tokens.find((t) => t.name === "motion-easing-standard" && t.selector === ":root");
+			const easing = tokens.find((t) => t.name === "motion-easing-detent" && t.selector === ":root");
 			expect(easing).toBeDefined();
-			expect(easing!.value).toContain("cubic-bezier");
+			expect(easing!.value).toBe("cubic-bezier(0.22, 1, 0.36, 1)");
 		});
 
 		it("extracts font-family tokens with quoted strings", () => {
@@ -95,23 +95,23 @@ describe("css-parser", () => {
 			expect(upSym!.value).toBe('"\\25B2"');
 		});
 
-		it("extracts semantic layer tokens with pure Graphite G oklch values and var() references", () => {
+		it("extracts semantic layer tokens with pure Mist V15 oklch values and focus token", () => {
 			const tokens = parseAllTokenFiles(TOKENS_DIR);
 			const surfaceApp = tokens.find((t) => t.name === "surface-app" && t.selector === ":root");
 			expect(surfaceApp).toBeDefined();
-			expect(surfaceApp!.value).toBe("oklch(0.22354 0.01233 248.378)");
+			expect(surfaceApp!.value).toBe("oklch(0.94241 0.00457 258.325)");
 			expect(surfaceApp!.layer).toBe("semantic");
 
 			const borderFocus = tokens.find((t) => t.name === "border-focus" && t.selector === ":root");
 			expect(borderFocus).toBeDefined();
-			expect(borderFocus!.value).toBe("var(--brand-accent)");
+			expect(borderFocus!.value).toBe("oklch(0.2042 0.01287 264.235)");
 		});
 
 		it("extracts interaction layer solid focus ring tokens", () => {
 			const tokens = parseAllTokenFiles(TOKENS_DIR);
 			const focusRing = tokens.find((t) => t.name === "interaction-focus-ring" && t.selector === ":root");
 			expect(focusRing).toBeDefined();
-			expect(focusRing!.value).toBe("var(--brand-accent)");
+			expect(focusRing!.value).toBe("var(--border-focus)");
 			expect(focusRing!.layer).toBe("interaction");
 		});
 
@@ -136,11 +136,15 @@ describe("css-parser", () => {
 			expect(rootTokens.every((t) => t.context === "default")).toBe(true);
 		});
 
-		it("classifies light theme tokens correctly", () => {
+		it("classifies carbon theme and compound carbon+intl tokens correctly", () => {
 			const tokens = parseAllTokenFiles(TOKENS_DIR);
-			const lightTokens = tokens.filter((t) => t.selector === '[data-theme="light"]');
-			expect(lightTokens.length).toBeGreaterThan(0);
-			expect(lightTokens.every((t) => t.context === "light")).toBe(true);
+			const carbonTokens = tokens.filter((t) => t.selector === '[data-theme="carbon"]');
+			expect(carbonTokens.length).toBeGreaterThan(0);
+			expect(carbonTokens.every((t) => t.context === "carbon")).toBe(true);
+
+			const carbonIntlTokens = tokens.filter((t) => t.selector === '[data-theme="carbon"][data-market-region="intl"]');
+			expect(carbonIntlTokens.length).toBeGreaterThan(0);
+			expect(carbonIntlTokens.every((t) => t.context === "carbonIntl")).toBe(true);
 		});
 
 		it("classifies density tokens correctly", () => {
@@ -165,11 +169,11 @@ describe("css-parser", () => {
 			expect(fontUi!.value).toContain('"Inter"');
 		});
 
-		it("finds light-mode overrides for base tokens", () => {
+		it("finds carbon-mode overrides for base tokens", () => {
 			const tokens = parseAllTokenFiles(TOKENS_DIR);
-			const lightNeutral0 = tokens.find((t) => t.name === "neutral-0" && t.selector === '[data-theme="light"]');
-			expect(lightNeutral0).toBeDefined();
-			expect(lightNeutral0!.value).toBe("oklch(0.94724 0.00542 117.926)");
+			const carbonNeutral0 = tokens.find((t) => t.name === "neutral-0" && t.selector === '[data-theme="carbon"]');
+			expect(carbonNeutral0).toBeDefined();
+			expect(carbonNeutral0!.value).toBe("oklch(0.15999 0.00418 285.918)");
 		});
 
 		it("finds tokens with transparent values", () => {
@@ -181,9 +185,9 @@ describe("css-parser", () => {
 
 		it("finds tokens with alpha oklch values", () => {
 			const tokens = parseAllTokenFiles(TOKENS_DIR);
-			const upBg = tokens.find((t) => t.name === "market-up-bg" && t.selector === ":root");
-			expect(upBg).toBeDefined();
-			expect(upBg!.value).toContain("/");
+			const upSubtle = tokens.find((t) => t.name === "market-up-subtle" && t.selector === ":root");
+			expect(upSubtle).toBeDefined();
+			expect(upSubtle!.value).toContain("/");
 		});
 	});
 

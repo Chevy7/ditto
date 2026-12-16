@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "@/components/shell";
 import { fetchInstrumentCatalog } from "@/features/instruments";
-import { DOMAINS } from "@/features/navigation";
+import { DOMAINS, useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { runSystemDoctor, systemDataHealthKeys, triggerSystemRefetch } from "@/features/system";
 import { toPinyinInitials } from "@/lib/pinyin";
@@ -108,6 +108,7 @@ export function CommandPaletteWorkflow({
 					description: entry.path,
 					keywords: [entry.path],
 					onSelect: () => {
+						useNavigationTrailStore.getState().clearTrail();
 						void navigate({ to: entry.path });
 					},
 				}))
@@ -147,6 +148,7 @@ export function CommandPaletteWorkflow({
 					...(domain.shortcut ? { shortcut: domain.shortcut } : {}),
 					keywords: ROUTE_KEYWORDS[domain.path] ?? [domain.path],
 					onSelect: () => {
+						useNavigationTrailStore.getState().clearTrail();
 						recordRecentVisit(domain.path, domain.label);
 						void navigate({ to: domain.path });
 					},
@@ -163,6 +165,7 @@ export function CommandPaletteWorkflow({
 					...(sub.shortcut ? { shortcut: sub.shortcut } : {}),
 					keywords: ROUTE_KEYWORDS[sub.path] ?? [sub.path],
 					onSelect: () => {
+						useNavigationTrailStore.getState().clearTrail();
 						recordRecentVisit(sub.path, `${domain.label} · ${sub.label}`);
 						void navigate({ to: sub.path });
 					},
@@ -230,13 +233,13 @@ export function CommandPaletteWorkflow({
 			{
 				id: "action-toggle-theme",
 				kind: "action",
-				label: `切换暗/亮主题（当前：${theme === "dark" ? "暗色" : "亮色"}）`,
-				description: "切换 Graphite G 日/夜双主题",
-				keywords: ["theme", "dark", "light", "zhuti"],
+				label: `切换银雾/纯炭主题（当前：${theme === "mist" ? "冰川银雾" : "纯炭"}）`,
+				description: "切换 V15 冰川银雾（日间默认）与纯炭（夜间）双主题（快捷键 T）",
+				keywords: ["theme", "mist", "carbon", "dark", "light", "zhuti", "银雾", "纯炭"],
 				onSelect: () => {
-					const next = theme === "dark" ? "light" : "dark";
+					const next = theme === "mist" ? "carbon" : "mist";
 					setTheme(next);
-					onActionFeedback(`已切换为 Graphite G ${next === "dark" ? "暗色" : "亮色"}主题`);
+					onActionFeedback(`已切换为 ${next === "mist" ? "冰川银雾 (Mist)" : "纯炭 (Carbon)"} 主题`);
 				},
 			},
 			{

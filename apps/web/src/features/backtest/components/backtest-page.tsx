@@ -1,7 +1,7 @@
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { StageProgressBar } from "@/components/data";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
@@ -39,16 +39,22 @@ import { BacktestDividends } from "./backtest-dividends";
 import { BacktestFeeStatementView } from "./backtest-fee-statement";
 import { BacktestJudgmentSection } from "./backtest-judgment-section";
 import { BacktestKpiStrip } from "./backtest-kpi-strip";
-import { type BacktestCompareContextState, BacktestMultiRunCompare } from "./backtest-multi-run-compare";
+import type { BacktestCompareContextState } from "./backtest-multi-run-compare";
 import { type BacktestOverlayId, BacktestOverlays, backtestActions } from "./backtest-overlays";
 import { BacktestOverview } from "./backtest-overview";
-import { BacktestParameterSweep } from "./backtest-parameter-sweep";
 import { BacktestRequestPanel } from "./backtest-request-panel";
 import { BacktestReturnsView } from "./backtest-returns-view";
 import { BacktestRunCoverage } from "./backtest-run-coverage";
 import { BacktestTrades } from "./backtest-trades";
 import { BacktestUsage } from "./backtest-usage";
 import { BacktestYearlyTable } from "./backtest-yearly-table";
+
+const LazyBacktestMultiRunCompare = lazy(() =>
+	import("./backtest-multi-run-compare").then((module) => ({ default: module.BacktestMultiRunCompare })),
+);
+const LazyBacktestParameterSweep = lazy(() =>
+	import("./backtest-parameter-sweep").then((module) => ({ default: module.BacktestParameterSweep })),
+);
 
 export interface BacktestPageProps {
 	readonly routeSearch?: BacktestRouteSearch;
@@ -544,16 +550,24 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 										<p className="text-xs text-(--color-foreground-secondary)">正在读取所选对比运行元数据…</p>
 									) : (
 										<div className="space-y-4">
-											<BacktestMultiRunCompare
-												runs={compareRuns}
-												initialBaselineId={routeSearch.baseline ?? null}
-												initialVariantId={routeSearch.variant ?? null}
-												initialFromDate={routeSearch.from ?? null}
-												initialToDate={routeSearch.to ?? null}
-												initialPinnedDate={routeSearch.pinnedDate ?? null}
-												suppressContinuePersist={isIndependentTab}
-												onContextChange={setCompareCtx}
-											/>
+											<Suspense
+												fallback={
+													<p className="py-4 text-center text-xs text-(--color-foreground-secondary)">
+														正在加载多运行对比工作台…
+													</p>
+												}
+											>
+												<LazyBacktestMultiRunCompare
+													runs={compareRuns}
+													initialBaselineId={routeSearch.baseline ?? null}
+													initialVariantId={routeSearch.variant ?? null}
+													initialFromDate={routeSearch.from ?? null}
+													initialToDate={routeSearch.to ?? null}
+													initialPinnedDate={routeSearch.pinnedDate ?? null}
+													suppressContinuePersist={isIndependentTab}
+													onContextChange={setCompareCtx}
+												/>
+											</Suspense>
 											<BacktestJudgmentSection
 												runIds={activeCompareIds}
 												runs={compareRuns}
@@ -572,7 +586,15 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 									title="2D 参数邻域稳健性热图"
 									description="Track 1 向量化 5×5 参数高原热图（统计发散色阶，点击任意格右侧即时联动净值曲线）。"
 								>
-									<BacktestParameterSweep defaultStrategyFamily={run.strategyId} />
+									<Suspense
+										fallback={
+											<p className="py-4 text-center text-xs text-(--color-foreground-secondary)">
+												正在加载 2D 参数稳健性热图…
+											</p>
+										}
+									>
+										<LazyBacktestParameterSweep defaultStrategyFamily={run.strategyId} />
+									</Suspense>
 								</WorkbenchPanel>
 							</TabsContent>
 							<TabsContent value="audit" className="m-0 h-full min-h-0 overflow-y-auto">

@@ -440,7 +440,7 @@ class ConfigProvider(Provider):
     def notification_settings(
         self,
         config_loader: ConfigLoader,
-        environment: Environment,
+        environment: Environment = Environment.DEVELOPMENT,
     ) -> NotificationSettings:
         """加载通知配置。"""
         values = load_env_file(config_loader, "notification")

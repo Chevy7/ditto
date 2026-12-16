@@ -180,7 +180,7 @@ export function AccountHistoryPanel({
 						</span>
 					)}
 				</div>
-				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">{scopeNote}</p>
+				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">{scopeNote}</p>
 			</header>
 			<div className="space-y-2.5 px-4 py-3">
 				<div className="grid gap-2 sm:grid-cols-3">
@@ -351,13 +351,13 @@ export function AccountHistoryResult({
 						key={segment.segment_id}
 						className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2"
 					>
-						<p className="text-[11px] text-(--color-foreground-tertiary)">
+						<p className="text-xs text-(--color-foreground-tertiary)">
 							分段 {segment.segment_id} · {segment.start_date} ~ {segment.end_date}
 						</p>
 						<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
 							{formatPercent(segment.linked_return)}
 						</p>
-						<p className="mt-1 text-[11px] text-(--color-foreground-secondary)">
+						<p className="mt-1 text-xs text-(--color-foreground-secondary)">
 							{CLOSED_REASON_LABELS[segment.closed_reason] ?? segment.closed_reason}
 						</p>
 					</div>

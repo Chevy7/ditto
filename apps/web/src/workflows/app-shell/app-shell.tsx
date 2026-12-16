@@ -1,7 +1,8 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { useQueryClockStore, WorkspaceShell } from "@/features/shell";
+import { restoreTrailFrameDom, useNavigationTrailStore } from "@/features/navigation";
+import { useQueryClockStore, useUIPreferences, WorkspaceShell } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { QueryClockPillWorkflow, QueryClockTimeTravelBanner } from "./query-clock-pill-workflow";
 
@@ -18,7 +19,10 @@ interface AppShellProps {
 
 export function AppShell({ children }: AppShellProps) {
 	const navigate = useNavigate();
+	const { pathname } = useLocation();
 	const stepTradingDay = useQueryClockStore((state) => state.stepTradingDay);
+	const toggleTheme = useUIPreferences((state) => state.toggleTheme);
+	const pendingRestore = useNavigationTrailStore((state) => state.pendingRestore);
 	const [isCommandOpen, setIsCommandOpen] = useState(false);
 	const [hasOpenedCommand, setHasOpenedCommand] = useState(false);
 	const [isCheatsheetOpen, setIsCheatsheetOpen] = useState(false);
@@ -51,17 +55,40 @@ export function AppShell({ children }: AppShellProps) {
 		setActionFeedback(message);
 	}, []);
 
+	const popTrail = useCallback(() => {
+		const frame = useNavigationTrailStore.getState().popFrame();
+		if (!frame) return false;
+		if (frame.search) {
+			void navigate({ to: frame.route, search: frame.search });
+		} else {
+			void navigate({ to: frame.route });
+		}
+		return true;
+	}, [navigate]);
+
+	useEffect(() => {
+		if (!pendingRestore || pendingRestore.route !== pathname) return;
+		const frame = useNavigationTrailStore.getState().consumePendingRestore();
+		if (!frame) return;
+		const rafId = window.requestAnimationFrame(() => {
+			restoreTrailFrameDom(frame);
+		});
+		return () => window.cancelAnimationFrame(rafId);
+	}, [pathname, pendingRestore]);
+
 	useEffect(() => {
 		if (!actionFeedback) return;
 		const timer = window.setTimeout(() => setActionFeedback(null), 5000);
 		return () => window.clearTimeout(timer);
 	}, [actionFeedback]);
 
+	// Tier 1 & Tier 2 (modal priority): CommandPalette -> Topbar popovers/dialogs, plus global T / G+X / [ / ].
 	useEffect(() => {
 		return attachGlobalShortcuts({
 			priority: "modal",
 			onOpenCommandPalette: toggleCommand,
 			onToggleCheatsheet: toggleCheatsheet,
+			onToggleTheme: toggleTheme,
 			onEscape: () => {
 				if (isCommandOpen) {
 					setIsCommandOpen(false);
@@ -81,17 +108,38 @@ export function AppShell({ children }: AppShellProps) {
 				setIsCommandOpen(false);
 				setIsCheatsheetOpen(false);
 				setIsClockPopoverOpen(false);
+				useNavigationTrailStore.getState().clearTrail();
 				void navigate({ to: path });
 			},
 			onStepClock: (delta) => {
 				stepTradingDay(delta);
 			},
 		});
-	}, [isCheatsheetOpen, isClockPopoverOpen, isCommandOpen, navigate, stepTradingDay, toggleCheatsheet, toggleCommand]);
+	}, [
+		isCheatsheetOpen,
+		isClockPopoverOpen,
+		isCommandOpen,
+		navigate,
+		stepTradingDay,
+		toggleCheatsheet,
+		toggleCommand,
+		toggleTheme,
+	]);
+
+	// Tier 4 (fallback priority): runs strictly AFTER route-local drawers/splits (Tier 3 default priority).
+	useEffect(() => {
+		return attachGlobalShortcuts({
+			priority: "fallback",
+			onEscape: popTrail,
+		});
+	}, [popTrail]);
 
 	return (
 		<WorkspaceShell
 			onOpenCommand={openCommand}
+			onPopTrail={() => {
+				popTrail();
+			}}
 			clockPill={<QueryClockPillWorkflow open={isClockPopoverOpen} onOpenChange={setIsClockPopoverOpen} />}
 			timeTravelBanner={<QueryClockTimeTravelBanner />}
 			overlays={
@@ -116,14 +164,14 @@ export function AppShell({ children }: AppShellProps) {
 							role="status"
 							aria-live="polite"
 							data-testid="app-shell-action-feedback"
-							className="fixed right-4 bottom-4 z-50 flex items-center gap-3 rounded-md border border-(--color-border-strong) bg-(--color-surface-2) px-3 py-2 text-xs text-(--color-foreground)"
+							className="fixed right-4 bottom-9 z-(--z-toast) flex items-center gap-3 rounded-(--radius-4) border border-(--border-strong) bg-(--surface-overlay) px-3 py-2 text-xs text-(--text-primary) shadow-(--interaction-popover-shadow)"
 						>
 							<span>{actionFeedback}</span>
 							<button
 								type="button"
 								aria-label="关闭通知"
 								onClick={() => setActionFeedback(null)}
-								className="text-(--color-foreground-tertiary) hover:text-(--color-foreground)"
+								className="text-(--text-tertiary) hover:text-(--text-primary)"
 							>
 								×
 							</button>

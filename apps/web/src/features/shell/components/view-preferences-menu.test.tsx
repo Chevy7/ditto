@@ -7,13 +7,13 @@ import { ViewPreferencesMenu } from "./view-preferences-menu";
 describe("ViewPreferencesMenu", () => {
 	beforeEach(() => {
 		useUIPreferences.setState({
-			theme: "dark",
-			density: "compact",
+			theme: "mist",
+			density: "standard",
 			marketRegion: "cn",
 			defaultHomeAccount: "",
 			sidebarCollapsed: false,
 		});
-		document.documentElement.removeAttribute("data-theme");
+		document.documentElement.setAttribute("data-theme", "mist");
 		document.documentElement.removeAttribute("data-density");
 		document.documentElement.removeAttribute("data-market-region");
 	});
@@ -27,7 +27,8 @@ describe("ViewPreferencesMenu", () => {
 		expect(screen.getByRole("menu", { name: "账户与视图偏好" })).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: "紧凑" })).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: "标准" })).toHaveAttribute("aria-checked", "true");
-		expect(screen.getByRole("menuitemradio", { name: "亮色" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "冰川银雾" })).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByRole("menuitemradio", { name: "纯炭" })).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: "国际绿涨" })).toBeInTheDocument();
 	});
 
@@ -38,11 +39,11 @@ describe("ViewPreferencesMenu", () => {
 		const trigger = screen.getByRole("button", { name: "账户与视图偏好" });
 		await user.click(trigger);
 		await user.click(screen.getByRole("menuitemradio", { name: "紧凑" }));
-		await user.click(screen.getByRole("menuitemradio", { name: "亮色" }));
+		await user.click(screen.getByRole("menuitemradio", { name: "纯炭" }));
 		await user.click(screen.getByRole("menuitemradio", { name: "国际绿涨" }));
 
-		expect(document.documentElement).toHaveAttribute("data-density", "dense");
-		expect(document.documentElement).toHaveAttribute("data-theme", "light");
+		expect(document.documentElement).toHaveAttribute("data-density", "compact");
+		expect(document.documentElement).toHaveAttribute("data-theme", "carbon");
 		expect(document.documentElement).toHaveAttribute("data-market-region", "intl");
 
 		await user.keyboard("{Escape}");

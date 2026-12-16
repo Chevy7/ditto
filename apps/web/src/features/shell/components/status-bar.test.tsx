@@ -46,9 +46,13 @@ describe("StatusBar", () => {
 		await expect(screen.findByText(/API 最近检查通过/)).resolves.toBeInTheDocument();
 	});
 
-	it("identifies fixture mode without claiming an API connection", () => {
-		render(<StatusBar spanRail />, { wrapper: wrapper() });
-		expect(screen.getByRole("status", { name: "系统状态" })).toHaveTextContent("样例模式 · 未检查 API");
+	it("identifies fixture mode without claiming an API connection and mounts inline (not fixed)", () => {
+		render(<StatusBar />, { wrapper: wrapper() });
+		const bar = screen.getByRole("status", { name: "系统状态" });
+		expect(bar).toHaveTextContent("样例模式 · 未检查 API");
+		expect(bar.className).not.toContain("fixed");
+		expect(bar.className).toContain("h-(--height-status-bar)");
+		expect(screen.getByTestId("status-bar-theme-badge")).toHaveTextContent("Ditto · 银雾");
 		expect(screen.queryByRole("button", { name: "检查 API 连接" })).not.toBeInTheDocument();
 	});
 
@@ -57,7 +61,7 @@ describe("StatusBar", () => {
 		server.use(
 			http.get("/api/v1/status", () => HttpResponse.json({ data: { ...status, api_contract_version: "v2" } })),
 		);
-		render(<StatusBar reserveRightRail />, { wrapper: wrapper() });
+		render(<StatusBar />, { wrapper: wrapper() });
 		await expect(screen.findByText("API 兼容性检查未通过")).resolves.toBeInTheDocument();
 		expect(screen.queryByText("API 连接失败")).not.toBeInTheDocument();
 	});

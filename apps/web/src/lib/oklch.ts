@@ -100,17 +100,17 @@ export function withAlpha(color: string, alpha: number): string {
 }
 
 /**
- * 图表主题回退色：与 tokens-data-viz.css :root（暗色）解析后的最终值逐一对齐
- * （scripts/chart-fallback-sync.test.ts 守护同步）。token 调整而未同步时该测试
+ * 图表主题回退色：与 tokens-data-viz.css :root（Mist 冰川银雾亮色默认）解析后的最终值逐一对齐
+ * （scripts/chart-fallback-sync.test.mjs 守护同步）。token 调整而未同步时该测试
  * 会失败。仅用于无 CSS 环境（jsdom）与 token 解析失败时兜底。
  */
 export const CHART_FALLBACK_COLORS: Readonly<Record<string, string>> = {
-	"var(--chart-bg)": "#171c21",
-	"var(--chart-grid)": "rgba(255, 255, 255, 0.06)",
-	"var(--chart-crosshair)": "rgba(255, 255, 255, 0.25)",
-	"var(--chart-axis-text)": "#9ea9ae",
-	"var(--chart-axis-line)": "#38434a",
-	"var(--chart-series-up)": "#fc7d7e",
-	"var(--chart-series-down)": "#6cc28c",
-	"var(--chart-series-neutral)": "#97a0a5",
+	"var(--chart-bg)": "#fcfcfd",
+	"var(--chart-grid)": "rgba(17, 19, 24, 0.065)",
+	"var(--chart-crosshair)": "rgba(17, 19, 24, 0.34)",
+	"var(--chart-axis-text)": "#57606e",
+	"var(--chart-axis-line)": "#e2e5ea",
+	"var(--chart-series-up)": "#b93226",
+	"var(--chart-series-down)": "#127053",
+	"var(--chart-series-neutral)": "#57606e",
 };

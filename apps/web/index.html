@@ -1,12 +1,38 @@
 <!doctype html>
-<html lang="zh-CN" class="dark">
+<html lang="zh-CN" data-theme="mist">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Ditto - 量化交易平台</title>
-    <!-- All fonts bundled via Fontsource — no Google Fonts dependency -->
-    <!-- Inter, JetBrains Mono, Geist Sans/Mono, Noto Sans SC loaded in main.tsx -->
+    <title>Ditto - 量化交易工作站</title>
+    <!-- All fonts bundled locally via Fontsource WOFF2 — zero CDN dependency -->
+    <script>
+      (() => {
+        try {
+          const raw = window.localStorage.getItem("ditto-ui-prefs");
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          const state = parsed && typeof parsed === "object" ? parsed.state : null;
+          if (!state || typeof state !== "object") return;
+          const root = document.documentElement;
+          const t = state.theme;
+          if (t === "carbon" || t === "dark") {
+            root.setAttribute("data-theme", "carbon");
+          } else {
+            root.setAttribute("data-theme", "mist");
+          }
+          const d = state.density;
+          if (d === "compact" || d === "dense") {
+            root.setAttribute("data-density", "compact");
+          } else if (d === "relaxed" || d === "comfortable") {
+            root.setAttribute("data-density", "relaxed");
+          }
+          if (state.marketRegion === "intl") {
+            root.setAttribute("data-market-region", "intl");
+          }
+        } catch {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

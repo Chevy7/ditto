@@ -379,7 +379,7 @@ export function RiskPage() {
 										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
 											{fmtPctOrDash(overview.realized_account_max_drawdown, 2)}
 										</div>
-										<div className="mt-0.5 font-data text-[11px] text-(--color-foreground-tertiary)">
+										<div className="mt-0.5 font-data text-xs text-(--color-foreground-tertiary)">
 											实绩净值观测 {overview.realized_account_observation_days} 日
 										</div>
 									</div>

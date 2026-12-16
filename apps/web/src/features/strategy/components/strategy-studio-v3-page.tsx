@@ -1455,7 +1455,7 @@ export function StrategyStudioV3Page({ strategyId, paperAccounts = [], onActivat
 								<span>DSR 防过拟合门</span>
 								<span
 									data-testid="strategy-v3-dsr-badge"
-									className={`rounded-xs px-1.5 py-0.5 text-[11px] font-medium ${
+									className={`rounded-xs px-1.5 py-0.5 text-xs font-medium ${
 										activeScreen.dsr.is_statistically_significant
 											? "bg-(--model-stable-bg) text-(--model-stable-fg)"
 											: "bg-(--risk-medium-bg) text-(--risk-medium-fg)"
@@ -1466,11 +1466,11 @@ export function StrategyStudioV3Page({ strategyId, paperAccounts = [], onActivat
 							</div>
 							<div className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
 								{(activeScreen.dsr.deflated_sharpe_prob * 100).toFixed(1)}%
-								<span className="ml-1 text-[11px] font-normal text-(--color-foreground-secondary)">
+								<span className="ml-1 text-xs font-normal text-(--color-foreground-secondary)">
 									({activeScreen.dsr.n_trials} trials)
 								</span>
 							</div>
-							<div className="mt-0.5 text-[11px] text-(--color-foreground-secondary)">
+							<div className="mt-0.5 text-xs text-(--color-foreground-secondary)">
 								{activeScreen.dsr.trial_note ??
 									(activeScreen.dsr.trial_incremented ? "新参数假设 · 试验计数 +1" : "同参数复跑 · 计数不变")}
 							</div>

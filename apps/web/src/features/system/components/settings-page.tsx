@@ -13,6 +13,7 @@ import {
 } from "@/features/shell";
 import { useSystemDataHealth } from "../hooks/use-system-data-health";
 import { useSystemSettings } from "../hooks/use-system-settings";
+import { TokenCornerInspector } from "./token-corner-inspector";
 
 function SegmentedChoice<T extends string>({
 	label,
@@ -53,8 +54,8 @@ function SegmentedChoice<T extends string>({
 }
 
 const THEME_OPTIONS: ReadonlyArray<{ readonly value: Theme; readonly label: string }> = [
-	{ value: "dark", label: "Graphite G 暗色" },
-	{ value: "light", label: "Graphite G 亮色" },
+	{ value: "mist", label: "冰川银雾 (Mist)" },
+	{ value: "carbon", label: "纯炭 (Carbon)" },
 ];
 
 const REGION_OPTIONS: ReadonlyArray<{ readonly value: MarketRegion; readonly label: string }> = [
@@ -63,9 +64,9 @@ const REGION_OPTIONS: ReadonlyArray<{ readonly value: MarketRegion; readonly lab
 ];
 
 const DENSITY_OPTIONS: ReadonlyArray<{ readonly value: Density; readonly label: string }> = [
-	{ value: "dense", label: "紧凑 (34px)" },
-	{ value: "compact", label: "标准 (36px)" },
-	{ value: "comfortable", label: "宽松 (42px)" },
+	{ value: "compact", label: "紧凑 (35px)" },
+	{ value: "standard", label: "标准 (42px)" },
+	{ value: "relaxed", label: "宽松 (50px)" },
 ];
 
 export interface SettingsAccountOption {
@@ -157,7 +158,7 @@ export function SystemSettingsPage({
 						<PanelHeader title="工作台外观与交互偏好" subtitle="持久化至本地浏览器，即时切换零闪烁" />
 						<PanelBody>
 							<SegmentedChoice
-								label="主题（Graphite G）"
+								label="主题（T 键瞬切）"
 								options={THEME_OPTIONS}
 								value={theme}
 								onChange={setTheme}
@@ -333,6 +334,9 @@ export function SystemSettingsPage({
 							</p>
 						</PanelBody>
 					</Panel>
+
+					{/* 5. V15 活体令牌与去色边角检视台（折叠访问，不新增生产路由） */}
+					<TokenCornerInspector />
 				</section>
 			}
 		/>

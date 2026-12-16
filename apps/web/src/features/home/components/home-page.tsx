@@ -5,7 +5,7 @@ import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { FlowBar } from "@/components/data/flow-bar";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
-import { StatusBar, useUIPreferences } from "@/features/shell";
+import { useUIPreferences } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
@@ -179,7 +179,7 @@ export function HomePage({
 		breadth?.up_ratio !== null && breadth?.up_ratio !== undefined ? `${(breadth.up_ratio * 100).toFixed(1)}%` : "—";
 
 	const mainCanvas = (
-		<div className="flex min-h-full flex-col pb-(--height-status-bar)">
+		<div className="flex min-h-full flex-col">
 			<div className="grid min-h-0 flex-1 grid-cols-1 min-[900px]:grid-cols-[minmax(0,1fr)_clamp(244px,23vw,308px)]">
 				{/* Narrow (<900px): Continue-research collapses into top single-row strip */}
 				<div className="order-1 min-[900px]:order-2">
@@ -528,7 +528,6 @@ export function HomePage({
 					) : null}
 				</div>
 			</div>
-			<StatusBar />
 		</div>
 	);
 

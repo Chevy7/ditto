@@ -324,7 +324,7 @@ function SessionResumeCard({
 															<p className="truncate font-data text-xs text-(--color-foreground)">
 																{session.session_id}
 															</p>
-															<p className="mt-0.5 truncate text-[11px] text-(--color-foreground-tertiary)">
+															<p className="mt-0.5 truncate text-xs text-(--color-foreground-tertiary)">
 																{session.trade_date} · {SESSION_STATUS_LABEL[session.status] ?? session.status} ·{" "}
 																{session.strategy_id}
 															</p>
@@ -377,7 +377,7 @@ function Metric({
 }) {
 	return (
 		<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-panel-base) px-3 py-2.5">
-			<p className="text-[11px] text-(--color-foreground-tertiary)">{label}</p>
+			<p className="text-xs text-(--color-foreground-tertiary)">{label}</p>
 			<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--color-foreground)">{value}</p>
 			{detail && <p className="mt-1 text-xs text-(--color-foreground-tertiary)">{detail}</p>}
 		</div>
@@ -746,7 +746,7 @@ function OrderComposer({
 				</Button>
 			</footer>
 			{governedEtf ? null : (
-				<p className="border-t border-(--color-border-subtle) px-4 py-2 text-[11px] leading-5 text-(--color-foreground-tertiary)">
+				<p className="border-t border-(--color-border-subtle) px-4 py-2 text-xs leading-5 text-(--color-foreground-tertiary)">
 					同一草稿重复提交或响应丢失后重试会复用同一订单号与幂等键，服务端按既有回执精确重放，不重复写入；修改任一字段或成功提交后启用新草稿。
 				</p>
 			)}
@@ -863,7 +863,7 @@ function SignalSuggestionPanel({
 													</span>
 												</div>
 												{/* break-words：capped_by_cash 等无空格长 token 在窄视口必须可断行。 */}
-												<div className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-(--color-foreground-tertiary)">
+												<div className="mt-1 flex flex-wrap gap-x-3 text-xs text-(--color-foreground-tertiary)">
 													<span>目标权重 {(row.target_weight * 100).toFixed(2)}%</span>
 													<span>当前 {(row.current_weight * 100).toFixed(2)}%</span>
 													<span>Δ {(row.delta_weight * 100).toFixed(2)}%</span>
@@ -962,7 +962,7 @@ function ExecutionList({
 					</div>
 					<span className="font-data text-xs text-(--color-foreground-tertiary)">{executions.length}</span>
 				</div>
-				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">{summary}</p>
+				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">{summary}</p>
 			</header>
 			<div className="divide-y divide-(--color-border-subtle)">
 				{executions.map((execution) => (
@@ -974,7 +974,7 @@ function ExecutionList({
 					>
 						<div className="min-w-0">
 							<p className="truncate font-data text-xs font-semibold text-(--color-foreground)">{execution.order_id}</p>
-							<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+							<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 								{execution.fill
 									? `${execution.fill.direction.toUpperCase()} ${execution.fill.quantity} @ ${execution.fill.fill_price}`
 									: (execution.reason ?? "无成交")}
@@ -1019,7 +1019,7 @@ function FillInspector({ execution }: { readonly execution?: PaperExecutionRecei
 				<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">
 					<IdentityText value={execution.request_hash} />
 				</p>
-				<p className="mt-1 text-[11px] leading-5 text-(--color-foreground-tertiary)">
+				<p className="mt-1 text-xs leading-5 text-(--color-foreground-tertiary)">
 					{operatorGiven
 						? "快照与规则为人工给定（operator-snapshot · 人工条件模拟）；以下哈希是模拟撮合证据，未经行情核验。"
 						: `本执行快照与规则来自受管行情源 ${execution.market_source}（非人工给定）；以下哈希是撮合证据。`}
@@ -1094,7 +1094,7 @@ function DriftAttribution({ executions }: { readonly executions: readonly PaperE
 				<Metric label="费用" value={formatMoney(figures.cost - figures.tax)} />
 				<Metric label="税费" value={formatMoney(figures.tax)} />
 			</div>
-			<p className="mt-3 rounded-(--radius-sm) bg-(--color-surface-strip) px-3 py-2 text-[11px] text-(--color-foreground-secondary)">
+			<p className="mt-3 rounded-(--radius-sm) bg-(--color-surface-strip) px-3 py-2 text-xs text-(--color-foreground-secondary)">
 				Model → Paper 权重差：等待 PortfolioComparisonView；当前不从 UI 推断。
 			</p>
 		</section>

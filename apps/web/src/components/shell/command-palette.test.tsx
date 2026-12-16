@@ -66,7 +66,7 @@ describe("CommandPalette", () => {
 		expect(calls).toEqual(["inst-600519"]);
 	});
 
-	it("switches to action mode on '>' prefix and supports ArrowDown/ArrowUp/Enter", () => {
+	it("switches to action mode on '>' prefix, initializes activeIndex at -1, and guards Enter on empty results", () => {
 		const { items, calls } = makeItems();
 		const onOpenChange = vi.fn();
 		render(<CommandPalette open onOpenChange={onOpenChange} items={items} />);
@@ -75,24 +75,31 @@ describe("CommandPalette", () => {
 		fireEvent.change(input, { target: { value: ">" } });
 		expect(screen.getByTestId("command-palette-mode")).toHaveTextContent("动作 >");
 		expect(screen.queryByTestId("command-item-inst-600519")).not.toBeInTheDocument();
-		expect(screen.getByTestId("command-item-action-theme")).toBeInTheDocument();
+		expect(screen.getByTestId("command-item-action-theme")).toHaveAttribute("aria-selected", "true");
 		expect(screen.getByTestId("command-item-action-wave1")).toBeInTheDocument();
 
+		// First ArrowDown activates index 0, second moves to index 1
+		fireEvent.keyDown(input, { key: "ArrowDown" });
 		fireEvent.keyDown(input, { key: "ArrowDown" });
 		fireEvent.keyDown(input, { key: "Enter" });
 		expect(calls).toEqual(["action-wave1"]);
 
-		// Empty state when no action matches
+		// Empty state when no action matches: Enter must NOT auto-execute or close
+		onOpenChange.mockClear();
 		fireEvent.change(input, { target: { value: ">nonexistent" } });
 		expect(screen.getByTestId("command-palette-empty")).toBeInTheDocument();
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(onOpenChange).not.toHaveBeenCalled();
+		expect(calls).toEqual(["action-wave1"]);
 	});
 
-	it("closes on Escape or backdrop click and restores focus to triggering element", () => {
+	it("closes on Escape and losslessly restores focus with preventScroll: true", () => {
 		const { items } = makeItems();
 		const trigger = document.createElement("button");
 		trigger.textContent = "Trigger";
 		document.body.appendChild(trigger);
 		trigger.focus();
+		const focusSpy = vi.spyOn(trigger, "focus");
 
 		const onOpenChange = vi.fn();
 		const { rerender } = render(<CommandPalette open onOpenChange={onOpenChange} items={items} />);
@@ -102,6 +109,7 @@ describe("CommandPalette", () => {
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 
 		rerender(<CommandPalette open={false} onOpenChange={onOpenChange} items={items} />);
+		expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
 		expect(document.activeElement).toBe(trigger);
 
 		trigger.remove();

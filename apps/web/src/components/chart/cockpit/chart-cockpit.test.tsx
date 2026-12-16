@@ -371,7 +371,7 @@ describe("ChartCockpit 数据映射", () => {
 	});
 
 	it("renders each freshness run at its bucket alpha from the token ramp", () => {
-		// ages at nowMs=1h：全部 expired（0.25）；base 色走 fallback 涨色 → #eb6268
+		// ages at nowMs=1h：全部 expired（0.25）；base 色走 Mist :root fallback 涨色 → #b93226
 		renderCockpit({
 			freshnessFade: true,
 			nowMs: 3_600 * 1000,
@@ -379,7 +379,7 @@ describe("ChartCockpit 数据映射", () => {
 		});
 		expect(chartStub.addSeries).toHaveBeenCalledWith(
 			expect.anything(),
-			expect.objectContaining({ color: "rgba(252, 125, 126, 0.25)" }),
+			expect.objectContaining({ color: "rgba(185, 50, 38, 0.25)" }),
 			0,
 		);
 	});
@@ -494,7 +494,7 @@ describe("ChartCockpit 数据映射", () => {
 		});
 		expect(chartStub.addSeries).toHaveBeenCalledWith(
 			expect.anything(),
-			expect.objectContaining({ upColor: "#fc7d7e", downColor: "#6cc28c" }),
+			expect.objectContaining({ upColor: "#b93226", downColor: "#127053" }),
 			0,
 		);
 		expect(seriesDataCalls[0]).toEqual([{ time: 100, open: 10, high: 11, low: 9, close: 10.5 }, { time: 200 }]);

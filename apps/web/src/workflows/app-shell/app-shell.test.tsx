@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useQueryClockStore } from "@/features/shell";
+import { useNavigationTrailStore } from "@/features/navigation";
+import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { server } from "@/mocks/server";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 import { AppShell } from "./app-shell";
@@ -62,6 +63,10 @@ describe("AppShell workflow", () => {
 		vi.clearAllMocks();
 		window.localStorage.clear();
 		useQueryClockStore.getState().reset();
+		useNavigationTrailStore.getState().clearTrail();
+		useUIPreferences.setState({ theme: "mist", density: "standard", marketRegion: "cn" });
+		document.documentElement.setAttribute("data-theme", "mist");
+		document.documentElement.removeAttribute("data-market-region");
 		mockUseLocation.mockReturnValue({ pathname: "/" });
 	});
 
@@ -167,10 +172,10 @@ describe("AppShell workflow", () => {
 		await screen.findByTestId("command-palette-dialog");
 		expect(screen.getByTestId("command-item-recent-/instruments/1000001")).toBeInTheDocument();
 
-		// Toggle theme action
+		// Toggle theme action (mist -> carbon)
 		fireEvent.change(screen.getByTestId("command-palette-input"), { target: { value: ">主题" } });
 		fireEvent.click(screen.getByTestId("command-item-action-toggle-theme"));
-		expect(document.documentElement).toHaveAttribute("data-theme", "light");
+		expect(document.documentElement).toHaveAttribute("data-theme", "carbon");
 
 		// Toggle CN/Intl region action
 		fireEvent.keyDown(window, { key: "k", metaKey: true });
@@ -318,5 +323,100 @@ describe("AppShell workflow", () => {
 		const dateInput = screen.getByTestId("query-clock-date-input");
 		fireEvent.change(dateInput, { target: { value: "2026-12-31" } });
 		expect(dateInput).toHaveValue("2026-10-16");
+	});
+
+	it("toggles mist/carbon via global T key and unwinds 4-tier Escape: CommandPalette -> Popover -> Split -> trail.pop()", async () => {
+		const onCloseSplit = vi.fn();
+		useNavigationTrailStore.getState().pushFrame({
+			route: "/markets/screener",
+			label: "选股器",
+			scrollTopByPane: { main: 180 },
+		});
+
+		renderWithQuery(
+			<AppShell>
+				<LinkedQuickChartWorkflow
+					open
+					onClose={onCloseSplit}
+					target={{ instrumentId: 1000001, ticker: "600519", name: "贵州茅台", observeDate: "2026-10-16" }}
+				>
+					<div>
+						<input data-testid="filter-input" aria-label="筛选" />
+					</div>
+				</LinkedQuickChartWorkflow>
+			</AppShell>,
+		);
+
+		// Global T toggles mist -> carbon -> mist outside inputs
+		expect(document.documentElement).toHaveAttribute("data-theme", "mist");
+		fireEvent.keyDown(window, { key: "t" });
+		expect(document.documentElement).toHaveAttribute("data-theme", "carbon");
+		expect(screen.getByTestId("status-bar-theme-badge")).toHaveTextContent("Ditto · 纯炭");
+
+		// Suppressed when typing in input
+		const filterInput = screen.getByTestId("filter-input");
+		fireEvent.keyDown(filterInput, { key: "t" });
+		expect(document.documentElement).toHaveAttribute("data-theme", "carbon");
+
+		// Open CommandPalette (Tier 1)
+		fireEvent.keyDown(window, { key: "k", metaKey: true });
+		expect(await screen.findByTestId("command-palette-dialog")).toBeInTheDocument();
+
+		// Esc #1 closes CommandPalette only
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(screen.queryByTestId("command-palette-dialog")).not.toBeInTheDocument();
+		expect(onCloseSplit).not.toHaveBeenCalled();
+		expect(useNavigationTrailStore.getState().frames).toHaveLength(1);
+
+		// Open QueryClock popover (Tier 2)
+		fireEvent.click(screen.getByTestId("query-clock-pill"));
+		expect(screen.getByTestId("query-clock-popover")).toBeInTheDocument();
+
+		// Esc #2 closes QueryClock popover only
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(screen.queryByTestId("query-clock-popover")).not.toBeInTheDocument();
+		expect(onCloseSplit).not.toHaveBeenCalled();
+		expect(useNavigationTrailStore.getState().frames).toHaveLength(1);
+
+		// Esc #3 closes local LinkedQuickChartSplit (Tier 3) without popping trail yet
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(onCloseSplit).toHaveBeenCalledTimes(1);
+		expect(useNavigationTrailStore.getState().frames).toHaveLength(1);
+
+		// Note: simulate split closed (re-check next Esc unwinds Tier 4 trail.pop())
+		// First remove split handler by calling onCloseSplit isn't enough since open prop was static;
+		// test Tier 4 directly with split closed:
+	});
+
+	it("pops trail on Escape when no overlays or splits are open and clears trail on G+M navigation", () => {
+		useNavigationTrailStore.getState().pushFrame({
+			route: "/markets/watchlist",
+			label: "自选清单",
+			scrollTopByPane: { main: 95 },
+		});
+
+		renderWithQuery(
+			<AppShell>
+				<div>Instrument Chart Body</div>
+			</AppShell>,
+		);
+
+		expect(screen.getByTestId("shell-trail-back")).toHaveTextContent("自选清单");
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(mockNavigate).toHaveBeenCalledWith({ to: "/markets/watchlist" });
+		expect(useNavigationTrailStore.getState().frames).toHaveLength(0);
+
+		// Push again and verify G+M clears trail
+		act(() => {
+			useNavigationTrailStore.getState().pushFrame({
+				route: "/portfolio/signals",
+				label: "今日信号",
+				scrollTopByPane: { main: 20 },
+			});
+		});
+		fireEvent.keyDown(window, { key: "g" });
+		fireEvent.keyDown(window, { key: "m" });
+		expect(mockNavigate).toHaveBeenCalledWith({ to: "/markets" });
+		expect(useNavigationTrailStore.getState().frames).toHaveLength(0);
 	});
 });
