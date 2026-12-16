@@ -7,6 +7,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ditto_apps.models.intraday import IntradaySystemHealthResponse
+
 __all__ = [
     "BackupSqliteReceiptResponse",
     "DQAnomalyResponse",
@@ -211,6 +213,7 @@ class SystemDataHealthResponse(BaseModel):
     scheduler: SchedulerHealthResponse | None = None
     latest_backup: WorkstationBackupSummaryResponse | None = None
     databases: list[DatabaseHealthSummaryResponse] = Field(default_factory=list)
+    intraday: IntradaySystemHealthResponse | None = None
 
 
 class TriggerWaveActionRequest(BaseModel):

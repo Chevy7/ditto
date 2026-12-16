@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 import re
+import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Final, cast
@@ -176,9 +178,15 @@ class TencentIfzqFallbackSource:
         settings: DataSourceSettings,
         transport: httpx.BaseTransport | None = None,
         cst_clock: Callable[[], datetime] = _default_cst_now,
+        monotonic_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._settings = settings
         self._cst_clock = cst_clock
+        self._mono = monotonic_clock
+        self._health_lock = threading.Lock()
+        self._consecutive_failures = 0
+        self._last_latency_ms: float | None = None
+        self._last_error: str | None = None
         self._client = httpx.Client(
             base_url=settings.tencent_ifzq_base_url.rstrip("/"),
             timeout=settings.tencent_ifzq_timeout_seconds,
@@ -256,17 +264,20 @@ class TencentIfzqFallbackSource:
         count: int,
     ) -> Mapping[str, Any]:
         param = f"{tencent_code},{period_key},,{count}"
+        started = self._mono()
         try:
             response = self._client.get(_MKLINE_PATH, params={"param": param})
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
+            self._record_failure(f"HTTP {status}")
             raise SourceFetchError(
                 f"tencent_ifzq http error {status} for {tencent_code}",
                 source=TENCENT_IFZQ_SOURCE_NAME,
                 cause=exc,
             ) from exc
         except httpx.RequestError as exc:
+            self._record_failure(str(exc))
             raise SourceFetchError(
                 f"tencent_ifzq network error for {tencent_code}: {exc}",
                 source=TENCENT_IFZQ_SOURCE_NAME,
@@ -275,17 +286,39 @@ class TencentIfzqFallbackSource:
         try:
             payload: object = orjson.loads(response.content)
         except ValueError as exc:
+            self._record_failure("non-JSON payload")
             raise SourceFetchError(
                 f"tencent_ifzq returned non-JSON payload for {tencent_code}",
                 source=TENCENT_IFZQ_SOURCE_NAME,
                 cause=exc,
             ) from exc
         if not isinstance(payload, Mapping):
+            self._record_failure("non-object JSON envelope")
             raise SourceFetchError(
                 "tencent_ifzq returned non-object JSON envelope",
                 source=TENCENT_IFZQ_SOURCE_NAME,
             )
+        elapsed_ms = max(0.0, (self._mono() - started) * 1000.0)
+        with self._health_lock:
+            self._consecutive_failures = 0
+            self._last_error = None
+            self._last_latency_ms = round(elapsed_ms, 2)
         return cast("Mapping[str, Any]", payload)
+
+    def _record_failure(self, error: str) -> None:
+        with self._health_lock:
+            self._consecutive_failures += 1
+            self._last_error = error
+
+    def health_snapshot(self) -> dict[str, object]:
+        """Return operational diagnostics for ``/api/v1/system/data-health``."""
+        with self._health_lock:
+            return {
+                "enabled": self._settings.tencent_intraday_fallback_enabled,
+                "consecutive_failures": self._consecutive_failures,
+                "last_latency_ms": self._last_latency_ms,
+                "last_error": self._last_error,
+            }
 
     def close(self) -> None:
         """Close the underlying httpx client idempotently."""

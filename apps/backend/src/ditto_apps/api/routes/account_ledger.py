@@ -108,6 +108,7 @@ def _event_input(body: ManualEventBody) -> ManualEventInput:
         risk_1r=body.risk_1r,
         tags=body.tags or (),
         signal_id=body.signal_id,
+        executed_at=body.executed_at,
     )
 
 

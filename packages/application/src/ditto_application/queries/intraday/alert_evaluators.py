@@ -1,0 +1,386 @@
+"""Isolated live pre-open auction, 1R stop-loss, and watchlist alert evaluators."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Final, Literal
+
+from ditto_analysis.intraday import (
+    AuctionPointInput,
+    AuctionSnapshotInput,
+    DepthLevel,
+    OrderBookSnapshotInput,
+    PreOpenEvaluationInput,
+    evaluate_pre_open_and_liquidity,
+)
+from ditto_data.errors import SourceFetchError
+from ditto_data.intraday_cache import EphemeralLiveStore, LiveAuctionData, LiveFullQuote
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.state.control_store import StateControlStore
+from ditto_portfolio.account_ledger import (
+    AccountEvent,
+    AccountEventJournalPort,
+    AccountEventType,
+    AccountKind,
+)
+from ditto_portfolio.account_projection import (
+    AccountLedgerRebuilder,
+    resolve_control_state,
+)
+from ditto_strategy.spec_v3.store import EodSignalV3StorePort
+
+from ditto_application.queries.intraday.session import read_daily_reference_metrics
+
+__all__ = [
+    "LivePreopenAnomalyFinding",
+    "LiveStopBreachFinding",
+    "LiveWatchlistBreakoutFinding",
+    "WatchlistEntryTarget",
+    "evaluate_live_intraday_stop_breaches",
+    "evaluate_live_preopen_anomalies",
+    "evaluate_live_watchlist_breakouts",
+]
+
+_PREOPEN_GAP_ATR_ALERT_THRESHOLD: Final = 1.5
+
+
+@dataclass(frozen=True, slots=True)
+class LivePreopenAnomalyFinding:
+    """Protocol-neutral pre-open anomaly mapped into SchedulerAlertEvaluators."""
+
+    ts_code: str
+    name: str
+    is_one_word_limit: bool = False
+    is_suspended: bool = False
+    gap_atr: float | None = None
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class LiveStopBreachFinding:
+    """Protocol-neutral intraday 1R stop-loss breach finding."""
+
+    ts_code: str
+    name: str
+    last_price: float
+    stop_price: float
+    account_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WatchlistEntryTarget:
+    """One watchlist/plan trigger price monitored during trading hours."""
+
+    instrument_id: int
+    ts_code: str
+    name: str
+    entry_price: float
+    direction: Literal["above", "below"] = "above"
+
+
+@dataclass(frozen=True, slots=True)
+class LiveWatchlistBreakoutFinding:
+    """Protocol-neutral intraday watchlist breakout trigger finding."""
+
+    ts_code: str
+    name: str
+    last_price: float
+    entry_price: float
+    direction: Literal["above", "below"] = "above"
+
+
+def _effective_type(event: AccountEvent) -> AccountEventType:
+    if (
+        event.event_type is AccountEventType.CORRECTION
+        and event.replacement_event_type is not None
+    ):
+        return event.replacement_event_type
+    return event.event_type
+
+
+def _to_auction_input(data: LiveAuctionData | None) -> AuctionSnapshotInput | None:
+    if data is None:
+        return None
+    return AuctionSnapshotInput(
+        pre_close=data.pre_close,
+        open_price=data.open_price,
+        open_volume_shares=data.open_volume_shares,
+        open_amount_cny=data.open_amount_cny,
+        series=tuple(
+            AuctionPointInput(
+                time_label=p.time_label,
+                time_seconds=p.time_seconds,
+                price=p.price,
+                matched_volume_shares=p.matched_volume_shares,
+                unmatched_volume_shares=p.unmatched_volume_shares,
+                unmatched_direction=p.unmatched_direction,
+            )
+            for p in data.series
+        ),
+    )
+
+
+def _to_book_input(quote: LiveFullQuote | None) -> OrderBookSnapshotInput | None:
+    if quote is None:
+        return None
+    return OrderBookSnapshotInput(
+        last_price=quote.last_price,
+        pre_close=quote.pre_close,
+        buy_levels=tuple(
+            DepthLevel(lvl.price, lvl.volume_shares, lvl.amount_cny)
+            for lvl in quote.buy_levels[:5]
+        ),
+        sell_levels=tuple(
+            DepthLevel(lvl.price, lvl.volume_shares, lvl.amount_cny)
+            for lvl in quote.sell_levels[:5]
+        ),
+    )
+
+
+def evaluate_live_preopen_anomalies(
+    *,
+    signal_store: EodSignalV3StorePort,
+    control_store: StateControlStore,
+    lake_query: LakeQueryService,
+    live_store: EphemeralLiveStore,
+    trade_date: date,
+) -> tuple[LivePreopenAnomalyFinding, ...]:
+    """
+    Evaluate 09:24 live call-auction anomalies for pending signals on ``trade_date``.
+
+    Flags any signal that is suspended, one-word limit locked, or has
+    ``|Gap_ATR| > 1.5``. Falls back to baseline lake flags if live fails.
+    """
+    try:
+        prev_day = control_store.prev_trading_day(trade_date)
+    except LookupError:
+        prev_day = trade_date - timedelta(days=1)
+
+    packages = signal_store.list_by_date(prev_day)
+    target_items = [
+        item
+        for pkg in packages
+        if pkg.intended_trade_date == trade_date
+        for item in pkg.items
+    ]
+    if not target_items:
+        return ()
+
+    symbols = list(dict.fromkeys(item.ts_code.upper() for item in target_items))
+    full_quotes: dict[str, LiveFullQuote] = {}
+    suspended_codes: frozenset[str] = frozenset()
+    st_codes: frozenset[str] = frozenset()
+    try:
+        full_quotes = live_store.get_full_quotes(symbols)
+    except SourceFetchError:
+        pass
+    try:
+        suspended_codes = live_store.get_suspended_codes()
+    except SourceFetchError:
+        pass
+    try:
+        st_codes = live_store.get_st_codes()
+    except SourceFetchError:
+        pass
+
+    findings: list[LivePreopenAnomalyFinding] = []
+    seen_codes: set[str] = set()
+    for item in target_items:
+        sym = item.ts_code.upper()
+        if sym in seen_codes:
+            continue
+        meta = control_store.get_instrument(item.instrument_id)
+        asset_class = meta.asset_class if meta is not None else "stock"
+        limit_pct = meta.limit_pct if meta is not None else None
+
+        ref = read_daily_reference_metrics(
+            lake_query,
+            instrument_id=item.instrument_id,
+            asset_class=asset_class,
+            as_of_date=trade_date,
+        )
+        quote = full_quotes.get(sym)
+        auction: LiveAuctionData | None = None
+        try:
+            auction = live_store.get_auction_data(
+                sym,
+                trade_date=trade_date,
+                asset_class=asset_class,
+                ref_price=ref.pre_close or item.reference_price,
+            )
+        except (SourceFetchError, ValueError):
+            auction = None
+
+        is_suspended = item.is_suspended or (sym in suspended_codes)
+        is_st = (sym in st_codes) or ("ST" in item.name.upper())
+        side: Literal["buy", "sell"] = "sell" if item.direction == "sell" else "buy"
+        assessment = evaluate_pre_open_and_liquidity(
+            PreOpenEvaluationInput(
+                side=side,
+                auction=_to_auction_input(auction),
+                depth_quote=_to_book_input(quote),
+                prev_close=ref.pre_close or item.reference_price,
+                atr_20=ref.atr_20,
+                adv_20_shares=ref.adv_20_shares,
+                is_suspended=is_suspended,
+                is_st=is_st,
+                limit_pct=limit_pct,
+            )
+        )
+        is_one_word = (
+            item.is_one_word_limit
+            or assessment.is_one_word_limit
+            or assessment.is_limit_up_blocked
+            or assessment.is_limit_down_blocked
+        )
+        gap_atr = assessment.gap_atr
+        is_gap_anomaly = (
+            gap_atr is not None and abs(gap_atr) > _PREOPEN_GAP_ATR_ALERT_THRESHOLD
+        )
+        if is_suspended or is_one_word or is_gap_anomaly:
+            seen_codes.add(sym)
+            findings.append(
+                LivePreopenAnomalyFinding(
+                    ts_code=sym,
+                    name=item.name,
+                    is_one_word_limit=is_one_word,
+                    is_suspended=is_suspended,
+                    gap_atr=gap_atr,
+                    reason="; ".join(assessment.reasons),
+                )
+            )
+    return tuple(findings)
+
+
+def _collect_account_stop_targets(
+    *,
+    account_journal: AccountEventJournalPort,
+    control_store: StateControlStore,
+    as_of_iso: str,
+) -> list[tuple[str, int, str, str, float]]:
+    rebuilder = AccountLedgerRebuilder()
+    monitored: list[tuple[str, int, str, str, float]] = []
+    for account in account_journal.list_accounts():
+        if account.kind is not AccountKind.MANUAL:
+            continue
+        events = account_journal.list_events(account.account_id)
+        if not events:
+            continue
+        snapshot = rebuilder.rebuild(account=account, events=events, as_of=as_of_iso)
+        active_ids = {
+            int(pos.instrument_id) for pos in snapshot.positions if pos.quantity > 0
+        }
+        if not active_ids:
+            continue
+        stop_by_iid = _latest_planned_stops(events, active_ids)
+        for iid, stop_px in sorted(stop_by_iid.items()):
+            meta = control_store.get_instrument(iid)
+            if meta is not None:
+                monitored.append(
+                    (account.account_id, iid, meta.ts_code.upper(), meta.name, stop_px)
+                )
+    return monitored
+
+
+def _latest_planned_stops(
+    events: Sequence[AccountEvent],
+    active_ids: set[int],
+) -> dict[int, float]:
+    suppressed, _ = resolve_control_state(events)
+    stop_by_iid: dict[int, float] = {}
+    for ev in events:
+        if ev.event_id in suppressed or ev.instrument_id is None:
+            continue
+        iid = int(ev.instrument_id)
+        if iid not in active_ids:
+            continue
+        if (
+            _effective_type(ev) is AccountEventType.BUY
+            and ev.planned_stop is not None
+            and ev.planned_stop > 0
+        ):
+            stop_by_iid[iid] = float(ev.planned_stop)
+    return stop_by_iid
+
+
+def evaluate_live_intraday_stop_breaches(
+    *,
+    account_journal: AccountEventJournalPort,
+    control_store: StateControlStore,
+    live_store: EphemeralLiveStore,
+    trade_date: date,
+) -> tuple[LiveStopBreachFinding, ...]:
+    """Scan open MANUAL holdings with preset ``planned_stop`` against live quotes."""
+    monitored = _collect_account_stop_targets(
+        account_journal=account_journal,
+        control_store=control_store,
+        as_of_iso=trade_date.isoformat(),
+    )
+    if not monitored:
+        return ()
+
+    symbols = list(dict.fromkeys(item[2] for item in monitored))
+    try:
+        quotes = live_store.get_batch_quotes(symbols)
+    except SourceFetchError:
+        return ()
+
+    breaches: list[LiveStopBreachFinding] = []
+    for account_id, _iid, sym, name, stop_px in monitored:
+        quote = quotes.get(sym)
+        if quote is not None and 0.0 < quote.last_price <= stop_px:
+            breaches.append(
+                LiveStopBreachFinding(
+                    ts_code=sym,
+                    name=name,
+                    last_price=quote.last_price,
+                    stop_price=stop_px,
+                    account_id=account_id,
+                )
+            )
+    return tuple(breaches)
+
+
+def evaluate_live_watchlist_breakouts(
+    *,
+    live_store: EphemeralLiveStore,
+    targets: Sequence[WatchlistEntryTarget],
+) -> tuple[LiveWatchlistBreakoutFinding, ...]:
+    """Check watchlist planned entry triggers against Tier-3 live batch quotes."""
+    valid_targets = [t for t in targets if t.entry_price > 0.0 and t.ts_code.strip()]
+    if not valid_targets:
+        return ()
+    symbols = list(dict.fromkeys(t.ts_code.strip().upper() for t in valid_targets))
+    try:
+        quotes = live_store.get_batch_quotes(symbols)
+    except SourceFetchError:
+        return ()
+
+    triggered: list[LiveWatchlistBreakoutFinding] = []
+    seen: set[str] = set()
+    for target in valid_targets:
+        sym = target.ts_code.strip().upper()
+        if sym in seen:
+            continue
+        quote = quotes.get(sym)
+        if quote is None or quote.last_price <= 0.0:
+            continue
+        crossed = (
+            quote.last_price >= target.entry_price
+            if target.direction == "above"
+            else quote.last_price <= target.entry_price
+        )
+        if crossed:
+            seen.add(sym)
+            triggered.append(
+                LiveWatchlistBreakoutFinding(
+                    ts_code=sym,
+                    name=target.name,
+                    last_price=quote.last_price,
+                    entry_price=target.entry_price,
+                    direction=target.direction,
+                )
+            )
+    return tuple(triggered)
