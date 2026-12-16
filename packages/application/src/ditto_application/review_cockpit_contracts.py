@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal, Protocol
 
@@ -18,16 +18,28 @@ __all__ = [
     "AppCalendarReviewInput",
     "AppContributionInput",
     "AppContributionItem",
+    "AppDataRevisionLogInput",
+    "AppDriftBlockedOrder",
+    "AppDriftCause",
+    "AppDriftDailyNavInput",
+    "AppDriftDailyPoint",
+    "AppDriftTradeFill",
+    "AppDriftTradeMismatch",
     "AppExecutionAlphaWaterfall",
     "AppFactorDailyIcPoint",
     "AppFactorEvaluationStatus",
     "AppFactorHealthLight",
     "AppIctFvgZone",
+    "AppLiveBacktestDriftInput",
+    "AppLiveBacktestDriftReport",
     "AppOhlcBar",
     "AppOverrideTradeInput",
     "AppRelativeVolumePoint",
     "AppSegmentReturnInput",
     "AppSegmentReturnSummary",
+    "AppStyleAttributionPeriodInput",
+    "AppStyleAttributionReport",
+    "AppStyleContributionItem",
     "AppSwingPoint",
     "AppTagExpectancyRow",
     "AppTimingTradeInput",
@@ -39,6 +51,8 @@ __all__ = [
     "AppWaterfallStep",
     "AppWaterfallStepId",
     "AppWaterfallStepKind",
+    "IsolatedTrack2Snapshot",
+    "LiveBacktestDriftMathPort",
     "ReviewCockpitMathPort",
 ]
 
@@ -119,6 +133,48 @@ class AppBrinsonReport:
         "equal_weight_fallback"
     )
     benchmark_fallback_reason: str | None = None
+
+
+def _empty_float_dict() -> dict[str, float]:
+    return {}
+
+
+@dataclass(frozen=True, slots=True)
+class AppStyleAttributionPeriodInput:
+    """Single-period active industry + 6-style contribution input for Carino linking."""
+
+    period_label: str
+    portfolio_return: float
+    benchmark_return: float
+    industry_contribution: float
+    style_contributions: Mapping[str, float]
+    style_active_exposures: Mapping[str, float] = field(
+        default_factory=_empty_float_dict
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AppStyleContributionItem:
+    """Multi-period Carino-linked contribution for one CNE6-Lite style."""
+
+    style: str
+    avg_active_exposure: float
+    contribution: float
+
+
+@dataclass(frozen=True, slots=True)
+class AppStyleAttributionReport:
+    """Multi-period Carino-linked industry + 6-style + specific residual report."""
+
+    portfolio_return: float
+    benchmark_return: float
+    excess_return: float
+    industry_contribution: float
+    style_total_contribution: float
+    specific_contribution: float
+    residual_error: float
+    periods_count: int
+    styles: tuple[AppStyleContributionItem, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -454,6 +510,12 @@ class ReviewCockpitMathPort(Protocol):
         """Compute Carino-linked Brinson-Fachler attribution."""
         ...
 
+    def compute_style_attribution(
+        self, periods: Sequence[AppStyleAttributionPeriodInput]
+    ) -> AppStyleAttributionReport:
+        """Compute Carino-linked industry + 6-style + specific attribution."""
+        ...
+
     def compute_top_contributors(
         self, items: Sequence[AppContributionInput], *, top_n: int = 10
     ) -> tuple[AppContributionItem, ...]:
@@ -546,4 +608,161 @@ class ReviewCockpitMathPort(Protocol):
         as_of_date: date,
     ) -> AppFactorHealthLight:
         """Compute rolling 20d/60d/252d Rank IC health light."""
+        ...
+
+
+type AppDriftCause = Literal[
+    "aligned",
+    "data_revision",
+    "fill_price_spread",
+    "missed_fill_halt_limit",
+    "unexplained_residual",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class AppDriftDailyNavInput:
+    """One aligned trading day comparing Paper vs Backtest NAV and daily returns."""
+
+    trade_date: date
+    paper_nav: float
+    backtest_nav: float
+    paper_daily_return: float
+    backtest_daily_return: float
+
+
+@dataclass(frozen=True, slots=True)
+class AppDriftTradeFill:
+    """One executed fill on either Paper or Backtest side."""
+
+    trade_date: date
+    instrument_id: int
+    ts_code: str
+    side: Literal["buy", "sell"]
+    quantity: float
+    price: float
+    fees: float = 0.0
+    tax: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class AppDriftBlockedOrder:
+    """One blocked/deferred order due to suspension or limit-up/down."""
+
+    trade_date: date
+    instrument_id: int
+    ts_code: str
+    side: Literal["buy", "sell"]
+    target_quantity: float
+    reason: str
+    is_halt_or_limit: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class AppDataRevisionLogInput:
+    """Historical drift log row overlapping the live/backtest window."""
+
+    drift_id: int
+    dataset_key: str
+    partition_key: str
+    business_date_min: date | None
+    business_date_max: date | None
+    rows_added: int
+    rows_removed: int
+    rows_modified: int
+    sample_keys: tuple[str, ...]
+    recorded_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class AppDriftDailyPoint:
+    """One daily point of the 3-cause Live/Paper vs Backtest drift series."""
+
+    trade_date: date
+    paper_nav: float
+    backtest_nav: float
+    paper_daily_return: float
+    backtest_daily_return: float
+    daily_drift: float
+    paper_cumulative_return: float
+    backtest_cumulative_return: float
+    cumulative_drift: float
+    data_revision_drift: float
+    fill_price_spread_drift: float
+    missed_fill_drift: float
+    unexplained_residual: float
+    has_data_revision: bool
+    has_fill_spread: bool
+    has_missed_fill: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AppDriftTradeMismatch:
+    """Trade-level attribution item for fill spread or halt/limit missed fill."""
+
+    trade_date: date
+    instrument_id: int
+    ts_code: str
+    side: Literal["buy", "sell"]
+    cause: Literal["fill_price_spread", "missed_fill_halt_limit", "unmatched_fill"]
+    paper_quantity: float
+    backtest_quantity: float
+    paper_price: float | None
+    backtest_price: float | None
+    spread_bps: float | None
+    estimated_drift_impact: float
+    detail_note: str
+
+
+@dataclass(frozen=True, slots=True)
+class AppLiveBacktestDriftReport:
+    """Complete Carino-linked Live/Paper vs Backtest drift reconciliation report."""
+
+    aligned_days: int
+    paper_cumulative_return: float
+    backtest_cumulative_return: float
+    total_cumulative_drift: float
+    data_revision_drift: float
+    fill_price_spread_drift: float
+    missed_fill_drift: float
+    unexplained_residual: float
+    identity_error: float
+    dominant_cause: AppDriftCause
+    daily_points: tuple[AppDriftDailyPoint, ...]
+    trade_mismatches: tuple[AppDriftTradeMismatch, ...]
+    revision_events: tuple[AppDataRevisionLogInput, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class IsolatedTrack2Snapshot:
+    """Zero-side-effect Track 2 backtest output used for drift reconciliation."""
+
+    run_id: str
+    nav_series: tuple[tuple[str, float], ...]
+    fills: tuple[AppDriftTradeFill, ...]
+    blocked_orders: tuple[AppDriftBlockedOrder, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class AppLiveBacktestDriftInput:
+    """Bundled application inputs for 3-cause Live/Paper vs Backtest drift."""
+
+    daily_navs: Sequence[AppDriftDailyNavInput]
+    paper_fills: Sequence[AppDriftTradeFill] = ()
+    backtest_fills: Sequence[AppDriftTradeFill] = ()
+    blocked_orders: Sequence[AppDriftBlockedOrder] = ()
+    halt_or_limit_days: frozenset[tuple[date, int]] = frozenset()
+    close_prices: Mapping[tuple[date, int], float] | None = None
+    revision_events: Sequence[AppDataRevisionLogInput] = ()
+    initial_nav: float | None = None
+
+
+class LiveBacktestDriftMathPort(Protocol):
+    """Narrow port for Live/Paper vs Backtest drift decomposition math."""
+
+    def compute_live_backtest_drift(
+        self,
+        inputs: AppLiveBacktestDriftInput,
+    ) -> AppLiveBacktestDriftReport:
+        """Decompose daily & cumulative Paper vs Backtest drift."""
         ...

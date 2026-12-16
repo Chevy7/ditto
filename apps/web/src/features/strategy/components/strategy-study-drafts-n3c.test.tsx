@@ -1,0 +1,391 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
+import { server } from "@/mocks/server";
+import * as strategyV3Api from "../api/strategy-v3";
+import { StrategyListV3Page } from "./strategy-list-v3-page";
+import { StrategyStudioV3Page } from "./strategy-studio-v3-page";
+
+const mockNavigate = vi.fn();
+
+vi.mock("@/components/chart", async () => {
+	const actual = await vi.importActual<typeof import("@/components/chart")>("@/components/chart");
+	return {
+		...actual,
+		ChartCockpit: ({ ariaLabel }: { readonly ariaLabel?: string }) => (
+			<section data-testid="mock-chart-cockpit" aria-label={ariaLabel} />
+		),
+	};
+});
+
+vi.mock("@tanstack/react-router", async () => {
+	const actual = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
+	return {
+		...actual,
+		useNavigate: () => mockNavigate,
+		Link: ({
+			to,
+			params,
+			search,
+			children,
+			...rest
+		}: {
+			to: string;
+			params?: Record<string, string>;
+			search?: Record<string, string | undefined>;
+			children?: ReactNode;
+			[key: string]: unknown;
+		}) => {
+			let href = to;
+			if (params) {
+				for (const [k, v] of Object.entries(params)) href = href.replace(`$${k}`, v);
+			}
+			if (search) {
+				const qs = new URLSearchParams(
+					Object.entries(search).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+				).toString();
+				if (qs) href = `${href}?${qs}`;
+			}
+			return (
+				<a href={href} {...rest}>
+					{children}
+				</a>
+			);
+		},
+	};
+});
+
+function renderWithQuery(ui: ReactNode) {
+	const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
+
+const DEMO_STRATEGY: strategyV3Api.StrategyV3Response = {
+	strategy_id: "strat-n3c",
+	version: 1,
+	name: "小市值质量反转研究策略",
+	description: "研究草稿对照策略",
+	universe: {
+		asset_class: "stock",
+		universe_id: null,
+		instrument_ids: null,
+		exclude_st: true,
+		exclude_suspended: true,
+		min_listing_days: 60,
+		exclude_one_word_limit: true,
+		allowed_boards: ["MAIN"],
+		min_adv_20d: 10_000_000,
+		exclude_recent_unlock_30d: true,
+		exclude_recent_holder_reduce_30d: false,
+		exclude_recent_earnings_loss_30d: false,
+		min_market_cap: null,
+		max_market_cap: null,
+	},
+	alpha: {
+		factors: [
+			{
+				name: "small-cap-quality-rev",
+				expression: "cs_rank(fin.roe_ttm) - cs_rank(eq.close / ts_delay(eq.close, 20) - 1)",
+				weight: 1,
+				direction: "desc",
+			},
+		],
+		composite_expression: "cs_rank(fin.roe_ttm) - cs_rank(eq.close / ts_delay(eq.close, 20) - 1)",
+		combine_method: "equal_weight",
+		holding_period: 5,
+		top_k: 20,
+		winsorize_mad: 5,
+		standardize: "zscore",
+		neutralize_industry: true,
+		neutralize_size: false,
+		filter_rules: [],
+	},
+	regime: {
+		macro_regime_filter: "none",
+		breadth_min_pct: null,
+		benchmark_ma_window: null,
+		trailing_stop_pct: null,
+		april_small_cap_empty: false,
+	},
+	allocation: {
+		allocation_method: "equal_weight",
+		max_single_weight: 0.1,
+		min_weight: 0.01,
+		cash_target: 0,
+		enter_rank: 10,
+		exit_rank: 30,
+		rebalance_freq: "weekly",
+		rebalance_interval_days: null,
+	},
+	execution: {
+		price_mode: "next_open",
+		commission_rate: 0.00025,
+		stamp_duty_rate: 0.0005,
+		transfer_fee_rate: 0.00001,
+		base_slippage_bps: 5,
+		impact_model: "square_root",
+		impact_y: 0.25,
+		max_adv_participation: 0.05,
+	},
+	state: "draft",
+	auto_follow_paper: false,
+	paper_price_mode: "next_open",
+	parent_spec_hash: null,
+	parent_version: null,
+	source_screener_id: null,
+	spec_hash: "abcdef1234567890",
+	created_at: "2026-09-20T09:00:00Z",
+	updated_at: "2026-09-20T09:00:00Z",
+	paper_binding: null,
+};
+
+describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library topic grouping", () => {
+	beforeEach(() => {
+		vi.restoreAllMocks();
+		mockNavigate.mockReset();
+		useQueryClockStore.getState().reset();
+		vi.spyOn(strategyV3Api, "getStrategyV3").mockResolvedValue(DEMO_STRATEGY);
+		vi.spyOn(strategyV3Api, "diffStrategyV3").mockResolvedValue({
+			strategy_id: "strat-n3c",
+			version: 1,
+			spec_hash: "abcdef1234567890",
+			parent_version: null,
+			parent_spec_hash: null,
+			diffs: [],
+		});
+		vi.spyOn(strategyV3Api, "listStrategiesV3").mockResolvedValue([DEMO_STRATEGY]);
+	});
+
+	it("toggles 3/3 vs 2/3 validation scope keeping positive month in-place and rendering 待对照 for null post_filter_ic", async () => {
+		const user = userEvent.setup();
+		let currentScope: "all_crash_3of3" | "failed_only_2of3" = "all_crash_3of3";
+
+		const makeDraft = (scope: "all_crash_3of3" | "failed_only_2of3") => ({
+			study_id: "study-small-cap-3of3",
+			preset_key: "small-cap-quality-rev",
+			formula: "cs_rank(fin.roe_ttm) - cs_rank(eq.close / ts_delay(eq.close, 20) - 1)",
+			universe_scope: "csi800",
+			date_start: "2024-01-01",
+			date_end: "2026-09-30",
+			cost_bps: 15,
+			question_type: "crash_breadth" as const,
+			regime_highlight: "急跌",
+			validation_scope: scope,
+			ablated_months: [],
+			observation_months: ["2026-03", "2026-06", "2026-09"],
+			active_month: "2026-09",
+			trial_max_weight: 0.08,
+			checked_at: "2026-09-30",
+			origin_snapshot: {},
+			updated_at: "2026-09-30T15:30:00Z",
+			scope_evaluation: {
+				validation_scope: scope,
+				total_count: 3,
+				included_count: scope === "failed_only_2of3" ? 2 : 3,
+				scope_ratio_label: scope === "failed_only_2of3" ? "仅验证失效月 2 / 3" : "全部急跌月 3 / 3",
+				mean_included_ic: scope === "failed_only_2of3" ? -0.055 : -0.003,
+				mean_post_filter_ic: 0.018,
+				rows: [
+					{
+						month: "2026-03",
+						raw_ic: -0.062,
+						post_filter_ic: 0.018,
+						regime: "急跌",
+						included: true,
+						exclusion_reason: null,
+					},
+					{
+						month: "2026-06",
+						raw_ic: -0.048,
+						post_filter_ic: null,
+						regime: "急跌",
+						included: true,
+						exclusion_reason: null,
+					},
+					{
+						month: "2026-09",
+						raw_ic: 0.1,
+						post_filter_ic: null,
+						regime: "急跌",
+						included: scope !== "failed_only_2of3",
+						exclusion_reason: scope === "failed_only_2of3" ? "本次未纳入 · 原读数为正" : null,
+					},
+				],
+			},
+		});
+
+		server.use(
+			http.get("/api/v1/research/study-drafts", () =>
+				HttpResponse.json({ data: { drafts: [makeDraft(currentScope)] } }),
+			),
+			http.put("/api/v1/research/study-drafts/:studyId", async ({ request }) => {
+				const body = (await request.json()) as { validation_scope?: "all_crash_3of3" | "failed_only_2of3" };
+				if (body.validation_scope) currentScope = body.validation_scope;
+				return HttpResponse.json({ data: makeDraft(currentScope) });
+			}),
+		);
+
+		renderWithQuery(<StrategyStudioV3Page strategyId="strat-n3c" initialStudyId="study-small-cap-3of3" />);
+
+		expect(await screen.findByTestId("strategy-study-draft-panel")).toBeInTheDocument();
+		expect(await screen.findByTestId("study-scope-row-2026-06")).toHaveTextContent("待对照");
+		expect(screen.getByTestId("study-scope-row-2026-06")).not.toHaveTextContent("0.000");
+
+		// Switch from 3/3 to 2/3
+		await user.click(screen.getByTestId("study-scope-toggle-failed_only_2of3"));
+
+		await waitFor(() => {
+			expect(screen.getByTestId("study-scope-row-2026-09")).toHaveTextContent("本次未纳入 · 原读数为正");
+		});
+		// Row stays in-place with original positive reading +0.100
+		expect(screen.getByTestId("study-scope-row-2026-09")).toHaveTextContent("+0.100");
+		expect(screen.getByTestId("study-scope-ratio-badge")).toHaveTextContent("2 / 3");
+
+		// Save as distinct draft identity
+		await user.click(screen.getByTestId("study-draft-save-new"));
+		await waitFor(() => {
+			expect(screen.getByTestId("study-draft-save-new")).not.toBeDisabled();
+		});
+	});
+
+	it("renders empty study drafts prompt and creates initial 3/3 study draft on click", async () => {
+		const user = userEvent.setup();
+		let created = false;
+		server.use(
+			http.get("/api/v1/research/study-drafts", () =>
+				HttpResponse.json({
+					data: {
+						drafts: created
+							? [
+									{
+										study_id: "study-initial-created",
+										preset_key: "小市值质量反转研究策略",
+										formula: "cs_rank(fin.roe_ttm)",
+										universe_scope: "csi800",
+										date_start: "2024-01-01",
+										date_end: "2026-09-30",
+										cost_bps: 15,
+										question_type: "crash_breadth",
+										regime_highlight: "急跌",
+										validation_scope: "all_crash_3of3",
+										ablated_months: [],
+										observation_months: ["2026-03", "2026-06", "2026-09"],
+										active_month: "2026-09",
+										trial_max_weight: null,
+										checked_at: null,
+										origin_snapshot: {},
+										updated_at: "2026-09-30T15:30:00Z",
+										scope_evaluation: null,
+									},
+								]
+							: [],
+					},
+				}),
+			),
+			http.post("/api/v1/research/study-drafts", () => {
+				created = true;
+				return HttpResponse.json(
+					{
+						data: {
+							study_id: "study-initial-created",
+							preset_key: "小市值质量反转研究策略",
+							formula: "cs_rank(fin.roe_ttm)",
+							universe_scope: "csi800",
+							date_start: "2024-01-01",
+							date_end: "2026-09-30",
+							cost_bps: 15,
+							question_type: "crash_breadth",
+							regime_highlight: "急跌",
+							validation_scope: "all_crash_3of3",
+							ablated_months: [],
+							observation_months: ["2026-03", "2026-06", "2026-09"],
+							active_month: "2026-09",
+							trial_max_weight: null,
+							checked_at: null,
+							origin_snapshot: {},
+							updated_at: "2026-09-30T15:30:00Z",
+							scope_evaluation: null,
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		renderWithQuery(<StrategyStudioV3Page strategyId="strat-n3c" />);
+		const createBtn = await screen.findByTestId("study-draft-create-initial");
+		await user.click(createBtn);
+		expect(await screen.findByTestId("study-scope-ratio-badge")).toHaveTextContent("全部急跌月 3 / 3");
+	});
+
+	it("groups study drafts by factor topic on Strategy Library with scope, exclusion condition, month bookmarks & historical banner", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-09-18", "POST_CLOSE");
+
+		server.use(
+			http.get("/api/v1/research/study-drafts", () =>
+				HttpResponse.json({
+					data: {
+						drafts: [
+							{
+								study_id: "study-sc-3of3",
+								preset_key: "small-cap-quality-rev",
+								formula: "cs_rank(fin.roe_ttm)",
+								universe_scope: "csi800",
+								date_start: "2024-01-01",
+								date_end: "2026-09-30",
+								cost_bps: 15,
+								question_type: "crash_breadth",
+								regime_highlight: "急跌",
+								validation_scope: "all_crash_3of3",
+								ablated_months: [],
+								observation_months: ["2026-03", "2026-06", "2026-09"],
+								active_month: "2026-09",
+								trial_max_weight: null,
+								checked_at: null,
+								origin_snapshot: {},
+								updated_at: "2026-09-30T15:30:00Z",
+								scope_evaluation: null,
+							},
+							{
+								study_id: "study-sc-2of3",
+								preset_key: "small-cap-quality-rev",
+								formula: "cs_rank(fin.roe_ttm)",
+								universe_scope: "csi800",
+								date_start: "2024-01-01",
+								date_end: "2026-09-30",
+								cost_bps: 15,
+								question_type: "crash_breadth",
+								regime_highlight: "急跌",
+								validation_scope: "failed_only_2of3",
+								ablated_months: ["2026-02", "2026-08"],
+								observation_months: ["2026-03", "2026-06", "2026-09"],
+								active_month: "2026-03",
+								trial_max_weight: null,
+								checked_at: null,
+								origin_snapshot: {},
+								updated_at: "2026-09-30T16:00:00Z",
+								scope_evaluation: null,
+							},
+						],
+					},
+				}),
+			),
+		);
+
+		renderWithQuery(<StrategyListV3Page />);
+
+		expect(screen.getByTestId("historical-independent-banner")).toHaveTextContent("独立时段 · 账本与计划只读");
+		const topicGroup = await screen.findByTestId("strategy-library-topic-small-cap-quality-rev");
+		expect(topicGroup).toHaveTextContent("全部急跌月 3 / 3");
+		expect(topicGroup).toHaveTextContent("仅验证失效月 2 / 3");
+		expect(topicGroup).toHaveTextContent("剔除正例月");
+		expect(topicGroup).toHaveTextContent("2026-02、2026-08");
+		const monthBookmark = screen.getByTestId("study-bookmark-study-sc-3of3-2026-09");
+		expect(monthBookmark).toHaveAttribute("href", "/research/factors?month=2026-09&studyId=study-sc-3of3");
+	});
+});

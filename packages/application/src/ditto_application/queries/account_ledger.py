@@ -21,10 +21,16 @@ from ditto_portfolio.account_ledger import (
     ledger_hash,
 )
 from ditto_portfolio.account_projection import (
+    CONSOLIDATED_MANUAL_ACCOUNT_ID,
+    CONSOLIDATED_MANUAL_ACCOUNT_NAME,
     AccountLedgerRebuilder,
     CashFlowDecomposition,
     PortfolioSnapshot,
+    consolidate_cash_flow_decompositions,
+    consolidate_ledger_hash,
+    consolidate_portfolio_snapshots,
     decompose_cash_flow,
+    is_consolidated_manual_account_id,
     resolve_control_state,
 )
 
@@ -133,6 +139,12 @@ class AccountLedgerQuery:
                 account_id=account_id,
                 as_of=as_of,
             )
+        if is_consolidated_manual_account_id(account_id):
+            return self._get_consolidated_manual(
+                as_of=as_of,
+                valuation_prices=valuation_prices,
+                recorded_through=recorded_through,
+            )
         account = self._journal.get_account(account_id)
         if account is None:
             raise AppQueryError(
@@ -185,6 +197,94 @@ class AccountLedgerQuery:
                 ledger_hash=ledger_hash(full_stream),
             ),
             cash_flow=decompose_cash_flow(events, snapshot),
+        )
+
+    def _get_consolidated_manual(
+        self,
+        *,
+        as_of: str,
+        valuation_prices: Mapping[InstrumentId, Decimal] | None,
+        recorded_through: datetime | None,
+    ) -> AccountLedgerReadModel:
+        manual_accounts = sorted(
+            (
+                acct
+                for acct in self._journal.list_accounts()
+                if acct.kind is AccountKind.MANUAL
+            ),
+            key=lambda a: a.account_id,
+        )
+        snapshots: list[PortfolioSnapshot] = []
+        cash_flows: list[CashFlowDecomposition] = []
+        all_visible_events: list[AccountEvent] = []
+        full_hashes: list[tuple[str, str]] = []
+        total_full_events = 0
+
+        for acct in manual_accounts:
+            full_stream = tuple(self._journal.list_events(acct.account_id))
+            if recorded_through is not None and any(
+                ev.recorded_at > recorded_through and ev.trade_date <= as_of
+                for ev in full_stream
+            ):
+                raise AppQueryError(
+                    "account ledger hides events recorded after the cutoff",
+                    code="ACCOUNT_LEDGER_CUTOFF_HIDDEN",
+                    account_id=acct.account_id,
+                    as_of=as_of,
+                )
+            visible = tuple(
+                ev
+                for ev in full_stream
+                if ev.trade_date <= as_of
+                and (recorded_through is None or ev.recorded_at <= recorded_through)
+            )
+            try:
+                snap = self._rebuilder.rebuild(
+                    account=acct,
+                    events=visible,
+                    as_of=as_of,
+                    valuation_prices=valuation_prices,
+                )
+            except AccountLedgerError as exc:
+                raise AppQueryError(
+                    "account ledger rebuild failed",
+                    code="ACCOUNT_LEDGER_INVALID",
+                    account_id=acct.account_id,
+                    as_of=as_of,
+                    reason=str(exc),
+                ) from exc
+            snapshots.append(snap)
+            cash_flows.append(decompose_cash_flow(visible, snap))
+            all_visible_events.extend(visible)
+            full_hashes.append((acct.account_id, ledger_hash(full_stream)))
+            total_full_events += len(full_stream)
+
+        merged_snap = consolidate_portfolio_snapshots(snapshots, as_of=as_of)
+        merged_cf = consolidate_cash_flow_decompositions(cash_flows, merged_snap)
+        opened_at = (
+            min(acct.opened_at for acct in manual_accounts)
+            if manual_accounts
+            else datetime(1970, 1, 1, tzinfo=UTC)
+        )
+        virtual_acct = AccountDefinition(
+            account_id=CONSOLIDATED_MANUAL_ACCOUNT_ID,
+            kind=AccountKind.MANUAL,
+            name=CONSOLIDATED_MANUAL_ACCOUNT_NAME,
+            opened_at=opened_at,
+            currency="CNY",
+        )
+        all_visible_events.sort(
+            key=lambda ev: (ev.trade_date, ev.recorded_at, ev.account_id, ev.event_id)
+        )
+        return AccountLedgerReadModel(
+            account=virtual_acct,
+            events=tuple(all_visible_events),
+            snapshot=merged_snap,
+            ledger_revision=LedgerRevision(
+                event_count=total_full_events,
+                ledger_hash=consolidate_ledger_hash(full_hashes),
+            ),
+            cash_flow=merged_cf,
         )
 
     def get_manual(
@@ -243,6 +343,13 @@ class AccountLedgerQuery:
         actor: str = "preview",
     ) -> ReversalPreviewResult:
         """Read-only dry-run of reversing an event, returning cash & holding diff."""
+        if is_consolidated_manual_account_id(account_id):
+            raise AppQueryError(
+                "ALL_MANUAL is a virtual consolidated read-only view and "
+                "cannot reverse events",
+                code="CONSOLIDATED_ACCOUNT_READ_ONLY",
+                account_id=account_id,
+            )
         account = self._journal.get_account(account_id)
         if account is None:
             raise AppNotFoundError(f"account not found: {account_id}")

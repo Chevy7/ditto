@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 from bisect import bisect_right
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -61,6 +61,7 @@ __all__ = [
     "build_lake_etf_instrument_rules",
     "build_lake_instrument_rules",
     "build_lake_market_transform",
+    "build_lake_mixed_instrument_rules",
     "financial_knowledge_clock",
     "load_lake_announced_halts",
     "load_lake_cash_dividends",
@@ -902,6 +903,54 @@ def build_lake_instrument_rules(
     )
 
 
+def build_lake_mixed_instrument_rules(
+    instruments: Sequence[InstrumentMasterRow],
+    *,
+    start: str,
+    end: str,
+    trading_days: list[str],
+    commission_rate: float = DEFAULT_COMMISSION_RATE,
+    etf_reference: pl.DataFrame | None = None,
+    risk_warning_by_instrument: Mapping[int, Mapping[str, bool]] | None = None,
+) -> InMemoryRuleProvider:
+    """Build PIT ``InMemoryRuleProvider`` for mixed stock and defensive ETF rosters."""
+    definitions: dict[InstrumentId, InstrumentDefinition] = {}
+    trading_rules: dict[InstrumentId, list[TradingRuleSet]] = {}
+    fee_schedules: dict[InstrumentId, list[FeeSchedule]] = {}
+    st_lookup = risk_warning_by_instrument or {}
+    reference_by_id = (
+        etf_reference.partition_by("instrument_id", as_dict=True)
+        if etf_reference is not None and not etf_reference.is_empty()
+        else {}
+    )
+    for row in instruments:
+        if row.asset_class == "etf":
+            built = _etf_rules_for_row(
+                row,
+                ref_frame=reference_by_id.get((row.instrument_id,)),
+                period=(start, end),
+                trading_days=trading_days,
+                commission_rate=commission_rate,
+            )
+        else:
+            built = _stock_rules_for_row(
+                row,
+                st_map=st_lookup.get(row.instrument_id, {}),
+                period=(start, end),
+                trading_days=trading_days,
+                commission_rate=commission_rate,
+            )
+        if built is None:
+            continue
+        iid = InstrumentId(row.instrument_id)
+        definitions[iid], trading_rules[iid], fee_schedules[iid] = built
+    return InMemoryRuleProvider(
+        definitions=definitions,
+        trading_rules=trading_rules,
+        fee_schedules=fee_schedules,
+    )
+
+
 def _price_band_description(rules: InstrumentRules) -> str:
     definition, trading, _ = rules
     band = (
@@ -1507,9 +1556,14 @@ class LakeBacktestDataProvider:
         self._benchmark_ticker = benchmark_ticker
         self._benchmark_id = benchmark_id
         self._default_adj = default_adj
+        self._etf_instrument_ids: frozenset[int] = frozenset()
         self._stock_status: pl.DataFrame | None = None
         self._roster_bounds: dict[int, tuple[date | None, date | None]] = {}
         self._dataset_key = "etf_daily" if asset_class == "etf" else "equity_daily"
+
+    def bind_etf_instruments(self, etf_instrument_ids: Collection[int]) -> None:
+        """Register ETF instrument ids queried alongside stocks in mixed rosters."""
+        self._etf_instrument_ids = frozenset(int(i) for i in etf_instrument_ids)
 
     def bind_stock_status(
         self,
@@ -1570,6 +1624,16 @@ class LakeBacktestDataProvider:
 
         requested_adj = AdjType(query.adj) if query.adj else AdjType.NONE
         adj = self._default_adj if requested_adj == AdjType.NONE else requested_adj
+        if self._asset_class == "stock" and self._etf_instrument_ids:
+            return self._get_mixed_stock_etf_bars(
+                query=query,
+                start=start,
+                end=end,
+                clock=effective_clock,
+                instrument_ids=instrument_ids,
+                adj=adj,
+            )
+
         frame = self._load_asset_bars(
             start=start,
             end=end,
@@ -1832,7 +1896,7 @@ class LakeBacktestDataProvider:
             return False
         return not (delist_date is not None and trade_date >= delist_date)
 
-    def _load_asset_bars(
+    def _load_stock_bars(
         self,
         *,
         start: date,
@@ -1841,16 +1905,25 @@ class LakeBacktestDataProvider:
         instrument_ids: list[int],
         adj: AdjType,
     ) -> pl.DataFrame:
-        if self._asset_class != "etf":
-            frame = self._lake_market.bars(
-                asset_class="stock",
-                clock=clock,
-                start=start,
-                end=end,
-                instrument_ids=instrument_ids,
-                adj=adj,
-            )
-            return _scale_hfq_limits(frame, adj=adj)
+        frame = self._lake_market.bars(
+            asset_class="stock",
+            clock=clock,
+            start=start,
+            end=end,
+            instrument_ids=instrument_ids,
+            adj=adj,
+        )
+        return _scale_hfq_limits(frame, adj=adj)
+
+    def _load_etf_bars(
+        self,
+        *,
+        start: date,
+        end: date,
+        clock: QueryClock,
+        instrument_ids: list[int],
+        adj: AdjType,
+    ) -> pl.DataFrame:
         frame = self._lake_market.query_dataset(
             "etf_daily",
             clock=clock,
@@ -1863,6 +1936,31 @@ class LakeBacktestDataProvider:
                 frame = frame.with_columns(pl.col("fund_adj").alias("adj_factor"))
             frame = apply_lake_adjustment(frame, adj=adj, asof=clock.as_of_date)
         return _scale_hfq_limits(frame, adj=adj)
+
+    def _load_asset_bars(
+        self,
+        *,
+        start: date,
+        end: date,
+        clock: QueryClock,
+        instrument_ids: list[int],
+        adj: AdjType,
+    ) -> pl.DataFrame:
+        if self._asset_class != "etf":
+            return self._load_stock_bars(
+                start=start,
+                end=end,
+                clock=clock,
+                instrument_ids=instrument_ids,
+                adj=adj,
+            )
+        return self._load_etf_bars(
+            start=start,
+            end=end,
+            clock=clock,
+            instrument_ids=instrument_ids,
+            adj=adj,
+        )
 
     def _get_index_bars(
         self,
@@ -1895,6 +1993,100 @@ class LakeBacktestDataProvider:
             pl.lit(None, dtype=pl.Float64).alias("limit_down"),
             pl.lit(version_id).alias("source_snapshot_id"),
         ).sort(["instrument_id", "trade_date"])
+
+    def _get_mixed_stock_etf_bars(
+        self,
+        *,
+        query: BarQuery,
+        start: date,
+        end: date,
+        clock: QueryClock,
+        instrument_ids: list[int],
+        adj: AdjType,
+    ) -> pl.DataFrame:
+        stock_ids = [
+            iid for iid in instrument_ids if iid not in self._etf_instrument_ids
+        ]
+        etf_ids = [iid for iid in instrument_ids if iid in self._etf_instrument_ids]
+        parts: list[pl.DataFrame] = []
+        if stock_ids:
+            s_enriched = self._load_enriched_stock_subset(
+                query=query,
+                start=start,
+                end=end,
+                clock=clock,
+                stock_ids=stock_ids,
+                adj=adj,
+            )
+            if not s_enriched.is_empty():
+                parts.append(s_enriched)
+        if etf_ids:
+            e_frame = self._load_etf_bars(
+                start=start, end=end, clock=clock, instrument_ids=etf_ids, adj=adj
+            )
+            if not e_frame.is_empty():
+                parts.append(
+                    _enrich_bar_frame(
+                        e_frame,
+                        asset_class="etf",
+                        version_id=self._lake_market.version_id("etf_daily"),
+                        already_adjusted=(adj != AdjType.NONE),
+                    )
+                )
+        if not parts:
+            return pl.DataFrame()
+        if len(parts) == 1:
+            return parts[0]
+        return pl.concat(parts, how="diagonal_relaxed").sort(
+            ["instrument_id", "trade_date"]
+        )
+
+    def _load_enriched_stock_subset(
+        self,
+        *,
+        query: BarQuery,
+        start: date,
+        end: date,
+        clock: QueryClock,
+        stock_ids: list[int],
+        adj: AdjType,
+    ) -> pl.DataFrame:
+        s_frame = self._load_stock_bars(
+            start=start, end=end, clock=clock, instrument_ids=stock_ids, adj=adj
+        )
+        s_enriched = (
+            _enrich_bar_frame(
+                s_frame,
+                asset_class="stock",
+                version_id=self._lake_market.version_id("equity_daily"),
+                already_adjusted=(adj != AdjType.NONE),
+            )
+            if not s_frame.is_empty()
+            else s_frame
+        )
+        s_has_unpriced = (
+            query.with_execution_state
+            and not s_enriched.is_empty()
+            and "is_suspended" in s_enriched.columns
+            and "close" in s_enriched.columns
+            and s_enriched.filter(
+                pl.col("is_suspended").fill_null(False) & pl.col("close").is_null()
+            ).height
+            > 0
+        )
+        has_status = (
+            self._stock_status is not None and not self._stock_status.is_empty()
+        )
+        if query.with_execution_state and (has_status or s_has_unpriced):
+            return self._attach_stock_status_and_carry_marks(
+                s_enriched,
+                start=start,
+                end=end,
+                clock=clock,
+                instrument_ids=stock_ids,
+                adj=adj,
+            )
+        return s_enriched
 
     def get_schedule(self, start: str, end: str) -> pl.DataFrame:
         """Return open trading days in ``[start, end]`` from Tier 2 control store."""

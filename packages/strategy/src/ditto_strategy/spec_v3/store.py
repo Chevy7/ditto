@@ -38,6 +38,7 @@ from ditto_strategy.spec_v3.models import (
     StrategyLifecycleState,
     StrategySpecV3,
     StrategySpecV3Error,
+    TrailingStopModeV3,
     UniverseMaskBlock,
 )
 from ditto_strategy.spec_v3.screener import (
@@ -295,6 +296,24 @@ def _deserialize_spec(payload_json: str) -> StrategySpecV3:
                 if reg.get("benchmark_ma_window") is not None
                 else None
             ),
+            trailing_stop_mode=cast(
+                TrailingStopModeV3, str(reg.get("trailing_stop_mode", "none"))
+            ),
+            trailing_stop_value=(
+                float(cast(float | int, reg["trailing_stop_value"]))
+                if reg.get("trailing_stop_value") is not None
+                else None
+            ),
+            target_vol_annual=(
+                float(cast(float | int, reg["target_vol_annual"]))
+                if reg.get("target_vol_annual") is not None
+                else None
+            ),
+            defensive_asset_instrument_id=(
+                int(cast(int, reg["defensive_asset_instrument_id"]))
+                if reg.get("defensive_asset_instrument_id") is not None
+                else None
+            ),
         ),
         allocation=AllocationRebalanceBlock(
             allocation_method=cast(
@@ -315,6 +334,16 @@ def _deserialize_spec(payload_json: str) -> StrategySpecV3:
             min_weight=float(cast(float | int, alloc.get("min_weight", 0.0))),
             enter_rank=int(cast(int, alloc.get("enter_rank", 20))),
             exit_rank=int(cast(int, alloc.get("exit_rank", 30))),
+            turnover_penalty_lambda=(
+                float(cast(float | int, alloc["turnover_penalty_lambda"]))
+                if alloc.get("turnover_penalty_lambda") is not None
+                else None
+            ),
+            max_industry_weight=(
+                float(cast(float | int, alloc["max_industry_weight"]))
+                if alloc.get("max_industry_weight") is not None
+                else None
+            ),
         ),
         execution=ExecutionAssumptionsBlock(
             price_mode=cast(PriceModeV3, str(exe.get("price_mode", "next_open"))),

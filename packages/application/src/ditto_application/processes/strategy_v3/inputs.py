@@ -30,6 +30,7 @@ from ditto_strategy.spec_v3.models import (
     StandardizeMethodV3,
     StrategySpecV3,
     StrategySpecV3Error,
+    TrailingStopModeV3,
     UniverseMaskBlock,
 )
 from ditto_strategy.spec_v3.screener import ScreenerSpec
@@ -122,6 +123,10 @@ class RegimeExitInput:
     trailing_stop_pct: float | None = None
     april_small_cap_empty: bool = False
     benchmark_ma_window: int | None = None
+    trailing_stop_mode: TrailingStopModeV3 = "none"
+    trailing_stop_value: float | None = None
+    target_vol_annual: float | None = None
+    defensive_asset_instrument_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +141,8 @@ class AllocationRebalanceInput:
     min_weight: float = 0.0
     enter_rank: int = 20
     exit_rank: int = 30
+    turnover_penalty_lambda: float | None = None
+    max_industry_weight: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +267,7 @@ class RuleTriggerSummary:
     one_word_limit_blocks: int = 0
     limit_blocks: int = 0
     adv_capped_orders: int = 0
+    vol_target_de_risk_days: int = 0
 
     def to_dict(self) -> dict[str, int]:
         """Serialize trigger counts into a JSON-ready mapping."""
@@ -275,6 +283,7 @@ class RuleTriggerSummary:
             "one_word_limit_blocks": self.one_word_limit_blocks,
             "limit_blocks": self.limit_blocks,
             "adv_capped_orders": self.adv_capped_orders,
+            "vol_target_de_risk_days": self.vol_target_de_risk_days,
         }
 
 
@@ -363,6 +372,10 @@ def to_regime_block(inp: RegimeExitInput) -> RegimeExitBlock:
             trailing_stop_pct=inp.trailing_stop_pct,
             april_small_cap_empty=inp.april_small_cap_empty,
             benchmark_ma_window=inp.benchmark_ma_window,
+            trailing_stop_mode=inp.trailing_stop_mode,
+            trailing_stop_value=inp.trailing_stop_value,
+            target_vol_annual=inp.target_vol_annual,
+            defensive_asset_instrument_id=inp.defensive_asset_instrument_id,
         )
     except StrategySpecV3Error as exc:
         raise AppCommandError(str(exc)) from exc
@@ -380,6 +393,8 @@ def to_allocation_block(inp: AllocationRebalanceInput) -> AllocationRebalanceBlo
             min_weight=inp.min_weight,
             enter_rank=inp.enter_rank,
             exit_rank=inp.exit_rank,
+            turnover_penalty_lambda=inp.turnover_penalty_lambda,
+            max_industry_weight=inp.max_industry_weight,
         )
     except StrategySpecV3Error as exc:
         raise AppCommandError(str(exc)) from exc

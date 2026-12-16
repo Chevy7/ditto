@@ -16,6 +16,11 @@ from ditto_data.state.control_store import (
     SignalVetoRow,
     StateControlStore,
 )
+from ditto_features.risk_estimation.cne6_lite import (
+    CNE6_STYLE_NAMES,
+    CNE6LiteConfig,
+    estimate_cne6_lite_model,
+)
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -31,6 +36,7 @@ from ditto_strategy.spec_v3.store import EodSignalPackageV3, EodSignalV3StorePor
 from ditto_application.lake_market_lookup import (
     latest_series_value_on_or_before,
     load_adjusted_close_series,
+    load_cne6_lite_market_panel,
     load_index_weights_history,
     load_industry_history_intervals,
     load_raw_close_series,
@@ -40,6 +46,7 @@ from ditto_application.queries._lake_v2_helpers import shift_date_clamped
 from ditto_application.review_cockpit_contracts import (
     AppBrinsonBucketInput,
     AppBrinsonPeriodInput,
+    AppStyleAttributionPeriodInput,
     AppVetoSignalInput,
 )
 
@@ -50,6 +57,7 @@ __all__ = [
     "VetoCounterfactualEvaluation",
     "VetoCounterfactualPolicy",
     "build_multi_period_brinson_inputs",
+    "build_multi_period_style_attribution_inputs",
     "build_veto_counterfactual_inputs",
     "compute_rebalancing_model_return",
     "resolve_benchmark_index_code",
@@ -824,3 +832,303 @@ def build_multi_period_brinson_inputs(
         benchmark_caliber="equal_weight_fallback",
         benchmark_fallback_reason=reason_text,
     )
+
+
+def _portfolio_day_weights_and_return(
+    *,
+    open_snap: PortfolioSnapshot,
+    end_snap: PortfolioSnapshot,
+    day_events: Sequence[AccountEvent],
+) -> tuple[dict[int, float], float] | None:
+    nav_basis = float(open_snap.total_value) + max(
+        _day_external_inflow(day_events), 0.0
+    )
+    if nav_basis <= _EPS:
+        return None
+    open_pos = {
+        int(p.instrument_id): float(p.market_value) for p in open_snap.positions
+    }
+    end_pos = {int(p.instrument_id): float(p.market_value) for p in end_snap.positions}
+    buy_cost, sell_proc, div_cash = _day_instrument_flows(day_events)
+    all_iids = sorted(set(open_pos) | set(end_pos) | set(buy_cost) | set(sell_proc))
+
+    cap_by_iid: dict[int, float] = {}
+    total_pnl = 0.0
+    for iid in all_iids:
+        o_mv = open_pos.get(iid, 0.0)
+        e_mv = end_pos.get(iid, 0.0)
+        b_c = buy_cost.get(iid, 0.0)
+        s_p = sell_proc.get(iid, 0.0)
+        cap = (o_mv + b_c) or e_mv
+        if cap <= _EPS:
+            continue
+        cap_by_iid[iid] = cap
+        total_pnl += e_mv + s_p - o_mv - b_c + div_cash.get(iid, 0.0)
+
+    scale = max(nav_basis, sum(cap_by_iid.values()), 1.0)
+    weights = {iid: cap / scale for iid, cap in cap_by_iid.items()}
+    port_ret = total_pnl / scale
+    return weights, port_ret
+
+
+def _benchmark_day_weights_and_return(
+    *,
+    basket: Mapping[int, float] | None,
+    adj_closes: Mapping[int, Sequence[tuple[date, float]]],
+    prev_d: date,
+    curr_d: date,
+) -> tuple[dict[int, float], float]:
+    if basket:
+        priced: dict[int, tuple[float, float]] = {}
+        for iid, w in basket.items():
+            if w <= _EPS:
+                continue
+            series = adj_closes.get(iid, ())
+            p0 = latest_series_value_on_or_before(series, prev_d)
+            p1 = latest_series_value_on_or_before(series, curr_d)
+            if p0 is not None and p1 is not None and p0 > _EPS and p1 > _EPS:
+                priced[iid] = (w, (p1 - p0) / p0)
+        covered_w = sum(w for w, _ in priced.values())
+        if covered_w > _EPS:
+            norm_w = {iid: w / covered_w for iid, (w, _) in priced.items()}
+            ret = sum((w / covered_w) * r for w, r in priced.values())
+            return norm_w, ret
+
+    # Equal-weight universe fallback matching Brinson fallback
+    univ_rets: dict[int, float] = {}
+    for iid, series in adj_closes.items():
+        p0 = latest_series_value_on_or_before(series, prev_d)
+        p1 = latest_series_value_on_or_before(series, curr_d)
+        if p0 is not None and p1 is not None and p0 > _EPS and p1 > _EPS:
+            univ_rets[iid] = (p1 - p0) / p0
+    if not univ_rets:
+        return {}, 0.0
+    bw = 1.0 / float(len(univ_rets))
+    return dict.fromkeys(univ_rets, bw), sum(univ_rets.values()) * bw
+
+
+_MIN_STYLE_UNIVERSE: Final[int] = 2
+
+
+def _index_cne6_factor_returns(
+    factor_returns: Sequence[Mapping[str, object]],
+) -> dict[date, dict[str, float]]:
+    out: dict[date, dict[str, float]] = {}
+    for row in factor_returns:
+        td = row["trade_date"]
+        if isinstance(td, date):
+            out[td] = {
+                k: float(v)
+                for k, v in row.items()
+                if k != "trade_date" and isinstance(v, int | float) and math.isfinite(v)
+            }
+    return out
+
+
+def _index_cne6_exposures(
+    exposure_rows: Sequence[Mapping[str, object]],
+) -> dict[int, list[tuple[date, str, dict[str, float]]]]:
+    exp_by_iid: dict[int, list[tuple[date, str, dict[str, float]]]] = {}
+    for row in exposure_rows:
+        td = row["trade_date"]
+        if not isinstance(td, date):
+            continue
+        raw_iid = row["instrument_id"]
+        if not isinstance(raw_iid, int):
+            continue
+        ind_label = str(row.get("industry") or "Unclassified")
+        s_vals = {
+            s_name: (
+                float(raw_v)
+                if isinstance(raw_v := row.get(f"cne6_{s_name}"), int | float)
+                and math.isfinite(float(raw_v))
+                else 0.0
+            )
+            for s_name in CNE6_STYLE_NAMES
+        }
+        exp_by_iid.setdefault(raw_iid, []).append((td, ind_label, s_vals))
+    return exp_by_iid
+
+
+def _lookup_lagged_exposure(
+    exp_series: Sequence[tuple[date, str, dict[str, float]]],
+    prev_d: date,
+) -> tuple[str, dict[str, float]] | None:
+    chosen: tuple[str, dict[str, float]] | None = None
+    for exp_d, ind_label, s_map in exp_series:
+        if exp_d <= prev_d:
+            chosen = (ind_label, s_map)
+        else:
+            break
+    return chosen
+
+
+def _compute_active_style_contributions(
+    *,
+    w_p: Mapping[int, float],
+    w_b: Mapping[int, float],
+    prev_d: date,
+    f_row: Mapping[str, float],
+    exp_by_iid: Mapping[int, Sequence[tuple[date, str, dict[str, float]]]],
+) -> tuple[float, dict[str, float], dict[str, float]]:
+    active_ind: dict[str, float] = {}
+    active_styles: dict[str, float] = dict.fromkeys(CNE6_STYLE_NAMES, 0.0)
+    for iid in set(w_p) | set(w_b):
+        dw = w_p.get(iid, 0.0) - w_b.get(iid, 0.0)
+        if abs(dw) <= _EPS:
+            continue
+        exp_series = exp_by_iid.get(iid)
+        chosen = _lookup_lagged_exposure(exp_series, prev_d) if exp_series else None
+        if chosen is None:
+            continue
+        ind_label, s_map = chosen
+        active_ind[ind_label] = active_ind.get(ind_label, 0.0) + dw
+        for s_name in CNE6_STYLE_NAMES:
+            active_styles[s_name] += dw * s_map.get(s_name, 0.0)
+
+    ind_contrib = sum(
+        dw_ind * f_row.get(f"ind:{ind_name}", 0.0)
+        for ind_name, dw_ind in active_ind.items()
+    )
+    style_contribs = {
+        s_name: active_styles[s_name] * f_row.get(f"style:{s_name}", 0.0)
+        for s_name in CNE6_STYLE_NAMES
+    }
+    return ind_contrib, style_contribs, active_styles
+
+
+def build_multi_period_style_attribution_inputs(
+    ctx: BrinsonAssemblyContext,
+) -> tuple[AppStyleAttributionPeriodInput, ...]:
+    """Assemble PIT daily CNE6-Lite industry + 6-style active attribution inputs."""
+    panel_start = shift_date_clamped(ctx.start_date, -380)
+    panel, bench_df = load_cne6_lite_market_panel(
+        ctx.lake_query,
+        start_date=panel_start,
+        end_date=ctx.end_date,
+        benchmark_code=ctx.benchmark_index_code,
+    )
+    if (
+        panel.is_empty()
+        or panel.select("instrument_id").n_unique() < _MIN_STYLE_UNIVERSE
+    ):
+        return ()
+
+    model = estimate_cne6_lite_model(
+        panel,
+        benchmark_returns=bench_df if not bench_df.is_empty() else None,
+        config=CNE6LiteConfig(
+            min_beta_obs=5,
+            min_momentum_obs=5,
+            min_cross_section=_MIN_STYLE_UNIVERSE,
+            min_covariance_obs=_MIN_STYLE_UNIVERSE,
+        ),
+        mask_col=None,
+        as_of_date=ctx.end_date,
+    )
+    if model.factor_returns.is_empty():
+        return ()
+
+    factor_ret_by_day = _index_cne6_factor_returns(model.factor_returns.to_dicts())
+    exp_by_iid = _index_cne6_exposures(
+        model.exposures.sort(["instrument_id", "trade_date"]).to_dicts()
+    )
+
+    iw_history = load_index_weights_history(
+        ctx.lake_query,
+        index_code=ctx.benchmark_index_code,
+        end_date=ctx.end_date,
+    )
+    visible_baskets = _index_baskets_by_visibility(
+        iw_history=iw_history, control_store=ctx.control_store
+    )
+    lookback_start = shift_date_clamped(ctx.start_date, -_PRICE_LOOKBACK_DAYS)
+    adj_closes = load_adjusted_close_series(
+        ctx.lake_query,
+        instrument_ids=None,
+        start_date=lookback_start,
+        end_date=ctx.end_date,
+    )
+    acct_iids = sorted(
+        {
+            int(e.instrument_id)
+            for e in ctx.effective_visible
+            if e.instrument_id is not None
+        }
+    )
+    raw_closes = (
+        load_raw_close_series(
+            ctx.lake_query,
+            instrument_ids=acct_iids,
+            start_date=lookback_start,
+            end_date=ctx.end_date,
+        )
+        if acct_iids
+        else {}
+    )
+    pairs = _build_subperiod_pairs(
+        trading_days=ctx.control_store.list_trading_days(ctx.start_date, ctx.end_date),
+        adj_closes=adj_closes,
+        start_date=ctx.start_date,
+        end_date=ctx.end_date,
+    )
+
+    out_periods: list[AppStyleAttributionPeriodInput] = []
+    for prev_d, curr_d in pairs:
+        f_row = factor_ret_by_day.get(curr_d)
+        if f_row is None:
+            continue
+        open_snap = ctx.rebuilder.rebuild(
+            account=ctx.account,
+            events=ctx.visible_events,
+            as_of=prev_d.isoformat(),
+            valuation_prices=_prices_on_day(raw_closes, acct_iids, prev_d),
+        )
+        end_snap = ctx.rebuilder.rebuild(
+            account=ctx.account,
+            events=ctx.visible_events,
+            as_of=curr_d.isoformat(),
+            valuation_prices=_prices_on_day(raw_closes, acct_iids, curr_d),
+        )
+        day_events = tuple(
+            e
+            for e in ctx.effective_visible
+            if prev_d.isoformat() < e.trade_date <= curr_d.isoformat()
+        )
+        port_res = _portfolio_day_weights_and_return(
+            open_snap=open_snap,
+            end_snap=end_snap,
+            day_events=day_events,
+        )
+        if port_res is None or port_res[1] <= -1.0:
+            continue
+        w_p, r_p = port_res
+        w_b, r_b = _benchmark_day_weights_and_return(
+            basket=_visible_basket_for_day(visible_baskets, curr_d),
+            adj_closes=adj_closes,
+            prev_d=prev_d,
+            curr_d=curr_d,
+        )
+        if r_b <= -1.0:
+            continue
+
+        ind_contrib, style_contribs, active_styles = (
+            _compute_active_style_contributions(
+                w_p=w_p,
+                w_b=w_b,
+                prev_d=prev_d,
+                f_row=f_row,
+                exp_by_iid=exp_by_iid,
+            )
+        )
+        out_periods.append(
+            AppStyleAttributionPeriodInput(
+                period_label=curr_d.isoformat(),
+                portfolio_return=r_p,
+                benchmark_return=r_b,
+                industry_contribution=ind_contrib,
+                style_contributions=style_contribs,
+                style_active_exposures=active_styles,
+            )
+        )
+    return tuple(out_periods)

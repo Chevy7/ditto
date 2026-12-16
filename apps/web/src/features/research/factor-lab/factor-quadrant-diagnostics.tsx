@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ConcentrationAblationResponse, StudyValidationScopeLiteral } from "@/api/research-workspace";
 import { ChartCockpit, type CockpitSeriesSpec } from "@/components/chart";
 import {
 	CorrelationMatrixGrid,
 	DeviationBar,
 	DittoTable,
 	type DittoTableColumn,
+	HoldingDecayZeroBars,
 	StatHeatmapGrid,
 } from "@/components/data";
 import { Button } from "@/components/ui/button";
@@ -17,6 +19,8 @@ import type {
 	FactorEvaluateResult,
 	StrategyBlock2Draft,
 } from "../api/factor-lab";
+import { FactorMonthlyIcSlider } from "./factor-monthly-ic-slider";
+import { FactorResearchQuestionsPanel } from "./factor-research-questions-panel";
 import type { ScratchpadEntry } from "./scratchpad-storage";
 
 export interface FactorQuickChartSelection {
@@ -53,6 +57,22 @@ export interface FactorQuadrantDiagnosticsProps {
 	) => void;
 	readonly onSendBlock2Draft: (draft: StrategyBlock2Draft) => void;
 	readonly onOpenQuickChart?: (selection: FactorQuickChartSelection) => void;
+	readonly presetKey?: string | undefined;
+	readonly universeScope?: string | undefined;
+	readonly startDate?: string | undefined;
+	readonly endDate?: string | undefined;
+	readonly regimeHighlight?: string | null | undefined;
+	readonly onRegimeHighlightChange?: ((regime: string | null) => void) | undefined;
+	readonly observationMonth?: string | null | undefined;
+	readonly onObservationMonthChange?: ((ym: string) => void) | undefined;
+	readonly autoFocusTargetMonth?: string | null | undefined;
+	readonly validationScope?: StudyValidationScopeLiteral | undefined;
+	readonly onValidationScopeChange?: ((scope: StudyValidationScopeLiteral) => void) | undefined;
+	readonly ablationActive?: boolean | undefined;
+	readonly ablationResult?: ConcentrationAblationResponse | null | undefined;
+	readonly onAblationChange?: ((active: boolean, data: ConcentrationAblationResponse | null) => void) | undefined;
+	readonly onOpenFalsifiedArchive?: (() => void) | undefined;
+	readonly onNavigateToStrategyLibrary?: (() => void) | undefined;
 }
 
 const QUANTILE_COLORS = [
@@ -99,6 +119,22 @@ export function FactorQuadrantDiagnostics({
 	onRunCombine,
 	onSendBlock2Draft,
 	onOpenQuickChart,
+	presetKey = "custom-factor",
+	universeScope = "csi800",
+	startDate = "2024-01-01",
+	endDate = "2026-10-15",
+	regimeHighlight = null,
+	onRegimeHighlightChange,
+	observationMonth = null,
+	onObservationMonthChange,
+	autoFocusTargetMonth = null,
+	validationScope = "all_crash_3of3",
+	onValidationScopeChange,
+	ablationActive = false,
+	ablationResult = null,
+	onAblationChange,
+	onOpenFalsifiedArchive,
+	onNavigateToStrategyLibrary,
 }: FactorQuadrantDiagnosticsProps) {
 	const [crossSectionSide, setCrossSectionSide] = useState<"top" | "bottom">("top");
 	const [activeHoldingKey, setActiveHoldingKey] = useState<string | null>(null);
@@ -203,8 +239,30 @@ export function FactorQuadrantDiagnostics({
 				format: (v) => v.toFixed(3),
 			});
 		}
+		if (ablationActive && ablationResult && ablationResult.ablation.curve_points.length > 0) {
+			specs.push({
+				id: "q5-top2-ablated",
+				label: "压力 Q5（剔除最佳2月）",
+				color: "var(--status-warn-fg)",
+				lineStyle: "dotted",
+				lineWidth: 2,
+				bars: ablationResult.ablation.curve_points.map((pt) => ({
+					time: dateToUnix(`${pt.month}-28`),
+					close: pt.ablated_q5_nav,
+					volume: null,
+				})),
+				format: (v) => v.toFixed(3),
+			});
+		}
 		return specs;
-	}, [result.dates, result.longOnlyExcessNav, result.longOnlyNetExcessNav, result.quantileNav]);
+	}, [
+		ablationActive,
+		ablationResult,
+		result.dates,
+		result.longOnlyExcessNav,
+		result.longOnlyNetExcessNav,
+		result.quantileNav,
+	]);
 
 	// Quadrant ③: Macro Regime IC StatHeatmapGrid
 	const regimeHeatmap = useMemo(() => {
@@ -491,6 +549,32 @@ export function FactorQuadrantDiagnostics({
 				))}
 			</section>
 
+			{/* Stage N3C: 3-Axis Decoupling Controls & 3 Inline Research Questions */}
+			{onRegimeHighlightChange &&
+				onObservationMonthChange &&
+				onValidationScopeChange &&
+				onAblationChange &&
+				onOpenFalsifiedArchive && (
+					<FactorResearchQuestionsPanel
+						result={result}
+						presetKey={presetKey}
+						universeScope={universeScope}
+						startDate={startDate}
+						endDate={endDate}
+						regimeHighlight={regimeHighlight}
+						onRegimeHighlightChange={onRegimeHighlightChange}
+						observationMonth={observationMonth}
+						onObservationMonthChange={onObservationMonthChange}
+						validationScope={validationScope}
+						onValidationScopeChange={onValidationScopeChange}
+						ablationActive={ablationActive}
+						ablationResult={ablationResult}
+						onAblationChange={onAblationChange}
+						onOpenFalsifiedArchive={onOpenFalsifiedArchive}
+						onNavigateToStrategyLibrary={onNavigateToStrategyLibrary}
+					/>
+				)}
+
 			{/* Quadrant ① & ② side-by-side on desktop */}
 			<div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
 				{/* Quadrant ①: IC / Rolling IR + Horizon Decay + Monthly IC Heatmap */}
@@ -555,6 +639,32 @@ export function FactorQuadrantDiagnostics({
 							})}
 						</div>
 					</div>
+
+					{onObservationMonthChange && (
+						<FactorMonthlyIcSlider
+							monthlyIc={result.monthlyIc}
+							regimeNames={result.regimeIc.map((r) => r.regime)}
+							regimeHighlight={regimeHighlight}
+							observationMonth={observationMonth}
+							onObservationMonthChange={onObservationMonthChange}
+							autoFocusTargetMonth={autoFocusTargetMonth}
+						/>
+					)}
+
+					<HoldingDecayZeroBars
+						title="多期持有 IC 衰减（共用零基线）"
+						subtitle={`当前 H=${activeHorizon}d`}
+						items={result.horizonDecay.map((pt) => ({
+							key: String(pt.horizon),
+							label: `${pt.horizon}d`,
+							value: pt.meanIc,
+							formattedValue: formatSigned(pt.meanIc, 3),
+							emphasis: pt.horizon === activeHorizon ? "accent" : "default",
+						}))}
+						activeKey={String(activeHorizon)}
+						onSelect={(key) => onSelectHorizon(Number(key))}
+						testId="factor-horizon-decay-zero-bars"
+					/>
 
 					<StatHeatmapGrid
 						title="月度 Rank IC 热图"

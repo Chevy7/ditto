@@ -46,6 +46,8 @@ export interface ExecutionAlphaWaterfallProps {
 	readonly vetoCoverageText?: string | undefined;
 	readonly selectedLegId?: ExecutionAlphaLegId | null | undefined;
 	readonly onSelectLeg?: ((legId: ExecutionAlphaLegId | null) => void) | undefined;
+	readonly activeStepId?: ExecutionAlphaStepId | null | undefined;
+	readonly onSelectStep?: ((stepId: ExecutionAlphaStepId) => void) | undefined;
 	readonly testId?: string | undefined;
 }
 
@@ -126,10 +128,13 @@ export function ExecutionAlphaWaterfall({
 	vetoCoverageText,
 	selectedLegId = null,
 	onSelectLeg,
+	activeStepId = null,
+	onSelectStep,
 	testId = "execution-alpha-waterfall",
 }: ExecutionAlphaWaterfallProps) {
 	const headingId = useId();
 	const [hoveredId, setHoveredId] = useState<string | null>(null);
+	const [internalStepIndex, setInternalStepIndex] = useState(0);
 
 	const bridgeBars = useMemo<readonly BridgeBar[]>(() => {
 		const legById = new Map(legs.map((leg) => [leg.legId, leg]));
@@ -253,8 +258,40 @@ export function ExecutionAlphaWaterfall({
 	const slotWidth = (CHART_WIDTH - PAD_X * 2) / Math.max(bridgeBars.length, 1);
 	const barWidth = Math.min(68, slotWidth * 0.62);
 
+	const resolvedStepIndex = useMemo(() => {
+		if (bridgeBars.length === 0) return 0;
+		if (activeStepId) {
+			const idx = bridgeBars.findIndex((b) => b.id === activeStepId);
+			if (idx >= 0) return idx;
+		}
+		if (selectedLegId) {
+			const idx = bridgeBars.findIndex((b) => b.id === selectedLegId);
+			if (idx >= 0) return idx;
+		}
+		return Math.max(0, Math.min(bridgeBars.length - 1, internalStepIndex));
+	}, [activeStepId, bridgeBars, internalStepIndex, selectedLegId]);
+
+	const focusedBar = bridgeBars[resolvedStepIndex] ?? bridgeBars[0];
+
+	const moveStepTo = (nextIdx: number) => {
+		if (bridgeBars.length === 0) return;
+		const clamped = Math.max(0, Math.min(bridgeBars.length - 1, nextIdx));
+		setInternalStepIndex(clamped);
+		const target = bridgeBars[clamped];
+		if (!target) return;
+		onSelectStep?.(target.id as ExecutionAlphaStepId);
+		if (target.interactiveLeg) {
+			onSelectLeg?.(target.interactiveLeg.legId);
+		} else {
+			onSelectLeg?.(null);
+		}
+	};
+
 	const activeLeg =
-		legs.find((leg) => leg.legId === hoveredId) ?? legs.find((leg) => leg.legId === selectedLegId) ?? null;
+		legs.find((leg) => leg.legId === hoveredId) ??
+		legs.find((leg) => leg.legId === selectedLegId) ??
+		focusedBar?.interactiveLeg ??
+		null;
 	const totalGap = manualReturn - modelReturn;
 	const reconciles = Math.abs(identityError) <= 1e-6;
 
@@ -300,7 +337,40 @@ export function ExecutionAlphaWaterfall({
 				</div>
 			</div>
 
-			<div className="mt-2 overflow-x-auto">
+			<div
+				role="slider"
+				tabIndex={0}
+				data-testid={`${testId}-kbd-track`}
+				aria-label="8 步归因瀑布单停靠点键盘导航（左右方向键切换步骤，Tab 进入证据个案）"
+				aria-valuemin={0}
+				aria-valuemax={Math.max(0, bridgeBars.length - 1)}
+				aria-valuenow={resolvedStepIndex}
+				aria-valuetext={
+					focusedBar
+						? `第 ${resolvedStepIndex + 1} / ${bridgeBars.length} 步：${focusedBar.fullLabel} ${formatSignedPct(focusedBar.displayValue)}`
+						: "8 步归因瀑布"
+				}
+				onKeyDown={(event) => {
+					if (event.key === "ArrowLeft") {
+						event.preventDefault();
+						event.stopPropagation();
+						moveStepTo(resolvedStepIndex - 1);
+					} else if (event.key === "ArrowRight") {
+						event.preventDefault();
+						event.stopPropagation();
+						moveStepTo(resolvedStepIndex + 1);
+					} else if (event.key === "Home") {
+						event.preventDefault();
+						event.stopPropagation();
+						moveStepTo(0);
+					} else if (event.key === "End") {
+						event.preventDefault();
+						event.stopPropagation();
+						moveStepTo(bridgeBars.length - 1);
+					}
+				}}
+				className="mt-2 overflow-x-auto rounded-(--radius-sm) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+			>
 				<svg
 					viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
 					className="h-56 w-full min-w-[520px]"
@@ -388,6 +458,7 @@ export function ExecutionAlphaWaterfall({
 										<foreignObject x={slotX} y={0} width={slotWidth} height={CHART_HEIGHT}>
 											<button
 												type="button"
+												tabIndex={-1}
 												data-testid={`${testId}-svg-hit-${leg.legId}`}
 												aria-label={`点击瀑布柱筛选 ${leg.label}（${formatSignedPct(bar.displayValue)}）`}
 												aria-pressed={isSelected}
@@ -462,6 +533,7 @@ export function ExecutionAlphaWaterfall({
 						<button
 							key={leg.legId}
 							type="button"
+							tabIndex={-1}
 							data-testid={`${testId}-bar-${leg.legId}`}
 							aria-pressed={isSelected}
 							onClick={handleToggle}

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from ditto_kernel.identity import (
@@ -83,6 +84,7 @@ class PreTradeContext:
     accepted_orders: tuple[PreTradeOrder, ...] = ()
     sizing_price_field: SizingPriceField = "close"
     sell_proceeds_available: bool = False
+    instrument_industries: Mapping[_InstrumentId, str] = field(default_factory=dict)
 
     # -- 辅助方法 ---------------------------------------------------------
 

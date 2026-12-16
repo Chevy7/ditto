@@ -25,6 +25,10 @@ export { CatalogLayout } from "./layouts/catalog.layout";
 export { ObjectHubLayout } from "./layouts/object-hub.layout";
 export { OpsConsoleLayout } from "./layouts/ops-console.layout";
 export {
+	type BlindReplayCanvasState,
+	useBlindReplayCanvasStore,
+} from "./stores/blind-replay-canvas-store";
+export {
 	type QueryClockKey,
 	type QueryClockMode,
 	type QueryClockParams,

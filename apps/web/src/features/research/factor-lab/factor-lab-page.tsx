@@ -1,5 +1,14 @@
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type ConcentrationAblationResponse,
+	getStudyDraft,
+	researchWorkspaceKeys,
+	type StudyValidationScopeLiteral,
+} from "@/api/research-workspace";
+import { HistoricalIndependentBanner, PrivateResearchNotesPanel } from "@/components/domain";
+import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import {
@@ -32,6 +41,7 @@ import {
 import { useUniverseMembers, useUniverses } from "../hooks/use-universes";
 import { type DslErrorLocation, parseDslErrorLocation } from "./dsl-syntax";
 import { FactorDslEditor } from "./factor-dsl-editor";
+import { FactorFalsifiedArchiveDrawer } from "./factor-falsified-archive";
 import { FactorCatalogDrawer, FactorUniverseDrawer } from "./factor-lab-drawers";
 import { FactorMaskPreprocessBar } from "./factor-mask-preprocess-bar";
 import { FactorQuadrantDiagnostics, type FactorQuickChartSelection } from "./factor-quadrant-diagnostics";
@@ -46,6 +56,8 @@ export interface FactorLabPageProps {
 	readonly initialFactor?: string;
 	readonly initialPreset?: string;
 	readonly initialTab?: FactorLabSubTab;
+	readonly initialMonth?: string;
+	readonly initialStudyId?: string;
 	readonly resumeFromRecent?: boolean;
 	readonly onOpenQuickChart?: (selection: FactorQuickChartSelection) => void;
 }
@@ -77,12 +89,15 @@ export function FactorLabPage({
 	initialFactor,
 	initialPreset,
 	initialTab = "cross-section",
+	initialMonth,
+	initialStudyId,
 	resumeFromRecent = false,
 	onOpenQuickChart,
 }: FactorLabPageProps) {
 	const navigate = useNavigate();
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const isHistoricalMode = clockMode === "historical";
 	const effectiveClockCutoff =
 		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate) ? clockAsOfDate : null;
 
@@ -107,7 +122,40 @@ export function FactorLabPage({
 	const [resumedContext, setResumedContext] = useState<FactorResumeContext | null>(initialResume);
 	const [universeDrawerOpen, setUniverseDrawerOpen] = useState(false);
 	const [catalogDrawerOpen, setCatalogDrawerOpen] = useState(false);
+	const [falsifiedArchiveOpen, setFalsifiedArchiveOpen] = useState(false);
+	const [notesOpen, setNotesOpen] = useState(false);
 	const [bottomTab, setBottomTab] = useState<FactorLabSubTab>(() => initialResume?.bottomTab ?? initialTab);
+
+	// Stage N3C strictly decoupled 3-axis research state (changing one NEVER resets the other two)
+	const [regimeHighlight, setRegimeHighlight] = useState<string | null>(null);
+	const [observationMonth, setObservationMonth] = useState<string | null>(() => initialMonth ?? null);
+	const [validationScope, setValidationScope] = useState<StudyValidationScopeLiteral>("all_crash_3of3");
+	const [ablationActive, setAblationActive] = useState(false);
+	const [ablationResult, setAblationResult] = useState<ConcentrationAblationResponse | null>(null);
+
+	const studyDraftQuery = useQuery({
+		queryKey: researchWorkspaceKeys.studyDraft(initialStudyId ?? ""),
+		queryFn: ({ signal }) => getStudyDraft(initialStudyId!, signal),
+		enabled: Boolean(initialStudyId),
+	});
+	const studyHydratedRef = useRef<string | null>(null);
+	useEffect(() => {
+		if (!initialStudyId || !studyDraftQuery.data || studyHydratedRef.current === initialStudyId) return;
+		studyHydratedRef.current = initialStudyId;
+		const draft = studyDraftQuery.data;
+		setExpression(draft.formula);
+		if (isValidIsoCalendarDate(draft.date_start)) setStartDate(draft.date_start);
+		if (isValidIsoCalendarDate(draft.date_end)) setEndDate(draft.date_end);
+		setRegimeHighlight(draft.regime_highlight ?? null);
+		setValidationScope(draft.validation_scope);
+		setObservationMonth(initialMonth ?? draft.active_month ?? draft.observation_months.at(-1) ?? null);
+	}, [initialMonth, initialStudyId, studyDraftQuery.data]);
+
+	useEffect(() => {
+		if (initialMonth) {
+			setObservationMonth(initialMonth);
+		}
+	}, [initialMonth]);
 
 	const [evalResult, setEvalResult] = useState<FactorEvaluateResult | null>(null);
 	const [errorLocation, setErrorLocation] = useState<DslErrorLocation | null>(null);
@@ -480,20 +528,33 @@ export function FactorLabPage({
 			data-info-unit="factor-lab-v2"
 			className="flex flex-col gap-(--density-gutter) p-(--density-panel-padding)"
 		>
-			<header className="flex flex-wrap items-baseline justify-between gap-2">
-				<div>
+			<header className="flex flex-wrap items-center justify-between gap-2">
+				<div className="min-w-0">
 					<h1 className="font-heading text-lg font-semibold text-(--color-foreground)">因子实验室 · Factor Lab</h1>
-					<p className="text-xs text-(--color-foreground-secondary)">
+					<p className="truncate text-xs text-(--color-foreground-secondary)">
 						零物化内存 Polars 因子评估（&lt;2s）· 跨表 DSL · 可交易池掩码与中性化 · A 股纯多头实战诊断
 					</p>
 				</div>
-				{evalResult && (
-					<span className="font-data text-xs text-(--color-foreground-secondary) tabular-nums">
-						依赖列：{evalResult.dependencies.join(", ") || "—"} · 回看 {evalResult.lookback}d · 最新截面{" "}
-						{evalResult.latestDate ?? "—"}
-					</span>
-				)}
+				<div className="flex shrink-0 items-center gap-2">
+					{evalResult && (
+						<span className="max-w-md truncate font-data text-xs text-(--color-foreground-secondary) tabular-nums">
+							依赖列：{evalResult.dependencies.join(", ") || "—"} · 回看 {evalResult.lookback}d · 最新截面{" "}
+							{evalResult.latestDate ?? "—"}
+						</span>
+					)}
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						data-testid="factor-header-falsified-btn"
+						onClick={() => setFalsifiedArchiveOpen(true)}
+					>
+						证伪档案库
+					</Button>
+				</div>
 			</header>
+
+			<HistoricalIndependentBanner isHistorical={isHistoricalMode} asOfDate={effectiveClockCutoff} />
 
 			<FactorDslEditor
 				expression={expression}
@@ -618,6 +679,27 @@ export function FactorLabPage({
 					onRunCombine={handleRunCombine}
 					onSendBlock2Draft={handleSendBlock2Draft}
 					{...(onOpenQuickChart ? { onOpenQuickChart } : {})}
+					presetKey={initialPreset ?? studyDraftQuery.data?.preset_key ?? "custom-factor"}
+					universeScope={selectedUniverse?.universeId ?? "csi800"}
+					startDate={effectiveWindow.start}
+					endDate={effectiveWindow.end}
+					regimeHighlight={regimeHighlight}
+					onRegimeHighlightChange={setRegimeHighlight}
+					observationMonth={observationMonth}
+					onObservationMonthChange={setObservationMonth}
+					autoFocusTargetMonth={initialMonth ?? null}
+					validationScope={validationScope}
+					onValidationScopeChange={setValidationScope}
+					ablationActive={ablationActive}
+					ablationResult={ablationResult}
+					onAblationChange={(active, data) => {
+						setAblationActive(active);
+						setAblationResult(data);
+					}}
+					onOpenFalsifiedArchive={() => setFalsifiedArchiveOpen(true)}
+					onNavigateToStrategyLibrary={() => {
+						void navigate({ to: "/research/strategies" });
+					}}
 				/>
 			) : (
 				<section
@@ -633,6 +715,38 @@ export function FactorLabPage({
 					</p>
 				</section>
 			)}
+
+			{isHistoricalMode || notesOpen ? (
+				<PrivateResearchNotesPanel
+					snapshotAsOfDate={effectiveClockCutoff ?? effectiveWindow.end}
+					subjectType="factor"
+					subjectId={initialStudyId ?? initialPreset ?? "active-factor"}
+					isHistoricalMode={isHistoricalMode}
+					title="因子私人研究手记（绑定快照日）"
+				/>
+			) : (
+				<div className="flex items-center justify-between rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) px-3 py-2 text-xs">
+					<span className="text-(--text-secondary)">
+						私人研究手记（绑定快照日 {effectiveWindow.end} · 持久化至 SQLite）
+					</span>
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						data-testid="factor-private-notes-toggle"
+						onClick={() => setNotesOpen(true)}
+					>
+						展开私人手记
+					</Button>
+				</div>
+			)}
+
+			<FactorFalsifiedArchiveDrawer
+				open={falsifiedArchiveOpen}
+				onOpenChange={setFalsifiedArchiveOpen}
+				currentFormula={expression}
+				currentUniverse={selectedUniverse?.universeId ?? "csi800"}
+			/>
 
 			<FactorUniverseDrawer
 				open={universeDrawerOpen}

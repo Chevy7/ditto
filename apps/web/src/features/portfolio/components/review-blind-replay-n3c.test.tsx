@@ -1,0 +1,183 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useBlindReplayCanvasStore, useQueryClockStore, WorkspaceShell } from "@/features/shell";
+import { ReviewCockpitPage } from "./review-cockpit-page";
+
+vi.mock("@tanstack/react-router", async () => {
+	const actual = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
+	return {
+		...actual,
+		useLocation: () => ({ pathname: "/portfolio/review" }),
+		useMatches: () => [],
+		useRouter: () => ({ routesById: {} }),
+		Link: ({ children, to, ...props }: { children?: ReactNode; to: string; [key: string]: unknown }) => (
+			<a href={to} {...props}>
+				{children}
+			</a>
+		),
+	};
+});
+
+vi.mock("./review-trade-replay-drawer", () => ({
+	TradeReplayDrawer: ({ trade, onClose }: { readonly trade: { trade_id: string }; readonly onClose: () => void }) => (
+		<div data-testid="mock-trade-replay-drawer">
+			<span>Replay {trade.trade_id}</span>
+			<button type="button" onClick={onClose}>
+				关闭回放
+			</button>
+		</div>
+	),
+}));
+
+function renderWithQuery(ui: ReactNode) {
+	const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
+
+describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Full-Canvas Anti-Peeking Blind Replay", () => {
+	beforeEach(() => {
+		useQueryClockStore.getState().reset();
+		useBlindReplayCanvasStore.getState().reset();
+	});
+
+	it("navigates 8-step waterfall via single-stop slider synced with right evidence rail and restores focus on Esc from trade replay", async () => {
+		const user = userEvent.setup();
+		useQueryClockStore.getState().setLiveBoundary("2026-09-20", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-09-18", "POST_CLOSE");
+
+		renderWithQuery(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-09-01" initialEndDate="2026-09-18" />,
+		);
+
+		// Historical independent banner appears in historical mode
+		expect(screen.getByTestId("historical-independent-banner")).toHaveTextContent("独立时段 · 账本与计划只读");
+
+		const slider = await screen.findByTestId("execution-alpha-waterfall-kbd-track");
+		expect(slider).toHaveAttribute("role", "slider");
+		expect(slider).toHaveAttribute("tabindex", "0");
+
+		slider.focus();
+		// Step through waterfall steps via ArrowRight until reaching timing leg (which has linked trades)
+		fireEvent.keyDown(slider, { key: "ArrowRight" }); // friction
+		fireEvent.keyDown(slider, { key: "ArrowRight" }); // paper
+		fireEvent.keyDown(slider, { key: "ArrowRight" }); // timing
+
+		const evidenceRail = screen.getByTestId("review-waterfall-evidence-rail");
+		expect(evidenceRail).toBeInTheDocument();
+
+		const caseLink = evidenceRail.querySelector<HTMLButtonElement>('[data-testid^="waterfall-evidence-case-"]');
+		expect(caseLink).not.toBeNull();
+		if (caseLink) {
+			caseLink.focus();
+			await user.click(caseLink);
+			expect(await screen.findByTestId("mock-trade-replay-drawer")).toBeInTheDocument();
+
+			// Press Escape -> closes trade replay drawer and restores focus directly to exact case link
+			fireEvent.keyDown(window, { key: "Escape" });
+			await waitFor(() => {
+				expect(screen.queryByTestId("mock-trade-replay-drawer")).not.toBeInTheDocument();
+				expect(document.activeElement).toBe(caseLink);
+			});
+		}
+	});
+
+	it("links Discipline Tags <-> Intraday TCA bidirectionally while remembering last-read row", async () => {
+		const user = userEvent.setup();
+		renderWithQuery(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-09-01" initialEndDate="2026-09-18" />,
+		);
+
+		const tagJumpButtons = await screen.findAllByTestId(/^review-tag-jump-tca-/);
+		expect(tagJumpButtons.length).toBeGreaterThan(0);
+		const firstTagBtn = tagJumpButtons[0]!;
+		const tagName = firstTagBtn.getAttribute("data-tag-name") ?? "";
+
+		await user.click(firstTagBtn);
+		expect(await screen.findByTestId("intraday-tca-active-tag-pill")).toHaveTextContent(tagName);
+
+		const backToTagBtn = await screen.findByTestId("tca-return-to-discipline-tag");
+		await user.click(backToTagBtn);
+		expect(screen.getByTestId("review-last-read-tag-badge")).toHaveTextContent(tagName);
+	});
+
+	it("opens full-canvas anti-peeking Blind Replay hiding shell clock/chrome & future calendar, supports [/] stepping with per-step drafts, rewind badge, lock & retry", async () => {
+		const user = userEvent.setup();
+
+		renderWithQuery(
+			<WorkspaceShell clockPill={<div data-testid="shell-clock-pill">CLOCK</div>}>
+				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-09-01" initialEndDate="2026-09-18" />
+			</WorkspaceShell>,
+		);
+
+		expect(screen.getByTestId("shell-clock-pill")).toBeInTheDocument();
+		const openBtn = await screen.findByTestId("review-open-blind-replay");
+		await user.click(openBtn);
+
+		// Full-canvas mode hides global QueryClock pill, shell header, and review future calendar!
+		expect(await screen.findByTestId("blind-replay-workspace")).toBeInTheDocument();
+		await waitFor(() => {
+			expect(useBlindReplayCanvasStore.getState().active).toBe(true);
+		});
+		expect(screen.queryByTestId("shell-clock-pill")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("review-cash-identity")).not.toBeInTheDocument();
+
+		// Initial bar index = 2 (3 visible bars: 0, 1, 2; strictly ZERO future bars > 2)
+		expect(await screen.findByTestId("blind-replay-caliber-badge")).toHaveTextContent("首次盲测");
+		expect(screen.getByTestId("blind-replay-visible-bars")).toHaveAttribute("data-visible-count", "3");
+		expect(screen.queryByTestId("blind-replay-outcome-panel")).not.toBeInTheDocument();
+
+		// Write independent draft on step 2 (select trim_half + note)
+		await user.click(screen.getByTestId("blind-replay-action-trim_half"));
+		await user.type(screen.getByTestId("blind-replay-draft-note"), "第2柱减仓草稿");
+
+		// Press ']' to step forward to step 3 -> reveals 4th bar & fresh empty note for step 3
+		fireEvent.keyDown(window, { key: "]" });
+		await waitFor(() => {
+			expect(screen.getByTestId("blind-replay-visible-bars")).toHaveAttribute("data-visible-count", "4");
+		});
+		expect(screen.getByTestId("blind-replay-draft-note")).toHaveValue("");
+		await user.type(screen.getByTestId("blind-replay-draft-note"), "第3柱观察草稿");
+
+		// Press '[' to rewind back to step 2 -> caliber honestly switches to 回看, step 2 draft restored!
+		fireEvent.keyDown(window, { key: "[" });
+		await waitFor(() => {
+			expect(screen.getByTestId("blind-replay-caliber-badge")).toHaveTextContent("回看");
+		});
+		expect(screen.getByTestId("blind-replay-draft-note")).toHaveValue("第2柱减仓草稿");
+
+		// Lock decision -> reveals outcome and honest 回看 caliber
+		await user.click(screen.getByTestId("blind-replay-lock-btn"));
+		expect(await screen.findByTestId("blind-replay-outcome-panel")).toBeInTheDocument();
+		expect(screen.getByTestId("blind-replay-caliber-badge")).toHaveTextContent("回看");
+
+		// Retry practice -> unlocks with honest 再次练习 badge
+		await user.click(screen.getByTestId("blind-replay-retry-btn"));
+		await waitFor(() => {
+			expect(screen.getByTestId("blind-replay-caliber-badge")).toHaveTextContent("再次练习");
+		});
+		expect(screen.queryByTestId("blind-replay-outcome-panel")).not.toBeInTheDocument();
+
+		// Exercise explicit prev/next buttons & exit_all radio on retry attempt
+		await user.click(screen.getByTestId("blind-replay-step-next"));
+		await waitFor(() => {
+			expect(screen.getByTestId("blind-replay-visible-bars")).toHaveAttribute("data-visible-count", "4");
+		});
+		await user.click(screen.getByTestId("blind-replay-step-prev"));
+		await waitFor(() => {
+			expect(screen.getByTestId("blind-replay-visible-bars")).toHaveAttribute("data-visible-count", "3");
+		});
+		await user.click(screen.getByTestId("blind-replay-action-exit_all"));
+		await user.click(screen.getByTestId("blind-replay-lock-btn"));
+		expect(await screen.findByTestId("blind-replay-outcome-panel")).toBeInTheDocument();
+
+		// Exit Blind Replay restores shell chrome
+		await user.click(screen.getByTestId("blind-replay-exit-btn"));
+		await waitFor(() => {
+			expect(useBlindReplayCanvasStore.getState().active).toBe(false);
+		});
+		expect(screen.getByTestId("shell-clock-pill")).toBeInTheDocument();
+	});
+});

@@ -50,6 +50,7 @@ export interface BacktestRouteSearch {
 	readonly to?: string;
 	readonly pinnedDate?: string;
 	readonly judgmentId?: string;
+	readonly evidenceId?: string;
 	readonly compareTab?: "1";
 }
 
@@ -60,9 +61,12 @@ export interface FactorLabRouteSearch {
 	readonly preset?: string;
 	readonly tab?: FactorLabSubTab;
 	readonly resume?: "1";
+	readonly month?: string;
+	readonly studyId?: string;
 }
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._:,/-]+$/u;
+const YEAR_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/u;
 const VALID_BACKTEST_TABS = new Set<string>(["overview", "report", "trades", "audit", "compare", "sweep"]);
 const VALID_FACTOR_TABS = new Set<string>(["scratchpad", "cross-section", "combiner"]);
 
@@ -71,6 +75,12 @@ function cleanSafeString(value: unknown, maxLength = 256): string | undefined {
 	const trimmed = value.trim();
 	if (!trimmed || trimmed.length > maxLength || !SAFE_ID_PATTERN.test(trimmed)) return undefined;
 	return trimmed;
+}
+
+function cleanYearMonth(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const trimmed = value.trim();
+	return YEAR_MONTH_PATTERN.test(trimmed) ? trimmed : undefined;
 }
 
 function cleanIsoDate(value: unknown): string | undefined {
@@ -91,6 +101,7 @@ export function parseBacktestRouteSearch(search: Record<string, unknown>): Backt
 	const to = cleanIsoDate(search["to"]);
 	const pinnedDate = cleanIsoDate(search["pinnedDate"]);
 	const judgmentId = cleanSafeString(search["judgmentId"], 160);
+	const evidenceId = cleanSafeString(search["evidenceId"], 160);
 	const compareTab = search["compareTab"] === "1" || search["compareTab"] === 1 ? "1" : undefined;
 
 	return {
@@ -104,6 +115,7 @@ export function parseBacktestRouteSearch(search: Record<string, unknown>): Backt
 		...(to ? { to } : {}),
 		...(pinnedDate ? { pinnedDate } : {}),
 		...(judgmentId ? { judgmentId } : {}),
+		...(evidenceId ? { evidenceId } : {}),
 		...(compareTab ? { compareTab } : {}),
 	};
 }
@@ -114,11 +126,15 @@ export function parseFactorLabRouteSearch(search: Record<string, unknown>): Fact
 	const rawTab = typeof search["tab"] === "string" ? search["tab"].trim() : "";
 	const tab = VALID_FACTOR_TABS.has(rawTab) ? (rawTab as FactorLabSubTab) : undefined;
 	const resume = search["resume"] === "1" || search["resume"] === 1 ? "1" : undefined;
+	const month = cleanYearMonth(search["month"]);
+	const studyId = cleanSafeString(search["studyId"], 128);
 	return {
 		...(factor ? { factor } : {}),
 		...(preset ? { preset } : {}),
 		...(tab ? { tab } : {}),
 		...(resume ? { resume } : {}),
+		...(month ? { month } : {}),
+		...(studyId ? { studyId } : {}),
 	};
 }
 
@@ -131,6 +147,7 @@ export function buildBacktestCompareHref(params: {
 	readonly to?: string | null;
 	readonly pinnedDate?: string | null;
 	readonly judgmentId?: string | null;
+	readonly evidenceId?: string | null;
 	readonly tab?: BacktestDetailTab;
 	readonly compareTab?: boolean;
 }): string {
@@ -146,6 +163,7 @@ export function buildBacktestCompareHref(params: {
 	if (params.to && isValidIsoCalendarDate(params.to)) search.set("to", params.to);
 	if (params.pinnedDate && isValidIsoCalendarDate(params.pinnedDate)) search.set("pinnedDate", params.pinnedDate);
 	if (params.judgmentId) search.set("judgmentId", params.judgmentId);
+	if (params.evidenceId) search.set("evidenceId", params.evidenceId);
 	if (params.compareTab) search.set("compareTab", "1");
 	const query = search.toString();
 	return query ? `${base}?${query}` : base;

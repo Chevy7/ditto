@@ -1,11 +1,20 @@
-import { useCallback, useState } from "react";
+import { useRouter } from "@tanstack/react-router";
+import { useCallback, useEffect, useState } from "react";
 import { FactorLabPage, type FactorLabPageProps, type FactorQuickChartSelection } from "@/features/research";
+import { type FactorLabRouteSearch, parseFactorLabRouteSearch } from "@/lib/recent-research";
 import { type LinkedQuickChartTarget, LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
+
+function readBrowserFactorSearch(): FactorLabRouteSearch {
+	if (typeof window === "undefined" || !window.location.search) return {};
+	return parseFactorLabRouteSearch(Object.fromEntries(new URLSearchParams(window.location.search).entries()));
+}
 
 export interface FactorLabWorkflowProps {
 	readonly initialFactor?: FactorLabPageProps["initialFactor"];
 	readonly initialPreset?: FactorLabPageProps["initialPreset"];
 	readonly initialTab?: FactorLabPageProps["initialTab"];
+	readonly initialMonth?: FactorLabPageProps["initialMonth"];
+	readonly initialStudyId?: FactorLabPageProps["initialStudyId"];
 	readonly resumeFromRecent?: FactorLabPageProps["resumeFromRecent"];
 }
 
@@ -13,10 +22,25 @@ export function FactorLabWorkflow({
 	initialFactor,
 	initialPreset,
 	initialTab,
+	initialMonth,
+	initialStudyId,
 	resumeFromRecent,
 }: FactorLabWorkflowProps) {
 	const [quickTarget, setQuickTarget] = useState<LinkedQuickChartTarget | null>(null);
 	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
+	const router = useRouter({ warn: false });
+	const [urlSearch, setUrlSearch] = useState<FactorLabRouteSearch>(() => readBrowserFactorSearch());
+
+	useEffect(() => {
+		setUrlSearch(readBrowserFactorSearch());
+		if (!router || typeof router.subscribe !== "function") return;
+		return router.subscribe("onResolved", () => {
+			setUrlSearch(readBrowserFactorSearch());
+		});
+	}, [router]);
+
+	const effectiveMonth = initialMonth ?? urlSearch.month;
+	const effectiveStudyId = initialStudyId ?? urlSearch.studyId;
 
 	const handleOpenQuickChart = useCallback((selection: FactorQuickChartSelection) => {
 		setReturnFocusEl(document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -62,6 +86,8 @@ export function FactorLabWorkflow({
 				{...(initialFactor !== undefined ? { initialFactor } : {})}
 				{...(initialPreset !== undefined ? { initialPreset } : {})}
 				{...(initialTab !== undefined ? { initialTab } : {})}
+				{...(effectiveMonth !== undefined ? { initialMonth: effectiveMonth } : {})}
+				{...(effectiveStudyId !== undefined ? { initialStudyId: effectiveStudyId } : {})}
 				{...(resumeFromRecent !== undefined ? { resumeFromRecent } : {})}
 				onOpenQuickChart={handleOpenQuickChart}
 			/>

@@ -8,11 +8,15 @@ Risk exposure — 暴露度分析与监控。
 
 from __future__ import annotations
 
-from ditto_risk.exposure.checks import ConcentrationPreCheck
+from ditto_risk.exposure.checks import (
+    ConcentrationPreCheck,
+    IndustryConcentrationPreCheck,
+)
 from ditto_risk.exposure.rules import ConcentrationLimitRule, MarketAnomalyRule
 
 __all__ = [
     "ConcentrationLimitRule",
     "ConcentrationPreCheck",
+    "IndustryConcentrationPreCheck",
     "MarketAnomalyRule",
 ]

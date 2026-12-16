@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
+    "AnnualIcRowResponse",
     "CrossSectionEntryResponse",
     "DeviationBarItemResponse",
     "DropOneContributionResponse",
@@ -22,6 +23,7 @@ __all__ = [
     "FactorMaskConfigRequest",
     "FactorPreprocessConfigRequest",
     "FactorSchemaDictionaryResponse",
+    "FamaMacBethSummaryResponse",
     "HorizonDecayPointResponse",
     "MonthlyIcPointResponse",
     "OperatorDocResponse",
@@ -29,6 +31,7 @@ __all__ = [
     "RankAutocorrPointResponse",
     "RegimeIcPointResponse",
     "RollingIrPointResponse",
+    "RollingRidgeFoldResponse",
     "SchemaFieldDocResponse",
     "StrategyBlock2DraftResponse",
     "TradableMaskSummaryResponse",
@@ -36,7 +39,14 @@ __all__ = [
 
 type AssetClassParam = Literal["stock", "etf"]
 type CombineMethodParam = Literal[
-    "equal_weight", "icir_weighted", "sequential_orthogonalize"
+    "equal_weight",
+    "icir_weighted",
+    "sequential_orthogonalize",
+    "rolling_ridge",
+]
+type NeutralizationModeParam = Literal["none", "industry_size", "cne6_lite"]
+type MacroRegimeDimensionParam = Literal[
+    "erp", "net_liquidity", "breadth", "volatility"
 ]
 
 
@@ -65,6 +75,7 @@ class FactorPreprocessConfigRequest(BaseModel):
     mad_multiplier: float = Field(default=3.0, gt=0.0, le=20.0)
     fill_industry_median: bool = True
     neutralize_industry_size: bool = False
+    neutralization_mode: NeutralizationModeParam = "none"
     standardize: bool = True
 
 
@@ -136,9 +147,13 @@ class FactorEvaluateRequestBody(BaseModel):
     )
     holding_period: int = Field(default=5, ge=1, le=244)
     n_quantiles: int = Field(default=5, ge=2, le=10)
+    ridge_train_window: int = Field(default=60, ge=15, le=504)
+    ridge_rebalance_step: int = Field(default=20, ge=1, le=244)
+    ridge_alphas: tuple[float, ...] = (0.1, 1.0, 10.0, 100.0)
     rolling_ir_window: int = Field(default=60, ge=5, le=244)
     cost_bps_one_way: float = Field(default=15.0, ge=0.0, le=500.0)
     top_k: int = Field(default=20, ge=1, le=200)
+    regime_dimension: MacroRegimeDimensionParam = "erp"
 
 
 class TradableMaskSummaryResponse(BaseModel):
@@ -249,6 +264,31 @@ class DeviationBarItemResponse(BaseModel):
     deviation: float
 
 
+class FamaMacBethSummaryResponse(BaseModel):
+    """Fama-MacBeth cross-sectional regression summary with Newey-West HAC t-stat."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    mean_slope: float
+    nw_t_stat: float
+    p_value: float
+    periods: int
+    nw_lags: int = 0
+    r_squared_avg: float = 0.0
+
+
+class AnnualIcRowResponse(BaseModel):
+    """Year-by-year Rank IC, ICIR, and hit rate stability row."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    year: int
+    mean_ic: float
+    ic_ir: float
+    hit_rate: float
+    days: int
+
+
 class FactorEvaluateResponse(BaseModel):
     """Complete Factor Lab single-factor A-share practical diagnostics output."""
 
@@ -288,6 +328,13 @@ class FactorEvaluateResponse(BaseModel):
     bottom_holdings: tuple[CrossSectionEntryResponse, ...]
     industry_deviations: tuple[DeviationBarItemResponse, ...]
     mcap_deviations: tuple[DeviationBarItemResponse, ...]
+    fama_macbeth: FamaMacBethSummaryResponse | None = None
+    annual_ic_matrix: tuple[AnnualIcRowResponse, ...] = ()
+    regime_source: Literal["macro_quadrant", "return_20d_fallback"] = (
+        "return_20d_fallback"
+    )
+    regime_dimension: str | None = None
+    regime_fallback_reason: str | None = None
 
 
 class FactorCombineItemRequest(BaseModel):
@@ -344,6 +391,9 @@ class FactorCombineRequestBody(BaseModel):
     )
     holding_period: int = Field(default=5, ge=1, le=244)
     n_quantiles: int = Field(default=5, ge=2, le=10)
+    ridge_train_window: int = Field(default=60, ge=15, le=504)
+    ridge_rebalance_step: int = Field(default=20, ge=1, le=244)
+    ridge_alphas: tuple[float, ...] = (0.1, 1.0, 10.0, 100.0)
 
 
 class DropOneContributionResponse(BaseModel):
@@ -386,6 +436,18 @@ class StrategyBlock2DraftResponse(BaseModel):
     composite_expression: str
 
 
+class RollingRidgeFoldResponse(BaseModel):
+    """Single walk-forward Ridge fold regularization alpha and factor weights."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    effective_date: str
+    train_start_date: str
+    train_end_date: str
+    alpha: float
+    weights: dict[str, float]
+
+
 class FactorCombineResponse(BaseModel):
     """Multi-factor combination & Drop-One attribution output."""
 
@@ -399,3 +461,4 @@ class FactorCombineResponse(BaseModel):
     n_dates: int
     drop_one: tuple[DropOneContributionResponse, ...]
     block2_draft: StrategyBlock2DraftResponse
+    rolling_weights: tuple[RollingRidgeFoldResponse, ...] = ()

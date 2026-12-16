@@ -35,6 +35,7 @@ class OverrideFeeModel:
     _min_commission: float
     _stamp_duty_rate: float
     _transfer_fee_rate: float | None = None
+    _etf_instrument_ids: frozenset[int] = frozenset()
 
     def calculate(
         self,
@@ -75,6 +76,14 @@ class OverrideFeeModel:
 
     def _override(self, fee_schedule: FeeSchedule) -> FeeSchedule:
         """替换 FeeSchedule 中佣金/印花税/过户费字段."""
+        if int(fee_schedule.instrument_id) in self._etf_instrument_ids:
+            return dataclasses.replace(
+                fee_schedule,
+                commission_rate=self._commission_rate,
+                min_commission=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+            )
         if self._transfer_fee_rate is not None:
             return dataclasses.replace(
                 fee_schedule,

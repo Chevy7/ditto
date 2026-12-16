@@ -20,6 +20,7 @@ def fama_macbeth(
     *,
     risk_factors: dict[str, pl.DataFrame] | None = None,
     min_cross_section: int = 30,
+    nw_lags: int | None = None,
     columns: EvaluationColumns = EvaluationColumns(),
 ) -> FamaMacBethResult:
     """
@@ -39,12 +40,17 @@ def fama_macbeth(
             additional control factors.
         min_cross_section: Minimum number of entities per date for a valid
             cross-section regression.
+        nw_lags: Optional Bartlett-kernel Newey-West HAC lag truncation order.
+            When ``None`` or ``0``, uses standard iid Fama-MacBeth stderr.
         columns: Column name configuration via :class:`EvaluationColumns`.
 
     Returns:
         A :class:`~ditto_features.evaluation.report.FamaMacBethResult`.
 
     """
+    if nw_lags is not None and nw_lags < 0:
+        raise ValueError(f"nw_lags must be >= 0, got {nw_lags}")
+
     # Zero result for degenerate cases.
     _empty = FamaMacBethResult(
         factor_exposure=0.0,
@@ -95,6 +101,7 @@ def fama_macbeth(
         r_squareds,
         risk_names,
         risk_slopes_per_date,
+        nw_lags=nw_lags,
     )
 
 
@@ -196,11 +203,31 @@ def _run_cross_section_regressions(
     return target_slopes, r_squareds, risk_slopes_per_date
 
 
+def _newey_west_stderr(slopes: list[float], mean_slope: float, nw_lags: int) -> float:
+    """Compute Bartlett-kernel Newey-West HAC standard error of the sample mean."""
+    n_periods = len(slopes)
+    if n_periods <= 1:
+        return 0.0
+    resid = np.asarray(slopes, dtype=np.float64) - mean_slope
+    gamma_0 = float(np.dot(resid, resid)) / n_periods
+    long_run_var = gamma_0
+    eff_lags = min(nw_lags, n_periods - 1)
+    for lag in range(1, eff_lags + 1):
+        weight = 1.0 - lag / float(eff_lags + 1)
+        gamma_j = float(np.dot(resid[lag:], resid[:-lag])) / n_periods
+        long_run_var += 2.0 * weight * gamma_j
+    # Small-sample degrees-of-freedom adjustment matching IID at nw_lags=0
+    adjusted_var = max(long_run_var * (n_periods / float(n_periods - 1)), 0.0)
+    return math.sqrt(adjusted_var / n_periods)
+
+
 def _aggregate_fm_results(
     target_slopes: list[float],
     r_squareds: list[float],
     risk_names: list[str],
     risk_slopes_per_date: list[list[float]],
+    *,
+    nw_lags: int | None = None,
 ) -> FamaMacBethResult:
     """Compute time-series statistics from cross-section regression results."""
     n_periods = len(target_slopes)
@@ -222,10 +249,13 @@ def _aggregate_fm_results(
             ),
         )
 
-    # Time-series statistics.
-    var_slopes = sum((s - mean_slope) ** 2 for s in target_slopes) / (n_periods - 1)
-    std_slopes = math.sqrt(var_slopes) if var_slopes > 0 else 0.0
-    stderr = std_slopes / math.sqrt(n_periods)
+    # Time-series statistics (IID when nw_lags is None, Bartlett NW HAC otherwise).
+    if nw_lags is not None:
+        stderr = _newey_west_stderr(target_slopes, mean_slope, nw_lags)
+    else:
+        var_slopes = sum((s - mean_slope) ** 2 for s in target_slopes) / (n_periods - 1)
+        std_slopes = math.sqrt(var_slopes) if var_slopes > 0 else 0.0
+        stderr = std_slopes / math.sqrt(n_periods)
     t_stat = mean_slope / stderr if stderr > 0 else 0.0
     p_value = two_sided_p_value(t_stat, n_periods - 1)
     r_sq_avg = sum(r_squareds) / len(r_squareds) if r_squareds else 0.0

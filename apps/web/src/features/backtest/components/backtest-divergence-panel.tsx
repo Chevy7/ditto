@@ -1,0 +1,641 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useId, useMemo, useState } from "react";
+import {
+	createComparisonEvidence,
+	deleteComparisonEvidence,
+	listComparisonEvidences,
+	researchWorkspaceKeys,
+	type SavedComparisonEvidenceResponse,
+} from "@/api/research-workspace";
+import { Button } from "@/components/ui/button";
+import { backtestDivergenceKeys, fetchBacktestCompareDivergence } from "../api/backtest-divergence";
+
+export interface RealCalendarPlotPoint {
+	readonly date: string;
+	readonly x: number;
+	readonly y: number | null;
+}
+
+export interface BenchmarkCalendarPoint {
+	readonly tradeDate: string;
+	readonly value: number | null;
+}
+
+export interface BacktestDivergencePanelProps {
+	readonly baselineRunId: string;
+	readonly variantRunId: string;
+	readonly activeSubTab: string;
+	readonly cursorDate: string | null;
+	readonly zoomStart: string;
+	readonly zoomEnd: string;
+	readonly benchmarkPoints?: readonly BenchmarkCalendarPoint[] | undefined;
+	readonly onJumpToDate: (isoDate: string) => void;
+	readonly onApplyEvidence: (evidence: SavedComparisonEvidenceResponse) => void;
+}
+
+const DAY_MS = 86_400_000;
+const CALENDAR_GAP_BREAK_DAYS = 5;
+const SVG_W = 540;
+const OVERVIEW_H = 104;
+const ZOOM_H = 148;
+const PAD_X = 16;
+const PAD_Y = 14;
+
+function isoToDayNumber(iso: string): number {
+	const ms = Date.parse(`${iso}T00:00:00Z`);
+	return Number.isFinite(ms) ? Math.floor(ms / DAY_MS) : 0;
+}
+
+/**
+ * Pure real-calendar gap-breaking SVG path builder:
+ * Splits path into disconnected `M ... L ...` subpaths whenever `y === null` OR when
+ * two consecutive calendar timestamps exceed `CALENDAR_GAP_BREAK_DAYS` (never bridges gaps).
+ */
+export function buildRealCalendarPathSegments(points: readonly RealCalendarPlotPoint[]): readonly string[] {
+	const segments: string[] = [];
+	let current: string[] = [];
+	let prevDay: number | null = null;
+
+	const flush = () => {
+		if (current.length > 0) {
+			segments.push(current.join(" "));
+			current = [];
+		}
+	};
+
+	for (const pt of points) {
+		if (pt.y === null || !Number.isFinite(pt.y)) {
+			flush();
+			prevDay = null;
+			continue;
+		}
+		const dayNum = isoToDayNumber(pt.date);
+		if (prevDay !== null && dayNum - prevDay > CALENDAR_GAP_BREAK_DAYS) {
+			flush();
+		}
+		const cmd = current.length === 0 ? "M" : "L";
+		current.push(`${cmd} ${Number(pt.x.toFixed(2))} ${Number(pt.y.toFixed(2))}`);
+		prevDay = dayNum;
+	}
+	flush();
+	return segments;
+}
+
+function fmtSignedPp(val: number): string {
+	const sign = val > 0 ? "+" : val < 0 ? "−" : "";
+	return `${sign}${Math.abs(val).toFixed(2)} pp`;
+}
+
+function fmtCny(val: number): string {
+	return `¥${val.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function fmtSignedCny(val: number): string {
+	const sign = val > 0 ? "+" : val < 0 ? "−" : "";
+	return `${sign}¥${Math.abs(val).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+interface DualCalendarSeriesChartProps {
+	readonly testId: string;
+	readonly ariaLabel: string;
+	readonly height: number;
+	readonly dates: readonly string[];
+	readonly baselineVals: readonly (number | null)[];
+	readonly variantVals: readonly (number | null)[];
+	readonly benchmarkVals: readonly (number | null)[];
+	readonly cursorDate: string | null;
+	readonly highlightStart?: string | undefined;
+	readonly highlightEnd?: string | undefined;
+	readonly hatchPatternId: string;
+	readonly onSelectDate?: ((iso: string) => void) | undefined;
+}
+
+function RealCalendarDualSvg({
+	testId,
+	ariaLabel,
+	height,
+	dates,
+	baselineVals,
+	variantVals,
+	benchmarkVals,
+	cursorDate,
+	highlightStart,
+	highlightEnd,
+	hatchPatternId,
+	onSelectDate,
+}: DualCalendarSeriesChartProps) {
+	if (dates.length === 0) {
+		return (
+			<div
+				data-testid={testId}
+				className="flex h-24 items-center justify-center rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) text-xs text-(--text-tertiary)"
+			>
+				暂无历日序列数据
+			</div>
+		);
+	}
+
+	const dayNums = dates.map(isoToDayNumber);
+	const minDay = Math.min(...dayNums);
+	const maxDay = Math.max(minDay + 1, ...dayNums);
+	const toX = (iso: string) => PAD_X + ((isoToDayNumber(iso) - minDay) / (maxDay - minDay)) * (SVG_W - PAD_X * 2);
+
+	const numericVals = [...baselineVals, ...variantVals, ...benchmarkVals].filter(
+		(v): v is number => v !== null && Number.isFinite(v),
+	);
+	const minV = numericVals.length > 0 ? Math.min(...numericVals) : 95;
+	const maxV = numericVals.length > 0 ? Math.max(...numericVals) : 105;
+	const vSpan = Math.max(0.01, maxV - minV);
+	const toY = (v: number | null) => (v === null ? null : PAD_Y + ((maxV - v) / vSpan) * (height - PAD_Y * 2));
+
+	const baseSegments = buildRealCalendarPathSegments(
+		dates.map((d, i) => ({ date: d, x: toX(d), y: toY(baselineVals[i] ?? null) })),
+	);
+	const varSegments = buildRealCalendarPathSegments(
+		dates.map((d, i) => ({ date: d, x: toX(d), y: toY(variantVals[i] ?? null) })),
+	);
+	const benchSegments = buildRealCalendarPathSegments(
+		dates.map((d, i) => ({ date: d, x: toX(d), y: toY(benchmarkVals[i] ?? null) })),
+	);
+
+	// Detect missing-benchmark calendar regions for diagonal hatch overlay
+	const missingBenchBands: { readonly date: string; readonly x: number; readonly width: number }[] = [];
+	for (let i = 0; i < dates.length; i += 1) {
+		if (benchmarkVals[i] === null) {
+			const dateIso = dates[i]!;
+			const cx = toX(dateIso);
+			const prevX = i > 0 ? toX(dates[i - 1]!) : Math.max(PAD_X, cx - 10);
+			const nextX = i < dates.length - 1 ? toX(dates[i + 1]!) : Math.min(SVG_W - PAD_X, cx + 10);
+			const left = (prevX + cx) / 2;
+			const right = (cx + nextX) / 2;
+			missingBenchBands.push({ date: dateIso, x: left, width: Math.max(6, right - left) });
+		}
+	}
+
+	const hlX1 = highlightStart ? Math.max(PAD_X, Math.min(SVG_W - PAD_X, toX(highlightStart))) : null;
+	const hlX2 = highlightEnd ? Math.max(PAD_X, Math.min(SVG_W - PAD_X, toX(highlightEnd))) : null;
+	const cursorX = cursorDate && dates.includes(cursorDate) ? toX(cursorDate) : null;
+
+	return (
+		<svg
+			data-testid={testId}
+			role="img"
+			aria-label={ariaLabel}
+			viewBox={`0 0 ${SVG_W} ${height}`}
+			className="w-full rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas)"
+		>
+			<defs>
+				<pattern
+					id={hatchPatternId}
+					width="6"
+					height="6"
+					patternTransform="rotate(45 0 0)"
+					patternUnits="userSpaceOnUse"
+				>
+					<rect width="6" height="6" fill="var(--chart-gap)" />
+					<line x1="0" y1="0" x2="0" y2="6" stroke="var(--chart-gap-hatch)" strokeWidth="2" />
+				</pattern>
+			</defs>
+
+			{/* Hatched missing-benchmark regions */}
+			{missingBenchBands.map((band, idx) => (
+				<rect
+					key={band.date}
+					data-testid={`${testId}-hatch-${idx}`}
+					x={band.x}
+					y={PAD_Y}
+					width={band.width}
+					height={height - PAD_Y * 2}
+					fill={`url(#${hatchPatternId})`}
+				/>
+			))}
+
+			{/* Linked zoom window brush overlay on overview */}
+			{hlX1 !== null && hlX2 !== null && hlX2 > hlX1 && (
+				<rect
+					x={hlX1}
+					y={PAD_Y}
+					width={hlX2 - hlX1}
+					height={height - PAD_Y * 2}
+					fill="var(--brand-accent-subtle)"
+					stroke="var(--brand-accent)"
+					strokeWidth={1}
+					strokeDasharray="3 2"
+				/>
+			)}
+
+			{/* Benchmark (neutral thin line with true gap breaking) */}
+			{benchSegments.map((d) => (
+				<path
+					key={`bench-${d}`}
+					d={d}
+					fill="none"
+					stroke="var(--chart-series-neutral)"
+					strokeWidth={1.2}
+					strokeDasharray="2 2"
+				/>
+			))}
+
+			{/* Baseline */}
+			{baseSegments.map((d) => (
+				<path key={`base-${d}`} d={d} fill="none" stroke="var(--chart-run-1)" strokeWidth={1.8} />
+			))}
+
+			{/* Variant */}
+			{varSegments.map((d) => (
+				<path key={`var-${d}`} d={d} fill="none" stroke="var(--chart-run-2)" strokeWidth={1.8} strokeDasharray="5 2" />
+			))}
+
+			{/* Cursor guide */}
+			{cursorX !== null && (
+				<line
+					x1={cursorX}
+					x2={cursorX}
+					y1={PAD_Y}
+					y2={height - PAD_Y}
+					stroke="var(--border-focus)"
+					strokeWidth={1.25}
+					strokeDasharray="2 2"
+				/>
+			)}
+
+			{/* Clickable semantic date markers */}
+			{onSelectDate &&
+				dates.map((iso) => {
+					const cx = toX(iso);
+					return (
+						<g key={iso}>
+							<circle
+								cx={cx}
+								cy={height - 6}
+								r={3}
+								fill={iso === cursorDate ? "var(--border-focus)" : "var(--chart-axis-text)"}
+							/>
+							<foreignObject x={cx - 6} y={height - 14} width={12} height={14}>
+								<button
+									type="button"
+									tabIndex={-1}
+									aria-label={`定位交易日 ${iso}`}
+									onClick={() => onSelectDate(iso)}
+									className="block h-full w-full cursor-pointer border-0 bg-transparent p-0"
+								/>
+							</foreignObject>
+						</g>
+					);
+				})}
+		</svg>
+	);
+}
+
+/**
+ * Stage N3C Backtest Compare Divergence & Saved Comparison Evidence Panel (US 23):
+ * - Linked full-period overview + fixed zoom window on true calendar-day x-axis with real gap breaking & hatched missing-benchmark regions
+ * - Auto-detected First Divergence Day strictly separating `分歧当日收益差` from `分歧后 5 日持仓影响` (NEVER summed!)
+ * - 4-item cost breakdown table (佣金 / 印花税 / 过户费 / 滑点)
+ * - SQLite-persisted `saved_comparison_evidences` with inline receipt & exact reopen
+ */
+export function BacktestDivergencePanel({
+	baselineRunId,
+	variantRunId,
+	activeSubTab,
+	cursorDate,
+	zoomStart,
+	zoomEnd,
+	benchmarkPoints = [],
+	onJumpToDate,
+	onApplyEvidence,
+}: BacktestDivergencePanelProps) {
+	const queryClient = useQueryClient();
+	const patternId = useId();
+	const [judgmentInput, setJudgmentInput] = useState("");
+	const [savedReceipt, setSavedReceipt] = useState<SavedComparisonEvidenceResponse | null>(null);
+
+	const divergenceQuery = useQuery({
+		queryKey: backtestDivergenceKeys.compare(baselineRunId, variantRunId),
+		queryFn: ({ signal }) => fetchBacktestCompareDivergence({ baselineRunId, variantRunId }, signal),
+		enabled: Boolean(baselineRunId && variantRunId),
+		retry: false,
+	});
+
+	const evidencesQueryKey = researchWorkspaceKeys.comparisonEvidences({ baselineRunId, variantRunId });
+	const evidencesQuery = useQuery({
+		queryKey: evidencesQueryKey,
+		queryFn: ({ signal }) => listComparisonEvidences({ baselineRunId, variantRunId }, signal),
+		enabled: Boolean(baselineRunId && variantRunId),
+	});
+
+	const saveEvidenceMutation = useMutation({
+		mutationFn: () =>
+			createComparisonEvidence({
+				baseline_run_id: baselineRunId,
+				variant_run_id: variantRunId,
+				active_tab: activeSubTab,
+				cursor_date: cursorDate,
+				zoom_start: zoomStart || null,
+				zoom_end: zoomEnd || null,
+				snapshot_readings: {
+					first_divergence_date: divergenceQuery.data?.analysis.first_divergence_date ?? null,
+					same_day_return_diff_pp: divergenceQuery.data?.analysis.same_day_return_diff_pp ?? null,
+					post_5d_cumulative_diff_pp: divergenceQuery.data?.analysis.post_5d_cumulative_diff_pp ?? null,
+				},
+				user_judgment: judgmentInput.trim(),
+			}),
+		onSuccess: (created) => {
+			setSavedReceipt(created);
+			setJudgmentInput("");
+			void queryClient.invalidateQueries({ queryKey: evidencesQueryKey });
+		},
+	});
+
+	const deleteEvidenceMutation = useMutation({
+		mutationFn: (evidenceId: string) => deleteComparisonEvidence(evidenceId),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({ queryKey: evidencesQueryKey });
+		},
+	});
+
+	const analysis = divergenceQuery.data?.analysis;
+	const benchMap = useMemo(
+		() => new Map(benchmarkPoints.map((pt) => [pt.tradeDate, pt.value] as const)),
+		[benchmarkPoints],
+	);
+
+	const fullCalendarData = useMemo(() => {
+		const pts = analysis?.aligned_series ?? [];
+		const anchorBase = pts[0]?.baseline_nav ?? 1;
+		const anchorVar = pts[0]?.variant_nav ?? 1;
+		return {
+			dates: pts.map((p) => p.trade_date),
+			baselineVals: pts.map((p) => (anchorBase > 0 ? (p.baseline_nav / anchorBase) * 100 : null)),
+			variantVals: pts.map((p) => (anchorVar > 0 ? (p.variant_nav / anchorVar) * 100 : null)),
+			benchmarkVals: pts.map((p) => (benchMap.has(p.trade_date) ? (benchMap.get(p.trade_date) ?? null) : null)),
+		};
+	}, [analysis?.aligned_series, benchMap]);
+
+	const zoomCalendarData = useMemo(() => {
+		const indices = fullCalendarData.dates
+			.map((d, idx) => ({ d, idx }))
+			.filter(({ d }) => (!zoomStart || d >= zoomStart) && (!zoomEnd || d <= zoomEnd))
+			.map(({ idx }) => idx);
+		const target = indices.length > 0 ? indices : fullCalendarData.dates.map((_, idx) => idx);
+		return {
+			dates: target.map((i) => fullCalendarData.dates[i]!),
+			baselineVals: target.map((i) => fullCalendarData.baselineVals[i] ?? null),
+			variantVals: target.map((i) => fullCalendarData.variantVals[i] ?? null),
+			benchmarkVals: target.map((i) => fullCalendarData.benchmarkVals[i] ?? null),
+		};
+	}, [fullCalendarData, zoomEnd, zoomStart]);
+
+	const evidences = evidencesQuery.data?.evidences ?? [];
+
+	return (
+		<section
+			aria-label="首分歧日归因、真实历日断线与比较证据留痕"
+			data-testid="backtest-divergence-panel"
+			className="space-y-3 rounded-(--radius-4) border border-(--border-default) bg-(--surface-panel-base) p-3 text-xs"
+		>
+			{/* Default Headline: Coincident Summary OR Auto-Detected First Divergence Day */}
+			<header className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
+				<div className="space-y-0.5">
+					<h3 className="text-sm font-semibold text-(--text-primary)">首分歧日分离归因与真实历日对照</h3>
+					<p data-testid="divergence-headline" className="text-(--text-secondary)">
+						{divergenceQuery.isLoading
+							? "正在扫描两版净值首分歧日与 4 项费用明细…"
+							: divergenceQuery.isError
+								? `首分歧日分析读取失败：${String(divergenceQuery.error)}`
+								: (analysis?.summary_sentence ?? "未检测到显著分歧。")}
+					</p>
+				</div>
+				{analysis && !analysis.is_coincident && analysis.first_divergence_date && (
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						data-testid="divergence-jump-first-day"
+						onClick={() => onJumpToDate(analysis.first_divergence_date!)}
+					>
+						定位首分歧日 {analysis.first_divergence_date}
+					</Button>
+				)}
+			</header>
+
+			{/* Strictly Separated Same-Day Diff vs Post-5d Impact (NEVER summed!) */}
+			{analysis && (
+				<div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+					<article
+						data-testid="divergence-same-day-diff"
+						className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5"
+					>
+						<div className="flex items-baseline justify-between gap-2">
+							<h4 className="font-semibold text-(--text-primary)">分歧当日收益差</h4>
+							<span className="font-data text-(--text-tertiary)">首分歧日 {analysis.first_divergence_date ?? "—"}</span>
+						</div>
+						<p className="mt-1 font-data text-lg font-semibold text-(--text-primary) tabular-nums">
+							{fmtSignedPp(analysis.same_day_return_diff_pp)}
+						</p>
+						<p className="mt-1 text-(--text-tertiary)">
+							仅反映分歧当日（D0）净值日收益差，与下方「分歧后 5 日持仓影响」严格分列、严禁直接相加。
+						</p>
+					</article>
+
+					<article
+						data-testid="divergence-post-5d-impact"
+						className="space-y-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5"
+					>
+						<div className="flex items-baseline justify-between gap-2">
+							<h4 className="font-semibold text-(--text-primary)">分歧后 5 日持仓影响</h4>
+							<span className="font-data text-(--text-tertiary) tabular-nums">
+								{analysis.post_5d_window_dates.length > 0
+									? `${analysis.post_5d_window_dates[0]} → ${analysis.post_5d_window_dates.at(-1)}`
+									: "无后续窗口"}
+							</span>
+						</div>
+						<p className="font-data text-lg font-semibold text-(--text-primary) tabular-nums">
+							{fmtSignedPp(analysis.post_5d_cumulative_diff_pp)}
+						</p>
+						{analysis.post_5d_impact_contributors.length > 0 && (
+							<ul className="space-y-0.5 font-data tabular-nums">
+								{analysis.post_5d_impact_contributors.slice(0, 4).map((c) => (
+									<li key={c.instrument_id} className="flex items-center justify-between text-(--text-secondary)">
+										<span>
+											{c.symbol ?? `#${c.instrument_id}`} {c.name ?? ""}（权重差 {c.weight_diff_pct >= 0 ? "+" : "−"}
+											{Math.abs(c.weight_diff_pct).toFixed(1)}%）
+										</span>
+										<strong className="text-(--text-primary)">{fmtSignedPp(c.impact_pp)}</strong>
+									</li>
+								))}
+							</ul>
+						)}
+					</article>
+				</div>
+			)}
+
+			{/* Linked Real-Calendar Full-Period Overview + Fixed Zoom Window with True Gap Breaking & Benchmark Hatching */}
+			<div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+				<div className="space-y-1">
+					<div className="flex items-center justify-between text-(--text-secondary)">
+						<span className="font-medium text-(--text-primary)">全期真实历日概览（按自然日排布 · 缺数真断线）</span>
+						<span className="font-data text-xs text-(--text-tertiary)">斜纹：基准缺失</span>
+					</div>
+					<RealCalendarDualSvg
+						testId="divergence-real-calendar-overview"
+						ariaLabel="全期真实历日净值与基准缺数斜纹概览图"
+						height={OVERVIEW_H}
+						dates={fullCalendarData.dates}
+						baselineVals={fullCalendarData.baselineVals}
+						variantVals={fullCalendarData.variantVals}
+						benchmarkVals={fullCalendarData.benchmarkVals}
+						cursorDate={cursorDate}
+						highlightStart={zoomStart}
+						highlightEnd={zoomEnd}
+						hatchPatternId={`${patternId}-ov`}
+						onSelectDate={onJumpToDate}
+					/>
+				</div>
+
+				<div className="space-y-1">
+					<div className="flex items-center justify-between text-(--text-secondary)">
+						<span className="font-medium text-(--text-primary)">
+							联动局部缩放窗（{zoomStart || fullCalendarData.dates[0] || "—"} →{" "}
+							{zoomEnd || fullCalendarData.dates.at(-1) || "—"}）
+						</span>
+						<span className="font-data text-xs text-(--text-tertiary)">游标 {cursorDate ?? "未固定"}</span>
+					</div>
+					<RealCalendarDualSvg
+						testId="divergence-real-calendar-zoom"
+						ariaLabel="联动固定局部缩放窗真实历日图"
+						height={ZOOM_H}
+						dates={zoomCalendarData.dates}
+						baselineVals={zoomCalendarData.baselineVals}
+						variantVals={zoomCalendarData.variantVals}
+						benchmarkVals={zoomCalendarData.benchmarkVals}
+						cursorDate={cursorDate}
+						hatchPatternId={`${patternId}-zm`}
+						onSelectDate={onJumpToDate}
+					/>
+				</div>
+			</div>
+
+			{/* 4-Item Cost Breakdown Comparison Table */}
+			{analysis && (
+				<div className="space-y-1.5">
+					<h4 className="font-semibold text-(--text-primary)">4 项执行成本对照单（佣金 / 印花税 / 过户费 / 滑点）</h4>
+					<div className="overflow-x-auto rounded-(--radius-3) border border-(--border-subtle)">
+						<table data-testid="divergence-cost-breakdown-table" className="w-full border-collapse text-xs">
+							<thead>
+								<tr className="border-b border-(--border-subtle) bg-(--surface-canvas) text-(--text-tertiary)">
+									<th className="px-2.5 py-1.5 text-left font-medium">费用项</th>
+									<th className="px-2 py-1.5 text-right font-medium">基线 ({baselineRunId})</th>
+									<th className="px-2 py-1.5 text-right font-medium">变体 ({variantRunId})</th>
+									<th className="px-2.5 py-1.5 text-right font-medium">差值（变体 − 基线）</th>
+								</tr>
+							</thead>
+							<tbody className="divide-y divide-(--border-subtle) font-data tabular-nums">
+								{(
+									[
+										{ key: "commission", label: "佣金" },
+										{ key: "stamp_duty", label: "印花税" },
+										{ key: "transfer_fee", label: "过户费" },
+										{ key: "slippage", label: "滑点" },
+										{ key: "total_cost", label: "总成本合计" },
+									] as const
+								).map((item) => (
+									<tr key={item.key} className={item.key === "total_cost" ? "bg-(--surface-canvas) font-semibold" : ""}>
+										<td className="px-2.5 py-1.5 font-sans text-(--text-primary)">{item.label}</td>
+										<td className="px-2 py-1.5 text-right text-(--text-secondary)">
+											{fmtCny(analysis.cost_breakdown.baseline[item.key])}
+										</td>
+										<td className="px-2 py-1.5 text-right text-(--text-secondary)">
+											{fmtCny(analysis.cost_breakdown.variant[item.key])}
+										</td>
+										<td className="px-2.5 py-1.5 text-right text-(--text-primary)">
+											{fmtSignedCny(analysis.cost_breakdown.delta[item.key])}
+										</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+				</div>
+			)}
+
+			{/* Persisted Saved Comparison Evidence Receipt & Exact Reopen */}
+			<div className="space-y-2 border-t border-(--border-subtle) pt-2.5">
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<h4 className="font-semibold text-(--text-primary)">保存比较证据（冻结游标日、缩放窗与子标签）</h4>
+					<span className="font-data text-(--text-tertiary) tabular-nums">
+						游标 {cursorDate ?? "未固定"} · 窗口 {zoomStart || "全期"} → {zoomEnd || "全期"} · 标签 {activeSubTab}
+					</span>
+				</div>
+				<div className="flex flex-col gap-2 sm:flex-row">
+					<input
+						type="text"
+						aria-label="比较证据结论"
+						data-testid="evidence-judgment-input"
+						value={judgmentInput}
+						onChange={(e) => setJudgmentInput(e.currentTarget.value)}
+						placeholder="记录本次首分歧日与费用对比结论…"
+						className="h-8 min-w-0 flex-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-canvas) px-2.5 text-xs text-(--text-primary)"
+					/>
+					<Button
+						type="button"
+						size="xs"
+						data-testid="evidence-save-btn"
+						disabled={saveEvidenceMutation.isPending}
+						onClick={() => saveEvidenceMutation.mutate()}
+					>
+						{saveEvidenceMutation.isPending ? "保存证据…" : "保存比较证据"}
+					</Button>
+				</div>
+
+				{savedReceipt && (
+					<div
+						role="status"
+						data-testid="saved-evidence-receipt"
+						className="rounded-(--radius-3) border border-(--brand-accent) bg-(--brand-accent-subtle) px-2.5 py-1.5 font-data text-xs text-(--text-primary)"
+					>
+						已保存比较证据 {savedReceipt.evidence_id} · 游标日 {savedReceipt.cursor_date ?? "未固定"} · 缩放窗{" "}
+						{savedReceipt.zoom_start ?? "—"} → {savedReceipt.zoom_end ?? "—"} · 子标签 {savedReceipt.active_tab}
+					</div>
+				)}
+
+				{evidences.length > 0 && (
+					<ul className="space-y-1.5">
+						{evidences.map((ev) => (
+							<li
+								key={ev.evidence_id}
+								className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-2.5 py-1.5"
+							>
+								<div className="min-w-0 flex-1">
+									<div className="font-data text-(--text-primary)">
+										{ev.evidence_id} · 游标 {ev.cursor_date ?? "—"} · 窗口 {ev.zoom_start ?? "—"} → {ev.zoom_end ?? "—"}{" "}
+										· 标签 {ev.active_tab}
+									</div>
+									{ev.user_judgment && <p className="text-(--text-secondary)">{ev.user_judgment}</p>}
+								</div>
+								<div className="flex shrink-0 items-center gap-2">
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										data-testid={`evidence-reopen-${ev.evidence_id}`}
+										onClick={() => onApplyEvidence(ev)}
+									>
+										原样重开
+									</Button>
+									<button
+										type="button"
+										onClick={() => deleteEvidenceMutation.mutate(ev.evidence_id)}
+										className="text-xs text-(--status-danger-fg) hover:underline"
+									>
+										删除
+									</button>
+								</div>
+							</li>
+						))}
+					</ul>
+				)}
+			</div>
+		</section>
+	);
+}
