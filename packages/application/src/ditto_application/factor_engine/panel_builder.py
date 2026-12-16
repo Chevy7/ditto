@@ -12,6 +12,11 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.query_clock import QueryClock
 
+from ditto_application.factor_engine.macro_regime import (
+    MacroRegimeDimension,
+    MacroRegimeSeriesResult,
+    build_macro_regime_series,
+)
 from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
 
 __all__ = [
@@ -111,6 +116,55 @@ class FactorPanelBuilder:
                 deps=deps,
             )
         return panel.sort(["instrument_id", "trade_date"])
+
+    def load_macro_regime_series(
+        self,
+        *,
+        clock: QueryClock,
+        start_date: date,
+        end_date: date,
+        dimension: MacroRegimeDimension = "erp",
+    ) -> MacroRegimeSeriesResult:
+        """Build PIT-safe daily 4-quadrant macro regime series from Lake v2."""
+        return build_macro_regime_series(
+            self._lake,
+            clock=clock,
+            start_date=start_date,
+            end_date=end_date,
+            dimension=dimension,
+        )
+
+    def load_market_daily_returns(
+        self,
+        *,
+        clock: QueryClock,
+        benchmark_code: str = "000300.SH",
+        start_date: date,
+        end_date: date,
+    ) -> pl.DataFrame:
+        """Load strictly causal 1d backward market returns bounded by QueryClock."""
+        effective_end = min(end_date, clock.as_of_date)
+        idx_df = self._lake.query(
+            "index_daily",
+            clock=clock,
+            start_date=start_date,
+            end_date=effective_end,
+        )
+        if not idx_df.is_empty() and "index_code" in idx_df.columns:
+            sub = idx_df.filter(pl.col("index_code") == benchmark_code).sort(
+                "trade_date"
+            )
+            if not sub.is_empty():
+                close = pl.col("close").cast(pl.Float64, strict=False)
+                prev = close.shift(1)
+                return sub.select(
+                    "trade_date",
+                    pl.when(close.is_finite() & prev.is_finite() & (prev > 0.0))
+                    .then(close / prev - 1.0)
+                    .otherwise(None)
+                    .alias("market_return"),
+                )
+        return pl.DataFrame(schema={"trade_date": pl.Date, "market_return": pl.Float64})
 
     def load_benchmark_returns(
         self,

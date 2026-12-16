@@ -16,7 +16,9 @@ from ditto_kernel.query_clock import QueryClock
 __all__ = [
     "latest_series_value_on_or_before",
     "load_adjusted_close_series",
+    "load_adv_20_cny_map",
     "load_close_prices_on",
+    "load_cne6_lite_market_panel",
     "load_index_weights_history",
     "load_industry_history_intervals",
     "load_industry_map",
@@ -339,3 +341,166 @@ def load_adjusted_close_series(
             )
             out.setdefault(int(row["instrument_id"]), []).append((parsed_d, px))
     return out
+
+
+def load_adv_20_cny_map(
+    lake_query: LakeQueryService,
+    as_of_date: date,
+    *,
+    instrument_ids: Sequence[int] | None = None,
+    window_sessions: int = 20,
+    lookback_calendar_days: int = 45,
+) -> dict[int, float]:
+    """Read PIT-visible trailing 20-session average daily traded amount (CNY)."""
+    if instrument_ids is not None and not instrument_ids:
+        return {}
+    clock = QueryClock.post_close(as_of_date)
+    start = _clamp_sub_days(as_of_date, lookback_calendar_days)
+    out: dict[int, float] = {}
+    for dataset in ("equity_daily", "etf_daily"):
+        df = lake_query.query(
+            dataset,
+            clock=clock,
+            start_date=start,
+            end_date=as_of_date,
+            instrument_ids=instrument_ids,
+        )
+        if df.is_empty() or "amount" not in df.columns:
+            continue
+        ordered = (
+            df.filter(pl.col("amount").is_finite() & (pl.col("amount") > 0.0))
+            .select("instrument_id", "trade_date", "amount")
+            .sort(["instrument_id", "trade_date"])
+        )
+        if ordered.is_empty():
+            continue
+        tail_avg = (
+            ordered.group_by("instrument_id", maintain_order=True)
+            .tail(max(1, window_sessions))
+            .group_by("instrument_id")
+            .agg(pl.col("amount").mean().alias("_adv"))
+        )
+        for row in tail_avg.iter_rows(named=True):
+            raw_adv = row["_adv"]
+            if raw_adv is None:
+                continue
+            val = float(raw_adv)
+            if math.isfinite(val) and val > 0.0:
+                out[int(row["instrument_id"])] = val
+    return out
+
+
+def load_cne6_lite_market_panel(
+    lake_query: LakeQueryService,
+    *,
+    start_date: date,
+    end_date: date,
+    benchmark_code: str = "000300.SH",
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """
+    Assemble a PIT-safe equity panel & benchmark return series for CNE6-Lite.
+
+    Strictly bounded by ``QueryClock.post_close(end_date)`` with backward as-of
+    half-open industry intervals ``[effective_from, effective_to)``.
+    """
+    clock = QueryClock.post_close(end_date)
+    eq = lake_query.query(
+        "equity_daily",
+        clock=clock,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    empty_bench = pl.DataFrame(
+        schema={"trade_date": pl.Date, "market_return": pl.Float64}
+    )
+    if eq.is_empty() or "close" not in eq.columns:
+        return pl.DataFrame(), empty_bench
+
+    adj_expr = (
+        pl.col("adj_factor").cast(pl.Float64, strict=False).fill_null(1.0)
+        if "adj_factor" in eq.columns
+        else pl.lit(1.0)
+    )
+    amt_expr = (
+        pl.col("amount").cast(pl.Float64, strict=False)
+        if "amount" in eq.columns
+        else pl.lit(None, dtype=pl.Float64)
+    )
+    panel = eq.select(
+        "trade_date",
+        "instrument_id",
+        (pl.col("close").cast(pl.Float64, strict=False) * adj_expr).alias("adj_close"),
+        amt_expr.alias("amount"),
+    ).sort(["instrument_id", "trade_date"])
+
+    basic = lake_query.query(
+        "equity_daily_basic",
+        clock=clock,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    if not basic.is_empty():
+        basic_cols = [
+            c
+            for c in ("circ_mv", "pb", "pe_ttm", "turnover_rate_f")
+            if c in basic.columns
+        ]
+        if basic_cols:
+            b_clean = (
+                basic.select("instrument_id", "trade_date", *basic_cols)
+                .unique(subset=["instrument_id", "trade_date"], keep="last")
+                .sort(["instrument_id", "trade_date"])
+            )
+            panel = panel.join(b_clean, on=["instrument_id", "trade_date"], how="left")
+
+    ind = lake_query.query_industry_history(clock=clock)
+    if not ind.is_empty() and "effective_from" in ind.columns:
+        name_col = "l1_name" if "l1_name" in ind.columns else "industry_name"
+        if name_col in ind.columns:
+            ind_sorted = ind.select(
+                "instrument_id",
+                "effective_from",
+                "effective_to",
+                pl.col(name_col).alias("_ind_name"),
+            ).sort(["instrument_id", "effective_from"])
+            joined = panel.sort(["instrument_id", "trade_date"]).join_asof(
+                ind_sorted,
+                left_on="trade_date",
+                right_on="effective_from",
+                by="instrument_id",
+                strategy="backward",
+            )
+            active = pl.col("effective_from").is_not_null() & (
+                pl.col("effective_to").is_null()
+                | (pl.col("trade_date") < pl.col("effective_to"))
+            )
+            panel = joined.with_columns(
+                pl.when(active)
+                .then(pl.col("_ind_name"))
+                .otherwise(None)
+                .fill_null("Unclassified")
+                .alias("industry")
+            ).drop(["effective_from", "effective_to", "_ind_name"])
+    if "industry" not in panel.columns:
+        panel = panel.with_columns(pl.lit("Unclassified").alias("industry"))
+
+    idx_df = lake_query.query(
+        "index_daily",
+        clock=clock,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    bench_df = empty_bench
+    if not idx_df.is_empty() and "index_code" in idx_df.columns:
+        sub = idx_df.filter(pl.col("index_code") == benchmark_code).sort("trade_date")
+        if not sub.is_empty():
+            c_col = pl.col("close").cast(pl.Float64, strict=False)
+            p_col = c_col.shift(1)
+            bench_df = sub.select(
+                "trade_date",
+                pl.when(c_col.is_finite() & p_col.is_finite() & (p_col > 0.0))
+                .then(c_col / p_col - 1.0)
+                .otherwise(None)
+                .alias("market_return"),
+            )
+    return panel.sort(["instrument_id", "trade_date"]), bench_df

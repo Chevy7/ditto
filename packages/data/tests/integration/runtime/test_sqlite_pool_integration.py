@@ -385,7 +385,7 @@ def test_runtime_provider_upgrades_legacy_v0_metadata_db_with_old_strategy_table
     pool = next(gen)
     try:
         conn = pool.get_connection()
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
 
         run_cols = {
             str(row[1]) for row in conn.execute("PRAGMA table_info(strategy_run)")
@@ -546,7 +546,7 @@ def test_runtime_provider_rebuilds_legacy_universe_constituent_fk_preserving_chi
     pool = next(gen)
     try:
         conn = pool.get_connection()
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         fk_tables = {
             str(r[2]).lower()
@@ -745,7 +745,7 @@ def test_runtime_provider_migrates_already_v1_legacy_universe_constituent_fk(
     pool = next(gen)
     try:
         conn = pool.get_connection()
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         fk_tables = {
             str(r[2]).lower()
@@ -838,3 +838,104 @@ def test_runtime_provider_rejects_non_fk_universe_constituent_drift_on_v0(
 
     with closing(sqlite3.connect(db_path)) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+
+
+def test_runtime_provider_upgrades_v2_to_v3_strategy_portfolios(
+    tmp_path: Path,
+) -> None:
+    """Upgrading metadata.sqlite v2 -> v3 adds strategy_portfolios & preserves data."""
+    from contextlib import closing
+    from importlib.resources import files
+
+    from ditto_data.config.data_store import DataStoreSettings
+    from ditto_data.di.runtime import RuntimeProvider
+
+    db_path = tmp_path / "metadata" / "metadata.sqlite"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    schema_sql = (files("ditto_data.scripts") / "schema.sql").read_text(
+        encoding="utf-8"
+    )
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(schema_sql)
+        conn.execute(
+            "INSERT INTO universe (universe_id, name, universe_type) "
+            "VALUES ('u_keep', 'Keep', 'index')"
+        )
+        conn.execute("PRAGMA user_version = 2")
+        conn.commit()
+
+    settings = DataStoreSettings(data_root=tmp_path)
+    provider = RuntimeProvider()
+    gen = provider.sqlite_pool(settings)
+    pool = next(gen)
+    try:
+        conn = pool.get_connection()
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+
+        # Existing v2 data is preserved intact.
+        assert (
+            conn.execute(
+                "SELECT name FROM universe WHERE universe_id = 'u_keep'"
+            ).fetchone()[0]
+            == "Keep"
+        )
+
+        # New v3 tables exist with expected columns & FK cascade.
+        sp_cols = {
+            str(r[1]) for r in conn.execute("PRAGMA table_info(strategy_portfolios)")
+        }
+        assert {
+            "portfolio_id",
+            "name",
+            "weighting_mode",
+            "rebalance_sync_mode",
+            "status",
+            "created_at",
+            "updated_at",
+        } <= sp_cols
+
+        spm_cols = {
+            str(r[1])
+            for r in conn.execute("PRAGMA table_info(strategy_portfolio_members)")
+        }
+        assert {"portfolio_id", "strategy_id", "fixed_weight", "enabled"} <= spm_cols
+
+        # Invalid weighting_mode rejected by CHECK constraint.
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO strategy_portfolios ("
+                "portfolio_id, name, weighting_mode, rebalance_sync_mode, "
+                "status, created_at, updated_at"
+                ") VALUES ("
+                "'p-bad', 'Bad', 'invalid_mode', 'unified', 'active', "
+                "'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+            )
+
+        # ON DELETE CASCADE removes member rows when parent portfolio is deleted.
+        conn.execute(
+            "INSERT INTO strategy_portfolios ("
+            "portfolio_id, name, weighting_mode, rebalance_sync_mode, "
+            "status, created_at, updated_at"
+            ") VALUES ("
+            "'p-1', 'Core Dual', 'fixed', 'unified', 'active', "
+            "'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+        )
+        conn.execute(
+            "INSERT INTO strategy_portfolio_members "
+            "(portfolio_id, strategy_id, fixed_weight, enabled) "
+            "VALUES ('p-1', 'strat-a', 0.5, 1), ('p-1', 'strat-b', 0.5, 1)"
+        )
+        conn.commit()
+        conn.execute("DELETE FROM strategy_portfolios WHERE portfolio_id = 'p-1'")
+        conn.commit()
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM strategy_portfolio_members "
+                "WHERE portfolio_id = 'p-1'"
+            ).fetchone()[0]
+            == 0
+        )
+    finally:
+        with pytest.raises(StopIteration):
+            next(gen)

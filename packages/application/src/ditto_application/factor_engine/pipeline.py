@@ -5,7 +5,8 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
+from typing import Literal
 
 import polars as pl
 from ditto_features.derived_types import (
@@ -22,9 +23,11 @@ from ditto_features.evaluation.practical_diagnostics import (
 )
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.diagnostics import ExpressionCompileError
+from ditto_features.risk_estimation.cne6_lite import neutralize_factor_cne6_lite
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppValidationError
+from ditto_application.factor_engine.macro_regime import MacroRegimeDimension
 from ditto_application.factor_engine.panel_builder import (
     AssetClass,
     FactorPanelBuilder,
@@ -50,11 +53,16 @@ __all__ = [
     "FactorEvaluationOutput",
     "FactorEvaluationRequest",
     "FactorLabService",
+    "NeutralizationMode",
     "PreprocessConfig",
     "apply_factor_preprocessing",
     "validate_factor_names",
     "wrap_compile_error",
 ]
+
+type NeutralizationMode = Literal["none", "industry_size", "cne6_lite"]
+_CNE6_MIN_LOOKBACK_DAYS = 260
+_CNE6_CALENDAR_PAD_DAYS = 400
 
 _MAD_SCALE = 1.4826
 _ZERO_TOL = 1e-12
@@ -125,7 +133,17 @@ class PreprocessConfig:
     mad_multiplier: float = 3.0
     fill_industry_median: bool = True
     neutralize_industry_size: bool = False
+    neutralization_mode: NeutralizationMode = "none"
     standardize: bool = True
+
+    @property
+    def resolved_neutralization_mode(self) -> NeutralizationMode:
+        """Resolve effective mode while remaining backward-compatible with bool."""
+        if self.neutralization_mode != "none":
+            return self.neutralization_mode
+        if self.neutralize_industry_size:
+            return "industry_size"
+        return "none"
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +164,7 @@ class FactorEvaluationRequest:
     rolling_ir_window: int = 60
     cost_bps_one_way: float = 15.0
     top_k: int = 20
+    regime_dimension: MacroRegimeDimension = "erp"
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,8 +194,9 @@ def apply_factor_preprocessing(
     factor_col: str = "factor_value",
     config: PreprocessConfig | None = None,
     mask_col: str = TRADABLE_MASK_COL,
+    benchmark_returns: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
-    """Run MAD -> industry median -> OLS neutralize -> cs_zscore."""
+    """Run MAD -> industry median -> neutralize (industry+size/CNE6) -> zscore."""
     cfg = config if config is not None else PreprocessConfig()
     if panel.is_empty():
         return panel
@@ -221,7 +241,15 @@ def apply_factor_preprocessing(
             .alias(factor_col)
         )
 
-    if cfg.neutralize_industry_size and "industry" in cur.columns:
+    mode = cfg.resolved_neutralization_mode
+    if mode == "cne6_lite":
+        cur = neutralize_factor_cne6_lite(
+            cur,
+            factor_col=factor_col,
+            benchmark_returns=benchmark_returns,
+            mask_col=mask_col,
+        )
+    elif mode == "industry_size" and "industry" in cur.columns:
         ind = pl.col("industry").cast(pl.String).fill_null("未分类")
         if "eq.log_circ_mv" in cur.columns:
             z = pl.col("eq.log_circ_mv").cast(pl.Float64, strict=False)
@@ -302,6 +330,12 @@ class FactorLabService:
             )
         except ExpressionCompileError as exc:
             raise wrap_compile_error(exc) from exc
+        needs_cne6 = request.preprocess.resolved_neutralization_mode == "cne6_lite"
+        lookback_days = (
+            max(compiled.analysis.lookback, _CNE6_MIN_LOOKBACK_DAYS)
+            if needs_cne6
+            else compiled.analysis.lookback
+        )
         panel = self._panel_builder.build_panel(
             PanelBuildRequest(
                 clock=request.clock,
@@ -309,7 +343,7 @@ class FactorLabService:
                 end_date=request.end_date,
                 asset_class=request.asset_class,
                 dependencies=compiled.analysis.dependencies,
-                lookback_days=compiled.analysis.lookback,
+                lookback_days=lookback_days,
                 instrument_ids=request.instrument_ids,
                 mask_config=request.mask,
             )
@@ -330,10 +364,19 @@ class FactorLabService:
         # (cs_zscore/cs_rank/cs_neutralize) exclude ST/suspended outliers.
         masked, _ = apply_tradable_mask(panel, request.mask)
         evaluated = compiled.evaluate(masked, output="factor_value")
+        market_daily_returns: pl.DataFrame | None = None
+        if needs_cne6:
+            market_daily_returns = self._panel_builder.load_market_daily_returns(
+                clock=request.clock,
+                benchmark_code=request.benchmark_code or "000300.SH",
+                start_date=request.start_date - timedelta(days=_CNE6_CALENDAR_PAD_DAYS),
+                end_date=request.end_date,
+            )
         preprocessed = apply_factor_preprocessing(
             evaluated,
             factor_col="factor_value",
             config=request.preprocess,
+            benchmark_returns=market_daily_returns,
         )
         in_window = preprocessed.filter(
             (pl.col("trade_date") >= request.start_date)
@@ -341,12 +384,20 @@ class FactorLabService:
         )
         mask_summary = summarize_tradable_mask(in_window, request.mask)
 
+        macro_regimes = self._panel_builder.load_macro_regime_series(
+            clock=request.clock,
+            start_date=request.start_date,
+            end_date=request.end_date,
+            dimension=request.regime_dimension,
+        )
         diag_cfg = PracticalDiagnosticsConfig(
             holding_period=request.holding_period,
             n_quantiles=request.n_quantiles,
             rolling_ir_window=request.rolling_ir_window,
             cost_bps_one_way=request.cost_bps_one_way,
             top_k=request.top_k,
+            regime_dimension=request.regime_dimension,
+            regime_fallback_reason=macro_regimes.fallback_reason,
         )
         benchmark_df: pl.DataFrame | None = None
         if request.benchmark_code:
@@ -365,6 +416,9 @@ class FactorLabService:
             price_col="adj_close",
             config=diag_cfg,
             benchmark_returns=benchmark_df,
+            regime_series=(
+                macro_regimes.frame if not macro_regimes.frame.is_empty() else None
+            ),
         )
         return FactorEvaluationOutput(
             expression=request.expression,
@@ -415,7 +469,10 @@ class FactorLabService:
                 dep for _, comp in compiled_list for dep in comp.analysis.dependencies
             )
         )
+        needs_cne6 = preprocess.resolved_neutralization_mode == "cne6_lite"
         max_lb = max((comp.analysis.lookback for _, comp in compiled_list), default=0)
+        if needs_cne6:
+            max_lb = max(max_lb, _CNE6_MIN_LOOKBACK_DAYS)
         panel = self._panel_builder.build_panel(
             PanelBuildRequest(
                 clock=clock,
@@ -435,13 +492,26 @@ class FactorLabService:
                 n_dates=0,
             )
 
+        market_daily_returns = (
+            self._panel_builder.load_market_daily_returns(
+                clock=clock,
+                benchmark_code="000300.SH",
+                start_date=start_date - timedelta(days=_CNE6_CALENDAR_PAD_DAYS),
+                end_date=end_date,
+            )
+            if needs_cne6
+            else None
+        )
         working, _ = apply_tradable_mask(panel, mask)
         factor_names: list[str] = []
         for name, comp in compiled_list:
             col_name = f"__factor_{name}"
             working = comp.evaluate(working, output=col_name)
             working = apply_factor_preprocessing(
-                working, factor_col=col_name, config=preprocess
+                working,
+                factor_col=col_name,
+                config=preprocess,
+                benchmark_returns=market_daily_returns,
             )
             factor_names.append(col_name)
 

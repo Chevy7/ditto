@@ -29,6 +29,7 @@ from ditto_apps.api.routes._factor_common import (
 )
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.factor_lab import (
+    AnnualIcRowResponse,
     CrossSectionEntryResponse,
     DeviationBarItemResponse,
     DropOneContributionResponse,
@@ -40,6 +41,7 @@ from ditto_apps.models.factor_lab import (
     FactorEvaluateResponse,
     FactorLabPresetResponse,
     FactorSchemaDictionaryResponse,
+    FamaMacBethSummaryResponse,
     HorizonDecayPointResponse,
     MonthlyIcPointResponse,
     OperatorDocResponse,
@@ -47,6 +49,7 @@ from ditto_apps.models.factor_lab import (
     RankAutocorrPointResponse,
     RegimeIcPointResponse,
     RollingIrPointResponse,
+    RollingRidgeFoldResponse,
     SchemaFieldDocResponse,
     StrategyBlock2DraftResponse,
     StrategyBlock2FactorResponse,
@@ -120,6 +123,7 @@ async def evaluate_factor_expression(
         rolling_ir_window=body.rolling_ir_window,
         cost_bps_one_way=body.cost_bps_one_way,
         top_k=body.top_k,
+        regime_dimension=body.regime_dimension,
     )
     try:
         out = await asyncio.to_thread(service.evaluate, req)
@@ -187,6 +191,17 @@ async def evaluate_factor_expression(
             mcap_deviations=tuple(
                 DeviationBarItemResponse.model_validate(b) for b in d.mcap_deviations
             ),
+            fama_macbeth=(
+                FamaMacBethSummaryResponse.model_validate(d.fama_macbeth)
+                if d.fama_macbeth is not None
+                else None
+            ),
+            annual_ic_matrix=tuple(
+                AnnualIcRowResponse.model_validate(row) for row in d.annual_ic_matrix
+            ),
+            regime_source=d.regime_source,
+            regime_dimension=d.regime_dimension,
+            regime_fallback_reason=d.regime_fallback_reason,
         )
     )
 
@@ -263,6 +278,9 @@ async def combine_factors(
         preprocess=to_preprocess_config(body.preprocess),
         holding_period=body.holding_period,
         n_quantiles=body.n_quantiles,
+        ridge_train_window=body.ridge_train_window,
+        ridge_rebalance_step=body.ridge_rebalance_step,
+        ridge_alphas=body.ridge_alphas,
     )
     try:
         out = await asyncio.to_thread(service.combine, req)
@@ -292,6 +310,10 @@ async def combine_factors(
                 ],
                 holding_period=out.block2_draft.holding_period,
                 composite_expression=out.block2_draft.composite_expression,
+            ),
+            rolling_weights=tuple(
+                RollingRidgeFoldResponse.model_validate(fold)
+                for fold in out.rolling_weights
             ),
         )
     )

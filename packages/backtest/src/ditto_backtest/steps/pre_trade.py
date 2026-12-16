@@ -262,6 +262,7 @@ class PreTradeStep:
             pending_tickets=ctx.order_book.get_pending() if ctx.order_book else (),
             sizing_price_field=self._sizing_price_field,
             sell_proceeds_available=self._sell_proceeds_available,
+            instrument_industries=ctx.instrument_industries,
         )
 
     def _resize_to_cash(

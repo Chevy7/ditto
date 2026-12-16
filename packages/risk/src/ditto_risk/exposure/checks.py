@@ -13,7 +13,9 @@ from ditto_risk.constraints.context import (
 )
 from ditto_risk.contracts import PreTradeOrder
 
-__all__ = ["ConcentrationPreCheck"]
+__all__ = ["ConcentrationPreCheck", "IndustryConcentrationPreCheck"]
+
+_WEIGHT_TOL = 1e-12
 
 
 class ConcentrationPreCheck:
@@ -56,3 +58,77 @@ class ConcentrationPreCheck:
             )
 
         return accept_order(order.order_id)
+
+
+class IndustryConcentrationPreCheck:
+    """申万一级行业集中度硬拦截 — 单行业持仓+待买合计占比 <= max_industry_weight。"""
+
+    def __init__(self, max_industry_weight: float = 0.30) -> None:
+        validate_weight(max_industry_weight, "max_industry_weight")
+        self._max_industry_weight = max_industry_weight
+
+    def check_order(
+        self,
+        order: PreTradeOrder,
+        context: PreTradeContext,
+    ) -> OrderCheckResult:
+        """检查订单提交后目标申万一级行业合计仓位是否突破硬上限。"""
+        if order.direction == OrderSide.SELL or context.account_view.nav <= 0.0:
+            return accept_order(order.order_id)
+
+        target_industry = context.instrument_industries.get(order.instrument_id)
+        order_price = context.usable_valuation_price(order)
+        if not target_industry or order_price is None:
+            return accept_order(order.order_id)
+
+        projected_value = (
+            self._projected_industry_value(target_industry, context)
+            + order.quantity * order_price
+        )
+        projected_weight = projected_value / context.account_view.nav
+        if projected_weight > self._max_industry_weight + _WEIGHT_TOL:
+            return OrderCheckResult(
+                decision=Decision.REJECT,
+                order_id=order.order_id,
+                reason=(
+                    f"industry_concentration: {target_industry} "
+                    f"weight={projected_weight:.2%} > "
+                    f"max={self._max_industry_weight:.2%}"
+                ),
+                triggered_checks=("industry_concentration",),
+            )
+        return accept_order(order.order_id)
+
+    @staticmethod
+    def _projected_industry_value(
+        target_industry: str,
+        context: PreTradeContext,
+    ) -> float:
+        industries = context.instrument_industries
+        existing_value = sum(
+            pos.market_value
+            for iid, pos in context.account_view.positions.items()
+            if industries.get(iid) == target_industry
+        )
+        accepted_delta = 0.0
+        for accepted in context.accepted_orders:
+            if industries.get(accepted.instrument_id) != target_industry:
+                continue
+            px = context.usable_valuation_price(accepted)
+            if px is None:
+                continue
+            sign = 1.0 if accepted.direction == OrderSide.BUY else -1.0
+            accepted_delta += sign * accepted.quantity * px
+
+        pending_buy_value = 0.0
+        for ticket in context.pending_tickets:
+            if (
+                ticket.order.direction != OrderSide.BUY
+                or industries.get(ticket.order.instrument_id) != target_industry
+                or ticket.leaves_quantity <= 0
+            ):
+                continue
+            px = context.usable_valuation_price(ticket.order)
+            if px is not None:
+                pending_buy_value += ticket.leaves_quantity * px
+        return max(0.0, existing_value + accepted_delta) + pending_buy_value

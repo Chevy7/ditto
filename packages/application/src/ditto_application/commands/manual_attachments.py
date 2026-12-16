@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
+from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
 from ditto_application.attachment_contracts import (
     AttachmentRecordView,
@@ -62,6 +63,15 @@ class ManualAttachmentCommandHandler:
 
     def upload(self, command: UploadManualAttachmentCommand) -> ManualAttachmentReceipt:
         """Decode base64 payload and store safely under <state_root>/attachments."""
+        if is_consolidated_manual_account_id(command.account_id):
+            raise AppCommandError(
+                "ALL_MANUAL is a virtual consolidated read-only view and "
+                "cannot accept attachments",
+                details={
+                    "code": "CONSOLIDATED_ACCOUNT_READ_ONLY",
+                    "account_id": command.account_id,
+                },
+            )
         account = self._journal.get_account(command.account_id)
         if account is None:
             raise AppNotFoundError(f"account not found: {command.account_id}")

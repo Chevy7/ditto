@@ -32,6 +32,7 @@ from ditto_backtest.vectorized.models import (
     ParameterSweepResult,
     PriceMode,
     RebalanceFreq,
+    TrailingStopMode,
     VectorizedBacktestConfig,
     VectorizedBacktestResult,
     VectorizedMarketPanel,
@@ -153,6 +154,7 @@ class DualSpeedScreenConfig:
     initial_cash: float = 1_000_000.0
     rebalance_freq: RebalanceFreq = "weekly"
     rebalance_interval_days: int | None = None
+    rebalance_weekday_offset: int | None = None
     price_mode: PriceMode = "next_open"
     top_k: int = 20
     exit_rank: int | None = None
@@ -160,11 +162,17 @@ class DualSpeedScreenConfig:
     cash_target: float = 0.0
     max_single_weight: float = 1.0
     min_weight: float = 0.0
+    turnover_penalty_lambda: float | None = None
+    max_industry_weight: float | None = None
     macro_regime_filter: MacroRegimeFilter = "none"
     breadth_min_pct: float | None = None
     april_small_cap_empty: bool = False
     benchmark_ma_window: int | None = None
     trailing_stop_pct: float | None = None
+    trailing_stop_mode: TrailingStopMode = "none"
+    trailing_stop_value: float | None = None
+    target_vol_annual: float | None = None
+    defensive_asset_instrument_id: int | None = None
     commission_rate: float = 0.0003
     stamp_duty_rate: float = 0.0005
     transfer_fee_rate: float = 0.00001
@@ -180,6 +188,7 @@ class DualSpeedScreenConfig:
             initial_cash=self.initial_cash,
             rebalance_freq=self.rebalance_freq,
             rebalance_interval_days=self.rebalance_interval_days,
+            rebalance_weekday_offset=self.rebalance_weekday_offset,
             price_mode=self.price_mode,
             top_k=self.top_k,
             exit_rank=self.exit_rank,
@@ -187,11 +196,17 @@ class DualSpeedScreenConfig:
             cash_target=self.cash_target,
             max_single_weight=self.max_single_weight,
             min_weight=self.min_weight,
+            turnover_penalty_lambda=self.turnover_penalty_lambda,
+            max_industry_weight=self.max_industry_weight,
             macro_regime_filter=self.macro_regime_filter,
             breadth_min_pct=self.breadth_min_pct,
             april_small_cap_empty=self.april_small_cap_empty,
             benchmark_ma_window=self.benchmark_ma_window,
             trailing_stop_pct=self.trailing_stop_pct,
+            trailing_stop_mode=self.trailing_stop_mode,
+            trailing_stop_value=self.trailing_stop_value,
+            target_vol_annual=self.target_vol_annual,
+            defensive_asset_instrument_id=self.defensive_asset_instrument_id,
             commission_rate=self.commission_rate,
             stamp_duty_rate=self.stamp_duty_rate,
             transfer_fee_rate=self.transfer_fee_rate,
@@ -525,6 +540,17 @@ def _slice_panel(
             if panel.breadth_pct is not None
             else None
         ),
+        high=(
+            np.ascontiguousarray(panel.high[idx]) if panel.high is not None else None
+        ),
+        low=(np.ascontiguousarray(panel.low[idx]) if panel.low is not None else None),
+        atr_20=(
+            np.ascontiguousarray(panel.atr_20[idx])
+            if panel.atr_20 is not None
+            else None
+        ),
+        industries=panel.industries,
+        is_etf_mask=panel.is_etf_mask,
     )
 
 
@@ -552,14 +578,212 @@ def _config_required_lookback(cfg: DualSpeedScreenConfig) -> int:
     lb = 0
     if cfg.breadth_min_pct is not None:
         lb = max(lb, 20)
+    if cfg.trailing_stop_mode == "atr_multiple" or cfg.target_vol_annual is not None:
+        lb = max(lb, 25)
     if cfg.benchmark_ma_window is not None:
         lb = max(lb, int(cfg.benchmark_ma_window))
     if (
-        cfg.allocation_method == "risk_parity"
+        cfg.allocation_method in ("risk_parity", "cvxpy_turnover_penalized")
         or cfg.macro_regime_filter == "risk_on_only"
     ):
         lb = max(lb, 60)
     return lb
+
+
+def _compute_panel_warmup_atr20(
+    masked_panel: pl.DataFrame,
+    *,
+    vec_panel: VectorizedMarketPanel,
+    start_date: date,
+    cutoff: date,
+) -> npt.NDArray[np.float64] | None:
+    """Precompute strictly causal 20d ATR with warmup bars before ``start_date``."""
+    if masked_panel.is_empty() or not vec_panel.dates or not vec_panel.instrument_ids:
+        return None
+    close_col = next(
+        (
+            c
+            for c in ("adj_close", "eq.close", "etf.close", "close")
+            if c in masked_panel.columns
+        ),
+        None,
+    )
+    if close_col is None:
+        return None
+    high_col = next(
+        (
+            c
+            for c in ("eq.high", "etf.high", "market.high", "high")
+            if c in masked_panel.columns
+        ),
+        None,
+    )
+    low_col = next(
+        (
+            c
+            for c in ("eq.low", "etf.low", "market.low", "low")
+            if c in masked_panel.columns
+        ),
+        None,
+    )
+    hist = masked_panel.filter(pl.col("trade_date") <= cutoff).sort(
+        ["instrument_id", "trade_date"]
+    )
+    if hist.is_empty():
+        return None
+    c_expr = pl.col(close_col).cast(pl.Float64, strict=False)
+    prev_c = c_expr.shift(1).over("instrument_id")
+    if high_col is not None and low_col is not None:
+        h_expr = pl.col(high_col).cast(pl.Float64, strict=False)
+        l_expr = pl.col(low_col).cast(pl.Float64, strict=False)
+        hl = (h_expr - l_expr).abs()
+        hc = (h_expr - prev_c).abs()
+        lc = (l_expr - prev_c).abs()
+        tr_expr = (
+            pl.when(prev_c.is_not_null())
+            .then(pl.max_horizontal(hl, hc, lc))
+            .otherwise(hl)
+        )
+    else:
+        tr_expr = (c_expr - prev_c).abs()
+    with_atr = hist.with_columns(
+        tr_expr.rolling_mean(window_size=20, min_samples=2)
+        .over("instrument_id")
+        .alias("__atr20__")
+    ).filter((pl.col("trade_date") >= start_date) & pl.col("__atr20__").is_not_null())
+    mat = np.full(
+        (len(vec_panel.dates), len(vec_panel.instrument_ids)),
+        np.nan,
+        dtype=np.float64,
+    )
+    if with_atr.is_empty():
+        return mat
+    date_idx = {d: i for i, d in enumerate(vec_panel.dates)}
+    inst_idx = {iid: j for j, iid in enumerate(vec_panel.instrument_ids)}
+    for row in with_atr.select("trade_date", "instrument_id", "__atr20__").iter_rows(
+        named=True
+    ):
+        ti = date_idx.get(str(row["trade_date"]))
+        ni = inst_idx.get(int(row["instrument_id"]))
+        val = row["__atr20__"]
+        if ti is not None and ni is not None and val is not None:
+            fval = float(val)
+            if math.isfinite(fval):
+                mat[ti, ni] = fval
+    return mat
+
+
+def _append_defensive_etf_column(
+    vec_panel: VectorizedMarketPanel,
+    *,
+    defensive_id: int,
+    defensive_frame: pl.DataFrame,
+    base_is_etf: bool,
+) -> VectorizedMarketPanel:
+    """Append one defensive ETF column aligned to ``vec_panel.dates``."""
+    t_len = len(vec_panel.dates)
+    n_len = len(vec_panel.instrument_ids)
+    if (
+        t_len == 0
+        or defensive_id in vec_panel.instrument_ids
+        or defensive_frame.is_empty()
+    ):
+        return vec_panel
+
+    date_idx = {d: i for i, d in enumerate(vec_panel.dates)}
+    cols = {
+        "close": "adj_close" if "adj_close" in defensive_frame.columns else "close",
+        "open": "adj_open" if "adj_open" in defensive_frame.columns else "open",
+    }
+    cols["vwap"] = (
+        "adj_vwap" if "adj_vwap" in defensive_frame.columns else cols["close"]
+    )
+    cols["high"] = next(
+        (c for c in ("etf.high", "high") if c in defensive_frame.columns), cols["close"]
+    )
+    cols["low"] = next(
+        (c for c in ("etf.low", "low") if c in defensive_frame.columns), cols["close"]
+    )
+
+    col_close, col_open, col_vwap, col_high, col_low, col_adv = (
+        np.full((t_len, 1), np.nan, dtype=np.float64) for _ in range(6)
+    )
+    col_susp, col_ow, col_lu, col_ld = (
+        np.zeros((t_len, 1), dtype=np.bool_) for _ in range(4)
+    )
+    col_vol = np.full((t_len, 1), 0.01, dtype=np.float64)
+
+    for row in defensive_frame.iter_rows(named=True):
+        ti = date_idx.get(str(row["trade_date"]))
+        if ti is None:
+            continue
+        c_val = row.get(cols["close"])
+        if c_val is not None and math.isfinite(float(c_val)):
+            cf = float(c_val)
+            col_close[ti, 0] = cf
+            col_open[ti, 0] = float(row.get(cols["open"]) or cf)
+            col_vwap[ti, 0] = float(row.get(cols["vwap"]) or cf)
+            col_high[ti, 0] = float(row.get(cols["high"]) or cf)
+            col_low[ti, 0] = float(row.get(cols["low"]) or cf)
+        col_susp[ti, 0] = bool(row.get("is_suspended", False))
+        col_ow[ti, 0] = bool(row.get("is_one_word_limit", False))
+        col_lu[ti, 0] = bool(row.get("is_limit_up", False))
+        col_ld[ti, 0] = bool(row.get("is_limit_down", False))
+        a_val = row.get("adv_20d")
+        if a_val is not None and math.isfinite(float(a_val)):
+            col_adv[ti, 0] = float(a_val)
+        vol_val = row.get("volatility_20d")
+        if vol_val is not None and math.isfinite(float(vol_val)):
+            col_vol[ti, 0] = float(vol_val)
+
+    base_etf_mask = (
+        vec_panel.is_etf_mask
+        if vec_panel.is_etf_mask is not None
+        else np.full(n_len, base_is_etf, dtype=np.bool_)
+    )
+    new_etf_mask = np.concatenate([base_etf_mask, np.array([True], dtype=np.bool_)])
+    new_high = (
+        np.hstack([vec_panel.high, col_high]) if vec_panel.high is not None else None
+    )
+    new_low = np.hstack([vec_panel.low, col_low]) if vec_panel.low is not None else None
+    new_atr = (
+        np.hstack([vec_panel.atr_20, np.full((t_len, 1), np.nan, dtype=np.float64)])
+        if vec_panel.atr_20 is not None
+        else None
+    )
+    new_ind = (
+        (*vec_panel.industries, "DefensiveETF")
+        if vec_panel.industries is not None
+        else None
+    )
+    return VectorizedMarketPanel(
+        dates=vec_panel.dates,
+        instrument_ids=(*vec_panel.instrument_ids, defensive_id),
+        open=np.ascontiguousarray(np.hstack([vec_panel.open, col_open])),
+        close=np.ascontiguousarray(np.hstack([vec_panel.close, col_close])),
+        vwap=np.ascontiguousarray(np.hstack([vec_panel.vwap, col_vwap])),
+        is_suspended=np.ascontiguousarray(
+            np.hstack([vec_panel.is_suspended, col_susp])
+        ),
+        is_one_word_limit=np.ascontiguousarray(
+            np.hstack([vec_panel.is_one_word_limit, col_ow])
+        ),
+        is_limit_up=np.ascontiguousarray(np.hstack([vec_panel.is_limit_up, col_lu])),
+        is_limit_down=np.ascontiguousarray(
+            np.hstack([vec_panel.is_limit_down, col_ld])
+        ),
+        adv_20d=np.ascontiguousarray(np.hstack([vec_panel.adv_20d, col_adv])),
+        volatility_20d=np.ascontiguousarray(
+            np.hstack([vec_panel.volatility_20d, col_vol])
+        ),
+        breadth_pct=vec_panel.breadth_pct,
+        pre_window_index_close=vec_panel.pre_window_index_close,
+        high=np.ascontiguousarray(new_high) if new_high is not None else None,
+        low=np.ascontiguousarray(new_low) if new_low is not None else None,
+        atr_20=np.ascontiguousarray(new_atr) if new_atr is not None else None,
+        industries=new_ind,
+        is_etf_mask=new_etf_mask,
+    )
 
 
 def _compute_panel_warmup_regime(
@@ -714,6 +938,12 @@ def _canonical_fast_screen_fingerprint(request: FastScreenRequest) -> str:
         "april_small_cap_empty": request.config.april_small_cap_empty,
         "benchmark_ma_window": request.config.benchmark_ma_window,
         "trailing_stop_pct": request.config.trailing_stop_pct,
+        "trailing_stop_mode": request.config.trailing_stop_mode,
+        "trailing_stop_value": request.config.trailing_stop_value,
+        "target_vol_annual": request.config.target_vol_annual,
+        "defensive_asset_instrument_id": request.config.defensive_asset_instrument_id,
+        "turnover_penalty_lambda": request.config.turnover_penalty_lambda,
+        "max_industry_weight": request.config.max_industry_weight,
         "initial_cash": request.config.initial_cash,
         "impact_y": request.config.impact_y,
         "max_adv_participation": request.config.max_adv_participation,
@@ -737,6 +967,7 @@ class _PanelLoadSpec:
     max_market_cap: float | None = None
     filter_rules: Sequence[ScreenerFilterRule] = ()
     extra_lookback: int = 0
+    defensive_asset_instrument_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -908,12 +1139,47 @@ class DualSpeedBacktestService:
             start_date=spec.start_date,
             cutoff=cutoff,
         )
-        if breadth_arr is not None or pre_idx is not None:
+        atr20_arr = _compute_panel_warmup_atr20(
+            masked_panel,
+            vec_panel=vec_panel,
+            start_date=spec.start_date,
+            cutoff=cutoff,
+        )
+        if breadth_arr is not None or pre_idx is not None or atr20_arr is not None:
             vec_panel = replace(
                 vec_panel,
                 breadth_pct=breadth_arr,
                 pre_window_index_close=pre_idx,
+                atr_20=atr20_arr,
             )
+        if (
+            spec.defensive_asset_instrument_id is not None
+            and spec.defensive_asset_instrument_id not in vec_panel.instrument_ids
+            and vec_panel.dates
+        ):
+            def_df = self._panel_builder.build_panel(
+                PanelBuildRequest(
+                    clock=spec.clock,
+                    start_date=spec.start_date,
+                    end_date=spec.end_date,
+                    asset_class="etf",
+                    dependencies=(),
+                    lookback_days=max(25, spec.extra_lookback),
+                    instrument_ids=(spec.defensive_asset_instrument_id,),
+                    mask_config=None,
+                )
+            )
+            if not def_df.is_empty():
+                def_win = def_df.filter(
+                    (pl.col("trade_date") >= spec.start_date)
+                    & (pl.col("trade_date") <= cutoff)
+                )
+                vec_panel = _append_defensive_etf_column(
+                    vec_panel,
+                    defensive_id=spec.defensive_asset_instrument_id,
+                    defensive_frame=def_win,
+                    base_is_etf=(spec.asset_class == "etf"),
+                )
         return masked_panel, vec_panel, window_df
 
     def _evaluate_signal_on_panel(
@@ -947,6 +1213,43 @@ class DualSpeedBacktestService:
             eligible_win, spec.vec_panel, factor_col="factor_value"
         )
 
+    def prepare_panel_and_signals(
+        self,
+        request: FastScreenRequest,
+    ) -> tuple[VectorizedMarketPanel, npt.NDArray[np.float64]]:
+        """Build PIT-safe Track 1 market panel and preprocessed signal matrix."""
+        masked_panel, vec_panel, _ = self._load_evaluated_panel(
+            _PanelLoadSpec(
+                expressions=(request.expression,),
+                clock=request.clock,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                asset_class=request.asset_class,
+                instrument_ids=request.instrument_ids,
+                mask=request.mask,
+                min_market_cap=request.min_market_cap,
+                max_market_cap=request.max_market_cap,
+                filter_rules=request.filter_rules,
+                extra_lookback=_config_required_lookback(request.config),
+                defensive_asset_instrument_id=request.config.defensive_asset_instrument_id,
+            )
+        )
+        cutoff = min(request.end_date, request.clock.as_of_date)
+        signals = self._evaluate_signal_on_panel(
+            request.expression,
+            _SignalEvalSpec(
+                full_masked_panel=masked_panel,
+                vec_panel=vec_panel,
+                start_date=request.start_date,
+                cutoff=cutoff,
+                preprocess=request.preprocess,
+                min_market_cap=request.min_market_cap,
+                max_market_cap=request.max_market_cap,
+                filter_rules=request.filter_rules,
+            ),
+        )
+        return vec_panel, signals
+
     def run_fast_screen(self, request: FastScreenRequest) -> FastScreenOutput:
         """Run Track 1 vectorized screening, record trial counter, and compute DSR."""
         t0 = time.perf_counter()
@@ -963,6 +1266,7 @@ class DualSpeedBacktestService:
                 max_market_cap=request.max_market_cap,
                 filter_rules=request.filter_rules,
                 extra_lookback=_config_required_lookback(request.config),
+                defensive_asset_instrument_id=request.config.defensive_asset_instrument_id,
             )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)
@@ -1090,6 +1394,7 @@ class DualSpeedBacktestService:
                 max_market_cap=request.max_market_cap,
                 filter_rules=request.filter_rules,
                 extra_lookback=_config_required_lookback(request.base_config),
+                defensive_asset_instrument_id=request.base_config.defensive_asset_instrument_id,
             )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)
@@ -1183,6 +1488,7 @@ class DualSpeedBacktestService:
                 max_market_cap=request.max_market_cap,
                 filter_rules=request.filter_rules,
                 extra_lookback=_config_required_lookback(request.base_config),
+                defensive_asset_instrument_id=request.base_config.defensive_asset_instrument_id,
             )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)
@@ -1394,6 +1700,7 @@ class DualSpeedBacktestService:
                 max_market_cap=request.max_market_cap,
                 filter_rules=request.filter_rules,
                 extra_lookback=_config_required_lookback(request.base_config),
+                defensive_asset_instrument_id=request.base_config.defensive_asset_instrument_id,
             )
         )
         cutoff = min(request.end_date, request.clock.as_of_date)

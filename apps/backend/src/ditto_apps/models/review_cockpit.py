@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "BrinsonAttributionResponse",
@@ -13,23 +13,42 @@ __all__ = [
     "CalendarDayCellResponse",
     "CashIdentitySummaryResponse",
     "ContributionItemResponse",
+    "CorrelatedPairResponse",
+    "DataRevisionLogResponse",
+    "DriftDailyPointResponse",
+    "DriftTradeMismatchResponse",
     "ExecutionAlphaLegResponse",
     "ExecutionAlphaStepResponse",
     "ExecutionAlphaWaterfallResponse",
     "ExposureBarItemResponse",
     "FactorHealthLightResponse",
+    "HoldingLiquidityItemResponse",
+    "HoldingsCorrelationMatrixResponse",
     "IctFvgZoneResponse",
+    "IndustryLiquidityItemResponse",
+    "LiveBacktestDriftReportResponse",
+    "LiveBacktestDriftResponse",
+    "MacroStressShockTierResponse",
     "OhlcBarResponse",
     "PlanDeviationItemResponse",
+    "PortfolioLiquiditySummaryResponse",
     "PortfolioRiskOverviewResponse",
+    "PortfolioRiskScenarioRecomputeRequest",
+    "PortfolioRiskScenarioRecomputeResponse",
     "RelativeVolumePointResponse",
     "ReviewCalendarResponse",
     "ReviewCockpitResponse",
     "ReviewComparabilityResponse",
+    "ReviewMarkdownExportQueryParams",
+    "ReviewMarkdownExportResponse",
     "ReviewTagStatsResponse",
     "ReviewTradesResponse",
+    "ScenarioCovarianceRiskResponse",
+    "ScenarioTradeDraftRequest",
     "SegmentReturnSummaryResponse",
     "SimulatedHoldingsRiskResponse",
+    "StyleAttributionResponse",
+    "StyleContributionItemResponse",
     "SwingPointResponse",
     "TagExpectancyRowResponse",
     "TradeOverlayBundleResponse",
@@ -213,6 +232,32 @@ class PlanDeviationItemResponse(BaseModel):
     matched_event_ids: tuple[str, ...]
 
 
+class StyleContributionItemResponse(BaseModel):
+    """Carino-linked contribution and mean active exposure for one CNE6-Lite style."""
+
+    model_config = _RESPONSE_CONFIG
+
+    style: str
+    avg_active_exposure: float
+    contribution: float
+
+
+class StyleAttributionResponse(BaseModel):
+    """Multi-period Carino-linked industry + 6-style + specific residual attribution."""
+
+    model_config = _RESPONSE_CONFIG
+
+    portfolio_return: float
+    benchmark_return: float
+    excess_return: float
+    industry_contribution: float
+    style_total_contribution: float
+    specific_contribution: float
+    residual_error: float
+    periods_count: int
+    styles: tuple[StyleContributionItemResponse, ...]
+
+
 class ReviewCockpitResponse(BaseModel):
     """Complete Review Cockpit payload for `/api/v1/portfolio/review/cockpit`."""
 
@@ -231,6 +276,7 @@ class ReviewCockpitResponse(BaseModel):
     plan_deviations: tuple[PlanDeviationItemResponse, ...]
     trade_count: int
     r_sample_count: int
+    style_attribution: StyleAttributionResponse | None = None
 
 
 class TradeReplayMetricsResponse(BaseModel):
@@ -440,6 +486,150 @@ class SimulatedHoldingsRiskResponse(BaseModel):
     var_95_daily_pct: float | None
 
 
+class CorrelatedPairResponse(BaseModel):
+    """One top correlated pair of current holdings."""
+
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id_a: int
+    symbol_a: str
+    name_a: str
+    instrument_id_b: int
+    symbol_b: str
+    name_b: str
+    correlation: float
+    overlap_days: int
+
+
+class HoldingsCorrelationMatrixResponse(BaseModel):
+    """120-day pairwise return correlation matrix and Top-3 correlated pairs."""
+
+    model_config = _RESPONSE_CONFIG
+
+    window_days: int
+    sample_days: int
+    instrument_ids: tuple[int, ...]
+    symbols: tuple[str, ...]
+    names: tuple[str, ...]
+    matrix: tuple[tuple[float | None, ...], ...]
+    top_pairs: tuple[CorrelatedPairResponse, ...]
+
+
+class HoldingLiquidityItemResponse(BaseModel):
+    """Single holding exit days at 10% of 20d ADV."""
+
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id: int
+    symbol: str
+    name: str
+    industry: str
+    position_value: float
+    adv_20_cny: float | None
+    days_to_liquidate: float | None
+    status: Literal["ok", "elevated", "critical", "missing_adv"]
+
+
+class IndustryLiquidityItemResponse(BaseModel):
+    """Shenwan L1 industry aggregate 10% ADV liquidation horizon."""
+
+    model_config = _RESPONSE_CONFIG
+
+    industry: str
+    position_count: int
+    total_position_value: float
+    weighted_avg_days: float | None
+    max_days: float | None
+
+
+class PortfolioLiquiditySummaryResponse(BaseModel):
+    """Portfolio and SW L1 industry 10% ADV days-to-liquidate summary."""
+
+    model_config = _RESPONSE_CONFIG
+
+    participation_rate: float
+    adv_window_days: int
+    portfolio_weighted_avg_days: float | None
+    portfolio_max_days: float | None
+    holdings: tuple[HoldingLiquidityItemResponse, ...]
+    by_industry: tuple[IndustryLiquidityItemResponse, ...]
+
+
+class MacroStressShockTierResponse(BaseModel):
+    """Estimated return & PnL under one macro shock tier."""
+
+    model_config = _RESPONSE_CONFIG
+
+    tier_id: str
+    label: str
+    market_shock_pct: float
+    estimated_return_pct: float
+    estimated_pnl_cny: float
+
+
+class ScenarioCovarianceRiskResponse(BaseModel):
+    """Covariance-implied parametric 95% daily VaR and 3-tier macro stress shocks."""
+
+    model_config = _RESPONSE_CONFIG
+
+    gross_exposure_pct: float
+    cash_weight_pct: float
+    daily_volatility_pct: float
+    annualized_volatility_pct: float
+    var_95_daily_pct: float
+    portfolio_beta: float
+    stress_shocks: tuple[MacroStressShockTierResponse, ...]
+
+
+class ScenarioTradeDraftRequest(BaseModel):
+    """Single proposed buy/sell trade delta for custom scenario VaR recomputation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    instrument_id: int = Field(gt=0)
+    side: Literal["buy", "sell"]
+    amount_cny: float | None = Field(default=None, ge=0.0)
+    weight_delta: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class PortfolioRiskScenarioRecomputeRequest(BaseModel):
+    """On-demand custom scenario covariance VaR & 3-tier macro stress request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    as_of_date: date
+    account_id: str | None = Field(default=None, min_length=1)
+    trades: tuple[ScenarioTradeDraftRequest, ...] = ()
+    target_weights: dict[int, float] | None = None
+    window_days: int = Field(default=120, ge=20, le=504)
+    covariance_method: Literal["cne6_lite", "ledoit_wolf"] = "cne6_lite"
+
+
+class PortfolioRiskScenarioRecomputeResponse(BaseModel):
+    """On-demand custom scenario 95% covariance VaR & 3-tier macro stress output."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    as_of_date: date
+    status: Literal["computed", "insufficient_history"]
+    covariance_method_requested: Literal["cne6_lite", "ledoit_wolf"]
+    covariance_method_used: Literal["cne6_lite", "ledoit_wolf", "insufficient_history"]
+    window_days: int
+    sample_days: int
+    total_equity: float
+    baseline_weights: dict[str, float]
+    scenario_weights: dict[str, float]
+    baseline: ScenarioCovarianceRiskResponse | None
+    scenario: ScenarioCovarianceRiskResponse | None
+    delta_var_95_daily_pct: float | None
+    delta_annualized_volatility_pct: float | None
+    scenario_liquidity: PortfolioLiquiditySummaryResponse | None
+    min_covariance_eigenvalue: float | None
+    shrinkage: float | None
+    note: str | None = None
+
+
 class PortfolioRiskOverviewResponse(BaseModel):
     """Live portfolio concentration, exposures, honest tail risk & IC health."""
 
@@ -469,3 +659,134 @@ class PortfolioRiskOverviewResponse(BaseModel):
     industry_exposures: tuple[ExposureBarItemResponse, ...]
     market_cap_exposures: tuple[ExposureBarItemResponse, ...]
     factor_health: tuple[FactorHealthLightResponse, ...]
+    correlation_matrix_120d: HoldingsCorrelationMatrixResponse | None = None
+    liquidity_days_to_liquidate: PortfolioLiquiditySummaryResponse | None = None
+    scenario_var_status: Literal["uncomputed"] = "uncomputed"
+
+
+class DataRevisionLogResponse(BaseModel):
+    """Historical lake revision entry overlapping the reconciliation window."""
+
+    model_config = _RESPONSE_CONFIG
+
+    drift_id: int
+    dataset_key: str
+    partition_key: str
+    business_date_min: date | None
+    business_date_max: date | None
+    rows_added: int
+    rows_removed: int
+    rows_modified: int
+    sample_keys: tuple[str, ...]
+    recorded_at: str
+
+
+class DriftDailyPointResponse(BaseModel):
+    """Daily Paper vs Backtest NAV alignment and 3-cause drift decomposition."""
+
+    model_config = _RESPONSE_CONFIG
+
+    trade_date: date
+    paper_nav: float
+    backtest_nav: float
+    paper_daily_return: float
+    backtest_daily_return: float
+    daily_drift: float
+    paper_cumulative_return: float
+    backtest_cumulative_return: float
+    cumulative_drift: float
+    data_revision_drift: float
+    fill_price_spread_drift: float
+    missed_fill_drift: float
+    unexplained_residual: float
+    has_data_revision: bool
+    has_fill_spread: bool
+    has_missed_fill: bool
+
+
+class DriftTradeMismatchResponse(BaseModel):
+    """Trade-level fill price spread or halt/limit missed-fill attribution item."""
+
+    model_config = _RESPONSE_CONFIG
+
+    trade_date: date
+    instrument_id: int
+    ts_code: str
+    side: Literal["buy", "sell"]
+    cause: Literal["fill_price_spread", "missed_fill_halt_limit", "unmatched_fill"]
+    paper_quantity: float
+    backtest_quantity: float
+    paper_price: float | None
+    backtest_price: float | None
+    spread_bps: float | None
+    estimated_drift_impact: float
+    detail_note: str
+
+
+class LiveBacktestDriftReportResponse(BaseModel):
+    """Carino-linked cumulative & daily drift decomposition report."""
+
+    model_config = _RESPONSE_CONFIG
+
+    aligned_days: int
+    paper_cumulative_return: float
+    backtest_cumulative_return: float
+    total_cumulative_drift: float
+    data_revision_drift: float
+    fill_price_spread_drift: float
+    missed_fill_drift: float
+    unexplained_residual: float
+    identity_error: float
+    dominant_cause: Literal[
+        "aligned",
+        "data_revision",
+        "fill_price_spread",
+        "missed_fill_halt_limit",
+        "unexplained_residual",
+    ]
+    daily_points: tuple[DriftDailyPointResponse, ...]
+    trade_mismatches: tuple[DriftTradeMismatchResponse, ...]
+    revision_events: tuple[DataRevisionLogResponse, ...]
+
+
+class LiveBacktestDriftResponse(BaseModel):
+    """Complete Live/Paper vs Backtest daily drift reconciliation response."""
+
+    model_config = _RESPONSE_CONFIG
+
+    paper_account_id: str
+    strategy_id: str
+    strategy_version: int
+    spec_hash: str
+    start_date: date
+    end_date: date
+    backtest_source: Literal["isolated_track2", "persisted_run"]
+    backtest_run_id: str
+    initial_nav: float
+    report: LiveBacktestDriftReportResponse
+
+
+class ReviewMarkdownExportQueryParams(BaseModel):
+    """Query parameters for structured Markdown periodic review export."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(min_length=1)
+    start_date: date
+    end_date: date
+    paper_account_id: str | None = Field(default=None, min_length=1)
+    strategy_id: str | None = Field(default=None, min_length=1)
+    benchmark_index_code: str | None = Field(default=None, min_length=1)
+
+
+class ReviewMarkdownExportResponse(BaseModel):
+    """Structured Markdown periodic review report export payload."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    start_date: date
+    end_date: date
+    filename: str
+    markdown: str
+    sections_included: tuple[str, ...]

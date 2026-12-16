@@ -15,6 +15,11 @@ from ditto_portfolio.accounting import AccountView, FillEvent
 from ditto_risk._turnover import pending_order_notional
 from ditto_risk.constraints.context import Decision, PreTradeContext
 from ditto_risk.contracts import PreTradeOrder
+from ditto_risk.kill_switch import (
+    KillSwitchDecision,
+    KillSwitchLevel,
+    KillSwitchPolicy,
+)
 from ditto_risk.pre_trade import PreTradeRiskCheck
 
 __all__ = [
@@ -87,6 +92,7 @@ class RiskDecision:
     reason: str | None = None
     adjusted_order: PreTradeOrder | None = None
     triggered_checks: tuple[str, ...] = ()
+    kill_switch_decision: KillSwitchDecision | None = None
 
 
 @dataclass(frozen=True)
@@ -112,6 +118,7 @@ class DailyRiskReport:
     daily_turnover_notional: float
     position_fingerprint: str
     event_sequence: int
+    kill_switch_decision: KillSwitchDecision | None = None
 
 
 @dataclass(frozen=True)
@@ -156,6 +163,7 @@ class _RiskState:
     processed_event_ids: tuple[str, ...] = ()
     processed_event_digests: tuple[tuple[str, str], ...] = ()
     position_fingerprint: str | None = None
+    kill_switch_decision: KillSwitchDecision | None = None
 
 
 class ContinuousRiskGate:
@@ -170,6 +178,7 @@ class ContinuousRiskGate:
         max_drawdown: float = 1.0,
         max_concentration: float = 1.0,
         max_daily_turnover: float = 1.0,
+        kill_switch: KillSwitchPolicy | None = None,
     ) -> None:
         """Create an empty gate for exactly one account and sleeve."""
         if not account_id.strip() or not sleeve_id.strip():
@@ -187,6 +196,7 @@ class ContinuousRiskGate:
         self._max_drawdown = max_drawdown
         self._max_concentration = max_concentration
         self._max_daily_turnover = max_daily_turnover
+        self._kill_switch = kill_switch
         self._state = _RiskState()
         self._events: list[RiskEvent] = []
 
@@ -195,13 +205,37 @@ class ContinuousRiskGate:
         """Return an immutable view of append-only transition evidence."""
         return tuple(self._events)
 
+    @property
+    def kill_switch_decision(self) -> KillSwitchDecision | None:
+        """Return the latest active KillSwitchDecision, if any."""
+        return self._state.kill_switch_decision
+
+    def trigger_kill_switch(self, decision: KillSwitchDecision) -> None:
+        """Explicitly activate a KillSwitchDecision with audit logging."""
+        self._state.kill_switch_decision = decision
+        if decision.level is not KillSwitchLevel.ALERT_ONLY:
+            self._lock(decision.reason)
+        self._append_event(
+            (
+                "kill_switch_alert"
+                if decision.level is KillSwitchLevel.ALERT_ONLY
+                else "kill_switch_triggered"
+            ),
+            decision.triggered_at,
+            {
+                "level": decision.level.value,
+                "reason": decision.reason,
+                "order_ids": list(decision.order_ids),
+            },
+        )
+
     def pre_trade(
         self,
         order: PreTradeOrder,
         context: RiskGateContext,
     ) -> RiskDecision:
         """Allow an order only when identity, state, and every rule are valid."""
-        initial_rejection = self._initial_pre_trade_rejection(context)
+        initial_rejection = self._initial_pre_trade_rejection(order, context)
         if initial_rejection is not None:
             return initial_rejection
         adjusted, triggered, rule_rejection = self._apply_pre_trade_rules(
@@ -318,6 +352,7 @@ class ContinuousRiskGate:
 
     def _initial_pre_trade_rejection(
         self,
+        order: PreTradeOrder,
         context: RiskGateContext,
     ) -> RiskDecision | None:
         """Return an identity/state rejection before evaluating order rules."""
@@ -326,12 +361,25 @@ class ContinuousRiskGate:
             self._lock(mismatch)
             return self._reject(context.trade_date, mismatch, mismatch)
         if self._state.locked:
-            reason = ",".join(self._state.lock_reasons) or "risk gate locked"
-            return self._reject(
-                context.trade_date,
-                "risk_gate_locked",
-                reason,
-            )
+            ks = self._state.kill_switch_decision
+            if (
+                ks is not None
+                and ks.level is KillSwitchLevel.LIQUIDATE_ALL
+                and order.direction.value == "sell"
+            ):
+                pass
+            else:
+                reason = (
+                    ks.reason
+                    if ks is not None
+                    else (",".join(self._state.lock_reasons) or "risk gate locked")
+                )
+                return self._reject(
+                    context.trade_date,
+                    "risk_gate_locked",
+                    reason,
+                    kill_switch_decision=ks,
+                )
         trade_date_failure = self._advance_trade_date_or_lock(context.trade_date)
         if trade_date_failure is not None:
             return self._reject(
@@ -460,12 +508,22 @@ class ContinuousRiskGate:
         if input_.external_block_reasons:
             for reason in input_.external_block_reasons:
                 self._lock(reason)
+        ks_decision = self._evaluate_daily_kill_switch(
+            context=context,
+            maximum_position_weight=maximum_position_weight,
+            external_reasons=input_.external_block_reasons,
+        )
         if mismatch is None:
             self._state.position_fingerprint = context.position_fingerprint
         self._append_event(
             "daily_scan",
             context.trade_date,
-            {"readiness": "blocked" if self._state.locked else "ready"},
+            {
+                "readiness": "blocked" if self._state.locked else "ready",
+                "kill_switch_level": (
+                    ks_decision.level.value if ks_decision is not None else None
+                ),
+            },
         )
         return DailyRiskReport(
             account_id=self._account_id,
@@ -478,7 +536,56 @@ class ContinuousRiskGate:
             daily_turnover_notional=self._state.daily_turnover_notional,
             position_fingerprint=context.position_fingerprint,
             event_sequence=self._state.event_sequence,
+            kill_switch_decision=ks_decision,
         )
+
+    def _evaluate_daily_kill_switch(
+        self,
+        *,
+        context: RiskGateContext,
+        maximum_position_weight: float | None,
+        external_reasons: tuple[str, ...],
+    ) -> KillSwitchDecision | None:
+        max_ind_weight, max_ind_name = _maximum_industry_weight(context)
+        decision: KillSwitchDecision | None = None
+        if self._kill_switch is not None:
+            decision = self._kill_switch.evaluate(
+                drawdown=self._state.current_drawdown,
+                triggered_at=context.trade_date,
+                max_concentration=(
+                    maximum_position_weight
+                    if maximum_position_weight is not None
+                    else 0.0
+                ),
+                max_industry_weight=max_ind_weight,
+                max_industry_name=max_ind_name,
+                external_reasons=external_reasons,
+            )
+        elif self._state.current_drawdown > self._max_drawdown:
+            decision = KillSwitchDecision(
+                level=KillSwitchLevel.HALT_NEW_ORDERS,
+                reason=(
+                    f"max_drawdown_exceeded:drawdown="
+                    f"{self._state.current_drawdown:.2%}>{self._max_drawdown:.2%}"
+                ),
+                triggered_at=context.trade_date,
+            )
+        elif (
+            maximum_position_weight is not None
+            and maximum_position_weight > self._max_concentration
+        ):
+            decision = KillSwitchDecision(
+                level=KillSwitchLevel.HALT_NEW_ORDERS,
+                reason=(
+                    f"max_concentration_exceeded:concentration="
+                    f"{maximum_position_weight:.2%}>{self._max_concentration:.2%}"
+                ),
+                triggered_at=context.trade_date,
+            )
+        if decision is not None:
+            self.trigger_kill_switch(decision)
+            return decision
+        return self._state.kill_switch_decision
 
     def snapshot_state(self) -> RiskStateSnapshot:
         """Capture a deterministic integrity-protected state snapshot."""
@@ -629,6 +736,7 @@ class ContinuousRiskGate:
         reason: str,
         *,
         triggered: tuple[str, ...] = (),
+        kill_switch_decision: KillSwitchDecision | None = None,
     ) -> RiskDecision:
         self._append_event(
             "order_rejected",
@@ -640,6 +748,7 @@ class ContinuousRiskGate:
             reason_code=code,
             reason=reason,
             triggered_checks=triggered,
+            kill_switch_decision=kill_switch_decision,
         )
 
     def _append_event(
@@ -673,6 +782,25 @@ def _maximum_position_weight(account: AccountView) -> float | None:
         ),
         default=0.0,
     )
+
+
+def _maximum_industry_weight(context: RiskGateContext) -> tuple[float, str | None]:
+    pre_ctx = context.pre_trade_context
+    if pre_ctx is None or not pre_ctx.instrument_industries:
+        return 0.0, None
+    nav = context.account_view.nav
+    if not math.isfinite(nav) or nav <= 0.0:
+        return 0.0, None
+    totals: dict[str, float] = {}
+    for iid, pos in context.account_view.positions.items():
+        ind = pre_ctx.instrument_industries.get(iid)
+        if not ind or not math.isfinite(pos.market_value) or pos.market_value < 0.0:
+            continue
+        totals[ind] = totals.get(ind, 0.0) + pos.market_value / nav
+    if not totals:
+        return 0.0, None
+    top_ind, top_w = max(totals.items(), key=lambda pair: (pair[1], pair[0]))
+    return top_w, top_ind
 
 
 def _snapshot_hash(snapshot: RiskStateSnapshot) -> str:
