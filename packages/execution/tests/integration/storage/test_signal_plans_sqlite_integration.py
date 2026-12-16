@@ -1,0 +1,299 @@
+"""Real SQLite integration tests for trading.sqlite v2 migration & Tier-1 backup."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import NamedTuple
+
+import pytest
+from ditto_execution.contracts import (
+    ConfirmedPendingLegRecord,
+    OrderDraftBatchRecord,
+    SignalExecutionPlanRecord,
+    SignalPlanFillLegRecord,
+)
+from ditto_execution.di.storage import (
+    TRADING_SQLITE_MIGRATIONS,
+    initialize_execution_storage,
+)
+from ditto_execution.storage.sqlite.signal_plans import (
+    SqliteSignalExecutionPlanStore,
+)
+from ditto_platform.foundation import (
+    SQLiteClient,
+    SQLitePool,
+    read_sqlite_user_version,
+    run_sqlite_migrations,
+)
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupService,
+)
+
+_T0 = datetime(2026, 12, 15, 9, 30, tzinfo=UTC)
+
+
+class _FakeUsage(NamedTuple):
+    total: int
+    used: int
+    free: int
+
+
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {
+        str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+    }
+
+
+@pytest.mark.integration
+def test_trading_sqlite_v1_to_v2_upgrade_preserves_existing_rows(
+    tmp_path: Path,
+) -> None:
+    """Upgrading a real v1 trading.sqlite adds the 3 N3A tables & preserves v1 data."""
+    db_path = tmp_path / "trading.sqlite"
+    v1_only = tuple(m for m in TRADING_SQLITE_MIGRATIONS if m.version == 1)
+    assert len(v1_only) == 1
+
+    # 1. Seed a real v1 trading.sqlite and insert v1 account & audit rows.
+    with sqlite3.connect(db_path) as conn:
+        run_sqlite_migrations(conn, v1_only)
+        assert read_sqlite_user_version(conn) == 1
+        conn.execute(
+            """
+            INSERT INTO account_journal_accounts
+                (account_id, account_kind, account_name, opened_at, currency)
+            VALUES (
+                'manual-1', 'manual', 'Real Account',
+                '2026-01-01T00:00:00+00:00', 'CNY'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO execution_audit
+                (run_id, trade_date, record_type, instrument_id,
+                 instrument_scope, payload)
+            VALUES ('run-v1', '2026-12-14', 'risk_scan', 603501, 'instrument', '{}')
+            """
+        )
+        conn.commit()
+
+    # 2. Upgrade to latest version via initialize_execution_storage.
+    pool = SQLitePool(str(db_path))
+    try:
+        initialize_execution_storage(pool)
+        assert pool.user_version() == 3
+
+        # Re-running migration is idempotent.
+        initialize_execution_storage(pool)
+        assert pool.user_version() == 3
+
+        conn = pool.get_connection()
+        tables = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        assert {
+            "signal_execution_plans",
+            "signal_plan_fill_legs",
+            "order_draft_batches",
+        }.issubset(tables)
+
+        assert {
+            "plan_id",
+            "account_id",
+            "signal_date",
+            "basis_close_date",
+            "earliest_executable_date",
+            "instrument_id",
+            "side",
+            "planned_shares",
+            "plan_price",
+            "stop_price",
+            "target_price",
+            "risk_1r",
+            "plan_version",
+            "status",
+            "confirmed_pending_json",
+            "created_at",
+            "updated_at",
+        }.issubset(_table_columns(conn, "signal_execution_plans"))
+        assert {
+            "leg_id",
+            "plan_id",
+            "leg_seq",
+            "manual_entry_id",
+            "shares",
+            "price",
+            "executed_at",
+            "status",
+            "reversal_entry_id",
+            "created_at",
+        }.issubset(_table_columns(conn, "signal_plan_fill_legs"))
+        assert {
+            "batch_id",
+            "account_id",
+            "signal_date",
+            "items_json",
+            "cash_summary_json",
+            "created_at",
+            "updated_at",
+        }.issubset(_table_columns(conn, "order_draft_batches"))
+
+        # Existing v1 data untouched.
+        acc = conn.execute(
+            "SELECT account_name FROM account_journal_accounts "
+            "WHERE account_id = 'manual-1'"
+        ).fetchone()
+        assert acc is not None
+        assert tuple(acc) == ("Real Account",)
+        audit = conn.execute(
+            "SELECT run_id FROM execution_audit WHERE run_id = 'run-v1'"
+        ).fetchone()
+        assert audit is not None
+        assert tuple(audit) == ("run-v1",)
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Persist plans, legs, and draft batches; verify Tier-1 core backup & restore."""
+    monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
+    state_root = tmp_path / "workstation"
+    trading_db = state_root / "trading" / "trading.sqlite"
+    trading_db.parent.mkdir(parents=True, exist_ok=True)
+
+    pool = SQLitePool(str(trading_db))
+    try:
+        initialize_execution_storage(pool)
+        store = SqliteSignalExecutionPlanStore(SQLiteClient(pool))
+
+        plan = SignalExecutionPlanRecord(
+            plan_id="plan-will-700",
+            account_id="manual-1",
+            signal_date="2026-12-14",
+            basis_close_date="2026-12-14",
+            earliest_executable_date="2026-12-15",
+            instrument_id=603501,
+            side="sell",
+            planned_shares=700,
+            plan_price=Decimal("106.90"),
+            stop_price=Decimal("98.50"),
+            target_price=Decimal("125.00"),
+            risk_1r=Decimal("5880.00"),
+            plan_version=2,
+            status="partially_booked",
+            confirmed_pending=ConfirmedPendingLegRecord(
+                shares=100,
+                price=Decimal("107.30"),
+                executed_at="10:35:00",
+                confirmed_at=_T0 + timedelta(minutes=15),
+            ),
+            legs=(
+                SignalPlanFillLegRecord(
+                    leg_id="plan-will-700:leg:1",
+                    plan_id="plan-will-700",
+                    leg_seq=1,
+                    manual_entry_id="evt-1",
+                    shares=400,
+                    price=Decimal("106.90"),
+                    executed_at="10:15:00",
+                    status="active",
+                    reversal_entry_id=None,
+                    created_at=_T0 + timedelta(minutes=5),
+                ),
+                SignalPlanFillLegRecord(
+                    leg_id="plan-will-700:leg:2",
+                    plan_id="plan-will-700",
+                    leg_seq=2,
+                    manual_entry_id="evt-2",
+                    shares=200,
+                    price=Decimal("107.20"),
+                    executed_at="10:25:00",
+                    status="reversed",
+                    reversal_entry_id="evt-rev-2",
+                    created_at=_T0 + timedelta(minutes=10),
+                ),
+            ),
+            created_at=_T0,
+            updated_at=_T0 + timedelta(minutes=15),
+        )
+        store.save_plan(plan)
+
+        loaded = store.get_plan("plan-will-700")
+        assert loaded == plan
+
+        listed = store.list_plans(
+            account_id="manual-1",
+            signal_date="2026-12-14",
+            instrument_id=603501,
+            status="partially_booked",
+        )
+        assert listed == (plan,)
+
+        batch = OrderDraftBatchRecord(
+            batch_id="batch-20261215-01",
+            account_id="manual-1",
+            signal_date="2026-12-14",
+            items=(
+                {
+                    "plan_id": "plan-will-700",
+                    "instrument_id": 603501,
+                    "side": "sell",
+                    "shares": 300,
+                    "price": "106.90",
+                    "executed_at": "10:15:00",
+                },
+            ),
+            cash_summary={
+                "starting_cash": 253038.0,
+                "full_batch_cash": 72520.0,
+                "var_status": "uncomputed",
+            },
+            created_at=_T0,
+            updated_at=_T0 + timedelta(minutes=2),
+        )
+        store.save_draft_batch(batch)
+        assert store.get_draft_batch("batch-20261215-01") == batch
+        assert store.list_draft_batches(
+            account_id="manual-1", signal_date="2026-12-14"
+        ) == (batch,)
+
+        # Perform Tier-1 core backup (trading.sqlite only!).
+        backup_svc = WorkstationBackupService(
+            state_root,
+            disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+        )
+        receipt = backup_svc.backup(profile="core")
+        assert receipt.status == "completed"
+        assert receipt.included_dbs == ("trading",)
+        assert receipt.archive_path is not None
+    finally:
+        pool.close_all()
+
+    # Restore archive into a clean sandbox workstation and verify all 3 new tables!
+    sandbox_root = tmp_path / "restored_sandbox"
+    sandbox_root.mkdir(parents=True, exist_ok=True)
+    restore_svc = WorkstationBackupService(
+        sandbox_root,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
+    restore_receipt = restore_svc.restore(receipt.archive_path)
+    assert restore_receipt.restored_dbs == ("trading",)
+
+    restored_pool = SQLitePool(str(sandbox_root / "trading" / "trading.sqlite"))
+    try:
+        assert restored_pool.user_version() == 3
+        restored_store = SqliteSignalExecutionPlanStore(SQLiteClient(restored_pool))
+        assert restored_store.get_plan("plan-will-700") == plan
+        assert restored_store.get_draft_batch("batch-20261215-01") == batch
+    finally:
+        restored_pool.close_all()

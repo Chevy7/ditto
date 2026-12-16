@@ -1,0 +1,470 @@
+"""Strict HTTP DTOs for signal execution plans, draft batches & batch simulation."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+__all__ = [
+    "BatchHoldingBody",
+    "BatchSignalItemBody",
+    "BatchSimulateBody",
+    "BatchSimulateResponse",
+    "BookSignalPlanLegBody",
+    "BookSignalPlanLegResponse",
+    "ConfirmSignalPlanLegBody",
+    "ConfirmedPendingLegResponse",
+    "IndustryExposureDeltaResponse",
+    "LeaveOneOutCashOptionResponse",
+    "MutuallyExclusiveScenarioLegResponse",
+    "OrderDraftBatchListResponse",
+    "OrderDraftBatchResponse",
+    "RestoredLegDraftResponse",
+    "SameOriginComparisonResponse",
+    "SaveOrderDraftBatchBody",
+    "SignalPlanDetailResponse",
+    "SignalPlanFillLegResponse",
+    "SignalPlanListResponse",
+    "SignalPlanProgressResponse",
+    "SinglePositionRiskCheckResponse",
+    "UndoLastSignalPlanLegBody",
+    "UndoLastSignalPlanLegResponse",
+    "UpsertSignalPlanBody",
+    "VetoPreviewBody",
+    "VetoPreviewResponse",
+    "WithdrawSignalPlanConfirmResponse",
+]
+
+_REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
+_RESPONSE_CONFIG = ConfigDict(strict=True, frozen=True, from_attributes=True)
+
+type SignalPlanSideLiteral = Literal["buy", "sell"]
+type SignalPlanStatusLiteral = Literal[
+    "pending",
+    "partially_booked",
+    "fully_booked",
+    "vetoed",
+    "blocked",
+]
+type FillLegStatusLiteral = Literal["active", "reversed"]
+type VetoPreviewModeLiteral = Literal["single_view", "in_batch", "not_in_batch"]
+type CashBasisLiteral = Literal["pre_booking", "includes_booked"]
+
+
+class ConfirmedPendingLegResponse(BaseModel):
+    """Confirmed-but-unbooked fill leg snapshot (zero ledger writes until booked)."""
+
+    model_config = _RESPONSE_CONFIG
+
+    shares: int
+    price: Decimal
+    executed_at: str
+    confirmed_at: datetime = Field(strict=False)
+
+
+class SignalPlanFillLegResponse(BaseModel):
+    """One immutable fill leg booked into the Manual ledger (active or reversed)."""
+
+    model_config = _RESPONSE_CONFIG
+
+    leg_id: str
+    plan_id: str
+    leg_seq: int
+    manual_entry_id: str
+    shares: int
+    price: Decimal
+    executed_at: str
+    status: FillLegStatusLiteral
+    reversal_entry_id: str | None
+    created_at: datetime = Field(strict=False)
+
+
+class SignalPlanProgressResponse(BaseModel):
+    """Canonical share conservation decomposition & label shared across all 7 views."""
+
+    model_config = _RESPONSE_CONFIG
+
+    planned_shares: int
+    booked_shares: int
+    confirmed_pending_shares: int
+    remaining_shares: int
+    active_leg_count: int
+    total_leg_count: int
+    progress_label: str
+    status: SignalPlanStatusLiteral
+
+
+class SignalPlanDetailResponse(BaseModel):
+    """Signal execution plan with fill legs, confirmed pending leg, and progress."""
+
+    model_config = _RESPONSE_CONFIG
+
+    plan_id: str
+    account_id: str
+    signal_date: str
+    basis_close_date: str
+    earliest_executable_date: str
+    instrument_id: int
+    side: SignalPlanSideLiteral
+    planned_shares: int
+    plan_price: Decimal
+    stop_price: Decimal | None
+    target_price: Decimal | None
+    risk_1r: Decimal | None
+    plan_version: int
+    status: SignalPlanStatusLiteral
+    confirmed_pending: ConfirmedPendingLegResponse | None
+    legs: tuple[SignalPlanFillLegResponse, ...]
+    progress: SignalPlanProgressResponse
+    created_at: datetime = Field(strict=False)
+    updated_at: datetime = Field(strict=False)
+
+
+class SignalPlanListResponse(BaseModel):
+    """List of signal execution plans."""
+
+    model_config = _RESPONSE_CONFIG
+
+    plans: tuple[SignalPlanDetailResponse, ...]
+
+
+class UpsertSignalPlanBody(BaseModel):
+    """Create a new signal execution plan or resize an existing unconfirmed plan."""
+
+    model_config = _REQUEST_CONFIG
+
+    plan_id: str | None = Field(default=None, min_length=1, max_length=128)
+    account_id: str = Field(min_length=1, max_length=128)
+    signal_date: date = Field(strict=False)
+    basis_close_date: date = Field(strict=False)
+    earliest_executable_date: date = Field(strict=False)
+    instrument_id: int = Field(gt=0)
+    side: SignalPlanSideLiteral
+    planned_shares: int = Field(gt=0)
+    plan_price: Decimal = Field(gt=0, strict=False)
+    stop_price: Decimal | None = Field(default=None, gt=0, strict=False)
+    target_price: Decimal | None = Field(default=None, gt=0, strict=False)
+    risk_1r: Decimal | None = Field(default=None, gt=0, strict=False)
+    status: Literal["pending", "blocked"] = "pending"
+
+
+class ConfirmSignalPlanLegBody(BaseModel):
+    """Confirm one executed leg into ``confirmed_pending`` without touching ledger."""
+
+    model_config = _REQUEST_CONFIG
+
+    shares: int = Field(gt=0)
+    price: Decimal = Field(gt=0, strict=False)
+    executed_at: str = Field(pattern=r"^\d{2}:\d{2}:\d{2}$")
+
+
+class WithdrawSignalPlanConfirmResponse(BaseModel):
+    """Outcome of clearing ``confirmed_pending`` (zero Manual ledger writes)."""
+
+    model_config = _RESPONSE_CONFIG
+
+    plan: SignalPlanDetailResponse
+    cleared_shares: int
+    cleared_price: Decimal
+    cleared_executed_at: str
+
+
+class BookSignalPlanLegBody(BaseModel):
+    """Book the currently confirmed pending leg into the immutable Manual ledger."""
+
+    model_config = _REQUEST_CONFIG
+
+    actor: str = Field(default="trader", min_length=1, max_length=128)
+    trade_date: date | None = Field(default=None, strict=False)
+    settlement_date: date | None = Field(default=None, strict=False)
+    fees: Decimal = Field(default=Decimal("0"), ge=0, strict=False)
+    tax: Decimal = Field(default=Decimal("0"), ge=0, strict=False)
+    note: str = Field(default="", max_length=2000)
+    tags: list[str] = Field(default_factory=list, max_length=16)
+    signal_id: str | None = Field(default=None, min_length=1, max_length=256)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+class BookSignalPlanLegResponse(BaseModel):
+    """Outcome of booking ``confirmed_pending`` into the Manual ledger."""
+
+    model_config = _RESPONSE_CONFIG
+
+    plan: SignalPlanDetailResponse
+    booked_leg: SignalPlanFillLegResponse
+
+
+class UndoLastSignalPlanLegBody(BaseModel):
+    """Reverse the last active booked leg via immutable Manual ``REVERSAL`` event."""
+
+    model_config = _REQUEST_CONFIG
+
+    actor: str = Field(default="trader", min_length=1, max_length=128)
+    trade_date: date | None = Field(default=None, strict=False)
+    settlement_date: date | None = Field(default=None, strict=False)
+    note: str = Field(default="", max_length=2000)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+class RestoredLegDraftResponse(BaseModel):
+    """Editable fill draft restored after reversing the last active booked leg."""
+
+    model_config = _RESPONSE_CONFIG
+
+    shares: int
+    price: Decimal
+    executed_at: str
+    reversed_leg_id: str
+    reversal_entry_id: str
+
+
+class UndoLastSignalPlanLegResponse(BaseModel):
+    """Outcome of reversing the last active booked leg & restoring its draft."""
+
+    model_config = _RESPONSE_CONFIG
+
+    plan: SignalPlanDetailResponse
+    reversed_leg: SignalPlanFillLegResponse
+    restored_draft: RestoredLegDraftResponse
+
+
+class SaveOrderDraftBatchBody(BaseModel):
+    """Persist one non-ledger batch draft receipt in ``trading.sqlite``."""
+
+    model_config = _REQUEST_CONFIG
+
+    batch_id: str | None = Field(default=None, min_length=1, max_length=128)
+    account_id: str = Field(min_length=1, max_length=128)
+    signal_date: date = Field(strict=False)
+    items: list[dict[str, object]] = Field(default_factory=list, max_length=500)
+    cash_summary: dict[str, object] = Field(default_factory=dict)
+
+
+class OrderDraftBatchResponse(BaseModel):
+    """One persisted non-ledger order draft batch receipt."""
+
+    model_config = _RESPONSE_CONFIG
+
+    batch_id: str
+    account_id: str
+    signal_date: str
+    items: tuple[dict[str, object], ...]
+    cash_summary: dict[str, object]
+    created_at: datetime = Field(strict=False)
+    updated_at: datetime = Field(strict=False)
+
+
+class OrderDraftBatchListResponse(BaseModel):
+    """List of saved non-ledger order draft batches."""
+
+    model_config = _RESPONSE_CONFIG
+
+    batches: tuple[OrderDraftBatchResponse, ...]
+
+
+class BatchHoldingBody(BaseModel):
+    """Existing portfolio holding market value and SW L1 industry."""
+
+    model_config = _REQUEST_CONFIG
+
+    instrument_id: int = Field(gt=0)
+    market_value: float = Field(ge=0.0, strict=False)
+    industry: str = Field(default="Unclassified", max_length=128)
+
+
+class BatchSignalItemBody(BaseModel):
+    """One persisted plan reference or custom draft signal item for simulation."""
+
+    model_config = _REQUEST_CONFIG
+
+    plan_id: str | None = Field(default=None, min_length=1, max_length=128)
+    instrument_id: int | None = Field(default=None, gt=0)
+    ts_code: str = Field(default="", max_length=32)
+    name: str = Field(default="", max_length=128)
+    side: SignalPlanSideLiteral | None = None
+    planned_shares: int | None = Field(default=None, gt=0)
+    booked_shares: int | None = Field(default=None, ge=0)
+    confirmed_pending_shares: int | None = Field(default=None, ge=0)
+    confirmed_pending_price: float | None = Field(default=None, gt=0.0, strict=False)
+    remaining_unconfirmed_shares: int | None = Field(default=None, ge=0)
+    plan_price: float | None = Field(default=None, gt=0.0, strict=False)
+    stop_price: float | None = Field(default=None, gt=0.0, strict=False)
+    industry: str | None = Field(default=None, max_length=128)
+    draft_leg_shares: int | None = Field(default=None, ge=0)
+    draft_leg_price: float | None = Field(default=None, gt=0.0, strict=False)
+
+
+class BatchSimulateBody(BaseModel):
+    """Deterministic batch cash, leave-one-out, 4dp 1R, and SW L1 simulation request."""
+
+    model_config = _REQUEST_CONFIG
+
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
+    as_of_date: date | None = Field(default=None, strict=False)
+    starting_cash: float | None = Field(default=None, strict=False)
+    total_equity: float | None = Field(default=None, gt=0.0, strict=False)
+    holdings: list[BatchHoldingBody] | None = Field(default=None, max_length=500)
+    items: list[BatchSignalItemBody] = Field(default_factory=list, max_length=500)
+    focus_plan_id: str | None = Field(default=None, min_length=1, max_length=128)
+    focus_instrument_id: int | None = Field(default=None, gt=0)
+    single_risk_1r_budget_pct: float = Field(default=0.01, gt=0.0, le=1.0, strict=False)
+    max_industry_weight: float = Field(default=0.30, gt=0.0, le=1.0, strict=False)
+    starting_cash_includes_booked: bool | None = None
+
+
+class LeaveOneOutCashOptionResponse(BaseModel):
+    """Leave-one-out cash comparison removing ONLY remaining_unconfirmed_shares."""
+
+    model_config = _RESPONSE_CONFIG
+
+    plan_id: str | None
+    instrument_id: int
+    ts_code: str
+    name: str
+    side: SignalPlanSideLiteral
+    fixed_confirmed_shares: int
+    removable_shares: int
+    can_remove: bool
+    cash_delta_if_removed: float
+    cash_after_removing: float
+    is_shortfall: bool
+    shortfall_amount: float
+
+
+class SinglePositionRiskCheckResponse(BaseModel):
+    """4-decimal-place 1R risk check + SW L1 industry concentration check."""
+
+    model_config = _RESPONSE_CONFIG
+
+    plan_id: str | None
+    instrument_id: int
+    ts_code: str
+    side: SignalPlanSideLiteral
+    shares: int
+    price: float
+    stop_price: float | None
+    risk_1r_cny: float | None
+    risk_1r_pct: float | None
+    risk_1r_percent: float | None
+    risk_1r_budget_cny: float
+    risk_1r_excess_cny: float
+    exceeds_1r_budget: bool
+    industry: str
+    industry_weight_after: float
+    industry_limit_weight: float
+    industry_excess_weight: float
+    exceeds_industry_limit: bool
+
+
+class IndustryExposureDeltaResponse(BaseModel):
+    """SW L1 industry weight before batch, confirmed baseline, and post-batch."""
+
+    model_config = _RESPONSE_CONFIG
+
+    industry: str
+    pre_batch_value: float
+    baseline_confirmed_value: float
+    post_batch_value: float
+    pre_batch_weight: float
+    baseline_confirmed_weight: float
+    post_batch_weight: float
+    limit_weight: float
+    excess_weight: float
+    exceeds_limit: bool
+
+
+class MutuallyExclusiveScenarioLegResponse(BaseModel):
+    """One mutually exclusive scenario from the same starting cash."""
+
+    model_config = _RESPONSE_CONFIG
+
+    label: str
+    shares: int
+    price: float
+    cash_delta: float
+    ending_cash: float
+    industry_weight_after: float
+
+
+class SameOriginComparisonResponse(BaseModel):
+    """Same-starting-point mutually exclusive comparison: this leg vs whole plan."""
+
+    model_config = _RESPONSE_CONFIG
+
+    plan_id: str | None
+    instrument_id: int
+    starting_cash: float
+    cash_basis: CashBasisLiteral
+    mutually_exclusive: Literal[True]
+    this_leg_scenario: MutuallyExclusiveScenarioLegResponse
+    whole_plan_scenario: MutuallyExclusiveScenarioLegResponse
+
+
+class BatchSimulateResponse(BaseModel):
+    """Deterministic batch simulation response with honest uncomputed VaR/stress."""
+
+    model_config = _RESPONSE_CONFIG
+
+    starting_cash: float
+    cash_basis: CashBasisLiteral
+    baseline_confirmed_cash: float
+    full_batch_cash: float
+    full_batch_is_shortfall: bool
+    full_batch_shortfall_amount: float
+    leave_one_out_cash_options: tuple[LeaveOneOutCashOptionResponse, ...]
+    single_position_risks: tuple[SinglePositionRiskCheckResponse, ...]
+    industry_exposures: tuple[IndustryExposureDeltaResponse, ...]
+    conflict_count: int
+    same_origin_comparison: SameOriginComparisonResponse | None
+    var_status: Literal["uncomputed"]
+    stress_status: Literal["uncomputed"]
+    var_value: None
+    stress_value: None
+
+
+class VetoPreviewBody(BaseModel):
+    """Request to preview veto cash, industry, and conflict impact across 3 modes."""
+
+    model_config = _REQUEST_CONFIG
+
+    mode: VetoPreviewModeLiteral
+    target: BatchSignalItemBody
+    batch_items: list[BatchSignalItemBody] = Field(default_factory=list, max_length=500)
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
+    as_of_date: date | None = Field(default=None, strict=False)
+    starting_cash: float | None = Field(default=None, strict=False)
+    total_equity: float | None = Field(default=None, gt=0.0, strict=False)
+    holdings: list[BatchHoldingBody] | None = Field(default=None, max_length=500)
+    single_risk_1r_budget_pct: float = Field(default=0.01, gt=0.0, le=1.0, strict=False)
+    max_industry_weight: float = Field(default=0.30, gt=0.0, le=1.0, strict=False)
+
+
+class VetoPreviewResponse(BaseModel):
+    """Veto preview distinguishing single_view, in_batch, and not_in_batch impact."""
+
+    model_config = _RESPONSE_CONFIG
+
+    mode: VetoPreviewModeLiteral
+    plan_id: str | None
+    instrument_id: int
+    can_veto: bool
+    block_reason: str | None
+    batch_cash_before: float | None
+    batch_cash_after: float | None
+    batch_cash_delta: float
+    standalone_cash_before: float
+    standalone_cash_after: float
+    standalone_cash_delta: float
+    industry: str
+    industry_weight_before: float
+    industry_weight_after: float
+    industry_weight_delta: float
+    standalone_industry_weight_delta: float
+    conflict_count_before: int
+    conflict_count_after: int
+    conflict_count_delta: int
+    var_status: Literal["uncomputed"]
+    stress_status: Literal["uncomputed"]

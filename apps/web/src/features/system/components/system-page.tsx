@@ -9,11 +9,16 @@ import type {
 	BackupSqliteReceipt,
 	DoctorActionReceipt,
 	FallbackSourceReceipt,
+	IntradayCachePruneReceipt,
+	IntradaySystemHealth,
 	RefetchActionReceipt,
+	SystemDataHealth,
 	TriggerWaveActionReceipt,
 	TriggerWaveActionRequest,
+	WaveHealthSummary,
 } from "../api/system-v2";
 import {
+	usePruneIntradayCacheMutation,
 	useSystemBackupSqliteMutation,
 	useSystemDataHealth,
 	useSystemDoctorMutation,
@@ -29,6 +34,7 @@ type ActionReceipt =
 	| { readonly kind: "doctor"; readonly data: DoctorActionReceipt }
 	| { readonly kind: "backup"; readonly data: BackupSqliteReceipt }
 	| { readonly kind: "fallback"; readonly data: FallbackSourceReceipt }
+	| { readonly kind: "prune"; readonly data: IntradayCachePruneReceipt }
 	| { readonly kind: "error"; readonly message: string };
 
 function formatMiB(bytes: number): string {
@@ -85,8 +91,270 @@ function statusBadgeVariant(status: string): "healthy" | "warning" | "critical" 
 	return "idle";
 }
 
+const CLOCK_AXIS_START_MIN = 8 * 60;
+const CLOCK_AXIS_END_MIN = 23 * 60;
+const CLOCK_AXIS_SPAN_MIN = CLOCK_AXIS_END_MIN - CLOCK_AXIS_START_MIN;
+
+const WAVE_DEFAULT_MINUTES: Readonly<Record<string, number>> = {
+	wave4: 8 * 60 + 40,
+	wave1: 17 * 60 + 45,
+	wave2: 20 * 60 + 20,
+	wave3: 22 * 60 + 15,
+};
+
+function parseScheduleMinutes(schedule: string, waveKey: string): number {
+	const match = /(\d{1,2}):(\d{2})/.exec(schedule);
+	if (match) {
+		const mins = Number(match[1]) * 60 + Number(match[2]);
+		if (mins >= CLOCK_AXIS_START_MIN && mins <= CLOCK_AXIS_END_MIN) return mins;
+	}
+	return WAVE_DEFAULT_MINUTES[waveKey] ?? 12 * 60;
+}
+
+function buildBusinessStatusHero(health: SystemDataHealth): {
+	readonly headline: string;
+	readonly detail: string;
+	readonly tone: "healthy" | "warning" | "critical";
+} {
+	if (health.service_alive === false) {
+		return {
+			headline: "后端服务离线，当前仅可浏览本地缓存界面",
+			detail: "请检查本地 FastAPI 进程与 SQLite 锁状态后刷新。",
+			tone: "critical",
+		};
+	}
+	if (health.lake_initialized === false) {
+		return {
+			headline: "数据湖尚未初始化，完成一键初始化后即可看盘与回测",
+			detail: "偏好配置与手工账户管理已可用；点击下方「立即初始化」拉取首批日线数据。",
+			tone: "warning",
+		};
+	}
+	const readyLabels = (health.use_readiness ?? []).filter((u) => u.status === "ready").map((u) => u.label);
+	const blockedLabels = (health.use_readiness ?? []).filter((u) => u.status !== "ready").map((u) => u.label);
+	const intradayOpen = health.intraday?.primary_source.circuit_open === true;
+	const planDate = health.latest_available_date ?? health.current_clock.as_of_date;
+
+	if (health.overall_status === "healthy" && !intradayOpen) {
+		return {
+			headline: "看盘、选股、核对信号与深度复盘全链路就绪",
+			detail: `计划基准交易日 ${planDate} · 盘中源 ${health.intraday?.primary_source.provider ?? "待命"} 正常 · 收盘后 4 波次自动同步。`,
+			tone: "healthy",
+		};
+	}
+	const readyPart = readyLabels.length > 0 ? `可正常使用：${readyLabels.join(" / ")}` : "基础历史查询可用";
+	const blockedPart = blockedLabels.length > 0 ? ` · 待补齐：${blockedLabels.join(" / ")}` : "";
+	const intradayPart = intradayOpen ? " · 日内主源熔断，自动降级至备源或日线（不影响收盘计划）" : "";
+	return {
+		headline: `${readyPart}${blockedPart}`,
+		detail: `计划基准交易日 ${planDate}${intradayPart}。`,
+		tone: health.overall_status === "critical" ? "critical" : "warning",
+	};
+}
+
+function ProportionalWaveClockAxis({ waves }: { readonly waves: readonly WaveHealthSummary[] }) {
+	const toX = (mins: number) =>
+		Math.max(12, Math.min(888, ((mins - CLOCK_AXIS_START_MIN) / CLOCK_AXIS_SPAN_MIN) * 900));
+	const morningStart = toX(9 * 60 + 30);
+	const morningEnd = toX(11 * 60 + 30);
+	const afternoonStart = toX(13 * 60);
+	const afternoonEnd = toX(15 * 60);
+	const axisTicks = [
+		{ label: "08:00", mins: 8 * 60 },
+		{ label: "09:30", mins: 9 * 60 + 30 },
+		{ label: "11:30", mins: 11 * 60 + 30 },
+		{ label: "13:00", mins: 13 * 60 },
+		{ label: "15:00", mins: 15 * 60 },
+		{ label: "17:45", mins: 17 * 60 + 45 },
+		{ label: "20:20", mins: 20 * 60 + 20 },
+		{ label: "22:15", mins: 22 * 60 + 15 },
+		{ label: "23:00", mins: 23 * 60 },
+	];
+
+	return (
+		<div
+			data-testid="system-proportional-clock-axis"
+			className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-3 py-2.5"
+		>
+			<div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+				<span className="font-medium text-(--text-primary)">08:00–23:00 等比例每日时钟轴（Asia/Shanghai）</span>
+				<span className="font-data text-(--text-tertiary)">
+					盘前 Wave 4 → 连续交易 09:30–15:00 → 盘后 Wave 1 / 2 / 3
+				</span>
+			</div>
+			<svg
+				viewBox="0 0 900 66"
+				role="img"
+				aria-label="08:00 至 23:00 每日四波次与交易时段比例时钟轴"
+				className="h-16 w-full"
+			>
+				{/* Base rail */}
+				<rect x={0} y={28} width={900} height={4} rx={2} fill="var(--border-subtle)" />
+				{/* Trading session bands */}
+				<rect
+					x={morningStart}
+					y={22}
+					width={morningEnd - morningStart}
+					height={16}
+					rx={3}
+					fill="var(--brand-accent-subtle)"
+				/>
+				<rect
+					x={afternoonStart}
+					y={22}
+					width={afternoonEnd - afternoonStart}
+					height={16}
+					rx={3}
+					fill="var(--brand-accent-subtle)"
+				/>
+				{/* Wave nodes */}
+				{waves.map((wave) => {
+					const mins = parseScheduleMinutes(wave.schedule_time_shanghai, wave.wave);
+					const cx = toX(mins);
+					const variant = statusBadgeVariant(wave.latest_status);
+					const fill =
+						variant === "healthy"
+							? "var(--status-ok-fg)"
+							: variant === "critical"
+								? "var(--status-danger-fg)"
+								: variant === "warning"
+									? "var(--status-warn-fg)"
+									: "var(--text-tertiary)";
+					return (
+						<g key={wave.wave}>
+							<line x1={cx} y1={14} x2={cx} y2={38} stroke={fill} strokeWidth={1.5} />
+							<circle cx={cx} cy={30} r={5} fill={fill} />
+							<text x={cx} y={12} textAnchor="middle" fill="var(--text-primary)" fontSize={12} fontWeight={600}>
+								{wave.wave.toUpperCase()}
+							</text>
+						</g>
+					);
+				})}
+				{/* Time ticks */}
+				{axisTicks.map((tick) => {
+					const x = toX(tick.mins);
+					return (
+						<g key={tick.label}>
+							<line x1={x} y1={34} x2={x} y2={42} stroke="var(--border-strong)" strokeWidth={1} />
+							<text x={x} y={58} textAnchor="middle" fill="var(--text-tertiary)" fontSize={12}>
+								{tick.label}
+							</text>
+						</g>
+					);
+				})}
+			</svg>
+		</div>
+	);
+}
+
+function IntradayHealthPanel({
+	intraday,
+	pruning,
+	onPrune,
+}: {
+	readonly intraday: IntradaySystemHealth;
+	readonly pruning: boolean;
+	readonly onPrune: () => void;
+}) {
+	const sources = [
+		{ roleLabel: "主源 (Primary)", source: intraday.primary_source },
+		{ roleLabel: "备源 (Fallback)", source: intraday.fallback_source },
+	];
+	const usagePct = Math.max(0, Math.min(100, intraday.cache.usage_ratio * 100));
+	const usageBarWidth = Math.round((usagePct / 100) * 200);
+	const hitRateLabel =
+		intraday.cache.hit_rate != null && Number.isFinite(intraday.cache.hit_rate)
+			? `${(intraday.cache.hit_rate * 100).toFixed(1)}%`
+			: "—";
+
+	return (
+		<Panel data-testid="system-intraday-health-panel" className="shrink-0">
+			<PanelHeader
+				title="日内高速通道与 Tier-2 缓存配额"
+				subtitle={`口径 ${intraday.freshness_semantics} · 主备延时、熔断器与 Parquet 配额治理`}
+				actions={
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						data-testid="system-prune-intraday-cache"
+						disabled={pruning}
+						onClick={onPrune}
+					>
+						{pruning ? "清理中…" : "清理日内缓存"}
+					</Button>
+				}
+			/>
+			<PanelBody scrollable={false} className="grid grid-cols-1 gap-(--density-gutter) p-3 md:grid-cols-3">
+				{sources.map(({ roleLabel, source }) => (
+					<article
+						key={source.provider}
+						className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) p-3 text-xs"
+					>
+						<div className="flex items-center justify-between gap-2">
+							<span className="font-data font-semibold text-(--text-primary)">
+								{source.provider} · {roleLabel}
+							</span>
+							<StatusBadge
+								label={source.circuit_open ? "熔断打开" : source.status}
+								variant={source.circuit_open ? "critical" : statusBadgeVariant(source.status)}
+								size="sm"
+							/>
+						</div>
+						<div className="mt-2 space-y-1 font-data tabular-nums text-(--text-secondary)">
+							<p>
+								延时 {source.last_latency_ms != null ? `${Math.round(source.last_latency_ms)} ms` : "—"} · 连接池{" "}
+								{source.connected_clients}
+							</p>
+							<p>
+								连续失败 {source.consecutive_failures} 次
+								{source.cooldown_remaining_seconds > 0
+									? ` · 冷却剩余 ${Math.ceil(source.cooldown_remaining_seconds)}s`
+									: " · 电路闭合"}
+							</p>
+							{source.last_error && <p className="truncate text-(--status-warn-fg)">最近错误：{source.last_error}</p>}
+						</div>
+					</article>
+				))}
+
+				<article className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) p-3 text-xs">
+					<div className="flex items-center justify-between gap-2">
+						<span className="font-semibold text-(--text-primary)">Tier-2 日内缓存占用</span>
+						<span className="font-data tabular-nums text-(--text-secondary)">{usagePct.toFixed(1)}%</span>
+					</div>
+					<svg
+						viewBox="0 0 200 8"
+						role="img"
+						aria-label={`日内缓存配额占用 ${usagePct.toFixed(1)}%`}
+						className="mt-2 h-2 w-full"
+					>
+						<rect x={0} y={0} width={200} height={8} rx={4} fill="var(--surface-canvas)" />
+						<rect
+							x={0}
+							y={0}
+							width={usageBarWidth}
+							height={8}
+							rx={4}
+							fill={usagePct >= 85 ? "var(--status-warn-fg)" : "var(--brand-accent)"}
+						/>
+					</svg>
+					<div className="mt-2 space-y-1 font-data tabular-nums text-(--text-secondary)">
+						<p>
+							占用 {formatMiB(intraday.cache.total_bytes)} / {formatMiB(intraday.cache.max_total_bytes)}
+						</p>
+						<p>
+							分钟文件 {intraday.cache.bars_file_count} · 逐笔文件 {intraday.cache.ticks_file_count} · 命中率{" "}
+							{hitRateLabel}
+						</p>
+					</div>
+				</article>
+			</PanelBody>
+		</Panel>
+	);
+}
+
 function ReceiptBanner({ receipt, onDismiss }: { readonly receipt: ActionReceipt; readonly onDismiss: () => void }) {
-	const isError = receipt.kind === "error" || !receipt.data.ok;
+	const isError = receipt.kind === "error" || (receipt.kind !== "prune" && !receipt.data.ok);
 	return (
 		<div
 			role={isError ? "alert" : "status"}
@@ -162,6 +430,19 @@ function ReceiptBanner({ receipt, onDismiss }: { readonly receipt: ActionReceipt
 							{receipt.data.reason ? ` · 原因：${receipt.data.reason}` : ""}
 						</p>
 					)}
+					{receipt.kind === "prune" && (
+						<>
+							<p className="font-medium">
+								日内缓存清理完成 · 淘汰 <span className="font-data">{receipt.data.evicted_count}</span> 个文件 · 释放{" "}
+								<span className="font-data">{formatMiB(receipt.data.bytes_reclaimed)}</span>
+							</p>
+							<p className="font-data text-(--color-foreground-secondary)">
+								扫描 {receipt.data.scanned_files} 个文件 · 清理前 {formatMiB(receipt.data.total_bytes_before)} → 清理后{" "}
+								{formatMiB(receipt.data.total_bytes_after)}
+								{receipt.data.skipped_due_to_lock ? " · 已跳过正在写入的文件" : ""}
+							</p>
+						</>
+					)}
 				</div>
 				<Button type="button" size="xs" variant="outline" onClick={onDismiss}>
 					关闭回执
@@ -178,6 +459,7 @@ export function SystemPage() {
 	const doctorMutation = useSystemDoctorMutation();
 	const backupMutation = useSystemBackupSqliteMutation();
 	const fallbackMutation = useSystemFallbackSourceMutation();
+	const pruneCacheMutation = usePruneIntradayCacheMutation();
 
 	const [targetDate, setTargetDate] = useState("");
 	const [receipt, setReceipt] = useState<ActionReceipt | null>(null);
@@ -235,6 +517,17 @@ export function SystemPage() {
 			onSuccess: (data) => setReceipt({ kind: "backup", data }),
 			onError: (err) => setReceipt({ kind: "error", message: err instanceof Error ? err.message : "热备失败" }),
 		});
+	};
+
+	const handlePruneIntradayCache = () => {
+		pruneCacheMutation.mutate(
+			{ blocking: true },
+			{
+				onSuccess: (data) => setReceipt({ kind: "prune", data }),
+				onError: (err) =>
+					setReceipt({ kind: "error", message: err instanceof Error ? err.message : "清理日内缓存失败" }),
+			},
+		);
 	};
 
 	const handleConfirmFallbackToggle = () => {
@@ -432,6 +725,33 @@ export function SystemPage() {
 						</Panel>
 					) : health ? (
 						<>
+							{/* 业务优先状态头：现在能做什么 */}
+							{(() => {
+								const hero = buildBusinessStatusHero(health);
+								return (
+									<section
+										aria-label="现在能做什么业务状态摘要"
+										data-testid="system-business-status-hero"
+										className={`rounded-(--radius-4) border px-4 py-3 ${
+											hero.tone === "healthy"
+												? "border-(--border-subtle) bg-(--status-ok-bg)"
+												: hero.tone === "critical"
+													? "border-(--feedback-banner-critical-border) bg-(--feedback-banner-critical-bg)"
+													: "border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg)"
+										}`}
+									>
+										<div className="flex flex-wrap items-center justify-between gap-2">
+											<span className="text-xs font-semibold text-(--text-secondary)">现在能做什么</span>
+											<span className="font-data text-xs tabular-nums text-(--text-tertiary)">
+												QueryClock {health.current_clock.as_of_date} · {health.current_clock.phase}
+											</span>
+										</div>
+										<p className="mt-1 text-sm font-semibold text-(--text-primary)">{hero.headline}</p>
+										<p className="mt-0.5 text-xs text-(--text-secondary)">{hero.detail}</p>
+									</section>
+								);
+							})()}
+
 							{/* 第 1 层：受影响用途优先横幅（服务存活 vs 用途就绪分离表达） */}
 							<section
 								aria-label="受影响用途摘要"
@@ -652,59 +972,71 @@ export function SystemPage() {
 								</section>
 							)}
 
-							{/* 第 2 层：4 波次调度时间轴 */}
+							{/* 第 2 层：4 波次调度时间轴（含 08:00–23:00 等比例时钟轴） */}
 							<Panel data-testid="system-waves-timeline" className="shrink-0">
 								<PanelHeader
 									title="4 波次调度时间轴"
 									subtitle="按上海时区解耦调度（Wave 4 盘前 · Wave 1 盘后行情 · Wave 2 晚间信号 · Wave 3 稽核与热备）"
 								/>
-								<PanelBody className="grid grid-cols-1 gap-(--density-gutter) p-3 md:grid-cols-2 xl:grid-cols-4">
-									{health.waves.map((wave) => (
-										<article
-											key={wave.wave}
-											data-testid={`system-wave-${wave.wave}`}
-											className="rounded-md border border-(--color-border-subtle) bg-(--color-surface-1) p-3"
-										>
-											<div className="flex items-center justify-between gap-2">
-												<span className="text-xs font-semibold text-(--color-foreground)">{wave.label}</span>
-												<StatusBadge
-													label={wave.latest_status}
-													variant={statusBadgeVariant(wave.latest_status)}
-													size="sm"
-												/>
-											</div>
-											<div className="mt-2 flex items-baseline justify-between font-data text-xs text-(--color-foreground-secondary)">
-												<span>计划 {wave.schedule_time_shanghai}</span>
-												<span className="text-(--color-foreground)">
-													{wave.ready_datasets}/{wave.total_datasets} 就绪
-												</span>
-											</div>
-											<div className="mt-1 flex items-center justify-between font-data text-xs text-(--color-foreground-tertiary)">
-												<span>最近 {formatIsoShort(wave.last_run_at)}</span>
-												<span>耗时 {formatDurationMs(wave.last_duration_ms)}</span>
-											</div>
-											<div className="mt-1.5 flex items-center justify-between gap-2 font-data text-xs text-(--color-foreground-tertiary)">
-												<span>下次 {formatIsoShort(wave.next_run_at)}</span>
-												<Button
-													type="button"
-													size="xs"
-													variant="outline"
-													data-testid={`system-trigger-wave-${wave.wave}`}
-													disabled={triggerWaveMutation.isPending}
-													onClick={() => handleTriggerWave(wave.wave)}
-												>
-													{triggeringWave === wave.wave ? "触发中…" : "手动触发"}
-												</Button>
-											</div>
-											{wave.failed_datasets && wave.failed_datasets.length > 0 && (
-												<p className="mt-1.5 truncate font-data text-xs text-(--color-risk-warning-fg)">
-													异常：{wave.failed_datasets.join(", ")}
-												</p>
-											)}
-										</article>
-									))}
+								<PanelBody scrollable={false} className="space-y-3 p-3">
+									<ProportionalWaveClockAxis waves={health.waves} />
+									<div className="grid grid-cols-1 gap-(--density-gutter) md:grid-cols-2 xl:grid-cols-4">
+										{health.waves.map((wave) => (
+											<article
+												key={wave.wave}
+												data-testid={`system-wave-${wave.wave}`}
+												className="rounded-md border border-(--color-border-subtle) bg-(--color-surface-1) p-3"
+											>
+												<div className="flex items-center justify-between gap-2">
+													<span className="text-xs font-semibold text-(--color-foreground)">{wave.label}</span>
+													<StatusBadge
+														label={wave.latest_status}
+														variant={statusBadgeVariant(wave.latest_status)}
+														size="sm"
+													/>
+												</div>
+												<div className="mt-2 flex items-baseline justify-between font-data text-xs text-(--color-foreground-secondary)">
+													<span>计划 {wave.schedule_time_shanghai}</span>
+													<span className="text-(--color-foreground)">
+														{wave.ready_datasets}/{wave.total_datasets} 就绪
+													</span>
+												</div>
+												<div className="mt-1 flex items-center justify-between font-data text-xs text-(--color-foreground-tertiary)">
+													<span>最近 {formatIsoShort(wave.last_run_at)}</span>
+													<span>耗时 {formatDurationMs(wave.last_duration_ms)}</span>
+												</div>
+												<div className="mt-1.5 flex items-center justify-between gap-2 font-data text-xs text-(--color-foreground-tertiary)">
+													<span>下次 {formatIsoShort(wave.next_run_at)}</span>
+													<Button
+														type="button"
+														size="xs"
+														variant="outline"
+														data-testid={`system-trigger-wave-${wave.wave}`}
+														disabled={triggerWaveMutation.isPending}
+														onClick={() => handleTriggerWave(wave.wave)}
+													>
+														{triggeringWave === wave.wave ? "触发中…" : "手动触发"}
+													</Button>
+												</div>
+												{wave.failed_datasets && wave.failed_datasets.length > 0 && (
+													<p className="mt-1.5 truncate font-data text-xs text-(--color-risk-warning-fg)">
+														异常：{wave.failed_datasets.join(", ")}
+													</p>
+												)}
+											</article>
+										))}
+									</div>
 								</PanelBody>
 							</Panel>
+
+							{/* 日内数据源延时、熔断器与缓存配额治理 */}
+							{health.intraday && (
+								<IntradayHealthPanel
+									intraday={health.intraday}
+									pruning={pruneCacheMutation.isPending}
+									onPrune={handlePruneIntradayCache}
+								/>
+							)}
 
 							{/* 第 3 层：黄金湖表水位矩阵 + 真·定点重拉 */}
 							<Panel data-info-level="l1" data-info-unit="lake-watermarks" className="shrink-0">

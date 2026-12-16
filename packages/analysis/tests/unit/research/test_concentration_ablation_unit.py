@@ -1,0 +1,126 @@
+"""Unit tests for Top-K concentration ablation, Q4/Q5 inversion & 3/3 vs 2/3 scope."""
+
+from __future__ import annotations
+
+import pytest
+from ditto_analysis.research.concentration_ablation import (
+    MonthlyReturnPoint,
+    StudyMonthObservationInput,
+    compute_top_k_concentration_ablation,
+    detect_q4_q5_inversions,
+    evaluate_study_validation_scope,
+)
+
+
+@pytest.mark.unit
+def test_top_2_concentration_ablation_returns_exact_curves_and_pp_reduction() -> None:
+    """Ablating top-2 monthly returns produces exact compounded curves & pp drop."""
+    points = (
+        MonthlyReturnPoint(month="2026-01", q5_return=0.02, q4_return=0.01),
+        MonthlyReturnPoint(month="2026-02", q5_return=0.20, q4_return=0.05),  # top 1
+        MonthlyReturnPoint(month="2026-03", q5_return=-0.05, q4_return=-0.02),
+        MonthlyReturnPoint(month="2026-04", q5_return=0.10, q4_return=0.04),  # top 2
+        MonthlyReturnPoint(month="2026-05", q5_return=0.03, q4_return=0.02),
+    )
+    result = compute_top_k_concentration_ablation(points, top_k=2)
+
+    assert result.ablated_months == ("2026-02", "2026-04")
+    # Independent worked calculation:
+    # Full NAV = 1.02 * 1.20 * 0.95 * 1.10 * 1.03 = 1.3174524 -> +31.74524%
+    # Ablated NAV (2026-02 & 2026-04 set to 0%):
+    # 1.02 * 1.0 * 0.95 * 1.0 * 1.03 = 0.99807 -> -0.193%
+    assert result.full_total_return_pct == pytest.approx(31.74524, abs=1e-4)
+    assert result.ablated_total_return_pct == pytest.approx(-0.193, abs=1e-4)
+    assert result.return_reduction_pp == pytest.approx(31.93824, abs=1e-4)
+    assert len(result.curve_points) == 5
+    assert [p.is_ablated for p in result.curve_points] == [
+        False,
+        True,
+        False,
+        True,
+        False,
+    ]
+    assert result.curve_points[-1].full_q5_nav == pytest.approx(1.3174524, abs=1e-6)
+    assert result.curve_points[-1].ablated_q5_nav == pytest.approx(0.99807, abs=1e-6)
+
+
+@pytest.mark.unit
+def test_q4_q5_inversion_detector_identifies_exact_inverted_months() -> None:
+    """Q4/Q5 inversion detector surfaces months where Q4 strictly beats Q5."""
+    points = (
+        MonthlyReturnPoint(
+            month="2026-01", q5_return=0.05, q4_return=0.02, rank_ic=0.08
+        ),
+        MonthlyReturnPoint(
+            month="2026-02",
+            q5_return=-0.03,
+            q4_return=0.015,
+            rank_ic=-0.04,
+            regime="crash",
+        ),
+        MonthlyReturnPoint(
+            month="2026-03",
+            q5_return=0.01,
+            q4_return=0.022,
+            rank_ic=0.01,
+            regime="chop",
+        ),
+    )
+    inversions = detect_q4_q5_inversions(points)
+    assert len(inversions) == 2
+    assert inversions[0].month == "2026-02"
+    assert inversions[0].inversion_gap_pp == pytest.approx(4.5, abs=1e-6)
+    assert inversions[1].month == "2026-03"
+    assert inversions[1].inversion_gap_pp == pytest.approx(1.2, abs=1e-6)
+
+
+@pytest.mark.unit
+def test_study_validation_scope_2of3_keeps_positive_month_inplace() -> None:
+    """Switching 3/3 -> 2/3 keeps positive month in-place with null post_filter_ic."""
+    observations = (
+        StudyMonthObservationInput(
+            month="2026-03",
+            raw_ic=-0.08,
+            post_filter_ic=0.02,
+            regime="crash",
+        ),
+        StudyMonthObservationInput(
+            month="2026-06",
+            raw_ic=-0.05,
+            post_filter_ic=None,  # Unevaluated -> MUST stay None, never 0.0
+            regime="crash",
+        ),
+        StudyMonthObservationInput(
+            month="2026-09",
+            raw_ic=0.10,
+            post_filter_ic=0.11,
+            regime="crash",
+        ),
+    )
+
+    eval_3of3 = evaluate_study_validation_scope(
+        observations, validation_scope="all_crash_3of3"
+    )
+    assert eval_3of3.included_count == 3
+    assert eval_3of3.total_count == 3
+    assert eval_3of3.scope_ratio_label == "3 / 3"
+    assert [r.month for r in eval_3of3.rows] == ["2026-03", "2026-06", "2026-09"]
+    assert all(r.included for r in eval_3of3.rows)
+    assert eval_3of3.rows[1].post_filter_ic is None
+
+    eval_2of3 = evaluate_study_validation_scope(
+        observations, validation_scope="failed_only_2of3"
+    )
+    assert eval_2of3.included_count == 2
+    assert eval_2of3.total_count == 3
+    assert eval_2of3.scope_ratio_label == "2 / 3"
+    # Positive month 2026-09 stays at index 2 in-place!
+    assert [r.month for r in eval_2of3.rows] == ["2026-03", "2026-06", "2026-09"]
+    assert eval_2of3.rows[0].included is True
+    assert eval_2of3.rows[1].included is True
+    assert eval_2of3.rows[1].post_filter_ic is None
+    assert eval_2of3.rows[2].included is False
+    assert eval_2of3.rows[2].exclusion_reason is not None
+    assert "未纳入" in eval_2of3.rows[2].exclusion_reason
+    assert eval_2of3.rows[2].post_filter_ic is None
+    assert eval_2of3.mean_included_ic == pytest.approx((-0.08 - 0.05) / 2.0, abs=1e-6)

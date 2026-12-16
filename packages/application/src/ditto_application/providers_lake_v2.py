@@ -37,6 +37,8 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
+from ditto_application.commands.account_ledger import ManualAccountCommandHandler
+from ditto_application.commands.signal_plans import ManualAccountCommandLedgerAdapter
 from ditto_application.commands.signals_v2 import SignalVetoCommandHandler
 from ditto_application.factor_engine.combiner import FactorCombinerService
 from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
@@ -72,6 +74,16 @@ from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveTaskPayload,
 )
+from ditto_application.processes.markets.market_workspace import (
+    MarketWorkspaceProcessProvider,
+)
+from ditto_application.processes.portfolio.signal_plans import (
+    ManualLedgerMutationPort,
+    SignalPlanProcessProvider,
+)
+from ditto_application.processes.research.workspace import (
+    ResearchWorkspaceProcessProvider,
+)
 from ditto_application.processes.strategy_v3.portfolio_service import (
     StrategyPortfolioDeps,
     StrategyPortfolioService,
@@ -92,7 +104,12 @@ from ditto_application.queries.today_summary import TodaySummaryQueryService
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
 from ditto_application.validation_contracts import ValidationToolsPort
 
-__all__ = ["AppLakeV2Provider", "ReviewCockpitRuntimeDeps", "WaveSchedulerSources"]
+__all__ = [
+    "AppLakeV2Provider",
+    "ReviewCockpitRuntimeDeps",
+    "WaveSchedulerSources",
+    "get_lake_v2_providers",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -541,6 +558,18 @@ class AppLakeV2Provider(Provider):
         return SignalVetoCommandHandler(control_store=store)
 
     @provide
+    def manual_ledger_mutation_port(
+        self,
+        manual_handler: ManualAccountCommandHandler,
+        account_journal: AccountEventJournalPort,
+    ) -> ManualLedgerMutationPort:
+        """Bind immutable Manual trade booking & reversal adapter for signal plans."""
+        return ManualAccountCommandLedgerAdapter(
+            manual_handler,
+            journal=account_journal,
+        )
+
+    @provide
     def review_cockpit_runtime_deps(
         self,
         account_journal: AccountEventJournalPort,
@@ -559,3 +588,13 @@ class AppLakeV2Provider(Provider):
             signal_store=signal_store,
             factor_lab=factor_lab,
         )
+
+
+def get_lake_v2_providers() -> list[Provider]:
+    """Return Data Layer v2, signal plan, calendar & research workspace providers."""
+    return [
+        AppLakeV2Provider(),
+        SignalPlanProcessProvider(),
+        MarketWorkspaceProcessProvider(),
+        ResearchWorkspaceProcessProvider(),
+    ]

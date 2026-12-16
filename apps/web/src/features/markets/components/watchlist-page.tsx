@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
+import type { LiveQuoteItemResponse } from "@/api/intraday";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import {
 	CatalogLayout,
@@ -13,6 +14,7 @@ import {
 	toQueryClockParams,
 	useQueryClockStore,
 } from "@/features/shell";
+import { useLiveQuotes } from "@/hooks/use-live-quotes";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { LOCAL_WATCHLIST_STORAGE_KEY, readLocalWatchlist } from "@/lib/local-watchlist";
 import { fetchWatchlistQuotes, type WatchlistQuoteItem, type WatchlistQuotesMode } from "../api/watchlist-quotes";
@@ -161,6 +163,11 @@ export function WatchlistPage({
 		enabled: ids.length > 0,
 		retry: false,
 	});
+	const liveQuotes = useLiveQuotes({
+		instrumentIds: ids,
+		clockMode: clockKey.mode,
+		asOfDate: clockKey.asOfDate,
+	});
 
 	const quoteByInstrument = useMemo(() => {
 		const map = new Map<number, WatchlistQuoteItem>();
@@ -274,7 +281,17 @@ export function WatchlistPage({
 			>
 				<div className="flex min-w-0 flex-col justify-center px-4 py-2.5">
 					<span className="text-xs text-(--color-foreground-tertiary)">当前清单</span>
-					<span className="mt-1 font-data text-sm">{ids.length} 个本地标的</span>
+					<div className="mt-1 flex flex-wrap items-center gap-2">
+						<span className="font-data text-sm">{ids.length} 个本地标的</span>
+						{liveQuotes.isActive && (
+							<span
+								data-testid="watchlist-live-reference-badge"
+								className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
+							>
+								盘中实时参考{liveQuotes.isLiveFetching ? " · 刷新中" : ""}
+							</span>
+						)}
+					</div>
 				</div>
 				<div className="flex min-w-0 flex-col justify-center px-4 py-2.5" data-testid="watchlist-anchor">
 					<span className="text-xs text-(--color-foreground-tertiary)">
@@ -369,6 +386,7 @@ export function WatchlistPage({
 										commonTradeDate={commonTradeDate}
 										marketLatestDate={marketLatestDate}
 										quoteItem={quoteByInstrument.get(id)}
+										liveQuote={liveQuotes.isActive ? liveQuotes.quoteByInstrumentId.get(id) : undefined}
 										quotesLoading={quotesQuery.isLoading}
 										quotesError={quotesQuery.isError}
 										onRetryQuotes={() => void quotesQuery.refetch()}
@@ -480,6 +498,7 @@ function WatchlistEntryRow({
 	commonTradeDate,
 	marketLatestDate,
 	quoteItem,
+	liveQuote,
 	quotesLoading,
 	quotesError,
 	onRetryQuotes,
@@ -496,6 +515,7 @@ function WatchlistEntryRow({
 	readonly commonTradeDate: string | null;
 	readonly marketLatestDate: string | null;
 	readonly quoteItem: WatchlistQuoteItem | undefined;
+	readonly liveQuote: LiveQuoteItemResponse | undefined;
 	readonly quotesLoading: boolean;
 	readonly quotesError: boolean;
 	readonly onRetryQuotes: () => void;
@@ -621,6 +641,7 @@ function WatchlistEntryRow({
 				marketLatestDate={marketLatestDate}
 				instrumentName={instrument.name}
 				item={quoteItem}
+				liveQuote={liveQuote}
 				isLoading={quotesLoading}
 				isError={quotesError}
 				onRetry={onRetryQuotes}
@@ -660,6 +681,7 @@ function WatchlistQuoteCell({
 	marketLatestDate,
 	instrumentName,
 	item,
+	liveQuote,
 	isLoading,
 	isError,
 	onRetry,
@@ -669,6 +691,7 @@ function WatchlistQuoteCell({
 	readonly marketLatestDate: string | null;
 	readonly instrumentName: string;
 	readonly item: WatchlistQuoteItem | undefined;
+	readonly liveQuote: LiveQuoteItemResponse | undefined;
 	readonly isLoading: boolean;
 	readonly isError: boolean;
 	readonly onRetry: () => void;
@@ -728,6 +751,17 @@ function WatchlistQuoteCell({
 
 	return (
 		<span className={`${QUOTE_CELL_WIDTH_CLASS} flex items-baseline justify-end gap-3`}>
+			{liveQuote && (
+				<span
+					data-testid={`watchlist-live-quote-${liveQuote.instrument_id ?? liveQuote.ts_code}`}
+					className="rounded-(--radius-2) bg-(--surface-canvas) px-1.5 py-0.5 font-data text-xs tabular-nums text-(--brand-accent)"
+				>
+					实时 {liveQuote.last_price.toFixed(2)}
+					{liveQuote.change_pct != null
+						? ` ${liveQuote.change_pct > 0 ? "+" : liveQuote.change_pct < 0 ? "−" : ""}${Math.abs(liveQuote.change_pct).toFixed(2)}%`
+						: ""}
+				</span>
+			)}
 			<span data-quote-field="close" className="w-20 text-right font-data text-sm tabular-nums">
 				{item.close.toFixed(2)}
 			</span>

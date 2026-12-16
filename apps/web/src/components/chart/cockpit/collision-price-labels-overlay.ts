@@ -1,0 +1,250 @@
+import type {
+	IPrimitivePaneRenderer,
+	IPrimitivePaneView,
+	ISeriesApi,
+	ISeriesPrimitive,
+	SeriesAttachedParameter,
+	SeriesType,
+	Time,
+} from "lightweight-charts";
+
+type DrawTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
+type MediaScope = Parameters<Parameters<DrawTarget["useMediaCoordinateSpace"]>[0]>[0];
+
+/** Strict V15 right price label priority hierarchy: stop > plan/cost > drift > prevClose/VPOC > note. */
+export const PRICE_LABEL_PRIORITY = {
+	stop: 0,
+	plan: 1,
+	cost: 1,
+	drift: 2,
+	prevClose: 3,
+	vpoc: 3,
+	note: 4,
+} as const;
+
+export type PriceLabelPriority = 0 | 1 | 2 | 3 | 4;
+
+export interface CollisionPriceLabelSpec {
+	readonly id: string;
+	readonly label: string;
+	readonly price: number;
+	readonly valueText: string;
+	/** Resolved CSS color string. */
+	readonly color: string;
+	readonly priority: PriceLabelPriority;
+	/** Solid filled badge (e.g. executed fill fact). */
+	readonly solid?: boolean | undefined;
+}
+
+export interface CollisionPriceLabelInput extends CollisionPriceLabelSpec {
+	readonly rawY: number;
+}
+
+export interface ResolvedPriceLabel {
+	readonly id: string;
+	readonly label: string;
+	readonly valueText: string;
+	readonly color: string;
+	readonly priority: PriceLabelPriority;
+	readonly solid: boolean;
+	readonly rawY: number;
+	readonly top: number;
+	readonly height: number;
+	readonly centerY: number;
+	readonly offscreen: "above" | "below" | null;
+}
+
+export interface CollisionPriceLabelsOverlayOptions {
+	readonly labels: readonly CollisionPriceLabelSpec[];
+	/** Resolved chart background plate color (`--chart-bg`). */
+	readonly backgroundColor: string;
+	/** Resolved primary text color (`--text-primary`). */
+	readonly textColor: string;
+	/** Resolved text color on solid badges (`--action-primary-fg`). */
+	readonly solidTextColor: string;
+}
+
+const LABEL_HEIGHT_PX = 22;
+const LABEL_GAP_PX = 4;
+const PANE_EDGE_PAD_PX = 6;
+
+/**
+ * Pure 2-pass priority + vertical collision solver (V15 `drawPriceLabels` contract):
+ * 1. Computes capacity = max labels fitting in `paneHeight` with `LABEL_HEIGHT_PX + gap`.
+ * 2. Keeps highest-priority labels (lowest `priority` integer: stop=0 > plan/cost=1 > drift=2 > prevClose=3 > note=4).
+ * 3. Sorts survivors by `rawY` ascending, forward-pushes collisions (`>= gap`), and backward-clamps to pane bottom.
+ * 4. Flags out-of-frame entries (`above` / `below`) for `↑`/`↓` directional indicators.
+ */
+export function resolveCollisionPriceLabels(
+	inputs: readonly CollisionPriceLabelInput[],
+	paneHeight: number,
+	minGapPx: number = LABEL_GAP_PX,
+): readonly ResolvedPriceLabel[] {
+	if (inputs.length === 0 || paneHeight <= PANE_EDGE_PAD_PX * 2) return [];
+
+	const usableHeight = paneHeight - PANE_EDGE_PAD_PX * 2;
+	const maxCount = Math.max(1, Math.floor((usableHeight + minGapPx) / (LABEL_HEIGHT_PX + minGapPx)));
+
+	// Drop lowest priority (largest priority number) first when pane is tight.
+	const kept = [...inputs]
+		.map((item, idx) => ({ item, idx }))
+		.sort((a, b) => (a.item.priority === b.item.priority ? a.idx - b.idx : a.item.priority - b.item.priority))
+		.slice(0, maxCount)
+		.map((entry) => entry.item);
+
+	const minTop = PANE_EDGE_PAD_PX;
+	const maxBottom = paneHeight - PANE_EDGE_PAD_PX;
+
+	// Sort vertically by rawY ascending for clean non-crossing leader lines.
+	const sorted = [...kept].sort((a, b) => (a.rawY === b.rawY ? a.priority - b.priority : a.rawY - b.rawY));
+
+	// Pass 1: forward push
+	const tops: number[] = [];
+	let cursor = minTop;
+	for (const entry of sorted) {
+		const clampedRaw = Math.max(minTop, Math.min(maxBottom - LABEL_HEIGHT_PX, entry.rawY - LABEL_HEIGHT_PX / 2));
+		const top = Math.max(cursor, clampedRaw);
+		tops.push(top);
+		cursor = top + LABEL_HEIGHT_PX + minGapPx;
+	}
+
+	// Pass 2: backward clamp from bottom
+	let bottomCursor = maxBottom;
+	for (let i = tops.length - 1; i >= 0; i -= 1) {
+		const clamped = Math.min(tops[i]!, bottomCursor - LABEL_HEIGHT_PX);
+		tops[i] = Math.max(minTop, clamped);
+		bottomCursor = tops[i]! - minGapPx;
+	}
+
+	return sorted.map((entry, idx) => {
+		const top = tops[idx]!;
+		const offscreen: "above" | "below" | null = entry.rawY < minTop ? "above" : entry.rawY > maxBottom ? "below" : null;
+		return {
+			id: entry.id,
+			label: entry.label,
+			valueText: entry.valueText,
+			color: entry.color,
+			priority: entry.priority,
+			solid: Boolean(entry.solid),
+			rawY: entry.rawY,
+			top,
+			height: LABEL_HEIGHT_PX,
+			centerY: top + LABEL_HEIGHT_PX / 2,
+			offscreen,
+		};
+	});
+}
+
+/**
+ * LWC 5.x `ISeriesPrimitive` rendering collision-avoiding right-edge price labels
+ * with priority dropping (`stop > plan/cost > drift > prevClose > note`) and automatic
+ * 3-segment elbow leader connectors.
+ */
+export class CollisionPriceLabelsOverlay implements ISeriesPrimitive<Time> {
+	private options: CollisionPriceLabelsOverlayOptions;
+	private series: ISeriesApi<SeriesType, Time> | null = null;
+	private requestUpdate: (() => void) | null = null;
+	private resolvedInputs: CollisionPriceLabelInput[] = [];
+	private readonly view: IPrimitivePaneView;
+
+	constructor(options: CollisionPriceLabelsOverlayOptions) {
+		this.options = options;
+		this.view = {
+			zOrder: () => "top",
+			renderer: () => (this.resolvedInputs.length > 0 ? this.renderer() : null),
+		};
+	}
+
+	attached(param: SeriesAttachedParameter<Time>): void {
+		this.series = param.series;
+		this.requestUpdate = param.requestUpdate;
+	}
+
+	detached(): void {
+		this.series = null;
+		this.requestUpdate = null;
+		this.resolvedInputs = [];
+	}
+
+	updateOptions(options: CollisionPriceLabelsOverlayOptions): void {
+		this.options = options;
+		this.requestUpdate?.();
+	}
+
+	autoscaleInfo(): null {
+		return null;
+	}
+
+	updateAllViews(): void {
+		const series = this.series;
+		if (!series) {
+			this.resolvedInputs = [];
+			return;
+		}
+		const inputs: CollisionPriceLabelInput[] = [];
+		for (const label of this.options.labels) {
+			if (!Number.isFinite(label.price)) continue;
+			const y = series.priceToCoordinate(label.price);
+			if (y !== null && Number.isFinite(y)) {
+				inputs.push({ ...label, rawY: y });
+			}
+		}
+		this.resolvedInputs = inputs;
+	}
+
+	paneViews(): readonly IPrimitivePaneView[] {
+		return [this.view];
+	}
+
+	private renderer(): IPrimitivePaneRenderer {
+		const entries = this.resolvedInputs;
+		const { backgroundColor, textColor, solidTextColor } = this.options;
+		return {
+			draw: (target: DrawTarget) => {
+				target.useMediaCoordinateSpace((scope: MediaScope) => {
+					const ctx = scope.context;
+					const { width, height } = scope.mediaSize;
+					const layout = resolveCollisionPriceLabels(entries, height);
+					if (layout.length === 0) return;
+
+					ctx.save();
+					// Strict >= 12px floor typography
+					ctx.font = '500 12px "Geist Mono", "JetBrains Mono", ui-monospace, monospace';
+					ctx.textBaseline = "middle";
+					ctx.textAlign = "left";
+
+					for (const item of layout) {
+						const prefix = item.offscreen === "above" ? "↑ " : item.offscreen === "below" ? "↓ " : "";
+						const text = `${prefix}${item.label} ${item.valueText}`.trim();
+						const textWidth = ctx.measureText(text).width;
+						const pillWidth = Math.min(Math.max(48, textWidth + 14), Math.max(48, width - 24));
+						const x = Math.max(18, width - pillWidth - 6);
+
+						// 3-segment elbow leader polyline for in-frame labels
+						if (item.offscreen === null) {
+							ctx.strokeStyle = item.color;
+							ctx.lineWidth = 1;
+							ctx.setLineDash([]);
+							ctx.beginPath();
+							ctx.moveTo(x - 15, item.rawY);
+							ctx.lineTo(x - 11, item.rawY);
+							ctx.lineTo(x - 3, item.centerY);
+							ctx.lineTo(x, item.centerY);
+							ctx.stroke();
+						}
+
+						ctx.fillStyle = item.solid ? item.color : backgroundColor;
+						ctx.fillRect(x, item.top, pillWidth, item.height);
+						ctx.strokeStyle = item.color;
+						ctx.lineWidth = 1;
+						ctx.strokeRect(x + 0.5, item.top + 0.5, pillWidth - 1, item.height - 1);
+
+						ctx.fillStyle = item.solid ? solidTextColor : textColor;
+						ctx.fillText(text, x + 7, item.centerY);
+					}
+					ctx.restore();
+				});
+			},
+		};
+	}
+}

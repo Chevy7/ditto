@@ -275,6 +275,51 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		const browserErrors = captureBrowserErrors(page);
 		await page.setViewportSize({ width: 1366, height: 768 });
 
+		// Keep synthetic 19.50 fixture offline from live internet intraday tick fetches during L1 calibration
+		await page.route("**/api/v1/portfolio/review/intraday-tca**", async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({
+					data: {
+						account_id: "manual-review",
+						start_date: "2026-06-01",
+						end_date: "2026-06-05",
+						as_of_date: null,
+						freshness_semantics: "intraday_cached_non_pit",
+						generated_at: "2026-06-05T15:10:00+08:00",
+						degraded_trade_count: 0,
+						total_trades: 2,
+						with_executed_at_count: 2,
+						missing_executed_at_count: 0,
+						executed_at_coverage_ratio: 1.0,
+						vwap_sample_count: 2,
+						insufficient_sample_warning: true,
+						insufficient_sample_message: "样本不足（N=2 < 20），统计置信度受限，仅供个案复核",
+						equal_weighted_vs_vwap_bps: 6.5,
+						equal_weighted_net_excess_bps: 3.5,
+						equal_weighted_vs_vwap_ci95: null,
+						value_weighted_vs_vwap_bps: 7.2,
+						value_weighted_net_excess_bps: 4.2,
+						value_weighted_vs_vwap_ci95: null,
+						avg_overnight_gap_bps: 10.0,
+						avg_timing_vs_open_bps: -2.0,
+						avg_t0_lockin_mae_pct: -0.005,
+						avg_t0_lockin_mae_r: -0.2,
+						avg_t0_lockin_mfe_pct: 0.012,
+						avg_t0_lockin_mfe_r: 0.45,
+						t0_lockin_sample_count: 2,
+						total_price_diff_cny: 120.0,
+						total_fees_cny: 30.0,
+						total_net_excess_cny: 90.0,
+						orthogonality_note: "与四腿执行 Alpha 瀑布正交：拆解已发生成交的日内执行微观质量。",
+						time_buckets: [],
+						trades: [],
+					},
+				}),
+			});
+		});
+
 		await page.goto(
 			`${webOrigin}/portfolio/review?account_id=manual-review&account_kind=manual&start_date=2026-06-01&end_date=2026-06-05`,
 			{ waitUntil: "networkidle" },
@@ -443,6 +488,50 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		const browserErrors = captureBrowserErrors(page);
 		await page.setViewportSize({ width: 1366, height: 768 });
 
+		await page.route("**/api/v1/portfolio/review/intraday-tca**", async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({
+					data: {
+						account_id: "manual-review",
+						start_date: "2026-05-27",
+						end_date: "2026-06-03",
+						as_of_date: "2026-06-03",
+						freshness_semantics: "intraday_cached_non_pit",
+						generated_at: "2026-06-03T15:10:00+08:00",
+						degraded_trade_count: 0,
+						total_trades: 0,
+						with_executed_at_count: 0,
+						missing_executed_at_count: 0,
+						executed_at_coverage_ratio: 0,
+						vwap_sample_count: 0,
+						insufficient_sample_warning: true,
+						insufficient_sample_message: "样本不足（N=0 < 20）",
+						equal_weighted_vs_vwap_bps: null,
+						equal_weighted_net_excess_bps: null,
+						equal_weighted_vs_vwap_ci95: null,
+						value_weighted_vs_vwap_bps: null,
+						value_weighted_net_excess_bps: null,
+						value_weighted_vs_vwap_ci95: null,
+						avg_overnight_gap_bps: null,
+						avg_timing_vs_open_bps: null,
+						avg_t0_lockin_mae_pct: null,
+						avg_t0_lockin_mae_r: null,
+						avg_t0_lockin_mfe_pct: null,
+						avg_t0_lockin_mfe_r: null,
+						t0_lockin_sample_count: 0,
+						total_price_diff_cny: 0,
+						total_fees_cny: 0,
+						total_net_excess_cny: 0,
+						orthogonality_note: "与四腿执行 Alpha 瀑布正交。",
+						time_buckets: [],
+						trades: [],
+					},
+				}),
+			});
+		});
+
 		// 1. Open Screener v2, dial QueryClock back via Portal popover to 2026-06-03 POST_CLOSE
 		await page.goto(`${webOrigin}/markets/screener`, { waitUntil: "networkidle" });
 		await expect(page.getByTestId("screener-v2-page")).toBeVisible();
@@ -486,5 +575,273 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await page.getByTestId("query-clock-banner-return-live").click();
 		await expect(page.getByTestId("query-clock-time-travel-banner")).toHaveCount(0);
 		expect(browserErrors).toEqual([]);
+	});
+
+	test("Stage N2D: Signals pre-open check + 5-level depth + executed_at fill -> Review Intraday TCA & 5m drill-down", async ({
+		page,
+	}) => {
+		const browserErrors = captureBrowserErrors(page);
+		await page.setViewportSize({ width: 1366, height: 768 });
+
+		await page.route("**/api/v1/portfolio/signals/pre-open-check", async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({
+					data: {
+						as_of_date: "2026-06-04",
+						account_id: null,
+						market_session: "PRE_OPEN",
+						freshness_semantics: "intraday_live_ephemeral",
+						short_circuited: false,
+						short_circuit_reason: null,
+						degraded_reason: null,
+						fetched_at: "2026-06-04T09:24:30+08:00",
+						executable_count: 1,
+						chase_warning_count: 0,
+						tight_liquidity_count: 0,
+						blocked_count: 0,
+						items: [
+							{
+								instrument_id: 100001,
+								ts_code: "600519.SH",
+								name: "贵州茅台",
+								side: "buy",
+								verdict: "executable",
+								last_price: 1512.0,
+								open_price: 1511.0,
+								pre_close: 1508.0,
+								gap_pct: 0.002,
+								atr_20: 18.0,
+								gap_atr: 0.17,
+								auction_vol_ratio: 1.05,
+								auction_trend_0920_0925: "flat",
+								auction_price_change_0920_0925_pct: 0.001,
+								auction_unmatched_bias: "balanced",
+								spread_bps: 2.5,
+								obi_5: 0.12,
+								bid_depth_5_cny: 1_500_000,
+								ask_depth_5_cny: 1_300_000,
+								same_side_depth_5_cny: 1_300_000,
+								planned_order_cny: 151_200,
+								order_to_depth_ratio: 0.116,
+								is_suspended: false,
+								is_st: false,
+								is_one_word_limit: false,
+								is_limit_up_blocked: false,
+								is_limit_down_blocked: false,
+								reasons: [],
+							},
+						],
+					},
+				}),
+			});
+		});
+
+		await page.route("**/api/v1/market/live/microstructure", async (route) => {
+			const body = route.request().postDataJSON() as { instrument_ids?: number[] };
+			const instId = body?.instrument_ids?.[0] ?? 100001;
+			await route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({
+					data: {
+						market_session: "PRE_OPEN",
+						freshness_semantics: "intraday_live_ephemeral",
+						short_circuited: false,
+						short_circuit_reason: null,
+						degraded_reason: null,
+						fetched_at: "2026-06-04T09:24:30+08:00",
+						items: [
+							{
+								instrument_id: instId,
+								ts_code: "600519.SH",
+								name: "贵州茅台",
+								side: "buy",
+								last_price: 1512.0,
+								pre_close: 1508.0,
+								spread_bps: 2.5,
+								obi_5: 0.12,
+								bid_depth_5_cny: 1_500_000,
+								ask_depth_5_cny: 1_300_000,
+								same_side_depth_5_cny: 1_300_000,
+								order_to_depth_ratio: 0.116,
+								liquidity_warning: false,
+								warning_reasons: [],
+								buy_levels: [{ price: 1511.8, volume_shares: 200, amount_cny: 302_360 }],
+								sell_levels: [{ price: 1512.2, volume_shares: 200, amount_cny: 302_440 }],
+								auction_summary: null,
+								source: "eltdx",
+							},
+						],
+					},
+				}),
+			});
+		});
+
+		await page.route("**/api/v1/portfolio/review/intraday-tca**", async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({
+					data: {
+						account_id: "manual-phase3",
+						start_date: "2026-05-20",
+						end_date: "2026-06-04",
+						as_of_date: null,
+						freshness_semantics: "intraday_cached_non_pit",
+						generated_at: "2026-06-04T15:10:00+08:00",
+						degraded_trade_count: 0,
+						total_trades: 12,
+						with_executed_at_count: 10,
+						missing_executed_at_count: 2,
+						executed_at_coverage_ratio: 10 / 12,
+						vwap_sample_count: 12,
+						insufficient_sample_warning: true,
+						insufficient_sample_message: "样本不足（N=12 < 20），统计置信度受限，仅供个案复核",
+						equal_weighted_vs_vwap_bps: 12.4,
+						equal_weighted_net_excess_bps: 7.2,
+						equal_weighted_vs_vwap_ci95: { point_estimate: 12.4, lower: -2.0, upper: 26.8, sample_size: 12 },
+						value_weighted_vs_vwap_bps: 15.1,
+						value_weighted_net_excess_bps: 9.8,
+						value_weighted_vs_vwap_ci95: { point_estimate: 15.1, lower: 1.5, upper: 28.7, sample_size: 12 },
+						avg_overnight_gap_bps: 18.0,
+						avg_timing_vs_open_bps: -4.2,
+						avg_t0_lockin_mae_pct: -0.006,
+						avg_t0_lockin_mae_r: -0.25,
+						avg_t0_lockin_mfe_pct: 0.015,
+						avg_t0_lockin_mfe_r: 0.62,
+						t0_lockin_sample_count: 10,
+						total_price_diff_cny: 1820.0,
+						total_fees_cny: 420.0,
+						total_net_excess_cny: 1400.0,
+						orthogonality_note: "与四腿执行 Alpha 瀑布正交：拆解已发生成交的日内执行微观质量。",
+						time_buckets: [
+							{
+								bucket_key: "morning_mid",
+								label: "早盘中段 10:00-11:30",
+								trade_count: 5,
+								equal_weighted_vs_vwap_bps: 16.0,
+								value_weighted_vs_vwap_bps: 17.5,
+								vs_vwap_ci95: null,
+								win_rate: 0.8,
+								expectancy_r: 0.55,
+								avg_t0_lockin_mae_r: -0.2,
+								insufficient_sample_warning: true,
+							},
+						],
+						trades: [
+							{
+								trade_id: "tca-e2e-1",
+								instrument_id: 100001,
+								ts_code: "600519.SH",
+								name: "贵州茅台",
+								side: "buy",
+								trade_date: "2026-06-04",
+								executed_at: "10:15:20",
+								has_exact_timestamp: true,
+								session_bucket: "morning_mid",
+								quantity: 100,
+								fill_price: 1510.0,
+								notional_cny: 151_000.0,
+								day_vwap: 1514.5,
+								vwap_caliber: "tick_exact",
+								timing_vs_vwap_bps: 29.7,
+								price_diff_cny: 450.0,
+								fees_cny: 45.3,
+								fees_bps: 3.0,
+								net_excess_cny: 404.7,
+								t0_lockin_mae_pct: -0.004,
+								t0_lockin_mae_r: -0.18,
+								t0_lockin_mfe_pct: 0.018,
+								t0_lockin_mfe_r: 0.72,
+								fill_va_position: "inside_va",
+							},
+						],
+					},
+				}),
+			});
+		});
+
+		await page.route("**/api/v1/market/intraday/bars", async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({
+					data: {
+						instrument_id: 100001,
+						ts_code: "600519.SH",
+						name: "贵州茅台",
+						period: "5m",
+						adjustment: "none",
+						as_of_date: "2026-06-04",
+						freshness_semantics: "intraday_cached_non_pit",
+						source: "eltdx",
+						fallback_to_daily: false,
+						cache_hit: true,
+						is_partial_depth: false,
+						degraded_reason: null,
+						fetched_at: "2026-06-04T15:00:00+08:00",
+						bars: [
+							{
+								trade_date: "2026-06-04",
+								bar_end: "2026-06-04T10:15:00+08:00",
+								open: 1508.0,
+								high: 1512.0,
+								low: 1507.0,
+								close: 1510.0,
+								volume: 10_000,
+								amount: 15_100_000,
+								is_complete: true,
+							},
+							{
+								trade_date: "2026-06-04",
+								bar_end: "2026-06-04T10:20:00+08:00",
+								open: 1510.0,
+								high: 1516.0,
+								low: 1509.0,
+								close: 1515.0,
+								volume: 12_000,
+								amount: 18_150_000,
+								is_complete: true,
+							},
+						],
+						session_reference_levels: [],
+						vwap_bands: [],
+						structure_events: { fvgs: [], sweeps: [], wyckoff_events: [] },
+					},
+				}),
+			});
+		});
+
+		// 1. Signals: pre-open check -> AuctionPrecheckBadge + OrderBookDepthLadder + executed_at input
+		await page.goto(`${webOrigin}/portfolio/signals`, { waitUntil: "networkidle" });
+		await page.getByLabel("信号日期").fill("2026-06-05");
+		const preOpenBtn = page.getByTestId("signals-pre-open-check-btn");
+		await expect(preOpenBtn).toBeEnabled();
+		await preOpenBtn.click();
+		await expect(page.getByTestId("signals-pre-open-summary")).toContainText("可执行 1");
+		await expect(page.getByTestId("order-book-depth-ladder")).toBeVisible();
+
+		// Open manual fill panel and verify executed_at HH:MM:SS input works cleanly
+		const firstFillBtn = page.locator("[data-testid^='signal-fill-btn-']").first();
+		await firstFillBtn.click();
+		const executedAtInput = page.getByTestId("signal-fill-executed-at");
+		await expect(executedAtInput).toBeVisible();
+		await executedAtInput.fill("10:15:20");
+		await expect(executedAtInput).toHaveValue("10:15:20");
+
+		// 2. Review: IntradayTcaCard + click trade -> minute replay drawer in 5m mode
+		await page.goto(`${webOrigin}/portfolio/review`, { waitUntil: "networkidle" });
+		const tcaCard = page.getByTestId("intraday-tca-card");
+		await expect(tcaCard).toBeVisible();
+		await expect(tcaCard).toContainText("10/12");
+		await expect(tcaCard).toContainText("样本不足");
+
+		await tcaCard.getByRole("button", { name: /600519\.SH/ }).click();
+		await expect(page.getByTestId("review-replay-period-5m")).toHaveAttribute("aria-pressed", "true");
+
+		await expectNoSeriousA11yBothThemes(page);
+		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
 	});
 });

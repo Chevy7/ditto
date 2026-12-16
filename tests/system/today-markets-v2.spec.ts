@@ -271,4 +271,116 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 
 		expect(browserErrors).toEqual([]);
 	});
+
+	test("Stage N2D: Live pulse & 5s quotes active in session -> ZERO live network calls when QueryClock switches to historical, plus Esc trail unwind", async ({
+		page,
+	}) => {
+		const browserErrors = captureBrowserErrors(page);
+		await page.setViewportSize({ width: 1366, height: 768 });
+
+		// Fix Date.now() inside A-share continuous trading session (10:15 Asia/Shanghai) without freezing React/Query timers
+		await page.clock.setFixedTime(new Date("2026-06-04T10:15:00+08:00"));
+
+		let pulseCalls = 0;
+		let quoteCalls = 0;
+		await page.route("**/api/v1/today/live-pulse**", async (route) => {
+			pulseCalls += 1;
+			await route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({
+					data: {
+						market_session: "LIVE",
+						freshness_semantics: "intraday_live_ephemeral",
+						short_circuited: false,
+						short_circuit_reason: null,
+						degraded_reason: null,
+						fetched_at: "2026-06-04T10:15:00+08:00",
+						up_count: 3420,
+						down_count: 1410,
+						neutral_count: 210,
+						suspended_count: 18,
+						limit_up_count: 58,
+						limit_down_count: 4,
+						total_amount_cny: 682_000_000_000,
+						up_ratio: 0.678,
+					},
+				}),
+			});
+		});
+
+		await page.route("**/api/v1/market/live/quotes", async (route) => {
+			quoteCalls += 1;
+			const req = route.request().postDataJSON() as { instrument_ids?: number[] };
+			const ids = req?.instrument_ids ?? [100001];
+			await route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({
+					data: {
+						market_session: "LIVE",
+						freshness_semantics: "intraday_live_ephemeral",
+						short_circuited: false,
+						short_circuit_reason: null,
+						degraded_reason: null,
+						fetched_at: "2026-06-04T10:15:00+08:00",
+						items: ids.map((id) => ({
+							instrument_id: id,
+							ts_code: `${id}.SH`,
+							name: `标的${id}`,
+							last_price: 102.5,
+							open_price: 100.2,
+							high_price: 103.0,
+							low_price: 99.8,
+							pre_close: 100.0,
+							change_pct: 2.5,
+							volume_shares: 500_000,
+							amount_cny: 51_250_000,
+							inside_dish_shares: 200_000,
+							outer_dish_shares: 300_000,
+							inside_outer_ratio: 1.5,
+							fetched_at: "2026-06-04T10:15:00+08:00",
+							source: "eltdx",
+						})),
+					},
+				}),
+			});
+		});
+
+		await page.goto(`${webOrigin}/`, { waitUntil: "networkidle" });
+		await expect(page.getByTestId("live-market-pulse-bar")).toBeVisible();
+		expect(pulseCalls).toBeGreaterThanOrEqual(1);
+
+		// Switch QueryClock to historical -> LiveMarketPulseBar vanishes and ZERO live calls occur!
+		await page.getByTestId("query-clock-pill").click();
+		await page.getByTestId("query-clock-step-prev").click();
+		await expect(page.getByTestId("query-clock-time-travel-banner")).toBeVisible();
+		await expect(page.getByTestId("live-market-pulse-bar")).toHaveCount(0);
+
+		const pulseCountAtSwitch = pulseCalls;
+		const quoteCountAtSwitch = quoteCalls;
+		await page.waitForTimeout(5500);
+		expect(pulseCalls).toBe(pulseCountAtSwitch);
+		expect(quoteCalls).toBe(quoteCountAtSwitch);
+
+		// Return to live cleanly
+		await page.getByTestId("query-clock-banner-return-live").click();
+		await expect(page.getByTestId("query-clock-time-travel-banner")).toHaveCount(0);
+
+		// Esc trail unwind: /markets?view=etf -> Space quick-chart -> 进入标的详情 -> Esc pops trail back to /markets!
+		await page.goto(`${webOrigin}/markets?view=etf`, { waitUntil: "networkidle" });
+		const firstRow = page.getByTestId("ditto-table-row").first();
+		await firstRow.focus();
+		await page.keyboard.press("Space");
+		const split = page.getByTestId("linked-quick-chart-pane");
+		await expect(split).toBeVisible();
+		await split.getByTestId("quick-chart-expand").click();
+		await expect(page).toHaveURL(/\/instruments\//);
+		await expect(page.getByRole("tab", { name: "行情" })).toBeVisible();
+		await expect(page.getByTestId("shell-trail-back")).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(page).toHaveURL(/\/markets/);
+
+		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
+	});
 });

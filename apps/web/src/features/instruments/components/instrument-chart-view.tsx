@@ -1,12 +1,34 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChartCockpit, type CockpitMarker, type CockpitOverlay, type CockpitPriceZone } from "@/components/chart";
+import {
+	fetchIntradayBars,
+	fetchIntradayVolumeProfile,
+	type IntradayOverlayLiteral,
+	intradayQueryKeys,
+} from "@/api/intraday";
+import {
+	ChartCockpit,
+	type CockpitMarker,
+	type CockpitOverlay,
+	type CockpitPriceZone,
+	type CollisionPriceLabelSpec,
+} from "@/components/chart";
 import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-data";
+import { OrderBookDepthLadder } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain";
+import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { useQueryClockStore } from "@/features/shell";
 import { useBarReplay } from "@/hooks/use-bar-replay";
+import { useLiveMicrostructure } from "@/hooks/use-live-quotes";
 import { ErrorState } from "@/lib/error-boundary";
+import {
+	INTRADAY_LABEL_PRIORITY,
+	isIntradayBarPeriod,
+	mapIntradayBarsToCockpit,
+	mapVolumeProfileToSpec,
+} from "@/lib/intraday-chart-mapping";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { shortIdentity } from "@/lib/short-identity";
 import { StaleIndicator } from "@/lib/stale-indicator";
@@ -123,6 +145,12 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	const [weeklyCutoff, setWeeklyCutoff] = useState("");
 	const chartAsOf = period === "weekly" && weeklyCutoff ? `${weeklyCutoff}:00+08:00` : null;
 	const [toggles, setToggles] = useState<IndicatorToggles>(() => readIndicatorToggles());
+	const [intradayToggles, setIntradayToggles] = useState({
+		vwap: true,
+		referenceLines: true,
+		vpoc: false,
+		structure: false,
+	});
 	const updateToggle = (key: keyof IndicatorToggles, value: boolean) => {
 		setToggles((previous) => {
 			const next = { ...previous, [key]: value };
@@ -134,6 +162,9 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	const detail = useInstrumentDetail(id);
 	const clockMode = useQueryClockStore((state) => state.mode);
 	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
+	const intradaySelected = isIntradayBarPeriod(period);
+	const numericInstrumentId = Number(id);
+	const validInstrumentId = Number.isInteger(numericInstrumentId) && numericInstrumentId > 0;
 	// ETF 复权已接入服务端留存 payload 链（fund_adj，批次3）——
 	// 股票/ETF 同一复权切换，缺因子由服务端 fail closed 而非前端静默降级。
 	const isEtf = detail.data?.asset_class === "etf";
@@ -147,14 +178,84 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 			? dateYearsBefore(effectiveEndDate, 1)
 			: startDate;
 
+	const dailyQueryPeriod: "daily" | "weekly" | "monthly" = intradaySelected ? "daily" : period;
 	const query = useInstrumentChart(id, {
 		adjustment: effectiveAdjustment,
 		allowExperimental: includeExperimental,
 		endDate: effectiveEndDate,
 		startDate: effectiveStartDate,
-		period,
+		period: dailyQueryPeriod,
 		...(chartAsOf ? { asOf: chartAsOf } : {}),
 	});
+
+	const intradayOverlaysList = useMemo<readonly IntradayOverlayLiteral[]>(() => {
+		const list: IntradayOverlayLiteral[] = [];
+		if (intradayToggles.referenceLines) list.push("reference_lines");
+		if (intradayToggles.vwap) list.push("vwap");
+		if (intradayToggles.structure) list.push("structure_events");
+		return list;
+	}, [intradayToggles.referenceLines, intradayToggles.structure, intradayToggles.vwap]);
+
+	const intradayAdj = effectiveAdjustment === "qfq" ? "qfq" : "none";
+	const intradayAsOfDate = clockMode === "historical" ? clockAsOfDate : effectiveEndDate;
+	const intradayQuery = useQuery({
+		queryKey: intradayQueryKeys.intradayBars({
+			instrumentId: validInstrumentId ? numericInstrumentId : 0,
+			period: intradaySelected ? period : "15m",
+			adjustment: intradayAdj,
+			clockMode,
+			asOfDate: intradayAsOfDate ?? null,
+			overlays: intradayOverlaysList,
+		}),
+		queryFn: ({ signal }) =>
+			fetchIntradayBars(
+				{
+					instrument_id: numericInstrumentId,
+					period: intradaySelected ? period : "15m",
+					adjustment: intradayAdj,
+					clock_mode: clockMode,
+					as_of_date: intradayAsOfDate ?? null,
+					lookback_days: 10,
+					overlays: [...intradayOverlaysList],
+					refresh: clockMode === "live",
+				},
+				signal,
+			),
+		enabled: intradaySelected && validInstrumentId,
+		retry: false,
+	});
+
+	const intradayFallbackActive =
+		intradaySelected && (intradayQuery.isError || Boolean(intradayQuery.data?.fallback_to_daily));
+	const usingIntraday = intradaySelected && !intradayFallbackActive && (intradayQuery.data?.bars?.length ?? 0) > 0;
+	const vpTradeDate = intradayQuery.data?.bars?.at(-1)?.trade_date ?? intradayAsOfDate ?? effectiveEndDate;
+	const volumeProfileQuery = useQuery({
+		queryKey: intradayQueryKeys.volumeProfile(
+			validInstrumentId ? numericInstrumentId : 0,
+			vpTradeDate,
+			clockMode === "historical" ? clockAsOfDate : null,
+		),
+		queryFn: ({ signal }) =>
+			fetchIntradayVolumeProfile(
+				{
+					instrument_id: numericInstrumentId,
+					trade_date: vpTradeDate,
+					num_bins: 32,
+					as_of_date: clockMode === "historical" ? clockAsOfDate : null,
+				},
+				signal,
+			),
+		enabled: usingIntraday && intradayToggles.vpoc && validInstrumentId && Boolean(vpTradeDate),
+		retry: false,
+	});
+
+	const liveMicrostructure = useLiveMicrostructure({
+		instrumentIds: validInstrumentId ? [numericInstrumentId] : [],
+		clockMode,
+		asOfDate: clockAsOfDate,
+		enabled: validInstrumentId,
+	});
+	const activeMicroItem = liveMicrostructure.query.data?.items?.[0] ?? null;
 
 	// 指标序列口径为日线（周/月指标窗口语义不同，不近似换算）。
 	const indicatorKinds = useMemo(() => {
@@ -326,37 +427,83 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 		[drill],
 	);
 
-	const combinedOverlays = useMemo(
-		() => (navOverlay ? [...indicatorOverlaysList, navOverlay] : indicatorOverlaysList),
-		[indicatorOverlaysList, navOverlay],
+	const mappedIntraday = useMemo(
+		() =>
+			usingIntraday
+				? mapIntradayBarsToCockpit(intradayQuery.data, {
+						showReferenceLines: intradayToggles.referenceLines,
+						showVwap: intradayToggles.vwap,
+						showStructure: intradayToggles.structure,
+					})
+				: null,
+		[
+			intradayQuery.data,
+			intradayToggles.referenceLines,
+			intradayToggles.structure,
+			intradayToggles.vwap,
+			usingIntraday,
+		],
 	);
+	const intradayVolumeProfile = useMemo(
+		() => (usingIntraday && intradayToggles.vpoc ? mapVolumeProfileToSpec(volumeProfileQuery.data) : null),
+		[intradayToggles.vpoc, usingIntraday, volumeProfileQuery.data],
+	);
+	const activePriceLabels = useMemo<readonly CollisionPriceLabelSpec[]>(() => {
+		const list: CollisionPriceLabelSpec[] = [...(mappedIntraday?.priceLabels ?? [])];
+		if (intradayVolumeProfile?.vpocPrice != null) {
+			list.push({
+				id: "lbl-vpoc",
+				label: "VPOC",
+				price: intradayVolumeProfile.vpocPrice,
+				valueText: intradayVolumeProfile.vpocPrice.toFixed(2),
+				color: "var(--brand-accent)",
+				priority: INTRADAY_LABEL_PRIORITY.vpoc,
+			});
+		}
+		return list;
+	}, [intradayVolumeProfile?.vpocPrice, mappedIntraday?.priceLabels]);
+
+	const activeDisplayBars = mappedIntraday ? mappedIntraday.bars : displayBars;
+	const combinedOverlays = useMemo(() => {
+		if (mappedIntraday) return mappedIntraday.overlays;
+		return navOverlay ? [...indicatorOverlaysList, navOverlay] : indicatorOverlaysList;
+	}, [indicatorOverlaysList, mappedIntraday, navOverlay]);
 	const combinedSubPanes = useMemo(
-		() => [...indicatorSubPaneList, ...(rvolPane ? [rvolPane] : []), ...(smartMoneyPane ? [smartMoneyPane] : [])],
-		[indicatorSubPaneList, rvolPane, smartMoneyPane],
+		() =>
+			mappedIntraday
+				? []
+				: [...indicatorSubPaneList, ...(rvolPane ? [rvolPane] : []), ...(smartMoneyPane ? [smartMoneyPane] : [])],
+		[indicatorSubPaneList, mappedIntraday, rvolPane, smartMoneyPane],
 	);
-	const combinedMarkers = useMemo(() => [...drillMarkers, ...paSwingMarkers], [drillMarkers, paSwingMarkers]);
+	const combinedMarkers = useMemo(
+		() => (mappedIntraday ? mappedIntraday.markers : [...drillMarkers, ...paSwingMarkers]),
+		[drillMarkers, mappedIntraday, paSwingMarkers],
+	);
+	const combinedPriceZones = useMemo(
+		() => (mappedIntraday ? mappedIntraday.priceZones : paFvgZones),
+		[mappedIntraday, paFvgZones],
+	);
+	const replaySupported = period === "daily" || intradaySelected;
 	const barReplay = useBarReplay({
-		bars: displayBars,
+		bars: activeDisplayBars,
 		overlays: combinedOverlays,
 		subPanes: combinedSubPanes,
 		markers: combinedMarkers,
-		priceZones: paFvgZones,
+		priceZones: combinedPriceZones,
+		referenceLines: mappedIntraday?.referenceLines ?? [],
+		volumeProfile: intradayVolumeProfile,
 	});
 	const { stopReplay } = barReplay;
 	useEffect(() => {
-		if (period !== "daily") {
+		// Changing timeframe or instrument resets active replay cursor cleanly.
+		if (period || id) {
 			stopReplay();
 		}
-	}, [period, stopReplay]);
-	useEffect(() => {
-		if (id) {
-			stopReplay();
-		}
-	}, [id, stopReplay]);
+	}, [period, id, stopReplay]);
 
 	const effectiveAnswerBars = useMemo(
-		() => (barReplay.replayActive ? barReplay.visibleBars : bars),
-		[barReplay.replayActive, barReplay.visibleBars, bars],
+		() => (barReplay.replayActive ? barReplay.visibleBars : mappedIntraday ? mappedIntraday.bars : bars),
+		[barReplay.replayActive, barReplay.visibleBars, bars, mappedIntraday],
 	);
 	const effectiveAnswer = useMemo(() => primaryAnswerFromBars(effectiveAnswerBars), [effectiveAnswerBars]);
 	const effectiveLatestBar = useMemo(() => {
@@ -506,35 +653,70 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 					className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-(--color-border-subtle) px-3 py-2"
 					data-info-unit="instrument-chart-indicators"
 				>
-					<span className="text-xs text-(--color-foreground-tertiary)">指标</span>
-					{(
-						[
-							["ma", "MA(5/20/60)"],
-							["donchian", "DON(20)"],
-							["macd", "MACD"],
-							["rsi", "RSI"],
-							["atr", "ATR"],
-							["swing", "Swing H/L"],
-							["fvg", "ICT FVG"],
-							["rvol", "相对量 RVOL"],
-							["smartMoney", isEtf ? "主力/份额流" : "主力净流"],
-						] as const
-					).map(([key, label]) => (
-						<label key={key} className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
-							<input
-								type="checkbox"
-								checked={toggles[key]}
-								disabled={period !== "daily"}
-								onChange={(event) => updateToggle(key, event.currentTarget.checked)}
-								data-testid={`indicator-toggle-${key}`}
-							/>
-							{label}
-						</label>
-					))}
-					{period === "daily" && displayBars.length > 0 && (
+					<span className="text-xs text-(--color-foreground-tertiary)">{intradaySelected ? "日内图层" : "指标"}</span>
+					{intradaySelected ? (
+						<>
+							{(
+								[
+									["vwap", "VWAP ±1σ/2σ"],
+									["referenceLines", "PDH/PDL/ORB"],
+									["vpoc", "VPOC 分布"],
+									["structure", "FVG/Sweep/威科夫"],
+								] as const
+							).map(([key, label]) => (
+								<label key={key} className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
+									<input
+										type="checkbox"
+										checked={intradayToggles[key]}
+										onChange={(event) => {
+											const checked = event.currentTarget.checked;
+											setIntradayToggles((prev) => ({ ...prev, [key]: checked }));
+										}}
+										data-testid={`intraday-toggle-${key}`}
+									/>
+									{label}
+								</label>
+							))}
+							{intradayQuery.data?.degraded_source && (
+								<span
+									data-testid="intraday-degraded-source-badge"
+									className="rounded-(--radius-2) bg-(--status-warn-bg) px-1.5 py-0.5 font-data text-xs text-(--status-warn-fg)"
+								>
+									降级源：{intradayQuery.data.degraded_source}
+								</span>
+							)}
+						</>
+					) : (
+						(
+							[
+								["ma", "MA(5/20/60)"],
+								["donchian", "DON(20)"],
+								["macd", "MACD"],
+								["rsi", "RSI"],
+								["atr", "ATR"],
+								["swing", "Swing H/L"],
+								["fvg", "ICT FVG"],
+								["rvol", "相对量 RVOL"],
+								["smartMoney", isEtf ? "主力/份额流" : "主力净流"],
+							] as const
+						).map(([key, label]) => (
+							<label key={key} className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
+								<input
+									type="checkbox"
+									checked={toggles[key]}
+									disabled={period !== "daily"}
+									onChange={(event) => updateToggle(key, event.currentTarget.checked)}
+									data-testid={`indicator-toggle-${key}`}
+								/>
+								{label}
+							</label>
+						))
+					)}
+					{replaySupported && activeDisplayBars.length > 0 && (
 						<div className="ml-auto flex items-center gap-1.5">
 							<button
 								type="button"
+								aria-pressed={barReplay.replayActive}
 								data-testid="instrument-bar-replay-toggle"
 								onClick={barReplay.toggleReplay}
 								className={`rounded-(--radius-sm) border px-2 py-0.5 text-xs ${
@@ -569,7 +751,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							)}
 						</div>
 					)}
-					{isEtf && !chartAsOf && (
+					{isEtf && !chartAsOf && !intradaySelected && (
 						<label className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
 							<input
 								type="checkbox"
@@ -580,7 +762,9 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							净值
 						</label>
 					)}
-					{period !== "daily" && <span className="text-xs text-(--color-foreground-tertiary)">指标叠加仅日线周期</span>}
+					{!intradaySelected && period !== "daily" && (
+						<span className="text-xs text-(--color-foreground-tertiary)">指标叠加仅日线周期</span>
+					)}
 					{navUnavailable && (
 						<span
 							data-state="nav-unavailable"
@@ -712,8 +896,33 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 					</div>
 				)}
 
-				{query.isLoading && <LoadingSkeleton variant="chart" />}
-				{query.isError && !experimentalBlocked && (
+				{intradayFallbackActive && (
+					<div
+						role="status"
+						data-testid="intraday-fallback-banner"
+						className="mx-3 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--feedback-banner-warning-border) bg-(--status-warn-bg) px-3 py-2 text-xs text-(--status-warn-fg)"
+					>
+						<span>
+							⚠ 日内分钟源暂不可用（
+							{intradayQuery.data?.degraded_reason ??
+								(intradayQuery.error instanceof Error ? intradayQuery.error.message : "源故障")}
+							），已优雅回退日线视图并保留所选周期 {period}。
+						</span>
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="intraday-retry-button"
+							onClick={() => void intradayQuery.refetch()}
+						>
+							恢复分钟源
+						</Button>
+					</div>
+				)}
+				{((intradaySelected && intradayQuery.isLoading && !query.data) || (!intradaySelected && query.isLoading)) && (
+					<LoadingSkeleton variant="chart" />
+				)}
+				{!intradaySelected && query.isError && !experimentalBlocked && (
 					<ErrorState description={query.error.message} onRetry={() => void query.refetch()} />
 				)}
 				{experimentalBlocked && (
@@ -727,17 +936,17 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 						<ButtonLikeRetry onClick={() => void query.refetch()} />
 					</div>
 				)}
-				{query.data?.bars.length === 0 && (
+				{!usingIntraday && query.data?.bars.length === 0 && (
 					<div className="p-10 text-center text-sm text-(--color-foreground-tertiary)">
 						所选日期范围没有可见行情；可放宽日期范围或在数据看台确认该标的的摄取覆盖。
 					</div>
 				)}
-				{query.data && (
-					<div className="p-3">
+				{(usingIntraday || query.data) && (
+					<div className="space-y-3 p-3">
 						<ChartCockpit
 							chartId={`instrument-candles-${id}`}
 							rangeId={`instrument-${id}`}
-							ariaLabel={`${detail.data?.name ?? id} ${period === "daily" ? "日" : period === "weekly" ? "周" : "月"}K 线（${effectiveAdjustment === "none" ? "原始价" : effectiveAdjustment === "qfq" ? "前复权" : "后复权"}），含成交量`}
+							ariaLabel={`${detail.data?.name ?? id} ${usingIntraday ? period : period === "daily" ? "日" : period === "weekly" ? "周" : "月"}K 线（${effectiveAdjustment === "none" ? "原始价" : effectiveAdjustment === "qfq" ? "前复权" : "后复权"}），含成交量`}
 							series={[
 								{ id: "ohlc", kind: "candle", color: "var(--chart-series-neutral)", bars: barReplay.visibleBars },
 							]}
@@ -745,12 +954,21 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							subPanes={barReplay.visibleSubPanes}
 							markers={barReplay.visibleMarkers}
 							priceZones={barReplay.visiblePriceZones}
-							initialFocusTime={drillTime}
+							referenceLines={barReplay.visibleReferenceLines}
+							volumeProfile={barReplay.visibleVolumeProfile}
+							priceLabels={usingIntraday ? activePriceLabels : []}
+							timeVisible={usingIntraday}
+							initialFocusTime={usingIntraday ? null : drillTime}
 							asOf={
-								drillAsOf ?? {
-									time: Date.parse(query.data.as_of) / 1000,
-									label: `行情决策 ${query.data.as_of}`,
-								}
+								usingIntraday
+									? null
+									: (drillAsOf ??
+										(query.data
+											? {
+													time: Date.parse(query.data.as_of) / 1000,
+													label: `行情决策 ${query.data.as_of}`,
+												}
+											: null))
 							}
 							// as_of 是服务端决策时钟，不是数据观测新鲜度；
 							// 陈旧状态由外层面板按 stale_reason 表达。
@@ -760,19 +978,33 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							identity={{
 								// P4（issue 628）：叠加限制随身份进导出——NAV 不入 CSV，
 								// 其覆盖限制（状态/库尾/测量时点）随 dataSourceName 携带。
-								dataSourceName: `K线 ${query.data.sources.join(", ")}${query.data.data_version_id ? `；版本 ${query.data.data_version_id}` : ""}${overlayShown ? "；叠加线不入 CSV 导出" : ""}${!chartAsOf && isEtf && toggles.nav ? `；etf_nav ${navCoverage ? `${navCoverage.status}(库内至 ${navCoverage.measured_end ?? "?"}, 测量 ${navCoverage.measured_at})` : "覆盖未知"}` : ""}`,
+								dataSourceName: usingIntraday
+									? `分钟线 ${intradayQuery.data?.source ?? "eltdx"} (${intradayQuery.data?.freshness_semantics ?? "intraday_cached_non_pit"})`
+									: `K线 ${query.data?.sources.join(", ") ?? ""}${query.data?.data_version_id ? `；版本 ${query.data.data_version_id}` : ""}${overlayShown ? "；叠加线不入 CSV 导出" : ""}${!chartAsOf && isEtf && toggles.nav ? `；etf_nav ${navCoverage ? `${navCoverage.status}(库内至 ${navCoverage.measured_end ?? "?"}, 测量 ${navCoverage.measured_at})` : "覆盖未知"}` : ""}`,
 								// A drill marker can show a separate source-run clock.
-								asOfIso: query.data?.as_of ?? null,
-								snapshotId: query.data?.source_snapshot_ids.join(",") ?? null,
-								calendarSnapshotIds: query.data?.calendar_snapshot_ids.join(",") ?? null,
-								missingSessions,
-								knowledgeCutoff: query.data?.knowledge_cutoff ?? null,
-								publicationCutoff: query.data?.publication_cutoff ?? null,
-								adjustment: effectiveAdjustment,
-								period,
+								asOfIso: usingIntraday ? (intradayQuery.data?.fetched_at ?? null) : (query.data?.as_of ?? null),
+								snapshotId: usingIntraday ? null : (query.data?.source_snapshot_ids.join(",") ?? null),
+								calendarSnapshotIds: usingIntraday ? null : (query.data?.calendar_snapshot_ids.join(",") ?? null),
+								missingSessions: usingIntraday ? [] : missingSessions,
+								knowledgeCutoff: usingIntraday ? null : (query.data?.knowledge_cutoff ?? null),
+								publicationCutoff: usingIntraday ? null : (query.data?.publication_cutoff ?? null),
+								adjustment: usingIntraday ? intradayAdj : effectiveAdjustment,
+								period: usingIntraday ? period : dailyQueryPeriod,
 							}}
 							exportName={`instrument-${id}-${period}`}
 						/>
+						{liveMicrostructure.isActive && activeMicroItem && (
+							<OrderBookDepthLadder
+								buyLevels={activeMicroItem.buy_levels ?? []}
+								sellLevels={activeMicroItem.sell_levels ?? []}
+								spreadBps={activeMicroItem.spread_bps}
+								obi5={activeMicroItem.obi_5}
+								sameSideDepth5Cny={activeMicroItem.same_side_depth_5_cny}
+								orderToDepthRatio={activeMicroItem.order_to_depth_ratio}
+								warningReasons={activeMicroItem.warning_reasons}
+								compact
+							/>
+						)}
 					</div>
 				)}
 			</ContextSection>

@@ -1,10 +1,80 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: dba36173c86b4a00e6a68ab8fddc7c90b3d4faa6c0d9cfaf5f49619ef9fb2a88
+ * Schema SHA-256: 72835f5eb09209948b297b4d829ec28f83108c02646415799a922f7f7dfce991
  * Generator: ditto-operation-response-contracts 4
  */
 
 export const operationResponseContracts = {
+  "delete /api/v1/market/observations/{observation_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "delete /api/v1/market/watchlist/items/{instrument_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "delete /api/v1/markets/calendar/events/{event_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "delete /api/v1/research/comparison-evidences/{evidence_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "delete /api/v1/research/falsified-hypotheses/{hypothesis_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "delete /api/v1/research/private-notes/{note_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "delete /api/v1/research/study-drafts/{study_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "delete /api/v1/universes/{universe_id}": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -16,6 +86,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/backtests/compare-divergence": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -445,6 +525,16 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "get /api/v1/market/instruments/{instrument_id}/dual-context": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "get /api/v1/market/next-day-plans": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -456,6 +546,36 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/market/next-day-plans/{plan_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/market/observations": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/market/watchlist/items": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/markets/calendar": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -685,6 +805,26 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "get /api/v1/portfolio/order-draft-batches": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/portfolio/review/blind-replay/sessions": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "get /api/v1/portfolio/review/calendar": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -765,6 +905,16 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "get /api/v1/portfolio/signal-plans": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "get /api/v1/portfolio/signals/today": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -776,6 +926,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/portfolio/signals/vetoes": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/research/comparison-evidences": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -845,6 +1005,16 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "get /api/v1/research/falsified-hypotheses": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "get /api/v1/research/judgments": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -856,6 +1026,36 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/research/judgments/{judgment_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/research/private-notes": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/research/study-drafts": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/research/study-drafts/{study_id}": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -1356,8 +1556,38 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "post /api/v1/market/observations": {
+    "201": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "post /api/v1/market/watchlist-quotes": {
     "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/market/watchlist/import-legacy": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/markets/calendar/events": {
+    "201": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
     "404": ["application/json"],
@@ -1466,6 +1696,56 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "post /api/v1/portfolio/order-draft-batches": {
+    "201": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/review/blind-replay/sessions": {
+    "201": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/review/blind-replay/sessions/{session_id}/lock": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/review/blind-replay/sessions/{session_id}/retry": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/review/blind-replay/sessions/{session_id}/step": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "post /api/v1/portfolio/reviews": {
     "201": ["application/json"],
     "400": ["application/json"],
@@ -1477,6 +1757,86 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "post /api/v1/portfolio/scenario-previews": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/signal-plans": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/signal-plans/{plan_id}/book": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/signal-plans/{plan_id}/confirm": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/signal-plans/{plan_id}/undo-last-leg": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/signal-plans/{plan_id}/unveto": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/signal-plans/{plan_id}/veto": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/signal-plans/{plan_id}/withdraw-confirm": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/signals/batch-simulate": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -1516,7 +1876,37 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "post /api/v1/portfolio/signals/veto-preview": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/research/comparison-evidences": {
+    "201": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "post /api/v1/research/factors/combine": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/research/factors/concentration-ablation": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -1556,7 +1946,37 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "post /api/v1/research/falsified-hypotheses": {
+    "201": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "post /api/v1/research/judgments": {
+    "201": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/research/private-notes": {
+    "201": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/research/study-drafts": {
     "201": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -1746,7 +2166,57 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "put /api/v1/market/watchlist/items": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "put /api/v1/market/watchlist/items/{instrument_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "put /api/v1/markets/calendar/events/{event_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "put /api/v1/paper/accounts/{account_id}/auto-follow": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "put /api/v1/research/private-notes/{note_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "put /api/v1/research/study-drafts/{study_id}": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -1799,6 +2269,48 @@ export const operationResponseContracts = {
 } as const;
 
 export const operationRequestContracts = {
+  "delete /api/v1/market/observations/{observation_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["observation_id"],
+    },
+  },
+  "delete /api/v1/market/watchlist/items/{instrument_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["instrument_id"],
+    },
+  },
+  "delete /api/v1/markets/calendar/events/{event_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["event_id"],
+    },
+  },
+  "delete /api/v1/research/comparison-evidences/{evidence_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["evidence_id"],
+    },
+  },
+  "delete /api/v1/research/falsified-hypotheses/{hypothesis_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["hypothesis_id"],
+    },
+  },
+  "delete /api/v1/research/private-notes/{note_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["note_id"],
+    },
+  },
+  "delete /api/v1/research/study-drafts/{study_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["study_id"],
+    },
+  },
   "delete /api/v1/universes/{universe_id}": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -1808,6 +2320,12 @@ export const operationRequestContracts = {
   "get /": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "get /api/v1/backtests/compare-divergence": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["baseline_run_id", "post_window_days", "significance_threshold_pp", "variant_run_id"],
     },
   },
   "get /api/v1/backtests/historical-coverage": {
@@ -2064,6 +2582,13 @@ export const operationRequestContracts = {
       "query": ["as_of", "as_of_date", "knowledge_cutoff", "phase", "publication_cutoff", "source_snapshot_id"],
     },
   },
+  "get /api/v1/market/instruments/{instrument_id}/dual-context": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["instrument_id"],
+      "query": ["account_id", "as_of_date", "phase"],
+    },
+  },
   "get /api/v1/market/next-day-plans": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -2074,6 +2599,24 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["plan_id"],
+    },
+  },
+  "get /api/v1/market/observations": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["instrument_id", "limit"],
+    },
+  },
+  "get /api/v1/market/watchlist/items": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["account_id"],
+    },
+  },
+  "get /api/v1/markets/calendar": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["account_id", "as_of_date", "category", "end_date", "holdings_only", "phase", "start_date"],
     },
   },
   "get /api/v1/markets/etf-rotation": {
@@ -2211,6 +2754,18 @@ export const operationRequestContracts = {
       "query": ["artifact_ids", "data_version_ids", "end_date", "initial_capital", "knowledge_cutoff", "publication_cutoff", "start_date", "strategy_id"],
     },
   },
+  "get /api/v1/portfolio/order-draft-batches": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["account_id", "limit", "signal_date"],
+    },
+  },
+  "get /api/v1/portfolio/review/blind-replay/sessions": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["account_id", "instrument_id"],
+    },
+  },
   "get /api/v1/portfolio/review/calendar": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -2259,6 +2814,12 @@ export const operationRequestContracts = {
       "query": ["account_id", "as_of_date"],
     },
   },
+  "get /api/v1/portfolio/signal-plans": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["account_id", "instrument_id", "signal_date", "status"],
+    },
+  },
   "get /api/v1/portfolio/signals/today": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -2269,6 +2830,12 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "query": ["account_id", "end_date", "limit", "start_date", "strategy_id"],
+    },
+  },
+  "get /api/v1/research/comparison-evidences": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["baseline_run_id", "variant_run_id"],
     },
   },
   "get /api/v1/research/factors": {
@@ -2306,6 +2873,11 @@ export const operationRequestContracts = {
       "query": ["adj", "asset_class", "end_date", "holding_period", "n_quantiles", "rolling_ir_window", "start_date", "version"],
     },
   },
+  "get /api/v1/research/falsified-hypotheses": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
   "get /api/v1/research/judgments": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -2316,6 +2888,24 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["judgment_id"],
+    },
+  },
+  "get /api/v1/research/private-notes": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["snapshot_as_of_date", "subject_id", "subject_type"],
+    },
+  },
+  "get /api/v1/research/study-drafts": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["month_query", "preset_key"],
+    },
+  },
+  "get /api/v1/research/study-drafts/{study_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["study_id"],
     },
   },
   "get /api/v1/source/{source}/{dataset}": {
@@ -2592,7 +3182,22 @@ export const operationRequestContracts = {
       "header": ["X-Ditto-API-Contract-Version"],
     },
   },
+  "post /api/v1/market/observations": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
   "post /api/v1/market/watchlist-quotes": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/market/watchlist/import-legacy": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/markets/calendar/events": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
     },
@@ -2652,12 +3257,86 @@ export const operationRequestContracts = {
       "path": ["session_id"],
     },
   },
+  "post /api/v1/portfolio/order-draft-batches": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/portfolio/review/blind-replay/sessions": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/portfolio/review/blind-replay/sessions/{session_id}/lock": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["session_id"],
+    },
+  },
+  "post /api/v1/portfolio/review/blind-replay/sessions/{session_id}/retry": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["session_id"],
+    },
+  },
+  "post /api/v1/portfolio/review/blind-replay/sessions/{session_id}/step": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["session_id"],
+    },
+  },
   "post /api/v1/portfolio/reviews": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
     },
   },
   "post /api/v1/portfolio/scenario-previews": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/portfolio/signal-plans": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/portfolio/signal-plans/{plan_id}/book": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["plan_id"],
+    },
+  },
+  "post /api/v1/portfolio/signal-plans/{plan_id}/confirm": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["plan_id"],
+    },
+  },
+  "post /api/v1/portfolio/signal-plans/{plan_id}/undo-last-leg": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["plan_id"],
+    },
+  },
+  "post /api/v1/portfolio/signal-plans/{plan_id}/unveto": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["plan_id"],
+    },
+  },
+  "post /api/v1/portfolio/signal-plans/{plan_id}/veto": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["plan_id"],
+    },
+  },
+  "post /api/v1/portfolio/signal-plans/{plan_id}/withdraw-confirm": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["plan_id"],
+    },
+  },
+  "post /api/v1/portfolio/signals/batch-simulate": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
     },
@@ -2677,7 +3356,22 @@ export const operationRequestContracts = {
       "header": ["X-Ditto-API-Contract-Version"],
     },
   },
+  "post /api/v1/portfolio/signals/veto-preview": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/research/comparison-evidences": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
   "post /api/v1/research/factors/combine": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/research/factors/concentration-ablation": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
     },
@@ -2698,7 +3392,22 @@ export const operationRequestContracts = {
       "path": ["factor_id"],
     },
   },
+  "post /api/v1/research/falsified-hypotheses": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
   "post /api/v1/research/judgments": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/research/private-notes": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/research/study-drafts": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
     },
@@ -2800,10 +3509,39 @@ export const operationRequestContracts = {
       "path": ["universe_id"],
     },
   },
+  "put /api/v1/market/watchlist/items": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "put /api/v1/market/watchlist/items/{instrument_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["instrument_id"],
+    },
+  },
+  "put /api/v1/markets/calendar/events/{event_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["event_id"],
+    },
+  },
   "put /api/v1/paper/accounts/{account_id}/auto-follow": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["account_id"],
+    },
+  },
+  "put /api/v1/research/private-notes/{note_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["note_id"],
+    },
+  },
+  "put /api/v1/research/study-drafts/{study_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["study_id"],
     },
   },
   "put /api/v1/strategies/v3/specs/{strategy_id}": {

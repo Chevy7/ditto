@@ -7,6 +7,7 @@ import {
 	HistogramSeries,
 	type IChartApi,
 	type ISeriesApi,
+	type ISeriesPrimitive,
 	LineSeries,
 	LineStyle,
 	type LogicalRange,
@@ -27,6 +28,7 @@ import {
 	directionColorToken,
 	FRESHNESS_THRESHOLDS,
 	type FreshnessBucket,
+	formatBarTimestamp,
 	formatReadoutTime,
 	lastNonNullClose,
 	mergedGapRanges,
@@ -42,9 +44,17 @@ import {
 import type { CockpitLineStyle } from "./chart-legend";
 import { useChartTheme } from "./chart-theme";
 import { broadcastCrosshairTime, broadcastVisibleRange, joinRangeGroup } from "./cockpit-link";
+import { type CollisionPriceLabelSpec, CollisionPriceLabelsOverlay } from "./collision-price-labels-overlay";
+import {
+	DecisionBracketLiveBarOverlay,
+	type LiveInFlightBarSpec,
+	type OffsetBracketSpec,
+} from "./decision-bracket-live-bar-overlay";
 import { PaneBands } from "./pane-bands";
 import { PriceZones } from "./price-zones";
+import { type ReferenceLineSpec, ReferenceLinesOverlay } from "./reference-lines-overlay";
 import { type RightEndLabelItem, RightEndLabels } from "./right-end-labels";
+import { VolumeProfileOverlay, type VolumeProfileSpec } from "./volume-profile-overlay";
 
 /**
  * Chart Cockpit 核心 shell：lightweight-charts 5 多 pane 工作台。
@@ -176,6 +186,14 @@ export type ChartCockpitProps = {
 	readonly bands?: readonly CockpitBand[];
 	/** 主图价格区间矩形（支撑/阻力/箱体）。 */
 	readonly priceZones?: readonly CockpitPriceZone[];
+	/** LWC ISeriesPrimitive #1: 日内/交易参考线（PDH/PDL/PDC/ORB-15/VWAP/止损/计划价）。 */
+	readonly referenceLines?: readonly ReferenceLineSpec[];
+	/** LWC ISeriesPrimitive #2: 右侧 14% 宽度 32 档成交量分布（VPOC/VAH/VAL，随 PNG 导出保留）。 */
+	readonly volumeProfile?: VolumeProfileSpec | null;
+	/** LWC ISeriesPrimitive #3: 防碰撞右侧价签优先级引擎（stop > plan/cost > drift > prevClose > note）。 */
+	readonly priceLabels?: readonly CollisionPriceLabelSpec[];
+	/** LWC ISeriesPrimitive #4: 计划价 ↔ 现价/成交价偏移连接括号（在途空心柱自动由 isComplete=false 派生）。 */
+	readonly offsetBracket?: OffsetBracketSpec | null;
 	/** 受控钉住交易日（Unix 秒）；传入时由外部状态/URL 驱动钉住竖线，不重置缩放。 */
 	readonly pinnedTime?: number | null;
 	/** 钉住交易日变更回调（点击或 Enter 钉住，再次点击或 Esc 取消）。 */
@@ -220,6 +238,8 @@ const EMPTY_SUBPANES: readonly CockpitSubPane[] = [];
 const EMPTY_BANDS: readonly CockpitBand[] = [];
 const EMPTY_PRICE_ZONES: readonly CockpitPriceZone[] = [];
 const EMPTY_MARKERS: readonly CockpitMarker[] = [];
+const EMPTY_REFERENCE_LINES: readonly ReferenceLineSpec[] = [];
+const EMPTY_PRICE_LABELS: readonly CollisionPriceLabelSpec[] = [];
 
 function toLwcLineStyle(style?: CockpitLineStyle): LineStyle {
 	if (style === "dashed") return LineStyle.Dashed;
@@ -381,6 +401,10 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		subPanes = EMPTY_SUBPANES,
 		bands = EMPTY_BANDS,
 		priceZones = EMPTY_PRICE_ZONES,
+		referenceLines = EMPTY_REFERENCE_LINES,
+		volumeProfile = null,
+		priceLabels = EMPTY_PRICE_LABELS,
+		offsetBracket = null,
 		pinnedTime: controlledPinnedTime,
 		selectedRange = null,
 		onRangeSelect,
@@ -408,6 +432,20 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	const rightEndLabelsRef = useRef<RightEndLabels | null>(null);
 	const primarySeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
 	const contentSeriesRef = useRef<ISeriesApi<SeriesType, Time>[]>([]);
+	const attachedSeriesPrimitivesRef = useRef<{
+		readonly series: ISeriesApi<SeriesType, Time>;
+		readonly primitives: readonly ISeriesPrimitive<Time>[];
+	} | null>(null);
+	const detachSeriesPrimitives = useCallback(() => {
+		const active = attachedSeriesPrimitivesRef.current;
+		if (!active) return;
+		if (typeof active.series.detachPrimitive === "function") {
+			for (const primitive of active.primitives) {
+				active.series.detachPrimitive(primitive);
+			}
+		}
+		attachedSeriesPrimitivesRef.current = null;
+	}, []);
 	const applyingLinkedRangeRef = useRef(false);
 	const applyingLinkedCrosshairRef = useRef(false);
 	const propsRef = useRef(props);
@@ -537,11 +575,18 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			// 有序列声明左轴时启用，保证数值参照系（12_ditto_data_views_spec §15.3）。
 			...(hasLeftPriceScale ? { leftPriceScale: { borderColor: theme.axisLine, visible: true } } : {}),
 			rightPriceScale: { borderColor: theme.axisLine },
+			...(timeVisible
+				? {
+						localization: {
+							timeFormatter: (time: Time) => (typeof time === "number" ? formatBarTimestamp(time, true) : String(time)),
+						},
+					}
+				: {}),
 			timeScale: {
 				borderColor: theme.axisLine,
 				timeVisible,
 				secondsVisible: false,
-				rightOffset: showRightEndLabels ? 18 : 4,
+				rightOffset: showRightEndLabels || priceLabels.length > 0 ? 18 : 4,
 			},
 		});
 		chartRef.current = chart;
@@ -631,6 +676,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		});
 
 		return () => {
+			detachSeriesPrimitives();
 			leave();
 			chart.remove();
 			chartRef.current = null;
@@ -652,12 +698,15 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		timeVisible,
 		showRightEndLabels,
 		hasLeftPriceScale,
+		detachSeriesPrimitives,
+		priceLabels.length,
 	]);
 
 	// 内容 effect：序列/水位线/成交量随数据、新鲜度或主题更新。
 	useEffect(() => {
 		const chart = chartRef.current;
 		if (!chart) return;
+		detachSeriesPrimitives();
 		for (const existing of contentSeriesRef.current) {
 			chart.removeSeries(existing);
 		}
@@ -750,6 +799,78 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			}
 		}
 		primarySeriesRef.current = primary ?? primaryCandle;
+		// 绑定 4 个 LWC 5.x ISeriesPrimitive 原语至主序列（随 removeSeries 自动分离与重建，并完整进入 PNG 导出）。
+		const primaryForPrimitives = primarySeriesRef.current;
+		if (primaryForPrimitives && typeof primaryForPrimitives.attachPrimitive === "function") {
+			const nextPrimitives: ISeriesPrimitive<Time>[] = [];
+			if (referenceLines.length > 0) {
+				const refOverlay = new ReferenceLinesOverlay({
+					levels: referenceLines.map((level) => ({
+						...level,
+						color: theme.resolve(level.color),
+						...(level.bandFill ? { bandFill: theme.resolve(level.bandFill) } : {}),
+					})),
+				});
+				primaryForPrimitives.attachPrimitive(refOverlay);
+				nextPrimitives.push(refOverlay);
+			}
+			if (volumeProfile && volumeProfile.bins.length > 0) {
+				const vpOverlay = new VolumeProfileOverlay({
+					profile: volumeProfile,
+					barColor: theme.resolve("var(--chart-vpoc-bar)"),
+					vpocColor: theme.resolve("var(--chart-vpoc)"),
+					vpocLineColor: theme.resolve("var(--brand-accent)"),
+					valueAreaLineColor: theme.axisText,
+				});
+				primaryForPrimitives.attachPrimitive(vpOverlay);
+				nextPrimitives.push(vpOverlay);
+			}
+			if (priceLabels.length > 0) {
+				const labelsOverlay = new CollisionPriceLabelsOverlay({
+					labels: priceLabels.map((item) => ({
+						...item,
+						color: theme.resolve(item.color),
+					})),
+					backgroundColor: theme.background,
+					textColor: theme.resolve("var(--text-primary)"),
+					solidTextColor: theme.resolve("var(--action-primary-fg)"),
+				});
+				primaryForPrimitives.attachPrimitive(labelsOverlay);
+				nextPrimitives.push(labelsOverlay);
+			}
+			const tailBar = series[0]?.kind === "candle" ? series[0].bars.at(-1) : undefined;
+			const liveBarSpec: LiveInFlightBarSpec | null =
+				tailBar && tailBar.isComplete === false && tailBar.close !== null
+					? {
+							time: tailBar.time,
+							open: tailBar.open ?? tailBar.close,
+							high: tailBar.high ?? Math.max(tailBar.open ?? tailBar.close, tailBar.close),
+							low: tailBar.low ?? Math.min(tailBar.open ?? tailBar.close, tailBar.close),
+							close: tailBar.close,
+							isComplete: false,
+						}
+					: null;
+			if (offsetBracket || liveBarSpec) {
+				const decisionOverlay = new DecisionBracketLiveBarOverlay({
+					bracket: offsetBracket
+						? {
+								...offsetBracket,
+								color: theme.resolve(offsetBracket.color),
+								planColor: theme.resolve(offsetBracket.planColor),
+							}
+						: null,
+					liveBar: liveBarSpec,
+					backgroundColor: theme.background,
+					upColor: theme.up,
+					downColor: theme.down,
+				});
+				primaryForPrimitives.attachPrimitive(decisionOverlay);
+				nextPrimitives.push(decisionOverlay);
+			}
+			if (nextPrimitives.length > 0) {
+				attachedSeriesPrimitivesRef.current = { series: primaryForPrimitives, primitives: nextPrimitives };
+			}
+		}
 		// 主 pane 比例在每次内容重填时都显式声明：重填会重建 pane，旧的
 		// stretch 随销毁丢失，不重设会回退均分（主图不再占主导）。
 		chart.panes()[0]?.setStretchFactor(PRICE_PANE_STRETCH);
@@ -982,6 +1103,10 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		subPanes,
 		bands,
 		priceZones,
+		referenceLines,
+		volumeProfile,
+		priceLabels,
+		offsetBracket,
 		markers,
 		initialFocusTime,
 		asOf,
@@ -991,6 +1116,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		showVolumePane,
 		showRightEndLabels,
 		publishPaneHeights,
+		detachSeriesPrimitives,
 	]);
 
 	// 非受控模式下：当序列已加载且不含已钉住的交易日，或 chartId 切换时清除陈旧钉住状态。
@@ -1227,7 +1353,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					data-pinned={pinnedTime !== null ? String(pinnedTime) : undefined}
 					className="mb-1.5 flex items-center gap-x-2.5 overflow-x-auto whitespace-nowrap border-b border-[var(--color-border-subtle)] pb-1.5 font-data text-[var(--text-xs)] text-[var(--color-foreground-secondary)] tabular-nums"
 				>
-					<span className="font-medium text-[var(--color-foreground)]">{formatDayLabel(activePriceBar.time)}</span>
+					<span className="font-medium text-[var(--color-foreground)]">
+						{timeVisible ? formatBarTimestamp(activePriceBar.time, true) : formatDayLabel(activePriceBar.time)}
+					</span>
 					<span>O {(activePriceBar.open ?? activePriceBar.close).toFixed(2)}</span>
 					<span>H {(activePriceBar.high ?? activePriceBar.close).toFixed(2)}</span>
 					<span>L {(activePriceBar.low ?? activePriceBar.close).toFixed(2)}</span>
@@ -1252,7 +1380,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					{pinnedTime !== null && (
 						<span className="ml-auto inline-flex items-center gap-1.5">
 							<span className="rounded border border-[var(--brand-accent)] px-1.5 py-0.5 text-[var(--brand-accent)]">
-								已钉住 {formatDayLabel(pinnedTime)}
+								已钉住 {timeVisible ? formatBarTimestamp(pinnedTime, true) : formatDayLabel(pinnedTime)}
 							</span>
 							<button
 								type="button"

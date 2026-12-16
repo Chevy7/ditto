@@ -45,6 +45,7 @@ from ditto_strategy.spec_v3.screener import (
     ScreenerCandidate,
     ScreenerRunSnapshot,
     ScreenerSpec,
+    ScreenerTemporalContext,
 )
 
 __all__ = [
@@ -513,6 +514,28 @@ class ScreenerV2StorePort(Protocol):
         """Read latest prior snapshot strictly before ``before_date``."""
         ...
 
+    def list_recent_prior_same_spec_runs(
+        self,
+        screener_id: str,
+        *,
+        spec_hash: str,
+        before_date: date,
+        as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+        limit: int = 30,
+    ) -> tuple[ScreenerRunSnapshot, ...]:
+        """List recent prior snapshots strictly before ``before_date`` newest first."""
+        ...
+
+    def list_runs_on_or_before(
+        self,
+        trade_date: date,
+        *,
+        as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+        limit: int = 20,
+    ) -> tuple[ScreenerRunSnapshot, ...]:
+        """List latest saved runs across screeners on or before ``trade_date``."""
+        ...
+
 
 class EodSignalV3StorePort(Protocol):
     """Protocol port for persisted Wave 2 EodSignalPackageV3 records."""
@@ -949,6 +972,23 @@ class SQLiteScreenerV2Store:
             "trade_date": snapshot.trade_date.isoformat(),
             "as_of_phase": snapshot.as_of_phase,
             "created_at": snapshot.created_at.isoformat(),
+            "entry_rank_threshold": snapshot.entry_rank_threshold,
+            "exit_rank_threshold": snapshot.exit_rank_threshold,
+            "temporal_context": (
+                {
+                    "observation_date": (
+                        snapshot.temporal_context.observation_date.isoformat()
+                    ),
+                    "basis_close_date": (
+                        snapshot.temporal_context.basis_close_date.isoformat()
+                    ),
+                    "earliest_executable_date": (
+                        snapshot.temporal_context.earliest_executable_date.isoformat()
+                    ),
+                }
+                if snapshot.temporal_context is not None
+                else None
+            ),
             "candidates": [
                 {
                     "instrument_id": c.instrument_id,
@@ -962,6 +1002,10 @@ class SQLiteScreenerV2Store:
                     "is_tradable": c.is_tradable,
                     "close": c.close,
                     "sparkline_10d": list(c.sparkline_10d),
+                    "prev_rank": c.prev_rank,
+                    "stay_days": c.stay_days,
+                    "entry_rank_threshold": c.entry_rank_threshold,
+                    "exit_rank_threshold": c.exit_rank_threshold,
                 }
                 for c in snapshot.candidates
             ],
@@ -1038,6 +1082,53 @@ class SQLiteScreenerV2Store:
             else None
         )
 
+    def list_recent_prior_same_spec_runs(
+        self,
+        screener_id: str,
+        *,
+        spec_hash: str,
+        before_date: date,
+        as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+        limit: int = 30,
+    ) -> tuple[ScreenerRunSnapshot, ...]:
+        """List recent prior runs strictly before ``before_date`` newest first."""
+        rows = self._client.fetchall(
+            """
+            SELECT payload_json FROM screener_saved_runs
+            WHERE screener_id = ? AND spec_hash = ? AND trade_date < ?
+              AND as_of_phase = ?
+            ORDER BY trade_date DESC
+            LIMIT ?
+            """,
+            (
+                screener_id,
+                spec_hash,
+                before_date.isoformat(),
+                as_of_phase,
+                max(1, limit),
+            ),
+        )
+        return tuple(_deserialize_screener_run(str(r["payload_json"])) for r in rows)
+
+    def list_runs_on_or_before(
+        self,
+        trade_date: date,
+        *,
+        as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+        limit: int = 20,
+    ) -> tuple[ScreenerRunSnapshot, ...]:
+        """List latest saved runs across screeners on or before ``trade_date``."""
+        rows = self._client.fetchall(
+            """
+            SELECT payload_json FROM screener_saved_runs
+            WHERE trade_date <= ? AND as_of_phase = ?
+            ORDER BY trade_date DESC, created_at DESC
+            LIMIT ?
+            """,
+            (trade_date.isoformat(), as_of_phase, max(1, limit)),
+        )
+        return tuple(_deserialize_screener_run(str(r["payload_json"])) for r in rows)
+
 
 def _deserialize_screener(payload_json: str) -> ScreenerSpec:
     data = cast(dict[str, object], orjson.loads(payload_json))
@@ -1091,9 +1182,36 @@ def _deserialize_screener_run(payload_json: str) -> ScreenerRunSnapshot:
             sparkline_10d=tuple(
                 float(x) for x in cast(list[float | int], c.get("sparkline_10d", []))
             ),
+            prev_rank=(
+                int(cast(int, c["prev_rank"]))
+                if c.get("prev_rank") is not None
+                else None
+            ),
+            stay_days=int(cast(int, c.get("stay_days", 1))),
+            entry_rank_threshold=(
+                int(cast(int, c["entry_rank_threshold"]))
+                if c.get("entry_rank_threshold") is not None
+                else None
+            ),
+            exit_rank_threshold=(
+                int(cast(int, c["exit_rank_threshold"]))
+                if c.get("exit_rank_threshold") is not None
+                else None
+            ),
         )
         for c in raw_cands
     )
+    raw_ctx = data.get("temporal_context")
+    temporal_context: ScreenerTemporalContext | None = None
+    if isinstance(raw_ctx, dict):
+        ctx_d = cast(dict[str, object], raw_ctx)
+        temporal_context = ScreenerTemporalContext(
+            observation_date=date.fromisoformat(str(ctx_d["observation_date"])),
+            basis_close_date=date.fromisoformat(str(ctx_d["basis_close_date"])),
+            earliest_executable_date=date.fromisoformat(
+                str(ctx_d["earliest_executable_date"])
+            ),
+        )
     return ScreenerRunSnapshot(
         run_id=str(data["run_id"]),
         screener_id=str(data["screener_id"]),
@@ -1103,6 +1221,17 @@ def _deserialize_screener_run(payload_json: str) -> ScreenerRunSnapshot:
         as_of_phase=cast(Literal["PRE_OPEN", "POST_CLOSE"], str(data["as_of_phase"])),
         candidates=candidates,
         created_at=datetime.fromisoformat(str(data["created_at"])),
+        entry_rank_threshold=(
+            int(cast(int, data["entry_rank_threshold"]))
+            if data.get("entry_rank_threshold") is not None
+            else None
+        ),
+        exit_rank_threshold=(
+            int(cast(int, data["exit_rank_threshold"]))
+            if data.get("exit_rank_threshold") is not None
+            else None
+        ),
+        temporal_context=temporal_context,
     )
 
 

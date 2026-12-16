@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
+import type { LiveQuoteItemResponse } from "@/api/intraday";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { ContributionBar } from "@/components/data/contribution-bar";
 import { pctDirectionClass } from "@/lib/format-market";
@@ -26,6 +27,9 @@ export interface TodayAccountSectionProps {
 		},
 		el: HTMLElement | null,
 	) => void;
+	readonly liveQuotes?: ReadonlyMap<number, LiveQuoteItemResponse> | undefined;
+	readonly liveQuotesActive?: boolean | undefined;
+	readonly liveQuotesFetching?: boolean | undefined;
 }
 
 function directionArrow(value: number): string {
@@ -42,6 +46,9 @@ export function TodayAccountSection({
 	onFocusInstrument,
 	onOpenInstrument,
 	onToggleQuickChart,
+	liveQuotes,
+	liveQuotesActive = false,
+	liveQuotesFetching = false,
 }: TodayAccountSectionProps) {
 	const [reconcileOpen, setReconcileOpen] = useState(false);
 
@@ -83,6 +90,14 @@ export function TodayAccountSection({
 						<path d="M3 9h14" />
 					</svg>
 					<h2>当日持仓损益</h2>
+					{liveQuotesActive && (
+						<span
+							data-testid="today-live-quotes-badge"
+							className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
+						>
+							盘中实时参考{liveQuotesFetching ? " · 刷新中" : ""}
+						</span>
+					)}
 				</div>
 
 				{vm ? (
@@ -195,6 +210,17 @@ export function TodayAccountSection({
 												{item.name}
 											</Link>
 											<span className="font-data text-(--color-foreground-tertiary)">{item.tsCode}</span>
+											{liveQuotesActive && liveQuotes?.get(item.instrumentId) && (
+												<span
+													data-testid={`today-live-price-${item.instrumentId}`}
+													className="rounded-(--radius-2) bg-(--surface-canvas) px-1.5 py-0.5 font-data text-xs tabular-nums text-(--text-secondary)"
+												>
+													现 {liveQuotes.get(item.instrumentId)!.last_price.toFixed(2)}
+													{liveQuotes.get(item.instrumentId)!.change_pct != null
+														? ` (${liveQuotes.get(item.instrumentId)!.change_pct! > 0 ? "+" : liveQuotes.get(item.instrumentId)!.change_pct! < 0 ? "−" : ""}${Math.abs(liveQuotes.get(item.instrumentId)!.change_pct!).toFixed(2)}%)`
+														: ""}
+												</span>
+											)}
 										</div>
 									),
 								},

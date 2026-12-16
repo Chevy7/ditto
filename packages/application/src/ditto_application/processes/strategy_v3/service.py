@@ -51,6 +51,7 @@ from ditto_strategy.spec_v3.screener import (
     ScreenerChangeList,
     ScreenerRunSnapshot,
     ScreenerSpec,
+    ScreenerTemporalContext,
 )
 from ditto_strategy.spec_v3.store import (
     ScreenerV2StorePort,
@@ -1049,8 +1050,17 @@ class ScreenerV2Service:
                             float(row["close"]),
                         )
 
+        prior_runs = self._screener_store.list_recent_prior_same_spec_runs(
+            spec.screener_id,
+            spec_hash=spec.spec_hash,
+            before_date=as_of_date,
+            as_of_phase=phase,
+            limit=30,
+        )
+        entry_thr, exit_thr = self._resolve_rank_thresholds(spec)
+        temporal_ctx = self._build_temporal_context(as_of_date, phase=phase)
         try:
-            snapshot = self._runner.run_on_panel(
+            raw_snapshot = self._runner.run_on_panel(
                 spec=spec,
                 scored_panel=scored_panel,
                 trade_date=as_of_date,
@@ -1058,11 +1068,56 @@ class ScreenerV2Service:
                 created_at=self._clock_fn(),
                 sparklines=sparklines,
             )
+            snapshot = self._runner.enrich_snapshot(
+                raw_snapshot,
+                prior_snapshots=prior_runs,
+                entry_rank_threshold=entry_thr,
+                exit_rank_threshold=exit_thr,
+                temporal_context=temporal_ctx,
+            )
         except StrategySpecV3Error as exc:
             raise AppCommandError(str(exc)) from exc
         if save_run:
             self._screener_store.save_run(snapshot)
         return snapshot
+
+    def _resolve_rank_thresholds(self, spec: ScreenerSpec) -> tuple[int, int]:
+        for active in self._strategy_store.list_active():
+            if active.source_screener_id == spec.screener_id:
+                return active.allocation.enter_rank, active.allocation.exit_rank
+        enter_rank = spec.alpha.top_k
+        exit_rank = max(enter_rank, round(enter_rank * 1.5))
+        return enter_rank, exit_rank
+
+    def _build_temporal_context(
+        self,
+        observation_date: date,
+        *,
+        phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+    ) -> ScreenerTemporalContext:
+        if phase == "PRE_OPEN":
+            try:
+                basis = self._control_store.prev_trading_day(observation_date)
+            except LookupError:
+                basis = observation_date - timedelta(days=1)
+                while basis.weekday() >= _WEEKEND_WEEKDAY:
+                    basis -= timedelta(days=1)
+            return ScreenerTemporalContext(
+                observation_date=observation_date,
+                basis_close_date=basis,
+                earliest_executable_date=observation_date,
+            )
+        try:
+            next_exec = self._control_store.next_trading_day(observation_date)
+        except LookupError:
+            next_exec = observation_date + timedelta(days=1)
+            while next_exec.weekday() >= _WEEKEND_WEEKDAY:
+                next_exec += timedelta(days=1)
+        return ScreenerTemporalContext(
+            observation_date=observation_date,
+            basis_close_date=observation_date,
+            earliest_executable_date=next_exec,
+        )
 
     def get_daily_changes(
         self,
@@ -1094,6 +1149,9 @@ class ScreenerV2Service:
         return self._runner.compute_change_list(
             observation_date=observation_date,
             watched_pairs=pairs,
+            temporal_context=self._build_temporal_context(
+                observation_date, phase="POST_CLOSE"
+            ),
         )
 
     def upsert_watched_filter_from_input(

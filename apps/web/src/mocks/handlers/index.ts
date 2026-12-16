@@ -5,6 +5,7 @@ import { failClosedApiHandler } from "./fail-closed";
 import { homeHandlers } from "./home";
 import { instrumentsHandlers } from "./instruments";
 import { intelligenceHandlers } from "./intelligence";
+import { intradayHandlers } from "./intraday";
 import { marketsHandlers } from "./markets";
 import { ordersHandlers } from "./orders";
 import { portfolioHandlers } from "./portfolio";
@@ -22,6 +23,7 @@ export const handlers: RequestHandler[] = [
 	...researchHandlers,
 	...portfolioHandlers,
 	...instrumentsHandlers,
+	...intradayHandlers,
 	...backtestHandlers,
 	...strategyHandlers,
 	...universeHandlers,

@@ -463,8 +463,8 @@ export function ScreenerV2Page({
 								key={`${src.screener_id}:${src.change_kind}`}
 								className={`rounded-(--radius-sm) border px-1.5 py-0.5 text-xs ${
 									src.change_kind === "added"
-										? "border-(--market-up-fg)/40 bg-(--market-up-bg) text-(--market-up-fg)"
-										: "border-(--market-down-fg)/40 bg-(--market-down-bg) text-(--market-down-fg)"
+										? "border-(--market-up-fg)/40 bg-(--market-up-stamp-bg) text-(--market-up-fg)"
+										: "border-(--market-down-fg)/40 bg-(--market-down-stamp-bg) text-(--market-down-fg)"
 								}`}
 							>
 								{src.screener_name} · {src.change_kind === "added" ? "新增" : "退出"}

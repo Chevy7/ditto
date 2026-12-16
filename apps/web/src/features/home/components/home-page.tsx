@@ -1,11 +1,12 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DittoTable, type DittoTableColumn } from "@/components/data";
+import { DittoTable, type DittoTableColumn, LiveMarketPulseBar } from "@/components/data";
 import { FlowBar } from "@/components/data/flow-bar";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
-import { useUIPreferences } from "@/features/shell";
+import { useQueryClockStore, useUIPreferences } from "@/features/shell";
+import { useLiveQuotes, useTodayLivePulse } from "@/hooks/use-live-quotes";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
@@ -65,6 +66,9 @@ export function HomePage({
 		[availableAccounts, defaultHomeAccount],
 	);
 	const summaryQuery = useTodaySummary(defaultHomeAccount, availableAccounts);
+	const clockMode = useQueryClockStore((state) => state.mode);
+	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
+	const livePulse = useTodayLivePulse({ clockMode, asOfDate: clockAsOfDate });
 	const navigate = useNavigate();
 
 	const [activeInstrumentId, setActiveInstrumentId] = useState<number | null>(null);
@@ -87,6 +91,15 @@ export function HomePage({
 	);
 
 	const summary = summaryQuery.data;
+	const holdingInstrumentIds = useMemo(
+		() => (summary?.account_pnl?.contributions ?? []).map((item) => item.instrument_id),
+		[summary?.account_pnl?.contributions],
+	);
+	const liveQuotes = useLiveQuotes({
+		instrumentIds: holdingInstrumentIds,
+		clockMode,
+		asOfDate: clockAsOfDate,
+	});
 
 	const navigableTargets = useMemo<readonly TodayQuickChartTarget[]>(() => {
 		if (!summary) return [];
@@ -212,6 +225,12 @@ export function HomePage({
 								pulse={summary.macro_pulse}
 							/>
 
+							<LiveMarketPulseBar
+								pulse={livePulse.query.data ?? null}
+								isActive={livePulse.isActive}
+								isFetching={livePulse.query.isFetching}
+							/>
+
 							{!summary.data_available && (
 								<div
 									role="status"
@@ -328,6 +347,9 @@ export function HomePage({
 								onFocusInstrument={setActiveInstrumentId}
 								onOpenInstrument={openInstrumentFullScreen}
 								onToggleQuickChart={openQuickChartFor}
+								liveQuotes={liveQuotes.quoteByInstrumentId}
+								liveQuotesActive={liveQuotes.isActive}
+								liveQuotesFetching={liveQuotes.isLiveFetching}
 							/>
 
 							{/* Section 3: Watchlist Alerts & Active Strategy New Signals */}
