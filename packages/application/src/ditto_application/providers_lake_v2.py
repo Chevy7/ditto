@@ -67,6 +67,7 @@ from ditto_application.processes.execution.operate_paper_session import (
 from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2AutomationStores,
     Wave2EodSignalAutomation,
+    default_wave2_kill_switch_policy,
 )
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
 from ditto_application.processes.ingestion.system_v2_actions import (
@@ -97,6 +98,7 @@ from ditto_application.processes.strategy_v3.service import (
     StrategyV3Service,
 )
 from ditto_application.processes.strategy_v3.track2_runner import (
+    Track2IsolatedSnapshotRequest,
     run_strategy_v3_track2_isolated_snapshot,
 )
 from ditto_application.queries.backtest import BacktestQueryFacade
@@ -498,6 +500,7 @@ class AppLakeV2Provider(Provider):
             panel_builder=panel_builder,
             lake_query=lake_query,
             operate_paper=operate_paper,
+            kill_switch_policy=default_wave2_kill_switch_policy(),
         )
 
     @provide
@@ -638,13 +641,20 @@ class AppLakeV2Provider(Provider):
             start_date: date,
             end_date: date,
             initial_cash: float,
+            *,
+            version: int | None = None,
+            spec_hash: str | None = None,
         ) -> IsolatedTrack2Snapshot:
             return run_strategy_v3_track2_isolated_snapshot(
-                strategy_id=strategy_id,
+                Track2IsolatedSnapshotRequest(
+                    strategy_id=strategy_id,
+                    start_date=start_date,
+                    end_date=end_date,
+                    initial_cash=initial_cash,
+                    version=version,
+                    spec_hash=spec_hash,
+                ),
                 strategy_store=strategy_store,
-                start_date=start_date,
-                end_date=end_date,
-                initial_cash=initial_cash,
                 lake_market=lake_market,
                 dual_speed=dual_speed,
             )

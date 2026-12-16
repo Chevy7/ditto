@@ -41,6 +41,8 @@ class OrderExecutionGap:
     instrument_id: InstrumentId
     reason: str
     can_retry: bool
+    side: str | None = None
+    target_quantity: float | None = None
 
 
 @dataclass(frozen=True)

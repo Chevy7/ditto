@@ -94,7 +94,50 @@ def _atomic_write_parquet(frame: pl.DataFrame, target: Path) -> None:
 def _read_parquet_if_exists(path: Path) -> pl.DataFrame | None:
     if not path.is_file():
         return None
-    return pl.read_parquet(path).cast(BARS_5M_SCHEMA)
+    try:
+        return pl.read_parquet(path).cast(BARS_5M_SCHEMA)
+    except FileNotFoundError:
+        return None
+
+
+def _day_has_complete_close(cached: pl.DataFrame, target_day: date) -> bool:
+    day_rows = cached.filter(pl.col("trade_date") == target_day)
+    if day_rows.is_empty():
+        return False
+    max_bar_end = day_rows.get_column("bar_end").max()
+    if not isinstance(max_bar_end, datetime):
+        return False
+    eod_cutoff = datetime(
+        target_day.year,
+        target_day.month,
+        target_day.day,
+        15,
+        0,
+        0,
+        tzinfo=_SHANGHAI_TZ,
+    )
+    return _to_cst(max_bar_end) >= eod_cutoff
+
+
+def _has_complete_historical_coverage(
+    cached: pl.DataFrame,
+    as_of_date: date,
+) -> bool:
+    latest_cached_day = cached.get_column("trade_date").max()
+    if not isinstance(latest_cached_day, date) or latest_cached_day < as_of_date:
+        return False
+    same_day = cached.filter(pl.col("trade_date") == as_of_date)
+    if not same_day.is_empty():
+        return _day_has_complete_close(cached, as_of_date)
+    # as_of_date had no bars (weekend/holiday/suspension) while later days are cached:
+    # confirm the most recent cached session before as_of_date (if any) closed at 15:00.
+    prior_days = cached.filter(pl.col("trade_date") < as_of_date)
+    if prior_days.is_empty():
+        return latest_cached_day > as_of_date
+    prior_latest = prior_days.get_column("trade_date").max()
+    if isinstance(prior_latest, date):
+        return _day_has_complete_close(cached, prior_latest)
+    return False
 
 
 class IntradayBarCacheStore:
@@ -208,15 +251,34 @@ class IntradayBarCacheStore:
         existing: pl.DataFrame | None,
         *,
         now_cst: datetime,
+        as_of_date: date | None = None,
     ) -> int:
         if existing is None or existing.is_empty():
             return _DEFAULT_FETCH_COUNT
         latest_day = existing.get_column("trade_date").max()
         if not isinstance(latest_day, date):
             return _DEFAULT_FETCH_COUNT
-        delta_days = max(0, (now_cst.date() - latest_day).days)
+        anchor_day = (
+            min(latest_day, as_of_date) if as_of_date is not None else latest_day
+        )
+        delta_days = max(0, (now_cst.date() - anchor_day).days)
         incremental = (delta_days + 2) * _BARS_PER_DAY
         return max(_BARS_PER_DAY, min(_MAX_FETCH_COUNT, incremental))
+
+    def read_cached_5m_bars(
+        self,
+        *,
+        instrument_id: int,
+        as_of_date: date | None = None,
+    ) -> pl.DataFrame:
+        """Read locally cached closed 5m Parquet bars with zero network calls."""
+        cached = _read_parquet_if_exists(self._bar_path(instrument_id))
+        if cached is None or cached.is_empty():
+            return _empty_response_bars()
+        truncated = _truncate_to_as_of_date(cached, as_of_date)
+        if truncated.is_empty():
+            return _empty_response_bars()
+        return truncated.sort("bar_end")
 
     def get_bars(
         self,
@@ -248,12 +310,10 @@ class IntradayBarCacheStore:
                 now_epoch=self._epoch_clock(),
                 min_interval_seconds=self._settings.mtime_touch_interval_seconds,
             )
-            latest_cached_day = cached.get_column("trade_date").max()
             if not refresh or (
                 is_historical
-                and isinstance(latest_cached_day, date)
                 and as_of_date is not None
-                and latest_cached_day >= as_of_date
+                and _has_complete_historical_coverage(cached, as_of_date)
             ):
                 self._record_hit()
                 return self._finalize_5m_response(
@@ -265,7 +325,11 @@ class IntradayBarCacheStore:
                 )
 
         self._record_miss()
-        needed_count = self._compute_fetch_count(cached, now_cst=now_cst)
+        needed_count = self._compute_fetch_count(
+            cached,
+            now_cst=now_cst,
+            as_of_date=as_of_date,
+        )
         try:
             fetched = self._singleflight.do(
                 (instrument_id, symbol),

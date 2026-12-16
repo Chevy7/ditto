@@ -863,3 +863,254 @@ def test_wave2_defensive_etf_vol_target_cvxpy_and_kill_switch_precheck(
         assert precheck.blocked_buy_count > 0
     finally:
         fx.close()
+
+
+@pytest.mark.integration
+def test_track2_2_to_1_split_does_not_corrupt_vol_or_trigger_fake_trailing_stop(
+    tmp_path: Path,
+) -> None:
+    """Regression (#5): 2:1 split mid-window must not inflate vol20 or fire HWM stop."""
+    from ditto_application.processes.strategy_v3.track2_runner import (
+        _build_causal_context,
+    )
+
+    def _seed_split_lake(root: Path, *, with_split: bool) -> _LakeFixture:
+        fx = _seed_cross_asset_lake(root)
+        # Modify existing valid equity_daily rows for stock 1: keep adjusted price flat
+        # (~100.0) across the whole window; when with_split=True, day 25+ halves raw
+        # prices and doubles adj_factor so adj_close stays identical!
+        split_day = fx.days[25]
+        raw_eq = fx.lake_query.query(
+            "equity_daily",
+            clock=QueryClock.post_close(fx.days[-1]),
+            start_date=fx.days[0],
+            end_date=fx.days[-1],
+        )
+        rows = raw_eq.to_dicts()
+        for row in rows:
+            if int(row["instrument_id"]) == 1:
+                idx = fx.days.index(row["trade_date"])
+                adj_px = 100.0 * (1.0 + 0.001 * (idx % 3 - 1))
+                factor = 2.0 if (with_split and row["trade_date"] >= split_day) else 1.0
+                px = adj_px / factor
+                row["open"] = px
+                row["high"] = px * 1.005
+                row["low"] = px * 0.995
+                row["close"] = px
+                row["pre_close"] = px
+                row["up_limit"] = round(px * 1.10, 2)
+                row["down_limit"] = round(px * 0.90, 2)
+                row["adj_factor"] = factor
+                row["is_limit_up"] = False
+                row["is_limit_down"] = False
+                row["is_one_word_limit"] = False
+        eq_df = pl.DataFrame(rows, schema=raw_eq.schema)
+        writer = LakePartitionWriter(lake_root=root / "lake", control_store=fx.store)
+        for yr in sorted({d.year for d in fx.days}):
+            yr_df = eq_df.filter(pl.col("trade_date").dt.year() == yr)
+            writer.write_partition("equity_daily", yr_df, partition_key=str(yr))
+        return fx
+
+    fx_plain = _seed_split_lake(tmp_path / "plain", with_split=False)
+    fx_split = _seed_split_lake(tmp_path / "split", with_split=True)
+    try:
+        spec = _make_spec(
+            "split-hwm-test",
+            regime=RegimeExitBlock(
+                trailing_stop_mode="hwm_pct",
+                trailing_stop_value=0.15,
+            ),
+            allocation=AllocationRebalanceBlock(
+                allocation_method="inverse_vol",
+                enter_rank=2,
+                exit_rank=2,
+                max_single_weight=0.60,
+            ),
+        )
+        start_d = fx_split.days[15]
+        end_d = fx_split.days[40]
+        clock = QueryClock.post_close(end_d)
+
+        causal_plain = _build_causal_context(
+            spec=spec,
+            dual_speed=fx_plain.dual_speed,
+            clock=clock,
+            start_date=start_d,
+            cutoff=end_d,
+        )
+        causal_split = _build_causal_context(
+            spec=spec,
+            dual_speed=fx_split.dual_speed,
+            clock=clock,
+            start_date=start_d,
+            cutoff=end_d,
+        )
+        split_day_s = fx_split.days[26].isoformat()
+        assert causal_split.vol20_by_date[split_day_s][1] == pytest.approx(
+            causal_plain.vol20_by_date[split_day_s][1], rel=1e-6
+        )
+
+        # Run full Track 2 backtest -> 2:1 split must cause ZERO trailing-stop exits!
+        res_split = run_strategy_v3_track2(
+            Track2V3RunRequest(
+                spec=spec,
+                start_date=start_d,
+                end_date=end_d,
+                as_of_date=end_d,
+                initial_cash=1_000_000.0,
+            ),
+            dual_speed=fx_split.dual_speed,
+            lake_market=fx_split.lake_market,
+            backtest_services=BacktestServiceOptions(),
+        )
+        assert res_split.rule_triggers.trailing_stop_exits == 0
+    finally:
+        fx_plain.close()
+        fx_split.close()
+
+
+@pytest.mark.integration
+def test_etf_fund_adj_applied_in_load_adjusted_close_series(tmp_path: Path) -> None:
+    """Regression (#6): etf_daily.fund_adj must adjust ETF closes across 2:1 split."""
+    from ditto_application.lake_market_lookup import load_adjusted_close_series
+
+    fx = _seed_cross_asset_lake(tmp_path)
+    try:
+        d1, d2, d3 = fx.days[5], fx.days[6], fx.days[7]
+        raw_etf = fx.lake_query.query(
+            "etf_daily",
+            clock=QueryClock.post_close(fx.days[-1]),
+            start_date=fx.days[0],
+            end_date=fx.days[-1],
+        )
+        rows = raw_etf.to_dicts()
+        for row in rows:
+            if row["trade_date"] == d1:
+                row["open"] = row["high"] = row["low"] = row["close"] = 4.0
+                row["pre_close"] = 4.0
+                row["fund_adj"] = 1.0
+            elif row["trade_date"] in {d2, d3}:
+                row["open"] = row["high"] = row["low"] = row["close"] = 2.0
+                row["pre_close"] = 2.0
+                row["fund_adj"] = 2.0
+        etf_df = pl.DataFrame(rows, schema=raw_etf.schema)
+        writer = LakePartitionWriter(
+            lake_root=tmp_path / "lake", control_store=fx.store
+        )
+        writer.write_partition("etf_daily", etf_df, partition_key=str(d1.year))
+
+        series = load_adjusted_close_series(
+            fx.lake_query,
+            instrument_ids=[_DEF_ETF_ID],
+            start_date=d1,
+            end_date=d3,
+        )
+        pts = series[_DEF_ETF_ID]
+        assert len(pts) == 3
+        prices = [px for _, px in pts]
+        assert prices == pytest.approx([4.0, 4.0, 4.0], rel=1e-9)
+    finally:
+        fx.close()
+
+
+def test_walk_forward_slice_panel_preserves_pre_window_index_for_benchmark_ma() -> None:
+    """Regression (#19): _slice_panel preserves causal pre-window index close."""
+    import numpy as np
+    from ditto_application.processes.execution.dual_speed_backtest import _slice_panel
+    from ditto_backtest.vectorized.engine import VectorizedBacktestEngine
+    from ditto_backtest.vectorized.models import (
+        VectorizedBacktestConfig,
+        VectorizedMarketPanel,
+    )
+
+    t_len = 120
+    dates = tuple(
+        (date(2025, 1, 2) + timedelta(days=i)).isoformat() for i in range(t_len)
+    )
+    # Strictly declining bear market: 100.0 * 0.995^t
+    c = (100.0 * (0.995 ** np.arange(t_len, dtype=np.float64)))[:, None]
+    close = np.hstack([c, c * 1.05])
+    false_b = np.zeros((t_len, 2), dtype=np.bool_)
+    panel = VectorizedMarketPanel(
+        dates=dates,
+        instrument_ids=(1, 2),
+        open=close.copy(),
+        close=close,
+        vwap=close.copy(),
+        is_suspended=false_b,
+        is_one_word_limit=false_b,
+        is_limit_up=false_b,
+        is_limit_down=false_b,
+        adv_20d=np.full((t_len, 2), 1e9, dtype=np.float64),
+        volatility_20d=np.full((t_len, 2), 0.02, dtype=np.float64),
+    )
+    # OOS fold covers indices 60..119 (60 days), with benchmark_ma_window=60.
+    oos_panel = _slice_panel(panel, list(range(60, 120)))
+    assert oos_panel.pre_window_index_close is not None
+    assert oos_panel.pre_window_index_close.size == 60
+
+    eng = VectorizedBacktestEngine()
+    res = eng.run(
+        oos_panel,
+        signals=np.ones((60, 2), dtype=np.float64),
+        config=VectorizedBacktestConfig(
+            rebalance_freq="daily",
+            top_k=2,
+            benchmark_ma_window=60,
+            commission_rate=0.0,
+            stamp_duty_rate=0.0,
+            transfer_fee_rate=0.0,
+            base_slippage_bps=0.0,
+            impact_model="none",
+        ),
+    )
+    # With pre_window_index_close preserved, bear-market filter stays active from day 1!
+    assert res.benchmark_ma_off_days > 50
+
+
+@pytest.mark.integration
+def test_wave2_on_eod_signal_ready_exercises_kill_switch_and_gates_buys(
+    tmp_path: Path,
+) -> None:
+    """Regression (Spec A3): on_eod_signal_ready invokes KillSwitch & gates buys."""
+    from ditto_application.processes.execution.wave2_signal_automation import (
+        default_wave2_kill_switch_policy,
+    )
+
+    assert default_wave2_kill_switch_policy().halt_drawdown is not None
+
+    ks_policy = KillSwitchPolicy(
+        alert_drawdown=0.05,
+        halt_drawdown=0.10,
+        halt_concentration=0.10,
+    )
+    fx = _seed_cross_asset_lake(tmp_path, kill_switch_policy=ks_policy)
+    try:
+        spec = _make_spec(
+            "strat-ks-eod",
+            allocation=AllocationRebalanceBlock(
+                rebalance_freq="daily",
+                enter_rank=2,
+                allocation_method="equal_weight",
+            ),
+        )
+        fx.strategy_store.save(spec)
+
+        sig_date = fx.days[25]
+        receipt = fx.wave2.on_eod_signal_ready(sig_date)
+        assert len(receipt.precheck_results) == 1
+        precheck = receipt.precheck_results[0]
+        assert precheck.passed is False
+        assert precheck.kill_switch_decision is not None
+        assert precheck.kill_switch_decision.level is KillSwitchLevel.HALT_NEW_ORDERS
+        assert precheck.blocked_buy_count > 0
+
+        # Persisted signal package MUST have regime_active=False, explicit reason,
+        # and ZERO buy items!
+        saved_pkgs = fx.signal_store.list_by_date(sig_date, strategy_id="strat-ks-eod")
+        assert len(saved_pkgs) == 1
+        assert saved_pkgs[0].regime_active is False
+        assert "kill_switch" in saved_pkgs[0].regime_note
+        assert all(item.direction != "buy" for item in saved_pkgs[0].items)
+    finally:
+        fx.close()

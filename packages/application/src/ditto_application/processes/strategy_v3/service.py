@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from typing import Literal
+from weakref import WeakKeyDictionary
 
 import polars as pl
 from ditto_data.state.control_store import StateControlStore
@@ -124,6 +126,8 @@ __all__ = [
 ]
 
 _WEEKEND_WEEKDAY = 5
+_ACTIVATION_LOCKS_GUARD = threading.Lock()
+_ACTIVATION_LOCKS: WeakKeyDictionary[object, threading.RLock] = WeakKeyDictionary()
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +173,21 @@ class StrategyV3Service:
         self._paper_store = deps.paper_store
         self._account_journal = deps.account_journal
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
+        self._instance_lock = threading.RLock()
+
+    def _get_activation_lock(self) -> threading.RLock:
+        key: object = (
+            self._paper_store if self._paper_store is not None else self._store
+        )
+        with _ACTIVATION_LOCKS_GUARD:
+            try:
+                lock = _ACTIVATION_LOCKS.get(key)
+                if lock is None:
+                    lock = threading.RLock()
+                    _ACTIVATION_LOCKS[key] = lock
+                return lock
+            except TypeError:
+                return self._instance_lock
 
     def resolve_strategy_name(self, strategy_id: str) -> str | None:
         """Resolve display name for a StrategySpecV3 without throwing on missing IDs."""
@@ -449,12 +468,22 @@ class StrategyV3Service:
             )
         if paper_binding_mode == "none":
             eff_follow = False if auto_follow_paper is None else auto_follow_paper
-            return self._activate_metadata_only(
-                strategy_id=strategy_id,
-                now=now,
-                auto_follow_paper=eff_follow,
-                paper_price_mode=paper_price_mode,
-            )
+            with self._get_activation_lock():
+                out = self._activate_metadata_only(
+                    strategy_id=strategy_id,
+                    now=now,
+                    auto_follow_paper=eff_follow,
+                    paper_price_mode=paper_price_mode,
+                )
+                if not eff_follow and self._paper_store is not None:
+                    for old_b in self._paper_store.list_auto_follow_bindings(
+                        enabled_only=True,
+                        strategy_id=strategy_id,
+                    ):
+                        self._paper_store.upsert_auto_follow_binding(
+                            replace(old_b, auto_follow=False, updated_at=now)
+                        )
+                return out
         return self._activate_with_paper_binding(
             _PaperBindingActivation(
                 current=current,
@@ -468,6 +497,48 @@ class StrategyV3Service:
             )
         )
 
+    def _apply_paper_binding_updates(
+        self,
+        *,
+        paper_store: PaperSessionStorePort,
+        acct_id: str,
+        current: StrategySpecV3,
+        eff_follow: bool,
+        eff_price_mode: PaperPriceModeV3,
+        now: datetime,
+    ) -> tuple[PaperAutoFollowBinding, tuple[PaperAutoFollowBinding, ...]]:
+        # Enforce strict 1:1 active-strategy-to-Paper invariant: capture and
+        # disable any OTHER Paper accounts currently auto-following this strategy.
+        prior_other_bindings = tuple(
+            b
+            for b in paper_store.list_auto_follow_bindings(
+                enabled_only=True,
+                strategy_id=current.strategy_id,
+            )
+            if b.account_id != acct_id
+        )
+        disabled_others: list[PaperAutoFollowBinding] = []
+        try:
+            for old_b in prior_other_bindings:
+                paper_store.upsert_auto_follow_binding(
+                    replace(old_b, auto_follow=False, updated_at=now)
+                )
+                disabled_others.append(old_b)
+            new_binding = PaperAutoFollowBinding(
+                account_id=acct_id,
+                strategy_id=current.strategy_id,
+                auto_follow=eff_follow,
+                price_mode=eff_price_mode,
+                slippage_bps=float(current.execution.base_slippage_bps),
+                updated_at=now,
+            )
+            saved_binding = paper_store.upsert_auto_follow_binding(new_binding)
+        except Exception:
+            for old_b in disabled_others:
+                paper_store.upsert_auto_follow_binding(old_b)
+            raise
+        return saved_binding, prior_other_bindings
+
     def _activate_with_paper_binding(
         self,
         req: _PaperBindingActivation,
@@ -476,76 +547,97 @@ class StrategyV3Service:
         if req.initial_cash <= 0.0:
             raise AppCommandError("initial_cash must be positive")
 
-        current = req.current
-        eff_price_mode: PaperPriceModeV3 = (
-            req.paper_price_mode or current.paper_price_mode
-        )
-        (
-            acct_id,
-            needs_create,
-            prior_binding,
-            rebound_from_id,
-            rebound_from_name,
-        ) = self._preflight_paper_binding(
-            spec=current,
-            mode=req.paper_binding_mode,
-            target_paper_account_id=req.target_paper_account_id,
-            confirm_rebind=req.confirm_rebind,
-        )
+        with self._get_activation_lock():
+            current = self._store.get(req.current.strategy_id) or req.current
+            eff_price_mode: PaperPriceModeV3 = (
+                req.paper_price_mode or current.paper_price_mode
+            )
+            eff_follow = (
+                True if req.auto_follow_paper is None else req.auto_follow_paper
+            )
+            (
+                acct_id,
+                needs_create,
+                prior_binding,
+                rebound_from_id,
+                rebound_from_name,
+            ) = self._preflight_paper_binding(
+                spec=current,
+                mode=req.paper_binding_mode,
+                target_paper_account_id=req.target_paper_account_id,
+                confirm_rebind=req.confirm_rebind,
+            )
 
-        account_created = False
-        if needs_create:
-            self._create_dedicated_paper_account(
-                account_id=acct_id,
-                account_name=f"模拟盘 · {current.name}",
-                initial_cash=req.initial_cash,
+            # Pre-validate dedicated account & opening event in memory before
+            # touching either DB so validation errors leave zero partial writes.
+            dedicated_draft = (
+                self._build_dedicated_paper_account_draft(
+                    account_id=acct_id,
+                    account_name=f"模拟盘 · {current.name}",
+                    initial_cash=req.initial_cash,
+                    now=req.now,
+                )
+                if needs_create
+                else None
+            )
+
+            saved_binding, prior_other_bindings = self._apply_paper_binding_updates(
+                paper_store=paper_store,
+                acct_id=acct_id,
+                current=current,
+                eff_follow=eff_follow,
+                eff_price_mode=eff_price_mode,
                 now=req.now,
             )
-            account_created = True
 
-        new_binding = PaperAutoFollowBinding(
-            account_id=acct_id,
-            strategy_id=current.strategy_id,
-            auto_follow=True,
-            price_mode=eff_price_mode,
-            slippage_bps=float(current.execution.base_slippage_bps),
-            updated_at=req.now,
-        )
-        saved_binding = paper_store.upsert_auto_follow_binding(new_binding)
+            try:
+                activated = self._store.activate_version(
+                    current.strategy_id,
+                    now=req.now,
+                    auto_follow_paper=eff_follow,
+                    paper_price_mode=eff_price_mode,
+                )
+            except Exception as exc:
+                self._compensate_paper_binding(
+                    prior_binding=prior_binding,
+                    written_binding=saved_binding,
+                    prior_other_bindings=prior_other_bindings,
+                )
+                if isinstance(exc, StrategyLifecycleError):
+                    raise AppConflictError(str(exc)) from exc
+                raise
 
-        try:
-            activated = self._store.activate_version(
-                current.strategy_id,
-                now=req.now,
-                auto_follow_paper=(
-                    True if req.auto_follow_paper is None else req.auto_follow_paper
-                ),
-                paper_price_mode=eff_price_mode,
+            if activated is None:
+                self._compensate_paper_binding(
+                    prior_binding=prior_binding,
+                    written_binding=saved_binding,
+                    prior_other_bindings=prior_other_bindings,
+                )
+                raise AppNotFoundError(f"strategy v3 not found: {current.strategy_id}")
+
+            # Commit dedicated Paper account ONLY after metadata.sqlite activation
+            # succeeded so metadata failures NEVER leave an orphaned Paper account.
+            account_created = False
+            if dedicated_draft is not None:
+                try:
+                    self._commit_dedicated_paper_account(*dedicated_draft)
+                except Exception:
+                    self._compensate_paper_binding(
+                        prior_binding=prior_binding,
+                        written_binding=saved_binding,
+                        prior_other_bindings=prior_other_bindings,
+                    )
+                    raise
+                account_created = True
+
+            receipt = self._receipt_from_binding(
+                saved_binding,
+                account_created=account_created,
+                initial_cash=req.initial_cash if account_created else None,
+                rebound_from_strategy_id=rebound_from_id,
+                rebound_from_strategy_name=rebound_from_name,
             )
-        except Exception as exc:
-            self._compensate_paper_binding(
-                prior_binding=prior_binding,
-                written_binding=saved_binding,
-            )
-            if isinstance(exc, StrategyLifecycleError):
-                raise AppConflictError(str(exc)) from exc
-            raise
-
-        if activated is None:
-            self._compensate_paper_binding(
-                prior_binding=prior_binding,
-                written_binding=saved_binding,
-            )
-            raise AppNotFoundError(f"strategy v3 not found: {current.strategy_id}")
-
-        receipt = self._receipt_from_binding(
-            saved_binding,
-            account_created=account_created,
-            initial_cash=req.initial_cash if account_created else None,
-            rebound_from_strategy_id=rebound_from_id,
-            rebound_from_strategy_name=rebound_from_name,
-        )
-        return StrategyActivationOutput(spec=activated, paper_binding=receipt)
+            return StrategyActivationOutput(spec=activated, paper_binding=receipt)
 
     def _preflight_paper_binding(
         self,
@@ -616,43 +708,52 @@ class StrategyV3Service:
 
         return acct_id, needs_create, prior_binding, rebound_from_id, rebound_from_name
 
-    def _create_dedicated_paper_account(
+    def _build_dedicated_paper_account_draft(
         self,
         *,
         account_id: str,
         account_name: str,
         initial_cash: float,
         now: datetime,
-    ) -> None:
-        _, account_journal = self._require_paper_stores()
+    ) -> tuple[AccountDefinition, AccountEventDraft]:
         trade_date_s = self._resolve_opening_trade_date(now.date())
         idem_key = f"strategy-v3-auto:{account_id}"
         event_key = f"paper-opening:{idem_key}"
         digest = sha256(f"{account_id}\x00{idem_key}".encode()).hexdigest()
         try:
-            acct = account_journal.create_account(
-                AccountDefinition(
-                    account_id=account_id,
-                    kind=AccountKind.PAPER,
-                    name=account_name,
-                    opened_at=now,
-                    currency="CNY",
-                )
+            acct = AccountDefinition(
+                account_id=account_id,
+                kind=AccountKind.PAPER,
+                name=account_name,
+                opened_at=now,
+                currency="CNY",
             )
-            event = create_account_event(
-                account=acct,
-                draft=AccountEventDraft(
-                    event_type=AccountEventType.OPENING_CASH,
-                    event_id=f"account-event:{digest[:32]}",
-                    trade_date=trade_date_s,
-                    settlement_date=trade_date_s,
-                    recorded_at=now,
-                    idempotency_key=event_key,
-                    actor="paper-engine:strategy-v3-activate",
-                    source=AccountEventSource.PAPER_ENGINE,
-                    gross_amount=Decimal(str(initial_cash)),
-                ),
+            draft = AccountEventDraft(
+                event_type=AccountEventType.OPENING_CASH,
+                event_id=f"account-event:{digest[:32]}",
+                trade_date=trade_date_s,
+                settlement_date=trade_date_s,
+                recorded_at=now,
+                idempotency_key=event_key,
+                actor="paper-engine:strategy-v3-activate",
+                source=AccountEventSource.PAPER_ENGINE,
+                gross_amount=Decimal(str(initial_cash)),
             )
+            # Validate opening event invariants upfront before DB writes.
+            create_account_event(account=acct, draft=draft)
+        except AccountLedgerError as exc:
+            raise AppCommandError(str(exc)) from exc
+        return acct, draft
+
+    def _commit_dedicated_paper_account(
+        self,
+        acct: AccountDefinition,
+        draft: AccountEventDraft,
+    ) -> None:
+        _, account_journal = self._require_paper_stores()
+        try:
+            persisted = account_journal.create_account(acct)
+            event = create_account_event(account=persisted, draft=draft)
             account_journal.append(event)
         except AccountLedgerError as exc:
             raise AppCommandError(str(exc)) from exc
@@ -662,15 +763,29 @@ class StrategyV3Service:
         *,
         prior_binding: PaperAutoFollowBinding | None,
         written_binding: PaperAutoFollowBinding,
+        prior_other_bindings: tuple[PaperAutoFollowBinding, ...] = (),
     ) -> None:
         if self._paper_store is None:
             return
-        if prior_binding is not None:
-            self._paper_store.upsert_auto_follow_binding(prior_binding)
-        else:
-            self._paper_store.upsert_auto_follow_binding(
-                replace(written_binding, auto_follow=False)
-            )
+        # Non-destructive guard: only roll back the target binding if it is still
+        # owned by THIS failed activation (never clobber another winner).
+        current_binding = self._paper_store.get_auto_follow_binding(
+            written_binding.account_id
+        )
+        if (
+            current_binding is None
+            or current_binding.strategy_id == written_binding.strategy_id
+        ):
+            if prior_binding is not None:
+                self._paper_store.upsert_auto_follow_binding(prior_binding)
+            else:
+                self._paper_store.upsert_auto_follow_binding(
+                    replace(written_binding, auto_follow=False)
+                )
+        for old_b in prior_other_bindings:
+            cur_old = self._paper_store.get_auto_follow_binding(old_b.account_id)
+            if cur_old is None or cur_old.strategy_id == old_b.strategy_id:
+                self._paper_store.upsert_auto_follow_binding(old_b)
 
     def archive(self, strategy_id: str) -> StrategySpecV3:
         """Atomically archive latest version AND any remaining Active versions."""
@@ -751,9 +866,10 @@ class StrategyV3Service:
         as_of_date: date | None = None,
         initial_cash: float = 1_000_000.0,
         record_trial: bool = True,
+        version: int | None = None,
     ) -> FastScreenOutput:
         """Run Track 1 vectorized fast-screen directly from a 5-block StrategySpecV3."""
-        spec = self.get_strategy(strategy_id)
+        spec = self.get_strategy(strategy_id, version=version)
         clock = QueryClock.post_close(as_of_date or end_date)
         cfg = self._build_screen_config(spec, initial_cash=initial_cash)
         return self._dual_speed.run_fast_screen(

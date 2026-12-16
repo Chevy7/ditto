@@ -98,9 +98,14 @@ def _raise_error(exc: Exception) -> Never:
         raise NotFoundError(str(exc)) from exc
     if isinstance(exc, AppConflictError):
         raise ConflictError(str(exc), error_code="PAPER_CONFLICT") from exc
+    code = (
+        str(exc.details.get("code") or "PAPER_INPUT_INVALID")
+        if isinstance(exc, (AppCommandError, AppProcessError, AppQueryError))
+        else "PAPER_INPUT_INVALID"
+    )
     raise UnprocessableEntityError(
         str(exc),
-        error_code="PAPER_INPUT_INVALID",
+        error_code=code,
     ) from exc
 
 

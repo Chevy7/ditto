@@ -95,3 +95,52 @@ def test_cvxpy_turnover_optimizer_clamps_investable_when_industry_cap_binds_tota
     assert out.used_cvxpy is True
     assert sum(out.weights) == pytest.approx(0.40, abs=1e-4)
     assert all(w <= 0.30 + 1e-4 for w in out.weights)
+
+
+def test_cvxpy_optimizer_min_weight_feasible_under_budget_and_industry_cap() -> None:
+    """Regression (#20): infeasible min_weight under budget/industry caps stays QP."""
+    # Case 1: n=10, min_weight=0.08, max_single_weight=0.085, investable=0.60
+    # 10*0.08=0.80 > 0.60 and ceil(0.60/0.085)=8 > floor(0.60/0.08)=7 -> empty set
+    n1 = 10
+    cov1 = _sample_covariance(n1)
+    out_budget = solve_turnover_penalized_weights(
+        TurnoverOptimizationInput(
+            instrument_ids=tuple(range(1, n1 + 1)),
+            scores=tuple(float(i) for i in range(n1)),
+            covariance=cov1,
+            current_weights=tuple(0.0 for _ in range(n1)),
+            cash_target=0.40,
+            max_single_weight=0.085,
+            min_weight=0.08,
+            turnover_penalty_lambda=0.002,
+        )
+    )
+    assert out_budget.used_cvxpy is True
+    assert sum(out_budget.weights) == pytest.approx(0.60, abs=1e-4)
+    assert all(0.0 <= w <= 0.085 + 1e-4 for w in out_budget.weights)
+    # Must differentiate by alpha (not collapse to equal-weight fallback)
+    assert out_budget.weights[-1] > out_budget.weights[0]
+
+    # Case 2: 4 stocks in "电子" + 2 in "银行", min_weight=0.07, max=0.08, cap=0.25
+    # 4 * 0.07 = 0.28 > 0.25 -> must relax min_weight so CVXPY stays optimal
+    n2 = 6
+    cov2 = _sample_covariance(n2)
+    industries = ("电子",) * 4 + ("银行",) * 2
+    out_ind = solve_turnover_penalized_weights(
+        TurnoverOptimizationInput(
+            instrument_ids=tuple(range(1, n2 + 1)),
+            scores=(5.0, 4.0, 3.0, 2.0, 0.2, 0.1),
+            covariance=cov2,
+            current_weights=tuple(0.0 for _ in range(n2)),
+            industries=industries,
+            cash_target=0.55,
+            max_single_weight=0.08,
+            min_weight=0.07,
+            max_industry_weight=0.25,
+            turnover_penalty_lambda=0.001,
+        )
+    )
+    assert out_ind.used_cvxpy is True
+    elec_sum = sum(out_ind.weights[:4])
+    assert elec_sum <= 0.25 + 1e-4
+    assert sum(out_ind.weights) == pytest.approx(0.41, abs=1e-4)

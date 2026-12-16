@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from typing import Final, Literal, cast
@@ -87,7 +87,10 @@ from ditto_application.factor_engine.tradable_mask import (
     TradableMaskConfig,
     apply_tradable_mask,
 )
-from ditto_application.lake_market_lookup import load_industry_map
+from ditto_application.lake_market_lookup import (
+    load_close_prices_on,
+    load_industry_map,
+)
 from ditto_application.paper_contracts import (
     PaperFillAssumptionInput,
     PaperInstrumentRulesInput,
@@ -106,6 +109,7 @@ __all__ = [
     "Wave2EodSignalAutomation",
     "Wave2SignalRunReceipt",
     "build_netted_portfolio_package",
+    "default_wave2_kill_switch_policy",
     "spec_v3_to_mask_config",
     "spec_v3_to_preprocess_config",
 ]
@@ -214,6 +218,16 @@ class Wave2SignalRunReceipt:
     generated_packages: tuple[EodSignalPackageV3, ...]
     paper_receipts: tuple[PaperAutoFollowRunReceipt, ...]
     portfolio_netted_packages: tuple[EodSignalPackageV3, ...] = ()
+    precheck_results: tuple[SignalPrecheckResult, ...] = ()
+
+
+def default_wave2_kill_switch_policy() -> KillSwitchPolicy:
+    """Return production default 3-tier drawdown KillSwitchPolicy for Wave 2."""
+    return KillSwitchPolicy(
+        alert_drawdown=0.10,
+        halt_drawdown=0.15,
+        liquidate_drawdown=0.25,
+    )
 
 
 def spec_v3_to_mask_config(spec: StrategySpecV3) -> TradableMaskConfig:
@@ -354,6 +368,75 @@ class Wave2EodSignalAutomation:
             max_industry_name=max_ind_name,
         )
 
+    def _compute_strategy_drawdown(
+        self,
+        strategy_id: str,
+        *,
+        as_of_date: date,
+    ) -> float:
+        """Compute current realized drawdown ratio in [0, 1] for bound Paper account."""
+        bindings = self._paper_store.list_auto_follow_bindings(
+            enabled_only=True,
+            strategy_id=strategy_id,
+        )
+        if not bindings:
+            return 0.0
+        acct_id = bindings[0].account_id
+        acct = self._account_journal.get_account(acct_id)
+        if acct is None:
+            return 0.0
+        events = tuple(
+            ev
+            for ev in self._account_journal.list_events(acct_id)
+            if ev.trade_date <= as_of_date.isoformat()
+        )
+        if not events:
+            return 0.0
+        # Build lightweight mark-to-market equity curve over event dates + as_of_date.
+        dates = sorted({ev.trade_date for ev in events} | {as_of_date.isoformat()})
+        close_prices = load_close_prices_on(self._lake_query, as_of_date)
+        peak_eq = 0.0
+        last_eq = 0.0
+        as_of_iso = as_of_date.isoformat()
+        for d_iso in dates:
+            snap = self._rebuilder.rebuild(
+                account=acct,
+                events=events,
+                as_of=d_iso,
+                valuation_prices=close_prices if d_iso == as_of_iso else None,
+            )
+            eq = float(snap.total_value)
+            peak_eq = max(peak_eq, eq)
+            last_eq = eq
+        if peak_eq <= 0.0 or last_eq >= peak_eq:
+            return 0.0
+        return min(1.0, max(0.0, (peak_eq - last_eq) / peak_eq))
+
+    @staticmethod
+    def _apply_kill_switch_to_package(
+        pkg: EodSignalPackageV3,
+        precheck: SignalPrecheckResult,
+    ) -> EodSignalPackageV3:
+        decision = precheck.kill_switch_decision
+        if precheck.passed or decision is None:
+            return pkg
+        note_parts = [p for p in (pkg.regime_note.strip(), decision.reason) if p]
+        merged_note = "; ".join(note_parts)
+        if decision.level is KillSwitchLevel.LIQUIDATE_ALL:
+            gated_items = tuple(
+                replace(item, direction="sell", target_weight=0.0)
+                for item in pkg.items
+                if item.direction != "buy"
+            )
+        else:
+            gated_items = tuple(item for item in pkg.items if item.direction != "buy")
+        return replace(
+            pkg,
+            items=gated_items,
+            regime_active=False,
+            regime_note=merged_note,
+        )
+
     def on_eod_signal_ready(self, target_date: date) -> Wave2SignalRunReceipt:
         """Wave 2 post-close hook: settle Paper orders and emit tomorrow's signals."""
         paper_receipts: list[PaperAutoFollowRunReceipt] = []
@@ -366,9 +449,32 @@ class Wave2EodSignalAutomation:
             )
 
         packages: list[EodSignalPackageV3] = []
+        precheck_results: list[SignalPrecheckResult] = []
         pkg_by_strategy: dict[str, EodSignalPackageV3] = {}
         for spec in self._strategy_store.list_active():
             pkg = self.generate_signal_package(spec, signal_date=target_date)
+            current_dd = self._compute_strategy_drawdown(
+                spec.strategy_id,
+                as_of_date=target_date,
+            )
+            precheck = self.evaluate_signal_precheck(
+                pkg,
+                current_drawdown=current_dd,
+                signal_date=target_date,
+            )
+            precheck_results.append(precheck)
+            if not precheck.passed and precheck.kill_switch_decision is not None:
+                _LOGGER.warning(
+                    "Wave 2 KillSwitch gated strategy %s on %s "
+                    "(level=%s, blocked_buys=%d): %s",
+                    spec.strategy_id,
+                    target_date.isoformat(),
+                    precheck.kill_switch_decision.level.value,
+                    precheck.blocked_buy_count,
+                    precheck.kill_switch_decision.reason,
+                )
+                pkg = self._apply_kill_switch_to_package(pkg, precheck)
+                pkg = self._signal_store.save_package(pkg)
             packages.append(pkg)
             pkg_by_strategy[spec.strategy_id] = pkg
 
@@ -381,6 +487,7 @@ class Wave2EodSignalAutomation:
             generated_packages=tuple(packages),
             paper_receipts=tuple(paper_receipts),
             portfolio_netted_packages=netted_packages,
+            precheck_results=tuple(precheck_results),
         )
 
     def _generate_active_portfolio_packages(

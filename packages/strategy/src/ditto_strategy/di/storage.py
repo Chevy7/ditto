@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
-from dishka import Provider, Scope, provide
+from dishka import Provider, Scope, alias, provide
 from ditto_platform.foundation import SQLitePool
 
 from ditto_strategy.contracts import StrategyCatalogReader
-from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
+from ditto_strategy.spec_v3.portfolio_store import (
+    SQLiteStrategyPortfolioStore,
+    StrategyPortfolioStorePort,
+)
 from ditto_strategy.spec_v3.store import (
+    EodSignalV3StorePort,
+    ScreenerV2StorePort,
     SQLiteEodSignalV3Store,
     SQLiteScreenerV2Store,
     SQLiteStrategySpecV3Store,
+    StrategySpecV3StorePort,
 )
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
@@ -214,3 +220,20 @@ class StrategyStorageProvider(Provider):
         store = SQLiteStrategyPortfolioStore(sqlite_pool)
         store.init_schema()
         return store
+
+    strategy_spec_v3_store_port = alias(
+        source=SQLiteStrategySpecV3Store,
+        provides=StrategySpecV3StorePort,
+    )
+    screener_v2_store_port = alias(
+        source=SQLiteScreenerV2Store,
+        provides=ScreenerV2StorePort,
+    )
+    eod_signal_v3_store_port = alias(
+        source=SQLiteEodSignalV3Store,
+        provides=EodSignalV3StorePort,
+    )
+    strategy_portfolio_store_port = alias(
+        source=SQLiteStrategyPortfolioStore,
+        provides=StrategyPortfolioStorePort,
+    )

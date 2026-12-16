@@ -291,6 +291,43 @@ def load_raw_close_series(
     return out
 
 
+def _resolve_adj_column(dataset: str, columns: Sequence[str]) -> str | None:
+    if dataset == "etf_daily":
+        if "fund_adj" in columns:
+            return "fund_adj"
+        return "adj_factor" if "adj_factor" in columns else None
+    return "adj_factor" if "adj_factor" in columns else None
+
+
+def _append_adjusted_dataset_rows(
+    df: pl.DataFrame,
+    *,
+    dataset: str,
+    out: dict[int, list[tuple[date, float]]],
+) -> None:
+    if df.is_empty() or "close" not in df.columns:
+        return
+    adj_col = _resolve_adj_column(dataset, df.columns)
+    cols = ["instrument_id", "trade_date", "close"]
+    if adj_col is not None:
+        cols.append(adj_col)
+    ordered = df.select(cols).sort(["instrument_id", "trade_date"])
+    for row in ordered.iter_rows(named=True):
+        raw_close = row["close"]
+        if raw_close is None:
+            continue
+        px = float(raw_close)
+        if not math.isfinite(px) or px <= 0.0:
+            continue
+        if adj_col is not None and row[adj_col] is not None:
+            adj = float(row[adj_col])
+            if math.isfinite(adj) and adj > 0.0:
+                px *= adj
+        raw_d = row["trade_date"]
+        parsed_d = raw_d if isinstance(raw_d, date) else date.fromisoformat(str(raw_d))
+        out.setdefault(int(row["instrument_id"]), []).append((parsed_d, px))
+
+
 def load_adjusted_close_series(
     lake_query: LakeQueryService,
     *,
@@ -301,9 +338,10 @@ def load_adjusted_close_series(
     """
     Read split-adjusted daily close series strictly ``<= end_date``.
 
-    Uses ``close * adj_factor`` whenever positive ``adj_factor`` is present so
-    stock splits do not fabricate spurious drawdowns or VaR shocks.
-    Pass ``instrument_ids=None`` to read all visible instruments in range.
+    Uses ``close * adj_factor`` (or ``fund_adj`` for ETFs) whenever positive
+    adjustment factors are present so splits do not fabricate spurious
+    drawdowns or VaR shocks. Pass ``instrument_ids=None`` to read all visible
+    instruments in range.
     """
     if instrument_ids is not None and not instrument_ids:
         return {}
@@ -317,29 +355,7 @@ def load_adjusted_close_series(
             end_date=end_date,
             instrument_ids=instrument_ids,
         )
-        if df.is_empty() or "close" not in df.columns:
-            continue
-        has_adj = "adj_factor" in df.columns
-        cols = ["instrument_id", "trade_date", "close"]
-        if has_adj:
-            cols.append("adj_factor")
-        ordered = df.select(cols).sort(["instrument_id", "trade_date"])
-        for row in ordered.iter_rows(named=True):
-            raw_close = row["close"]
-            if raw_close is None:
-                continue
-            px = float(raw_close)
-            if not math.isfinite(px) or px <= 0.0:
-                continue
-            if has_adj and row["adj_factor"] is not None:
-                adj = float(row["adj_factor"])
-                if math.isfinite(adj) and adj > 0.0:
-                    px *= adj
-            raw_d = row["trade_date"]
-            parsed_d = (
-                raw_d if isinstance(raw_d, date) else date.fromisoformat(str(raw_d))
-            )
-            out.setdefault(int(row["instrument_id"]), []).append((parsed_d, px))
+        _append_adjusted_dataset_rows(df, dataset=dataset, out=out)
     return out
 
 

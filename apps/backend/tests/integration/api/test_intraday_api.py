@@ -15,6 +15,9 @@ from ditto_application.commands.account_ledger import (
     CreateAccountHandler,
     ManualAccountCommandHandler,
 )
+from ditto_application.processes.intraday_cache_maintenance import (
+    PruneIntradayCacheHandler,
+)
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.intraday import (
     IntradayMarketQueryService,
@@ -487,6 +490,10 @@ def _build_test_harness(
         ),
         cst_clock=lambda: now_cst,
     )
+    prune_handler = PruneIntradayCacheHandler(
+        pruner=bar_store,
+        cst_clock=lambda: now_cst,
+    )
     data_health_svc = SystemDataHealthQueryService(
         control_store=store,
         fallback_guard=FuyaoEmergencyFallbackGuard(state_root=state_root),
@@ -520,6 +527,14 @@ def _build_test_harness(
         @provide
         def provide_ops(self) -> IntradayOpsQueryService:
             return ops_svc
+
+        @provide
+        def provide_optional_ops(self) -> IntradayOpsQueryService | None:
+            return ops_svc
+
+        @provide
+        def provide_prune_handler(self) -> PruneIntradayCacheHandler:
+            return prune_handler
 
         @provide
         def provide_data_health(self) -> SystemDataHealthQueryService:

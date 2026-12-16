@@ -124,6 +124,7 @@ from ditto_application.validation_contracts import DeflatedSharpeView
 
 __all__ = [
     "RuleTriggerSummary",
+    "Track2IsolatedSnapshotRequest",
     "Track2V3RunOutput",
     "Track2V3RunRequest",
     "run_strategy_v3_track2",
@@ -399,7 +400,14 @@ def _build_causal_context(
                 row["factor_value"]
             )
 
-    close_col = "close" if "close" in masked.columns else "eq.close"
+    close_col = next(
+        (
+            c
+            for c in ("adj_close", "market.close", "eq.close", "etf.close", "close")
+            if c in masked.columns
+        ),
+        "close",
+    )
     hist = masked.filter(pl.col("trade_date") <= cutoff).sort(
         ["instrument_id", "trade_date"]
     )
@@ -498,9 +506,21 @@ def _extract_atr20_map(
         return atr_by_date
     close_e = pl.col(close_col).cast(pl.Float64, strict=False)
     prev_c = close_e.shift(1).over("instrument_id")
-    if "high" in hist.columns and "low" in hist.columns:
-        high_e = pl.col("high").cast(pl.Float64, strict=False)
-        low_e = pl.col("low").cast(pl.Float64, strict=False)
+    high_col = next(
+        (
+            c
+            for c in ("market.high", "eq.high", "etf.high", "high")
+            if c in hist.columns
+        ),
+        None,
+    )
+    low_col = next(
+        (c for c in ("market.low", "eq.low", "etf.low", "low") if c in hist.columns),
+        None,
+    )
+    if high_col is not None and low_col is not None:
+        high_e = pl.col(high_col).cast(pl.Float64, strict=False)
+        low_e = pl.col(low_col).cast(pl.Float64, strict=False)
         hl = (high_e - low_e).abs()
         hc = (high_e - prev_c).abs()
         lc = (low_e - prev_c).abs()
@@ -896,6 +916,26 @@ class _StrategyV3BundlePlanner:
         legacy = self._spec.regime.trailing_stop_pct
         return legacy is not None and close_px <= prev_peak * (1.0 - legacy) + _ZERO_TOL
 
+    def _resolve_tracking_close(
+        self,
+        iid: int,
+        *,
+        day_row_idx: int | None,
+        ctx: StepContext,
+    ) -> float | None:
+        # Prefer split/dividend-adjusted close from causal close_matrix so
+        # corporate actions never fabricate fake drawdowns or stop-outs.
+        if day_row_idx is not None:
+            col_idx = self._causal.close_id_col.get(iid)
+            if col_idx is not None:
+                adj_val = float(self._causal.close_matrix[day_row_idx, col_idx])
+                if math.isfinite(adj_val) and adj_val > _ZERO_TOL:
+                    return adj_val
+        bar = ctx.bars.get(InstrumentId(iid))
+        if bar is None or not math.isfinite(bar.close) or bar.close <= _ZERO_TOL:
+            return None
+        return bar.close
+
     def _update_peaks_and_stops(self, ctx: StepContext) -> tuple[set[int], set[int]]:
         account = ctx.account_view
         held_ids = (
@@ -909,21 +949,25 @@ class _StrategyV3BundlePlanner:
 
         stopped: set[int] = set()
         def_id = self._spec.regime.defensive_asset_instrument_id
-        atr_day = self._causal.atr20_by_date.get(ctx.time_context.trade_date, {})
+        day_s = ctx.time_context.trade_date
+        atr_day = self._causal.atr20_by_date.get(day_s, {})
+        day_row_idx = self._causal.close_history_idx.get(day_s)
         for iid in held_ids:
             if def_id is not None and iid == def_id:
                 continue
-            bar = ctx.bars.get(InstrumentId(iid))
-            if bar is None or not math.isfinite(bar.close) or bar.close <= _ZERO_TOL:
+            track_px = self._resolve_tracking_close(
+                iid, day_row_idx=day_row_idx, ctx=ctx
+            )
+            if track_px is None:
                 continue
-            prev_peak = self._peak_close.get(iid, bar.close)
+            prev_peak = self._peak_close.get(iid, track_px)
             if self._is_stop_triggered(
-                close_px=bar.close,
+                close_px=track_px,
                 prev_peak=prev_peak,
                 atr_val=atr_day.get(iid),
             ):
                 stopped.add(iid)
-            self._peak_close[iid] = max(prev_peak, bar.close)
+            self._peak_close[iid] = max(prev_peak, track_px)
         return held_ids, stopped
 
     def _bundle_from_weights(
@@ -1901,30 +1945,82 @@ _HALT_LIMIT_HINTS: tuple[str, ...] = (
 )
 
 
-def run_strategy_v3_track2_isolated_snapshot(
+@dataclass(frozen=True, slots=True)
+class Track2IsolatedSnapshotRequest:
+    """Parameters for an isolated same-window Track 2 drift verification run."""
+
+    strategy_id: str
+    start_date: date
+    end_date: date
+    initial_cash: float
+    version: int | None = None
+    spec_hash: str | None = None
+
+
+def _try_store_call(
+    store: object,
+    method: str,
+    *args: object,
+    **kwargs: object,
+) -> StrategySpecV3 | None:
+    fn = getattr(store, method, None)
+    if not callable(fn):
+        return None
+    res = fn(*args, **kwargs)
+    return res if isinstance(res, StrategySpecV3) else None
+
+
+def _resolve_strategy_spec_for_snapshot(
+    strategy_store: object,
     *,
     strategy_id: str,
+    version: int | None,
+    spec_hash: str | None,
+) -> StrategySpecV3:
+    if spec_hash is not None and spec_hash.strip():
+        found = _try_store_call(
+            strategy_store, "get_by_spec_hash", strategy_id, spec_hash.strip()
+        )
+        if found is not None:
+            return found
+    if version is not None:
+        found = _try_store_call(
+            strategy_store, "get_version", strategy_id, version
+        ) or _try_store_call(strategy_store, "get", strategy_id, version=version)
+        if found is not None:
+            return found
+    found = _try_store_call(strategy_store, "get_active", strategy_id)
+    if found is not None:
+        return found
+    if not callable(getattr(strategy_store, "get", None)):
+        raise AppCommandError("strategy_store does not expose get()")
+    found = _try_store_call(strategy_store, "get", strategy_id)
+    if found is None:
+        raise AppCommandError(f"strategy v3 not found: {strategy_id}")
+    return found
+
+
+def run_strategy_v3_track2_isolated_snapshot(
+    request: Track2IsolatedSnapshotRequest,
+    *,
     strategy_store: object,
-    start_date: date,
-    end_date: date,
-    initial_cash: float,
     lake_market: LakeMarketReader,
     dual_speed: DualSpeedBacktestService,
 ) -> IsolatedTrack2Snapshot:
-    """Load StrategySpecV3 by ID and execute an isolated Track 2 snapshot."""
-    getter = getattr(strategy_store, "get", None)
-    if not callable(getter):
-        raise AppCommandError("strategy_store does not expose get()")
-    spec = getter(strategy_id)
-    if not isinstance(spec, StrategySpecV3):
-        raise AppCommandError(f"strategy v3 not found: {strategy_id}")
+    """Load exact historical/active StrategySpecV3 and execute isolated Track 2."""
+    spec = _resolve_strategy_spec_for_snapshot(
+        strategy_store,
+        strategy_id=request.strategy_id,
+        version=request.version,
+        spec_hash=request.spec_hash,
+    )
     report = run_strategy_v3_track2_isolated(
         Track2V3RunRequest(
             spec=spec,
-            start_date=start_date,
-            end_date=end_date,
-            as_of_date=end_date,
-            initial_cash=initial_cash,
+            start_date=request.start_date,
+            end_date=request.end_date,
+            as_of_date=request.end_date,
+            initial_cash=request.initial_cash,
         ),
         lake_market=lake_market,
         dual_speed=dual_speed,
@@ -1950,8 +2046,10 @@ def run_strategy_v3_track2_isolated_snapshot(
             trade_date=date.fromisoformat(g.trade_date[:10]),
             instrument_id=int(g.instrument_id),
             ts_code=inst_codes.get(int(g.instrument_id), f"{int(g.instrument_id):06d}"),
-            side="buy",
-            target_quantity=0.0,
+            side="sell" if (g.side or "").lower() == "sell" else "buy",
+            target_quantity=(
+                float(g.target_quantity) if g.target_quantity is not None else 0.0
+            ),
             reason=g.reason,
             is_halt_or_limit=any(k in g.reason.lower() for k in _HALT_LIMIT_HINTS),
         )

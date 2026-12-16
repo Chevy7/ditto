@@ -312,7 +312,7 @@ def test_eltdx_adapter_end_to_end_bars_quotes_and_etf_auction() -> None:
             assert code == "sh510300"
             assert kwargs["period"] == "5m"
             assert kwargs["adjust"] == "none"
-            assert kwargs["bar_time"] == "start"
+            assert kwargs["bar_time"] == "end"
             return SimpleNamespace(
                 bars=(
                     _FakeBar(
@@ -487,3 +487,107 @@ def test_eltdx_adapter_end_to_end_bars_quotes_and_etf_auction() -> None:
     assert adapter.fetch_suspended_codes() == frozenset({"000002.SZ"})
     assert adapter.fetch_st_codes() == frozenset({"600001.SH"})
     pool.close()
+
+
+def test_eltdx_5m_bar_time_end_excludes_inflight_and_preserves_opening_bars() -> None:
+    """Regression (#1): eltdx requests bar_time='end' and start-mode converts +5m."""
+    from datetime import timedelta
+
+    from ditto_data.intraday_cache import resample_5m_bars
+
+    now_cst = datetime(2026, 6, 5, 10, 2, 0, tzinfo=CST)
+    seen_bar_times: list[object] = []
+
+    class _BarStubClient:
+        def __init__(self) -> None:
+            self.bars = SimpleNamespace(get=self._get_bars)
+
+        def _get_bars(self, code: str, **kwargs: object) -> SimpleNamespace:
+            bar_time = kwargs.get("bar_time")
+            seen_bar_times.append(bar_time)
+            # Simulate eltdx BarApi.get behavior: "start" gives 09:30..10:00,
+            # "end" shifts +5m to 09:35..10:05.
+            offset = timedelta(minutes=5) if bar_time == "end" else timedelta(0)
+            start_times = [
+                datetime(2026, 6, 5, 9, 30, tzinfo=CST),
+                datetime(2026, 6, 5, 9, 35, tzinfo=CST),
+                datetime(2026, 6, 5, 9, 40, tzinfo=CST),
+                datetime(2026, 6, 5, 9, 55, tzinfo=CST),
+                datetime(2026, 6, 5, 10, 0, tzinfo=CST),  # live [10:00, 10:05)
+            ]
+            return SimpleNamespace(
+                bars=tuple(
+                    _FakeBar(
+                        time=ts + offset,
+                        open=10.0,
+                        high=10.2,
+                        low=9.9,
+                        close=10.1,
+                        volume_wire_value=10_000.0,
+                        volume_lots=100.0,
+                        amount=101_000.0,
+                    )
+                    for ts in start_times
+                )
+            )
+
+        def close(self) -> None:
+            pass
+
+    pool = EldtxClientPool(
+        settings=DataSourceSettings(),
+        client_factory=_BarStubClient,
+    )
+    adapter = EldtxIntradayAdapter(pool=pool, cst_clock=lambda: now_cst)
+    fetched = adapter.fetch_5m_bars("000001.SZ", count=10, now_cst=now_cst)
+    pool.close()
+
+    assert seen_bar_times == ["end"]
+    assert fetched.closed_bars["bar_end"].to_list() == [
+        datetime(2026, 6, 5, 9, 35, tzinfo=CST),
+        datetime(2026, 6, 5, 9, 40, tzinfo=CST),
+        datetime(2026, 6, 5, 9, 45, tzinfo=CST),
+        datetime(2026, 6, 5, 10, 0, tzinfo=CST),
+    ]
+    assert fetched.in_progress_bar is not None
+    assert fetched.in_progress_bar["bar_end"].to_list() == [
+        datetime(2026, 6, 5, 10, 5, tzinfo=CST)
+    ]
+
+    # Resampling first 3 closed bars (09:35..09:45) preserves 100% of opening volume.
+    bars_15m = resample_5m_bars(fetched.closed_bars.head(3), "15m")
+    assert bars_15m.height == 1
+    assert bars_15m["bar_end"].to_list() == [datetime(2026, 6, 5, 9, 45, tzinfo=CST)]
+    assert bars_15m["volume"].sum() == pytest.approx(30_000.0)
+
+    # Explicit bar_time="start" conversion shifts start-stamped bars to bar_end.
+    start_bars = [
+        _FakeBar(
+            time=datetime(2026, 6, 5, 9, 30, tzinfo=CST),
+            open=10.0,
+            high=10.2,
+            low=9.9,
+            close=10.1,
+            volume_wire_value=10_000.0,
+            volume_lots=100.0,
+            amount=101_000.0,
+        ),
+        _FakeBar(
+            time=datetime(2026, 6, 5, 10, 0, tzinfo=CST),
+            open=10.1,
+            high=10.3,
+            low=10.0,
+            close=10.2,
+            volume_wire_value=5_000.0,
+            volume_lots=50.0,
+            amount=51_000.0,
+        ),
+    ]
+    closed_s, in_flight_s = normalize_and_split_5m_bars(
+        start_bars,
+        now_cst=now_cst,
+        bar_time="start",
+    )
+    assert closed_s["bar_end"].to_list() == [datetime(2026, 6, 5, 9, 35, tzinfo=CST)]
+    assert in_flight_s is not None
+    assert in_flight_s["bar_end"].to_list() == [datetime(2026, 6, 5, 10, 5, tzinfo=CST)]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Final, Literal
 
@@ -524,19 +524,20 @@ class ReviewCockpitQueryService:
             )
             for t in trades
         ]
+        target_ids = self._resolve_target_account_ids(account_id)
         plans = [
             AppCalendarPlanInput(
                 observation_date=p.observation_date,
                 plan_id=p.plan_id,
             )
             for p in self._plan_reader.list_recent(limit=200)
-            if p.account_id == account_id
+            if p.account_id in target_ids
             and start_date <= p.observation_date <= end_date
         ]
         reviews: list[AppCalendarReviewInput] = []
         if self._review_reader is not None:
             for rev in self._review_reader.list_recent(limit=200):
-                if rev.account_id != account_id:
+                if rev.account_id not in target_ids:
                     continue
                 if rev.end_date < start_date or rev.start_date > end_date:
                     continue
@@ -567,6 +568,15 @@ class ReviewCockpitQueryService:
                 code="REVIEW_DATE_RANGE_INVALID",
             )
 
+    def _resolve_target_account_ids(self, account_id: str) -> set[str]:
+        if is_consolidated_manual_account_id(account_id):
+            return {
+                acct.account_id
+                for acct in self._journal.list_accounts()
+                if acct.kind is AccountKind.MANUAL
+            }
+        return {account_id}
+
     def _resolve_account_stream(
         self,
         account_id: str,
@@ -586,17 +596,15 @@ class ReviewCockpitQueryService:
                     code="ACCOUNT_NOT_FOUND",
                 )
             accounts_map = {a.account_id: a for a in manual_accounts}
-            events: list[AccountEvent] = []
+            sequenced: list[tuple[str, datetime, str, int, AccountEvent]] = []
             for acct in manual_accounts:
-                events.extend(self._journal.list_events(acct.account_id))
-            events.sort(
-                key=lambda ev: (
-                    ev.trade_date,
-                    ev.recorded_at,
-                    ev.account_id,
-                    ev.event_id,
-                )
-            )
+                acct_events = self._journal.list_events(acct.account_id)
+                for seq_idx, ev in enumerate(acct_events):
+                    sequenced.append(
+                        (ev.trade_date, ev.recorded_at, ev.account_id, seq_idx, ev)
+                    )
+            sequenced.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+            events = [item[4] for item in sequenced]
             virtual = AccountDefinition(
                 account_id=CONSOLIDATED_MANUAL_ACCOUNT_ID,
                 kind=AccountKind.MANUAL,
@@ -625,13 +633,14 @@ class ReviewCockpitQueryService:
         by_acct: dict[str, list[AccountEvent]] = {}
         for ev in visible_events:
             by_acct.setdefault(ev.account_id, []).append(ev)
-        effective: list[AccountEvent] = []
+        sequenced: list[tuple[str, datetime, str, int, AccountEvent]] = []
         for acct_id in sorted(by_acct):
-            effective.extend(resolve_effective_events(by_acct[acct_id]))
-        effective.sort(
-            key=lambda ev: (ev.trade_date, ev.recorded_at, ev.account_id, ev.event_id)
-        )
-        return tuple(effective)
+            for seq_idx, ev in enumerate(resolve_effective_events(by_acct[acct_id])):
+                sequenced.append(
+                    (ev.trade_date, ev.recorded_at, ev.account_id, seq_idx, ev)
+                )
+        sequenced.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+        return tuple(item[4] for item in sequenced)
 
     def _require_account(self, account_id: str) -> AccountDefinition:
         account = self._journal.get_account(account_id)
@@ -824,13 +833,29 @@ class ReviewCockpitQueryService:
             missing.append(model_err)
 
         veto_policy = resolve_veto_policy(ctx.strategy_spec)
-        veto_rows = self._control_store.list_signal_vetoes(
-            start_date=ctx.start_date,
-            end_date=ctx.end_date,
-            strategy_id=ctx.strategy_id,
-            account_id=ctx.account_id,
-            include_unscoped=True,
-        )
+        if is_consolidated_manual_account_id(ctx.account_id):
+            target_ids = self._resolve_target_account_ids(ctx.account_id)
+            all_vetoes = self._control_store.list_signal_vetoes(
+                start_date=ctx.start_date,
+                end_date=ctx.end_date,
+                strategy_id=ctx.strategy_id,
+                account_id=None,
+                include_unscoped=True,
+                limit=500,
+            )
+            veto_rows = [
+                row
+                for row in all_vetoes
+                if row.account_id is None or row.account_id in target_ids
+            ]
+        else:
+            veto_rows = self._control_store.list_signal_vetoes(
+                start_date=ctx.start_date,
+                end_date=ctx.end_date,
+                strategy_id=ctx.strategy_id,
+                account_id=ctx.account_id,
+                include_unscoped=True,
+            )
         inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
         veto_eval = build_veto_counterfactual_inputs(
             veto_rows=veto_rows,
@@ -1004,10 +1029,13 @@ class ReviewCockpitQueryService:
         end_date: date,
         period_events: tuple[AccountEvent, ...],
     ) -> tuple[PlanDeviationItem, ...]:
-        events_by_iid: dict[int, list[AccountEvent]] = {}
+        target_ids = self._resolve_target_account_ids(account_id)
+        events_by_acct_iid: dict[tuple[str, int], list[AccountEvent]] = {}
         for ev in period_events:
             if ev.instrument_id is not None:
-                events_by_iid.setdefault(int(ev.instrument_id), []).append(ev)
+                events_by_acct_iid.setdefault(
+                    (ev.account_id, int(ev.instrument_id)), []
+                ).append(ev)
 
         items: list[PlanDeviationItem] = []
         for plan in self._plan_reader.list_recent(limit=200):
@@ -1015,11 +1043,11 @@ class ReviewCockpitQueryService:
                 continue
             # Pure observation plans (account_id is None) are NEVER silently
             # mixed into Paper or Manual account deviation reviews!
-            if plan.account_id != account_id:
+            if plan.account_id is None or plan.account_id not in target_ids:
                 continue
             for note in plan.candidate_notes:
                 iid = int(note.instrument_id)
-                matched = events_by_iid.get(iid, [])
+                matched = events_by_acct_iid.get((plan.account_id, iid), [])
                 if not matched:
                     status: Literal[
                         "confirmed_deviation", "waiting_as_planned", "unlinked_record"
@@ -1216,14 +1244,14 @@ class ReviewCockpitQueryService:
     def _collect_open_replay_inputs(
         cls,
         *,
-        open_lots: dict[int, list[_OpenLot]],
+        open_lots: dict[tuple[str, int], list[_OpenLot]],
         inst_meta: dict[int, InstrumentMasterRow],
         start_date: date,
         end_date: date,
         end_prices: dict[InstrumentId, Decimal],
     ) -> list[AppTradeReplayInput]:
         out: list[AppTradeReplayInput] = []
-        for iid, lots in sorted(open_lots.items()):
+        for (_acct_id, iid), lots in sorted(open_lots.items()):
             meta = inst_meta.get(iid)
             for lot in lots:
                 if lot.remaining_qty <= Decimal("0"):
@@ -1252,7 +1280,9 @@ class ReviewCockpitQueryService:
         end_prices: dict[InstrumentId, Decimal],
     ) -> tuple[AppTradeReplayMetrics, ...]:
         inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
-        open_lots: dict[int, list[_OpenLot]] = {}
+        # Key FIFO open lots by (account_id, instrument_id) so ALL_MANUAL never
+        # cross-matches sells in Manual-B against opening lots in Manual-A.
+        open_lots: dict[tuple[str, int], list[_OpenLot]] = {}
         replay_inputs: list[AppTradeReplayInput] = []
 
         for ev in effective_events:
@@ -1262,6 +1292,7 @@ class ReviewCockpitQueryService:
             if ev_date > end_date:
                 continue
             iid = int(ev.instrument_id)
+            lot_key = (ev.account_id, iid)
             eff_type = ev.replacement_event_type or ev.event_type
             if eff_type in {
                 AccountEventType.BUY,
@@ -1269,7 +1300,7 @@ class ReviewCockpitQueryService:
                 AccountEventType.TRANSFER_IN,
             }:
                 if ev.quantity > Decimal("0"):
-                    open_lots.setdefault(iid, []).append(
+                    open_lots.setdefault(lot_key, []).append(
                         _OpenLot(
                             event=ev,
                             remaining_qty=ev.quantity,
@@ -1282,10 +1313,20 @@ class ReviewCockpitQueryService:
                         iid=iid,
                         sell_ev=ev,
                         sell_date=ev_date,
-                        lots=open_lots.get(iid, []),
+                        lots=open_lots.get(lot_key, []),
                         meta=inst_meta.get(iid),
                         emit=(start_date <= ev_date <= end_date),
                     )
+                )
+            elif eff_type is AccountEventType.TRANSFER_OUT:
+                # Security transfer-out removes FIFO lots without realizing trade PnL.
+                self._consume_sell_fifo(
+                    iid=iid,
+                    sell_ev=ev,
+                    sell_date=ev_date,
+                    lots=open_lots.get(lot_key, []),
+                    meta=inst_meta.get(iid),
+                    emit=False,
                 )
 
         replay_inputs.extend(

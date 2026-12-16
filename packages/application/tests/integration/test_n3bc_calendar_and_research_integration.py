@@ -820,3 +820,478 @@ def test_blind_replay_anti_peeking_watermark_and_calibers(tmp_path: Path) -> Non
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
+    tmp_path: Path,
+) -> None:
+    """Regression (#4): PRE_OPEN(D) must not leak POST_CLOSE(D) screener or signals."""
+    from ditto_strategy.spec_v3.store import (
+        EodSignalItemV3,
+        EodSignalPackageV3,
+    )
+
+    ctx = _seed_workspace(tmp_path)
+    try:
+        ws = MarketWorkspaceService(
+            market_store=ctx["market_store"],
+            plan_store=ctx["plan_store"],
+            screener_store=ctx["screener_store"],
+            signal_store=ctx["signal_store"],
+            control_store=ctx["control_store"],
+            lake_query=ctx["lake_query"],
+            clock_fn=lambda: _NOW,
+        )
+        day_prev = date(2026, 12, 14)
+        day_d = date(2026, 12, 15)
+        day_next = date(2026, 12, 16)
+
+        spec = ScreenerSpec(
+            screener_id="scr-pit",
+            name="PIT Momentum",
+            universe=UniverseMaskBlock(asset_class="stock"),
+            alpha=AlphaRankingBlock(
+                factors=(AlphaFactorTerm(name="mom", expression="close"),),
+                composite_expression="close",
+                top_k=10,
+            ),
+        )
+        # Seed prior-day POST_CLOSE(D-1) screener + D-1 EOD signal (visible PRE_OPEN)
+        ctx["screener_store"].save_run(
+            ScreenerRunSnapshot(
+                run_id="scr-run-prev",
+                screener_id="scr-pit",
+                screener_name="PIT Momentum",
+                spec_hash=spec.spec_hash,
+                trade_date=day_prev,
+                as_of_phase="POST_CLOSE",
+                entry_rank_threshold=10,
+                exit_rank_threshold=30,
+                temporal_context=ScreenerTemporalContext(
+                    observation_date=day_prev,
+                    basis_close_date=day_prev,
+                    earliest_executable_date=day_d,
+                ),
+                candidates=(
+                    ScreenerCandidate(
+                        instrument_id=603501,
+                        ts_code="603501.SH",
+                        name="韦尔股份",
+                        rank=9,
+                        prev_rank=12,
+                        stay_days=1,
+                        entry_rank_threshold=10,
+                        exit_rank_threshold=30,
+                        score=1.10,
+                    ),
+                ),
+                created_at=_NOW,
+            )
+        )
+        ctx["signal_store"].save_package(
+            EodSignalPackageV3(
+                package_id="pkg-prev",
+                strategy_id="strat-1",
+                strategy_version=1,
+                strategy_name="Test Strategy",
+                signal_date=day_prev,
+                intended_trade_date=day_d,
+                spec_hash="hash-1",
+                created_at=_NOW,
+                items=(
+                    EodSignalItemV3(
+                        signal_id="sig-prev-603501",
+                        instrument_id=603501,
+                        ts_code="603501.SH",
+                        name="韦尔股份",
+                        direction="buy",
+                        target_weight=0.20,
+                        score=1.10,
+                        rank=1,
+                        reference_price=105.0,
+                    ),
+                ),
+            )
+        )
+
+        # Baseline BEFORE inserting POST_CLOSE(D) future sentinels
+        pre_open_before = ws.get_instrument_dual_context(
+            603501,
+            clock=QueryClock.pre_open(day_d),
+        )
+        assert pre_open_before.candidate_object is not None
+        assert pre_open_before.candidate_object.rank == 9
+        assert pre_open_before.today_plan_object is not None
+        assert pre_open_before.today_plan_object.plan_id == "sig-prev-603501"
+
+        # Insert POST_CLOSE(D) sentinel screener (rank=1) and day-D EOD signal
+        # plus another instrument 688981 that ONLY appears at POST_CLOSE(D)!
+        ctx["screener_store"].save_run(
+            ScreenerRunSnapshot(
+                run_id="scr-run-sentinel-d",
+                screener_id="scr-pit",
+                screener_name="PIT Momentum",
+                spec_hash=spec.spec_hash,
+                trade_date=day_d,
+                as_of_phase="POST_CLOSE",
+                entry_rank_threshold=10,
+                exit_rank_threshold=30,
+                temporal_context=ScreenerTemporalContext(
+                    observation_date=day_d,
+                    basis_close_date=day_d,
+                    earliest_executable_date=day_next,
+                ),
+                candidates=(
+                    ScreenerCandidate(
+                        instrument_id=603501,
+                        ts_code="603501.SH",
+                        name="韦尔股份",
+                        rank=1,
+                        prev_rank=9,
+                        stay_days=2,
+                        entry_rank_threshold=10,
+                        exit_rank_threshold=30,
+                        score=99.9,
+                    ),
+                    ScreenerCandidate(
+                        instrument_id=688981,
+                        ts_code="688981.SH",
+                        name="中芯国际",
+                        rank=2,
+                        prev_rank=None,
+                        stay_days=1,
+                        entry_rank_threshold=10,
+                        exit_rank_threshold=30,
+                        score=88.8,
+                    ),
+                ),
+                created_at=_NOW,
+            )
+        )
+        ctx["signal_store"].save_package(
+            EodSignalPackageV3(
+                package_id="pkg-sentinel-d",
+                strategy_id="strat-1",
+                strategy_version=1,
+                strategy_name="Test Strategy",
+                signal_date=day_d,
+                intended_trade_date=day_next,
+                spec_hash="hash-1",
+                created_at=_NOW,
+                items=(
+                    EodSignalItemV3(
+                        signal_id="sig-d-688981",
+                        instrument_id=688981,
+                        ts_code="688981.SH",
+                        name="中芯国际",
+                        direction="sell",
+                        target_weight=0.0,
+                        score=2.5,
+                        rank=2,
+                        reference_price=95.0,
+                    ),
+                ),
+            )
+        )
+
+        # Future-sentinel invariance at PRE_OPEN(D): identical to baseline!
+        pre_open_after = ws.get_instrument_dual_context(
+            603501,
+            clock=QueryClock.pre_open(day_d),
+        )
+        assert pre_open_after == pre_open_before
+
+        # Instrument 688981 has ONLY POST_CLOSE(D) data -> MUST be None at PRE_OPEN(D)!
+        pre_open_688981 = ws.get_instrument_dual_context(
+            688981,
+            clock=QueryClock.pre_open(day_d),
+        )
+        assert pre_open_688981.candidate_object is None
+        assert pre_open_688981.today_plan_object is None
+
+        # Monotonicity: at POST_CLOSE(D) and PRE_OPEN(D+1), day-D sentinel IS visible!
+        post_close_688981 = ws.get_instrument_dual_context(
+            688981,
+            clock=QueryClock.post_close(day_d),
+        )
+        assert post_close_688981.candidate_object is not None
+        assert post_close_688981.candidate_object.rank == 2
+        assert post_close_688981.today_plan_object is not None
+        assert post_close_688981.today_plan_object.plan_id == "sig-d-688981"
+
+        next_pre_open_688981 = ws.get_instrument_dual_context(
+            688981,
+            clock=QueryClock.pre_open(day_next),
+        )
+        assert next_pre_open_688981.candidate_object is not None
+        assert next_pre_open_688981.candidate_object.rank == 2
+        assert next_pre_open_688981.today_plan_object is not None
+        assert next_pre_open_688981.today_plan_object.plan_id == "sig-d-688981"
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+def test_watchlist_batch_upsert_is_atomic_on_invalid_item(
+    tmp_path: Path,
+) -> None:
+    """Regression (#22): invalid row in batch_upsert leaves zero partial writes."""
+    from ditto_application.exceptions import AppCommandError
+
+    ctx = _seed_workspace(tmp_path)
+    try:
+        ws = MarketWorkspaceService(
+            market_store=ctx["market_store"],
+            plan_store=ctx["plan_store"],
+            screener_store=ctx["screener_store"],
+            signal_store=ctx["signal_store"],
+            control_store=ctx["control_store"],
+            lake_query=ctx["lake_query"],
+            clock_fn=lambda: _NOW,
+        )
+        assert ws.list_watchlist_items() == ()
+        with pytest.raises(AppCommandError):
+            ws.batch_upsert_watchlist_items(
+                (
+                    UpsertWatchlistItemCommand(
+                        instrument_id=603501, sort_order=0, thesis="valid-1"
+                    ),
+                    UpsertWatchlistItemCommand(
+                        instrument_id=688981, sort_order=1, thesis="valid-2"
+                    ),
+                    UpsertWatchlistItemCommand(
+                        instrument_id=0, sort_order=2, thesis="invalid"
+                    ),
+                )
+            )
+        # Atomic rollback / validate-before-commit -> ZERO items persisted!
+        assert ws.list_watchlist_items() == ()
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+def test_blind_replay_rejects_duplicate_session_and_enforces_monotonic_watermark(
+    tmp_path: Path,
+) -> None:
+    """Regression (#17): duplicate session_id fails & SQLite upsert never regresses."""
+    from dataclasses import replace
+
+    from ditto_application.exceptions import AppConflictError
+
+    ctx = _seed_workspace(tmp_path)
+    try:
+        svc = _make_research_service(
+            research_store=ctx["research_store"],
+            lake_query=ctx["lake_query"],
+            control_store=ctx["control_store"],
+        )
+        bars = tuple(
+            AppBlindReplayBar(
+                bar_index=i,
+                timestamp=f"2026-12-15 09:{35 + i * 5:02d}:00",
+                open=100.0 + i,
+                high=101.0 + i,
+                low=99.0 + i,
+                close=100.5 + i,
+                volume=5000.0,
+            )
+            for i in range(6)
+        )
+        created = svc.create_blind_replay_session(
+            CreateBlindReplaySessionCommand(
+                session_id="br-fixed-id",
+                account_id="manual-1",
+                trade_ref="evt-dup",
+                instrument_id=603501,
+                entry_bar_index=1,
+                bars=bars,
+            )
+        )
+        step4 = svc.step_blind_replay_session(
+            created.session_id,
+            StepBlindReplayCommand(requested_step=4),
+        )
+        assert step4.step_view.replay_seen_watermark == 4
+
+        # Duplicate session_id MUST fail with AppConflictError and NOT reset watermark.
+        with pytest.raises(AppConflictError):
+            svc.create_blind_replay_session(
+                CreateBlindReplaySessionCommand(
+                    session_id="br-fixed-id",
+                    account_id="manual-1",
+                    trade_ref="evt-dup",
+                    instrument_id=603501,
+                    entry_bar_index=1,
+                    bars=bars,
+                )
+            )
+        persisted = ctx["research_store"].get_blind_replay_session("br-fixed-id")
+        assert persisted is not None
+        assert persisted.replay_seen_watermark == 4
+
+        # SQLite ON CONFLICT MUST preserve MAX(replay_seen_watermark, excluded)
+        # even under a stale concurrent writer attempting to regress watermark to 1.
+        stale_write = replace(persisted, replay_seen_watermark=1, attempt_number=1)
+        after_stale = ctx["research_store"].upsert_blind_replay_session(stale_write)
+        assert after_stale.replay_seen_watermark == 4
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
+    tmp_path: Path,
+) -> None:
+    """Regression (#17 & C3-backend): supports etf_daily & prefers 5m intraday bars."""
+    from ditto_data.lake.writer import LakePartitionWriter
+    from ditto_data.state.control_store import InstrumentMasterRow
+
+    ctx = _seed_workspace(tmp_path)
+    try:
+        control = ctx["control_store"]
+        control.upsert_instruments(
+            [
+                InstrumentMasterRow(
+                    instrument_id=510300,
+                    ts_code="510300.SH",
+                    ticker="510300",
+                    name="沪深300ETF",
+                    exchange="SSE",
+                    asset_class="etf",
+                    list_date=date(2012, 5, 28),
+                    is_active=True,
+                )
+            ]
+        )
+        writer = LakePartitionWriter(
+            lake_root=tmp_path / "lake",
+            control_store=control,
+        )
+        etf_days = [
+            date(2026, 12, 10),
+            date(2026, 12, 11),
+            date(2026, 12, 14),
+            date(2026, 12, 15),
+            date(2026, 12, 16),
+        ]
+        n_etf = len(etf_days)
+        etf_df = pl.DataFrame(
+            {
+                "instrument_id": [510300] * n_etf,
+                "ts_code": ["510300.SH"] * n_etf,
+                "trade_date": etf_days,
+                "etf_category": ["broad_index"] * n_etf,
+                "open": [4.0 + i * 0.05 for i in range(n_etf)],
+                "high": [4.1 + i * 0.05 for i in range(n_etf)],
+                "low": [3.95 + i * 0.05 for i in range(n_etf)],
+                "close": [4.05 + i * 0.05 for i in range(n_etf)],
+                "pre_close": [4.0 + max(i - 1, 0) * 0.05 for i in range(n_etf)],
+                "volume": [100_000.0] * n_etf,
+                "amount": [405_000.0] * n_etf,
+                "fund_adj": [1.0] * n_etf,
+                "adj_status": ["exact"] * n_etf,
+                "unit_nav": [4.05 + i * 0.05 for i in range(n_etf)],
+                "accum_nav": [4.05 + i * 0.05 for i in range(n_etf)],
+                "nav_as_of_date": etf_days,
+                "nav_available_date": etf_days,
+                "nav_premium_rate": [0.0] * n_etf,
+                "lagged_premium_rate": [0.0] * n_etf,
+                "fund_share": [1_000_000.0] * n_etf,
+                "share_as_of_date": etf_days,
+                "share_change_1d": [0.0] * n_etf,
+                "est_net_flow_cny": [0.0] * n_etf,
+                "settlement_cycle": ["T+1"] * n_etf,
+                "limit_pct": [0.10] * n_etf,
+                "knowledge_date": etf_days,
+                "source": ["test"] * n_etf,
+            }
+        )
+        writer.write_partition(
+            "etf_daily",
+            etf_df,
+            partition_key="2026",
+            source="test",
+        )
+
+        # 1. Without 5m callback: ETF loads cleanly from etf_daily!
+        svc_daily = _make_research_service(
+            research_store=ctx["research_store"],
+            lake_query=ctx["lake_query"],
+            control_store=control,
+        )
+        etf_daily_sess = svc_daily.create_blind_replay_session(
+            CreateBlindReplaySessionCommand(
+                account_id="manual-1",
+                trade_ref="evt-etf-daily",
+                instrument_id=510300,
+                entry_bar_index=1,
+            )
+        )
+        assert etf_daily_sess.step_view.total_bars == len(etf_days)
+        assert etf_daily_sess.entry_bar_index == 1
+
+        # 2. With 5m intraday callback: prefers 5m bars & aligns entry_bar_index!
+        intraday_bars = tuple(
+            AppBlindReplayBar(
+                bar_index=i,
+                timestamp=(
+                    f"2026-12-14 09:{35 + i * 5:02d}:00+08:00"
+                    if i < 5
+                    else f"2026-12-15 09:{35 + (i - 5) * 5:02d}:00+08:00"
+                ),
+                open=4.0 + i * 0.01,
+                high=4.02 + i * 0.01,
+                low=3.99 + i * 0.01,
+                close=4.01 + i * 0.01,
+                volume=10_000.0,
+            )
+            for i in range(10)
+        )
+
+        def _fake_5m_loader(
+            *,
+            instrument_id: int,
+            ts_code: str,
+            start_date: date | None,
+            end_date: date | None,
+            as_of_date: date,
+        ) -> tuple[AppBlindReplayBar, ...]:
+            _ = (instrument_id, ts_code, start_date, end_date, as_of_date)
+            return intraday_bars
+
+        svc_5m = ResearchWorkspaceService(
+            research_store=ctx["research_store"],
+            math_port=AnalysisResearchMathAdapter(),
+            factor_lab=FactorLabService(
+                panel_builder=FactorPanelBuilder(
+                    lake_query=ctx["lake_query"], control_store=control
+                )
+            ),
+            lake_query=ctx["lake_query"],
+            control_store=control,
+            clock_fn=lambda: _NOW,
+            intraday_bar_loader=_fake_5m_loader,
+        )
+        sess_5m = svc_5m.create_blind_replay_session(
+            CreateBlindReplaySessionCommand(
+                account_id="manual-1",
+                trade_ref="evt-etf-5m",
+                instrument_id=510300,
+                entry_bar_index=0,
+                start_date=date(2026, 12, 15),
+                end_date=date(2026, 12, 15),
+            )
+        )
+        assert sess_5m.step_view.total_bars == 10
+        assert sess_5m.entry_bar_index == 5
+        assert sess_5m.step_view.current_step == 5
+        assert len(sess_5m.step_view.visible_bars) == 6
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()

@@ -188,3 +188,59 @@ def test_rolling_ridge_zero_lookahead_future_sentinel_invariance() -> None:
         .to_numpy()
     )
     np.testing.assert_allclose(comp_a, comp_b, rtol=0.0, atol=1e-12, equal_nan=True)
+
+
+def test_rolling_ridge_drop_one_k2_aligns_to_exact_oos_window() -> None:
+    """Regression (#21): k=2 Drop-One evaluates k=1 on exact post-warmup OOS dates."""
+    rng = np.random.default_rng(123)
+    n_days = 150
+    n_stocks = 24
+    start = date(2024, 1, 2)
+    days = [start + timedelta(days=i) for i in range(n_days)]
+    rows_w: list[dict[str, object]] = []
+    rows_r: list[dict[str, object]] = []
+
+    # Warmup+purge dates [0..33]: fac_a has +0.95 correlation with returns.
+    # Post-warmup OOS dates [34..149]: fac_a flips to -0.95 correlation with returns.
+    # (With train_window=60, min_train=15, holding_period=20 -> first OOS fold at t=34.)
+    for t, day in enumerate(days):
+        base = rng.normal(0.0, 1.0, size=n_stocks)
+        noise_b = rng.normal(0.0, 1.0, size=n_stocks)
+        sign = 1.0 if t < 34 else -1.0
+        ret = sign * 0.05 * base + 0.005 * rng.normal(0.0, 1.0, size=n_stocks)
+        for i in range(n_stocks):
+            iid = 1000 + i
+            rows_w.append(
+                {
+                    "trade_date": day,
+                    "instrument_id": iid,
+                    "fac_a": float(base[i]),
+                    "fac_b": float(noise_b[i]),
+                }
+            )
+            rows_r.append(
+                {
+                    "trade_date": day,
+                    "instrument_id": iid,
+                    "forward_return": float(ret[i]),
+                }
+            )
+    wide = pl.DataFrame(rows_w)
+    fwd = pl.DataFrame(rows_r)
+
+    res = combine_factors_with_rolling_ridge(
+        wide,
+        fwd,
+        factor_names=("fac_a", "fac_b"),
+        holding_period=20,
+        n_quantiles=4,
+        ridge_config=RollingRidgeConfig(train_window=60, rebalance_step=10),
+    )
+    assert res.rolling_weights[0].effective_date == days[34].isoformat()
+    # Dropping fac_b leaves fac_a, whose IC over OOS dates [34..149] is ~ -0.95.
+    # If warmup+purge dates [0..33] leaked into without_ic, without_ic would be ~ -0.50!
+    drop_b = next(d for d in res.drop_one if d.factor_name == "fac_b")
+    assert drop_b.without_ic < -0.85
+    assert drop_b.delta_ic == pytest.approx(
+        drop_b.full_ic - drop_b.without_ic, abs=1e-12
+    )

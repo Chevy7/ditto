@@ -450,6 +450,20 @@ class StrategySpecV3StorePort(Protocol):
         """Read latest or exact StrategySpecV3 version."""
         ...
 
+    def get_active(self, strategy_id: str) -> StrategySpecV3 | None:
+        """Read the Active StrategySpecV3 version for ``strategy_id``, if any."""
+        ...
+
+    def get_version(self, strategy_id: str, version: int) -> StrategySpecV3 | None:
+        """Read one exact StrategySpecV3 version."""
+        ...
+
+    def get_by_spec_hash(
+        self, strategy_id: str, spec_hash: str
+    ) -> StrategySpecV3 | None:
+        """Read the StrategySpecV3 version matching ``(strategy_id, spec_hash)``."""
+        ...
+
     def list_versions(self, strategy_id: str) -> tuple[StrategySpecV3, ...]:
         """List all versions for one strategy newest first."""
         ...
@@ -821,6 +835,36 @@ class SQLiteStrategySpecV3Store:
                 """,
                 (strategy_id, version),
             )
+        return _deserialize_spec(str(row["payload_json"])) if row is not None else None
+
+    def get_active(self, strategy_id: str) -> StrategySpecV3 | None:
+        """Fetch the Active version of ``strategy_id`` (never an unactivated Draft)."""
+        row = self._client.fetchone(
+            """
+            SELECT payload_json FROM strategy_specs_v3
+            WHERE strategy_id = ? AND state = 'active'
+            ORDER BY version DESC LIMIT 1
+            """,
+            (strategy_id,),
+        )
+        return _deserialize_spec(str(row["payload_json"])) if row is not None else None
+
+    def get_version(self, strategy_id: str, version: int) -> StrategySpecV3 | None:
+        """Fetch one exact StrategySpecV3 version."""
+        return self.get(strategy_id, version=version)
+
+    def get_by_spec_hash(
+        self, strategy_id: str, spec_hash: str
+    ) -> StrategySpecV3 | None:
+        """Fetch the StrategySpecV3 version matching an exact ``spec_hash``."""
+        row = self._client.fetchone(
+            """
+            SELECT payload_json FROM strategy_specs_v3
+            WHERE strategy_id = ? AND spec_hash = ?
+            ORDER BY version DESC LIMIT 1
+            """,
+            (strategy_id, spec_hash),
+        )
         return _deserialize_spec(str(row["payload_json"])) if row is not None else None
 
     def list_versions(self, strategy_id: str) -> tuple[StrategySpecV3, ...]:

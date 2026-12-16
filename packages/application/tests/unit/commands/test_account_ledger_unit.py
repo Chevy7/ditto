@@ -646,3 +646,84 @@ def test_csv_import_detects_and_normalizes_executed_at_columns(
     imported = journal.get_event("manual-main", result.event_ids[0])
     assert imported is not None
     assert imported.executed_at == expected
+
+
+def test_import_csv_reverse_chronological_ths_atomic_and_reordered_reimport() -> None:
+    """Regression (#9 & #10): reverse THS commits atomically & re-imports cleanly."""
+    journal = _MemoryJournal()
+    CreateAccountHandler(journal=journal).handle(
+        CreateAccountCommand.manual(
+            account_id="manual-ths",
+            name="THS Account",
+            opened_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+    )
+
+    def _resolver(symbol: str, trade_date: object) -> int | None:
+        del trade_date
+        return 600519 if symbol in {"600519", "600519.SH"} else None
+
+    handler = ManualAccountCommandHandler(
+        journal=journal,
+        clock=lambda: datetime(2026, 6, 10, 8, 0, tzinfo=UTC),
+        symbol_resolver=_resolver,
+    )
+
+    # 1. Reverse-ordered THS export (SELL -> BUY -> DEPOSIT with 成交金额=0.00)
+    reverse_ths = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t发生金额\t佣金\t印花税",
+            "20260605\t14:00:00\t600519\t贵州茅台\t证券卖出\t100\t12.00\t1200.00\t1193.80\t5.00\t1.20",
+            "20260604\t10:02:00\t600519\t贵州茅台\t证券买入\t100\t10.00\t1000.00\t-1005.00\t5.00\t0",
+            "20260604\t10:01:00\t600519\t贵州茅台\t证券买入\t100\t10.00\t1000.00\t-1005.00\t5.00\t0",
+            "20260603\t09:00:00\t\t\t银证转入\t0\t0.00\t0.00\t50000.00\t0\t0",
+        ]
+    )
+    res1 = handler.import_csv(
+        account_id="manual-ths",
+        csv_text=reverse_ths,
+        actor="user:chevy",
+        parser_format="tonghuashun",
+    )
+    assert res1.failed_count == 0, res1.errors
+    assert res1.imported_count == 4
+    assert res1.replayed_count == 0
+
+    # 2. Re-import exact same fills in opposite order -> 0 conflicts, 4 replayed!
+    forward_ths = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t发生金额\t佣金\t印花税",
+            "20260603\t09:00:00\t\t\t银证转入\t0\t0.00\t0.00\t50000.00\t0\t0",
+            "20260604\t10:01:00\t600519\t贵州茅台\t证券买入\t100\t10.00\t1000.00\t-1005.00\t5.00\t0",
+            "20260604\t10:02:00\t600519\t贵州茅台\t证券买入\t100\t10.00\t1000.00\t-1005.00\t5.00\t0",
+            "20260605\t14:00:00\t600519\t贵州茅台\t证券卖出\t100\t12.00\t1200.00\t1193.80\t5.00\t1.20",
+        ]
+    )
+    res2 = handler.import_csv(
+        account_id="manual-ths",
+        csv_text=forward_ths,
+        actor="user:chevy",
+        parser_format="tonghuashun",
+    )
+    assert res2.failed_count == 0, res2.errors
+    assert res2.imported_count == 0
+    assert res2.replayed_count == 4
+
+    # 3. Invalid batch (oversell) commits ZERO partial rows (no orphaned DEPOSIT)!
+    before_count = len(journal.list_events("manual-ths"))
+    bad_batch = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t发生金额\t佣金\t印花税",
+            "20260608\t09:00:00\t\t\t银证转入\t0\t0.00\t0.00\t10000.00\t0\t0",
+            "20260609\t10:00:00\t600519\t贵州茅台\t证券卖出\t99900\t12.00\t1198800.00\t1198800.00\t0\t0",
+        ]
+    )
+    res_bad = handler.import_csv(
+        account_id="manual-ths",
+        csv_text=bad_batch,
+        actor="user:chevy",
+        parser_format="tonghuashun",
+    )
+    assert res_bad.failed_count >= 1
+    assert res_bad.imported_count == 0
+    assert len(journal.list_events("manual-ths")) == before_count

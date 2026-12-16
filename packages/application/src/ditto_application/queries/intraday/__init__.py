@@ -25,7 +25,6 @@ from ditto_application.queries.intraday.market_queries import (
 )
 from ditto_application.queries.intraday.ops_query import (
     IntradayCacheHealthView,
-    IntradayCachePruneView,
     IntradayOpsQueryService,
     IntradaySourceHealthSnapshot,
     IntradaySourceStatus,
@@ -64,7 +63,6 @@ __all__ = [
     "IntradayBarsQueryRequest",
     "IntradayBarsView",
     "IntradayCacheHealthView",
-    "IntradayCachePruneView",
     "IntradayMarketQueryService",
     "IntradayOpsQueryService",
     "IntradayOverlayName",

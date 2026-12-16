@@ -419,11 +419,15 @@ def _solve_cvxpy_row_weights(
         fallback_vol = panel.volatility_20d[row_idx, chosen_idx]
         cov = estimate_causal_covariance(close_win, fallback_vol)
         ids = tuple(int(panel.instrument_ids[int(c)]) for c in chosen_idx.tolist())
-        industries = (
-            tuple(panel.industries[int(c)] for c in chosen_idx.tolist())
-            if panel.industries is not None
-            else None
-        )
+        if panel.industries_by_date is not None:
+            row_inds = panel.industries_by_date[row_idx]
+            industries: tuple[str, ...] | None = tuple(
+                row_inds[int(c)] for c in chosen_idx.tolist()
+            )
+        elif panel.industries is not None:
+            industries = tuple(panel.industries[int(c)] for c in chosen_idx.tolist())
+        else:
+            industries = None
     else:
         cov = np.eye(take, dtype=np.float64) * 0.0004
         ids = tuple(int(c) + 1 for c in chosen_idx.tolist())
@@ -1529,7 +1533,7 @@ def build_panel_from_dataframe(
     adv_mat = _fill_float(adv_col)
     vol_mat = _fill_float("volatility_20d")
     vol_mat = np.where(np.isfinite(vol_mat), vol_mat, 0.02)
-    industries_tuple = _extract_latest_industries(ordered, inst_ids)
+    industries_by_date = _extract_pit_industries_by_date(ordered, dates, inst_ids)
 
     panel = VectorizedMarketPanel(
         dates=dates,
@@ -1545,7 +1549,7 @@ def build_panel_from_dataframe(
         volatility_20d=vol_mat,
         high=high_mat,
         low=low_mat,
-        industries=industries_tuple,
+        industries_by_date=industries_by_date,
     )
     sig_mat = _fill_float(signal_col) if signal_col is not None else None
     return panel, sig_mat
@@ -1577,10 +1581,12 @@ def _resolve_panel_columns(
     return close_col, open_col, vwap_col, adv_col, high_col, low_col
 
 
-def _extract_latest_industries(
+def _extract_pit_industries_by_date(
     ordered: pl.DataFrame,
+    dates: tuple[str, ...],
     inst_ids: tuple[int, ...],
-) -> tuple[str, ...] | None:
+) -> tuple[tuple[str, ...], ...] | None:
+    """Build strictly causal ``(T, N)`` per-date industry matrix (forward-fill only)."""
     ind_col = (
         "industry"
         if "industry" in ordered.columns
@@ -1588,13 +1594,31 @@ def _extract_latest_industries(
     )
     if ind_col is None:
         return None
-    latest_ind = (
-        ordered.select("instrument_id", ind_col)
-        .group_by("instrument_id", maintain_order=True)
-        .tail(1)
-    )
-    ind_map = {
-        int(r["instrument_id"]): str(r[ind_col] or "Unclassified")
-        for r in latest_ind.iter_rows(named=True)
-    }
-    return tuple(ind_map.get(iid, "Unclassified") for iid in inst_ids)
+    date_to_idx = {d: i for i, d in enumerate(dates)}
+    id_to_idx = {iid: j for j, iid in enumerate(inst_ids)}
+    t_len = len(dates)
+    n_len = len(inst_ids)
+    grid: list[list[str | None]] = [[None] * n_len for _ in range(t_len)]
+    for row in ordered.select("trade_date", "instrument_id", ind_col).iter_rows(
+        named=True
+    ):
+        ti = date_to_idx.get(str(row["trade_date"]))
+        ci = id_to_idx.get(int(row["instrument_id"]))
+        if ti is not None and ci is not None and row[ind_col] is not None:
+            raw = str(row[ind_col]).strip()
+            if raw:
+                grid[ti][ci] = raw
+
+    # Strictly causal forward-fill along time axis: never peeks at future labels!
+    last_known = ["Unclassified"] * n_len
+    rows_out: list[tuple[str, ...]] = []
+    for ti in range(t_len):
+        row_vals = grid[ti]
+        resolved: list[str] = []
+        for ci in range(n_len):
+            val = row_vals[ci]
+            if val is not None:
+                last_known[ci] = val
+            resolved.append(last_known[ci])
+        rows_out.append(tuple(resolved))
+    return tuple(rows_out)

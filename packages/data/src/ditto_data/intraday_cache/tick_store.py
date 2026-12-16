@@ -158,12 +158,17 @@ class IntradayTickCacheStore:
 
         path = self._tick_path(instrument_id, trade_date)
         if path.is_file():
-            touch_mtime_throttled(
-                path,
-                now_epoch=self._epoch_clock(),
-                min_interval_seconds=self._settings.mtime_touch_interval_seconds,
-            )
-            return pl.read_parquet(path).cast(TICKS_SCHEMA)
+            try:
+                cached_ticks = pl.read_parquet(path).cast(TICKS_SCHEMA)
+            except FileNotFoundError:
+                cached_ticks = None
+            if cached_ticks is not None:
+                touch_mtime_throttled(
+                    path,
+                    now_epoch=self._epoch_clock(),
+                    min_interval_seconds=self._settings.mtime_touch_interval_seconds,
+                )
+                return cached_ticks
 
         result = self._singleflight.do(
             (instrument_id, trade_date),

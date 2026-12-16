@@ -20,6 +20,7 @@ from ditto_application.processes.research.workspace import (
     CreatePrivateNoteCommand,
     CreateSavedComparisonEvidenceCommand,
     CreateStudyDraftCommand,
+    ResearchStudyDraftView,
     ResearchWorkspaceService,
     UpdatePrivateNoteCommand,
     UpdateStudyDraftCommand,
@@ -73,27 +74,28 @@ def _raise_research_error(exc: Exception) -> Never:
     raise UnprocessableEntityError(str(exc), error_code=code) from exc
 
 
-def _serialize_study_draft(view: object) -> ResearchStudyDraftResponse:
-    raw = cast("ResearchStudyDraftResponse", view)
-    scope_eval = getattr(view, "scope_evaluation", None)
+def _serialize_study_draft(
+    view: ResearchStudyDraftView,
+) -> ResearchStudyDraftResponse:
+    scope_eval = view.scope_evaluation
     return ResearchStudyDraftResponse(
-        study_id=raw.study_id,
-        preset_key=raw.preset_key,
-        formula=raw.formula,
-        universe_scope=raw.universe_scope,
-        date_start=raw.date_start,
-        date_end=raw.date_end,
-        cost_bps=raw.cost_bps,
-        question_type=raw.question_type,
-        regime_highlight=raw.regime_highlight,
-        validation_scope=raw.validation_scope,
-        ablated_months=raw.ablated_months,
-        observation_months=raw.observation_months,
-        active_month=raw.active_month,
-        trial_max_weight=raw.trial_max_weight,
-        checked_at=raw.checked_at,
-        origin_snapshot=raw.origin_snapshot,
-        updated_at=raw.updated_at,
+        study_id=view.study_id,
+        preset_key=view.preset_key,
+        formula=view.formula,
+        universe_scope=view.universe_scope,
+        date_start=view.date_start,
+        date_end=view.date_end,
+        cost_bps=view.cost_bps,
+        question_type=view.question_type,
+        regime_highlight=view.regime_highlight,
+        validation_scope=view.validation_scope,
+        ablated_months=view.ablated_months,
+        observation_months=view.observation_months,
+        active_month=view.active_month,
+        trial_max_weight=view.trial_max_weight,
+        checked_at=view.checked_at,
+        origin_snapshot=dict(view.origin_snapshot),
+        updated_at=view.updated_at,
         scope_evaluation=(
             StudyValidationScopeEvaluationResponse(
                 validation_scope=scope_eval.validation_scope,

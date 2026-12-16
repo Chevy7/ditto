@@ -693,9 +693,16 @@ class SqliteResearchWorkspaceStore:
     def upsert_blind_replay_session(
         self, record: BlindReplaySessionRecord
     ) -> BlindReplaySessionRecord:
-        """Insert or update one blind replay session preserving ``created_at``."""
+        """Atomically upsert blind replay session with monotonic watermark."""
+        conn = self._client.conn
+        nested = conn.in_transaction
+        sp_name = "sp_blind_replay_upsert"
         try:
-            self._client.execute(
+            if nested:
+                conn.execute(f"SAVEPOINT {sp_name}")
+            else:
+                conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
                 """
                 INSERT INTO blind_replay_sessions (
                     session_id, account_id, trade_ref, instrument_id,
@@ -704,13 +711,19 @@ class SqliteResearchWorkspaceStore:
                     bars_snapshot_json, attempt_number, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(session_id) DO UPDATE SET
-                    replay_seen_watermark = excluded.replay_seen_watermark,
+                    replay_seen_watermark = MAX(
+                        blind_replay_sessions.replay_seen_watermark,
+                        excluded.replay_seen_watermark
+                    ),
                     step_drafts_json = excluded.step_drafts_json,
                     locked_decision_json = excluded.locked_decision_json,
                     judgment_caliber = excluded.judgment_caliber,
                     revealed_outcome_json = excluded.revealed_outcome_json,
                     bars_snapshot_json = excluded.bars_snapshot_json,
-                    attempt_number = excluded.attempt_number,
+                    attempt_number = MAX(
+                        blind_replay_sessions.attempt_number,
+                        excluded.attempt_number
+                    ),
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -730,9 +743,16 @@ class SqliteResearchWorkspaceStore:
                     record.updated_at.isoformat(),
                 ),
             )
-            self._client.commit()
+            if nested:
+                conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+            else:
+                conn.commit()
         except sqlite3.Error as exc:
-            self._client.rollback()
+            if nested:
+                conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+            else:
+                conn.rollback()
             raise ResearchWorkspaceStorageError(
                 f"failed to upsert blind replay session {record.session_id}: {exc}"
             ) from exc

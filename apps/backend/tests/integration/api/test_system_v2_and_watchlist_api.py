@@ -22,6 +22,7 @@ from ditto_application.processes.ingestion.wave_scheduler import (
 )
 from ditto_application.queries.dataset_coverage import DatasetCoverageView
 from ditto_application.queries.etf_nav import EtfNavDisplay
+from ditto_application.queries.intraday import IntradayOpsQueryService
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.market_chart import (
     MarketChartBar,
@@ -425,6 +426,10 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
         @provide
         def health(self) -> SystemDataHealthQueryService:
             return health_service
+
+        @provide
+        def optional_intraday_ops(self) -> IntradayOpsQueryService | None:
+            return None
 
         @provide
         def actions(self) -> SystemV2OperatorActions:

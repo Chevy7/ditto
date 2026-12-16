@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -29,7 +29,10 @@ from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     resolve_effective_events,
 )
-from ditto_strategy.spec_v3.store import StrategySpecV3StorePort
+from ditto_strategy.spec_v3.store import (
+    EodSignalV3StorePort,
+    StrategySpecV3StorePort,
+)
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.lake_market_lookup import (
@@ -87,10 +90,21 @@ class _SpecLike(Protocol):
     def spec_hash(self) -> str: ...
 
 
-type IsolatedTrack2RunnerFn = Callable[
-    [str, date, date, float],
-    IsolatedTrack2Snapshot,
-]
+class IsolatedTrack2RunnerFn(Protocol):
+    """Callable protocol for isolated same-window Track 2 drift verification."""
+
+    def __call__(
+        self,
+        strategy_id: str,
+        start_date: date,
+        end_date: date,
+        initial_cash: float,
+        *,
+        version: int | None = None,
+        spec_hash: str | None = None,
+    ) -> IsolatedTrack2Snapshot:
+        """Execute isolated Track 2 verification for a strategy/version window."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +150,7 @@ class DriftBacktestBackends:
 
     isolated_track2_runner: IsolatedTrack2RunnerFn | None = None
     backtest_query: BacktestQueryFacade | None = None
+    signal_store: EodSignalV3StorePort | None = None
 
 
 class LiveBacktestDriftQueryService:
@@ -161,7 +176,59 @@ class LiveBacktestDriftQueryService:
         resolved_backends = backends or DriftBacktestBackends()
         self._isolated_track2_runner = resolved_backends.isolated_track2_runner
         self._backtest_query = resolved_backends.backtest_query
+        self._signal_store = resolved_backends.signal_store
         self._rebuilder = AccountLedgerRebuilder()
+
+    def _resolve_historical_spec(
+        self,
+        *,
+        strategy_id: str,
+        win_start: date,
+        win_end: date,
+    ) -> _SpecLike | None:
+        # 1. Exact historical version / spec_hash from Wave 2 signal packages in window.
+        if self._signal_store is not None:
+            pkgs = self._signal_store.list_for_strategy_range(
+                strategy_id,
+                start_date=win_start,
+                end_date=win_end,
+            )
+            chosen_pkg = (
+                pkgs[-1]
+                if pkgs
+                else self._signal_store.latest_for_strategy(
+                    strategy_id, on_or_before=win_end
+                )
+            )
+            if chosen_pkg is not None:
+                by_hash = self._strategy_store.get_by_spec_hash(
+                    strategy_id, chosen_pkg.spec_hash
+                )
+                if by_hash is not None:
+                    return by_hash
+                by_ver = self._strategy_store.get_version(
+                    strategy_id, chosen_pkg.strategy_version
+                )
+                if by_ver is not None:
+                    return by_ver
+
+        # 2. Active version (NEVER an unactivated Draft v2!).
+        active = self._strategy_store.get_active(strategy_id)
+        if active is not None:
+            return active
+
+        # 3. Latest non-draft version active on or before win_end, else any non-draft.
+        non_drafts = [
+            s
+            for s in self._strategy_store.list_versions(strategy_id)
+            if s.state != "draft"
+        ]
+        if non_drafts:
+            in_window = [s for s in non_drafts if s.updated_at.date() <= win_end]
+            return in_window[0] if in_window else non_drafts[0]
+
+        # 4. Last-resort fallback only when zero active/archived versions exist.
+        return self._strategy_store.get(strategy_id)
 
     def get_drift(
         self,
@@ -182,19 +249,22 @@ class LiveBacktestDriftQueryService:
             explicit_strategy_id=strategy_id,
             sessions=sessions,
         )
-        spec = self._strategy_store.get(resolved_strategy_id)
-        if spec is None:
-            raise AppQueryError(
-                f"strategy v3 not found: {resolved_strategy_id}",
-                code="STRATEGY_NOT_FOUND",
-            )
-
         win_start, win_end = self._resolve_window(
             start_date=start_date,
             end_date=end_date,
             events=all_events,
             sessions=sessions,
         )
+        spec = self._resolve_historical_spec(
+            strategy_id=resolved_strategy_id,
+            win_start=win_start,
+            win_end=win_end,
+        )
+        if spec is None:
+            raise AppQueryError(
+                f"strategy v3 not found: {resolved_strategy_id}",
+                code="STRATEGY_NOT_FOUND",
+            )
         visible_events = tuple(
             ev for ev in all_events if ev.trade_date <= win_end.isoformat()
         )
@@ -249,6 +319,8 @@ class LiveBacktestDriftQueryService:
                 win_start,
                 win_end,
                 paper_initial_nav,
+                version=spec.version,
+                spec_hash=spec.spec_hash,
             )
             bt_run_id = bt_snap.run_id
             bt_nav_by_day, bt_fills, bt_blocked = self._extract_track2_snapshot(

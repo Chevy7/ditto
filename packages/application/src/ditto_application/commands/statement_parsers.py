@@ -432,6 +432,44 @@ def _quantize_price(value: Decimal) -> Decimal:
     return value.quantize(_PRICE_Q, rounding=ROUND_HALF_UP)
 
 
+_SAME_TIME_PRIORITY: Final[dict[AccountEventType, int]] = {
+    AccountEventType.OPENING_CASH: 0,
+    AccountEventType.DEPOSIT: 1,
+    AccountEventType.DIVIDEND: 2,
+    AccountEventType.INTEREST: 2,
+    AccountEventType.SPLIT: 3,
+    AccountEventType.TRANSFER_IN: 3,
+    AccountEventType.BUY: 4,
+    AccountEventType.SELL: 5,
+    AccountEventType.TRANSFER_OUT: 6,
+    AccountEventType.TAX: 7,
+    AccountEventType.FEE: 8,
+    AccountEventType.WITHDRAWAL: 9,
+}
+
+
+def _event_chronological_sort_key(
+    ev: ParsedStatementEvent,
+    *,
+    order_id: str | None,
+    first_row: int,
+) -> tuple[object, ...]:
+    return (
+        ev.trade_date,
+        ev.executed_at or "",
+        _SAME_TIME_PRIORITY.get(ev.event_type, 50),
+        ev.event_type.value,
+        int(ev.instrument_id) if ev.instrument_id is not None else -1,
+        order_id or "",
+        str(ev.quantity.normalize()),
+        str(ev.price.normalize()),
+        str(ev.gross_amount.normalize()),
+        str(ev.fees.normalize()),
+        str(ev.tax.normalize()),
+        first_row,
+    )
+
+
 def _business_fingerprint(
     *,
     parser_name: StatementFormat,
@@ -444,6 +482,7 @@ def _business_fingerprint(
             parser_name,
             event.event_type.value,
             event.trade_date,
+            event.executed_at or "",
             str(int(event.instrument_id)) if event.instrument_id is not None else "",
             order_id or "",
             str(event.quantity.normalize()),
@@ -577,8 +616,8 @@ class DittoStandardCsvParser:
             raise AppCommandError("CSV header row is required")
 
         items: list[ParsedStatementItem] = []
+        raw_parsed: list[tuple[int, ParsedStatementEvent]] = []
         errors: list[StatementParseError] = []
-        seen_fp_counts: dict[str, int] = {}
         total_rows = 0
 
         for idx, row in enumerate(reader, start=header_idx + 2):
@@ -592,32 +631,44 @@ class DittoStandardCsvParser:
                     actor=actor,
                     batch_key=batch_key,
                 )
-                base_fp = _business_fingerprint(
-                    parser_name="ditto_csv",
-                    event=ev,
-                    order_id=ev.external_reference,
-                    occurrence_index=0,
-                )
-                occ = seen_fp_counts.get(base_fp, 0)
-                seen_fp_counts[base_fp] = occ + 1
-                fp = _business_fingerprint(
-                    parser_name="ditto_csv",
-                    event=ev,
-                    order_id=ev.external_reference,
-                    occurrence_index=occ,
-                )
-                items.append(
-                    ParsedStatementItem(
-                        row_numbers=(idx,),
-                        event=ev,
-                        business_fingerprint=fp,
-                        merged_fill_count=1,
-                        raw_operation=ev.event_type.value,
-                        order_id=ev.external_reference,
-                    )
-                )
+                raw_parsed.append((idx, ev))
             except (AppCommandError, ValueError, InvalidOperation) as exc:
                 errors.append(StatementParseError(row_number=idx, reason=str(exc)))
+
+        raw_parsed.sort(
+            key=lambda pair: _event_chronological_sort_key(
+                pair[1],
+                order_id=pair[1].external_reference,
+                first_row=pair[0],
+            )
+        )
+        items: list[ParsedStatementItem] = []
+        seen_fp_counts: dict[str, int] = {}
+        for idx, ev in raw_parsed:
+            base_fp = _business_fingerprint(
+                parser_name="ditto_csv",
+                event=ev,
+                order_id=ev.external_reference,
+                occurrence_index=0,
+            )
+            occ = seen_fp_counts.get(base_fp, 0)
+            seen_fp_counts[base_fp] = occ + 1
+            fp = _business_fingerprint(
+                parser_name="ditto_csv",
+                event=ev,
+                order_id=ev.external_reference,
+                occurrence_index=occ,
+            )
+            items.append(
+                ParsedStatementItem(
+                    row_numbers=(idx,),
+                    event=ev,
+                    business_fingerprint=fp,
+                    merged_fill_count=1,
+                    raw_operation=ev.event_type.value,
+                    order_id=ev.external_reference,
+                )
+            )
 
         return StatementParseResult(
             parser_name="ditto_csv",
@@ -724,6 +775,23 @@ def _first_col(row: Mapping[str, str], aliases: Sequence[str]) -> str:
         if val:
             return val
     return ""
+
+
+def _first_nonzero_decimal_col(
+    row: Mapping[str, str],
+    aliases: Sequence[str],
+    *,
+    field_name: str,
+) -> Decimal:
+    """Return the first positive magnitude across aliases, skipping explicit zeros."""
+    for col in aliases:
+        raw = row.get(col)
+        if not raw:
+            continue
+        parsed = abs(_parse_decimal(raw, field_name=field_name))
+        if parsed > _ZERO:
+            return parsed
+    return _ZERO
 
 
 def _sum_fee_cols(row: Mapping[str, str], aliases: Sequence[str]) -> Decimal:
@@ -964,11 +1032,18 @@ class TonghuashunStatementParser:
         raw_price = abs(
             _parse_decimal(_first_col(row_map, _THS_PRICE_COLS), field_name="price")
         )
-        raw_gross = abs(
-            _parse_decimal(
-                _first_col(row_map, _THS_GROSS_COLS), field_name="gross_amount"
+        if ev_type in {AccountEventType.BUY, AccountEventType.SELL}:
+            raw_gross = abs(
+                _parse_decimal(
+                    _first_col(row_map, _THS_GROSS_COLS), field_name="gross_amount"
+                )
             )
-        )
+        else:
+            # Non-trade cash/dividend/tax/fee rows often put "0.00" in 成交金额
+            # and the actual amount in 发生金额 / 清算金额.
+            raw_gross = _first_nonzero_decimal_col(
+                row_map, _THS_GROSS_COLS, field_name="gross_amount"
+            )
         comm = _sum_fee_cols(row_map, _THS_COMM_COLS)
         other_fees = _sum_fee_cols(row_map, _THS_OTHER_FEE_COLS)
         stamp = _sum_fee_cols(row_map, _THS_STAMP_COLS)
@@ -1077,16 +1152,26 @@ class TonghuashunStatementParser:
             else:
                 ordered_slots.append(r)
 
-        items: list[ParsedStatementItem] = []
+        assembled: list[
+            tuple[
+                ParsedStatementEvent,
+                tuple[int, ...],
+                int,
+                tuple[str, ...],
+                _RawThsRow,
+            ]
+        ] = []
         warnings: list[str] = []
         merged_groups = 0
-        seen_fp_counts: dict[str, int] = {}
 
         for slot in ordered_slots:
             if isinstance(slot, tuple):
-                legs = grouped[slot]
+                legs = sorted(
+                    grouped[slot],
+                    key=lambda leg: (leg.executed_at or "", leg.row_number),
+                )
                 draft_ev, row_nums, warn_msg = cls._merge_ths_legs(legs, actor=actor)
-                item_warnings = [warn_msg] if warn_msg is not None else []
+                item_warnings = (warn_msg,) if warn_msg is not None else ()
                 if warn_msg is not None:
                     merged_groups += 1
                     warnings.append(warn_msg)
@@ -1096,9 +1181,23 @@ class TonghuashunStatementParser:
                 row_nums = (slot.row_number,)
                 draft_ev = _row_to_event(slot, actor=actor)
                 fill_count = 1
-                item_warnings = []
+                item_warnings = ()
                 meta_row = slot
+            assembled.append((draft_ev, row_nums, fill_count, item_warnings, meta_row))
 
+        # Sort chronologically BEFORE computing occurrence_index so re-imports
+        # in reverse or arbitrary file order keep identical fingerprints & keys.
+        assembled.sort(
+            key=lambda entry: _event_chronological_sort_key(
+                entry[0],
+                order_id=entry[4].order_id,
+                first_row=entry[1][0],
+            )
+        )
+
+        items: list[ParsedStatementItem] = []
+        seen_fp_counts: dict[str, int] = {}
+        for draft_ev, row_nums, fill_count, item_warnings, meta_row in assembled:
             base_fp = _business_fingerprint(
                 parser_name="tonghuashun",
                 event=draft_ev,
@@ -1127,7 +1226,7 @@ class TonghuashunStatementParser:
                     raw_security_name=meta_row.raw_name,
                     raw_operation=meta_row.raw_operation,
                     order_id=meta_row.order_id,
-                    warnings=tuple(item_warnings),
+                    warnings=item_warnings,
                 )
             )
 

@@ -21,7 +21,10 @@ from ditto_execution.contracts import (
 )
 from ditto_kernel.query_clock import QueryClock
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
-from ditto_portfolio.account_projection import AccountLedgerRebuilder
+from ditto_portfolio.account_projection import (
+    AccountLedgerRebuilder,
+    is_consolidated_manual_account_id,
+)
 from ditto_portfolio.signal_execution_plan import (
     ConfirmedPendingLeg,
     SignalExecutionPlan,
@@ -271,8 +274,9 @@ class MarketsCalendarService:
     ) -> tuple[dict[int, int], set[int]]:
         shares_by_iid: dict[int, int] = {}
         ever_held: set[int] = set()
+        consolidated_manual = is_consolidated_manual_account_id(account_id)
         for acct in self._journal.list_accounts():
-            if account_id is not None:
+            if account_id is not None and not consolidated_manual:
                 if acct.account_id != account_id:
                     continue
             elif acct.kind is not AccountKind.MANUAL:
@@ -302,7 +306,20 @@ class MarketsCalendarService:
         account_id: str | None,
     ) -> dict[int, CalendarPlanProgressSummary]:
         plan_by_iid: dict[int, CalendarPlanProgressSummary] = {}
-        for rec in self._plans.list_plans(account_id=account_id):
+        consolidated_manual = is_consolidated_manual_account_id(account_id)
+        manual_ids: set[str] | None = None
+        if consolidated_manual:
+            manual_ids = {
+                acct.account_id
+                for acct in self._journal.list_accounts()
+                if acct.kind is AccountKind.MANUAL
+            }
+            records = self._plans.list_plans(account_id=None)
+        else:
+            records = self._plans.list_plans(account_id=account_id)
+        for rec in records:
+            if manual_ids is not None and rec.account_id not in manual_ids:
+                continue
             if rec.side != "sell" or rec.signal_date > as_of_iso:
                 continue
             if rec.instrument_id in plan_by_iid:

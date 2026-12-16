@@ -8,7 +8,6 @@ from datetime import datetime
 from typing import Literal
 
 from ditto_data.intraday_cache import (
-    CachePruneReport,
     IntradayBarCacheStore,
     IntradayCacheStats,
 )
@@ -16,12 +15,10 @@ from ditto_data.intraday_cache import (
 from ditto_application.queries.intraday.session import (
     ApiIntradayFreshness,
     default_cst_now,
-    to_cst,
 )
 
 __all__ = [
     "IntradayCacheHealthView",
-    "IntradayCachePruneView",
     "IntradayOpsQueryService",
     "IntradaySourceHealthSnapshot",
     "IntradaySystemHealthView",
@@ -69,22 +66,6 @@ class IntradaySystemHealthView:
     primary_source: IntradaySourceHealthSnapshot
     fallback_source: IntradaySourceHealthSnapshot
     cache: IntradayCacheHealthView
-
-
-@dataclass(frozen=True, slots=True)
-class IntradayCachePruneView:
-    """Response DTO for ``POST /api/v1/system/intraday-cache/prune``."""
-
-    freshness_semantics: ApiIntradayFreshness
-    pruned_at: datetime
-    scanned_files: int
-    total_bytes_before: int
-    total_bytes_after: int
-    bytes_reclaimed: int
-    evicted_count: int
-    evicted_files: tuple[str, ...]
-    skipped_due_to_lock: bool
-    cache_after: IntradayCacheHealthView
 
 
 def _to_cache_health(stats: IntradayCacheStats) -> IntradayCacheHealthView:
@@ -135,7 +116,7 @@ def _default_source_health() -> tuple[
 
 
 class IntradayOpsQueryService:
-    """Manage explicit Tier-2.5 cache pruning and source/cache health diagnostics."""
+    """Read-only intraday source latency, circuit-breaker, and cache diagnostics."""
 
     def __init__(
         self,
@@ -162,23 +143,4 @@ class IntradayOpsQueryService:
             primary_source=primary,
             fallback_source=fallback,
             cache=cache,
-        )
-
-    def prune_cache(self, *, blocking: bool = True) -> IntradayCachePruneView:
-        """Run explicit LRU/TTL pruning over ``cache_root/intraday``."""
-        now_cst = to_cst(self._cst_clock())
-        report: CachePruneReport = self._bar_store.prune(blocking=blocking)
-        stats_after = _to_cache_health(self._bar_store.stats())
-        reclaimed = max(0, report.total_bytes_before - report.total_bytes_after)
-        return IntradayCachePruneView(
-            freshness_semantics="intraday_cached_non_pit",
-            pruned_at=now_cst,
-            scanned_files=report.scanned_files,
-            total_bytes_before=report.total_bytes_before,
-            total_bytes_after=report.total_bytes_after,
-            bytes_reclaimed=reclaimed,
-            evicted_count=len(report.evicted_files),
-            evicted_files=report.evicted_files,
-            skipped_due_to_lock=report.skipped_due_to_lock,
-            cache_after=stats_after,
         )

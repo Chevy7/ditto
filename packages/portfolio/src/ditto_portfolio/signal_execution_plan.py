@@ -537,6 +537,7 @@ def confirm_pending_leg(
     )
     updated = replace(
         plan,
+        plan_version=plan.plan_version + 1,
         confirmed_pending=pending,
         updated_at=pending.confirmed_at,
     )
@@ -559,6 +560,7 @@ def withdraw_pending_confirmation(
     cleared = plan.confirmed_pending
     updated = replace(
         plan,
+        plan_version=plan.plan_version + 1,
         confirmed_pending=None,
         updated_at=_require_aware_datetime(updated_at, "updated_at"),
     )
@@ -602,6 +604,7 @@ def book_confirmed_pending_leg(
     )
     updated = replace(
         plan,
+        plan_version=plan.plan_version + 1,
         confirmed_pending=None,
         legs=next_legs,
         status=next_status,
@@ -655,6 +658,7 @@ def undo_last_active_leg(
     )
     updated = replace(
         plan,
+        plan_version=plan.plan_version + 1,
         legs=updated_legs,
         status=next_status,
         updated_at=_require_aware_datetime(updated_at, "updated_at"),
@@ -695,6 +699,7 @@ def veto_signal_execution_plan(
         )
     updated = replace(
         plan,
+        plan_version=plan.plan_version + 1,
         status="vetoed",
         updated_at=_require_aware_datetime(updated_at, "updated_at"),
     )
@@ -716,6 +721,7 @@ def unveto_signal_execution_plan(
         )
     updated = replace(
         plan,
+        plan_version=plan.plan_version + 1,
         status="pending",
         updated_at=_require_aware_datetime(updated_at, "updated_at"),
     )

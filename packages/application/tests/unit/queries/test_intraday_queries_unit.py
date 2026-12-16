@@ -907,10 +907,175 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
             ),
         ),
     )
+    from ditto_application.processes.intraday_cache_maintenance import (
+        PruneIntradayCacheHandler,
+    )
+
     health = ops.get_health()
     assert health.primary_source.last_latency_ms == pytest.approx(42.5)
     assert health.cache.max_total_bytes == settings.max_total_bytes
-    prune = ops.prune_cache(blocking=True)
+    assert not hasattr(ops, "prune_cache")
+    prune_handler = PruneIntradayCacheHandler(pruner=bar_store)
+    prune = prune_handler.prune_cache(blocking=True)
     assert prune.freshness_semantics == "intraday_cached_non_pit"
     sig_pool.close()
+    journal.close()
+
+
+def test_tca_and_stop_breach_exclude_corrected_then_reversed_event_chain(
+    tmp_path: Path,
+) -> None:
+    """Regression (#8): [E1, C1(CORRECTION->E1), R1(REVERSAL->E1)] leaks zero fills."""
+    store, lake_query = _seed_lake_and_store(tmp_path)
+    settings = IntradayCacheSettings(cache_dir=tmp_path / "cache" / "intraday")
+    live_store = EphemeralLiveStore(
+        settings=settings,
+        source=_SpyLiveSource(),
+        cst_clock=lambda: datetime(2026, 12, 11, 10, 30, tzinfo=SHANGHAI),
+    )
+    bar_store = IntradayBarCacheStore(
+        settings=settings,
+        primary_source=_SpyBarSource(_sample_5m_bars()),
+        cst_clock=lambda: datetime(2026, 12, 11, 15, 10, tzinfo=SHANGHAI),
+    )
+    tick_store = IntradayTickCacheStore(
+        settings=settings,
+        source=_SpyTickSource(_sample_ticks()),
+        cst_clock=lambda: datetime(2026, 12, 11, 15, 10, tzinfo=SHANGHAI),
+    )
+    journal = SqliteAccountEventJournal(str(tmp_path / "trading_c1_rev.sqlite"))
+    acct = AccountDefinition(
+        account_id="manual-c1-rev",
+        kind=AccountKind.MANUAL,
+        name="Manual C1 Rev",
+        opened_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    journal.create_account(acct)
+    journal.append(
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_id="evt-open",
+                event_type=AccountEventType.OPENING_CASH,
+                trade_date="2026-12-09",
+                settlement_date="2026-12-09",
+                recorded_at=datetime(2026, 12, 9, 9, 0, tzinfo=UTC),
+                idempotency_key="open-c1-rev",
+                actor="trader",
+                source=AccountEventSource.MANUAL_ENTRY,
+                gross_amount=Decimal("200000"),
+                net_cash=Decimal("200000"),
+            ),
+        )
+    )
+    # E0: active 500-share holding without planned_stop (keeps iid=101 in active_ids)
+    journal.append(
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_id="evt-e0",
+                event_type=AccountEventType.BUY,
+                trade_date="2026-12-10",
+                settlement_date="2026-12-10",
+                recorded_at=datetime(2026, 12, 10, 2, 0, tzinfo=UTC),
+                idempotency_key="buy-e0",
+                actor="trader",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=InstrumentId(101),
+                quantity=Decimal("500"),
+                price=Decimal("10.00"),
+                gross_amount=Decimal("5000"),
+                net_cash=Decimal("-5000"),
+                planned_stop=None,
+            ),
+        )
+    )
+    # E1 on 2026-12-11 -> corrected by C1 (with planned_stop=9.80) -> reversed by R1!
+    journal.append(
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_id="evt-e1",
+                event_type=AccountEventType.BUY,
+                trade_date="2026-12-11",
+                settlement_date="2026-12-11",
+                recorded_at=datetime(2026, 12, 11, 2, 0, tzinfo=UTC),
+                idempotency_key="buy-e1",
+                actor="trader",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=InstrumentId(101),
+                quantity=Decimal("1000"),
+                price=Decimal("10.00"),
+                gross_amount=Decimal("10000"),
+                net_cash=Decimal("-10000"),
+                planned_stop=Decimal("9.00"),
+                executed_at="10:00:00",
+            ),
+        )
+    )
+    journal.append(
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_id="evt-c1",
+                event_type=AccountEventType.CORRECTION,
+                replacement_event_type=AccountEventType.BUY,
+                corrects_event_id="evt-e1",
+                trade_date="2026-12-11",
+                settlement_date="2026-12-11",
+                recorded_at=datetime(2026, 12, 11, 2, 5, tzinfo=UTC),
+                idempotency_key="corr-c1",
+                actor="trader",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=InstrumentId(101),
+                quantity=Decimal("1000"),
+                price=Decimal("10.10"),
+                gross_amount=Decimal("10100"),
+                net_cash=Decimal("-10100"),
+                planned_stop=Decimal("9.80"),
+                executed_at="10:00:00",
+            ),
+        )
+    )
+    journal.append(
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_id="evt-r1",
+                event_type=AccountEventType.REVERSAL,
+                reverses_event_id="evt-e1",
+                trade_date="2026-12-11",
+                settlement_date="2026-12-11",
+                recorded_at=datetime(2026, 12, 11, 2, 10, tzinfo=UTC),
+                idempotency_key="rev-r1",
+                actor="trader",
+                source=AccountEventSource.MANUAL_ENTRY,
+            ),
+        )
+    )
+
+    # 1) TCA over 2026-12-11 MUST report 0 fills (C1 must NOT leak!)
+    tca_svc = IntradayTcaQueryService(
+        account_journal=journal,
+        bar_store=bar_store,
+        tick_store=tick_store,
+        control_store=store,
+        lake_query=lake_query,
+        cst_clock=lambda: datetime(2026, 12, 11, 15, 10, tzinfo=SHANGHAI),
+    )
+    tca = tca_svc.get_period_tca(
+        account_id="manual-c1-rev",
+        start_date=date(2026, 12, 11),
+        end_date=date(2026, 12, 11),
+    )
+    assert tca.report.total_trades == 0
+
+    # 2) Live stop-breach evaluator (last_price=9.40 < C1's 9.80) MUST fire 0 alerts!
+    breaches = evaluate_live_intraday_stop_breaches(
+        account_journal=journal,
+        control_store=store,
+        live_store=live_store,
+        trade_date=date(2026, 12, 11),
+    )
+    assert breaches == ()
     journal.close()

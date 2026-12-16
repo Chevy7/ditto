@@ -202,7 +202,7 @@ def prune_intraday_cache(
 
             for item in entries:
                 if item.is_expired:
-                    if _unlink_quietly(item.path):
+                    if _unlink_entry_with_lock(item, lock_manager):
                         remaining -= item.size_bytes
                         evicted.append(item.path.relative_to(cache_dir).as_posix())
                 else:
@@ -215,7 +215,7 @@ def prune_intraday_cache(
                 for item in survivors:
                     if remaining <= max_total_bytes:
                         break
-                    if _unlink_quietly(item.path):
+                    if _unlink_entry_with_lock(item, lock_manager):
                         remaining -= item.size_bytes
                         evicted.append(item.path.relative_to(cache_dir).as_posix())
 
@@ -237,6 +237,30 @@ def prune_intraday_cache(
             evicted_files=(),
             skipped_due_to_lock=True,
         )
+
+
+def _item_lock_name(item: _CacheFileEntry) -> str | None:
+    if item.instrument_id is None:
+        return None
+    if item.kind == "bars":
+        return f"bars_{item.instrument_id}"
+    if item.kind == "ticks":
+        return f"ticks_{item.instrument_id}_{item.path.stem}"
+    return None
+
+
+def _unlink_entry_with_lock(
+    item: _CacheFileEntry,
+    lock_manager: FileLockManager,
+) -> bool:
+    lock_name = _item_lock_name(item)
+    if lock_name is None:
+        return _unlink_quietly(item.path)
+    try:
+        with lock_manager.acquire(lock_name, timeout=0.0):
+            return _unlink_quietly(item.path)
+    except LockAcquisitionError:
+        return False
 
 
 def _unlink_quietly(path: Path) -> bool:

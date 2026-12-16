@@ -226,6 +226,9 @@ async def test_scheduler_emits_wave2_signal_summary_and_registers_q11_cron_jobs(
         assert (
             scheduler._scheduler.get_job("ditto_corporate_events_3d_check") is not None
         )
+        intraday_job = scheduler._scheduler.get_job("ditto_intraday_alert_check")
+        assert intraday_job is not None
+        assert intraday_job.trigger.interval == timedelta(minutes=5)
 
         with patch.object(email_module.smtplib, "SMTP") as smtp:
             server = smtp.return_value.__enter__.return_value
@@ -266,3 +269,51 @@ async def test_scheduler_emits_wave2_signal_summary_and_registers_q11_cron_jobs(
             assert len(macos_calls) == 5
     finally:
         scheduler.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_scheduled_intraday_alert_check_strictly_gated_to_a_share_session(
+    tmp_path: Path,
+) -> None:
+    """Regression (Spec A1): scheduled 5m intraday job only runs 09:30-15:00 trading."""
+    clock = [datetime(2026, 6, 12, 9, 0, tzinfo=SHANGHAI_TZ)]
+    service, manager, store, _macos_calls = _make_alert_stack(tmp_path, clock)
+    probe = WaveCatchupProbe(store)
+    invocations: list[datetime] = []
+
+    scheduler = EmbeddedWaveScheduler(
+        state_root=tmp_path,
+        catchup_probe=probe,
+        alert_manager=manager,
+        clock=lambda: clock[0],
+        options=SchedulerOptions(
+            auto_catchup=False,
+            run_in_subprocess=False,
+            alert_service=service,
+            alert_evaluators=SchedulerAlertEvaluators(
+                intraday_stop_breaches=lambda _d: invocations.append(clock[0]) or (),
+                watchlist_breakouts=lambda _d: (),
+            ),
+        ),
+    )
+
+    # Off-hours on trading day (09:00 pre-open, 12:00 lunch, 15:30 post-close)
+    # and weekend (Sat 10:00) MUST NOT call live evaluators!
+    for off_dt in (
+        datetime(2026, 6, 12, 9, 0, tzinfo=SHANGHAI_TZ),
+        datetime(2026, 6, 12, 12, 0, tzinfo=SHANGHAI_TZ),
+        datetime(2026, 6, 12, 15, 30, tzinfo=SHANGHAI_TZ),
+        datetime(2026, 6, 13, 10, 0, tzinfo=SHANGHAI_TZ),
+    ):
+        clock[0] = off_dt
+        assert await scheduler._run_scheduled_intraday_alert_check() == ()
+    assert invocations == []
+
+    # Live session hours on trading day (10:15 & 14:00) DO invoke evaluators!
+    for live_dt in (
+        datetime(2026, 6, 12, 10, 15, tzinfo=SHANGHAI_TZ),
+        datetime(2026, 6, 12, 14, 0, tzinfo=SHANGHAI_TZ),
+    ):
+        clock[0] = live_dt
+        await scheduler._run_scheduled_intraday_alert_check()
+    assert len(invocations) == 2

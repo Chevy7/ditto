@@ -231,6 +231,53 @@ class SqliteMarketWorkspaceStore:
             )
         return saved
 
+    def batch_upsert_watchlist_items(
+        self,
+        items: tuple[WatchlistItemRecord, ...],
+    ) -> tuple[WatchlistItemRecord, ...]:
+        """Atomically insert or update multiple watchlist items in one transaction."""
+        if not items:
+            return self.list_watchlist_items()
+        conn = self._client.conn
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            for item in items:
+                conn.execute(
+                    """
+                    INSERT INTO watchlist_items (
+                        instrument_id, sort_order, planned_entry, planned_stop,
+                        planned_target, thesis, invalidation_condition,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(instrument_id) DO UPDATE SET
+                        sort_order = excluded.sort_order,
+                        planned_entry = excluded.planned_entry,
+                        planned_stop = excluded.planned_stop,
+                        planned_target = excluded.planned_target,
+                        thesis = excluded.thesis,
+                        invalidation_condition = excluded.invalidation_condition,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        item.instrument_id,
+                        item.sort_order,
+                        item.planned_entry,
+                        item.planned_stop,
+                        item.planned_target,
+                        item.thesis,
+                        item.invalidation_condition,
+                        item.created_at.isoformat(),
+                        item.updated_at.isoformat(),
+                    ),
+                )
+            conn.commit()
+        except sqlite3.Error as exc:
+            conn.rollback()
+            raise MarketWorkspaceStorageError(
+                f"failed to batch upsert watchlist items: {exc}"
+            ) from exc
+        return self.list_watchlist_items()
+
     def delete_watchlist_item(self, instrument_id: int) -> bool:
         """Delete one watchlist item; return True if a row was removed."""
         cursor = self._client.execute(

@@ -7,7 +7,9 @@ from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.queries.intraday import IntradayOpsQueryService
+from ditto_application.processes.intraday_cache_maintenance import (
+    PruneIntradayCacheHandler,
+)
 from fastapi import APIRouter
 
 from ditto_apps.models.common import APIResponse
@@ -29,12 +31,12 @@ router = APIRouter(prefix="/system", tags=["system"])
 )
 @inject
 async def post_system_prune_intraday_cache(
-    service: Annotated[IntradayOpsQueryService, FromComponent()],
+    handler: Annotated[PruneIntradayCacheHandler, FromComponent()],
     body: IntradayCachePruneRequest | None = None,
 ) -> APIResponse[IntradayCachePruneResponse]:
     """Prune expired & over-quota Tier-2.5 intraday Parquet files under cache_root."""
     blocking = body.blocking if body is not None else True
-    receipt = await asyncio.to_thread(service.prune_cache, blocking=blocking)
+    receipt = await asyncio.to_thread(handler.prune_cache, blocking=blocking)
     stats = receipt.cache_after
     return APIResponse(
         data=IntradayCachePruneResponse(

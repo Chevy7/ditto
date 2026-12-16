@@ -25,7 +25,7 @@ from ditto_portfolio.account_ledger import (
     AccountEventJournalPort,
     AccountEventType,
 )
-from ditto_portfolio.account_projection import resolve_control_state
+from ditto_portfolio.account_projection import resolve_effective_events
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.intraday.session import (
@@ -102,11 +102,8 @@ class IntradayTcaQueryService:
         effective_end: date,
     ) -> list[tuple[AccountEvent, int, Literal["buy", "sell"], date]]:
         raw_events = self._journal.list_events(account_id)
-        suppressed, _replaced = resolve_control_state(raw_events)
         collected: list[tuple[AccountEvent, int, Literal["buy", "sell"], date]] = []
-        for ev in raw_events:
-            if ev.event_id in suppressed:
-                continue
+        for ev in resolve_effective_events(raw_events):
             eff_type = _effective_business_type(ev)
             if eff_type not in (AccountEventType.BUY, AccountEventType.SELL):
                 continue

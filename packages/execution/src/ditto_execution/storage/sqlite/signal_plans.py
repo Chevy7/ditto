@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal, cast
+from uuid import uuid4
 
 import orjson
 from ditto_platform.foundation import SQLiteClient
@@ -16,7 +19,7 @@ from ditto_execution.contracts import (
     SignalExecutionPlanRecord,
     SignalPlanFillLegRecord,
 )
-from ditto_execution.errors import ExecutionError
+from ditto_execution.errors import ExecutionError, SignalPlanConflictError
 
 __all__ = [
     "SIGNAL_EXECUTION_PLANS_DDL",
@@ -112,29 +115,46 @@ SIGNAL_EXECUTION_PLANS_DDL = (
     + _CREATE_IDX_ORDER_DRAFT_BATCHES_ACCOUNT_DATE
 )
 
-_UPSERT_PLAN = """
+_INSERT_PLAN = """
 INSERT INTO signal_execution_plans (
     plan_id, account_id, signal_date, basis_close_date, earliest_executable_date,
     instrument_id, side, planned_shares, plan_price, stop_price, target_price,
     risk_1r, plan_version, status, confirmed_pending_json, created_at, updated_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(plan_id) DO UPDATE SET
-    account_id = excluded.account_id,
-    signal_date = excluded.signal_date,
-    basis_close_date = excluded.basis_close_date,
-    earliest_executable_date = excluded.earliest_executable_date,
-    instrument_id = excluded.instrument_id,
-    side = excluded.side,
-    planned_shares = excluded.planned_shares,
-    plan_price = excluded.plan_price,
-    stop_price = excluded.stop_price,
-    target_price = excluded.target_price,
-    risk_1r = excluded.risk_1r,
-    plan_version = excluded.plan_version,
-    status = excluded.status,
-    confirmed_pending_json = excluded.confirmed_pending_json,
-    updated_at = excluded.updated_at
+"""
+
+_UPDATE_PLAN_CAS = """
+UPDATE signal_execution_plans
+SET
+    account_id = ?,
+    signal_date = ?,
+    basis_close_date = ?,
+    earliest_executable_date = ?,
+    instrument_id = ?,
+    side = ?,
+    planned_shares = ?,
+    plan_price = ?,
+    stop_price = ?,
+    target_price = ?,
+    risk_1r = ?,
+    plan_version = ?,
+    status = ?,
+    confirmed_pending_json = ?,
+    updated_at = ?
+WHERE plan_id = ? AND plan_version = ?
+"""
+
+_SELECT_PLAN_VERSION = """
+SELECT plan_version
+FROM signal_execution_plans
+WHERE plan_id = ?
+"""
+
+_SELECT_LEG_STATE = """
+SELECT status, reversal_entry_id
+FROM signal_plan_fill_legs
+WHERE leg_id = ?
 """
 
 _UPSERT_FILL_LEG = """
@@ -146,6 +166,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(leg_id) DO UPDATE SET
     status = excluded.status,
     reversal_entry_id = excluded.reversal_entry_id
+WHERE signal_plan_fill_legs.status != 'reversed'
 """
 
 _SELECT_PLAN = """
@@ -367,62 +388,188 @@ class SqliteSignalExecutionPlanStore:
             results.append(_row_to_plan(row_tuple, legs))
         return tuple(results)
 
+    @contextmanager
+    def atomic(self) -> Generator[None]:
+        """Run multi-store ``trading.sqlite`` mutations in one atomic transaction."""
+        conn = self._client.conn
+        if conn.in_transaction:
+            yield
+            return
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            conn.rollback()
+            raise
+        else:
+            conn.commit()
+
+    @contextmanager
+    def _write_tx(self) -> Generator[None]:
+        conn = self._client.conn
+        if conn.in_transaction:
+            sp = f"ditto_plan_{uuid4().hex[:12]}"
+            conn.execute(f"SAVEPOINT {sp}")
+            try:
+                yield
+            except BaseException:
+                conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                conn.execute(f"RELEASE SAVEPOINT {sp}")
+                raise
+            else:
+                conn.execute(f"RELEASE SAVEPOINT {sp}")
+            return
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            conn.rollback()
+            raise
+        else:
+            conn.commit()
+
     def save_plan(
         self,
         plan: SignalExecutionPlanRecord,
+        *,
+        expected_version: int | None = None,
     ) -> SignalExecutionPlanRecord:
-        """Atomically persist plan header and fill legs (never deletes rows)."""
+        """Atomically persist plan header & fill legs with version CAS & leg guards."""
         conn = self._client.conn
         try:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute(
-                _UPSERT_PLAN,
-                (
-                    plan.plan_id,
-                    plan.account_id,
-                    plan.signal_date,
-                    plan.basis_close_date,
-                    plan.earliest_executable_date,
-                    plan.instrument_id,
-                    plan.side,
-                    plan.planned_shares,
-                    format(plan.plan_price, "f"),
-                    _decimal_str(plan.stop_price),
-                    _decimal_str(plan.target_price),
-                    _decimal_str(plan.risk_1r),
-                    plan.plan_version,
-                    plan.status,
-                    _serialize_confirmed_pending(plan.confirmed_pending),
-                    plan.created_at.isoformat(),
-                    plan.updated_at.isoformat(),
-                ),
-            )
-            for leg in plan.legs:
-                conn.execute(
-                    _UPSERT_FILL_LEG,
-                    (
-                        leg.leg_id,
-                        leg.plan_id,
-                        leg.leg_seq,
-                        leg.manual_entry_id,
-                        leg.shares,
-                        format(leg.price, "f"),
-                        leg.executed_at,
-                        leg.status,
-                        leg.reversal_entry_id,
-                        leg.created_at.isoformat(),
-                    ),
-                )
-            conn.commit()
+            with self._write_tx():
+                self._upsert_plan_header(conn, plan, expected_version=expected_version)
+                self._upsert_fill_legs(conn, plan.legs)
         except sqlite3.IntegrityError as exc:
-            conn.rollback()
             raise SignalPlanStorageError(
                 f"signal execution plan integrity error for {plan.plan_id}: {exc}"
             ) from exc
-        except Exception:
-            conn.rollback()
-            raise
         return plan
+
+    def _upsert_plan_header(
+        self,
+        conn: sqlite3.Connection,
+        plan: SignalExecutionPlanRecord,
+        *,
+        expected_version: int | None,
+    ) -> None:
+        existing_row = conn.execute(_SELECT_PLAN_VERSION, (plan.plan_id,)).fetchone()
+        if expected_version == 0:
+            if existing_row is not None:
+                raise SignalPlanConflictError(
+                    f"signal execution plan already exists: {plan.plan_id}"
+                )
+            self._insert_plan_uncommitted(conn, plan)
+            return
+        if expected_version is not None:
+            cur = self._update_plan_cas_uncommitted(
+                conn, plan, expected_version=expected_version
+            )
+            if cur.rowcount != 1:
+                actual = int(existing_row[0]) if existing_row is not None else None
+                raise SignalPlanConflictError(
+                    f"signal execution plan version conflict for "
+                    f"{plan.plan_id}: expected {expected_version}, found {actual}"
+                )
+            return
+        if existing_row is None:
+            self._insert_plan_uncommitted(conn, plan)
+            return
+        current_version = int(existing_row[0])
+        if plan.plan_version < current_version:
+            raise SignalPlanConflictError(
+                f"stale signal execution plan version for "
+                f"{plan.plan_id}: got {plan.plan_version} < stored {current_version}"
+            )
+        self._update_plan_cas_uncommitted(conn, plan, expected_version=current_version)
+
+    @staticmethod
+    def _upsert_fill_legs(
+        conn: sqlite3.Connection,
+        legs: tuple[SignalPlanFillLegRecord, ...],
+    ) -> None:
+        for leg in legs:
+            leg_row = conn.execute(_SELECT_LEG_STATE, (leg.leg_id,)).fetchone()
+            if leg_row is not None and str(leg_row[0]) == "reversed":
+                existing_rev = str(leg_row[1]) if leg_row[1] is not None else None
+                if leg.status != "reversed" or leg.reversal_entry_id != existing_rev:
+                    raise SignalPlanConflictError(
+                        f"cannot overwrite reversed fill leg {leg.leg_id}"
+                    )
+                continue
+            conn.execute(
+                _UPSERT_FILL_LEG,
+                (
+                    leg.leg_id,
+                    leg.plan_id,
+                    leg.leg_seq,
+                    leg.manual_entry_id,
+                    leg.shares,
+                    format(leg.price, "f"),
+                    leg.executed_at,
+                    leg.status,
+                    leg.reversal_entry_id,
+                    leg.created_at.isoformat(),
+                ),
+            )
+
+    @staticmethod
+    def _insert_plan_uncommitted(
+        conn: sqlite3.Connection,
+        plan: SignalExecutionPlanRecord,
+    ) -> sqlite3.Cursor:
+        return conn.execute(
+            _INSERT_PLAN,
+            (
+                plan.plan_id,
+                plan.account_id,
+                plan.signal_date,
+                plan.basis_close_date,
+                plan.earliest_executable_date,
+                plan.instrument_id,
+                plan.side,
+                plan.planned_shares,
+                format(plan.plan_price, "f"),
+                _decimal_str(plan.stop_price),
+                _decimal_str(plan.target_price),
+                _decimal_str(plan.risk_1r),
+                plan.plan_version,
+                plan.status,
+                _serialize_confirmed_pending(plan.confirmed_pending),
+                plan.created_at.isoformat(),
+                plan.updated_at.isoformat(),
+            ),
+        )
+
+    @staticmethod
+    def _update_plan_cas_uncommitted(
+        conn: sqlite3.Connection,
+        plan: SignalExecutionPlanRecord,
+        *,
+        expected_version: int,
+    ) -> sqlite3.Cursor:
+        return conn.execute(
+            _UPDATE_PLAN_CAS,
+            (
+                plan.account_id,
+                plan.signal_date,
+                plan.basis_close_date,
+                plan.earliest_executable_date,
+                plan.instrument_id,
+                plan.side,
+                plan.planned_shares,
+                format(plan.plan_price, "f"),
+                _decimal_str(plan.stop_price),
+                _decimal_str(plan.target_price),
+                _decimal_str(plan.risk_1r),
+                plan.plan_version,
+                plan.status,
+                _serialize_confirmed_pending(plan.confirmed_pending),
+                plan.updated_at.isoformat(),
+                plan.plan_id,
+                expected_version,
+            ),
+        )
 
     def get_draft_batch(self, batch_id: str) -> OrderDraftBatchRecord | None:
         """Return one saved order draft batch by ``batch_id``."""

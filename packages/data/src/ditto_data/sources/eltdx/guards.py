@@ -5,9 +5,9 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from statistics import median
-from typing import Final
+from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -35,6 +35,7 @@ _ETF_10X_RATIO_MAX: Final = 12.5
 _POST_CALIBRATION_RATIO_MIN: Final = 0.5
 _POST_CALIBRATION_RATIO_MAX: Final = 2.0
 _CLOSE_MINUTES: Final = 15 * 60
+_BAR_5M_DURATION: Final = timedelta(minutes=5)
 _LOTS_TO_SHARES: Final = 100.0
 _TICK_COLUMNS: Final = (
     "time_label",
@@ -162,8 +163,16 @@ def normalize_and_split_5m_bars(
     bars: Sequence[object],
     *,
     now_cst: datetime,
+    bar_time: Literal["end", "start"] = "end",
 ) -> tuple[pl.DataFrame, pl.DataFrame | None]:
-    """Normalize raw eltdx 5m bars to shares/CNY and split closed vs in-progress."""
+    """Normalize raw eltdx 5m bars to shares/CNY bar-end timestamps and split."""
+    if bar_time not in ("end", "start"):
+        raise DataValidationError(
+            f"Unsupported bar_time convention: {bar_time!r}",
+            source=_ELTDX_SOURCE,
+            field="bar_time",
+        )
+    shift = _BAR_5M_DURATION if bar_time == "start" else timedelta(0)
     cutoff = _to_shanghai_dt(now_cst)
     rows: list[dict[str, object]] = []
     for bar in bars:
@@ -182,7 +191,7 @@ def normalize_and_split_5m_bars(
             continue
         if not math.isfinite(amt) or amt < 0.0:
             amt = 0.0
-        bar_end = _to_shanghai_dt(raw_time)
+        bar_end = _to_shanghai_dt(raw_time) + shift
         rows.append(
             {
                 "bar_end": bar_end,

@@ -297,3 +297,101 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
         assert restored_store.get_draft_batch("batch-20261215-01") == batch
     finally:
         restored_pool.close_all()
+
+
+@pytest.mark.integration
+def test_signal_plan_store_optimistic_cas_and_irreversible_reversed_leg(
+    tmp_path: Path,
+) -> None:
+    """Regression (#2): CAS checks plan_version & forbids resurrecting reversed legs."""
+    from dataclasses import replace
+
+    from ditto_execution.errors import SignalPlanConflictError
+
+    pool = SQLitePool(str(tmp_path / "cas.sqlite"))
+    try:
+        initialize_execution_storage(pool)
+        store = SqliteSignalExecutionPlanStore(SQLiteClient(pool))
+
+        leg1_active = SignalPlanFillLegRecord(
+            leg_id="plan-cas:leg:1",
+            plan_id="plan-cas",
+            leg_seq=1,
+            manual_entry_id="evt-1",
+            shares=200,
+            price=Decimal("10.00"),
+            executed_at="10:00:00",
+            status="active",
+            reversal_entry_id=None,
+            created_at=_T0,
+        )
+        v1 = SignalExecutionPlanRecord(
+            plan_id="plan-cas",
+            account_id="manual-1",
+            signal_date="2026-12-14",
+            basis_close_date="2026-12-14",
+            earliest_executable_date="2026-12-15",
+            instrument_id=603501,
+            side="sell",
+            planned_shares=500,
+            plan_price=Decimal("10.00"),
+            stop_price=None,
+            target_price=None,
+            risk_1r=None,
+            plan_version=1,
+            status="partially_booked",
+            confirmed_pending=None,
+            legs=(leg1_active,),
+            created_at=_T0,
+            updated_at=_T0,
+        )
+        store.save_plan(v1, expected_version=0)
+
+        # Duplicate creation with expected_version=0 must fail
+        with pytest.raises(SignalPlanConflictError):
+            store.save_plan(v1, expected_version=0)
+
+        # Reverse leg1 in v2 using expected_version=1
+        leg1_reversed = replace(
+            leg1_active, status="reversed", reversal_entry_id="evt-rev-1"
+        )
+        v2 = replace(
+            v1,
+            plan_version=2,
+            status="pending",
+            legs=(leg1_reversed,),
+            updated_at=_T0 + timedelta(minutes=1),
+        )
+        store.save_plan(v2, expected_version=1)
+
+        # Stale writer holding expected_version=1 fails CAS
+        stale_confirm = replace(
+            v1,
+            plan_version=2,
+            confirmed_pending=ConfirmedPendingLegRecord(
+                shares=100,
+                price=Decimal("10.10"),
+                executed_at="10:05:00",
+                confirmed_at=_T0 + timedelta(minutes=2),
+            ),
+        )
+        with pytest.raises(SignalPlanConflictError):
+            store.save_plan(stale_confirm, expected_version=1)
+
+        # Even with matching expected_version=2, reversed -> active must fail!
+        resurrect = replace(
+            v2,
+            plan_version=3,
+            status="partially_booked",
+            legs=(leg1_active,),
+        )
+        with pytest.raises(SignalPlanConflictError):
+            store.save_plan(resurrect, expected_version=2)
+
+        persisted = store.get_plan("plan-cas")
+        assert persisted is not None
+        assert persisted.plan_version == 2
+        assert persisted.legs[0].status == "reversed"
+        assert persisted.legs[0].reversal_entry_id == "evt-rev-1"
+    finally:
+        pool.close_all()

@@ -42,6 +42,7 @@ from ditto_portfolio.account_projection import (
     is_consolidated_manual_account_id,
     resolve_effective_events,
 )
+from ditto_risk.kill_switch import KillSwitchDecision, KillSwitchPolicy
 from ditto_risk.portfolio_risk import (
     AccountEquityPoint,
     HoldingsCorrelationMatrix,
@@ -187,6 +188,7 @@ class PortfolioRiskOverviewView:
     correlation_matrix_120d: HoldingsCorrelationMatrix | None = None
     liquidity_days_to_liquidate: PortfolioLiquiditySummary | None = None
     scenario_var_status: Literal["uncomputed"] = "uncomputed"
+    kill_switch_decision: KillSwitchDecision | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +249,7 @@ class PortfolioRiskOverviewQueryService:
         strategy_store: StrategySpecV3StorePort,
         math_port: ReviewCockpitMathPort,
         factor_lab: FactorEvaluatorPort | None = None,
+        kill_switch_policy: KillSwitchPolicy | None = None,
     ) -> None:
         self._journal = journal
         self._lake_query = lake_query
@@ -254,7 +257,63 @@ class PortfolioRiskOverviewQueryService:
         self._strategy_store = strategy_store
         self._math = math_port
         self._factor_lab = factor_lab
+        self._kill_switch_policy = (
+            kill_switch_policy
+            if kill_switch_policy is not None
+            else KillSwitchPolicy(
+                alert_drawdown=0.10,
+                halt_drawdown=0.15,
+                liquidate_drawdown=0.25,
+                halt_concentration=0.35,
+                halt_industry_concentration=0.40,
+            )
+        )
         self._rebuilder = AccountLedgerRebuilder()
+
+    def _evaluate_kill_switch_gate(
+        self,
+        *,
+        as_of_date: date,
+        drawdown_ratio: float,
+        max_single_weight: float,
+        max_industry_weight: float,
+        max_industry_name: str | None,
+    ) -> KillSwitchDecision | None:
+        return self._kill_switch_policy.evaluate(
+            drawdown=max(0.0, drawdown_ratio),
+            triggered_at=as_of_date.isoformat(),
+            max_concentration=max(0.0, max_single_weight),
+            max_industry_weight=max(0.0, max_industry_weight),
+            max_industry_name=max_industry_name,
+        )
+
+    def _build_scenario_kill_switch_note(
+        self,
+        *,
+        scenario_w: Mapping[int, float],
+        as_of_date: date,
+        base_note: str | None,
+    ) -> str | None:
+        scen_max_single = max(scenario_w.values(), default=0.0)
+        scen_ind_map = load_industry_map(self._lake_query, as_of_date)
+        scen_ind_weights: dict[str, float] = {}
+        for iid, w in scenario_w.items():
+            if w <= 0.0:
+                continue
+            ind_lbl = scen_ind_map.get(iid, "Unclassified")
+            if ind_lbl and ind_lbl != "Unclassified":
+                scen_ind_weights[ind_lbl] = scen_ind_weights.get(ind_lbl, 0.0) + w
+        top_ind = max(scen_ind_weights.items(), key=lambda kv: kv[1], default=None)
+        scen_ks = self._evaluate_kill_switch_gate(
+            as_of_date=as_of_date,
+            drawdown_ratio=0.0,
+            max_single_weight=scen_max_single,
+            max_industry_weight=top_ind[1] if top_ind is not None else 0.0,
+            max_industry_name=top_ind[0] if top_ind is not None else None,
+        )
+        if scen_ks is None:
+            return base_note
+        return f"{base_note}; {scen_ks.reason}" if base_note else scen_ks.reason
 
     def _resolve_target_snapshot(
         self,
@@ -455,6 +514,29 @@ class PortfolioRiskOverviewQueryService:
             annualized_volatility_pct=tail.annualized_volatility_pct,
             var_95_daily_pct=tail.var_95_daily_pct,
         )
+        top_ind_bar = max(
+            (b for b in ind_bars if b.label and b.label != "Unclassified"),
+            key=lambda b: b.weight_pct,
+            default=None,
+        )
+        dd_ratio = (
+            abs(realized_dd.max_drawdown_pct) / 100.0
+            if realized_dd.max_drawdown_pct is not None
+            else (
+                abs(tail.max_drawdown_pct) / 100.0
+                if tail.max_drawdown_pct is not None
+                else 0.0
+            )
+        )
+        ks_decision = self._evaluate_kill_switch_gate(
+            as_of_date=as_of_date,
+            drawdown_ratio=dd_ratio,
+            max_single_weight=concentration.top1_weight_pct / 100.0,
+            max_industry_weight=(
+                top_ind_bar.weight_pct / 100.0 if top_ind_bar is not None else 0.0
+            ),
+            max_industry_name=top_ind_bar.label if top_ind_bar is not None else None,
+        )
         return PortfolioRiskOverviewView(
             account_id=resolved_id,
             account_state=account_state,
@@ -494,6 +576,7 @@ class PortfolioRiskOverviewQueryService:
             correlation_matrix_120d=corr_matrix,
             liquidity_days_to_liquidate=liquidity_summary,
             scenario_var_status="uncomputed",
+            kill_switch_decision=ks_decision,
         )
 
     def recompute_scenario_risk(
@@ -605,6 +688,11 @@ class PortfolioRiskOverviewQueryService:
             total_equity=total_equity,
             asset_betas=betas,
         )
+        final_note = self._build_scenario_kill_switch_note(
+            scenario_w=scenario_w,
+            as_of_date=request.as_of_date,
+            base_note=note,
+        )
         return PortfolioRiskScenarioRecomputeView(
             account_id=resolved_id,
             as_of_date=request.as_of_date,
@@ -629,7 +717,7 @@ class PortfolioRiskOverviewQueryService:
             scenario_liquidity=scenario_liq,
             min_covariance_eigenvalue=min_eig,
             shrinkage=round(shrinkage, 6) if shrinkage is not None else None,
-            note=note,
+            note=final_note,
         )
 
     def _build_overview_corr_and_liquidity(

@@ -513,12 +513,7 @@ def _assert_all_manual_writes_rejected(
     opened_at: str,
 ) -> None:
     sample_csv = "event_type,trade_date,gross_amount\ndeposit,2025-01-02,100\n"
-    write_probes = [
-        (
-            "POST",
-            "/api/v1/manual/accounts",
-            {"account_id": "ALL_MANUAL", "name": "Bad", "opened_at": opened_at},
-        ),
+    write_probes: list[tuple[str, str, dict[str, object]]] = [
         (
             "POST",
             "/api/v1/manual/accounts/ALL_MANUAL/events",
@@ -581,6 +576,90 @@ def _assert_all_manual_writes_rejected(
             {"csv_text": sample_csv},
         ),
     ]
+    for variant in ("ALL_MANUAL", "all_manual", "  ALL_MANUAL  "):
+        write_probes.extend(
+            [
+                (
+                    "POST",
+                    "/api/v1/manual/accounts",
+                    {"account_id": variant, "name": "Bad", "opened_at": opened_at},
+                ),
+                (
+                    "POST",
+                    "/api/v1/paper/accounts",
+                    {
+                        "account_id": variant,
+                        "name": "Bad Paper",
+                        "opened_at": opened_at,
+                        "trade_date": d_asof,
+                        "initial_cash": "100000",
+                        "idempotency_key": f"bad-paper-{variant}",
+                    },
+                ),
+                (
+                    "POST",
+                    "/api/v1/portfolio/signals/veto",
+                    {
+                        "signal_id": f"sig-{variant}",
+                        "strategy_id": "strat-1",
+                        "signal_date": d_asof,
+                        "instrument_id": 1,
+                        "direction": "buy",
+                        "signal_weight": 0.1,
+                        "reference_price": 10.0,
+                        "veto_reason_code": "WYCKOFF_UTAD",
+                        "account_id": variant,
+                    },
+                ),
+                (
+                    "POST",
+                    "/api/v1/portfolio/signal-plans",
+                    {
+                        "plan_id": f"plan-virtual-{variant.strip()}",
+                        "account_id": variant,
+                        "signal_date": d_asof,
+                        "basis_close_date": d_asof,
+                        "earliest_executable_date": d_asof,
+                        "instrument_id": 1,
+                        "side": "buy",
+                        "planned_shares": 100,
+                        "plan_price": "10.00",
+                    },
+                ),
+                (
+                    "POST",
+                    "/api/v1/portfolio/order-draft-batches",
+                    {
+                        "batch_id": f"batch-virtual-{variant.strip()}",
+                        "account_id": variant,
+                        "signal_date": d_asof,
+                        "items": [],
+                        "cash_summary": {},
+                    },
+                ),
+                (
+                    "POST",
+                    "/api/v1/portfolio/review/blind-replay/sessions",
+                    {
+                        "account_id": variant,
+                        "trade_ref": "t-bad",
+                        "instrument_id": 1,
+                        "entry_bar_index": 0,
+                        "bars": [
+                            {
+                                "bar_index": 0,
+                                "timestamp": f"{d_asof}T09:35:00+08:00",
+                                "open": 10.0,
+                                "high": 10.5,
+                                "low": 9.8,
+                                "close": 10.2,
+                                "volume": 1000.0,
+                            }
+                        ],
+                    },
+                ),
+            ]
+        )
     for method, url, payload in write_probes:
         resp = client.request(method, url, json=payload)
         assert resp.status_code in (400, 422), (

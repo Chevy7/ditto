@@ -7,7 +7,6 @@ from datetime import datetime
 from typing import Annotated
 
 from dishka import FromComponent
-from dishka.exceptions import NoFactoryError
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.system_v2_actions import (
@@ -140,16 +139,9 @@ async def _build_database_summaries(
 
 
 async def _build_intraday_health(
-    request: Request,
+    ops: IntradayOpsQueryService | None,
 ) -> IntradaySystemHealthResponse | None:
-    container = getattr(request.app.state, "dishka_container", None)
-    if container is None:
-        return None
-    try:
-        ops = await container.get(IntradayOpsQueryService)
-    except NoFactoryError:
-        return None
-    if not isinstance(ops, IntradayOpsQueryService):
+    if ops is None:
         return None
     snap = await asyncio.to_thread(ops.get_health)
     p = snap.primary_source
@@ -201,13 +193,14 @@ async def _build_intraday_health(
 async def get_system_data_health(
     request: Request,
     service: Annotated[SystemDataHealthQueryService, FromComponent()],
+    intraday_ops: Annotated[IntradayOpsQueryService | None, FromComponent()],
 ) -> APIResponse[SystemDataHealthResponse]:
     """Read Data Layer v2 health: scheduler, 3 DBs, backup receipt, waves & DQ."""
     view = await asyncio.to_thread(service.get_data_health)
     scheduler_health, next_run_by_wave = _build_scheduler_health(request)
     latest_backup = _build_latest_backup_summary(request)
     databases = await _build_database_summaries(request)
-    intraday_health = await _build_intraday_health(request)
+    intraday_health = await _build_intraday_health(intraday_ops)
 
     return APIResponse(
         data=SystemDataHealthResponse(

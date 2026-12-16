@@ -10,15 +10,13 @@ from typing import Annotated, Never
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppError, AppQueryError
-from ditto_application.queries.intraday import IntradayTcaQueryService
 from ditto_application.queries.live_backtest_drift import (
     LiveBacktestDriftQueryService,
-    LiveBacktestDriftView,
 )
 from ditto_application.queries.review_cockpit import ReviewCockpitQueryService
 from ditto_application.queries.review_markdown_export import (
-    IntradayTcaReportLike,
-    render_periodic_review_markdown,
+    ReviewMarkdownExportQueryService,
+    ReviewMarkdownExportRequest,
 )
 from fastapi import APIRouter, Query
 
@@ -230,71 +228,24 @@ async def get_live_backtest_drift(
 @inject
 async def export_review_markdown(
     params: Annotated[ReviewMarkdownExportQueryParams, Query()],
-    query: Annotated[ReviewCockpitQueryService, FromComponent()],
-    drift_query: Annotated[LiveBacktestDriftQueryService, FromComponent()],
-    intraday_tca: Annotated[IntradayTcaQueryService, FromComponent()],
+    export_query: Annotated[ReviewMarkdownExportQueryService, FromComponent()],
 ) -> APIResponse[ReviewMarkdownExportResponse]:
     """Generate a structured Markdown periodic review report across review views."""
-
-    def _assemble() -> ReviewMarkdownExportResponse:
-        cockpit = query.get_cockpit(
-            account_id=params.account_id,
-            start_date=params.start_date,
-            end_date=params.end_date,
-            paper_account_id=params.paper_account_id,
-            strategy_id=params.strategy_id,
-            benchmark_index_code=params.benchmark_index_code,
-        )
-        tag_stats = query.get_tag_stats(
-            account_id=params.account_id,
-            start_date=params.start_date,
-            end_date=params.end_date,
-        )
-        tca_report: IntradayTcaReportLike | None = None
-        if params.account_id.strip() != "ALL_MANUAL":
-            try:
-                tca_view = intraday_tca.get_period_tca(
-                    account_id=params.account_id,
-                    start_date=params.start_date,
-                    end_date=params.end_date,
-                    as_of_date=params.end_date,
-                )
-                tca_report = tca_view.report
-            except (AppError, ValueError):
-                tca_report = None
-
-        drift_view: LiveBacktestDriftView | None = None
-        target_paper_id = (
-            params.paper_account_id
-            if params.paper_account_id
-            else (params.account_id if cockpit.account_kind == "paper" else None)
-        )
-        if target_paper_id is not None:
-            try:
-                drift_view = drift_query.get_drift(
-                    paper_account_id=target_paper_id,
-                    strategy_id=params.strategy_id,
-                    start_date=params.start_date,
-                    end_date=params.end_date,
-                )
-            except (AppError, ValueError):
-                drift_view = None
-
-        exported = render_periodic_review_markdown(
-            cockpit=cockpit,
-            tag_stats=tag_stats,
-            intraday_tca=tca_report,
-            drift=drift_view,
-            paper_account_id=target_paper_id,
-            strategy_id=params.strategy_id,
-        )
-        return ReviewMarkdownExportResponse.model_validate(exported)
-
     try:
-        payload = await asyncio.to_thread(_assemble)
+        exported = await asyncio.to_thread(
+            export_query.export_markdown,
+            ReviewMarkdownExportRequest(
+                account_id=params.account_id,
+                start_date=params.start_date,
+                end_date=params.end_date,
+                paper_account_id=params.paper_account_id,
+                strategy_id=params.strategy_id,
+                benchmark_index_code=params.benchmark_index_code,
+            ),
+        )
     except (AppError, ValueError) as exc:
         _raise_review_error(exc)
     return APIResponse(
-        data=payload,
+        data=ReviewMarkdownExportResponse.model_validate(exported),
         read_semantics="pit_asof",
     )

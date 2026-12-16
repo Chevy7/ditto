@@ -88,7 +88,7 @@ def is_consolidated_manual_account_id(account_id: str | None) -> bool:
     """Return True when ``account_id`` targets the virtual ALL_MANUAL view."""
     if account_id is None:
         return False
-    return account_id.strip() == CONSOLIDATED_MANUAL_ACCOUNT_ID
+    return account_id.strip().upper() == CONSOLIDATED_MANUAL_ACCOUNT_ID
 
 
 def consolidate_ledger_hash(account_hashes: Sequence[tuple[str, str]]) -> str:

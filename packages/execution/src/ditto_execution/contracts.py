@@ -184,8 +184,10 @@ class SignalExecutionPlanStorePort(Protocol):
     def save_plan(
         self,
         plan: SignalExecutionPlanRecord,
+        *,
+        expected_version: int | None = None,
     ) -> SignalExecutionPlanRecord:
-        """Atomically persist plan header & fill legs (never deletes leg rows)."""
+        """Atomically persist plan header & fill legs with optional version CAS."""
         ...
 
     def get_draft_batch(self, batch_id: str) -> OrderDraftBatchRecord | None:
@@ -266,6 +268,13 @@ class MarketWorkspaceStorePort(Protocol):
 
     def upsert_watchlist_item(self, item: WatchlistItemRecord) -> WatchlistItemRecord:
         """Insert or update one watchlist item."""
+        ...
+
+    def batch_upsert_watchlist_items(
+        self,
+        items: tuple[WatchlistItemRecord, ...],
+    ) -> tuple[WatchlistItemRecord, ...]:
+        """Atomically insert or update multiple watchlist items in one transaction."""
         ...
 
     def delete_watchlist_item(self, instrument_id: int) -> bool:

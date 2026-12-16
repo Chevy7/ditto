@@ -18,6 +18,7 @@ from ditto_portfolio.account_ledger import (
     AccountLedgerError,
     create_account_event,
 )
+from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
 from ditto_application.exceptions import AppCommandError, AppConflictError
 
@@ -66,6 +67,15 @@ class CreatePaperAccountHandler:
 
     def handle(self, command: CreatePaperAccountCommand) -> PaperAccountCommandReceipt:
         """Create or exactly replay account identity and opening cash."""
+        if is_consolidated_manual_account_id(command.account_id):
+            raise AppCommandError(
+                "ALL_MANUAL is a virtual consolidated read-only view and "
+                "cannot be created",
+                details={
+                    "code": "CONSOLIDATED_ACCOUNT_READ_ONLY",
+                    "account_id": command.account_id,
+                },
+            )
         try:
             requested = AccountDefinition(
                 account_id=command.account_id,

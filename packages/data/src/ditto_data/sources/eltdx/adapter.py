@@ -193,7 +193,7 @@ class EldtxIntradayAdapter:
             lambda client: self._fetch_paged_5m_bars(client, tdx_code, count)
         )
         closed_df, in_progress_df = normalize_and_split_5m_bars(
-            raw_bars, now_cst=resolved_now
+            raw_bars, now_cst=resolved_now, bar_time="end"
         )
         return IntradayBarFetchResult(
             closed_bars=closed_df,
@@ -218,7 +218,7 @@ class EldtxIntradayAdapter:
                 start=offset,
                 count=page_count,
                 adjust="none",
-                bar_time="start",
+                bar_time="end",
             )
             page_bars = _iter_objects(getattr(series, "bars", ()))
             if not page_bars:

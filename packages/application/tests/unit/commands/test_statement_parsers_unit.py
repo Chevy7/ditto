@@ -211,3 +211,79 @@ def test_ditto_standard_csv_parser_preserved_and_unresolved_symbol_error() -> No
     assert len(err_res.items) == 0
     assert len(err_res.errors) == 1
     assert "999999" in err_res.errors[0].reason
+
+
+def test_ths_parser_falls_back_to_happen_amount_when_turnover_is_zero() -> None:
+    """Regression (#9): cash/dividend/tax rows with 成交金额='0.00' read 发生金额."""
+    tsv = "\n".join(
+        [
+            "成交日期\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t发生金额\t佣金\t印花税",
+            "20260603\t\t\t银证转入\t0\t0.00\t0.00\t50000.00\t0\t0",
+            "20260604\t600519\t贵州茅台\t股息入账\t0\t0.00\t0.00\t300.00\t0\t0",
+            "20260605\t600519\t贵州茅台\t股息红利税补缴\t0\t0.00\t0.00\t-30.00\t0\t0",
+            "20260606\t\t\t银证转出\t0\t0.00\t0.00\t-5000.00\t0\t0",
+        ]
+    )
+    res = parse_statement(
+        tsv,
+        parser_format="tonghuashun",
+        actor="ths-cash",
+        batch_key="b-cash",
+        symbol_resolver=_resolver,
+    )
+    assert res.errors == ()
+    assert len(res.items) == 4
+    assert [it.event.event_type for it in res.items] == [
+        AccountEventType.DEPOSIT,
+        AccountEventType.DIVIDEND,
+        AccountEventType.TAX,
+        AccountEventType.WITHDRAWAL,
+    ]
+    assert [it.event.gross_amount for it in res.items] == [
+        Decimal("50000.00"),
+        Decimal("300.00"),
+        Decimal("30.00"),
+        Decimal("5000.00"),
+    ]
+
+
+def test_ths_parser_sorts_chronologically_and_order_invariant_fingerprints() -> None:
+    """Regression (#10): reverse exports sort chronologically with stable keys."""
+    forward_tsv = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t佣金\t印花税",
+            "20260604\t10:01:00\t600519\t贵州茅台\t证券买入\t100\t10.00\t1000.00\t5.00\t0",
+            "20260604\t10:02:00\t600519\t贵州茅台\t证券买入\t100\t10.00\t1000.00\t5.00\t0",
+        ]
+    )
+    reversed_tsv = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t佣金\t印花税",
+            "20260604\t10:02:00\t600519\t贵州茅台\t证券买入\t100\t10.00\t1000.00\t5.00\t0",
+            "20260604\t10:01:00\t600519\t贵州茅台\t证券买入\t100\t10.00\t1000.00\t5.00\t0",
+        ]
+    )
+    res_fwd = parse_statement(
+        forward_tsv,
+        parser_format="tonghuashun",
+        actor="ths",
+        batch_key="b1",
+        symbol_resolver=_resolver,
+    )
+    res_rev = parse_statement(
+        reversed_tsv,
+        parser_format="tonghuashun",
+        actor="ths",
+        batch_key="b2",
+        symbol_resolver=_resolver,
+    )
+    assert res_fwd.errors == ()
+    assert res_rev.errors == ()
+    assert [it.event.executed_at for it in res_fwd.items] == ["10:01:00", "10:02:00"]
+    assert [it.event.executed_at for it in res_rev.items] == ["10:01:00", "10:02:00"]
+    assert [it.event.idempotency_key for it in res_fwd.items] == [
+        it.event.idempotency_key for it in res_rev.items
+    ]
+    assert (
+        res_fwd.items[0].business_fingerprint != res_fwd.items[1].business_fingerprint
+    )

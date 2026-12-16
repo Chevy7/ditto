@@ -689,3 +689,69 @@ class TestTrack1FiveBlockAlignment:
         )
         assert len(sweep.cells) == 4
         assert len({round(c.annual_return, 6) for c in sweep.cells}) > 1
+
+    @pytest.mark.pit
+    def test_track1_pit_industry_per_rebalance_date_zero_future_leak(self) -> None:
+        """Regression (#7): Track 1 CVXPY industry cap uses PIT per-date industries."""
+        from ditto_backtest.vectorized.engine import build_panel_from_dataframe
+
+        # 3 stocks over 12 dates; Stock 1 is "房地产" on dates 0..5, then reclassified
+        # on dates 6..11 to either "计算机" (baseline) or "银行" (future sentinel).
+        # Stocks 2 & 3 are "计算机" throughout.
+        def _build_df(future_ind_stock1: str) -> pl.DataFrame:
+            rows: list[dict[str, object]] = []
+            for t in range(12):
+                d = (date(2025, 1, 2) + timedelta(days=t)).isoformat()
+                ind1 = "房地产" if t < 6 else future_ind_stock1
+                specs = [
+                    (1, ind1, 10.0 * (1.03**t), 3.0),
+                    (2, "计算机", 10.0 * (1.01**t), 2.5),
+                    (3, "计算机", 10.0 * (0.99**t), 2.0),
+                ]
+                for iid, ind, px, sig in specs:
+                    rows.append(
+                        {
+                            "trade_date": d,
+                            "instrument_id": iid,
+                            "open": px,
+                            "close": px,
+                            "vwap": px,
+                            "adv_20d": 1e9,
+                            "is_suspended": False,
+                            "is_one_word_limit": False,
+                            "is_limit_up": False,
+                            "is_limit_down": False,
+                            "industry": ind,
+                            "signal": sig,
+                        }
+                    )
+            return pl.DataFrame(rows)
+
+        p_base, sig_base = build_panel_from_dataframe(
+            _build_df("计算机"), signal_col="signal"
+        )
+        p_sentinel, sig_sentinel = build_panel_from_dataframe(
+            _build_df("银行"), signal_col="signal"
+        )
+        cfg = VectorizedBacktestConfig(
+            rebalance_freq="weekly",
+            top_k=3,
+            allocation_method="cvxpy_turnover_penalized",
+            max_single_weight=0.50,
+            max_industry_weight=0.40,
+            turnover_penalty_lambda=0.001,
+            commission_rate=0.0,
+            stamp_duty_rate=0.0,
+            transfer_fee_rate=0.0,
+            base_slippage_bps=0.0,
+            impact_model="none",
+        )
+        eng = VectorizedBacktestEngine()
+        res_base = eng.run(p_base, signals=sig_base, config=cfg)
+        res_sentinel = eng.run(p_sentinel, signals=sig_sentinel, config=cfg)
+
+        # Future industry reclassification on day 6+ MUST NOT alter NAV on days 0..5!
+        assert res_base.nav[:6] == pytest.approx(res_sentinel.nav[:6], rel=1e-12)
+        # On day 0, Stock 1 is "房地产" (not sharing the 0.40 "计算机" cap with 2 & 3),
+        # so total invested weight on day 0 is ~0.80 (0.40 + 0.40), NOT capped to 0.40!
+        assert res_base.nav[5] > 1.0 + 0.04

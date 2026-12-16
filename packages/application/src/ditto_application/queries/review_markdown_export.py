@@ -5,86 +5,45 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Protocol
 
-from ditto_application.queries.live_backtest_drift import LiveBacktestDriftView
-from ditto_application.queries.review_cockpit import ReviewCockpitView
-from ditto_application.review_cockpit_contracts import AppTagExpectancyRow
+from ditto_portfolio.account_projection import is_consolidated_manual_account_id
+
+from ditto_application.exceptions import AppError
+from ditto_application.queries.live_backtest_drift import (
+    LiveBacktestDriftQueryService,
+    LiveBacktestDriftView,
+)
+from ditto_application.queries.review_cockpit import (
+    ReviewCockpitQueryService,
+    ReviewCockpitView,
+)
+from ditto_application.review_cockpit_contracts import (
+    AppTagExpectancyRow,
+    IntradayTcaBucketLike,
+    IntradayTcaLoaderPort,
+    IntradayTcaReportLike,
+)
 
 __all__ = [
     "IntradayTcaBucketLike",
     "IntradayTcaReportLike",
     "MarkdownReviewExportView",
+    "ReviewMarkdownExportQueryService",
+    "ReviewMarkdownExportRequest",
     "render_periodic_review_markdown",
 ]
 
 
-class IntradayTcaBucketLike(Protocol):
-    """Structural view of one intraday TCA session time bucket."""
+@dataclass(frozen=True, slots=True)
+class ReviewMarkdownExportRequest:
+    """Bundled request for periodic Markdown review export orchestration."""
 
-    @property
-    def label(self) -> str:
-        """Return display label of the intraday time bucket."""
-        ...
-
-    @property
-    def trade_count(self) -> int:
-        """Return trade count inside this intraday time bucket."""
-        ...
-
-    @property
-    def win_rate(self) -> float | None:
-        """Return fraction of trades outperforming session VWAP."""
-        ...
-
-    @property
-    def equal_weighted_vs_vwap_bps(self) -> float | None:
-        """Return equal-weighted execution edge vs VWAP in bps."""
-        ...
-
-    @property
-    def value_weighted_vs_vwap_bps(self) -> float | None:
-        """Return value-weighted execution edge vs VWAP in bps."""
-        ...
-
-
-class IntradayTcaReportLike(Protocol):
-    """Structural view of an Intraday TCA report (avoids queries->intraday edge)."""
-
-    @property
-    def total_trades(self) -> int:
-        """Return total evaluated trades in the window."""
-        ...
-
-    @property
-    def with_executed_at_count(self) -> int:
-        """Return count of trades carrying exact executed_at timestamps."""
-        ...
-
-    @property
-    def executed_at_coverage_ratio(self) -> float:
-        """Return share of trades with exact intraday timestamps."""
-        ...
-
-    @property
-    def equal_weighted_vs_vwap_bps(self) -> float | None:
-        """Return overall equal-weighted execution edge vs VWAP in bps."""
-        ...
-
-    @property
-    def value_weighted_vs_vwap_bps(self) -> float | None:
-        """Return overall value-weighted execution edge vs VWAP in bps."""
-        ...
-
-    @property
-    def total_net_excess_cny(self) -> float:
-        """Return cumulative net execution excess in CNY."""
-        ...
-
-    @property
-    def time_buckets(self) -> Sequence[IntradayTcaBucketLike]:
-        """Return per-session intraday TCA bucket summaries."""
-        ...
+    account_id: str
+    start_date: date
+    end_date: date
+    paper_account_id: str | None = None
+    strategy_id: str | None = None
+    benchmark_index_code: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -534,3 +493,77 @@ def render_periodic_review_markdown(
         markdown="\n".join(lines).rstrip() + "\n",
         sections_included=sections,
     )
+
+
+class ReviewMarkdownExportQueryService:
+    """Application read facade orchestrating periodic Markdown review export."""
+
+    def __init__(
+        self,
+        *,
+        cockpit_query: ReviewCockpitQueryService,
+        drift_query: LiveBacktestDriftQueryService,
+        intraday_tca_loader: IntradayTcaLoaderPort | None = None,
+    ) -> None:
+        self._cockpit_query = cockpit_query
+        self._drift_query = drift_query
+        self._intraday_tca_loader = intraday_tca_loader
+
+    def export_markdown(
+        self,
+        request: ReviewMarkdownExportRequest,
+    ) -> MarkdownReviewExportView:
+        """Assemble cockpit, tags, optional intraday TCA & drift into Markdown."""
+        cockpit = self._cockpit_query.get_cockpit(
+            account_id=request.account_id,
+            start_date=request.start_date,
+            end_date=request.end_date,
+            paper_account_id=request.paper_account_id,
+            strategy_id=request.strategy_id,
+            benchmark_index_code=request.benchmark_index_code,
+        )
+        tag_stats = self._cockpit_query.get_tag_stats(
+            account_id=request.account_id,
+            start_date=request.start_date,
+            end_date=request.end_date,
+        )
+        tca_report: IntradayTcaReportLike | None = None
+        if (
+            self._intraday_tca_loader is not None
+            and not is_consolidated_manual_account_id(request.account_id)
+        ):
+            try:
+                tca_report = self._intraday_tca_loader(
+                    account_id=request.account_id,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                    as_of_date=request.end_date,
+                )
+            except (AppError, ValueError):
+                tca_report = None
+
+        drift_view: LiveBacktestDriftView | None = None
+        target_paper_id = (
+            request.paper_account_id
+            if request.paper_account_id
+            else (request.account_id if cockpit.account_kind == "paper" else None)
+        )
+        if target_paper_id is not None:
+            try:
+                drift_view = self._drift_query.get_drift(
+                    paper_account_id=target_paper_id,
+                    strategy_id=request.strategy_id,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                )
+            except (AppError, ValueError):
+                drift_view = None
+
+        return render_periodic_review_markdown(
+            cockpit=cockpit,
+            tag_stats=tag_stats,
+            intraday_tca=tca_report,
+            drift=drift_view,
+            paper_account_id=target_paper_id,
+            strategy_id=request.strategy_id,
+        )

@@ -5,10 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Final, Literal
+from typing import Final, Literal, cast
 from zoneinfo import ZoneInfo
 
 from ditto_kernel.identity import InstrumentId
@@ -35,6 +35,7 @@ from ditto_application.commands.statement_parsers import (
     ParsedStatementEvent,
     ParsedStatementItem,
     StatementFormat,
+    StatementParseResult,
     StatementParserFormat,
     SymbolResolver,
     parse_statement,
@@ -771,21 +772,11 @@ class ManualAccountCommandHandler:
         raw_bytes: bytes | None = None,
     ) -> CsvImportResult:
         """Import broker statement CSV/TSV rows into the MANUAL journal idempotently."""
-        self._manual_account(account_id)
-        if raw_bytes is not None:
-            raw_input: bytes | str = raw_bytes
-            hash_basis = raw_bytes
-        else:
-            normalized = csv_text.lstrip("\ufeff").strip()
-            if not normalized:
-                raise AppCommandError("csv_text must be non-empty")
-            raw_input = normalized
-            hash_basis = normalized.encode("utf-8")
-
-        resolved_batch_key = (
-            batch_idempotency_key.strip()
-            if batch_idempotency_key is not None and batch_idempotency_key.strip()
-            else f"csv:{sha256(hash_basis).hexdigest()[:16]}"
+        account = self._manual_account(account_id)
+        raw_input, resolved_batch_key = self._prepare_import_input(
+            csv_text=csv_text,
+            raw_bytes=raw_bytes,
+            batch_idempotency_key=batch_idempotency_key,
         )
         parsed = parse_statement(
             raw_input,
@@ -795,47 +786,177 @@ class ManualAccountCommandHandler:
             symbol_resolver=self._symbol_resolver,
             merge_same_order=merge_same_order,
         )
+        # Validate the entire chronologically sorted batch before committing any row
+        # so reverse-ordered or partially invalid files never leave partial writes.
+        candidate_new_events, replayed_event_ids, errors = self._validate_import_batch(
+            account=account,
+            parsed=parsed,
+        )
+        if errors:
+            return CsvImportResult(
+                account_id=account_id,
+                imported_count=0,
+                replayed_count=0,
+                failed_count=len(errors),
+                event_ids=(),
+                errors=tuple(errors),
+                parser_format_used=parsed.parser_name,
+                detected_encoding=parsed.detected_encoding,
+                merged_order_groups=parsed.merged_order_groups,
+                warnings=parsed.warnings,
+            )
 
-        imported = 0
-        replayed = 0
-        event_ids: list[str] = []
-        errors: list[CsvImportErrorRow] = [
-            CsvImportErrorRow(row_number=e.row_number, reason=e.reason)
-            for e in parsed.errors
-        ]
-        for item in parsed.items:
-            try:
-                event_input = _parsed_to_manual_input(item.event)
-                receipt = self.record(
-                    RecordManualEventCommand(account_id=account_id, event=event_input)
-                )
-                if receipt.status == "created":
-                    imported += 1
-                else:
-                    replayed += 1
-                if receipt.event is not None:
-                    event_ids.append(receipt.event.event_id)
-            except (
-                AppCommandError,
-                AppConflictError,
-                ValueError,
-                InvalidOperation,
-            ) as exc:
-                errors.append(
-                    CsvImportErrorRow(row_number=item.row_numbers[0], reason=str(exc))
-                )
+        committed_ids = self._commit_import_batch(
+            candidate_new_events=candidate_new_events,
+            replayed_event_ids=replayed_event_ids,
+        )
         return CsvImportResult(
             account_id=account_id,
-            imported_count=imported,
-            replayed_count=replayed,
-            failed_count=len(errors),
-            event_ids=tuple(event_ids),
-            errors=tuple(errors),
+            imported_count=len(candidate_new_events),
+            replayed_count=len(replayed_event_ids),
+            failed_count=0,
+            event_ids=tuple(committed_ids),
+            errors=(),
             parser_format_used=parsed.parser_name,
             detected_encoding=parsed.detected_encoding,
             merged_order_groups=parsed.merged_order_groups,
             warnings=parsed.warnings,
         )
+
+    @staticmethod
+    def _prepare_import_input(
+        *,
+        csv_text: str,
+        raw_bytes: bytes | None,
+        batch_idempotency_key: str | None,
+    ) -> tuple[bytes | str, str]:
+        if raw_bytes is not None:
+            raw_input: bytes | str = raw_bytes
+            hash_basis = raw_bytes
+        else:
+            normalized = csv_text.lstrip("\ufeff").strip()
+            if not normalized:
+                raise AppCommandError("csv_text must be non-empty")
+            raw_input = normalized
+            hash_basis = normalized.encode("utf-8")
+        resolved_batch_key = (
+            batch_idempotency_key.strip()
+            if batch_idempotency_key is not None and batch_idempotency_key.strip()
+            else f"csv:{sha256(hash_basis).hexdigest()[:16]}"
+        )
+        return raw_input, resolved_batch_key
+
+    def _check_batch_ledger_replay(
+        self,
+        *,
+        account: AccountDefinition,
+        candidate_new_events: list[AccountEvent],
+        parsed: StatementParseResult,
+        errors: list[CsvImportErrorRow],
+    ) -> None:
+        if errors or not candidate_new_events:
+            return
+        existing_events = tuple(self._journal.list_events(account.account_id))
+        all_events = (*existing_events, *candidate_new_events)
+        try:
+            self._rebuilder.rebuild(
+                account=account,
+                events=all_events,
+                as_of=max(ev.trade_date for ev in all_events),
+            )
+        except AccountLedgerError as exc:
+            row_num = parsed.items[0].row_numbers[0] if parsed.items else 1
+            errors.append(CsvImportErrorRow(row_number=row_num, reason=str(exc)))
+
+    def _validate_import_batch(
+        self,
+        *,
+        account: AccountDefinition,
+        parsed: StatementParseResult,
+    ) -> tuple[list[AccountEvent], list[str], list[CsvImportErrorRow]]:
+        now = self._clock()
+        errors: list[CsvImportErrorRow] = [
+            CsvImportErrorRow(row_number=e.row_number, reason=e.reason)
+            for e in parsed.errors
+        ]
+        candidate_new_events: list[AccountEvent] = []
+        replayed_event_ids: list[str] = []
+        seen_in_batch: dict[str, AccountEvent] = {}
+
+        for item in parsed.items:
+            p_row, new_ev, err_row, conflict_msg = self._evaluate_preview_item(
+                account=account,
+                item=item,
+                now=now,
+            )
+            if err_row is not None:
+                errors.append(err_row)
+                continue
+            if conflict_msg is not None or (
+                p_row is not None and p_row.status == "conflict"
+            ):
+                errors.append(
+                    CsvImportErrorRow(
+                        row_number=item.row_numbers[0],
+                        reason=conflict_msg or "idempotency_key payload conflict",
+                    )
+                )
+                continue
+            if p_row is not None and p_row.status == "duplicate":
+                existing_ev = self._journal.find_by_idempotency_key(
+                    account.account_id, item.event.idempotency_key
+                )
+                if existing_ev is not None:
+                    replayed_event_ids.append(existing_ev.event_id)
+                continue
+            if new_ev is None:
+                continue
+            prior = seen_in_batch.get(new_ev.idempotency_key)
+            if prior is None:
+                seen_in_batch[new_ev.idempotency_key] = new_ev
+                candidate_new_events.append(new_ev)
+            elif prior.event_hash != new_ev.event_hash:
+                errors.append(
+                    CsvImportErrorRow(
+                        row_number=item.row_numbers[0],
+                        reason=(
+                            f"idempotency_key payload conflict: "
+                            f"{new_ev.idempotency_key}"
+                        ),
+                    )
+                )
+            else:
+                replayed_event_ids.append(prior.event_id)
+
+        self._check_batch_ledger_replay(
+            account=account,
+            candidate_new_events=candidate_new_events,
+            parsed=parsed,
+            errors=errors,
+        )
+        return candidate_new_events, replayed_event_ids, errors
+
+    def _commit_import_batch(
+        self,
+        *,
+        candidate_new_events: list[AccountEvent],
+        replayed_event_ids: list[str],
+    ) -> list[str]:
+        committed_ids: list[str] = list(replayed_event_ids)
+        if not candidate_new_events:
+            return committed_ids
+        append_many = getattr(self._journal, "append_many", None)
+        if callable(append_many):
+            created_batch = cast(
+                tuple[AccountEvent, ...],
+                append_many(tuple(candidate_new_events)),
+            )
+            committed_ids.extend(ev.event_id for ev in created_batch)
+            return committed_ids
+        for ev in candidate_new_events:
+            created = self._journal.append(ev)
+            committed_ids.append(created.event_id)
+        return committed_ids
 
     def _manual_account(self, account_id: str) -> AccountDefinition:
         _reject_consolidated_write(account_id)

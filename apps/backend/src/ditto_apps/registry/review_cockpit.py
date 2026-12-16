@@ -66,6 +66,9 @@ from ditto_application.queries.review_cockpit import (
     ReviewCockpitQueryService,
     ReviewCockpitReaders,
 )
+from ditto_application.queries.review_markdown_export import (
+    ReviewMarkdownExportQueryService,
+)
 from ditto_application.review_cockpit_contracts import (
     AppBrinsonBucketAttribution,
     AppBrinsonPeriodInput,
@@ -101,6 +104,7 @@ from ditto_application.review_cockpit_contracts import (
     AppVetoSignalInput,
     AppWaterfallLeg,
     AppWaterfallStep,
+    IntradayTcaLoaderPort,
     LiveBacktestDriftMathPort,
     ReviewCockpitMathPort,
 )
@@ -758,6 +762,7 @@ class ReviewCockpitCompositionProvider(Provider):
             backends=DriftBacktestBackends(
                 isolated_track2_runner=drift_deps.isolated_track2_runner,
                 backtest_query=drift_deps.backtest_query,
+                signal_store=deps.signal_store,
             ),
         )
 
@@ -781,6 +786,25 @@ class ReviewCockpitCompositionProvider(Provider):
                 review_reader=review_reader,
             ),
             math_port=math_port,
+        )
+
+    @provide
+    def default_intraday_tca_loader(self) -> IntradayTcaLoaderPort | None:
+        """Default optional intraday TCA loader (overridden by intraday provider)."""
+        return None
+
+    @provide
+    def review_markdown_export_query_service(
+        self,
+        cockpit_query: ReviewCockpitQueryService,
+        drift_query: LiveBacktestDriftQueryService,
+        intraday_tca_loader: IntradayTcaLoaderPort | None,
+    ) -> ReviewMarkdownExportQueryService:
+        """Provide periodic Markdown review export orchestration facade."""
+        return ReviewMarkdownExportQueryService(
+            cockpit_query=cockpit_query,
+            drift_query=drift_query,
+            intraday_tca_loader=intraday_tca_loader,
         )
 
     @provide

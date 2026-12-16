@@ -1363,6 +1363,10 @@ def test_risk_overview_and_signals_use_market_valuation_and_asc_ic_sign(
         assert overview.top1_weight_pct == pytest.approx(
             (29_500.0 / 39_500.0) * 100.0, abs=0.05
         )
+        # Regression (Spec A3): KillSwitchPolicy + ContinuousRiskGate wired in overview!
+        # Top1 weight (~74.7%) > default 35% halt_concentration -> decision triggered!
+        assert overview.kill_switch_decision is not None
+        assert "concentration" in overview.kill_switch_decision.reason
         cap_by_label = {c.label: c for c in overview.market_cap_exposures}
         assert "大盘 (>=500亿)" in cap_by_label
         assert "小盘 (<100亿)" in cap_by_label
@@ -1398,3 +1402,288 @@ def test_risk_overview_and_signals_use_market_valuation_and_asc_ic_sign(
     finally:
         journal.close()
         pool.close_all()
+
+
+def _seed_two_manual_accounts_with_transfer_out(
+    journal: SqliteAccountEventJournal,
+) -> None:
+    acct_a = AccountDefinition(
+        account_id="manual-a",
+        kind=AccountKind.MANUAL,
+        name="Manual A",
+        opened_at=_NOW,
+    )
+    acct_b = AccountDefinition(
+        account_id="manual-b",
+        kind=AccountKind.MANUAL,
+        name="Manual B",
+        opened_at=_NOW,
+    )
+    journal.create_account(acct_a)
+    journal.create_account(acct_b)
+
+    # Manual-A buys 1000 @ 10.00 on 2026-03-02, then TRANSFER_OUT 200 on 2026-03-04.
+    journal.append_many(
+        (
+            create_account_event(
+                account=acct_a,
+                draft=AccountEventDraft(
+                    event_id="ma-open",
+                    event_type=AccountEventType.OPENING_CASH,
+                    trade_date="2026-03-02",
+                    settlement_date="2026-03-02",
+                    recorded_at=_NOW,
+                    idempotency_key="ma-open",
+                    actor="u",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    gross_amount=Decimal("20000"),
+                    net_cash=Decimal("20000"),
+                ),
+            ),
+            create_account_event(
+                account=acct_a,
+                draft=AccountEventDraft(
+                    event_id="ma-buy",
+                    event_type=AccountEventType.BUY,
+                    trade_date="2026-03-02",
+                    settlement_date="2026-03-03",
+                    recorded_at=_NOW,
+                    idempotency_key="ma-buy",
+                    actor="u",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=InstrumentId(1),
+                    quantity=Decimal("1000"),
+                    price=Decimal("10"),
+                    gross_amount=Decimal("10000"),
+                    net_cash=Decimal("-10000"),
+                ),
+            ),
+            create_account_event(
+                account=acct_a,
+                draft=AccountEventDraft(
+                    event_id="ma-xfer-out",
+                    event_type=AccountEventType.TRANSFER_OUT,
+                    trade_date="2026-03-04",
+                    settlement_date="2026-03-04",
+                    recorded_at=_NOW,
+                    idempotency_key="ma-xfer-out",
+                    actor="u",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=InstrumentId(1),
+                    quantity=Decimal("200"),
+                    price=Decimal("10"),
+                    gross_amount=Decimal("2000"),
+                ),
+            ),
+        )
+    )
+    # Manual-B buys 1000 @ 15.00 on 2026-03-03 and sells 1000 @ 14.00 on 2026-03-05
+    # => true realized PnL is -1000 (NOT +4000 from cross-matching Manual-A @ 10!).
+    journal.append_many(
+        (
+            create_account_event(
+                account=acct_b,
+                draft=AccountEventDraft(
+                    event_id="mb-open",
+                    event_type=AccountEventType.OPENING_CASH,
+                    trade_date="2026-03-03",
+                    settlement_date="2026-03-03",
+                    recorded_at=_NOW,
+                    idempotency_key="mb-open",
+                    actor="u",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    gross_amount=Decimal("20000"),
+                    net_cash=Decimal("20000"),
+                ),
+            ),
+            create_account_event(
+                account=acct_b,
+                draft=AccountEventDraft(
+                    event_id="mb-buy",
+                    event_type=AccountEventType.BUY,
+                    trade_date="2026-03-03",
+                    settlement_date="2026-03-04",
+                    recorded_at=_NOW,
+                    idempotency_key="mb-buy",
+                    actor="u",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=InstrumentId(1),
+                    quantity=Decimal("1000"),
+                    price=Decimal("15"),
+                    gross_amount=Decimal("15000"),
+                    net_cash=Decimal("-15000"),
+                ),
+            ),
+            create_account_event(
+                account=acct_b,
+                draft=AccountEventDraft(
+                    event_id="mb-sell",
+                    event_type=AccountEventType.SELL,
+                    trade_date="2026-03-05",
+                    settlement_date="2026-03-05",
+                    recorded_at=_NOW,
+                    idempotency_key="mb-sell",
+                    actor="u",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=InstrumentId(1),
+                    quantity=Decimal("1000"),
+                    price=Decimal("14"),
+                    gross_amount=Decimal("14000"),
+                    net_cash=Decimal("14000"),
+                ),
+            ),
+        )
+    )
+
+
+def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
+    tmp_path: Path,
+) -> None:
+    """ALL_MANUAL isolates FIFO per account, handles TRANSFER_OUT, & expands filters."""
+    from ditto_application.processes.markets.calendar_workspace import (
+        MarketsCalendarService,
+    )
+    from ditto_execution.contracts import SignalExecutionPlanRecord
+    from ditto_execution.storage.sqlite.market_workspace import (
+        SqliteMarketWorkspaceStore,
+    )
+    from ditto_execution.storage.sqlite.signal_plans import (
+        SqliteSignalExecutionPlanStore,
+    )
+    from ditto_platform.foundation import SQLiteClient
+
+    control, lake_query = _seed_lake(tmp_path)
+    pool = SQLitePool(str(tmp_path / "trading.sqlite"))
+    client = SQLiteClient(pool)
+    journal = SqliteAccountEventJournal(client)
+    plan_store = SqliteSignalExecutionPlanStore(client, ensure_schema=True)
+    market_store = SqliteMarketWorkspaceStore(client, ensure_schema=True)
+    meta_pool = SQLitePool(str(tmp_path / "meta.sqlite"))
+    sig_store = SQLiteEodSignalV3Store(meta_pool)
+    sig_store.init_schema()
+    try:
+        _seed_two_manual_accounts_with_transfer_out(journal)
+
+        # Seed plan, review, veto, and sell execution plan on concrete Manual-A.
+        plan = NextDayPlan(
+            observation_date=date(2026, 3, 5),
+            candidate_notes=(
+                PlanCandidateNote(InstrumentId(1), "Watch BankA breakout"),
+            ),
+            next_day_plan="Keep above 10",
+            created_at=_NOW,
+            account_id="manual-a",
+        )
+        review = AccountPeriodReview(
+            account_kind="manual",
+            account_id="manual-a",
+            start_date=date(2026, 3, 2),
+            end_date=date(2026, 3, 6),
+            judgment="Good discipline",
+            deviation="None",
+            improvement="Respect stop",
+            created_at=_NOW,
+            evidence_ids=(f"manual-history:sha256:{'a' * 64}",),
+        )
+        control.record_signal_veto(
+            SignalVetoInput(
+                signal_id="sig-ma-1",
+                strategy_id="strat-1",
+                signal_date=date(2026, 3, 4),
+                instrument_id=1,
+                ts_code="000001.SZ",
+                direction="buy",
+                signal_weight=0.2,
+                reference_price=12.0,
+                veto_reason_code="WYCKOFF_UTAD",
+                account_id="manual-a",
+            )
+        )
+        plan_store.save_plan(
+            SignalExecutionPlanRecord(
+                plan_id="sp-ma-sell-1",
+                account_id="manual-a",
+                signal_date="2026-03-05",
+                basis_close_date="2026-03-05",
+                earliest_executable_date="2026-03-06",
+                instrument_id=1,
+                side="sell",
+                planned_shares=400,
+                plan_price=Decimal("14.00"),
+                stop_price=None,
+                target_price=None,
+                risk_1r=None,
+                status="pending",
+                plan_version=1,
+                confirmed_pending=None,
+                legs=(),
+                created_at=_NOW,
+                updated_at=_NOW,
+            )
+        )
+
+        cockpit_svc = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake_query,
+            control_store=control,
+            signal_store=sig_store,
+            math_port=_DirectMathAdapter(),
+            readers=ReviewCockpitReaders(
+                plan_reader=_MemPlanReader((plan,)),
+                review_reader=_MemReviewReader((review,)),
+            ),
+        )
+        trades_view = cockpit_svc.list_trades(
+            account_id="ALL_MANUAL",
+            start_date=date(2026, 3, 2),
+            end_date=date(2026, 3, 10),
+            include_overlays=False,
+        )
+        closed_trades = [t for t in trades_view.trades if t.is_closed]
+        open_trades = [t for t in trades_view.trades if not t.is_closed]
+        assert len(closed_trades) == 1
+        assert closed_trades[0].entry_price == pytest.approx(15.0)
+        assert closed_trades[0].exit_price == pytest.approx(14.0)
+        assert closed_trades[0].net_pnl == pytest.approx(-1000.0)
+        assert len(open_trades) == 1
+        assert open_trades[0].quantity == pytest.approx(800.0)
+
+        cockpit = cockpit_svc.get_cockpit(
+            account_id="ALL_MANUAL",
+            start_date=date(2026, 3, 2),
+            end_date=date(2026, 3, 10),
+            strategy_id="strat-1",
+        )
+        assert len(cockpit.plan_deviations) == 1
+        assert cockpit.plan_deviations[0].plan_id == plan.plan_id
+        assert cockpit.comparability.veto_total_count == 1
+
+        cal_cells = cockpit_svc.get_calendar(
+            account_id="ALL_MANUAL",
+            start_date=date(2026, 3, 2),
+            end_date=date(2026, 3, 10),
+        )
+        assert sum(c.plan_count for c in cal_cells) == 1
+        assert any(c.has_review_note for c in cal_cells)
+
+        # MarketsCalendarService under ALL_MANUAL aggregates holdings & sell plans.
+        mkt_cal = MarketsCalendarService(
+            lake_query=lake_query,
+            control_store=control,
+            account_journal=journal,
+            plan_store=plan_store,
+            market_store=market_store,
+            clock_fn=lambda: _NOW,
+        )
+        shares_by_iid, ever_held, plan_by_iid = mkt_cal._collect_holding_and_plan_state(
+            as_of_date=date(2026, 3, 6),
+            account_id="ALL_MANUAL",
+        )
+        assert shares_by_iid.get(1) == 800
+        assert 1 in ever_held
+        assert 1 in plan_by_iid
+        assert plan_by_iid[1].plan_id == "sp-ma-sell-1"
+    finally:
+        journal.close()
+        pool.close_all()
+        meta_pool.close_all()

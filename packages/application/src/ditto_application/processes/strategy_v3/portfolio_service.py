@@ -359,12 +359,14 @@ class StrategyPortfolioService:
         per_strategy_returns: dict[str, dict[str, float]] = {}
         for sid in strategy_ids:
             try:
+                active_spec = self._get_active_spec(sid)
                 out = self._strategy_v3.run_fast_screen(
                     sid,
                     start_date=start_d,
                     end_date=effective_as_of,
                     as_of_date=effective_as_of,
                     record_trial=False,
+                    version=active_spec.version if active_spec is not None else None,
                 )
                 per_strategy_returns[sid] = {
                     d: float(r)
@@ -582,10 +584,7 @@ class StrategyPortfolioService:
         return portfolio
 
     def _get_active_spec(self, strategy_id: str) -> StrategySpecV3 | None:
-        for spec in self._strategy_store.list_active():
-            if spec.strategy_id == strategy_id:
-                return spec
-        return None
+        return self._strategy_store.get_active(strategy_id)
 
     def _validate_members(
         self,

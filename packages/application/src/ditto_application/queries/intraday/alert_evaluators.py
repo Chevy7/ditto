@@ -27,7 +27,7 @@ from ditto_portfolio.account_ledger import (
 )
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
-    resolve_control_state,
+    resolve_effective_events,
 )
 from ditto_strategy.spec_v3.store import EodSignalV3StorePort
 
@@ -288,10 +288,9 @@ def _latest_planned_stops(
     events: Sequence[AccountEvent],
     active_ids: set[int],
 ) -> dict[int, float]:
-    suppressed, _ = resolve_control_state(events)
     stop_by_iid: dict[int, float] = {}
-    for ev in events:
-        if ev.event_id in suppressed or ev.instrument_id is None:
+    for ev in resolve_effective_events(events):
+        if ev.instrument_id is None:
             continue
         iid = int(ev.instrument_id)
         if iid not in active_ids:

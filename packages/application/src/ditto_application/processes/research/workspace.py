@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
-from typing import cast
+from datetime import UTC, date, datetime, timedelta
+from typing import Protocol, cast
 from uuid import uuid4
 
 import orjson
@@ -26,6 +27,7 @@ from ditto_execution.contracts import (
 )
 from ditto_features.evaluation.practical_diagnostics import PracticalFactorDiagnostics
 from ditto_kernel.query_clock import QueryClock
+from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
 from ditto_application.exceptions import (
     AppCommandError,
@@ -51,6 +53,7 @@ from ditto_application.research_workspace_contracts import (
 )
 
 __all__ = [
+    "BlindReplayIntradayBarLoader",
     "BlindReplaySessionDetailView",
     "BlindReplaySessionSummaryView",
     "ConcentrationAblationOutput",
@@ -461,6 +464,22 @@ def _serialize_outcome(outcome: AppBlindReplayOutcome) -> str:
     )
 
 
+class BlindReplayIntradayBarLoader(Protocol):
+    """Read-only callback loading cached 5m intraday bars for blind replay."""
+
+    def __call__(
+        self,
+        *,
+        instrument_id: int,
+        ts_code: str,
+        start_date: date | None,
+        end_date: date | None,
+        as_of_date: date,
+    ) -> tuple[AppBlindReplayBar, ...]:
+        """Return cached 5m intraday bars for the requested instrument/window."""
+        ...
+
+
 class ResearchWorkspaceService:
     """Orchestrates N3C study drafts, hypotheses, evidence, notes, ablation & replay."""
 
@@ -473,6 +492,7 @@ class ResearchWorkspaceService:
         lake_query: LakeQueryService,
         control_store: StateControlStore,
         clock_fn: Callable[[], datetime] | None = None,
+        intraday_bar_loader: BlindReplayIntradayBarLoader | None = None,
     ) -> None:
         self._store = research_store
         self._math = math_port
@@ -480,6 +500,8 @@ class ResearchWorkspaceService:
         self._lake = lake_query
         self._control = control_store
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
+        self._intraday_bar_loader = intraday_bar_loader
+        self._replay_lock = threading.RLock()
 
     def _hydrate_study_draft(
         self, record: ResearchStudyDraftRecord
@@ -865,37 +887,108 @@ class ResearchWorkspaceService:
             raise AppNotFoundError(f"private research note not found: {note_id}")
         return True
 
+    def _latest_lake_date(self) -> date | None:
+        for key in ("equity_daily", "etf_daily"):
+            wm = self._control.get_watermark(key)
+            if wm is not None and wm.latest_business_date is not None:
+                return wm.latest_business_date
+        _, cal_max = self._control.calendar_bounds()
+        return cal_max
+
     def _load_lake_bars_for_replay(
         self, command: CreateBlindReplaySessionCommand
     ) -> tuple[AppBlindReplayBar, ...]:
-        clock = QueryClock.post_close(
-            command.as_of_date or command.end_date or self._clock_fn().date()
+        cutoff_date = (
+            command.as_of_date
+            or command.end_date
+            or self._latest_lake_date()
+            or self._clock_fn().date()
         )
-        try:
-            df = self._lake.query(
-                "equity_daily",
-                clock=clock,
-                start_date=command.start_date,
+        inst_meta = next(
+            (
+                row
+                for row in self._control.list_instruments()
+                if int(row.instrument_id) == command.instrument_id
+            ),
+            None,
+        )
+        ts_code = inst_meta.ts_code if inst_meta is not None else ""
+        is_etf = inst_meta is not None and str(inst_meta.asset_class).lower() == "etf"
+
+        # 1. Prefer locally cached 5-minute intraday bars when available.
+        if self._intraday_bar_loader is not None and ts_code:
+            warmup_start = (
+                command.start_date - timedelta(days=7)
+                if command.start_date is not None
+                else None
+            )
+            intraday_bars = self._intraday_bar_loader(
+                instrument_id=command.instrument_id,
+                ts_code=ts_code,
+                start_date=warmup_start,
                 end_date=command.end_date,
-                instrument_ids=[command.instrument_id],
+                as_of_date=cutoff_date,
             )
-        except (FileNotFoundError, LookupError, OSError):
-            return ()
-        if df.is_empty():
-            return ()
-        rows = df.sort("trade_date").to_dicts()
-        return tuple(
-            AppBlindReplayBar(
-                bar_index=idx,
-                timestamp=str(row["trade_date"]),
-                open=float(row["open"]),
-                high=float(row["high"]),
-                low=float(row["low"]),
-                close=float(row["close"]),
-                volume=float(row.get("volume") or 0.0),
-            )
-            for idx, row in enumerate(rows)
+            if intraday_bars:
+                return intraday_bars
+
+        # 2. Fallback to Lake daily bars supporting BOTH etf_daily & equity_daily.
+        clock = QueryClock.post_close(cutoff_date)
+        dataset_order = (
+            ("etf_daily", "equity_daily") if is_etf else ("equity_daily", "etf_daily")
         )
+        warmup_start = (
+            command.start_date - timedelta(days=10)
+            if command.start_date is not None
+            else None
+        )
+        for dataset_key in dataset_order:
+            try:
+                df = self._lake.query(
+                    dataset_key,
+                    clock=clock,
+                    start_date=warmup_start,
+                    end_date=command.end_date,
+                    instrument_ids=[command.instrument_id],
+                )
+            except (FileNotFoundError, LookupError, OSError):
+                continue
+            if df.is_empty():
+                continue
+            rows = df.sort("trade_date").to_dicts()
+            return tuple(
+                AppBlindReplayBar(
+                    bar_index=idx,
+                    timestamp=str(row["trade_date"]),
+                    open=float(row["open"]),
+                    high=float(row["high"]),
+                    low=float(row["low"]),
+                    close=float(row["close"]),
+                    volume=float(row.get("volume") or 0.0),
+                )
+                for idx, row in enumerate(rows)
+            )
+        return ()
+
+    @staticmethod
+    def _resolve_entry_bar_index(
+        *,
+        bars: Sequence[AppBlindReplayBar],
+        command: CreateBlindReplaySessionCommand,
+    ) -> int:
+        if command.bars is not None:
+            return command.entry_bar_index
+        if command.start_date is not None and command.entry_bar_index >= 0:
+            target_iso = command.start_date.isoformat()
+            if (
+                command.entry_bar_index == 0
+                or command.entry_bar_index >= len(bars)
+                or bars[command.entry_bar_index].timestamp[:10] < target_iso
+            ):
+                for idx, bar in enumerate(bars):
+                    if bar.timestamp[:10] >= target_iso:
+                        return idx
+        return command.entry_bar_index
 
     def _build_session_detail(
         self,
@@ -954,48 +1047,64 @@ class ResearchWorkspaceService:
         self, command: CreateBlindReplaySessionCommand
     ) -> BlindReplaySessionDetailView:
         """Create a blind replay session and return strictly sliced initial bars."""
-        bars = (
-            command.bars
-            if command.bars is not None
-            else self._load_lake_bars_for_replay(command)
-        )
-        if not bars:
+        if is_consolidated_manual_account_id(command.account_id):
             raise AppCommandError(
-                "blind replay session requires at least one bar",
-                code="BLIND_REPLAY_NO_BARS",
+                "ALL_MANUAL is a virtual consolidated read-only view and "
+                "cannot be mutated",
+                code="CONSOLIDATED_ACCOUNT_READ_ONLY",
             )
-        if command.entry_bar_index < 0 or command.entry_bar_index >= len(bars):
-            max_idx = len(bars) - 1
-            msg = f"entry_bar_index {command.entry_bar_index} out of range 0..{max_idx}"
-            raise AppCommandError(msg, code="BLIND_REPLAY_INVALID_STEP")
-        now = self._clock_fn()
-        session_id = (command.session_id or f"br:{uuid4().hex[:16]}").strip()
-        step_view = self._math.advance_or_rewind_step(
-            bars,
-            requested_step=command.entry_bar_index,
-            current_watermark=command.entry_bar_index,
-            attempt_number=1,
-            locked_decision=None,
-            revealed_outcome=None,
-        )
-        rec = BlindReplaySessionRecord(
-            session_id=session_id,
-            account_id=command.account_id.strip(),
-            trade_ref=command.trade_ref.strip(),
-            instrument_id=command.instrument_id,
-            entry_bar_index=command.entry_bar_index,
-            replay_seen_watermark=step_view.replay_seen_watermark,
-            step_drafts_json="{}",
-            locked_decision_json=None,
-            judgment_caliber=None,
-            revealed_outcome_json=None,
-            bars_snapshot_json=_serialize_bars(bars),
-            attempt_number=1,
-            created_at=now,
-            updated_at=now,
-        )
-        saved = self._store.upsert_blind_replay_session(rec)
-        return self._build_session_detail(saved, step_view=step_view)
+        with self._replay_lock:
+            session_id = (command.session_id or f"br:{uuid4().hex[:16]}").strip()
+            if (
+                command.session_id is not None
+                and self._store.get_blind_replay_session(session_id) is not None
+            ):
+                raise AppConflictError(
+                    f"blind replay session already exists: {session_id}",
+                    code="BLIND_REPLAY_SESSION_EXISTS",
+                )
+            bars = (
+                command.bars
+                if command.bars is not None
+                else self._load_lake_bars_for_replay(command)
+            )
+            if not bars:
+                raise AppCommandError(
+                    "blind replay session requires at least one bar",
+                    code="BLIND_REPLAY_NO_BARS",
+                )
+            entry_idx = self._resolve_entry_bar_index(bars=bars, command=command)
+            if entry_idx < 0 or entry_idx >= len(bars):
+                max_idx = len(bars) - 1
+                msg = f"entry_bar_index {entry_idx} out of range 0..{max_idx}"
+                raise AppCommandError(msg, code="BLIND_REPLAY_INVALID_STEP")
+            now = self._clock_fn()
+            step_view = self._math.advance_or_rewind_step(
+                bars,
+                requested_step=entry_idx,
+                current_watermark=entry_idx,
+                attempt_number=1,
+                locked_decision=None,
+                revealed_outcome=None,
+            )
+            rec = BlindReplaySessionRecord(
+                session_id=session_id,
+                account_id=command.account_id.strip(),
+                trade_ref=command.trade_ref.strip(),
+                instrument_id=command.instrument_id,
+                entry_bar_index=entry_idx,
+                replay_seen_watermark=step_view.replay_seen_watermark,
+                step_drafts_json="{}",
+                locked_decision_json=None,
+                judgment_caliber=None,
+                revealed_outcome_json=None,
+                bars_snapshot_json=_serialize_bars(bars),
+                attempt_number=1,
+                created_at=now,
+                updated_at=now,
+            )
+            saved = self._store.upsert_blind_replay_session(rec)
+            return self._build_session_detail(saved, step_view=step_view)
 
     def step_blind_replay_session(
         self,
@@ -1003,57 +1112,69 @@ class ResearchWorkspaceService:
         command: StepBlindReplayCommand,
     ) -> BlindReplaySessionDetailView:
         """Advance/rewind step with monotonic watermark & zero future leakage."""
-        rec = self._store.get_blind_replay_session(session_id)
-        if rec is None:
-            raise AppNotFoundError(f"blind replay session not found: {session_id}")
-        bars = _deserialize_bars(rec.bars_snapshot_json)
-        locked_dec = _deserialize_locked_decision(rec.locked_decision_json)
-        outcome = _deserialize_outcome(rec.revealed_outcome_json)
+        with self._replay_lock:
+            rec = self._store.get_blind_replay_session(session_id)
+            if rec is None:
+                raise AppNotFoundError(f"blind replay session not found: {session_id}")
+            bars = _deserialize_bars(rec.bars_snapshot_json)
+            locked_dec = _deserialize_locked_decision(rec.locked_decision_json)
+            outcome = _deserialize_outcome(rec.revealed_outcome_json)
 
-        try:
-            step_view = self._math.advance_or_rewind_step(
-                bars,
-                requested_step=command.requested_step,
-                current_watermark=rec.replay_seen_watermark,
+            try:
+                step_view = self._math.advance_or_rewind_step(
+                    bars,
+                    requested_step=command.requested_step,
+                    current_watermark=rec.replay_seen_watermark,
+                    attempt_number=rec.attempt_number,
+                    locked_decision=locked_dec,
+                    revealed_outcome=outcome,
+                )
+            except ValueError as exc:
+                raise AppCommandError(
+                    str(exc), code="BLIND_REPLAY_INVALID_STEP"
+                ) from exc
+
+            drafts = _loads_dict(rec.step_drafts_json)
+            if command.draft_action is not None or command.draft_note is not None:
+                key = str(command.requested_step)
+                existing_step = (
+                    dict(cast(dict[str, object], drafts[key]))
+                    if isinstance(drafts.get(key), dict)
+                    else {}
+                )
+                if command.draft_action is not None:
+                    existing_step["action"] = command.draft_action
+                if command.draft_note is not None:
+                    existing_step["note"] = command.draft_note
+                drafts[key] = existing_step
+
+            updated = BlindReplaySessionRecord(
+                session_id=rec.session_id,
+                account_id=rec.account_id,
+                trade_ref=rec.trade_ref,
+                instrument_id=rec.instrument_id,
+                entry_bar_index=rec.entry_bar_index,
+                replay_seen_watermark=step_view.replay_seen_watermark,
+                step_drafts_json=_dumps_json(drafts),
+                locked_decision_json=rec.locked_decision_json,
+                judgment_caliber=rec.judgment_caliber,
+                revealed_outcome_json=rec.revealed_outcome_json,
+                bars_snapshot_json=rec.bars_snapshot_json,
                 attempt_number=rec.attempt_number,
-                locked_decision=locked_dec,
-                revealed_outcome=outcome,
+                created_at=rec.created_at,
+                updated_at=self._clock_fn(),
             )
-        except ValueError as exc:
-            raise AppCommandError(str(exc), code="BLIND_REPLAY_INVALID_STEP") from exc
-
-        drafts = _loads_dict(rec.step_drafts_json)
-        if command.draft_action is not None or command.draft_note is not None:
-            key = str(command.requested_step)
-            existing_step = (
-                dict(cast(dict[str, object], drafts[key]))
-                if isinstance(drafts.get(key), dict)
-                else {}
-            )
-            if command.draft_action is not None:
-                existing_step["action"] = command.draft_action
-            if command.draft_note is not None:
-                existing_step["note"] = command.draft_note
-            drafts[key] = existing_step
-
-        updated = BlindReplaySessionRecord(
-            session_id=rec.session_id,
-            account_id=rec.account_id,
-            trade_ref=rec.trade_ref,
-            instrument_id=rec.instrument_id,
-            entry_bar_index=rec.entry_bar_index,
-            replay_seen_watermark=step_view.replay_seen_watermark,
-            step_drafts_json=_dumps_json(drafts),
-            locked_decision_json=rec.locked_decision_json,
-            judgment_caliber=rec.judgment_caliber,
-            revealed_outcome_json=rec.revealed_outcome_json,
-            bars_snapshot_json=rec.bars_snapshot_json,
-            attempt_number=rec.attempt_number,
-            created_at=rec.created_at,
-            updated_at=self._clock_fn(),
-        )
-        saved = self._store.upsert_blind_replay_session(updated)
-        return self._build_session_detail(saved, step_view=step_view)
+            saved = self._store.upsert_blind_replay_session(updated)
+            if saved.replay_seen_watermark != step_view.replay_seen_watermark:
+                step_view = self._math.advance_or_rewind_step(
+                    bars,
+                    requested_step=command.requested_step,
+                    current_watermark=saved.replay_seen_watermark,
+                    attempt_number=saved.attempt_number,
+                    locked_decision=locked_dec,
+                    revealed_outcome=outcome,
+                )
+            return self._build_session_detail(saved, step_view=step_view)
 
     def lock_blind_replay_session(
         self,
@@ -1061,106 +1182,113 @@ class ResearchWorkspaceService:
         command: LockBlindReplayCommand,
     ) -> BlindReplaySessionDetailView:
         """Lock decision, record judgment_caliber, and reveal subsequent outcome."""
-        rec = self._store.get_blind_replay_session(session_id)
-        if rec is None:
-            raise AppNotFoundError(f"blind replay session not found: {session_id}")
-        if rec.locked_decision_json is not None:
-            raise AppConflictError(
-                "blind replay session is already locked; call /retry to practice again",
-                code="BLIND_REPLAY_ALREADY_LOCKED",
-            )
-        bars = _deserialize_bars(rec.bars_snapshot_json)
-        now = self._clock_fn()
-        try:
-            decision, caliber, outcome, new_wm = self._math.lock_blind_replay_decision(
-                bars,
-                decision_step=command.decision_step,
-                current_watermark=rec.replay_seen_watermark,
-                action=command.action,
-                rationale=command.rationale,
-                attempt_number=rec.attempt_number,
-                locked_at=now.isoformat(),
-            )
-        except ValueError as exc:
-            raise AppCommandError(str(exc), code="BLIND_REPLAY_INVALID_STEP") from exc
+        with self._replay_lock:
+            rec = self._store.get_blind_replay_session(session_id)
+            if rec is None:
+                raise AppNotFoundError(f"blind replay session not found: {session_id}")
+            if rec.locked_decision_json is not None:
+                raise AppConflictError(
+                    "blind replay session is already locked; "
+                    "call /retry to practice again",
+                    code="BLIND_REPLAY_ALREADY_LOCKED",
+                )
+            bars = _deserialize_bars(rec.bars_snapshot_json)
+            now = self._clock_fn()
+            try:
+                decision, caliber, outcome, new_wm = (
+                    self._math.lock_blind_replay_decision(
+                        bars,
+                        decision_step=command.decision_step,
+                        current_watermark=rec.replay_seen_watermark,
+                        action=command.action,
+                        rationale=command.rationale,
+                        attempt_number=rec.attempt_number,
+                        locked_at=now.isoformat(),
+                    )
+                )
+            except ValueError as exc:
+                raise AppCommandError(
+                    str(exc), code="BLIND_REPLAY_INVALID_STEP"
+                ) from exc
 
-        step_view = self._math.advance_or_rewind_step(
-            bars,
-            requested_step=command.decision_step,
-            current_watermark=new_wm,
-            attempt_number=rec.attempt_number,
-            locked_decision=decision,
-            revealed_outcome=outcome,
-        )
-        updated = BlindReplaySessionRecord(
-            session_id=rec.session_id,
-            account_id=rec.account_id,
-            trade_ref=rec.trade_ref,
-            instrument_id=rec.instrument_id,
-            entry_bar_index=rec.entry_bar_index,
-            replay_seen_watermark=new_wm,
-            step_drafts_json=rec.step_drafts_json,
-            locked_decision_json=_dumps_json(
-                {
-                    "decision_step": decision.decision_step,
-                    "action": decision.action,
-                    "rationale": decision.rationale,
-                    "locked_at": decision.locked_at,
-                }
-            ),
-            judgment_caliber=caliber,
-            revealed_outcome_json=_serialize_outcome(outcome),
-            bars_snapshot_json=rec.bars_snapshot_json,
-            attempt_number=rec.attempt_number,
-            created_at=rec.created_at,
-            updated_at=now,
-        )
-        saved = self._store.upsert_blind_replay_session(updated)
-        return self._build_session_detail(saved, step_view=step_view)
+            step_view = self._math.advance_or_rewind_step(
+                bars,
+                requested_step=command.decision_step,
+                current_watermark=new_wm,
+                attempt_number=rec.attempt_number,
+                locked_decision=decision,
+                revealed_outcome=outcome,
+            )
+            updated = BlindReplaySessionRecord(
+                session_id=rec.session_id,
+                account_id=rec.account_id,
+                trade_ref=rec.trade_ref,
+                instrument_id=rec.instrument_id,
+                entry_bar_index=rec.entry_bar_index,
+                replay_seen_watermark=new_wm,
+                step_drafts_json=rec.step_drafts_json,
+                locked_decision_json=_dumps_json(
+                    {
+                        "decision_step": decision.decision_step,
+                        "action": decision.action,
+                        "rationale": decision.rationale,
+                        "locked_at": decision.locked_at,
+                    }
+                ),
+                judgment_caliber=caliber,
+                revealed_outcome_json=_serialize_outcome(outcome),
+                bars_snapshot_json=rec.bars_snapshot_json,
+                attempt_number=rec.attempt_number,
+                created_at=rec.created_at,
+                updated_at=now,
+            )
+            saved = self._store.upsert_blind_replay_session(updated)
+            return self._build_session_detail(saved, step_view=step_view)
 
     def retry_blind_replay_session(
         self, session_id: str
     ) -> BlindReplaySessionDetailView:
         """Reset lock & preset watermark to end of deck for ``retry_practice``."""
-        rec = self._store.get_blind_replay_session(session_id)
-        if rec is None:
-            raise AppNotFoundError(f"blind replay session not found: {session_id}")
-        bars = _deserialize_bars(rec.bars_snapshot_json)
-        if not bars:
-            raise AppCommandError(
-                "blind replay session has no bars", code="BLIND_REPLAY_NO_BARS"
+        with self._replay_lock:
+            rec = self._store.get_blind_replay_session(session_id)
+            if rec is None:
+                raise AppNotFoundError(f"blind replay session not found: {session_id}")
+            bars = _deserialize_bars(rec.bars_snapshot_json)
+            if not bars:
+                raise AppCommandError(
+                    "blind replay session has no bars", code="BLIND_REPLAY_NO_BARS"
+                )
+            retry_wm, retry_attempt = self._math.prepare_retry_state(
+                total_bars=len(bars),
+                previous_watermark=rec.replay_seen_watermark,
+                previous_attempt=rec.attempt_number,
             )
-        retry_wm, retry_attempt = self._math.prepare_retry_state(
-            total_bars=len(bars),
-            previous_watermark=rec.replay_seen_watermark,
-            previous_attempt=rec.attempt_number,
-        )
-        step_view = self._math.advance_or_rewind_step(
-            bars,
-            requested_step=rec.entry_bar_index,
-            current_watermark=retry_wm,
-            attempt_number=retry_attempt,
-            locked_decision=None,
-            revealed_outcome=None,
-        )
-        updated = BlindReplaySessionRecord(
-            session_id=rec.session_id,
-            account_id=rec.account_id,
-            trade_ref=rec.trade_ref,
-            instrument_id=rec.instrument_id,
-            entry_bar_index=rec.entry_bar_index,
-            replay_seen_watermark=retry_wm,
-            step_drafts_json=rec.step_drafts_json,
-            locked_decision_json=None,
-            judgment_caliber=None,
-            revealed_outcome_json=None,
-            bars_snapshot_json=rec.bars_snapshot_json,
-            attempt_number=retry_attempt,
-            created_at=rec.created_at,
-            updated_at=self._clock_fn(),
-        )
-        saved = self._store.upsert_blind_replay_session(updated)
-        return self._build_session_detail(saved, step_view=step_view)
+            step_view = self._math.advance_or_rewind_step(
+                bars,
+                requested_step=rec.entry_bar_index,
+                current_watermark=retry_wm,
+                attempt_number=retry_attempt,
+                locked_decision=None,
+                revealed_outcome=None,
+            )
+            updated = BlindReplaySessionRecord(
+                session_id=rec.session_id,
+                account_id=rec.account_id,
+                trade_ref=rec.trade_ref,
+                instrument_id=rec.instrument_id,
+                entry_bar_index=rec.entry_bar_index,
+                replay_seen_watermark=retry_wm,
+                step_drafts_json=rec.step_drafts_json,
+                locked_decision_json=None,
+                judgment_caliber=None,
+                revealed_outcome_json=None,
+                bars_snapshot_json=rec.bars_snapshot_json,
+                attempt_number=retry_attempt,
+                created_at=rec.created_at,
+                updated_at=self._clock_fn(),
+            )
+            saved = self._store.upsert_blind_replay_session(updated)
+            return self._build_session_detail(saved, step_view=step_view)
 
 
 def _derive_monthly_points_from_diagnostics(
@@ -1221,6 +1349,13 @@ class ResearchWorkspaceProcessProvider(Provider):
     scope = Scope.APP
 
     @provide
+    def default_blind_replay_intraday_bar_loader(
+        self,
+    ) -> BlindReplayIntradayBarLoader | None:
+        """Default optional 5m bar loader (overridden by composition root)."""
+        return None
+
+    @provide
     def research_workspace_service(
         self,
         research_store: ResearchWorkspaceStorePort,
@@ -1228,6 +1363,7 @@ class ResearchWorkspaceProcessProvider(Provider):
         factor_lab: FactorLabService,
         lake_query: LakeQueryService,
         control_store: StateControlStore,
+        intraday_bar_loader: BlindReplayIntradayBarLoader | None,
     ) -> ResearchWorkspaceService:
         """Provide study drafts, hypotheses, notes, ablation & blind replay."""
         return ResearchWorkspaceService(
@@ -1237,4 +1373,5 @@ class ResearchWorkspaceProcessProvider(Provider):
             lake_query=lake_query,
             control_store=control_store,
             clock_fn=lambda: datetime.now(UTC),
+            intraday_bar_loader=intraday_bar_loader,
         )

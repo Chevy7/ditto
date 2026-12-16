@@ -507,6 +507,19 @@ class EmbeddedWaveScheduler:
             name="Upcoming 3-trading-day corporate events check",
             replace_existing=True,
         )
+        scheduler.add_job(
+            self._run_scheduled_intraday_alert_check,
+            trigger=IntervalTrigger(
+                minutes=5,
+                timezone=SHANGHAI_TZ,
+            ),
+            id="ditto_intraday_alert_check",
+            name="Intraday 1R stop-loss & watchlist breakout check (09:30-15:00 CST)",
+            coalesce=True,
+            max_instances=1,
+            misfire_grace_time=120,
+            replace_existing=True,
+        )
 
         scheduler.start()
         self._scheduler = scheduler
@@ -1177,15 +1190,31 @@ class EmbeddedWaveScheduler:
                 outcomes.append(res)
         return outcomes
 
+    @staticmethod
+    def _is_a_share_live_session(now: datetime) -> bool:
+        """Return True strictly during A-share continuous trading hours (CST)."""
+        cst = now.astimezone(SHANGHAI_TZ)
+        hm = (cst.hour, cst.minute)
+        return ((9, 30) <= hm <= (11, 30)) or ((13, 0) <= hm <= (15, 0))
+
+    async def _run_scheduled_intraday_alert_check(
+        self,
+    ) -> tuple[AlertDispatchOutcome, ...]:
+        """Scheduled 5-minute intraday alert tick gated to live session hours."""
+        return await self.run_intraday_alert_check(enforce_session_hours=True)
+
     async def run_intraday_alert_check(
         self,
         target_date: date | None = None,
         *,
         ignore_calendar: bool = False,
+        enforce_session_hours: bool = False,
     ) -> tuple[AlertDispatchOutcome, ...]:
         """Evaluate intraday 1R stop breaches and watchlist breakouts (1/sym/day)."""
         now = self._now()
         today = target_date or now.date()
+        if enforce_session_hours and not self._is_a_share_live_session(now):
+            return ()
         if not ignore_calendar and not await self._is_trading_day_open(today):
             return ()
         if self._alert_service is None:

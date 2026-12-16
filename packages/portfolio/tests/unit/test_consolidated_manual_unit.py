@@ -39,12 +39,12 @@ def _acct(account_id: str, kind: AccountKind = AccountKind.MANUAL) -> AccountDef
 
 
 def test_consolidated_id_predicate() -> None:
-    """ALL_MANUAL identifier predicate detects exact and whitespace-padded IDs."""
+    """ALL_MANUAL identifier predicate detects exact, case-variant, & padded IDs."""
     assert CONSOLIDATED_MANUAL_ACCOUNT_ID == "ALL_MANUAL"
     assert is_consolidated_manual_account_id("ALL_MANUAL") is True
     assert is_consolidated_manual_account_id(" ALL_MANUAL ") is True
+    assert is_consolidated_manual_account_id("all_manual") is True
     assert is_consolidated_manual_account_id("manual-a") is False
-    assert is_consolidated_manual_account_id("all_manual") is False
     assert is_consolidated_manual_account_id(None) is False
 
 

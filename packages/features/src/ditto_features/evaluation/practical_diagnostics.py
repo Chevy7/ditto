@@ -1920,10 +1920,18 @@ def _combine_factors_core(
         holding_period=spec.holding_period,
     )
 
+    oos_dates = (
+        full_df.filter(pl.col("composite").is_not_null()).select("trade_date").unique()
+        if spec.method == "rolling_ridge"
+        else None
+    )
+
     drop_one_list: list[DropOneContribution] = []
     for dropped in names:
         remaining = tuple(name for name in names if name != dropped)
         sub_df, _, _ = _build_composite(standardized, remaining, spec=spec)
+        if oos_dates is not None:
+            sub_df = sub_df.join(oos_dates, on="trade_date", how="semi")
         _, sub_ic, sub_ir, sub_ex = _compute_daily_ic_and_top_excess(
             sub_df,
             factor_col="composite",

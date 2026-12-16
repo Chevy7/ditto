@@ -183,9 +183,20 @@ def solve_turnover_penalized_weights(
         else max(0.0, float(inp.turnover_penalty_lambda))
     )
     eff_cash_target = max(0.0, min(1.0 - 1e-9, 1.0 - effective_investable))
-    eff_min_weight = float(inp.min_weight)
-    if eff_min_weight > inp.max_single_weight or eff_min_weight > effective_investable:
+    eff_min_weight = max(0.0, float(inp.min_weight))
+    if (
+        eff_min_weight > inp.max_single_weight
+        or (n * eff_min_weight) > effective_investable + _ZERO_TOL
+    ):
         eff_min_weight = 0.0
+    elif eff_min_weight > 0.0 and norm_industries is not None and industry_caps:
+        ind_counts = Counter(norm_industries)
+        cap_map = dict(industry_caps)
+        if any(
+            count * eff_min_weight > cap_map.get(ind, 1.0) + _ZERO_TOL
+            for ind, count in ind_counts.items()
+        ):
+            eff_min_weight = 0.0
 
     policy = PortfolioConstructionPolicy(
         policy_id="strategy-v3-turnover-mvo",

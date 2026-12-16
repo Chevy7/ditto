@@ -409,14 +409,15 @@ class MarketWorkspaceService:
     def batch_upsert_watchlist_items(
         self, commands: Sequence[UpsertWatchlistItemCommand]
     ) -> tuple[WatchlistItemView, ...]:
-        """Upsert multiple watchlist items (e.g. sort-order persistence)."""
+        """Validate all items and atomically upsert them in one transaction."""
         now = self._clock_fn()
+        records: list[WatchlistItemRecord] = []
         for cmd in commands:
             if cmd.instrument_id <= 0:
                 raise AppCommandError(
                     "instrument_id must be positive", code="WATCHLIST_INVALID"
                 )
-            self._market_store.upsert_watchlist_item(
+            records.append(
                 WatchlistItemRecord(
                     instrument_id=cmd.instrument_id,
                     sort_order=cmd.sort_order,
@@ -429,7 +430,8 @@ class MarketWorkspaceService:
                     updated_at=now,
                 )
             )
-        return self.list_watchlist_items()
+        all_rows = self._market_store.batch_upsert_watchlist_items(tuple(records))
+        return self._hydrate_watchlist(all_rows)
 
     def delete_watchlist_item(self, instrument_id: int) -> bool:
         """Delete one watchlist item; raise AppNotFoundError if absent."""
@@ -535,8 +537,9 @@ class MarketWorkspaceService:
         self,
         instrument_id: int,
         *,
-        as_of: date,
+        clock: QueryClock,
     ) -> DualContextCandidateView | None:
+        as_of = clock.as_of_date
         wl_item = self._market_store.get_watchlist_item(instrument_id)
         latest_obs_list = self._market_store.list_observations(
             instrument_id=instrument_id, limit=1
@@ -545,9 +548,29 @@ class MarketWorkspaceService:
 
         screener_hit = None
         screener_snap = None
-        for snap in self._screeners.list_runs_on_or_before(
-            as_of, as_of_phase="POST_CLOSE", limit=20
-        ):
+        # Strict PIT visibility: PRE_OPEN(D) sees PRE_OPEN(<=D) and POST_CLOSE(<D);
+        # POST_CLOSE(D) sees both PRE_OPEN(<=D) and POST_CLOSE(<=D).
+        post_close_cutoff = (
+            as_of - timedelta(days=1) if clock.phase == "PRE_OPEN" else as_of
+        )
+        visible_runs = list(
+            self._screeners.list_runs_on_or_before(
+                post_close_cutoff, as_of_phase="POST_CLOSE", limit=20
+            )
+        ) + list(
+            self._screeners.list_runs_on_or_before(
+                as_of, as_of_phase="PRE_OPEN", limit=20
+            )
+        )
+        visible_runs.sort(
+            key=lambda snap: (
+                snap.trade_date,
+                1 if snap.as_of_phase == "POST_CLOSE" else 0,
+                snap.created_at,
+            ),
+            reverse=True,
+        )
+        for snap in visible_runs:
             match = next(
                 (c for c in snap.candidates if c.instrument_id == instrument_id),
                 None,
@@ -646,17 +669,21 @@ class MarketWorkspaceService:
         self,
         instrument_id: int,
         *,
-        as_of: date,
+        clock: QueryClock,
         account_id: str | None,
     ) -> DualContextTodayPlanView | None:
+        as_of = clock.as_of_date
         as_of_iso = as_of.isoformat()
+        is_pre_open = clock.phase == "PRE_OPEN"
         plans = [
             p
             for p in self._plans.list_plans(
                 account_id=account_id,
                 instrument_id=instrument_id,
             )
-            if p.signal_date <= as_of_iso
+            if (
+                p.signal_date < as_of_iso if is_pre_open else p.signal_date <= as_of_iso
+            )
         ]
         if plans:
             chosen = next(
@@ -681,7 +708,9 @@ class MarketWorkspaceService:
                 progress=progress,
             )
         prev_day = self._prev_trading_day(as_of)
-        for sig_day in (prev_day, as_of):
+        # PRE_OPEN(D) must never read date-D POST_CLOSE Wave 2 signals!
+        sig_days = (prev_day,) if is_pre_open else (as_of, prev_day)
+        for sig_day in sig_days:
             for pkg in self._signals.list_by_date(sig_day):
                 sig_item = next(
                     (
@@ -727,7 +756,6 @@ class MarketWorkspaceService:
                 "instrument_id must be positive", code="DUAL_CONTEXT_INVALID"
             )
         resolved_clock = self._resolve_clock(clock)
-        as_of = resolved_clock.as_of_date
 
         meta = self._control.get_instrument(instrument_id)
         ts_code = meta.ts_code if meta is not None else f"{instrument_id:06d}"
@@ -737,9 +765,11 @@ class MarketWorkspaceService:
             instrument_id, clock=resolved_clock
         )
 
-        candidate_obj = self._resolve_candidate_object(instrument_id, as_of=as_of)
+        candidate_obj = self._resolve_candidate_object(
+            instrument_id, clock=resolved_clock
+        )
         today_plan_obj = self._resolve_today_plan_object(
-            instrument_id, as_of=as_of, account_id=account_id
+            instrument_id, clock=resolved_clock, account_id=account_id
         )
         return InstrumentDualContextView(
             instrument_id=instrument_id,

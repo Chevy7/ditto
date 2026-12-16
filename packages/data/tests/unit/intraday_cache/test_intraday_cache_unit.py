@@ -719,3 +719,202 @@ def test_ephemeral_live_store_auction_freeze_and_aux_ttls(
     store.get_st_codes()
     assert (counts["susp"], counts["st"]) == (2, 2)
     assert not cache_dir.exists()
+
+
+def test_bar_cache_partial_day_does_not_shadow_historical_full_session(
+    tmp_path: Path,
+) -> None:
+    """Regression (#11): partial morning cache for day D must refetch on D+3."""
+    day_d = date(2026, 6, 5)
+    morning_only = _full_day_5m_bars(day_d).head(6)  # 09:35..10:00
+    full_day = _full_day_5m_bars(day_d)  # 09:35..15:00 (48 bars)
+    clock = [datetime(2026, 6, 5, 10, 0, tzinfo=CST)]
+
+    class _ProgressiveBarSource:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def fetch_5m_bars(
+            self, symbol: str, *, count: int = 800, now_cst: datetime | None = None
+        ) -> IntradayBarFetchResult:
+            self.calls += 1
+            data = morning_only if self.calls == 1 else full_day
+            return IntradayBarFetchResult(
+                closed_bars=data,
+                in_progress_bar=None,
+                source="eltdx",
+                fetched_at=now_cst or clock[0],
+            )
+
+    settings = IntradayCacheSettings(cache_dir=tmp_path / "intraday")
+    source = _ProgressiveBarSource()
+    store = IntradayBarCacheStore(
+        settings=settings,
+        primary_source=source,
+        cst_clock=lambda: clock[0],
+    )
+
+    # Live morning fetch at 10:00 persists 6 closed morning bars for day_d
+    live_resp = store.get_bars(
+        instrument_id=1,
+        symbol="000001.SZ",
+        period="5m",
+        refresh=True,
+    )
+    assert live_resp.bars.height == 6
+    assert source.calls == 1
+
+    # Advance to D+3 and request historical day_d -> must MISS cache and fetch 48 bars
+    clock[0] = datetime(2026, 6, 8, 16, 0, tzinfo=CST)
+    hist_resp = store.get_bars(
+        instrument_id=1,
+        symbol="000001.SZ",
+        period="5m",
+        as_of_date=day_d,
+        refresh=True,
+    )
+    assert source.calls == 2
+    assert hist_resp.cache_hit is False
+    assert hist_resp.bars.height == 48
+    assert hist_resp.bars["bar_end"].max() == datetime(2026, 6, 5, 15, 0, tzinfo=CST)
+
+    # Subsequent historical read for day_d hits complete EOD cache without refetching
+    hist_hit = store.get_bars(
+        instrument_id=1,
+        symbol="000001.SZ",
+        period="5m",
+        as_of_date=day_d,
+        refresh=True,
+    )
+    assert source.calls == 2
+    assert hist_hit.cache_hit is True
+    assert hist_hit.bars.height == 48
+
+
+def test_bar_and_tick_cache_eviction_reader_toctou_degrades_to_miss(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression (#12): concurrent LRU eviction degrades readers cleanly to miss."""
+    day = date(2026, 6, 5)
+    now_cst = datetime(2026, 6, 8, 16, 0, tzinfo=CST)
+    full_bars = _full_day_5m_bars(day)
+    sample_ticks = pl.DataFrame(
+        [
+            {
+                "trade_date": day,
+                "time_label": "09:31",
+                "time_minutes": 571,
+                "price": 10.5,
+                "volume": 20_000.0,
+                "amount": 210_000.0,
+                "side": "buy",
+                "order_count": 5,
+            }
+        ],
+        schema=TICKS_SCHEMA,
+    )
+
+    class _BarSource:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def fetch_5m_bars(
+            self, symbol: str, *, count: int = 800, now_cst: datetime | None = None
+        ) -> IntradayBarFetchResult:
+            self.calls += 1
+            return IntradayBarFetchResult(
+                closed_bars=full_bars,
+                in_progress_bar=None,
+                source="eltdx",
+                fetched_at=now_cst or datetime(2026, 6, 8, 16, 0, tzinfo=CST),
+            )
+
+    class _TickSource:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def fetch_history_ticks(
+            self,
+            symbol: str,
+            trade_date: date,
+            *,
+            asset_class: str = "stock",
+            ref_price: float | None = None,
+        ) -> IntradayTickFetchResult:
+            self.calls += 1
+            return IntradayTickFetchResult(
+                ticks=sample_ticks,
+                scale_normalized=1.0,
+                source="eltdx",
+                fetched_at=now_cst,
+            )
+
+        def fetch_today_ticks(
+            self,
+            symbol: str,
+            *,
+            asset_class: str = "stock",
+            ref_price: float | None = None,
+        ) -> IntradayTickFetchResult:
+            return self.fetch_history_ticks(symbol, day)
+
+    settings = IntradayCacheSettings(cache_dir=tmp_path / "intraday")
+    bar_src = _BarSource()
+    tick_src = _TickSource()
+    bar_store = IntradayBarCacheStore(
+        settings=settings,
+        primary_source=bar_src,
+        cst_clock=lambda: now_cst,
+    )
+    tick_store = IntradayTickCacheStore(
+        settings=settings,
+        source=tick_src,
+        cst_clock=lambda: now_cst,
+    )
+
+    # Seed both caches
+    bar_store.get_bars(instrument_id=1, symbol="000001.SZ", period="5m", as_of_date=day)
+    tick_store.get_ticks(1, "000001.SZ", day)
+    assert bar_src.calls == 1
+    assert tick_src.calls == 1
+
+    # Simulate prune unlinking the file right between is_file() and pl.read_parquet()
+    real_read_parquet = pl.read_parquet
+    evicted_once: set[Path] = set()
+
+    def _evicting_read_parquet(source: Path | str) -> pl.DataFrame:
+        if isinstance(source, Path) and source not in evicted_once:
+            evicted_once.add(source)
+            source.unlink(missing_ok=True)
+        return real_read_parquet(source)
+
+    monkeypatch.setattr(pl, "read_parquet", _evicting_read_parquet)
+
+    bar_resp = bar_store.get_bars(
+        instrument_id=1,
+        symbol="000001.SZ",
+        period="5m",
+        as_of_date=day,
+        refresh=True,
+    )
+    assert bar_resp.bars.height == 48
+    assert bar_src.calls == 2
+
+    tick_df = tick_store.get_ticks(1, "000001.SZ", day)
+    assert tick_df.height == 1
+    assert tick_src.calls == 2
+
+    # Also assert prune skips a symbol whose per-symbol write lock is currently held
+    locks = FileLockManager(settings.locks_dir)
+    bar_path = settings.bars_dir / "1.parquet"
+    assert bar_path.is_file()
+    with locks.acquire("bars_1", timeout=1.0):
+        report = prune_intraday_cache(
+            settings.cache_dir,
+            max_total_bytes=0,
+            lock_manager=locks,
+            blocking=False,
+        )
+    assert bar_path.is_file()
+    assert "bars_5m/1.parquet" not in report.evicted_files

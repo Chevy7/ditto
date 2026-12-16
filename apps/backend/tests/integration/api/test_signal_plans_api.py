@@ -489,3 +489,345 @@ async def test_real_app_container_resolves_signal_plan_services(
         assert plan_svc.list_plans() == ()
     finally:
         await container.close()
+
+
+@pytest.mark.integration
+def test_signal_plan_book_and_undo_failure_roll_back_ledger_atomically(
+    tmp_path: Path,
+) -> None:
+    """Regression (#2): injected save_plan failure leaves zero orphan ledger entries."""
+    from ditto_application.processes.portfolio.signal_plans import (
+        BookConfirmedLegCommand,
+        ConfirmLegCommand,
+        UndoLastBookedLegCommand,
+        UpsertSignalPlanCommand,
+    )
+
+    pool = SQLitePool(str(tmp_path / "atomic.sqlite"))
+    try:
+        initialize_execution_storage(pool)
+        client = SQLiteClient(pool)
+        journal = SqliteAccountEventJournal(client, ensure_schema=False)
+
+        CreateAccountHandler(journal=journal).handle(
+            CreateAccountCommand.manual(
+                account_id="manual-1",
+                name="Primary Manual",
+                opened_at=datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
+            )
+        )
+        manual_handler = ManualAccountCommandHandler(
+            journal=journal, clock=lambda: _NOW
+        )
+        manual_handler.record(
+            RecordManualEventCommand(
+                account_id="manual-1",
+                event=ManualEventInput(
+                    event_type=AccountEventType.OPENING_CASH,
+                    trade_date="2026-12-10",
+                    settlement_date="2026-12-10",
+                    idempotency_key="open-cash",
+                    actor="tester",
+                    gross_amount=Decimal("200000.00"),
+                ),
+            )
+        )
+        manual_handler.record(
+            RecordManualEventCommand(
+                account_id="manual-1",
+                event=ManualEventInput(
+                    event_type=AccountEventType.BUY,
+                    trade_date="2026-12-11",
+                    settlement_date="2026-12-11",
+                    idempotency_key="seed-will",
+                    actor="tester",
+                    instrument_id=InstrumentId(603501),
+                    quantity=Decimal("700"),
+                    price=Decimal("100.00"),
+                    executed_at="10:00:00",
+                ),
+            )
+        )
+        adapter = ManualAccountCommandLedgerAdapter(manual_handler, journal=journal)
+
+        fail_next_save = [False]
+
+        class _FlakyPlanStore(SqliteSignalExecutionPlanStore):
+            def save_plan(self, plan, *, expected_version=None):
+                if fail_next_save[0]:
+                    fail_next_save[0] = False
+                    raise RuntimeError("simulated crash during save_plan")
+                return super().save_plan(plan, expected_version=expected_version)
+
+        flaky_store = _FlakyPlanStore(client, ensure_schema=False)
+        svc = SignalExecutionPlanService(
+            store=flaky_store,
+            manual_ledger=adapter,
+            clock=lambda: _NOW,
+        )
+        svc.upsert_plan(
+            UpsertSignalPlanCommand(
+                plan_id="plan-atomic",
+                account_id="manual-1",
+                signal_date="2026-12-14",
+                basis_close_date="2026-12-14",
+                earliest_executable_date="2026-12-15",
+                instrument_id=603501,
+                side="sell",
+                planned_shares=700,
+                plan_price=Decimal("106.90"),
+            )
+        )
+        svc.confirm_leg(
+            ConfirmLegCommand(
+                plan_id="plan-atomic",
+                shares=400,
+                price=Decimal("106.90"),
+                executed_at="10:15:00",
+            )
+        )
+
+        # 1. Inject failure during book_confirmed_leg -> ZERO new account_events!
+        events_before = len(journal.list_events("manual-1"))
+        fail_next_save[0] = True
+        with pytest.raises(RuntimeError, match="simulated crash"):
+            svc.book_confirmed_leg(
+                BookConfirmedLegCommand(
+                    plan_id="plan-atomic",
+                    actor="trader",
+                    trade_date="2026-12-15",
+                )
+            )
+        assert len(journal.list_events("manual-1")) == events_before
+        assert svc.get_plan("plan-atomic").plan.confirmed_pending is not None
+
+        # Retry book cleanly succeeds with deterministic key
+        booked = svc.book_confirmed_leg(
+            BookConfirmedLegCommand(
+                plan_id="plan-atomic",
+                actor="trader",
+                trade_date="2026-12-15",
+            )
+        )
+        assert booked.progress.booked_shares == 400
+        assert len(journal.list_events("manual-1")) == events_before + 1
+
+        # 2. Inject failure during undo_last_booked_leg -> ZERO orphan REVERSAL!
+        events_after_book = len(journal.list_events("manual-1"))
+        fail_next_save[0] = True
+        with pytest.raises(RuntimeError, match="simulated crash"):
+            svc.undo_last_booked_leg(
+                UndoLastBookedLegCommand(plan_id="plan-atomic", actor="trader")
+            )
+        assert len(journal.list_events("manual-1")) == events_after_book
+        assert svc.get_plan("plan-atomic").plan.legs[0].status == "active"
+    finally:
+        pool.close_all()
+
+
+def _seed_manual_holding_for_plan_race(
+    journal: SqliteAccountEventJournal,
+) -> ManualAccountCommandHandler:
+    CreateAccountHandler(journal=journal).handle(
+        CreateAccountCommand.manual(
+            account_id="manual-1",
+            name="Primary Manual",
+            opened_at=datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
+        )
+    )
+    manual_handler = ManualAccountCommandHandler(journal=journal, clock=lambda: _NOW)
+    manual_handler.record(
+        RecordManualEventCommand(
+            account_id="manual-1",
+            event=ManualEventInput(
+                event_type=AccountEventType.OPENING_CASH,
+                trade_date="2026-12-10",
+                settlement_date="2026-12-10",
+                idempotency_key="open-cash",
+                actor="tester",
+                gross_amount=Decimal("200000.00"),
+            ),
+        )
+    )
+    manual_handler.record(
+        RecordManualEventCommand(
+            account_id="manual-1",
+            event=ManualEventInput(
+                event_type=AccountEventType.BUY,
+                trade_date="2026-12-11",
+                settlement_date="2026-12-11",
+                idempotency_key="seed-will",
+                actor="tester",
+                instrument_id=InstrumentId(603501),
+                quantity=Decimal("700"),
+                price=Decimal("100.00"),
+                executed_at="10:00:00",
+            ),
+        )
+    )
+    return manual_handler
+
+
+class _BarrierPlanStore(SqliteSignalExecutionPlanStore):
+    def __init__(self, client: SQLiteClient) -> None:
+        super().__init__(client, ensure_schema=False)
+        import threading
+
+        self.barrier = threading.Barrier(2, timeout=5.0)
+        self.undo_done = threading.Event()
+        self.active = False
+
+    def get_plan(self, plan_id: str):
+        import threading
+
+        res = super().get_plan(plan_id)
+        if self.active:
+            self.barrier.wait()
+            if threading.current_thread().name == "confirm-thread":
+                self.undo_done.wait(timeout=5.0)
+        return res
+
+
+@pytest.mark.integration
+def test_signal_plan_concurrent_confirm_and_undo_prevents_leg_resurrection(
+    tmp_path: Path,
+) -> None:
+    """Regression (#2): concurrent confirm vs undo fails stale writer with conflict."""
+    import threading
+
+    from ditto_application.exceptions import AppConflictError
+    from ditto_application.processes.portfolio.signal_plans import (
+        BookConfirmedLegCommand,
+        ConfirmLegCommand,
+        UndoLastBookedLegCommand,
+        UpsertSignalPlanCommand,
+    )
+
+    pool = SQLitePool(str(tmp_path / "race.sqlite"))
+    try:
+        initialize_execution_storage(pool)
+        client = SQLiteClient(pool)
+        journal = SqliteAccountEventJournal(client, ensure_schema=False)
+        manual_handler = _seed_manual_holding_for_plan_race(journal)
+        barrier_store = _BarrierPlanStore(client)
+        svc = SignalExecutionPlanService(
+            store=barrier_store,
+            manual_ledger=ManualAccountCommandLedgerAdapter(
+                manual_handler, journal=journal
+            ),
+            clock=lambda: _NOW,
+        )
+        svc.upsert_plan(
+            UpsertSignalPlanCommand(
+                plan_id="plan-race",
+                account_id="manual-1",
+                signal_date="2026-12-14",
+                basis_close_date="2026-12-14",
+                earliest_executable_date="2026-12-15",
+                instrument_id=603501,
+                side="sell",
+                planned_shares=700,
+                plan_price=Decimal("106.90"),
+            )
+        )
+        svc.confirm_leg(
+            ConfirmLegCommand(
+                plan_id="plan-race",
+                shares=400,
+                price=Decimal("106.90"),
+                executed_at="10:15:00",
+            )
+        )
+        svc.book_confirmed_leg(
+            BookConfirmedLegCommand(
+                plan_id="plan-race",
+                actor="trader",
+                trade_date="2026-12-15",
+            )
+        )
+
+        barrier_store.active = True
+        outcomes: dict[str, object] = {}
+
+        def _run_undo() -> None:
+            try:
+                outcomes["undo"] = svc.undo_last_booked_leg(
+                    UndoLastBookedLegCommand(plan_id="plan-race", actor="trader")
+                )
+            except BaseException as exc:
+                outcomes["undo"] = exc
+            finally:
+                barrier_store.undo_done.set()
+
+        def _run_confirm() -> None:
+            try:
+                outcomes["confirm"] = svc.confirm_leg(
+                    ConfirmLegCommand(
+                        plan_id="plan-race",
+                        shares=200,
+                        price=Decimal("107.00"),
+                        executed_at="10:20:00",
+                    )
+                )
+            except BaseException as exc:
+                outcomes["confirm"] = exc
+
+        t_undo = threading.Thread(target=_run_undo, name="undo-thread")
+        t_conf = threading.Thread(target=_run_confirm, name="confirm-thread")
+        t_undo.start()
+        t_conf.start()
+        t_undo.join(timeout=10.0)
+        t_conf.join(timeout=10.0)
+
+        barrier_store.active = False
+        assert not isinstance(outcomes["undo"], BaseException), outcomes["undo"]
+        assert isinstance(outcomes["confirm"], AppConflictError)
+
+        final_plan = svc.get_plan("plan-race").plan
+        assert final_plan.legs[0].status == "reversed"
+        assert final_plan.legs[0].reversal_entry_id is not None
+        assert final_plan.confirmed_pending is None
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("bad_account", ["ALL_MANUAL", "all_manual", "  ALL_MANUAL  "])
+def test_signal_plan_http_rejects_all_manual_writes(
+    tmp_path: Path,
+    bad_account: str,
+) -> None:
+    """Regression (#13 / C2): ALL_MANUAL write attempts fail closed with 422."""
+    client, pool, _journal = _make_client(tmp_path)
+    try:
+        r_plan = client.post(
+            "/api/v1/portfolio/signal-plans",
+            json={
+                "plan_id": "plan-virtual",
+                "account_id": bad_account,
+                "signal_date": "2026-12-14",
+                "basis_close_date": "2026-12-14",
+                "earliest_executable_date": "2026-12-15",
+                "instrument_id": 603501,
+                "side": "sell",
+                "planned_shares": 100,
+                "plan_price": "106.90",
+            },
+        )
+        assert r_plan.status_code == 422, r_plan.text
+        assert r_plan.json()["error_code"] == "CONSOLIDATED_ACCOUNT_READ_ONLY"
+
+        r_batch = client.post(
+            "/api/v1/portfolio/order-draft-batches",
+            json={
+                "batch_id": "batch-virtual",
+                "account_id": bad_account,
+                "signal_date": "2026-12-14",
+                "items": [],
+                "cash_summary": {},
+            },
+        )
+        assert r_batch.status_code == 422, r_batch.text
+        assert r_batch.json()["error_code"] == "CONSOLIDATED_ACCOUNT_READ_ONLY"
+    finally:
+        pool.close_all()

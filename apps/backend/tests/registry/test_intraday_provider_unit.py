@@ -22,7 +22,6 @@ from ditto_data.config.intraday_cache import IntradayCacheSettings
 from ditto_data.intraday_cache import (
     EphemeralLiveStore,
     IntradayBarCacheStore,
-    IntradayTickCacheStore,
 )
 from ditto_data.intraday_cache.protocols import (
     AdjFactorReaderPort,
@@ -70,9 +69,6 @@ def test_intraday_provider_wires_lazy_pool_stores_and_closes_cleanly(
     container = make_container(ConfigProvider(), IntradayProvider())
     pool = container.get(EldtxClientPool)
     fallback = container.get(TencentIfzqFallbackSource)
-    bar_store = container.get(IntradayBarCacheStore)
-    tick_store = container.get(IntradayTickCacheStore)
-    live_store = container.get(EphemeralLiveStore)
 
     assert isinstance(container.get(IntradayBarSourcePort), IntradayBarSourcePort)
     assert isinstance(
@@ -81,9 +77,6 @@ def test_intraday_provider_wires_lazy_pool_stores_and_closes_cleanly(
     assert isinstance(container.get(IntradayTickSourcePort), IntradayTickSourcePort)
     assert isinstance(container.get(EphemeralLiveSourcePort), EphemeralLiveSourcePort)
     assert isinstance(fallback, TencentIfzqFallbackSource)
-    assert isinstance(bar_store, IntradayBarCacheStore)
-    assert isinstance(tick_store, IntradayTickCacheStore)
-    assert isinstance(live_store, EphemeralLiveStore)
 
     # Strictly lazy: zero sockets opened on startup
     assert pool.health_snapshot()["connected_clients"] == 0
@@ -123,6 +116,18 @@ def test_app_container_exposes_intraday_stores_without_network_io(
         assert isinstance(
             container.get(IntradayOpsQueryService), IntradayOpsQueryService
         )
+        assert not hasattr(IntradayOpsQueryService, "prune_cache")
+        from ditto_application.processes.intraday_cache_maintenance import (
+            PruneIntradayCacheHandler,
+        )
+        from ditto_application.processes.research.workspace import (
+            BlindReplayIntradayBarLoader,
+        )
+
+        assert isinstance(
+            container.get(PruneIntradayCacheHandler), PruneIntradayCacheHandler
+        )
+        assert callable(container.get(BlindReplayIntradayBarLoader | None))
         evaluators = container.get(SchedulerAlertEvaluators)
         assert evaluators.preopen_auction is not None
         assert evaluators.intraday_stop_breaches is not None
@@ -131,3 +136,76 @@ def test_app_container_exposes_intraday_stores_without_network_io(
     finally:
         container.close()
     assert pool.health_snapshot()["closed"] is True
+
+
+def test_load_watchlist_targets_prefers_sqlite_watchlist_items_before_plans() -> None:
+    """Regression (Spec A2): _load_watchlist_targets reads watchlist_items first."""
+    from datetime import date
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from ditto_apps.registry.infra.intraday import _load_watchlist_targets
+    from ditto_data.state.control_store import InstrumentMasterRow
+
+    instruments = {
+        603501: InstrumentMasterRow(
+            instrument_id=603501,
+            ts_code="603501.SH",
+            ticker="603501",
+            name="韦尔股份",
+            exchange="SSE",
+            asset_class="stock",
+            list_date=date(2017, 5, 4),
+            is_active=True,
+        ),
+        688981: InstrumentMasterRow(
+            instrument_id=688981,
+            ts_code="688981.SH",
+            ticker="688981",
+            name="中芯国际",
+            exchange="SSE",
+            asset_class="stock",
+            list_date=date(2020, 7, 16),
+            is_active=True,
+        ),
+    }
+    control = MagicMock()
+    control.get_instrument.side_effect = instruments.get
+
+    market_ws = MagicMock()
+    market_ws.list_watchlist_items.return_value = (
+        SimpleNamespace(
+            instrument_id=603501,
+            ts_code="603501.SH",
+            name="韦尔股份",
+            planned_entry=112.5,
+        ),
+        SimpleNamespace(
+            instrument_id=688981,
+            ts_code="688981.SH",
+            name="中芯国际",
+            planned_entry=None,
+        ),
+    )
+    plan_reader = MagicMock()
+    plan_reader.list_recent.return_value = (
+        SimpleNamespace(
+            planned_entry=99.0,
+            candidate_notes=(
+                SimpleNamespace(instrument_id=603501),
+                SimpleNamespace(instrument_id=688981),
+            ),
+        ),
+    )
+
+    targets = _load_watchlist_targets(
+        plan_reader,
+        control,
+        market_workspace=market_ws,
+    )
+    by_id = {t.instrument_id: t for t in targets}
+    assert set(by_id) == {603501, 688981}
+    # SQLite watchlist_items planned_entry=112.5 wins over plan fallback=99.0!
+    assert by_id[603501].entry_price == pytest.approx(112.5)
+    # Fallback NextDayPlan supplies target for 688981 whose watchlist entry was None.
+    assert by_id[688981].entry_price == pytest.approx(99.0)

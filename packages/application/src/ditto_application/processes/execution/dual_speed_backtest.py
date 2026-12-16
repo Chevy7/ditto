@@ -521,8 +521,37 @@ def _extract_signal_matrix(
 def _slice_panel(
     panel: VectorizedMarketPanel,
     indices: Sequence[int],
+    *,
+    defensive_asset_instrument_id: int | None = None,
 ) -> VectorizedMarketPanel:
     idx = np.asarray(indices, dtype=np.int64)
+    first_i = int(idx[0]) if idx.size > 0 else 0
+    pre_parts: list[npt.NDArray[np.float64]] = []
+    if (
+        panel.pre_window_index_close is not None
+        and panel.pre_window_index_close.size > 0
+    ):
+        pre_parts.append(panel.pre_window_index_close.astype(np.float64, copy=False))
+    if first_i > 0:
+        pre_close = panel.close[:first_i]
+        finite = np.isfinite(pre_close) & (pre_close > 0.0)
+        if (
+            defensive_asset_instrument_id is not None
+            and defensive_asset_instrument_id in panel.instrument_ids
+        ):
+            def_col = panel.instrument_ids.index(defensive_asset_instrument_id)
+            finite = finite.copy()
+            finite[:, def_col] = False
+        cnt = np.sum(finite, axis=1)
+        in_panel_prefix = np.where(
+            cnt > 0,
+            np.sum(np.where(finite, pre_close, 0.0), axis=1) / np.maximum(cnt, 1),
+            np.nan,
+        )
+        pre_parts.append(in_panel_prefix)
+    sliced_pre_idx = (
+        np.ascontiguousarray(np.concatenate(pre_parts)) if pre_parts else None
+    )
     return VectorizedMarketPanel(
         dates=tuple(panel.dates[int(i)] for i in idx),
         instrument_ids=panel.instrument_ids,
@@ -540,6 +569,7 @@ def _slice_panel(
             if panel.breadth_pct is not None
             else None
         ),
+        pre_window_index_close=sliced_pre_idx,
         high=(
             np.ascontiguousarray(panel.high[idx]) if panel.high is not None else None
         ),
@@ -550,6 +580,11 @@ def _slice_panel(
             else None
         ),
         industries=panel.industries,
+        industries_by_date=(
+            tuple(panel.industries_by_date[int(i)] for i in idx)
+            if panel.industries_by_date is not None
+            else None
+        ),
         is_etf_mask=panel.is_etf_mask,
     )
 
@@ -756,6 +791,11 @@ def _append_defensive_etf_column(
         if vec_panel.industries is not None
         else None
     )
+    new_ind_by_date = (
+        tuple((*row, "DefensiveETF") for row in vec_panel.industries_by_date)
+        if vec_panel.industries_by_date is not None
+        else None
+    )
     return VectorizedMarketPanel(
         dates=vec_panel.dates,
         instrument_ids=(*vec_panel.instrument_ids, defensive_id),
@@ -782,6 +822,7 @@ def _append_defensive_etf_column(
         low=np.ascontiguousarray(new_low) if new_low is not None else None,
         atr_20=np.ascontiguousarray(new_atr) if new_atr is not None else None,
         industries=new_ind,
+        industries_by_date=new_ind_by_date,
         is_etf_mask=new_etf_mask,
     )
 
@@ -1526,8 +1567,17 @@ class DualSpeedBacktestService:
         stitched_oos_by_date: dict[str, float] = {}
         is_trial_sharpes: list[float] = []
         for split in splits:
-            train_panel = _slice_panel(vec_panel, split.train_indices)
-            test_panel = _slice_panel(vec_panel, split.test_indices)
+            def_id = request.base_config.defensive_asset_instrument_id
+            train_panel = _slice_panel(
+                vec_panel,
+                split.train_indices,
+                defensive_asset_instrument_id=def_id,
+            )
+            test_panel = _slice_panel(
+                vec_panel,
+                split.test_indices,
+                defensive_asset_instrument_id=def_id,
+            )
             train_idx = np.asarray(split.train_indices, dtype=np.int64)
             test_idx = np.asarray(split.test_indices, dtype=np.int64)
 

@@ -65,6 +65,7 @@ class VectorizedMarketPanel:
     low: FloatArray2D | None = None
     atr_20: FloatArray2D | None = None
     industries: tuple[str, ...] | None = None
+    industries_by_date: tuple[tuple[str, ...], ...] | None = None
     is_etf_mask: BoolArray1D | None = None
 
     def __post_init__(self) -> None:
@@ -104,18 +105,36 @@ class VectorizedMarketPanel:
                 f"does not match expected {(t_len,)}"
             )
             raise ValueError(msg)
-        if self.industries is not None and len(self.industries) != n_len:
-            msg = (
-                f"VectorizedMarketPanel.industries length {len(self.industries)} "
-                f"does not match expected {n_len}"
-            )
-            raise ValueError(msg)
+        self._validate_industries(t_len=t_len, n_len=n_len)
         if self.is_etf_mask is not None and self.is_etf_mask.shape != (n_len,):
             msg = (
                 f"VectorizedMarketPanel.is_etf_mask shape {self.is_etf_mask.shape} "
                 f"does not match expected {(n_len,)}"
             )
             raise ValueError(msg)
+
+    def _validate_industries(self, *, t_len: int, n_len: int) -> None:
+        if self.industries is not None and len(self.industries) != n_len:
+            msg = (
+                f"VectorizedMarketPanel.industries length {len(self.industries)} "
+                f"does not match expected {n_len}"
+            )
+            raise ValueError(msg)
+        if self.industries_by_date is None:
+            return
+        if len(self.industries_by_date) != t_len:
+            msg = (
+                "VectorizedMarketPanel.industries_by_date length "
+                f"{len(self.industries_by_date)} does not match expected {t_len}"
+            )
+            raise ValueError(msg)
+        for row_inds in self.industries_by_date:
+            if len(row_inds) != n_len:
+                msg = (
+                    "VectorizedMarketPanel.industries_by_date row length "
+                    f"{len(row_inds)} does not match expected {n_len}"
+                )
+                raise ValueError(msg)
 
 
 @dataclass(frozen=True, slots=True)

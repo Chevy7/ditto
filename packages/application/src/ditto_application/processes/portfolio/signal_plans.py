@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -19,8 +20,12 @@ from ditto_execution.contracts import (
     SignalExecutionPlanStorePort,
     SignalPlanFillLegRecord,
 )
+from ditto_execution.errors import SignalPlanConflictError
 from ditto_portfolio.account_ledger import AccountEventJournalPort
-from ditto_portfolio.account_projection import AccountLedgerRebuilder
+from ditto_portfolio.account_projection import (
+    AccountLedgerRebuilder,
+    is_consolidated_manual_account_id,
+)
 from ditto_portfolio.signal_execution_plan import (
     ConfirmedPendingLeg,
     CreateSignalPlanSpec,
@@ -375,6 +380,17 @@ def _raise_plan_error(exc: SignalExecutionPlanError) -> None:
     raise AppCommandError(str(exc), code=code) from exc
 
 
+def _reject_consolidated_account(account_id: str) -> None:
+    if is_consolidated_manual_account_id(account_id):
+        raise AppCommandError(
+            "ALL_MANUAL is a virtual consolidated read-only view and cannot be mutated",
+            details={
+                "code": "CONSOLIDATED_ACCOUNT_READ_ONLY",
+                "account_id": account_id,
+            },
+        )
+
+
 class SignalExecutionPlanService:
     """Application orchestrator for multi-fill execution plans & draft batches."""
 
@@ -398,8 +414,30 @@ class SignalExecutionPlanService:
             )
         return _record_to_domain(rec)
 
-    def _save_and_view(self, plan: SignalExecutionPlan) -> SignalPlanView:
-        self._store.save_plan(_domain_to_record(plan))
+    def _atomic_tx(self) -> AbstractContextManager[None]:
+        atomic_fn = getattr(self._store, "atomic", None)
+        if callable(atomic_fn):
+            ctx = atomic_fn()
+            if isinstance(ctx, AbstractContextManager):
+                return ctx
+        return nullcontext()
+
+    def _save_and_view(
+        self,
+        plan: SignalExecutionPlan,
+        *,
+        expected_version: int,
+    ) -> SignalPlanView:
+        try:
+            self._store.save_plan(
+                _domain_to_record(plan),
+                expected_version=expected_version,
+            )
+        except SignalPlanConflictError as exc:
+            raise AppConflictError(
+                str(exc),
+                code="SIGNAL_PLAN_VERSION_CONFLICT",
+            ) from exc
         return SignalPlanView(plan=plan, progress=compute_plan_progress(plan))
 
     def get_plan(self, plan_id: str) -> SignalPlanView:
@@ -432,6 +470,7 @@ class SignalExecutionPlanService:
 
     def upsert_plan(self, command: UpsertSignalPlanCommand) -> SignalPlanView:
         """Create a new plan or resize an unconfirmed existing plan."""
+        _reject_consolidated_account(command.account_id)
         now = self._clock()
         resolved_id = (
             command.plan_id.strip()
@@ -459,9 +498,10 @@ class SignalExecutionPlanService:
                     ),
                     now=now,
                 )
-                return self._save_and_view(plan)
+                return self._save_and_view(plan, expected_version=0)
 
             existing = _record_to_domain(existing_rec)
+            _reject_consolidated_account(existing.account_id)
             if (
                 existing.account_id != command.account_id
                 or existing.instrument_id != command.instrument_id
@@ -483,7 +523,7 @@ class SignalExecutionPlanService:
                 ),
                 updated_at=now,
             )
-            return self._save_and_view(updated)
+            return self._save_and_view(updated, expected_version=existing.plan_version)
         except SignalExecutionPlanError as exc:
             _raise_plan_error(exc)
             raise  # unreachable
@@ -491,6 +531,7 @@ class SignalExecutionPlanService:
     def confirm_leg(self, command: ConfirmLegCommand) -> SignalPlanView:
         """Confirm one leg into ``confirmed_pending`` without ledger writes."""
         plan = self._load_plan(command.plan_id)
+        _reject_consolidated_account(plan.account_id)
         try:
             updated = confirm_pending_leg(
                 plan,
@@ -502,11 +543,12 @@ class SignalExecutionPlanService:
         except SignalExecutionPlanError as exc:
             _raise_plan_error(exc)
             raise
-        return self._save_and_view(updated)
+        return self._save_and_view(updated, expected_version=plan.plan_version)
 
     def withdraw_confirmation(self, plan_id: str) -> WithdrawConfirmationResult:
         """Clear ``confirmed_pending`` ONLY; zero Manual ledger mutations."""
         plan = self._load_plan(plan_id)
+        _reject_consolidated_account(plan.account_id)
         try:
             updated, cleared = withdraw_pending_confirmation(
                 plan,
@@ -515,7 +557,7 @@ class SignalExecutionPlanService:
         except SignalExecutionPlanError as exc:
             _raise_plan_error(exc)
             raise
-        view = self._save_and_view(updated)
+        view = self._save_and_view(updated, expected_version=plan.plan_version)
         return WithdrawConfirmationResult(
             plan=view.plan,
             progress=view.progress,
@@ -529,6 +571,7 @@ class SignalExecutionPlanService:
     ) -> BookConfirmedLegResult:
         """Book ``confirmed_pending`` to Manual ledger and append an active leg."""
         plan = self._load_plan(command.plan_id)
+        _reject_consolidated_account(plan.account_id)
         if plan.confirmed_pending is None:
             raise AppConflictError(
                 "no confirmed_pending leg exists to book",
@@ -545,42 +588,43 @@ class SignalExecutionPlanService:
         trade_day = command.trade_date or plan.earliest_executable_date
         settle_day = command.settlement_date or trade_day
 
-        receipt = self._manual_ledger.book_trade(
-            ManualBookTradeRequest(
-                account_id=plan.account_id,
-                side=plan.side,
-                instrument_id=plan.instrument_id,
-                shares=pending.shares,
-                price=pending.price,
-                executed_at=pending.executed_at,
-                trade_date=trade_day,
-                settlement_date=settle_day,
-                idempotency_key=idem_key,
-                actor=command.actor,
-                fees=command.fees,
-                tax=command.tax,
-                note=command.note,
-                planned_entry=plan.plan_price,
-                planned_stop=plan.stop_price,
-                planned_target=plan.target_price,
-                risk_1r=plan.risk_1r,
-                tags=command.tags,
-                signal_id=command.signal_id or plan.plan_id,
+        with self._atomic_tx():
+            receipt = self._manual_ledger.book_trade(
+                ManualBookTradeRequest(
+                    account_id=plan.account_id,
+                    side=plan.side,
+                    instrument_id=plan.instrument_id,
+                    shares=pending.shares,
+                    price=pending.price,
+                    executed_at=pending.executed_at,
+                    trade_date=trade_day,
+                    settlement_date=settle_day,
+                    idempotency_key=idem_key,
+                    actor=command.actor,
+                    fees=command.fees,
+                    tax=command.tax,
+                    note=command.note,
+                    planned_entry=plan.plan_price,
+                    planned_stop=plan.stop_price,
+                    planned_target=plan.target_price,
+                    risk_1r=plan.risk_1r,
+                    tags=command.tags,
+                    signal_id=command.signal_id or plan.plan_id,
+                )
             )
-        )
 
-        try:
-            updated, booked_leg = book_confirmed_pending_leg(
-                plan,
-                leg_id=leg_id,
-                manual_entry_id=receipt.event_id,
-                booked_at=self._clock(),
-            )
-        except SignalExecutionPlanError as exc:
-            _raise_plan_error(exc)
-            raise
+            try:
+                updated, booked_leg = book_confirmed_pending_leg(
+                    plan,
+                    leg_id=leg_id,
+                    manual_entry_id=receipt.event_id,
+                    booked_at=self._clock(),
+                )
+            except SignalExecutionPlanError as exc:
+                _raise_plan_error(exc)
+                raise
 
-        view = self._save_and_view(updated)
+            view = self._save_and_view(updated, expected_version=plan.plan_version)
         return BookConfirmedLegResult(
             plan=view.plan,
             progress=view.progress,
@@ -596,6 +640,7 @@ class SignalExecutionPlanService:
         Refused when ``confirmed_pending`` is non-None (confirmation isolation).
         """
         plan = self._load_plan(command.plan_id)
+        _reject_consolidated_account(plan.account_id)
         if plan.confirmed_pending is not None:
             raise AppConflictError(
                 "cannot undo last booked leg while confirmed_pending awaits booking",
@@ -613,28 +658,29 @@ class SignalExecutionPlanService:
             if command.idempotency_key is not None and command.idempotency_key.strip()
             else f"signal-plan:{plan.plan_id}:leg:{target_leg.leg_seq}:reverse"
         )
-        rev_receipt = self._manual_ledger.reverse_trade(
-            ManualReverseTradeRequest(
-                account_id=plan.account_id,
-                reverses_event_id=target_leg.manual_entry_id,
-                trade_date=command.trade_date,
-                settlement_date=command.settlement_date,
-                idempotency_key=idem_key,
-                actor=command.actor,
-                note=command.note or f"undo signal plan leg {target_leg.leg_seq}",
+        with self._atomic_tx():
+            rev_receipt = self._manual_ledger.reverse_trade(
+                ManualReverseTradeRequest(
+                    account_id=plan.account_id,
+                    reverses_event_id=target_leg.manual_entry_id,
+                    trade_date=command.trade_date,
+                    settlement_date=command.settlement_date,
+                    idempotency_key=idem_key,
+                    actor=command.actor,
+                    note=command.note or f"undo signal plan leg {target_leg.leg_seq}",
+                )
             )
-        )
-        try:
-            updated, reversed_leg, restored = undo_last_active_leg(
-                plan,
-                reversal_entry_id=rev_receipt.event_id,
-                updated_at=self._clock(),
-            )
-        except SignalExecutionPlanError as exc:
-            _raise_plan_error(exc)
-            raise
+            try:
+                updated, reversed_leg, restored = undo_last_active_leg(
+                    plan,
+                    reversal_entry_id=rev_receipt.event_id,
+                    updated_at=self._clock(),
+                )
+            except SignalExecutionPlanError as exc:
+                _raise_plan_error(exc)
+                raise
 
-        view = self._save_and_view(updated)
+            view = self._save_and_view(updated, expected_version=plan.plan_version)
         return UndoLastBookedLegResult(
             plan=view.plan,
             progress=view.progress,
@@ -645,22 +691,24 @@ class SignalExecutionPlanService:
     def veto_plan(self, plan_id: str) -> SignalPlanView:
         """Whole-plan veto (blocked if confirmed_pending or booked legs exist)."""
         plan = self._load_plan(plan_id)
+        _reject_consolidated_account(plan.account_id)
         try:
             updated = veto_signal_execution_plan(plan, updated_at=self._clock())
         except SignalExecutionPlanError as exc:
             _raise_plan_error(exc)
             raise
-        return self._save_and_view(updated)
+        return self._save_and_view(updated, expected_version=plan.plan_version)
 
     def unveto_plan(self, plan_id: str) -> SignalPlanView:
         """Restore a vetoed plan back to ``pending``."""
         plan = self._load_plan(plan_id)
+        _reject_consolidated_account(plan.account_id)
         try:
             updated = unveto_signal_execution_plan(plan, updated_at=self._clock())
         except SignalExecutionPlanError as exc:
             _raise_plan_error(exc)
             raise
-        return self._save_and_view(updated)
+        return self._save_and_view(updated, expected_version=plan.plan_version)
 
     def list_draft_batches(
         self,
@@ -680,6 +728,7 @@ class SignalExecutionPlanService:
         self, command: SaveOrderDraftBatchCommand
     ) -> OrderDraftBatchRecord:
         """Persist a non-ledger order draft batch snapshot."""
+        _reject_consolidated_account(command.account_id)
         now = self._clock()
         account_id = command.account_id.strip()
         if not account_id:
