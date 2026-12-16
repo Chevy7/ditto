@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import type { LiveQuoteItemResponse } from "@/api/intraday";
+import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/api/signal-plans";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { ContributionBar } from "@/components/data/contribution-bar";
 import { pctDirectionClass } from "@/lib/format-market";
@@ -30,6 +31,7 @@ export interface TodayAccountSectionProps {
 	readonly liveQuotes?: ReadonlyMap<number, LiveQuoteItemResponse> | undefined;
 	readonly liveQuotesActive?: boolean | undefined;
 	readonly liveQuotesFetching?: boolean | undefined;
+	readonly planByInstrumentId?: ReadonlyMap<number, SignalPlanDetailResponse> | undefined;
 }
 
 function directionArrow(value: number): string {
@@ -49,6 +51,7 @@ export function TodayAccountSection({
 	liveQuotes,
 	liveQuotesActive = false,
 	liveQuotesFetching = false,
+	planByInstrumentId,
 }: TodayAccountSectionProps) {
 	const [reconcileOpen, setReconcileOpen] = useState(false);
 
@@ -196,33 +199,44 @@ export function TodayAccountSection({
 									sticky: true,
 									alwaysVisible: true,
 									sortKey: "name",
-									render: (item) => (
-										<div className="flex items-baseline gap-2">
-											<Link
-												to="/instruments/$id"
-												params={{ id: String(item.instrumentId) }}
-												search={{
-													tab: "chart",
-													...(vm.asOf ? { observeDate: vm.asOf } : {}),
-												}}
-												className="font-medium text-(--color-foreground) hover:text-(--text-link)"
-											>
-												{item.name}
-											</Link>
-											<span className="font-data text-(--color-foreground-tertiary)">{item.tsCode}</span>
-											{liveQuotesActive && liveQuotes?.get(item.instrumentId) && (
-												<span
-													data-testid={`today-live-price-${item.instrumentId}`}
-													className="rounded-(--radius-2) bg-(--surface-canvas) px-1.5 py-0.5 font-data text-xs tabular-nums text-(--text-secondary)"
+									render: (item) => {
+										const syncedPlan = planByInstrumentId?.get(item.instrumentId);
+										return (
+											<div className="flex flex-wrap items-baseline gap-2">
+												<Link
+													to="/instruments/$id"
+													params={{ id: String(item.instrumentId) }}
+													search={{
+														tab: "chart",
+														...(vm.asOf ? { observeDate: vm.asOf } : {}),
+													}}
+													className="font-medium text-(--color-foreground) hover:text-(--text-link)"
 												>
-													现 {liveQuotes.get(item.instrumentId)!.last_price.toFixed(2)}
-													{liveQuotes.get(item.instrumentId)!.change_pct != null
-														? ` (${liveQuotes.get(item.instrumentId)!.change_pct! > 0 ? "+" : liveQuotes.get(item.instrumentId)!.change_pct! < 0 ? "−" : ""}${Math.abs(liveQuotes.get(item.instrumentId)!.change_pct!).toFixed(2)}%)`
-														: ""}
-												</span>
-											)}
-										</div>
-									),
+													{item.name}
+												</Link>
+												<span className="font-data text-(--color-foreground-tertiary)">{item.tsCode}</span>
+												{syncedPlan && (
+													<span
+														data-testid={`today-holding-plan-progress-${item.instrumentId}`}
+														className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs text-(--brand-accent-stamp-fg)"
+													>
+														{formatPlanProgressShort(syncedPlan.progress)}
+													</span>
+												)}
+												{liveQuotesActive && liveQuotes?.get(item.instrumentId) && (
+													<span
+														data-testid={`today-live-price-${item.instrumentId}`}
+														className="rounded-(--radius-2) bg-(--surface-canvas) px-1.5 py-0.5 font-data text-xs tabular-nums text-(--text-secondary)"
+													>
+														现 {liveQuotes.get(item.instrumentId)!.last_price.toFixed(2)}
+														{liveQuotes.get(item.instrumentId)!.change_pct != null
+															? ` (${liveQuotes.get(item.instrumentId)!.change_pct! > 0 ? "+" : liveQuotes.get(item.instrumentId)!.change_pct! < 0 ? "−" : ""}${Math.abs(liveQuotes.get(item.instrumentId)!.change_pct!).toFixed(2)}%)`
+															: ""}
+													</span>
+												)}
+											</div>
+										);
+									},
 								},
 								{
 									id: "contributionBar",

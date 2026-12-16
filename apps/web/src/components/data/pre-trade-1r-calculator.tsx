@@ -283,10 +283,14 @@ export function PreTrade1RCalculator({
 	const local = useMemo(() => computeLocalPreTrade1R(parsedInput), [parsedInput]);
 	const displayedShares = activeServerResult?.suggestedShares ?? local.suggestedShares;
 	const displayedRisk1r = activeServerResult?.risk1r ?? local.risk1r;
+	const displayedActualRiskPct = activeServerResult?.actualRiskPct ?? local.actualRiskPct;
 	const displayedNotional = activeServerResult?.notionalAmount ?? local.notionalAmount;
 	const displayedWeightPct = activeServerResult?.positionWeightPct ?? local.positionWeightPct;
 	const displayedRr = activeServerResult?.rewardRiskRatio ?? local.rewardRiskRatio;
 	const displayedLotStep = activeServerResult?.lotStep ?? local.lotStep;
+	const budgetPctThreshold = Number.isFinite(Number(riskPctStr)) && Number(riskPctStr) > 0 ? Number(riskPctStr) : 1.0;
+	const exceedsBudgetLine = local.valid && displayedActualRiskPct > budgetPctThreshold;
+	const budgetExcessCny = Math.max(0, displayedRisk1r - local.riskBudget);
 
 	return (
 		<section
@@ -401,6 +405,15 @@ export function PreTrade1RCalculator({
 							className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)"
 						>
 							¥{fmtMoney(displayedRisk1r)}
+						</div>
+						<div
+							data-testid={`${testId}-risk1r-4dp`}
+							className={`min-h-4 font-data text-xs tabular-nums ${
+								exceedsBudgetLine ? "text-(--status-danger-fg)" : "text-(--text-secondary)"
+							}`}
+						>
+							占比 {displayedActualRiskPct.toFixed(4)}%
+							{exceedsBudgetLine ? ` · 超预算 +¥${fmtMoney(budgetExcessCny)}` : ""}
 						</div>
 					</div>
 					<div>

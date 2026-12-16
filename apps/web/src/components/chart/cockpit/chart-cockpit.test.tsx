@@ -1375,4 +1375,57 @@ describe("ChartCockpit 导出", () => {
 		unmount();
 		expect(seriesDetachPrimitive).toHaveBeenCalledTimes(8);
 	});
+
+	it("updates referenceLines and priceLabels in-place without calling fitContent (preserves zoom window across dual-object switch)", () => {
+		const bars = [
+			{ time: Date.UTC(2026, 9, 14) / 1000, open: 58, high: 61, low: 57, close: 60, volume: 1000 },
+			{ time: Date.UTC(2026, 9, 15) / 1000, open: 60, high: 62, low: 59, close: 61, volume: 1200 },
+		];
+		const stableSeries: CockpitSeriesSpec[] = [{ id: "ohlc", kind: "candle", color: "var(--chart-series-up)", bars }];
+		const { rerender } = render(
+			<ChartCockpit
+				chartId="dual-switch-preserve"
+				rangeId="dual-switch-preserve"
+				ariaLabel="双对象原地切换保持视口"
+				series={stableSeries}
+				referenceLines={[
+					{ id: "cand", label: "明日候选观察价", price: 60, color: "var(--brand-accent)", lineStyle: "dashed" },
+				]}
+				priceLabels={[]}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+		const fitCountBefore = fitContent.mock.calls.length;
+		const seriesCallsBefore = seriesDataCalls.length;
+
+		// Switch from tomorrow_candidate -> today_plan (updates referenceLines + priceLabels ONLY)
+		rerender(
+			<ChartCockpit
+				chartId="dual-switch-preserve"
+				rangeId="dual-switch-preserve"
+				ariaLabel="双对象原地切换保持视口"
+				series={stableSeries}
+				referenceLines={[
+					{ id: "entry", label: "计划入场", price: 60, color: "var(--brand-accent)", lineStyle: "solid" },
+					{ id: "stop", label: "结构止损", price: 55, color: "var(--market-down-fg)", lineStyle: "dashed" },
+				]}
+				priceLabels={[
+					{
+						id: "lbl-entry",
+						label: "计划入场",
+						price: 60,
+						valueText: "60.00",
+						color: "var(--brand-accent)",
+						priority: 1,
+						solid: true,
+					},
+				]}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+
+		// ZERO extra fitContent calls and ZERO series rebuilds!
+		expect(fitContent).toHaveBeenCalledTimes(fitCountBefore);
+		expect(seriesDataCalls.length).toBe(seriesCallsBefore);
+	});
 });

@@ -1,4 +1,5 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
+import { n3abInstrumentsHandlers } from "./n3ab";
 
 const INSTRUMENTS = [
 	{
@@ -449,4 +450,5 @@ export const instrumentsHandlers: RequestHandler[] = [
 			},
 		}),
 	),
+	...n3abInstrumentsHandlers,
 ];

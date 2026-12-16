@@ -1,12 +1,14 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatPlanProgressShort } from "@/api/signal-plans";
 import { DittoTable, type DittoTableColumn, LiveMarketPulseBar } from "@/components/data";
 import { FlowBar } from "@/components/data/flow-bar";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { useLiveQuotes, useTodayLivePulse } from "@/hooks/use-live-quotes";
+import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
@@ -100,6 +102,7 @@ export function HomePage({
 		clockMode,
 		asOfDate: clockAsOfDate,
 	});
+	const signalPlansProgress = useSignalPlansProgress();
 
 	const navigableTargets = useMemo<readonly TodayQuickChartTarget[]>(() => {
 		if (!summary) return [];
@@ -350,6 +353,7 @@ export function HomePage({
 								liveQuotes={liveQuotes.quoteByInstrumentId}
 								liveQuotesActive={liveQuotes.isActive}
 								liveQuotesFetching={liveQuotes.isLiveFetching}
+								planByInstrumentId={signalPlansProgress.byInstrumentId}
 							/>
 
 							{/* Section 3: Watchlist Alerts & Active Strategy New Signals */}
@@ -511,6 +515,32 @@ export function HomePage({
 											/>
 										)}
 									</div>
+
+									{/* Synced Multi-Fill Execution Plan Progress (View 1 of 7-View Sync) */}
+									{signalPlansProgress.plans.length > 0 && (
+										<div
+											data-testid="today-execution-plans-strip"
+											className="border-t border-(--color-border-subtle) pt-3"
+										>
+											<h3 className="mb-1.5 text-xs font-medium text-(--color-foreground-secondary)">
+												今日分批执行进度同步（{signalPlansProgress.plans.length}）
+											</h3>
+											<ul className="flex flex-wrap gap-2">
+												{signalPlansProgress.plans.map((plan) => (
+													<li key={plan.plan_id}>
+														<Link
+															to="/portfolio/signals"
+															data-testid={`today-plan-progress-${plan.plan_id}`}
+															className="inline-flex items-center gap-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-1 font-data text-xs text-(--text-primary) hover:border-(--brand-accent)"
+														>
+															<span>#{plan.instrument_id}</span>
+															<span className="text-(--brand-accent)">{formatPlanProgressShort(plan.progress)}</span>
+														</Link>
+													</li>
+												))}
+											</ul>
+										</div>
+									)}
 
 									{/* Active strategy signals */}
 									<div className="border-t border-(--color-border-subtle) pt-3">

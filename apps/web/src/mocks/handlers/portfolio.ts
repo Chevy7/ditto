@@ -1,6 +1,7 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
 import type { components } from "@/api/generated/schema";
 import type { ManualAccountLedger } from "@/features/portfolio/api/manual-accounts";
+import { n3abPortfolioHandlers } from "./n3ab";
 
 type PaperAutoFollowResponse = components["schemas"]["PaperAutoFollowResponse"];
 type PaperAutoFollowRunResponse = components["schemas"]["PaperAutoFollowRunResponse"];
@@ -993,4 +994,5 @@ export const portfolioHandlers: RequestHandler[] = [
 			} satisfies PreOpenCheckResponse,
 		});
 	}),
+	...n3abPortfolioHandlers,
 ];

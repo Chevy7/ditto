@@ -33,6 +33,7 @@ describe("DomainSubNav", () => {
 		render(<DomainSubNav activeDomain="markets" />);
 		expect(screen.getByRole("navigation", { name: "市场子导航" })).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "自选清单" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("link", { name: "事件日历" })).toHaveAttribute("href", "/markets/calendar");
 		expect(screen.getByRole("link", { name: "市场总览" })).not.toHaveAttribute("aria-current");
 	});
 

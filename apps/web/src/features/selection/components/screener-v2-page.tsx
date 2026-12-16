@@ -1,11 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useRouter } from "@tanstack/react-router";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DittoTable, type DittoTableColumn } from "@/components/data";
+import { formatPlanProgressShort } from "@/api/signal-plans";
+import { DittoTable, type DittoTableColumn, RankCrossingLegend, RankCrossingPlot } from "@/components/data";
 import { MiniSparkline } from "@/components/data-viz";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
+import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { shortIdentity } from "@/lib/short-identity";
 import {
@@ -133,6 +136,8 @@ export function ScreenerV2Page({
 	renderQuickChartSplit,
 }: ScreenerV2PageProps) {
 	const queryClient = useQueryClient();
+	const router = useRouter({ warn: false });
+	const signalPlans = useSignalPlansProgress();
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockPhase = useQueryClockStore((s) => s.phase);
@@ -145,6 +150,7 @@ export function ScreenerV2Page({
 		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso());
 	const [observationDate, setObservationDate] = useState(initialObsDate);
 	const [activeTab, setActiveTab] = useState<"changes" | "run">("changes");
+	const [changeFilter, setChangeFilter] = useState<"all" | "added" | "exited">("all");
 
 	// Block 1 (Universe & Mask) + Block 2 (Alpha / Ranking) state — identical to StrategySpecV3 Block 1+2.
 	const [screenerId, setScreenerId] = useState("screener-momentum-clean");
@@ -411,7 +417,40 @@ export function ScreenerV2Page({
 		}
 		return raw;
 	}, [changesQuery.data?.items, clockAsOfDate, isHistoricalReadOnly]);
+	const filteredChangeItems = useMemo(() => {
+		if (changeFilter === "all") return changeItems;
+		return changeItems.filter((item) => item.sources.some((src) => src.change_kind === changeFilter));
+	}, [changeFilter, changeItems]);
 	const runCandidates = latestRun?.candidates ?? [];
+
+	// Fixed K1 / K2 rank thresholds across ALL filter states (PF-4 coordinate stability)
+	const fixedCrossingThresholds = useMemo(() => {
+		let k1 = 10;
+		let k2 = 30;
+		for (const item of changeItems) {
+			for (const src of item.sources) {
+				if (typeof src.entry_rank_threshold === "number" && src.entry_rank_threshold > 0) {
+					k1 = src.entry_rank_threshold;
+				}
+				if (typeof src.exit_rank_threshold === "number" && src.exit_rank_threshold > 0) {
+					k2 = src.exit_rank_threshold;
+				}
+			}
+		}
+		if (typeof latestRun?.entry_rank_threshold === "number" && latestRun.entry_rank_threshold > 0) {
+			k1 = latestRun.entry_rank_threshold;
+		}
+		if (typeof latestRun?.exit_rank_threshold === "number" && latestRun.exit_rank_threshold > 0) {
+			k2 = latestRun.exit_rank_threshold;
+		}
+		return { k1, k2, maxRank: Math.max(50, k2 + 15) };
+	}, [changeItems, latestRun?.entry_rank_threshold, latestRun?.exit_rank_threshold]);
+
+	const temporalContext = activeTab === "run" ? latestRun?.temporal_context : changesQuery.data?.temporal_context;
+	const activeTodayPlansCount = useMemo(
+		() => signalPlans.plans.filter((p) => p.status !== "vetoed").length,
+		[signalPlans.plans],
+	);
 
 	const quickChartTarget = useMemo(() => {
 		if (selectedInstrumentId === null) return null;
@@ -445,12 +484,41 @@ export function ScreenerV2Page({
 				alwaysVisible: true,
 				sortable: true,
 				accessor: (row) => row.ts_code,
-				render: (row) => (
-					<div className="flex flex-col">
-						<span className="font-data font-medium text-(--color-foreground)">{row.ts_code}</span>
-						<span className="text-xs text-(--color-foreground-secondary)">{row.name}</span>
-					</div>
-				),
+				render: (row) => {
+					const syncedPlan = signalPlans.byInstrumentId.get(row.instrument_id);
+					return (
+						<div className="flex flex-col gap-0.5">
+							<span className="font-data font-medium text-(--color-foreground)">{row.ts_code}</span>
+							<span className="text-xs text-(--color-foreground-secondary)">{row.name}</span>
+							{syncedPlan && (
+								<span
+									data-testid={`screener-today-plan-progress-${row.instrument_id}`}
+									className="w-fit rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs text-(--brand-accent-stamp-fg)"
+								>
+									今日计划 · {formatPlanProgressShort(syncedPlan.progress)}
+								</span>
+							)}
+						</div>
+					);
+				},
+			},
+			{
+				id: "rank_crossing",
+				header: "排名穿越 (K₁ / K₂)",
+				alwaysVisible: true,
+				render: (row) => {
+					const src = row.sources.find((s) => s.prev_rank != null || s.rank != null) ?? row.sources[0];
+					return (
+						<RankCrossingPlot
+							prevRank={src?.prev_rank ?? null}
+							rank={src?.rank ?? null}
+							k1={fixedCrossingThresholds.k1}
+							k2={fixedCrossingThresholds.k2}
+							maxRank={fixedCrossingThresholds.maxRank}
+							instrumentName={`${row.ts_code} ${row.name}`}
+						/>
+					);
+				},
 			},
 			{
 				id: "sources",
@@ -513,15 +581,46 @@ export function ScreenerV2Page({
 			},
 			{
 				id: "comparison",
-				header: "比较基准日",
+				header: "比较基准日 / 看图",
 				alwaysVisible: true,
 				render: (row) => {
 					const dates = [...new Set(row.sources.map((s) => s.comparison_date))];
-					return <span className="font-data text-xs text-(--color-foreground-secondary)">较 {dates.join(" / ")}</span>;
+					const chartHref = `/instruments/${row.instrument_id}?tab=chart&source=screener&observeDate=${encodeURIComponent(observationDate)}`;
+					return (
+						<div className="flex flex-col items-start gap-1">
+							<span className="font-data text-xs text-(--color-foreground-secondary)">较 {dates.join(" / ")}</span>
+							{router ? (
+								<Link
+									to="/instruments/$id"
+									params={{ id: String(row.instrument_id) }}
+									search={{ tab: "chart", source: "screener", observeDate: observationDate }}
+									data-testid={`screener-open-chart-${row.instrument_id}`}
+									className="text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+								>
+									看图（明日候选）→
+								</Link>
+							) : (
+								<a
+									href={chartHref}
+									data-testid={`screener-open-chart-${row.instrument_id}`}
+									className="text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+								>
+									看图（明日候选）→
+								</a>
+							)}
+						</div>
+					);
 				},
 			},
 		],
-		[],
+		[
+			fixedCrossingThresholds.k1,
+			fixedCrossingThresholds.k2,
+			fixedCrossingThresholds.maxRank,
+			observationDate,
+			router,
+			signalPlans.byInstrumentId,
+		],
 	);
 
 	const runColumns = useMemo<readonly DittoTableColumn<ScreenerCandidateResponse>[]>(
@@ -542,11 +641,38 @@ export function ScreenerV2Page({
 				alwaysVisible: true,
 				sortable: true,
 				accessor: (row) => row.ts_code,
+				render: (row) => {
+					const syncedPlan = signalPlans.byInstrumentId.get(row.instrument_id);
+					return (
+						<div className="flex flex-col gap-0.5">
+							<span className="font-data font-medium text-(--color-foreground)">{row.ts_code}</span>
+							<span className="text-xs text-(--color-foreground-secondary)">{row.name}</span>
+							{syncedPlan && (
+								<span
+									data-testid={`screener-run-plan-progress-${row.instrument_id}`}
+									className="w-fit rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs text-(--brand-accent-stamp-fg)"
+								>
+									今日计划 · {formatPlanProgressShort(syncedPlan.progress)}
+								</span>
+							)}
+						</div>
+					);
+				},
+			},
+			{
+				id: "rank_crossing",
+				header: "排名穿越 (K₁ / K₂)",
+				alwaysVisible: true,
 				render: (row) => (
-					<div className="flex flex-col">
-						<span className="font-data font-medium text-(--color-foreground)">{row.ts_code}</span>
-						<span className="text-xs text-(--color-foreground-secondary)">{row.name}</span>
-					</div>
+					<RankCrossingPlot
+						prevRank={row.prev_rank ?? null}
+						rank={row.rank}
+						k1={fixedCrossingThresholds.k1}
+						k2={fixedCrossingThresholds.k2}
+						maxRank={fixedCrossingThresholds.maxRank}
+						instrumentName={`${row.ts_code} ${row.name}`}
+						stayDays={row.stay_days}
+					/>
 				),
 			},
 			{
@@ -592,7 +718,12 @@ export function ScreenerV2Page({
 					`${row.hit_value !== null ? row.hit_value.toFixed(3) : row.score.toFixed(3)}${row.threshold !== null ? ` / ${row.threshold.toFixed(2)}` : ""}`,
 			},
 		],
-		[],
+		[
+			fixedCrossingThresholds.k1,
+			fixedCrossingThresholds.k2,
+			fixedCrossingThresholds.maxRank,
+			signalPlans.byInstrumentId,
+		],
 	);
 
 	const statusInfo = changesQuery.data ? CHANGE_STATUS_COPY[changesQuery.data.status] : null;
@@ -877,6 +1008,33 @@ export function ScreenerV2Page({
 				</div>
 			</section>
 
+			{/* Explicit Dual-Temporal Separation Banner (US 11–12): Tomorrow Candidates vs Today Plans */}
+			<section
+				aria-label="双时态语义隔离"
+				data-testid="screener-dual-temporal-banner"
+				className="grid gap-2 rounded-(--radius-md) border border-(--border-subtle) bg-(--surface-strip) p-2.5 text-xs md:grid-cols-2"
+			>
+				<div className="flex flex-wrap items-center gap-2">
+					<span className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-2 py-0.5 font-medium text-(--brand-accent-stamp-fg)">
+						观察中 · 待今日收盘确认 · 最早明日开盘
+					</span>
+					<span className="font-data text-(--text-secondary)">
+						观察日 {temporalContext?.observation_date ?? observationDate}
+						{temporalContext?.earliest_executable_date
+							? ` · 最早可执行 ${temporalContext.earliest_executable_date}`
+							: ""}
+					</span>
+				</div>
+				<div className="flex flex-wrap items-center justify-between gap-2 md:justify-end">
+					<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-0.5 font-medium text-(--text-primary)">
+						今日计划 · 依据昨日收盘
+					</span>
+					<span className="font-data text-(--text-secondary)">
+						活跃计划 {activeTodayPlansCount} 笔（不与明日候选混淆）
+					</span>
+				</div>
+			</section>
+
 			{/* Tabs: Daily Added/Exited Change List vs Live Run Result */}
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="inline-flex overflow-hidden rounded-(--radius-sm) border border-(--color-border-subtle)">
@@ -918,6 +1076,43 @@ export function ScreenerV2Page({
 
 			{activeTab === "changes" ? (
 				<section aria-label="每日新增退出变化清单" className="space-y-2">
+					<div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-3 py-1.5 text-xs">
+						<fieldset
+							aria-label="穿越方向筛选"
+							data-testid="screener-change-filter-group"
+							className="m-0 inline-flex overflow-hidden rounded-(--radius-2) border border-(--border-subtle) p-0"
+						>
+							{(
+								[
+									{ id: "all", label: `全部 (${changeItems.length})` },
+									{
+										id: "added",
+										label: `新增进入 (${changeItems.filter((i) => i.sources.some((s) => s.change_kind === "added")).length})`,
+									},
+									{
+										id: "exited",
+										label: `退出跌出 (${changeItems.filter((i) => i.sources.some((s) => s.change_kind === "exited")).length})`,
+									},
+								] as const
+							).map((opt) => (
+								<button
+									key={opt.id}
+									type="button"
+									aria-pressed={changeFilter === opt.id}
+									data-testid={`screener-filter-${opt.id}`}
+									onClick={() => setChangeFilter(opt.id)}
+									className={`px-2 py-1 font-data text-xs transition-colors ${
+										changeFilter === opt.id
+											? "bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
+											: "bg-(--surface-panel-base) text-(--text-secondary) hover:bg-(--surface-hover)"
+									}`}
+								>
+									{opt.label}
+								</button>
+							))}
+						</fieldset>
+						<RankCrossingLegend k1={fixedCrossingThresholds.k1} k2={fixedCrossingThresholds.k2} />
+					</div>
 					{changesQuery.isLoading ? (
 						<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-6 text-center text-xs text-(--color-foreground-secondary)">
 							正在比对每日固定筛选变化…
@@ -934,7 +1129,7 @@ export function ScreenerV2Page({
 							tableId="screener-v2-changes"
 							caption="选股器每日新增与退出变化清单"
 							tableAriaLabel="选股器每日新增与退出变化清单"
-							rows={changeItems}
+							rows={filteredChangeItems}
 							columns={changeColumns}
 							getRowKey={(row) => String(row.instrument_id)}
 							showPresetBar

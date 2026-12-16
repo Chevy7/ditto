@@ -3,6 +3,19 @@ import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchLiveMicrostructure, type LiveMicrostructureItemResponse } from "@/api/intraday";
 import {
+	type BatchSignalItemBody,
+	type BatchSimulateResponse,
+	batchSimulateSignals,
+	formatPlanProgressShort,
+	previewSignalVeto,
+	type SignalPlanDetailResponse,
+	signalPlanKeys,
+	unvetoSignalPlan,
+	type VetoPreviewModeLiteral,
+	type VetoPreviewResponse,
+	vetoSignalPlan,
+} from "@/api/signal-plans";
+import {
 	AuctionPrecheckBadge,
 	computeLocalPreTrade1R,
 	DittoTable,
@@ -12,10 +25,12 @@ import {
 	type PreTrade1RCalcInput,
 	PreTrade1RCalculator,
 	type PreTrade1RServerResult,
+	TriStateDecisionGlyph,
 } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
 import { useLiveMicrostructure, useLiveQuotes } from "@/hooks/use-live-quotes";
+import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { fetchManualAccountLedger, fetchManualAccounts, recordManualAccountEvent } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";
@@ -31,6 +46,20 @@ import {
 	sizePreTrade1R,
 	type TodaySignalRowResponse,
 } from "../api/signals-v2";
+import { SignalBatchSimulationPanel } from "./signal-batch-simulation-panel";
+import { SignalPlanExecutionPanel } from "./signal-plan-execution-panel";
+
+type SignalsLayoutPreset = "62/38" | "48/52" | "59/41";
+
+const LAYOUT_PRESETS: readonly {
+	readonly id: SignalsLayoutPreset;
+	readonly label: string;
+	readonly gridClass: string;
+}[] = [
+	{ id: "62/38", label: "62/38 队列优先", gridClass: "xl:grid-cols-[62fr_38fr]" },
+	{ id: "48/52", label: "48/52 试算展开", gridClass: "xl:grid-cols-[48fr_52fr]" },
+	{ id: "59/41", label: "59/41 均衡审阅", gridClass: "xl:grid-cols-[59fr_41fr]" },
+];
 
 export interface SignalsQuickChartSlotProps {
 	readonly children: ReactNode;
@@ -170,6 +199,16 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	const [standaloneCalcOpen, setStandaloneCalcOpen] = useState(false);
 	const [preOpenResult, setPreOpenResult] = useState<PreOpenCheckResponse | null>(null);
 	const [checkedMicrostructure, setCheckedMicrostructure] = useState<LiveMicrostructureItemResponse | null>(null);
+	const [layoutPreset, setLayoutPreset] = useState<SignalsLayoutPreset>("62/38");
+	const [batchSelectedIds, setBatchSelectedIds] = useState<readonly string[]>([]);
+	const [batchRevision, setBatchRevision] = useState(0);
+	const [batchSimResult, setBatchSimResult] = useState<BatchSimulateResponse | null>(null);
+	const [vetoPreviewResult, setVetoPreviewResult] = useState<VetoPreviewResponse | null>(null);
+	const [vetoRestoreMap, setVetoRestoreMap] = useState<
+		Readonly<Record<string, { readonly wasInBatch: boolean; readonly revision: number }>>
+	>({});
+	const [locallyVetoedSignalIds, setLocallyVetoedSignalIds] = useState<readonly string[]>([]);
+	const calcSectionRef = useRef<HTMLDivElement | null>(null);
 
 	// React immediately to global QueryClock mode/date changes: clamp date & drop out-of-range drafts/selections
 	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
@@ -301,11 +340,28 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 		return raw;
 	}, [clockAsOfDate, clockMode, signalsQuery.data?.signals]);
 
+	const plansProgress = useSignalPlansProgress({
+		accountId: effectiveManualId || undefined,
+		enabled: Boolean(signalDate),
+	});
+
+	const getPlanForSignal = useCallback(
+		(row: TodaySignalRowResponse): SignalPlanDetailResponse | null => {
+			const exact = plansProgress.plans.find(
+				(p) => p.instrument_id === row.instrument_id && p.signal_date === row.signal_date,
+			);
+			return exact ?? plansProgress.byInstrumentId.get(row.instrument_id) ?? null;
+		},
+		[plansProgress.byInstrumentId, plansProgress.plans],
+	);
+
 	const selectedSignal = useMemo(
 		() => signals.find((s) => s.signal_id === selectedSignalId) ?? signals[0] ?? null,
 		[selectedSignalId, signals],
 	);
 	selectedSignalIdRef.current = selectedSignal?.signal_id ?? null;
+	const selectedPlan = selectedSignal ? getPlanForSignal(selectedSignal) : null;
+	const selectedHasConfirmedPending = Boolean(selectedPlan?.confirmed_pending);
 
 	const signalInstrumentIds = useMemo(() => signals.map((s) => s.instrument_id), [signals]);
 	const liveQuotes = useLiveQuotes({
@@ -597,6 +653,149 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 		},
 	});
 
+	const effectiveCapitalNum = useMemo(() => {
+		const parsed = Number(effectiveCapitalStr);
+		return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_1R_CAPITAL;
+	}, [effectiveCapitalStr]);
+
+	const effectiveStartingCash = useMemo(() => {
+		const avail = Number(manualLedgerQuery.data?.snapshot.cash.available ?? 0);
+		return Number.isFinite(avail) && avail > 0 ? avail : effectiveCapitalNum;
+	}, [effectiveCapitalNum, manualLedgerQuery.data?.snapshot.cash.available]);
+
+	const buildBatchItemForRow = useCallback(
+		(row: TodaySignalRowResponse): BatchSignalItemBody => {
+			const plan = getPlanForSignal(row);
+			const localParams = getPlanForRow(row);
+			const entryNum = Number(localParams.entry) || row.reference_price || 10;
+			const stopNum = Number(localParams.stop) || Number((entryNum * DEFAULT_1R_STOP_RATIO).toFixed(2));
+			const side: "buy" | "sell" =
+				plan?.side ??
+				(row.direction === "sell"
+					? "sell"
+					: row.direction === "buy"
+						? "buy"
+						: row.weight_delta_vs_manual < 0
+							? "sell"
+							: "buy");
+			if (plan) {
+				return {
+					plan_id: plan.plan_id,
+					instrument_id: row.instrument_id,
+					ts_code: row.ts_code,
+					name: row.name,
+					industry: row.industry || "未分类",
+					side,
+					planned_shares: plan.progress.planned_shares,
+					booked_shares: plan.progress.booked_shares,
+					confirmed_pending_shares: plan.progress.confirmed_pending_shares,
+					confirmed_pending_price: plan.confirmed_pending ? Number(plan.confirmed_pending.price) : null,
+					remaining_unconfirmed_shares: plan.progress.remaining_shares,
+					plan_price: Number(plan.plan_price),
+					stop_price: plan.stop_price != null ? Number(plan.stop_price) : stopNum,
+				};
+			}
+			const local1r = computeLocalPreTrade1R({
+				totalCapital: effectiveCapitalNum,
+				riskPct: (Number(riskPctStr) || DEFAULT_1R_RISK_PCT) / 100,
+				entryPrice: entryNum,
+				stopPrice: stopNum,
+				instrumentCode: row.ts_code,
+			});
+			const plannedShares = local1r.valid && local1r.suggestedShares > 0 ? local1r.suggestedShares : local1r.lotStep;
+			return {
+				instrument_id: row.instrument_id,
+				ts_code: row.ts_code,
+				name: row.name,
+				industry: row.industry || "未分类",
+				side,
+				planned_shares: plannedShares,
+				booked_shares: 0,
+				confirmed_pending_shares: 0,
+				remaining_unconfirmed_shares: plannedShares,
+				plan_price: entryNum,
+				stop_price: stopNum,
+			};
+		},
+		[effectiveCapitalNum, getPlanForRow, getPlanForSignal, riskPctStr],
+	);
+
+	const selectedBatchItems = useMemo(
+		() => signals.filter((row) => batchSelectedIds.includes(row.signal_id)).map(buildBatchItemForRow),
+		[batchSelectedIds, buildBatchItemForRow, signals],
+	);
+
+	const toggleBatchSelection = useCallback((signalId: string) => {
+		setBatchRevision((rev) => rev + 1);
+		setBatchSelectedIds((prev) =>
+			prev.includes(signalId) ? prev.filter((id) => id !== signalId) : [...prev, signalId],
+		);
+	}, []);
+
+	const batchSimulateMutation = useMutation({
+		mutationFn: async (items: readonly BatchSignalItemBody[]) =>
+			batchSimulateSignals({
+				account_id: effectiveManualId || null,
+				as_of_date: signalDate,
+				starting_cash: effectiveStartingCash,
+				total_equity: effectiveCapitalNum,
+				items: [...items],
+				focus_plan_id: selectedPlan?.plan_id ?? null,
+				focus_instrument_id: selectedSignal?.instrument_id ?? null,
+			}),
+		onSuccess: (res) => {
+			setBatchSimResult(res);
+		},
+		onError: (err) => {
+			setFeedback({ kind: "error", text: `批量试算失败：${err instanceof Error ? err.message : String(err)}` });
+		},
+	});
+
+	const vetoPreviewMutation = useMutation({
+		mutationFn: async ({
+			row,
+			mode,
+		}: {
+			readonly row: TodaySignalRowResponse;
+			readonly mode: VetoPreviewModeLiteral;
+		}) =>
+			previewSignalVeto({
+				mode,
+				account_id: effectiveManualId || null,
+				as_of_date: signalDate,
+				starting_cash: effectiveStartingCash,
+				total_equity: effectiveCapitalNum,
+				target: buildBatchItemForRow(row),
+				batch_items: selectedBatchItems.map((it) => ({ ...it })),
+			}),
+		onSuccess: (res) => setVetoPreviewResult(res),
+		onError: () => setVetoPreviewResult(null),
+	});
+
+	const openVetoForRow = useCallback(
+		(row: TodaySignalRowResponse) => {
+			if (isHistoricalReadOnly) return;
+			setFillDraft(null);
+			setVetoPreviewResult(null);
+			const mode: VetoPreviewModeLiteral =
+				batchSelectedIds.length === 0
+					? "single_view"
+					: batchSelectedIds.includes(row.signal_id)
+						? "in_batch"
+						: "not_in_batch";
+			setVetoDraft({
+				accountId: effectiveManualId,
+				signalDate,
+				row,
+				reasonCode: VETO_REASONS[0]!.code,
+				tags: ["ICT_LiquiditySweep"],
+				note: "",
+			});
+			vetoPreviewMutation.mutate({ row, mode });
+		},
+		[batchSelectedIds, effectiveManualId, isHistoricalReadOnly, signalDate, vetoPreviewMutation],
+	);
+
 	const vetoMutation = useMutation({
 		mutationFn: async (draft: VetoDraft) => {
 			if (isHistoricalReadOnly) {
@@ -605,7 +804,14 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			if (draft.row.direction === "hold") {
 				throw new Error("持有信号（hold）无须否决，仅买入/卖出调仓信号可记录 Veto");
 			}
-			return recordSignalVeto({
+			const plan = getPlanForSignal(draft.row);
+			if (plan?.confirmed_pending) {
+				throw new Error("已有待登记成交腿，禁止整笔否决");
+			}
+			if (plan) {
+				await vetoSignalPlan(plan.plan_id);
+			}
+			const saved = await recordSignalVeto({
 				signal_id: draft.row.signal_id,
 				strategy_id: draft.row.strategy_id,
 				signal_date: draft.row.signal_date,
@@ -619,17 +825,59 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				note: draft.note.trim(),
 				...(draft.accountId ? { account_id: draft.accountId } : {}),
 			});
+			return { saved, signalId: draft.row.signal_id };
 		},
-		onSuccess: (saved) => {
+		onSuccess: ({ saved, signalId }) => {
+			const wasInBatch = batchSelectedIds.includes(signalId);
+			setVetoRestoreMap((prev) => ({
+				...prev,
+				[signalId]: { wasInBatch, revision: batchRevision },
+			}));
+			if (wasInBatch) {
+				setBatchSelectedIds((prev) => prev.filter((id) => id !== signalId));
+			}
+			setLocallyVetoedSignalIds((prev) => (prev.includes(signalId) ? prev : [...prev, signalId]));
 			setVetoDraft(null);
+			setVetoPreviewResult(null);
 			setFeedback({
 				kind: "ok",
 				text: `已记录信号否决 ${saved.ts_code || saved.instrument_id}（${saved.veto_reason_code}），将自动计入复盘驾驶舱 Veto Alpha 腿。`,
 			});
 			void queryClient.invalidateQueries({ queryKey: signalsV2Keys.all });
+			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
 		},
 		onError: (err) => {
 			setFeedback({ kind: "error", text: `记录否决失败：${err instanceof Error ? err.message : String(err)}` });
+		},
+	});
+
+	const unvetoMutation = useMutation({
+		mutationFn: async (row: TodaySignalRowResponse) => {
+			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可撤销否决");
+			const plan = getPlanForSignal(row);
+			if (plan) {
+				await unvetoSignalPlan(plan.plan_id);
+			}
+			return row;
+		},
+		onSuccess: (row) => {
+			const restoreInfo = vetoRestoreMap[row.signal_id];
+			if (restoreInfo?.wasInBatch && restoreInfo.revision === batchRevision) {
+				setBatchSelectedIds((prev) => (prev.includes(row.signal_id) ? prev : [...prev, row.signal_id]));
+			}
+			setLocallyVetoedSignalIds((prev) => prev.filter((id) => id !== row.signal_id));
+			setFeedback({
+				kind: "ok",
+				text:
+					restoreInfo?.wasInBatch && restoreInfo.revision === batchRevision
+						? `已撤销 ${row.ts_code} 否决并自动恢复原批量勾选。`
+						: `已撤销 ${row.ts_code} 否决。`,
+			});
+			void queryClient.invalidateQueries({ queryKey: signalsV2Keys.all });
+			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
+		},
+		onError: (err) => {
+			setFeedback({ kind: "error", text: `撤销否决失败：${err instanceof Error ? err.message : String(err)}` });
 		},
 	});
 
@@ -729,22 +977,64 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	const columns = useMemo<readonly DittoTableColumn<TodaySignalRowResponse>[]>(
 		() => [
 			{
+				id: "batch",
+				header: "批量",
+				alwaysVisible: true,
+				render: (row) => {
+					const plan = getPlanForSignal(row);
+					const isRowVetoed =
+						row.is_vetoed || plan?.status === "vetoed" || locallyVetoedSignalIds.includes(row.signal_id);
+					return (
+						<input
+							type="checkbox"
+							aria-label={`加入批量试算 ${row.ts_code}`}
+							data-testid={`signal-batch-check-${row.signal_id}`}
+							checked={batchSelectedIds.includes(row.signal_id)}
+							disabled={isRowVetoed}
+							onClick={(e) => e.stopPropagation()}
+							onChange={() => toggleBatchSelection(row.signal_id)}
+						/>
+					);
+				},
+			},
+			{
 				id: "instrument",
 				header: "标的 / 策略",
 				sticky: true,
 				alwaysVisible: true,
 				sortable: true,
 				accessor: (row) => row.ts_code,
-				render: (row) => (
-					<div className="flex flex-col">
-						<span className="font-data font-medium text-(--color-foreground)">
-							{row.ts_code} {row.name}
-						</span>
-						<span className="text-xs text-(--color-foreground-secondary)">
-							{row.strategy_name} · #{row.rank} · {row.industry || "未分类"}
-						</span>
-					</div>
-				),
+				render: (row) => {
+					const plan = getPlanForSignal(row);
+					const progressLabel = plan ? formatPlanProgressShort(plan.progress) : null;
+					const glyphState =
+						plan?.progress.booked_shares && plan.progress.booked_shares > 0
+							? "booked"
+							: plan?.confirmed_pending
+								? "simulated"
+								: "planned";
+					return (
+						<div className="flex flex-col gap-0.5">
+							<div className="flex items-center gap-1.5">
+								<TriStateDecisionGlyph state={glyphState} />
+								<span className="font-data font-medium text-(--color-foreground)">
+									{row.ts_code} {row.name}
+								</span>
+							</div>
+							<span className="text-xs text-(--color-foreground-secondary)">
+								{row.strategy_name} · #{row.rank} · {row.industry || "未分类"}
+							</span>
+							{progressLabel && (
+								<span
+									data-testid={`signal-row-progress-${row.instrument_id}`}
+									className="w-fit rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs font-medium text-(--brand-accent-stamp-fg)"
+								>
+									{progressLabel}
+								</span>
+							)}
+						</div>
+					);
+				},
 			},
 			{
 				id: "direction",
@@ -869,50 +1159,62 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				id: "actions",
 				header: "执行动作",
 				alwaysVisible: true,
-				render: (row) => (
-					<div className="flex items-center gap-1.5">
-						<Button
-							size="sm"
-							variant="default"
-							disabled={isHistoricalReadOnly}
-							title={isHistoricalReadOnly ? "历史快照只读模式下不可录单" : undefined}
-							data-testid={`signal-fill-btn-${row.signal_id}`}
-							onClick={() => openFillDraftFromRow(row)}
-						>
-							记入实盘成交
-						</Button>
-						<Button
-							size="sm"
-							variant="secondary"
-							disabled={isHistoricalReadOnly || row.is_vetoed || row.direction === "hold"}
-							title={isHistoricalReadOnly ? "历史快照只读模式下不可否决" : undefined}
-							data-testid={`signal-veto-btn-${row.signal_id}`}
-							onClick={() => {
-								setFillDraft(null);
-								setVetoDraft({
-									accountId: effectiveManualId,
-									signalDate,
-									row,
-									reasonCode: VETO_REASONS[0]!.code,
-									tags: ["ICT_LiquiditySweep"],
-									note: "",
-								});
-							}}
-						>
-							{row.is_vetoed ? "已否决" : row.direction === "hold" ? "持有免否决" : "放弃并选理由"}
-						</Button>
-					</div>
-				),
+				render: (row) => {
+					const plan = getPlanForSignal(row);
+					const hasPendingConfirm = Boolean(plan?.confirmed_pending);
+					const isRowVetoed =
+						row.is_vetoed || plan?.status === "vetoed" || locallyVetoedSignalIds.includes(row.signal_id);
+					return (
+						<div className="flex items-center gap-1.5">
+							<Button
+								size="sm"
+								variant="default"
+								disabled={isHistoricalReadOnly}
+								title={isHistoricalReadOnly ? "历史快照只读模式下不可录单" : undefined}
+								data-testid={`signal-fill-btn-${row.signal_id}`}
+								onClick={() => openFillDraftFromRow(row)}
+							>
+								记入实盘成交
+							</Button>
+							{isRowVetoed ? (
+								<Button
+									size="sm"
+									variant="outline"
+									disabled={isHistoricalReadOnly || unvetoMutation.isPending}
+									data-testid={`signal-unveto-btn-${row.signal_id}`}
+									onClick={() => unvetoMutation.mutate(row)}
+								>
+									撤销否决
+								</Button>
+							) : !hasPendingConfirm ? (
+								<Button
+									size="sm"
+									variant="secondary"
+									disabled={isHistoricalReadOnly || row.direction === "hold"}
+									title={isHistoricalReadOnly ? "历史快照只读模式下不可否决" : undefined}
+									data-testid={`signal-veto-btn-${row.signal_id}`}
+									onClick={() => openVetoForRow(row)}
+								>
+									{row.direction === "hold" ? "持有免否决" : "放弃并选理由"}
+								</Button>
+							) : null}
+						</div>
+					);
+				},
 			},
 		],
 		[
-			effectiveManualId,
+			batchSelectedIds,
+			getPlanForSignal,
 			isHistoricalReadOnly,
 			liveQuotes.isActive,
 			liveQuotes.quoteByInstrumentId,
+			locallyVetoedSignalIds,
 			openFillDraftFromRow,
+			openVetoForRow,
 			preOpenByInstrumentId,
-			signalDate,
+			toggleBatchSelection,
+			unvetoMutation,
 		],
 	);
 
@@ -1028,6 +1330,27 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 							</option>
 						))}
 					</select>
+					<fieldset
+						className="m-0 inline-flex overflow-hidden rounded-(--radius-3) border border-(--border-subtle) p-0"
+						aria-label="信号页三档分屏预设"
+					>
+						{LAYOUT_PRESETS.map((preset) => (
+							<button
+								key={preset.id}
+								type="button"
+								aria-pressed={layoutPreset === preset.id}
+								data-testid={`signals-layout-preset-${preset.id}`}
+								onClick={() => setLayoutPreset(preset.id)}
+								className={`px-2 py-1 font-data text-xs transition-colors ${
+									layoutPreset === preset.id
+										? "bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
+										: "bg-(--surface-panel-base) text-(--text-secondary) hover:bg-(--surface-hover)"
+								}`}
+							>
+								{preset.id}
+							</button>
+						))}
+					</fieldset>
 					<Button
 						type="button"
 						size="sm"
@@ -1147,52 +1470,55 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				</div>
 			)}
 
-			{/* Embedded Pre-Trade 1R Calculator + linked 5-Level Order Book Depth Ladder */}
+			{/* Embedded Pre-Trade 1R Calculator + linked 5-Level Order Book Depth Ladder (hidden when active leg is confirmed_pending) */}
 			{hasSignals && selectedSignal ? (
-				<div
-					className={
-						activeMicroItem
-							? "grid gap-(--density-gutter) xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.55fr)]"
-							: undefined
-					}
-				>
-					<PreTrade1RCalculator
-						instrumentCode={selectedSignal.ts_code}
-						instrumentName={selectedSignal.name}
-						capital={effectiveCapitalStr}
-						onCapitalChange={(val) => setCapitalOverride({ accountId: effectiveManualId, value: val })}
-						riskPct={riskPctStr}
-						onRiskPctChange={setRiskPctStr}
-						entryPrice={activePlan.entry}
-						onEntryPriceChange={(val) => updateActivePlanField("entry", val)}
-						stopPrice={activePlan.stop}
-						onStopPriceChange={(val) => updateActivePlanField("stop", val)}
-						targetPrice={activePlan.target}
-						onTargetPriceChange={(val) => updateActivePlanField("target", val)}
-						disabledWrite={isHistoricalReadOnly}
-						serverResult={serverSizeResult}
-						isCalculatingServer={sizeMutation.isPending}
-						onCalculateServer={(input) => sizeMutation.mutate(input)}
-						onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
-					/>
-					{activeMicroItem && (
-						<OrderBookDepthLadder
-							buyLevels={activeMicroItem.buy_levels ?? []}
-							sellLevels={activeMicroItem.sell_levels ?? []}
-							spreadBps={activeMicroItem.spread_bps}
-							obi5={activeMicroItem.obi_5}
-							sameSideDepth5Cny={activeMicroItem.same_side_depth_5_cny}
-							plannedOrderCny={active1RNotional ?? null}
-							orderToDepthRatio={
-								active1RNotional !== null && activeMicroItem.same_side_depth_5_cny > 0
-									? active1RNotional / activeMicroItem.same_side_depth_5_cny
-									: activeMicroItem.order_to_depth_ratio
-							}
-							side={selectedSide}
-							warningReasons={activeMicroItem.warning_reasons}
+				!selectedHasConfirmedPending ? (
+					<div
+						ref={calcSectionRef}
+						className={
+							activeMicroItem
+								? "grid gap-(--density-gutter) xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.55fr)]"
+								: undefined
+						}
+					>
+						<PreTrade1RCalculator
+							instrumentCode={selectedSignal.ts_code}
+							instrumentName={selectedSignal.name}
+							capital={effectiveCapitalStr}
+							onCapitalChange={(val) => setCapitalOverride({ accountId: effectiveManualId, value: val })}
+							riskPct={riskPctStr}
+							onRiskPctChange={setRiskPctStr}
+							entryPrice={activePlan.entry}
+							onEntryPriceChange={(val) => updateActivePlanField("entry", val)}
+							stopPrice={activePlan.stop}
+							onStopPriceChange={(val) => updateActivePlanField("stop", val)}
+							targetPrice={activePlan.target}
+							onTargetPriceChange={(val) => updateActivePlanField("target", val)}
+							disabledWrite={isHistoricalReadOnly}
+							serverResult={serverSizeResult}
+							isCalculatingServer={sizeMutation.isPending}
+							onCalculateServer={(input) => sizeMutation.mutate(input)}
+							onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
 						/>
-					)}
-				</div>
+						{activeMicroItem && (
+							<OrderBookDepthLadder
+								buyLevels={activeMicroItem.buy_levels ?? []}
+								sellLevels={activeMicroItem.sell_levels ?? []}
+								spreadBps={activeMicroItem.spread_bps}
+								obi5={activeMicroItem.obi_5}
+								sameSideDepth5Cny={activeMicroItem.same_side_depth_5_cny}
+								plannedOrderCny={active1RNotional ?? null}
+								orderToDepthRatio={
+									active1RNotional !== null && activeMicroItem.same_side_depth_5_cny > 0
+										? active1RNotional / activeMicroItem.same_side_depth_5_cny
+										: activeMicroItem.order_to_depth_ratio
+								}
+								side={selectedSide}
+								warningReasons={activeMicroItem.warning_reasons}
+							/>
+						)}
+					</div>
+				) : null
 			) : !signalsQuery.isLoading && !isSignalsError ? (
 				standaloneCalcOpen ? (
 					<div className="space-y-2">
@@ -1228,46 +1554,95 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				)
 			) : null}
 
-			{/* Active signals table */}
-			<section aria-label="今日策略目标信号列表">
-				{signalsQuery.isLoading ? (
-					<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-6 text-center text-xs text-(--color-foreground-secondary)">
-						正在读取 Active 策略今日信号包…
-					</div>
-				) : isSignalsError ? (
-					<div className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4 text-xs text-(--color-foreground-secondary)">
-						信号列表暂不可用，请点击上方「重试读取信号」。
-					</div>
-				) : (
-					<DittoTable
-						tableId="portfolio-signals-v2"
-						caption="今日策略信号与持仓差异"
-						tableAriaLabel="今日策略信号与持仓差异"
-						rows={signals}
-						columns={columns}
-						getRowKey={(row) => row.signal_id}
-						showPresetBar={false}
-						enableGlobalKeys
-						activeRowKey={selectedSignal?.signal_id ?? null}
-						onActiveRowChange={(row) => {
-							setSelectedSignalId(row.signal_id);
-							setServerSizeResult(null);
-							if (fillDraft && fillDraft.row.signal_id !== row.signal_id) {
-								setFillDraft(null);
-							}
-						}}
-						onToggleQuickChart={(row, rowEl) => {
-							setReturnFocusEl(rowEl);
-							if (selectedSignalId !== row.signal_id) {
+			{/* Batch What-If & Leave-One-Out Cash Comparison Bar */}
+			{hasSignals && (
+				<SignalBatchSimulationPanel
+					accountId={effectiveManualId}
+					signalDate={signalDate}
+					selectedCount={selectedBatchItems.length}
+					simulation={batchSimResult}
+					isSimulating={batchSimulateMutation.isPending}
+					isHistoricalReadOnly={isHistoricalReadOnly}
+					batchItems={selectedBatchItems}
+					onRunCompare={() => batchSimulateMutation.mutate(selectedBatchItems)}
+					onExcludeFromBatch={(instrumentId) => {
+						const matched = signals.find((s) => s.instrument_id === instrumentId);
+						if (matched) {
+							toggleBatchSelection(matched.signal_id);
+						}
+					}}
+					onFeedback={setFeedback}
+				/>
+			)}
+
+			{/* 3-Preset Split Layout: Left Signal Queue + Right Multi-Fill Execution Plan */}
+			<div
+				data-testid="signals-layout-split"
+				data-signals-layout={layoutPreset}
+				className={`grid gap-(--density-gutter) ${
+					LAYOUT_PRESETS.find((p) => p.id === layoutPreset)?.gridClass ?? "xl:grid-cols-[62fr_38fr]"
+				}`}
+			>
+				{/* Active signals table */}
+				<section aria-label="今日策略目标信号列表" className="min-w-0">
+					{signalsQuery.isLoading ? (
+						<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-6 text-center text-xs text-(--color-foreground-secondary)">
+							正在读取 Active 策略今日信号包…
+						</div>
+					) : isSignalsError ? (
+						<div className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4 text-xs text-(--color-foreground-secondary)">
+							信号列表暂不可用，请点击上方「重试读取信号」。
+						</div>
+					) : (
+						<DittoTable
+							tableId="portfolio-signals-v2"
+							caption="今日策略信号与持仓差异"
+							tableAriaLabel="今日策略信号与持仓差异"
+							rows={signals}
+							columns={columns}
+							getRowKey={(row) => row.signal_id}
+							showPresetBar={false}
+							enableGlobalKeys
+							activeRowKey={selectedSignal?.signal_id ?? null}
+							onActiveRowChange={(row) => {
+								setSelectedSignalId(row.signal_id);
 								setServerSizeResult(null);
-							}
-							setSelectedSignalId(row.signal_id);
-							setQuickChartOpen((prev) => !prev || selectedSignalId !== row.signal_id);
-						}}
-						emptyMessage="当前信号日暂无 Active 策略目标信号；可在策略库激活策略并在 Wave 2 盘后自动产出。"
-					/>
+								if (fillDraft && fillDraft.row.signal_id !== row.signal_id) {
+									setFillDraft(null);
+								}
+							}}
+							onToggleQuickChart={(row, rowEl) => {
+								setReturnFocusEl(rowEl);
+								if (selectedSignalId !== row.signal_id) {
+									setServerSizeResult(null);
+								}
+								setSelectedSignalId(row.signal_id);
+								setQuickChartOpen((prev) => !prev || selectedSignalId !== row.signal_id);
+							}}
+							emptyMessage="当前信号日暂无 Active 策略目标信号；可在策略库激活策略并在 Wave 2 盘后自动产出。"
+						/>
+					)}
+				</section>
+
+				{/* Right pane: V15 Multi-Fill Execution Plan & Share Conservation */}
+				{hasSignals && selectedSignal && (
+					<div className="min-w-0">
+						<SignalPlanExecutionPanel
+							signal={selectedSignal}
+							plan={selectedPlan}
+							accountId={effectiveManualId}
+							totalEquity={effectiveCapitalNum}
+							defaultPlannedShares={buildBatchItemForRow(selectedSignal).planned_shares ?? 100}
+							defaultStopPrice={Number(activePlan.stop) || null}
+							defaultTargetPrice={activePlan.target.trim() ? Number(activePlan.target) : null}
+							isHistoricalReadOnly={isHistoricalReadOnly}
+							onOpenVeto={() => openVetoForRow(selectedSignal)}
+							onOpen1RResize={() => calcSectionRef.current?.scrollIntoView({ behavior: "auto", block: "nearest" })}
+							onFeedback={setFeedback}
+						/>
+					</div>
 				)}
-			</section>
+			</div>
 
 			{/* Inline Manual Fill drawer/panel carrying 1R, planned-vs-actual & account isolation */}
 			{fillDraft && (
@@ -1496,7 +1871,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				</section>
 			)}
 
-			{/* Inline PA/ICT/Wyckoff Veto Panel */}
+			{/* Inline PA/ICT/Wyckoff Veto Panel with 3-mode Veto Preview */}
 			{vetoDraft && (
 				<section
 					aria-label="放弃信号并选择否决理由"
@@ -1506,6 +1881,49 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					<h2 className="text-sm font-semibold text-(--color-foreground)">
 						放弃信号并记录否决理由 · {vetoDraft.row.ts_code} {vetoDraft.row.name}
 					</h2>
+					{vetoPreviewResult && (
+						<div
+							data-testid="signal-veto-preview-box"
+							data-veto-mode={vetoPreviewResult.mode}
+							className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5 space-y-1.5 font-data tabular-nums"
+						>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<span className="font-sans font-medium text-(--text-primary)">
+									否决影响预览 ·{" "}
+									{vetoPreviewResult.mode === "single_view"
+										? "单笔视角"
+										: vetoPreviewResult.mode === "in_batch"
+											? "已入选批量"
+											: "未入选批量（不影响当前批量现金）"}
+								</span>
+								<span className="text-(--text-tertiary)">VaR：未重算 · 压力测试：未重算</span>
+							</div>
+							<div className="grid gap-2 sm:grid-cols-3 text-(--text-secondary)">
+								<span>
+									批量现金变化 ¥
+									{new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
+										vetoPreviewResult.batch_cash_delta,
+									)}
+								</span>
+								<span>
+									独立假设现金变化 {vetoPreviewResult.standalone_cash_delta >= 0 ? "+" : "−"}¥
+									{new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
+										Math.abs(vetoPreviewResult.standalone_cash_delta),
+									)}
+								</span>
+								<span>
+									{vetoPreviewResult.industry} 占比 {(vetoPreviewResult.industry_weight_before * 100).toFixed(1)}% →{" "}
+									{(vetoPreviewResult.industry_weight_after * 100).toFixed(1)}% · 冲突变化{" "}
+									{vetoPreviewResult.conflict_count_delta}
+								</span>
+							</div>
+							{!vetoPreviewResult.can_veto && vetoPreviewResult.block_reason && (
+								<p role="alert" className="font-sans text-(--status-danger-fg)">
+									{vetoPreviewResult.block_reason}
+								</p>
+							)}
+						</div>
+					)}
 					<div className="grid gap-2 sm:grid-cols-2">
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
 							PA / ICT / 威科夫否决主理由
@@ -1540,7 +1958,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						<Button
 							size="sm"
 							variant="default"
-							disabled={vetoMutation.isPending || isHistoricalReadOnly}
+							disabled={vetoMutation.isPending || isHistoricalReadOnly || vetoPreviewResult?.can_veto === false}
 							onClick={() => vetoMutation.mutate(vetoDraft)}
 							data-testid="signal-veto-submit"
 						>

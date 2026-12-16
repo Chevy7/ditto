@@ -1,7 +1,41 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { RiskPage } from "@/features/portfolio";
 
+function parseOptionalNumber(raw: unknown): number | undefined {
+	if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+	if (typeof raw === "string" && raw.trim() !== "") {
+		const n = Number(raw);
+		if (Number.isFinite(n)) return n;
+	}
+	return undefined;
+}
+
+export interface RiskRouteSearch {
+	readonly plan_id?: string | undefined;
+	readonly account_id?: string | undefined;
+	readonly shares?: number | undefined;
+	readonly price?: number | undefined;
+}
+
 export const Route = createFileRoute("/portfolio/risk")({
-	component: RiskPage,
+	validateSearch: (search: Record<string, unknown>): RiskRouteSearch => ({
+		plan_id: typeof search["plan_id"] === "string" ? search["plan_id"] : undefined,
+		account_id: typeof search["account_id"] === "string" ? search["account_id"] : undefined,
+		shares: parseOptionalNumber(search["shares"]),
+		price: parseOptionalNumber(search["price"]),
+	}),
+	component: PortfolioRiskRoute,
 	staticData: { title: "实盘风险中心" },
 });
+
+function PortfolioRiskRoute() {
+	const search = Route.useSearch();
+	return (
+		<RiskPage
+			initialPlanId={search.plan_id}
+			initialAccountId={search.account_id}
+			initialDraftShares={search.shares}
+			initialDraftPrice={search.price}
+		/>
+	);
+}

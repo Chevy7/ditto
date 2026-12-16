@@ -1,0 +1,315 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import { confirmSignalPlanLeg, upsertSignalPlan } from "@/api/signal-plans";
+import { useQueryClockStore } from "@/features/shell";
+import { server } from "@/mocks/server";
+import { SignalsPage } from "./signals-page";
+
+function createWrapper() {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return ({ children }: { children: ReactNode }) => (
+		<QueryClientProvider client={client}>{children}</QueryClientProvider>
+	);
+}
+
+const EXIT_SIGNAL = {
+	signal_id: "sig-exit-700",
+	strategy_id: "strat-v3-1",
+	strategy_name: "核心动量 v3",
+	signal_date: "2026-10-15",
+	intended_trade_date: "2026-10-15",
+	instrument_id: 1000001,
+	ts_code: "600519.SH",
+	name: "贵州茅台",
+	industry: "食品饮料",
+	direction: "sell" as const,
+	rank: 35,
+	score: 0.21,
+	target_weight: 0,
+	paper_current_weight: 0.15,
+	manual_current_weight: 0.15,
+	weight_delta_vs_manual: -0.15,
+	reference_price: 60.0,
+	is_suspended: false,
+	is_one_word_limit: false,
+	has_recent_unlock_30d: false,
+	is_vetoed: false,
+	veto_reason_code: null,
+};
+
+const BUY_SMIC_SIGNAL = {
+	signal_id: "sig-buy-smic",
+	strategy_id: "strat-v3-1",
+	strategy_name: "核心动量 v3",
+	signal_date: "2026-10-15",
+	intended_trade_date: "2026-10-15",
+	instrument_id: 1000002,
+	ts_code: "688981.SH",
+	name: "中芯国际",
+	industry: "电子",
+	direction: "buy" as const,
+	rank: 4,
+	score: 0.94,
+	target_weight: 0.2,
+	paper_current_weight: 0,
+	manual_current_weight: 0,
+	weight_delta_vs_manual: 0.2,
+	reference_price: 95.64,
+	is_suspended: false,
+	is_one_word_limit: false,
+	has_recent_unlock_30d: false,
+	is_vetoed: false,
+	veto_reason_code: null,
+};
+
+afterEach(() => {
+	server.resetHandlers();
+	useQueryClockStore.getState().returnToLive();
+});
+
+describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview & 3 Presets", () => {
+	it("executes 700-share multi-fill conservation, hides veto/resize on confirm, preserves Tab muscle memory, distinguishes withdraw vs immutable reversal undo", async () => {
+		const user = userEvent.setup();
+		await upsertSignalPlan({
+			plan_id: "plan-exit-700",
+			account_id: "manual-a",
+			signal_date: "2026-10-15",
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: "2026-10-15",
+			instrument_id: 1000001,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60.0,
+			stop_price: 55.0,
+			target_price: 70.0,
+			risk_1r: 3500,
+		});
+
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [EXIT_SIGNAL, BUY_SMIC_SIGNAL],
+					},
+				}),
+			),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+
+		const execPanel = await screen.findByTestId("signal-plan-execution-panel");
+		expect(execPanel).toHaveTextContent("当前剩余 700 股");
+
+		// Draft 400 shares first -> helper text says "登记后还剩 300 股"
+		const sharesInput = within(execPanel).getByLabelText("本笔成交股数");
+		fireEvent.change(sharesInput, { target: { value: "400" } });
+		expect(execPanel).toHaveTextContent("登记后还剩 300 股");
+
+		// Whole-plan veto & 1R resize are visible BEFORE confirming
+		expect(within(execPanel).getByTestId("plan-whole-veto-btn")).toBeInTheDocument();
+		expect(within(execPanel).getByTestId("plan-1r-resize-btn")).toBeInTheDocument();
+
+		// Set executed_at and check "已成交" -> confirms pending leg, hides veto & 1R resize
+		const timeInput = within(execPanel).getByTestId("plan-executed-at-input");
+		fireEvent.change(timeInput, { target: { value: "10:15:00" } });
+		const confirmCheckbox = within(execPanel).getByTestId("plan-confirm-checkbox");
+		await user.click(confirmCheckbox);
+
+		await waitFor(() => {
+			expect(within(execPanel).queryByTestId("plan-whole-veto-btn")).not.toBeInTheDocument();
+			expect(within(execPanel).queryByTestId("plan-1r-resize-btn")).not.toBeInTheDocument();
+		});
+		expect(within(execPanel).getByTestId("plan-withdraw-confirm-btn")).toHaveTextContent("撤回本笔确认");
+
+		// Keyboard muscle memory: confirmed checkbox -> 1x Tab executed_at -> 1x Tab primary "登记本笔卖出 400 股"
+		confirmCheckbox.focus();
+		expect(document.activeElement).toBe(confirmCheckbox);
+		await user.tab();
+		expect(document.activeElement).toBe(within(execPanel).getByTestId("plan-executed-at-input"));
+		await user.tab();
+		const bookBtn = within(execPanel).getByTestId("plan-book-leg-btn");
+		expect(document.activeElement).toBe(bookBtn);
+		expect(bookBtn).toHaveTextContent("登记本笔卖出 400 股");
+
+		// Test "撤回本笔确认" (draft-only, zero ledger writes)
+		await user.click(within(execPanel).getByTestId("plan-withdraw-confirm-btn"));
+		await waitFor(() => expect(within(execPanel).getByTestId("plan-whole-veto-btn")).toBeInTheDocument());
+
+		// Re-confirm 400 @ 10:15:00 and BOOK leg #1
+		await user.click(within(execPanel).getByTestId("plan-confirm-checkbox"));
+		await waitFor(() => expect(within(execPanel).getByTestId("plan-book-leg-btn")).not.toBeDisabled());
+		await user.click(within(execPanel).getByTestId("plan-book-leg-btn"));
+
+		// After booking 400 of 700 -> title shows "当前剩余 300 股", progress synced
+		await waitFor(() => expect(execPanel).toHaveTextContent("当前剩余 300 股"));
+		expect(execPanel).toHaveTextContent("已登记 400 / 700 股 · 余 300 股");
+		expect(execPanel).toHaveTextContent("10:15:00");
+
+		// Draft leg #2 of 200 -> helper text shows "登记后还剩 100 股"
+		fireEvent.change(within(execPanel).getByLabelText("本笔成交股数"), { target: { value: "200" } });
+		expect(execPanel).toHaveTextContent("登记后还剩 100 股");
+		fireEvent.change(within(execPanel).getByTestId("plan-executed-at-input"), { target: { value: "10:40:00" } });
+		await user.click(within(execPanel).getByTestId("plan-confirm-checkbox"));
+
+		// While leg #2 is confirmed_pending, "撤销第 1 笔登记" MUST be locked/disabled
+		await waitFor(() => expect(within(execPanel).getByTestId("plan-undo-last-leg-btn")).toBeDisabled());
+
+		// Book leg #2 -> 600 booked, 100 remaining
+		await user.click(within(execPanel).getByTestId("plan-book-leg-btn"));
+		await waitFor(() => expect(execPanel).toHaveTextContent("当前剩余 100 股"));
+
+		// Undo leg #2 -> immutable reversal returns restored draft (200 shares @ 10:40:00), back to 400 booked & preserves leg #1 10:15:00
+		const undoBtn = within(execPanel).getByTestId("plan-undo-last-leg-btn");
+		expect(undoBtn).toHaveTextContent("撤销第 2 笔登记");
+		expect(undoBtn).not.toBeDisabled();
+		await user.click(undoBtn);
+
+		await waitFor(() => expect(execPanel).toHaveTextContent("当前剩余 300 股"));
+		expect(within(execPanel).getByLabelText("本笔成交股数")).toHaveValue(200);
+		expect(execPanel).toHaveTextContent("10:15:00");
+	});
+
+	it("runs batch what-if with fixed confirmed + remaining-only leave-one-out on SharedZeroCashAxis, 3-mode veto preview + undo restore, 4dp 1R & 3 layout presets", async () => {
+		const user = userEvent.setup();
+		await upsertSignalPlan({
+			plan_id: "plan-exit-700",
+			account_id: "manual-a",
+			signal_date: "2026-10-15",
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: "2026-10-15",
+			instrument_id: 1000001,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60.0,
+			stop_price: 55.0,
+			target_price: 70.0,
+			risk_1r: 3500,
+		});
+		await upsertSignalPlan({
+			plan_id: "plan-buy-smic",
+			account_id: "manual-a",
+			signal_date: "2026-10-15",
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: "2026-10-15",
+			instrument_id: 1000002,
+			side: "buy",
+			planned_shares: 200,
+			plan_price: 95.64,
+			stop_price: 83.125,
+			target_price: 115.0,
+			risk_1r: 2503,
+		});
+
+		// Confirm 300 of 700 shares on EXIT_SIGNAL so batch leave-one-out tests fixed confirmed (300) + remaining-only (400)
+		await confirmSignalPlanLeg("plan-exit-700", {
+			shares: 300,
+			price: 60.0,
+			executed_at: "10:10:00",
+		});
+
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [EXIT_SIGNAL, BUY_SMIC_SIGNAL],
+					},
+				}),
+			),
+			http.get("/api/v1/manual/accounts/:accountId/ledger", ({ params }) =>
+				HttpResponse.json({
+					data: {
+						snapshot: {
+							account_id: String(params["accountId"]),
+							account_type: "manual",
+							as_of_date: "2026-10-15",
+							total_value: "250000.00",
+							cash: {
+								available: "120000.00",
+								frozen: "0.00",
+								settled: "120000.00",
+								unsettled: "0.00",
+							},
+							positions: [],
+						},
+						events: [],
+					},
+				}),
+			),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+
+		expect(await screen.findByTestId("signal-plan-execution-panel")).toBeInTheDocument();
+
+		// 3 Signals layout presets (62/38, 48/52, 59/41)
+		const layoutRoot = screen.getByTestId("signals-layout-split");
+		expect(layoutRoot).toHaveAttribute("data-signals-layout", "62/38");
+		await user.click(screen.getByTestId("signals-layout-preset-48/52"));
+		expect(layoutRoot).toHaveAttribute("data-signals-layout", "48/52");
+		await user.click(screen.getByTestId("signals-layout-preset-59/41"));
+		expect(layoutRoot).toHaveAttribute("data-signals-layout", "59/41");
+
+		// Select ONLY EXIT_SIGNAL in batch (leaving BUY_SMIC_SIGNAL outside batch)
+		const exitBatchCb = screen.getByTestId("signal-batch-check-sig-exit-700");
+		await user.click(exitBatchCb);
+
+		// Run batch simulate & open "逐笔比较" -> fixed confirmed 300 shares + leave-one-out removes ONLY remaining 400 shares
+		await user.click(screen.getByTestId("signals-batch-compare-btn"));
+		const axis = await screen.findByTestId("shared-zero-cash-axis");
+		expect(axis).toBeInTheDocument();
+		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("未重算");
+		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/固定已确认|已确认 300 股/);
+		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/400 股/);
+
+		// Open Veto Preview on BUY_SMIC_SIGNAL (NOT in batch -> mode="not_in_batch", batch cash delta = ¥0.00)
+		await user.click(screen.getByTestId("signal-veto-btn-sig-buy-smic"));
+		const vetoPreview = await screen.findByTestId("signal-veto-preview-box");
+		expect(vetoPreview).toHaveAttribute("data-veto-mode", "not_in_batch");
+		expect(vetoPreview).toHaveTextContent("批量现金变化 ¥0.00");
+
+		// EXIT_SIGNAL has confirmed_pending -> whole-plan veto is hidden until withdrawn
+		expect(screen.queryByTestId("signal-veto-btn-sig-exit-700")).not.toBeInTheDocument();
+		fireEvent.click(screen.getAllByTestId("ditto-table-row")[0]!);
+		await user.click(await screen.findByTestId("plan-withdraw-confirm-btn"));
+		const exitVetoBtn = await screen.findByTestId("signal-veto-btn-sig-exit-700");
+
+		// Now switch veto preview to EXIT_SIGNAL (IN batch -> mode="in_batch")
+		await user.click(exitVetoBtn);
+		await waitFor(() =>
+			expect(screen.getByTestId("signal-veto-preview-box")).toHaveAttribute("data-veto-mode", "in_batch"),
+		);
+
+		// Confirm veto on EXIT_SIGNAL -> removes from batch; clicking "撤销否决" restores original batch checkbox!
+		await user.click(screen.getByTestId("signal-veto-submit"));
+		await waitFor(() => expect(screen.getByTestId("signal-unveto-btn-sig-exit-700")).toBeInTheDocument());
+		expect(screen.getByTestId("signal-batch-check-sig-exit-700")).not.toBeChecked();
+
+		await user.click(screen.getByTestId("signal-unveto-btn-sig-exit-700"));
+		await waitFor(() => expect(screen.getByTestId("signal-batch-check-sig-exit-700")).toBeChecked());
+
+		// 4dp 1R precision: 200 shares * (95.64 - 83.125) / 250000 = 1.0012% (> 1.00%)
+		fireEvent.click(screen.getAllByTestId("ditto-table-row")[1]!);
+		const riskReadout = await screen.findByTestId("plan-1r-ratio-4dp");
+		await waitFor(() => expect(riskReadout).toHaveTextContent("1.0012%"));
+		expect(riskReadout).toHaveTextContent("超预算");
+
+		// Crossing 1.00% line downward (95.64 -> 95.60 => 0.9980%) MUST NOT insert/remove any element before price input (0px jump)
+		const priceInput = screen.getByTestId("plan-draft-price-input");
+		const panelBefore = screen.getByTestId("signal-plan-execution-panel");
+		const nodesBeforePrice = Array.from(panelBefore.querySelectorAll("*")).indexOf(priceInput);
+		fireEvent.change(priceInput, { target: { value: "95.60" } });
+		expect(riskReadout).toHaveTextContent("0.9980%");
+		expect(riskReadout).not.toHaveTextContent("超预算");
+		expect(Array.from(panelBefore.querySelectorAll("*")).indexOf(priceInput)).toBe(nodesBeforePrice);
+	});
+});

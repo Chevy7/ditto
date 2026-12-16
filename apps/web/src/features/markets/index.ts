@@ -1,4 +1,19 @@
 export {
+	type CalendarCustomEventResponse,
+	type CalendarEventItemResponse,
+	type CalendarPlanProgressResponse,
+	type CreateCalendarCustomEventBody,
+	createCalendarCustomEvent,
+	type DeleteCalendarCustomEventResponse,
+	deleteCalendarCustomEvent,
+	type FetchMarketsCalendarParams,
+	fetchMarketsCalendar,
+	type MarketsCalendarResponse,
+	marketsCalendarKeys,
+	type UpdateCalendarCustomEventBody,
+	updateCalendarCustomEvent,
+} from "./api/calendar";
+export {
 	fetchMarketContext,
 	type MarketContext,
 	type MarketContextScope,
@@ -31,6 +46,7 @@ export type {
 	WatchlistEntryFn,
 	WatchlistSearchFn,
 } from "./components/market-view-contracts";
+export { MarketsCalendarPage, type MarketsCalendarPageProps } from "./components/markets-calendar-page";
 export { MarketsPage, type MarketsQuickChartSlotProps, type MarketsViewMode } from "./components/markets-page";
 export { NextDayPlanPanel } from "./components/next-day-plan-panel";
 export { WatchlistPage } from "./components/watchlist-page";

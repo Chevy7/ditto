@@ -1,7 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { DittoTable, type DittoTableColumn } from "@/components/data";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+	batchSimulateSignals,
+	formatPlanProgressShort,
+	type SignalPlanDetailResponse,
+	signalPlanKeys,
+} from "@/api/signal-plans";
+import { DittoTable, type DittoTableColumn, ShareConservationScale } from "@/components/data";
 import { useQueryClockStore } from "@/features/shell";
+import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { fetchManualAccounts } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
@@ -202,11 +209,28 @@ const FACTOR_HEALTH_COLUMNS: readonly DittoTableColumn<FactorHealthLightResponse
 	},
 ];
 
+export interface RiskPageProps {
+	readonly initialPlanId?: string | undefined;
+	readonly initialAccountId?: string | undefined;
+	readonly initialDraftShares?: number | undefined;
+	readonly initialDraftPrice?: number | undefined;
+}
+
+function fmtMoney(val: number): string {
+	return new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(val);
+}
+
 /**
  * Live Portfolio Risk Center v2 (/portfolio/risk):
- * Real concentration, SW L1 & market-cap exposure, tail risk, and active factor IC decay health lights.
+ * Real concentration, SW L1 & market-cap exposure, tail risk, active factor IC decay health lights,
+ * and V15 same-starting-point mutually exclusive "本笔 vs 整笔（含本笔）" execution plan comparison.
  */
-export function RiskPage() {
+export function RiskPage({
+	initialPlanId,
+	initialAccountId,
+	initialDraftShares,
+	initialDraftPrice,
+}: RiskPageProps = {}) {
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
@@ -214,7 +238,8 @@ export function RiskPage() {
 	const [asOfDate, setAsOfDate] = useState(() =>
 		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso()),
 	);
-	const [accountId, setAccountId] = useState("");
+	const [accountId, setAccountId] = useState(initialAccountId ?? "");
+	const [selectedPlanId, setSelectedPlanId] = useState<string | null>(initialPlanId ?? null);
 
 	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
 	useEffect(() => {
@@ -245,6 +270,87 @@ export function RiskPage() {
 		rawOverview && isHistoricalReadOnly && clockAsOfDate && rawOverview.as_of_date > clockAsOfDate
 			? undefined
 			: rawOverview;
+
+	const { plans } = useSignalPlansProgress({
+		accountId: effectiveAccountId,
+	});
+	const activePlans = useMemo(() => plans.filter((p) => p.status !== "vetoed"), [plans]);
+	const focusedPlan: SignalPlanDetailResponse | null = useMemo(() => {
+		if (selectedPlanId) {
+			const matched = activePlans.find((p) => p.plan_id === selectedPlanId);
+			if (matched) return matched;
+		}
+		return activePlans[0] ?? null;
+	}, [activePlans, selectedPlanId]);
+
+	const startingCashForCompare = useMemo(() => {
+		if (!overview || overview.account_state === "missing_account") return 80_885;
+		return Number(((overview.total_equity * (overview.cash_weight_pct ?? 0)) / 100).toFixed(2));
+	}, [overview]);
+
+	const totalEquityForCompare = overview && overview.total_equity > 0 ? overview.total_equity : 250_000;
+	const hasBookedLegs = (focusedPlan?.progress.booked_shares ?? 0) > 0;
+
+	const sameOriginQuery = useQuery({
+		queryKey: [
+			...signalPlanKeys.all,
+			"risk-same-origin",
+			effectiveAccountId ?? "",
+			asOfDate,
+			focusedPlan?.plan_id ?? "",
+			focusedPlan?.progress.booked_shares ?? 0,
+			focusedPlan?.progress.confirmed_pending_shares ?? 0,
+			initialDraftShares ?? 0,
+			initialDraftPrice ?? 0,
+			startingCashForCompare,
+			totalEquityForCompare,
+		] as const,
+		queryFn: () => {
+			if (!focusedPlan) return null;
+			const planPrice = Number(focusedPlan.plan_price) || 10;
+			const draftShares =
+				focusedPlan.plan_id === initialPlanId && initialDraftShares != null && initialDraftShares > 0
+					? initialDraftShares
+					: focusedPlan.progress.confirmed_pending_shares > 0
+						? focusedPlan.progress.confirmed_pending_shares
+						: Math.max(100, Math.min(focusedPlan.progress.remaining_shares, focusedPlan.progress.planned_shares));
+			const draftPrice =
+				focusedPlan.plan_id === initialPlanId && initialDraftPrice != null && initialDraftPrice > 0
+					? initialDraftPrice
+					: focusedPlan.confirmed_pending
+						? Number(focusedPlan.confirmed_pending.price)
+						: planPrice;
+			return batchSimulateSignals({
+				account_id: effectiveAccountId ?? null,
+				as_of_date: asOfDate,
+				starting_cash: startingCashForCompare,
+				total_equity: totalEquityForCompare,
+				starting_cash_includes_booked: hasBookedLegs,
+				focus_plan_id: focusedPlan.plan_id,
+				focus_instrument_id: focusedPlan.instrument_id,
+				items: [
+					{
+						plan_id: focusedPlan.plan_id,
+						instrument_id: focusedPlan.instrument_id,
+						ts_code: `#${focusedPlan.instrument_id}`,
+						name: `计划 ${focusedPlan.plan_id}`,
+						side: focusedPlan.side,
+						planned_shares: focusedPlan.progress.planned_shares,
+						booked_shares: focusedPlan.progress.booked_shares,
+						confirmed_pending_shares: focusedPlan.progress.confirmed_pending_shares,
+						confirmed_pending_price: focusedPlan.confirmed_pending ? Number(focusedPlan.confirmed_pending.price) : null,
+						remaining_unconfirmed_shares: focusedPlan.progress.remaining_shares,
+						draft_leg_shares: draftShares,
+						draft_leg_price: draftPrice,
+						plan_price: planPrice,
+						stop_price: focusedPlan.stop_price != null ? Number(focusedPlan.stop_price) : null,
+					},
+				],
+			});
+		},
+		enabled: Boolean(focusedPlan && overview),
+		retry: false,
+	});
 
 	return (
 		<div data-testid="portfolio-risk-v2-page" className="grid gap-(--density-gutter) p-(--density-panel-padding)">
@@ -423,6 +529,137 @@ export function RiskPage() {
 							</>
 						);
 					})()}
+
+					{/* V15 Same-Starting-Point Mutually Exclusive Plan Comparison (US 10 & 7-View Sync) */}
+					{focusedPlan && (
+						<section
+							aria-label="同一起点组合风险互斥对比"
+							data-testid="risk-same-origin-section"
+							className="rounded-(--radius-md) border border-(--border-default) bg-(--surface-panel-base) p-3 text-xs space-y-3"
+						>
+							<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
+								<div className="space-y-0.5">
+									<h2 className="text-sm font-semibold text-(--text-primary)">
+										同一起点执行计划对比 · 本笔 vs 整笔（含本笔）
+									</h2>
+									<p className="font-data text-xs text-(--text-secondary)">
+										同步执行进度：{formatPlanProgressShort(focusedPlan.progress)}
+									</p>
+								</div>
+								<div className="flex flex-wrap items-center gap-1.5">
+									{activePlans.map((plan) => (
+										<button
+											key={plan.plan_id}
+											type="button"
+											aria-pressed={plan.plan_id === focusedPlan.plan_id}
+											onClick={() => setSelectedPlanId(plan.plan_id)}
+											className={`rounded-(--radius-3) border px-2 py-0.5 font-data text-xs transition-colors ${
+												plan.plan_id === focusedPlan.plan_id
+													? "border-(--brand-accent) bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
+													: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary) hover:bg-(--surface-hover)"
+											}`}
+										>
+											#{plan.instrument_id} · {formatPlanProgressShort(plan.progress)}
+										</button>
+									))}
+								</div>
+							</div>
+
+							<ShareConservationScale
+								plannedShares={focusedPlan.progress.planned_shares}
+								bookedShares={focusedPlan.progress.booked_shares}
+								confirmedPendingShares={focusedPlan.progress.confirmed_pending_shares}
+							/>
+
+							{sameOriginQuery.data?.same_origin_comparison && (
+								<>
+									<div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-strip) px-2.5 py-1.5">
+										<div
+											data-testid="risk-starting-cash-basis"
+											className="font-data tabular-nums text-(--text-primary)"
+										>
+											共同现金起点：¥{fmtMoney(sameOriginQuery.data.same_origin_comparison.starting_cash)}{" "}
+											<span
+												className={`ml-1 rounded-(--radius-2) border px-1.5 py-0.5 font-sans text-xs font-medium ${
+													sameOriginQuery.data.same_origin_comparison.cash_basis === "includes_booked"
+														? "border-(--brand-accent)/50 bg-(--brand-accent-subtle) text-(--brand-accent-stamp-fg)"
+														: "border-(--border-subtle) bg-(--surface-panel-base) text-(--text-secondary)"
+												}`}
+											>
+												{sameOriginQuery.data.same_origin_comparison.cash_basis === "includes_booked"
+													? "含已登记"
+													: "登记前起点"}
+											</span>
+										</div>
+										<div data-testid="risk-uncomputed-honesty-badges" className="flex flex-wrap items-center gap-1.5">
+											<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 text-(--text-secondary)">
+												VaR：{sameOriginQuery.data.var_status === "uncomputed" ? "未重算" : "已重算"}
+											</span>
+											<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 text-(--text-secondary)">
+												压力测试：{sameOriginQuery.data.stress_status === "uncomputed" ? "未重算" : "已重算"}
+											</span>
+										</div>
+									</div>
+
+									<div data-testid="risk-mutually-exclusive-compare" className="space-y-2">
+										<p className="text-xs text-(--text-secondary)">
+											以下两情景共用同一起点，互斥不可相加（用于对比「仅做本笔」与「整笔做完」的现金及行业集中度影响）：
+										</p>
+										<div className="grid gap-2.5 sm:grid-cols-2">
+											<div
+												data-testid="risk-scenario-this-leg"
+												className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5 space-y-1 font-data tabular-nums"
+											>
+												<div className="font-sans font-semibold text-(--text-primary)">
+													{sameOriginQuery.data.same_origin_comparison.this_leg_scenario.label}
+												</div>
+												<div className="text-(--text-secondary)">
+													现金变动：
+													{sameOriginQuery.data.same_origin_comparison.this_leg_scenario.cash_delta >= 0 ? "+" : ""}¥
+													{fmtMoney(sameOriginQuery.data.same_origin_comparison.this_leg_scenario.cash_delta)}
+												</div>
+												<div className="text-(--text-primary)">
+													情景后现金：¥
+													{fmtMoney(sameOriginQuery.data.same_origin_comparison.this_leg_scenario.ending_cash)}
+												</div>
+												<div className="text-(--text-tertiary)">
+													行业拟占：
+													{(
+														sameOriginQuery.data.same_origin_comparison.this_leg_scenario.industry_weight_after * 100
+													).toFixed(1)}
+													%
+												</div>
+											</div>
+											<div
+												data-testid="risk-scenario-whole-plan"
+												className="rounded-(--radius-3) border border-(--brand-accent)/40 bg-(--surface-canvas) p-2.5 space-y-1 font-data tabular-nums"
+											>
+												<div className="font-sans font-semibold text-(--text-primary)">
+													{sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.label}
+												</div>
+												<div className="text-(--text-secondary)">
+													现金变动：
+													{sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.cash_delta >= 0 ? "+" : ""}¥
+													{fmtMoney(sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.cash_delta)}
+												</div>
+												<div className="text-(--text-primary)">
+													情景后现金：¥
+													{fmtMoney(sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.ending_cash)}
+												</div>
+												<div className="text-(--text-tertiary)">
+													行业拟占：
+													{(
+														sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.industry_weight_after * 100
+													).toFixed(1)}
+													%
+												</div>
+											</div>
+										</div>
+									</div>
+								</>
+							)}
+						</section>
+					)}
 
 					{/* SW L1 Industry & Market-Cap Exposures */}
 					<div className="grid gap-3 lg:grid-cols-2">

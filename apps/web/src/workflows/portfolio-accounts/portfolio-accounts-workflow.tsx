@@ -1,7 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { fetchInstrumentCatalog, type InstrumentCatalog } from "@/features/instruments";
-import { type ReturnToReviewContext, UnifiedAccountsPage, type UnifiedAccountTab } from "@/features/portfolio";
+import {
+	type IncomingManualPlanDraft,
+	type ReturnToReviewContext,
+	UnifiedAccountsPage,
+	type UnifiedAccountTab,
+} from "@/features/portfolio";
 import { listStrategiesV3, strategyV3Keys } from "@/features/strategy";
 import { useSystemDataHealth } from "@/features/system";
 
@@ -11,6 +16,8 @@ export interface PortfolioAccountsWorkflowProps {
 	readonly accountId?: string | undefined;
 	readonly sessionId?: string | undefined;
 	readonly returnToReview?: ReturnToReviewContext | undefined;
+	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
+	readonly onConsumeIncomingDraft?: (() => void) | undefined;
 }
 
 const PINYIN_CATALOG_PAGE_LIMIT = 100;
@@ -35,6 +42,8 @@ export function PortfolioAccountsWorkflow({
 	accountId,
 	sessionId,
 	returnToReview,
+	incomingPlanDraft,
+	onConsumeIncomingDraft,
 }: PortfolioAccountsWorkflowProps) {
 	const [searchQuery, setSearchQuery] = useState("");
 	const isAsciiPinyin = /^[a-zA-Z]{2,12}$/u.test(searchQuery.trim());
@@ -101,6 +110,8 @@ export function PortfolioAccountsWorkflow({
 			initialAccountId={accountId}
 			initialSessionId={sessionId}
 			returnToReview={returnToReview}
+			incomingPlanDraft={incomingPlanDraft}
+			onConsumeIncomingDraft={onConsumeIncomingDraft}
 			instrumentOptions={instrumentOptions}
 			isSearchingInstruments={catalogQuery.isLoading}
 			onInstrumentSearchChange={setSearchQuery}

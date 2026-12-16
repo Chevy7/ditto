@@ -13,6 +13,7 @@ import {
 } from "../api/paper-accounts";
 import type { PortfolioComparisonIdentity } from "../api/portfolio-comparison";
 import { tradingKeys } from "../api/query-keys";
+import type { IncomingManualPlanDraft } from "../lib/manual-drafts.store";
 
 const LazyHistoryComparisonPanel = lazy(() =>
 	import("./history-comparison-panel").then((module) => ({ default: module.HistoryComparisonPanel })),
@@ -50,6 +51,8 @@ export interface UnifiedAccountsPageProps {
 	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
 	readonly isSearchingInstruments?: boolean | undefined;
 	readonly onInstrumentSearchChange?: ((query: string) => void) | undefined;
+	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
+	readonly onConsumeIncomingDraft?: (() => void) | undefined;
 }
 
 const TAB_CONFIG: readonly {
@@ -308,6 +311,8 @@ export function UnifiedAccountsPage({
 	instrumentOptions = [],
 	isSearchingInstruments = false,
 	onInstrumentSearchChange,
+	incomingPlanDraft,
+	onConsumeIncomingDraft,
 }: UnifiedAccountsPageProps = {}) {
 	const [internalTab, setInternalTab] = useState<UnifiedAccountTab>(activeTab ?? "manual");
 	const [selectedManualAccountId, setSelectedManualAccountId] = useState<string | undefined>(
@@ -455,6 +460,8 @@ export function UnifiedAccountsPage({
 							isSearchingInstruments={isSearchingInstruments}
 							onInstrumentSearchChange={onInstrumentSearchChange}
 							availableDataVersionIds={availableDataVersionIds}
+							incomingPlanDraft={incomingPlanDraft}
+							onConsumeIncomingDraft={onConsumeIncomingDraft}
 						/>
 					)}
 				</Suspense>

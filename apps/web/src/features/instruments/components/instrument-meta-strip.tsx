@@ -1,8 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { formatPlanProgressShort } from "@/api/signal-plans";
 import { Metric } from "@/components/data/metric";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
+import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatCnyCompact, formatPct, formatSignedPct } from "@/lib/format-market";
 import { useInstrumentDetail, useInstrumentRiskProfile } from "../hooks";
@@ -19,6 +21,13 @@ interface InstrumentMetaStripProps {
 export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProps) {
 	const query = useInstrumentDetail(id);
 	const riskQuery = useInstrumentRiskProfile(id, 30, observeDate);
+	const numericId = Number(id);
+	const validNumericId = Number.isInteger(numericId) && numericId > 0;
+	const planProgress = useSignalPlansProgress({
+		instrumentId: validNumericId ? numericId : undefined,
+		enabled: validNumericId,
+	});
+	const syncedPlan = validNumericId ? planProgress.byInstrumentId.get(numericId) : undefined;
 	const [expandedCategory, setExpandedCategory] = useState<RiskDetailCategory>(null);
 
 	// Reset expanded risk drawer whenever route $id or observeDate changes.
@@ -79,9 +88,17 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 				</div>
 				<StatusBadge
 					variant={instrument.is_active ? "healthy" : "warning"}
-					label={instrument.is_active ? "交易中" : "非活跃"}
+					label={instrument.is_active ? "交易中" : "停牌 / 非活跃"}
 					size="sm"
 				/>
+				{syncedPlan && (
+					<span
+						data-testid="instrument-meta-plan-progress"
+						className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-2 py-0.5 font-data text-xs font-medium text-(--brand-accent-stamp-fg)"
+					>
+						今日计划 · {formatPlanProgressShort(syncedPlan.progress)}
+					</span>
+				)}
 				<div className="flex flex-1 flex-wrap gap-6">
 					<Metric variant="strip" label="资产类别" value={instrument.asset_class} />
 					<Metric variant="strip" label="交易所" value={instrument.exchange} />

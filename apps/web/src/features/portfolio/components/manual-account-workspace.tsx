@@ -2,12 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
 import type { LiveQuoteItemResponse } from "@/api/intraday";
+import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/api/signal-plans";
 import { DittoTable, type DittoTableColumn, type InstrumentAutocompleteOption } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { useQueryClockStore } from "@/features/shell";
 import { useLiveQuotes } from "@/hooks/use-live-quotes";
+import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import {
 	correctManualAccountEvent,
 	createManualAccount,
@@ -22,6 +24,7 @@ import {
 	reverseManualAccountEvent,
 } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
+import type { IncomingManualPlanDraft } from "../lib/manual-drafts.store";
 import { AccountIdentityStrip } from "./account-identity-strip";
 import { ManualAccountEventComposer } from "./manual-account-event-composer";
 import { ManualCashFlowPanel } from "./manual-cash-flow-panel";
@@ -499,11 +502,13 @@ function PositionsTable({
 	liveQuotes,
 	liveQuotesActive,
 	liveQuotesFetching,
+	planByInstrumentId,
 }: {
 	readonly snapshot: ManualAccountLedger["snapshot"];
 	readonly liveQuotes: ReadonlyMap<number, LiveQuoteItemResponse>;
 	readonly liveQuotesActive: boolean;
 	readonly liveQuotesFetching: boolean;
+	readonly planByInstrumentId: ReadonlyMap<number, SignalPlanDetailResponse>;
 }) {
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
@@ -535,7 +540,22 @@ function PositionsTable({
 							alwaysVisible: true,
 							sortable: true,
 							sortKey: "instrument_id",
-							render: (p) => <span className="font-data font-semibold">{p.instrument_id}</span>,
+							render: (p) => {
+								const plan = planByInstrumentId.get(p.instrument_id);
+								return (
+									<div className="flex flex-col gap-0.5">
+										<span className="font-data font-semibold">{p.instrument_id}</span>
+										{plan && (
+											<span
+												data-testid={`manual-position-plan-progress-${p.instrument_id}`}
+												className="font-data text-xs text-(--brand-accent)"
+											>
+												{formatPlanProgressShort(plan.progress)}
+											</span>
+										)}
+									</div>
+								);
+							},
 						},
 						{
 							id: "quantity",
@@ -845,6 +865,8 @@ export function ManualAccountWorkspace({
 	isSearchingInstruments = false,
 	onInstrumentSearchChange,
 	availableDataVersionIds = [],
+	incomingPlanDraft,
+	onConsumeIncomingDraft,
 }: {
 	readonly accountId?: string | undefined;
 	readonly asOf?: string | undefined;
@@ -855,6 +877,8 @@ export function ManualAccountWorkspace({
 	readonly isSearchingInstruments?: boolean | undefined;
 	readonly onInstrumentSearchChange?: ((query: string) => void) | undefined;
 	readonly availableDataVersionIds?: readonly string[] | undefined;
+	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
+	readonly onConsumeIncomingDraft?: (() => void) | undefined;
 }) {
 	const effectiveAsOf = asOf ?? localIsoDate();
 	const queryClient = useQueryClient();
@@ -881,6 +905,10 @@ export function ManualAccountWorkspace({
 		instrumentIds: positionInstrumentIds,
 		clockMode,
 		asOfDate: clockAsOfDate,
+		enabled: Boolean(accountId),
+	});
+	const { byInstrumentId: planByInstrumentId } = useSignalPlansProgress({
+		accountId,
 		enabled: Boolean(accountId),
 	});
 	const reversalPreviewQuery = useQuery({
@@ -1093,6 +1121,8 @@ export function ManualAccountWorkspace({
 							isSearchingInstruments={isSearchingInstruments}
 							onInstrumentSearchChange={onInstrumentSearchChange}
 							correctionTarget={activeCorrectionTarget}
+							incomingPlanDraft={incomingPlanDraft}
+							onConsumeIncomingDraft={onConsumeIncomingDraft}
 							onSubmit={submitEvent}
 							onCancelCorrection={() => setCorrectionTarget(undefined)}
 						/>
@@ -1108,6 +1138,7 @@ export function ManualAccountWorkspace({
 							liveQuotes={liveQuotes.quoteByInstrumentId}
 							liveQuotesActive={liveQuotes.isActive}
 							liveQuotesFetching={liveQuotes.isLiveFetching}
+							planByInstrumentId={planByInstrumentId}
 						/>
 					</div>
 					<LedgerPanel

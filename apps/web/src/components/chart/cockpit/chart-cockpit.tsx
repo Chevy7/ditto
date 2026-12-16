@@ -586,7 +586,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				borderColor: theme.axisLine,
 				timeVisible,
 				secondsVisible: false,
-				rightOffset: showRightEndLabels || priceLabels.length > 0 ? 18 : 4,
+				rightOffset: showRightEndLabels ? 18 : 4,
 			},
 		});
 		chartRef.current = chart;
@@ -699,8 +699,101 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		showRightEndLabels,
 		hasLeftPriceScale,
 		detachSeriesPrimitives,
-		priceLabels.length,
 	]);
+
+	const attachDecisionPrimitives = useCallback(() => {
+		const primaryForPrimitives = primarySeriesRef.current;
+		detachSeriesPrimitives();
+		const chart = chartRef.current;
+		if (chart) {
+			const timeScale = chart.timeScale() as { applyOptions?: (opts: { rightOffset: number }) => void };
+			if (typeof timeScale.applyOptions === "function") {
+				timeScale.applyOptions({ rightOffset: showRightEndLabels || priceLabels.length > 0 ? 18 : 4 });
+			}
+		}
+		if (!primaryForPrimitives || typeof primaryForPrimitives.attachPrimitive !== "function") return;
+		const nextPrimitives: ISeriesPrimitive<Time>[] = [];
+		if (referenceLines.length > 0) {
+			const refOverlay = new ReferenceLinesOverlay({
+				levels: referenceLines.map((level) => ({
+					...level,
+					color: theme.resolve(level.color),
+					...(level.bandFill ? { bandFill: theme.resolve(level.bandFill) } : {}),
+				})),
+			});
+			primaryForPrimitives.attachPrimitive(refOverlay);
+			nextPrimitives.push(refOverlay);
+		}
+		if (volumeProfile && volumeProfile.bins.length > 0) {
+			const vpOverlay = new VolumeProfileOverlay({
+				profile: volumeProfile,
+				barColor: theme.resolve("var(--chart-vpoc-bar)"),
+				vpocColor: theme.resolve("var(--chart-vpoc)"),
+				vpocLineColor: theme.resolve("var(--brand-accent)"),
+				valueAreaLineColor: theme.axisText,
+			});
+			primaryForPrimitives.attachPrimitive(vpOverlay);
+			nextPrimitives.push(vpOverlay);
+		}
+		if (priceLabels.length > 0) {
+			const labelsOverlay = new CollisionPriceLabelsOverlay({
+				labels: priceLabels.map((item) => ({
+					...item,
+					color: theme.resolve(item.color),
+				})),
+				backgroundColor: theme.background,
+				textColor: theme.resolve("var(--text-primary)"),
+				solidTextColor: theme.resolve("var(--action-primary-fg)"),
+			});
+			primaryForPrimitives.attachPrimitive(labelsOverlay);
+			nextPrimitives.push(labelsOverlay);
+		}
+		const tailBar = series[0]?.kind === "candle" ? series[0].bars.at(-1) : undefined;
+		const liveBarSpec: LiveInFlightBarSpec | null =
+			tailBar && tailBar.isComplete === false && tailBar.close !== null
+				? {
+						time: tailBar.time,
+						open: tailBar.open ?? tailBar.close,
+						high: tailBar.high ?? Math.max(tailBar.open ?? tailBar.close, tailBar.close),
+						low: tailBar.low ?? Math.min(tailBar.open ?? tailBar.close, tailBar.close),
+						close: tailBar.close,
+						isComplete: false,
+					}
+				: null;
+		if (offsetBracket || liveBarSpec) {
+			const decisionOverlay = new DecisionBracketLiveBarOverlay({
+				bracket: offsetBracket
+					? {
+							...offsetBracket,
+							color: theme.resolve(offsetBracket.color),
+							planColor: theme.resolve(offsetBracket.planColor),
+						}
+					: null,
+				liveBar: liveBarSpec,
+				backgroundColor: theme.background,
+				upColor: theme.up,
+				downColor: theme.down,
+			});
+			primaryForPrimitives.attachPrimitive(decisionOverlay);
+			nextPrimitives.push(decisionOverlay);
+		}
+		if (nextPrimitives.length > 0) {
+			attachedSeriesPrimitivesRef.current = { series: primaryForPrimitives, primitives: nextPrimitives };
+		}
+	}, [
+		detachSeriesPrimitives,
+		offsetBracket,
+		priceLabels,
+		referenceLines,
+		series,
+		showRightEndLabels,
+		theme,
+		volumeProfile,
+	]);
+
+	const attachDecisionPrimitivesRef = useRef(attachDecisionPrimitives);
+	attachDecisionPrimitivesRef.current = attachDecisionPrimitives;
+	const skipNextPrimitiveAttachRef = useRef(false);
 
 	// 内容 effect：序列/水位线/成交量随数据、新鲜度或主题更新。
 	useEffect(() => {
@@ -799,78 +892,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			}
 		}
 		primarySeriesRef.current = primary ?? primaryCandle;
-		// 绑定 4 个 LWC 5.x ISeriesPrimitive 原语至主序列（随 removeSeries 自动分离与重建，并完整进入 PNG 导出）。
-		const primaryForPrimitives = primarySeriesRef.current;
-		if (primaryForPrimitives && typeof primaryForPrimitives.attachPrimitive === "function") {
-			const nextPrimitives: ISeriesPrimitive<Time>[] = [];
-			if (referenceLines.length > 0) {
-				const refOverlay = new ReferenceLinesOverlay({
-					levels: referenceLines.map((level) => ({
-						...level,
-						color: theme.resolve(level.color),
-						...(level.bandFill ? { bandFill: theme.resolve(level.bandFill) } : {}),
-					})),
-				});
-				primaryForPrimitives.attachPrimitive(refOverlay);
-				nextPrimitives.push(refOverlay);
-			}
-			if (volumeProfile && volumeProfile.bins.length > 0) {
-				const vpOverlay = new VolumeProfileOverlay({
-					profile: volumeProfile,
-					barColor: theme.resolve("var(--chart-vpoc-bar)"),
-					vpocColor: theme.resolve("var(--chart-vpoc)"),
-					vpocLineColor: theme.resolve("var(--brand-accent)"),
-					valueAreaLineColor: theme.axisText,
-				});
-				primaryForPrimitives.attachPrimitive(vpOverlay);
-				nextPrimitives.push(vpOverlay);
-			}
-			if (priceLabels.length > 0) {
-				const labelsOverlay = new CollisionPriceLabelsOverlay({
-					labels: priceLabels.map((item) => ({
-						...item,
-						color: theme.resolve(item.color),
-					})),
-					backgroundColor: theme.background,
-					textColor: theme.resolve("var(--text-primary)"),
-					solidTextColor: theme.resolve("var(--action-primary-fg)"),
-				});
-				primaryForPrimitives.attachPrimitive(labelsOverlay);
-				nextPrimitives.push(labelsOverlay);
-			}
-			const tailBar = series[0]?.kind === "candle" ? series[0].bars.at(-1) : undefined;
-			const liveBarSpec: LiveInFlightBarSpec | null =
-				tailBar && tailBar.isComplete === false && tailBar.close !== null
-					? {
-							time: tailBar.time,
-							open: tailBar.open ?? tailBar.close,
-							high: tailBar.high ?? Math.max(tailBar.open ?? tailBar.close, tailBar.close),
-							low: tailBar.low ?? Math.min(tailBar.open ?? tailBar.close, tailBar.close),
-							close: tailBar.close,
-							isComplete: false,
-						}
-					: null;
-			if (offsetBracket || liveBarSpec) {
-				const decisionOverlay = new DecisionBracketLiveBarOverlay({
-					bracket: offsetBracket
-						? {
-								...offsetBracket,
-								color: theme.resolve(offsetBracket.color),
-								planColor: theme.resolve(offsetBracket.planColor),
-							}
-						: null,
-					liveBar: liveBarSpec,
-					backgroundColor: theme.background,
-					upColor: theme.up,
-					downColor: theme.down,
-				});
-				primaryForPrimitives.attachPrimitive(decisionOverlay);
-				nextPrimitives.push(decisionOverlay);
-			}
-			if (nextPrimitives.length > 0) {
-				attachedSeriesPrimitivesRef.current = { series: primaryForPrimitives, primitives: nextPrimitives };
-			}
-		}
+		// 绑定 4 个 LWC 5.x ISeriesPrimitive 原语至主序列（同时允许后续轻量原地刷新，不触发 fitContent 重置缩放窗口）。
+		attachDecisionPrimitivesRef.current();
+		skipNextPrimitiveAttachRef.current = true;
 		// 主 pane 比例在每次内容重填时都显式声明：重填会重建 pane，旧的
 		// stretch 随销毁丢失，不重设会回退均分（主图不再占主导）。
 		chart.panes()[0]?.setStretchFactor(PRICE_PANE_STRETCH);
@@ -1103,10 +1127,6 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		subPanes,
 		bands,
 		priceZones,
-		referenceLines,
-		volumeProfile,
-		priceLabels,
-		offsetBracket,
 		markers,
 		initialFocusTime,
 		asOf,
@@ -1118,6 +1138,15 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		publishPaneHeights,
 		detachSeriesPrimitives,
 	]);
+
+	// 轻量原地刷新参考线 / 价格标签 / 筹码分布 / 偏移框（双对象原地切换不销毁序列、不调用 fitContent，100% 保留缩放窗口与十字星）。
+	useEffect(() => {
+		if (skipNextPrimitiveAttachRef.current) {
+			skipNextPrimitiveAttachRef.current = false;
+			return;
+		}
+		attachDecisionPrimitives();
+	}, [attachDecisionPrimitives]);
 
 	// 非受控模式下：当序列已加载且不含已钉住的交易日，或 chartId 切换时清除陈旧钉住状态。
 	useEffect(() => {

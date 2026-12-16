@@ -8,13 +8,15 @@ const ROOT = resolve(import.meta.dirname, "..");
 const ROUTES_DIR = resolve(ROOT, "src/routes");
 
 /**
- * Authoritative Workstation route inventory (Phase 3 v2 IA closure — 15 core routes + /research/backtests/$id).
+ * Authoritative Workstation route inventory (V15 Stage N3B — 17 authoritative production routes,
+ * adding /markets/calendar to the core 16-route workstation topology).
  * Retired routes from Phase 1A, Phase 2B, and Phase 3B are explicitly forbidden.
  */
 const EXPECTED_PRODUCT_ROUTES = [
 	"/",
 	"/instruments/$id",
 	"/markets",
+	"/markets/calendar",
 	"/markets/screener",
 	"/markets/watchlist",
 	"/portfolio/accounts",
