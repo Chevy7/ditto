@@ -1,0 +1,491 @@
+"""ASGI HTTP integration tests for all 12 Stage N3A signal plan & simulation APIs."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from dishka import Provider, Scope, make_async_container, provide
+from dishka.integrations.fastapi import setup_dishka
+from ditto_application.commands.account_ledger import (
+    CreateAccountCommand,
+    CreateAccountHandler,
+    ManualAccountCommandHandler,
+    ManualEventInput,
+    RecordManualEventCommand,
+)
+from ditto_application.commands.signal_plans import ManualAccountCommandLedgerAdapter
+from ditto_application.processes.portfolio.signal_plans import (
+    SignalBatchSimulationService,
+    SignalExecutionPlanService,
+)
+from ditto_application.queries.account_ledger import AccountLedgerQuery
+from ditto_apps.openapi_contract import create_openapi_app, iter_api_routes
+from ditto_apps.registry.container import make_async_app_container
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.state.control_store import StateControlStore
+from ditto_execution.di.storage import initialize_execution_storage
+from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_kernel.identity import InstrumentId
+from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_portfolio.account_ledger import AccountEventType
+from fastapi.testclient import TestClient
+
+_NOW = datetime(2026, 12, 15, 7, 0, tzinfo=UTC)  # 15:00:00 CST
+
+
+class _TestSignalPlansProvider(Provider):
+    scope = Scope.APP
+
+    def __init__(
+        self,
+        *,
+        plan_service: SignalExecutionPlanService,
+        sim_service: SignalBatchSimulationService,
+        ledger_query: AccountLedgerQuery,
+    ) -> None:
+        super().__init__()
+        self._plan_service = plan_service
+        self._sim_service = sim_service
+        self._ledger_query = ledger_query
+
+    @provide
+    def plan_service(self) -> SignalExecutionPlanService:
+        return self._plan_service
+
+    @provide
+    def sim_service(self) -> SignalBatchSimulationService:
+        return self._sim_service
+
+    @provide
+    def ledger_query(self) -> AccountLedgerQuery:
+        return self._ledger_query
+
+
+def _make_client(
+    tmp_path: Path,
+) -> tuple[TestClient, SQLitePool, SqliteAccountEventJournal]:
+    pool = SQLitePool(str(tmp_path / "trading.sqlite"))
+    initialize_execution_storage(pool)
+    client = SQLiteClient(pool)
+    journal = SqliteAccountEventJournal(client, ensure_schema=False)
+    plan_store = SqliteSignalExecutionPlanStore(client, ensure_schema=False)
+
+    CreateAccountHandler(journal=journal).handle(
+        CreateAccountCommand.manual(
+            account_id="manual-1",
+            name="Primary Manual",
+            opened_at=datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
+        )
+    )
+    manual_handler = ManualAccountCommandHandler(
+        journal=journal,
+        clock=lambda: _NOW,
+    )
+    manual_handler.record(
+        RecordManualEventCommand(
+            account_id="manual-1",
+            event=ManualEventInput(
+                event_type=AccountEventType.OPENING_CASH,
+                trade_date="2026-12-10",
+                settlement_date="2026-12-10",
+                idempotency_key="open-cash",
+                actor="tester",
+                gross_amount=Decimal("323038.00"),
+            ),
+        )
+    )
+    manual_handler.record(
+        RecordManualEventCommand(
+            account_id="manual-1",
+            event=ManualEventInput(
+                event_type=AccountEventType.BUY,
+                trade_date="2026-12-11",
+                settlement_date="2026-12-11",
+                idempotency_key="seed-will",
+                actor="tester",
+                instrument_id=InstrumentId(603501),
+                quantity=Decimal("700"),
+                price=Decimal("100.00"),
+                executed_at="10:00:00",
+            ),
+        )
+    )
+
+    control_store = StateControlStore(tmp_path / "state")
+    reader = LakePartitionReader(tmp_path / "lake")
+    lake_query = LakeQueryService(
+        control_store=control_store,
+        cache=LakeHotCache(reader=reader, control_store=control_store),
+    )
+    adapter = ManualAccountCommandLedgerAdapter(manual_handler, journal=journal)
+    plan_service = SignalExecutionPlanService(
+        store=plan_store,
+        manual_ledger=adapter,
+        clock=lambda: _NOW,
+    )
+    sim_service = SignalBatchSimulationService(
+        plan_store=plan_store,
+        account_journal=journal,
+        lake_query=lake_query,
+        control_store=control_store,
+    )
+    ledger_query = AccountLedgerQuery(journal=journal)
+
+    app = create_openapi_app(include_debug=False)
+    container = make_async_container(
+        _TestSignalPlansProvider(
+            plan_service=plan_service,
+            sim_service=sim_service,
+            ledger_query=ledger_query,
+        )
+    )
+    setup_dishka(container, app)
+    return TestClient(app), pool, journal
+
+
+def _upsert_will_plan(client: TestClient) -> dict[str, object]:
+    resp = client.post(
+        "/api/v1/portfolio/signal-plans",
+        json={
+            "plan_id": "plan-will-700",
+            "account_id": "manual-1",
+            "signal_date": "2026-12-14",
+            "basis_close_date": "2026-12-14",
+            "earliest_executable_date": "2026-12-15",
+            "instrument_id": 603501,
+            "side": "sell",
+            "planned_shares": 700,
+            "plan_price": "106.90",
+            "stop_price": "98.50",
+            "target_price": "125.00",
+            "risk_1r": "5880.00",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["data"]
+
+
+@pytest.mark.integration
+def test_openapi_mounts_all_12_n3a_operation_ids() -> None:
+    """All 12 Stage N3A endpoints are mounted with exact required operation_ids."""
+    app = create_openapi_app(include_debug=False)
+    ops = {route.operation_id: path for path, route in iter_api_routes(app)}
+    base = "/api/v1/portfolio"
+    plan_base = f"{base}/signal-plans/{{plan_id}}"
+    expected = {
+        "portfolio_signals_batch_simulate": f"{base}/signals/batch-simulate",
+        "portfolio_signals_veto_preview": f"{base}/signals/veto-preview",
+        "portfolio_list_signal_plans": f"{base}/signal-plans",
+        "portfolio_upsert_signal_plan": f"{base}/signal-plans",
+        "portfolio_confirm_signal_plan_leg": f"{plan_base}/confirm",
+        "portfolio_withdraw_signal_plan_confirm": f"{plan_base}/withdraw-confirm",
+        "portfolio_book_signal_plan_leg": f"{plan_base}/book",
+        "portfolio_undo_last_signal_plan_leg": f"{plan_base}/undo-last-leg",
+        "portfolio_veto_signal_plan": f"{plan_base}/veto",
+        "portfolio_unveto_signal_plan": f"{plan_base}/unveto",
+        "portfolio_list_order_draft_batches": f"{base}/order-draft-batches",
+        "portfolio_save_order_draft_batch": f"{base}/order-draft-batches",
+    }
+    for op_id, expected_path in expected.items():
+        assert ops.get(op_id) == expected_path
+
+
+@pytest.mark.integration
+def test_signal_plan_http_confirm_isolation_withdraw_veto_and_batches(
+    tmp_path: Path,
+) -> None:
+    """HTTP test for upsert, list, confirm isolation (409), withdraw, veto, batches."""
+    client, pool, journal = _make_client(tmp_path)
+    try:
+        d_plan = _upsert_will_plan(client)
+        assert d_plan["plan_id"] == "plan-will-700"
+
+        r_list = client.get(
+            "/api/v1/portfolio/signal-plans",
+            params={"account_id": "manual-1", "signal_date": "2026-12-14"},
+        )
+        assert r_list.status_code == 200
+        assert len(r_list.json()["data"]["plans"]) == 1
+
+        # Confirm 300 -> isolation rejects veto & undo (HTTP 409)
+        r_conf = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/confirm",
+            json={"shares": 300, "price": "106.90", "executed_at": "10:15:00"},
+        )
+        assert r_conf.status_code == 200, r_conf.text
+        assert r_conf.json()["data"]["progress"]["progress_label"] == "待登记 300 股"
+
+        assert (
+            client.post("/api/v1/portfolio/signal-plans/plan-will-700/veto").status_code
+            == 409
+        )
+        assert (
+            client.post(
+                "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+                json={"actor": "trader"},
+            ).status_code
+            == 409
+        )
+
+        # Withdraw confirmation -> zero Manual ledger writes
+        events_before = len(journal.list_events("manual-1"))
+        r_wd = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/withdraw-confirm"
+        )
+        assert r_wd.status_code == 200
+        assert r_wd.json()["data"]["cleared_shares"] == 300
+        assert r_wd.json()["data"]["plan"]["confirmed_pending"] is None
+        assert len(journal.list_events("manual-1")) == events_before
+
+        # Veto & Unveto while unconfirmed and unbooked
+        r_veto = client.post("/api/v1/portfolio/signal-plans/plan-will-700/veto")
+        assert r_veto.status_code == 200
+        assert r_veto.json()["data"]["status"] == "vetoed"
+        r_unveto = client.post("/api/v1/portfolio/signal-plans/plan-will-700/unveto")
+        assert r_unveto.status_code == 200
+        assert r_unveto.json()["data"]["status"] == "pending"
+
+        # Missing plan returns 404
+        assert (
+            client.post("/api/v1/portfolio/signal-plans/missing-plan/veto").status_code
+            == 404
+        )
+
+        # Order draft batches save (201) & list (200)
+        r_save_batch = client.post(
+            "/api/v1/portfolio/order-draft-batches",
+            json={
+                "batch_id": "batch-n3a-1",
+                "account_id": "manual-1",
+                "signal_date": "2026-12-14",
+                "items": [{"plan_id": "plan-will-700", "shares": 200}],
+                "cash_summary": {
+                    "full_batch_cash": 72520.0,
+                    "var_status": "uncomputed",
+                },
+            },
+        )
+        assert r_save_batch.status_code == 201, r_save_batch.text
+        assert r_save_batch.json()["data"]["batch_id"] == "batch-n3a-1"
+
+        r_list_batch = client.get(
+            "/api/v1/portfolio/order-draft-batches",
+            params={"account_id": "manual-1", "signal_date": "2026-12-14"},
+        )
+        assert r_list_batch.status_code == 200
+        assert len(r_list_batch.json()["data"]["batches"]) == 1
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_signal_plan_http_book_two_legs_and_immutable_reversal_undo(
+    tmp_path: Path,
+) -> None:
+    """HTTP test for booking 400 + 200, undoing leg 2 via REVERSAL, checking ledger."""
+    client, pool, _journal = _make_client(tmp_path)
+    try:
+        _upsert_will_plan(client)
+
+        assert (
+            client.post(
+                "/api/v1/portfolio/signal-plans/plan-will-700/confirm",
+                json={"shares": 400, "price": "106.90", "executed_at": "10:15:00"},
+            ).status_code
+            == 200
+        )
+        r_book1 = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/book",
+            json={"actor": "trader", "trade_date": "2026-12-15"},
+        )
+        assert r_book1.status_code == 200, r_book1.text
+        assert (
+            r_book1.json()["data"]["plan"]["progress"]["progress_label"]
+            == "已登记 400 / 700 股 · 余 300 股"
+        )
+
+        assert (
+            client.post(
+                "/api/v1/portfolio/signal-plans/plan-will-700/confirm",
+                json={"shares": 200, "price": "107.20", "executed_at": "10:25:00"},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                "/api/v1/portfolio/signal-plans/plan-will-700/book",
+                json={"actor": "trader", "trade_date": "2026-12-15"},
+            ).status_code
+            == 200
+        )
+
+        r_undo = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json={"actor": "trader", "note": "undo leg 2"},
+        )
+        assert r_undo.status_code == 200, r_undo.text
+        undo_data = r_undo.json()["data"]
+        assert undo_data["reversed_leg"]["status"] == "reversed"
+        assert undo_data["reversed_leg"]["reversal_entry_id"] is not None
+        assert undo_data["restored_draft"]["shares"] == 200
+        assert undo_data["restored_draft"]["executed_at"] == "10:25:00"
+        assert (
+            undo_data["plan"]["progress"]["progress_label"]
+            == "已登记 400 / 700 股 · 余 300 股"
+        )
+
+        r_ledger = client.get(
+            "/api/v1/manual/accounts/manual-1/ledger",
+            params={"as_of": "2026-12-15"},
+        )
+        assert r_ledger.status_code == 200
+        assert r_ledger.json()["data"]["events"][-1]["event_type"] == "reversal"
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
+    """ASGI HTTP test for batch-simulate (300+400, 1.0012%, uncomputed) & veto."""
+    client, pool, _journal = _make_client(tmp_path)
+    try:
+        buys = [
+            {
+                "plan_id": "buy-smic",
+                "instrument_id": 688981,
+                "ts_code": "688981.SH",
+                "name": "中芯国际",
+                "side": "buy",
+                "planned_shares": 1000,
+                "remaining_unconfirmed_shares": 1000,
+                "plan_price": 95.64,
+                "stop_price": 85.628,
+                "industry": "电子",
+            },
+            {
+                "plan_id": "buy-other",
+                "instrument_id": 600519,
+                "ts_code": "600519.SH",
+                "name": "贵州茅台",
+                "side": "buy",
+                "planned_shares": 100,
+                "remaining_unconfirmed_shares": 100,
+                "plan_price": 1597.08,
+                "stop_price": 1550.0,
+                "industry": "食品饮料",
+            },
+        ]
+        # 95,640 + 159,708 = 255,348 exact V15 total buys
+        r_sim = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "starting_cash": 253038.0,
+                "total_equity": 1000000.0,
+                "holdings": [
+                    {
+                        "instrument_id": 603501,
+                        "market_value": 295360.0,
+                        "industry": "电子",
+                    }
+                ],
+                "items": [
+                    *buys,
+                    {
+                        "plan_id": "plan-will-700",
+                        "instrument_id": 603501,
+                        "ts_code": "603501.SH",
+                        "name": "韦尔股份",
+                        "side": "sell",
+                        "planned_shares": 700,
+                        "confirmed_pending_shares": 300,
+                        "confirmed_pending_price": 106.90,
+                        "remaining_unconfirmed_shares": 400,
+                        "plan_price": 106.90,
+                        "industry": "电子",
+                    },
+                ],
+                "focus_plan_id": "plan-will-700",
+            },
+        )
+        assert r_sim.status_code == 200, r_sim.text
+        data = r_sim.json()["data"]
+        assert data["var_status"] == "uncomputed"
+        assert data["stress_status"] == "uncomputed"
+        assert data["full_batch_cash"] == pytest.approx(72520.0, abs=0.01)
+        assert data["baseline_confirmed_cash"] == pytest.approx(285108.0, abs=0.01)
+
+        will_opt = next(
+            o
+            for o in data["leave_one_out_cash_options"]
+            if o["plan_id"] == "plan-will-700"
+        )
+        assert will_opt["removable_shares"] == 400
+        assert will_opt["cash_after_removing"] == pytest.approx(29760.0, abs=0.01)
+        assert will_opt["is_shortfall"] is False
+
+        smic_risk = next(
+            r for r in data["single_position_risks"] if r["plan_id"] == "buy-smic"
+        )
+        assert smic_risk["risk_1r_pct"] == pytest.approx(0.010012, abs=1e-7)
+        assert smic_risk["risk_1r_excess_cny"] == pytest.approx(12.0, abs=0.01)
+        assert smic_risk["exceeds_1r_budget"] is True
+
+        cmp = data["same_origin_comparison"]
+        assert cmp["mutually_exclusive"] is True
+        assert cmp["this_leg_scenario"]["ending_cash"] == pytest.approx(
+            285108.0, abs=0.01
+        )
+        assert cmp["whole_plan_scenario"]["ending_cash"] == pytest.approx(
+            327868.0, abs=0.01
+        )
+
+        # Veto preview not_in_batch -> batch_cash_delta == 0.0
+        r_vp = client.post(
+            "/api/v1/portfolio/signals/veto-preview",
+            json={
+                "mode": "not_in_batch",
+                "starting_cash": 200000.0,
+                "total_equity": 1000000.0,
+                "holdings": [],
+                "target": buys[0],
+                "batch_items": [buys[1]],
+            },
+        )
+        assert r_vp.status_code == 200, r_vp.text
+        vp = r_vp.json()["data"]
+        assert vp["mode"] == "not_in_batch"
+        assert vp["batch_cash_delta"] == 0.0
+        assert vp["standalone_cash_delta"] == pytest.approx(95640.0, abs=0.01)
+        assert vp["var_status"] == "uncomputed"
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_real_app_container_resolves_signal_plan_services(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Composition root resolves SignalExecutionPlanService & SimulationService."""
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(tmp_path / "state"))
+    monkeypatch.setenv("DITTO_CONFIG_ROOT", str(tmp_path / "config"))
+    monkeypatch.setenv("DITTO_CACHE_ROOT", str(tmp_path / "cache"))
+    monkeypatch.setenv("DITTO_ENV", "testing")
+    (tmp_path / "config").mkdir(parents=True, exist_ok=True)
+
+    container = make_async_app_container()
+    try:
+        plan_svc = await container.get(SignalExecutionPlanService)
+        sim_svc = await container.get(SignalBatchSimulationService)
+        assert isinstance(plan_svc, SignalExecutionPlanService)
+        assert isinstance(sim_svc, SignalBatchSimulationService)
+        assert plan_svc.list_plans() == ()
+    finally:
+        await container.close()

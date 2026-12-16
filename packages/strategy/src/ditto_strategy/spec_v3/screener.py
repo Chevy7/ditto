@@ -34,6 +34,7 @@ __all__ = [
     "ScreenerFilterRule",
     "ScreenerRunSnapshot",
     "ScreenerSpec",
+    "ScreenerTemporalContext",
     "apply_filter_rules",
     "apply_market_cap_bounds",
 ]
@@ -79,6 +80,15 @@ class ScreenerSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class ScreenerTemporalContext:
+    """Explicit dual-temporal triad separating observation, close basis, & execution."""
+
+    observation_date: date
+    basis_close_date: date
+    earliest_executable_date: date
+
+
+@dataclass(frozen=True, slots=True)
 class ScreenerCandidate:
     """One ranked instrument emitted by a ScreenerBlockRunner execution."""
 
@@ -93,6 +103,10 @@ class ScreenerCandidate:
     is_tradable: bool = True
     close: float | None = None
     sparkline_10d: tuple[float, ...] = ()
+    prev_rank: int | None = None
+    stay_days: int = 1
+    entry_rank_threshold: int | None = None
+    exit_rank_threshold: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +121,9 @@ class ScreenerRunSnapshot:
     as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"]
     candidates: tuple[ScreenerCandidate, ...]
     created_at: datetime
+    entry_rank_threshold: int | None = None
+    exit_rank_threshold: int | None = None
+    temporal_context: ScreenerTemporalContext | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +140,10 @@ class ScreenerChangeSource:
     hit_value: float | None
     threshold: float | None
     metric_label: str = ""
+    prev_rank: int | None = None
+    stay_days: int | None = None
+    entry_rank_threshold: int | None = None
+    exit_rank_threshold: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +167,7 @@ class ScreenerChangeList:
     items: tuple[ScreenerChangeItem, ...]
     comparable_screener_count: int
     watched_screener_count: int
+    temporal_context: ScreenerTemporalContext | None = None
 
 
 def _apply_rule_expr(rule: ScreenerFilterRule) -> pl.Expr:
@@ -259,6 +281,18 @@ def _accumulate_pair_changes(
         for iid in iids:
             cand = src_map[iid]
             meta_by_iid.setdefault(iid, cand)
+            prev_cand = prev_map.get(iid)
+            prev_rank = prev_cand.rank if prev_cand is not None else cand.prev_rank
+            entry_thr = (
+                cand.entry_rank_threshold
+                if cand.entry_rank_threshold is not None
+                else current.entry_rank_threshold
+            )
+            exit_thr = (
+                cand.exit_rank_threshold
+                if cand.exit_rank_threshold is not None
+                else current.exit_rank_threshold
+            )
             sources_by_iid.setdefault(iid, []).append(
                 ScreenerChangeSource(
                     screener_id=current.screener_id,
@@ -266,13 +300,37 @@ def _accumulate_pair_changes(
                     change_kind=kind,
                     current_date=current.trade_date,
                     comparison_date=prior.trade_date,
-                    rank=cand.rank,
+                    rank=cand.rank if kind == "added" else None,
                     score=cand.score,
                     hit_value=cand.hit_value,
                     threshold=cand.threshold,
                     metric_label=cand.metric_label,
+                    prev_rank=prev_rank,
+                    stay_days=cand.stay_days,
+                    entry_rank_threshold=entry_thr,
+                    exit_rank_threshold=exit_thr,
                 )
             )
+
+
+def _compute_prior_rank_and_stay_days(
+    prior_snapshots: Sequence[ScreenerRunSnapshot],
+) -> tuple[dict[int, int], dict[int, int]]:
+    """Derive ``prev_rank`` and consecutive ``stay_days`` from newest-first runs."""
+    ordered = sorted(prior_snapshots, key=lambda s: s.trade_date, reverse=True)
+    if not ordered:
+        return {}, {}
+    prev_rank_map = {c.instrument_id: c.rank for c in ordered[0].candidates}
+    prior_streak: dict[int, int] = {}
+    for iid in prev_rank_map:
+        streak = 0
+        for snap in ordered:
+            if any(c.instrument_id == iid for c in snap.candidates):
+                streak += 1
+            else:
+                break
+        prior_streak[iid] = streak
+    return prev_rank_map, prior_streak
 
 
 class ScreenerBlockRunner:
@@ -302,6 +360,8 @@ class ScreenerBlockRunner:
 
         ``scored_panel`` must already be PIT-truncated to ``<= trade_date``.
         """
+        resolved_entry = spec.alpha.top_k
+        resolved_exit = max(resolved_entry, round(resolved_entry * 1.5))
         if scored_panel.is_empty():
             run_id = _build_run_id(
                 spec.screener_id, spec.spec_hash, trade_date, as_of_phase
@@ -315,6 +375,8 @@ class ScreenerBlockRunner:
                 as_of_phase=as_of_phase,
                 candidates=(),
                 created_at=created_at,
+                entry_rank_threshold=resolved_entry,
+                exit_rank_threshold=resolved_exit,
             )
 
         day_df = _filter_screener_panel(
@@ -355,6 +417,10 @@ class ScreenerBlockRunner:
                     is_tradable=bool(row.get(self._tradable_col, True)),
                     close=float(raw_close) if raw_close is not None else None,
                     sparkline_10d=spark_map.get(iid, ()),
+                    prev_rank=None,
+                    stay_days=1,
+                    entry_rank_threshold=resolved_entry,
+                    exit_rank_threshold=resolved_exit,
                 )
             )
         return ScreenerRunSnapshot(
@@ -368,6 +434,67 @@ class ScreenerBlockRunner:
             as_of_phase=as_of_phase,
             candidates=tuple(candidates),
             created_at=created_at,
+            entry_rank_threshold=resolved_entry,
+            exit_rank_threshold=resolved_exit,
+        )
+
+    def enrich_snapshot(
+        self,
+        snapshot: ScreenerRunSnapshot,
+        *,
+        prior_snapshots: Sequence[ScreenerRunSnapshot] = (),
+        entry_rank_threshold: int | None = None,
+        exit_rank_threshold: int | None = None,
+        temporal_context: ScreenerTemporalContext | None = None,
+    ) -> ScreenerRunSnapshot:
+        """Attach ``prev_rank``, ``stay_days``, rank thresholds & dual-temporal ctx."""
+        resolved_entry = (
+            entry_rank_threshold
+            if entry_rank_threshold is not None
+            else snapshot.entry_rank_threshold
+        )
+        resolved_exit = (
+            exit_rank_threshold
+            if exit_rank_threshold is not None
+            else snapshot.exit_rank_threshold
+        )
+        prev_rank_map, prior_streak = _compute_prior_rank_and_stay_days(prior_snapshots)
+        enriched_candidates = tuple(
+            ScreenerCandidate(
+                instrument_id=c.instrument_id,
+                ts_code=c.ts_code,
+                name=c.name,
+                rank=c.rank,
+                score=c.score,
+                hit_value=c.hit_value,
+                threshold=c.threshold,
+                metric_label=c.metric_label,
+                is_tradable=c.is_tradable,
+                close=c.close,
+                sparkline_10d=c.sparkline_10d,
+                prev_rank=prev_rank_map.get(c.instrument_id),
+                stay_days=1 + prior_streak.get(c.instrument_id, 0),
+                entry_rank_threshold=resolved_entry,
+                exit_rank_threshold=resolved_exit,
+            )
+            for c in snapshot.candidates
+        )
+        return ScreenerRunSnapshot(
+            run_id=snapshot.run_id,
+            screener_id=snapshot.screener_id,
+            screener_name=snapshot.screener_name,
+            spec_hash=snapshot.spec_hash,
+            trade_date=snapshot.trade_date,
+            as_of_phase=snapshot.as_of_phase,
+            candidates=enriched_candidates,
+            created_at=snapshot.created_at,
+            entry_rank_threshold=resolved_entry,
+            exit_rank_threshold=resolved_exit,
+            temporal_context=(
+                temporal_context
+                if temporal_context is not None
+                else snapshot.temporal_context
+            ),
         )
 
     def compute_change_list(
@@ -377,6 +504,7 @@ class ScreenerBlockRunner:
         watched_pairs: Sequence[
             tuple[ScreenerRunSnapshot | None, ScreenerRunSnapshot | None]
         ],
+        temporal_context: ScreenerTemporalContext | None = None,
     ) -> ScreenerChangeList:
         """
         Compute aggregated per-instrument Added/Exited changes across screeners.
@@ -396,6 +524,7 @@ class ScreenerBlockRunner:
                 items=(),
                 comparable_screener_count=0,
                 watched_screener_count=watched_count,
+                temporal_context=temporal_context,
             )
 
         comparable_count = 0
@@ -425,6 +554,7 @@ class ScreenerBlockRunner:
                 items=(),
                 comparable_screener_count=0,
                 watched_screener_count=watched_count,
+                temporal_context=temporal_context,
             )
         if not sources_by_iid:
             return ScreenerChangeList(
@@ -433,6 +563,7 @@ class ScreenerBlockRunner:
                 items=(),
                 comparable_screener_count=comparable_count,
                 watched_screener_count=watched_count,
+                temporal_context=temporal_context,
             )
 
         items = tuple(
@@ -452,6 +583,7 @@ class ScreenerBlockRunner:
             items=items,
             comparable_screener_count=comparable_count,
             watched_screener_count=watched_count,
+            temporal_context=temporal_context,
         )
 
     def to_strategy_draft(

@@ -23,7 +23,10 @@ from ditto_application.providers_builder import (
     get_trading_calendar_range,
 )
 from ditto_application.providers_command import AppCommandProvider
-from ditto_application.providers_lake_v2 import AppLakeV2Provider
+from ditto_application.providers_lake_v2 import (
+    AppLakeV2Provider,
+    get_lake_v2_providers,
+)
 from ditto_application.providers_market import AppMarketQueryProvider
 from ditto_application.providers_paper import AppPaperProvider
 from ditto_application.providers_portfolio import AppPortfolioQueryProvider
@@ -51,7 +54,7 @@ def get_app_providers() -> list[Provider]:
         AppAccountLedgerProvider(),
         AppPaperProvider(),
         AppCommandProvider(),
-        AppLakeV2Provider(),
+        *get_lake_v2_providers(),
         AppMarketQueryProvider(),
         AppStrategyQueryProvider(),
         AppPortfolioQueryProvider(),
