@@ -143,7 +143,9 @@ def _start_embedded_scheduler(
         catchup_probe=runtime_handles.catchup_probe,
         alert_manager=runtime_handles.alert_manager,
         options=SchedulerOptions(
-            auto_catchup=_resolve_scheduler_auto_catchup(is_testing=is_testing)
+            auto_catchup=_resolve_scheduler_auto_catchup(is_testing=is_testing),
+            alert_service=getattr(runtime_handles, "alert_service", None),
+            alert_evaluators=getattr(runtime_handles, "alert_evaluators", None),
         ),
     )
     scheduler.start()

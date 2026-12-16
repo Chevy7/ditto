@@ -440,6 +440,7 @@ class ConfigProvider(Provider):
     def notification_settings(
         self,
         config_loader: ConfigLoader,
+        environment: Environment,
     ) -> NotificationSettings:
         """加载通知配置。"""
         values = load_env_file(config_loader, "notification")
@@ -458,6 +459,14 @@ class ConfigProvider(Provider):
             os.getenv("DITTO_TELEGRAM_CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
         ):
             values["telegram_chat_id"] = tg_chat
+        raw_macos = os.getenv("DITTO_MACOS_NOTIFICATION_ENABLED", "").strip().lower()
+        if raw_macos in {"1", "true", "yes"}:
+            values["macos_notification_enabled"] = True
+        elif raw_macos in {"0", "false", "no"} or (
+            environment == Environment.TESTING
+            and "macos_notification_enabled" not in values
+        ):
+            values["macos_notification_enabled"] = False
         return NotificationSettings.model_validate(values)
 
     @provide

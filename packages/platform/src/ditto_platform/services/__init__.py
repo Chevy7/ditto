@@ -2,7 +2,13 @@
 
 from ditto_platform.services.notification import (
     AlertManager,
+    AppleScriptRunner,
+    ChannelDeliveryResult,
+    ChannelDeliveryStatus,
+    EmailDeliveryReceipt,
     EmailSender,
+    MacOSDeliveryReceipt,
+    MacOSNotificationSender,
     Notification,
     NotificationLevel,
     NotificationSender,
@@ -14,7 +20,13 @@ from ditto_platform.services.notification import (
 
 __all__ = [
     "AlertManager",
+    "AppleScriptRunner",
+    "ChannelDeliveryResult",
+    "ChannelDeliveryStatus",
+    "EmailDeliveryReceipt",
     "EmailSender",
+    "MacOSDeliveryReceipt",
+    "MacOSNotificationSender",
     "Notification",
     "NotificationLevel",
     "NotificationSender",

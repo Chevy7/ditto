@@ -41,6 +41,14 @@ from ditto_application.factor_engine.combiner import FactorCombinerService
 from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
 from ditto_application.factor_engine.pipeline import FactorLabService
 from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.alerts import (
+    AlertChannelTransport,
+    SchedulerAlertEvaluators,
+    TieredAlertService,
+    evaluate_lake_preopen_signal_anomalies,
+    evaluate_upcoming_corporate_events_3d,
+    summarize_wave2_signals,
+)
 from ditto_application.processes.execution.backtest_process import (
     BacktestServiceOptions,
 )
@@ -134,10 +142,58 @@ class AppLakeV2Provider(Provider):
         return LakeMarketReader(lake_query=lake_query, control_store=store)
 
     @provide
+    def tiered_alert_service(
+        self,
+        store: StateControlStore,
+        alert_transport: AlertChannelTransport,
+    ) -> TieredAlertService:
+        """Provide the Q11 macOS + email dual-channel tiered alert engine."""
+        return TieredAlertService(
+            control_store=store,
+            transport=alert_transport,
+        )
+
+    @provide
+    def optional_tiered_alert_service(
+        self,
+        alert_service: TieredAlertService,
+    ) -> TieredAlertService | None:
+        """Expose optional DI binding for ``TieredAlertService``."""
+        return alert_service
+
+    @provide
+    def scheduler_alert_evaluators(
+        self,
+        signal_store: SQLiteEodSignalV3Store,
+        store: StateControlStore,
+        lake_query: LakeQueryService,
+        account_journal: AccountEventJournalPort,
+    ) -> SchedulerAlertEvaluators:
+        """Provide PIT-safe Wave 2, pre-open, and 3-day corporate event evaluators."""
+        return SchedulerAlertEvaluators(
+            wave2_summary=lambda d: summarize_wave2_signals(
+                signal_store=signal_store,
+                signal_date=d,
+            ),
+            preopen_auction=lambda d: evaluate_lake_preopen_signal_anomalies(
+                signal_store=signal_store,
+                control_store=store,
+                trade_date=d,
+            ),
+            corporate_events_3d=lambda d: evaluate_upcoming_corporate_events_3d(
+                control_store=store,
+                lake_query=lake_query,
+                account_journal=account_journal,
+                trade_date=d,
+            ),
+        )
+
+    @provide
     def workstation_backup_service(
         self,
         store: StateControlStore,
         data_store_settings: DataStoreSettings,
+        alert_service: TieredAlertService | None = None,
     ) -> WorkstationBackupService:
         """Provide the single unified tiered workstation hot-backup service."""
         return WorkstationBackupService(
@@ -147,6 +203,9 @@ class AppLakeV2Provider(Provider):
                 "ditto": store.db_path,
                 "metadata": data_store_settings.resolved_sqlite_path,
             },
+            on_failure_alert=(
+                alert_service.on_backup_failure if alert_service is not None else None
+            ),
         )
 
     @provide

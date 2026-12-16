@@ -46,23 +46,33 @@ class EmailSender:
         """Get channel identifier."""
         return "email"
 
-    def send(self, rendered_content: str) -> bool:
+    def send(
+        self,
+        rendered_content: str,
+        *,
+        subject: str | None = None,
+    ) -> bool:
         """
         Send rendered HTML email via SMTP.
 
         Args:
             rendered_content: Rendered HTML content to send.
+            subject: Optional custom email subject (defaults to "Ditto Notification").
 
         Returns:
             True if send was successful, False otherwise.
 
         """
-        return self.send_with_receipt(rendered_content).status == "smtp_accepted"
+        return (
+            self.send_with_receipt(rendered_content, subject=subject).status
+            == "smtp_accepted"
+        )
 
     def send_with_receipt(
         self,
         rendered_content: str,
         *,
+        subject: str | None = None,
         message_id: str | None = None,
         before_submit: Callable[[], None] | None = None,
     ) -> EmailDeliveryReceipt:
@@ -80,7 +90,7 @@ class EmailSender:
             msg = EmailMessage()
             msg["From"] = self._settings.email_from
             msg["To"] = ", ".join(self._to_addrs)
-            msg["Subject"] = "Ditto Notification"
+            msg["Subject"] = _sanitize_email_subject(subject)
             if message_id is not None:
                 msg["Message-ID"] = message_id
             msg.set_content(rendered_content, subtype="html")
@@ -142,6 +152,14 @@ class EmailSender:
                 exc_info=True,
             )
             raise
+
+
+def _sanitize_email_subject(subject: str | None) -> str:
+    if not subject:
+        return "Ditto Notification"
+    # Strip CR/LF to prevent SMTP header injection.
+    cleaned = subject.replace("\r", " ").replace("\n", " ").strip()
+    return cleaned or "Ditto Notification"
 
 
 def _smtp_error_event(error: OSError) -> str:

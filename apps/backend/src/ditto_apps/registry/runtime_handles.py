@@ -7,6 +7,10 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from dishka import Provider, Scope, provide
+from ditto_application.processes.alerts import (
+    SchedulerAlertEvaluators,
+    TieredAlertService,
+)
 from ditto_application.processes.ingestion.wave_catchup import WaveCatchupProbe
 from ditto_data.state.control_store import StateControlStore
 from ditto_execution.di import ExecutionDatabase
@@ -127,6 +131,8 @@ class RuntimeDatabaseHandles:
     state_store: StateControlStore
     catchup_probe: WaveCatchupProbe
     alert_manager: AlertManager
+    alert_service: TieredAlertService | None = None
+    alert_evaluators: SchedulerAlertEvaluators | None = None
 
     def ping_all(self) -> dict[str, tuple[bool, str]]:
         """Probe connectivity of all 3 active SQLite databases."""
@@ -194,6 +200,8 @@ class RuntimeHandlesProvider(Provider):
         state_store: StateControlStore,
         catchup_probe: WaveCatchupProbe,
         alert_manager: AlertManager,
+        alert_service: TieredAlertService,
+        alert_evaluators: SchedulerAlertEvaluators,
     ) -> RuntimeDatabaseHandles:
         """Build the composite runtime probe handles for all 3 SQLite databases."""
         return RuntimeDatabaseHandles(
@@ -202,4 +210,6 @@ class RuntimeHandlesProvider(Provider):
             state_store=state_store,
             catchup_probe=catchup_probe,
             alert_manager=alert_manager,
+            alert_service=alert_service,
+            alert_evaluators=alert_evaluators,
         )

@@ -25,6 +25,11 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
+from ditto_application.processes.alerts import (
+    AlertDispatchOutcome,
+    SchedulerAlertEvaluators,
+    TieredAlertService,
+)
 from ditto_application.processes.ingestion.wave_catchup import (
     DAILY_WAVE_SCHEDULE,
     DEFAULT_PRIOR_DAY_LOOKBACK_DAYS,
@@ -62,7 +67,7 @@ _STATE_RETENTION_DAYS: Final[int] = DEFAULT_PRIOR_DAY_LOOKBACK_DAYS
 
 @dataclass(frozen=True, slots=True)
 class SchedulerOptions:
-    """Optional timing and isolation settings for ``EmbeddedWaveScheduler``."""
+    """Optional timing, isolation, and alert wiring for ``EmbeddedWaveScheduler``."""
 
     auto_catchup: bool = True
     wakeup_interval_seconds: float = DEFAULT_WAKEUP_INTERVAL_SECONDS
@@ -70,6 +75,8 @@ class SchedulerOptions:
     run_in_subprocess: bool = True
     max_auto_retries: int = DEFAULT_MAX_AUTO_RETRIES
     retry_backoff_seconds: tuple[float, ...] = DEFAULT_RETRY_BACKOFF_SECONDS
+    alert_service: TieredAlertService | None = None
+    alert_evaluators: SchedulerAlertEvaluators | None = None
 
 
 _ALL_SCHEDULED_WAVES: Final[tuple[WaveName, ...]] = (
@@ -301,6 +308,13 @@ class EmbeddedWaveScheduler:
         self._state_root = state_root.expanduser().resolve(strict=False)
         self._probe = catchup_probe
         self._alert_manager = alert_manager
+        self._alert_service = cfg.alert_service
+        evaluators = cfg.alert_evaluators or SchedulerAlertEvaluators()
+        self._wave2_summary_evaluator = evaluators.wave2_summary
+        self._preopen_auction_evaluator = evaluators.preopen_auction
+        self._corporate_events_evaluator = evaluators.corporate_events_3d
+        self._intraday_stop_evaluator = evaluators.intraday_stop_breaches
+        self._watchlist_breakout_evaluator = evaluators.watchlist_breakouts
         self._clock = clock or (lambda: datetime.now(SHANGHAI_TZ))
         self._executor = subprocess_executor
         self._wave_runner = wave_runner
@@ -467,6 +481,30 @@ class EmbeddedWaveScheduler:
             ),
             id="ditto_wakeup_patrol",
             name="Sleep-wakeup watermark catch-up patrol",
+            replace_existing=True,
+        )
+        scheduler.add_job(
+            self.run_preopen_auction_check,
+            trigger=CronTrigger(
+                day_of_week="mon-fri",
+                hour=9,
+                minute=24,
+                timezone=SHANGHAI_TZ,
+            ),
+            id="ditto_preopen_auction_check",
+            name="Pre-open 09:24 auction anomaly check",
+            replace_existing=True,
+        )
+        scheduler.add_job(
+            self.run_upcoming_corporate_events_check,
+            trigger=CronTrigger(
+                day_of_week="mon-fri",
+                hour=8,
+                minute=55,
+                timezone=SHANGHAI_TZ,
+            ),
+            id="ditto_corporate_events_3d_check",
+            name="Upcoming 3-trading-day corporate events check",
             replace_existing=True,
         )
 
@@ -795,6 +833,9 @@ class EmbeddedWaveScheduler:
                 outcome=outcome,
             )
 
+        if wave == "wave2" and outcome.status in {"success", "degraded"}:
+            await self._dispatch_wave2_signal_summary(target_date=target_date)
+
         await self._check_and_alert_severe_dq(today=target_date, wave=wave)
         return outcome
 
@@ -968,7 +1009,228 @@ class EmbeddedWaveScheduler:
                 detail=preview,
                 wave=wave,
                 target_date=today.isoformat(),
+                count=len(scan.findings),
             )
+
+    async def _is_trading_day_open(self, day: date) -> bool:
+        is_trading = await asyncio.to_thread(self._probe.is_trading_day, day)
+        return bool(is_trading)
+
+    async def _dispatch_wave2_signal_summary(
+        self,
+        *,
+        target_date: date,
+    ) -> AlertDispatchOutcome | None:
+        if self._alert_service is None or self._wave2_summary_evaluator is None:
+            return None
+        try:
+            summary = await asyncio.to_thread(
+                self._wave2_summary_evaluator,
+                target_date,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Wave 2 signal summary evaluator failed",
+                event="scheduler_wave2_summary_error",
+                target_date=target_date.isoformat(),
+                error=str(exc),
+            )
+            return None
+        if summary is None:
+            return None
+        now = self._now()
+        return await asyncio.to_thread(
+            self._alert_service.notify_wave2_signals_ready,
+            summary,
+            now=now,
+        )
+
+    async def run_preopen_auction_check(
+        self,
+        target_date: date | None = None,
+        *,
+        ignore_calendar: bool = False,
+    ) -> AlertDispatchOutcome | None:
+        """Execute 09:24 pre-open auction anomaly check."""
+        now = self._now()
+        today = target_date or now.date()
+        if not ignore_calendar and not await self._is_trading_day_open(today):
+            return None
+        if self._alert_service is None or self._preopen_auction_evaluator is None:
+            return None
+        try:
+            anomalies = await asyncio.to_thread(
+                self._preopen_auction_evaluator,
+                today,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Pre-open auction anomaly evaluator failed",
+                event="scheduler_preopen_check_error",
+                target_date=today.isoformat(),
+                error=str(exc),
+            )
+            return None
+        if not anomalies:
+            return None
+        return await asyncio.to_thread(
+            self._alert_service.notify_preopen_auction_anomalies,
+            today,
+            anomalies,
+            now=now,
+        )
+
+    async def run_upcoming_corporate_events_check(
+        self,
+        target_date: date | None = None,
+        *,
+        ignore_calendar: bool = False,
+    ) -> tuple[AlertDispatchOutcome, ...]:
+        """Scan holdings for unlock/dividend/earnings events in next 3 sessions."""
+        now = self._now()
+        today = target_date or now.date()
+        if not ignore_calendar and not await self._is_trading_day_open(today):
+            return ()
+        if self._alert_service is None or self._corporate_events_evaluator is None:
+            return ()
+        try:
+            events = await asyncio.to_thread(
+                self._corporate_events_evaluator,
+                today,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Upcoming corporate events evaluator failed",
+                event="scheduler_corporate_events_check_error",
+                target_date=today.isoformat(),
+                error=str(exc),
+            )
+            return ()
+        if not events:
+            return ()
+        return await asyncio.to_thread(
+            self._alert_service.notify_upcoming_corporate_events_3d,
+            today,
+            events,
+            now=now,
+        )
+
+    async def _run_intraday_stop_checks(
+        self,
+        *,
+        today: date,
+        now: datetime,
+    ) -> list[AlertDispatchOutcome]:
+        if self._alert_service is None or self._intraday_stop_evaluator is None:
+            return []
+        try:
+            candidates = await asyncio.to_thread(self._intraday_stop_evaluator, today)
+        except Exception as exc:
+            logger.warning(
+                "Intraday 1R stop evaluator failed",
+                event="scheduler_intraday_stop_check_error",
+                target_date=today.isoformat(),
+                error=str(exc),
+            )
+            return []
+        outcomes: list[AlertDispatchOutcome] = []
+        for candidate in candidates:
+            res = await asyncio.to_thread(
+                self._alert_service.notify_intraday_1r_stop_breach,
+                today,
+                candidate,
+                now=now,
+            )
+            if res is not None:
+                outcomes.append(res)
+        return outcomes
+
+    async def _run_watchlist_breakout_checks(
+        self,
+        *,
+        today: date,
+        now: datetime,
+    ) -> list[AlertDispatchOutcome]:
+        if self._alert_service is None or self._watchlist_breakout_evaluator is None:
+            return []
+        try:
+            candidates = await asyncio.to_thread(
+                self._watchlist_breakout_evaluator, today
+            )
+        except Exception as exc:
+            logger.warning(
+                "Watchlist breakout evaluator failed",
+                event="scheduler_watchlist_breakout_check_error",
+                target_date=today.isoformat(),
+                error=str(exc),
+            )
+            return []
+        outcomes: list[AlertDispatchOutcome] = []
+        for candidate in candidates:
+            res = await asyncio.to_thread(
+                self._alert_service.notify_watchlist_entry_breakout,
+                today,
+                candidate,
+                now=now,
+            )
+            if res is not None:
+                outcomes.append(res)
+        return outcomes
+
+    async def run_intraday_alert_check(
+        self,
+        target_date: date | None = None,
+        *,
+        ignore_calendar: bool = False,
+    ) -> tuple[AlertDispatchOutcome, ...]:
+        """Evaluate intraday 1R stop breaches and watchlist breakouts (1/sym/day)."""
+        now = self._now()
+        today = target_date or now.date()
+        if not ignore_calendar and not await self._is_trading_day_open(today):
+            return ()
+        if self._alert_service is None:
+            return ()
+        stop_outcomes = await self._run_intraday_stop_checks(today=today, now=now)
+        breakout_outcomes = await self._run_watchlist_breakout_checks(
+            today=today, now=now
+        )
+        return (*stop_outcomes, *breakout_outcomes)
+
+    def _dispatch_ops_via_tiered_service(
+        self,
+        *,
+        category: str,
+        summary: str,
+        detail: str,
+        wave: str | None,
+        target_date: str | None,
+        now: datetime,
+        count: int = 1,
+    ) -> AlertDispatchOutcome | None:
+        if self._alert_service is None:
+            return None
+        resolved_date = target_date or now.date().isoformat()
+        if category in {"backup_failure", "disk_low_circuit_breaker"}:
+            return self._alert_service.notify_backup_failure(
+                summary=summary,
+                detail=detail,
+                target_date=resolved_date,
+                now=now,
+            )
+        if category == "dq_severe_anomaly":
+            return self._alert_service.notify_dq_severe(
+                target_date=resolved_date,
+                count=max(1, count),
+                detail=detail or summary,
+                wave=wave,
+                now=now,
+            )
+        return self._alert_service.notify_wave_failure(
+            wave=wave or category,
+            target_date=resolved_date,
+            detail=detail or summary,
+            now=now,
+        )
 
     async def notify_ops_alert(
         self,
@@ -979,6 +1241,7 @@ class EmbeddedWaveScheduler:
         wave: str | None = None,
         target_date: str | None = None,
         level: NotificationLevel = NotificationLevel.ERROR,
+        count: int = 1,
     ) -> AlertDispatchReceipt:
         """Render and send a concise operational alert through configured channels."""
         now = self._now()
@@ -992,7 +1255,33 @@ class EmbeddedWaveScheduler:
             "timestamp": sent_at,
         }
         channels: dict[str, bool] = {}
-        if self._alert_manager is not None:
+        if self._alert_service is not None:
+            outcome = await asyncio.to_thread(
+                self._dispatch_ops_via_tiered_service,
+                category=category,
+                summary=summary,
+                detail=detail,
+                wave=wave,
+                target_date=target_date,
+                now=now,
+                count=count,
+            )
+            if outcome is not None:
+                channels = {
+                    ch: result.ok for ch, result in outcome.channel_results.items()
+                }
+                extra_channels = self._alert_service.transport.extra_legacy_channels()
+                if extra_channels and outcome.suppressed_reason is None:
+                    legacy_results = await asyncio.to_thread(
+                        self._alert_service.transport.send_legacy_template,
+                        "system_ops_alert",
+                        context,
+                        level,
+                        now,
+                        channels=extra_channels,
+                    )
+                    channels.update(legacy_results)
+        elif self._alert_manager is not None:
             channels = await asyncio.to_thread(
                 self._alert_manager.send_alert,
                 "system_ops_alert",
