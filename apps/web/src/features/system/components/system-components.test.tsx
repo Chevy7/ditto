@@ -245,6 +245,100 @@ describe("SystemPage v2", () => {
 		});
 	});
 
+	it("opens fallback confirmation for restore_primary_source and handles trigger_wave and readonly recovery actions", async () => {
+		const triggeredWaves: string[] = [];
+		server.use(
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({
+					data: {
+						overall_status: "degraded",
+						service_alive: true,
+						lake_initialized: true,
+						latest_available_date: "2026-10-16",
+						recommended_action: "restore_primary_source",
+						use_readiness: [
+							{
+								use_key: "market_watch",
+								label: "看盘",
+								status: "degraded",
+								latest_available_date: "2026-10-16",
+								required_datasets: ["equity_daily"],
+								missing_datasets: [],
+								degraded_datasets: ["equity_daily"],
+								recovery_action: "restore_primary_source",
+							},
+							{
+								use_key: "factor_research",
+								label: "因子研究",
+								status: "not_initialized",
+								latest_available_date: null,
+								required_datasets: ["equity_financial_ttm"],
+								missing_datasets: ["equity_financial_ttm"],
+								degraded_datasets: [],
+								recovery_action: "trigger_wave:wave2",
+							},
+							{
+								use_key: "review",
+								label: "复盘",
+								status: "degraded",
+								latest_available_date: "2026-10-16",
+								required_datasets: ["index_valuation"],
+								missing_datasets: [],
+								degraded_datasets: ["index_valuation"],
+								recovery_action: "manual_vendor_check",
+							},
+						],
+						affected_uses: ["emergency_fallback_active", "market_watch"],
+						current_clock: { as_of_date: "2026-10-16", phase: "POST_CLOSE" },
+						waves: [],
+						datasets: [],
+						anomalies: [],
+						drift_logs: [],
+						sqlite_size_bytes: 1_048_576,
+						sqlite_budget_bytes: 52_428_800,
+						sqlite_within_budget: true,
+						upstream_sources: [
+							{
+								provider: "fuyao_fallback",
+								status: "active",
+								active: true,
+								detail: "emergency fallback enabled",
+							},
+						],
+					},
+				}),
+			),
+			http.post("/api/v1/system/actions/trigger-wave", async ({ request }) => {
+				const body = (await request.json()) as { wave: string };
+				triggeredWaves.push(body.wave);
+				return HttpResponse.json({
+					data: {
+						ok: true,
+						wave: body.wave,
+						target_date: "2026-10-16",
+						status: "success",
+						failed_datasets: [],
+						skipped_datasets: [],
+						triggered_downstream_signal: false,
+						backup_created: false,
+						duration_ms: 45,
+					},
+				});
+			}),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+		const restoreBtn = await screen.findByTestId("system-recommended-action-btn");
+		expect(restoreBtn).toHaveTextContent("一键切回主源 Tushare");
+		fireEvent.click(restoreBtn);
+		expect(screen.getByTestId("system-fallback-confirm")).toBeInTheDocument();
+
+		fireEvent.click(screen.getByTestId("system-use-recover-factor_research"));
+		await waitFor(() => {
+			expect(triggeredWaves).toEqual(["wave2"]);
+		});
+		expect(screen.getByTestId("system-use-review")).toHaveTextContent("修复：manual_vendor_check");
+	});
+
 	it("renders fail-closed error state when data-health API fails and keeps fallback disabled", async () => {
 		server.use(
 			http.get("/api/v1/system/data-health", () =>
