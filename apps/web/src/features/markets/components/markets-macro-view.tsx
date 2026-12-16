@@ -258,7 +258,19 @@ export function MarketsMacroView() {
 						/>
 						{hasRiskAssetCurves && (
 							<div className="border-t border-(--color-border-subtle) pt-2">
-								<p className="mb-1 text-xs text-(--color-foreground-tertiary)">黄金 / 纳指相对走势（起点 = 100）</p>
+								<div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs text-(--color-foreground-tertiary)">
+									<span>黄金 / 纳指相对走势（起点 = 100）</span>
+									<span data-testid="macro-risk-assets-spot" className="font-data tabular-nums">
+										纵轴为归一读数 · 现价：黄金{" "}
+										{q3.latest_gold_close !== null && q3.latest_gold_close !== undefined
+											? q3.latest_gold_close.toFixed(0)
+											: "—"}{" "}
+										· 纳指{" "}
+										{q3.latest_nasdaq_close !== null && q3.latest_nasdaq_close !== undefined
+											? q3.latest_nasdaq_close.toFixed(0)
+											: "—"}
+									</span>
+								</div>
 								<MacroMiniChart
 									title="黄金与纳指相对走势"
 									ariaLabel="黄金与纳指归一化相对走势图"
@@ -271,10 +283,7 @@ export function MarketsMacroView() {
 											values: goldRebased.indexed,
 											color: "var(--chart-run-5)",
 											lineStyle: "solid",
-											formatValue: () =>
-												q3.latest_gold_close !== null && q3.latest_gold_close !== undefined
-													? q3.latest_gold_close.toFixed(0)
-													: "—",
+											formatValue: (v) => v.toFixed(1),
 										},
 										{
 											id: "nasdaq",
@@ -282,10 +291,7 @@ export function MarketsMacroView() {
 											values: nasdaqRebased.indexed,
 											color: "var(--chart-run-6)",
 											lineStyle: "dashed",
-											formatValue: () =>
-												q3.latest_nasdaq_close !== null && q3.latest_nasdaq_close !== undefined
-													? q3.latest_nasdaq_close.toFixed(0)
-													: "—",
+											formatValue: (v) => v.toFixed(1),
 										},
 									]}
 								/>

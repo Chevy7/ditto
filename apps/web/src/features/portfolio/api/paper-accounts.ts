@@ -82,6 +82,7 @@ export async function fetchPaperAccountHistory(
 	accountId: string,
 	identity: PaperHistoryQueryIdentity,
 ): Promise<PaperAccountHistory> {
+	const hasExplicitVersions = identity.data_version_ids.length > 0;
 	const result = (await apiClient.get("/api/v1/paper/accounts/{account_id}/history", {
 		params: {
 			path: { account_id: accountId },
@@ -89,11 +90,15 @@ export async function fetchPaperAccountHistory(
 				session_id: identity.session_id,
 				start_date: identity.start_date,
 				end_date: identity.end_date,
-				knowledge_cutoff: identity.knowledge_cutoff,
-				publication_cutoff: identity.publication_cutoff,
-				data_version_ids: [...identity.data_version_ids],
 				ledger_event_count: identity.ledger_event_count,
 				ledger_hash: identity.ledger_hash,
+				...(hasExplicitVersions
+					? {
+							knowledge_cutoff: identity.knowledge_cutoff,
+							publication_cutoff: identity.publication_cutoff,
+							data_version_ids: [...identity.data_version_ids],
+						}
+					: {}),
 			},
 		},
 	})) as unknown as PaperAccountHistory;
@@ -103,15 +108,18 @@ export async function fetchPaperAccountHistory(
 	if (!result.result_id.startsWith("paper-history:sha256:")) {
 		throw new Error("paper-history:sha256: prefix required");
 	}
+	const explicitMismatch =
+		hasExplicitVersions &&
+		(!sameSnapshotSet(result.data_version_ids, identity.data_version_ids) ||
+			!sameInstant(result.knowledge_cutoff, identity.knowledge_cutoff) ||
+			!sameInstant(result.publication_cutoff, identity.publication_cutoff));
 	if (
 		result.account_id !== accountId ||
 		result.start_date !== identity.start_date ||
 		result.end_date !== identity.end_date ||
-		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids) ||
 		result.ledger_revision.event_count !== identity.ledger_event_count ||
 		result.ledger_revision.ledger_hash !== identity.ledger_hash ||
-		!sameInstant(result.knowledge_cutoff, identity.knowledge_cutoff) ||
-		!sameInstant(result.publication_cutoff, identity.publication_cutoff)
+		explicitMismatch
 	) {
 		throw new Error("paper history identity mismatch");
 	}

@@ -99,6 +99,18 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 		await expect(page.getByTestId("macro-quadrant-erp")).toBeVisible();
 		await expect(page.getByTestId("macro-quadrant-spread")).toContainText("7.220");
 		await expect(page.getByTestId("macro-quadrant-liquidity")).toContainText("6,500");
+		// Normalized gold/nasdaq chart (base=100) formats actual normalized values (never raw spot 2350/17050 on Y-axis),
+		// prints raw spot prices separately, and renders explicit circle dots for single-point observations
+		const riskAssetSvg = page.getByRole("img", { name: "黄金与纳指归一化相对走势图" });
+		await expect(riskAssetSvg).toBeVisible();
+		await expect(riskAssetSvg).not.toContainText("2350");
+		await expect(riskAssetSvg).not.toContainText("17050");
+		await expect(riskAssetSvg).toContainText("100.0");
+		await expect(riskAssetSvg.locator('[data-testid="macro-mini-chart-dot-gold"]')).toBeVisible();
+		await expect(riskAssetSvg.locator('[data-testid="macro-mini-chart-dot-nasdaq"]')).toBeVisible();
+		await expect(page.getByTestId("macro-mini-chart-single-point-gold")).toContainText("单点");
+		await expect(page.getByTestId("macro-risk-assets-spot")).toContainText("2350");
+		await expect(page.getByTestId("macro-risk-assets-spot")).toContainText("17050");
 		await expect(page.getByTestId("macro-quadrant-sentiment")).toContainText("IM");
 		await expect(page.getByTestId("macro-alfred-vintages")).toContainText("PAYEMS");
 		await expect(page.getByTestId("macro-alfred-vintages")).toContainText("+250");
@@ -214,8 +226,13 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 		const browserErrors = captureBrowserErrors(page);
 		await page.setViewportSize({ width: 1366, height: 768 });
 
-		// 1. Stock A: naked K-line primary first + 30d risk pills + controlled ?tab= sync + PIT fundamentals
+		// 1. Stock A: /instruments/$id highlights '市场' domain with Markets sub-nav + naked K-line primary first
 		await page.goto(`${webOrigin}/instruments/100001`, { waitUntil: "networkidle" });
+		await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "市场" })).toHaveAttribute(
+			"aria-current",
+			"page",
+		);
+		await expect(page.getByRole("navigation", { name: "市场子导航" })).toBeVisible();
 		await expect(page.getByRole("tab", { name: "行情" })).toHaveAttribute("aria-selected", "true");
 		await expect(page.getByRole("tab", { name: "概览" })).toHaveCount(0);
 		await expect(page.getByTestId("risk-pill-share-float")).toContainText("3.20%");

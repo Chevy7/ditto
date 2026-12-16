@@ -1,0 +1,237 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
+import { server } from "@/mocks/server";
+import { SignalsPage } from "./signals-page";
+
+function createWrapper() {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return ({ children }: { children: ReactNode }) => (
+		<QueryClientProvider client={client}>{children}</QueryClientProvider>
+	);
+}
+
+const SAMPLE_SIGNAL = {
+	signal_id: "sig-12",
+	strategy_id: "strat-v3-1",
+	strategy_name: "动量轮动 v3",
+	signal_date: "2026-10-15",
+	intended_trade_date: "2026-10-16",
+	instrument_id: 1000012,
+	ts_code: "600036.SH",
+	name: "招商银行",
+	industry: "银行",
+	direction: "buy" as const,
+	rank: 1,
+	score: 0.91,
+	target_weight: 0.2,
+	paper_current_weight: 0.0,
+	manual_current_weight: 0.0,
+	weight_delta_vs_manual: 0.2,
+	reference_price: 12.0,
+	is_suspended: false,
+	is_one_word_limit: false,
+	has_recent_unlock_30d: false,
+	is_vetoed: false,
+	veto_reason_code: null,
+};
+
+afterEach(() => {
+	server.resetHandlers();
+	useQueryClockStore.getState().returnToLive();
+	vi.restoreAllMocks();
+});
+
+describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, Empty Queue, Outage)", () => {
+	it("shares 1R capital/risk/target state between PreTrade1RCalculator and inline row fill (eliminates 5.2x mismatch)", async () => {
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [SAMPLE_SIGNAL],
+					},
+				}),
+			),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+
+		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
+
+		// User sets capital to 50,000 in top 1R calculator (entry=12, stop=11.04 => risk/share=0.96 => 500 shares, 1R=480)
+		fireEvent.change(screen.getByLabelText("总资金"), { target: { value: "50000" } });
+		expect(screen.getByTestId("pre-trade-1r-calculator-shares")).toHaveTextContent("500 股");
+		expect(screen.getByTestId("pre-trade-1r-calculator-risk1r")).toHaveTextContent("¥480.00");
+
+		// Clicking inline "记入实盘成交" on the row MUST inherit the exact same 500 shares, ¥480.00 1R, and 1.18x target (14.16)
+		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
+		const fillPanel = await screen.findByTestId("signal-manual-fill-panel");
+
+		expect(within(fillPanel).getByLabelText("实盘成交股数")).toHaveValue(500);
+		expect(within(fillPanel).getByLabelText("初始风险 1R")).toHaveValue(480);
+		expect(within(fillPanel).getByLabelText("计划目标价")).toHaveValue(14.16);
+		// Side-by-side planned vs actual comparison and editable fees & trade date
+		expect(within(fillPanel).getByTestId("signal-fill-planned-summary")).toHaveTextContent("500 股");
+		expect(within(fillPanel).getByLabelText("实际手续费")).toBeInTheDocument();
+		expect(within(fillPanel).getByLabelText("实际成交日期")).toHaveValue("2026-10-16");
+
+		// Editing actual qty & price surfaces explicit deviation readout
+		fireEvent.change(within(fillPanel).getByLabelText("实盘成交股数"), { target: { value: "400" } });
+		fireEvent.change(within(fillPanel).getByLabelText("实盘成交价"), { target: { value: "12.12" } });
+		expect(within(fillPanel).getByTestId("signal-fill-deviation")).toHaveTextContent("-100 股");
+	});
+
+	it("isolates and clears fillDraft when switching target Manual account or signal date, and highlights active account name", async () => {
+		const postedAccounts: string[] = [];
+		server.use(
+			http.get("/api/v1/manual/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "manual-a",
+								account_name: "主实盘账本",
+								kind: "manual",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+								event_count: 1,
+								latest_trade_date: "2026-10-15",
+							},
+							{
+								account_id: "manual-b",
+								account_name: "小盘实验账本",
+								kind: "manual",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+								event_count: 0,
+								latest_trade_date: null,
+							},
+						],
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [SAMPLE_SIGNAL],
+					},
+				}),
+			),
+			http.post("/api/v1/manual/accounts/:accountId/events", ({ params }) => {
+				postedAccounts.push(String(params["accountId"]));
+				return HttpResponse.json(
+					{
+						data: {
+							account: { account_id: String(params["accountId"]) },
+							event: { event_id: "evt-1" },
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+
+		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
+		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
+
+		const fillPanel = await screen.findByTestId("signal-manual-fill-panel");
+		expect(within(fillPanel).getByTestId("signal-fill-target-account")).toHaveTextContent("主实盘账本");
+
+		// Switch Manual account while draft is open -> draft MUST immediately close/clear (zero cross-account bleed)
+		fireEvent.change(screen.getByLabelText("对照 Manual 账户"), { target: { value: "manual-b" } });
+		await waitFor(() => expect(screen.queryByTestId("signal-manual-fill-panel")).not.toBeInTheDocument());
+		expect(postedAccounts).toHaveLength(0);
+
+		// Re-opening fill draft now binds cleanly to manual-b and highlights "小盘实验账本"
+		fireEvent.click(await screen.findByTestId("signal-fill-btn-sig-12"));
+		const newPanel = await screen.findByTestId("signal-manual-fill-panel");
+		expect(within(newPanel).getByTestId("signal-fill-target-account")).toHaveTextContent("小盘实验账本");
+
+		// Submit writes ONLY to manual-b
+		fireEvent.click(within(newPanel).getByTestId("signal-fill-submit"));
+		await waitFor(() => expect(postedAccounts).toEqual(["manual-b"]));
+
+		// Re-open and change signal date while draft is open -> MUST clear draft
+		fireEvent.click(await screen.findByTestId("signal-fill-btn-sig-12"));
+		expect(await screen.findByTestId("signal-manual-fill-panel")).toBeInTheDocument();
+		fireEvent.change(screen.getByLabelText("信号日期"), { target: { value: "2026-10-14" } });
+		await waitFor(() => expect(screen.queryByTestId("signal-manual-fill-panel")).not.toBeInTheDocument());
+	});
+
+	it("collapses signal sizing when signal queue is empty and labels manual expansion as standalone calculator", async () => {
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 0,
+						veto_count: 0,
+						signals: [],
+					},
+				}),
+			),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+
+		await waitFor(() => expect(screen.getByTestId("signals-empty-1r-collapsed")).toBeInTheDocument());
+		expect(screen.queryByTestId("pre-trade-1r-calculator")).not.toBeInTheDocument();
+
+		// Expanding manually labels it explicitly as standalone and does not offer signal apply button
+		fireEvent.click(screen.getByRole("button", { name: /展开独立 1R 试算/ }));
+		const calc = await screen.findByTestId("pre-trade-1r-calculator");
+		expect(within(calc).getByText("独立试算 · 不关联当前信号")).toBeInTheDocument();
+		expect(within(calc).queryByRole("button", { name: /带入实盘录单/ })).not.toBeInTheDocument();
+	});
+
+	it("renders all 4 KPI counts as '—' (unknown) and surfaces top retry banner preserving filters on API error", async () => {
+		let shouldFail = true;
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () => {
+				if (shouldFail) {
+					return HttpResponse.json({ detail: "upstream timeout" }, { status: 503 });
+				}
+				return HttpResponse.json({
+					data: {
+						signal_date: "2026-10-14",
+						active_strategy_count: 2,
+						veto_count: 1,
+						signals: [SAMPLE_SIGNAL],
+					},
+				});
+			}),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+
+		fireEvent.change(screen.getByLabelText("信号日期"), { target: { value: "2026-10-14" } });
+
+		const errorBanner = await screen.findByTestId("signals-error-banner");
+		expect(errorBanner).toBeInTheDocument();
+		// All 4 KPI cards show "—" instead of fake zeros
+		expect(screen.getByTestId("signals-kpi-active-strategies")).toHaveTextContent("—");
+		expect(screen.getByTestId("signals-kpi-total")).toHaveTextContent("—");
+		expect(screen.getByTestId("signals-kpi-minefield")).toHaveTextContent("—");
+		expect(screen.getByTestId("signals-kpi-veto")).toHaveTextContent("—");
+		// Filter preserved
+		expect(screen.getByLabelText("信号日期")).toHaveValue("2026-10-14");
+
+		// Clicking retry recovers cleanly
+		shouldFail = false;
+		fireEvent.click(within(errorBanner).getByRole("button", { name: /重试/ }));
+		await waitFor(() => expect(screen.getByTestId("signals-kpi-active-strategies")).toHaveTextContent("2"));
+		expect(screen.getByTestId("signals-kpi-total")).toHaveTextContent("1");
+	});
+});

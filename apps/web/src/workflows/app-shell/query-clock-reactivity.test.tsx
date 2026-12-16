@@ -1,0 +1,378 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ReviewCockpitPage, RiskPage, SignalsPage } from "@/features/portfolio";
+import { ScreenerV2Page } from "@/features/selection";
+import { useQueryClockStore } from "@/features/shell";
+import { server } from "@/mocks/server";
+import { QueryClockPillWorkflow } from "./query-clock-pill-workflow";
+
+vi.mock("@tanstack/react-router", async () => {
+	const actual = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
+	return {
+		...actual,
+		Link: ({ children, to, ...props }: { children: ReactNode; to: string; [key: string]: unknown }) => (
+			<a href={to} {...props}>
+				{children}
+			</a>
+		),
+	};
+});
+
+vi.mock("@/components/chart", async () => {
+	const actual = await vi.importActual<typeof import("@/components/chart")>("@/components/chart");
+	return {
+		...actual,
+		ChartCockpit: ({ ariaLabel }: { readonly ariaLabel?: string }) => (
+			<section data-testid="mock-chart-cockpit" aria-label={ariaLabel} />
+		),
+	};
+});
+
+function createWrapper() {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+	});
+	return ({ children }: { children: ReactNode }) => (
+		<QueryClientProvider client={client}>{children}</QueryClientProvider>
+	);
+}
+
+afterEach(() => {
+	server.resetHandlers();
+	useQueryClockStore.getState().reset();
+	vi.restoreAllMocks();
+});
+
+describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity (Stage N1C)", () => {
+	it("renders QueryClock popover inside a Portal escaping header stacking context and shows retry on health failure", async () => {
+		let shouldFail = true;
+		server.use(
+			http.get("/api/v1/system/data-health", () => {
+				if (shouldFail) {
+					return HttpResponse.json({ detail: "backend unavailable" }, { status: 503 });
+				}
+				return HttpResponse.json({
+					data: {
+						generated_at: "2026-06-05T15:30:00+08:00",
+						overall_status: "healthy",
+						lake_initialized: true,
+						current_clock: { as_of_date: "2026-06-05", phase: "POST_CLOSE" },
+						waves: [],
+						datasets: [],
+						use_readiness: [],
+						backup_summary: null,
+						fuyao_fallback_active: false,
+						recent_runs: [],
+					},
+				});
+			}),
+		);
+
+		useQueryClockStore.getState().setLiveBoundary("2026-06-04", "POST_CLOSE");
+
+		const onOpenChange = vi.fn();
+		const { rerender } = render(
+			<header data-testid="trapping-header" className="relative z-10">
+				<QueryClockPillWorkflow open onOpenChange={onOpenChange} />
+			</header>,
+			{ wrapper: createWrapper() },
+		);
+
+		// Health failure MUST NOT be stuck on "时钟同步中" or "loading", and must retain last-good date + offer retry
+		await waitFor(() => {
+			expect(screen.getByTestId("query-clock-health-error")).toBeInTheDocument();
+		});
+		const pill = screen.getByTestId("query-clock-pill");
+		expect(pill).not.toHaveTextContent("时钟同步中");
+		expect(pill).toHaveTextContent("2026-06-04");
+
+		const popover = screen.getByTestId("query-clock-popover");
+		expect(popover).not.toHaveTextContent("loading");
+		// Portal check: popover is mounted outside <header data-testid="trapping-header">
+		expect(screen.getByTestId("trapping-header").contains(popover)).toBe(false);
+
+		// Retry recovers cleanly
+		shouldFail = false;
+		fireEvent.click(screen.getByTestId("query-clock-health-retry"));
+		await waitFor(() => {
+			expect(screen.queryByTestId("query-clock-health-error")).not.toBeInTheDocument();
+		});
+		rerender(
+			<header data-testid="trapping-header" className="relative z-10">
+				<QueryClockPillWorkflow open onOpenChange={onOpenChange} />
+			</header>,
+		);
+	});
+
+	it("ScreenerV2Page reacts immediately to QueryClock rollback, clears future runs/modals, and disables writes", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
+		const requestedDates: string[] = [];
+
+		server.use(
+			http.get("/api/v1/markets/screener/changes", ({ request }) => {
+				const d = new URL(request.url).searchParams.get("observation_date") ?? "";
+				requestedDates.push(d);
+				return HttpResponse.json({
+					data: {
+						observation_date: d,
+						status: "changes_found",
+						items:
+							d === "2026-06-05"
+								? [
+										{
+											instrument_id: 1001,
+											ts_code: "600519.SH",
+											name: "未来标的605",
+											close: 1500,
+											sparkline_10d: [1490, 1500],
+											sources: [
+												{
+													screener_id: "s1",
+													screener_name: "动量精选",
+													change_kind: "added",
+													current_date: "2026-06-05",
+													comparison_date: "2026-06-04",
+													score: 0.9,
+													hit_value: 0.9,
+													threshold: 0.5,
+													metric_label: "mom",
+												},
+											],
+										},
+									]
+								: [
+										{
+											instrument_id: 2002,
+											ts_code: "000001.SZ",
+											name: "历史标的520",
+											close: 12,
+											sparkline_10d: [11.8, 12],
+											sources: [
+												{
+													screener_id: "s1",
+													screener_name: "动量精选",
+													change_kind: "added",
+													current_date: "2026-05-20",
+													comparison_date: "2026-05-19",
+													score: 0.7,
+													hit_value: 0.7,
+													threshold: 0.5,
+													metric_label: "mom",
+												},
+											],
+										},
+									],
+					},
+				});
+			}),
+		);
+
+		render(<ScreenerV2Page onRecordNextDayPlan={vi.fn()} />, { wrapper: createWrapper() });
+
+		expect(await screen.findByText("未来标的605")).toBeInTheDocument();
+
+		// Roll QueryClock back to 2026-05-20
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2026-05-20", "POST_CLOSE");
+		});
+
+		await waitFor(() => expect(screen.getByLabelText("选股观察日")).toHaveValue("2026-05-20"));
+		await waitFor(() => expect(screen.getByText("历史标的520")).toBeInTheDocument());
+		expect(screen.queryByText("未来标的605")).not.toBeInTheDocument();
+		expect(requestedDates).toContain("2026-05-20");
+
+		// Write actions are disabled in historical mode
+		expect(screen.getByTestId("screener-historical-readonly-badge")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "加入每日跟踪" })).toBeDisabled();
+		expect(screen.getByTestId("screener-to-strategy-draft")).toBeDisabled();
+	});
+
+	it("SignalsPage clears future rows and drafts on QueryClock rollback and disables write actions", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
+
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", ({ request }) => {
+				const d = new URL(request.url).searchParams.get("signal_date") ?? "";
+				return HttpResponse.json({
+					data: {
+						signal_date: d,
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [
+							{
+								signal_id: d === "2026-06-05" ? "sig-605" : "sig-520",
+								strategy_id: "strat-1",
+								strategy_name: "动量 v3",
+								signal_date: d,
+								intended_trade_date: d,
+								instrument_id: d === "2026-06-05" ? 1001 : 2002,
+								ts_code: d === "2026-06-05" ? "600519.SH" : "000001.SZ",
+								name: d === "2026-06-05" ? "未来信号605" : "历史信号520",
+								industry: "食品饮料",
+								direction: "buy",
+								rank: 1,
+								score: 0.9,
+								target_weight: 0.2,
+								paper_current_weight: 0,
+								manual_current_weight: 0,
+								weight_delta_vs_manual: 0.2,
+								reference_price: 20,
+								is_suspended: false,
+								is_one_word_limit: false,
+								has_recent_unlock_30d: false,
+								is_vetoed: false,
+								veto_reason_code: null,
+							},
+						],
+					},
+				});
+			}),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+
+		expect((await screen.findAllByText(/未来信号605/)).length).toBeGreaterThanOrEqual(1);
+		// Open fill draft on live date
+		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-605"));
+		expect(await screen.findByTestId("signal-manual-fill-panel")).toBeInTheDocument();
+
+		// Roll QueryClock back to 2026-05-20
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2026-05-20", "POST_CLOSE");
+		});
+
+		// Draft immediately cleared, date synced, 6/5 row replaced with 5/20 row, write buttons disabled
+		await waitFor(() => expect(screen.queryByTestId("signal-manual-fill-panel")).not.toBeInTheDocument());
+		expect(screen.getByLabelText("信号日期")).toHaveValue("2026-05-20");
+		await waitFor(() => expect(screen.getAllByText(/历史信号520/).length).toBeGreaterThanOrEqual(1));
+		expect(screen.queryByText(/未来信号605/)).not.toBeInTheDocument();
+		expect(screen.getByTestId("signals-historical-readonly-badge")).toBeInTheDocument();
+		expect(screen.getByTestId("signal-fill-btn-sig-520")).toBeDisabled();
+		expect(screen.getByTestId("signal-veto-btn-sig-520")).toBeDisabled();
+	});
+
+	it("RiskPage & ReviewCockpitPage react immediately to QueryClock rollback and clamp dates", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
+		const riskDates: string[] = [];
+		const reviewEndDates: string[] = [];
+
+		server.use(
+			http.get("/api/v1/portfolio/risk/overview", ({ request }) => {
+				const d = new URL(request.url).searchParams.get("as_of_date") ?? "";
+				riskDates.push(d);
+				return HttpResponse.json({
+					data: {
+						as_of_date: d,
+						account_id: "manual-a",
+						account_state: "ready",
+						total_equity: d === "2026-06-05" ? 300_000 : 200_000,
+						cash_weight_pct: 20,
+						position_count: 2,
+						top1_weight_pct: 40,
+						top3_weight_pct: 80,
+						top5_weight_pct: 80,
+						hhi: 0.35,
+						var_95_daily_pct: 1.5,
+						annualized_volatility_pct: 16,
+						max_drawdown_pct: -4.2,
+						realized_account_max_drawdown: -3.1,
+						realized_account_observation_days: 60,
+						current_holdings_simulated_120d_risk: {
+							label: "120d_current_holdings_simulation",
+							window_days: 120,
+							sample_days: 120,
+							max_drawdown_pct: -4.2,
+							annualized_volatility_pct: 16,
+							var_95_daily_pct: 1.5,
+						},
+						industry_exposures: [],
+						market_cap_exposures: [],
+						factor_health: [],
+					},
+				});
+			}),
+			http.get("/api/v1/portfolio/review/cockpit", ({ request }) => {
+				const url = new URL(request.url);
+				const ed = url.searchParams.get("end_date") ?? "";
+				const sd = url.searchParams.get("start_date") ?? "";
+				reviewEndDates.push(ed);
+				return HttpResponse.json({
+					data: {
+						account_id: "manual-a",
+						account_kind: "manual",
+						start_date: sd,
+						end_date: ed,
+						cash_identity: {
+							opening_equity: 200_000,
+							net_external_inflow: 0,
+							net_pnl_after_fees: 5_000,
+							ending_equity: 205_000,
+							total_change: 5_000,
+							is_zero_change: false,
+							reconciles: true,
+							discrepancy: 0,
+						},
+						comparability: {
+							is_comparable: false,
+							missing_comparators: ["paper_account_id"],
+							model_basis: "none",
+							veto_counterfactual_rule: "fixed_horizon_with_paper_costs",
+							veto_evaluated_count: 0,
+							veto_total_count: 0,
+							veto_coverage_ratio: null,
+						},
+						alpha_waterfall: null,
+						brinson: {
+							benchmark_index_code: "000300.SH",
+							benchmark_caliber: "index_weights",
+							benchmark_fallback_reason: null,
+							portfolio_return: 0.02,
+							benchmark_return: 0.01,
+							excess_return: 0.01,
+							total_allocation: 0.004,
+							total_selection: 0.005,
+							total_interaction: 0.001,
+							residual_error: 0,
+							buckets: [],
+						},
+						top_contributors: [],
+						segment_returns: [],
+						plan_deviations: [],
+						trade_count: 0,
+					},
+				});
+			}),
+		);
+
+		const Wrapper = createWrapper();
+		const { unmount } = render(<RiskPage />, { wrapper: Wrapper });
+		await waitFor(() => expect(screen.getByText(/¥300,000/)).toBeInTheDocument());
+
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2026-05-20", "POST_CLOSE");
+		});
+		await waitFor(() => expect(screen.getByLabelText("风险评估日")).toHaveValue("2026-05-20"));
+		await waitFor(() => expect(screen.getByText(/¥200,000/)).toBeInTheDocument());
+		expect(screen.queryByText(/¥300,000/)).not.toBeInTheDocument();
+		expect(riskDates).toContain("2026-05-20");
+		expect(screen.getByTestId("risk-historical-readonly-badge")).toBeInTheDocument();
+		unmount();
+
+		// Reset to live, render ReviewCockpitPage, then roll back
+		useQueryClockStore.getState().returnToLive();
+		render(<ReviewCockpitPage initialStartDate="2026-05-29" initialEndDate="2026-06-05" />, {
+			wrapper: createWrapper(),
+		});
+		await waitFor(() => expect(reviewEndDates).toContain("2026-06-05"));
+
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2026-05-20", "POST_CLOSE");
+		});
+		await waitFor(() => expect(screen.getByLabelText("复盘结束日期")).toHaveValue("2026-05-20"));
+		await waitFor(() => expect(reviewEndDates).toContain("2026-05-20"));
+		expect(screen.getByTestId("review-historical-readonly-badge")).toBeInTheDocument();
+	});
+});

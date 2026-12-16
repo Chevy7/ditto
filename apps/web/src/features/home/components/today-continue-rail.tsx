@@ -158,7 +158,7 @@ export function TodayContinueRail({ snapshot }: TodayContinueRailProps) {
 				) : (
 					<div className="flex flex-wrap items-center gap-3 min-[900px]:flex-col min-[900px]:items-stretch">
 						<p className="text-xs text-(--color-foreground-secondary)">
-							暂无最近因子或回测对比记录，可从下方冷启动进入研究工作面。
+							暂无最近因子或回测对比记录，可从下方快速入口进入研究工作面。
 						</p>
 						<div className="flex flex-wrap gap-2 min-[900px]:flex-col">
 							<Link

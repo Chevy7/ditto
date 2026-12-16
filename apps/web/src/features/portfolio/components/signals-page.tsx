@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	computeLocalPreTrade1R,
 	DittoTable,
@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
 import { shanghaiTodayIso } from "@/lib/format-market";
-import { fetchManualAccounts, recordManualAccountEvent } from "../api/manual-accounts";
+import { fetchManualAccountLedger, fetchManualAccounts, recordManualAccountEvent } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";
 import { tradingKeys } from "../api/query-keys";
 import {
@@ -72,12 +72,45 @@ function fmtPct(fraction: number): string {
 	return `${val >= 0 ? "+" : "−"}${Math.abs(val).toFixed(1)}%`;
 }
 
+const DEFAULT_1R_CAPITAL = 250_000;
+const DEFAULT_1R_RISK_PCT = 1.0;
+const DEFAULT_1R_STOP_RATIO = 0.92;
+const DEFAULT_1R_TARGET_RATIO = 1.18;
+
+interface SignalPlanParams {
+	readonly entry: string;
+	readonly stop: string;
+	readonly target: string;
+}
+
+function defaultPlanForSignal(row: TodaySignalRowResponse): SignalPlanParams {
+	const refPrice = row.reference_price > 0 ? row.reference_price : 10;
+	return {
+		entry: String(refPrice),
+		stop: String(Number((refPrice * DEFAULT_1R_STOP_RATIO).toFixed(2))),
+		target: String(Number((refPrice * DEFAULT_1R_TARGET_RATIO).toFixed(2))),
+	};
+}
+
+function makeFillDraftKey(accountId: string, signalDate: string, instrumentId: number, signalId: string): string {
+	return `${accountId}|${signalDate}|${instrumentId}|${signalId}`;
+}
+
 interface ManualFillDraft {
+	readonly draftKey: string;
+	readonly accountId: string;
+	readonly accountName: string;
+	readonly signalDate: string;
 	readonly row: TodaySignalRowResponse;
 	readonly side: "buy" | "sell";
 	readonly idempotencyKey: string;
+	readonly plannedQuantity: number;
+	readonly plannedEntrySnapshot: number;
+	readonly plannedRisk1rSnapshot: number;
 	readonly quantity: string;
 	readonly price: string;
+	readonly fees: string;
+	readonly tradeDate: string;
 	readonly plannedEntry: string;
 	readonly plannedStop: string;
 	readonly plannedTarget: string;
@@ -87,6 +120,8 @@ interface ManualFillDraft {
 }
 
 interface VetoDraft {
+	readonly accountId: string;
+	readonly signalDate: string;
 	readonly row: TodaySignalRowResponse;
 	readonly reasonCode: string;
 	readonly tags: readonly string[];
@@ -97,9 +132,11 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	const queryClient = useQueryClient();
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
+	const isHistoricalReadOnly = clockMode === "historical";
 
 	const [signalDate, setSignalDate] = useState(() =>
-		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso(),
+		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso()),
 	);
 	const [manualAccountId, setManualAccountId] = useState("");
 	const [paperAccountId, setPaperAccountId] = useState("");
@@ -112,8 +149,52 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	const [fillDraft, setFillDraft] = useState<ManualFillDraft | null>(null);
 	const [vetoDraft, setVetoDraft] = useState<VetoDraft | null>(null);
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
+	const [capitalOverride, setCapitalOverride] = useState<{ readonly accountId: string; readonly value: string } | null>(
+		null,
+	);
+	const [riskPctStr, setRiskPctStr] = useState(String(DEFAULT_1R_RISK_PCT));
+	const [signalPlanEdits, setSignalPlanEdits] = useState<Record<string, SignalPlanParams>>({});
+	const [standalonePlan, setStandalonePlan] = useState<SignalPlanParams>({
+		entry: "10",
+		stop: "9.2",
+		target: "11.8",
+	});
+	const [standaloneCalcOpen, setStandaloneCalcOpen] = useState(false);
 
-	const updateFillDraft = (patch: Partial<Omit<ManualFillDraft, "row" | "idempotencyKey">>) => {
+	// React immediately to global QueryClock mode/date changes: clamp date & drop out-of-range drafts/selections
+	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
+	useEffect(() => {
+		const nextSig = `${clockMode}|${clockAsOfDate ?? ""}`;
+		if (nextSig === prevClockSigRef.current) return;
+		prevClockSigRef.current = nextSig;
+		setFillDraft(null);
+		setVetoDraft(null);
+		setServerSizeResult(null);
+		setSelectedSignalId(null);
+		setQuickChartOpen(false);
+		if (clockMode === "historical" && clockAsOfDate) {
+			setSignalDate(clockAsOfDate);
+		} else if (clockMode === "live" && clockLiveDate) {
+			setSignalDate(clockLiveDate);
+		}
+	}, [clockMode, clockAsOfDate, clockLiveDate]);
+
+	const updateFillDraft = (
+		patch: Partial<
+			Omit<
+				ManualFillDraft,
+				| "draftKey"
+				| "accountId"
+				| "accountName"
+				| "signalDate"
+				| "row"
+				| "idempotencyKey"
+				| "plannedQuantity"
+				| "plannedEntrySnapshot"
+				| "plannedRisk1rSnapshot"
+			>
+		>,
+	) => {
 		setFillDraft((prev) =>
 			prev
 				? {
@@ -135,14 +216,52 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	});
 
 	const effectiveManualId = manualAccountId || manualAccountsQuery.data?.[0]?.account_id || "";
+	const activeManualAccountName = useMemo(() => {
+		const matched = (manualAccountsQuery.data ?? []).find((acc) => acc.account_id === effectiveManualId);
+		return matched?.account_name ?? (effectiveManualId || "未选择 Manual 账户");
+	}, [effectiveManualId, manualAccountsQuery.data]);
 	const effectivePaperId = paperAccountId || paperAccountsQuery.data?.[0]?.account_id || "";
 
+	// Pull real Manual account equity as single default capital source for 1R sizing
+	const manualLedgerQuery = useQuery({
+		queryKey: ["signals-manual-equity", effectiveManualId, signalDate],
+		queryFn: () => fetchManualAccountLedger(effectiveManualId, signalDate),
+		enabled: Boolean(effectiveManualId && signalDate),
+		retry: false,
+	});
+
+	const effectiveCapitalStr = useMemo(() => {
+		if (capitalOverride && capitalOverride.accountId === effectiveManualId) {
+			return capitalOverride.value;
+		}
+		const ledgerEquity = Number(manualLedgerQuery.data?.snapshot.total_value ?? 0);
+		if (Number.isFinite(ledgerEquity) && ledgerEquity > 0) {
+			return String(Math.round(ledgerEquity));
+		}
+		return String(DEFAULT_1R_CAPITAL);
+	}, [capitalOverride, effectiveManualId, manualLedgerQuery.data]);
+
+	// Fail-closed draft isolation: clear draft immediately if bound account or date drifts
+	useEffect(() => {
+		if (fillDraft && (fillDraft.accountId !== effectiveManualId || fillDraft.signalDate !== signalDate)) {
+			setFillDraft(null);
+			setFeedback({ kind: "ok", text: "目标 Manual 账户或信号日已变更，原录单草稿已自动清空隔离。" });
+		}
+		if (vetoDraft && (vetoDraft.accountId !== effectiveManualId || vetoDraft.signalDate !== signalDate)) {
+			setVetoDraft(null);
+		}
+	}, [effectiveManualId, fillDraft, signalDate, vetoDraft]);
+
 	const signalsQuery = useQuery({
-		queryKey: signalsV2Keys.today({
-			signalDate,
-			manualAccountId: effectiveManualId || undefined,
-			paperAccountId: effectivePaperId || undefined,
-		}),
+		queryKey: [
+			...signalsV2Keys.today({
+				signalDate,
+				manualAccountId: effectiveManualId || undefined,
+				paperAccountId: effectivePaperId || undefined,
+			}),
+			clockMode,
+			clockAsOfDate ?? "",
+		] as const,
 		queryFn: () =>
 			fetchTodaySignals({
 				signalDate,
@@ -153,17 +272,56 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	});
 
 	const vetoesQuery = useQuery({
-		queryKey: signalsV2Keys.vetoes({ startDate: signalDate, endDate: signalDate }),
+		queryKey: [
+			...signalsV2Keys.vetoes({ startDate: signalDate, endDate: signalDate }),
+			clockMode,
+			clockAsOfDate ?? "",
+		] as const,
 		queryFn: () => fetchSignalVetoes({ startDate: signalDate, endDate: signalDate }),
 		enabled: Boolean(signalDate),
 	});
 
-	const signals = signalsQuery.data?.signals ?? [];
+	const signals = useMemo(() => {
+		const raw = signalsQuery.data?.signals ?? [];
+		if (clockMode === "historical" && clockAsOfDate) {
+			return raw.filter((s) => s.signal_date <= clockAsOfDate);
+		}
+		return raw;
+	}, [clockAsOfDate, clockMode, signalsQuery.data?.signals]);
+
 	const selectedSignal = useMemo(
 		() => signals.find((s) => s.signal_id === selectedSignalId) ?? signals[0] ?? null,
 		[selectedSignalId, signals],
 	);
 	selectedSignalIdRef.current = selectedSignal?.signal_id ?? null;
+
+	const getPlanForRow = useCallback(
+		(row: TodaySignalRowResponse): SignalPlanParams => {
+			const planKey = `${signalDate}|${row.signal_id}`;
+			return signalPlanEdits[planKey] ?? defaultPlanForSignal(row);
+		},
+		[signalDate, signalPlanEdits],
+	);
+
+	const activePlan = useMemo<SignalPlanParams>(
+		() => (selectedSignal ? getPlanForRow(selectedSignal) : standalonePlan),
+		[getPlanForRow, selectedSignal, standalonePlan],
+	);
+
+	const updateActivePlanField = useCallback(
+		(field: keyof SignalPlanParams, value: string) => {
+			if (selectedSignal) {
+				const planKey = `${signalDate}|${selectedSignal.signal_id}`;
+				setSignalPlanEdits((prev) => {
+					const base = prev[planKey] ?? defaultPlanForSignal(selectedSignal);
+					return { ...prev, [planKey]: { ...base, [field]: value } };
+				});
+			} else {
+				setStandalonePlan((prev) => ({ ...prev, [field]: value }));
+			}
+		},
+		[selectedSignal, signalDate],
+	);
 
 	const sizeMutation = useMutation({
 		mutationFn: async (input: PreTrade1RCalcInput) => {
@@ -217,25 +375,33 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 
 	const recordFillMutation = useMutation({
 		mutationFn: async (draft: ManualFillDraft) => {
-			if (!effectiveManualId) throw new Error("请先在「三账户账本」创建或选择一个 Manual 账户");
+			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可写入实盘成交");
+			if (!draft.accountId || draft.accountId !== effectiveManualId) {
+				throw new Error("目标 Manual 账户已变更或未选择，请重新核对账户后再录单");
+			}
 			const qty = Number(draft.quantity);
 			const price = Number(draft.price);
+			const feesNum = Number(draft.fees);
 			if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0) {
 				throw new Error("股数与成交价必须大于 0");
 			}
+			if (!Number.isFinite(feesNum) || feesNum < 0) {
+				throw new Error("手续费须为非负数字");
+			}
 			const eventType = draft.side;
 			const gross = qty * price;
-			return recordManualAccountEvent(effectiveManualId, {
+			const effectiveTradeDate = draft.tradeDate || draft.row.intended_trade_date || draft.signalDate;
+			return recordManualAccountEvent(draft.accountId, {
 				event_type: eventType,
-				trade_date: draft.row.intended_trade_date || signalDate,
-				settlement_date: draft.row.intended_trade_date || signalDate,
+				trade_date: effectiveTradeDate,
+				settlement_date: effectiveTradeDate,
 				idempotency_key: draft.idempotencyKey,
 				actor: "manual-trader",
 				instrument_id: draft.row.instrument_id,
 				quantity: qty,
 				price,
 				gross_amount: gross.toFixed(2),
-				fees: (gross * 0.0003).toFixed(2),
+				fees: feesNum.toFixed(2),
 				tax: eventType === "sell" ? (gross * 0.0005).toFixed(2) : "0",
 				note: draft.note.trim() || `执行信号 ${draft.row.strategy_name}`,
 				attachment_refs: [],
@@ -251,7 +417,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			setFillDraft(null);
 			setFeedback({
 				kind: "ok",
-				text: `已记入 Manual 实盘账本：${draft.row.ts_code} ${draft.quantity} 股（含 1R 参数与 signal_id 追踪）。`,
+				text: `已记入 Manual 实盘账本（${draft.accountName}）：${draft.row.ts_code} ${draft.quantity} 股（含 1R 参数与 signal_id 追踪）。`,
 			});
 			void queryClient.invalidateQueries({ queryKey: signalsV2Keys.all });
 			void queryClient.invalidateQueries({ queryKey: tradingKeys.all });
@@ -263,6 +429,9 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 
 	const vetoMutation = useMutation({
 		mutationFn: async (draft: VetoDraft) => {
+			if (isHistoricalReadOnly) {
+				throw new Error("历史快照只读模式下不可记录信号否决");
+			}
 			if (draft.row.direction === "hold") {
 				throw new Error("持有信号（hold）无须否决，仅买入/卖出调仓信号可记录 Veto");
 			}
@@ -278,7 +447,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				veto_reason_code: draft.reasonCode,
 				veto_tags: [...draft.tags],
 				note: draft.note.trim(),
-				...(effectiveManualId ? { account_id: effectiveManualId } : {}),
+				...(draft.accountId ? { account_id: draft.accountId } : {}),
 			});
 		},
 		onSuccess: (saved) => {
@@ -294,55 +463,97 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 		},
 	});
 
-	const openFillDraftFromRow = useCallback((row: TodaySignalRowResponse, prefill?: PreTrade1RApplyPayload) => {
-		setVetoDraft(null);
-		const refPrice = row.reference_price > 0 ? row.reference_price : 10;
-		const defaultStop = Number((refPrice * 0.92).toFixed(2));
-		const defaultTarget = Number((refPrice * 1.15).toFixed(2));
-		const auto1r = prefill
-			? null
-			: computeLocalPreTrade1R({
-					totalCapital: 250_000,
-					riskPct: 0.01,
-					entryPrice: refPrice,
-					stopPrice: defaultStop,
-					targetPrice: defaultTarget,
-					instrumentCode: row.ts_code,
-				});
-		const defaultQty = prefill
-			? prefill.suggestedShares
-			: auto1r && auto1r.suggestedShares > 0
-				? auto1r.suggestedShares
-				: (auto1r?.lotStep ?? 100);
-		const defaultEntry = prefill ? prefill.entryPrice : refPrice;
-		const defaultRisk1r = prefill
-			? prefill.risk1r
-			: auto1r && auto1r.risk1r > 0
-				? auto1r.risk1r
-				: Number((defaultQty * Math.max(defaultEntry - defaultStop, 0)).toFixed(2));
-		const side: "buy" | "sell" =
-			row.direction === "sell"
-				? "sell"
-				: row.direction === "buy"
-					? "buy"
-					: row.weight_delta_vs_manual < 0
-						? "sell"
-						: "buy";
+	const openFillDraftFromRow = useCallback(
+		(row: TodaySignalRowResponse, prefill?: PreTrade1RApplyPayload) => {
+			if (isHistoricalReadOnly) return;
+			setVetoDraft(null);
+			setSelectedSignalId(row.signal_id);
+			if (selectedSignalIdRef.current !== row.signal_id) {
+				setServerSizeResult(null);
+			}
+			const plan = getPlanForRow(row);
+			const planEntryNum = Number(plan.entry);
+			const planStopNum = Number(plan.stop);
+			const planTargetNum = plan.target.trim() ? Number(plan.target) : null;
+			const refPrice = Number.isFinite(planEntryNum) && planEntryNum > 0 ? planEntryNum : row.reference_price || 10;
+			const defaultStop =
+				Number.isFinite(planStopNum) && planStopNum > 0
+					? planStopNum
+					: Number((refPrice * DEFAULT_1R_STOP_RATIO).toFixed(2));
+			const defaultTarget =
+				planTargetNum !== null && Number.isFinite(planTargetNum) && planTargetNum > 0
+					? planTargetNum
+					: Number((refPrice * DEFAULT_1R_TARGET_RATIO).toFixed(2));
 
-		setFillDraft({
-			row,
-			side,
-			idempotencyKey: mintFillIdempotencyKey(row.signal_id),
-			quantity: String(defaultQty),
-			price: String(defaultEntry),
-			plannedEntry: String(defaultEntry),
-			plannedStop: String(prefill ? prefill.stopPrice : defaultStop),
-			plannedTarget: prefill?.targetPrice ? String(prefill.targetPrice) : String(defaultTarget),
-			risk1r: defaultRisk1r > 0 ? defaultRisk1r.toFixed(2) : "",
-			tags: [],
-			note: "",
-		});
-	}, []);
+			const sharedCapital = Number(effectiveCapitalStr);
+			const sharedRiskPct = Number(riskPctStr) / 100;
+			const auto1r = prefill
+				? null
+				: computeLocalPreTrade1R({
+						totalCapital: Number.isFinite(sharedCapital) && sharedCapital > 0 ? sharedCapital : DEFAULT_1R_CAPITAL,
+						riskPct: Number.isFinite(sharedRiskPct) && sharedRiskPct > 0 ? sharedRiskPct : DEFAULT_1R_RISK_PCT / 100,
+						entryPrice: refPrice,
+						stopPrice: defaultStop,
+						targetPrice: defaultTarget,
+						instrumentCode: row.ts_code,
+					});
+			const defaultQty = prefill
+				? prefill.suggestedShares
+				: auto1r?.valid
+					? auto1r.suggestedShares
+					: (auto1r?.lotStep ?? 100);
+			const defaultEntry = prefill ? prefill.entryPrice : refPrice;
+			const defaultStopPrice = prefill ? prefill.stopPrice : defaultStop;
+			const defaultTargetPrice = prefill ? (prefill.targetPrice ?? defaultTarget) : defaultTarget;
+			const defaultRisk1r = prefill
+				? prefill.risk1r
+				: auto1r?.valid
+					? auto1r.risk1r
+					: Number((defaultQty * Math.max(defaultEntry - defaultStopPrice, 0)).toFixed(2));
+			const side: "buy" | "sell" =
+				row.direction === "sell"
+					? "sell"
+					: row.direction === "buy"
+						? "buy"
+						: row.weight_delta_vs_manual < 0
+							? "sell"
+							: "buy";
+			const estimatedFees = (defaultQty * defaultEntry * 0.0003).toFixed(2);
+			const defaultTradeDate = row.intended_trade_date || signalDate;
+
+			setFillDraft({
+				draftKey: makeFillDraftKey(effectiveManualId, signalDate, row.instrument_id, row.signal_id),
+				accountId: effectiveManualId,
+				accountName: activeManualAccountName,
+				signalDate,
+				row,
+				side,
+				idempotencyKey: mintFillIdempotencyKey(row.signal_id),
+				plannedQuantity: defaultQty,
+				plannedEntrySnapshot: defaultEntry,
+				plannedRisk1rSnapshot: defaultRisk1r,
+				quantity: String(defaultQty),
+				price: String(defaultEntry),
+				fees: estimatedFees,
+				tradeDate: defaultTradeDate,
+				plannedEntry: String(defaultEntry),
+				plannedStop: String(defaultStopPrice),
+				plannedTarget: String(defaultTargetPrice),
+				risk1r: defaultRisk1r > 0 ? defaultRisk1r.toFixed(2) : "0.00",
+				tags: [],
+				note: "",
+			});
+		},
+		[
+			activeManualAccountName,
+			effectiveCapitalStr,
+			effectiveManualId,
+			getPlanForRow,
+			isHistoricalReadOnly,
+			riskPctStr,
+			signalDate,
+		],
+	);
 
 	const columns = useMemo<readonly DittoTableColumn<TodaySignalRowResponse>[]>(
 		() => [
@@ -450,6 +661,8 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						<Button
 							size="sm"
 							variant="default"
+							disabled={isHistoricalReadOnly}
+							title={isHistoricalReadOnly ? "历史快照只读模式下不可录单" : undefined}
 							data-testid={`signal-fill-btn-${row.signal_id}`}
 							onClick={() => openFillDraftFromRow(row)}
 						>
@@ -458,11 +671,14 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						<Button
 							size="sm"
 							variant="secondary"
-							disabled={row.is_vetoed || row.direction === "hold"}
+							disabled={isHistoricalReadOnly || row.is_vetoed || row.direction === "hold"}
+							title={isHistoricalReadOnly ? "历史快照只读模式下不可否决" : undefined}
 							data-testid={`signal-veto-btn-${row.signal_id}`}
 							onClick={() => {
 								setFillDraft(null);
 								setVetoDraft({
+									accountId: effectiveManualId,
+									signalDate,
 									row,
 									reasonCode: VETO_REASONS[0]!.code,
 									tags: ["ICT_LiquiditySweep"],
@@ -476,7 +692,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				),
 			},
 		],
-		[openFillDraftFromRow],
+		[effectiveManualId, isHistoricalReadOnly, openFillDraftFromRow, signalDate],
 	);
 
 	const quickChartTarget = selectedSignal
@@ -489,6 +705,24 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 		: null;
 
 	const minefieldCount = signals.filter((s) => s.is_one_word_limit || s.is_suspended || s.has_recent_unlock_30d).length;
+	const isSignalsError = signalsQuery.isError;
+	const hasSignals = !isSignalsError && signals.length > 0;
+
+	const fillDeviation = useMemo(() => {
+		if (!fillDraft) return null;
+		const actualQty = Number(fillDraft.quantity);
+		const actualPrice = Number(fillDraft.price);
+		const qtyDelta = Number.isFinite(actualQty) ? actualQty - fillDraft.plannedQuantity : null;
+		const priceDelta =
+			Number.isFinite(actualPrice) && fillDraft.plannedEntrySnapshot > 0
+				? actualPrice - fillDraft.plannedEntrySnapshot
+				: null;
+		const priceDeltaPct =
+			priceDelta !== null && fillDraft.plannedEntrySnapshot > 0
+				? (priceDelta / fillDraft.plannedEntrySnapshot) * 100
+				: null;
+		return { qtyDelta, priceDelta, priceDeltaPct };
+	}, [fillDraft]);
 
 	const content = (
 		<div data-testid="portfolio-signals-page" className="grid gap-(--density-gutter) p-(--density-panel-padding)">
@@ -498,7 +732,17 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border-subtle) pb-3"
 			>
 				<div>
-					<h1 className="text-lg font-semibold text-(--color-foreground)">今日执行与信号流</h1>
+					<div className="flex flex-wrap items-center gap-2">
+						<h1 className="text-lg font-semibold text-(--color-foreground)">今日执行与信号流</h1>
+						{isHistoricalReadOnly && (
+							<span
+								data-testid="signals-historical-readonly-badge"
+								className="rounded-(--radius-sm) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-2 py-0.5 text-xs font-medium text-(--risk-medium-fg)"
+							>
+								历史快照只读（≤ {clockAsOfDate}）· 写操作已禁用
+							</span>
+						)}
+					</div>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
 						Active 策略目标 vs Paper / Manual 持仓差异、一字板/解禁排雷、事前 1R 取整试算与 PA/ICT 否决留痕（J/K + Space
 						快查 K 线）。
@@ -510,15 +754,29 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						<input
 							aria-label="信号日期"
 							type="date"
+							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
 							value={signalDate}
-							onChange={(e) => setSignalDate(e.currentTarget.value)}
+							onChange={(e) => {
+								const rawDate = e.currentTarget.value;
+								const clamped =
+									isHistoricalReadOnly && clockAsOfDate && rawDate > clockAsOfDate ? clockAsOfDate : rawDate;
+								setSignalDate(clamped);
+								setFillDraft(null);
+								setVetoDraft(null);
+								setServerSizeResult(null);
+							}}
 							className={INPUT_CLASS}
 						/>
 					</label>
 					<select
 						aria-label="对照 Manual 账户"
 						value={effectiveManualId}
-						onChange={(e) => setManualAccountId(e.currentTarget.value)}
+						onChange={(e) => {
+							setManualAccountId(e.currentTarget.value);
+							setFillDraft(null);
+							setVetoDraft(null);
+							setServerSizeResult(null);
+						}}
 						className={INPUT_CLASS}
 					>
 						<option value="">Manual 账户（默认）</option>
@@ -544,29 +802,66 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				</div>
 			</header>
 
+			{isSignalsError && (
+				<div
+					role="alert"
+					data-testid="signals-error-banner"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-md) border border-(--risk-critical-fg) bg-(--risk-critical-bg) px-3 py-2.5 text-xs text-(--risk-critical-fg)"
+				>
+					<div>
+						<strong>信号接口读取失败（以下计数均标为未知，已保留当前日期与账户筛选）：</strong>
+						<span className="ml-1">
+							{signalsQuery.error instanceof Error ? signalsQuery.error.message : String(signalsQuery.error)}
+						</span>
+					</div>
+					<Button
+						size="sm"
+						variant="secondary"
+						onClick={() => {
+							void signalsQuery.refetch();
+							void vetoesQuery.refetch();
+						}}
+					>
+						重试读取信号
+					</Button>
+				</div>
+			)}
+
 			<div className="grid gap-2 sm:grid-cols-4 text-xs">
 				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
 					<div className="text-(--color-foreground-secondary)">活跃策略数</div>
-					<div className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
-						{signalsQuery.data?.active_strategy_count ?? 0}
+					<div
+						data-testid="signals-kpi-active-strategies"
+						className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)"
+					>
+						{isSignalsError ? "—" : (signalsQuery.data?.active_strategy_count ?? 0)}
 					</div>
 				</div>
 				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
 					<div className="text-(--color-foreground-secondary)">今日信号总数</div>
-					<div className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
-						{signals.length}
+					<div
+						data-testid="signals-kpi-total"
+						className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)"
+					>
+						{isSignalsError ? "—" : signals.length}
 					</div>
 				</div>
 				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
 					<div className="text-(--color-foreground-secondary)">排雷提示</div>
-					<div className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
-						{minefieldCount}
+					<div
+						data-testid="signals-kpi-minefield"
+						className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)"
+					>
+						{isSignalsError ? "—" : minefieldCount}
 					</div>
 				</div>
 				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
 					<div className="text-(--color-foreground-secondary)">已主动否决（Veto）</div>
-					<div className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
-						{signalsQuery.data?.veto_count ?? vetoesQuery.data?.length ?? 0}
+					<div
+						data-testid="signals-kpi-veto"
+						className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)"
+					>
+						{isSignalsError ? "—" : (signalsQuery.data?.veto_count ?? vetoesQuery.data?.length ?? 0)}
 					</div>
 				</div>
 			</div>
@@ -585,19 +880,61 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				</div>
 			)}
 
-			{/* Embedded Pre-Trade 1R Calculator bound to selected signal */}
-			<PreTrade1RCalculator
-				key={selectedSignal?.signal_id ?? "default-1r"}
-				instrumentCode={selectedSignal?.ts_code ?? ""}
-				instrumentName={selectedSignal?.name ?? ""}
-				initialEntryPrice={selectedSignal?.reference_price ?? 10}
-				initialStopPrice={selectedSignal ? Number((selectedSignal.reference_price * 0.92).toFixed(2)) : 9.2}
-				initialTargetPrice={selectedSignal ? Number((selectedSignal.reference_price * 1.18).toFixed(2)) : 11.8}
-				serverResult={serverSizeResult}
-				isCalculatingServer={sizeMutation.isPending}
-				onCalculateServer={(input) => sizeMutation.mutate(input)}
-				onApplyToOrder={selectedSignal ? (payload) => openFillDraftFromRow(selectedSignal, payload) : undefined}
-			/>
+			{/* Embedded Pre-Trade 1R Calculator: bound to selected signal when non-empty; collapsed when queue empty */}
+			{hasSignals && selectedSignal ? (
+				<PreTrade1RCalculator
+					instrumentCode={selectedSignal.ts_code}
+					instrumentName={selectedSignal.name}
+					capital={effectiveCapitalStr}
+					onCapitalChange={(val) => setCapitalOverride({ accountId: effectiveManualId, value: val })}
+					riskPct={riskPctStr}
+					onRiskPctChange={setRiskPctStr}
+					entryPrice={activePlan.entry}
+					onEntryPriceChange={(val) => updateActivePlanField("entry", val)}
+					stopPrice={activePlan.stop}
+					onStopPriceChange={(val) => updateActivePlanField("stop", val)}
+					targetPrice={activePlan.target}
+					onTargetPriceChange={(val) => updateActivePlanField("target", val)}
+					disabledWrite={isHistoricalReadOnly}
+					serverResult={serverSizeResult}
+					isCalculatingServer={sizeMutation.isPending}
+					onCalculateServer={(input) => sizeMutation.mutate(input)}
+					onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
+				/>
+			) : !signalsQuery.isLoading && !isSignalsError ? (
+				standaloneCalcOpen ? (
+					<div className="space-y-2">
+						<div className="flex items-center justify-end">
+							<Button size="sm" variant="secondary" onClick={() => setStandaloneCalcOpen(false)}>
+								收起独立 1R 试算
+							</Button>
+						</div>
+						<PreTrade1RCalculator
+							standaloneMode
+							capital={effectiveCapitalStr}
+							onCapitalChange={(val) => setCapitalOverride({ accountId: effectiveManualId, value: val })}
+							riskPct={riskPctStr}
+							onRiskPctChange={setRiskPctStr}
+							entryPrice={standalonePlan.entry}
+							onEntryPriceChange={(val) => updateActivePlanField("entry", val)}
+							stopPrice={standalonePlan.stop}
+							onStopPriceChange={(val) => updateActivePlanField("stop", val)}
+							targetPrice={standalonePlan.target}
+							onTargetPriceChange={(val) => updateActivePlanField("target", val)}
+						/>
+					</div>
+				) : (
+					<div
+						data-testid="signals-empty-1r-collapsed"
+						className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) px-3 py-2 text-xs text-(--color-foreground-secondary)"
+					>
+						<span>当前信号日队列为空，已收起信号建议股数（不显示虚假仓位建议）。</span>
+						<Button size="sm" variant="secondary" onClick={() => setStandaloneCalcOpen(true)}>
+							展开独立 1R 试算
+						</Button>
+					</div>
+				)
+			) : null}
 
 			{/* Active signals table */}
 			<section aria-label="今日策略目标信号列表">
@@ -605,12 +942,9 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-6 text-center text-xs text-(--color-foreground-secondary)">
 						正在读取 Active 策略今日信号包…
 					</div>
-				) : signalsQuery.isError ? (
-					<div
-						role="alert"
-						className="rounded-(--radius-md) border border-(--risk-critical-fg) p-4 text-xs text-(--risk-critical-fg)"
-					>
-						读取信号失败：{String(signalsQuery.error)}
+				) : isSignalsError ? (
+					<div className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4 text-xs text-(--color-foreground-secondary)">
+						信号列表暂不可用，请点击上方「重试读取信号」。
 					</div>
 				) : (
 					<DittoTable
@@ -626,6 +960,9 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						onActiveRowChange={(row) => {
 							setSelectedSignalId(row.signal_id);
 							setServerSizeResult(null);
+							if (fillDraft && fillDraft.row.signal_id !== row.signal_id) {
+								setFillDraft(null);
+							}
 						}}
 						onToggleQuickChart={(row, rowEl) => {
 							setReturnFocusEl(rowEl);
@@ -640,7 +977,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				)}
 			</section>
 
-			{/* Inline Manual Fill drawer/panel carrying 1R & signal_id */}
+			{/* Inline Manual Fill drawer/panel carrying 1R, planned-vs-actual & account isolation */}
 			{fillDraft && (
 				<section
 					aria-label="记入实盘成交"
@@ -648,11 +985,17 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					className="rounded-(--radius-md) border border-(--brand-accent) bg-(--color-surface-1) p-3 text-xs space-y-3"
 				>
 					<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
-						<div className="flex items-center gap-2">
+						<div className="flex flex-wrap items-center gap-2">
 							<h2 className="text-sm font-semibold text-(--color-foreground)">
 								记入实盘成交 · {fillDraft.row.ts_code} {fillDraft.row.name}（
 								{fillDraft.side === "sell" ? "卖出" : "买入"}）
 							</h2>
+							<span
+								data-testid="signal-fill-target-account"
+								className="rounded-(--radius-sm) border border-(--chart-combo-manual)/50 bg-(--color-surface-strip) px-2 py-0.5 font-medium text-(--chart-combo-manual)"
+							>
+								目标实盘账户：Manual · {fillDraft.accountName}
+							</span>
 							{fillDraft.row.direction === "hold" && (
 								<select
 									aria-label="持有调仓方向"
@@ -667,9 +1010,52 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						</div>
 						<span className="font-data text-(--color-foreground-secondary)">signal_id: {fillDraft.row.signal_id}</span>
 					</div>
-					<div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+
+					{/* Side-by-side Planned vs Actual summary & deviation */}
+					<div className="grid gap-2 lg:grid-cols-2">
+						<div
+							data-testid="signal-fill-planned-summary"
+							className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5"
+						>
+							<div className="font-medium text-(--color-foreground)">原计划 1R 方案（来自上方试算器）</div>
+							<div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 font-data tabular-nums text-(--color-foreground-secondary)">
+								<span>计划股数：{fillDraft.plannedQuantity.toLocaleString("zh-CN")} 股</span>
+								<span>计划入场：¥{fillDraft.plannedEntrySnapshot.toFixed(2)}</span>
+								<span>计划止损：¥{fillDraft.plannedStop || "—"}</span>
+								<span>计划目标：¥{fillDraft.plannedTarget || "—"}</span>
+								<span>计划 1R：¥{fillDraft.plannedRisk1rSnapshot.toFixed(2)}</span>
+								<span>信号日：{fillDraft.signalDate}</span>
+							</div>
+						</div>
+						<div
+							data-testid="signal-fill-deviation"
+							className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5"
+						>
+							<div className="font-medium text-(--color-foreground)">实际成交偏差核对</div>
+							<div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 font-data tabular-nums text-(--color-foreground-secondary)">
+								<span>
+									数量偏差：
+									{fillDeviation?.qtyDelta !== null && fillDeviation?.qtyDelta !== undefined
+										? `${fillDeviation.qtyDelta > 0 ? "+" : ""}${fillDeviation.qtyDelta} 股`
+										: "—"}
+								</span>
+								<span>
+									价格滑点：
+									{fillDeviation?.priceDelta !== null &&
+									fillDeviation?.priceDelta !== undefined &&
+									fillDeviation.priceDeltaPct !== null
+										? `${fillDeviation.priceDelta >= 0 ? "+" : ""}${fillDeviation.priceDelta.toFixed(2)} (${fillDeviation.priceDeltaPct >= 0 ? "+" : ""}${fillDeviation.priceDeltaPct.toFixed(2)}%)`
+										: "—"}
+								</span>
+								<span>实盘成交日：{fillDraft.tradeDate || "—"}</span>
+								<span>实盘费用：¥{fillDraft.fees || "0.00"}</span>
+							</div>
+						</div>
+					</div>
+
+					<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
-							成交股数
+							实际成交股数
 							<input
 								aria-label="实盘成交股数"
 								type="number"
@@ -679,7 +1065,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 							/>
 						</label>
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
-							成交价格
+							实际成交价格
 							<input
 								aria-label="实盘成交价"
 								type="number"
@@ -690,8 +1076,34 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 							/>
 						</label>
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							实际手续费（元）
+							<input
+								aria-label="实际手续费"
+								type="number"
+								step="0.01"
+								min="0"
+								value={fillDraft.fees}
+								onChange={(e) => updateFillDraft({ fees: e.currentTarget.value })}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							实际成交日期
+							<input
+								aria-label="实际成交日期"
+								type="date"
+								value={fillDraft.tradeDate}
+								onChange={(e) => updateFillDraft({ tradeDate: e.currentTarget.value })}
+								className={INPUT_CLASS}
+							/>
+						</label>
+					</div>
+
+					<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
 							计划入场价
 							<input
+								aria-label="计划入场价"
 								type="number"
 								step="0.01"
 								value={fillDraft.plannedEntry}
@@ -702,6 +1114,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
 							结构止损价
 							<input
+								aria-label="结构止损价"
 								type="number"
 								step="0.01"
 								value={fillDraft.plannedStop}
@@ -712,6 +1125,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
 							计划目标价
 							<input
+								aria-label="计划目标价"
 								type="number"
 								step="0.01"
 								value={fillDraft.plannedTarget}
@@ -756,19 +1170,24 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 							);
 						})}
 					</div>
-					<div className="flex items-center justify-end gap-2">
-						<Button size="sm" variant="secondary" onClick={() => setFillDraft(null)}>
-							取消
-						</Button>
-						<Button
-							size="sm"
-							variant="default"
-							disabled={recordFillMutation.isPending}
-							onClick={() => recordFillMutation.mutate(fillDraft)}
-							data-testid="signal-fill-submit"
-						>
-							{recordFillMutation.isPending ? "写入账本中…" : "确认写入单手工账本"}
-						</Button>
+					<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--color-border-subtle) pt-2">
+						<span className="text-(--color-foreground-secondary)">
+							即将写入账户：<strong className="text-(--chart-combo-manual)">Manual · {fillDraft.accountName}</strong>
+						</span>
+						<div className="flex items-center gap-2">
+							<Button size="sm" variant="secondary" onClick={() => setFillDraft(null)}>
+								取消
+							</Button>
+							<Button
+								size="sm"
+								variant="default"
+								disabled={recordFillMutation.isPending || isHistoricalReadOnly}
+								onClick={() => recordFillMutation.mutate(fillDraft)}
+								data-testid="signal-fill-submit"
+							>
+								{recordFillMutation.isPending ? "写入账本中…" : `确认写入「${fillDraft.accountName}」账本`}
+							</Button>
+						</div>
 					</div>
 				</section>
 			)}
@@ -817,7 +1236,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						<Button
 							size="sm"
 							variant="default"
-							disabled={vetoMutation.isPending}
+							disabled={vetoMutation.isPending || isHistoricalReadOnly}
 							onClick={() => vetoMutation.mutate(vetoDraft)}
 							data-testid="signal-veto-submit"
 						>

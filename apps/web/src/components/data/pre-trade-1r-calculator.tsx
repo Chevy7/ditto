@@ -68,6 +68,18 @@ export interface PreTrade1RCalculatorProps {
 	readonly initialEntryPrice?: number | undefined;
 	readonly initialStopPrice?: number | undefined;
 	readonly initialTargetPrice?: number | undefined;
+	readonly capital?: string | undefined;
+	readonly onCapitalChange?: ((value: string) => void) | undefined;
+	readonly riskPct?: string | undefined;
+	readonly onRiskPctChange?: ((value: string) => void) | undefined;
+	readonly entryPrice?: string | undefined;
+	readonly onEntryPriceChange?: ((value: string) => void) | undefined;
+	readonly stopPrice?: string | undefined;
+	readonly onStopPriceChange?: ((value: string) => void) | undefined;
+	readonly targetPrice?: string | undefined;
+	readonly onTargetPriceChange?: ((value: string) => void) | undefined;
+	readonly standaloneMode?: boolean | undefined;
+	readonly disabledWrite?: boolean | undefined;
 	readonly availableCash?: number | null | undefined;
 	readonly serverResult?: PreTrade1RServerResult | null | undefined;
 	readonly isCalculatingServer?: boolean | undefined;
@@ -188,6 +200,18 @@ export function PreTrade1RCalculator({
 	initialEntryPrice = 10,
 	initialStopPrice = 9.2,
 	initialTargetPrice = 12,
+	capital,
+	onCapitalChange,
+	riskPct,
+	onRiskPctChange,
+	entryPrice,
+	onEntryPriceChange,
+	stopPrice,
+	onStopPriceChange,
+	targetPrice,
+	onTargetPriceChange,
+	standaloneMode = false,
+	disabledWrite = false,
 	availableCash = null,
 	serverResult = null,
 	isCalculatingServer = false,
@@ -196,11 +220,38 @@ export function PreTrade1RCalculator({
 	testId = "pre-trade-1r-calculator",
 }: PreTrade1RCalculatorProps) {
 	const headingId = useId();
-	const [capitalStr, setCapitalStr] = useState(String(initialCapital));
-	const [riskPctStr, setRiskPctStr] = useState(String(initialRiskPct));
-	const [entryStr, setEntryStr] = useState(String(initialEntryPrice));
-	const [stopStr, setStopStr] = useState(String(initialStopPrice));
-	const [targetStr, setTargetStr] = useState(initialTargetPrice ? String(initialTargetPrice) : "");
+	const [internalCapitalStr, setInternalCapitalStr] = useState(String(initialCapital));
+	const [internalRiskPctStr, setInternalRiskPctStr] = useState(String(initialRiskPct));
+	const [internalEntryStr, setInternalEntryStr] = useState(String(initialEntryPrice));
+	const [internalStopStr, setInternalStopStr] = useState(String(initialStopPrice));
+	const [internalTargetStr, setInternalTargetStr] = useState(initialTargetPrice ? String(initialTargetPrice) : "");
+
+	const capitalStr = capital ?? internalCapitalStr;
+	const riskPctStr = riskPct ?? internalRiskPctStr;
+	const entryStr = entryPrice ?? internalEntryStr;
+	const stopStr = stopPrice ?? internalStopStr;
+	const targetStr = targetPrice ?? internalTargetStr;
+
+	const handleCapitalChange = (next: string) => {
+		if (capital === undefined) setInternalCapitalStr(next);
+		onCapitalChange?.(next);
+	};
+	const handleRiskPctChange = (next: string) => {
+		if (riskPct === undefined) setInternalRiskPctStr(next);
+		onRiskPctChange?.(next);
+	};
+	const handleEntryChange = (next: string) => {
+		if (entryPrice === undefined) setInternalEntryStr(next);
+		onEntryPriceChange?.(next);
+	};
+	const handleStopChange = (next: string) => {
+		if (stopPrice === undefined) setInternalStopStr(next);
+		onStopPriceChange?.(next);
+	};
+	const handleTargetChange = (next: string) => {
+		if (targetPrice === undefined) setInternalTargetStr(next);
+		onTargetPriceChange?.(next);
+	};
 
 	const parsedInput = useMemo<PreTrade1RCalcInput>(() => {
 		const targetVal = targetStr.trim() ? Number(targetStr) : null;
@@ -253,9 +304,19 @@ export function PreTrade1RCalculator({
 						{local.isStarBoard ? "科创板 200 股向下取整" : "主板 / 创业板 / ETF 100 股向下取整"}
 					</p>
 				</div>
-				<span className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-0.5 font-data text-xs text-(--color-foreground-secondary)">
-					手数步长 {displayedLotStep} 股
-				</span>
+				<div className="flex flex-wrap items-center gap-2">
+					{standaloneMode && (
+						<span
+							data-testid={`${testId}-standalone-badge`}
+							className="rounded-(--radius-sm) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-2 py-0.5 text-xs font-medium text-(--risk-medium-fg)"
+						>
+							独立试算 · 不关联当前信号
+						</span>
+					)}
+					<span className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-0.5 font-data text-xs text-(--color-foreground-secondary)">
+						手数步长 {displayedLotStep} 股
+					</span>
+				</div>
 			</div>
 
 			<div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
@@ -266,7 +327,7 @@ export function PreTrade1RCalculator({
 						type="number"
 						step="1000"
 						value={capitalStr}
-						onChange={(e) => setCapitalStr(e.currentTarget.value)}
+						onChange={(e) => handleCapitalChange(e.currentTarget.value)}
 						className={INPUT_CLASS}
 					/>
 				</label>
@@ -279,7 +340,7 @@ export function PreTrade1RCalculator({
 						min="0.1"
 						max="20"
 						value={riskPctStr}
-						onChange={(e) => setRiskPctStr(e.currentTarget.value)}
+						onChange={(e) => handleRiskPctChange(e.currentTarget.value)}
 						className={INPUT_CLASS}
 					/>
 				</label>
@@ -290,7 +351,7 @@ export function PreTrade1RCalculator({
 						type="number"
 						step="0.01"
 						value={entryStr}
-						onChange={(e) => setEntryStr(e.currentTarget.value)}
+						onChange={(e) => handleEntryChange(e.currentTarget.value)}
 						className={INPUT_CLASS}
 					/>
 				</label>
@@ -301,7 +362,7 @@ export function PreTrade1RCalculator({
 						type="number"
 						step="0.01"
 						value={stopStr}
-						onChange={(e) => setStopStr(e.currentTarget.value)}
+						onChange={(e) => handleStopChange(e.currentTarget.value)}
 						className={INPUT_CLASS}
 					/>
 				</label>
@@ -312,7 +373,7 @@ export function PreTrade1RCalculator({
 						type="number"
 						step="0.01"
 						value={targetStr}
-						onChange={(e) => setTargetStr(e.currentTarget.value)}
+						onChange={(e) => handleTargetChange(e.currentTarget.value)}
 						className={INPUT_CLASS}
 					/>
 				</label>
@@ -400,7 +461,8 @@ export function PreTrade1RCalculator({
 				{onApplyToOrder && (
 					<button
 						type="button"
-						disabled={!local.valid || displayedShares <= 0}
+						disabled={!local.valid || displayedShares <= 0 || disabledWrite}
+						title={disabledWrite ? "历史快照只读模式已禁用实盘录单" : undefined}
 						onClick={() =>
 							onApplyToOrder({
 								suggestedShares: displayedShares,
@@ -412,7 +474,9 @@ export function PreTrade1RCalculator({
 						}
 						className="rounded-(--radius-sm) bg-(--brand-accent) px-3 py-1.5 text-xs font-medium text-(--brand-accent-fg) disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 					>
-						带入实盘录单（{displayedShares} 股 / 1R ¥{fmtMoney(displayedRisk1r)}）
+						{disabledWrite
+							? "历史只读 · 禁录单"
+							: `带入实盘录单（${displayedShares} 股 / 1R ¥${fmtMoney(displayedRisk1r)}）`}
 					</button>
 				)}
 			</div>

@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { SystemSettingsPage } from "@/features/system";
+import { SystemSettingsWorkflow } from "@/workflows/system-settings";
 
 export const Route = createFileRoute("/system/settings")({
-	component: SystemSettingsPage,
+	component: SystemSettingsWorkflow,
 	staticData: { title: "System Settings" },
 });

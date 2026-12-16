@@ -13,6 +13,7 @@ import {
 export interface TodayAccountSectionProps {
 	readonly accountPnl: TodayAccountPnlResponse | null;
 	readonly accountsDegraded?: boolean;
+	readonly fallbackReason?: string | null;
 	readonly activeInstrumentId: number | null;
 	readonly onFocusInstrument: (instrumentId: number) => void;
 	readonly onOpenInstrument?: (instrumentId: number, observeDate?: string | null) => void;
@@ -36,6 +37,7 @@ function directionArrow(value: number): string {
 export function TodayAccountSection({
 	accountPnl,
 	accountsDegraded = false,
+	fallbackReason = null,
 	activeInstrumentId,
 	onFocusInstrument,
 	onOpenInstrument,
@@ -145,6 +147,16 @@ export function TodayAccountSection({
 						偏好设置切换首页默认账户
 					</Link>
 				</div>
+
+				{fallbackReason && (
+					<p
+						role="status"
+						data-testid="today-account-fallback-notice"
+						className="rounded-(--radius-sm) border border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg) px-2 py-1 text-xs text-(--color-foreground-secondary)"
+					>
+						{fallbackReason}
+					</p>
+				)}
 
 				{accountsDegraded && (
 					<p role="status" data-testid="today-accounts-degraded" className="text-xs text-(--text-warning)">

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
 	ChartCockpit,
 	type CockpitBar,
@@ -39,13 +39,43 @@ import {
 } from "../api/review-cockpit";
 import { triggerBlobDownload } from "../lib/download";
 
+export interface ReviewStrategyOption {
+	readonly strategyId: string;
+	readonly name: string;
+}
+
+export interface ReviewInstrumentLabel {
+	readonly tsCode: string;
+	readonly name: string;
+}
+
 export interface ReviewCockpitPageProps {
 	readonly initialAccountId?: string | undefined;
 	readonly initialAccountKind?: "manual" | "paper" | undefined;
 	readonly initialStartDate?: string | undefined;
 	readonly initialEndDate?: string | undefined;
 	readonly initialExpandedPlanId?: string | undefined;
+	readonly strategyOptions?: readonly ReviewStrategyOption[] | undefined;
+	readonly instrumentLabelsById?: Readonly<Record<number, ReviewInstrumentLabel>> | undefined;
 }
+
+const MISSING_COMPARATOR_LABELS: Readonly<Record<string, string>> = {
+	paper_account_id: "独立 Paper 模拟账户",
+	paper_account_missing: "独立 Paper 模拟账户",
+	strategy_id: "对照 Model 策略基线",
+	model_strategy_missing: "对照 Model 策略基线",
+	model_signals: "区间内 Model 策略调仓信号",
+	model_signals_missing: "区间内 Model 策略调仓信号",
+	paper_history: "区间内 Paper 账户净值历史",
+	paper_history_missing: "区间内 Paper 账户净值历史",
+};
+
+const BENCHMARK_INDEX_OPTIONS: readonly { readonly code: string; readonly label: string }[] = [
+	{ code: "", label: "基准：自动匹配策略池" },
+	{ code: "000300.SH", label: "沪深 300 (000300.SH)" },
+	{ code: "000905.SH", label: "中证 500 (000905.SH)" },
+	{ code: "000852.SH", label: "中证 1000 (000852.SH)" },
+];
 
 type PeriodPreset = "week" | "month" | "quarter" | "custom";
 
@@ -510,12 +540,20 @@ export function ReviewCockpitPage({
 	initialStartDate,
 	initialEndDate,
 	initialExpandedPlanId,
+	strategyOptions = [],
+	instrumentLabelsById = {},
 }: ReviewCockpitPageProps = {}) {
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
-	const anchorDate = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso();
+	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
+	const isHistoricalReadOnly = clockMode === "historical";
+	const anchorDate =
+		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso());
 
 	const [accountId, setAccountId] = useState(initialAccountId ?? "");
+	const [comparePaperAccountId, setComparePaperAccountId] = useState("");
+	const [compareStrategyId, setCompareStrategyId] = useState("");
+	const [benchmarkIndexCode, setBenchmarkIndexCode] = useState("");
 	const [periodPreset, setPeriodPreset] = useState<PeriodPreset>(initialStartDate ? "custom" : "week");
 	const [startDate, setStartDate] = useState(initialStartDate ?? isoDateOffset(anchorDate, -7));
 	const [endDate, setEndDate] = useState(initialEndDate ?? anchorDate);
@@ -527,6 +565,29 @@ export function ReviewCockpitPage({
 		const [y, m] = (initialEndDate ?? anchorDate).split("-");
 		return { year: Number(y) || 2026, month: Number(m) || 12 };
 	});
+
+	// React immediately to global QueryClock rollback/mode change: clamp dates & clear stale selections
+	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
+	useEffect(() => {
+		const nextSig = `${clockMode}|${clockAsOfDate ?? ""}`;
+		if (nextSig === prevClockSigRef.current) return;
+		prevClockSigRef.current = nextSig;
+		setSelectedLegId(null);
+		setSelectedTradeId(null);
+		setSelectedCalendarDate(null);
+		setExpandedPlanId(null);
+		if (clockMode === "historical" && clockAsOfDate) {
+			setEndDate(clockAsOfDate);
+			setStartDate((prev) => (prev > clockAsOfDate ? isoDateOffset(clockAsOfDate, -7) : prev));
+			const [y, m] = clockAsOfDate.split("-");
+			setCalendarYm({ year: Number(y) || 2026, month: Number(m) || 12 });
+		} else if (clockMode === "live" && clockLiveDate) {
+			setEndDate(clockLiveDate);
+			setStartDate(isoDateOffset(clockLiveDate, -7));
+			const [y, m] = clockLiveDate.split("-");
+			setCalendarYm({ year: Number(y) || 2026, month: Number(m) || 12 });
+		}
+	}, [clockAsOfDate, clockLiveDate, clockMode]);
 
 	const accountsQuery = useQuery({
 		queryKey: tradingKeys.manualAccounts(),
@@ -577,29 +638,60 @@ export function ReviewCockpitPage({
 	};
 
 	const cockpitQuery = useQuery({
-		queryKey: reviewCockpitKeys.cockpit({ accountId: effectiveAccountId, startDate, endDate }),
-		queryFn: () => fetchReviewCockpit({ accountId: effectiveAccountId, startDate, endDate }),
+		queryKey: [
+			...reviewCockpitKeys.cockpit({
+				accountId: effectiveAccountId,
+				startDate,
+				endDate,
+				paperAccountId: comparePaperAccountId || undefined,
+				strategyId: compareStrategyId || undefined,
+				benchmarkIndexCode: benchmarkIndexCode || undefined,
+			}),
+			clockMode,
+			clockAsOfDate ?? "",
+		] as const,
+		queryFn: () =>
+			fetchReviewCockpit({
+				accountId: effectiveAccountId,
+				startDate,
+				endDate,
+				paperAccountId: comparePaperAccountId || undefined,
+				strategyId: compareStrategyId || undefined,
+				benchmarkIndexCode: benchmarkIndexCode || undefined,
+			}),
 		enabled: Boolean(effectiveAccountId && startDate && endDate),
 	});
 
 	const tradesQuery = useQuery({
-		queryKey: reviewCockpitKeys.trades({ accountId: effectiveAccountId, startDate, endDate }),
+		queryKey: [
+			...reviewCockpitKeys.trades({ accountId: effectiveAccountId, startDate, endDate }),
+			clockMode,
+			clockAsOfDate ?? "",
+		] as const,
 		queryFn: () => fetchReviewTrades({ accountId: effectiveAccountId, startDate, endDate, includeOverlays: true }),
 		enabled: Boolean(effectiveAccountId && startDate && endDate),
 	});
 
 	const tagStatsQuery = useQuery({
-		queryKey: reviewCockpitKeys.tagStats({ accountId: effectiveAccountId, startDate, endDate }),
+		queryKey: [
+			...reviewCockpitKeys.tagStats({ accountId: effectiveAccountId, startDate, endDate }),
+			clockMode,
+			clockAsOfDate ?? "",
+		] as const,
 		queryFn: () => fetchReviewTagStats({ accountId: effectiveAccountId, startDate, endDate }),
 		enabled: Boolean(effectiveAccountId && startDate && endDate),
 	});
 
 	const calendarQuery = useQuery({
-		queryKey: reviewCockpitKeys.calendar({
-			accountId: effectiveAccountId,
-			year: calendarYm.year,
-			month: calendarYm.month,
-		}),
+		queryKey: [
+			...reviewCockpitKeys.calendar({
+				accountId: effectiveAccountId,
+				year: calendarYm.year,
+				month: calendarYm.month,
+			}),
+			clockMode,
+			clockAsOfDate ?? "",
+		] as const,
 		queryFn: () =>
 			fetchReviewCalendar({
 				accountId: effectiveAccountId,
@@ -812,6 +904,32 @@ export function ReviewCockpitPage({
 	const cockpit = cockpitQuery.data;
 	const cash = cockpit?.cash_identity;
 
+	const instrumentLabelMap = useMemo(() => {
+		const map = new Map<number, ReviewInstrumentLabel>();
+		for (const [idStr, info] of Object.entries(instrumentLabelsById)) {
+			const id = Number(idStr);
+			if (Number.isFinite(id)) map.set(id, info);
+		}
+		for (const item of cockpit?.top_contributors ?? []) {
+			if (item.ts_code || item.name) {
+				map.set(item.instrument_id, { tsCode: item.ts_code, name: item.name });
+			}
+		}
+		for (const trade of allTrades) {
+			if (trade.ts_code || trade.name) {
+				map.set(trade.instrument_id, { tsCode: trade.ts_code, name: trade.name });
+			}
+		}
+		return map;
+	}, [allTrades, cockpit?.top_contributors, instrumentLabelsById]);
+
+	const paperAccountOptions = paperAccountsQuery.data ?? [];
+	const isComparable = Boolean(cockpit?.comparability?.is_comparable && cockpit?.alpha_waterfall);
+	const vetoCoverageText =
+		cockpit?.comparability && cockpit.comparability.veto_total_count > 0
+			? `否决反事实覆盖 ${cockpit.comparability.veto_evaluated_count} / ${cockpit.comparability.veto_total_count}`
+			: undefined;
+
 	return (
 		<div data-testid="review-cockpit-page" className="grid gap-(--density-gutter) p-(--density-panel-padding)">
 			{/* Fixed top review selector & PIT export bar */}
@@ -821,7 +939,7 @@ export function ReviewCockpitPage({
 				className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border-subtle) pb-3"
 			>
 				<div>
-					<div className="flex items-center gap-2">
+					<div className="flex flex-wrap items-center gap-2">
 						<span
 							className={`inline-block h-2.5 w-2.5 rounded-full ${
 								activeAccountKind === "paper" ? "bg-(--chart-combo-paper)" : "bg-(--chart-combo-manual)"
@@ -831,9 +949,18 @@ export function ReviewCockpitPage({
 						<h1 className="text-lg font-semibold text-(--color-foreground)">
 							深度复盘驾驶舱 · 量化 × PA / ICT / 威科夫
 						</h1>
+						{isHistoricalReadOnly && (
+							<span
+								data-testid="review-historical-readonly-badge"
+								className="rounded-(--radius-sm) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-2 py-0.5 text-xs font-medium text-(--risk-medium-fg)"
+							>
+								历史快照只读（≤ {clockAsOfDate}）
+							</span>
+						)}
 					</div>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-						周复盘 B 资金恒等式 + 四腿执行 Alpha 瀑布 + Brinson 归因 + 精确 1R 标签统计 + 月度纪律日历与 K 线回放。
+						资金变化恒等式 + 8 步闭合执行 Alpha 瀑布 + Carino 多期 Brinson 归因 + 精确 1R 标签统计 + 月度纪律日历与 K
+						线回放。
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-2 text-xs">
@@ -847,6 +974,44 @@ export function ReviewCockpitPage({
 						{allAccountOptions.map((acc) => (
 							<option key={`${acc.kind}:${acc.accountId}`} value={acc.accountId}>
 								{acc.kind === "paper" ? "Paper" : "Manual"} · {acc.accountName}
+							</option>
+						))}
+					</select>
+					<select
+						aria-label="对照 Paper 账户"
+						value={comparePaperAccountId}
+						onChange={(e) => setComparePaperAccountId(e.currentTarget.value)}
+						className={INPUT_CLASS}
+					>
+						<option value="">对照 Paper：未指定</option>
+						{paperAccountOptions.map((acc) => (
+							<option key={acc.account_id} value={acc.account_id}>
+								Paper · {acc.account_name}
+							</option>
+						))}
+					</select>
+					<select
+						aria-label="对照 Model 策略"
+						value={compareStrategyId}
+						onChange={(e) => setCompareStrategyId(e.currentTarget.value)}
+						className={INPUT_CLASS}
+					>
+						<option value="">对照策略：未指定</option>
+						{strategyOptions.map((opt) => (
+							<option key={opt.strategyId} value={opt.strategyId}>
+								Model · {opt.name}
+							</option>
+						))}
+					</select>
+					<select
+						aria-label="Brinson 基准指数"
+						value={benchmarkIndexCode}
+						onChange={(e) => setBenchmarkIndexCode(e.currentTarget.value)}
+						className={INPUT_CLASS}
+					>
+						{BENCHMARK_INDEX_OPTIONS.map((opt) => (
+							<option key={opt.code || "auto"} value={opt.code}>
+								{opt.label}
 							</option>
 						))}
 					</select>
@@ -877,20 +1042,26 @@ export function ReviewCockpitPage({
 					<input
 						aria-label="复盘开始日期"
 						type="date"
+						max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
 						value={startDate}
 						onChange={(e) => {
 							setPeriodPreset("custom");
-							setStartDate(e.currentTarget.value);
+							const raw = e.currentTarget.value;
+							const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
+							setStartDate(clamped);
 						}}
 						className={INPUT_CLASS}
 					/>
 					<input
 						aria-label="复盘结束日期"
 						type="date"
+						max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
 						value={endDate}
 						onChange={(e) => {
 							setPeriodPreset("custom");
-							setEndDate(e.currentTarget.value);
+							const raw = e.currentTarget.value;
+							const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
+							setEndDate(clamped);
 						}}
 						className={INPUT_CLASS}
 					/>
@@ -982,7 +1153,7 @@ export function ReviewCockpitPage({
 						>
 							<div className="flex items-baseline justify-between border-b border-(--color-border-subtle) pb-2">
 								<div>
-									<h2 className="text-sm font-semibold text-(--color-foreground)">资金恒等式（周复盘 B · 资金栏 A）</h2>
+									<h2 className="text-sm font-semibold text-(--color-foreground)">资金变化与核账恒等式</h2>
 									<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
 										外部净入金保持中性色，严禁混为投资收益；点击分项直达核账流水。
 									</p>
@@ -1089,14 +1260,29 @@ export function ReviewCockpitPage({
 							</p>
 						</section>
 
-						{cockpit.alpha_waterfall ? (
+						{isComparable && cockpit.alpha_waterfall ? (
 							<ExecutionAlphaWaterfall
 								modelReturn={cockpit.alpha_waterfall.model_return}
 								paperReturn={cockpit.alpha_waterfall.paper_return}
 								manualReturn={cockpit.alpha_waterfall.manual_return}
 								identityError={cockpit.alpha_waterfall.identity_error}
+								modelBasis={cockpit.comparability.model_basis}
+								vetoCounterfactualRule={cockpit.comparability.veto_counterfactual_rule}
+								vetoCoverageText={vetoCoverageText}
 								selectedLegId={selectedLegId}
 								onSelectLeg={setSelectedLegId}
+								steps={(cockpit.alpha_waterfall.steps ?? []).map((step) => ({
+									stepIndex: step.step_index,
+									stepId: step.step_id,
+									stepKind: step.step_kind,
+									label: step.label,
+									startValue: step.start_value,
+									endValue: step.end_value,
+									deltaReturn: step.delta_return,
+									linkedTradeIds: step.linked_trade_ids,
+									linkedVetoIds: step.linked_veto_ids,
+									detailNote: step.detail_note,
+								}))}
 								legs={cockpit.alpha_waterfall.legs.map((leg) => ({
 									legId: leg.leg_id,
 									label: leg.label,
@@ -1109,10 +1295,59 @@ export function ReviewCockpitPage({
 						) : (
 							<section
 								data-testid="execution-alpha-waterfall-incomparable"
-								className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs text-(--color-foreground-secondary)"
+								className="space-y-3 rounded-(--radius-md) border border-(--risk-medium-fg)/40 bg-(--color-surface-1) p-3 text-xs"
 							>
-								<h3 className="text-sm font-semibold text-(--color-foreground)">执行 Alpha 瀑布</h3>
-								<p className="mt-1">当前复盘区间缺少可比的独立 Paper 对照或策略信号基线，暂不展示三轨执行差瀑布。</p>
+								<div>
+									<h3 className="text-sm font-semibold text-(--color-foreground)">
+										暂不展示三轨执行 Alpha 瀑布（缺少独立对照）
+									</h3>
+									<p className="mt-1 text-(--color-foreground-secondary)">
+										严禁静默以 Manual 冒充 Paper 或以 Paper 冒充 Model 伪造 0.00%
+										对平结论；以下资金恒等式、盈亏贡献、分段收益与标签统计均保持正常展示。
+									</p>
+								</div>
+								{(cockpit.comparability?.missing_comparators ?? []).length > 0 && (
+									<div className="flex flex-wrap gap-1.5">
+										<span className="text-(--color-foreground-secondary)">当前缺失对照项：</span>
+										{cockpit.comparability.missing_comparators.map((item) => (
+											<span
+												key={item}
+												className="rounded-(--radius-sm) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-1.5 py-0.5 text-(--risk-medium-fg)"
+											>
+												{MISSING_COMPARATOR_LABELS[item] ?? item}
+											</span>
+										))}
+									</div>
+								)}
+								<div className="flex flex-wrap items-center gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
+									<span className="font-medium text-(--color-foreground)">立即绑定独立三轨对照：</span>
+									<select
+										aria-label="绑定对照 Paper 账户"
+										value={comparePaperAccountId}
+										onChange={(e) => setComparePaperAccountId(e.currentTarget.value)}
+										className={INPUT_CLASS}
+									>
+										<option value="">选择 Paper 模拟账户</option>
+										{paperAccountOptions.map((acc) => (
+											<option key={acc.account_id} value={acc.account_id}>
+												Paper · {acc.account_name}
+											</option>
+										))}
+									</select>
+									<select
+										aria-label="绑定对照 Model 策略"
+										value={compareStrategyId}
+										onChange={(e) => setCompareStrategyId(e.currentTarget.value)}
+										className={INPUT_CLASS}
+									>
+										<option value="">选择 Model 策略</option>
+										{strategyOptions.map((opt) => (
+											<option key={opt.strategyId} value={opt.strategyId}>
+												Model · {opt.name}
+											</option>
+										))}
+									</select>
+								</div>
 							</section>
 						)}
 					</div>
@@ -1127,6 +1362,9 @@ export function ReviewCockpitPage({
 							totalSelection={cockpit.brinson.total_selection}
 							totalInteraction={cockpit.brinson.total_interaction}
 							residualError={cockpit.brinson.residual_error}
+							benchmarkIndexCode={cockpit.brinson.benchmark_index_code}
+							benchmarkCaliber={cockpit.brinson.benchmark_caliber}
+							benchmarkFallbackReason={cockpit.brinson.benchmark_fallback_reason}
 							buckets={cockpit.brinson.buckets.map((b) => ({
 								bucket: b.bucket,
 								avgPortfolioWeight: b.avg_portfolio_weight,
@@ -1301,9 +1539,26 @@ export function ReviewCockpitPage({
 													onClick={() => setExpandedPlanId(isExpanded ? null : item.plan_id)}
 													className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-(--color-interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 												>
-													<span className="font-data text-(--color-foreground)">
-														{item.observation_date} · #{item.instrument_id}
-													</span>
+													{(() => {
+														const resolved = instrumentLabelMap.get(item.instrument_id);
+														return (
+															<span className="text-(--color-foreground)" title={`内部标的编号 ${item.instrument_id}`}>
+																{resolved ? (
+																	<>
+																		<span className="font-medium">{resolved.name}</span>{" "}
+																		<span className="font-data text-(--color-foreground-secondary)">
+																			{resolved.tsCode}
+																		</span>
+																	</>
+																) : (
+																	<span className="font-medium">标的 {item.instrument_id}</span>
+																)}
+																<span className="ml-2 font-data text-(--color-foreground-secondary)">
+																	计划日 {item.observation_date}
+																</span>
+															</span>
+														);
+													})()}
 													<span className={`rounded-(--radius-sm) border px-1.5 py-0.5 text-xs ${badgeClass}`}>
 														{statusLabel}
 													</span>

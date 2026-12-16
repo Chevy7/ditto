@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ReviewCockpitPage } from "@/features/portfolio";
+import { PortfolioReviewWorkflow } from "@/workflows/portfolio-review";
 
 export interface ReviewRouteSearch {
 	readonly account_id?: string | undefined;
@@ -25,7 +25,7 @@ export const Route = createFileRoute("/portfolio/review")({
 function PortfolioReviewRoute() {
 	const search = Route.useSearch();
 	return (
-		<ReviewCockpitPage
+		<PortfolioReviewWorkflow
 			initialAccountId={search.account_id}
 			initialAccountKind={search.account_kind}
 			initialStartDate={search.start_date}

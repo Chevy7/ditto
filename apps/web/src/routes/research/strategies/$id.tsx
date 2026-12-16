@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { StrategyStudioV3Page } from "@/features/strategy";
+import { StrategyStudioWorkflow } from "@/workflows/strategy-studio";
 
 export const Route = createFileRoute("/research/strategies/$id")({
 	component: StrategyStudioRoute,
@@ -8,5 +8,5 @@ export const Route = createFileRoute("/research/strategies/$id")({
 
 function StrategyStudioRoute() {
 	const { id } = Route.useParams();
-	return <StrategyStudioV3Page key={id} strategyId={id} />;
+	return <StrategyStudioWorkflow strategyId={id} />;
 }

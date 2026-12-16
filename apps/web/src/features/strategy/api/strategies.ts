@@ -1,17 +1,15 @@
-import type { components, operations } from "@/api/generated/schema";
+import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 
 export type StrategyResponse = components["schemas"]["StrategyResponse"];
 export type StrategyVersionResponse = components["schemas"]["StrategyVersionResponse"];
-export type StrategyVersionDetailResponse = components["schemas"]["StrategyVersionDetailResponse"];
-export type StrategyVersionDiffResponse = components["schemas"]["StrategyVersionDiffResponse"];
 
 export type FetchStrategiesParams = {
 	readonly limit?: number;
 	readonly offset?: number;
 };
 
-/** 列出策略（`GET /api/v1/strategies`）。 */
+/** 列出策略（`GET /api/v1/strategies`；供回测目录策略下拉选择复用）。 */
 export function fetchStrategies(params: FetchStrategiesParams = {}): Promise<StrategyResponse[]> {
 	return apiClient.get("/api/v1/strategies", {
 		params: {
@@ -23,42 +21,9 @@ export function fetchStrategies(params: FetchStrategiesParams = {}): Promise<Str
 	});
 }
 
-/** 读取单个策略详情（`GET /api/v1/strategies/{id}`）。 */
-export function fetchStrategy(strategyId: string): Promise<StrategyResponse> {
-	return apiClient.get("/api/v1/strategies/{strategy_id}", { params: { path: { strategy_id: strategyId } } });
-}
-
-/** 列出策略的治理版本（`GET /api/v1/strategies/{id}/versions`）。 */
+/** 列出策略的治理版本（`GET /api/v1/strategies/{id}/versions`；供回测目录版本下拉选择复用）。 */
 export function fetchStrategyVersions(strategyId: string): Promise<StrategyVersionResponse[]> {
 	return apiClient.get("/api/v1/strategies/{strategy_id}/versions", {
-		params: { path: { strategy_id: strategyId } },
-	});
-}
-
-type VersionDetailPath = operations["design_strategy_version_detail"]["parameters"]["path"];
-
-/** 读取一个 immutable 历史版本的 canonical payload，不回退当前策略详情。 */
-export function fetchStrategyVersionDetail(
-	strategyId: VersionDetailPath["strategy_id"],
-	version: VersionDetailPath["version"],
-): Promise<StrategyVersionDetailResponse> {
-	return apiClient.get("/api/v1/strategies/{strategy_id}/versions/{version}", {
-		params: { path: { strategy_id: strategyId, version } },
-	});
-}
-
-/** 读取版本 vs parent 的字段级 canonical spec diff（`GET /api/v1/strategies/{id}/versions/{v}/diff`）。 */
-export function fetchVersionDiff(strategyId: string, version: number): Promise<StrategyVersionDiffResponse> {
-	return apiClient.get("/api/v1/strategies/{strategy_id}/versions/{version}/diff", {
-		params: { path: { strategy_id: strategyId, version } },
-	});
-}
-
-export type StrategyActiveResponse = components["schemas"]["StrategyActiveResponse"];
-
-/** 读取 active pointer（`GET /api/v1/strategies/{id}/active`）；无 active 时后端返 404。 */
-export function fetchActive(strategyId: string): Promise<StrategyActiveResponse> {
-	return apiClient.get("/api/v1/strategies/{strategy_id}/active", {
 		params: { path: { strategy_id: strategyId } },
 	});
 }

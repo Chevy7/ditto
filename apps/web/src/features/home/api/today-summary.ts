@@ -54,29 +54,65 @@ export interface TodayAccountPnlViewModel {
 	readonly contributions: readonly TodayHoldingContributionViewModel[];
 }
 
+export interface HomeAccountSelectionResult {
+	readonly accountId: string | undefined;
+	readonly fallbackReason: string | null;
+}
+
 /**
- * Resolve user's `defaultHomeAccount` preference into an HTTP `account_id` query parameter.
- *
- * - Generic kind placeholders ("model" | "manual" | "paper") map to a real listed account
- *   of that kind (or undefined so the server selects its default).
- * - When `availableAccounts` is loaded and non-empty, stale/deleted account IDs fall back
- *   to `undefined` (server default) rather than triggering a fatal 404 on Today.
+ * Resolve user's `defaultHomeAccount` preference into an HTTP `account_id` query parameter
+ * plus an explicit human-readable `fallbackReason` whenever the saved preference cannot
+ * map directly to a real Manual/Paper valuation ledger.
  */
+export function resolveHomeAccountSelection(
+	defaultHomeAccount: string,
+	availableAccounts: readonly HomeAccountOption[],
+): HomeAccountSelectionResult {
+	const trimmed = defaultHomeAccount.trim();
+	if (!trimmed) {
+		return { accountId: undefined, fallbackReason: null };
+	}
+	if (trimmed === "model") {
+		const fallbackTarget = availableAccounts[0]?.name ?? "服务端默认账户";
+		return {
+			accountId: undefined,
+			fallbackReason: `模型组合无独立实盘/模拟当日损益账本，已自动回退展示「${fallbackTarget}」。`,
+		};
+	}
+	const exact = availableAccounts.find((account) => account.accountId === trimmed);
+	if (exact) {
+		return { accountId: exact.accountId, fallbackReason: null };
+	}
+	if (trimmed === "manual" || trimmed === "paper") {
+		const matchedByKind = availableAccounts.find((account) => account.kind === trimmed);
+		if (matchedByKind) {
+			return { accountId: matchedByKind.accountId, fallbackReason: null };
+		}
+		if (availableAccounts.length > 0) {
+			const kindLabel = trimmed === "manual" ? "手工账户" : "模拟账户";
+			const fallbackTarget = availableAccounts[0]?.name ?? "服务端默认账户";
+			return {
+				accountId: undefined,
+				fallbackReason: `偏好类别「${kindLabel}」下暂无可用账户，已自动回退展示「${fallbackTarget}」。`,
+			};
+		}
+		return { accountId: undefined, fallbackReason: null };
+	}
+	if (availableAccounts.length > 0) {
+		const fallbackTarget = availableAccounts[0]?.name ?? "服务端默认账户";
+		return {
+			accountId: undefined,
+			fallbackReason: `偏好账户「${trimmed}」未在当前账户列表中找到，已自动回退展示「${fallbackTarget}」。`,
+		};
+	}
+	return { accountId: trimmed, fallbackReason: null };
+}
+
 export function resolveHomeAccountId(
 	defaultHomeAccount: string,
 	availableAccounts: readonly HomeAccountOption[],
 ): string | undefined {
-	const trimmed = defaultHomeAccount.trim();
-	if (!trimmed || trimmed === "model") return undefined;
-	const exact = availableAccounts.find((account) => account.accountId === trimmed);
-	if (exact) return exact.accountId;
-	if (trimmed === "manual" || trimmed === "paper") {
-		return availableAccounts.find((account) => account.kind === trimmed)?.accountId;
-	}
-	if (availableAccounts.length > 0) {
-		return undefined;
-	}
-	return trimmed;
+	return resolveHomeAccountSelection(defaultHomeAccount, availableAccounts).accountId;
 }
 
 export function parseDecimalNumber(value: string | number | null | undefined): number {

@@ -7,17 +7,17 @@ const KIND_COPY: Record<
 	model: {
 		label: "MODEL 目标组合",
 		boundary: "版本化目标，不接受成交或现金流水",
-		tone: "border-(--color-accent) text-(--color-accent)",
+		tone: "border-(--chart-combo-model) text-(--chart-combo-model)",
 	},
 	paper: {
 		label: "PAPER 模拟账户",
 		boundary: "由 Ditto 模拟撮合，不连接券商下单",
-		tone: "border-(--color-risk-warning-fg) text-(--color-risk-warning-fg)",
+		tone: "border-(--chart-combo-paper) text-(--chart-combo-paper)",
 	},
 	manual: {
 		label: "MANUAL 手工实际账户",
 		boundary: "只记录用户确认的实际账户事实",
-		tone: "border-(--color-status-healthy-fg) text-(--color-status-healthy-fg)",
+		tone: "border-(--chart-combo-manual) text-(--chart-combo-manual)",
 	},
 };
 

@@ -334,12 +334,40 @@ describe("ChartCockpit 数据映射", () => {
 		expect(flat).toContainEqual({ time: 300, value: 12 });
 	});
 
+	it("splits internal null gaps into separate non-null LineSeries runs plus whitespace anchor so LWC 5.x does not bridge gaps", () => {
+		renderCockpit();
+		// Anchor whitespace timeline + [t100] run + [t300] run = 3 series; no single run contains both t100 and t300
+		expect(chartStub.addSeries).toHaveBeenCalledTimes(3);
+		const dataRunsWithValues = seriesDataCalls.filter((pts) =>
+			pts.some((p) => typeof p === "object" && p !== null && "value" in p),
+		);
+		expect(dataRunsWithValues).toEqual([[{ time: 100, value: 10 }], [{ time: 300, value: 12 }]]);
+	});
+
 	it("splits freshness-faded series into one engine series per bucket run", () => {
-		// ages at nowMs=400s：t100→300s（stale 边界）、t200/t300→aging
-		renderCockpit({ freshnessFade: true, nowMs: 400 * 1000 });
+		// ages at nowMs=400s：t100→300s（stale 边界）、t200/t300→aging（连续无缺失）
+		renderCockpit({
+			freshnessFade: true,
+			nowMs: 400 * 1000,
+			series: [
+				{
+					id: "close",
+					bars: [
+						{ time: 100, close: 10, volume: 1_000 },
+						{ time: 200, close: 11, volume: 1_100 },
+						{ time: 300, close: 12, volume: 1_200 },
+					],
+					color: "var(--chart-series-up)",
+				},
+			],
+		});
 		expect(chartStub.addSeries).toHaveBeenCalledTimes(2);
 		// 第二段（aging）以前段最后一点为连接点，折线不断开。
-		expect(seriesDataCalls[1]).toEqual([{ time: 100, value: 10 }, { time: 200 }, { time: 300, value: 12 }]);
+		expect(seriesDataCalls[1]).toEqual([
+			{ time: 100, value: 10 },
+			{ time: 200, value: 11 },
+			{ time: 300, value: 12 },
+		]);
 	});
 
 	it("renders each freshness run at its bucket alpha from the token ramp", () => {
@@ -358,6 +386,7 @@ describe("ChartCockpit 数据映射", () => {
 
 	it("renders overlays on pane 0 and sub-panes after the volume pane", () => {
 		renderCockpit({
+			series: [{ id: "close", kind: "candle", bars: BARS, color: "var(--chart-series-up)" }],
 			showVolumePane: true,
 			overlays: [
 				{

@@ -28,6 +28,8 @@ export { DonutGauge } from "./donut-gauge";
 export {
 	type ExecutionAlphaLegId,
 	type ExecutionAlphaLegItem,
+	type ExecutionAlphaStepId,
+	type ExecutionAlphaStepItem,
 	ExecutionAlphaWaterfall,
 	type ExecutionAlphaWaterfallProps,
 } from "./execution-alpha-waterfall";

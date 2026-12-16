@@ -11,13 +11,10 @@
  */
 import type { components } from "@/api/generated/schema";
 import type { NodeDescriptorResponse } from "@/features/strategy/api/node-descriptors";
-import type {
-	StrategyResponse,
-	StrategyVersionDetailResponse,
-	StrategyVersionDiffResponse,
-	StrategyVersionResponse,
-} from "@/features/strategy/api/strategies";
+import type { StrategyResponse, StrategyVersionResponse } from "@/features/strategy/api/strategies";
 
+type StrategyVersionDetailResponse = components["schemas"]["StrategyVersionDetailResponse"];
+type StrategyVersionDiffResponse = components["schemas"]["StrategyVersionDiffResponse"];
 type StrategyActiveResponse = components["schemas"]["StrategyActiveResponse"];
 type StrategySpecValidationResponse = components["schemas"]["StrategySpecValidationResponse"];
 

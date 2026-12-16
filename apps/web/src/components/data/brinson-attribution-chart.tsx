@@ -20,6 +20,9 @@ export interface BrinsonAttributionChartProps {
 	readonly totalSelection: number;
 	readonly totalInteraction: number;
 	readonly residualError: number;
+	readonly benchmarkIndexCode?: string | undefined;
+	readonly benchmarkCaliber?: "index_weights" | "equal_weight_fallback" | undefined;
+	readonly benchmarkFallbackReason?: string | null | undefined;
 	readonly buckets: readonly BrinsonBucketItem[];
 	readonly testId?: string | undefined;
 }
@@ -51,6 +54,9 @@ export function BrinsonAttributionChart({
 	totalSelection,
 	totalInteraction,
 	residualError,
+	benchmarkIndexCode,
+	benchmarkCaliber,
+	benchmarkFallbackReason,
 	buckets,
 	testId = "brinson-attribution-chart",
 }: BrinsonAttributionChartProps) {
@@ -79,12 +85,31 @@ export function BrinsonAttributionChart({
 		>
 			<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
 				<div>
-					<h3 id={headingId} className="text-sm font-semibold text-(--color-foreground)">
-						Brinson–Fachler 行业归因（申万一级 + Cash/Unclassified）
-					</h3>
+					<div className="flex flex-wrap items-center gap-2">
+						<h3 id={headingId} className="text-sm font-semibold text-(--color-foreground)">
+							Brinson–Fachler 行业归因（申万一级 + Cash/Unclassified）
+						</h3>
+						{benchmarkCaliber && (
+							<span
+								data-testid="brinson-benchmark-caliber"
+								className={`rounded-(--radius-sm) border px-1.5 py-0.5 text-xs ${
+									benchmarkCaliber === "equal_weight_fallback"
+										? "border-(--risk-medium-fg)/50 bg-(--risk-medium-bg) text-(--risk-medium-fg)"
+										: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary)"
+								}`}
+							>
+								{benchmarkCaliber === "equal_weight_fallback"
+									? `行业等权降级（非真实宽基权重）${benchmarkIndexCode ? ` · 目标 ${benchmarkIndexCode}` : ""}`
+									: `真实指数权重 · ${benchmarkIndexCode ?? "宽基"}（Carino 多期）`}
+							</span>
+						)}
+					</div>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
 						组合 {formatSignedPct(portfolioReturn)} vs 基准 {formatSignedPct(benchmarkReturn)} · 超额{" "}
 						<span className="font-data tabular-nums text-(--color-foreground)">{formatSignedPct(excessReturn)}</span>
+						{benchmarkCaliber === "equal_weight_fallback" && benchmarkFallbackReason
+							? ` · 降级原因：${benchmarkFallbackReason}`
+							: ""}
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-3 font-data text-xs tabular-nums">

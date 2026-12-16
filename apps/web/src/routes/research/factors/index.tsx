@@ -9,12 +9,13 @@ export const Route = createFileRoute("/research/factors/")({
 });
 
 function FactorLabRouteComponent() {
-	const { factor, preset, tab } = Route.useSearch();
+	const { factor, preset, tab, resume } = Route.useSearch();
 	return (
 		<FactorLabWorkflow
 			{...(factor !== undefined ? { initialFactor: factor } : {})}
 			{...(preset !== undefined ? { initialPreset: preset } : {})}
 			{...(tab !== undefined ? { initialTab: tab } : {})}
+			{...(resume === "1" ? { resumeFromRecent: true } : {})}
 		/>
 	);
 }

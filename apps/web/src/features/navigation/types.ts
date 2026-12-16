@@ -17,6 +17,8 @@ export interface Domain {
 	readonly label: string;
 	/** 路由前缀 */
 	readonly path: string;
+	/** 额外归属于该域的路由前缀（例如 /instruments/$id 归属市场域） */
+	readonly extraPathPrefixes?: readonly string[];
 	/** 全局跳转快捷键提示（与 keyboard-registry CHORD_ROUTES 单源一致） */
 	readonly shortcut?: string;
 	/** 36px 常驻域内二级导航项（Today 为空） */
@@ -36,6 +38,7 @@ export const DOMAINS: readonly Domain[] = [
 		id: "markets",
 		label: "市场",
 		path: "/markets",
+		extraPathPrefixes: ["/instruments"],
 		shortcut: "G M",
 		subNav: [
 			{ label: "市场总览", path: "/markets", exact: true },

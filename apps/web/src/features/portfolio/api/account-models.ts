@@ -318,6 +318,15 @@ export interface AccountCatalogEntry {
 	readonly account_name: string;
 	readonly currency: "CNY";
 	readonly opened_at: string;
+	readonly auto_follow?: boolean | undefined;
+	readonly bound_strategy_id?: string | null | undefined;
+	readonly bound_strategy_name?: string | null | undefined;
+	readonly latest_session_id?: string | null | undefined;
+	readonly latest_session_status?: string | null | undefined;
+	readonly latest_session_trade_date?: string | null | undefined;
+	readonly ledger_event_count?: number | undefined;
+	readonly ledger_hash?: string | null | undefined;
+	readonly price_mode?: string | null | undefined;
 }
 
 export interface PaperSessionCatalogEntry {
@@ -424,10 +433,10 @@ export interface CreatePaperAccountBody {
 
 export interface CreatePaperSessionBody {
 	account_id: string;
-	idempotency_key: string;
-	session_id: string;
+	idempotency_key?: string | null;
+	session_id?: string | null;
 	start_immediately: boolean;
-	strategy_id: string;
+	strategy_id?: string | null;
 	trade_date: string;
 }
 

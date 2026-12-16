@@ -257,7 +257,7 @@ export function StrategyListV3Page() {
 				</div>
 			)}
 
-			<section aria-label="经典配方冷启动模板" className="grid gap-3 md:grid-cols-3">
+			<section aria-label="内置经典策略配方" className="grid gap-3 md:grid-cols-3">
 				{CLASSIC_STRATEGY_V3_RECIPES.map((recipe) => (
 					<div
 						key={recipe.id}

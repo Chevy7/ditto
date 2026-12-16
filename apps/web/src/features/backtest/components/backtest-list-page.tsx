@@ -392,11 +392,11 @@ export function BacktestListPage({
 						{/* Cold-Start Classic Recipes strip (one-click Track 1 fast-screen) */}
 						{(recipesQuery.data ?? []).length > 0 && (
 							<section
-								aria-label="冷启动内置经典配方"
+								aria-label="内置经典配方"
 								data-testid="backtest-classic-recipes"
 								className="flex flex-wrap items-center gap-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) px-3 py-2 text-xs"
 							>
-								<span className="font-semibold text-(--color-foreground)">冷启动经典配方（⚡ Track 1）：</span>
+								<span className="font-semibold text-(--color-foreground)">内置经典配方（⚡ Track 1）：</span>
 								{(recipesQuery.data ?? []).map((recipe) => (
 									<button
 										key={recipe.recipeId}

@@ -127,11 +127,36 @@ export function mergedGapRanges(seriesBars: readonly (readonly CockpitBar[])[]):
 	return merged;
 }
 
-/** close 缺失（null）映射为 whitespace 点：lightweight-charts 据此渲染断口。 */
+/** close 缺失（null）映射为 whitespace 点：lightweight-charts 据此保留时间轴空位。 */
 export function toLineSeriesData(bars: readonly CockpitBar[]): LinePoint[] {
 	return [...bars]
 		.sort((a, b) => a.time - b.time)
 		.map((bar) => (bar.close === null ? { time: bar.time as Time } : { time: bar.time as Time, value: bar.close }));
+}
+
+/**
+ * 将包含内部 close === null 断口的序列按连续非空段拆分为独立子段：
+ * lightweight-charts 5.x 单条 LineSeries 会跨越 WhitespaceData 连线，
+ * 拆段配合完整时间轴锚点可保证视觉断口不被错误桥接。
+ */
+export function splitContiguousLineRuns(bars: readonly CockpitBar[]): readonly (readonly CockpitBar[])[] {
+	const sorted = [...bars].sort((a, b) => a.time - b.time);
+	const runs: CockpitBar[][] = [];
+	let current: CockpitBar[] = [];
+	for (const bar of sorted) {
+		if (bar.close === null) {
+			if (current.length > 0) {
+				runs.push(current);
+				current = [];
+			}
+		} else {
+			current.push(bar);
+		}
+	}
+	if (current.length > 0) {
+		runs.push(current);
+	}
+	return runs;
 }
 
 export type CandlePoint = CandlestickData<Time> | WhitespaceData<Time>;
