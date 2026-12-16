@@ -14,6 +14,9 @@ __all__ = [
     "CashIdentitySummaryResponse",
     "ContributionItemResponse",
     "CorrelatedPairResponse",
+    "DataRevisionLogResponse",
+    "DriftDailyPointResponse",
+    "DriftTradeMismatchResponse",
     "ExecutionAlphaLegResponse",
     "ExecutionAlphaStepResponse",
     "ExecutionAlphaWaterfallResponse",
@@ -23,6 +26,8 @@ __all__ = [
     "HoldingsCorrelationMatrixResponse",
     "IctFvgZoneResponse",
     "IndustryLiquidityItemResponse",
+    "LiveBacktestDriftReportResponse",
+    "LiveBacktestDriftResponse",
     "MacroStressShockTierResponse",
     "OhlcBarResponse",
     "PlanDeviationItemResponse",
@@ -34,6 +39,8 @@ __all__ = [
     "ReviewCalendarResponse",
     "ReviewCockpitResponse",
     "ReviewComparabilityResponse",
+    "ReviewMarkdownExportQueryParams",
+    "ReviewMarkdownExportResponse",
     "ReviewTagStatsResponse",
     "ReviewTradesResponse",
     "ScenarioCovarianceRiskResponse",
@@ -655,3 +662,131 @@ class PortfolioRiskOverviewResponse(BaseModel):
     correlation_matrix_120d: HoldingsCorrelationMatrixResponse | None = None
     liquidity_days_to_liquidate: PortfolioLiquiditySummaryResponse | None = None
     scenario_var_status: Literal["uncomputed"] = "uncomputed"
+
+
+class DataRevisionLogResponse(BaseModel):
+    """Historical lake revision entry overlapping the reconciliation window."""
+
+    model_config = _RESPONSE_CONFIG
+
+    drift_id: int
+    dataset_key: str
+    partition_key: str
+    business_date_min: date | None
+    business_date_max: date | None
+    rows_added: int
+    rows_removed: int
+    rows_modified: int
+    sample_keys: tuple[str, ...]
+    recorded_at: str
+
+
+class DriftDailyPointResponse(BaseModel):
+    """Daily Paper vs Backtest NAV alignment and 3-cause drift decomposition."""
+
+    model_config = _RESPONSE_CONFIG
+
+    trade_date: date
+    paper_nav: float
+    backtest_nav: float
+    paper_daily_return: float
+    backtest_daily_return: float
+    daily_drift: float
+    paper_cumulative_return: float
+    backtest_cumulative_return: float
+    cumulative_drift: float
+    data_revision_drift: float
+    fill_price_spread_drift: float
+    missed_fill_drift: float
+    unexplained_residual: float
+    has_data_revision: bool
+    has_fill_spread: bool
+    has_missed_fill: bool
+
+
+class DriftTradeMismatchResponse(BaseModel):
+    """Trade-level fill price spread or halt/limit missed-fill attribution item."""
+
+    model_config = _RESPONSE_CONFIG
+
+    trade_date: date
+    instrument_id: int
+    ts_code: str
+    side: Literal["buy", "sell"]
+    cause: Literal["fill_price_spread", "missed_fill_halt_limit", "unmatched_fill"]
+    paper_quantity: float
+    backtest_quantity: float
+    paper_price: float | None
+    backtest_price: float | None
+    spread_bps: float | None
+    estimated_drift_impact: float
+    detail_note: str
+
+
+class LiveBacktestDriftReportResponse(BaseModel):
+    """Carino-linked cumulative & daily drift decomposition report."""
+
+    model_config = _RESPONSE_CONFIG
+
+    aligned_days: int
+    paper_cumulative_return: float
+    backtest_cumulative_return: float
+    total_cumulative_drift: float
+    data_revision_drift: float
+    fill_price_spread_drift: float
+    missed_fill_drift: float
+    unexplained_residual: float
+    identity_error: float
+    dominant_cause: Literal[
+        "aligned",
+        "data_revision",
+        "fill_price_spread",
+        "missed_fill_halt_limit",
+        "unexplained_residual",
+    ]
+    daily_points: tuple[DriftDailyPointResponse, ...]
+    trade_mismatches: tuple[DriftTradeMismatchResponse, ...]
+    revision_events: tuple[DataRevisionLogResponse, ...]
+
+
+class LiveBacktestDriftResponse(BaseModel):
+    """Complete Live/Paper vs Backtest daily drift reconciliation response."""
+
+    model_config = _RESPONSE_CONFIG
+
+    paper_account_id: str
+    strategy_id: str
+    strategy_version: int
+    spec_hash: str
+    start_date: date
+    end_date: date
+    backtest_source: Literal["isolated_track2", "persisted_run"]
+    backtest_run_id: str
+    initial_nav: float
+    report: LiveBacktestDriftReportResponse
+
+
+class ReviewMarkdownExportQueryParams(BaseModel):
+    """Query parameters for structured Markdown periodic review export."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(min_length=1)
+    start_date: date
+    end_date: date
+    paper_account_id: str | None = Field(default=None, min_length=1)
+    strategy_id: str | None = Field(default=None, min_length=1)
+    benchmark_index_code: str | None = Field(default=None, min_length=1)
+
+
+class ReviewMarkdownExportResponse(BaseModel):
+    """Structured Markdown periodic review report export payload."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    start_date: date
+    end_date: date
+    filename: str
+    markdown: str
+    sections_included: tuple[str, ...]

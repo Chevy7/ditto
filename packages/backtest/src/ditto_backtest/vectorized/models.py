@@ -93,6 +93,7 @@ class VectorizedBacktestConfig:
     initial_cash: float = 1_000_000.0
     rebalance_freq: RebalanceFreq = "weekly"
     rebalance_interval_days: int | None = None
+    rebalance_weekday_offset: int | None = None
     price_mode: PriceMode = "next_open"
     top_k: int = 20
     exit_rank: int | None = None

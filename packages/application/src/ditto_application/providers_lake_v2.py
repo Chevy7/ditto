@@ -52,6 +52,9 @@ from ditto_application.processes.alerts import (
 from ditto_application.processes.execution.backtest_process import (
     BacktestServiceOptions,
 )
+from ditto_application.processes.execution.backtest_robustness import (
+    BacktestRobustnessService,
+)
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
 )
@@ -76,18 +79,29 @@ from ditto_application.processes.strategy_v3.service import (
     StrategyV3RuntimeDeps,
     StrategyV3Service,
 )
+from ditto_application.processes.strategy_v3.track2_runner import (
+    run_strategy_v3_track2_isolated_snapshot,
+)
+from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
+from ditto_application.queries.live_backtest_drift import IsolatedTrack2RunnerFn
 from ditto_application.queries.markets_v2 import MarketsV2QueryService
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.signals_v2 import SignalsV2QueryService
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_application.queries.today_summary import TodaySummaryQueryService
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
+from ditto_application.review_cockpit_contracts import IsolatedTrack2Snapshot
 from ditto_application.validation_contracts import ValidationToolsPort
 
-__all__ = ["AppLakeV2Provider", "ReviewCockpitRuntimeDeps", "WaveSchedulerSources"]
+__all__ = [
+    "AppLakeV2Provider",
+    "LiveBacktestDriftRuntimeDeps",
+    "ReviewCockpitRuntimeDeps",
+    "WaveSchedulerSources",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +123,15 @@ class ReviewCockpitRuntimeDeps:
     strategy_store: SQLiteStrategySpecV3Store
     signal_store: SQLiteEodSignalV3Store
     factor_lab: FactorLabService
+
+
+@dataclass(frozen=True, slots=True)
+class LiveBacktestDriftRuntimeDeps:
+    """Application-plane Paper/Track2/Backtest bundle for drift reconciliation."""
+
+    paper_store: PaperSessionStorePort
+    isolated_track2_runner: IsolatedTrack2RunnerFn
+    backtest_query: BacktestQueryFacade
 
 
 def _adapt_wave_handler(
@@ -410,6 +433,20 @@ class AppLakeV2Provider(Provider):
         )
 
     @provide
+    def backtest_robustness_service(
+        self,
+        dual_speed: DualSpeedBacktestService,
+        strategy_store: SQLiteStrategySpecV3Store,
+        backtest_query: BacktestQueryFacade,
+    ) -> BacktestRobustnessService:
+        """Provide Stage N4C backtest robustness 3-pack service."""
+        return BacktestRobustnessService(
+            dual_speed=dual_speed,
+            strategy_store=strategy_store,
+            nav_series_loader=backtest_query.get_nav_series,
+        )
+
+    @provide
     def wave2_automation_stores(
         self,
         strategy_store: SQLiteStrategySpecV3Store,
@@ -527,4 +564,37 @@ class AppLakeV2Provider(Provider):
             strategy_store=strategy_store,
             signal_store=signal_store,
             factor_lab=factor_lab,
+        )
+
+    @provide
+    def live_backtest_drift_runtime_deps(
+        self,
+        paper_store: PaperSessionStorePort,
+        strategy_store: SQLiteStrategySpecV3Store,
+        lake_market: LakeMarketReader,
+        dual_speed: DualSpeedBacktestService,
+        backtest_query: BacktestQueryFacade,
+    ) -> LiveBacktestDriftRuntimeDeps:
+        """Provide isolated Track 2 + Paper deps for live-vs-backtest drift."""
+
+        def _run_isolated_track2(
+            strategy_id: str,
+            start_date: date,
+            end_date: date,
+            initial_cash: float,
+        ) -> IsolatedTrack2Snapshot:
+            return run_strategy_v3_track2_isolated_snapshot(
+                strategy_id=strategy_id,
+                strategy_store=strategy_store,
+                start_date=start_date,
+                end_date=end_date,
+                initial_cash=initial_cash,
+                lake_market=lake_market,
+                dual_speed=dual_speed,
+            )
+
+        return LiveBacktestDriftRuntimeDeps(
+            paper_store=paper_store,
+            isolated_track2_runner=_run_isolated_track2,
+            backtest_query=backtest_query,
         )

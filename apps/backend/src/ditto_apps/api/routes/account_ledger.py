@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 from datetime import date, datetime
 from typing import Annotated, Never
 
@@ -53,13 +55,38 @@ from ditto_apps.models.account_ledger import (
     ManualHistoryQueryParams,
     ManualHistoryResponse,
     PreviewReversalBody,
+    PreviewStatementImportBody,
     ReversalPreviewResponse,
     ReverseManualEventBody,
+    StatementImportPreviewResponse,
     UploadManualAttachmentBody,
 )
 from ditto_apps.models.common import APIResponse
 
 router = APIRouter(prefix="/manual/accounts", tags=["manual"])
+statement_router = APIRouter(prefix="/portfolio/manual-accounts", tags=["portfolio"])
+
+
+def _decode_statement_payload(
+    *,
+    csv_text: str | None,
+    content_base64: str | None,
+) -> tuple[str, bytes | None]:
+    if content_base64 is not None:
+        try:
+            raw_bytes = base64.b64decode(content_base64, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise UnprocessableEntityError(
+                "content_base64 is not valid base64",
+                error_code="ACCOUNT_LEDGER_COMMAND_INVALID",
+            ) from exc
+        return "", raw_bytes
+    if csv_text is None:
+        raise UnprocessableEntityError(
+            "either csv_text or content_base64 must be provided",
+            error_code="ACCOUNT_LEDGER_COMMAND_INVALID",
+        )
+    return csv_text, None
 
 
 def _raise_command_error(exc: AppCommandError) -> Never:
@@ -69,7 +96,7 @@ def _raise_command_error(exc: AppCommandError) -> Never:
         raise ConflictError(str(exc), error_code="ACCOUNT_LEDGER_CONFLICT") from exc
     raise UnprocessableEntityError(
         str(exc),
-        error_code="ACCOUNT_LEDGER_COMMAND_INVALID",
+        error_code=str(exc.details.get("code", "ACCOUNT_LEDGER_COMMAND_INVALID")),
     ) from exc
 
 
@@ -147,9 +174,13 @@ async def create_manual_account(
 @inject
 async def list_manual_accounts(
     query: Annotated[ListManualAccountsQuery, FromComponent()],
+    include_consolidated: Annotated[bool, Query()] = False,
 ) -> APIResponse[ManualAccountCatalogResponse]:
-    """List every MANUAL account in deterministic id order."""
-    accounts = await asyncio.to_thread(query.list)
+    """List MANUAL accounts in deterministic id order (optionally with ALL_MANUAL)."""
+    accounts = await asyncio.to_thread(
+        query.list,
+        include_consolidated=include_consolidated,
+    )
     return APIResponse(
         data=ManualAccountCatalogResponse.model_validate({"accounts": accounts}),
     )
@@ -275,18 +306,57 @@ async def import_manual_csv(
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[CsvImportResponse]:
-    """Import broker statement CSV rows into the MANUAL account journal idempotently."""
+    """Import broker statement CSV/TSV/Tonghuashun rows into MANUAL journal."""
+    csv_text, raw_bytes = _decode_statement_payload(
+        csv_text=body.csv_text,
+        content_base64=body.content_base64,
+    )
     try:
         result = await asyncio.to_thread(
             handler.import_csv,
             account_id=account_id,
-            csv_text=body.csv_text,
+            csv_text=csv_text,
             actor=body.actor,
             batch_idempotency_key=body.batch_id,
+            parser_format=body.parser_format,
+            merge_same_order=body.merge_same_order,
+            raw_bytes=raw_bytes,
         )
     except AppCommandError as exc:
         _raise_command_error(exc)
     return APIResponse(data=CsvImportResponse.model_validate(result))
+
+
+@statement_router.post(
+    "/{account_id}/import-statement/preview",
+    response_model=APIResponse[StatementImportPreviewResponse],
+    operation_id="portfolio_manual_preview_statement_import",
+)
+@inject
+async def preview_manual_statement_import(
+    body: PreviewStatementImportBody,
+    handler: Annotated[ManualAccountCommandHandler, FromComponent()],
+    account_id: Annotated[str, Path(min_length=1)],
+) -> APIResponse[StatementImportPreviewResponse]:
+    """Dry-run broker statement parsing (Ditto CSV/Tonghuashun), dedup & diff."""
+    csv_text, raw_bytes = _decode_statement_payload(
+        csv_text=body.csv_text,
+        content_base64=body.content_base64,
+    )
+    raw_content: bytes | str = raw_bytes if raw_bytes is not None else csv_text
+    try:
+        preview = await asyncio.to_thread(
+            handler.preview_statement_import,
+            account_id=account_id,
+            raw_content=raw_content,
+            actor=body.actor,
+            batch_idempotency_key=body.batch_id,
+            parser_format=body.parser_format,
+            merge_same_order=body.merge_same_order,
+        )
+    except AppCommandError as exc:
+        _raise_command_error(exc)
+    return APIResponse(data=StatementImportPreviewResponse.model_validate(preview))
 
 
 @router.post(
@@ -328,12 +398,14 @@ async def get_manual_account_ledger(
     account_id: Annotated[str, Path(min_length=1)],
     as_of: Annotated[date, Query()],
     recorded_through: Annotated[datetime | None, Query()] = None,
+    consolidated_manual: Annotated[bool, Query()] = False,
 ) -> APIResponse[AccountLedgerResponse]:
-    """Rebuild one exact MANUAL account view at an explicit as-of date."""
+    """Rebuild one MANUAL account view (or virtual ALL_MANUAL aggregate)."""
+    target_account_id = "ALL_MANUAL" if consolidated_manual else account_id
     try:
         result = await asyncio.to_thread(
             query.get_manual,
-            account_id=account_id,
+            account_id=target_account_id,
             as_of=as_of.isoformat(),
             recorded_through=recorded_through,
         )
@@ -352,13 +424,15 @@ async def get_manual_account_history(
     params: Annotated[ManualHistoryQueryParams, Query()],
     query: Annotated[GetManualHistoryQuery, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
+    consolidated_manual: Annotated[bool, Query()] = False,
 ) -> APIResponse[ManualHistoryResponse]:
-    """Replay one exact ledger revision into a flow-adjusted return series."""
+    """Replay one ledger revision (or ALL_MANUAL aggregate) into a return series."""
+    target_account_id = "ALL_MANUAL" if consolidated_manual else account_id
     try:
         result = await asyncio.to_thread(
             query.history,
             AccountHistoryRequest(
-                account_id=account_id,
+                account_id=target_account_id,
                 start_date=params.start_date.isoformat(),
                 end_date=params.end_date.isoformat(),
                 knowledge_cutoff=params.knowledge_cutoff,

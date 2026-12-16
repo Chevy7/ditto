@@ -19,6 +19,11 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     ledger_hash,
 )
+from ditto_portfolio.account_projection import (
+    CONSOLIDATED_MANUAL_ACCOUNT_ID,
+    CONSOLIDATED_MANUAL_ACCOUNT_NAME,
+    consolidate_ledger_hash,
+)
 
 __all__ = [
     "AccountCatalogEntryView",
@@ -79,13 +84,38 @@ class ListManualAccountsQuery:
     def __init__(self, *, journal: AccountEventJournalPort) -> None:
         self._journal = journal
 
-    def list(self) -> tuple[AccountCatalogEntryView, ...]:
-        """Return every MANUAL account; an empty catalog is a valid answer."""
-        return tuple(
-            _entry(account)
+    def list(
+        self,
+        *,
+        include_consolidated: bool = False,
+    ) -> tuple[AccountCatalogEntryView, ...]:
+        """Return every MANUAL account; optionally include virtual ALL_MANUAL view."""
+        manual_accounts = [
+            account
             for account in self._journal.list_accounts()
             if account.kind is AccountKind.MANUAL
-        )
+        ]
+        entries = [_entry(account) for account in manual_accounts]
+        if include_consolidated and manual_accounts:
+            full_hashes: list[tuple[str, str]] = []
+            total_events = 0
+            for acct in manual_accounts:
+                evs = self._journal.list_events(acct.account_id)
+                total_events += len(evs)
+                full_hashes.append((acct.account_id, ledger_hash(evs)))
+            entries.insert(
+                0,
+                AccountCatalogEntryView(
+                    account_id=CONSOLIDATED_MANUAL_ACCOUNT_ID,
+                    account_kind=AccountKind.MANUAL.value,
+                    account_name=CONSOLIDATED_MANUAL_ACCOUNT_NAME,
+                    currency="CNY",
+                    opened_at=min(acct.opened_at for acct in manual_accounts),
+                    ledger_event_count=total_events,
+                    ledger_hash=consolidate_ledger_hash(full_hashes),
+                ),
+            )
+        return tuple(entries)
 
 
 class ListPaperAccountsQuery:

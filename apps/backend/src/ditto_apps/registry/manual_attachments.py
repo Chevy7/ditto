@@ -8,6 +8,9 @@ from dishka import Provider, Scope, provide
 from ditto_application.attachment_contracts import AttachmentStorePort
 from ditto_application.commands.account_ledger import ManualAccountCommandHandler
 from ditto_application.commands.manual_attachments import ManualAttachmentCommandHandler
+from ditto_application.commands.statement_parsers import (
+    build_control_store_symbol_resolver,
+)
 from ditto_data.state.control_store import StateControlStore
 from ditto_execution.storage.attachments import SafeAttachmentStore
 from ditto_portfolio.account_ledger import AccountEventJournalPort
@@ -54,10 +57,12 @@ class ManualAccountAttachmentWiringProvider(Provider):
         self,
         journal: AccountEventJournalPort,
         attachment_store: AttachmentStorePort,
+        store: StateControlStore,
     ) -> ManualAccountCommandHandler:
-        """Bind on-disk attachment validator into MANUAL ledger command handler."""
+        """Bind attachment validator & symbol resolver into MANUAL ledger handler."""
         return ManualAccountCommandHandler(
             journal=journal,
             clock=lambda: datetime.now(UTC),
             attachment_store=attachment_store,
+            symbol_resolver=build_control_store_symbol_resolver(store),
         )

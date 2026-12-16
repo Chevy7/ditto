@@ -32,9 +32,14 @@ from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
     AccountEventType,
+    AccountKind,
 )
 from ditto_portfolio.account_projection import (
+    CONSOLIDATED_MANUAL_ACCOUNT_ID,
     AccountLedgerRebuilder,
+    PortfolioSnapshot,
+    consolidate_portfolio_snapshots,
+    is_consolidated_manual_account_id,
     resolve_effective_events,
 )
 from ditto_risk.portfolio_risk import (
@@ -251,23 +256,93 @@ class PortfolioRiskOverviewQueryService:
         self._factor_lab = factor_lab
         self._rebuilder = AccountLedgerRebuilder()
 
+    def _resolve_target_snapshot(
+        self,
+        *,
+        account_id: str | None,
+        consolidated_manual: bool,
+        as_of_date: date,
+        val_prices: Mapping[InstrumentId, Decimal],
+    ) -> tuple[
+        str,
+        PortfolioSnapshot | None,
+        list[tuple[AccountDefinition, tuple[AccountEvent, ...]]],
+    ]:
+        use_consolidated = consolidated_manual or is_consolidated_manual_account_id(
+            account_id
+        )
+        if use_consolidated:
+            manual_accounts = sorted(
+                (
+                    acct
+                    for acct in self._journal.list_accounts()
+                    if acct.kind is AccountKind.MANUAL
+                ),
+                key=lambda a: a.account_id,
+            )
+            if not manual_accounts:
+                return CONSOLIDATED_MANUAL_ACCOUNT_ID, None, []
+            streams: list[tuple[AccountDefinition, tuple[AccountEvent, ...]]] = []
+            snaps: list[PortfolioSnapshot] = []
+            as_of_iso = as_of_date.isoformat()
+            for acct in manual_accounts:
+                evs = tuple(self._journal.list_events(acct.account_id))
+                streams.append((acct, evs))
+                snaps.append(
+                    self._rebuilder.rebuild(
+                        account=acct,
+                        events=evs,
+                        as_of=as_of_iso,
+                        valuation_prices=val_prices,
+                    )
+                )
+            return (
+                CONSOLIDATED_MANUAL_ACCOUNT_ID,
+                consolidate_portfolio_snapshots(snaps, as_of=as_of_iso),
+                streams,
+            )
+
+        resolved_id = account_id
+        if resolved_id is None:
+            accounts = self._journal.list_accounts()
+            resolved_id = accounts[0].account_id if accounts else ""
+        if not resolved_id:
+            return "", None, []
+        account = self._journal.get_account(resolved_id)
+        if account is None:
+            raise AppQueryError(
+                f"account not found: {resolved_id}",
+                code="ACCOUNT_NOT_FOUND",
+            )
+        events = tuple(self._journal.list_events(resolved_id))
+        snap = self._rebuilder.rebuild(
+            account=account,
+            events=events,
+            as_of=as_of_date.isoformat(),
+            valuation_prices=val_prices,
+        )
+        return resolved_id, snap, [(account, events)]
+
     def get_overview(
         self,
         *,
         account_id: str | None,
         as_of_date: date,
+        consolidated_manual: bool = False,
     ) -> PortfolioRiskOverviewView:
         """Compute concentration, exposures, honest tail risk & IC health."""
-        resolved_id = account_id
-        if resolved_id is None:
-            accounts = self._journal.list_accounts()
-            resolved_id = accounts[0].account_id if accounts else ""
-
         factor_health = self._compute_active_factor_health(as_of_date)
+        val_prices = load_close_prices_on(self._lake_query, as_of_date)
+        resolved_id, snap, account_streams = self._resolve_target_snapshot(
+            account_id=account_id,
+            consolidated_manual=consolidated_manual,
+            as_of_date=as_of_date,
+            val_prices=val_prices,
+        )
 
-        if not resolved_id:
+        if snap is None:
             return PortfolioRiskOverviewView(
-                account_id="",
+                account_id=resolved_id,
                 account_state="missing_account",
                 as_of_date=as_of_date,
                 total_equity=0.0,
@@ -295,20 +370,6 @@ class PortfolioRiskOverviewQueryService:
                 factor_health=factor_health,
             )
 
-        account = self._journal.get_account(resolved_id)
-        if account is None:
-            raise AppQueryError(
-                f"account not found: {resolved_id}",
-                code="ACCOUNT_NOT_FOUND",
-            )
-        events = tuple(self._journal.list_events(resolved_id))
-        val_prices = load_close_prices_on(self._lake_query, as_of_date)
-        snap = self._rebuilder.rebuild(
-            account=account,
-            events=events,
-            as_of=as_of_date.isoformat(),
-            valuation_prices=val_prices,
-        )
         total_equity = float(snap.total_value)
         cash_weight_pct: float | None = None
         risk_positions: list[PositionRiskInput] = []
@@ -345,10 +406,17 @@ class PortfolioRiskOverviewQueryService:
         ind_bars, cap_bars = compute_exposure_bars(
             risk_positions, total_equity=total_equity
         )
-        realized_dd = self._compute_realized_account_drawdown(
-            account=account,
-            events=events,
-            as_of_date=as_of_date,
+        realized_dd = (
+            self._compute_consolidated_realized_drawdown(
+                account_streams=account_streams,
+                as_of_date=as_of_date,
+            )
+            if len(account_streams) > 1
+            else self._compute_realized_account_drawdown(
+                account=account_streams[0][0],
+                events=account_streams[0][1],
+                as_of_date=as_of_date,
+            )
         )
         adj_series = (
             load_adjusted_close_series(
@@ -433,29 +501,17 @@ class PortfolioRiskOverviewQueryService:
         request: PortfolioRiskScenarioRecomputeInput,
     ) -> PortfolioRiskScenarioRecomputeView:
         """On-demand parametric covariance 95% VaR & 3-tier macro stress recompute."""
-        resolved_id = request.account_id
-        if resolved_id is None:
-            accounts = self._journal.list_accounts()
-            resolved_id = accounts[0].account_id if accounts else ""
-        if not resolved_id:
+        val_prices = load_close_prices_on(self._lake_query, request.as_of_date)
+        resolved_id, snap, _streams = self._resolve_target_snapshot(
+            account_id=request.account_id,
+            consolidated_manual=False,
+            as_of_date=request.as_of_date,
+            val_prices=val_prices,
+        )
+        if snap is None:
             raise AppQueryError(
                 "no account available for scenario recompute", code="ACCOUNT_NOT_FOUND"
             )
-        account = self._journal.get_account(resolved_id)
-        if account is None:
-            raise AppQueryError(
-                f"account not found: {resolved_id}",
-                code="ACCOUNT_NOT_FOUND",
-            )
-
-        events = tuple(self._journal.list_events(resolved_id))
-        val_prices = load_close_prices_on(self._lake_query, request.as_of_date)
-        snap = self._rebuilder.rebuild(
-            account=account,
-            events=events,
-            as_of=request.as_of_date.isoformat(),
-            valuation_prices=val_prices,
-        )
         total_equity = float(snap.total_value)
         baseline_w: dict[int, float] = {}
         if total_equity > _EPS:
@@ -1040,6 +1096,83 @@ class PortfolioRiskOverviewQueryService:
                 AccountEquityPoint(
                     trade_date=day,
                     total_equity=float(snap_d.total_value),
+                    net_external_flow=flow_by_day.get(day, 0.0),
+                    flow_position=pos_by_day.get(day),
+                )
+            )
+        return compute_realized_account_max_drawdown(points)
+
+    def _compute_consolidated_realized_drawdown(
+        self,
+        *,
+        account_streams: Sequence[tuple[AccountDefinition, tuple[AccountEvent, ...]]],
+        as_of_date: date,
+    ) -> RealizedAccountDrawdownSummary:
+        cutoff = as_of_date.isoformat()
+        visible_streams: list[
+            tuple[AccountDefinition, tuple[AccountEvent, ...], tuple[AccountEvent, ...]]
+        ] = []
+        all_effective: list[AccountEvent] = []
+        for acct, evs in account_streams:
+            vis = tuple(e for e in evs if e.trade_date <= cutoff)
+            eff = resolve_effective_events(vis)
+            visible_streams.append((acct, vis, eff))
+            all_effective.extend(eff)
+        if not all_effective:
+            return RealizedAccountDrawdownSummary(
+                max_drawdown_pct=None,
+                peak_date=None,
+                trough_date=None,
+                observation_days=0,
+            )
+        event_dates = [date.fromisoformat(e.trade_date) for e in all_effective]
+        inception = min(event_dates)
+        cal_days = self._control_store.list_trading_days(inception, as_of_date)
+        val_dates = sorted(
+            d for d in ({*cal_days, *event_dates}) if inception <= d <= as_of_date
+        )
+        if not val_dates:
+            return RealizedAccountDrawdownSummary(
+                max_drawdown_pct=None,
+                peak_date=None,
+                trough_date=None,
+                observation_days=0,
+            )
+        held_iids = sorted(
+            {int(e.instrument_id) for e in all_effective if e.instrument_id is not None}
+        )
+        raw_closes = (
+            load_raw_close_series(
+                self._lake_query,
+                instrument_ids=held_iids,
+                start_date=shift_date_clamped(inception, -10),
+                end_date=as_of_date,
+            )
+            if held_iids
+            else {}
+        )
+        flow_by_day, pos_by_day = _aggregate_external_flows_by_day(tuple(all_effective))
+        points: list[AccountEquityPoint] = []
+        for day in val_dates:
+            day_prices: dict[InstrumentId, Decimal] = {}
+            for iid in held_iids:
+                px = latest_series_value_on_or_before(raw_closes.get(iid, ()), day)
+                if px is not None:
+                    day_prices[InstrumentId(iid)] = px
+            day_iso = day.isoformat()
+            total_eq = 0.0
+            for acct, vis, _ in visible_streams:
+                snap_d = self._rebuilder.rebuild(
+                    account=acct,
+                    events=vis,
+                    as_of=day_iso,
+                    valuation_prices=day_prices,
+                )
+                total_eq += float(snap_d.total_value)
+            points.append(
+                AccountEquityPoint(
+                    trade_date=day,
+                    total_equity=total_eq,
                     net_external_flow=flow_by_day.get(day, 0.0),
                     flow_position=pos_by_day.get(day),
                 )

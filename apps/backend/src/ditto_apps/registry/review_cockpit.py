@@ -7,10 +7,16 @@ from datetime import date
 
 from dishka import Provider, Scope, provide
 from ditto_analysis.review_cockpit.alpha_waterfall import (
+    DataRevisionLogInput,
+    DriftBlockedOrder,
+    DriftDailyNavInput,
+    DriftTradeFill,
+    LiveBacktestDriftInput,
     OverrideTradeInput,
     TimingTradeInput,
     VetoSignalInput,
     compute_execution_alpha_waterfall,
+    compute_live_backtest_drift,
 )
 from ditto_analysis.review_cockpit.brinson import (
     BrinsonBucketInput,
@@ -45,7 +51,14 @@ from ditto_analysis.review_cockpit.trade_replay import (
 )
 from ditto_application.account_review_contracts import AccountPeriodReviewReader
 from ditto_application.next_day_plan_contracts import NextDayPlanReader
-from ditto_application.providers_lake_v2 import ReviewCockpitRuntimeDeps
+from ditto_application.providers_lake_v2 import (
+    LiveBacktestDriftRuntimeDeps,
+    ReviewCockpitRuntimeDeps,
+)
+from ditto_application.queries.live_backtest_drift import (
+    DriftBacktestBackends,
+    LiveBacktestDriftQueryService,
+)
 from ditto_application.queries.portfolio_risk_v2 import (
     PortfolioRiskOverviewQueryService,
 )
@@ -63,10 +76,15 @@ from ditto_application.review_cockpit_contracts import (
     AppCalendarReviewInput,
     AppContributionInput,
     AppContributionItem,
+    AppDataRevisionLogInput,
+    AppDriftDailyPoint,
+    AppDriftTradeMismatch,
     AppExecutionAlphaWaterfall,
     AppFactorDailyIcPoint,
     AppFactorHealthLight,
     AppIctFvgZone,
+    AppLiveBacktestDriftInput,
+    AppLiveBacktestDriftReport,
     AppOhlcBar,
     AppOverrideTradeInput,
     AppRelativeVolumePoint,
@@ -83,6 +101,7 @@ from ditto_application.review_cockpit_contracts import (
     AppVetoSignalInput,
     AppWaterfallLeg,
     AppWaterfallStep,
+    LiveBacktestDriftMathPort,
     ReviewCockpitMathPort,
 )
 
@@ -564,6 +583,147 @@ class AnalysisReviewCockpitAdapter:
             evaluation_status=res.evaluation_status,
         )
 
+    def compute_live_backtest_drift(
+        self,
+        inputs: AppLiveBacktestDriftInput,
+    ) -> AppLiveBacktestDriftReport:
+        """Compute Carino-linked 3-cause Live/Paper vs Backtest drift decomposition."""
+        rep = compute_live_backtest_drift(
+            LiveBacktestDriftInput(
+                daily_navs=[
+                    DriftDailyNavInput(
+                        trade_date=n.trade_date,
+                        paper_nav=n.paper_nav,
+                        backtest_nav=n.backtest_nav,
+                        paper_daily_return=n.paper_daily_return,
+                        backtest_daily_return=n.backtest_daily_return,
+                    )
+                    for n in inputs.daily_navs
+                ],
+                paper_fills=[
+                    DriftTradeFill(
+                        trade_date=f.trade_date,
+                        instrument_id=f.instrument_id,
+                        ts_code=f.ts_code,
+                        side=f.side,
+                        quantity=f.quantity,
+                        price=f.price,
+                        fees=f.fees,
+                        tax=f.tax,
+                    )
+                    for f in inputs.paper_fills
+                ],
+                backtest_fills=[
+                    DriftTradeFill(
+                        trade_date=f.trade_date,
+                        instrument_id=f.instrument_id,
+                        ts_code=f.ts_code,
+                        side=f.side,
+                        quantity=f.quantity,
+                        price=f.price,
+                        fees=f.fees,
+                        tax=f.tax,
+                    )
+                    for f in inputs.backtest_fills
+                ],
+                blocked_orders=[
+                    DriftBlockedOrder(
+                        trade_date=b.trade_date,
+                        instrument_id=b.instrument_id,
+                        ts_code=b.ts_code,
+                        side=b.side,
+                        target_quantity=b.target_quantity,
+                        reason=b.reason,
+                        is_halt_or_limit=b.is_halt_or_limit,
+                    )
+                    for b in inputs.blocked_orders
+                ],
+                halt_or_limit_days=inputs.halt_or_limit_days,
+                close_prices=inputs.close_prices,
+                revision_events=[
+                    DataRevisionLogInput(
+                        drift_id=r.drift_id,
+                        dataset_key=r.dataset_key,
+                        partition_key=r.partition_key,
+                        business_date_min=r.business_date_min,
+                        business_date_max=r.business_date_max,
+                        rows_added=r.rows_added,
+                        rows_removed=r.rows_removed,
+                        rows_modified=r.rows_modified,
+                        sample_keys=r.sample_keys,
+                        recorded_at=r.recorded_at,
+                    )
+                    for r in inputs.revision_events
+                ],
+                initial_nav=inputs.initial_nav,
+            )
+        )
+        return AppLiveBacktestDriftReport(
+            aligned_days=rep.aligned_days,
+            paper_cumulative_return=rep.paper_cumulative_return,
+            backtest_cumulative_return=rep.backtest_cumulative_return,
+            total_cumulative_drift=rep.total_cumulative_drift,
+            data_revision_drift=rep.data_revision_drift,
+            fill_price_spread_drift=rep.fill_price_spread_drift,
+            missed_fill_drift=rep.missed_fill_drift,
+            unexplained_residual=rep.unexplained_residual,
+            identity_error=rep.identity_error,
+            dominant_cause=rep.dominant_cause,
+            daily_points=tuple(
+                AppDriftDailyPoint(
+                    trade_date=p.trade_date,
+                    paper_nav=p.paper_nav,
+                    backtest_nav=p.backtest_nav,
+                    paper_daily_return=p.paper_daily_return,
+                    backtest_daily_return=p.backtest_daily_return,
+                    daily_drift=p.daily_drift,
+                    paper_cumulative_return=p.paper_cumulative_return,
+                    backtest_cumulative_return=p.backtest_cumulative_return,
+                    cumulative_drift=p.cumulative_drift,
+                    data_revision_drift=p.data_revision_drift,
+                    fill_price_spread_drift=p.fill_price_spread_drift,
+                    missed_fill_drift=p.missed_fill_drift,
+                    unexplained_residual=p.unexplained_residual,
+                    has_data_revision=p.has_data_revision,
+                    has_fill_spread=p.has_fill_spread,
+                    has_missed_fill=p.has_missed_fill,
+                )
+                for p in rep.daily_points
+            ),
+            trade_mismatches=tuple(
+                AppDriftTradeMismatch(
+                    trade_date=m.trade_date,
+                    instrument_id=m.instrument_id,
+                    ts_code=m.ts_code,
+                    side=m.side,
+                    cause=m.cause,
+                    paper_quantity=m.paper_quantity,
+                    backtest_quantity=m.backtest_quantity,
+                    paper_price=m.paper_price,
+                    backtest_price=m.backtest_price,
+                    spread_bps=m.spread_bps,
+                    estimated_drift_impact=m.estimated_drift_impact,
+                    detail_note=m.detail_note,
+                )
+                for m in rep.trade_mismatches
+            ),
+            revision_events=tuple(
+                AppDataRevisionLogInput(
+                    drift_id=r.drift_id,
+                    dataset_key=r.dataset_key,
+                    partition_key=r.partition_key,
+                    business_date_min=r.business_date_min,
+                    business_date_max=r.business_date_max,
+                    rows_added=r.rows_added,
+                    rows_removed=r.rows_removed,
+                    rows_modified=r.rows_modified,
+                    sample_keys=r.sample_keys,
+                    recorded_at=r.recorded_at,
+                )
+                for r in rep.revision_events
+            ),
+        )
+
 
 class ReviewCockpitCompositionProvider(Provider):
     """Bind Analysis review_cockpit math and query services at composition root."""
@@ -574,6 +734,32 @@ class ReviewCockpitCompositionProvider(Provider):
     def review_cockpit_math_port(self) -> ReviewCockpitMathPort:
         """Provide the isolated review cockpit math adapter."""
         return AnalysisReviewCockpitAdapter()
+
+    @provide
+    def live_backtest_drift_math_port(self) -> LiveBacktestDriftMathPort:
+        """Provide the isolated live/backtest drift math adapter."""
+        return AnalysisReviewCockpitAdapter()
+
+    @provide
+    def live_backtest_drift_query_service(
+        self,
+        deps: ReviewCockpitRuntimeDeps,
+        drift_deps: LiveBacktestDriftRuntimeDeps,
+        drift_math: LiveBacktestDriftMathPort,
+    ) -> LiveBacktestDriftQueryService:
+        """Provide Live/Paper vs Backtest daily drift reconciliation service."""
+        return LiveBacktestDriftQueryService(
+            journal=deps.journal,
+            paper_store=drift_deps.paper_store,
+            lake_query=deps.lake_query,
+            control_store=deps.control_store,
+            strategy_store=deps.strategy_store,
+            drift_math=drift_math,
+            backends=DriftBacktestBackends(
+                isolated_track2_runner=drift_deps.isolated_track2_runner,
+                backtest_query=drift_deps.backtest_query,
+            ),
+        )
 
     @provide
     def review_cockpit_query_service(

@@ -48,6 +48,10 @@ async def get_portfolio_risk_overview(
     as_of_date: Annotated[date, Query(description="风险评估日期 (YYYY-MM-DD)")],
     query: Annotated[PortfolioRiskOverviewQueryService, FromComponent()],
     account_id: Annotated[str | None, Query(min_length=1)] = None,
+    consolidated_manual: Annotated[
+        bool,
+        Query(description="是否以 ALL_MANUAL 合并全部实盘只读视角汇总"),
+    ] = False,
 ) -> APIResponse[PortfolioRiskOverviewResponse]:
     """Return concentration, SW L1/cap exposure, tail risk & active IC health."""
     try:
@@ -55,6 +59,7 @@ async def get_portfolio_risk_overview(
             query.get_overview,
             account_id=account_id,
             as_of_date=as_of_date,
+            consolidated_manual=consolidated_manual,
         )
     except (AppError, ValueError) as exc:
         _raise_risk_error(exc)

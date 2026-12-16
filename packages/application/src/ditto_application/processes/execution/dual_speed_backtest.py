@@ -153,6 +153,7 @@ class DualSpeedScreenConfig:
     initial_cash: float = 1_000_000.0
     rebalance_freq: RebalanceFreq = "weekly"
     rebalance_interval_days: int | None = None
+    rebalance_weekday_offset: int | None = None
     price_mode: PriceMode = "next_open"
     top_k: int = 20
     exit_rank: int | None = None
@@ -180,6 +181,7 @@ class DualSpeedScreenConfig:
             initial_cash=self.initial_cash,
             rebalance_freq=self.rebalance_freq,
             rebalance_interval_days=self.rebalance_interval_days,
+            rebalance_weekday_offset=self.rebalance_weekday_offset,
             price_mode=self.price_mode,
             top_k=self.top_k,
             exit_rank=self.exit_rank,
@@ -946,6 +948,42 @@ class DualSpeedBacktestService:
         return _extract_signal_matrix(
             eligible_win, spec.vec_panel, factor_col="factor_value"
         )
+
+    def prepare_panel_and_signals(
+        self,
+        request: FastScreenRequest,
+    ) -> tuple[VectorizedMarketPanel, npt.NDArray[np.float64]]:
+        """Build PIT-safe Track 1 market panel and preprocessed signal matrix."""
+        masked_panel, vec_panel, _ = self._load_evaluated_panel(
+            _PanelLoadSpec(
+                expressions=(request.expression,),
+                clock=request.clock,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                asset_class=request.asset_class,
+                instrument_ids=request.instrument_ids,
+                mask=request.mask,
+                min_market_cap=request.min_market_cap,
+                max_market_cap=request.max_market_cap,
+                filter_rules=request.filter_rules,
+                extra_lookback=_config_required_lookback(request.config),
+            )
+        )
+        cutoff = min(request.end_date, request.clock.as_of_date)
+        signals = self._evaluate_signal_on_panel(
+            request.expression,
+            _SignalEvalSpec(
+                full_masked_panel=masked_panel,
+                vec_panel=vec_panel,
+                start_date=request.start_date,
+                cutoff=cutoff,
+                preprocess=request.preprocess,
+                min_market_cap=request.min_market_cap,
+                max_market_cap=request.max_market_cap,
+                filter_rules=request.filter_rules,
+            ),
+        )
+        return vec_panel, signals
 
     def run_fast_screen(self, request: FastScreenRequest) -> FastScreenOutput:
         """Run Track 1 vectorized screening, record trial counter, and compute DSR."""
