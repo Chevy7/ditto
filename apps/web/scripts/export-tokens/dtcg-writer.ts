@@ -404,7 +404,11 @@ export function buildThemeFiles(
 			dtcg = { $value: token.value, $type: "composite" };
 		} else if (parsed.type === "reference") {
 			const sameSelectorRef = overrideDtcg.get(`${token.selector}::${parsed.variableName}`);
-			const refPath = sameSelectorRef ?? nameToDtcg.get(parsed.variableName);
+			const carbonBaseRef =
+				token.selector !== '[data-theme="carbon"]' && token.selector.includes('[data-theme="carbon"]')
+					? overrideDtcg.get(`[data-theme="carbon"]::${parsed.variableName}`)
+					: undefined;
+			const refPath = sameSelectorRef ?? carbonBaseRef ?? nameToDtcg.get(parsed.variableName);
 			dtcg = refPath ? { $value: refPath.$value, $type: refPath.$type } : { $value: token.value, $type: "other" };
 		} else if (parsed.type === "composite-border") {
 			dtcg = { $value: token.value, $type: "composite" };

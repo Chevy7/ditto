@@ -68,6 +68,8 @@ describe("LinkedQuickChartWorkflow extensions", () => {
 							},
 						],
 						initialFocusTime: 1731024000,
+						planPrice: 10.0,
+						stopPrice: 9.5,
 						extraPanels: <div>排雷胶囊与成交证据</div>,
 					}}
 				>
@@ -82,6 +84,12 @@ describe("LinkedQuickChartWorkflow extensions", () => {
 		expect(lastProps["markers"]).toHaveLength(1);
 		expect(lastProps["priceZones"]).toHaveLength(1);
 		expect(lastProps["initialFocusTime"]).toBe(1731024000);
+		expect(lastProps["offsetBracket"]).toMatchObject({
+			planPrice: 10.0,
+			measurePrice: 10.5,
+			label: "偏离 +5.00%",
+			kind: "live",
+		});
 
 		fireEvent.click(screen.getByTestId("quick-chart-period-15m"));
 		await waitFor(() => {

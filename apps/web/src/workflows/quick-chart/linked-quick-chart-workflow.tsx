@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useMemo, useState } from "react";
@@ -8,13 +8,23 @@ import {
 	type IntradayOverlayLiteral,
 	intradayQueryKeys,
 } from "@/api/intraday";
-import type { BarPeriod, CockpitMarker, CockpitPriceZone } from "@/components/chart";
+import type {
+	BarPeriod,
+	CockpitMarker,
+	CockpitPriceZone,
+	CollisionPriceLabelSpec,
+	OffsetBracketSpec,
+	ReferenceLineSpec,
+} from "@/components/chart";
+import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { LinkedQuickChartSplit } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { toCockpitBars, tradeDateToUnix, useInstrumentChart } from "@/features/instruments";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
+import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import {
+	INTRADAY_LABEL_PRIORITY,
 	INTRADAY_PERIOD_OPTIONS,
 	isIntradayBarPeriod,
 	mapIntradayBarsToCockpit,
@@ -33,6 +43,9 @@ export interface LinkedQuickChartTarget {
 	readonly markers?: readonly CockpitMarker[];
 	readonly priceZones?: readonly CockpitPriceZone[];
 	readonly initialFocusTime?: number | null;
+	readonly planPrice?: number | null;
+	readonly stopPrice?: number | null;
+	readonly offsetBracket?: OffsetBracketSpec | null;
 	readonly extraPanels?: ReactNode;
 }
 
@@ -84,13 +97,23 @@ export function LinkedQuickChartWorkflow({
 	const instrumentId = open && target ? String(target.instrumentId) : "";
 	const intradaySelected = isIntradayBarPeriod(period);
 
-	const chartQuery = useInstrumentChart(instrumentId, {
-		adjustment: "none",
-		allowExperimental: false,
-		startDate,
-		endDate: effectiveEndDate,
-		period: intradaySelected ? "daily" : period,
+	const chartQuery = useInstrumentChart(
+		instrumentId,
+		{
+			adjustment: "none",
+			allowExperimental: false,
+			startDate,
+			endDate: effectiveEndDate,
+			period: intradaySelected ? "daily" : period,
+		},
+		{ keepPrevious: true },
+	);
+
+	const syncedPlans = useSignalPlansProgress({
+		instrumentId: target?.instrumentId,
+		enabled: Boolean(open && target),
 	});
+	const syncedPlan = target ? syncedPlans.byInstrumentId.get(target.instrumentId) : undefined;
 
 	const activeOverlays = useMemo<readonly IntradayOverlayLiteral[]>(() => {
 		const list: IntradayOverlayLiteral[] = [];
@@ -123,6 +146,7 @@ export function LinkedQuickChartWorkflow({
 				signal,
 			),
 		enabled: Boolean(open && target && intradaySelected),
+		placeholderData: keepPreviousData,
 		retry: false,
 	});
 
@@ -169,6 +193,96 @@ export function LinkedQuickChartWorkflow({
 	);
 
 	const activeBars = mappedIntraday ? mappedIntraday.bars : dailyBars;
+	const latestClose = useMemo(() => {
+		for (let i = activeBars.length - 1; i >= 0; i -= 1) {
+			const c = activeBars[i]?.close;
+			if (c !== null && c !== undefined && Number.isFinite(c) && c > 0) return c;
+		}
+		return null;
+	}, [activeBars]);
+	const resolvedPlanPrice = useMemo(() => {
+		if (target?.planPrice != null && Number.isFinite(target.planPrice) && target.planPrice > 0) {
+			return target.planPrice;
+		}
+		if (syncedPlan?.plan_price != null) {
+			const n = Number(syncedPlan.plan_price);
+			if (Number.isFinite(n) && n > 0) return n;
+		}
+		return null;
+	}, [syncedPlan?.plan_price, target?.planPrice]);
+	const resolvedStopPrice = useMemo(() => {
+		if (target?.stopPrice != null && Number.isFinite(target.stopPrice) && target.stopPrice > 0) {
+			return target.stopPrice;
+		}
+		if (syncedPlan?.stop_price != null) {
+			const n = Number(syncedPlan.stop_price);
+			if (Number.isFinite(n) && n > 0) return n;
+		}
+		return null;
+	}, [syncedPlan?.stop_price, target?.stopPrice]);
+	const quickReferenceLines = useMemo<readonly ReferenceLineSpec[]>(() => {
+		const list: ReferenceLineSpec[] = [...(mappedIntraday?.referenceLines ?? [])];
+		if (resolvedPlanPrice !== null) {
+			list.push({
+				id: "quick-plan-entry",
+				label: "计划入场",
+				price: resolvedPlanPrice,
+				color: "var(--brand-accent)",
+				lineStyle: "solid",
+			});
+		}
+		if (resolvedStopPrice !== null) {
+			list.push({
+				id: "quick-plan-stop",
+				label: "结构止损",
+				price: resolvedStopPrice,
+				color: "var(--market-down-fg)",
+				lineStyle: "dashed",
+			});
+		}
+		return list;
+	}, [mappedIntraday?.referenceLines, resolvedPlanPrice, resolvedStopPrice]);
+	const quickPriceLabels = useMemo<readonly CollisionPriceLabelSpec[]>(() => {
+		const list: CollisionPriceLabelSpec[] = [...(mappedIntraday?.priceLabels ?? [])];
+		if (resolvedStopPrice !== null) {
+			list.push({
+				id: "quick-lbl-stop",
+				label: "止损",
+				price: resolvedStopPrice,
+				valueText: resolvedStopPrice.toFixed(2),
+				color: "var(--market-down-fg)",
+				priority: INTRADAY_LABEL_PRIORITY.stop,
+			});
+		}
+		if (resolvedPlanPrice !== null) {
+			list.push({
+				id: "quick-lbl-plan",
+				label: "计划",
+				price: resolvedPlanPrice,
+				valueText: resolvedPlanPrice.toFixed(2),
+				color: "var(--brand-accent)",
+				priority: INTRADAY_LABEL_PRIORITY.plan,
+				solid: true,
+			});
+		}
+		return list;
+	}, [mappedIntraday?.priceLabels, resolvedPlanPrice, resolvedStopPrice]);
+	const quickOffsetBracket = useMemo<OffsetBracketSpec | null>(() => {
+		if (target?.offsetBracket !== undefined) return target.offsetBracket;
+		if (resolvedPlanPrice === null || latestClose === null || Math.abs(latestClose - resolvedPlanPrice) <= 1e-6) {
+			return null;
+		}
+		const diffPct = ((latestClose - resolvedPlanPrice) / resolvedPlanPrice) * 100;
+		const sign = diffPct > 0 ? "+" : diffPct < 0 ? "−" : "";
+		return {
+			planPrice: resolvedPlanPrice,
+			measurePrice: latestClose,
+			label: `偏离 ${sign}${Math.abs(diffPct).toFixed(2)}%`,
+			color: "var(--status-warn-fg)",
+			planColor: "var(--brand-accent)",
+			kind: "live",
+		};
+	}, [latestClose, resolvedPlanPrice, target?.offsetBracket]);
 	const asOfTime = useMemo(
 		() => (clockMode === "historical" && clockAsOfDate ? tradeDateToUnix(clockAsOfDate) : null),
 		[clockMode, clockAsOfDate],
@@ -281,17 +395,27 @@ export function LinkedQuickChartWorkflow({
 						</div>
 					)}
 
-					{(!usingIntraday && chartQuery.isLoading) ||
+					{(!usingIntraday && chartQuery.isLoading && activeBars.length === 0) ||
 					(intradaySelected && intradayQuery.isLoading && dailyBars.length === 0) ? (
-						<div
-							data-testid="quick-chart-loading"
-							className="py-8 text-center text-xs text-(--color-foreground-secondary)"
-						>
-							正在加载 K 线行情…
+						<div data-testid="quick-chart-loading" className="space-y-2 py-2">
+							<LoadingSkeleton variant="chart" />
+							<p className="text-center text-xs text-(--color-foreground-secondary)">正在加载 K 线行情…</p>
 						</div>
 					) : !usingIntraday && chartQuery.isError ? (
-						<div data-testid="quick-chart-error" className="py-8 text-center text-xs text-(--color-risk-critical-fg)">
-							行情加载失败：{chartQuery.error instanceof Error ? chartQuery.error.message : "未知错误"}
+						<div
+							data-testid="quick-chart-error"
+							className="flex flex-col items-center gap-2 py-8 text-center text-xs text-(--color-risk-critical-fg)"
+						>
+							<p>行情加载失败：{chartQuery.error instanceof Error ? chartQuery.error.message : "未知错误"}</p>
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								data-testid="quick-chart-error-retry"
+								onClick={() => void chartQuery.refetch()}
+							>
+								重试加载
+							</Button>
 						</div>
 					) : activeBars.length === 0 ? (
 						<div
@@ -326,9 +450,10 @@ export function LinkedQuickChartWorkflow({
 									},
 								]}
 								overlays={mappedIntraday?.overlays ?? []}
-								referenceLines={mappedIntraday?.referenceLines ?? []}
+								referenceLines={quickReferenceLines}
 								volumeProfile={volumeProfile}
-								priceLabels={mappedIntraday?.priceLabels ?? []}
+								priceLabels={quickPriceLabels}
+								offsetBracket={quickOffsetBracket}
 								timeVisible={usingIntraday}
 								showVolumePane
 								height={340}

@@ -28,6 +28,14 @@ from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_data.models.metadata import InstrumentRegistration
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 
+from tests.system.fixtures.intraday_stub_provider import (
+    SHANGHAI_TZ,
+    StubIntradaySource,
+    generate_day_ticks,
+    install_fixture_intraday_provider,
+    make_5m_bars_frame,
+)
+
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("watchlist_chart fixture requires testing mode")
 _root = Path(os.environ["DITTO_ACCEPTANCE_DATA_ROOT"]).resolve()
@@ -380,3 +388,58 @@ def _seed(root: Path) -> None:
 _seed(_root)
 
 app = importlib.import_module("ditto_apps.main").app
+_wl_now = datetime(2026, 5, 15, 9, 42, 0, tzinfo=SHANGHAI_TZ)
+_wl_closed_5m = make_5m_bars_frame(
+    [
+        {
+            "bar_end": datetime(2026, 5, 15, 9, 35, 0, tzinfo=SHANGHAI_TZ),
+            "trade_date": date(2026, 5, 15),
+            "open": 100.0,
+            "high": 101.2,
+            "low": 99.6,
+            "close": 100.9,
+            "volume": 120_000.0,
+            "amount": 12_100_000.0,
+        },
+        {
+            "bar_end": datetime(2026, 5, 15, 9, 40, 0, tzinfo=SHANGHAI_TZ),
+            "trade_date": date(2026, 5, 15),
+            "open": 100.9,
+            "high": 102.0,
+            "low": 100.5,
+            "close": 101.8,
+            "volume": 150_000.0,
+            "amount": 15_250_000.0,
+        },
+    ]
+)
+_wl_inflight_5m = make_5m_bars_frame(
+    [
+        {
+            "bar_end": datetime(2026, 5, 15, 9, 45, 0, tzinfo=SHANGHAI_TZ),
+            "trade_date": date(2026, 5, 15),
+            "open": 101.8,
+            "high": 103.5,
+            "low": 101.5,
+            "close": 103.1,
+            "volume": 180_000.0,
+            "amount": 18_540_000.0,
+        }
+    ]
+)
+install_fixture_intraday_provider(
+    app,
+    stub=StubIntradaySource(
+        now_cst=_wl_now,
+        bars_by_symbol={"600519.SH": (_wl_closed_5m, _wl_inflight_5m)},
+        ticks_by_key={
+            ("600519.SH", date(2026, 5, 15)): generate_day_ticks(
+                date(2026, 5, 15), base_price=101.5
+            )
+        },
+        default_price_by_symbol={"600519.SH": 101.8},
+    ),
+    now_cst=_wl_now,
+    cache_dir=_root / "cache",
+    allow_outage_toggle=True,
+)

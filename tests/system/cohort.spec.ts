@@ -713,6 +713,105 @@ test.describe
 				}),
 				201,
 			);
+
+			// 4. D1/v2+v4 trading.sqlite RPO=0 restart persistence seed:
+			//    signal_execution_plans (v2), alert_preferences (v4), screener_watched_filters (v4),
+			//    strategy_specs_v3 (v4) & strategy_portfolios (v4)
+			await expectJson(
+				await request.post(`${apiOrigin}/api/v1/portfolio/signal-plans`, {
+					headers: contractHeaders,
+					data: {
+						plan_id: "plan-restart-001",
+						account_id: "system-manual",
+						signal_date: "2026-09-04",
+						basis_close_date: "2026-09-03",
+						earliest_executable_date: "2026-09-04",
+						instrument_id: 600519,
+						side: "buy",
+						planned_shares: 300,
+						plan_price: "1520.00",
+						stop_price: "1460.00",
+						target_price: "1640.00",
+						risk_1r: "18000.00",
+					},
+				}),
+				200,
+			);
+			await expectJson(
+				await request.put(`${apiOrigin}/api/v1/system/alerts/preferences`, {
+					headers: contractHeaders,
+					data: {
+						rules: [
+							{
+								rule_key: "ops_wave_failure",
+								enabled: true,
+								macos_enabled: true,
+								email_enabled: false,
+								cooldown_minutes: 90,
+							},
+						],
+					},
+				}),
+				200,
+			);
+			await expectJson(
+				await request.post(`${apiOrigin}/api/v1/markets/screener/watched`, {
+					headers: contractHeaders,
+					data: {
+						spec: {
+							screener_id: "scr-restart-001",
+							name: "重启保留观察筛选器",
+							description: "验证 trading.sqlite v4 持久化",
+							universe: { asset_class: "stock", exclude_st: true, exclude_suspended: true, min_listing_days: 60 },
+							alpha: { composite_expression: "cs_rank(eq.close)", top_k: 20 },
+							filter_rules: [],
+						},
+						enabled: true,
+					},
+				}),
+				201,
+			);
+			for (const [sid, sname] of [
+				["strat-restart-a", "重启持久化策略甲"],
+				["strat-restart-b", "重启持久化策略乙"],
+			] as const) {
+				await expectJson(
+					await request.post(`${apiOrigin}/api/v1/strategies/v3/specs`, {
+						headers: contractHeaders,
+						data: {
+							strategy_id: sid,
+							name: sname,
+							description: "trading.sqlite v4 RPO=0 重启持久验证",
+							universe: { asset_class: "stock", exclude_st: true, exclude_suspended: true, min_listing_days: 60 },
+							alpha: { composite_expression: "cs_rank(eq.close)", top_k: 10 },
+						},
+					}),
+					201,
+				);
+				await expectJson(
+					await request.post(`${apiOrigin}/api/v1/strategies/v3/specs/${sid}/activate`, {
+						headers: contractHeaders,
+						data: { auto_follow_paper: false },
+					}),
+					200,
+				);
+			}
+			await expectJson(
+				await request.post(`${apiOrigin}/api/v1/strategies/v3/portfolios`, {
+					headers: contractHeaders,
+					data: {
+						portfolio_id: "port-restart-001",
+						name: "重启持久化双策略组合",
+						weighting_mode: "fixed",
+						rebalance_sync_mode: "unified",
+						members: [
+							{ strategy_id: "strat-restart-a", fixed_weight: 0.6, enabled: true },
+							{ strategy_id: "strat-restart-b", fixed_weight: 0.4, enabled: true },
+						],
+					},
+				}),
+				201,
+			);
 			expect(browserErrors.filter((line) => !line.includes("status of 404"))).toEqual([]);
 		});
 	});

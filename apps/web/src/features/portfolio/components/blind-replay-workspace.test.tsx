@@ -147,7 +147,7 @@ describe("BlindReplayWorkspace regression guards (#17-UI)", () => {
 		});
 
 		vi.spyOn(blindReplayApi, "createBlindReplaySession").mockResolvedValue(initial);
-		vi.spyOn(blindReplayApi, "stepBlindReplaySession").mockReturnValue(pendingStep);
+		const stepSpy = vi.spyOn(blindReplayApi, "stepBlindReplaySession").mockReturnValue(pendingStep);
 
 		renderWithQuery(
 			<BlindReplayWorkspace accountId="manual-a" tradeRef="TRD-001" instrumentId={100001} onExit={() => {}} />,
@@ -161,6 +161,14 @@ describe("BlindReplayWorkspace regression guards (#17-UI)", () => {
 		await waitFor(() => {
 			expect(screen.getByTestId("blind-replay-lock-btn")).toBeDisabled();
 		});
+		// N3-7: outgoing step's draft must bind to draft_step_index (current_step=2), not requested_step=3
+		expect(stepSpy).toHaveBeenCalledWith(
+			"replay-1",
+			expect.objectContaining({
+				requested_step: 3,
+				draft_step_index: 2,
+			}),
+		);
 
 		resolveStep(
 			makeDetail({

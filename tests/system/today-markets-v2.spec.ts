@@ -283,68 +283,10 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 
 		let pulseCalls = 0;
 		let quoteCalls = 0;
-		await page.route("**/api/v1/today/live-pulse**", async (route) => {
-			pulseCalls += 1;
-			await route.fulfill({
-				status: 200,
-				contentType: "application/json",
-				body: JSON.stringify({
-					data: {
-						market_session: "LIVE",
-						freshness_semantics: "intraday_live_ephemeral",
-						short_circuited: false,
-						short_circuit_reason: null,
-						degraded_reason: null,
-						fetched_at: "2026-06-04T10:15:00+08:00",
-						up_count: 3420,
-						down_count: 1410,
-						neutral_count: 210,
-						suspended_count: 18,
-						limit_up_count: 58,
-						limit_down_count: 4,
-						total_amount_cny: 682_000_000_000,
-						up_ratio: 0.678,
-					},
-				}),
-			});
-		});
-
-		await page.route("**/api/v1/market/live/quotes", async (route) => {
-			quoteCalls += 1;
-			const req = route.request().postDataJSON() as { instrument_ids?: number[] };
-			const ids = req?.instrument_ids ?? [100001];
-			await route.fulfill({
-				status: 200,
-				contentType: "application/json",
-				body: JSON.stringify({
-					data: {
-						market_session: "LIVE",
-						freshness_semantics: "intraday_live_ephemeral",
-						short_circuited: false,
-						short_circuit_reason: null,
-						degraded_reason: null,
-						fetched_at: "2026-06-04T10:15:00+08:00",
-						items: ids.map((id) => ({
-							instrument_id: id,
-							ts_code: `${id}.SH`,
-							name: `标的${id}`,
-							last_price: 102.5,
-							open_price: 100.2,
-							high_price: 103.0,
-							low_price: 99.8,
-							pre_close: 100.0,
-							change_pct: 2.5,
-							volume_shares: 500_000,
-							amount_cny: 51_250_000,
-							inside_dish_shares: 200_000,
-							outer_dish_shares: 300_000,
-							inside_outer_ratio: 1.5,
-							fetched_at: "2026-06-04T10:15:00+08:00",
-							source: "eltdx",
-						})),
-					},
-				}),
-			});
+		page.on("request", (req) => {
+			const url = req.url();
+			if (url.includes("/api/v1/today/live-pulse")) pulseCalls += 1;
+			if (url.includes("/api/v1/market/live/quotes")) quoteCalls += 1;
 		});
 
 		await page.goto(`${webOrigin}/`, { waitUntil: "networkidle" });

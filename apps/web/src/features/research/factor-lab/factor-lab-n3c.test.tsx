@@ -5,6 +5,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as researchWorkspaceApi from "@/api/research-workspace";
 import { CommandPalette } from "@/components/shell";
 import { useQueryClockStore } from "@/features/shell";
 import { parseFactorLabRouteSearch } from "@/lib/recent-research";
@@ -244,6 +245,7 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		const user = userEvent.setup();
 		let savedStudyPayload: Record<string, unknown> | null = null;
 		let createdFalsified = false;
+		const ablationSpy = vi.spyOn(researchWorkspaceApi, "computeFactorConcentrationAblation");
 
 		server.use(
 			http.post("/api/v1/research/study-drafts", async ({ request }) => {
@@ -308,6 +310,15 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		await waitFor(() => {
 			expect(screen.getByTestId("factor-top2-ablation-toggle")).toHaveTextContent("恢复全样本");
 		});
+		// N3-1: frontend must send real factor expression + dates to backend, never synthetic monthly_points
+		expect(ablationSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				expression: N3C_EVAL_RESULT.expression,
+				asset_class: "stock",
+				top_k: 2,
+			}),
+		);
+		expect(ablationSpy.mock.calls[0]?.[0]).not.toHaveProperty("monthly_points");
 		expect(screen.getByTestId("factor-ablation-summary")).toHaveTextContent("pp");
 		expect(screen.getByTestId("mock-chart-factor-lab-quantiles").getAttribute("data-series-ids")).toContain(
 			"q5-top2-ablated",
@@ -322,6 +333,10 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		await waitFor(() => {
 			expect(savedStudyPayload).not.toBeNull();
 		});
+		// N3-2: study draft must forward origin_snapshot.monthly_observations for 3/3 vs 2/3 scope_evaluation
+		const originSnapshot = savedStudyPayload?.["origin_snapshot"] as Record<string, unknown> | undefined;
+		const monthlyObs = originSnapshot?.["monthly_observations"];
+		expect(Array.isArray(monthlyObs) && monthlyObs.length > 0).toBe(true);
 		expect(screen.getByTestId("factor-study-draft-receipt")).toHaveTextContent("study-saved-1");
 
 		// Open live-mode private research notes toggle

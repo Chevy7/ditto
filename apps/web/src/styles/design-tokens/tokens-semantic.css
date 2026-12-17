@@ -1,73 +1,74 @@
 /* ─────────────────────────────────────────────
  * Ditto Design Tokens — Tier 2 Semantic Surface & Ink Layer (V15)
  * Layer 2: Mist (Glacier Silver) default (:root) & Carbon ([data-theme="carbon"])
- * All audited base surfaces/text/CTA tokens stay pure oklch(...)
+ * Cascades through Tier-1 primitives via var(--*) wherever an exact primitive exists;
+ * theme-specific calibrated shades override only where Mist/Carbon diverge from Tier-1.
  * ───────────────────────────────────────────── */
 
 :root {
-	/* ── Surface Elevation (V15 Mist Glacier Silver default) ── */
-	--surface-app: oklch(0.94241 0.00457 258.325);
-	--surface-chrome: oklch(0.94241 0.00457 258.325);
-	--surface-canvas: oklch(0.97295 0.00287 264.542);
-	--surface-strip: oklch(0.97295 0.00287 264.542);
-	--surface-panel-base: oklch(0.99135 0.00132 286.376);
-	--surface-panel-elevated: oklch(0.99135 0.00132 286.376);
-	--surface-overlay: oklch(0.99135 0.00132 286.376);
-	--surface-modal: oklch(0.99135 0.00132 286.376);
+	/* ── Surface Elevation (V15 Mist Glacier Silver default; cascades via Tier-1 neutral scale) ── */
+	--surface-app: var(--neutral-0);
+	--surface-chrome: var(--neutral-0);
+	--surface-canvas: var(--neutral-50);
+	--surface-strip: var(--neutral-50);
+	--surface-panel-base: var(--neutral-75);
+	--surface-panel-elevated: var(--neutral-75);
+	--surface-overlay: var(--neutral-75);
+	--surface-modal: var(--neutral-75);
 	--surface-modal-backdrop: oklch(0.16342 0.00906 264.284 / 0.54);
 
 	/* ── Surface Semantic Aliases ── */
-	--surface-muted: oklch(0.96424 0.00414 271.369);
-	--surface-well: oklch(0.96424 0.00414 271.369);
+	--surface-muted: var(--neutral-25);
+	--surface-well: var(--neutral-25);
 	--surface-elevated: var(--surface-panel-elevated);
-	--surface-hover: oklch(0.96048 0.00455 258.325);
+	--surface-hover: var(--neutral-100);
 
-	/* ── Text Hierarchy (V15 Mist crisp solid inks) ── */
-	--text-primary: oklch(0.18687 0.01068 268.112);
-	--text-secondary: oklch(0.33909 0.01942 260.657);
-	--text-tertiary: oklch(0.48641 0.02516 259.182);
+	/* ── Text Hierarchy (V15 Mist crisp solid inks; primary/secondary/tertiary/muted cascade via Tier-1) ── */
+	--text-primary: var(--neutral-950);
+	--text-secondary: var(--neutral-700);
+	--text-tertiary: var(--neutral-500);
 	--text-quaternary: oklch(0.515 0.023 259.2);
-	--text-muted-on-selected: oklch(0.41029 0.02628 259.167);
+	--text-muted-on-selected: var(--neutral-600);
 	--text-disabled: oklch(0.68 0.014 259);
-	--text-inverse: oklch(0.99135 0.00132 286.376);
+	--text-inverse: var(--neutral-75);
 	--text-data-stale: oklch(0.46 0.055 66);
 
 	/* ── Text Semantic (>=4.5:1 on all Mist surfaces including chrome & muted) ── */
-	--text-link: oklch(0.43275 0.0762 246.584);
+	--text-link: var(--brand-500);
 	--text-link-hover: oklch(0.35 0.068 247);
-	--text-error: oklch(0.50188 0.17758 27.044);
-	--text-warning: oklch(0.52364 0.10977 65.867);
-	--text-success: oklch(0.471 0.09142 165.92);
+	--text-error: var(--red-500);
+	--text-warning: var(--amber-500);
+	--text-success: var(--green-500);
 
 	/* ── Border Hierarchy (V15 1px hairline + strong + high-contrast solid focus) ── */
-	--border-subtle: oklch(0.92105 0.00751 260.732);
-	--border-default: oklch(0.84015 0.01415 258.349);
-	--border-strong: oklch(0.84015 0.01415 258.349);
+	--border-subtle: var(--neutral-150);
+	--border-default: var(--neutral-200);
+	--border-strong: var(--neutral-200);
 
 	/* ── Border Semantic (solid high-contrast keyboard focus >=13.9:1) ── */
-	--border-focus: oklch(0.2042 0.01287 264.235);
+	--border-focus: var(--neutral-900);
 	--border-error: var(--red-500);
 	--border-warning: var(--amber-500);
 
 	/* ── Primary Achromatic CTA (Mist deep charcoal button) ── */
-	--action-primary-bg: oklch(0.2042 0.01287 264.235);
-	--action-primary-hover: oklch(0.28848 0.01968 264.199);
-	--action-primary-fg: oklch(0.99135 0.00132 286.376);
+	--action-primary-bg: var(--neutral-900);
+	--action-primary-hover: var(--neutral-800);
+	--action-primary-fg: var(--text-inverse);
 
 	/* ── Brand Accent — V15 Steel Blue (Analysis, Plan, Reference, Selection) ── */
-	--brand-accent: oklch(0.43275 0.0762 246.584);
+	--brand-accent: var(--brand-500);
 	--color-accent: var(--brand-accent);
-	--brand-accent-hover: oklch(0.38676 0.06692 247.236);
+	--brand-accent-hover: var(--brand-600);
 	--brand-accent-subtle: oklch(0.95113 0.01274 244.256);
-	--brand-accent-fg: oklch(0.99135 0.00132 286.376);
-	--brand-accent-stamp-fg: oklch(0.43275 0.0762 246.584);
+	--brand-accent-fg: var(--text-inverse);
+	--brand-accent-stamp-fg: var(--brand-500);
 
 	/* ── Unified Steel Signature ── */
-	--brand-signature-fg: oklch(0.43275 0.0762 246.584);
+	--brand-signature-fg: var(--brand-500);
 	--brand-signature-muted: oklch(0.47769 0.07385 245.344);
 	--brand-signature-line: oklch(0.53411 0.06954 241.907);
-	--brand-signature-subtle: oklch(0.95113 0.01274 244.256);
-	--brand-signature-highlight: oklch(0.38676 0.06692 247.236);
+	--brand-signature-subtle: var(--brand-accent-subtle);
+	--brand-signature-highlight: var(--brand-600);
 
 	/* ── Icon ── */
 	--icon-primary: var(--text-secondary);
@@ -107,64 +108,42 @@
 	--queue-hover-shadow: 0 1px 4px oklch(0.18687 0.01068 268.112 / 0.08);
 }
 
-/* ── V15 Carbon Dark Mode (Zero-Blue-Tint Pure Obsidian Carbon) ── */
+/* ── V15 Carbon Dark Mode Overrides (Zero-Blue-Tint Pure Obsidian Carbon) ──
+ * Surfaces, primary/secondary/tertiary/muted inks, borders, warning/success text, and
+ * brand-accent automatically cascade from `[data-theme="carbon"]` Tier-1 primitives.
+ * Only Carbon-divergent roles are declared explicitly below.
+ */
 [data-theme="carbon"] {
-	--surface-app: oklch(0.15999 0.00418 285.918);
-	--surface-chrome: oklch(0.15999 0.00418 285.918);
-	--surface-canvas: oklch(0.18309 0.00404 285.994);
-	--surface-strip: oklch(0.18309 0.00404 285.994);
-	--surface-panel-base: oklch(0.20593 0.00589 285.871);
-	--surface-panel-elevated: oklch(0.20593 0.00589 285.871);
-	--surface-overlay: oklch(0.20593 0.00589 285.871);
-	--surface-modal: oklch(0.20593 0.00589 285.871);
-	--surface-modal-backdrop: oklch(0.16342 0.00906 264.284 / 0.54);
-
-	--surface-muted: oklch(0.18808 0.00603 285.806);
-	--surface-well: oklch(0.18808 0.00603 285.806);
-	--surface-elevated: var(--surface-panel-elevated);
-	--surface-hover: oklch(0.23717 0.0095 285.653);
-
-	/* Text Hierarchy (Carbon) */
-	--text-primary: oklch(0.962 0.00399 286.324);
-	--text-secondary: oklch(0.81113 0.01531 286.054);
-	--text-tertiary: oklch(0.70502 0.01896 278.922);
+	/* Text Hierarchy (Carbon-calibrated shades beyond Tier-1 scale) */
 	--text-quaternary: oklch(0.66 0.017 280);
-	--text-muted-on-selected: oklch(0.76951 0.01995 279.43);
 	--text-disabled: oklch(0.46 0.012 285);
 	--text-inverse: oklch(0.17394 0.00409 285.966);
 	--text-data-stale: oklch(0.78 0.06 80);
 
 	/* Text Semantic (Carbon >=4.5:1 on all Carbon surfaces including danger-subtle-bg) */
-	--text-link: oklch(0.77931 0.05465 247.67);
+	--text-link: var(--brand-400);
 	--text-link-hover: oklch(0.85 0.05 245);
 	--text-error: oklch(0.745 0.14 26);
-	--text-warning: oklch(0.76897 0.11317 80.749);
-	--text-success: oklch(0.71542 0.12482 170.553);
 
-	/* Border Hierarchy (Carbon) */
-	--border-subtle: oklch(0.25868 0.01116 285.594);
-	--border-default: oklch(0.34853 0.01728 285.469);
-	--border-strong: oklch(0.34853 0.01728 285.469);
+	/* High-contrast solid keyboard focus ring (Carbon) */
 	--border-focus: oklch(0.92002 0.00538 286.293);
 
-	/* Primary Achromatic CTA (Carbon light silver button) */
-	--action-primary-bg: oklch(0.90539 0.0081 286.237);
-	--action-primary-hover: oklch(0.95327 0.00533 286.298);
-	--action-primary-fg: oklch(0.17394 0.00409 285.966);
+	/* Primary Achromatic CTA (Carbon light silver button: swaps 900/800 order vs Mist) */
+	--action-primary-bg: var(--neutral-800);
+	--action-primary-hover: var(--neutral-900);
+	--action-primary-fg: var(--text-inverse);
 
 	/* Brand Accent — Carbon Steel Blue */
-	--brand-accent: oklch(0.70494 0.06813 244.737);
-	--color-accent: var(--brand-accent);
-	--brand-accent-hover: oklch(0.77931 0.05465 247.67);
+	--brand-accent-hover: var(--brand-400);
 	--brand-accent-subtle: oklch(0.70494 0.06813 244.737 / 0.15);
-	--brand-accent-fg: oklch(0.17394 0.00409 285.966);
-	--brand-accent-stamp-fg: oklch(0.77931 0.05465 247.67);
+	--brand-accent-fg: var(--text-inverse);
+	--brand-accent-stamp-fg: var(--brand-400);
 
 	/* Unified Steel Signature — Carbon */
-	--brand-signature-fg: oklch(0.77931 0.05465 247.67);
-	--brand-signature-muted: oklch(0.70494 0.06813 244.737);
+	--brand-signature-fg: var(--brand-400);
+	--brand-signature-muted: var(--brand-500);
 	--brand-signature-line: oklch(0.64 0.056 245);
-	--brand-signature-subtle: oklch(0.70494 0.06813 244.737 / 0.15);
+	--brand-signature-subtle: var(--brand-accent-subtle);
 	--brand-signature-highlight: oklch(0.85155 0.04155 243.78);
 
 	/* Overlay (white-at-controlled-opacity on Carbon dark surfaces) */
@@ -176,18 +155,4 @@
 	--danger-subtle-bg: oklch(0.27408 0.03126 9.464);
 	--overlay-10: oklch(1 0 0 / 0.1);
 	--overlay-12: oklch(1 0 0 / 0.12);
-
-	/* Flat Header Surfaces */
-	--surface-frosted: var(--surface-chrome);
-	--surface-frosted-subtle: var(--surface-canvas);
-
-	/* Scrollbar */
-	--scrollbar-track: var(--surface-canvas);
-	--scrollbar-thumb: var(--border-strong);
-	--scrollbar-thumb-hover: var(--text-tertiary);
-
-	/* Code / Mono */
-	--code-bg: var(--surface-muted);
-	--code-text: var(--text-primary);
-	--code-border: var(--border-subtle);
 }

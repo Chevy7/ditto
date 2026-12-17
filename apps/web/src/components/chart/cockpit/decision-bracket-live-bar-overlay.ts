@@ -208,6 +208,29 @@ export class DecisionBracketLiveBarOverlay implements ISeriesPrimitive<Time> {
 								// 3x10px live tick bar at measureY (never a diamond)
 								ctx.fillStyle = bracket.color;
 								ctx.fillRect(geom.xArm - 1.5, geom.measureY - 5, 3, 10);
+
+								// Midpoint brass label pill (e.g. "偏离 +2.10%") drawn directly on canvas
+								const labelText = bracket.label.trim();
+								if (labelText.length > 0) {
+									ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+									const textWidth = Math.ceil(ctx.measureText(labelText).width);
+									const padX = 5;
+									const pillHeight = 20;
+									const pillWidth = textWidth + padX * 2;
+									const pillX = Math.max(4, geom.xArm - 8 - pillWidth);
+									const pillY = Math.max(4, Math.min(height - pillHeight - 4, geom.midY - pillHeight / 2));
+
+									ctx.fillStyle = backgroundColor;
+									ctx.fillRect(pillX, pillY, pillWidth, pillHeight);
+									ctx.strokeStyle = bracket.color;
+									ctx.lineWidth = 1;
+									ctx.strokeRect(pillX + 0.5, pillY + 0.5, pillWidth - 1, pillHeight - 1);
+
+									ctx.fillStyle = bracket.color;
+									ctx.textAlign = "left";
+									ctx.textBaseline = "middle";
+									ctx.fillText(labelText, pillX + padX, pillY + pillHeight / 2);
+								}
 							}
 						}
 					}

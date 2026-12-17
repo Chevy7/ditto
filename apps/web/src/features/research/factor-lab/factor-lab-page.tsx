@@ -639,6 +639,7 @@ export function FactorLabPage({
 					onSendBlock2Draft={handleSendBlock2Draft}
 					{...(onOpenQuickChart ? { onOpenQuickChart } : {})}
 					presetKey={initialPreset ?? studyDraftQuery.data?.preset_key ?? "custom-factor"}
+					assetClass={assetClass}
 					universeScope={selectedUniverse?.universeId ?? "csi800"}
 					startDate={effectiveWindow.start}
 					endDate={effectiveWindow.end}

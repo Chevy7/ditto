@@ -124,6 +124,70 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 		},
 	});
 
+	// D1 / trading.sqlite v2 + v4 RPO=0 restart persistence verification:
+	// signal_execution_plans (v2), alert_preferences (v4), screener_watched_filters (v4),
+	// strategy_specs_v3 (v4) & strategy_portfolios (v4)
+	const planRes = await request.get(`${apiOrigin}/api/v1/portfolio/signal-plans?account_id=system-manual`, {
+		headers: contractHeaders,
+	});
+	expect(planRes.status()).toBe(200);
+	await expect(planRes.json()).resolves.toMatchObject({
+		data: {
+			plans: expect.arrayContaining([
+				expect.objectContaining({ plan_id: "plan-restart-001", planned_shares: 300 }),
+			]),
+		},
+	});
+
+	const alertPrefsRes = await request.get(`${apiOrigin}/api/v1/system/alerts/preferences`, {
+		headers: contractHeaders,
+	});
+	expect(alertPrefsRes.status()).toBe(200);
+	await expect(alertPrefsRes.json()).resolves.toMatchObject({
+		data: {
+			rules: expect.arrayContaining([
+				expect.objectContaining({ rule_key: "ops_wave_failure", email_enabled: false, cooldown_minutes: 90 }),
+			]),
+		},
+	});
+
+	const watchedRes = await request.get(`${apiOrigin}/api/v1/markets/screener/watched`, {
+		headers: contractHeaders,
+	});
+	expect(watchedRes.status()).toBe(200);
+	await expect(watchedRes.json()).resolves.toMatchObject({
+		data: {
+			screeners: expect.arrayContaining([
+				expect.objectContaining({ screener_id: "scr-restart-001", name: "重启保留观察筛选器" }),
+			]),
+		},
+	});
+
+	const stratRes = await request.get(`${apiOrigin}/api/v1/strategies/v3/specs`, {
+		headers: contractHeaders,
+	});
+	expect(stratRes.status()).toBe(200);
+	await expect(stratRes.json()).resolves.toMatchObject({
+		data: {
+			strategies: expect.arrayContaining([
+				expect.objectContaining({ strategy_id: "strat-restart-a", state: "active" }),
+				expect.objectContaining({ strategy_id: "strat-restart-b", state: "active" }),
+			]),
+		},
+	});
+
+	const portRes = await request.get(`${apiOrigin}/api/v1/strategies/v3/portfolios`, {
+		headers: contractHeaders,
+	});
+	expect(portRes.status()).toBe(200);
+	await expect(portRes.json()).resolves.toMatchObject({
+		data: {
+			portfolios: expect.arrayContaining([
+				expect.objectContaining({ portfolio_id: "port-restart-001", name: "重启持久化双策略组合" }),
+			]),
+		},
+	});
+
 	// Reload 17th route /markets/calendar in browser and assert personal event survived real API restart
 	await page.goto("/markets/calendar", { waitUntil: "networkidle" });
 	await expect(

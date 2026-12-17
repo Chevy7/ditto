@@ -26,10 +26,11 @@ export function parseInstrumentId(value: string): number {
 	return instrumentId;
 }
 
-export function fetchInstrumentIdentity(value: string): Promise<InstrumentIdentity> {
+export function fetchInstrumentIdentity(value: string, signal?: AbortSignal): Promise<InstrumentIdentity> {
 	const instrumentId = parseInstrumentId(value);
 	return apiClient.get("/api/v1/metadata/instruments/{instrument_id}", {
 		params: { path: { instrument_id: instrumentId } },
+		...(signal ? { signal } : {}),
 	});
 }
 

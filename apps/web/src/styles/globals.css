@@ -485,14 +485,14 @@ tr[data-selected="true"],
 }
 
 .num-currency {
-	font-size: 0.75em;
+	font-size: max(0.75rem, 0.75em);
 	font-weight: var(--font-weight-medium);
 	color: var(--text-tertiary);
 	margin-right: 0.125rem;
 }
 
 .num-decimal {
-	font-size: 0.8em;
+	font-size: max(0.75rem, 0.8em);
 	font-weight: var(--font-weight-regular);
 	color: var(--text-tertiary);
 }

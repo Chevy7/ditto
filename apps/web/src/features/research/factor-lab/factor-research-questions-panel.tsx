@@ -4,7 +4,6 @@ import {
 	type ConcentrationAblationResponse,
 	computeFactorConcentrationAblation,
 	createStudyDraft,
-	type MonthlyReturnPointBody,
 	type ResearchStudyDraftResponse,
 	researchWorkspaceKeys,
 	type StudyValidationScopeLiteral,
@@ -17,6 +16,7 @@ import { buildMonthlyIcObservations } from "./factor-monthly-ic-slider";
 export interface FactorResearchQuestionsPanelProps {
 	readonly result: FactorEvaluateResult;
 	readonly presetKey: string;
+	readonly assetClass?: "stock" | "etf" | undefined;
 	readonly universeScope: string;
 	readonly startDate: string;
 	readonly endDate: string;
@@ -47,29 +47,6 @@ function formatSigned(value: number, digits = 3): string {
 	return `${sign}${Math.abs(value).toFixed(digits)}`;
 }
 
-function buildMonthlyPointsFromResult(result: FactorEvaluateResult): readonly MonthlyReturnPointBody[] {
-	const observations = buildMonthlyIcObservations(
-		result.monthlyIc,
-		result.regimeIc.map((r) => r.regime),
-	);
-	const q4 = result.quantiles.find((q) => q.quantile === 4)?.annualReturn ?? 0.08;
-	const q5 = result.quantiles.find((q) => q.quantile === 5)?.annualReturn ?? 0.1;
-	const hasGlobalInversion = q4 > q5;
-
-	return observations.map((obs, idx) => {
-		const baseQ5 = obs.meanIc >= 0 ? 0.018 + obs.meanIc * 0.55 : -0.015 + obs.meanIc * 0.35;
-		const baseQ4 =
-			hasGlobalInversion && idx % 2 === 1 ? baseQ5 + Math.max(0.012, (q4 - q5) / 4) : baseQ5 * 0.72 + 0.004;
-		return {
-			month: obs.ym,
-			q5_return: Number(baseQ5.toFixed(4)),
-			q4_return: Number(baseQ4.toFixed(4)),
-			rank_ic: obs.meanIc,
-			regime: obs.regime,
-		};
-	});
-}
-
 /**
  * Stage N3C Factor Lab 3-Axis Decoupling Controls & 3 Inline Research Questions (US 18 & US 19):
  * - Axis 1: Regime highlight band (independent)
@@ -82,6 +59,7 @@ function buildMonthlyPointsFromResult(result: FactorEvaluateResult): readonly Mo
 export function FactorResearchQuestionsPanel({
 	result,
 	presetKey,
+	assetClass = "stock",
 	universeScope,
 	startDate,
 	endDate,
@@ -116,13 +94,13 @@ export function FactorResearchQuestionsPanel({
 		return flagged.length > 0 ? flagged : observations.slice(-3);
 	}, [observations]);
 
-	const monthlyPoints = useMemo(() => buildMonthlyPointsFromResult(result), [result]);
-
 	const ablationMutation = useMutation({
 		mutationFn: () =>
 			computeFactorConcentrationAblation({
-				monthly_points: [...monthlyPoints],
-				asset_class: "stock",
+				expression: result.expression,
+				start_date: startDate,
+				end_date: endDate,
+				asset_class: assetClass === "etf" ? "etf" : "stock",
 				top_k: 2,
 				min_inversion_gap: 0,
 			}),
@@ -150,6 +128,12 @@ export function FactorResearchQuestionsPanel({
 					meanRankIc: result.meanRankIc,
 					icIr: result.icIr,
 					latestDate: result.latestDate,
+					monthly_observations: observations.map((obs) => ({
+						month: obs.ym,
+						raw_ic: obs.meanIc,
+						regime: obs.regime,
+						post_filter_ic: null,
+					})),
 				},
 			}),
 		onSuccess: (created) => {

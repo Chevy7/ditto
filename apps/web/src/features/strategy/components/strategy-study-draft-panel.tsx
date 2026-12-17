@@ -96,6 +96,7 @@ export function StrategyStudyDraftPanel({
 				ablated_months: activeDraft ? [...activeDraft.ablated_months] : [],
 				observation_months: activeDraft ? [...activeDraft.observation_months] : ["2026-03", "2026-06", "2026-09"],
 				active_month: activeMonth ?? activeDraft?.active_month ?? "2026-09",
+				...(activeDraft?.origin_snapshot ? { origin_snapshot: activeDraft.origin_snapshot } : {}),
 			}),
 		onSuccess: (created) => {
 			setSelectedStudyId(created.study_id);

@@ -178,7 +178,10 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 		fireEvent.click(screen.getByTestId("signals-pre-open-check-btn"));
 		await waitFor(() => expect(preOpenBodies).toHaveLength(1));
 		expect(await screen.findByTestId("signals-pre-open-summary")).toHaveTextContent("追高警示 1");
-		expect(await screen.findByTestId("auction-precheck-badge")).toHaveTextContent("追高警示");
+		const precheckBadge = await screen.findByTestId("auction-precheck-badge");
+		expect(precheckBadge).toHaveTextContent("追高警示");
+		expect(precheckBadge).toHaveTextContent("+1.72%");
+		expect(precheckBadge).toHaveTextContent("+0.85%");
 
 		// Open manual fill drawer and record fill with executed_at HH:MM:SS
 		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-intraday-1"));

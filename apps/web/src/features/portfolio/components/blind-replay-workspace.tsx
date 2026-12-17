@@ -124,14 +124,17 @@ export function BlindReplayWorkspace({
 		mutationFn: ({
 			sessionId,
 			requestedStep,
+			draftStepIndex,
 			draft,
 		}: {
 			readonly sessionId: string;
 			readonly requestedStep: number;
+			readonly draftStepIndex: number;
 			readonly draft: StepDraftState;
 		}) =>
 			stepBlindReplaySession(sessionId, {
 				requested_step: requestedStep,
+				draft_step_index: draftStepIndex,
 				draft_action: draft.action,
 				draft_note: draft.note,
 			}),
@@ -209,6 +212,7 @@ export function BlindReplayWorkspace({
 			stepMutation.mutate({
 				sessionId: session.session_id,
 				requestedStep: nextStep,
+				draftStepIndex: session.step_view.current_step,
 				draft: currentDraft,
 			});
 		},

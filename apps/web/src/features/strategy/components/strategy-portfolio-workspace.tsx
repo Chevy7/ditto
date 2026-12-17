@@ -381,7 +381,7 @@ export function StrategyPortfolioWorkspace() {
 			setNettedResult(res);
 			setFeedback({
 				kind: "ok",
-				text: `Wave 2 净额轧差信号包 ${res.package_id} 已生成：轧差效率 ${res.netting_efficiency_pct.toFixed(1)}%，内部对冲省下 ¥${res.netting_saved_cny.toLocaleString("en-US")}。`,
+				text: `Wave 2 净额轧差信号包 ${res.package_id} 已生成：轧差效率 ${res.netting_efficiency_pct.toFixed(1)}%，对冲省下成交额 ¥${res.netting_saved_cny.toLocaleString("en-US")}（估算省下费税 ¥${res.netting_saved_cost_cny.toLocaleString("en-US", { maximumFractionDigits: 2 })}）。`,
 			});
 		},
 		onError: (err) => {
@@ -973,9 +973,20 @@ export function StrategyPortfolioWorkspace() {
 										</dd>
 									</div>
 									<div className="rounded-(--radius-xs) border border-(--status-ok-fg)/40 bg-(--status-ok-bg) p-2">
-										<dt className="font-sans text-(--status-ok-fg)">省下成交额</dt>
-										<dd className="mt-0.5 text-sm font-semibold text-(--status-ok-fg)">
+										<dt className="font-sans text-(--status-ok-fg)">省下成交额 / 估算费税</dt>
+										<dd
+											data-testid="portfolio-netting-saved-cost"
+											className="mt-0.5 text-sm font-semibold text-(--status-ok-fg)"
+										>
 											¥{nettedResult.netting_saved_cny.toLocaleString("en-US", { maximumFractionDigits: 0 })}
+											<span className="ml-1.5 text-xs font-normal">
+												(省费约 ¥
+												{nettedResult.netting_saved_cost_cny.toLocaleString("en-US", {
+													minimumFractionDigits: 2,
+													maximumFractionDigits: 2,
+												})}
+												)
+											</span>
 										</dd>
 									</div>
 									<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">

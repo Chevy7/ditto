@@ -14,6 +14,7 @@ import {
 	type CockpitOverlay,
 	type CockpitPriceZone,
 	type CollisionPriceLabelSpec,
+	type OffsetBracketSpec,
 	type ReferenceLineSpec,
 } from "@/components/chart";
 import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-data";
@@ -685,7 +686,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 					price: planPrice,
 					valueText: planPrice.toFixed(2),
 					color: "var(--brand-accent)",
-					priority: 2,
+					priority: INTRADAY_LABEL_PRIORITY.plan,
 					solid: true,
 				});
 			}
@@ -703,7 +704,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 					price: stopPrice,
 					valueText: stopPrice.toFixed(2),
 					color: "var(--market-down-fg)",
-					priority: 3,
+					priority: INTRADAY_LABEL_PRIORITY.stop,
 				});
 			}
 			if (targetPrice !== null && Number.isFinite(targetPrice) && targetPrice > 0) {
@@ -720,7 +721,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 					price: targetPrice,
 					valueText: targetPrice.toFixed(2),
 					color: "var(--market-up-fg)",
-					priority: 4,
+					priority: INTRADAY_LABEL_PRIORITY.note,
 				});
 			}
 		} else if (dualContext?.candidate_object?.planned_entry) {
@@ -738,11 +739,49 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 				price: candPrice,
 				valueText: candPrice.toFixed(2),
 				color: "var(--chart-series-neutral)",
-				priority: 4,
+				priority: INTRADAY_LABEL_PRIORITY.note,
 			});
 		}
 		return { referenceLines: refs, priceLabels: labels };
 	}, [activeObjectMode, dualContext, syncedPlan]);
+
+	const dualObjectBracket = useMemo<OffsetBracketSpec | null>(() => {
+		const anchorPrice =
+			activeObjectMode === "today_plan"
+				? syncedPlan
+					? Number(syncedPlan.plan_price)
+					: dualContext?.today_plan_object
+						? Number(dualContext.today_plan_object.plan_price)
+						: null
+				: (dualContext?.candidate_object?.planned_entry ?? null);
+		const measurePrice =
+			activeMicroItem?.last_price != null &&
+			Number.isFinite(activeMicroItem.last_price) &&
+			activeMicroItem.last_price > 0
+				? activeMicroItem.last_price
+				: (effectiveAnswer?.close ?? null);
+		if (
+			anchorPrice === null ||
+			measurePrice === null ||
+			!Number.isFinite(anchorPrice) ||
+			!Number.isFinite(measurePrice) ||
+			anchorPrice <= 0 ||
+			measurePrice <= 0 ||
+			Math.abs(measurePrice - anchorPrice) <= 1e-6
+		) {
+			return null;
+		}
+		const diffPct = ((measurePrice - anchorPrice) / anchorPrice) * 100;
+		const sign = diffPct > 0 ? "+" : diffPct < 0 ? "−" : "";
+		return {
+			planPrice: anchorPrice,
+			measurePrice,
+			label: `偏离 ${sign}${Math.abs(diffPct).toFixed(2)}%`,
+			color: "var(--status-warn-fg)",
+			planColor: "var(--brand-accent)",
+			kind: "live",
+		};
+	}, [activeMicroItem?.last_price, activeObjectMode, dualContext, effectiveAnswer?.close, syncedPlan]);
 
 	const mergedReferenceLines = useMemo(
 		() => [...barReplay.visibleReferenceLines, ...dualObjectLines.referenceLines],
@@ -1290,6 +1329,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 									referenceLines={mergedReferenceLines}
 									volumeProfile={barReplay.visibleVolumeProfile}
 									priceLabels={mergedPriceLabels}
+									offsetBracket={dualObjectBracket}
 									timeVisible={usingIntraday}
 									initialFocusTime={usingIntraday ? null : drillTime}
 									asOf={

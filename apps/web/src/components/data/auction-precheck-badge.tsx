@@ -102,7 +102,9 @@ export function AuctionPrecheckBadge({
 							<strong className={Math.abs(gapAtr) > 1.5 ? "text-(--status-warn-fg)" : "text-(--text-primary)"}>
 								{gapAtr.toFixed(2)} ATR
 							</strong>
-							{gapPct !== null ? ` (${gapPct > 0 ? "+" : gapPct < 0 ? "−" : ""}${Math.abs(gapPct).toFixed(2)}%)` : ""}
+							{gapPct !== null
+								? ` (${gapPct > 0 ? "+" : gapPct < 0 ? "−" : ""}${Math.abs(gapPct * 100).toFixed(2)}%)`
+								: ""}
 						</span>
 					)}
 					{auctionVolRatio !== null && <span>竞价量比 {auctionVolRatio.toFixed(2)}x</span>}
@@ -110,7 +112,7 @@ export function AuctionPrecheckBadge({
 						<span>
 							09:20→09:25 {TREND_LABEL[auctionTrend]}
 							{auctionPriceChangePct !== null
-								? ` (${auctionPriceChangePct > 0 ? "+" : auctionPriceChangePct < 0 ? "−" : ""}${Math.abs(auctionPriceChangePct).toFixed(2)}%)`
+								? ` (${auctionPriceChangePct > 0 ? "+" : auctionPriceChangePct < 0 ? "−" : ""}${Math.abs(auctionPriceChangePct * 100).toFixed(2)}%)`
 								: ""}
 						</span>
 					)}
