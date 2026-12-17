@@ -5,6 +5,7 @@ import { restoreTrailFrameDom, useNavigationTrailStore } from "@/features/naviga
 import { useBlindReplayCanvasStore, useQueryClockStore, useUIPreferences, WorkspaceShell } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { QueryClockPillWorkflow, QueryClockTimeTravelBanner } from "./query-clock-pill-workflow";
+import { SystemAlertCapsule } from "./system-alert-capsule";
 
 const LazyCommandPaletteWorkflow = lazy(() =>
 	import("./command-palette-workflow").then((module) => ({ default: module.CommandPaletteWorkflow })),
@@ -143,7 +144,12 @@ export function AppShell({ children }: AppShellProps) {
 			onPopTrail={() => {
 				popTrail();
 			}}
-			clockPill={<QueryClockPillWorkflow open={isClockPopoverOpen} onOpenChange={setIsClockPopoverOpen} />}
+			clockPill={
+				<>
+					<SystemAlertCapsule />
+					<QueryClockPillWorkflow open={isClockPopoverOpen} onOpenChange={setIsClockPopoverOpen} />
+				</>
+			}
 			timeTravelBanner={<QueryClockTimeTravelBanner />}
 			overlays={
 				<>

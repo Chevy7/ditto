@@ -54,7 +54,7 @@ describe("V15 DomainNavRail & ShellHeader", () => {
 		expect(onOpenCommand).toHaveBeenCalledOnce();
 	});
 
-	it("renders the single-row 44px flat top sub-bar with sub-tabs, ⌘K search box, theme pair, and preferences", async () => {
+	it("renders the single-row 44px flat top sub-bar with sub-tabs, ⌘K search box, clock slot, and theme pair", async () => {
 		const user = userEvent.setup();
 		const onOpenCommand = vi.fn();
 		const { container } = render(
@@ -76,7 +76,9 @@ describe("V15 DomainNavRail & ShellHeader", () => {
 		expect(onOpenCommand).toHaveBeenCalledOnce();
 
 		expect(screen.getByRole("button", { name: "POST_CLOSE 2026-12-10" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "账户与视图偏好" })).toHaveAttribute("data-shell-utility", "account");
+		// V15 four-element top bar: nothing beyond search, the injected slot and the theme pair.
+		expect(screen.queryByTestId("shell-account-switcher")).toBeNull();
+		expect(screen.queryByRole("button", { name: "账户与视图偏好" })).toBeNull();
 
 		// Inline V15 Mist / Carbon theme pair
 		const mistBtn = screen.getByTestId("theme-pair-mist");

@@ -4,12 +4,6 @@ import { devtools, persist } from "zustand/middleware";
 export type Theme = "mist" | "carbon";
 export type Density = "ultra-compact" | "compact" | "standard" | "relaxed";
 export type MarketRegion = "cn" | "intl";
-export type AccountScopeMode = "all" | "model" | "paper" | "manual";
-
-export function normalizeAccountScope(raw: unknown): AccountScopeMode {
-	if (raw === "model" || raw === "paper" || raw === "manual") return raw;
-	return "all";
-}
 
 /** Normalize theme values, migrating legacy Graphite G `"light"` → `"mist"` and `"dark"` → `"carbon"`. */
 export function normalizeTheme(raw: unknown): Theme {
@@ -43,7 +37,6 @@ interface UIPreferencesState {
 	readonly theme: Theme;
 	readonly density: Density;
 	readonly marketRegion: MarketRegion;
-	readonly activeAccountScope: AccountScopeMode;
 	readonly defaultHomeAccount: string;
 	readonly sidebarCollapsed: boolean;
 }
@@ -53,7 +46,6 @@ interface UIPreferencesActions {
 	readonly toggleTheme: () => void;
 	readonly setDensity: (density: Density) => void;
 	readonly setMarketRegion: (region: MarketRegion) => void;
-	readonly setActiveAccountScope: (scope: AccountScopeMode) => void;
 	readonly setDefaultHomeAccount: (accountId: string) => void;
 	readonly toggleSidebarCollapsed: () => void;
 	readonly applyThemeToDom: () => void;
@@ -97,7 +89,6 @@ export const useUIPreferences = create<UIPreferences>()(
 				theme: "mist",
 				density: "standard",
 				marketRegion: "cn",
-				activeAccountScope: "all",
 				defaultHomeAccount: "",
 				sidebarCollapsed: false,
 
@@ -127,10 +118,6 @@ export const useUIPreferences = create<UIPreferences>()(
 					const { theme, density, sidebarCollapsed } = get();
 					set({ marketRegion: normalized });
 					applyAttributesToDom(theme, density, normalized, sidebarCollapsed);
-				},
-
-				setActiveAccountScope: (scope: AccountScopeMode) => {
-					set({ activeAccountScope: normalizeAccountScope(scope) });
 				},
 
 				setDefaultHomeAccount: (accountId: string) => {
@@ -163,7 +150,6 @@ export const useUIPreferences = create<UIPreferences>()(
 							theme: "mist" as const,
 							density: "standard" as const,
 							marketRegion: "cn" as const,
-							activeAccountScope: "all" as const,
 							defaultHomeAccount: "",
 							sidebarCollapsed: false,
 						};
@@ -174,7 +160,6 @@ export const useUIPreferences = create<UIPreferences>()(
 						theme: normalizeTheme(raw["theme"]),
 						density: version < 3 ? migrateDensityFromV2(raw["density"]) : normalizeDensity(raw["density"]),
 						marketRegion: normalizeMarketRegion(raw["marketRegion"]),
-						activeAccountScope: normalizeAccountScope(raw["activeAccountScope"]),
 						defaultHomeAccount: rawAccount,
 						sidebarCollapsed: Boolean(raw["sidebarCollapsed"]),
 					};
@@ -192,10 +177,6 @@ export const useUIPreferences = create<UIPreferences>()(
 							raw["marketRegion"] !== undefined
 								? normalizeMarketRegion(raw["marketRegion"])
 								: currentState.marketRegion,
-						activeAccountScope:
-							raw["activeAccountScope"] !== undefined
-								? normalizeAccountScope(raw["activeAccountScope"])
-								: currentState.activeAccountScope,
 						defaultHomeAccount:
 							typeof raw["defaultHomeAccount"] === "string"
 								? raw["defaultHomeAccount"].trim()
