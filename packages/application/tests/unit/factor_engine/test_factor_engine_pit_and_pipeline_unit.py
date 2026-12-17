@@ -477,12 +477,16 @@ def test_qdii_etf_nav_lookahead_and_etf_one_word_limit_mask(tmp_path: Path) -> N
     )
     row_d0 = panel.filter(pl.col("trade_date") == d0).row(0, named=True)
     row_d1 = panel.filter(pl.col("trade_date") == d1).row(0, named=True)
+    row_d2 = panel.filter(pl.col("trade_date") == d2).row(0, named=True)
     # Historical QDII NAV with nav_available_date > trade_date must be masked null
     assert row_d0["etf.nav_premium_rate"] is None
     assert row_d0["etf.unit_nav"] is None
     assert row_d0["etf.lagged_premium_rate"] == pytest.approx(0.01)
     # Trading one-word limit-up ETF (volume > 0) must be flagged True
     assert row_d1["is_one_word_limit"] is True
+    # d1 opens at its 1.10 limit price; d2 opens at 1.10 against a 1.21 limit.
+    assert row_d1["is_open_at_limit_up"] is True
+    assert row_d2["is_open_at_limit_up"] is False
 
 
 @pytest.mark.pit

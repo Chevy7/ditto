@@ -390,6 +390,13 @@ class FactorPanelBuilder:
             & ((pl.col("high") - pl.col("low")).abs() <= _PRICE_EQ_TOL)
             & (etf_at_up | etf_at_dn)
         ).fill_null(False)
+        # Known at the 09:25 call auction, unlike is_limit_up (15:00 close).
+        etf_open_at_up = (
+            pre_c.is_not_null()
+            & (pre_c > 0)
+            & (lim_pct > 0)
+            & (pl.col("open") >= etf_lim_up - 1e-4)
+        ).fill_null(False)
         prev_adj_close = adj_close.forward_fill().shift(1).over("instrument_id")
         adj_ret = adj_close / prev_adj_close - 1.0
         panel = etf.with_columns(
@@ -460,6 +467,7 @@ class FactorPanelBuilder:
             etf_at_up.alias("is_limit_up"),
             etf_at_dn.alias("is_limit_down"),
             etf_one_word.alias("is_one_word_limit"),
+            etf_open_at_up.alias("is_open_at_limit_up"),
         ).with_columns(pl.col("adv_20d").alias("etf.adv_20d"))
         return self._attach_instrument_metadata(panel)
 
@@ -531,6 +539,13 @@ class FactorPanelBuilder:
             .over("instrument_id")
             .alias("volatility_20d"),
             adj_ret.alias("pct_change"),
+            # Known at the 09:25 call auction, unlike is_limit_up (15:00 close).
+            (
+                pl.col("up_limit").is_not_null()
+                & (pl.col("open") >= pl.col("up_limit") - _PRICE_EQ_TOL)
+            )
+            .fill_null(False)
+            .alias("is_open_at_limit_up"),
         ).with_columns(pl.col("adv_20d").alias("eq.adv_20d"))
 
         panel = self._attach_instrument_metadata(panel)

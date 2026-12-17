@@ -14,6 +14,7 @@ from ditto_features.errors import EvaluationError
 from ditto_features.evaluation.metrics._math import EvaluationColumns
 from ditto_features.evaluation.metrics.fama_macbeth import fama_macbeth
 from ditto_features.evaluation.metrics.orthogonalization import orthogonalize
+from ditto_features.evaluation.research_labels import priced_forward_return
 
 __all__ = [
     "TRADING_DAYS_PER_YEAR",
@@ -934,6 +935,7 @@ def _select_narrow_panel(
         ("is_suspended", "_is_susp"),
         ("is_one_word_limit", "_is_ow"),
         ("is_limit_up", "_is_lu"),
+        ("is_open_at_limit_up", "_is_open_lu"),
     ):
         if flag_col in panel.columns:
             select_cols.append(
@@ -1000,8 +1002,11 @@ def _build_fused_enriched(
         sell_ok_expr = sell_ok_expr & (~pl.col("_is_susp"))
     if "_is_ow" in narrow.columns:
         buy_ok_expr = buy_ok_expr & (~pl.col("_is_ow"))
-    if "_is_lu" in narrow.columns:
-        buy_ok_expr = buy_ok_expr & (~pl.col("_is_lu"))
+    # A limit-up close is only known at 15:00: an entry at the open is judged by the
+    # open itself, otherwise the entry session's close leaks into the decision.
+    open_lu_col = "_is_open_lu" if use_next_open else "_is_lu"
+    if open_lu_col in narrow.columns:
+        buy_ok_expr = buy_ok_expr & (~pl.col(open_lu_col))
 
     entry_price_expr = (
         pl.when(buy_ok_expr & pl.col("_open_p").is_finite() & (pl.col("_open_p") > 0))
@@ -1069,21 +1074,19 @@ def _build_fused_enriched(
     exit_lookup_base = base.select("instrument_id", "_sord", "_exit_src")
     with_fwd = with_entry
     for h in all_horizons:
+        # Shares bought at an open cannot be sold at that session's close (T+1), so
+        # the shortest legal next_open holding exits one session later.
+        offset = h + 1 if use_next_open and h == 1 else h
         h_lookup = exit_lookup_base.select(
             "instrument_id",
-            (pl.col("_sord") - h).alias("_sord"),
+            (pl.col("_sord") - offset).alias("_sord"),
             pl.col("_exit_src").alias(f"_xp_{h}"),
         )
         with_fwd = (
             with_fwd.join(h_lookup, on=["instrument_id", "_sord"], how="left")
             .with_columns(
-                pl.when(
-                    pl.col("_ep").is_finite()
-                    & (pl.col("_ep") > 0)
-                    & pl.col(f"_xp_{h}").is_finite()
-                )
-                .then((pl.col(f"_xp_{h}") / pl.col("_ep") - 1.0).cast(work_dtype))
-                .otherwise(None)
+                priced_forward_return(pl.col("_ep"), pl.col(f"_xp_{h}"))
+                .cast(work_dtype)
                 .alias(f"_fwd_{h}")
             )
             .drop(f"_xp_{h}")
@@ -1099,6 +1102,7 @@ def _build_fused_enriched(
             "_is_susp",
             "_is_ow",
             "_is_lu",
+            "_is_open_lu",
             "_entry_src",
             "_exit_src",
             "_ep",

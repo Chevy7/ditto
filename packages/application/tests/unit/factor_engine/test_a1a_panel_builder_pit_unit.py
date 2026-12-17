@@ -75,7 +75,7 @@ def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
             "trade_date": [d1, d2],
             "ts_code": ["000001.SZ", "000001.SZ"],
             "board": ["main", "main"],
-            "open": [10.0, 10.2],
+            "open": [10.0, 11.0],
             "high": [10.5, 10.6],
             "low": [9.9, 10.0],
             "close": [10.0, 10.5],
@@ -143,6 +143,10 @@ def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
     assert panel["adj_close"][0] == pytest.approx(100.0)
     # Must fail closed (None), NEVER multiply by 1.0 to fabricate a -89.5% crash!
     assert panel["adj_close"][1] is None
+    # d2 opens sealed at its limit price but closes below it: only the open-time
+    # flag knows the open could not be bought.
+    assert panel["is_open_at_limit_up"].to_list() == [False, True]
+    assert not panel["is_limit_up"].any()
     assert panel["macro.cn_10y"][0] == pytest.approx(0.023)
     assert panel["macro.csi300_erp"][0] == pytest.approx(0.08 - 0.023)
 
