@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import numpy as np
@@ -1074,12 +1074,9 @@ def _build_fused_enriched(
     exit_lookup_base = base.select("instrument_id", "_sord", "_exit_src")
     with_fwd = with_entry
     for h in all_horizons:
-        # Shares bought at an open cannot be sold at that session's close (T+1), so
-        # the shortest legal next_open holding exits one session later.
-        offset = h + 1 if use_next_open and h == 1 else h
         h_lookup = exit_lookup_base.select(
             "instrument_id",
-            (pl.col("_sord") - offset).alias("_sord"),
+            (pl.col("_sord") - h).alias("_sord"),
             pl.col("_exit_src").alias(f"_xp_{h}"),
         )
         with_fwd = (
@@ -1571,9 +1568,18 @@ def compute_practical_factor_diagnostics(
             regime_fallback_reason=cfg.regime_fallback_reason,
         )
 
-    all_horizons = sorted({cfg.holding_period, *cfg.decay_horizons})
     has_open_col = "adj_open" in panel.columns or "open" in panel.columns
     use_next_open = cfg.entry_price_mode == "next_open" and has_open_col
+    if use_next_open:
+        # Shares bought at an open cannot be sold the same session (T+1), so the
+        # shortest legal holding is two sessions: 1d means 2d everywhere (exit
+        # session, annualisation, overlap-adjusted t-stat), not only in the exit.
+        cfg = replace(
+            cfg,
+            holding_period=max(cfg.holding_period, 2),
+            decay_horizons=tuple(dict.fromkeys(max(h, 2) for h in cfg.decay_horizons)),
+        )
+    all_horizons = sorted({cfg.holding_period, *cfg.decay_horizons})
     enriched = _build_fused_enriched(
         panel,
         factor_col=factor_col,

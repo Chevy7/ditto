@@ -13,6 +13,7 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.query_clock import QueryClock
 
+from ditto_application.etf_price_limits import etf_limit_expr
 from ditto_application.factor_engine.external_signals import (
     ExternalSignalRegistryService,
 )
@@ -371,8 +372,8 @@ class FactorPanelBuilder:
             if "pre_close" in etf.columns
             else pl.lit(None, dtype=pl.Float64)
         )
-        etf_lim_up = (pre_c * (1.0 + lim_pct)).round(3)
-        etf_lim_dn = (pre_c * (1.0 - lim_pct)).round(3)
+        # The exchange rule Wave 2 and Paper inputs derive ETF limits with.
+        etf_lim_up, etf_lim_dn = etf_limit_expr(pre_c, lim_pct)
         etf_at_up = (
             pre_c.is_not_null()
             & (pre_c > 0)

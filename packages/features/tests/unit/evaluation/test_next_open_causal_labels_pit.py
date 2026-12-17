@@ -98,9 +98,13 @@ def test_one_day_horizon_exits_at_t_plus_two_not_the_entry_session_close() -> No
 
     assert diag.mean_rank_ic == pytest.approx(-1.0)
     assert diag.quantiles[0].mean_period_return == pytest.approx(1.1 * 0.85 - 1.0)
-    decay = {point.horizon: point.mean_ic for point in diag.horizon_decay}
-    assert decay[1] == pytest.approx(-1.0)
-    assert decay[2] == pytest.approx(-1.0)
+    # 1d is not a legal next_open holding: it is a 2-session hold throughout, so
+    # the decay curve starts at 2 and annualisation divides by two sessions.
+    assert [point.horizon for point in diag.horizon_decay] == [2]
+    assert diag.horizon_decay[0].mean_ic == pytest.approx(-1.0)
+    assert diag.quantiles[0].annual_return == pytest.approx(
+        (1.1 * 0.85 - 1.0) * 244 / 2
+    )
 
 
 @pytest.mark.unit
