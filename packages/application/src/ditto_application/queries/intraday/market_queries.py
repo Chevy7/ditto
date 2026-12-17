@@ -386,6 +386,8 @@ class IntradayMarketQueryService:
         meta: InstrumentMasterRow,
         bars: tuple[IntradayBar, ...],
         overlay_names: Sequence[IntradayOverlayName],
+        *,
+        orb_source_bars: tuple[IntradayBar, ...] | None = None,
     ) -> tuple[
         tuple[SessionReferenceLevels, ...],
         tuple[VwapBandPoint, ...],
@@ -403,7 +405,7 @@ class IntradayMarketQueryService:
                 as_of_date=bars[0].trade_date,
             )
             ref_levels = compute_session_reference_levels(
-                bars,
+                orb_source_bars if orb_source_bars else bars,
                 prev_day_ohlc=daily_ref.prev_day_ohlc,
             )
         vwap_bands = compute_intraday_vwap_bands(bars) if "vwap" in overlay_set else ()
@@ -461,8 +463,34 @@ class IntradayMarketQueryService:
         else:
             bars = all_bars
 
+        orb_source_bars: tuple[IntradayBar, ...] | None = None
+        if (
+            bars
+            and "reference_lines" in req.overlays
+            and req.period in {"30m", "60m", "120m"}
+        ):
+            try:
+                atomic_5m = self._bar_store.get_bars(
+                    instrument_id=meta.instrument_id,
+                    symbol=meta.ts_code,
+                    period="5m",
+                    adjustment=req.adjustment,
+                    as_of_date=effective_as_of,
+                    refresh=False,
+                )
+                bar_days = {b.trade_date for b in bars}
+                candidate_5m = tuple(
+                    b
+                    for b in bars_df_to_domain(atomic_5m.bars)
+                    if b.trade_date in bar_days and (not is_historical or b.is_complete)
+                )
+                if candidate_5m:
+                    orb_source_bars = candidate_5m
+            except (AdjustmentFactorMissingError, SourceFetchError, ValueError):
+                orb_source_bars = None
+
         ref_levels, vwap_bands, events = self._compute_bar_overlays(
-            meta, bars, req.overlays
+            meta, bars, req.overlays, orb_source_bars=orb_source_bars
         )
         freshness = map_bar_freshness(bar_resp.freshness_semantics)
         if is_historical and freshness == "intraday_live_overlay":

@@ -320,7 +320,11 @@ class MarketsCalendarService:
         for rec in records:
             if manual_ids is not None and rec.account_id not in manual_ids:
                 continue
-            if rec.side != "sell" or rec.signal_date > as_of_iso:
+            if (
+                rec.side != "sell"
+                or rec.status == "vetoed"
+                or rec.signal_date > as_of_iso
+            ):
                 continue
             if rec.instrument_id in plan_by_iid:
                 continue
@@ -824,7 +828,20 @@ class MarketsCalendarService:
 
         if categories:
             allowed = {c.strip().lower() for c in categories if c.strip()}
-            events = [ev for ev in events if ev.category.lower() in allowed]
+            expanded_cats = set(allowed)
+            include_macro_source = "macro" in allowed
+            include_custom_source = "personal" in allowed
+            if include_macro_source:
+                expanded_cats.update({"fomc", "lpr", "cpi_ppi", "pmi"})
+            if "unlock" in allowed:
+                expanded_cats.add("share_unlock")
+            events = [
+                ev
+                for ev in events
+                if ev.category.lower() in expanded_cats
+                or (include_macro_source and ev.source == "macro")
+                or (include_custom_source and ev.source == "custom")
+            ]
         if holdings_only:
             events = [ev for ev in events if ev.holding_alert_status != "none"]
 

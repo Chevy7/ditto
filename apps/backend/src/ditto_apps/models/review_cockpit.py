@@ -226,6 +226,8 @@ class PlanDeviationItemResponse(BaseModel):
     observation_date: date
     account_id: str | None
     instrument_id: int
+    ts_code: str | None = None
+    instrument_name: str | None = None
     plan_text: str
     status: Literal["confirmed_deviation", "waiting_as_planned", "unlinked_record"]
     status_note: str

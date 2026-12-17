@@ -129,11 +129,11 @@ def test_trading_sqlite_v1_to_v2_to_v3_upgrade_preserves_data_and_creates_all_11
     pool = SQLitePool(str(db_path))
     try:
         initialize_execution_storage(pool)
-        assert pool.user_version() == 3
+        assert pool.user_version() == 4
 
         # Idempotent re-run.
         initialize_execution_storage(pool)
-        assert pool.user_version() == 3
+        assert pool.user_version() == 4
 
         conn = pool.get_connection()
         tables = {
@@ -484,7 +484,7 @@ def _seed_all_11_n3_tables(trading_path: Path) -> None:
 def _assert_all_11_restored_tables(sandbox_root: Path) -> None:
     restored_pool = SQLitePool(str(sandbox_root / "trading" / "trading.sqlite"))
     try:
-        assert restored_pool.user_version() == 3
+        assert restored_pool.user_version() == 4
         r_client = SQLiteClient(restored_pool)
         r_plans = SqliteSignalExecutionPlanStore(r_client, ensure_schema=False)
         r_market = SqliteMarketWorkspaceStore(r_client, ensure_schema=False)

@@ -209,6 +209,7 @@ async def step_blind_replay_session(
                 requested_step=body.requested_step,
                 draft_action=body.draft_action,
                 draft_note=body.draft_note,
+                draft_step_index=body.draft_step_index,
             ),
         )
     except (AppError, ValueError) as exc:

@@ -296,6 +296,7 @@ async def book_signal_plan_leg(
                 tags=tuple(payload.tags),
                 signal_id=payload.signal_id,
                 idempotency_key=payload.idempotency_key,
+                executed_at=payload.executed_at,
             ),
         )
     except (AppError, ValueError) as exc:

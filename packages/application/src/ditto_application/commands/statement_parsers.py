@@ -1098,7 +1098,11 @@ class TonghuashunStatementParser:
         total_qty = sum((x.quantity for x in legs), _ZERO)
         total_qp = sum((x.quantity * x.price for x in legs), _ZERO)
         total_gross = _quantize_money(sum((x.gross_amount for x in legs), _ZERO))
-        vwap = _quantize_price(total_qp / total_qty)
+        vwap = (
+            _quantize_price(total_gross / total_qty)
+            if total_gross > _ZERO
+            else _quantize_price(total_qp / total_qty)
+        )
         total_fees = _quantize_money(sum((x.fees for x in legs), _ZERO))
         total_tax = _quantize_money(sum((x.tax for x in legs), _ZERO))
         times = [x.executed_at for x in legs if x.executed_at is not None]

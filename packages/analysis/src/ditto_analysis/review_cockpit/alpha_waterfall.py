@@ -480,6 +480,7 @@ type TradeMismatchCause = Literal[
 
 _DRIFT_EPS = 1e-12
 _ALIGNED_TOL = 1e-6
+_COST_DIFF_TOL = 1e-4
 
 
 @dataclass(frozen=True, slots=True)
@@ -614,6 +615,7 @@ class _AggFill:
     ts_code: str
     quantity: float = 0.0
     notional: float = 0.0
+    total_cost: float = 0.0
 
     @property
     def vwap(self) -> float:
@@ -634,6 +636,7 @@ def _aggregate_fills(
             agg[key] = bucket
         bucket.quantity += float(f.quantity)
         bucket.notional += float(f.quantity) * float(f.price)
+        bucket.total_cost += max(0.0, float(f.fees)) + max(0.0, float(f.tax))
     return agg
 
 
@@ -777,15 +780,22 @@ def _record_fill_spread(
         return 0.0, False
     p_px = p_item.vwap
     b_px = b_item.vwap
-    pnl_diff = (b_px - p_px) * q_match if side == "buy" else (p_px - b_px) * q_match
+    price_diff = (b_px - p_px) * q_match if side == "buy" else (p_px - b_px) * q_match
+    p_cost_match = p_item.total_cost * (q_match / p_item.quantity)
+    b_cost_match = b_item.total_cost * (q_match / b_item.quantity)
+    fee_tax_diff = b_cost_match - p_cost_match
+    pnl_diff = price_diff + fee_tax_diff
     impact = pnl_diff / nav_basis
     spread_bps = (
         ((b_px - p_px) / b_px) * _BPS_DIVISOR
         if side == "buy"
         else ((p_px - b_px) / b_px) * _BPS_DIVISOR
     )
-    if abs(spread_bps) <= _ALIGNED_TOL:
+    if abs(spread_bps) <= _ALIGNED_TOL and abs(fee_tax_diff) <= _COST_DIFF_TOL:
         return impact, False
+    cost_note = (
+        f"; 费税差 {fee_tax_diff:+.2f}元" if abs(fee_tax_diff) > _COST_DIFF_TOL else ""
+    )
     ctx.mismatches.append(
         DriftTradeMismatch(
             trade_date=td,
@@ -801,7 +811,7 @@ def _record_fill_spread(
             estimated_drift_impact=round(impact, 6),
             detail_note=(
                 f"Paper成交均价 {p_px:.4f} vs 回测建模价 {b_px:.4f} "
-                f"({spread_bps:+.1f} bps)"
+                f"({spread_bps:+.1f} bps{cost_note})"
             ),
         )
     )
@@ -1017,7 +1027,12 @@ def compute_live_backtest_drift(
             day_keys=keys_by_date.get(td, ()),
         )
         has_rev = _date_has_revision(td, inputs.revision_events)
-        data_rev_drift = (daily_drift - spread_drift - missed_drift) if has_rev else 0.0
+        # D4 honesty invariant: historical_drift_log records that an upstream
+        # revision overlapped day `td`, NOT the unmeasured old-vs-new price
+        # delta. Never swallow 100% of unexplained daily drift into
+        # data_revision_drift; surface the overlap via `has_data_revision` and
+        # preserve unmeasured differences honestly in `unexplained_residual`.
+        data_rev_drift = 0.0
         residual = daily_drift - (data_rev_drift + spread_drift + missed_drift)
 
         p_cum_factor *= 1.0 + rp

@@ -41,6 +41,8 @@ from ditto_application.processes.execution.wave2_signal_automation import (
     NettedPortfolioPackageRequest,
     Wave2EodSignalAutomation,
     build_netted_portfolio_package,
+    carry_forward_signal_package,
+    is_strategy_rebalance_due,
 )
 from ditto_application.processes.strategy_v3.service import StrategyV3Service
 
@@ -223,6 +225,7 @@ class StrategyPortfolioNettedSignalsView:
     netting_efficiency_pct: float
     items: tuple[NettedSignalItemView, ...]
     symbol_details: tuple[NettedSymbolDetailView, ...]
+    netting_saved_cost_cny: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -458,20 +461,39 @@ class StrategyPortfolioService:
 
         member_packages: dict[str, EodSignalPackageV3] = {}
         prior_packages: dict[str, EodSignalPackageV3 | None] = {}
+        now = self._clock_fn()
         for sid in strategy_ids:
+            prior_p = self._signal_store.latest_for_strategy(
+                sid, on_or_before=effective_date - timedelta(days=1)
+            )
+            prior_packages[sid] = prior_p
+            spec = self._get_active_spec(sid) or self._strategy_store.get(sid)
+            if (
+                portfolio.rebalance_sync_mode == "independent"
+                and prior_p is not None
+                and spec is not None
+                and not is_strategy_rebalance_due(
+                    spec.allocation.rebalance_freq,
+                    signal_date=effective_date,
+                    prior_signal_date=prior_p.signal_date,
+                )
+            ):
+                member_packages[sid] = carry_forward_signal_package(
+                    prior_p,
+                    signal_date=effective_date,
+                    intended_trade_date=intended_date,
+                    now=now,
+                )
+                continue
             existing = self._signal_store.list_by_date(effective_date, strategy_id=sid)
             if existing:
                 member_packages[sid] = existing[0]
             else:
-                spec = self._get_active_spec(sid) or self._strategy_store.get(sid)
                 if spec is None:
                     raise AppNotFoundError(f"member strategy not found: {sid}")
                 member_packages[sid] = self._wave2.generate_signal_package(
                     spec, signal_date=effective_date
                 )
-            prior_packages[sid] = self._signal_store.latest_for_strategy(
-                sid, on_or_before=effective_date - timedelta(days=1)
-            )
 
         inst_meta = {
             row.instrument_id: row for row in self._control_store.list_instruments()
@@ -572,6 +594,7 @@ class StrategyPortfolioService:
             net_turnover=netting.net_turnover,
             saved_turnover=netting.saved_turnover,
             netting_saved_cny=netting.netting_saved_cny,
+            netting_saved_cost_cny=netting.netting_saved_cost_cny,
             netting_efficiency_pct=netting.netting_efficiency_pct,
             items=items,
             symbol_details=symbol_details,

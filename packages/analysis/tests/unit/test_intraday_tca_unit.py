@@ -79,11 +79,11 @@ def test_single_trade_orthogonal_tca_three_part_identity_and_t0_lockin() -> None
     assert res.session_bucket == "morning_1000_1130"
     assert res.fill_va_position == "below_val"
 
-    # Orthogonal metrics:
-    # overnight_gap_bps = +1 * (10.20 - 10.00) / 10.00 * 10000 = +200.0 bps
+    # Orthogonal metrics (unified positive = favorable execution alpha):
+    # overnight_gap_bps = -1 * (10.20 - 10.00) / 10.00 * 10000 = -200.0 bps
     # timing_vs_open_bps = +1 * (10.20 - 10.00) / 10.20 * 10000 = +196.078431... bps
     # timing_vs_vwap_bps = +1 * (10.50 - 10.00) / 10.50 * 10000 = +476.190476... bps
-    assert res.overnight_gap_bps == pytest.approx(200.0)
+    assert res.overnight_gap_bps == pytest.approx(-200.0)
     assert res.timing_vs_open_bps == pytest.approx((0.20 / 10.20) * 10_000.0)
     assert res.timing_vs_vwap_bps == pytest.approx((0.50 / 10.50) * 10_000.0)
 

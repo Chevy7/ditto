@@ -581,6 +581,12 @@ class StrategyV3Service:
                 else None
             )
 
+            prior_versions = tuple(
+                s
+                for s in self._store.list_versions(current.strategy_id)
+                if s.version == current.version or s.state == "active"
+            )
+
             saved_binding, prior_other_bindings = self._apply_paper_binding_updates(
                 paper_store=paper_store,
                 acct_id=acct_id,
@@ -615,13 +621,17 @@ class StrategyV3Service:
                 )
                 raise AppNotFoundError(f"strategy v3 not found: {current.strategy_id}")
 
-            # Commit dedicated Paper account ONLY after metadata.sqlite activation
-            # succeeded so metadata failures NEVER leave an orphaned Paper account.
+            # Commit dedicated Paper account ONLY after strategy activation
+            # succeeded; if account creation fails, roll back BOTH the
+            # strategy spec versions and paper_store bindings so no partial
+            # active+auto_follow state survives.
             account_created = False
             if dedicated_draft is not None:
                 try:
                     self._commit_dedicated_paper_account(*dedicated_draft)
                 except Exception:
+                    for prev_spec in prior_versions:
+                        self._store.save(prev_spec)
                     self._compensate_paper_binding(
                         prior_binding=prior_binding,
                         written_binding=saved_binding,
@@ -788,10 +798,19 @@ class StrategyV3Service:
                 self._paper_store.upsert_auto_follow_binding(old_b)
 
     def archive(self, strategy_id: str) -> StrategySpecV3:
-        """Atomically archive latest version AND any remaining Active versions."""
-        archived = self._store.archive_strategy(strategy_id, now=self._clock_fn())
+        """Atomically archive latest/active versions and release Paper bindings."""
+        now = self._clock_fn()
+        archived = self._store.archive_strategy(strategy_id, now=now)
         if archived is None:
             raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
+        if self._paper_store is not None:
+            for binding in self._paper_store.list_auto_follow_bindings(
+                enabled_only=True
+            ):
+                if binding.strategy_id == strategy_id:
+                    self._paper_store.upsert_auto_follow_binding(
+                        replace(binding, auto_follow=False, updated_at=now)
+                    )
         return archived
 
     def clone(

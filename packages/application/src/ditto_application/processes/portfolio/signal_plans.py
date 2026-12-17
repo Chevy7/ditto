@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, Protocol
@@ -212,6 +212,7 @@ class BookConfirmedLegCommand:
     tags: tuple[str, ...] = ()
     signal_id: str | None = None
     idempotency_key: str | None = None
+    executed_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,10 +399,12 @@ class SignalExecutionPlanService:
         store: SignalExecutionPlanStorePort,
         manual_ledger: ManualLedgerMutationPort,
         clock: Callable[[], datetime],
+        control_store: StateControlStore | None = None,
     ) -> None:
         self._store = store
         self._manual_ledger = manual_ledger
         self._clock = clock
+        self._control_store = control_store
 
     def _load_plan(self, plan_id: str) -> SignalExecutionPlan:
         rec = self._store.get_plan(plan_id)
@@ -576,6 +579,19 @@ class SignalExecutionPlanService:
                 code="NO_CONFIRMED_PENDING",
             )
         pending = plan.confirmed_pending
+        if command.executed_at is not None and command.executed_at.strip():
+            edited_ts = command.executed_at.strip()
+            try:
+                pending = ConfirmedPendingLeg(
+                    shares=pending.shares,
+                    price=pending.price,
+                    executed_at=edited_ts,
+                    confirmed_at=pending.confirmed_at,
+                )
+            except SignalExecutionPlanError as exc:
+                _raise_plan_error(exc)
+                raise
+            plan = replace(plan, confirmed_pending=pending)
         next_seq = max((leg.leg_seq for leg in plan.legs), default=0) + 1
         leg_id = f"{plan.plan_id}:leg:{next_seq}"
         idem_key = (
@@ -698,7 +714,7 @@ class SignalExecutionPlanService:
         return self._save_and_view(updated, expected_version=plan.plan_version)
 
     def unveto_plan(self, plan_id: str) -> SignalPlanView:
-        """Restore a vetoed plan back to ``pending``."""
+        """Restore a vetoed plan to ``pending`` and clear matching signal vetoes."""
         plan = self._load_plan(plan_id)
         _reject_consolidated_account(plan.account_id)
         try:
@@ -706,7 +722,14 @@ class SignalExecutionPlanService:
         except SignalExecutionPlanError as exc:
             _raise_plan_error(exc)
             raise
-        return self._save_and_view(updated, expected_version=plan.plan_version)
+        view = self._save_and_view(updated, expected_version=plan.plan_version)
+        if self._control_store is not None:
+            self._control_store.delete_signal_vetoes(
+                signal_date=date.fromisoformat(plan.signal_date),
+                instrument_id=plan.instrument_id,
+                account_id=plan.account_id,
+            )
+        return view
 
     def list_draft_batches(
         self,

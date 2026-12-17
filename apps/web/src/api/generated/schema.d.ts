@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 6e1ca2e3d37d26a977df1a5806b77a2ce4c93110adb43294cad21799d10eed5f
+ * Schema SHA-256: 6ac7c607d316242adf15fc92d16ffde43ff1a3e46698771b8972c6c73d782929
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9419,6 +9419,8 @@ export interface components {
              * @default trader
              */
             actor: string;
+            /** Executed At */
+            executed_at?: string | null;
             /**
              * Fees
              * @default 0
@@ -19777,6 +19779,8 @@ export interface components {
             account_id: string | null;
             /** Instrument Id */
             instrument_id: number;
+            /** Instrument Name */
+            instrument_name?: string | null;
             /** Matched Event Ids */
             matched_event_ids: string[];
             /**
@@ -19795,6 +19799,8 @@ export interface components {
             status: "confirmed_deviation" | "waiting_as_planned" | "unlinked_record";
             /** Status Note */
             status_note: string;
+            /** Ts Code */
+            ts_code?: string | null;
         };
         /**
          * PledgeProfileResponse
@@ -22958,6 +22964,8 @@ export interface components {
             draft_action?: components["schemas"]["BlindReplayActionLiteral"] | null;
             /** Draft Note */
             draft_note?: string | null;
+            /** Draft Step Index */
+            draft_step_index?: number | null;
             /** Requested Step */
             requested_step: number;
         };
@@ -23109,6 +23117,11 @@ export interface components {
             netting_efficiency_pct: number;
             /** Netting Saved Cny */
             netting_saved_cny: number;
+            /**
+             * Netting Saved Cost Cny
+             * @default 0
+             */
+            netting_saved_cost_cny: number;
             /** Package Id */
             package_id: string;
             /** Portfolio Id */

@@ -525,11 +525,58 @@ def _compute_target_weights_and_counts(
                 max_single_weight=spec.max_single_weight,
                 min_weight=spec.min_weight,
             )
+            if spec.max_industry_weight is not None and chosen_idx.size > 0:
+                chosen_inds = _resolve_chosen_industries(panel, row_idx, chosen_idx)
+                if chosen_inds is not None:
+                    clips += _apply_row_industry_cap(
+                        final_w,
+                        chosen_inds,
+                        float(spec.max_industry_weight),
+                    )
         weights[row_idx, chosen_idx] = final_w
         prev_weights = weights[row_idx].copy()
         row_cap_clips[row_idx] = clips
         row_min_drops[row_idx] = drops
     return weights, row_cap_clips, row_min_drops
+
+
+def _resolve_chosen_industries(
+    panel: VectorizedMarketPanel | None,
+    row_idx: int,
+    chosen_idx: npt.NDArray[np.intp],
+) -> tuple[str, ...] | None:
+    if panel is None:
+        return None
+    if panel.industries_by_date is not None:
+        row_inds = panel.industries_by_date[row_idx]
+        return tuple(row_inds[int(c)] for c in chosen_idx.tolist())
+    if panel.industries is not None:
+        return tuple(panel.industries[int(c)] for c in chosen_idx.tolist())
+    return None
+
+
+def _apply_row_industry_cap(
+    weights_row: FloatArray1D,
+    ind_row: tuple[str, ...],
+    ind_cap: float,
+) -> int:
+    """Scale down weights in any SW L1 industry exceeding ``ind_cap`` in-place."""
+    ind_totals: dict[str, float] = {}
+    for k_i, ind_val in enumerate(ind_row):
+        if not ind_val or weights_row[k_i] <= _ZERO_TOL:
+            continue
+        ind_s = ind_val.strip()
+        if ind_s and ind_s != "Unclassified":
+            ind_totals[ind_s] = ind_totals.get(ind_s, 0.0) + float(weights_row[k_i])
+    clips = 0
+    for ind_s, ind_sum in ind_totals.items():
+        if ind_sum > ind_cap + _ZERO_TOL:
+            scale = ind_cap / ind_sum
+            for k_i, ind_val in enumerate(ind_row):
+                if ind_val and ind_val.strip() == ind_s:
+                    weights_row[k_i] *= scale
+                    clips += 1
+    return clips
 
 
 def signals_to_target_weights(
@@ -1017,6 +1064,7 @@ class VectorizedBacktestEngine:
                     exec_p=exec_prices[t],
                     state=state,
                     cfg=cfg,
+                    defensive_col=def_col,
                 )
 
             held_now = state.shares > _ZERO_TOL
@@ -1181,6 +1229,7 @@ class VectorizedBacktestEngine:
         exec_p: FloatArray1D,
         state: _SimState,
         cfg: VectorizedBacktestConfig,
+        defensive_col: int | None = None,
     ) -> None:
         valid_exec = np.isfinite(exec_p) & (exec_p > _ZERO_TOL)
         mtm_exec = np.where(valid_exec, exec_p, state.last_valid_close)
@@ -1206,7 +1255,39 @@ class VectorizedBacktestEngine:
             adv_row=panel.adv_20d[t],
             vol_row=panel.volatility_20d[t],
         )
+        cash_before = state.cash
         self._apply_sells(day, want_sell & (~blocked_sell), state, cfg)
+        freed_cash = max(0.0, state.cash - cash_before)
+        if (
+            defensive_col is not None
+            and 0 <= defensive_col < exec_p.size
+            and freed_cash > _ZERO_TOL
+            and cfg.cash_target < 1.0 - _ZERO_TOL
+        ):
+            can_buy_def = bool(valid_exec[defensive_col]) and not bool(
+                panel.is_suspended[t, defensive_col]
+                or panel.is_one_word_limit[t, defensive_col]
+                or (
+                    cfg.price_mode != "next_open"
+                    and panel.is_limit_up[t, defensive_col]
+                )
+            )
+            if can_buy_def:
+                buy_delta = np.zeros_like(delta_val)
+                buy_delta[defensive_col] = freed_cash * max(
+                    0.0, 1.0 - float(cfg.cash_target)
+                )
+                buy_mask = np.zeros(exec_p.size, dtype=np.bool_)
+                buy_mask[defensive_col] = True
+                def_day = _DayContext(
+                    delta_val=buy_delta,
+                    exec_p=exec_p,
+                    valid_exec=valid_exec,
+                    mtm_exec=mtm_exec,
+                    adv_row=panel.adv_20d[t],
+                    vol_row=panel.volatility_20d[t],
+                )
+                self._apply_buys(def_day, buy_mask, state, cfg)
 
     def _resolve_weights(
         self,

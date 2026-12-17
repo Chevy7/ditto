@@ -352,3 +352,115 @@ def test_track1_cvxpy_turnover_penalized_respects_lambda_and_industry_cap() -> N
         config=replace(base_cfg, turnover_penalty_lambda=0.03),
     )
     assert high_lam.total_turnover < low_lam.total_turnover * 0.5
+
+
+def test_non_cvxpy_allocation_enforces_max_industry_weight_cap() -> None:
+    """D2/N4-3: Equal-weight rows enforce SW L1 max_industry_weight cap."""
+    t_len = 25
+    dates = _trading_dates(date(2025, 1, 2), t_len)
+    elec = 10.0 * (1.02 ** np.arange(t_len))
+    bank = np.full(t_len, 10.0, dtype=np.float64)
+    close = np.column_stack([elec, elec, elec, bank])
+    panel = _panel_from_ohlc(
+        dates,
+        (1, 2, 3, 4),
+        close,
+        industries=("电子", "电子", "电子", "银行"),
+    )
+    signals = np.tile(np.array([4.0, 3.0, 2.0, 1.0]), (t_len, 1))
+    base_cfg = VectorizedBacktestConfig(
+        initial_cash=1_000_000.0,
+        rebalance_freq="weekly",
+        price_mode="next_open",
+        top_k=4,
+        allocation_method="equal_weight",
+        max_single_weight=0.50,
+        commission_rate=0.0,
+        stamp_duty_rate=0.0,
+        transfer_fee_rate=0.0,
+        base_slippage_bps=0.0,
+        impact_model="none",
+        max_adv_participation=1.0,
+    )
+    uncapped = VectorizedBacktestEngine().run(panel, signals=signals, config=base_cfg)
+    capped = VectorizedBacktestEngine().run(
+        panel,
+        signals=signals,
+        config=replace(base_cfg, max_industry_weight=0.30),
+    )
+    assert capped.single_weight_cap_clips > 0
+    assert capped.nav[-1] < uncapped.nav[-1] * 0.85
+
+
+def test_non_rebalance_day_trailing_stop_rotates_freed_cash_into_defensive_etf() -> (
+    None
+):
+    """D2: Mid-month trailing-stop exit rotates freed cash into defensive ETF."""
+    t_len = 22
+    dates = _trading_dates(date(2025, 1, 2), t_len)
+    stock = np.full(t_len, 10.0, dtype=np.float64)
+    stock[3:] = 8.0
+    etf = 100.0 * (1.01 ** np.arange(t_len))
+    close = np.column_stack([stock, etf])
+    panel = _panel_from_ohlc(
+        dates,
+        (101, 9001),
+        close,
+        is_etf_mask=np.array([False, True], dtype=np.bool_),
+    )
+    signals = np.column_stack([np.ones(t_len), np.full(t_len, np.nan)])
+    base_cfg = VectorizedBacktestConfig(
+        initial_cash=1_000_000.0,
+        rebalance_freq="monthly",
+        price_mode="next_open",
+        top_k=1,
+        trailing_stop_mode="hwm_pct",
+        trailing_stop_value=0.10,
+        commission_rate=0.0,
+        stamp_duty_rate=0.0,
+        transfer_fee_rate=0.0,
+        base_slippage_bps=0.0,
+        impact_model="none",
+        max_adv_participation=1.0,
+    )
+    cash_stop = VectorizedBacktestEngine().run(panel, signals=signals, config=base_cfg)
+    etf_stop = VectorizedBacktestEngine().run(
+        panel,
+        signals=signals,
+        config=replace(base_cfg, defensive_asset_instrument_id=9001),
+    )
+    assert cash_stop.trailing_stop_exits >= 1
+    assert etf_stop.trailing_stop_exits >= 1
+    assert etf_stop.nav[-1] > cash_stop.nav[-1] * 1.10
+
+
+def test_industry_cap_helpers_cover_panel_modes_and_zero_weights() -> None:
+    """Cover _resolve_chosen_industries panel modes and zero-weight cap rows."""
+    from ditto_backtest.vectorized.engine import (
+        _apply_row_industry_cap,
+        _resolve_chosen_industries,
+    )
+
+    chosen = np.array([0, 1, 2], dtype=np.intp)
+    assert _resolve_chosen_industries(None, 0, chosen) is None
+
+    dates = _trading_dates(date(2025, 1, 2), 2)
+    close = np.full((2, 3), 10.0, dtype=np.float64)
+    panel_no_ind = _panel_from_ohlc(dates, (1, 2, 3), close)
+    assert _resolve_chosen_industries(panel_no_ind, 0, chosen) is None
+
+    panel_by_date = replace(
+        panel_no_ind,
+        industries_by_date=(("电子", "银行", "医药"), ("银行", "银行", "电子")),
+    )
+    assert _resolve_chosen_industries(panel_by_date, 1, chosen) == (
+        "银行",
+        "银行",
+        "电子",
+    )
+
+    weights = np.array([0.0, 0.45, 0.45], dtype=np.float64)
+    clips = _apply_row_industry_cap(weights, ("电子", "电子", "电子"), 0.50)
+    assert clips >= 1
+    assert weights[0] == 0.0
+    assert float(weights[1] + weights[2]) == pytest.approx(0.50, abs=1e-9)

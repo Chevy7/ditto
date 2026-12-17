@@ -194,7 +194,7 @@ def _build_source_health_snapshots(
 def _append_watchlist_item_targets(
     market_workspace: MarketWorkspaceService | None,
     control_store: StateControlStore,
-    seen_ids: set[int],
+    seen_keys: set[tuple[int, str]],
     targets: list[WatchlistEntryTarget],
 ) -> None:
     if market_workspace is None:
@@ -209,10 +209,12 @@ def _append_watchlist_item_targets(
         )
         return
     for item in wl_items:
-        if item.planned_entry is None or item.planned_entry <= 0:
-            continue
         iid = int(item.instrument_id)
-        if iid in seen_ids:
+        planned_entry = getattr(item, "planned_entry", None)
+        planned_stop = getattr(item, "planned_stop", None)
+        has_entry = planned_entry is not None and planned_entry > 0
+        has_stop = planned_stop is not None and planned_stop > 0
+        if not has_entry and not has_stop:
             continue
         meta = control_store.get_instrument(iid)
         ts_code = (
@@ -223,22 +225,34 @@ def _append_watchlist_item_targets(
         if not ts_code:
             continue
         name = meta.name if meta is not None else (item.name or ts_code)
-        seen_ids.add(iid)
-        targets.append(
-            WatchlistEntryTarget(
-                instrument_id=iid,
-                ts_code=ts_code,
-                name=name,
-                entry_price=float(item.planned_entry),
-                direction="above",
+        if has_entry and (iid, "above") not in seen_keys:
+            seen_keys.add((iid, "above"))
+            targets.append(
+                WatchlistEntryTarget(
+                    instrument_id=iid,
+                    ts_code=ts_code,
+                    name=name,
+                    entry_price=float(planned_entry),
+                    direction="above",
+                )
             )
-        )
+        if has_stop and (iid, "below") not in seen_keys:
+            seen_keys.add((iid, "below"))
+            targets.append(
+                WatchlistEntryTarget(
+                    instrument_id=iid,
+                    ts_code=ts_code,
+                    name=name,
+                    entry_price=float(planned_stop),
+                    direction="below",
+                )
+            )
 
 
 def _append_plan_watchlist_targets(
     plan_reader: NextDayPlanReader,
     control_store: StateControlStore,
-    seen_ids: set[int],
+    seen_keys: set[tuple[int, str]],
     targets: list[WatchlistEntryTarget],
 ) -> None:
     try:
@@ -256,12 +270,12 @@ def _append_plan_watchlist_targets(
         entry_px = float(plan.planned_entry)
         for note in plan.candidate_notes:
             iid = int(note.instrument_id)
-            if iid in seen_ids:
+            if (iid, "above") in seen_keys:
                 continue
             meta = control_store.get_instrument(iid)
             if meta is None:
                 continue
-            seen_ids.add(iid)
+            seen_keys.add((iid, "above"))
             targets.append(
                 WatchlistEntryTarget(
                     instrument_id=iid,
@@ -279,9 +293,9 @@ def _load_watchlist_targets(
     market_workspace: MarketWorkspaceService | None = None,
 ) -> tuple[WatchlistEntryTarget, ...]:
     targets: list[WatchlistEntryTarget] = []
-    seen_ids: set[int] = set()
-    _append_watchlist_item_targets(market_workspace, control_store, seen_ids, targets)
-    _append_plan_watchlist_targets(plan_reader, control_store, seen_ids, targets)
+    seen_keys: set[tuple[int, str]] = set()
+    _append_watchlist_item_targets(market_workspace, control_store, seen_keys, targets)
+    _append_plan_watchlist_targets(plan_reader, control_store, seen_keys, targets)
     return tuple(targets)
 
 

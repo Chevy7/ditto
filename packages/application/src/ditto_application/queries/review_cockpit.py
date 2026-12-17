@@ -182,6 +182,8 @@ class PlanDeviationItem:
     status: Literal["confirmed_deviation", "waiting_as_planned", "unlinked_record"]
     status_note: str
     matched_event_ids: tuple[str, ...]
+    ts_code: str | None = None
+    instrument_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1038,6 +1040,7 @@ class ReviewCockpitQueryService:
                 ).append(ev)
 
         items: list[PlanDeviationItem] = []
+        inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
         for plan in self._plan_reader.list_recent(limit=200):
             if not (start_date <= plan.observation_date <= end_date):
                 continue
@@ -1065,6 +1068,7 @@ class ReviewCockpitQueryService:
                     note_txt = (
                         "触发违纪标签偏差" if has_violation else "按计划执行或观察"
                     )
+                meta = inst_meta.get(iid)
                 items.append(
                     PlanDeviationItem(
                         plan_id=plan.plan_id,
@@ -1075,6 +1079,8 @@ class ReviewCockpitQueryService:
                         status=status,
                         status_note=note_txt,
                         matched_event_ids=tuple(e.event_id for e in matched),
+                        ts_code=meta.ts_code if meta is not None else None,
+                        instrument_name=meta.name if meta is not None else None,
                     )
                 )
         priority = {

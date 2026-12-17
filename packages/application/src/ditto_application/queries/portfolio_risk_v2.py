@@ -481,7 +481,7 @@ class PortfolioRiskOverviewQueryService:
             load_adjusted_close_series(
                 self._lake_query,
                 instrument_ids=sorted(weights_by_iid),
-                start_date=shift_date_clamped(as_of_date, -_SIMULATED_WINDOW_DAYS),
+                start_date=shift_date_clamped(as_of_date, -195),
                 end_date=as_of_date,
             )
             if weights_by_iid
@@ -1311,7 +1311,7 @@ class PortfolioRiskOverviewQueryService:
                             FactorEvaluationRequest(
                                 expression=expr,
                                 clock=QueryClock.post_close(as_of_date),
-                                start_date=shift_date_clamped(as_of_date, -380),
+                                start_date=shift_date_clamped(as_of_date, -430),
                                 end_date=as_of_date,
                                 asset_class=u.asset_class,
                                 instrument_ids=u.instrument_ids,

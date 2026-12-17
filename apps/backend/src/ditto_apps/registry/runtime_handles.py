@@ -12,7 +12,11 @@ from ditto_application.processes.alerts import (
     TieredAlertService,
 )
 from ditto_application.processes.ingestion.wave_catchup import WaveCatchupProbe
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.state.control_store import (
+    AlertPreferencesStorePort,
+    SQLiteAlertPreferencesStore,
+    StateControlStore,
+)
 from ditto_execution.di import ExecutionDatabase
 from ditto_platform.foundation import (
     SQLitePool,
@@ -191,6 +195,16 @@ class RuntimeHandlesProvider(Provider):
     """Compose all 3 active SQLite handles + scheduler probe + alert manager."""
 
     scope = Scope.APP
+
+    @provide
+    def alert_preferences_store(
+        self,
+        execution_db: ExecutionDatabase,
+    ) -> AlertPreferencesStorePort:
+        """Bind user-authored Q11 alert preferences to RPO=0 ``trading.sqlite``."""
+        store = SQLiteAlertPreferencesStore(execution_db.pool)
+        store.init_schema()
+        return store
 
     @provide
     def runtime_database_handles(

@@ -43,6 +43,8 @@ __all__ = [
     "evaluate_live_watchlist_breakouts",
 ]
 
+_QTY_EPS: Final[float] = 1e-9
+
 _PREOPEN_GAP_ATR_ALERT_THRESHOLD: Final = 1.5
 
 
@@ -288,19 +290,29 @@ def _latest_planned_stops(
     events: Sequence[AccountEvent],
     active_ids: set[int],
 ) -> dict[int, float]:
+    """Return latest planned_stop strictly within each instrument's open round-trip."""
     stop_by_iid: dict[int, float] = {}
+    qty_by_iid: dict[int, float] = {}
     for ev in resolve_effective_events(events):
         if ev.instrument_id is None:
             continue
         iid = int(ev.instrument_id)
         if iid not in active_ids:
             continue
-        if (
-            _effective_type(ev) is AccountEventType.BUY
-            and ev.planned_stop is not None
-            and ev.planned_stop > 0
-        ):
-            stop_by_iid[iid] = float(ev.planned_stop)
+        eff_type = _effective_type(ev)
+        if eff_type is AccountEventType.BUY:
+            qty_by_iid[iid] = qty_by_iid.get(iid, 0.0) + max(0.0, float(ev.quantity))
+            if ev.planned_stop is not None and ev.planned_stop > 0:
+                stop_by_iid[iid] = float(ev.planned_stop)
+        elif eff_type is AccountEventType.SELL:
+            remaining = qty_by_iid.get(iid, 0.0) - max(0.0, float(ev.quantity))
+            if remaining <= _QTY_EPS:
+                qty_by_iid[iid] = 0.0
+                stop_by_iid.pop(iid, None)
+            else:
+                qty_by_iid[iid] = remaining
+        elif eff_type is AccountEventType.SPLIT:
+            qty_by_iid[iid] = qty_by_iid.get(iid, 0.0) + float(ev.quantity)
     return stop_by_iid
 
 
@@ -358,10 +370,11 @@ def evaluate_live_watchlist_breakouts(
         return ()
 
     triggered: list[LiveWatchlistBreakoutFinding] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for target in valid_targets:
         sym = target.ts_code.strip().upper()
-        if sym in seen:
+        dedup_key = (sym, target.direction)
+        if dedup_key in seen:
             continue
         quote = quotes.get(sym)
         if quote is None or quote.last_price <= 0.0:
@@ -372,7 +385,7 @@ def evaluate_live_watchlist_breakouts(
             else quote.last_price <= target.entry_price
         )
         if crossed:
-            seen.add(sym)
+            seen.add(dedup_key)
             triggered.append(
                 LiveWatchlistBreakoutFinding(
                     ts_code=sym,

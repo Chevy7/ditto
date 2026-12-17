@@ -169,6 +169,7 @@ class StepBlindReplayBody(BaseModel):
     requested_step: int = Field(ge=0)
     draft_action: BlindReplayActionLiteral | None = None
     draft_note: str | None = Field(default=None, max_length=2000)
+    draft_step_index: int | None = Field(default=None, ge=0)
 
 
 class LockBlindReplayBody(BaseModel):

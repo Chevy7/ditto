@@ -822,7 +822,16 @@ def estimate_cne6_lite_model(
         min_observations=cfg.min_covariance_obs,
     )
 
-    spec_var_df = residuals_df.group_by("instrument_id").agg(
+    recent_res_dates = (
+        residuals_df.select("trade_date")
+        .unique()
+        .sort("trade_date")
+        .tail(cfg.covariance_lookback)
+    )
+    windowed_residuals = residuals_df.join(
+        recent_res_dates, on="trade_date", how="semi"
+    )
+    spec_var_df = windowed_residuals.group_by("instrument_id").agg(
         pl.col("specific_return").var(ddof=1).alias("_var"),
         pl.len().alias("_n"),
     )
