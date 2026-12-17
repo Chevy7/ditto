@@ -100,7 +100,7 @@ def test_inventory_lists_the_requested_tables_without_modifying_the_database(
     assert {item.row_count for item in report.tables} == {_STRIPPED_ROWS}
     assert report.table_count == len(_STRIP) + len(_KEPT)
     assert report.mode == "dry_run"
-    assert report.retained_foreign_keys == ()
+    assert report.dangling_references == ()
     assert report.reclaimable_bytes is not None
     assert report.reclaimable_bytes >= len(_STRIP) * _STRIPPED_ROWS * len(_BULK)
     assert inspect_database(database) == before
@@ -198,8 +198,48 @@ def test_compaction_is_blocked_by_a_retained_foreign_key(tmp_path: Path) -> None
         connection.commit()
 
     report = inventory_tables(database, ("retired_a", "retired_b"))
-    assert report.retained_foreign_keys == (("kept_notes", "retired_a"),)
+    assert report.dangling_references == (("kept_notes", "retired_a"),)
     with pytest.raises(SqliteTableCompactionError, match="kept_notes->retired_a"):
+        compact_tables(
+            database,
+            ("retired_a",),
+            archive_dir=tmp_path / "archive",
+            state_root=tmp_path,
+        )
+    assert _tables(database) == {"retired_a", "kept_notes"}
+    assert not (tmp_path / "archive").exists()
+
+
+def test_compaction_is_blocked_by_a_trigger_or_view_naming_a_stripped_table(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "metadata.sqlite"
+    with closing(sqlite3.connect(database)) as connection:
+        # Both objects outlive ``retired_a`` and only fail when first used, so a
+        # compaction that reported success would break later inserts and reads.
+        connection.execute("CREATE TABLE retired_a (id INTEGER PRIMARY KEY, v TEXT)")
+        connection.execute("CREATE TABLE kept_notes (id INTEGER PRIMARY KEY, v TEXT)")
+        connection.execute(
+            "CREATE TRIGGER kept_audit AFTER INSERT ON kept_notes "
+            "BEGIN INSERT INTO retired_a(v) VALUES (NEW.v); END"
+        )
+        connection.execute("CREATE VIEW kept_valuation AS SELECT v FROM Retired_A")
+        # A trigger on the stripped table goes with it and must not block.
+        connection.execute(
+            "CREATE TRIGGER retired_audit AFTER INSERT ON retired_a "
+            "BEGIN INSERT INTO kept_notes(v) VALUES (NEW.v); END"
+        )
+        connection.commit()
+
+    report = inventory_tables(database, ("retired_a",))
+
+    assert report.dangling_references == (
+        ("trigger kept_audit", "retired_a"),
+        ("view kept_valuation", "retired_a"),
+    )
+    with pytest.raises(
+        SqliteTableCompactionError, match="view kept_valuation->retired_a"
+    ):
         compact_tables(
             database,
             ("retired_a",),

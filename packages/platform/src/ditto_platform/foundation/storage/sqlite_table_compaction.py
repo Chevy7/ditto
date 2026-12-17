@@ -5,8 +5,8 @@ A two-phase reversible way to shrink a database whose retired tables nobody
 reads any more:
 
 1. ``inventory_tables`` is read-only. It reports the row counts and on-disk size
-   of the given tables that exist, plus retained tables whose foreign key would
-   dangle once they are gone.
+   of the given tables that exist, plus the retained tables, triggers and views
+   that reference them and would dangle once they are gone.
 2. ``compact_tables`` first takes a verified online-backup archive of the whole
    database and writes its SHA-256 sidecar. It then holds an exclusive lock,
    proves the archive's row counts match the live database, drops the tables in
@@ -18,6 +18,7 @@ there is nothing to do. Tables the caller does not name are never touched.
 
 from __future__ import annotations
 
+import re
 import shutil
 import sqlite3
 from collections.abc import Generator, Sequence
@@ -82,7 +83,7 @@ class SqliteTableCompactionReport:
     # ``None`` when the SQLite build has no ``dbstat`` to measure with.
     reclaimable_bytes: int | None
     # ``(retained, stripped)`` pairs; non-empty blocks compaction.
-    retained_foreign_keys: tuple[tuple[str, str], ...]
+    dangling_references: tuple[tuple[str, str], ...]
     archive_path: str | None = None
     archive_sha256: str | None = None
     dropped_tables: tuple[str, ...] = ()
@@ -122,11 +123,11 @@ def compact_tables(
     with _server_stopped(state_root):
         with closing(_read_only_connection(path)) as connection:
             inventory = _inventory(connection, path, names)
-        if inventory.retained_foreign_keys:
+        if inventory.dangling_references:
             raise SqliteTableCompactionError(
-                "retained tables reference tables to strip: "
+                "retained tables, triggers or views reference tables to strip: "
                 + ", ".join(
-                    f"{kept}->{gone}" for kept, gone in inventory.retained_foreign_keys
+                    f"{kept}->{gone}" for kept, gone in inventory.dangling_references
                 )
             )
         dropping = tuple(item.name for item in inventory.tables)
@@ -242,7 +243,7 @@ def _inventory(
         table_count=len(present),
         tables=found,
         reclaimable_bytes=(sum(item.size_bytes for item in found) if sizes else None),
-        retained_foreign_keys=_retained_foreign_keys(
+        dangling_references=_retained_references(
             connection, {item.name for item in found}
         ),
     )
@@ -271,7 +272,7 @@ def _table_bytes(connection: sqlite3.Connection) -> dict[str, int]:
     return {str(owner): int(total) for owner, total in rows if owner is not None}
 
 
-def _retained_foreign_keys(
+def _retained_references(
     connection: sqlite3.Connection, dropping: set[str]
 ) -> tuple[tuple[str, str], ...]:
     """``(retained, stripped)`` pairs that would dangle once ``dropping`` is gone."""
@@ -284,6 +285,17 @@ def _retained_foreign_keys(
         ):
             if str(foreign_key[2]) in dropping:
                 blocked.append((table, str(foreign_key[2])))
+    # A trigger or view outlives the table it reads and only fails when used.
+    # Triggers attached to a stripped table go with it; SQLite drops them.
+    for kind, name, owner, sql in connection.execute(
+        "SELECT type, name, tbl_name, sql FROM sqlite_schema "
+        "WHERE type IN ('trigger', 'view')"
+    ):
+        if owner in dropping:
+            continue
+        for gone in dropping:
+            if re.search(rf"(?<!\w){re.escape(gone)}(?!\w)", sql or "", re.IGNORECASE):
+                blocked.append((f"{kind} {name}", gone))
     return tuple(sorted(blocked))
 
 
