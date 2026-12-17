@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -80,6 +81,8 @@ __all__ = [
     "build_lake_v2_wave_handlers",
     "run_readonly_proxy_probe",
 ]
+
+_LOGGER: Final = logging.getLogger(__name__)
 
 AUXILIARY_PERMISSION_DATASETS: Final[frozenset[str]] = frozenset(
     key
@@ -488,24 +491,38 @@ def build_lake_v2_wave_handlers(
     def _fetch_cn_macro_day(target_date: date) -> WaveFetchBatch:
         result = cn_bond_provider.fetch(start_date=target_date, end_date=target_date)
         frame = result.frame
+        degraded_reason = result.degraded_reason
         if source_settings is not None and source_settings.tushare_token:
-            with TushareClient(
-                settings=source_settings, token=source_settings.tushare_token
-            ) as client:
-                lookback_start = target_date - timedelta(
-                    days=_CN_MACRO_WAVE_LOOKBACK_DAYS
+            try:
+                with TushareClient(
+                    settings=source_settings, token=source_settings.tushare_token
+                ) as client:
+                    lookback_start = target_date - timedelta(
+                        days=_CN_MACRO_WAVE_LOOKBACK_DAYS
+                    )
+                    cn_series = fetch_cn_macro_series_range(
+                        client=client,
+                        start_date=lookback_start,
+                        end_date=target_date,
+                    )
+                frame = _combine_cn_macro_frames(frame, cn_series)
+            except Exception as exc:
+                _LOGGER.warning(
+                    "CN macro Tushare fetch failed on %s; keeping bond yields: %s",
+                    target_date,
+                    exc,
                 )
-                cn_series = fetch_cn_macro_series_range(
-                    client=client,
-                    start_date=lookback_start,
-                    end_date=target_date,
+                tushare_reason = f"cn_macro_tushare_degraded:{type(exc).__name__}"
+                degraded_reason = (
+                    f"{degraded_reason};{tushare_reason}"
+                    if degraded_reason
+                    else tushare_reason
                 )
-            frame = _combine_cn_macro_frames(frame, cn_series)
         return WaveFetchBatch(
             frame=frame,
             partition_key="all",
             source=result.provider_used,
-            degraded_reason=result.degraded_reason,
+            degraded_reason=degraded_reason,
         )
 
     handlers: dict[str, Callable[[date], WaveFetchBatch]] = {

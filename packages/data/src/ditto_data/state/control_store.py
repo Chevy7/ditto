@@ -15,13 +15,13 @@ import sqlite3
 import tempfile
 import uuid
 from bisect import bisect_left, bisect_right
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from importlib.resources import files
 from pathlib import Path
-from typing import Final, Literal, cast
+from typing import Any, Final, Literal, Protocol, cast
 
 import orjson
 from ditto_platform.foundation.db.sqlite_migrator import (
@@ -29,7 +29,11 @@ from ditto_platform.foundation.db.sqlite_migrator import (
     read_sqlite_user_version,
     run_sqlite_migrations,
 )
-from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
+from ditto_platform.foundation.db.sqlite_pool import SQLitePool
+from ditto_platform.foundation.storage.sqlite_client import (
+    SQLiteClient,
+    is_sqlite_int64,
+)
 
 __all__ = [
     "CONTROL_TABLE_NAMES",
@@ -39,6 +43,7 @@ __all__ = [
     "AlertDispatchLogRow",
     "AlertPreferenceInput",
     "AlertPreferenceRow",
+    "AlertPreferencesStorePort",
     "DQAnomalyInput",
     "DQAnomalyRow",
     "DQDisposition",
@@ -50,6 +55,7 @@ __all__ = [
     "InstrumentMasterRow",
     "LakeCommitRecord",
     "LakeGenerationRow",
+    "SQLiteAlertPreferencesStore",
     "SQLiteSizeBudgetStatus",
     "SignalVetoInput",
     "SignalVetoRow",
@@ -2023,6 +2029,36 @@ class StateControlStore:
             ).fetchall()
         return [_row_to_signal_veto(row) for row in rows]
 
+    def delete_signal_vetoes(
+        self,
+        *,
+        signal_date: date,
+        instrument_id: int,
+        account_id: str | None = None,
+    ) -> int:
+        """Delete recorded signal vetoes matching date, instrument, and account."""
+        day_s = signal_date.isoformat()
+        with self._connect() as conn, conn:
+            if account_id is not None:
+                cur = conn.execute(
+                    """
+                    DELETE FROM signal_vetoes
+                    WHERE signal_date = ?
+                      AND instrument_id = ?
+                      AND (account_id = ? OR account_id IS NULL)
+                    """,
+                    (day_s, int(instrument_id), account_id),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    DELETE FROM signal_vetoes
+                    WHERE signal_date = ? AND instrument_id = ?
+                    """,
+                    (day_s, int(instrument_id)),
+                )
+            return int(cur.rowcount)
+
     # ------------------------------------------------------------------
     # Tiered Alert Preferences & Dispatch Deduplication Log (v2 tables)
     # ------------------------------------------------------------------
@@ -2302,7 +2338,171 @@ class StateControlStore:
         return [_row_to_alert_dispatch_log(row) for row in rows]
 
 
-def _row_to_alert_preference(row: sqlite3.Row) -> AlertPreferenceRow:
+class AlertPreferencesStorePort(Protocol):
+    """Port for reading and persisting Q11 alert rule preferences."""
+
+    def get_alert_preference(self, rule_key: str) -> AlertPreferenceRow | None:
+        """Return effective preference for one alert rule key."""
+        ...
+
+    def list_alert_preferences(self) -> list[AlertPreferenceRow]:
+        """Return all effective alert preferences in canonical order."""
+        ...
+
+    def upsert_alert_preferences(
+        self,
+        items: Sequence[AlertPreferenceInput],
+    ) -> list[AlertPreferenceRow]:
+        """Atomically persist one or more alert preference overrides."""
+        ...
+
+
+class SQLiteAlertPreferencesStore:
+    """SQLitePool-backed alert preferences store bound to ``trading.sqlite``."""
+
+    _DDL: Final[str] = """
+    CREATE TABLE IF NOT EXISTS alert_preferences (
+        rule_key TEXT PRIMARY KEY,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        macos_enabled INTEGER NOT NULL CHECK (macos_enabled IN (0, 1)),
+        email_enabled INTEGER NOT NULL CHECK (email_enabled IN (0, 1)),
+        cooldown_minutes INTEGER NOT NULL CHECK (cooldown_minutes >= 0),
+        updated_at TEXT NOT NULL
+    );
+    """
+
+    def __init__(self, pool: SQLitePool) -> None:
+        self._pool = pool
+        self._client = SQLiteClient(pool)
+
+    def init_schema(self) -> None:
+        """Ensure ``alert_preferences`` table exists on the bound pool."""
+        self._client.executescript(self._DDL)
+        self._client.commit()
+
+    def get_alert_preference(self, rule_key: str) -> AlertPreferenceRow | None:
+        """Return effective alert preference (persisted override or Q11 default)."""
+        cleaned_key = rule_key.strip()
+        if not cleaned_key:
+            return None
+        row = self._client.fetchone(
+            """
+            SELECT rule_key, enabled, macos_enabled, email_enabled,
+                   cooldown_minutes, updated_at
+            FROM alert_preferences
+            WHERE rule_key = ?
+            """,
+            (cleaned_key,),
+        )
+        if row is not None:
+            return _row_to_alert_preference(row)
+        default = DEFAULT_ALERT_PREFERENCES.get(cleaned_key)
+        if default is None:
+            return None
+        return AlertPreferenceRow(
+            rule_key=default.rule_key,
+            enabled=default.enabled,
+            macos_enabled=default.macos_enabled,
+            email_enabled=default.email_enabled,
+            cooldown_minutes=default.cooldown_minutes,
+            updated_at=None,
+        )
+
+    def list_alert_preferences(self) -> list[AlertPreferenceRow]:
+        """Return all alert preferences overlaying persisted rows onto Q11 defaults."""
+        rows = self._client.fetchall(
+            """
+            SELECT rule_key, enabled, macos_enabled, email_enabled,
+                   cooldown_minutes, updated_at
+            FROM alert_preferences
+            ORDER BY rule_key ASC
+            """
+        )
+        persisted = {str(r["rule_key"]): _row_to_alert_preference(r) for r in rows}
+        ordered: list[AlertPreferenceRow] = []
+        for key, default in DEFAULT_ALERT_PREFERENCES.items():
+            if key in persisted:
+                ordered.append(persisted.pop(key))
+            else:
+                ordered.append(
+                    AlertPreferenceRow(
+                        rule_key=default.rule_key,
+                        enabled=default.enabled,
+                        macos_enabled=default.macos_enabled,
+                        email_enabled=default.email_enabled,
+                        cooldown_minutes=default.cooldown_minutes,
+                        updated_at=None,
+                    )
+                )
+        for extra_key in sorted(persisted):
+            ordered.append(persisted[extra_key])
+        return ordered
+
+    def upsert_alert_preferences(
+        self,
+        items: Sequence[AlertPreferenceInput],
+    ) -> list[AlertPreferenceRow]:
+        """Atomically persist one or more alert rule preferences."""
+        if not items:
+            return []
+        now = _now_iso()
+        validated: list[tuple[str, int, int, int, int, str]] = []
+        keys_in_order: list[str] = []
+        for item in items:
+            key = item.rule_key.strip()
+            if not key:
+                msg = "alert preference rule_key must be non-empty"
+                raise ValueError(msg)
+            if item.cooldown_minutes < 0:
+                msg = (
+                    f"cooldown_minutes must be >= 0 for {key!r}, "
+                    f"got {item.cooldown_minutes}"
+                )
+                raise ValueError(msg)
+            keys_in_order.append(key)
+            validated.append(
+                (
+                    key,
+                    1 if item.enabled else 0,
+                    1 if item.macos_enabled else 0,
+                    1 if item.email_enabled else 0,
+                    int(item.cooldown_minutes),
+                    now,
+                )
+            )
+        conn = self._pool.get_connection()
+        with conn:
+            conn.executemany(
+                """
+                INSERT INTO alert_preferences (
+                    rule_key, enabled, macos_enabled, email_enabled,
+                    cooldown_minutes, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(rule_key) DO UPDATE SET
+                    enabled = excluded.enabled,
+                    macos_enabled = excluded.macos_enabled,
+                    email_enabled = excluded.email_enabled,
+                    cooldown_minutes = excluded.cooldown_minutes,
+                    updated_at = excluded.updated_at
+                """,
+                validated,
+            )
+            fetched = conn.execute(
+                """
+                SELECT rule_key, enabled, macos_enabled, email_enabled,
+                       cooldown_minutes, updated_at
+                FROM alert_preferences
+                WHERE rule_key IN (SELECT value FROM json_each(?))
+                """,
+                (json.dumps(list(dict.fromkeys(keys_in_order))),),
+            ).fetchall()
+        by_key = {str(r["rule_key"]): _row_to_alert_preference(r) for r in fetched}
+        return [by_key[key] for key in dict.fromkeys(keys_in_order) if key in by_key]
+
+
+def _row_to_alert_preference(
+    row: sqlite3.Row | Mapping[str, Any],
+) -> AlertPreferenceRow:
     return AlertPreferenceRow(
         rule_key=str(row["rule_key"]),
         enabled=bool(row["enabled"]),

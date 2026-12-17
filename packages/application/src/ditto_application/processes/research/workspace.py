@@ -230,6 +230,7 @@ class StepBlindReplayCommand:
     requested_step: int
     draft_action: AppBlindReplayDecisionAction | None = None
     draft_note: str | None = None
+    draft_step_index: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1134,7 +1135,17 @@ class ResearchWorkspaceService:
 
             drafts = _loads_dict(rec.step_drafts_json)
             if command.draft_action is not None or command.draft_note is not None:
-                key = str(command.requested_step)
+                if command.draft_step_index is not None:
+                    if command.draft_step_index < 0 or command.draft_step_index >= len(
+                        bars
+                    ):
+                        raise AppCommandError(
+                            f"draft_step_index {command.draft_step_index} out of range",
+                            code="BLIND_REPLAY_INVALID_STEP",
+                        )
+                    key = str(command.draft_step_index)
+                else:
+                    key = str(command.requested_step)
                 existing_step = (
                     dict(cast(dict[str, object], drafts[key]))
                     if isinstance(drafts.get(key), dict)

@@ -229,3 +229,329 @@ def test_v2_cli_backup_fails_closed_when_explicit_trading_sqlite_path_missing(
     )
     with pytest.raises(WorkstationBackupError, match="missing"):
         run_v2_cli_core_backup(svc, explicit_trading_path=True)
+
+
+def _assert_d1_physical_sqlite_placement(state_root: Path) -> None:
+    import sqlite3
+
+    trading_db = state_root / "trading" / "trading.sqlite"
+    meta_db = state_root / "metadata" / "metadata.sqlite"
+    with sqlite3.connect(trading_db) as t_conn:
+        assert t_conn.execute(
+            "SELECT cooldown_minutes FROM alert_preferences "
+            "WHERE rule_key = 'p1_trailing_stop'"
+        ).fetchone() == (45,)
+        assert t_conn.execute(
+            "SELECT COUNT(*) FROM strategy_specs_v3 WHERE strategy_id = 'strat-d1-rpo0'"
+        ).fetchone() == (1,)
+        assert t_conn.execute(
+            "SELECT COUNT(*) FROM strategy_portfolios WHERE portfolio_id = 'sp-d1-rpo0'"
+        ).fetchone() == (1,)
+        assert t_conn.execute(
+            "SELECT COUNT(*) FROM screener_watched_filters "
+            "WHERE screener_id = 'scr-d1-rpo0'"
+        ).fetchone() == (1,)
+    with sqlite3.connect(meta_db) as m_conn:
+        assert m_conn.execute(
+            "SELECT COUNT(*) FROM screener_saved_runs WHERE run_id = 'run-d1-meta-only'"
+        ).fetchone() == (1,)
+
+
+def _assert_d1_restored_trading_db(restored_db: Path) -> None:
+    from ditto_data.state.control_store import SQLiteAlertPreferencesStore
+    from ditto_platform.foundation.db import SQLitePool
+    from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
+    from ditto_strategy.spec_v3.store import (
+        SQLiteScreenerV2Store,
+        SQLiteStrategySpecV3Store,
+    )
+
+    restored_pool = SQLitePool(str(restored_db))
+    try:
+        assert restored_pool.user_version() == 4
+        r_prefs = SQLiteAlertPreferencesStore(restored_pool).get_alert_preference(
+            "p1_trailing_stop"
+        )
+        assert r_prefs is not None
+        assert r_prefs.cooldown_minutes == 45
+        assert r_prefs.macos_enabled is False
+        assert r_prefs.email_enabled is True
+
+        r_spec = SQLiteStrategySpecV3Store(restored_pool).get("strat-d1-rpo0")
+        assert r_spec is not None
+        assert r_spec.name == "D1 RPO0 Strategy"
+
+        r_port = SQLiteStrategyPortfolioStore(restored_pool).get("sp-d1-rpo0")
+        assert r_port is not None
+        assert r_port.rebalance_sync_mode == "independent"
+        assert len(r_port.members) == 2
+
+        r_scr = SQLiteScreenerV2Store(
+            restored_pool, filters_pool=restored_pool
+        ).get_watched_filter("scr-d1-rpo0")
+        assert r_scr is not None
+        assert r_scr.name == "D1 Watched Screen"
+    finally:
+        restored_pool.close_all()
+
+
+def test_d1_user_authored_tables_live_in_trading_sqlite_and_survive_core_backup_restore(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    """D1: 4 user-authored table groups bind to trading.sqlite v4 & survive core DR."""
+    from datetime import UTC, date, datetime
+
+    from ditto_data.state.control_store import (
+        AlertPreferenceInput,
+        AlertPreferencesStorePort,
+    )
+    from ditto_platform.foundation.storage.workstation_backup import (
+        WorkstationBackupService,
+    )
+    from ditto_strategy.spec_v3.models import (
+        AlphaRankingBlock,
+        StrategySpecV3,
+        UniverseMaskBlock,
+    )
+    from ditto_strategy.spec_v3.portfolio_store import (
+        SQLiteStrategyPortfolioStore,
+        StrategyPortfolio,
+        StrategyPortfolioMember,
+    )
+    from ditto_strategy.spec_v3.screener import ScreenerRunSnapshot, ScreenerSpec
+    from ditto_strategy.spec_v3.store import (
+        SQLiteScreenerV2Store,
+        SQLiteStrategySpecV3Store,
+    )
+
+    state_root = tmp_path / "workstation"
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
+    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
+    monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
+
+    now = datetime(2026, 12, 16, 8, 0, tzinfo=UTC)
+    spec = StrategySpecV3(
+        strategy_id="strat-d1-rpo0",
+        version=1,
+        name="D1 RPO0 Strategy",
+        universe=UniverseMaskBlock(asset_class="stock"),
+        alpha=AlphaRankingBlock(composite_expression="cs_zscore(ret_20d)"),
+        created_at=now,
+        updated_at=now,
+    )
+    portfolio = StrategyPortfolio(
+        portfolio_id="sp-d1-rpo0",
+        name="D1 Core Blend",
+        weighting_mode="fixed",
+        rebalance_sync_mode="independent",
+        status="active",
+        members=(
+            StrategyPortfolioMember(
+                strategy_id="strat-d1-rpo0", fixed_weight=0.6, enabled=True
+            ),
+            StrategyPortfolioMember(
+                strategy_id="strat-d1-rpo0-b", fixed_weight=0.4, enabled=True
+            ),
+        ),
+        created_at=now,
+        updated_at=now,
+    )
+    watched_filter = ScreenerSpec(
+        screener_id="scr-d1-rpo0",
+        name="D1 Watched Screen",
+        universe=UniverseMaskBlock(asset_class="stock"),
+        alpha=AlphaRankingBlock(composite_expression="cs_zscore(ret_20d)"),
+    )
+    run_snap = ScreenerRunSnapshot(
+        run_id="run-d1-meta-only",
+        screener_id="scr-d1-rpo0",
+        screener_name="D1 Watched Screen",
+        spec_hash=watched_filter.spec_hash,
+        trade_date=date(2026, 12, 16),
+        as_of_phase="POST_CLOSE",
+        candidates=(),
+        created_at=now,
+    )
+
+    container = make_app_container()
+    try:
+        assert container.get(ExecutionDatabase).pool.user_version() == 4
+        container.get(AlertPreferencesStorePort).upsert_alert_preferences(
+            [
+                AlertPreferenceInput(
+                    rule_key="p1_trailing_stop",
+                    enabled=True,
+                    macos_enabled=False,
+                    email_enabled=True,
+                    cooldown_minutes=45,
+                )
+            ]
+        )
+        container.get(SQLiteStrategySpecV3Store).save(spec)
+        container.get(SQLiteStrategyPortfolioStore).create(portfolio)
+        scr_store = container.get(SQLiteScreenerV2Store)
+        scr_store.upsert_watched_filter(watched_filter, updated_at=now)
+        scr_store.save_run(run_snap)
+
+        _assert_d1_physical_sqlite_placement(state_root)
+        receipt = container.get(WorkstationBackupService).backup(profile="core")
+        assert receipt.status == "completed"
+        assert receipt.included_dbs == ("trading",)
+        assert receipt.archive_path is not None
+    finally:
+        container.close()
+
+    sandbox_root = tmp_path / "dr_sandbox"
+    sandbox_root.mkdir(parents=True, exist_ok=True)
+    restore_receipt = WorkstationBackupService(sandbox_root).restore(
+        receipt.archive_path
+    )
+    assert restore_receipt.restored_dbs == ("trading",)
+    _assert_d1_restored_trading_db(sandbox_root / "trading" / "trading.sqlite")
+
+
+def _seed_legacy_d1_dbs(state_root: Path) -> None:
+    from datetime import UTC, datetime
+
+    from ditto_data.state.control_store import AlertPreferenceInput, StateControlStore
+    from ditto_platform.foundation.db import SQLitePool
+    from ditto_strategy.spec_v3.models import (
+        AlphaRankingBlock,
+        StrategySpecV3,
+        UniverseMaskBlock,
+    )
+    from ditto_strategy.spec_v3.portfolio_store import (
+        SQLiteStrategyPortfolioStore,
+        StrategyPortfolio,
+        StrategyPortfolioMember,
+    )
+    from ditto_strategy.spec_v3.screener import ScreenerSpec
+    from ditto_strategy.spec_v3.store import (
+        SQLiteScreenerV2Store,
+        SQLiteStrategySpecV3Store,
+    )
+
+    (state_root / "metadata").mkdir(parents=True, exist_ok=True)
+    StateControlStore(state_root / "state").upsert_alert_preferences(
+        [
+            AlertPreferenceInput(
+                rule_key="p0_disk_space_breaker",
+                enabled=True,
+                macos_enabled=True,
+                email_enabled=False,
+                cooldown_minutes=15,
+            )
+        ]
+    )
+    now = datetime(2026, 12, 10, 8, 0, tzinfo=UTC)
+    meta_pool = SQLitePool(str(state_root / "metadata" / "metadata.sqlite"))
+    try:
+        spec_store = SQLiteStrategySpecV3Store(meta_pool)
+        spec_store.init_schema()
+        spec_store.save(
+            StrategySpecV3(
+                strategy_id="strat-legacy-1",
+                version=1,
+                name="Legacy Strat",
+                universe=UniverseMaskBlock(asset_class="stock"),
+                alpha=AlphaRankingBlock(composite_expression="cs_zscore(ret_20d)"),
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        port_store = SQLiteStrategyPortfolioStore(meta_pool)
+        port_store.init_schema()
+        port_store.create(
+            StrategyPortfolio(
+                portfolio_id="sp-legacy-1",
+                name="Legacy Portfolio",
+                weighting_mode="fixed",
+                rebalance_sync_mode="unified",
+                status="active",
+                members=(
+                    StrategyPortfolioMember(
+                        strategy_id="strat-legacy-1", fixed_weight=0.5, enabled=True
+                    ),
+                    StrategyPortfolioMember(
+                        strategy_id="strat-legacy-2", fixed_weight=0.5, enabled=True
+                    ),
+                ),
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        scr_store = SQLiteScreenerV2Store(meta_pool)
+        scr_store.init_schema()
+        scr_store.upsert_watched_filter(
+            ScreenerSpec(
+                screener_id="scr-legacy-1",
+                name="Legacy Filter",
+                universe=UniverseMaskBlock(asset_class="stock"),
+                alpha=AlphaRankingBlock(composite_expression="cs_zscore(ret_20d)"),
+            ),
+            updated_at=now,
+        )
+    finally:
+        meta_pool.close_all()
+
+
+def test_d1_legacy_backfill_migrates_without_overwriting_newer_trading_rows(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    """D1: Legacy rows in ditto/metadata backfill once without clobbering trading."""
+    from ditto_data.state.control_store import (
+        AlertPreferenceInput,
+        AlertPreferencesStorePort,
+    )
+    from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
+    from ditto_strategy.spec_v3.store import (
+        SQLiteScreenerV2Store,
+        SQLiteStrategySpecV3Store,
+    )
+
+    state_root = tmp_path / "legacy_workstation"
+    _seed_legacy_d1_dbs(state_root)
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
+    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
+
+    c1 = make_app_container()
+    try:
+        prefs1 = c1.get(AlertPreferencesStorePort)
+        p0 = prefs1.get_alert_preference("p0_disk_space_breaker")
+        assert p0 is not None
+        assert p0.cooldown_minutes == 15
+        assert p0.email_enabled is False
+
+        assert c1.get(SQLiteStrategySpecV3Store).get("strat-legacy-1") is not None
+        assert c1.get(SQLiteStrategyPortfolioStore).get("sp-legacy-1") is not None
+        assert (
+            c1.get(SQLiteScreenerV2Store).get_watched_filter("scr-legacy-1") is not None
+        )
+
+        prefs1.upsert_alert_preferences(
+            [
+                AlertPreferenceInput(
+                    rule_key="p0_disk_space_breaker",
+                    enabled=True,
+                    macos_enabled=True,
+                    email_enabled=True,
+                    cooldown_minutes=90,
+                )
+            ]
+        )
+    finally:
+        c1.close()
+
+    # Second startup must NOT overwrite trading.sqlite's newer row with legacy data.
+    c2 = make_app_container()
+    try:
+        p0_after = c2.get(AlertPreferencesStorePort).get_alert_preference(
+            "p0_disk_space_breaker"
+        )
+        assert p0_after is not None
+        assert p0_after.cooldown_minutes == 90
+        assert p0_after.email_enabled is True
+    finally:
+        c2.close()

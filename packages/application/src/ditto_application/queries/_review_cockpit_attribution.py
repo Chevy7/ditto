@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final, Literal, Protocol
 
+import polars as pl
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import (
     InstrumentMasterRow,
@@ -1014,6 +1015,14 @@ def build_multi_period_style_attribution_inputs(
     ):
         return ()
 
+    # Filter ST and suspended observations out of the CNE6-Lite WLS cross-section.
+    mask_expr = pl.lit(True)
+    if "is_st" in panel.columns:
+        mask_expr = mask_expr & (~pl.col("is_st").fill_null(False))
+    if "is_suspended" in panel.columns:
+        mask_expr = mask_expr & (~pl.col("is_suspended").fill_null(False))
+    panel = panel.with_columns(mask_expr.alias("__cne6_tradable__"))
+
     model = estimate_cne6_lite_model(
         panel,
         benchmark_returns=bench_df if not bench_df.is_empty() else None,
@@ -1023,7 +1032,7 @@ def build_multi_period_style_attribution_inputs(
             min_cross_section=_MIN_STYLE_UNIVERSE,
             min_covariance_obs=_MIN_STYLE_UNIVERSE,
         ),
-        mask_col=None,
+        mask_col="__cne6_tradable__",
         as_of_date=ctx.end_date,
     )
     if model.factor_returns.is_empty():

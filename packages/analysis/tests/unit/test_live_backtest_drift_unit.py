@@ -229,8 +229,11 @@ def test_live_backtest_drift_attributes_upstream_data_revision() -> None:
     assert abs(report.identity_error) < 1e-9
     day2 = report.daily_points[1]
     assert day2.has_data_revision is True
-    assert abs(day2.data_revision_drift - (-0.02)) < 1e-9
-    assert abs(day2.unexplained_residual) < 1e-9
-    assert abs(report.data_revision_drift - (-0.02)) < 1e-9
-    assert report.dominant_cause == "data_revision"
+    # D4 honesty invariant: revision overlap is flagged without fabricating a
+    # numerical revision delta by swallowing unexplained residual.
+    assert abs(day2.data_revision_drift) < 1e-9
+    assert abs(day2.unexplained_residual - (-0.02)) < 1e-9
+    assert abs(report.data_revision_drift) < 1e-9
+    assert abs(report.unexplained_residual - (-0.02)) < 1e-9
+    assert report.dominant_cause == "unexplained_residual"
     assert len(report.revision_events) == 1

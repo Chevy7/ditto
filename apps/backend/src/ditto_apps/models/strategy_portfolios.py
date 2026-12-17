@@ -227,6 +227,7 @@ class StrategyPortfolioNettedSignalsResponse(BaseModel):
     net_turnover: float
     saved_turnover: float
     netting_saved_cny: float
+    netting_saved_cost_cny: float = 0.0
     netting_efficiency_pct: float
     items: tuple[NettedSignalItemResponse, ...]
     symbol_details: tuple[NettedSymbolDetailResponse, ...]

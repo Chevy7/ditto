@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import threading
 import time
 import uuid
@@ -57,6 +58,8 @@ __all__ = [
 ]
 
 DEFAULT_WAKEUP_INTERVAL_SECONDS: Final[int] = 60
+DEFAULT_DISK_PATROL_INTERVAL_MINUTES: Final[int] = 30
+DEFAULT_DISK_MIN_FREE_BYTES: Final[int] = 2 * 1024 * 1024 * 1024  # 2 GiB
 DEFAULT_HEARTBEAT_MAX_AGE_SECONDS: Final[int] = 180
 DEFAULT_MAX_AUTO_RETRIES: Final[int] = 2
 DEFAULT_RETRY_BACKOFF_SECONDS: Final[tuple[float, ...]] = (120.0, 300.0)
@@ -518,6 +521,19 @@ class EmbeddedWaveScheduler:
             coalesce=True,
             max_instances=1,
             misfire_grace_time=120,
+            replace_existing=True,
+        )
+        scheduler.add_job(
+            self.run_disk_space_patrol,
+            trigger=IntervalTrigger(
+                minutes=DEFAULT_DISK_PATROL_INTERVAL_MINUTES,
+                timezone=SHANGHAI_TZ,
+            ),
+            id="ditto_disk_space_patrol",
+            name="Workstation free-disk-space <2 GiB circuit-breaker patrol",
+            coalesce=True,
+            max_instances=1,
+            misfire_grace_time=300,
             replace_existing=True,
         )
 
@@ -1224,6 +1240,38 @@ class EmbeddedWaveScheduler:
             today=today, now=now
         )
         return (*stop_outcomes, *breakout_outcomes)
+
+    async def run_disk_space_patrol(
+        self,
+        *,
+        min_free_bytes: int = DEFAULT_DISK_MIN_FREE_BYTES,
+    ) -> AlertDispatchOutcome | None:
+        """Check local free disk space and fire P0 breaker alert if <2 GiB."""
+        if self._alert_service is None:
+            return None
+        probe_path = self._state_root
+        while not probe_path.exists() and probe_path.parent != probe_path:
+            probe_path = probe_path.parent
+        try:
+            usage = shutil.disk_usage(probe_path)
+        except OSError:
+            return None
+        if usage.free >= min_free_bytes:
+            return None
+        now = self._now()
+        free_gib = usage.free / (1024**3)
+        min_gib = min_free_bytes / (1024**3)
+        summary = f"磁盘剩余空间 {free_gib:.2f} GiB 低于 {min_gib:.1f} GiB 熔断线"
+        detail = (
+            f"low disk free space circuit breaker on {probe_path}: "
+            f"free={free_gib:.2f} GiB < min_free={min_gib:.2f} GiB"
+        )
+        return self._alert_service.notify_backup_failure(
+            summary=summary,
+            detail=detail,
+            target_date=now.date().isoformat(),
+            now=now,
+        )
 
     def _dispatch_ops_via_tiered_service(
         self,

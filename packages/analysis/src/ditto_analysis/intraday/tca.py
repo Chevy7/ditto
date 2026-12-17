@@ -293,8 +293,11 @@ def compute_trade_intraday_tca(
     notional_cny = trade.fill_price * trade.quantity
     fees_cny = max(0.0, float(trade.fees)) + max(0.0, float(trade.tax))
 
+    # Unified positive-is-favorable execution alpha convention across all
+    # TCA metrics: buy gap-down (open < prev_close) or sell gap-up
+    # (open > prev_close) is positive (+); chasing an adverse gap is negative (-).
     overnight_gap_bps = (
-        sign * ((open_px - prev_close) / prev_close) * 10_000.0
+        -sign * ((open_px - prev_close) / prev_close) * 10_000.0
         if open_px is not None and prev_close is not None
         else None
     )

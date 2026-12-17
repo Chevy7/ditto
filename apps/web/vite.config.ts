@@ -81,7 +81,7 @@ export default defineConfig(({ mode }) => {
 					});
 				},
 			},
-			TanStackRouterVite({ autoCodeSplitting: true, quoteStyle: "double" }),
+			TanStackRouterVite({ autoCodeSplitting: true, quoteStyle: "double", semicolons: true }),
 			react(),
 			tailwindcss(),
 		],

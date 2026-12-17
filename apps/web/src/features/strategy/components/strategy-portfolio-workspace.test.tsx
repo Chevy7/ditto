@@ -237,6 +237,7 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 			net_turnover: 0.26,
 			saved_turnover: 0.16,
 			netting_saved_cny: 160_000,
+			netting_saved_cost_cny: 160,
 			netting_efficiency_pct: 38.1,
 			items: [
 				{
@@ -425,6 +426,7 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 				net_turnover: 0.2,
 				saved_turnover: 0.1,
 				netting_saved_cny: 200_000,
+				netting_saved_cost_cny: 200,
 				netting_efficiency_pct: 33.3,
 				items: [
 					{

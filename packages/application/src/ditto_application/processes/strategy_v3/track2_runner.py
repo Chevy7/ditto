@@ -1155,6 +1155,18 @@ class _StrategyV3BundlePlanner:
                 for iid, w in cur_weights.items()
                 if int(iid) not in stopped_ids and w > _ZERO_TOL
             }
+            def_id = self._spec.regime.defensive_asset_instrument_id
+            if def_id is not None:
+                freed = sum(
+                    float(w)
+                    for iid, w in cur_weights.items()
+                    if int(iid) in stopped_ids and w > _ZERO_TOL
+                )
+                investable = max(0.0, 1.0 - float(self._spec.allocation.cash_target))
+                headroom = max(0.0, investable - sum(kept.values()))
+                add_def = min(freed, headroom)
+                if add_def > _ZERO_TOL:
+                    kept[int(def_id)] = kept.get(int(def_id), 0.0) + add_def
             return self._bundle_from_weights(day_s, kept)
 
         targets = self._compute_rebalance_targets(
@@ -1218,7 +1230,10 @@ def _aggregate_rule_triggers(
             counts[kind] += 1
 
     for gap in report.order_execution_gaps or ():
-        kind = _classify_block_reason(gap.reason, is_one_word_bar=False)
+        kind = _classify_block_reason(
+            gap.reason,
+            is_one_word_bar=(gap.trade_date, int(gap.instrument_id)) in one_word_bars,
+        )
         if kind != "none":
             counts[kind] += 1
 

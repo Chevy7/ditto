@@ -186,6 +186,7 @@ class BookSignalPlanLegBody(BaseModel):
     tags: list[str] = Field(default_factory=list, max_length=16)
     signal_id: str | None = Field(default=None, min_length=1, max_length=256)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
+    executed_at: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}:\d{2}$")
 
 
 class BookSignalPlanLegResponse(BaseModel):

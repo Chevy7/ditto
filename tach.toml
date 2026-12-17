@@ -693,7 +693,7 @@ depends_on = ["ditto_application", "ditto_application.processes", "ditto_applica
 
 [[modules]]
 path = "ditto_apps.registry.infra.trading_storage"
-depends_on = ["ditto_data.config.data_store", "ditto_execution.di", "ditto_platform"]
+depends_on = ["ditto_data.config.data_store", "ditto_execution.di", "ditto_platform", "ditto_strategy"]
 
 [[modules]]
 path = "ditto_apps.registry.contexts.bundle"

@@ -597,6 +597,7 @@ class ManualAccountCommandHandler:
                     trade_date=manual_inp.trade_date,
                     executed_at=manual_inp.executed_at,
                     now=now,
+                    event_type=manual_inp.event_type,
                 )
             ev = create_account_event(
                 account=account,
@@ -1010,6 +1011,7 @@ class ManualAccountCommandHandler:
                 trade_date=input_.trade_date,
                 executed_at=input_.executed_at,
                 now=now,
+                event_type=replacement_event_type or input_.event_type,
             )
         recorded_at = existing.recorded_at if existing is not None else now
         event_id = (
@@ -1101,8 +1103,9 @@ def _validate_executed_at_clock(
     trade_date: str,
     executed_at: str,
     now: datetime,
+    event_type: AccountEventType | None = None,
 ) -> None:
-    """Reject same-day (or future-day) future execution timestamps in CST."""
+    """Reject out-of-hours trade timestamps and future execution timestamps in CST."""
     cleaned = executed_at.strip()
     try:
         parsed_time = time.fromisoformat(cleaned)
@@ -1117,6 +1120,17 @@ def _validate_executed_at_clock(
     now_cst = now.astimezone(_SHANGHAI_TZ)
     today_cst = now_cst.date()
     normalized_ts = parsed_time.strftime("%H:%M:%S")
+    # Bank-to-securities transfers / dividends can legitimately occur outside exchange
+    # trading hours (e.g. 09:00:00), whereas BUY/SELL fills must lie in 09:15-15:00 CST.
+    is_trade_fill = event_type is None or event_type in {
+        AccountEventType.BUY,
+        AccountEventType.SELL,
+    }
+    if is_trade_fill and (parsed_time < time(9, 15, 0) or parsed_time > time(15, 0, 0)):
+        raise AppCommandError(
+            f"executed_at {normalized_ts} must fall within A-share trading hours "
+            + "09:15:00-15:00:00 CST"
+        )
     if trade_day > today_cst or (
         trade_day == today_cst and normalized_ts > now_cst.strftime("%H:%M:%S")
     ):

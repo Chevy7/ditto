@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from ditto_data.state.control_store import (
     AlertDispatchLogInput,
     AlertPreferenceInput,
+    AlertPreferencesStorePort,
     StateControlStore,
 )
 from ditto_platform.services.notification import (
@@ -326,9 +327,13 @@ class TieredAlertService:
         *,
         control_store: StateControlStore,
         transport: AlertChannelTransport,
+        preferences_store: AlertPreferencesStorePort | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._store = control_store
+        self._preferences: AlertPreferencesStorePort = (
+            preferences_store if preferences_store is not None else control_store
+        )
         self._transport = transport
         self._clock = clock or (lambda: datetime.now(UTC))
         self._inflight_lock = threading.Lock()
@@ -348,7 +353,7 @@ class TieredAlertService:
     def get_preferences(self) -> AlertPreferencesSnapshot:
         """Return all 9 Q11 rule preferences merged with live channel readiness."""
         stored_by_key = {
-            row.rule_key: row for row in self._store.list_alert_preferences()
+            row.rule_key: row for row in self._preferences.list_alert_preferences()
         }
         views: list[AlertPreferenceView] = []
         for spec in ALERT_RULE_SPECS:
@@ -420,11 +425,11 @@ class TieredAlertService:
                     cooldown_minutes=item.cooldown_minutes,
                 )
             )
-        self._store.upsert_alert_preferences(inputs)
+        self._preferences.upsert_alert_preferences(inputs)
         return self.get_preferences()
 
     def _resolve_rule_policy(self, spec: AlertRuleSpec) -> _EffectiveRulePolicy:
-        pref = self._store.get_alert_preference(spec.rule_key)
+        pref = self._preferences.get_alert_preference(spec.rule_key)
         enabled = pref.enabled if pref is not None else spec.default_enabled
         macos_enabled = (
             pref.macos_enabled if pref is not None else spec.default_macos_enabled
@@ -818,20 +823,25 @@ class TieredAlertService:
         if not triggered:
             return None
         day_iso = trade_date.isoformat()
-        op_label = "突破" if candidate.direction == "above" else "回踩触及"
+        is_above = candidate.direction == "above"
+        op_label = "突破" if is_above else "跌破"
+        level_label = "计划入场线" if is_above else "计划止损/下沿位"
+        title_prefix = "Ditto 自选入场提醒" if is_above else "Ditto 自选止损提醒"
+        base_subject = candidate.ts_code.strip().upper()
+        subject_key = base_subject if is_above else f"{base_subject}:below"
         subtitle = (
             f"现价 {candidate.last_price:.2f} {op_label} {candidate.entry_price:.2f}"
         )
         return self.dispatch(
             AlertEvent(
                 rule_key="decision_watchlist_entry_breakout",
-                subject_key=candidate.ts_code.strip().upper(),
+                subject_key=subject_key,
                 trade_date=day_iso,
-                title=f"Ditto 自选入场提醒: {candidate.ts_code} {candidate.name}",
+                title=f"{title_prefix}: {candidate.ts_code} {candidate.name}",
                 subtitle=subtitle,
                 body=(
                     f"自选股 {candidate.ts_code} {candidate.name} 现价 "
-                    f"{candidate.last_price:.2f} 已{op_label}计划入场线 "
+                    f"{candidate.last_price:.2f} 已{op_label}{level_label} "
                     f"{candidate.entry_price:.2f}。"
                 ),
                 now=now,

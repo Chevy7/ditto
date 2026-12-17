@@ -77,7 +77,7 @@ CREATE INDEX IF NOT EXISTS idx_strategy_specs_v3_state
     ON strategy_specs_v3 (state, updated_at DESC);
 """
 
-_SCREENER_V2_SCHEMA = """
+_SCREENER_WATCHED_FILTERS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS screener_watched_filters (
     screener_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -86,7 +86,9 @@ CREATE TABLE IF NOT EXISTS screener_watched_filters (
     updated_at TEXT NOT NULL,
     payload_json TEXT NOT NULL
 );
+"""
 
+_SCREENER_SAVED_RUNS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS screener_saved_runs (
     run_id TEXT PRIMARY KEY,
     screener_id TEXT NOT NULL,
@@ -101,6 +103,8 @@ CREATE TABLE IF NOT EXISTS screener_saved_runs (
 CREATE INDEX IF NOT EXISTS idx_screener_saved_runs_lookup
     ON screener_saved_runs (screener_id, spec_hash, trade_date DESC);
 """
+
+_SCREENER_V2_SCHEMA = _SCREENER_WATCHED_FILTERS_SCHEMA + _SCREENER_SAVED_RUNS_SCHEMA
 
 _EOD_SIGNAL_V3_SCHEMA = """
 CREATE TABLE IF NOT EXISTS eod_signal_packages_v3 (
@@ -927,12 +931,22 @@ class SQLiteStrategySpecV3Store:
 class SQLiteScreenerV2Store:
     """SQLite store for watched Screener v2 definitions and daily post-close runs."""
 
-    def __init__(self, pool: SQLitePool) -> None:
+    def __init__(
+        self,
+        pool: SQLitePool,
+        *,
+        filters_pool: SQLitePool | None = None,
+    ) -> None:
         self._client = SQLiteClient(pool)
+        self._filters_client = (
+            SQLiteClient(filters_pool) if filters_pool is not None else self._client
+        )
 
     def init_schema(self) -> None:
         """Create screener_watched_filters and screener_saved_runs tables."""
-        self._client.executescript(_SCREENER_V2_SCHEMA)
+        self._filters_client.executescript(_SCREENER_WATCHED_FILTERS_SCHEMA)
+        self._filters_client.commit()
+        self._client.executescript(_SCREENER_SAVED_RUNS_SCHEMA)
         self._client.commit()
 
     def upsert_watched_filter(
@@ -951,7 +965,7 @@ class SQLiteScreenerV2Store:
             "alpha": spec.alpha.to_canonical_dict(),
             "filter_rules": [r.to_canonical_dict() for r in spec.filter_rules],
         }
-        self._client.execute(
+        self._filters_client.execute(
             """
             INSERT INTO screener_watched_filters (
                 screener_id, name, spec_hash, enabled, updated_at, payload_json
@@ -972,12 +986,12 @@ class SQLiteScreenerV2Store:
                 orjson.dumps(payload, option=orjson.OPT_SORT_KEYS).decode(),
             ),
         )
-        self._client.commit()
+        self._filters_client.commit()
         return spec
 
     def get_watched_filter(self, screener_id: str) -> ScreenerSpec | None:
         """Read one watched screener definition."""
-        row = self._client.fetchone(
+        row = self._filters_client.fetchone(
             "SELECT payload_json FROM screener_watched_filters WHERE screener_id = ?",
             (screener_id,),
         )
@@ -990,7 +1004,7 @@ class SQLiteScreenerV2Store:
     ) -> tuple[ScreenerSpec, ...]:
         """List watched screeners in deterministic id order."""
         if enabled_only:
-            rows = self._client.fetchall(
+            rows = self._filters_client.fetchall(
                 """
                 SELECT payload_json FROM screener_watched_filters
                 WHERE enabled = 1
@@ -998,7 +1012,7 @@ class SQLiteScreenerV2Store:
                 """
             )
         else:
-            rows = self._client.fetchall(
+            rows = self._filters_client.fetchall(
                 """
                 SELECT payload_json FROM screener_watched_filters
                 ORDER BY screener_id ASC

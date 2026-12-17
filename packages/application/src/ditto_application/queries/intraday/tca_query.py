@@ -74,6 +74,95 @@ def _compute_bar_typical_vwap(bars: tuple[IntradayBar, ...]) -> float | None:
     return (cum_pv / cum_v) if cum_v > 0.0 else None
 
 
+_QTY_EPS = 1e-9
+
+
+def _resolve_event_risk_1r(
+    ev: AccountEvent,
+    *,
+    eff_type: AccountEventType,
+    px: float,
+    qty: float,
+) -> float | None:
+    if ev.risk_1r is not None and float(ev.risk_1r) > 0.0:
+        return float(ev.risk_1r)
+    if (
+        eff_type is AccountEventType.BUY
+        and ev.planned_stop is not None
+        and float(ev.planned_stop) > 0.0
+        and px > float(ev.planned_stop)
+    ):
+        return (px - float(ev.planned_stop)) * qty
+    return None
+
+
+def _match_fifo_sell_lots(
+    *,
+    lots: list[dict[str, float | str | None]],
+    qty: float,
+    price: float,
+    costs: float,
+    buy_pnl_accum: dict[str, float],
+    buy_matched_qty: dict[str, float],
+) -> tuple[bool, float, float]:
+    rem_sell = qty
+    sell_realized_pnl = 0.0
+    sell_risk_1r_accum = 0.0
+    matched_any = False
+    while rem_sell > _QTY_EPS and lots:
+        lot = lots[0]
+        lot_rem = float(lot["remaining"] or 0.0)
+        take = min(rem_sell, lot_rem)
+        if take <= _QTY_EPS:
+            lots.pop(0)
+            continue
+        matched_any = True
+        lot_orig = float(lot["orig_qty"] or take)
+        buy_px = float(lot["price"] or 0.0)
+        buy_cost_share = float(lot["costs"] or 0.0) * (take / lot_orig)
+        sell_cost_share = costs * (take / qty)
+        leg_pnl = (price - buy_px) * take - buy_cost_share - sell_cost_share
+        sell_realized_pnl += leg_pnl
+
+        lot_eid = str(lot["event_id"])
+        buy_pnl_accum[lot_eid] = buy_pnl_accum.get(lot_eid, 0.0) + leg_pnl
+        buy_matched_qty[lot_eid] = buy_matched_qty.get(lot_eid, 0.0) + take
+        lot_r = lot["risk_1r"]
+        if isinstance(lot_r, float) and lot_r > 0.0:
+            sell_risk_1r_accum += lot_r * (take / lot_orig)
+
+        rem_sell -= take
+        lot["remaining"] = lot_rem - take
+        if float(lot["remaining"] or 0.0) <= _QTY_EPS:
+            lots.pop(0)
+    return matched_any, sell_realized_pnl, sell_risk_1r_accum
+
+
+def _finalize_buy_outcomes(
+    *,
+    buy_matched_qty: dict[str, float],
+    buy_pnl_accum: dict[str, float],
+    buy_orig_qty: dict[str, float],
+    buy_risk_1r: dict[str, float | None],
+    outcomes: dict[str, tuple[float | None, bool | None]],
+) -> None:
+    for eid, matched_q in buy_matched_qty.items():
+        if matched_q <= _QTY_EPS:
+            continue
+        pnl = buy_pnl_accum.get(eid, 0.0)
+        orig_q = buy_orig_qty.get(eid, matched_q)
+        r1 = buy_risk_1r.get(eid)
+        scaled_r1 = (
+            r1 * (matched_q / orig_q)
+            if r1 is not None and r1 > 0.0 and orig_q > 0.0
+            else None
+        )
+        outcomes[eid] = (
+            pnl / scaled_r1 if scaled_r1 is not None and scaled_r1 > 0.0 else None,
+            pnl > 0.0,
+        )
+
+
 class IntradayTcaQueryService:
     """Link Manual ledger fills with Tier-2.5 ticks/5m bars and Tier-1 pre_close."""
 
@@ -94,15 +183,26 @@ class IntradayTcaQueryService:
         self._lake = lake_query
         self._cst_clock = cst_clock
 
-    def _collect_effective_trades(
+    def _collect_effective_trades_and_outcomes(
         self,
         *,
         account_id: str,
         start_date: date,
         effective_end: date,
-    ) -> list[tuple[AccountEvent, int, Literal["buy", "sell"], date]]:
+    ) -> tuple[
+        list[tuple[AccountEvent, int, Literal["buy", "sell"], date]],
+        dict[str, tuple[float | None, bool | None]],
+    ]:
+        """Collect period fills and FIFO closed (realized_r, is_winner) outcomes."""
         raw_events = self._journal.list_events(account_id)
         collected: list[tuple[AccountEvent, int, Literal["buy", "sell"], date]] = []
+        open_lots: dict[int, list[dict[str, float | str | None]]] = {}
+        buy_pnl_accum: dict[str, float] = {}
+        buy_matched_qty: dict[str, float] = {}
+        buy_orig_qty: dict[str, float] = {}
+        buy_risk_1r: dict[str, float | None] = {}
+        outcomes: dict[str, tuple[float | None, bool | None]] = {}
+
         for ev in resolve_effective_events(raw_events):
             eff_type = _effective_business_type(ev)
             if eff_type not in (AccountEventType.BUY, AccountEventType.SELL):
@@ -110,13 +210,58 @@ class IntradayTcaQueryService:
             if ev.instrument_id is None or ev.quantity <= 0 or ev.price <= 0:
                 continue
             td = date.fromisoformat(ev.trade_date)
-            if td < start_date or td > effective_end:
+            if td > effective_end:
                 continue
-            side: Literal["buy", "sell"] = (
-                "buy" if eff_type is AccountEventType.BUY else "sell"
-            )
-            collected.append((ev, int(ev.instrument_id), side, td))
-        return collected
+            iid = int(ev.instrument_id)
+            qty = float(ev.quantity)
+            px = float(ev.price)
+            costs = max(0.0, float(ev.fees)) + max(0.0, float(ev.tax))
+            ev_risk_1r = _resolve_event_risk_1r(ev, eff_type=eff_type, px=px, qty=qty)
+            if eff_type is AccountEventType.BUY:
+                open_lots.setdefault(iid, []).append(
+                    {
+                        "event_id": ev.event_id,
+                        "remaining": qty,
+                        "orig_qty": qty,
+                        "price": px,
+                        "costs": costs,
+                        "risk_1r": ev_risk_1r,
+                    }
+                )
+                buy_orig_qty[ev.event_id] = qty
+                buy_risk_1r[ev.event_id] = ev_risk_1r
+                if td >= start_date:
+                    collected.append((ev, iid, "buy", td))
+            else:
+                matched_any, sell_pnl, sell_r = _match_fifo_sell_lots(
+                    lots=open_lots.get(iid, []),
+                    qty=qty,
+                    price=px,
+                    costs=costs,
+                    buy_pnl_accum=buy_pnl_accum,
+                    buy_matched_qty=buy_matched_qty,
+                )
+                if matched_any:
+                    denom_r = (
+                        ev_risk_1r
+                        if ev_risk_1r is not None
+                        else (sell_r if sell_r > 0.0 else None)
+                    )
+                    outcomes[ev.event_id] = (
+                        sell_pnl / denom_r if denom_r is not None else None,
+                        sell_pnl > 0.0,
+                    )
+                if td >= start_date:
+                    collected.append((ev, iid, "sell", td))
+
+        _finalize_buy_outcomes(
+            buy_matched_qty=buy_matched_qty,
+            buy_pnl_accum=buy_pnl_accum,
+            buy_orig_qty=buy_orig_qty,
+            buy_risk_1r=buy_risk_1r,
+            outcomes=outcomes,
+        )
+        return collected, outcomes
 
     def get_period_tca(
         self,
@@ -145,7 +290,7 @@ class IntradayTcaQueryService:
             min(end_date, as_of_date) if as_of_date is not None else end_date
         )
         now_cst = to_cst(self._cst_clock())
-        trade_events = self._collect_effective_trades(
+        trade_events, trade_outcomes = self._collect_effective_trades_and_outcomes(
             account_id=account_id,
             start_date=start_date,
             effective_end=effective_end,
@@ -178,6 +323,7 @@ class IntradayTcaQueryService:
                 degraded_count += 1
 
             # CRITICAL: pass ev.executed_at verbatim; NEVER impute from recorded_at!
+            realized_r, is_winner = trade_outcomes.get(ev.event_id, (None, None))
             trade_input = IntradayTcaTradeInput(
                 trade_id=ev.event_id,
                 instrument_id=iid,
@@ -191,6 +337,8 @@ class IntradayTcaQueryService:
                 tax=float(ev.tax),
                 executed_at=ev.executed_at,
                 risk_1r=float(ev.risk_1r) if ev.risk_1r is not None else None,
+                realized_r=realized_r,
+                is_winner=is_winner,
             )
             tca_results.append(compute_trade_intraday_tca(trade_input, market_data))
 

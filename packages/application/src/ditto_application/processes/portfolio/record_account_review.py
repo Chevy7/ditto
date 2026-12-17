@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
+from ditto_portfolio.account_projection import is_consolidated_manual_account_id
+
 from ditto_application.account_review_contracts import (
     AccountPeriodReviewFactory,
     AccountPeriodReviewMaterial,
@@ -60,6 +62,15 @@ class RecordAccountPeriodReview:
         """Persist one immutable review and return its exact view."""
         account_kind = _account_kind(request.account_kind)
         account_id = _text(request.account_id, field_name="account_id")
+        if is_consolidated_manual_account_id(account_id):
+            raise AppCommandError(
+                "ALL_MANUAL is a virtual consolidated read-only view "
+                "and cannot be mutated",
+                details={
+                    "code": "CONSOLIDATED_ACCOUNT_READ_ONLY",
+                    "account_id": account_id,
+                },
+            )
         start_date = _iso_date(request.start_date, field_name="start_date")
         end_date = _iso_date(request.end_date, field_name="end_date")
         if start_date > end_date:

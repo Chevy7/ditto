@@ -368,23 +368,11 @@ class LiveBacktestDriftQueryService:
             inst_meta=inst_meta,
         )
 
-        # Query upstream historical_drift_log overlapping window
-        raw_drifts = self._control_store.list_drift_logs(limit=200)
-        revision_events = tuple(
-            AppDataRevisionLogInput(
-                drift_id=row.drift_id,
-                dataset_key=row.dataset_key,
-                partition_key=row.partition_key,
-                business_date_min=row.business_date_min,
-                business_date_max=row.business_date_max,
-                rows_added=row.rows_added,
-                rows_removed=row.rows_removed,
-                rows_modified=row.rows_modified,
-                sample_keys=row.sample_keys,
-                recorded_at=row.recorded_at,
-            )
-            for row in raw_drifts
-            if _overlaps_window(row, win_start, win_end)
+        revision_events = self._load_relevant_revision_events(
+            touched_iids=touched_iids,
+            inst_meta=inst_meta,
+            win_start=win_start,
+            win_end=win_end,
         )
 
         report = self._drift_math.compute_live_backtest_drift(
@@ -411,6 +399,61 @@ class LiveBacktestDriftQueryService:
             backtest_run_id=bt_run_id,
             initial_nav=round(paper_initial_nav, 2),
             report=report,
+        )
+
+    def _load_relevant_revision_events(
+        self,
+        *,
+        touched_iids: list[int],
+        inst_meta: Mapping[int, InstrumentMasterRow],
+        win_start: date,
+        win_end: date,
+    ) -> tuple[AppDataRevisionLogInput, ...]:
+        relevant_datasets = frozenset(
+            {
+                "equity_daily",
+                "equity_adj_factor",
+                "equity_daily_basic",
+                "equity_financial_raw",
+                "equity_financial_ttm",
+                "etf_daily",
+                "etf_adj_factor",
+                "etf_dividend",
+                "index_daily",
+            }
+        )
+        touched_tokens: set[str] = set()
+        for iid in touched_iids:
+            touched_tokens.add(str(iid))
+            meta = inst_meta.get(iid)
+            if meta is not None and meta.ts_code:
+                touched_tokens.add(meta.ts_code.upper())
+        raw_drifts = self._control_store.list_drift_logs(limit=5000)
+
+        def _matches_touched(sample_keys: tuple[str, ...]) -> bool:
+            if not sample_keys or not touched_tokens:
+                return True
+            return any(
+                tok in sk.upper() for sk in sample_keys for tok in touched_tokens
+            )
+
+        return tuple(
+            AppDataRevisionLogInput(
+                drift_id=row.drift_id,
+                dataset_key=row.dataset_key,
+                partition_key=row.partition_key,
+                business_date_min=row.business_date_min,
+                business_date_max=row.business_date_max,
+                rows_added=row.rows_added,
+                rows_removed=row.rows_removed,
+                rows_modified=row.rows_modified,
+                sample_keys=row.sample_keys,
+                recorded_at=row.recorded_at,
+            )
+            for row in raw_drifts
+            if row.dataset_key in relevant_datasets
+            and _overlaps_window(row, win_start, win_end)
+            and _matches_touched(row.sample_keys)
         )
 
     def _require_paper_account(self, paper_account_id: str) -> AccountDefinition:

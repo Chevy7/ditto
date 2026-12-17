@@ -12848,6 +12848,18 @@
             "title": "Actor",
             "type": "string"
           },
+          "executed_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{2}:\\d{2}:\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executed At"
+          },
           "fees": {
             "anyOf": [
               {
@@ -37799,6 +37811,17 @@
             "title": "Instrument Id",
             "type": "integer"
           },
+          "instrument_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Name"
+          },
           "matched_event_ids": {
             "items": {
               "type": "string"
@@ -37831,6 +37854,17 @@
           "status_note": {
             "title": "Status Note",
             "type": "string"
+          },
+          "ts_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts Code"
           }
         },
         "required": [
@@ -45800,6 +45834,18 @@
             ],
             "title": "Draft Note"
           },
+          "draft_step_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Step Index"
+          },
           "requested_step": {
             "minimum": 0.0,
             "title": "Requested Step",
@@ -46158,6 +46204,11 @@
           },
           "netting_saved_cny": {
             "title": "Netting Saved Cny",
+            "type": "number"
+          },
+          "netting_saved_cost_cny": {
+            "default": 0.0,
+            "title": "Netting Saved Cost Cny",
             "type": "number"
           },
           "package_id": {

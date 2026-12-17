@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
 
 from dishka import Provider, Scope, provide
 from ditto_data.config import DataSourceSettings, DataStoreSettings
@@ -17,7 +17,10 @@ from ditto_data.services.lake_v2_runtime import (
     build_lake_v2_wave_handlers,
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.state.control_store import (
+    AlertPreferencesStorePort,
+    StateControlStore,
+)
 from ditto_execution.contracts import (
     MarketWorkspaceStorePort,
     ResearchWorkspaceStorePort,
@@ -112,6 +115,9 @@ from ditto_application.processes.strategy_v3.track2_runner import (
     run_strategy_v3_track2_isolated_snapshot,
 )
 from ditto_application.queries.backtest import BacktestQueryFacade
+from ditto_application.queries.backtest_divergence import (
+    BacktestDivergenceQueryService,
+)
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
@@ -195,14 +201,24 @@ class AppLakeV2Provider(Provider):
         return LakeMarketReader(lake_query=lake_query, control_store=store)
 
     @provide
+    def alert_preferences_store(
+        self,
+        store: StateControlStore,
+    ) -> AlertPreferencesStorePort:
+        """Default alert preferences binding (bound to trading.sqlite in app root)."""
+        return store
+
+    @provide
     def tiered_alert_service(
         self,
         store: StateControlStore,
+        alert_preferences_store: AlertPreferencesStorePort,
         alert_transport: AlertChannelTransport,
     ) -> TieredAlertService:
         """Provide the Q11 macOS + email dual-channel tiered alert engine."""
         return TieredAlertService(
             control_store=store,
+            preferences_store=alert_preferences_store,
             transport=alert_transport,
         )
 
@@ -503,10 +519,51 @@ class AppLakeV2Provider(Provider):
         panel_builder: FactorPanelBuilder,
         lake_query: LakeQueryService,
         operate_paper: OperatePaperSession,
+        strategy_v3_service: StrategyV3Service,
     ) -> Wave2EodSignalAutomation:
         """Provide Wave 2 EOD signal generation and mechanical Paper auto-follow."""
+
+        def _load_track1_member_returns(
+            strategy_ids: tuple[str, ...],
+            as_of_date: date,
+            lookback_days: int,
+        ) -> dict[str, list[float]]:
+            start_d = as_of_date - timedelta(
+                days=max(30, int(lookback_days * 1.8) + 20)
+            )
+            per_strat: dict[str, dict[str, float]] = {}
+            for sid in strategy_ids:
+                try:
+                    active_spec = stores.strategy_store.get_active(sid)
+                    out = strategy_v3_service.run_fast_screen(
+                        sid,
+                        start_date=start_d,
+                        end_date=as_of_date,
+                        as_of_date=as_of_date,
+                        record_trial=False,
+                        version=active_spec.version
+                        if active_spec is not None
+                        else None,
+                    )
+                    per_strat[sid] = {
+                        d: float(r)
+                        for d, r in zip(
+                            out.result.dates, out.result.daily_returns, strict=True
+                        )
+                    }
+                except Exception:
+                    return {}
+            if not per_strat or not all(per_strat.values()):
+                return {}
+            common = sorted(
+                set.intersection(*(set(m.keys()) for m in per_strat.values()))
+            )[-lookback_days:]
+            if not common:
+                return {}
+            return {sid: [per_strat[sid][d] for d in common] for sid in strategy_ids}
+
         return Wave2EodSignalAutomation(
-            stores=stores,
+            stores=replace(stores, member_returns_loader=_load_track1_member_returns),
             panel_builder=panel_builder,
             lake_query=lake_query,
             operate_paper=operate_paper,
@@ -680,12 +737,30 @@ class AppLakeV2Provider(Provider):
         self,
         store: SignalExecutionPlanStorePort,
         manual_ledger: ManualLedgerMutationPort,
+        control_store: StateControlStore,
     ) -> SignalExecutionPlanService:
         """Provide multi-fill signal execution plan orchestrator."""
         return SignalExecutionPlanService(
             store=store,
             manual_ledger=manual_ledger,
             clock=lambda: datetime.now(UTC),
+            control_store=control_store,
+        )
+
+    @provide
+    def backtest_divergence_query_service(
+        self,
+        backtest_query: BacktestQueryFacade,
+        math_port: ResearchMathPort,
+        lake_query: LakeQueryService,
+        control_store: StateControlStore,
+    ) -> BacktestDivergenceQueryService:
+        """Provide two-run backtest first-divergence-day comparison query service."""
+        return BacktestDivergenceQueryService(
+            backtest_query=backtest_query,
+            math_port=math_port,
+            lake_query=lake_query,
+            control_store=control_store,
         )
 
     @provide

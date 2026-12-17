@@ -7,7 +7,9 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
+from types import MappingProxyType
 from typing import Final, Literal, cast
 from zoneinfo import ZoneInfo
 
@@ -30,12 +32,21 @@ from ditto_features.derived_types import (
     MaterializationProfile,
 )
 from ditto_features.expression.compiler import ExpressionCompiler
+from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
-from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
+from ditto_portfolio.account_ledger import (
+    AccountEvent,
+    AccountEventJournalPort,
+    AccountEventType,
+    AccountKind,
+)
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     PortfolioSnapshot,
+    resolve_effective_events,
 )
+from ditto_portfolio.accounting.account import AccountView
+from ditto_portfolio.accounting.cash import CashBook
 from ditto_portfolio.position_sizing import board_lot_step
 from ditto_portfolio.rebalancing.allocation import (
     InverseVolAllocator,
@@ -51,6 +62,12 @@ from ditto_portfolio.strategy_portfolio_netting import (
     compute_strategy_member_weights,
     net_strategy_targets,
 )
+from ditto_risk.continuous_gate import (
+    ContinuousRiskGate,
+    DailyRiskInput,
+    RiskGateContext,
+)
+from ditto_risk.exposure.checks import IndustryConcentrationPreCheck
 from ditto_risk.kill_switch import (
     KillSwitchDecision,
     KillSwitchLevel,
@@ -109,7 +126,9 @@ __all__ = [
     "Wave2EodSignalAutomation",
     "Wave2SignalRunReceipt",
     "build_netted_portfolio_package",
+    "carry_forward_signal_package",
     "default_wave2_kill_switch_policy",
+    "is_strategy_rebalance_due",
     "spec_v3_to_mask_config",
     "spec_v3_to_preprocess_config",
 ]
@@ -124,6 +143,8 @@ _STOCK_MIN_COMMISSION: Final[float] = 5.0
 _STOCK_STAMP_DUTY: Final[float] = 0.0005
 _STOCK_TRANSFER_FEE: Final[float] = 0.00001
 _MIN_COV_OBSERVATIONS: Final[int] = 5
+_RISK_ON_MIN_SAMPLES: Final[int] = 5
+_BIWEEKLY_DAYS: Final[int] = 10
 _EPS: Final[float] = 1e-12
 _WEIGHT_DELTA_TOL: Final[float] = 1e-6
 
@@ -154,6 +175,9 @@ class Wave2AutomationStores:
     paper_store: PaperSessionStorePort
     account_journal: AccountEventJournalPort
     portfolio_store: StrategyPortfolioStorePort | None = None
+    member_returns_loader: (
+        Callable[[tuple[str, ...], date, int], dict[str, list[float]]] | None
+    ) = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,6 +312,7 @@ class Wave2EodSignalAutomation:
         self._paper_store = stores.paper_store
         self._account_journal = stores.account_journal
         self._portfolio_store = stores.portfolio_store
+        self._member_returns_loader = stores.member_returns_loader
         self._panel_builder = panel_builder
         self._lake_query = lake_query
         self._operate_paper = operate_paper
@@ -303,30 +328,16 @@ class Wave2EodSignalAutomation:
         current_drawdown: float = 0.0,
         signal_date: date | None = None,
         policy: KillSwitchPolicy | None = None,
+        max_industry_weight: float | None = None,
     ) -> SignalPrecheckResult:
-        """Evaluate KillSwitchPolicy & SW L1 concentration on a signal package."""
-        ind_weights: dict[str, float] = {}
-        max_single = 0.0
-        buy_ids: list[str] = []
-        for item in pkg.items:
-            if item.direction == "buy":
-                buy_ids.append(item.signal_id)
-            if item.target_weight > 0.0:
-                max_single = max(max_single, item.target_weight)
-                ind_label = item.industry.strip()
-                if ind_label and ind_label != "Unclassified":
-                    ind_weights[ind_label] = (
-                        ind_weights.get(ind_label, 0.0) + item.target_weight
-                    )
-
-        max_ind_name: str | None = None
-        max_ind_weight = 0.0
-        for name, total_w in ind_weights.items():
-            if total_w > max_ind_weight:
-                max_ind_weight = total_w
-                max_ind_name = name
-
-        active_policy = policy if policy is not None else self._kill_switch_policy
+        """Evaluate ContinuousRiskGate, IndustryConcentration & KillSwitchPolicy."""
+        buy_ids, max_single, max_ind_name, max_ind_weight = _summarize_package_weights(
+            pkg
+        )
+        active_policy, eff_ind_cap = _resolve_precheck_policy(
+            base_policy=policy if policy is not None else self._kill_switch_policy,
+            max_industry_weight=max_industry_weight,
+        )
         if active_policy is None:
             return SignalPrecheckResult(
                 passed=True,
@@ -341,6 +352,36 @@ class Wave2EodSignalAutomation:
             if signal_date is not None
             else pkg.signal_date.isoformat()
         )
+        pre_checks = (
+            (IndustryConcentrationPreCheck(eff_ind_cap),)
+            if eff_ind_cap is not None
+            else ()
+        )
+        gate = ContinuousRiskGate(
+            account_id=f"wave2:{pkg.strategy_id}",
+            sleeve_id=pkg.strategy_id,
+            pre_trade_checks=pre_checks,
+            kill_switch=active_policy,
+        )
+        gate_nav = max(1e-6, 1.0 - max(0.0, min(0.999999, current_drawdown)))
+        gate.daily_scan(
+            DailyRiskInput(
+                context=RiskGateContext(
+                    account_id=f"wave2:{pkg.strategy_id}",
+                    sleeve_id=pkg.strategy_id,
+                    trade_date=triggered_at,
+                    account_view=AccountView(
+                        positions=MappingProxyType({}),
+                        cash=CashBook(available=gate_nav, settled=gate_nav, frozen=0.0),
+                        total_value=gate_nav,
+                        nav=gate_nav,
+                        exposure=0.0,
+                    ),
+                    position_fingerprint=pkg.package_id,
+                ),
+                nav=gate_nav,
+            )
+        )
         decision = active_policy.evaluate(
             drawdown=current_drawdown,
             triggered_at=triggered_at,
@@ -349,21 +390,16 @@ class Wave2EodSignalAutomation:
             max_industry_name=max_ind_name,
             order_ids=tuple(buy_ids),
         )
-        if decision is not None and decision.level in {
+        if decision is not None:
+            gate.trigger_kill_switch(decision)
+        blocked = decision is not None and decision.level in {
             KillSwitchLevel.HALT_NEW_ORDERS,
             KillSwitchLevel.LIQUIDATE_ALL,
-        }:
-            return SignalPrecheckResult(
-                passed=False,
-                kill_switch_decision=decision,
-                blocked_buy_count=len(buy_ids),
-                max_industry_weight=max_ind_weight,
-                max_industry_name=max_ind_name,
-            )
+        }
         return SignalPrecheckResult(
-            passed=True,
+            passed=not blocked,
             kill_switch_decision=decision,
-            blocked_buy_count=0,
+            blocked_buy_count=len(buy_ids) if blocked else 0,
             max_industry_weight=max_ind_weight,
             max_industry_name=max_ind_name,
         )
@@ -374,7 +410,7 @@ class Wave2EodSignalAutomation:
         *,
         as_of_date: date,
     ) -> float:
-        """Compute current realized drawdown ratio in [0, 1] for bound Paper account."""
+        """Compute flow-adjusted mark-to-market drawdown ratio for bound Paper."""
         bindings = self._paper_store.list_auto_follow_bindings(
             enabled_only=True,
             strategy_id=strategy_id,
@@ -385,32 +421,69 @@ class Wave2EodSignalAutomation:
         acct = self._account_journal.get_account(acct_id)
         if acct is None:
             return 0.0
-        events = tuple(
+        raw_events = tuple(
             ev
             for ev in self._account_journal.list_events(acct_id)
             if ev.trade_date <= as_of_date.isoformat()
         )
-        if not events:
+        effective_events = resolve_effective_events(raw_events) if raw_events else ()
+        if not effective_events:
             return 0.0
-        # Build lightweight mark-to-market equity curve over event dates + as_of_date.
-        dates = sorted({ev.trade_date for ev in events} | {as_of_date.isoformat()})
-        close_prices = load_close_prices_on(self._lake_query, as_of_date)
-        peak_eq = 0.0
-        last_eq = 0.0
-        as_of_iso = as_of_date.isoformat()
-        for d_iso in dates:
+
+        min_date = date.fromisoformat(min(ev.trade_date for ev in effective_events))
+        held_iids = sorted(
+            {
+                int(ev.instrument_id)
+                for ev in effective_events
+                if ev.instrument_id is not None
+            }
+        )
+        prices_by_date = _load_daily_closes_by_date(
+            self._lake_query,
+            instrument_ids=held_iids,
+            start_date=min_date,
+            end_date=as_of_date,
+        )
+        all_dates = sorted(
+            {ev.trade_date for ev in effective_events}
+            | set(prices_by_date)
+            | {as_of_date.isoformat()}
+        )
+        external_flows = _accumulate_external_flows(effective_events)
+
+        last_known_prices: dict[InstrumentId, Decimal] = {}
+        unit_nav = 1.0
+        peak_nav = 1.0
+        prev_eq: float | None = None
+        for d_iso in all_dates:
+            day_prices = prices_by_date.get(d_iso)
+            if day_prices:
+                last_known_prices.update(
+                    {
+                        InstrumentId(iid): Decimal(f"{px_val:.4f}")
+                        for iid, px_val in day_prices.items()
+                    }
+                )
             snap = self._rebuilder.rebuild(
                 account=acct,
-                events=events,
+                events=raw_events,
                 as_of=d_iso,
-                valuation_prices=close_prices if d_iso == as_of_iso else None,
+                valuation_prices=last_known_prices if last_known_prices else None,
             )
             eq = float(snap.total_value)
-            peak_eq = max(peak_eq, eq)
-            last_eq = eq
-        if peak_eq <= 0.0 or last_eq >= peak_eq:
+            ext_flow = external_flows.get(d_iso, 0.0)
+            if prev_eq is not None and prev_eq > _EPS:
+                denom = prev_eq + max(0.0, ext_flow)
+                if denom > _EPS:
+                    daily_ret = (eq - prev_eq - ext_flow) / denom
+                    unit_nav = max(_EPS, unit_nav * (1.0 + daily_ret))
+            peak_nav = max(peak_nav, unit_nav)
+            if eq > _EPS:
+                prev_eq = eq
+
+        if peak_nav <= _EPS or unit_nav >= peak_nav:
             return 0.0
-        return min(1.0, max(0.0, (peak_eq - last_eq) / peak_eq))
+        return min(1.0, max(0.0, (peak_nav - unit_nav) / peak_nav))
 
     @staticmethod
     def _apply_kill_switch_to_package(
@@ -461,6 +534,7 @@ class Wave2EodSignalAutomation:
                 pkg,
                 current_drawdown=current_dd,
                 signal_date=target_date,
+                max_industry_weight=spec.allocation.max_industry_weight,
             )
             precheck_results.append(precheck)
             if not precheck.passed and precheck.kill_switch_decision is not None:
@@ -508,8 +582,11 @@ class Wave2EodSignalAutomation:
         for portfolio in self._portfolio_store.list_all(status="active"):
             enabled_sids = tuple(m.strategy_id for m in portfolio.enabled_members)
             member_pkgs, prior_pkgs = self._collect_portfolio_member_packages(
+                portfolio=portfolio,
                 enabled_sids=enabled_sids,
                 target_date=target_date,
+                intended_date=intended_date,
+                now=now,
                 pkg_by_strategy=pkg_by_strategy,
             )
             if not member_pkgs:
@@ -532,6 +609,9 @@ class Wave2EodSignalAutomation:
                 fixed_weights=fixed_map if fixed_map else None,
                 return_series=return_series,
             )
+            total_capital_cny = self._resolve_portfolio_capital_cny(
+                enabled_sids, as_of_date=target_date
+            )
             netted_pkg, _ = build_netted_portfolio_package(
                 NettedPortfolioPackageRequest(
                     portfolio=portfolio,
@@ -543,30 +623,86 @@ class Wave2EodSignalAutomation:
                     now=now,
                     inst_meta=inst_meta,
                     industry_map=ind_map,
+                    total_capital_cny=total_capital_cny,
                 )
             )
             netted_packages.append(self._signal_store.save_package(netted_pkg))
         return tuple(netted_packages)
 
+    def _resolve_portfolio_capital_cny(
+        self,
+        enabled_sids: tuple[str, ...],
+        *,
+        as_of_date: date,
+    ) -> float:
+        """Resolve real combined capital from bound Paper accounts (fallback 1M CNY)."""
+        total_eq = 0.0
+        for sid in enabled_sids:
+            bindings = self._paper_store.list_auto_follow_bindings(
+                enabled_only=True, strategy_id=sid
+            )
+            if not bindings:
+                continue
+            acct = self._account_journal.get_account(bindings[0].account_id)
+            if acct is None:
+                continue
+            events = tuple(
+                ev
+                for ev in self._account_journal.list_events(acct.account_id)
+                if ev.trade_date <= as_of_date.isoformat()
+            )
+            if not events:
+                continue
+            close_prices = load_close_prices_on(self._lake_query, as_of_date)
+            snap = self._rebuilder.rebuild(
+                account=acct,
+                events=events,
+                as_of=as_of_date.isoformat(),
+                valuation_prices=close_prices if close_prices else None,
+            )
+            if float(snap.total_value) > _EPS:
+                total_eq += float(snap.total_value)
+        return total_eq if total_eq > _EPS else 1_000_000.0
+
     def _collect_portfolio_member_packages(
         self,
         *,
+        portfolio: StrategyPortfolio,
         enabled_sids: tuple[str, ...],
         target_date: date,
+        intended_date: date,
+        now: datetime,
         pkg_by_strategy: dict[str, EodSignalPackageV3],
     ) -> tuple[dict[str, EodSignalPackageV3], dict[str, EodSignalPackageV3 | None]]:
         member_pkgs: dict[str, EodSignalPackageV3] = {}
         prior_pkgs: dict[str, EodSignalPackageV3 | None] = {}
         for sid in enabled_sids:
+            prior_p = self._signal_store.latest_for_strategy(
+                sid, on_or_before=target_date - timedelta(days=1)
+            )
+            prior_pkgs[sid] = prior_p
+            if portfolio.rebalance_sync_mode == "independent" and prior_p is not None:
+                spec = self._strategy_store.get_active(sid) or self._strategy_store.get(
+                    sid
+                )
+                if spec is not None and not is_strategy_rebalance_due(
+                    spec.allocation.rebalance_freq,
+                    signal_date=target_date,
+                    prior_signal_date=prior_p.signal_date,
+                ):
+                    member_pkgs[sid] = carry_forward_signal_package(
+                        prior_p,
+                        signal_date=target_date,
+                        intended_trade_date=intended_date,
+                        now=now,
+                    )
+                    continue
             cur_p = pkg_by_strategy.get(sid)
             if cur_p is None:
                 existing = self._signal_store.list_by_date(target_date, strategy_id=sid)
                 cur_p = existing[0] if existing else None
             if cur_p is not None:
                 member_pkgs[sid] = cur_p
-            prior_pkgs[sid] = self._signal_store.latest_for_strategy(
-                sid, on_or_before=target_date - timedelta(days=1)
-            )
         return member_pkgs, prior_pkgs
 
     def generate_signal_package(
@@ -697,6 +833,11 @@ class Wave2EodSignalAutomation:
             )
             return self._signal_store.save_package(pkg)
 
+        stopped_ids = self._evaluate_bound_paper_trailing_stops(
+            spec=spec,
+            signal_date=signal_date,
+            masked_panel=masked,
+        )
         items = self._build_signal_items(
             spec=spec,
             signal_date=signal_date,
@@ -704,6 +845,7 @@ class Wave2EodSignalAutomation:
             day_df=day_df,
             prior_holdings=prior_holdings,
             prior_weights=prior_weights,
+            stopped_ids=stopped_ids,
         )
         pkg = EodSignalPackageV3(
             package_id=_package_id(spec.strategy_id, spec.version, signal_date),
@@ -716,8 +858,88 @@ class Wave2EodSignalAutomation:
             created_at=now,
             items=items,
             regime_active=True,
+            regime_note=(
+                f"trailing_stop_exits:{len(stopped_ids)}" if stopped_ids else ""
+            ),
         )
         return self._signal_store.save_package(pkg)
+
+    def _evaluate_bound_paper_trailing_stops(
+        self,
+        *,
+        spec: StrategySpecV3,
+        signal_date: date,
+        masked_panel: pl.DataFrame,
+    ) -> set[int]:
+        """Evaluate Block 3 HWM / ATR trailing stops against bound Paper holdings."""
+        mode = spec.regime.trailing_stop_mode
+        if mode == "none" and spec.regime.trailing_stop_pct is None:
+            return set()
+        entry_date_by_iid = self._resolve_bound_paper_open_entries(
+            spec=spec,
+            signal_date=signal_date,
+        )
+        if not entry_date_by_iid:
+            return set()
+        peak_close_by_iid, latest_close_by_iid = _load_peak_and_latest_closes(
+            self._lake_query,
+            entry_date_by_iid=entry_date_by_iid,
+            signal_date=signal_date,
+        )
+        atr_by_iid = (
+            _compute_atr20_by_iid(
+                masked_panel,
+                instrument_ids=sorted(entry_date_by_iid),
+                signal_date=signal_date,
+            )
+            if mode == "atr_multiple"
+            else {}
+        )
+        return {
+            iid
+            for iid in entry_date_by_iid
+            if _is_trailing_stop_breached(
+                spec=spec,
+                peak_px=peak_close_by_iid.get(iid, 0.0),
+                cur_px=latest_close_by_iid.get(iid, 0.0),
+                atr_v=atr_by_iid.get(iid, 0.0),
+            )
+        }
+
+    def _resolve_bound_paper_open_entries(
+        self,
+        *,
+        spec: StrategySpecV3,
+        signal_date: date,
+    ) -> dict[int, date]:
+        bindings = self._paper_store.list_auto_follow_bindings(
+            enabled_only=True, strategy_id=spec.strategy_id
+        )
+        if not bindings:
+            return {}
+        acct_id = bindings[0].account_id
+        acct = self._account_journal.get_account(acct_id)
+        if acct is None:
+            return {}
+        raw_events = tuple(
+            ev
+            for ev in self._account_journal.list_events(acct_id)
+            if ev.trade_date <= signal_date.isoformat()
+        )
+        if not raw_events:
+            return {}
+        snap = self._rebuilder.rebuild(
+            account=acct, events=raw_events, as_of=signal_date.isoformat()
+        )
+        def_id = spec.regime.defensive_asset_instrument_id
+        open_iids = {
+            int(pos.instrument_id)
+            for pos in snap.positions
+            if pos.quantity > 0 and (def_id is None or int(pos.instrument_id) != def_id)
+        }
+        if not open_iids:
+            return {}
+        return _extract_open_entry_dates(raw_events, open_iids)
 
     def _estimate_member_return_series(
         self,
@@ -726,7 +948,13 @@ class Wave2EodSignalAutomation:
         as_of_date: date,
         lookback_days: int = 60,
     ) -> dict[str, list[float]]:
-        """Estimate PIT-safe daily proxy returns for portfolio weighting in Wave 2."""
+        """Compute PIT-safe daily returns matching Track 1 portfolio analytics."""
+        if self._member_returns_loader is not None:
+            loaded = self._member_returns_loader(
+                strategy_ids, as_of_date, lookback_days
+            )
+            if loaded and all(loaded.get(sid) for sid in strategy_ids):
+                return loaded
         weights_by_strat: dict[str, dict[int, float]] = {}
         all_iids: set[int] = set()
         for sid in strategy_ids:
@@ -945,7 +1173,9 @@ class Wave2EodSignalAutomation:
         day_df: pl.DataFrame,
         prior_holdings: set[int],
         prior_weights: dict[int, float] | None = None,
+        stopped_ids: set[int] | None = None,
     ) -> tuple[EodSignalItemV3, ...]:
+        stopped_set = stopped_ids or set()
         eligible_df = day_df.filter(pl.col(TRADABLE_MASK_COL).fill_null(False))
         eligible_df = apply_market_cap_bounds(
             eligible_df,
@@ -960,13 +1190,17 @@ class Wave2EodSignalAutomation:
         scores: dict[int, float] = {}
         for row in eligible_df.iter_rows(named=True):
             iid = int(row["instrument_id"])
-            if def_id is not None and iid == def_id:
+            if (def_id is not None and iid == def_id) or iid in stopped_set:
                 continue
             raw_s = row.get("__alpha_score__")
             if raw_s is not None:
                 scores[iid] = float(raw_s)
 
-        equity_prior = {i for i in prior_holdings if def_id is None or i != def_id}
+        equity_prior = {
+            i
+            for i in prior_holdings
+            if (def_id is None or i != def_id) and i not in stopped_set
+        }
         ranked = rank_scores(scores)
         buffer_res = apply_buffer_selection(
             current_holdings=equity_prior,
@@ -991,48 +1225,32 @@ class Wave2EodSignalAutomation:
             industry_map=ind_map,
         )
 
-        # Block 3 · Volatility targeting (strictly causal <= signal_date)
-        defensive_alloc = 0.0
-        target_vol = spec.regime.target_vol_annual
-        if target_vol is not None and target_vol > _EPS and weights_by_id:
-            pre_sum = sum(weights_by_id.values())
-            realized_vol = _compute_realized_portfolio_vol_annual(
-                weights_by_id=weights_by_id,
-                panel=masked_panel,
-                signal_date=signal_date,
-            )
-            if realized_vol > target_vol + _EPS:
-                scale = target_vol / realized_vol
-                weights_by_id = {iid: w * scale for iid, w in weights_by_id.items()}
-                defensive_alloc = max(0.0, pre_sum - sum(weights_by_id.values()))
+        weights_by_id, defensive_alloc = _apply_defensive_and_vol_target(
+            weights_by_id=weights_by_id,
+            spec=spec,
+            masked_panel=masked_panel,
+            signal_date=signal_date,
+            stopped_set=stopped_set,
+            prior_weights=prior_weights,
+        )
 
-        items: list[EodSignalItemV3] = []
-        for iid in selected:
-            row = row_by_id.get(iid, {})
-            meta = inst_meta.get(iid)
-            ref_price = _row_float(row, "close", _row_float(row, "adj_close", 1.0))
-            direction: Literal["buy", "sell", "hold"] = (
-                "hold" if iid in prior_holdings else "buy"
-            )
-            items.append(
-                EodSignalItemV3(
-                    signal_id=_signal_id(
-                        spec.strategy_id, spec.version, signal_date, iid, direction
-                    ),
-                    instrument_id=iid,
-                    ts_code=meta.ts_code if meta is not None else f"{iid:06d}",
-                    name=meta.name if meta is not None else f"Instrument-{iid}",
-                    direction=direction,
-                    target_weight=round(weights_by_id.get(iid, 0.0), 6),
-                    score=round(scores.get(iid, 0.0), 6),
+        items: list[EodSignalItemV3] = [
+            _build_equity_signal_item(
+                spec=spec,
+                signal_date=signal_date,
+                data=_EquitySignalRowInput(
+                    iid=iid,
+                    direction="hold" if iid in prior_holdings else "buy",
+                    target_weight=weights_by_id.get(iid, 0.0),
+                    score=scores.get(iid, 0.0),
                     rank=rank_by_id.get(iid, 9999),
-                    reference_price=max(ref_price, 0.01),
-                    is_one_word_limit=bool(row.get("is_one_word_limit", False)),
-                    is_suspended=bool(row.get("is_suspended", False)),
-                    has_recent_unlock_30d=bool(row.get("has_recent_unlock_30d", False)),
+                    row=row_by_id.get(iid, {}),
+                    meta=inst_meta.get(iid),
                     industry=ind_map.get(iid, "Unclassified"),
-                )
+                ),
             )
+            for iid in selected
+        ]
         if def_id is not None and defensive_alloc > _EPS:
             items.append(
                 self._build_defensive_item(
@@ -1045,55 +1263,65 @@ class Wave2EodSignalAutomation:
                 )
             )
         elif def_id is not None and def_id in prior_holdings:
-            meta = inst_meta.get(def_id)
-            ref_price = self._load_latest_close(def_id, signal_date)
             items.append(
-                EodSignalItemV3(
-                    signal_id=_signal_id(
-                        spec.strategy_id, spec.version, signal_date, def_id, "sell"
-                    ),
-                    instrument_id=def_id,
-                    ts_code=meta.ts_code if meta is not None else f"{def_id:06d}",
-                    name=meta.name if meta is not None else f"Instrument-{def_id}",
-                    direction="sell",
-                    target_weight=0.0,
-                    score=0.0,
-                    rank=9999,
-                    reference_price=max(ref_price, 0.01),
-                    is_one_word_limit=False,
-                    is_suspended=False,
-                    has_recent_unlock_30d=False,
-                    industry=(
-                        meta.etf_category
-                        if meta is not None and meta.etf_category
-                        else "DefensiveETF"
-                    ),
+                self._build_defensive_exit_item(
+                    spec=spec,
+                    signal_date=signal_date,
+                    def_id=def_id,
+                    inst_meta=inst_meta,
                 )
             )
-        for iid in buffer_res.exited:
-            row = row_by_id.get(iid, {})
-            meta = inst_meta.get(iid)
-            ref_price = _row_float(row, "close", _row_float(row, "adj_close", 1.0))
-            items.append(
-                EodSignalItemV3(
-                    signal_id=_signal_id(
-                        spec.strategy_id, spec.version, signal_date, iid, "sell"
-                    ),
-                    instrument_id=iid,
-                    ts_code=meta.ts_code if meta is not None else f"{iid:06d}",
-                    name=meta.name if meta is not None else f"Instrument-{iid}",
+        exited_all = tuple(dict.fromkeys((*buffer_res.exited, *sorted(stopped_set))))
+        items.extend(
+            _build_equity_signal_item(
+                spec=spec,
+                signal_date=signal_date,
+                data=_EquitySignalRowInput(
+                    iid=iid,
                     direction="sell",
                     target_weight=0.0,
-                    score=round(scores.get(iid, 0.0), 6),
+                    score=scores.get(iid, 0.0),
                     rank=rank_by_id.get(iid, 9999),
-                    reference_price=max(ref_price, 0.01),
-                    is_one_word_limit=bool(row.get("is_one_word_limit", False)),
-                    is_suspended=bool(row.get("is_suspended", False)),
-                    has_recent_unlock_30d=bool(row.get("has_recent_unlock_30d", False)),
+                    row=row_by_id.get(iid, {}),
+                    meta=inst_meta.get(iid),
                     industry=ind_map.get(iid, "Unclassified"),
-                )
+                ),
             )
+            for iid in exited_all
+        )
         return tuple(items)
+
+    def _build_defensive_exit_item(
+        self,
+        *,
+        spec: StrategySpecV3,
+        signal_date: date,
+        def_id: int,
+        inst_meta: dict[int, InstrumentMasterRow],
+    ) -> EodSignalItemV3:
+        meta = inst_meta.get(def_id)
+        ref_price = self._load_latest_close(def_id, signal_date)
+        return EodSignalItemV3(
+            signal_id=_signal_id(
+                spec.strategy_id, spec.version, signal_date, def_id, "sell"
+            ),
+            instrument_id=def_id,
+            ts_code=meta.ts_code if meta is not None else f"{def_id:06d}",
+            name=meta.name if meta is not None else f"Instrument-{def_id}",
+            direction="sell",
+            target_weight=0.0,
+            score=0.0,
+            rank=9999,
+            reference_price=max(ref_price, 0.01),
+            is_one_word_limit=False,
+            is_suspended=False,
+            has_recent_unlock_30d=False,
+            industry=(
+                meta.etf_category
+                if meta is not None and meta.etf_category
+                else "DefensiveETF"
+            ),
+        )
 
     def get_paper_auto_follow(self, account_id: str) -> PaperAutoFollowBinding | None:
         """Read Paper auto-follow binding after validating PAPER account identity."""
@@ -1587,6 +1815,371 @@ def _empty_package(
     )
 
 
+def _summarize_package_weights(
+    pkg: EodSignalPackageV3,
+) -> tuple[list[str], float, str | None, float]:
+    ind_weights: dict[str, float] = {}
+    max_single = 0.0
+    buy_ids: list[str] = []
+    for item in pkg.items:
+        if item.direction == "buy":
+            buy_ids.append(item.signal_id)
+        if item.target_weight > 0.0:
+            max_single = max(max_single, item.target_weight)
+            ind_label = item.industry.strip()
+            if ind_label and ind_label != "Unclassified":
+                ind_weights[ind_label] = (
+                    ind_weights.get(ind_label, 0.0) + item.target_weight
+                )
+    max_ind_name: str | None = None
+    max_ind_weight = 0.0
+    for name, total_w in ind_weights.items():
+        if total_w > max_ind_weight:
+            max_ind_weight = total_w
+            max_ind_name = name
+    return buy_ids, max_single, max_ind_name, max_ind_weight
+
+
+def _resolve_precheck_policy(
+    *,
+    base_policy: KillSwitchPolicy | None,
+    max_industry_weight: float | None,
+) -> tuple[KillSwitchPolicy | None, float | None]:
+    eff_ind_cap = (
+        max_industry_weight
+        if max_industry_weight is not None
+        else (
+            base_policy.halt_industry_concentration if base_policy is not None else None
+        )
+    )
+    if base_policy is not None:
+        active = (
+            replace(base_policy, halt_industry_concentration=eff_ind_cap)
+            if eff_ind_cap != base_policy.halt_industry_concentration
+            else base_policy
+        )
+        return active, eff_ind_cap
+    if eff_ind_cap is not None:
+        return KillSwitchPolicy(halt_industry_concentration=eff_ind_cap), eff_ind_cap
+    return None, None
+
+
+def _load_daily_closes_by_date(
+    lake_query: LakeQueryService,
+    *,
+    instrument_ids: list[int],
+    start_date: date,
+    end_date: date,
+) -> dict[str, dict[int, float]]:
+    prices_by_date: dict[str, dict[int, float]] = {}
+    if not instrument_ids:
+        return prices_by_date
+    clock = QueryClock.post_close(end_date)
+    for ds in ("equity_daily", "etf_daily"):
+        try:
+            df = lake_query.query(
+                ds,
+                clock=clock,
+                start_date=start_date,
+                end_date=end_date,
+                instrument_ids=instrument_ids,
+            )
+        except Exception as exc:
+            _LOGGER.debug("Skipping %s close lookup in drawdown scan: %s", ds, exc)
+            continue
+        if df.is_empty() or "close" not in df.columns:
+            continue
+        for row in df.select("instrument_id", "trade_date", "close").iter_rows(
+            named=True
+        ):
+            td_raw = row["trade_date"]
+            d_s = td_raw.isoformat() if isinstance(td_raw, date) else str(td_raw)
+            px = row.get("close")
+            if isinstance(px, (int, float)) and not isinstance(px, bool) and px > 0:
+                prices_by_date.setdefault(d_s, {})[int(row["instrument_id"])] = float(
+                    px
+                )
+    return prices_by_date
+
+
+def _accumulate_external_flows(
+    effective_events: tuple[object, ...],
+) -> dict[str, float]:
+    flows: dict[str, float] = {}
+    for ev in effective_events:
+        et = getattr(ev, "event_type", None)
+        td = str(getattr(ev, "trade_date", ""))
+        amt = float(getattr(ev, "gross_amount", 0.0))
+        if et in {AccountEventType.OPENING_CASH, AccountEventType.DEPOSIT}:
+            flows[td] = flows.get(td, 0.0) + amt
+        elif et is AccountEventType.WITHDRAWAL:
+            flows[td] = flows.get(td, 0.0) - amt
+    return flows
+
+
+def _extract_open_entry_dates(
+    raw_events: tuple[AccountEvent, ...],
+    open_iids: set[int],
+) -> dict[int, date]:
+    entry_date_by_iid: dict[int, date] = {}
+    qty_by_iid: dict[int, float] = {}
+    for ev in resolve_effective_events(raw_events):
+        if ev.instrument_id is None:
+            continue
+        iid = int(ev.instrument_id)
+        if iid not in open_iids:
+            continue
+        if ev.event_type is AccountEventType.BUY:
+            if qty_by_iid.get(iid, 0.0) <= _EPS:
+                entry_date_by_iid[iid] = date.fromisoformat(ev.trade_date)
+            qty_by_iid[iid] = qty_by_iid.get(iid, 0.0) + max(0.0, float(ev.quantity))
+        elif ev.event_type is AccountEventType.SELL:
+            rem = qty_by_iid.get(iid, 0.0) - max(0.0, float(ev.quantity))
+            if rem <= _EPS:
+                qty_by_iid[iid] = 0.0
+                entry_date_by_iid.pop(iid, None)
+            else:
+                qty_by_iid[iid] = rem
+    return entry_date_by_iid
+
+
+def _load_peak_and_latest_closes(
+    lake_query: LakeQueryService,
+    *,
+    entry_date_by_iid: dict[int, date],
+    signal_date: date,
+) -> tuple[dict[int, float], dict[int, float]]:
+    min_entry = min(entry_date_by_iid.values())
+    peak_by_iid: dict[int, float] = {}
+    latest_by_iid: dict[int, float] = {}
+    clock = QueryClock.post_close(signal_date)
+    for ds in ("equity_daily", "etf_daily"):
+        try:
+            hist_df = lake_query.query(
+                ds,
+                clock=clock,
+                start_date=min_entry,
+                end_date=signal_date,
+                instrument_ids=sorted(entry_date_by_iid),
+            )
+        except Exception as exc:
+            _LOGGER.debug("Skipping %s close lookup in trailing stop: %s", ds, exc)
+            continue
+        if hist_df.is_empty() or "close" not in hist_df.columns:
+            continue
+        for row in (
+            hist_df.select("instrument_id", "trade_date", "close")
+            .sort("trade_date")
+            .iter_rows(named=True)
+        ):
+            iid = int(row["instrument_id"])
+            ed = entry_date_by_iid.get(iid)
+            td_raw = row["trade_date"]
+            td_d = (
+                td_raw if isinstance(td_raw, date) else date.fromisoformat(str(td_raw))
+            )
+            px = row.get("close")
+            if (
+                ed is None
+                or td_d < ed
+                or not isinstance(px, (int, float))
+                or isinstance(px, bool)
+                or px <= 0.0
+            ):
+                continue
+            px_f = float(px)
+            peak_by_iid[iid] = max(peak_by_iid.get(iid, 0.0), px_f)
+            if td_d == signal_date:
+                latest_by_iid[iid] = px_f
+    return peak_by_iid, latest_by_iid
+
+
+def _compute_atr20_by_iid(
+    masked_panel: pl.DataFrame,
+    *,
+    instrument_ids: list[int],
+    signal_date: date,
+) -> dict[int, float]:
+    if not {"high", "low", "close"}.issubset(set(masked_panel.columns)):
+        return {}
+    sub_atr = (
+        masked_panel.filter(
+            (pl.col("trade_date") <= signal_date)
+            & pl.col("instrument_id").is_in(instrument_ids)
+        )
+        .sort(["instrument_id", "trade_date"])
+        .with_columns(
+            pl.col("close").shift(1).over("instrument_id").alias("__prev_c__")
+        )
+        .with_columns(
+            pl.max_horizontal(
+                pl.col("high") - pl.col("low"),
+                (pl.col("high") - pl.col("__prev_c__")).abs(),
+                (pl.col("low") - pl.col("__prev_c__")).abs(),
+            ).alias("__tr__")
+        )
+        .with_columns(
+            pl.col("__tr__")
+            .rolling_mean(window_size=20, min_samples=5)
+            .over("instrument_id")
+            .alias("__atr20__")
+        )
+        .filter(pl.col("trade_date") == signal_date)
+    )
+    atr_by_iid: dict[int, float] = {}
+    for row in sub_atr.iter_rows(named=True):
+        val = row.get("__atr20__")
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0.0:
+            atr_by_iid[int(row["instrument_id"])] = float(val)
+    return atr_by_iid
+
+
+def _is_trailing_stop_breached(
+    *,
+    spec: StrategySpecV3,
+    peak_px: float,
+    cur_px: float,
+    atr_v: float,
+) -> bool:
+    if peak_px <= _EPS or cur_px <= _EPS:
+        return False
+    mode = spec.regime.trailing_stop_mode
+    if mode == "atr_multiple":
+        mult = spec.regime.trailing_stop_value
+        return (
+            mult is not None
+            and mult > 0.0
+            and atr_v > _EPS
+            and cur_px <= peak_px - float(mult) * atr_v + _EPS
+        )
+    stop_pct = (
+        spec.regime.trailing_stop_value
+        if mode == "hwm_pct" and spec.regime.trailing_stop_value is not None
+        else spec.regime.trailing_stop_pct
+    )
+    return stop_pct is not None and cur_px <= peak_px * (1.0 - float(stop_pct)) + _EPS
+
+
+def _apply_defensive_and_vol_target(
+    *,
+    weights_by_id: dict[int, float],
+    spec: StrategySpecV3,
+    masked_panel: pl.DataFrame,
+    signal_date: date,
+    stopped_set: set[int],
+    prior_weights: dict[int, float] | None,
+) -> tuple[dict[int, float], float]:
+    out = dict(weights_by_id)
+    def_id = spec.regime.defensive_asset_instrument_id
+    defensive_alloc = 0.0
+    if stopped_set and def_id is not None and prior_weights:
+        stopped_freed = sum(float(prior_weights.get(iid, 0.0)) for iid in stopped_set)
+        investable = max(0.0, 1.0 - float(spec.allocation.cash_target))
+        cur_eq_sum = sum(out.values())
+        if cur_eq_sum + stopped_freed > investable + _EPS and cur_eq_sum > _EPS:
+            keep_scale = max(0.0, investable - stopped_freed) / cur_eq_sum
+            out = {iid: w * keep_scale for iid, w in out.items()}
+        defensive_alloc = min(investable, stopped_freed)
+
+    target_vol = spec.regime.target_vol_annual
+    if target_vol is not None and target_vol > _EPS and out:
+        pre_sum = sum(out.values())
+        realized_vol = _compute_realized_portfolio_vol_annual(
+            weights_by_id=out,
+            panel=masked_panel,
+            signal_date=signal_date,
+        )
+        if realized_vol > target_vol + _EPS:
+            scale = target_vol / realized_vol
+            out = {iid: w * scale for iid, w in out.items()}
+            defensive_alloc += max(0.0, pre_sum - sum(out.values()))
+    return out, defensive_alloc
+
+
+@dataclass(frozen=True, slots=True)
+class _EquitySignalRowInput:
+    iid: int
+    direction: Literal["buy", "sell", "hold"]
+    target_weight: float
+    score: float
+    rank: int
+    row: dict[str, object]
+    meta: InstrumentMasterRow | None
+    industry: str
+
+
+def _build_equity_signal_item(
+    *,
+    spec: StrategySpecV3,
+    signal_date: date,
+    data: _EquitySignalRowInput,
+) -> EodSignalItemV3:
+    ref_price = _row_float(data.row, "close", _row_float(data.row, "adj_close", 1.0))
+    return EodSignalItemV3(
+        signal_id=_signal_id(
+            spec.strategy_id, spec.version, signal_date, data.iid, data.direction
+        ),
+        instrument_id=data.iid,
+        ts_code=data.meta.ts_code if data.meta is not None else f"{data.iid:06d}",
+        name=data.meta.name if data.meta is not None else f"Instrument-{data.iid}",
+        direction=data.direction,
+        target_weight=round(data.target_weight, 6),
+        score=round(data.score, 6),
+        rank=data.rank,
+        reference_price=max(ref_price, 0.01),
+        is_one_word_limit=bool(data.row.get("is_one_word_limit", False)),
+        is_suspended=bool(data.row.get("is_suspended", False)),
+        has_recent_unlock_30d=bool(data.row.get("has_recent_unlock_30d", False)),
+        industry=data.industry,
+    )
+
+
+def _check_breadth_overlay(
+    hist: pl.DataFrame,
+    *,
+    breadth_min_pct: float,
+    signal_date: date,
+) -> str | None:
+    with_ma = hist.sort(["instrument_id", "trade_date"]).with_columns(
+        pl.col("close")
+        .rolling_mean(window_size=20, min_samples=5)
+        .over("instrument_id")
+        .alias("__ma20__")
+    )
+    day_b = with_ma.filter(
+        (pl.col("trade_date") == signal_date)
+        & pl.col(TRADABLE_MASK_COL).fill_null(False)
+        & pl.col("__ma20__").is_not_null()
+        & pl.col("close").is_not_null()
+    )
+    if day_b.is_empty():
+        return None
+    above = int(day_b.filter(pl.col("close") > pl.col("__ma20__")).height)
+    breadth_pct = (above / day_b.height) * 100.0
+    if breadth_pct < breadth_min_pct:
+        return f"breadth_below_min:{breadth_pct:.1f}<{breadth_min_pct:.1f}"
+    return None
+
+
+def _check_index_below_ma(
+    hist: pl.DataFrame,
+    *,
+    window: int,
+    min_samples: int,
+    reason: str,
+) -> str | None:
+    idx_df = (
+        hist.group_by("trade_date")
+        .agg(pl.col("close").mean().alias("idx_close"))
+        .sort("trade_date")
+        .tail(window)
+    )
+    vals = [float(v) for v in idx_df["idx_close"].to_list() if v is not None]
+    if len(vals) >= min_samples and vals[-1] < (sum(vals) / len(vals)):
+        return reason
+    return None
+
+
 def _evaluate_regime_overlay(
     panel: pl.DataFrame,
     *,
@@ -1594,46 +2187,62 @@ def _evaluate_regime_overlay(
     signal_date: date,
 ) -> str | None:
     if (
-        spec.regime.breadth_min_pct is None and spec.regime.benchmark_ma_window is None
+        spec.regime.breadth_min_pct is None
+        and spec.regime.benchmark_ma_window is None
+        and spec.regime.macro_regime_filter != "risk_on_only"
     ) or "close" not in panel.columns:
         return None
     hist = panel.filter(pl.col("trade_date") <= signal_date)
     if hist.is_empty():
         return None
     if spec.regime.breadth_min_pct is not None:
-        with_ma = hist.sort(["instrument_id", "trade_date"]).with_columns(
-            pl.col("close")
-            .rolling_mean(window_size=20, min_samples=5)
-            .over("instrument_id")
-            .alias("__ma20__")
+        note = _check_breadth_overlay(
+            hist,
+            breadth_min_pct=spec.regime.breadth_min_pct,
+            signal_date=signal_date,
         )
-        day_b = with_ma.filter(
-            (pl.col("trade_date") == signal_date)
-            & pl.col(TRADABLE_MASK_COL).fill_null(False)
-            & pl.col("__ma20__").is_not_null()
-            & pl.col("close").is_not_null()
-        )
-        if not day_b.is_empty():
-            above = int(day_b.filter(pl.col("close") > pl.col("__ma20__")).height)
-            breadth_pct = (above / day_b.height) * 100.0
-            if breadth_pct < spec.regime.breadth_min_pct:
-                return (
-                    f"breadth_below_min:{breadth_pct:.1f}"
-                    f"<{spec.regime.breadth_min_pct:.1f}"
-                )
+        if note is not None:
+            return note
     if spec.regime.benchmark_ma_window is not None:
         win = spec.regime.benchmark_ma_window
-        idx_df = (
-            hist.group_by("trade_date")
-            .agg(pl.col("close").mean().alias("idx_close"))
-            .sort("trade_date")
-            .tail(win)
+        note = _check_index_below_ma(
+            hist, window=win, min_samples=win, reason=f"benchmark_below_ma{win}"
         )
-        if idx_df.height >= win:
-            vals = [float(v) for v in idx_df["idx_close"].to_list() if v is not None]
-            if len(vals) >= win and vals[-1] < (sum(vals) / len(vals)):
-                return f"benchmark_below_ma{win}"
+        if note is not None:
+            return note
+    if spec.regime.macro_regime_filter == "risk_on_only":
+        return _check_index_below_ma(
+            hist,
+            window=60,
+            min_samples=_RISK_ON_MIN_SAMPLES,
+            reason="macro_risk_on_only_below_ma60",
+        )
     return None
+
+
+def _apply_industry_weight_cap(
+    capped: dict[int, float],
+    *,
+    ind_cap: float | None,
+    industry_map: dict[int, str] | None,
+) -> dict[int, float]:
+    if ind_cap is None or not industry_map:
+        return capped
+    out = dict(capped)
+    ind_totals: dict[str, float] = {}
+    for iid, w in out.items():
+        if w <= _EPS:
+            continue
+        ind_s = (industry_map.get(iid) or "").strip()
+        if ind_s and ind_s != "Unclassified":
+            ind_totals[ind_s] = ind_totals.get(ind_s, 0.0) + w
+    for ind_s, ind_sum in ind_totals.items():
+        if ind_sum > ind_cap + _EPS:
+            scale = ind_cap / ind_sum
+            for iid in list(out):
+                if (industry_map.get(iid) or "").strip() == ind_s:
+                    out[iid] *= scale
+    return out
 
 
 def _compute_target_weights(
@@ -1692,9 +2301,13 @@ def _compute_target_weights(
     else:
         raw_weights = {iid: investable / len(selected) for iid in selected}
 
-    # Enforce max_single_weight cap iteratively.
     cap = spec.allocation.max_single_weight
-    return {iid: min(cap, max(0.0, w)) for iid, w in raw_weights.items()}
+    capped = {iid: min(cap, max(0.0, w)) for iid, w in raw_weights.items()}
+    return _apply_industry_weight_cap(
+        capped,
+        ind_cap=spec.allocation.max_industry_weight,
+        industry_map=industry_map,
+    )
 
 
 def _compute_cvxpy_turnover_weights(
@@ -1963,6 +2576,10 @@ def _resolve_signal_lookback_and_deps(
     )
     if spec.regime.target_vol_annual is not None:
         min_lookback = max(min_lookback, 25)
+    if spec.regime.trailing_stop_mode == "atr_multiple":
+        min_lookback = max(min_lookback, 25)
+    if spec.regime.macro_regime_filter == "risk_on_only":
+        min_lookback = max(min_lookback, 65)
     if spec.regime.benchmark_ma_window is not None:
         min_lookback = max(min_lookback, spec.regime.benchmark_ma_window)
     lookback = max(expr_lookback, min_lookback)
@@ -2053,6 +2670,67 @@ def _netted_direction(
     return "hold"
 
 
+def is_strategy_rebalance_due(
+    rebalance_freq: str,
+    *,
+    signal_date: date,
+    prior_signal_date: date | None,
+) -> bool:
+    """Return True when a member strategy is due to rebalance on ``signal_date``."""
+    if prior_signal_date is None or rebalance_freq == "daily":
+        return True
+    if rebalance_freq == "weekly":
+        return signal_date.isocalendar()[:2] != prior_signal_date.isocalendar()[:2]
+    if rebalance_freq == "biweekly":
+        return (signal_date - prior_signal_date).days >= _BIWEEKLY_DAYS
+    if rebalance_freq == "monthly":
+        return (signal_date.year, signal_date.month) != (
+            prior_signal_date.year,
+            prior_signal_date.month,
+        )
+    return True
+
+
+def carry_forward_signal_package(
+    prior_pkg: EodSignalPackageV3,
+    *,
+    signal_date: date,
+    intended_trade_date: date,
+    now: datetime,
+) -> EodSignalPackageV3:
+    """Hold prior weights unchanged on non-rebalance days (independent sync)."""
+    held_items = tuple(
+        replace(
+            item,
+            signal_id=_signal_id(
+                prior_pkg.strategy_id,
+                prior_pkg.strategy_version,
+                signal_date,
+                item.instrument_id,
+                "hold",
+            ),
+            direction="hold",
+        )
+        for item in prior_pkg.items
+        if item.target_weight > _EPS
+    )
+    return EodSignalPackageV3(
+        package_id=_package_id(
+            prior_pkg.strategy_id, prior_pkg.strategy_version, signal_date
+        ),
+        strategy_id=prior_pkg.strategy_id,
+        strategy_version=prior_pkg.strategy_version,
+        strategy_name=prior_pkg.strategy_name,
+        signal_date=signal_date,
+        intended_trade_date=intended_trade_date,
+        spec_hash=prior_pkg.spec_hash,
+        created_at=now,
+        items=held_items,
+        regime_active=prior_pkg.regime_active,
+        regime_note="carried_forward_independent_sync",
+    )
+
+
 def build_netted_portfolio_package(
     req: NettedPortfolioPackageRequest,
 ) -> tuple[EodSignalPackageV3, StrategyPortfolioNettingResult]:
@@ -2139,6 +2817,7 @@ def build_netted_portfolio_package(
             f"netted_portfolio|gross={netting.gross_turnover:.4f}"
             f"|net={netting.net_turnover:.4f}"
             f"|saved_cny={netting.netting_saved_cny:.2f}"
+            f"|saved_cost_cny={netting.netting_saved_cost_cny:.2f}"
         ),
     )
     return pkg, netting

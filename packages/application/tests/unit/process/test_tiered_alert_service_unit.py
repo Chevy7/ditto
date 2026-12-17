@@ -573,7 +573,7 @@ def test_workstation_backup_di_wiring_triggers_p0_space_breaker_alert(
     process_provider = AppProcessProvider()
     lake_provider = AppLakeV2Provider()
     transport = process_provider.alert_channel_transport(manager)
-    alert_service = lake_provider.tiered_alert_service(store, transport)
+    alert_service = lake_provider.tiered_alert_service(store, store, transport)
     backup_service = lake_provider.workstation_backup_service(
         store,
         DataStoreSettings(data_root=data_root),
