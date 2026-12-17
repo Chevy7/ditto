@@ -148,6 +148,7 @@
 - **时区**：另修了 `fundamental.py` 的未来日期校验（与 `capital.py` 同族），共 12 处。
 - **契约**：`contracts/openapi/approved-breaks.yaml` 里 16 条 #68 已消费的条目会让 `task check-contract` 失败，已清空；技能文档的 `gen:api -- --write` 在 pnpm 10 下会报 `unrecognized arguments`，改为 `gen:api --write`。
 - **热备预估的口径**按夜间 Wave 3 的 `backup(profile="core")`（三库）计算；`ditto data` CLI 路径的 `run_v2_cli_core_backup` 只备 `trading`（或 `ditto`），两者不一致。
+- **退场门「一字涨跌停 100% 拦截」指涨跌停已知的撮合柱**。`equity_daily` 的 `up_limit`/`down_limit` 为空时撮合柱不带涨跌停价，撮合器沿用旧行为不拦截，Wave 2 按交易日打一条 WARNING 列出这些标的；ETF 缺 `limit_pct` 时按 10% 主板默认值推导，不会落入不拦截。
 
 留档（未在本票处理，均已在上文或 [local-205](local-205.md) 立项）：
 
@@ -158,3 +159,11 @@
 - `task type` 不检查测试文件，pre-commit 的 `ty (tests, changed files)` 才检查。
 
 未决的 `core` 档位（第 4 项）现在有了输入：瘦身后 `metadata.sqlite` 约 1 GiB，热备熔断要求空闲不低于其 2 倍。
+
+### 2026-12-18 两轴评审修复（标准轴 + 规格轴）
+
+- **瘦身模块分层**：平台层不再持有 v1 表名。通用机制（只读盘点、归档校验、独占锁内删表、`VACUUM`、`integrity_check`）在 `ditto_platform.foundation.storage.sqlite_table_compaction`；退役表白名单 `RETIRED_V1_TABLES` 在 `ditto_application.processes.ingestion.legacy_metadata_tables`；`compact-legacy-metadata` 只做接线。
+- **瘦身工具补齐失败路径**：`VACUUM` 失败后表已删、归档保留，重跑会续做 `VACUUM` 而不是报无事可做；归档前预检「归档 + `VACUUM`」所需空闲；删表失败回滚并删除归档；工作站没有 `metadata.sqlite` 时输出 JSON 失败而不是 traceback。
+- **Wave 2 涨跌停**：ETF 上下限推导规则统一到根模块 `ditto_application/etf_price_limits.py`（`processes` 不得依赖 `queries`，`PublishedPaperInputs` 与 Wave 2 都从根模块取）；一字涨停撮合柱经真实 `_execute_planned_orders` → Paper 会话 → 撮合器验证为 `deferred / limit_up_no_buy`。
+- **`ref_dividend`**：日常补拉窗口不再被 31 天上限截断（自上次成功的水位起无界）；冷启动单只股票取数失败时整次失败，不再以部分覆盖落检查点。
+- **`/system` 热备遥测**：路由不再直接读文件系统，所需空闲与可用空闲都由 `WorkstationBackupService.core_backup_outlook()` 给出。
