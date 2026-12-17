@@ -225,7 +225,7 @@ def test_risk_persistence_provider_uses_sqlite_pool_with_standard_pragmas(
         )
         conn = pool.get_connection()
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 15000
         assert str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
     finally:
         pool.close_all()

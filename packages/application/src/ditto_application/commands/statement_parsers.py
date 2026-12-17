@@ -432,7 +432,7 @@ def _stringify_excel_cell(value: object) -> str:
         return str(value)
     if isinstance(value, float):
         return (
-            str(int(value))
+            f"{value:.0f}"
             if value.is_integer()
             else f"{value:.8f}".rstrip("0").rstrip(".")
         )
@@ -479,7 +479,11 @@ def _decode_xls_bytes(raw: bytes) -> tuple[str, str]:
             for c_idx in range(sheet.ncols):
                 cell = sheet.cell(r_idx, c_idx)
                 if cell.ctype == xlrd.XL_CELL_DATE:
-                    dt = xlrd.xldate_as_datetime(float(cell.value), wb.datemode)
+                    try:
+                        serial_date = float(cell.value)
+                        dt = xlrd.xldate_as_datetime(serial_date, wb.datemode)
+                    except (TypeError, ValueError) as exc:
+                        raise AppCommandError(f"invalid xls date cell: {exc}") from exc
                     out_row.append(_stringify_excel_cell(dt))
                 elif cell.ctype == xlrd.XL_CELL_EMPTY:
                     out_row.append("")

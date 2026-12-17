@@ -244,6 +244,14 @@ def parse_broker_snapshot_text(
     return tuple(positions), tuple(warnings)
 
 
+def _parse_positive_int(raw: str) -> int | None:
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return None
+    return parsed if parsed > 0 else None
+
+
 def _resolve_symbol_or_id(
     raw_symbol: str,
     *,
@@ -252,16 +260,16 @@ def _resolve_symbol_or_id(
 ) -> int | None:
     cleaned = raw_symbol.strip()
     if cleaned.isdigit() and len(cleaned) != _CN_TICKER_DIGITS:
-        parsed = int(cleaned)
-        if parsed > 0:
+        parsed = _parse_positive_int(cleaned)
+        if parsed is not None:
             return parsed
     if symbol_resolver is not None:
         resolved = symbol_resolver(cleaned, as_of_day)
         if resolved is not None:
             return resolved
     if cleaned.isdigit() and symbol_resolver is None:
-        parsed = int(cleaned)
-        if parsed > 0:
+        parsed = _parse_positive_int(cleaned)
+        if parsed is not None:
             return parsed
     return None
 
@@ -574,7 +582,9 @@ def reconcile_account_snapshot(
     )
     warnings.extend(resolve_warns)
 
-    ditto_by_id = {int(pos.instrument_id): pos for pos in snapshot.positions}
+    ditto_by_id: dict[int, PortfolioPositionSnapshot] = {
+        pos.instrument_id: pos for pos in snapshot.positions
+    }
     position_diffs, adjustment_drafts, matched_count, mismatch_count = _diff_positions(
         account_id=account_id,
         as_of=effective_as_of,

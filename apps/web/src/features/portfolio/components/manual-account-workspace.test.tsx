@@ -1327,4 +1327,60 @@ describe("ManualAccountWorkspace", () => {
 		expect(screen.getByTestId("manual-reversal-preview")).toHaveTextContent("80,885.00");
 		expect(screen.getByTestId("manual-reversal-preview")).toHaveTextContent("100,000.00");
 	});
+
+	it("renames a manual account inline with cancel, error recovery, and advanced drawer fields", async () => {
+		const user = userEvent.setup();
+		let renameAttempt = 0;
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.patch("/api/v1/manual/accounts/manual-a", async ({ request }) => {
+				renameAttempt += 1;
+				if (renameAttempt === 1) {
+					return HttpResponse.json({ detail: "重命名临时冲突" }, { status: 409 });
+				}
+				const body = (await request.json()) as { name: string };
+				return HttpResponse.json({
+					data: { ...ledger.account, name: body.name },
+				});
+			}),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" instrumentOptions={TEST_INSTRUMENTS} />, {
+			wrapper: createWrapper(),
+		});
+		await screen.findByText("流水与数据完整性");
+
+		// Open rename -> cancel -> re-open -> fail -> retry succeed
+		await user.click(screen.getByTestId("manual-rename-account-btn"));
+		await user.click(screen.getByRole("button", { name: "取消" }));
+		await user.click(screen.getByTestId("manual-rename-account-btn"));
+		const renameInput = screen.getByTestId("manual-rename-account-input");
+		await user.clear(renameInput);
+		await user.type(renameInput, "华泰核心实盘");
+		await user.click(screen.getByTestId("manual-rename-account-save"));
+		expect(await screen.findByText(/重命名临时冲突/)).toBeInTheDocument();
+
+		await user.click(screen.getByTestId("manual-rename-account-save"));
+		expect(await screen.findByText(/账户名称已更新为「华泰核心实盘」/)).toBeInTheDocument();
+
+		// Exercise cash-flow event fields + advanced drawer fields (settlement, gross, tax, ref, executedAt, 1R, custom tag removal)
+		await user.selectOptions(screen.getByLabelText("事件类型"), "deposit");
+		await user.type(screen.getByLabelText("总额"), "50000");
+		await user.selectOptions(screen.getByLabelText("资金流时点"), "start_of_day");
+		await user.type(screen.getByLabelText("税费"), "0");
+		await user.click(screen.getByTestId("manual-composer-advanced-toggle"));
+		await user.type(screen.getByLabelText("费用"), "5");
+
+		await user.selectOptions(screen.getByLabelText("事件类型"), "buy");
+		await user.type(screen.getByLabelText("结算日期"), "2026-09-01");
+		await user.type(screen.getByLabelText("总额"), "10000");
+		await user.type(screen.getByLabelText("税费"), "10");
+		await user.type(screen.getByLabelText("外部凭证号"), "HT-2026-009");
+		await user.type(screen.getByTestId("manual-event-executed-at"), "10:15:20");
+		await user.type(screen.getByLabelText("初始风险 1R（元，可自动推算）"), "350");
+		await user.type(screen.getByLabelText("新增自定义标签"), "突破回踩");
+		await user.click(screen.getByRole("button", { name: "+ 标签" }));
+		await user.click(screen.getByRole("button", { name: "突破回踩 ×" }));
+		expect(screen.queryByRole("button", { name: "突破回踩 ×" })).not.toBeInTheDocument();
+	});
 });

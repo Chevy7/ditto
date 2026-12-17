@@ -58,7 +58,7 @@ from ditto_application.factor_engine.tradable_mask import (
 )
 
 __all__ = [
-    "CustomFactorInput",
+    "CustomFactorUpsertCommand",
     "FactorEvaluationOutput",
     "FactorEvaluationRequest",
     "FactorLabService",
@@ -68,6 +68,22 @@ __all__ = [
     "validate_factor_names",
     "wrap_compile_error",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class CustomFactorUpsertCommand:
+    """Application command for creating or updating a persisted custom factor."""
+
+    name: str
+    expression: str
+    asset_class: AssetClass = "stock"
+    category: str = "custom"
+    description: str = ""
+    tags: tuple[str, ...] = ()
+    last_ic: float | None = None
+    last_icir: float | None = None
+    factor_id: str | None = None
+
 
 type NeutralizationMode = Literal["none", "industry_size", "cne6_lite"]
 _CNE6_MIN_LOOKBACK_DAYS = 260
@@ -354,7 +370,7 @@ class FactorLabService:
 
     def upsert_custom_factor(
         self,
-        entry: CustomFactorInput,
+        entry: CustomFactorUpsertCommand | CustomFactorInput,
     ) -> CustomFactorRow:
         """Validate expression syntax and persist a custom factor to ditto.sqlite."""
         spec = DerivedSpec(
@@ -368,7 +384,22 @@ class FactorLabService:
             self._compiler.get_or_compile(spec, membership_column=TRADABLE_MASK_COL)
         except ExpressionCompileError as exc:
             raise wrap_compile_error(exc) from exc
-        return self._panel_builder.control_store.upsert_custom_factor(entry)
+        data_input = (
+            entry
+            if isinstance(entry, CustomFactorInput)
+            else CustomFactorInput(
+                name=entry.name,
+                expression=entry.expression,
+                asset_class=entry.asset_class,
+                category=entry.category,
+                description=entry.description,
+                tags=entry.tags,
+                last_ic=entry.last_ic,
+                last_icir=entry.last_icir,
+                factor_id=entry.factor_id,
+            )
+        )
+        return self._panel_builder.control_store.upsert_custom_factor(data_input)
 
     def delete_custom_factor(self, factor_id: str) -> bool:
         """Delete a persisted custom factor from ditto.sqlite."""

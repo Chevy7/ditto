@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { DittoDslCodeMirror } from "./ditto-dsl-codemirror";
@@ -29,16 +29,20 @@ describe("DittoDslCodeMirror & lazy DittoDslEditor (Batch A2B)", () => {
 		const cmRoot = screen.getByTestId("ditto-dsl-codemirror");
 		expect(cmRoot.querySelector(".cm-editor")).not.toBeNull();
 		expect(cmRoot.querySelector(".cm-gutters")).not.toBeNull();
-		expect(screen.getByRole("textbox", { name: "Polars 跨表 DSL 表达式" })).toHaveTextContent(
-			"ret = eq.close / ts_delay(eq.close, 20) - 1",
-		);
+		const textbox = screen.getByRole("textbox", { name: "Polars 跨表 DSL 表达式" });
+		expect(textbox).toHaveTextContent("ret = eq.close / ts_delay(eq.close, 20) - 1");
 
-		// Imperative cursor insertion (used by Schema Dictionary click-to-insert)
+		// Imperative focus + cursor insertion (used by Schema Dictionary click-to-insert)
 		act(() => {
+			ref.current?.focus();
 			ref.current?.insertAtCursor("ts_slope()");
 		});
 		expect(onChange).toHaveBeenCalled();
 		expect(onChange.mock.calls.at(-1)?.[0]).toContain("ts_slope()");
+
+		// Ctrl+Enter triggers onEvaluate shortcut cleanly
+		fireEvent.keyDown(textbox, { key: "Enter", ctrlKey: true });
+		expect(onEvaluate).toHaveBeenCalled();
 
 		// External value sync + inline diagnostic decoration
 		rerender(

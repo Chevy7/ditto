@@ -21,15 +21,30 @@ vi.mock("@/components/chart", () => ({
 }));
 
 let mockUniverseMembersData: readonly { readonly instrumentId: number }[] = [{ instrumentId: 1 }, { instrumentId: 2 }];
+const mockUniverseUpdate = vi.fn((_args: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.());
+const mockUniverseRemove = vi.fn((_id: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.());
+const mockUniverseRefetch = vi.fn(async () => ({}));
 
 vi.mock("../hooks/use-universes", () => ({
 	useUniverses: () => ({
 		isLoading: false,
 		isError: false,
-		data: [{ universeId: "hs300", name: "沪深300", universeType: "index", description: "", sourceRef: "" }],
+		data: [
+			{ universeId: "hs300", name: "沪深300", universeType: "index", description: "", sourceRef: "" },
+			{ universeId: "custom_core", name: "自选核心", universeType: "custom", description: "核心", sourceRef: "" },
+		],
 	}),
-	useUniverseMembers: () => ({ isLoading: false, isError: false, data: mockUniverseMembersData }),
-	useUniverseCommands: () => ({ create: { mutate: vi.fn(), isPending: false, isError: false, error: null } }),
+	useUniverseMembers: () => ({
+		isLoading: false,
+		isError: false,
+		data: mockUniverseMembersData,
+		refetch: mockUniverseRefetch,
+	}),
+	useUniverseCommands: () => ({
+		create: { mutate: vi.fn(), isPending: false, isError: false, error: null },
+		update: { mutate: mockUniverseUpdate, isPending: false, isError: false, error: null },
+		remove: { mutate: mockUniverseRemove, isPending: false, isError: false, error: null },
+	}),
 }));
 
 vi.mock("../hooks/use-factor-catalog", () => ({
@@ -362,7 +377,7 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		// Open Universe Drawer, select universe (auto-resolves PIT members in FactorLabPage)
 		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
 		expect(await screen.findByRole("dialog")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "选用" }));
+		fireEvent.click(screen.getAllByRole("button", { name: "选用" })[0]!);
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(screen.getByTestId("factor-open-universe-drawer")).toHaveTextContent("沪深300 (2)");
 
@@ -455,7 +470,8 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		expect(endInput.getAttribute("max")).toBeNull();
 
 		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
-		fireEvent.click(await screen.findByRole("button", { name: "选用" }));
+		const chooseButtons = await screen.findAllByRole("button", { name: "选用" });
+		fireEvent.click(chooseButtons[0]!);
 		fireEvent.click(screen.getByTestId("factor-eval-run"));
 		expect(await screen.findByTestId("factor-dsl-error")).toHaveTextContent("fail-closed");
 		expect(evalSpy).not.toHaveBeenCalled();
@@ -487,5 +503,50 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		expect(await screen.findByTestId("factor-combine-error")).toHaveTextContent("combine backend 422");
 		expect(corrSpy).toHaveBeenCalledTimes(1);
 		expect(combineSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("exports Factor Lab IC CSV, toggles Open Research panel with default MSW handlers, and edits/deletes custom universe members", async () => {
+		mockUniverseMembersData = [{ instrumentId: 1000001 }, { instrumentId: 1000002 }];
+		mockUniverseUpdate.mockClear();
+		mockUniverseRemove.mockClear();
+		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
+		const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:factor-ic-csv");
+		const revokeUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+		const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+		renderWithQuery(<FactorLabPage />);
+
+		// Evaluate then export IC CSV
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		await screen.findByTestId("factor-quadrant-diagnostics");
+		fireEvent.click(screen.getByTestId("factor-export-csv-btn"));
+		expect(createUrlSpy).toHaveBeenCalledTimes(1);
+		expect(clickSpy).toHaveBeenCalledTimes(1);
+		expect(revokeUrlSpy).toHaveBeenCalledWith("blob:factor-ic-csv");
+
+		// Open SQLite custom factor library & external signals panel via default MSW handlers
+		fireEvent.click(screen.getByTestId("factor-open-research-toggle"));
+		expect(await screen.findByTestId("factor-open-research-panel")).toBeInTheDocument();
+		fireEvent.change(screen.getByTestId("factor-library-name-input"), { target: { value: "default_msw_factor" } });
+		fireEvent.click(screen.getByTestId("factor-library-save-btn"));
+		const loadBtn = await screen.findByRole("button", { name: "载入" });
+		fireEvent.click(loadBtn);
+		fireEvent.change(screen.getByTestId("ext-signal-name-input"), { target: { value: "msw_sig" } });
+		fireEvent.change(screen.getByTestId("ext-signal-path-input"), { target: { value: "/tmp/msw_sig.parquet" } });
+		fireEvent.click(screen.getByTestId("ext-signal-register-btn"));
+		const insertBtn = await screen.findByTestId("ext-signal-insert-msw_sig");
+		fireEvent.click(insertBtn);
+		fireEvent.click(screen.getByTestId("ext-signal-delete-msw_sig"));
+
+		// Select custom universe in drawer -> add/duplicate/remove member + delete custom universe
+		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
+		const chooseBtns = await screen.findAllByRole("button", { name: "选用" });
+		fireEvent.click(chooseBtns[1]!);
+		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
+		expect(await screen.findByTestId("factor-universe-member-editor")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("factor-universe-remove-member-1000001"));
+		expect(mockUniverseUpdate).toHaveBeenCalled();
+		fireEvent.click(screen.getByTestId("factor-universe-delete-btn"));
+		expect(mockUniverseRemove).toHaveBeenCalledWith("custom_core", expect.anything());
 	});
 });

@@ -308,7 +308,7 @@ class TestSqliteJournalSchemaIdempotent:
         with SqliteOrderEventJournal(db_path=str(db_file)) as journal:
             conn = journal._db
             assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-            assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+            assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 15000
             assert (
                 str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
             )

@@ -14,7 +14,7 @@ from ditto_application.factor_engine.combiner import (
     FactorCombinerService,
 )
 from ditto_application.factor_engine.pipeline import (
-    CustomFactorInput,
+    CustomFactorUpsertCommand,
     FactorCorrelationOptions,
     FactorEvaluationRequest,
     FactorLabService,
@@ -358,7 +358,7 @@ async def upsert_custom_factor(
     try:
         row = await asyncio.to_thread(
             service.upsert_custom_factor,
-            CustomFactorInput(
+            CustomFactorUpsertCommand(
                 name=body.name,
                 expression=body.expression,
                 asset_class=body.asset_class,

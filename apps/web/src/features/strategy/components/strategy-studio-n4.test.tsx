@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { server } from "@/mocks/server";
 import * as strategyV3Api from "../api/strategy-v3";
 import { StrategyStudioV3Page } from "./strategy-studio-v3-page";
 
@@ -223,6 +225,23 @@ describe("Stage N4 Strategy Studio Block 3/4 defense, CVXPY turnover optimizer &
 			capacity: null,
 		});
 
+		server.use(
+			http.get("/api/v1/metadata/instruments", () =>
+				HttpResponse.json({
+					data: [
+						{
+							instrument_id: 511010,
+							ticker: "511010",
+							exchange: "SSE",
+							name: "国债ETF",
+							asset_class: "ETF",
+							is_active: true,
+						},
+					],
+				}),
+			),
+		);
+
 		renderWithQuery(<StrategyStudioV3Page strategyId={BASE_SPEC.strategy_id} />);
 		await screen.findByTestId("strategy-studio-v3-page");
 
@@ -232,7 +251,12 @@ describe("Stage N4 Strategy Studio Block 3/4 defense, CVXPY turnover optimizer &
 		fireEvent.change(screen.getByLabelText("追踪止损模式"), { target: { value: "atr_multiple" } });
 		fireEvent.change(screen.getByLabelText(/追踪止损阈值/), { target: { value: "2.5" } });
 		fireEvent.change(screen.getByLabelText(/目标波动率/), { target: { value: "0.15" } });
-		fireEvent.change(screen.getByLabelText(/防御替代资产/), { target: { value: "511010" } });
+		const defensiveBox = screen.getByTestId("strategy-v3-defensive-asset-autocomplete");
+		const defensiveInput = within(defensiveBox).getByRole("combobox", { name: /防御替代资产/ });
+		fireEvent.focus(defensiveInput);
+		fireEvent.change(defensiveInput, { target: { value: "511010" } });
+		const defensiveOpt = await within(defensiveBox).findByRole("option", { name: /国债ETF/ });
+		fireEvent.mouseDown(defensiveOpt);
 
 		// Block 4 controls
 		fireEvent.change(screen.getByLabelText("配权算法"), { target: { value: "cvxpy_turnover_penalized" } });

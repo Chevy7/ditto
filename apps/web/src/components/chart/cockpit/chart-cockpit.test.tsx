@@ -1428,4 +1428,79 @@ describe("ChartCockpit 导出", () => {
 		expect(fitContent).toHaveBeenCalledTimes(fitCountBefore);
 		expect(seriesDataCalls.length).toBe(seriesCallsBefore);
 	});
+
+	it("exercises scale modes (log/percent/normal), benchmark comparison toggle, and interactive horizontal/trendline/ruler drawing tools", async () => {
+		const user = userEvent.setup();
+		const t1 = Date.UTC(2026, 9, 13) / 1000;
+		const t2 = Date.UTC(2026, 9, 14) / 1000;
+		const t3 = Date.UTC(2026, 9, 15) / 1000;
+		const bars = [
+			{ time: t1, open: 58, high: 61, low: 57, close: 60, volume: 1000 },
+			{ time: t2, open: 60, high: 62, low: 59, close: 61, volume: 1200 },
+			{ time: t3, open: 61, high: 64, low: 60, close: 63, volume: 1400 },
+		];
+		render(
+			<ChartCockpit
+				chartId="a2b-draw-scale"
+				rangeId="a2b-draw-scale"
+				ariaLabel="画线与坐标缩放测试"
+				series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-up)", bars }]}
+				comparisonSeries={[
+					{
+						id: "csi300",
+						kind: "line",
+						label: "沪深300",
+						color: "var(--brand-accent)",
+						bars: [
+							{ time: t1, open: 3800, high: 3800, low: 3800, close: 3800, volume: 0 },
+							{ time: t2, open: 3840, high: 3840, low: 3840, close: 3840, volume: 0 },
+							{ time: t3, open: 3900, high: 3900, low: 3900, close: 3900, volume: 0 },
+						],
+					},
+				]}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+
+		// Scale modes + benchmark overlay toggle
+		await user.click(screen.getByTestId("chart-compare-toggle-a2b-draw-scale"));
+		expect(screen.getByTestId("chart-compare-toggle-a2b-draw-scale")).toHaveTextContent("已叠加基准");
+		await user.click(screen.getByTestId("chart-scale-log-a2b-draw-scale"));
+		expect(screen.getByTestId("chart-compare-toggle-a2b-draw-scale")).toHaveTextContent("对比基准");
+		await user.click(screen.getByTestId("chart-scale-percent-a2b-draw-scale"));
+		await user.click(screen.getByTestId("chart-scale-normal-a2b-draw-scale"));
+
+		// Horizontal line drawing (1 click)
+		await user.click(screen.getByTestId("chart-draw-horizontal-a2b-draw-scale"));
+		act(() => {
+			for (const h of clickHandlers) {
+				h({ time: t2 as Time, point: { x: 100 as Coordinate, y: 80 as Coordinate } } as MouseEventParams<Time>);
+			}
+		});
+		expect(screen.getByTestId("chart-draw-clear-a2b-draw-scale")).toHaveTextContent("清除(1)");
+
+		// Trendline drawing (2 clicks)
+		await user.click(screen.getByTestId("chart-draw-trendline-a2b-draw-scale"));
+		act(() => {
+			for (const h of clickHandlers) {
+				h({ time: t1 as Time, point: { x: 40 as Coordinate, y: 120 as Coordinate } } as MouseEventParams<Time>);
+				h({ time: t3 as Time, point: { x: 180 as Coordinate, y: 60 as Coordinate } } as MouseEventParams<Time>);
+			}
+		});
+		expect(screen.getByTestId("chart-draw-clear-a2b-draw-scale")).toHaveTextContent("清除(2)");
+
+		// Ruler drawing (2 clicks)
+		await user.click(screen.getByTestId("chart-draw-ruler-a2b-draw-scale"));
+		act(() => {
+			for (const h of clickHandlers) {
+				h({ time: t1 as Time, point: { x: 40 as Coordinate, y: 120 as Coordinate } } as MouseEventParams<Time>);
+				h({ time: t2 as Time, point: { x: 100 as Coordinate, y: 90 as Coordinate } } as MouseEventParams<Time>);
+			}
+		});
+		expect(screen.getByTestId("chart-draw-clear-a2b-draw-scale")).toHaveTextContent("清除(3)");
+
+		// Clear all drawings
+		await user.click(screen.getByTestId("chart-draw-clear-a2b-draw-scale"));
+		expect(screen.queryByTestId("chart-draw-clear-a2b-draw-scale")).not.toBeInTheDocument();
+	});
 });

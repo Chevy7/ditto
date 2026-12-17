@@ -144,4 +144,88 @@ describe("Stage A4A FactorOpenResearchPanel (SQLite Custom Factors, External Alp
 		} as unknown as FactorEvaluateResult);
 		expect(csv).toBe("trade_date,rank_ic,rolling_ir\n2026-10-14,0.042000,0.610000\n2026-10-15,-0.015000,0.550000");
 	});
+
+	it("migrates legacy Scratchpad entries into SQLite and surfaces API errors cleanly", async () => {
+		const user = userEvent.setup();
+		let failFactorSave = true;
+		let failSignalRegister = true;
+		const savedFactors: unknown[] = [];
+
+		server.use(
+			http.get("/api/v1/research/custom-factors", () => HttpResponse.json({ data: savedFactors })),
+			http.post("/api/v1/research/custom-factors", async ({ request }) => {
+				if (failFactorSave) {
+					return HttpResponse.json({ detail: "表达式语法无效" }, { status: 422 });
+				}
+				const body = (await request.json()) as { name: string; expression: string; category?: string };
+				const item = {
+					factor_id: `cf_mig_${savedFactors.length + 1}`,
+					name: body.name,
+					expression: body.expression,
+					asset_class: "stock",
+					category: body.category ?? "migrated",
+					description: "",
+					tags: [],
+					last_ic: 0.03,
+					last_icir: 0.5,
+					created_at: "2026-10-15T00:00:00Z",
+					updated_at: "2026-10-15T00:00:00Z",
+				};
+				savedFactors.push(item);
+				return HttpResponse.json({ data: item });
+			}),
+			http.get("/api/v1/research/external-signals", () => HttpResponse.json({ data: [] })),
+			http.post("/api/v1/research/external-signals", () => {
+				if (failSignalRegister) {
+					return HttpResponse.json({ detail: "缺少 available_at 列" }, { status: 422 });
+				}
+				return HttpResponse.json({ data: {} });
+			}),
+		);
+
+		render(
+			<FactorOpenResearchPanel
+				currentExpression="cs_rank(eq.close)"
+				assetClass="stock"
+				evalResult={null}
+				legacyScratchpad={[
+					{
+						id: "legacy-000001",
+						expression: "cs_rank(eq.close / ts_delay(eq.close, 5) - 1)",
+						assetClass: "stock",
+						holdingPeriod: 5,
+						meanRankIc: 0.03,
+						icIr: 0.5,
+						longOnlyNetExcessAnnual: 0.08,
+						avgTopTurnover: 0.25,
+						elapsedMs: 120,
+						timestamp: "2026-10-15T00:00:00Z",
+					},
+				]}
+				onLoadExpression={vi.fn()}
+				onInsertSnippet={vi.fn()}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+
+		// Error path on custom factor save + category edit
+		await user.clear(screen.getByLabelText("因子分类"));
+		await user.type(screen.getByLabelText("因子分类"), "momentum");
+		await user.type(screen.getByTestId("factor-library-name-input"), "bad_factor");
+		await user.click(screen.getByTestId("factor-library-save-btn"));
+		expect(await screen.findByRole("status")).toHaveTextContent(/表达式语法无效|失败/);
+
+		// Error path on external signal registration + description input
+		await user.type(screen.getByTestId("ext-signal-name-input"), "bad_sig");
+		await user.type(screen.getByTestId("ext-signal-path-input"), "/tmp/bad.parquet");
+		await user.type(screen.getByLabelText("外部信号备注"), "测试信号说明");
+		await user.click(screen.getByTestId("ext-signal-register-btn"));
+		expect(await screen.findByRole("status")).toHaveTextContent(/缺少 available_at 列|失败/);
+
+		// Migrate legacy Scratchpad into SQLite
+		failFactorSave = false;
+		failSignalRegister = false;
+		await user.click(screen.getByTestId("factor-library-migrate-btn"));
+		expect(await screen.findByRole("status")).toHaveTextContent("已迁移 1 条历史 Scratchpad 配方至 SQLite 因子库");
+	});
 });

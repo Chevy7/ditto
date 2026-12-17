@@ -80,6 +80,7 @@ _LANE_SPECS = (
     ("backtest_nav_app:app", "ditto-sys-bt-", "backtest-research-loop.spec.ts"),
     ("factor_series_app:app", "ditto-sys-fac-", "factor-charts.spec.ts"),
     ("n3_v15_workbench_app:app", "ditto-sys-n3-", "n3-v15-decision-workbench.spec.ts"),
+    ("n3_v15_workbench_app:app", "ditto-sys-v15-", "v15-visual-craft.spec.ts"),
     ("n4_sota_workbench_app:app", "ditto-sys-n4-", "n4-sota-quant-workbench.spec.ts"),
 )
 FIXTURE_LANES = tuple(_FixtureLane(f"{_F_MOD}{t}", p, s) for t, p, s in _LANE_SPECS)

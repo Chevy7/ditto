@@ -96,5 +96,49 @@ describe("Batch A2B DittoTable 5000-row virtualization, multi-sort & column resi
 
 		const saved = loadTableColumnPrefs("a2b-multi-sort");
 		expect(saved.columnWidths["sector"]).toBeGreaterThanOrEqual(64);
+
+		// Keyboard column resize via ArrowRight & ArrowLeft on separator handle
+		fireEvent.keyDown(handle, { key: "ArrowRight" });
+		const afterRight = loadTableColumnPrefs("a2b-multi-sort").columnWidths["sector"] ?? 0;
+		fireEvent.keyDown(handle, { key: "ArrowLeft" });
+		const afterLeft = loadTableColumnPrefs("a2b-multi-sort").columnWidths["sector"] ?? 0;
+		expect(afterRight).toBeGreaterThan(afterLeft);
+	});
+
+	it("reacts to data-density attribute mutations and ResizeObserver viewport updates", () => {
+		const originalRO = globalThis.ResizeObserver;
+		const roCallbacks: Array<() => void> = [];
+		globalThis.ResizeObserver = class MockRO {
+			constructor(cb: () => void) {
+				roCallbacks.push(cb);
+			}
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		} as unknown as typeof ResizeObserver;
+		try {
+			const rows: StockRow[] = Array.from({ length: 120 }, (_, i) => ({
+				id: i + 1,
+				ticker: `600${String(i).padStart(3, "0")}.SH`,
+				sector: "电子",
+				close: 15 + i,
+			}));
+			document.documentElement.setAttribute("data-density", "ultra-compact");
+			document.documentElement.style.setProperty("--density-row-height", "28px");
+			render(
+				<DittoTable
+					tableId="a2b-density-ro"
+					caption="密度联动测试"
+					rows={rows}
+					columns={COLUMNS}
+					getRowKey={(r) => String(r.id)}
+				/>,
+			);
+			for (const cb of roCallbacks) cb();
+			expect(screen.getAllByTestId("ditto-table-row").length).toBeGreaterThan(0);
+		} finally {
+			globalThis.ResizeObserver = originalRO;
+			document.documentElement.style.removeProperty("--density-row-height");
+		}
 	});
 });

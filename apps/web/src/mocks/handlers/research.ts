@@ -85,6 +85,34 @@ const mockFalsifiedHypotheses: FalsifiedHypothesisResponse[] = [
 
 const mockComparisonEvidences: SavedComparisonEvidenceResponse[] = [];
 const mockPrivateNotes: PrivateResearchNoteResponse[] = [];
+const mockCustomFactors: Array<{
+	factor_id: string;
+	name: string;
+	expression: string;
+	asset_class: "stock" | "etf";
+	category: string;
+	description: string;
+	tags: string[];
+	last_ic: number | null;
+	last_icir: number | null;
+	created_at: string;
+	updated_at: string;
+}> = [];
+const mockExternalSignals: Array<{
+	signal_name: string;
+	storage_path: string;
+	file_format: "parquet" | "csv";
+	asset_class: "stock" | "etf";
+	description: string;
+	row_count: number;
+	instrument_count: number;
+	min_trade_date: string;
+	max_trade_date: string;
+	has_available_at: boolean;
+	checksum_sha256: string;
+	registered_at: string;
+	updated_at: string;
+}> = [];
 
 export const researchHandlers: RequestHandler[] = [
 	http.get("/api/v1/research/factors", () => HttpResponse.json({ data: mockFactorCatalog })),
@@ -650,52 +678,58 @@ export const researchHandlers: RequestHandler[] = [
 		if (idx >= 0) mockPrivateNotes.splice(idx, 1);
 		return HttpResponse.json({ data: { resource_id: id, deleted: idx >= 0 } });
 	}),
-	http.get("/api/v1/research/custom-factors", () => HttpResponse.json({ data: [] })),
+	http.get("/api/v1/research/custom-factors", () => HttpResponse.json({ data: mockCustomFactors })),
 	http.post("/api/v1/research/custom-factors", async ({ request }) => {
 		const body = (await request.json()) as Record<string, unknown>;
 		const now = new Date().toISOString();
-		return HttpResponse.json({
-			data: {
-				factor_id: "cf_mock_1",
-				name: String(body["name"] ?? "custom"),
-				expression: String(body["expression"] ?? "eq.close"),
-				asset_class: body["asset_class"] === "etf" ? "etf" : "stock",
-				category: String(body["category"] ?? "custom"),
-				description: String(body["description"] ?? ""),
-				tags: [],
-				last_ic: typeof body["last_ic"] === "number" ? body["last_ic"] : null,
-				last_icir: typeof body["last_icir"] === "number" ? body["last_icir"] : null,
-				created_at: now,
-				updated_at: now,
-			},
-		});
+		const created = {
+			factor_id: `cf_mock_${mockCustomFactors.length + 1}`,
+			name: String(body["name"] ?? "custom"),
+			expression: String(body["expression"] ?? "eq.close"),
+			asset_class: (body["asset_class"] === "etf" ? "etf" : "stock") as "stock" | "etf",
+			category: String(body["category"] ?? "custom"),
+			description: String(body["description"] ?? ""),
+			tags: [] as string[],
+			last_ic: typeof body["last_ic"] === "number" ? body["last_ic"] : null,
+			last_icir: typeof body["last_icir"] === "number" ? body["last_icir"] : null,
+			created_at: now,
+			updated_at: now,
+		};
+		mockCustomFactors.push(created);
+		return HttpResponse.json({ data: created });
 	}),
-	http.delete("/api/v1/research/custom-factors/:factorId", ({ params }) =>
-		HttpResponse.json({ data: { deleted: true, item_id: String(params["factorId"]) } }),
-	),
-	http.get("/api/v1/research/external-signals", () => HttpResponse.json({ data: [] })),
+	http.delete("/api/v1/research/custom-factors/:factorId", ({ params }) => {
+		const id = String(params["factorId"]);
+		const idx = mockCustomFactors.findIndex((f) => f.factor_id === id);
+		if (idx >= 0) mockCustomFactors.splice(idx, 1);
+		return HttpResponse.json({ data: { deleted: true, item_id: id } });
+	}),
+	http.get("/api/v1/research/external-signals", () => HttpResponse.json({ data: mockExternalSignals })),
 	http.post("/api/v1/research/external-signals", async ({ request }) => {
 		const body = (await request.json()) as Record<string, unknown>;
 		const now = new Date().toISOString();
-		return HttpResponse.json({
-			data: {
-				signal_name: String(body["signal_name"] ?? "ext_alpha"),
-				storage_path: String(body["file_path"] ?? "/tmp/alpha.parquet"),
-				file_format: String(body["file_path"] ?? "").endsWith(".csv") ? "csv" : "parquet",
-				asset_class: body["asset_class"] === "etf" ? "etf" : "stock",
-				description: String(body["description"] ?? ""),
-				row_count: 1200,
-				instrument_count: 300,
-				min_trade_date: "2025-01-02",
-				max_trade_date: "2026-10-15",
-				has_available_at: true,
-				checksum_sha256: "abc123",
-				registered_at: now,
-				updated_at: now,
-			},
-		});
+		const created = {
+			signal_name: String(body["signal_name"] ?? "ext_alpha"),
+			storage_path: String(body["file_path"] ?? "/tmp/alpha.parquet"),
+			file_format: (String(body["file_path"] ?? "").endsWith(".csv") ? "csv" : "parquet") as "parquet" | "csv",
+			asset_class: (body["asset_class"] === "etf" ? "etf" : "stock") as "stock" | "etf",
+			description: String(body["description"] ?? ""),
+			row_count: 1200,
+			instrument_count: 300,
+			min_trade_date: "2025-01-02",
+			max_trade_date: "2026-10-15",
+			has_available_at: true,
+			checksum_sha256: "abc123",
+			registered_at: now,
+			updated_at: now,
+		};
+		mockExternalSignals.push(created);
+		return HttpResponse.json({ data: created });
 	}),
-	http.delete("/api/v1/research/external-signals/:signalName", ({ params }) =>
-		HttpResponse.json({ data: { deleted: true, item_id: String(params["signalName"]) } }),
-	),
+	http.delete("/api/v1/research/external-signals/:signalName", ({ params }) => {
+		const name = String(params["signalName"]);
+		const idx = mockExternalSignals.findIndex((s) => s.signal_name === name);
+		if (idx >= 0) mockExternalSignals.splice(idx, 1);
+		return HttpResponse.json({ data: { deleted: true, item_id: name } });
+	}),
 ];
