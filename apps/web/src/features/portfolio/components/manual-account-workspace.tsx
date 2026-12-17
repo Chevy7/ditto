@@ -264,7 +264,7 @@ function ManualAccountSelector({
 			aria-label="选择 MANUAL 账户"
 			className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5"
 		>
-			<h1 className="text-sm font-semibold text-(--color-foreground)">选择我的 MANUAL 账户</h1>
+			<h2 className="text-sm font-semibold text-(--color-foreground)">选择我的 MANUAL 账户</h2>
 			<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 				离开或刷新后从这里找回已有账户；账户事实始终从服务端账本重建。
 			</p>
@@ -444,16 +444,6 @@ function CreateAccountForm({
 						className={INPUT_CLASS}
 						value={openingCash}
 						onChange={(event) => setOpeningCash(event.currentTarget.value)}
-					/>
-				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					系统身份（自动生成，无需填写）
-					<input
-						aria-label="系统身份（自动生成，无需填写）"
-						readOnly
-						title={accountId}
-						className={`${INPUT_CLASS} text-ellipsis text-(--color-foreground-tertiary)`}
-						value={accountId}
 					/>
 				</label>
 			</div>

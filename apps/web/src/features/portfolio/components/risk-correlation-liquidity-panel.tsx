@@ -249,7 +249,7 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 							{correlationMatrix?.window_days ?? 120} 日持仓两两收益相关性矩阵
 						</h2>
 						<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-							采用统计发散色阶（Scale 2 OKLCH，深蓝负 · 中性灰 0 · 暖琥珀正，不随红绿习惯翻转）识别隐性同向集中。
+							采用统计发散配色（深蓝为负 · 中性灰为 0 · 暖琥珀为正，不随红涨绿跌习惯翻转）识别隐性同向集中。
 						</p>
 					</div>
 					{correlationMatrix && (
@@ -275,7 +275,7 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 							cells={heatmapCells}
 							maxAbs={1}
 							formatValue={fmtCorr}
-							legendHint="Scale 2 统计发散色阶（−1 深蓝 · 0 中性灰 · +1 暖琥珀 · 斜线缺失）"
+							legendHint="统计发散配色（−1 深蓝 · 0 中性灰 · +1 暖琥珀 · 斜线为缺失）"
 							testId="risk-correlation-heatmap"
 						/>
 

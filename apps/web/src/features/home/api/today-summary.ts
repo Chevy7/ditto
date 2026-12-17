@@ -2,6 +2,7 @@ import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 import type { QueryClockPhase } from "@/features/shell";
 import { assertQueryClockPair } from "@/lib/format-market";
+import { instrumentFallbackLabels } from "@/lib/instrument-label";
 
 export type TodaySummaryResponse = components["schemas"]["TodaySummaryResponse"];
 export type MarketBreadthResponse = components["schemas"]["MarketBreadthResponse"];
@@ -134,14 +135,17 @@ export function formatSignedCny(value: number): string {
 
 export function adaptTodayAccountPnl(raw: TodayAccountPnlResponse | null | undefined): TodayAccountPnlViewModel | null {
 	if (!raw) return null;
-	const contributions = (raw.contributions ?? []).map((item) => ({
-		instrumentId: item.instrument_id,
-		tsCode: item.ts_code ?? `#${item.instrument_id}`,
-		name: item.name ?? `#${item.instrument_id}`,
-		soldContribution: parseDecimalNumber(item.sold_contribution),
-		heldContribution: parseDecimalNumber(item.held_contribution),
-		preFeePnl: parseDecimalNumber(item.pre_fee_pnl),
-	}));
+	const contributions = (raw.contributions ?? []).map((item) => {
+		const labels = instrumentFallbackLabels(item.instrument_id, item.ts_code);
+		return {
+			instrumentId: item.instrument_id,
+			tsCode: labels.tsCode,
+			name: item.name ?? labels.name,
+			soldContribution: parseDecimalNumber(item.sold_contribution),
+			heldContribution: parseDecimalNumber(item.held_contribution),
+			preFeePnl: parseDecimalNumber(item.pre_fee_pnl),
+		};
+	});
 	return {
 		accountId: raw.account_id,
 		accountName: raw.account_name,

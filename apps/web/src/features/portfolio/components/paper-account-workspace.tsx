@@ -142,8 +142,8 @@ function ManualOnboarding({ asOf, strategyOptions = [], onWorkspaceSelected }: O
 	return (
 		<div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.65fr)]">
 			<section className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5">
-				<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--chart-combo-paper)">PAPER SESSION</p>
-				<h1 className="mt-2 text-xl font-semibold text-(--color-foreground)">创建隔离的模拟账户</h1>
+				<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--chart-combo-paper)">模拟账户会话</p>
+				<h2 className="mt-2 text-xl font-semibold text-(--color-foreground)">创建隔离的模拟账户</h2>
 				<p className="mt-2 max-w-2xl text-sm leading-6 text-(--color-foreground-secondary)">
 					账户只接收 Ditto 模拟撮合产生的事实。账户与会话编号由系统自动生成，无需手填内部
 					ID，订单、成交假设与账本事件均保留独立哈希。
@@ -253,9 +253,7 @@ function SessionResumeCard({
 			aria-label="找回已有 Paper 会话"
 			className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5"
 		>
-			<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--color-foreground-tertiary)">
-				SESSION RESUME
-			</p>
+			<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--color-foreground-tertiary)">会话续跑</p>
 			<h2 className="mt-2 text-sm font-semibold text-(--color-foreground)">重启后找回已有会话</h2>
 			<p className="mt-1 text-xs leading-5 text-(--color-foreground-tertiary)">
 				离开或刷新后，从账户目录找回既有会话并回到工作台；账户与会话事实始终从服务端读取。

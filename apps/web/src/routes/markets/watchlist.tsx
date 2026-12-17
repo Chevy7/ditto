@@ -18,7 +18,6 @@ function parseWatchlistSearch(search: Record<string, unknown>): {
 export const Route = createFileRoute("/markets/watchlist")({
 	validateSearch: parseWatchlistSearch,
 	component: WatchlistRouteComponent,
-	staticData: { title: "自选监控" },
 });
 
 function WatchlistRouteComponent() {

@@ -7,5 +7,4 @@ export const Route = createFileRoute("/portfolio/")({
 			search: { tab: "manual", account_id: undefined, session_id: undefined },
 		});
 	},
-	staticData: { title: "组合工作台" },
 });

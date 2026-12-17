@@ -39,17 +39,17 @@ function countBy(items: readonly MarketCatalogInstrument[], field: "exchange") {
 }
 
 function statusLabel(status?: MarketContext["status"]): string {
-	if (status === "ready") return "Ready";
-	if (status === "degraded") return "Degraded";
-	if (status === "blocked") return "Blocked";
-	return "Loading";
+	if (status === "ready") return "就绪";
+	if (status === "degraded") return "降级";
+	if (status === "blocked") return "已阻断";
+	return "加载中";
 }
 
 function regimeLabel(label?: MarketContext["regime_label"]): string {
-	if (label === "risk_on") return "Risk On";
-	if (label === "risk_off") return "Risk Off";
-	if (label === "balanced") return "Balanced";
-	return "No conclusion";
+	if (label === "risk_on") return "风险偏好";
+	if (label === "risk_off") return "风险规避";
+	if (label === "balanced") return "均衡";
+	return "暂无结论";
 }
 
 function contextSummary(context?: MarketContext): string {
@@ -126,6 +126,7 @@ export function MarketsPage({
 
 	const workspaceContent = (
 		<div className="flex min-h-full flex-col">
+			<h1 className="px-(--density-gutter) pt-2 text-sm font-semibold text-(--color-foreground)">市场总览</h1>
 			{/* Top Context Bar: Observation Anchor, Coverage, Regime, and Status */}
 			<ContextBar>
 				<ContextBarItem
@@ -153,7 +154,7 @@ export function MarketsPage({
 					}
 				/>
 				<ContextBarSep />
-				<ContextBarItem label="Regime" value={regimeLabel(context?.regime_label)} />
+				<ContextBarItem label="市场状态" value={regimeLabel(context?.regime_label)} />
 				<ContextBarSep />
 				<ContextBarItem
 					label="标的覆盖"

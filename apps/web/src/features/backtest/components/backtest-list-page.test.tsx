@@ -122,7 +122,7 @@ describe("BacktestListPage", () => {
 
 		render(<BacktestListPage />, { wrapper });
 
-		expect(await screen.findByRole("alert")).toHaveTextContent(/503 BACKTEST_RUNS_UNAVAILABLE/);
+		expect(await screen.findByRole("alert")).toHaveTextContent(/503 · BACKTEST_RUNS_UNAVAILABLE/);
 		expect(screen.getByRole("button", { name: "重试回测目录" })).toBeInTheDocument();
 		expect(screen.queryByText("bt-240427-a")).not.toBeInTheDocument();
 	});

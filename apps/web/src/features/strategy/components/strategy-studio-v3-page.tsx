@@ -16,6 +16,7 @@ import { IdentityText } from "@/components/ui/identity-text";
 import { useQueryClockStore } from "@/features/shell";
 import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
 import { shanghaiTodayIso } from "@/lib/format-market";
+import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import { shortIdentity } from "@/lib/short-identity";
 import {
 	activateStrategyV3,
@@ -412,7 +413,7 @@ export function StrategyStudioV3Page({
 	});
 	const defensiveAssetId = draft?.regime.defensive_asset_instrument_id ?? null;
 	const defensiveSelectedOption: InstrumentAutocompleteOption | null = defensiveAssetId
-		? { instrumentId: defensiveAssetId, tsCode: `#${defensiveAssetId}`, name: `防御 ETF #${defensiveAssetId}` }
+		? { instrumentId: defensiveAssetId, ...instrumentFallbackLabels(defensiveAssetId) }
 		: null;
 	const defensiveInstrumentSearch = useInstrumentSearchOptions(
 		defensiveSelectedOption ? [defensiveSelectedOption] : [],

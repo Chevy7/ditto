@@ -31,5 +31,4 @@ function MarketsCalendarRoute() {
 export const Route = createFileRoute("/markets/calendar")({
 	validateSearch: parseCalendarSearch,
 	component: MarketsCalendarRoute,
-	staticData: { title: "事件日历" },
 });

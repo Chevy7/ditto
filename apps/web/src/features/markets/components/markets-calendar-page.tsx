@@ -10,6 +10,7 @@ import { useQueryClockStore } from "@/features/shell";
 import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
+import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import {
 	type CalendarEventItemResponse,
 	createCalendarCustomEvent,
@@ -275,12 +276,13 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 		setFormDate(ev.event_date);
 		setFormTitle(ev.title);
 		setFormCategory(ev.category || "personal");
+		const labels = ev.instrument_id ? instrumentFallbackLabels(ev.instrument_id, ev.ts_code) : null;
 		setFormInstrument(
-			ev.instrument_id
+			ev.instrument_id && labels
 				? {
 						instrumentId: ev.instrument_id,
-						tsCode: ev.ts_code ?? `#${ev.instrument_id}`,
-						name: ev.instrument_name ?? `标的 #${ev.instrument_id}`,
+						tsCode: labels.tsCode,
+						name: ev.instrument_name ?? labels.name,
 					}
 				: null,
 		);

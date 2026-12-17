@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
+import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import {
 	type PortfolioRiskScenarioRecomputeRequest,
 	type PortfolioRiskScenarioRecomputeResponse,
@@ -57,7 +58,7 @@ export function RiskScenarioRecomputePanel({
 
 	const [selectedInstrument, setSelectedInstrument] = useState<InstrumentAutocompleteOption | null>(() =>
 		defaultInstrumentId !== undefined
-			? { instrumentId: defaultInstrumentId, tsCode: `#${defaultInstrumentId}`, name: `标的 #${defaultInstrumentId}` }
+			? { instrumentId: defaultInstrumentId, ...instrumentFallbackLabels(defaultInstrumentId) }
 			: null,
 	);
 	const [side, setSide] = useState<"buy" | "sell">(defaultSide);
@@ -78,7 +79,7 @@ export function RiskScenarioRecomputePanel({
 	useEffect(() => {
 		setSelectedInstrument(
 			defaultInstrumentId !== undefined
-				? { instrumentId: defaultInstrumentId, tsCode: `#${defaultInstrumentId}`, name: `标的 #${defaultInstrumentId}` }
+				? { instrumentId: defaultInstrumentId, ...instrumentFallbackLabels(defaultInstrumentId) }
 				: null,
 		);
 		setSide(defaultSide);

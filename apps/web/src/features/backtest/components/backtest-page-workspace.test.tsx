@@ -212,7 +212,7 @@ describe("BacktestPage governed workspace", () => {
 		expect(screen.getByText(/1,000,000/)).toBeInTheDocument();
 
 		await user.click(screen.getByRole("tab", { name: "成交" }));
-		expect(screen.getByText("Instrument #600519")).toBeInTheDocument();
+		expect(screen.getByText("标的 #600519")).toBeInTheDocument();
 		expect(screen.getByText(/12,500/)).toBeInTheDocument();
 
 		await user.click(screen.getByRole("tab", { name: "审计证据" }));
@@ -302,7 +302,7 @@ describe("BacktestPage governed workspace", () => {
 
 		render(<BacktestPage />, { wrapper });
 
-		expect(await screen.findByRole("alert")).toHaveTextContent(/503 BACKTEST_RUN_UNAVAILABLE/);
+		expect(await screen.findByRole("alert")).toHaveTextContent(/503 · BACKTEST_RUN_UNAVAILABLE/);
 		expect(screen.getByRole("button", { name: "重试回测运行" })).toBeInTheDocument();
 		expect(screen.queryByText("Sharpe")).not.toBeInTheDocument();
 	});

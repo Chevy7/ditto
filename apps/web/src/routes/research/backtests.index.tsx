@@ -6,7 +6,6 @@ import { BacktestCatalogPage } from "@/workflows/backtest-catalog";
 export const Route = createFileRoute("/research/backtests/")({
 	validateSearch: parseBacktestRouteSearch,
 	component: BacktestsRouteComponent,
-	staticData: { title: "回测列表" },
 });
 
 function BacktestsRouteComponent() {

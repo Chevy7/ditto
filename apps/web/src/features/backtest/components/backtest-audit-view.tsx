@@ -1,4 +1,4 @@
-import { ApiError } from "@/api/errors";
+import { describeApiError } from "@/api/errors";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
@@ -25,25 +25,25 @@ const AUDIT_COLUMNS: readonly DittoTableColumn<BacktestAuditRecord>[] = [
 	},
 	{
 		id: "tradeDate",
-		header: "Trade date",
+		header: "成交日",
 		sortable: true,
 		sortKey: "tradeDate",
 		render: (row) => <span className="font-data text-(--color-foreground-secondary)">{row.tradeDate || "—"}</span>,
 	},
 	{
 		id: "instrument",
-		header: "Instrument",
+		header: "标的",
 		sortable: true,
 		sortKey: "instrumentId",
 		render: (row) => (
 			<span className="font-data text-(--color-foreground-secondary)">
-				{row.instrumentId === null ? "—" : `Instrument #${row.instrumentId}`}
+				{row.instrumentId === null ? "—" : `标的 #${row.instrumentId}`}
 			</span>
 		),
 	},
 	{
 		id: "payload",
-		header: "Created / payload",
+		header: "记录时间 / 载荷",
 		render: (row) => (
 			<div className="min-w-0">
 				<p className="font-data text-(--color-foreground-secondary)">{row.createdAt || "—"}</p>
@@ -62,10 +62,7 @@ export function BacktestAuditView({ jobId }: { readonly jobId: string }) {
 	const query = useBacktestAudit(jobId);
 	if (query.isLoading) return <LoadingSkeleton variant="table" rows={6} />;
 	if (query.error) {
-		const message =
-			query.error instanceof ApiError
-				? `${query.error.status} ${query.error.errorCode ?? "BACKTEST_AUDIT_ERROR"}: ${query.error.message}`
-				: query.error.message;
+		const message = describeApiError(query.error);
 		return (
 			<div className="rounded-(--radius-md) border border-(--color-led-danger) bg-(--color-surface-1) p-4 text-xs">
 				<p role="alert" className="text-(--color-led-danger)">

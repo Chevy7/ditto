@@ -198,7 +198,7 @@ export function SystemSettingsPage({
 		<OpsConsoleLayout
 			health={
 				<div className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-					<span className="font-semibold text-(--color-foreground)">系统设置与工作台偏好</span>
+					<h1 className="font-semibold text-(--color-foreground)">系统设置与工作台偏好</h1>
 					<span className="text-(--color-foreground-tertiary)">
 						本地偏好实时生效 · 上游凭据仅由后端环境变量管理，前端只读状态
 					</span>

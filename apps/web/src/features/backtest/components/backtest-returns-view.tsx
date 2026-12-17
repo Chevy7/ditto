@@ -1,4 +1,4 @@
-import { ApiError } from "@/api/errors";
+import { describeApiError } from "@/api/errors";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { useBacktestReport } from "../hooks";
@@ -14,11 +14,7 @@ export function BacktestReturnsView({ jobId }: BacktestReturnsViewProps) {
 		return <LoadingSkeleton variant="table" rows={6} />;
 	}
 	if (query.error || !query.data) {
-		const message = query.error
-			? query.error instanceof ApiError
-				? `${query.error.status} ${query.error.errorCode ?? "BACKTEST_REPORT_ERROR"}: ${query.error.message}`
-				: query.error.message
-			: "报告尚未发布";
+		const message = query.error ? describeApiError(query.error) : "报告尚未发布";
 		return (
 			<div className="rounded-(--radius-md) border border-(--color-led-danger) bg-(--color-surface-1) p-4 text-xs">
 				<p role="alert" className="text-(--color-led-danger)">

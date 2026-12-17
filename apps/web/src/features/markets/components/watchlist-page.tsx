@@ -607,12 +607,12 @@ export function WatchlistPage({
 						data-info-unit="watchlist-toolbar"
 						className="flex min-h-9 flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-1"
 					>
-						<p className="truncate text-xs font-medium">
+						<h1 className="truncate text-xs font-medium">
 							自选监控{" "}
 							<span className="font-normal text-(--color-foreground-tertiary)">
 								· 区分 A 股 / ETF 真实行情日 · 共同日缺报价显式提示，不填 0 不臆测停牌
 							</span>
-						</p>
+						</h1>
 						<PageActionBar ariaLabel="自选页面操作" actions={watchlistActions} onOpen={setActiveOverlay} />
 					</div>
 				}

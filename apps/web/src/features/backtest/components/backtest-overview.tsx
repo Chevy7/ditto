@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { ApiError } from "@/api/errors";
+import { ApiError, describeApiError } from "@/api/errors";
 import { ChartCockpit } from "@/components/chart";
 import { DittoTable, type DittoTableColumn, MonthlyReturnMatrix } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
@@ -244,10 +244,7 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 		return <LoadingSkeleton variant="table" rows={6} />;
 	}
 	if (navQuery.error) {
-		const message =
-			navQuery.error instanceof ApiError
-				? `${navQuery.error.status} ${navQuery.error.errorCode ?? "BACKTEST_NAV_ERROR"}: ${navQuery.error.message}`
-				: navQuery.error.message;
+		const message = describeApiError(navQuery.error);
 		return (
 			<div className="rounded-(--radius-md) border border-(--color-led-danger) bg-(--color-surface-1) p-4 text-xs">
 				<p role="alert" className="text-(--color-led-danger)">
@@ -268,11 +265,7 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 	const lastBenchmarkNav = hasBenchmark ? (benchmarkBars.at(-1)?.close ?? null) : null;
 	const lastBenchmarkRaw = benchmark?.navs.at(-1);
 	const benchmarkError = benchmarkQuery.error;
-	const benchmarkErrorText = benchmarkError
-		? benchmarkError instanceof ApiError
-			? `${benchmarkError.status} ${benchmarkError.errorCode ?? "BACKTEST_BENCHMARK_ERROR"}: ${benchmarkError.message}`
-			: benchmarkError.message
-		: null;
+	const benchmarkErrorText = benchmarkError ? describeApiError(benchmarkError) : null;
 	const benchmarkUnconfigured = benchmarkError instanceof ApiError && benchmarkError.status === 404;
 
 	const hasOverfitLights = report && (report.trialCount != null || report.dsr != null || report.pbo != null);

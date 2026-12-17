@@ -2,7 +2,7 @@ import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError } from "@/api/errors";
+import { describeApiError } from "@/api/errors";
 import { StageProgressBar } from "@/components/data";
 import { PrivateResearchNotesPanel } from "@/components/domain";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
@@ -217,17 +217,14 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 
 	if (runQuery.error || !runQuery.data) {
 		const error = runQuery.error;
-		const message = error
-			? error instanceof ApiError
-				? `${error.status} ${error.errorCode ?? "BACKTEST_RUN_ERROR"}: ${error.message}`
-				: error.message
-			: "回测运行不存在";
+		const message = error ? describeApiError(error) : "回测运行不存在";
 		return (
 			<section
 				aria-label="回测结果工作台"
 				className="flex h-full min-h-0 items-center justify-center p-(--density-panel-padding)"
 			>
 				<div className="flex w-full max-w-xl flex-col gap-2 rounded-(--radius-md) border border-(--color-led-danger) bg-(--color-surface-1) p-4 text-sm">
+					<h1 className="text-base font-semibold text-(--color-foreground)">回测结果</h1>
 					<p role="alert" className="text-(--color-led-danger)">
 						{message}
 					</p>

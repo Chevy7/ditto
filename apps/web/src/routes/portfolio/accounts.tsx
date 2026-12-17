@@ -61,7 +61,6 @@ export const Route = createFileRoute("/portfolio/accounts")({
 		draft_quantity: parseOptionalNumber(search["draft_quantity"]),
 	}),
 	component: PortfolioAccountsRoute,
-	staticData: { title: "三账户账本" },
 });
 
 function PortfolioAccountsRoute() {

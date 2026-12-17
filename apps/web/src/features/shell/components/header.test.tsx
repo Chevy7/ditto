@@ -8,16 +8,12 @@ import { ShellHeader } from "./header";
 import { ShellHeaderExtension } from "./shell-header-extension";
 
 const mockUseLocation = vi.fn().mockReturnValue({ pathname: "/portfolio/signals" });
-const mockUseMatches = vi.fn().mockReturnValue([]);
-const mockRoutesById: Record<string, { options?: { staticData?: { title?: string } } }> = {};
 
 vi.mock("@tanstack/react-router", async () => {
 	const actual = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
 	return {
 		...actual,
 		useLocation: () => mockUseLocation(),
-		useMatches: () => mockUseMatches(),
-		useRouter: () => ({ routesById: mockRoutesById }),
 		Link: ({ children, to, ...props }: { children: React.ReactNode; to: string; [key: string]: unknown }) => (
 			<a href={to} {...props}>
 				{children}
@@ -32,9 +28,6 @@ describe("V15 DomainNavRail & ShellHeader", () => {
 		mockUseLocation.mockReturnValue({ pathname: "/portfolio/signals" });
 		useNavigationTrailStore.getState().clearTrail();
 		useUIPreferences.setState({ theme: "mist", density: "standard", marketRegion: "cn" });
-		for (const key of Object.keys(mockRoutesById)) {
-			delete mockRoutesById[key];
-		}
 	});
 
 	it("renders 52px DomainNavRail with D brand mark, 5 domain buttons, and bottom ⌘K trigger", async () => {
@@ -119,10 +112,8 @@ describe("V15 DomainNavRail & ShellHeader", () => {
 		expect(screen.getAllByRole("banner")).toHaveLength(1);
 	});
 
-	it("records route staticData title as an accessible heading", () => {
-		mockRoutesById["/markets"] = { options: { staticData: { title: "市场" } } };
-		mockUseMatches.mockReturnValue([{ routeId: "/markets" }]);
+	it("renders no heading of its own: every page owns its single visible h1", () => {
 		render(<ShellHeader activeDomain="markets" />);
-		expect(screen.getByRole("heading", { level: 1, name: "市场" })).toHaveAttribute("data-slot", "route-title");
+		expect(screen.queryByRole("heading")).toBeNull();
 	});
 });

@@ -93,14 +93,14 @@ describe("BacktestTrades", () => {
 
 	it("渲染受控成交列", async () => {
 		render(<BacktestTrades jobId="bt-001" />, { wrapper: createWrapper() });
-		await expect(screen.findByText("Instrument")).resolves.toBeInTheDocument();
+		await expect(screen.findByText("标的")).resolves.toBeInTheDocument();
 		expect(screen.getByText("PnL")).toBeInTheDocument();
 	});
 
 	it("仅显示契约提供的 instrument identity", async () => {
 		render(<BacktestTrades jobId="bt-001" />, { wrapper: createWrapper() });
-		await expect(screen.findByText("Instrument #600519")).resolves.toBeInTheDocument();
-		expect(screen.getByText("Instrument #300750")).toBeInTheDocument();
+		await expect(screen.findByText("标的 #600519")).resolves.toBeInTheDocument();
+		expect(screen.getByText("标的 #300750")).toBeInTheDocument();
 		expect(screen.queryByText("贵州茅台")).not.toBeInTheDocument();
 	});
 

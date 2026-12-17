@@ -71,10 +71,10 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		const user = userEvent.setup();
 		render(<MarketsPage />, { wrapper: wrapper() });
 		await expect(screen.findByText("市场上下文加载失败")).resolves.toBeInTheDocument();
-		expect(screen.queryByText("Loading")).not.toBeInTheDocument();
+		expect(screen.queryByText("加载中")).not.toBeInTheDocument();
 		server.resetHandlers();
 		await user.click(screen.getByRole("button", { name: "重试市场上下文" }));
-		await expect(screen.findByText("Ready")).resolves.toBeInTheDocument();
+		await expect(screen.findByText("就绪")).resolves.toBeInTheDocument();
 	});
 
 	it("uses server-side exchange summary counts so exchange totals match total catalog denominator", async () => {
@@ -147,8 +147,8 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 			),
 		);
 		const { unmount } = render(<MarketsPage />, { wrapper: wrapper() });
-		await expect(screen.findByText("Degraded")).resolves.toBeInTheDocument();
-		expect(screen.getByText("Risk Off")).toBeInTheDocument();
+		await expect(screen.findByText("降级")).resolves.toBeInTheDocument();
+		expect(screen.getByText("风险规避")).toBeInTheDocument();
 		unmount();
 
 		server.use(
@@ -165,8 +165,8 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 			),
 		);
 		render(<MarketsPage />, { wrapper: wrapper() });
-		await expect(screen.findByText("Blocked")).resolves.toBeInTheDocument();
-		expect(screen.getByText("Balanced")).toBeInTheDocument();
+		await expect(screen.findByText("已阻断")).resolves.toBeInTheDocument();
+		expect(screen.getByText("均衡")).toBeInTheDocument();
 		expect(screen.getByText(/缺少 1 项核心输入/)).toBeInTheDocument();
 	});
 

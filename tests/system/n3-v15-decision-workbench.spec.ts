@@ -41,6 +41,12 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 	}) => {
 		test.setTimeout(120_000);
 		const browserErrors = captureBrowserErrors(page);
+		const httpFailures: string[] = [];
+		page.on("response", (response) => {
+			if (response.status() >= 400) {
+				httpFailures.push(`${response.status()} ${new URL(response.url()).pathname}`);
+			}
+		});
 		await page.setViewportSize({ width: 1366, height: 820 });
 
 		expect(AUTHORITATIVE_17_ROUTES).toHaveLength(17);
@@ -48,8 +54,26 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await page.goto(`${webOrigin}${route.path}`, { waitUntil: "networkidle" });
 			await expect(page.locator("#root"), `route ${route.id} rendered`).not.toBeEmpty();
 			await expect(page.getByText("Not Found"), `route ${route.id} is not 404`).toHaveCount(0);
+			// Every page owns exactly one visible h1 and never skips a heading level.
+			const headingAudit = await page.evaluate(() => {
+				const visible = (element: Element) => {
+					const box = element.getBoundingClientRect();
+					return box.width > 1 && box.height > 1;
+				};
+				const levels = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6")]
+					.filter(visible)
+					.map((element) => Number(element.tagName[1]));
+				return {
+					h1s: levels.filter((level) => level === 1).length,
+					skipped: levels.some((level, index) => level > (levels[index - 1] ?? 0) + 1),
+					levels,
+				};
+			});
+			expect(headingAudit.h1s, `route ${route.id} visible h1 count`).toBe(1);
+			expect(headingAudit.skipped, `route ${route.id} heading levels ${headingAudit.levels.join(",")}`).toBe(false);
 			await expectNoSeriousA11yBothThemes(page);
 		}
+		expect(httpFailures, "no HTTP response >= 400 across the 17 routes").toEqual([]);
 
 		// Verify 17-route zero expansion: retired routes remain Not Found
 		for (const retired of ["/showcase", "/markets/a-shares", "/research/factors/fx-1", "/portfolio/manual"]) {

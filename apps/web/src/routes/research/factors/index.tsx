@@ -5,7 +5,6 @@ import { FactorLabWorkflow } from "@/workflows/factor-lab";
 export const Route = createFileRoute("/research/factors/")({
 	validateSearch: parseFactorLabRouteSearch,
 	component: FactorLabRouteComponent,
-	staticData: { title: "因子实验室" },
 });
 
 function FactorLabRouteComponent() {

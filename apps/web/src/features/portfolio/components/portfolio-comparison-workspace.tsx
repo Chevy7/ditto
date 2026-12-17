@@ -453,9 +453,9 @@ export function PortfolioComparisonWorkspace({ identity }: PortfolioComparisonWo
 			<header className="mb-4 flex flex-wrap items-end justify-between gap-4">
 				<div>
 					<p className="font-data text-xs font-semibold tracking-[0.2em] text-(--color-foreground-tertiary)">
-						PORTFOLIO OVERVIEW
+						组合总览
 					</p>
-					<h1 className="mt-1 text-xl font-semibold text-(--color-foreground)">MODEL / PAPER / MANUAL</h1>
+					<h2 className="mt-1 text-xl font-semibold text-(--color-foreground)">MODEL / PAPER / MANUAL</h2>
 					<p className="mt-1 text-xs text-(--color-foreground-secondary)">同价、同日、同快照的可解释组合对照</p>
 				</div>
 				<div className="flex max-w-full flex-col items-end gap-2 text-right text-xs text-(--color-foreground-tertiary)">
