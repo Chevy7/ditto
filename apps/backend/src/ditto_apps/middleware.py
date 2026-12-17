@@ -194,8 +194,11 @@ class HTTPObservabilityMiddleware:
                 "ditto.request_id": request_id,
             },
         ) as request_span:
-            trace_id = get_trace_id()
-            request.state.trace_id = trace_id or None
+            # The trace id ties a response to its log lines and is part of the API
+            # surface: a request gets one even when no span is recorded (the
+            # production no-op tracer).
+            trace_id = get_trace_id() or str(uuid.uuid4())
+            request.state.trace_id = trace_id
 
             async def send_observed(message: Message) -> None:
                 nonlocal response_started, status_code
@@ -209,10 +212,7 @@ class HTTPObservabilityMiddleware:
                     )
                 await send(message)
 
-            with logger.contextualize(
-                request_id=request_id,
-                trace_id=trace_id or None,
-            ):
+            with logger.contextualize(request_id=request_id, trace_id=trace_id):
                 logger.info(
                     "HTTP request started",
                     event="http_request_started",
