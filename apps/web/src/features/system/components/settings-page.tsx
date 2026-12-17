@@ -145,6 +145,7 @@ export function SystemSettingsPage({
 	const [testChannel, setTestChannel] = useState<TestAlertRequest["channel"]>("both");
 	const [testReceipt, setTestReceipt] = useState<TestAlertReceipt | null>(null);
 	const [alertFeedback, setAlertFeedback] = useState<string | null>(null);
+	const [devDiagnosticsOpen, setDevDiagnosticsOpen] = useState(false);
 
 	const upstreamSources = healthQuery.data?.upstream_sources ?? [];
 	const trimmedAccount = defaultHomeAccount.trim();
@@ -204,7 +205,7 @@ export function SystemSettingsPage({
 				<section aria-label="系统设置" className="h-full overflow-y-auto p-(--density-panel-padding)">
 					<div className="grid grid-cols-1 items-start gap-(--section-gap) lg:grid-cols-2">
 						{/* 1. 工作台偏好 */}
-						<Panel data-info-level="l1" data-info-unit="workbench-preferences">
+						<Panel data-info-level="l1" data-info-unit="workbench-preferences" className="lg:col-span-2">
 							<PanelHeader title="工作台外观与交互偏好" subtitle="持久化至本地浏览器，即时切换零闪烁" />
 							<PanelBody scrollable={false}>
 								<SegmentedChoice
@@ -274,98 +275,6 @@ export function SystemSettingsPage({
 											{fallbackNotice}
 										</p>
 									)}
-								</div>
-							</PanelBody>
-						</Panel>
-
-						{/* 1B. V15 活体边角实时预览（直显：PnL 降权数字 / 密度行高 / 长 ETF 折行 / 缺口 / 固定手数 / 停牌） */}
-						<Panel data-testid="settings-live-corner-preview">
-							<PanelHeader
-								title="V15 活体边角实时预览"
-								subtitle={`${theme === "mist" ? "冰川银雾 (Mist)" : "纯炭 (Carbon)"} · ${marketRegion === "cn" ? "A 股红涨" : "国际绿涨"} · ${densityMeta.label}（220px 可见 ${densityMeta.visibleRows} 行）`}
-							/>
-							<PanelBody scrollable={false} className="space-y-2.5 p-3 text-xs">
-								<div className="flex flex-wrap items-baseline justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-3 py-2 font-data tabular-nums">
-									<div>
-										<span className="text-(--text-tertiary)">当日浮盈</span>
-										<span className="ml-2 text-base font-semibold text-(--market-up-fg)">
-											+<span className="num-currency">¥</span>12,480
-											<span className="num-decimal">.50</span>
-										</span>
-									</div>
-									<div>
-										<span className="text-(--text-tertiary)">回撤样例</span>
-										<span className="ml-2 text-base font-semibold text-(--market-down-fg)">
-											−<span className="num-currency">¥</span>3,215
-											<span className="num-decimal">.20</span>
-										</span>
-									</div>
-								</div>
-								<div className="overflow-x-auto rounded-(--radius-3) border border-(--border-subtle)">
-									<table className="w-full border-collapse text-xs">
-										<thead>
-											<tr className="border-b border-(--border-subtle) bg-(--surface-canvas) text-(--text-tertiary)">
-												<th className="px-2.5 py-1.5 text-left font-medium">边角样例标的</th>
-												<th className="px-2 py-1.5 text-right font-medium">报价 / 涨跌</th>
-												<th className="px-2.5 py-1.5 text-right font-medium">约束说明</th>
-											</tr>
-										</thead>
-										<tbody className="divide-y divide-(--border-subtle)">
-											<tr data-row-selected="true">
-												<td className={`max-w-52 px-2.5 ${densityMeta.rowPad}`}>
-													<div className="break-words font-medium text-(--text-primary)">
-														国泰中证全指证券公司交易型开放式指数证券投资基金 ETF
-													</div>
-													<div className="font-data text-(--text-muted-on-selected)">512880.SH · 长 ETF 名称折行</div>
-												</td>
-												<td className={`px-2 ${densityMeta.rowPad} text-right font-data tabular-nums`}>
-													<span className="text-(--text-primary)">1.184</span>{" "}
-													<span className="text-(--market-up-sel-fg)">+2.15%</span>
-												</td>
-												<td className={`px-2.5 ${densityMeta.rowPad} text-right font-data text-(--brand-accent)`}>
-													选中保对比
-												</td>
-											</tr>
-											<tr>
-												<td className={`px-2.5 ${densityMeta.rowPad}`}>
-													<div className="font-medium text-(--text-primary)">韦尔股份</div>
-													<div className="font-data text-(--text-tertiary)">603501.SH · 近零资金缺口</div>
-												</td>
-												<td className={`px-2 ${densityMeta.rowPad} text-right font-data tabular-nums`}>
-													<span className="text-(--text-primary)">96.45</span>{" "}
-													<span className="text-(--market-down-fg)">−0.74%</span>
-												</td>
-												<td className={`px-2.5 ${densityMeta.rowPad} text-right font-data text-(--status-warn-fg)`}>
-													缺口 ¥2,310
-												</td>
-											</tr>
-											<tr>
-												<td className={`px-2.5 ${densityMeta.rowPad}`}>
-													<div className="font-medium text-(--text-primary)">寒武纪</div>
-													<div className="font-data text-(--text-tertiary)">688256.SH · 科创固定手数</div>
-												</td>
-												<td className={`px-2 ${densityMeta.rowPad} text-right font-data tabular-nums`}>
-													<span className="text-(--text-primary)">324.80</span>{" "}
-													<span className="text-(--market-up-fg)">+1.40%</span>
-												</td>
-												<td className={`px-2.5 ${densityMeta.rowPad} text-right font-data text-(--text-secondary)`}>
-													200 股起步
-												</td>
-											</tr>
-											<tr>
-												<td className={`px-2.5 ${densityMeta.rowPad}`}>
-													<div className="font-medium text-(--text-primary)">海光信息</div>
-													<div className="font-data text-(--text-tertiary)">688041.SH · 停牌样例</div>
-												</td>
-												<td className={`px-2 ${densityMeta.rowPad} text-right font-data text-(--status-warn-fg)`}>
-													停牌 · 无报价
-												</td>
-												<td className={`px-2.5 ${densityMeta.rowPad} text-right font-data text-(--text-tertiary)`}>
-													昨收 132.40
-												</td>
-											</tr>
-										</tbody>
-									</table>
 								</div>
 							</PanelBody>
 						</Panel>
@@ -659,8 +568,127 @@ export function SystemSettingsPage({
 							</PanelBody>
 						</Panel>
 
-						{/* 5. V15 活体令牌与去色边角检视台（折叠访问，不新增生产路由） */}
-						<TokenCornerInspector />
+						{/* 5. 开发者视觉诊断与令牌检视台（默认收敛折叠，不向普通实盘界面暴露样例数据） */}
+						<Panel data-testid="settings-dev-diagnostics" className="lg:col-span-2">
+							<PanelHeader
+								title="开发者视觉诊断与令牌检视"
+								subtitle="仅用于视觉回归与色阶/边角自检；常规交易无需展开"
+								actions={
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										aria-expanded={devDiagnosticsOpen}
+										data-testid="settings-dev-diagnostics-toggle"
+										onClick={() => setDevDiagnosticsOpen((prev) => !prev)}
+									>
+										{devDiagnosticsOpen ? "收起诊断工具" : "展开视觉诊断与令牌检视"}
+									</Button>
+								}
+							/>
+							{devDiagnosticsOpen && (
+								<PanelBody scrollable={false} className="space-y-4 p-3">
+									<div
+										data-testid="settings-live-corner-preview"
+										className="space-y-2.5 rounded-(--radius-3) border border-(--border-subtle) p-3 text-xs"
+									>
+										<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
+											<span className="font-semibold text-(--text-primary)">V15 活体边角实时预览</span>
+											<span className="font-data text-(--text-tertiary)">
+												{theme === "mist" ? "冰川银雾 (Mist)" : "纯炭 (Carbon)"} ·{" "}
+												{marketRegion === "cn" ? "A 股红涨" : "国际绿涨"} · {densityMeta.label}（220px 可见{" "}
+												{densityMeta.visibleRows} 行）
+											</span>
+										</div>
+										<div className="flex flex-wrap items-baseline justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-3 py-2 font-data tabular-nums">
+											<div>
+												<span className="text-(--text-tertiary)">当日浮盈</span>
+												<span className="ml-2 text-base font-semibold text-(--market-up-fg)">
+													+<span className="num-currency">¥</span>12,480
+													<span className="num-decimal">.50</span>
+												</span>
+											</div>
+											<div>
+												<span className="text-(--text-tertiary)">回撤样例</span>
+												<span className="ml-2 text-base font-semibold text-(--market-down-fg)">
+													−<span className="num-currency">¥</span>3,215
+													<span className="num-decimal">.20</span>
+												</span>
+											</div>
+										</div>
+										<div className="overflow-x-auto rounded-(--radius-3) border border-(--border-subtle)">
+											<table className="w-full border-collapse text-xs">
+												<thead>
+													<tr className="border-b border-(--border-subtle) bg-(--surface-canvas) text-(--text-tertiary)">
+														<th className="px-2.5 py-1.5 text-left font-medium">边角样例标的</th>
+														<th className="px-2 py-1.5 text-right font-medium">报价 / 涨跌</th>
+														<th className="px-2.5 py-1.5 text-right font-medium">约束说明</th>
+													</tr>
+												</thead>
+												<tbody className="divide-y divide-(--border-subtle)">
+													<tr data-row-selected="true">
+														<td className={`max-w-52 px-2.5 ${densityMeta.rowPad}`}>
+															<div className="break-words font-medium text-(--text-primary)">
+																国泰中证全指证券公司交易型开放式指数证券投资基金 ETF
+															</div>
+															<div className="font-data text-(--text-muted-on-selected)">
+																512880.SH · 长 ETF 名称折行
+															</div>
+														</td>
+														<td className={`px-2 ${densityMeta.rowPad} text-right font-data tabular-nums`}>
+															<span className="text-(--text-primary)">1.184</span>{" "}
+															<span className="text-(--market-up-sel-fg)">+2.15%</span>
+														</td>
+														<td className={`px-2.5 ${densityMeta.rowPad} text-right font-data text-(--brand-accent)`}>
+															选中保对比
+														</td>
+													</tr>
+													<tr>
+														<td className={`px-2.5 ${densityMeta.rowPad}`}>
+															<div className="font-medium text-(--text-primary)">韦尔股份</div>
+															<div className="font-data text-(--text-tertiary)">603501.SH · 近零资金缺口</div>
+														</td>
+														<td className={`px-2 ${densityMeta.rowPad} text-right font-data tabular-nums`}>
+															<span className="text-(--text-primary)">96.45</span>{" "}
+															<span className="text-(--market-down-fg)">−0.74%</span>
+														</td>
+														<td className={`px-2.5 ${densityMeta.rowPad} text-right font-data text-(--status-warn-fg)`}>
+															缺口 ¥2,310
+														</td>
+													</tr>
+													<tr>
+														<td className={`px-2.5 ${densityMeta.rowPad}`}>
+															<div className="font-medium text-(--text-primary)">寒武纪</div>
+															<div className="font-data text-(--text-tertiary)">688256.SH · 科创固定手数</div>
+														</td>
+														<td className={`px-2 ${densityMeta.rowPad} text-right font-data tabular-nums`}>
+															<span className="text-(--text-primary)">324.80</span>{" "}
+															<span className="text-(--market-up-fg)">+1.40%</span>
+														</td>
+														<td className={`px-2.5 ${densityMeta.rowPad} text-right font-data text-(--text-secondary)`}>
+															200 股起步
+														</td>
+													</tr>
+													<tr>
+														<td className={`px-2.5 ${densityMeta.rowPad}`}>
+															<div className="font-medium text-(--text-primary)">海光信息</div>
+															<div className="font-data text-(--text-tertiary)">688041.SH · 停牌样例</div>
+														</td>
+														<td className={`px-2 ${densityMeta.rowPad} text-right font-data text-(--status-warn-fg)`}>
+															停牌 · 无报价
+														</td>
+														<td className={`px-2.5 ${densityMeta.rowPad} text-right font-data text-(--text-tertiary)`}>
+															昨收 132.40
+														</td>
+													</tr>
+												</tbody>
+											</table>
+										</div>
+									</div>
+									<TokenCornerInspector />
+								</PanelBody>
+							)}
+						</Panel>
 					</div>
 				</section>
 			}

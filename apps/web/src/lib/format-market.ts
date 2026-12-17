@@ -79,3 +79,38 @@ export function pctDirectionClass(value: number | null | undefined): string {
 	}
 	return value > 0 ? "text-(--color-market-up)" : "text-(--color-market-down)";
 }
+
+export interface CurrencyDisplayParts {
+	readonly sign: string;
+	readonly integer: string;
+	readonly decimal: string;
+}
+
+/**
+ * Split a numeric currency/price readout into integer and fractional parts
+ * for V15 `.num-currency` / `.num-decimal` institutional hierarchy rendering.
+ */
+export function splitCurrencyParts(
+	value: number,
+	options?: { readonly signed?: boolean; readonly digits?: number },
+): CurrencyDisplayParts {
+	const signed = options?.signed ?? false;
+	const digits = options?.digits ?? 2;
+	if (!Number.isFinite(value)) {
+		return { sign: "", integer: "—", decimal: "" };
+	}
+	const sign = value < 0 ? "−" : signed && value > 0 ? "+" : "";
+	const formatted = Math.abs(value).toLocaleString("en-US", {
+		minimumFractionDigits: digits,
+		maximumFractionDigits: digits,
+	});
+	const dotIdx = formatted.indexOf(".");
+	if (dotIdx < 0) {
+		return { sign, integer: formatted, decimal: "" };
+	}
+	return {
+		sign,
+		integer: formatted.slice(0, dotIdx),
+		decimal: formatted.slice(dotIdx),
+	};
+}

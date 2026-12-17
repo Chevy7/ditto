@@ -1,8 +1,8 @@
 # local-198 · Stage A2：V15 像素级实装、图表/编辑器/表格重构与真实 React 视觉门
 
 - 本地 ID：`local-198`
-- 状态：`in-progress`
-- 标签：`in-progress`
+- 状态：`done`
+- 标签：`done`
 - 负责人：antigravity
 - 父票：无（Apex SOTA 总纲 Stage A2，见 [总纲蓝图](../../../plans/2026-12-17-ditto-apex-sota-closure-roadmap.md)）
 - 关联：[local-197](local-197.md) · [local-199](local-199.md) · [DESIGN.md](../../../../apps/web/DESIGN.md)

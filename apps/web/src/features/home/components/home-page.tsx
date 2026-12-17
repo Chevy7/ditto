@@ -273,7 +273,7 @@ export function HomePage({
 							<section
 								data-info-level="l1"
 								data-info-unit="today-market-breadth"
-								className="grid grid-cols-1 gap-x-6 gap-y-4 px-(--density-gutter) py-4 sm:grid-cols-[clamp(156px,16vw,216px)_minmax(0,1fr)]"
+								className="hairline-band grid grid-cols-1 gap-x-6 gap-y-4 px-(--density-gutter) py-4 sm:grid-cols-[clamp(156px,16vw,216px)_minmax(0,1fr)]"
 							>
 								<div className="flex flex-col gap-1.5">
 									<div className="flex items-center gap-1.5 text-sm font-medium text-(--color-foreground)">
@@ -353,7 +353,7 @@ export function HomePage({
 									</div>
 
 									{coreIndices.length > 0 && (
-										<div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-(--color-border-subtle) pt-2.5 lg:grid-cols-4">
+										<div className="hairline-divider grid grid-cols-2 gap-x-4 gap-y-2 border-t pt-2.5 lg:grid-cols-4">
 											{coreIndices.map((idx) => (
 												<div key={idx.index_code} className="min-w-0">
 													<p className="truncate text-xs text-(--color-foreground-tertiary)">{idx.name}</p>
@@ -391,7 +391,7 @@ export function HomePage({
 							<section
 								data-info-level="l2"
 								data-info-unit="today-alerts-signals"
-								className="grid grid-cols-1 gap-x-6 gap-y-4 border-t border-(--color-border-subtle) px-(--density-gutter) py-4 sm:grid-cols-[clamp(156px,16vw,216px)_minmax(0,1fr)]"
+								className="hairline-band grid grid-cols-1 gap-x-6 gap-y-4 px-(--density-gutter) py-4 sm:grid-cols-[clamp(156px,16vw,216px)_minmax(0,1fr)]"
 							>
 								<div className="flex flex-col gap-1.5">
 									<div className="flex items-center gap-1.5 text-sm font-medium text-(--color-foreground)">

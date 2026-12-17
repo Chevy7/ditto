@@ -1303,7 +1303,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			<header
 				data-info-level="l1"
 				data-info-unit="portfolio-signals-summary"
-				className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border-subtle) pb-3"
+				className="hairline-band flex flex-wrap items-center justify-between gap-3 px-1 pb-3"
 			>
 				<div>
 					<div className="flex flex-wrap items-center gap-2">
@@ -1468,8 +1468,8 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				</div>
 			)}
 
-			<div className="grid gap-2 sm:grid-cols-4 text-xs">
-				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+			<div className="hairline-band grid divide-y divide-(--border-subtle) sm:grid-cols-4 sm:divide-x sm:divide-y-0 text-xs">
+				<div className="px-3 py-2">
 					<div className="text-(--color-foreground-secondary)">活跃策略数</div>
 					<div
 						data-testid="signals-kpi-active-strategies"
@@ -1478,7 +1478,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						{isSignalsError ? "—" : (signalsQuery.data?.active_strategy_count ?? 0)}
 					</div>
 				</div>
-				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+				<div className="px-3 py-2">
 					<div className="text-(--color-foreground-secondary)">今日信号总数</div>
 					<div
 						data-testid="signals-kpi-total"
@@ -1487,7 +1487,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						{isSignalsError ? "—" : signals.length}
 					</div>
 				</div>
-				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+				<div className="px-3 py-2">
 					<div className="text-(--color-foreground-secondary)">排雷提示</div>
 					<div
 						data-testid="signals-kpi-minefield"
@@ -1496,7 +1496,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						{isSignalsError ? "—" : minefieldCount}
 					</div>
 				</div>
-				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+				<div className="px-3 py-2">
 					<div className="text-(--color-foreground-secondary)">已主动否决（Veto）</div>
 					<div
 						data-testid="signals-kpi-veto"
@@ -1677,7 +1677,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 
 				{/* Right pane: V15 Multi-Fill Execution Plan & Share Conservation */}
 				{hasSignals && selectedSignal && (
-					<div className="min-w-0">
+					<div className="hairline-divider min-w-0 xl:border-l xl:pl-(--density-gutter)">
 						<SignalPlanExecutionPanel
 							signal={selectedSignal}
 							plan={selectedPlan}

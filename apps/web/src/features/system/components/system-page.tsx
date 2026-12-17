@@ -96,9 +96,9 @@ const CLOCK_AXIS_END_MIN = 23 * 60;
 const CLOCK_AXIS_SPAN_MIN = CLOCK_AXIS_END_MIN - CLOCK_AXIS_START_MIN;
 
 const WAVE_DEFAULT_MINUTES: Readonly<Record<string, number>> = {
-	wave4: 8 * 60 + 40,
-	wave1: 17 * 60 + 45,
-	wave2: 20 * 60 + 20,
+	wave4: 8 * 60 + 45,
+	wave1: 17 * 60 + 30,
+	wave2: 20 * 60 + 15,
 	wave3: 22 * 60 + 15,
 };
 
@@ -161,12 +161,13 @@ function ProportionalWaveClockAxis({ waves }: { readonly waves: readonly WaveHea
 	const afternoonEnd = toX(15 * 60);
 	const axisTicks = [
 		{ label: "08:00", mins: 8 * 60 },
+		{ label: "08:45", mins: 8 * 60 + 45 },
 		{ label: "09:30", mins: 9 * 60 + 30 },
 		{ label: "11:30", mins: 11 * 60 + 30 },
 		{ label: "13:00", mins: 13 * 60 },
 		{ label: "15:00", mins: 15 * 60 },
-		{ label: "17:45", mins: 17 * 60 + 45 },
-		{ label: "20:20", mins: 20 * 60 + 20 },
+		{ label: "17:30", mins: 17 * 60 + 30 },
+		{ label: "20:15", mins: 20 * 60 + 15 },
 		{ label: "22:15", mins: 22 * 60 + 15 },
 		{ label: "23:00", mins: 23 * 60 },
 	];
@@ -725,149 +726,138 @@ export function SystemPage() {
 						</Panel>
 					) : health ? (
 						<>
-							{/* 业务优先状态头：现在能做什么 */}
+							{/* Unified V15 Hairline Status Hero (merges duplicate business-status & affected-uses banners) */}
 							{(() => {
 								const hero = buildBusinessStatusHero(health);
 								return (
 									<section
-										aria-label="现在能做什么业务状态摘要"
-										data-testid="system-business-status-hero"
-										className={`rounded-(--radius-4) border px-4 py-3 ${
-											hero.tone === "healthy"
-												? "border-(--border-subtle) bg-(--status-ok-bg)"
-												: hero.tone === "critical"
-													? "border-(--feedback-banner-critical-border) bg-(--feedback-banner-critical-bg)"
-													: "border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg)"
+										aria-label="系统与用途就绪总览"
+										data-testid="system-affected-banner"
+										className={`hairline-band rounded-(--radius-card) border p-3 ${
+											hero.tone === "critical"
+												? "border-(--feedback-banner-critical-border) bg-(--feedback-banner-critical-bg)"
+												: hero.tone === "warning" || health.overall_status !== "healthy"
+													? "border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg)"
+													: "border-(--border-subtle) bg-(--surface-panel-base)"
 										}`}
 									>
-										<div className="flex flex-wrap items-center justify-between gap-2">
-											<span className="text-xs font-semibold text-(--text-secondary)">现在能做什么</span>
-											<span className="font-data text-xs tabular-nums text-(--text-tertiary)">
-												QueryClock {health.current_clock.as_of_date} · {health.current_clock.phase}
-											</span>
+										<div data-testid="system-business-status-hero">
+											<div className="flex flex-wrap items-center justify-between gap-2">
+												<div className="flex flex-wrap items-center gap-2">
+													<span className="text-xs font-semibold text-(--text-secondary)">现在能做什么</span>
+													<h1 className="text-sm font-semibold text-(--color-foreground)">
+														{health.lake_initialized === false
+															? "数据湖尚未完成初始化"
+															: health.overall_status === "healthy"
+																? "全链路数据就绪"
+																: "当前存在降级或隔离项"}
+													</h1>
+													<StatusBadge
+														label={health.overall_status}
+														variant={statusBadgeVariant(health.overall_status)}
+														size="sm"
+													/>
+													<StatusBadge
+														label={health.service_alive === false ? "service:down" : "service:alive"}
+														variant={health.service_alive === false ? "critical" : "healthy"}
+														size="sm"
+													/>
+												</div>
+												<span className="font-data text-xs text-(--color-foreground-secondary)">
+													最近可用日 {health.latest_available_date ?? "—"} · {health.datasets.length} 张数据湖表 ·{" "}
+													{health.anomalies.length} 条隔离记录 · {health.drift_logs.length} 条漂移日志
+												</span>
+											</div>
+											<p className="mt-1 text-sm font-semibold text-(--text-primary)">{hero.headline}</p>
+											<p className="mt-0.5 text-xs text-(--text-secondary)">{hero.detail}</p>
 										</div>
-										<p className="mt-1 text-sm font-semibold text-(--text-primary)">{hero.headline}</p>
-										<p className="mt-0.5 text-xs text-(--text-secondary)">{hero.detail}</p>
+										{recommendedRecovery && (
+											<div
+												data-testid="system-recommended-action"
+												className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-(--radius-2) border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5 text-xs"
+											>
+												<span className="text-(--color-foreground)">建议修复：{recommendedRecovery.description}</span>
+												{recommendedRecovery.buttonLabel && (
+													<Button
+														type="button"
+														size="xs"
+														variant="default"
+														data-testid="system-recommended-action-btn"
+														disabled={isRecoveryPending(recommendedRecovery)}
+														onClick={() => handleRecoveryAction(recommendedRecovery)}
+													>
+														{recommendedRecovery.buttonLabel}
+													</Button>
+												)}
+											</div>
+										)}
+										{health.affected_uses && health.affected_uses.length > 0 ? (
+											<ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-(--color-foreground)">
+												{health.affected_uses.map((item) => (
+													<li key={item}>{item}</li>
+												))}
+											</ul>
+										) : (
+											<p className="mt-1.5 text-xs text-(--color-foreground-secondary)">
+												当前全链路可用，无受影响研究或行情用途。
+											</p>
+										)}
+										{health.use_readiness && health.use_readiness.length > 0 && (
+											<div
+												data-testid="system-use-readiness"
+												className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-5"
+											>
+												{health.use_readiness.map((useItem) => (
+													<article
+														key={useItem.use_key}
+														data-testid={`system-use-${useItem.use_key}`}
+														className="rounded-(--radius-2) border border-(--color-border-subtle) bg-(--color-surface-1) p-2 text-xs"
+													>
+														<div className="flex items-center justify-between gap-1.5">
+															<span className="font-semibold text-(--color-foreground)">{useItem.label}</span>
+															<StatusBadge
+																label={useItem.status}
+																variant={statusBadgeVariant(useItem.status)}
+																size="sm"
+															/>
+														</div>
+														<p className="mt-1 font-data text-(--color-foreground-secondary)">
+															可用日 {useItem.latest_available_date ?? "—"}
+														</p>
+														{useItem.missing_datasets && useItem.missing_datasets.length > 0 && (
+															<p className="mt-0.5 truncate font-data text-(--color-risk-warning-fg)">
+																缺：{useItem.missing_datasets.join(", ")}
+															</p>
+														)}
+														{(() => {
+															const useRecovery = parseRecoveryAction(useItem.recovery_action);
+															if (!useRecovery) return null;
+															return useRecovery.buttonLabel ? (
+																<div className="mt-1.5">
+																	<Button
+																		type="button"
+																		size="xs"
+																		variant="outline"
+																		data-testid={`system-use-recover-${useItem.use_key}`}
+																		disabled={isRecoveryPending(useRecovery)}
+																		onClick={() => handleRecoveryAction(useRecovery)}
+																	>
+																		{useRecovery.buttonLabel}
+																	</Button>
+																</div>
+															) : (
+																<p className="mt-0.5 truncate font-data text-(--color-foreground-tertiary)">
+																	修复：{useRecovery.description}
+																</p>
+															);
+														})()}
+													</article>
+												))}
+											</div>
+										)}
 									</section>
 								);
 							})()}
-
-							{/* 第 1 层：受影响用途优先横幅（服务存活 vs 用途就绪分离表达） */}
-							<section
-								aria-label="受影响用途摘要"
-								data-testid="system-affected-banner"
-								className={`rounded-md border p-3 ${
-									health.overall_status === "healthy"
-										? "border-(--color-border) bg-(--color-surface-1)"
-										: "border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg)"
-								}`}
-							>
-								<div className="flex flex-wrap items-center justify-between gap-2">
-									<div className="flex flex-wrap items-center gap-2">
-										<h1 className="text-sm font-semibold text-(--color-foreground)">
-											{health.lake_initialized === false
-												? "数据湖尚未完成初始化"
-												: health.overall_status === "healthy"
-													? "全链路数据就绪"
-													: "当前存在降级或隔离项"}
-										</h1>
-										<StatusBadge
-											label={health.overall_status}
-											variant={statusBadgeVariant(health.overall_status)}
-											size="sm"
-										/>
-										<StatusBadge
-											label={health.service_alive === false ? "service:down" : "service:alive"}
-											variant={health.service_alive === false ? "critical" : "healthy"}
-											size="sm"
-										/>
-									</div>
-									<span className="font-data text-xs text-(--color-foreground-secondary)">
-										最近可用日 {health.latest_available_date ?? "—"} · {health.datasets.length} 张数据湖表 ·{" "}
-										{health.anomalies.length} 条隔离记录 · {health.drift_logs.length} 条漂移日志
-									</span>
-								</div>
-								{recommendedRecovery && (
-									<div
-										data-testid="system-recommended-action"
-										className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5 text-xs"
-									>
-										<span className="text-(--color-foreground)">建议修复：{recommendedRecovery.description}</span>
-										{recommendedRecovery.buttonLabel && (
-											<Button
-												type="button"
-												size="xs"
-												variant="default"
-												data-testid="system-recommended-action-btn"
-												disabled={isRecoveryPending(recommendedRecovery)}
-												onClick={() => handleRecoveryAction(recommendedRecovery)}
-											>
-												{recommendedRecovery.buttonLabel}
-											</Button>
-										)}
-									</div>
-								)}
-								{health.affected_uses && health.affected_uses.length > 0 ? (
-									<ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-(--color-foreground)">
-										{health.affected_uses.map((item) => (
-											<li key={item}>{item}</li>
-										))}
-									</ul>
-								) : (
-									<p className="mt-1.5 text-xs text-(--color-foreground-secondary)">
-										当前全链路可用，无受影响研究或行情用途。
-									</p>
-								)}
-								{health.use_readiness && health.use_readiness.length > 0 && (
-									<div
-										data-testid="system-use-readiness"
-										className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-5"
-									>
-										{health.use_readiness.map((useItem) => (
-											<article
-												key={useItem.use_key}
-												data-testid={`system-use-${useItem.use_key}`}
-												className="rounded border border-(--color-border-subtle) bg-(--color-surface-1) p-2 text-xs"
-											>
-												<div className="flex items-center justify-between gap-1.5">
-													<span className="font-semibold text-(--color-foreground)">{useItem.label}</span>
-													<StatusBadge label={useItem.status} variant={statusBadgeVariant(useItem.status)} size="sm" />
-												</div>
-												<p className="mt-1 font-data text-(--color-foreground-secondary)">
-													可用日 {useItem.latest_available_date ?? "—"}
-												</p>
-												{useItem.missing_datasets && useItem.missing_datasets.length > 0 && (
-													<p className="mt-0.5 truncate font-data text-(--color-risk-warning-fg)">
-														缺：{useItem.missing_datasets.join(", ")}
-													</p>
-												)}
-												{(() => {
-													const useRecovery = parseRecoveryAction(useItem.recovery_action);
-													if (!useRecovery) return null;
-													return useRecovery.buttonLabel ? (
-														<div className="mt-1.5">
-															<Button
-																type="button"
-																size="xs"
-																variant="outline"
-																data-testid={`system-use-recover-${useItem.use_key}`}
-																disabled={isRecoveryPending(useRecovery)}
-																onClick={() => handleRecoveryAction(useRecovery)}
-															>
-																{useRecovery.buttonLabel}
-															</Button>
-														</div>
-													) : (
-														<p className="mt-0.5 truncate font-data text-(--color-foreground-tertiary)">
-															修复：{useRecovery.description}
-														</p>
-													);
-												})()}
-											</article>
-										))}
-									</div>
-								)}
-							</section>
 
 							{/* 单进程运行时状态：嵌入式调度器、3 库迁移状态与最近分级热备回执 */}
 							{(health.scheduler || health.latest_backup || (health.databases && health.databases.length > 0)) && (

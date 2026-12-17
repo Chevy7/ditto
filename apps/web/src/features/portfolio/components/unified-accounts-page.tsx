@@ -65,21 +65,21 @@ const TAB_CONFIG: readonly {
 	{
 		id: "model",
 		label: "Model 目标组合",
-		subtitle: "矿蓝 · 策略目标与三账本对比",
+		subtitle: "策略目标权重与三账本对比",
 		dotClass: "bg-(--chart-combo-model)",
 		activeBorderClass: "border-(--chart-combo-model) bg-(--color-interaction-active-bg)",
 	},
 	{
 		id: "paper",
 		label: "Paper 模拟账户",
-		subtitle: "灰紫 · Wave 2 自动跟跑与对账",
+		subtitle: "Wave 2 盘后机械自动跟跑与对账",
 		dotClass: "bg-(--chart-combo-paper)",
 		activeBorderClass: "border-(--chart-combo-paper) bg-(--color-interaction-active-bg)",
 	},
 	{
 		id: "manual",
 		label: "Manual 实盘账本",
-		subtitle: "暖琥珀 · 单事件溯源 / 1R / 标签 / 轻快照",
+		subtitle: "不可变单事件溯源 · 1R · 标签 · 轻快照",
 		dotClass: "bg-(--chart-combo-manual)",
 		activeBorderClass: "border-(--chart-combo-manual) bg-(--color-interaction-active-bg)",
 	},
@@ -380,12 +380,12 @@ export function UnifiedAccountsPage({
 			<header
 				data-info-level="l1"
 				data-info-unit="portfolio-accounts-header"
-				className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border-subtle) pb-3"
+				className="hairline-band flex flex-wrap items-center justify-between gap-3 pb-3"
 			>
 				<div>
 					<h1 className="text-lg font-semibold text-(--color-foreground)">三账户统一工作台 · Model / Paper / Manual</h1>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-						零刷新切换 Model（矿蓝）/ Paper（灰紫）/ Manual（暖琥珀）三类账户。
+						零刷新切换策略目标（Model）、模拟跟跑（Paper）与手工实盘（Manual）三类账本。
 					</p>
 				</div>
 				<div role="tablist" aria-label="三账户切换" className="flex flex-wrap items-center gap-2">

@@ -108,7 +108,7 @@ export function InstrumentHubPage({
 					}
 					tabs={
 						<div
-							className="flex h-11 items-center border-b border-(--color-border-subtle) px-3"
+							className="hairline-band flex h-9 items-center px-3"
 							data-info-level="l1"
 							data-info-unit="instrument-tabs"
 						>

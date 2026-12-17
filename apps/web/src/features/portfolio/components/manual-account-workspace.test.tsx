@@ -1283,6 +1283,7 @@ describe("ManualAccountWorkspace", () => {
 		await pickInstrument42(user);
 		await user.type(screen.getByLabelText("数量"), "100");
 		await user.type(screen.getByLabelText("价格"), "20");
+		await user.click(screen.getByTestId("manual-composer-advanced-toggle"));
 		await user.type(screen.getByLabelText("计划入场价（1R）"), "20");
 		await user.type(screen.getByLabelText("结构止损价（1R）"), "18");
 		await user.type(screen.getByLabelText("计划目标价（1R）"), "26");

@@ -16,7 +16,7 @@ import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
-import { shanghaiTodayIso } from "@/lib/format-market";
+import { shanghaiTodayIso, splitCurrencyParts } from "@/lib/format-market";
 import { fetchManualAccounts } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";
 import { tradingKeys } from "../api/query-keys";
@@ -836,13 +836,9 @@ export function ReviewCockpitPage({
 	return (
 		<div data-testid="review-cockpit-page" className="grid gap-(--density-gutter) p-(--density-panel-padding)">
 			<HistoricalIndependentBanner isHistorical={isHistoricalReadOnly} asOfDate={clockAsOfDate} />
-			{/* Fixed top review selector & PIT export bar */}
-			<header
-				data-info-level="l1"
-				data-info-unit="portfolio-review-header"
-				className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border-subtle) pb-3"
-			>
-				<div>
+			{/* Clean 2-Group V15 Hairline Review Header: Row 1 Scope & Primary Controls; Row 2 Comparators & Exports */}
+			<header data-info-level="l1" data-info-unit="portfolio-review-header" className="hairline-band space-y-2 pb-3">
+				<div className="flex flex-wrap items-center justify-between gap-3">
 					<div className="flex flex-wrap items-center gap-2">
 						<span
 							className={`inline-block h-2.5 w-2.5 rounded-full ${
@@ -850,7 +846,7 @@ export function ReviewCockpitPage({
 							}`}
 							aria-hidden="true"
 						/>
-						<h1 className="text-lg font-semibold text-(--color-foreground)">
+						<h1 className="text-base font-semibold text-(--color-foreground)">
 							深度复盘驾驶舱 · 量化 × PA / ICT / 威科夫
 						</h1>
 						{isHistoricalReadOnly && (
@@ -862,125 +858,128 @@ export function ReviewCockpitPage({
 							</span>
 						)}
 					</div>
-					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-						资金变化恒等式 + 8 步闭合执行 Alpha 瀑布 + Carino 多期 Brinson 归因 + 精确 1R 标签统计 + 月度纪律日历与 K
-						线回放。
-					</p>
-				</div>
-				<div className="flex flex-wrap items-center gap-2 text-xs">
-					<select
-						aria-label="复盘账户"
-						value={effectiveAccountId}
-						onChange={(e) => setAccountId(e.currentTarget.value)}
-						className={INPUT_CLASS}
-					>
-						<option value="">选择账户</option>
-						{allAccountOptions.map((acc) => (
-							<option key={`${acc.kind}:${acc.accountId}`} value={acc.accountId}>
-								{acc.kind === "paper" ? "Paper" : "Manual"} · {acc.accountName}
-							</option>
-						))}
-					</select>
-					<select
-						aria-label="对照 Paper 账户"
-						value={comparePaperAccountId}
-						onChange={(e) => setComparePaperAccountId(e.currentTarget.value)}
-						className={INPUT_CLASS}
-					>
-						<option value="">对照 Paper：未指定</option>
-						{paperAccountOptions.map((acc) => (
-							<option key={acc.account_id} value={acc.account_id}>
-								Paper · {acc.account_name}
-							</option>
-						))}
-					</select>
-					<select
-						aria-label="对照 Model 策略"
-						value={compareStrategyId}
-						onChange={(e) => setCompareStrategyId(e.currentTarget.value)}
-						className={INPUT_CLASS}
-					>
-						<option value="">对照策略：未指定</option>
-						{strategyOptions.map((opt) => (
-							<option key={opt.strategyId} value={opt.strategyId}>
-								Model · {opt.name}
-							</option>
-						))}
-					</select>
-					<select
-						aria-label="Brinson 基准指数"
-						value={benchmarkIndexCode}
-						onChange={(e) => setBenchmarkIndexCode(e.currentTarget.value)}
-						className={INPUT_CLASS}
-					>
-						{BENCHMARK_INDEX_OPTIONS.map((opt) => (
-							<option key={opt.code || "auto"} value={opt.code}>
-								{opt.label}
-							</option>
-						))}
-					</select>
-					<div className="inline-flex overflow-hidden rounded-(--radius-sm) border border-(--color-border-subtle)">
-						{(
-							[
-								["week", "周"],
-								["month", "月"],
-								["quarter", "季"],
-								["custom", "自定义"],
-							] as const
-						).map(([key, label]) => (
-							<button
-								key={key}
-								type="button"
-								aria-pressed={periodPreset === key}
-								onClick={() => applyPreset(key)}
-								className={`px-2.5 py-1 text-xs ${
-									periodPreset === key
-										? "bg-(--color-interaction-active-bg) text-(--color-foreground)"
-										: "bg-(--color-surface-1) text-(--color-foreground-secondary)"
-								}`}
-							>
-								{label}
-							</button>
-						))}
+					<div className="flex flex-wrap items-center gap-2 text-xs">
+						<select
+							aria-label="复盘账户"
+							value={effectiveAccountId}
+							onChange={(e) => setAccountId(e.currentTarget.value)}
+							className={INPUT_CLASS}
+						>
+							<option value="">选择账户</option>
+							{allAccountOptions.map((acc) => (
+								<option key={`${acc.kind}:${acc.accountId}`} value={acc.accountId}>
+									{acc.kind === "paper" ? "Paper" : "Manual"} · {acc.accountName}
+								</option>
+							))}
+						</select>
+						<div className="inline-flex overflow-hidden rounded-(--radius-sm) border border-(--color-border-subtle)">
+							{(
+								[
+									["week", "周"],
+									["month", "月"],
+									["quarter", "季"],
+									["custom", "自定义"],
+								] as const
+							).map(([key, label]) => (
+								<button
+									key={key}
+									type="button"
+									aria-pressed={periodPreset === key}
+									onClick={() => applyPreset(key)}
+									className={`px-2.5 py-1 text-xs ${
+										periodPreset === key
+											? "bg-(--color-interaction-active-bg) text-(--color-foreground)"
+											: "bg-(--color-surface-1) text-(--color-foreground-secondary)"
+									}`}
+								>
+									{label}
+								</button>
+							))}
+						</div>
+						<input
+							aria-label="复盘开始日期"
+							type="date"
+							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
+							value={startDate}
+							onChange={(e) => {
+								setPeriodPreset("custom");
+								const raw = e.currentTarget.value;
+								const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
+								setStartDate(clamped);
+							}}
+							className={INPUT_CLASS}
+						/>
+						<input
+							aria-label="复盘结束日期"
+							type="date"
+							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
+							value={endDate}
+							onChange={(e) => {
+								setPeriodPreset("custom");
+								const raw = e.currentTarget.value;
+								const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
+								setEndDate(clamped);
+							}}
+							className={INPUT_CLASS}
+						/>
+						<Button
+							size="sm"
+							variant="default"
+							data-testid="review-open-blind-replay"
+							onClick={() => setBlindReplayOpen(true)}
+						>
+							进入独立盲测训练营
+						</Button>
 					</div>
-					<input
-						aria-label="复盘开始日期"
-						type="date"
-						max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
-						value={startDate}
-						onChange={(e) => {
-							setPeriodPreset("custom");
-							const raw = e.currentTarget.value;
-							const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
-							setStartDate(clamped);
-						}}
-						className={INPUT_CLASS}
-					/>
-					<input
-						aria-label="复盘结束日期"
-						type="date"
-						max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
-						value={endDate}
-						onChange={(e) => {
-							setPeriodPreset("custom");
-							const raw = e.currentTarget.value;
-							const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
-							setEndDate(clamped);
-						}}
-						className={INPUT_CLASS}
-					/>
-					<Button
-						size="sm"
-						variant="default"
-						data-testid="review-open-blind-replay"
-						onClick={() => setBlindReplayOpen(true)}
-					>
-						进入独立盲测训练营
-					</Button>
+				</div>
+
+				{/* Group 2 Strip: Three-Track Comparators + Benchmark + PIT Exports */}
+				<div className="hairline-divider flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs">
+					<div className="flex flex-wrap items-center gap-2">
+						<span className="text-(--text-tertiary)">三轨对照：</span>
+						<select
+							aria-label="对照 Paper 账户"
+							value={comparePaperAccountId}
+							onChange={(e) => setComparePaperAccountId(e.currentTarget.value)}
+							className={INPUT_CLASS}
+						>
+							<option value="">对照 Paper：未指定</option>
+							{paperAccountOptions.map((acc) => (
+								<option key={acc.account_id} value={acc.account_id}>
+									Paper · {acc.account_name}
+								</option>
+							))}
+						</select>
+						<select
+							aria-label="对照 Model 策略"
+							value={compareStrategyId}
+							onChange={(e) => setCompareStrategyId(e.currentTarget.value)}
+							className={INPUT_CLASS}
+						>
+							<option value="">对照策略：未指定</option>
+							{strategyOptions.map((opt) => (
+								<option key={opt.strategyId} value={opt.strategyId}>
+									Model · {opt.name}
+								</option>
+							))}
+						</select>
+						<select
+							aria-label="Brinson 基准指数"
+							value={benchmarkIndexCode}
+							onChange={(e) => setBenchmarkIndexCode(e.currentTarget.value)}
+							className={INPUT_CLASS}
+						>
+							{BENCHMARK_INDEX_OPTIONS.map((opt) => (
+								<option key={opt.code || "auto"} value={opt.code}>
+									{opt.label}
+								</option>
+							))}
+						</select>
+					</div>
 					{cockpit && (
-						<>
+						<div className="flex flex-wrap items-center gap-1.5">
 							<Button
-								size="sm"
+								size="xs"
 								variant="secondary"
 								data-testid="review-export-report-markdown"
 								onClick={() => setMarkdownModalOpen(true)}
@@ -988,8 +987,8 @@ export function ReviewCockpitPage({
 								周期复盘报告 (MD)
 							</Button>
 							<Button
-								size="sm"
-								variant="secondary"
+								size="xs"
+								variant="outline"
 								data-testid="review-export-md"
 								onClick={() =>
 									triggerBlobDownload(
@@ -1012,8 +1011,8 @@ export function ReviewCockpitPage({
 								导出 Markdown
 							</Button>
 							<Button
-								size="sm"
-								variant="secondary"
+								size="xs"
+								variant="outline"
 								data-testid="review-export-csv"
 								onClick={() =>
 									triggerBlobDownload(
@@ -1027,14 +1026,14 @@ export function ReviewCockpitPage({
 								导出 CSV
 							</Button>
 							<Button
-								size="sm"
-								variant="secondary"
+								size="xs"
+								variant="outline"
 								data-testid="review-export-png"
 								onClick={() => exportSummaryPng({ accountId: effectiveAccountId, startDate, endDate, cockpit })}
 							>
 								导出 PNG
 							</Button>
-						</>
+						</div>
 					)}
 				</div>
 			</header>
@@ -1083,22 +1082,48 @@ export function ReviewCockpitPage({
 								</span>
 							</div>
 
-							{/* 24px Primary Readout: Total Asset Change */}
-							<div>
-								<p className="text-xs text-(--color-foreground-secondary)">总资产变化</p>
-								<p
-									data-testid="review-total-change"
-									className="mt-1 font-data text-2xl font-semibold tabular-nums text-(--color-foreground)"
-								>
-									{fmtSignedMoney(cash.total_change)}{" "}
-									<span className="text-xs font-normal text-(--color-foreground-secondary)">元</span>
-								</p>
-								{cash.is_zero_change && (
-									<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-										正负分项相抵，净变化为 0 元（仍完整展示各带符号分项）。
-									</p>
-								)}
-							</div>
+							{/* Hero Focal KPI: 扣费后投资损益 (with V15 .num-currency/.num-decimal) + side-by-side Total Asset Change */}
+							{(() => {
+								const pnlParts = splitCurrencyParts(cash.net_pnl_after_fees, { signed: true, digits: 2 });
+								return (
+									<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+										<div>
+											<p className="text-xs text-(--color-foreground-secondary)">扣费后投资损益（主绩效）</p>
+											<p
+												data-testid="review-hero-net-pnl"
+												className={`mt-1 font-data text-2xl font-semibold tabular-nums ${
+													cash.net_pnl_after_fees > 0
+														? "text-(--market-up-fg)"
+														: cash.net_pnl_after_fees < 0
+															? "text-(--market-down-fg)"
+															: "text-(--color-foreground)"
+												}`}
+											>
+												<span className="num-currency">¥</span>
+												{pnlParts.sign}
+												{pnlParts.integer}
+												<span className="num-decimal">{pnlParts.decimal}</span>{" "}
+												<span className="text-xs font-normal text-(--color-foreground-secondary)">元</span>
+											</p>
+										</div>
+										<div>
+											<p className="text-xs text-(--color-foreground-secondary)">总资产变化（含外部出入金）</p>
+											<p
+												data-testid="review-total-change"
+												className="mt-1 font-data text-lg font-medium tabular-nums text-(--color-foreground)"
+											>
+												{fmtSignedMoney(cash.total_change)}{" "}
+												<span className="text-xs font-normal text-(--color-foreground-secondary)">元</span>
+											</p>
+											{cash.is_zero_change && (
+												<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
+													正负分项相抵，净变化为 0 元（仍完整展示各带符号分项）。
+												</p>
+											)}
+										</div>
+									</div>
+								);
+							})()}
 
 							{/* Signed capital breakdown rows (NO 100% stacked bar!) */}
 							<div className="divide-y divide-(--color-border-subtle) rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) text-xs">

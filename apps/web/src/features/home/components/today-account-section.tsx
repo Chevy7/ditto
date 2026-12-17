@@ -4,7 +4,7 @@ import type { LiveQuoteItemResponse } from "@/api/intraday";
 import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/api/signal-plans";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { ContributionBar } from "@/components/data/contribution-bar";
-import { pctDirectionClass } from "@/lib/format-market";
+import { pctDirectionClass, splitCurrencyParts } from "@/lib/format-market";
 import {
 	adaptTodayAccountPnl,
 	formatSignedCny,
@@ -68,13 +68,14 @@ export function TodayAccountSection({
 	}, [contributions]);
 
 	const ledgerTab = vm?.accountKind === "paper" ? ("paper" as const) : ("manual" as const);
+	const heroPnlParts = vm ? splitCurrencyParts(vm.dailyHoldingPnlAfterFees, { signed: true, digits: 2 }) : null;
 
 	return (
 		<section
 			data-info-level="l1"
 			data-info-unit="today-account-pnl"
 			data-testid="today-account-section"
-			className="grid grid-cols-1 gap-x-6 gap-y-4 border-t border-(--color-border-subtle) px-(--density-gutter) py-4 sm:grid-cols-[clamp(156px,16vw,216px)_minmax(0,1fr)]"
+			className="hairline-band grid grid-cols-1 gap-x-6 gap-y-4 px-(--density-gutter) py-4 sm:grid-cols-[clamp(156px,16vw,216px)_minmax(0,1fr)]"
 		>
 			{/* Left column: section icon + title + 24px primary readout + account context + link */}
 			<div className="flex flex-col gap-2">
@@ -107,10 +108,13 @@ export function TodayAccountSection({
 					<>
 						<div
 							data-testid="today-account-pnl-primary"
-							className={`font-data text-2xl font-medium max-[600px]:text-xl ${pctDirectionClass(vm.dailyHoldingPnlAfterFees)}`}
+							className={`font-data text-2xl font-semibold max-[600px]:text-xl ${pctDirectionClass(vm.dailyHoldingPnlAfterFees)}`}
 						>
 							<span className="sr-only">当日扣费后持仓损益</span>
-							{formatSignedCny(vm.dailyHoldingPnlAfterFees)}
+							<span className="num-currency">¥</span>
+							{heroPnlParts?.sign}
+							{heroPnlParts?.integer}
+							<span className="num-decimal">{heroPnlParts?.decimal}</span>
 							<span className="ml-1 font-sans text-xs font-normal text-(--color-foreground-tertiary)">元</span>
 						</div>
 						<p className="text-xs text-(--color-foreground-secondary)">

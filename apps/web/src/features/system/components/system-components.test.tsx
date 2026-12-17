@@ -489,7 +489,9 @@ describe("SystemSettingsPage v15", () => {
 		expect(accountSelect).toHaveValue("paper-01");
 		expect(screen.queryByTestId("settings-home-account-fallback")).not.toBeInTheDocument();
 
-		// Collapsible live Token & De-colorized Corner Inspector
+		// Developer visual diagnostics & TokenCornerInspector are gated behind explicit toggle
+		expect(screen.queryByTestId("settings-token-inspector-toggle")).toBeNull();
+		fireEvent.click(screen.getByTestId("settings-dev-diagnostics-toggle"));
 		const inspectorToggle = screen.getByTestId("settings-token-inspector-toggle");
 		expect(inspectorToggle).toHaveAttribute("aria-expanded", "false");
 		fireEvent.click(inspectorToggle);
@@ -555,7 +557,9 @@ describe("SystemSettingsPage v15", () => {
 
 		render(<SystemSettingsPage />, { wrapper: createWrapper() });
 
-		// Always-visible V15 live corner preview reacts to theme & density
+		// Developer visual diagnostics preview is collapsed by default, then reacts to theme & density once opened
+		expect(screen.queryByTestId("settings-live-corner-preview")).toBeNull();
+		fireEvent.click(screen.getByTestId("settings-dev-diagnostics-toggle"));
 		const preview = await screen.findByTestId("settings-live-corner-preview");
 		expect(preview).toHaveTextContent("国泰中证全指证券公司交易型开放式指数证券投资基金");
 		expect(preview).toHaveTextContent("停牌");

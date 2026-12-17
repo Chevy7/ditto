@@ -141,77 +141,79 @@ export function BrinsonAttributionChart({
 			{buckets.length === 0 ? (
 				<p className="py-6 text-center text-xs text-(--color-foreground-secondary)">当前期间暂无可归因持仓桶。</p>
 			) : (
-				<div className="mt-2 divide-y divide-(--color-border-subtle)">
-					<div className="grid grid-cols-[minmax(108px,1.2fr)_72px_220px_74px_74px_74px_78px] items-center gap-2 pb-1.5 text-xs text-(--color-foreground-secondary)">
-						<span>行业 / 桶</span>
-						<span className="text-right">权重(P/B)</span>
-						<span className="text-center">A / S / I 归因条</span>
-						<span className="text-right">配置 A</span>
-						<span className="text-right">选股 S</span>
-						<span className="text-right">交互 I</span>
-						<span className="text-right">合计</span>
-					</div>
-					{buckets.map((item) => {
-						const allocW = (Math.abs(item.allocationEffect) / maxAbs) * HALF_BAR_MAX;
-						const allocX = item.allocationEffect >= 0 ? MID_X : MID_X - allocW;
-						const selW = (Math.abs(item.selectionEffect) / maxAbs) * HALF_BAR_MAX;
-						const selX = item.selectionEffect >= 0 ? MID_X : MID_X - selW;
-						const interW = (Math.abs(item.interactionEffect) / maxAbs) * HALF_BAR_MAX;
-						const interX = item.interactionEffect >= 0 ? MID_X : MID_X - interW;
+				<div className="mt-2 overflow-x-auto">
+					<div className="min-w-[660px] divide-y divide-(--color-border-subtle)">
+						<div className="grid grid-cols-[minmax(108px,1.2fr)_72px_minmax(156px,1.4fr)_74px_74px_74px_78px] items-center gap-2 pb-1.5 text-xs text-(--color-foreground-secondary)">
+							<span>行业 / 桶</span>
+							<span className="text-right">权重(P/B)</span>
+							<span className="text-center">A / S / I 归因条</span>
+							<span className="text-right">配置 A</span>
+							<span className="text-right">选股 S</span>
+							<span className="text-right">交互 I</span>
+							<span className="text-right">合计</span>
+						</div>
+						{buckets.map((item) => {
+							const allocW = (Math.abs(item.allocationEffect) / maxAbs) * HALF_BAR_MAX;
+							const allocX = item.allocationEffect >= 0 ? MID_X : MID_X - allocW;
+							const selW = (Math.abs(item.selectionEffect) / maxAbs) * HALF_BAR_MAX;
+							const selX = item.selectionEffect >= 0 ? MID_X : MID_X - selW;
+							const interW = (Math.abs(item.interactionEffect) / maxAbs) * HALF_BAR_MAX;
+							const interX = item.interactionEffect >= 0 ? MID_X : MID_X - interW;
 
-						return (
-							<div
-								key={item.bucket}
-								data-testid={`${testId}-row-${item.bucket}`}
-								className="grid grid-cols-[minmax(108px,1.2fr)_72px_220px_74px_74px_74px_78px] items-center gap-2 py-1.5 text-xs hover:bg-(--color-interaction-hover-subtle-bg)"
-							>
-								<span className="truncate font-medium text-(--color-foreground)" title={item.bucket}>
-									{item.bucket}
-								</span>
-								<span className="text-right font-data tabular-nums text-(--color-foreground-secondary)">
-									{formatWeightPct(item.avgPortfolioWeight)}/{formatWeightPct(item.avgBenchmarkWeight)}
-								</span>
-								<svg
-									viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-									className="h-5 w-full"
-									role="img"
-									aria-label={`${item.bucket} 配置 ${formatSignedPct(item.allocationEffect)} 选股 ${formatSignedPct(item.selectionEffect)} 交互 ${formatSignedPct(item.interactionEffect)}`}
+							return (
+								<div
+									key={item.bucket}
+									data-testid={`${testId}-row-${item.bucket}`}
+									className="grid grid-cols-[minmax(108px,1.2fr)_72px_minmax(156px,1.4fr)_74px_74px_74px_78px] items-center gap-2 py-1.5 text-xs hover:bg-(--color-interaction-hover-subtle-bg)"
 								>
-									<line
-										x1={MID_X}
-										x2={MID_X}
-										y1={1}
-										y2={SVG_HEIGHT - 1}
-										stroke="var(--chart-zero-line)"
-										strokeWidth={1}
-									/>
-									<rect x={allocX} y={2} width={Math.max(allocW, 1)} height={4} rx={1} fill="var(--chart-run-1)" />
-									<rect x={selX} y={8} width={Math.max(selW, 1)} height={4} rx={1} fill="var(--chart-run-2)" />
-									<rect x={interX} y={14} width={Math.max(interW, 1)} height={4} rx={1} fill="var(--chart-run-6)" />
-								</svg>
-								<span className="text-right font-data tabular-nums text-(--color-foreground-secondary)">
-									{formatSignedPct(item.allocationEffect)}
-								</span>
-								<span className="text-right font-data tabular-nums text-(--color-foreground-secondary)">
-									{formatSignedPct(item.selectionEffect)}
-								</span>
-								<span className="text-right font-data tabular-nums text-(--color-foreground-secondary)">
-									{formatSignedPct(item.interactionEffect)}
-								</span>
-								<span
-									className={`text-right font-data font-medium tabular-nums ${
-										item.totalEffect > 0
-											? "text-(--market-up-fg)"
-											: item.totalEffect < 0
-												? "text-(--market-down-fg)"
-												: "text-(--color-foreground-secondary)"
-									}`}
-								>
-									{formatSignedPct(item.totalEffect)}
-								</span>
-							</div>
-						);
-					})}
+									<span className="truncate font-medium text-(--color-foreground)" title={item.bucket}>
+										{item.bucket}
+									</span>
+									<span className="text-right font-data tabular-nums text-(--color-foreground-secondary)">
+										{formatWeightPct(item.avgPortfolioWeight)}/{formatWeightPct(item.avgBenchmarkWeight)}
+									</span>
+									<svg
+										viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+										className="h-5 w-full"
+										role="img"
+										aria-label={`${item.bucket} 配置 ${formatSignedPct(item.allocationEffect)} 选股 ${formatSignedPct(item.selectionEffect)} 交互 ${formatSignedPct(item.interactionEffect)}`}
+									>
+										<line
+											x1={MID_X}
+											x2={MID_X}
+											y1={1}
+											y2={SVG_HEIGHT - 1}
+											stroke="var(--chart-zero-line)"
+											strokeWidth={1}
+										/>
+										<rect x={allocX} y={2} width={Math.max(allocW, 1)} height={4} rx={1} fill="var(--chart-run-1)" />
+										<rect x={selX} y={8} width={Math.max(selW, 1)} height={4} rx={1} fill="var(--chart-run-2)" />
+										<rect x={interX} y={14} width={Math.max(interW, 1)} height={4} rx={1} fill="var(--chart-run-6)" />
+									</svg>
+									<span className="text-right font-data tabular-nums text-(--color-foreground-secondary)">
+										{formatSignedPct(item.allocationEffect)}
+									</span>
+									<span className="text-right font-data tabular-nums text-(--color-foreground-secondary)">
+										{formatSignedPct(item.selectionEffect)}
+									</span>
+									<span className="text-right font-data tabular-nums text-(--color-foreground-secondary)">
+										{formatSignedPct(item.interactionEffect)}
+									</span>
+									<span
+										className={`text-right font-data font-medium tabular-nums ${
+											item.totalEffect > 0
+												? "text-(--market-up-fg)"
+												: item.totalEffect < 0
+													? "text-(--market-down-fg)"
+													: "text-(--color-foreground-secondary)"
+										}`}
+									>
+										{formatSignedPct(item.totalEffect)}
+									</span>
+								</div>
+							);
+						})}
+					</div>
 				</div>
 			)}
 		</section>

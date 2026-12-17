@@ -347,6 +347,16 @@ export function ManualAccountEventComposer({
 	const [customTagInput, setCustomTagInput] = useState("");
 	const [uploadError, setUploadError] = useState<string | null>(null);
 	const [uploading, setUploading] = useState(false);
+	const [advancedOpen, setAdvancedOpen] = useState(
+		() =>
+			isCorrection ||
+			Boolean(
+				incomingPlanDraft?.stop ||
+					incomingPlanDraft?.target ||
+					correctionTarget?.planned_entry ||
+					correctionTarget?.tags?.length,
+			),
+	);
 	const accountIdRef = useRef(accountId);
 	accountIdRef.current = accountId;
 
@@ -404,6 +414,9 @@ export function ManualAccountEventComposer({
 		const nextForm = buildIncomingDraftForm(asOf, incomingPlanDraft);
 		setStoredDraft(draftAccountKey, targetDir, nextForm);
 		setForm(nextForm);
+		if (nextForm.plannedEntry || nextForm.plannedStop || nextForm.plannedTarget) {
+			setAdvancedOpen(true);
+		}
 		setDraftKey(idempotencyKey(keyPrefix));
 		onConsumeIncomingDraft?.();
 	}, [asOf, draftAccountKey, form, incomingPlanDraft, isCorrection, keyPrefix, onConsumeIncomingDraft, setStoredDraft]);
@@ -577,6 +590,9 @@ export function ManualAccountEventComposer({
 									const nextForm = buildIncomingDraftForm(asOf, pendingOverwrite);
 									setStoredDraft(draftAccountKey, targetDir, nextForm);
 									setForm(nextForm);
+									if (nextForm.plannedEntry || nextForm.plannedStop || nextForm.plannedTarget) {
+										setAdvancedOpen(true);
+									}
 									setDraftKey(idempotencyKey(keyPrefix));
 									setPendingOverwrite(null);
 									onConsumeIncomingDraft?.();
@@ -600,7 +616,8 @@ export function ManualAccountEventComposer({
 					</div>
 				)}
 			</header>
-			<div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
+			{/* Quick 6-Field Primary Entry Grid */}
+			<div data-testid="manual-composer-quick-fields" className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-6">
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 					事件类型
 					<select
@@ -616,13 +633,6 @@ export function ManualAccountEventComposer({
 						))}
 					</select>
 				</label>
-				<Field label="交易日期" type="date" value={form.tradeDate} onChange={(value) => change("tradeDate", value)} />
-				<Field
-					label="结算日期"
-					type="date"
-					value={form.settlementDate}
-					onChange={(value) => change("settlementDate", value)}
-				/>
 				<InstrumentAutocomplete
 					label="标的（代码 / 中文名 / 拼音）"
 					options={instrumentOptions}
@@ -632,203 +642,282 @@ export function ManualAccountEventComposer({
 					onSelect={(opt) => change("instrument", opt)}
 					testId="manual-composer-instrument-autocomplete"
 				/>
-				<Field
-					label="数量"
-					type="number"
-					hint={quantityHint}
-					value={form.quantity}
-					onChange={(value) => change("quantity", value)}
-				/>
-				<Field label="价格" type="number" value={form.price} onChange={(value) => change("price", value)} />
-				<Field label="总额" type="number" value={form.grossAmount} onChange={(value) => change("grossAmount", value)} />
-				<Field label="费用" type="number" value={form.fees} onChange={(value) => change("fees", value)} />
-				<Field label="税费" type="number" value={form.tax} onChange={(value) => change("tax", value)} />
-				<Field
-					label="外部凭证号"
-					value={form.externalReference}
-					onChange={(value) => change("externalReference", value)}
-				/>
-				{(form.eventType === "deposit" || form.eventType === "withdrawal") && (
-					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-						资金流时点
-						<select
-							aria-label="资金流时点"
-							className={INPUT_CLASS}
-							value={form.flowPosition}
-							onChange={(event) => change("flowPosition", event.currentTarget.value)}
-						>
-							<option value="">未声明（该日收益留空）</option>
-							{FLOW_POSITION_OPTIONS.map((option) => (
-								<option key={option.value} value={option.value}>
-									{option.label}
-								</option>
-							))}
-						</select>
-					</label>
-				)}
-
-				{isTradeEvent && (
+				<Field label="交易日期" type="date" value={form.tradeDate} onChange={(value) => change("tradeDate", value)} />
+				{form.eventType === "opening_cash" ||
+				form.eventType === "deposit" ||
+				form.eventType === "withdrawal" ||
+				form.eventType === "fee" ||
+				form.eventType === "tax" ||
+				form.eventType === "interest" ||
+				form.eventType === "dividend" ? (
 					<>
-						<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-							成交时刻（选填 HH:MM:SS）
-							<input
-								aria-label="成交时刻（HH:MM:SS）"
-								data-testid="manual-event-executed-at"
-								className={INPUT_CLASS}
-								type="text"
-								placeholder="如 10:15:20"
-								value={form.executedAt}
-								onChange={(event) => change("executedAt", event.currentTarget.value)}
-							/>
-							<span className="text-xs text-(--color-foreground-tertiary)">
-								留空保持原账本哈希不变；当日不可填未来时刻
-							</span>
-						</label>
 						<Field
-							label="计划入场价（1R）"
+							label="总额"
 							type="number"
-							value={form.plannedEntry}
-							onChange={(value) => change("plannedEntry", value)}
+							value={form.grossAmount}
+							onChange={(value) => change("grossAmount", value)}
 						/>
+						{form.eventType === "deposit" || form.eventType === "withdrawal" ? (
+							<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+								资金流时点
+								<select
+									aria-label="资金流时点"
+									className={INPUT_CLASS}
+									value={form.flowPosition}
+									onChange={(event) => change("flowPosition", event.currentTarget.value)}
+								>
+									<option value="">未声明（该日收益留空）</option>
+									{FLOW_POSITION_OPTIONS.map((option) => (
+										<option key={option.value} value={option.value}>
+											{option.label}
+										</option>
+									))}
+								</select>
+							</label>
+						) : (
+							<Field label="费用" type="number" value={form.fees} onChange={(value) => change("fees", value)} />
+						)}
+						<Field label="税费" type="number" value={form.tax} onChange={(value) => change("tax", value)} />
+					</>
+				) : (
+					<>
 						<Field
-							label="结构止损价（1R）"
+							label="数量"
 							type="number"
-							value={form.plannedStop}
-							onChange={(value) => change("plannedStop", value)}
+							hint={quantityHint}
+							value={form.quantity}
+							onChange={(value) => change("quantity", value)}
 						/>
-						<Field
-							label="计划目标价（1R）"
-							type="number"
-							value={form.plannedTarget}
-							onChange={(value) => change("plannedTarget", value)}
-						/>
-						<Field
-							label="初始风险 1R（元，可自动推算）"
-							type="number"
-							value={form.risk1r}
-							onChange={(value) => change("risk1r", value)}
-						/>
+						<Field label="价格" type="number" value={form.price} onChange={(value) => change("price", value)} />
+						<Field label="费用" type="number" value={form.fees} onChange={(value) => change("fees", value)} />
 					</>
 				)}
+			</div>
 
-				{/* PA / ICT / Wyckoff / Discipline tags */}
-				<div className="space-y-1.5 sm:col-span-2 xl:col-span-4">
-					<span className="block text-xs text-(--color-foreground-secondary)">PA / ICT / 威科夫结构与纪律标签</span>
-					<div className="flex flex-wrap items-center gap-1.5">
-						{PRESET_TAGS.map((tag) => {
-							const active = form.tags.includes(tag);
-							return (
-								<button
-									key={tag}
-									type="button"
-									aria-pressed={active}
-									onClick={() => change("tags", active ? form.tags.filter((t) => t !== tag) : [...form.tags, tag])}
-									className={`rounded-(--radius-sm) border px-2 py-0.5 text-xs ${
-										active
-											? "border-(--brand-accent) bg-(--brand-accent) text-(--brand-accent-fg)"
-											: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground)"
-									}`}
-								>
-									{tag}
-								</button>
-							);
-						})}
-						{form.tags
-							.filter((t) => !(PRESET_TAGS as readonly string[]).includes(t))
-							.map((tag) => (
-								<button
-									key={tag}
-									type="button"
-									onClick={() =>
-										change(
-											"tags",
-											form.tags.filter((t) => t !== tag),
-										)
-									}
-									className="rounded-(--radius-sm) border border-(--brand-accent) bg-(--brand-accent) px-2 py-0.5 text-xs text-(--brand-accent-fg)"
-								>
-									{tag} ×
-								</button>
-							))}
-						<div className="inline-flex items-center gap-1">
-							<input
-								aria-label="新增自定义标签"
-								placeholder="自定义标签…"
-								value={customTagInput}
-								onChange={(e) => setCustomTagInput(e.currentTarget.value)}
-								onKeyDown={(e) => {
-									if (e.key === "Enter") {
-										e.preventDefault();
-										addCustomTag();
-									}
-								}}
-								className="w-28 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-0.5 text-xs text-(--color-foreground)"
-							/>
-							<Button type="button" size="sm" variant="secondary" onClick={addCustomTag}>
-								+ 标签
-							</Button>
-						</div>
-					</div>
-				</div>
-
-				{/* 1-3 Local light snapshots / Markdown notes (zero SQLite Blob) */}
-				<div className="space-y-1.5 sm:col-span-2 xl:col-span-4">
-					<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-						<span className="text-(--color-foreground-secondary)">
-							本地盘面轻快照 / Markdown 笔记（{form.attachmentRefs.length}/{MAX_ATTACHMENTS} · ≤5MB · png/jpg/webp/md）
+			{/* Collapsible Advanced / 1R / Settlement / Tags / Snapshot Drawer */}
+			<div className="hairline-divider border-t px-4 py-2">
+				<button
+					type="button"
+					data-testid="manual-composer-advanced-toggle"
+					aria-expanded={advancedOpen}
+					onClick={() => setAdvancedOpen((prev) => !prev)}
+					className="inline-flex items-center gap-2 text-xs font-medium text-(--text-secondary) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+				>
+					<span>
+						{advancedOpen ? "▾ 收起高级字段" : "▸ 展开高级字段（1R 风险 · 结算 · 税费 · 凭证 · 标签 · 轻快照）"}
+					</span>
+					{(form.tags.length > 0 || form.attachmentRefs.length > 0 || form.plannedStop || form.executedAt) && (
+						<span className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs text-(--brand-accent-stamp-fg)">
+							已填高级项
 						</span>
-						<label className="cursor-pointer rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1 text-xs font-medium text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)">
-							{uploading ? "上传中…" : "上传本地快照"}
-							<input
-								aria-label="上传本地盘面快照"
-								type="file"
-								accept=".png,.jpg,.jpeg,.webp,.md"
-								disabled={uploading || form.attachmentRefs.length >= MAX_ATTACHMENTS}
-								className="sr-only"
-								onChange={(e) => {
-									void handleUploadFile(e.currentTarget.files?.[0] ?? null);
-									e.currentTarget.value = "";
-								}}
-							/>
-						</label>
-					</div>
-					{uploadError && (
-						<p role="alert" className="text-xs text-(--risk-critical-fg)">
-							{uploadError}
-						</p>
 					)}
-					{form.attachmentRefs.length > 0 && (
-						<div className="flex flex-wrap gap-1.5">
-							{form.attachmentRefs.map((ref) => (
-								<span
-									key={ref}
-									className="inline-flex items-center gap-1 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-0.5 font-data text-xs text-(--color-foreground)"
-								>
-									{ref}
-									<button
-										type="button"
-										aria-label={`移除附件 ${ref}`}
-										onClick={() =>
-											change(
-												"attachmentRefs",
-												form.attachmentRefs.filter((item) => item !== ref),
-											)
-										}
-										className="text-(--color-foreground-secondary) hover:text-(--color-foreground)"
-									>
-										×
-									</button>
-								</span>
-							))}
-						</div>
-					)}
-				</div>
+				</button>
 
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary) sm:col-span-2 xl:col-span-4">
+				{advancedOpen && (
+					<div
+						data-testid="manual-composer-advanced-drawer"
+						className="mt-3 grid gap-3 pb-2 sm:grid-cols-2 xl:grid-cols-4"
+					>
+						<Field
+							label="结算日期"
+							type="date"
+							value={form.settlementDate}
+							onChange={(value) => change("settlementDate", value)}
+						/>
+						{isTradeEvent && (
+							<Field
+								label="总额"
+								type="number"
+								value={form.grossAmount}
+								onChange={(value) => change("grossAmount", value)}
+							/>
+						)}
+						{(form.eventType === "deposit" || form.eventType === "withdrawal") && (
+							<Field label="费用" type="number" value={form.fees} onChange={(value) => change("fees", value)} />
+						)}
+						{!(
+							form.eventType === "opening_cash" ||
+							form.eventType === "deposit" ||
+							form.eventType === "withdrawal" ||
+							form.eventType === "fee" ||
+							form.eventType === "tax" ||
+							form.eventType === "interest" ||
+							form.eventType === "dividend"
+						) && <Field label="税费" type="number" value={form.tax} onChange={(value) => change("tax", value)} />}
+						<Field
+							label="外部凭证号"
+							value={form.externalReference}
+							onChange={(value) => change("externalReference", value)}
+						/>
+
+						{isTradeEvent && (
+							<>
+								<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+									成交时刻（选填 HH:MM:SS）
+									<input
+										aria-label="成交时刻（HH:MM:SS）"
+										data-testid="manual-event-executed-at"
+										className={INPUT_CLASS}
+										type="text"
+										placeholder="如 10:15:20"
+										value={form.executedAt}
+										onChange={(event) => change("executedAt", event.currentTarget.value)}
+									/>
+									<span className="text-xs text-(--color-foreground-tertiary)">
+										留空保持原账本哈希不变；当日不可填未来时刻
+									</span>
+								</label>
+								<Field
+									label="计划入场价（1R）"
+									type="number"
+									value={form.plannedEntry}
+									onChange={(value) => change("plannedEntry", value)}
+								/>
+								<Field
+									label="结构止损价（1R）"
+									type="number"
+									value={form.plannedStop}
+									onChange={(value) => change("plannedStop", value)}
+								/>
+								<Field
+									label="计划目标价（1R）"
+									type="number"
+									value={form.plannedTarget}
+									onChange={(value) => change("plannedTarget", value)}
+								/>
+								<Field
+									label="初始风险 1R（元，可自动推算）"
+									type="number"
+									value={form.risk1r}
+									onChange={(value) => change("risk1r", value)}
+								/>
+							</>
+						)}
+
+						{/* PA / ICT / Wyckoff / Discipline tags */}
+						<div className="space-y-1.5 sm:col-span-2 xl:col-span-4">
+							<span className="block text-xs text-(--color-foreground-secondary)">PA / ICT / 威科夫结构与纪律标签</span>
+							<div className="flex flex-wrap items-center gap-1.5">
+								{PRESET_TAGS.map((tag) => {
+									const active = form.tags.includes(tag);
+									return (
+										<button
+											key={tag}
+											type="button"
+											aria-pressed={active}
+											onClick={() => change("tags", active ? form.tags.filter((t) => t !== tag) : [...form.tags, tag])}
+											className={`rounded-(--radius-sm) border px-2 py-0.5 text-xs ${
+												active
+													? "border-(--brand-accent) bg-(--brand-accent) text-(--brand-accent-fg)"
+													: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground)"
+											}`}
+										>
+											{tag}
+										</button>
+									);
+								})}
+								{form.tags
+									.filter((t) => !(PRESET_TAGS as readonly string[]).includes(t))
+									.map((tag) => (
+										<button
+											key={tag}
+											type="button"
+											onClick={() =>
+												change(
+													"tags",
+													form.tags.filter((t) => t !== tag),
+												)
+											}
+											className="rounded-(--radius-sm) border border-(--brand-accent) bg-(--brand-accent) px-2 py-0.5 text-xs text-(--brand-accent-fg)"
+										>
+											{tag} ×
+										</button>
+									))}
+								<div className="inline-flex items-center gap-1">
+									<input
+										aria-label="新增自定义标签"
+										placeholder="自定义标签…"
+										value={customTagInput}
+										onChange={(e) => setCustomTagInput(e.currentTarget.value)}
+										onKeyDown={(e) => {
+											if (e.key === "Enter") {
+												e.preventDefault();
+												addCustomTag();
+											}
+										}}
+										className="w-28 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-0.5 text-xs text-(--color-foreground)"
+									/>
+									<Button type="button" size="sm" variant="secondary" onClick={addCustomTag}>
+										+ 标签
+									</Button>
+								</div>
+							</div>
+						</div>
+
+						{/* 1-3 Local light snapshots / Markdown notes (zero SQLite Blob) */}
+						<div className="space-y-1.5 sm:col-span-2 xl:col-span-4">
+							<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+								<span className="text-(--color-foreground-secondary)">
+									本地盘面轻快照 / Markdown 笔记（{form.attachmentRefs.length}/{MAX_ATTACHMENTS} · ≤5MB ·
+									png/jpg/webp/md）
+								</span>
+								<label className="cursor-pointer rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1 text-xs font-medium text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)">
+									{uploading ? "上传中…" : "上传本地快照"}
+									<input
+										aria-label="上传本地盘面快照"
+										type="file"
+										accept=".png,.jpg,.jpeg,.webp,.md"
+										disabled={uploading || form.attachmentRefs.length >= MAX_ATTACHMENTS}
+										className="sr-only"
+										onChange={(e) => {
+											void handleUploadFile(e.currentTarget.files?.[0] ?? null);
+											e.currentTarget.value = "";
+										}}
+									/>
+								</label>
+							</div>
+							{uploadError && (
+								<p role="alert" className="text-xs text-(--risk-critical-fg)">
+									{uploadError}
+								</p>
+							)}
+							{form.attachmentRefs.length > 0 && (
+								<div className="flex flex-wrap gap-1.5">
+									{form.attachmentRefs.map((ref) => (
+										<span
+											key={ref}
+											className="inline-flex items-center gap-1 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-0.5 font-data text-xs text-(--color-foreground)"
+										>
+											{ref}
+											<button
+												type="button"
+												aria-label={`移除附件 ${ref}`}
+												onClick={() =>
+													change(
+														"attachmentRefs",
+														form.attachmentRefs.filter((item) => item !== ref),
+													)
+												}
+												className="text-(--color-foreground-secondary) hover:text-(--color-foreground)"
+											>
+												×
+											</button>
+										</span>
+									))}
+								</div>
+							)}
+						</div>
+					</div>
+				)}
+			</div>
+
+			{/* Quick Note Strip (always reachable without expanding advanced drawer) */}
+			<div className="hairline-divider border-t px-4 py-2.5">
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 					备注 / 复盘笔记（支持 Markdown）
 					<textarea
 						aria-label="备注"
-						className={`${INPUT_CLASS} min-h-16 resize-y font-sans`}
+						className={`${INPUT_CLASS} min-h-14 resize-y font-sans`}
 						value={form.note}
 						onChange={(event) => change("note", event.currentTarget.value)}
 					/>
