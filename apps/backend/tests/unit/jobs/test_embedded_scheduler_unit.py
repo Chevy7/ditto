@@ -1537,9 +1537,17 @@ def test_execute_wave_in_subprocess_uses_real_container_with_override_state_root
 
 def test_subprocess_executor_graceful_shutdown_timeout(tmp_path: Path) -> None:
     """shutdown(wait=True, timeout=...) waits briefly then terminates stuck workers."""
-    # 1. Fast job completes cleanly within timeout
+    # 1. Fast job completes cleanly within timeout (wait for worker spawn first so
+    # cold Python interpreter import under xdist -n4 + coverage does not eat timeout)
+    fast_ready = tmp_path / "fast-worker.ready"
     fast_exec = BoundedSubprocessExecutor(max_workers=1)
-    fast_fut = fast_exec.submit(_sleep_worker, 0.15)
+    fast_fut = fast_exec.submit(_sleep_worker, 0.15, str(fast_ready))
+    fast_deadline = time.monotonic() + 15.0
+    while not fast_ready.exists():
+        assert time.monotonic() < fast_deadline, (
+            "fast subprocess worker did not become ready"
+        )
+        time.sleep(0.01)
     fast_exec.shutdown(wait=True, timeout=5.0)
     assert fast_fut.done()
     assert fast_fut.result(timeout=1.0) == "slept"
