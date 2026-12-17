@@ -12,6 +12,7 @@ describe("instrumentFallbackLabels", () => {
 		expect(instrumentDisplayLabel(42, "600519.SH")).toBe("600519.SH");
 		expect(instrumentDisplayLabel(42)).toBe("标的 #42");
 		expect(instrumentDisplayLabel(42, null)).toBe("标的 #42");
+		expect(instrumentDisplayLabel(42, "")).toBe("标的 #42");
 	});
 
 	it("keeps a known code and flags only the missing name", () => {

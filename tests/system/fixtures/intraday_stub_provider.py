@@ -168,13 +168,13 @@ _DEFAULT_BOOK_SELLS = (
 
 
 def _default_full_quote(
-    symbol: str, *, fetched_at: datetime, base_price: float = 100.0
+    symbol: str, *, fetched_at: datetime, base_price: float | None = None
 ) -> LiveFullQuote:
     """A +2.5% quote with a five-level book, at the scale of ``base_price``.
 
     The scale follows the symbol's bar price, so a quote stays near its own bars.
     """
-    scale = base_price / 100.0
+    scale = (100.0 if base_price is None else base_price) / 100.0
 
     def level(price: float, volume: float) -> OrderBookLevel:
         scaled = round(price * scale, 4)
@@ -224,7 +224,7 @@ class StubIntradaySource:
         return _default_full_quote(
             key,
             fetched_at=self.now_cst,
-            base_price=self.default_price_by_symbol.get(key, 100.0),
+            base_price=self.default_price_by_symbol.get(key),
         )
 
     # ── IntradayBarSourcePort ──

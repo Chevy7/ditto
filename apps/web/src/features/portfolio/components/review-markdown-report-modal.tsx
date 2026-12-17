@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { exportReviewMarkdownReport, reviewCockpitKeys } from "../api/review-cockpit";
 import { triggerBlobDownload } from "../lib/download";
 
@@ -65,14 +66,15 @@ export function ReviewMarkdownReportModal({
 		retry: false,
 	});
 
+	// Modal priority: Escape closes this dialog first, and nothing behind it unwinds with it.
 	useEffect(() => {
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
-			event.preventDefault();
-			onClose();
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
+		return attachGlobalShortcuts({
+			priority: "modal",
+			onEscape: () => {
+				onClose();
+				return true;
+			},
+		});
 	}, [onClose]);
 
 	async function handleCopy(): Promise<void> {

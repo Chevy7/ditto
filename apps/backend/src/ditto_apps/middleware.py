@@ -114,8 +114,7 @@ def _set_correlation_headers(
     """Attach correlation headers to an ASGI response-start message."""
     headers = MutableHeaders(scope=message)
     headers[REQUEST_ID_HEADER] = request_id
-    if trace_id:
-        headers[TRACE_ID_HEADER] = trace_id
+    headers[TRACE_ID_HEADER] = trace_id
 
 
 def _record_http_completion(

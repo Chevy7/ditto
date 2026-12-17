@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { server } from "@/mocks/server";
 import { ReviewCockpitPage } from "./review-cockpit-page";
 
@@ -338,10 +339,143 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 				HttpResponse.json({ detail: "markdown export unavailable" }, { status: 500 }),
 			),
 		);
-		fireEvent.click(screen.getByTestId("review-export-report-markdown"));
-		const errModal = await screen.findByTestId("review-markdown-report-modal");
-		expect(await within(errModal).findByRole("alert")).toHaveTextContent("Markdown 复盘报告生成失败");
-		fireEvent.keyDown(window, { key: "Escape" });
-		await waitFor(() => expect(screen.queryByTestId("review-markdown-report-modal")).not.toBeInTheDocument());
+		// Escape unwinds the modal alone: a default-priority handler behind it does not run with it.
+		const behindModal = vi.fn(() => true);
+		const detachBehind = attachGlobalShortcuts({ onEscape: behindModal });
+		try {
+			fireEvent.click(screen.getByTestId("review-export-report-markdown"));
+			const errModal = await screen.findByTestId("review-markdown-report-modal");
+			expect(await within(errModal).findByRole("alert")).toHaveTextContent("Markdown 复盘报告生成失败");
+			fireEvent.keyDown(window, { key: "Escape" });
+			await waitFor(() => expect(screen.queryByTestId("review-markdown-report-modal")).not.toBeInTheDocument());
+			expect(behindModal).not.toHaveBeenCalled();
+		} finally {
+			detachBehind();
+		}
+	});
+
+	it("unwinds the trade replay drawer on Escape without popping the trail", async () => {
+		const fallbackTrailPop = vi.fn(() => true);
+		const detachFallback = attachGlobalShortcuts({ priority: "fallback", onEscape: fallbackTrailPop });
+		try {
+			render(
+				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
+				{ wrapper: createWrapper() },
+			);
+			fireEvent.click(await screen.findByTestId("review-replay-btn-trd-1"));
+			expect(await screen.findByTestId("review-trade-replay-drawer")).toBeInTheDocument();
+
+			fireEvent.keyDown(window, { key: "Escape" });
+			await waitFor(() => expect(screen.queryByTestId("review-trade-replay-drawer")).not.toBeInTheDocument());
+			expect(fallbackTrailPop).not.toHaveBeenCalled();
+		} finally {
+			detachFallback();
+		}
+	});
+
+	const unboundPaperAccounts = () =>
+		http.get("/api/v1/paper/accounts", () =>
+			HttpResponse.json({
+				data: {
+					accounts: [
+						{
+							account_id: "paper-1",
+							account_kind: "paper",
+							account_name: "自动跟跑模拟盘",
+							currency: "CNY",
+							opened_at: "2026-08-01T00:00:00Z",
+						},
+					],
+				},
+			}),
+		);
+
+	it("drops a comparator that was archived while the page stayed open", async () => {
+		server.use(unboundPaperAccounts());
+		const strategyRequests: string[] = [];
+		const onRequest = ({ request }: { request: Request }) => {
+			const url = new URL(request.url);
+			if (url.pathname.startsWith("/api/v1/portfolio/review/")) {
+				strategyRequests.push(`${url.pathname.split("/").at(-1)}:${url.searchParams.get("strategy_id") ?? "-"}`);
+			}
+		};
+		server.events.on("request:start", onRequest);
+		const listed = { strategyId: "strat-x", name: "旧版动量" };
+		try {
+			const { rerender } = render(
+				<ReviewCockpitPage
+					initialAccountId="manual-a"
+					initialStartDate="2026-10-01"
+					initialEndDate="2026-10-15"
+					strategyOptions={[{ strategyId: "strat-v3-1", name: "趋势动量 v3" }, listed]}
+				/>,
+				{ wrapper: createWrapper() },
+			);
+			const paperSelect = screen.getByLabelText("对照 Paper 账户");
+			await within(paperSelect).findByRole("option", { name: /自动跟跑模拟盘/ });
+			fireEvent.change(paperSelect, { target: { value: "paper-1" } });
+			fireEvent.change(screen.getByLabelText("对照 Model 策略"), { target: { value: "strat-x" } });
+			expect(await screen.findByTestId("review-live-backtest-drift-panel")).toBeInTheDocument();
+			expect(strategyRequests.filter((entry) => entry.endsWith(":strat-x"))).toHaveLength(2);
+
+			// The catalog reloads with the comparator archived: it is cleared, not kept as a hidden selection.
+			rerender(
+				<ReviewCockpitPage
+					initialAccountId="manual-a"
+					initialStartDate="2026-10-01"
+					initialEndDate="2026-10-15"
+					strategyOptions={[
+						{ strategyId: "strat-v3-1", name: "趋势动量 v3" },
+						{ ...listed, archived: true },
+					]}
+				/>,
+			);
+			expect(await screen.findByTestId("review-drift-needs-strategy")).toHaveTextContent("没有绑定可用的对照策略");
+			expect(screen.getByLabelText("对照 Model 策略")).toHaveValue("");
+			expect(screen.queryByTestId("review-live-backtest-drift-panel")).toBeNull();
+			expect(strategyRequests.filter((entry) => entry.endsWith(":strat-x"))).toHaveLength(2);
+		} finally {
+			server.events.removeListener("request:start", onRequest);
+		}
+	});
+
+	it("says nothing about a bound strategy until the Paper account list has loaded, and offers a retry when it fails", async () => {
+		const page = (strategyOptions?: readonly { strategyId: string; name: string }[]) => (
+			<ReviewCockpitPage
+				initialAccountId="paper-1"
+				initialAccountKind="paper"
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-15"
+				strategyOptions={strategyOptions}
+			/>
+		);
+		// Pending: "no bound strategy" is not a conclusion yet.
+		server.use(http.get("/api/v1/paper/accounts", () => new Promise(() => {})));
+		const pending = render(page([{ strategyId: "strat-v3-1", name: "趋势动量 v3" }]), { wrapper: createWrapper() });
+		await pending.findByTestId("review-cash-identity");
+		await expect(pending.findByTestId("review-drift-needs-strategy", {}, { timeout: 800 })).rejects.toThrow(
+			"Unable to find",
+		);
+		expect(pending.queryByRole("alert")).toBeNull();
+		pending.unmount();
+
+		// Failed: the page says so and can retry, instead of silently showing no drift panel.
+		let failAccounts = true;
+		server.resetHandlers();
+		server.use(
+			http.get("/api/v1/paper/accounts", () =>
+				failAccounts ? HttpResponse.json({ detail: "accounts unavailable" }, { status: 500 }) : undefined,
+			),
+			unboundPaperAccounts(),
+		);
+		render(page([{ strategyId: "strat-v3-1", name: "趋势动量 v3" }]), { wrapper: createWrapper() });
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("Paper 账户列表读取失败");
+		expect(screen.queryByTestId("review-drift-needs-strategy")).toBeNull();
+
+		failAccounts = false;
+		fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
+		expect(await screen.findByTestId("review-drift-needs-strategy")).toHaveTextContent("没有绑定可用的对照策略");
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 });

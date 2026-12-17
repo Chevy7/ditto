@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { shanghaiTodayIso, splitCurrencyParts } from "@/lib/format-market";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { benchmarkFallbackLabel } from "../api/benchmark-fallback-label";
 import { fetchManualAccounts } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";
@@ -272,6 +273,11 @@ export function ReviewCockpitPage({
 	const [accountId, setAccountId] = useState(initialAccountId ?? "");
 	const [comparePaperAccountId, setComparePaperAccountId] = useState("");
 	const [compareStrategyId, setCompareStrategyId] = useState("");
+	// A comparator drives requests only while it is selectable. An unready catalog concludes
+	// nothing; once ready, a comparator that left or was archived is cleared below.
+	const comparatorSelectable =
+		compareStrategyId !== "" &&
+		(!strategyCatalogReady || selectableStrategyOptions.some((opt) => opt.strategyId === compareStrategyId));
 	const [benchmarkIndexCode, setBenchmarkIndexCode] = useState("");
 	const [periodPreset, setPeriodPreset] = useState<PeriodPreset>(initialStartDate ? "custom" : "week");
 	const [startDate, setStartDate] = useState(initialStartDate ?? isoDateOffset(anchorDate, -7));
@@ -295,23 +301,22 @@ export function ReviewCockpitPage({
 		return { year: Number(y) || 2026, month: Number(m) || 12 };
 	});
 
-	// Close trade replay drawer on Escape and restore exact focus to waterfall evidence row / trigger
+	// Close trade replay drawer on Escape and restore exact focus to waterfall evidence row / trigger.
+	// Registered at default priority: it unwinds before the shell's trail fallback, never alongside it.
 	useEffect(() => {
 		if (!selectedTradeId) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
-			event.preventDefault();
-			event.stopPropagation();
-			setSelectedTradeId(null);
-			setSelectedTradeInitialPeriod("daily");
-			const target = tradeReplayReturnFocusRef.current;
-			tradeReplayReturnFocusRef.current = null;
-			if (target?.isConnected) {
-				target.focus({ preventScroll: true });
-			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
+		return attachGlobalShortcuts({
+			onEscape: () => {
+				setSelectedTradeId(null);
+				setSelectedTradeInitialPeriod("daily");
+				const target = tradeReplayReturnFocusRef.current;
+				tradeReplayReturnFocusRef.current = null;
+				if (target?.isConnected) {
+					target.focus({ preventScroll: true });
+				}
+				return true;
+			},
+		});
 	}, [selectedTradeId]);
 
 	// React immediately to global QueryClock rollback/mode change: clamp dates & clear stale selections
@@ -393,7 +398,7 @@ export function ReviewCockpitPage({
 				startDate,
 				endDate,
 				paperAccountId: comparePaperAccountId || undefined,
-				strategyId: compareStrategyId || undefined,
+				strategyId: comparatorSelectable ? compareStrategyId : undefined,
 				benchmarkIndexCode: benchmarkIndexCode || undefined,
 			}),
 			clockMode,
@@ -405,7 +410,7 @@ export function ReviewCockpitPage({
 				startDate,
 				endDate,
 				paperAccountId: comparePaperAccountId || undefined,
-				strategyId: compareStrategyId || undefined,
+				strategyId: comparatorSelectable ? compareStrategyId : undefined,
 				benchmarkIndexCode: benchmarkIndexCode || undefined,
 			}),
 		enabled: Boolean(effectiveAccountId && startDate && endDate),
@@ -479,20 +484,15 @@ export function ReviewCockpitPage({
 	// may no longer be in the strategy catalog: relying on it made every page open a 404.
 	const driftAccount = paperAccountsQuery.data?.find((acc) => acc.account_id === driftPaperAccountId);
 	const driftBoundStrategyId = driftAccount?.bound_strategy_id || undefined;
-	// The chosen comparator or the account's bound strategy, each only while it is in the catalog.
-	const driftStrategyId = [compareStrategyId, driftBoundStrategyId].find(
+	// The chosen comparator, or the account's bound strategy while it is still in the catalog
+	// (archived included: the backend keeps serving it). A comparator that left the catalog or
+	// was archived is cleared instead of staying as a selection the dropdown cannot show.
+	const driftStrategyId = [comparatorSelectable ? compareStrategyId : undefined, driftBoundStrategyId].find(
 		(id) => id !== undefined && id !== "" && strategyOptions.some((opt) => opt.strategyId === id),
 	);
-	// A comparator that left the catalog is cleared instead of staying as a dead selection.
 	useEffect(() => {
-		if (
-			strategyCatalogReady &&
-			compareStrategyId &&
-			!strategyOptions.some((opt) => opt.strategyId === compareStrategyId)
-		) {
-			setCompareStrategyId("");
-		}
-	}, [compareStrategyId, strategyCatalogReady, strategyOptions]);
+		if (strategyCatalogReady && compareStrategyId && !comparatorSelectable) setCompareStrategyId("");
+	}, [compareStrategyId, comparatorSelectable, strategyCatalogReady]);
 	const liveBacktestDriftQuery = useQuery({
 		queryKey: [
 			...reviewCockpitKeys.liveBacktestDrift({
@@ -1489,6 +1489,17 @@ export function ReviewCockpitPage({
 					)}
 
 					{/* Stage N4 Live/Paper vs Backtest Daily Drift Reconciliation Panel (lazy-loaded) */}
+					{driftPaperAccountId && paperAccountsQuery.isError && (
+						<div
+							role="alert"
+							className="flex flex-wrap items-center gap-2 rounded-(--radius-md) border border-(--risk-critical-fg) p-3 text-xs text-(--risk-critical-fg)"
+						>
+							Paper 账户列表读取失败，无法对账 Paper 与同窗回测的逐日漂移。
+							<Button size="xs" variant="outline" onClick={() => void paperAccountsQuery.refetch()}>
+								重试
+							</Button>
+						</div>
+					)}
 					{driftPaperAccountId && paperAccountsQuery.isSuccess && strategyCatalogReady && !driftStrategyId && (
 						<p
 							role="status"

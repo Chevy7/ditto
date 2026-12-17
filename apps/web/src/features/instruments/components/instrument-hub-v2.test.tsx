@@ -165,6 +165,9 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 				fireEvent.keyDown(window, { key: "Escape" });
 				expect(back).toHaveBeenCalledOnce();
 				expect(fallbackTrailPop).not.toHaveBeenCalled();
+				// Holding the key auto-repeats: one press is still one step back.
+				fireEvent.keyDown(window, { key: "Escape", repeat: true });
+				expect(back).toHaveBeenCalledOnce();
 				// A modal (the command palette) unwinds first and leaves the page in place.
 				const closePalette = vi.fn(() => true);
 				const detachModal = attachGlobalShortcuts({ priority: "modal", onEscape: closePalette });

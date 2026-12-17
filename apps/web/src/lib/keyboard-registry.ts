@@ -225,6 +225,8 @@ function getOrCreateDispatcher(target: EventTarget): TargetDispatcher {
 		}
 
 		if (key === "Escape") {
+			// One physical press is one unwind step: auto-repeat must not pop several layers.
+			if (event.repeat) return;
 			clearChord();
 			// Strict layered unwind: 1) modal (CommandPalette / topbar popovers) -> 2) default (local drawers/splits) -> 3) fallback (trail.pop).
 			const reversed = [...state.subscribers].reverse();

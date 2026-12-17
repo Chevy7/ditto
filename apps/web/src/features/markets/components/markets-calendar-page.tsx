@@ -117,6 +117,8 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockPhase = useQueryClockStore((s) => s.phase);
+	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
+	const clockLivePhase = useQueryClockStore((s) => s.livePhase);
 	const isHistorical = clockMode === "historical";
 	// Live mode sends no clock: the server's live clock is the anchor, so a stale
 	// or unknown client boundary can never decide which day is "today".
@@ -160,8 +162,11 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 		],
 	);
 
+	// Live mode sends no clock, so the key carries the store's live boundary instead: when the
+	// health poll moves it (midnight, the close) "today" is recomputed, not served from cache.
+	const liveBoundaryKey = snapshotClock || !clockLiveDate ? null : `${clockLiveDate}|${clockLivePhase}`;
 	const calendarQuery = useQuery({
-		queryKey: marketsCalendarKeys.range(calendarParams),
+		queryKey: [...marketsCalendarKeys.range(calendarParams), liveBoundaryKey],
 		queryFn: () => fetchMarketsCalendar(calendarParams),
 	});
 	// The server's anchor is the single "today" of this page, echoed back from the response.
