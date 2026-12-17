@@ -41,6 +41,14 @@ from ditto_application.queries.publication_verification import (
 from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_kernel.exceptions import DittoError
 from ditto_platform.foundation import get_environment
+from ditto_platform.foundation.storage.legacy_metadata_compaction import (
+    LegacyMetadataActiveLockError,
+    LegacyMetadataCompactionError,
+    inventory_legacy_metadata,
+)
+from ditto_platform.foundation.storage.legacy_metadata_compaction import (
+    compact_legacy_metadata as run_legacy_metadata_compaction,
+)
 from ditto_platform.foundation.storage.sqlite_backup import (
     SQLiteBackupError,
     backup_database,
@@ -353,6 +361,65 @@ def restore_sqlite(
         _output_sqlite_failure("SQLITE_RESTORE_FAILED", error)
         return
     output_json_dict({"status": "completed", **asdict(report)})
+
+
+@app.command("compact-legacy-metadata")
+def compact_legacy_metadata_cmd(
+    state_root: Path | None = typer.Option(
+        None,
+        "--state-root",
+        help="工作站状态根目录 (默认取 DITTO_STATE_ROOT / RuntimePaths)",
+    ),
+    archive_dir: Path | None = typer.Option(
+        None,
+        "--archive-dir",
+        help="归档包输出目录 (默认 <state-root>/backups/legacy-metadata)",
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="只读盘点退役表与可释放空间, 不归档不删表"
+    ),
+    yes: bool = typer.Option(
+        False, "--yes", help="确认执行: 先归档并校验 SHA-256, 再删退役表并 VACUUM"
+    ),
+) -> None:
+    """归档并剥离退役 v1 行情/财务表, 压缩 metadata.sqlite (服务须已停止)."""
+    resolved_root = _resolve_workstation_state_root(state_root)
+    database = WorkstationBackupService(
+        resolved_root, db_paths=_resolve_workstation_db_overrides(state_root)
+    ).db_path("metadata")
+    try:
+        if dry_run:
+            report = inventory_legacy_metadata(database)
+        else:
+            inventory = inventory_legacy_metadata(database).to_dict()
+            if not yes:
+                output_json_dict({**inventory, "status": "confirmation_required"})
+                raise typer.Exit(2)
+            report = run_legacy_metadata_compaction(
+                database,
+                archive_dir=archive_dir
+                or resolved_root / "backups" / "legacy-metadata",
+                state_root=resolved_root,
+            )
+    except LegacyMetadataActiveLockError as exc:
+        output_json_dict(
+            {
+                "status": "failed",
+                "reason": "LEGACY_METADATA_ACTIVE_LOCK",
+                "detail": str(exc),
+            }
+        )
+        raise typer.Exit(1) from exc
+    except LegacyMetadataCompactionError as exc:
+        output_json_dict(
+            {
+                "status": "failed",
+                "reason": "LEGACY_METADATA_COMPACTION_FAILED",
+                "detail": str(exc),
+            }
+        )
+        raise typer.Exit(1) from exc
+    output_json_dict({"status": "completed", **report.to_dict()})
 
 
 @app.command("verify-publications")
