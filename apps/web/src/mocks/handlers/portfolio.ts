@@ -1153,7 +1153,13 @@ export const portfolioHandlers: RequestHandler[] = [
 					sample_days: 120,
 					max_drawdown_pct: consolidated ? -5.8 : -6.4,
 					annualized_volatility_pct: consolidated ? 15.8 : 17.4,
-					var_95_daily_pct: consolidated ? 1.62 : 1.85,
+					var_95_daily_pct: consolidated ? -1.62 : -1.85,
+					cvar_95_daily_pct: consolidated ? -2.41 : -2.76,
+					var_99_daily_pct: consolidated ? -3.15 : -3.52,
+					cvar_99_daily_pct: consolidated ? -4.18 : -4.74,
+					cornish_fisher_var_95_pct: consolidated ? -2.28 : -2.58,
+					return_skewness: -0.92,
+					return_excess_kurtosis: 3.45,
 				},
 				correlation_matrix_120d: {
 					window_days: 120,
@@ -1300,6 +1306,16 @@ export const portfolioHandlers: RequestHandler[] = [
 					},
 				],
 				scenario_var_status: "uncomputed",
+				crowding_alerts: [
+					{
+						code: "FAT_TAIL_KURTOSIS_WARNING",
+						severity: "warning",
+						title: "收益分布显著肥尾警示",
+						detail: "组合超额峰度 3.45 (正态=0)，请结合 CVaR 与 Cornish-Fisher VaR 评估尾部风险。",
+						metric_value: 3.45,
+						threshold: 3.0,
+					},
+				],
 			} satisfies PortfolioRiskOverviewResponse,
 		});
 	}),

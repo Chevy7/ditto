@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 86b02287bb68f2649e114055b5fdf46a1969d3859fda6295d7f5b3bf159cce34
+ * Schema SHA-256: e69dafe0ae4ff42202de16af338dc40888e10b024999146c33bd9fc50f25ca4e
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -14737,6 +14737,27 @@ export interface components {
             start_date: string;
         };
         /**
+         * FactorCrowdingAlertResponse
+         * @description Structured fat-tail kurtosis, holdings correlation, or IC-decay risk alert.
+         */
+        FactorCrowdingAlertResponse: {
+            /** Code */
+            code: string;
+            /** Detail */
+            detail: string;
+            /** Metric Value */
+            metric_value: number;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "warning" | "critical";
+            /** Threshold */
+            threshold: number;
+            /** Title */
+            title: string;
+        };
+        /**
          * FactorDailyCoverageResponse
          * @description Observed and eligible security-session counts for a decision day.
          */
@@ -20742,6 +20763,11 @@ export interface components {
             /** Cash Weight Pct */
             cash_weight_pct: number | null;
             correlation_matrix_120d?: components["schemas"]["HoldingsCorrelationMatrixResponse"] | null;
+            /**
+             * Crowding Alerts
+             * @default []
+             */
+            crowding_alerts: components["schemas"]["FactorCrowdingAlertResponse"][];
             current_holdings_simulated_120d_risk: components["schemas"]["SimulatedHoldingsRiskResponse"];
             /** Factor Health */
             factor_health: components["schemas"]["FactorHealthLightResponse"][];
@@ -23596,14 +23622,26 @@ export interface components {
         SimulatedHoldingsRiskResponse: {
             /** Annualized Volatility Pct */
             annualized_volatility_pct: number | null;
+            /** Cornish Fisher Var 95 Pct */
+            cornish_fisher_var_95_pct?: number | null;
+            /** Cvar 95 Daily Pct */
+            cvar_95_daily_pct?: number | null;
+            /** Cvar 99 Daily Pct */
+            cvar_99_daily_pct?: number | null;
             /** Label */
             label: string;
             /** Max Drawdown Pct */
             max_drawdown_pct: number | null;
+            /** Return Excess Kurtosis */
+            return_excess_kurtosis?: number | null;
+            /** Return Skewness */
+            return_skewness?: number | null;
             /** Sample Days */
             sample_days: number;
             /** Var 95 Daily Pct */
             var_95_daily_pct: number | null;
+            /** Var 99 Daily Pct */
+            var_99_daily_pct?: number | null;
             /** Window Days */
             window_days: number;
         };

@@ -24921,6 +24921,50 @@
         "title": "FactorCorrelationRequestBody",
         "type": "object"
       },
+      "FactorCrowdingAlertResponse": {
+        "description": "Structured fat-tail kurtosis, holdings correlation, or IC-decay risk alert.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "metric_value": {
+            "title": "Metric Value",
+            "type": "number"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "threshold": {
+            "title": "Threshold",
+            "type": "number"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "title",
+          "detail",
+          "metric_value",
+          "threshold"
+        ],
+        "title": "FactorCrowdingAlertResponse",
+        "type": "object"
+      },
       "FactorDailyCoverageResponse": {
         "description": "Observed and eligible security-session counts for a decision day.",
         "properties": {
@@ -39714,6 +39758,14 @@
               }
             ]
           },
+          "crowding_alerts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FactorCrowdingAlertResponse"
+            },
+            "title": "Crowding Alerts",
+            "type": "array"
+          },
           "current_holdings_simulated_120d_risk": {
             "$ref": "#/components/schemas/SimulatedHoldingsRiskResponse"
           },
@@ -46837,6 +46889,39 @@
             ],
             "title": "Annualized Volatility Pct"
           },
+          "cornish_fisher_var_95_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cornish Fisher Var 95 Pct"
+          },
+          "cvar_95_daily_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cvar 95 Daily Pct"
+          },
+          "cvar_99_daily_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cvar 99 Daily Pct"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -46852,6 +46937,28 @@
             ],
             "title": "Max Drawdown Pct"
           },
+          "return_excess_kurtosis": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Excess Kurtosis"
+          },
+          "return_skewness": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Skewness"
+          },
           "sample_days": {
             "title": "Sample Days",
             "type": "integer"
@@ -46866,6 +46973,17 @@
               }
             ],
             "title": "Var 95 Daily Pct"
+          },
+          "var_99_daily_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Var 99 Daily Pct"
           },
           "window_days": {
             "title": "Window Days",

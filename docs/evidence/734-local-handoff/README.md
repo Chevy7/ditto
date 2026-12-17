@@ -10,10 +10,10 @@
 
 | 本地记录 | 阶段与依赖 | 标签与当前状态 |
 | --- | --- | --- |
-| [local-197 · Stage A1：P0 信任止血、PIT/数学封洞与运行时灾备硬化](local-tickets/local-197.md) | Stage A1 · Blocked by 无 | `in-progress` · **当前 Frontier**（`A1A → A1B → A1C → A1D`） |
-| [local-198 · Stage A2：V15 像素级实装、图表/编辑器/表格重构与真实 React 视觉门](local-tickets/local-198.md) | Stage A2 · Blocked by local-197 | `ready-for-agent` · 等待 Stage A1 收官 |
-| [local-199 · Stage A3：实盘最后一公里、冷启动闭环与 4K 高频多窗格](local-tickets/local-199.md) | Stage A3 · Blocked by local-198 | `ready-for-agent` · 等待 Stage A2 收官 |
-| [local-200 · Stage A4：开放研究生态、多资产 SOTA 纵深与肥尾风控/架构瘦身](local-tickets/local-200.md) | Stage A4 · Blocked by local-199 | `ready-for-agent` · 等待 Stage A3 收官 |
+| [local-197 · Stage A1：P0 信任止血、PIT/数学封洞与运行时灾备硬化](local-tickets/local-197.md) | Stage A1 · Blocked by 无 | `done` · `A1A → A1B → A1C → A1D` 已全量完成并验收 |
+| [local-198 · Stage A2：V15 像素级实装、图表/编辑器/表格重构与真实 React 视觉门](local-tickets/local-198.md) | Stage A2 · Blocked by local-197 | `done` · `A2A → A2B → A2C` 已全量完成并验收 |
+| [local-199 · Stage A3：实盘最后一公里、冷启动闭环与 4K 高频多窗格](local-tickets/local-199.md) | Stage A3 · Blocked by local-198 | `done` · `A3A → A3B → A3C` 已全量完成并验收 |
+| [local-200 · Stage A4：开放研究生态、多资产 SOTA 纵深与肥尾风控/架构瘦身](local-tickets/local-200.md) | Stage A4 · Blocked by local-199 | `done` · `A4A → A4B → A4C` 已全量完成并验收 |
 
 ### 2026-12-16 下一阶段主线：V15 工作站落地、`local-178` 合流与 SOTA 量化能力建设（已全部合入 `main`）
 

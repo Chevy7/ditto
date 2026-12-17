@@ -45,6 +45,8 @@ from ditto_portfolio.account_projection import (
 from ditto_risk.kill_switch import KillSwitchDecision, KillSwitchPolicy
 from ditto_risk.portfolio_risk import (
     AccountEquityPoint,
+    FactorCrowdingAlert,
+    FactorIcDecayInput,
     HoldingsCorrelationMatrix,
     PortfolioLiquiditySummary,
     PositionLiquidityInput,
@@ -59,6 +61,7 @@ from ditto_risk.portfolio_risk import (
     compute_portfolio_tail_risk,
     compute_realized_account_max_drawdown,
     compute_scenario_covariance_risk,
+    evaluate_factor_crowding_alerts,
 )
 from ditto_strategy.spec_v3.store import StrategySpecV3StorePort
 
@@ -160,6 +163,12 @@ class SimulatedHoldingsRiskView:
     max_drawdown_pct: float | None
     annualized_volatility_pct: float | None
     var_95_daily_pct: float | None
+    cvar_95_daily_pct: float | None = None
+    var_99_daily_pct: float | None = None
+    cvar_99_daily_pct: float | None = None
+    cornish_fisher_var_95_pct: float | None = None
+    return_skewness: float | None = None
+    return_excess_kurtosis: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +198,7 @@ class PortfolioRiskOverviewView:
     liquidity_days_to_liquidate: PortfolioLiquiditySummary | None = None
     scenario_var_status: Literal["uncomputed"] = "uncomputed"
     kill_switch_decision: KillSwitchDecision | None = None
+    crowding_alerts: tuple[FactorCrowdingAlert, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -513,6 +523,26 @@ class PortfolioRiskOverviewQueryService:
             max_drawdown_pct=tail.max_drawdown_pct,
             annualized_volatility_pct=tail.annualized_volatility_pct,
             var_95_daily_pct=tail.var_95_daily_pct,
+            cvar_95_daily_pct=tail.cvar_95_daily_pct,
+            var_99_daily_pct=tail.var_99_daily_pct,
+            cvar_99_daily_pct=tail.cvar_99_daily_pct,
+            cornish_fisher_var_95_pct=tail.cornish_fisher_var_95_pct,
+            return_skewness=tail.return_skewness,
+            return_excess_kurtosis=tail.return_excess_kurtosis,
+        )
+        crowding_alerts = evaluate_factor_crowding_alerts(
+            tail=tail,
+            correlation_matrix=corr_matrix,
+            factor_ic_items=tuple(
+                FactorIcDecayInput(
+                    strategy_id=f.strategy_id,
+                    factor_name=f.factor_name,
+                    rolling_20d_ic=f.rolling_ic_20d,
+                    rolling_60d_ic=f.rolling_ic_60d,
+                    evaluation_status=f.evaluation_status,
+                )
+                for f in factor_health
+            ),
         )
         top_ind_bar = max(
             (b for b in ind_bars if b.label and b.label != "Unclassified"),
@@ -577,6 +607,7 @@ class PortfolioRiskOverviewQueryService:
             liquidity_days_to_liquidate=liquidity_summary,
             scenario_var_status="uncomputed",
             kill_switch_decision=ks_decision,
+            crowding_alerts=crowding_alerts,
         )
 
     def recompute_scenario_risk(

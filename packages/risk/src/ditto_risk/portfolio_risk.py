@@ -15,6 +15,8 @@ __all__ = [
     "DEFAULT_MACRO_STRESS_TIERS",
     "AccountEquityPoint",
     "CorrelatedPairItem",
+    "FactorCrowdingAlert",
+    "FactorIcDecayInput",
     "HoldingLiquidityItem",
     "HoldingsCorrelationMatrix",
     "IndustryLiquidityItem",
@@ -38,6 +40,7 @@ __all__ = [
     "compute_portfolio_tail_risk",
     "compute_realized_account_max_drawdown",
     "compute_scenario_covariance_risk",
+    "evaluate_factor_crowding_alerts",
 ]
 
 type LiquidityStatus = Literal["ok", "elevated", "critical", "missing_adv"]
@@ -48,6 +51,15 @@ DEFAULT_MACRO_STRESS_TIERS: Final[tuple[tuple[str, str, float], ...]] = (
     ("extreme_tail_crash", "极端尾部冲击 (-20%)", -20.0),
 )
 _Z_SCORE_95: Final[float] = 1.6448536269514722
+_MIN_MOMENT_DAYS: Final[int] = 4
+_MIN_CORNISH_FISHER_DAYS: Final[int] = 20
+_CROWDING_CORR_WARN: Final[float] = 0.55
+_CROWDING_CORR_CRIT: Final[float] = 0.72
+_FAT_TAIL_KURT_WARN: Final[float] = 3.0
+_FAT_TAIL_KURT_CRIT: Final[float] = 6.0
+_CVAR_VAR_RATIO_WARN: Final[float] = 1.50
+_IC_DECAY_RATIO_WARN: Final[float] = 0.50
+_MIN_CORR_MATRIX_DIM: Final[int] = 2
 _LIQUIDITY_ELEVATED_DAYS: Final[float] = 2.0
 _LIQUIDITY_CRITICAL_DAYS: Final[float] = 5.0
 _MIN_CORR_OVERLAP_DEFAULT: Final[int] = 5
@@ -102,7 +114,7 @@ class PortfolioExposureBar:
 
 @dataclass(frozen=True, slots=True)
 class PortfolioTailRiskSummary:
-    """Historical holding-weighted drawdown, annualized vol & 95% daily VaR."""
+    """Historical drawdown, vol, VaR, CVaR/ES & Cornish-Fisher fat-tail risk."""
 
     max_drawdown_pct: float | None
     annualized_volatility_pct: float | None
@@ -110,6 +122,35 @@ class PortfolioTailRiskSummary:
     sample_days: int = 0
     window_days: int = _DEFAULT_SIMULATED_WINDOW_DAYS
     is_simulated_current_holdings: bool = True
+    cvar_95_daily_pct: float | None = None
+    var_99_daily_pct: float | None = None
+    cvar_99_daily_pct: float | None = None
+    cornish_fisher_var_95_pct: float | None = None
+    return_skewness: float | None = None
+    return_excess_kurtosis: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FactorIcDecayInput:
+    """Minimal active factor IC summary fed to crowding/decay alert classifier."""
+
+    strategy_id: str
+    factor_name: str
+    rolling_20d_ic: float | None
+    rolling_60d_ic: float | None
+    evaluation_status: str = "insufficient_sample"
+
+
+@dataclass(frozen=True, slots=True)
+class FactorCrowdingAlert:
+    """Structured crowding, fat-tail kurtosis, or IC decay risk alert."""
+
+    code: str
+    severity: Literal["info", "warning", "critical"]
+    title: str
+    detail: str
+    metric_value: float
+    threshold: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,6 +287,39 @@ def _accumulate_instrument_returns(
         prev_px = px
 
 
+def _compute_fat_tail_moments(
+    series: Sequence[float],
+    *,
+    mean_r: float,
+    std_r: float,
+) -> tuple[float | None, float | None, float | None]:
+    n_obs = len(series)
+    if n_obs < _MIN_MOMENT_DAYS or std_r <= _CORR_ZERO_TOL:
+        return None, None, None
+    m3 = sum(((x - mean_r) / std_r) ** 3 for x in series) / n_obs
+    m4 = sum(((x - mean_r) / std_r) ** 4 for x in series) / n_obs
+    if not (math.isfinite(m3) and math.isfinite(m4)):
+        return None, None, None
+    skew = round(m3, 4)
+    excess_kurt = round(m4 - 3.0, 4)
+    cf_var_95: float | None = None
+    if n_obs >= _MIN_CORNISH_FISHER_DAYS:
+        z = -_Z_SCORE_95
+        k_ex = m4 - 3.0
+        z_cf = (
+            z
+            + ((z**2 - 1.0) / 6.0) * m3
+            + ((z**3 - 3.0 * z) / 24.0) * k_ex
+            - ((2.0 * z**3 - 5.0 * z) / 36.0) * (m3**2)
+        )
+        # Guard against non-monotone extreme kurtosis inversion
+        eff_z = min(z, z_cf) if k_ex > 0.0 else z_cf
+        cf_val = (mean_r + eff_z * std_r) * 100.0
+        if math.isfinite(cf_val):
+            cf_var_95 = round(cf_val, 2)
+    return skew, excess_kurt, cf_var_95
+
+
 def compute_portfolio_tail_risk(
     *,
     weights_by_instrument: Mapping[int, float],
@@ -305,15 +379,172 @@ def compute_portfolio_tail_risk(
             max_dd = min(max_dd, (nav - peak) / peak)
 
     sorted_r = sorted(series)
-    idx_5 = max(0, math.floor(0.05 * len(sorted_r)) - 1)
+    n_obs = len(sorted_r)
+    idx_5 = max(0, math.floor(0.05 * n_obs) - 1)
+    idx_1 = max(0, math.floor(0.01 * n_obs) - 1)
     var_95 = sorted_r[idx_5] * 100.0
+    cvar_95 = (sum(sorted_r[: idx_5 + 1]) / (idx_5 + 1)) * 100.0
+    var_99 = sorted_r[idx_1] * 100.0
+    cvar_99 = (sum(sorted_r[: idx_1 + 1]) / (idx_1 + 1)) * 100.0
+
+    skew, excess_kurt, cf_var_95 = _compute_fat_tail_moments(
+        series, mean_r=mean_r, std_r=math.sqrt(max(var_r, 0.0))
+    )
+
     return PortfolioTailRiskSummary(
         max_drawdown_pct=round(max_dd * 100.0, 2),
         annualized_volatility_pct=round(ann_vol, 2),
         var_95_daily_pct=round(var_95, 2),
-        sample_days=len(series),
+        sample_days=n_obs,
         window_days=window_days,
+        cvar_95_daily_pct=round(cvar_95, 2),
+        var_99_daily_pct=round(var_99, 2),
+        cvar_99_daily_pct=round(cvar_99, 2),
+        cornish_fisher_var_95_pct=cf_var_95,
+        return_skewness=skew,
+        return_excess_kurtosis=excess_kurt,
     )
+
+
+def _check_correlation_crowding(
+    correlation_matrix: HoldingsCorrelationMatrix | None,
+) -> FactorCrowdingAlert | None:
+    if (
+        correlation_matrix is None
+        or len(correlation_matrix.matrix) < _MIN_CORR_MATRIX_DIM
+    ):
+        return None
+    mat = correlation_matrix.matrix
+    off_diag = [
+        v
+        for i in range(len(mat))
+        for j in range(i + 1, len(mat[i]))
+        if (v := mat[i][j]) is not None and math.isfinite(v)
+    ]
+    if not off_diag:
+        return None
+    mean_corr = sum(off_diag) / len(off_diag)
+    if mean_corr < _CROWDING_CORR_WARN:
+        return None
+    sev: Literal["warning", "critical"] = (
+        "critical" if mean_corr >= _CROWDING_CORR_CRIT else "warning"
+    )
+    return FactorCrowdingAlert(
+        code="PORTFOLIO_CORRELATION_CROWDING",
+        severity=sev,
+        title="持仓高相关性拥挤警示",
+        detail=(
+            f"持仓两两平均相关系数达 {mean_corr:.2f}, "
+            "分散度衰减, 存在隐性单一因子/风格拥挤暴露。"
+        ),
+        metric_value=round(mean_corr, 4),
+        threshold=_CROWDING_CORR_WARN,
+    )
+
+
+def _check_fat_tail_alert(
+    tail: PortfolioTailRiskSummary,
+) -> FactorCrowdingAlert | None:
+    if (
+        tail.return_excess_kurtosis is not None
+        and tail.return_excess_kurtosis >= _FAT_TAIL_KURT_WARN
+    ):
+        k_val = tail.return_excess_kurtosis
+        sev_k: Literal["warning", "critical"] = (
+            "critical" if k_val >= _FAT_TAIL_KURT_CRIT else "warning"
+        )
+        return FactorCrowdingAlert(
+            code="FAT_TAIL_KURTOSIS_WARNING",
+            severity=sev_k,
+            title="收益分布显著肥尾警示",
+            detail=(
+                f"组合超额峰度 {k_val:.2f} (正态=0), "
+                "传统高斯 VaR 低估极端跌停/流动性冲击风险, "
+                "请以 CVaR 与 Cornish-Fisher VaR 为准。"
+            ),
+            metric_value=round(k_val, 4),
+            threshold=_FAT_TAIL_KURT_WARN,
+        )
+    if (
+        tail.cvar_95_daily_pct is not None
+        and tail.var_95_daily_pct is not None
+        and tail.var_95_daily_pct < -_EPS
+    ):
+        ratio = abs(tail.cvar_95_daily_pct) / abs(tail.var_95_daily_pct)
+        if ratio >= _CVAR_VAR_RATIO_WARN:
+            return FactorCrowdingAlert(
+                code="FAT_TAIL_CVAR_RATIO_WARNING",
+                severity="warning",
+                title="尾部期望损失 (CVaR) 放大警示",
+                detail=(
+                    f"95% CVaR ({tail.cvar_95_daily_pct:.2f}%) 为 "
+                    f"VaR ({tail.var_95_daily_pct:.2f}%) 的 {ratio:.2f} 倍, "
+                    "左尾跳空风险偏高。"
+                ),
+                metric_value=round(ratio, 4),
+                threshold=_CVAR_VAR_RATIO_WARN,
+            )
+    return None
+
+
+def _check_ic_decay_alerts(
+    factor_ic_items: Sequence[FactorIcDecayInput],
+) -> list[FactorCrowdingAlert]:
+    alerts: list[FactorCrowdingAlert] = []
+    for item in factor_ic_items:
+        ic20 = item.rolling_20d_ic
+        ic60 = item.rolling_60d_ic
+        if ic20 is None or ic60 is None or ic60 <= _EPS:
+            continue
+        if ic20 < 0.0:
+            alerts.append(
+                FactorCrowdingAlert(
+                    code="FACTOR_IC_INVERSION_CROWDING",
+                    severity="critical",
+                    title=f"活跃因子 {item.factor_name} 短期 IC 反转",
+                    detail=(
+                        f"策略 {item.strategy_id} 因子近 20 日 IC ({ic20:+.3f}) "
+                        f"相对 60 日 IC ({ic60:+.3f}) 已转负, "
+                        "高度疑似因子拥挤踩踏或风格切换。"
+                    ),
+                    metric_value=round(ic20, 4),
+                    threshold=0.0,
+                )
+            )
+        elif (ic20 / ic60) < _IC_DECAY_RATIO_WARN:
+            decay_ratio = ic20 / ic60
+            alerts.append(
+                FactorCrowdingAlert(
+                    code="FACTOR_IC_DECAY_CROWDING",
+                    severity="warning",
+                    title=f"活跃因子 {item.factor_name} IC 衰减超 50%",
+                    detail=(
+                        f"策略 {item.strategy_id} 因子近 20 日 IC ({ic20:+.3f}) "
+                        f"仅为 60 日均值 ({ic60:+.3f}) 的 {decay_ratio * 100:.0f}%。"
+                    ),
+                    metric_value=round(decay_ratio, 4),
+                    threshold=_IC_DECAY_RATIO_WARN,
+                )
+            )
+    return alerts
+
+
+def evaluate_factor_crowding_alerts(
+    *,
+    tail: PortfolioTailRiskSummary,
+    correlation_matrix: HoldingsCorrelationMatrix | None = None,
+    factor_ic_items: Sequence[FactorIcDecayInput] = (),
+) -> tuple[FactorCrowdingAlert, ...]:
+    """Emit structured fat-tail kurtosis, holdings correlation & IC-decay alerts."""
+    alerts: list[FactorCrowdingAlert] = []
+    corr_alert = _check_correlation_crowding(correlation_matrix)
+    if corr_alert is not None:
+        alerts.append(corr_alert)
+    tail_alert = _check_fat_tail_alert(tail)
+    if tail_alert is not None:
+        alerts.append(tail_alert)
+    alerts.extend(_check_ic_decay_alerts(factor_ic_items))
+    return tuple(alerts)
 
 
 def _flow_adjusted_step_return(

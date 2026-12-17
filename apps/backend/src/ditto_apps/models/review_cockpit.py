@@ -486,6 +486,25 @@ class SimulatedHoldingsRiskResponse(BaseModel):
     max_drawdown_pct: float | None
     annualized_volatility_pct: float | None
     var_95_daily_pct: float | None
+    cvar_95_daily_pct: float | None = None
+    var_99_daily_pct: float | None = None
+    cvar_99_daily_pct: float | None = None
+    cornish_fisher_var_95_pct: float | None = None
+    return_skewness: float | None = None
+    return_excess_kurtosis: float | None = None
+
+
+class FactorCrowdingAlertResponse(BaseModel):
+    """Structured fat-tail kurtosis, holdings correlation, or IC-decay risk alert."""
+
+    model_config = _RESPONSE_CONFIG
+
+    code: str
+    severity: Literal["info", "warning", "critical"]
+    title: str
+    detail: str
+    metric_value: float
+    threshold: float
 
 
 class CorrelatedPairResponse(BaseModel):
@@ -664,6 +683,7 @@ class PortfolioRiskOverviewResponse(BaseModel):
     correlation_matrix_120d: HoldingsCorrelationMatrixResponse | None = None
     liquidity_days_to_liquidate: PortfolioLiquiditySummaryResponse | None = None
     scenario_var_status: Literal["uncomputed"] = "uncomputed"
+    crowding_alerts: tuple[FactorCrowdingAlertResponse, ...] = ()
 
 
 class DataRevisionLogResponse(BaseModel):
