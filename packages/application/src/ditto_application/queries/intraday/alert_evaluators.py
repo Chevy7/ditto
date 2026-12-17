@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -53,6 +54,8 @@ __all__ = [
     "evaluate_live_preopen_anomalies",
     "evaluate_live_watchlist_breakouts",
 ]
+
+_LOGGER: Final = logging.getLogger(__name__)
 
 _QTY_EPS: Final[float] = 1e-9
 
@@ -134,10 +137,16 @@ def _quotes_with_fallback(
         )
     if degraded_reason is None:
         return quotes, None
-    # Symbols the fallback could not quote stay unassessed: name them in the note.
+    # Symbols the fallback could not quote stay unassessed: name them in the note
+    # and in the log, the only trace when nothing else triggers.
     missing = [symbol for symbol in symbols if symbol not in quotes]
     if missing:
         degraded_reason = f"{degraded_reason}; no quote for {', '.join(missing)}"
+        _LOGGER.warning(
+            "Intraday alerts ran without a quote for %d symbol(s): %s",
+            len(missing),
+            ", ".join(missing),
+        )
     return quotes, (freshness, degraded_reason)
 
 

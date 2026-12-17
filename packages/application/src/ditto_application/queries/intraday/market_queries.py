@@ -138,26 +138,30 @@ def _live_quotes_with_fallback[QuoteT](
     note: str,
 ) -> tuple[dict[str, QuoteT] | None, ApiIntradayFreshness, str | None]:
     """``primary`` quotes, else the fallback mapped by ``convert``, else ``None``."""
+    # A primary that answers nothing for the symbols asked is down, not live and
+    # empty: an open circuit makes the live store return ``{}`` without raising.
+    failure: SourceFetchError = SourceFetchError(
+        "no quote for any requested symbol", source="eltdx"
+    )
     try:
-        return primary(symbols), "intraday_live_ephemeral", None
+        quotes = primary(symbols)
+        if quotes or not symbols:
+            return quotes, "intraday_live_ephemeral", None
     except SourceFetchError as primary_exc:
-        if fallback_quote_source is None:
-            return None, "degraded_daily_fallback", str(primary_exc)
-        try:
-            fallback_quotes = fallback_quote_source.fetch_live_quotes(
-                symbols, now_cst=now_cst
-            )
-        except SourceFetchError as fb_exc:
-            return (
-                None,
-                "degraded_daily_fallback",
-                f"eltdx={primary_exc}; fallback={fb_exc}",
-            )
-        return (
-            {symbol: convert(quote) for symbol, quote in fallback_quotes.items()},
-            "degraded_tencent_fallback",
-            f"eltdx unavailable ({primary_exc}); {note}",
+        failure = primary_exc
+    if fallback_quote_source is None:
+        return None, "degraded_daily_fallback", str(failure)
+    try:
+        fallback_quotes = fallback_quote_source.fetch_live_quotes(
+            symbols, now_cst=now_cst
         )
+    except SourceFetchError as fb_exc:
+        return None, "degraded_daily_fallback", f"eltdx={failure}; fallback={fb_exc}"
+    return (
+        {symbol: convert(quote) for symbol, quote in fallback_quotes.items()},
+        "degraded_tencent_fallback",
+        f"eltdx unavailable ({failure}); {note}",
+    )
 
 
 def fetch_live_batch_quotes(

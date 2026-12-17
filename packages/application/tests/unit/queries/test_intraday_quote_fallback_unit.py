@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -287,6 +288,66 @@ def test_fallback_that_quotes_nothing_counts_as_blind() -> None:
             targets=_TARGETS,
             fallback_quote_source=_port(_Fallback()),
         )
+
+
+class _SilentPrimary:
+    """eltdx behind an open circuit: every live request answers ``{}``, no error."""
+
+    def get_batch_quotes(self, symbols: Sequence[str]) -> dict[str, LiveBatchQuote]:
+        return {}
+
+    def get_full_quotes(self, symbols: Sequence[str]) -> dict[str, LiveFullQuote]:
+        return {}
+
+
+def test_silent_primary_is_down_not_live_and_empty() -> None:
+    fallback = _Fallback({"600519.SH": _quote(1420.0)})
+    breakouts = evaluate_live_watchlist_breakouts(
+        live_store=cast(EphemeralLiveStore, _SilentPrimary()),
+        targets=_TARGETS,
+        fallback_quote_source=_port(fallback),
+    )
+    assert [finding.last_price for finding in breakouts] == [1420.0]
+    assert breakouts[0].degraded_source == "degraded_tencent_fallback"
+    assert "no quote for any requested symbol" in (breakouts[0].degraded_reason or "")
+
+
+@pytest.mark.parametrize("fallback", [None, _Fallback()])
+def test_silent_primary_with_nothing_behind_it_counts_as_blind(
+    fallback: _Fallback | None,
+) -> None:
+    with pytest.raises(IntradayQuotesUnavailableError, match="live quotes unavailable"):
+        evaluate_live_watchlist_breakouts(
+            live_store=cast(EphemeralLiveStore, _SilentPrimary()),
+            targets=_TARGETS,
+            fallback_quote_source=_port(fallback),
+        )
+    _quotes, freshness, degraded_reason = fetch_live_full_quotes(
+        cast(EphemeralLiveStore, _SilentPrimary()), _port(fallback), ["600519.SH"]
+    )
+    assert freshness != "intraday_live_ephemeral"
+    assert "no quote for any requested symbol" in (degraded_reason or "")
+
+
+def test_symbols_the_fallback_could_not_quote_are_logged_when_nothing_triggers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The fallback quotes only the first target and it does not trigger: the
+    # log is the only trace that the second was never assessed.
+    unquoted = WatchlistEntryTarget(
+        instrument_id=2, ts_code="000001.SZ", name="平安银行", entry_price=100.0
+    )
+    logger_name = "ditto_application.queries.intraday.alert_evaluators"
+    with caplog.at_level(logging.WARNING, logger=logger_name):
+        breakouts = evaluate_live_watchlist_breakouts(
+            live_store=cast(EphemeralLiveStore, _DeadPrimary()),
+            targets=(*_TARGETS, unquoted),
+            fallback_quote_source=_port(_Fallback({"600519.SH": _quote(1390.0)})),
+        )
+    assert breakouts == ()
+    assert [
+        record.message for record in caplog.records if record.levelname == "WARNING"
+    ] == ["Intraday alerts ran without a quote for 1 symbol(s): 000001.SZ"]
 
 
 def test_primary_quotes_need_no_fallback_and_carry_no_marker() -> None:
