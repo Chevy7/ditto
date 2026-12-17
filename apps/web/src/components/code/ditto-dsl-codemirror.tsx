@@ -35,11 +35,11 @@ export interface DittoDslCodeMirrorProps {
 
 const dslDecorator = new MatchDecorator({
 	regexp:
-		/#.*|\b(?:eq|fin|etf|macro)\.[A-Za-z_][A-Za-z0-9_]*|\b(?:ts|cs|group)_[A-Za-z0-9_]+|\b\d+(?:\.\d+)?\b|[=;,()+\-*/^]/g,
+		/#.*|\b(?:eq|fin|etf|macro|ext)\.[A-Za-z_][A-Za-z0-9_]*|\b(?:ts|cs|group)_[A-Za-z0-9_]+|\b\d+(?:\.\d+)?\b|[=;,()+\-*/^]/g,
 	decoration: (match) => {
 		const token = match[0];
 		if (token.startsWith("#")) return Decoration.mark({ class: "cm-dsl-comment" });
-		if (/^(?:eq|fin|etf|macro)\./u.test(token)) return Decoration.mark({ class: "cm-dsl-field" });
+		if (/^(?:eq|fin|etf|macro|ext)\./u.test(token)) return Decoration.mark({ class: "cm-dsl-field" });
 		if (/^(?:ts|cs|group)_/u.test(token)) return Decoration.mark({ class: "cm-dsl-operator" });
 		if (/^\d/u.test(token)) return Decoration.mark({ class: "cm-dsl-number" });
 		return Decoration.mark({ class: "cm-dsl-punct" });

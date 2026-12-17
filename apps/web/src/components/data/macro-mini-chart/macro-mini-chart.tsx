@@ -37,6 +37,37 @@ const PAD_LEFT = 52;
 const PAD_RIGHT = 112;
 const PAD_TOP = 16;
 const PAD_BOTTOM = 26;
+// A 12px end label needs 13px of vertical room before it touches its neighbour.
+const END_LABEL_MIN_GAP = 13;
+
+/**
+ * Vertical positions for the right-end labels: each one as close to its own line end as
+ * possible, but never nearer than ``minGap`` to the next and never outside [top, bottom].
+ * When the labels cannot fit at all, they share the track evenly (gap below ``minGap``).
+ */
+export function spreadEndLabels(desired: readonly number[], minGap: number, top: number, bottom: number): number[] {
+	const order = desired.map((y, index) => ({ y, index })).sort((a, b) => a.y - b.y);
+	const spread = order.map((item) => Math.min(bottom, Math.max(top, item.y)));
+	// Push down the pile-ups, then pull the tail back above the bottom edge.
+	for (let k = 1; k < spread.length; k += 1) {
+		spread[k] = Math.max(spread[k] ?? top, (spread[k - 1] ?? top) + minGap);
+	}
+	for (let k = spread.length - 1; k >= 0; k -= 1) {
+		const ceiling = k === spread.length - 1 ? bottom : (spread[k + 1] ?? bottom) - minGap;
+		spread[k] = Math.min(spread[k] ?? top, ceiling);
+	}
+	if ((spread[0] ?? top) < top) {
+		const step = spread.length > 1 ? (bottom - top) / (spread.length - 1) : 0;
+		for (let k = 0; k < spread.length; k += 1) {
+			spread[k] = top + k * step;
+		}
+	}
+	const positioned = new Array<number>(desired.length);
+	order.forEach((item, k) => {
+		positioned[item.index] = spread[k] ?? top;
+	});
+	return positioned;
+}
 
 function strokeDashArray(style: MiniChartLineStyle | undefined): string | undefined {
 	if (style === "dashed") return "5 3";
@@ -186,6 +217,12 @@ export function MacroMiniChart({
 	const bandYBottom = band ? computed.mapLeftY(band.low) : null;
 	const bandYMid = band && band.mid !== null && band.mid !== undefined ? computed.mapLeftY(band.mid) : null;
 	const zeroY = zeroLine && computed.leftDomain[0] <= 0 && computed.leftDomain[1] >= 0 ? computed.mapLeftY(0) : null;
+	const endLabelYs = spreadEndLabels(
+		computed.renderedSeries.map((item) => item.lastY + 4),
+		END_LABEL_MIN_GAP,
+		PAD_TOP + 10,
+		PAD_TOP + plotH - 4,
+	);
 
 	return (
 		<div data-slot="macro-mini-chart" className={cn("w-full", className)}>
@@ -313,16 +350,15 @@ export function MacroMiniChart({
 					),
 				)}
 
-				{/* Right-end direct labels + terminal values (Scale 4 convention) */}
+				{/* Right-end direct labels + terminal values, spread so they never overlap */}
 				{computed.renderedSeries.map((item, idx) => {
-					const labelY = Math.min(PAD_TOP + plotH - 4, Math.max(PAD_TOP + 10, item.lastY + (idx % 2 === 0 ? -2 : 10)));
 					const formatted = item.spec.formatValue ? item.spec.formatValue(item.lastValue) : item.lastValue.toFixed(2);
 					return (
 						<text
 							key={`end-${item.spec.id}`}
 							data-testid={`macro-mini-chart-end-label-${item.spec.id}`}
 							x={PAD_LEFT + plotW + 6}
-							y={labelY}
+							y={endLabelYs[idx]}
 							fill={item.spec.color}
 							fontSize={12}
 							className="font-data"

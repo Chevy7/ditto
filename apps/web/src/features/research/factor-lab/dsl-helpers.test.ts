@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { extractTokenBeforeCursor, matchDslCompletions, parseDslErrorLocation } from "./dsl-syntax";
+import {
+	extractTokenBeforeCursor,
+	matchDslCompletions,
+	parseDslErrorLocation,
+	tokenizeDslExpression,
+} from "./dsl-syntax";
 import {
 	loadScratchpadHistory,
 	MAX_SCRATCHPAD_ENTRIES,
@@ -11,6 +16,12 @@ import {
 describe("factor-lab DSL helpers & scratchpad history", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
+	});
+
+	it("highlights the ext. external-signal prefix as a field like the built-in namespaces", () => {
+		const tokens = tokenizeDslExpression("cs_zscore(ext.lgbm_alpha_v1) + eq.close");
+		expect(tokens.find((t) => t.text === "ext.lgbm_alpha_v1")?.kind).toBe("field");
+		expect(tokens.find((t) => t.text === "cs_zscore")?.kind).toBe("operator");
 	});
 
 	it("parses line/column and character-offset syntax errors", () => {
