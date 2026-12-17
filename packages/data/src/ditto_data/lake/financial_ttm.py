@@ -243,6 +243,68 @@ def _coalesce_disclosure_group(
     return best_row, erased
 
 
+def _effective_disclosure_date(
+    f_ann_date: date | None,
+    ann_date: date | None,
+    update_flag: object,
+) -> date | None:
+    """
+    Resolve PIT business-time disclosure date without restatement look-ahead.
+
+    Original disclosures anchor at ``f_ann_date`` (falling back to ``ann_date``).
+    When a restated filing (``update_flag == 1``) carries a later ``ann_date``
+    than ``f_ann_date``, anchor at ``ann_date`` so the restatement becomes
+    visible on its true revision date rather than overwriting the earlier PIT
+    snapshot. Same-day partial updates (``ann_date == f_ann_date``) stay in the
+    same key group so ``local-162`` non-null coalescing continues to apply.
+    """
+    is_update = False
+    if isinstance(update_flag, bool):
+        is_update = update_flag
+    elif isinstance(update_flag, (int, float)):
+        is_update = int(update_flag) == 1
+    elif isinstance(update_flag, str) and update_flag.strip().isdigit():
+        is_update = int(update_flag.strip()) == 1
+
+    if (
+        is_update
+        and f_ann_date is not None
+        and ann_date is not None
+        and ann_date > f_ann_date
+    ):
+        return ann_date
+    return f_ann_date or ann_date
+
+
+def _record_erased_dq(
+    control_store: StateControlStore | None,
+    *,
+    dataset_key: str,
+    erased_by_col: dict[str, int],
+    affected_instruments: set[int],
+    latest_erased_date: date | None,
+) -> None:
+    total_erased = sum(erased_by_col.values())
+    if control_store is None or total_erased <= 0:
+        return
+    col_summary = ", ".join(
+        f"{col}={cnt}" for col, cnt in sorted(erased_by_col.items())
+    )
+    control_store.record_dq_anomaly(
+        DQAnomalyInput(
+            dataset_key=dataset_key,
+            trade_date=latest_erased_date,
+            severity="L3_DEGRADE_WITH_BADGE",
+            rule_code="FINANCIAL_NULL_ERASE_BACKFILLED",
+            reason=(
+                f"Backfilled {total_erased} late-NULL erased financial field(s) "
+                f"across {len(affected_instruments)} instrument(s): {col_summary}"
+            ),
+            disposition="open",
+        )
+    )
+
+
 def deduplicate_financial_disclosures(
     raw_df: pl.DataFrame,
     *,
@@ -288,7 +350,11 @@ def deduplicate_financial_disclosures(
     dropped_null_dates = 0
 
     for seq, row in enumerate(raw_df.iter_rows(named=True)):
-        eff_ann = _parse_date(row.get("f_ann_date")) or _parse_date(row.get("ann_date"))
+        eff_ann = _effective_disclosure_date(
+            _parse_date(row.get("f_ann_date")),
+            _parse_date(row.get("ann_date")),
+            row.get("update_flag"),
+        )
         end_d = _parse_date(row.get("end_date"))
         iid = row.get("instrument_id")
         if eff_ann is None or end_d is None or iid is None:
@@ -311,6 +377,10 @@ def deduplicate_financial_disclosures(
         best_row, group_erased = _coalesce_disclosure_group(
             key, groups[key], value_cols
         )
+        # Anchor restated disclosures on their effective PIT disclosure date so
+        # they never collide with or overwrite the original filing PK.
+        if "f_ann_date" in raw_df.columns:
+            best_row["f_ann_date"] = key[2]
         if group_erased:
             affected_instruments.add(key[0])
             if latest_erased_date is None or key[2] > latest_erased_date:
@@ -320,23 +390,13 @@ def deduplicate_financial_disclosures(
         merged_rows.append(best_row)
 
     total_erased = sum(erased_by_col.values())
-    if control_store is not None and total_erased > 0:
-        col_summary = ", ".join(
-            f"{col}={cnt}" for col, cnt in sorted(erased_by_col.items())
-        )
-        control_store.record_dq_anomaly(
-            DQAnomalyInput(
-                dataset_key=dataset_key,
-                trade_date=latest_erased_date,
-                severity="L3_DEGRADE_WITH_BADGE",
-                rule_code="FINANCIAL_NULL_ERASE_BACKFILLED",
-                reason=(
-                    f"Backfilled {total_erased} late-NULL erased financial field(s) "
-                    f"across {len(affected_instruments)} instrument(s): {col_summary}"
-                ),
-                disposition="open",
-            )
-        )
+    _record_erased_dq(
+        control_store,
+        dataset_key=dataset_key,
+        erased_by_col=erased_by_col,
+        affected_instruments=affected_instruments,
+        latest_erased_date=latest_erased_date,
+    )
 
     if not merged_rows:
         return FinancialDedupResult(
@@ -936,7 +996,7 @@ def build_financial_ttm(
         end_d = _parse_date(row.get("end_date"))
         f_ann = _parse_date(row.get("f_ann_date"))
         ann = _parse_date(row.get("ann_date"))
-        eff_ann = f_ann or ann
+        eff_ann = _effective_disclosure_date(f_ann, ann, row.get("update_flag"))
         if end_d is None or eff_ann is None:
             continue
         vals = {

@@ -218,7 +218,16 @@ class FactorPanelBuilder:
         if not etf_df.is_empty() and "ts_code" in etf_df.columns:
             sub = etf_df.filter(pl.col("ts_code") == benchmark_code).sort("trade_date")
             if not sub.is_empty():
-                adj = pl.col("close") * pl.col("fund_adj").fill_null(1.0)
+                raw_adj = pl.col("fund_adj").cast(pl.Float64, strict=False)
+                adj_ok = raw_adj.is_not_null() & (raw_adj > 0.0)
+                if "adj_status" in sub.columns:
+                    adj_ok = adj_ok & (
+                        ~pl.col("adj_status")
+                        .cast(pl.String)
+                        .fill_null("")
+                        .is_in(["MISSING", "SUSPECT_JUMP"])
+                    )
+                adj = pl.when(adj_ok).then(pl.col("close") * raw_adj).otherwise(None)
                 return _build_ret_frame(sub.with_columns(adj.alias("_adj")), "_adj")
         return pl.DataFrame(
             schema={
@@ -245,7 +254,16 @@ class FactorPanelBuilder:
         if etf.is_empty():
             return etf
         etf = etf.sort(["instrument_id", "trade_date"])
-        adj = pl.col("fund_adj").cast(pl.Float64, strict=False).fill_null(1.0)
+        raw_fund_adj = pl.col("fund_adj").cast(pl.Float64, strict=False)
+        fund_adj_ok = raw_fund_adj.is_not_null() & (raw_fund_adj > 0.0)
+        if "adj_status" in etf.columns and not request.include_quarantined:
+            fund_adj_ok = fund_adj_ok & (
+                ~pl.col("adj_status")
+                .cast(pl.String)
+                .fill_null("")
+                .is_in(["MISSING", "SUSPECT_JUMP"])
+            )
+        adj = pl.when(fund_adj_ok).then(raw_fund_adj).otherwise(None)
         adj_close = pl.col("close") * adj
         adj_open = pl.col("open") * adj
         adj_high = pl.col("high") * adj
@@ -383,7 +401,16 @@ class FactorPanelBuilder:
             return eq
 
         eq = eq.sort(["instrument_id", "trade_date"])
-        adj = pl.col("adj_factor").cast(pl.Float64, strict=False).fill_null(1.0)
+        raw_eq_adj = pl.col("adj_factor").cast(pl.Float64, strict=False)
+        eq_adj_ok = raw_eq_adj.is_not_null() & (raw_eq_adj > 0.0)
+        if "adj_status" in eq.columns and not request.include_quarantined:
+            eq_adj_ok = eq_adj_ok & (
+                ~pl.col("adj_status")
+                .cast(pl.String)
+                .fill_null("")
+                .is_in(["MISSING", "SUSPECT_JUMP"])
+            )
+        adj = pl.when(eq_adj_ok).then(raw_eq_adj).otherwise(None)
         adj_close = pl.col("close") * adj
         adj_open = pl.col("open") * adj
         adj_high = pl.col("high") * adj
@@ -970,7 +997,7 @@ class FactorPanelBuilder:
             cn.filter(
                 pl.col("indicator_code")
                 .str.to_lowercase()
-                .is_in(["cn_10y", "cn_bond_10y", "cgb_10y"])
+                .is_in(["cn_10y", "cn_bond_10y", "cn_bond_yield_10y", "cgb_10y"])
             )
             .with_columns(pl.col("available_date").alias("_m_date"))
             .drop_nulls("_m_date")
@@ -978,7 +1005,10 @@ class FactorPanelBuilder:
             .unique(subset=["_m_date"], keep="last")
             .select(
                 "_m_date",
-                pl.col("value").cast(pl.Float64, strict=False).alias("macro.cn_10y"),
+                pl.when(pl.col("value").cast(pl.Float64, strict=False).abs() > 1.0)
+                .then(pl.col("value").cast(pl.Float64, strict=False) / 100.0)
+                .otherwise(pl.col("value").cast(pl.Float64, strict=False))
+                .alias("macro.cn_10y"),
             )
             .sort("_m_date")
         )
