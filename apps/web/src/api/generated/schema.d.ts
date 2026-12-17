@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 58c2f1e8640b18beb736227dcfb84210b2661862fde3569d231fd012182e6913
+ * Schema SHA-256: 86b02287bb68f2649e114055b5fdf46a1969d3859fda6295d7f5b3bf159cce34
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -4402,6 +4402,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/strategies/v3/portfolios/{portfolio_id}/simulate-joint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Simulate Strategy Portfolio Joint Cash
+         * @description Run joint-cash multi-strategy netting simulation with GC001/futures overlays.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["strategy_portfolios_simulate_joint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/strategies/v3/specs": {
         parameters: {
             query?: never;
@@ -6077,6 +6099,18 @@ export interface components {
         APIResponse_IntradayVolumeProfileResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["IntradayVolumeProfileResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[JointCashSimulationResponse] */
+        APIResponse_JointCashSimulationResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["JointCashSimulationResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -17593,6 +17627,76 @@ export interface components {
             /** Verified */
             verified: boolean;
         };
+        /**
+         * JointCashSimulationResponse
+         * @description Realized single-pool joint-cash netting vs separate-sleeve baseline report.
+         */
+        JointCashSimulationResponse: {
+            /** Dates */
+            dates: string[];
+            /** Futures Hedge Pnl Cny */
+            futures_hedge_pnl_cny: number;
+            /** Futures Roll Cost Cny */
+            futures_roll_cost_cny: number;
+            /** Gc001 Repo Income Cny */
+            gc001_repo_income_cny: number;
+            /** Gross Turnover */
+            gross_turnover: number;
+            /**
+             * Hedged Nav Series
+             * @default []
+             */
+            hedged_nav_series: [
+                string,
+                number
+            ][];
+            /** Member Weights */
+            member_weights: {
+                [key: string]: number;
+            };
+            /** Net Turnover */
+            net_turnover: number;
+            /** Netted Max Drawdown */
+            netted_max_drawdown: number;
+            /** Netted Nav Series */
+            netted_nav_series: [
+                string,
+                number
+            ][];
+            /** Netted Order Count */
+            netted_order_count: number;
+            /** Netted Sharpe */
+            netted_sharpe: number;
+            /** Netted Total Cost Cny */
+            netted_total_cost_cny: number;
+            /** Netted Total Return */
+            netted_total_return: number;
+            /** Netting Alpha Bps */
+            netting_alpha_bps: number;
+            /** Netting Efficiency Pct */
+            netting_efficiency_pct: number;
+            /** Realized Hedged Beta */
+            realized_hedged_beta?: number | null;
+            /** Realized Netting Savings Cny */
+            realized_netting_savings_cny: number;
+            /** Realized Unhedged Beta */
+            realized_unhedged_beta?: number | null;
+            /** Saved Turnover */
+            saved_turnover: number;
+            /** Strategy Ids */
+            strategy_ids: string[];
+            /** Unnetted Nav Series */
+            unnetted_nav_series: [
+                string,
+                number
+            ][];
+            /** Unnetted Order Count */
+            unnetted_order_count: number;
+            /** Unnetted Total Cost Cny */
+            unnetted_total_cost_cny: number;
+            /** Unnetted Total Return */
+            unnetted_total_return: number;
+        };
         JsonPrimitive: boolean | number | string | null;
         "JsonValue-Input": components["schemas"]["JsonPrimitive"] | components["schemas"]["JsonValue-Input"][] | {
             [key: string]: components["schemas"]["JsonValue-Input"];
@@ -23434,6 +23538,56 @@ export interface components {
             veto_reason_code: string;
             /** Veto Tags */
             veto_tags: string[];
+        };
+        /**
+         * SimulateJointCashBody
+         * @description Request body for true joint-cash multi-strategy Track 2 netting simulation.
+         */
+        SimulateJointCashBody: {
+            /** As Of Date */
+            as_of_date?: string | null;
+            /**
+             * Commission Rate
+             * @default 0.00025
+             */
+            commission_rate: number;
+            /**
+             * Enable Gc001
+             * @default false
+             */
+            enable_gc001: boolean;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * Gc001 Default Annual Rate
+             * @default 0.018
+             */
+            gc001_default_annual_rate: number;
+            /** Hedge Product */
+            hedge_product?: ("IF" | "IC" | "IM" | "IH") | null;
+            /**
+             * Initial Cash Cny
+             * @default 1000000
+             */
+            initial_cash_cny: number;
+            /**
+             * Slippage Bps
+             * @default 5
+             */
+            slippage_bps: number;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * Target Beta
+             * @default 0
+             */
+            target_beta: number;
         };
         /**
          * SimulatedHoldingsRiskResponse
@@ -45609,6 +45763,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_StrategyPortfolioNettedSignalsResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    strategy_portfolios_simulate_joint: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                portfolio_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulateJointCashBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_JointCashSimulationResponse_"];
                 };
             };
             /** @description Bad request */

@@ -224,6 +224,42 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 				["2026-12-16", 1.184],
 			],
 		});
+		const jointSpy = vi.spyOn(strategyPortfoliosApi, "simulateStrategyPortfolioJointCash").mockResolvedValue({
+			strategy_ids: ["strat-etf-rot", "strat-smallcap"],
+			member_weights: { "strat-etf-rot": 0.58, "strat-smallcap": 0.42 },
+			dates: ["2025-01-02", "2026-10-15"],
+			netted_nav_series: [
+				["2025-01-02", 1.0],
+				["2026-10-15", 1.215],
+			],
+			unnetted_nav_series: [
+				["2025-01-02", 1.0],
+				["2026-10-15", 1.208],
+			],
+			hedged_nav_series: [
+				["2025-01-02", 1.0],
+				["2026-10-15", 1.142],
+			],
+			gross_turnover: 1.85,
+			net_turnover: 1.12,
+			saved_turnover: 0.73,
+			netting_efficiency_pct: 39.5,
+			unnetted_total_cost_cny: 12_400,
+			netted_total_cost_cny: 7_200,
+			realized_netting_savings_cny: 5_200,
+			gc001_repo_income_cny: 1_850,
+			futures_hedge_pnl_cny: -18_000,
+			futures_roll_cost_cny: 620,
+			realized_unhedged_beta: 0.96,
+			realized_hedged_beta: 0.04,
+			netted_total_return: 0.215,
+			unnetted_total_return: 0.208,
+			netting_alpha_bps: 70.0,
+			netted_sharpe: 1.88,
+			netted_max_drawdown: -0.055,
+			netted_order_count: 44,
+			unnetted_order_count: 72,
+		});
 		const nettedSpy = vi.spyOn(strategyPortfoliosApi, "generateStrategyPortfolioNettedSignals").mockResolvedValue({
 			portfolio_id: "sp-existing-1",
 			portfolio_name: "双策略均衡组合",
@@ -308,6 +344,15 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 		const nettedPanel = await screen.findByTestId("portfolio-netted-signals-result");
 		expect(nettedPanel).toHaveTextContent("42.0%");
 		expect(nettedPanel).toHaveTextContent("26.0%");
+
+		// Trigger Stage A4B Joint-Cash Track 2 Netting + GC001 + IC Futures Hedge Simulation
+		fireEvent.change(screen.getByTestId("portfolio-joint-hedge-select"), { target: { value: "IC" } });
+		fireEvent.click(screen.getByTestId("portfolio-run-joint-sim-btn"));
+		await waitFor(() => expect(jointSpy).toHaveBeenCalledTimes(1));
+		const jointPanel = await screen.findByTestId("portfolio-joint-sim-result");
+		expect(jointPanel).toHaveTextContent("5,200");
+		expect(jointPanel).toHaveTextContent("1,850");
+		expect(jointPanel).toHaveTextContent("β 0.96→0.04");
 		expect(nettedPanel).toHaveTextContent("160,000");
 		expect(nettedPanel).toHaveTextContent("38.1%");
 		expect(nettedPanel).toHaveTextContent("600519.SH");

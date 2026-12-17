@@ -2994,6 +2994,47 @@
         "title": "APIResponse[IntradayVolumeProfileResponse]",
         "type": "object"
       },
+      "APIResponse_JointCashSimulationResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/JointCashSimulationResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[JointCashSimulationResponse]",
+        "type": "object"
+      },
       "APIResponse_LineageResponse_": {
         "properties": {
           "data": {
@@ -31897,6 +31938,200 @@
         "title": "IssuerNoticeResponse",
         "type": "object"
       },
+      "JointCashSimulationResponse": {
+        "description": "Realized single-pool joint-cash netting vs separate-sleeve baseline report.",
+        "properties": {
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "futures_hedge_pnl_cny": {
+            "title": "Futures Hedge Pnl Cny",
+            "type": "number"
+          },
+          "futures_roll_cost_cny": {
+            "title": "Futures Roll Cost Cny",
+            "type": "number"
+          },
+          "gc001_repo_income_cny": {
+            "title": "Gc001 Repo Income Cny",
+            "type": "number"
+          },
+          "gross_turnover": {
+            "title": "Gross Turnover",
+            "type": "number"
+          },
+          "hedged_nav_series": {
+            "default": [],
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Hedged Nav Series",
+            "type": "array"
+          },
+          "member_weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Member Weights",
+            "type": "object"
+          },
+          "net_turnover": {
+            "title": "Net Turnover",
+            "type": "number"
+          },
+          "netted_max_drawdown": {
+            "title": "Netted Max Drawdown",
+            "type": "number"
+          },
+          "netted_nav_series": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Netted Nav Series",
+            "type": "array"
+          },
+          "netted_order_count": {
+            "title": "Netted Order Count",
+            "type": "integer"
+          },
+          "netted_sharpe": {
+            "title": "Netted Sharpe",
+            "type": "number"
+          },
+          "netted_total_cost_cny": {
+            "title": "Netted Total Cost Cny",
+            "type": "number"
+          },
+          "netted_total_return": {
+            "title": "Netted Total Return",
+            "type": "number"
+          },
+          "netting_alpha_bps": {
+            "title": "Netting Alpha Bps",
+            "type": "number"
+          },
+          "netting_efficiency_pct": {
+            "title": "Netting Efficiency Pct",
+            "type": "number"
+          },
+          "realized_hedged_beta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Hedged Beta"
+          },
+          "realized_netting_savings_cny": {
+            "title": "Realized Netting Savings Cny",
+            "type": "number"
+          },
+          "realized_unhedged_beta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Unhedged Beta"
+          },
+          "saved_turnover": {
+            "title": "Saved Turnover",
+            "type": "number"
+          },
+          "strategy_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Strategy Ids",
+            "type": "array"
+          },
+          "unnetted_nav_series": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Unnetted Nav Series",
+            "type": "array"
+          },
+          "unnetted_order_count": {
+            "title": "Unnetted Order Count",
+            "type": "integer"
+          },
+          "unnetted_total_cost_cny": {
+            "title": "Unnetted Total Cost Cny",
+            "type": "number"
+          },
+          "unnetted_total_return": {
+            "title": "Unnetted Total Return",
+            "type": "number"
+          }
+        },
+        "required": [
+          "strategy_ids",
+          "member_weights",
+          "dates",
+          "netted_nav_series",
+          "unnetted_nav_series",
+          "gross_turnover",
+          "net_turnover",
+          "saved_turnover",
+          "netting_efficiency_pct",
+          "unnetted_total_cost_cny",
+          "netted_total_cost_cny",
+          "realized_netting_savings_cny",
+          "gc001_repo_income_cny",
+          "futures_hedge_pnl_cny",
+          "futures_roll_cost_cny",
+          "netted_total_return",
+          "unnetted_total_return",
+          "netting_alpha_bps",
+          "netted_sharpe",
+          "netted_max_drawdown",
+          "netted_order_count",
+          "unnetted_order_count"
+        ],
+        "title": "JointCashSimulationResponse",
+        "type": "object"
+      },
       "JsonPrimitive": {
         "anyOf": [
           {
@@ -46495,6 +46730,97 @@
           "created_at"
         ],
         "title": "SignalVetoResponse",
+        "type": "object"
+      },
+      "SimulateJointCashBody": {
+        "additionalProperties": false,
+        "description": "Request body for true joint-cash multi-strategy Track 2 netting simulation.",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "commission_rate": {
+            "default": 0.00025,
+            "maximum": 0.01,
+            "minimum": 0.0,
+            "title": "Commission Rate",
+            "type": "number"
+          },
+          "enable_gc001": {
+            "default": false,
+            "title": "Enable Gc001",
+            "type": "boolean"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "gc001_default_annual_rate": {
+            "default": 0.018,
+            "maximum": 0.25,
+            "minimum": 0.0,
+            "title": "Gc001 Default Annual Rate",
+            "type": "number"
+          },
+          "hedge_product": {
+            "anyOf": [
+              {
+                "enum": [
+                  "IF",
+                  "IC",
+                  "IM",
+                  "IH"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hedge Product"
+          },
+          "initial_cash_cny": {
+            "default": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000000000.0,
+            "title": "Initial Cash Cny",
+            "type": "number"
+          },
+          "slippage_bps": {
+            "default": 5.0,
+            "maximum": 200.0,
+            "minimum": 0.0,
+            "title": "Slippage Bps",
+            "type": "number"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "target_beta": {
+            "default": 0.0,
+            "maximum": 1.5,
+            "minimum": 0.0,
+            "title": "Target Beta",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "SimulateJointCashBody",
         "type": "object"
       },
       "SimulatedHoldingsRiskResponse": {
@@ -83049,6 +83375,134 @@
           }
         },
         "summary": "Generate Strategy Portfolio Netted Signals",
+        "tags": [
+          "strategies"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/strategies/v3/portfolios/{portfolio_id}/simulate-joint": {
+      "post": {
+        "description": "Run joint-cash multi-strategy netting simulation with GC001/futures overlays.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "strategy_portfolios_simulate_joint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "portfolio_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Portfolio Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulateJointCashBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_JointCashSimulationResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Simulate Strategy Portfolio Joint Cash",
         "tags": [
           "strategies"
         ],

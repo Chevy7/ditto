@@ -8,8 +8,20 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
+from ditto_backtest.joint_portfolio_netting import (
+    JointCashBacktestConfig,
+    JointCashBacktestResult,
+    simulate_joint_cash_multi_strategy,
+)
+from ditto_backtest.multi_asset import (
+    FuturesBarPoint,
+    FuturesHedgeConfig,
+    FuturesHedgeProduct,
+    Gc001RepoConfig,
+)
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import StateControlStore
+from ditto_kernel.query_clock import QueryClock
 from ditto_portfolio.strategy_portfolio_netting import (
     compute_portfolio_analytics,
     compute_strategy_member_weights,
@@ -48,6 +60,7 @@ from ditto_application.processes.strategy_v3.service import StrategyV3Service
 
 __all__ = [
     "CreateStrategyPortfolioInput",
+    "JointCashSimulationInput",
     "MemberSymbolContributionView",
     "NettedSignalItemView",
     "NettedSymbolDetailView",
@@ -226,6 +239,22 @@ class StrategyPortfolioNettedSignalsView:
     items: tuple[NettedSignalItemView, ...]
     symbol_details: tuple[NettedSymbolDetailView, ...]
     netting_saved_cost_cny: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class JointCashSimulationInput:
+    """Parameters for true joint-cash multi-strategy Track 2 netting simulation."""
+
+    start_date: date
+    end_date: date
+    as_of_date: date | None = None
+    initial_cash_cny: float = 1_000_000.0
+    commission_rate: float = 0.00025
+    slippage_bps: float = 5.0
+    enable_gc001: bool = False
+    gc001_default_annual_rate: float = 0.018
+    hedge_product: FuturesHedgeProduct | None = None
+    target_beta: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -657,6 +686,184 @@ class StrategyPortfolioService:
             while nxt.weekday() >= _WEEKEND_WEEKDAY:
                 nxt += timedelta(days=1)
             return nxt
+
+    def _load_futures_hedge_bars(
+        self,
+        *,
+        product: FuturesHedgeProduct,
+        clock: QueryClock,
+        start_date: date,
+        end_date: date,
+    ) -> dict[str, FuturesBarPoint]:
+        frame = self._lake_query.query(
+            "index_futures_basis",
+            clock=clock,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        if frame.is_empty():
+            return {}
+        out: dict[str, FuturesBarPoint] = {}
+        for row in frame.iter_rows(named=True):
+            if str(row.get("product") or "").upper() != product:
+                continue
+            td = row.get("trade_date")
+            f_close = row.get("futures_close")
+            s_close = row.get("spot_close")
+            if td is None or f_close is None or s_close is None:
+                continue
+            iso = td.isoformat() if isinstance(td, date) else str(td)[:10]
+            out[iso] = FuturesBarPoint(
+                trade_date=iso,
+                contract_code=str(row.get("ts_code") or product),
+                futures_close=float(f_close),
+                spot_close=float(s_close),
+                annualized_basis_rate=float(row.get("annualized_basis_rate") or 0.0),
+            )
+        return out
+
+    def _collect_pit_sleeve_targets(
+        self,
+        *,
+        strategy_ids: tuple[str, ...],
+        start_date: date,
+        cutoff: date,
+    ) -> tuple[dict[str, dict[str, dict[int, float]]], set[int]]:
+        sleeve_targets: dict[str, dict[str, dict[int, float]]] = {}
+        instrument_ids: set[int] = set()
+        for sid in strategy_ids:
+            pkgs = self._signal_store.list_for_strategy_range(
+                sid,
+                start_date=start_date,
+                end_date=cutoff,
+            )
+            for pkg in pkgs:
+                if pkg.signal_date > cutoff:
+                    continue
+                d_iso = pkg.signal_date.isoformat()
+                by_iid = {
+                    int(item.instrument_id): float(item.target_weight)
+                    for item in pkg.items
+                    if item.target_weight > 0.0
+                }
+                instrument_ids.update(by_iid.keys())
+                sleeve_targets.setdefault(d_iso, {})[sid] = by_iid
+        return sleeve_targets, instrument_ids
+
+    def _load_pit_close_prices(
+        self,
+        *,
+        instrument_ids: set[int],
+        clock: QueryClock,
+        start_date: date,
+        cutoff: date,
+    ) -> dict[str, dict[int, float]]:
+        prices_by_date: dict[str, dict[int, float]] = {}
+        if not instrument_ids:
+            return prices_by_date
+        iid_list = sorted(instrument_ids)
+        for dataset_key in ("equity_daily", "etf_daily"):
+            px_df = self._lake_query.query(
+                dataset_key,
+                clock=clock,
+                start_date=start_date,
+                end_date=cutoff,
+                instrument_ids=iid_list,
+            )
+            if px_df.is_empty():
+                continue
+            for row in px_df.iter_rows(named=True):
+                td = row.get("trade_date")
+                close = row.get("close")
+                iid = row.get("instrument_id")
+                if td is None or close is None or iid is None:
+                    continue
+                iso = td.isoformat() if isinstance(td, date) else str(td)[:10]
+                prices_by_date.setdefault(iso, {})[int(iid)] = float(close)
+        return prices_by_date
+
+    def simulate_joint_cash_backtest(
+        self,
+        portfolio_id: str,
+        req: JointCashSimulationInput,
+    ) -> JointCashBacktestResult:
+        """Run true single-pool joint-cash multi-strategy Track 2 netting simulation."""
+        portfolio = self._require_portfolio(portfolio_id)
+        effective_as_of = req.as_of_date or req.end_date
+        cutoff = min(req.end_date, effective_as_of)
+        if cutoff < req.start_date:
+            raise AppValidationError("end_date/as_of_date cannot precede start_date")
+        clock = QueryClock.post_close(effective_as_of)
+
+        enabled = portfolio.enabled_members
+        strategy_ids = tuple(m.strategy_id for m in enabled)
+        fixed_map = {
+            m.strategy_id: float(m.fixed_weight)
+            for m in enabled
+            if m.fixed_weight is not None
+        }
+        member_weights = compute_strategy_member_weights(
+            strategy_ids=strategy_ids,
+            weighting_mode=portfolio.weighting_mode,
+            fixed_weights=fixed_map if fixed_map else None,
+        )
+
+        sleeve_targets_by_date, instrument_ids = self._collect_pit_sleeve_targets(
+            strategy_ids=strategy_ids,
+            start_date=req.start_date,
+            cutoff=cutoff,
+        )
+        prices_by_date = self._load_pit_close_prices(
+            instrument_ids=instrument_ids,
+            clock=clock,
+            start_date=req.start_date,
+            cutoff=cutoff,
+        )
+        sim_dates = sorted(
+            set(prices_by_date.keys()) | set(sleeve_targets_by_date.keys())
+        )
+        if not sim_dates:
+            raise AppValidationError(
+                f"no historical bars found for portfolio {portfolio_id} "
+                f"in [{req.start_date.isoformat()}, {cutoff.isoformat()}]"
+            )
+
+        futures_bars: dict[str, FuturesBarPoint] = {}
+        hedge_cfg: FuturesHedgeConfig | None = None
+        if req.hedge_product is not None:
+            hedge_cfg = FuturesHedgeConfig(
+                product=req.hedge_product,
+                target_beta=req.target_beta,
+            )
+            futures_bars = self._load_futures_hedge_bars(
+                product=req.hedge_product,
+                clock=clock,
+                start_date=req.start_date,
+                end_date=cutoff,
+            )
+
+        gc001_cfg = (
+            Gc001RepoConfig(
+                enabled=True,
+                default_annual_rate=req.gc001_default_annual_rate,
+            )
+            if req.enable_gc001
+            else None
+        )
+        return simulate_joint_cash_multi_strategy(
+            dates=sim_dates,
+            member_weights=member_weights,
+            sleeve_targets_by_date=sleeve_targets_by_date,
+            prices_by_date=prices_by_date,
+            config=JointCashBacktestConfig(
+                initial_cash_cny=req.initial_cash_cny,
+                commission_rate=req.commission_rate,
+                slippage_bps=req.slippage_bps,
+                gc001=gc001_cfg,
+                futures_hedge=hedge_cfg,
+            ),
+            futures_bars=futures_bars or None,
+        )
 
     def _to_view(self, portfolio: StrategyPortfolio) -> StrategyPortfolioView:
         member_views: list[PortfolioMemberView] = []

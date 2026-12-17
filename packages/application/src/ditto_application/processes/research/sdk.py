@@ -17,6 +17,15 @@ from pathlib import Path
 from typing import Literal
 
 import polars as pl
+from ditto_backtest.joint_portfolio_netting import (
+    JointCashBacktestConfig,
+    JointCashBacktestResult,
+    simulate_joint_cash_multi_strategy,
+)
+from ditto_backtest.multi_asset import (
+    FuturesBarPoint,
+    screen_double_low_convertible_bonds,
+)
 from ditto_backtest.statistics import BacktestReport
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
@@ -329,6 +338,44 @@ class ResearchWorkspace:
     ) -> tuple[CustomFactorRow, ...]:
         """List saved custom factors from ditto.sqlite."""
         return self._factor_lab.list_custom_factors(asset_class=asset_class)
+
+    def simulate_joint_portfolio(
+        self,
+        *,
+        dates: Sequence[str],
+        member_weights: dict[str, float],
+        sleeve_targets_by_date: dict[str, dict[str, dict[int, float]]],
+        prices_by_date: dict[str, dict[int, float]],
+        config: JointCashBacktestConfig | None = None,
+        futures_bars: dict[str, FuturesBarPoint] | None = None,
+    ) -> JointCashBacktestResult:
+        """Run true joint-cash multi-strategy netting simulation from Python/Jupyter."""
+        return simulate_joint_cash_multi_strategy(
+            dates=dates,
+            member_weights=member_weights,
+            sleeve_targets_by_date=sleeve_targets_by_date,
+            prices_by_date=prices_by_date,
+            config=config,
+            futures_bars=futures_bars,
+        )
+
+    def screen_convertible_bonds(
+        self,
+        cb_frame: pl.DataFrame,
+        *,
+        as_of_date: date | str,
+        top_k: int = 20,
+        max_double_low: float | None = 135.0,
+        exclude_call_risk: bool = True,
+    ) -> pl.DataFrame:
+        """PIT-safe convertible bond double-low & call-trigger screener."""
+        return screen_double_low_convertible_bonds(
+            cb_frame,
+            as_of_date=_parse_date(as_of_date),
+            top_k=top_k,
+            max_double_low=max_double_low,
+            exclude_call_risk=exclude_call_risk,
+        )
 
 
 def open_research_workspace(data_root: str | Path) -> ResearchWorkspace:
