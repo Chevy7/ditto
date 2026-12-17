@@ -78,6 +78,36 @@ def test_resolve_enabled_dbs_defaults_env_and_validation() -> None:
         resolve_enabled_dbs("core", env_enabled_dbs="trading,bogus")
 
 
+def test_core_backup_outlook_follows_enabled_dbs_and_the_space_breaker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dbs = _seed_workstation(tmp_path)
+    svc = WorkstationBackupService(tmp_path)
+
+    def family_bytes(*names: str) -> int:
+        return sum(
+            candidate.stat().st_size
+            for name in names
+            for candidate in (
+                dbs[name],
+                Path(f"{dbs[name]}-wal"),
+                Path(f"{dbs[name]}-shm"),
+            )
+            if candidate.is_file()
+        )
+
+    estimated, required = svc.core_backup_outlook()
+    assert estimated == family_bytes("trading", "ditto", "metadata")
+    assert required == max(wb_mod.DEFAULT_MIN_FREE_BYTES, estimated * 2)
+
+    monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "trading")
+    assert svc.core_backup_outlook() == (
+        family_bytes("trading"),
+        wb_mod.DEFAULT_MIN_FREE_BYTES,
+    )
+
+
 def test_core_profile_defaults_to_all_present_dbs_under_active_reader_and_env_override(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

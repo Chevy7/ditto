@@ -343,6 +343,11 @@ def _default_backup_dir(state_root: Path) -> Path:
     return state_root / "backups" / "workstation"
 
 
+def _required_free_bytes(raw_bytes_total: int, min_free_bytes: int) -> int:
+    """Free space a backup needs: the policy floor or twice the raw size."""
+    return max(min_free_bytes, raw_bytes_total * 2)
+
+
 def server_runtime_lock_path(state_root: Path) -> Path:
     """Return the runtime lock file path marking an active Ditto API process."""
     return state_root.expanduser().resolve(strict=False) / SERVER_RUNTIME_LOCK_RELPATH
@@ -452,6 +457,18 @@ class WorkstationBackupService:
     def db_path(self, name: WorkstationDbName) -> Path:
         """Return resolved filesystem path for a managed workstation SQLite DB."""
         return self._db_paths[name]
+
+    def core_backup_outlook(self) -> tuple[int, int]:
+        """Pre-compression size of a ``core`` backup now and the free space it needs."""
+        sources = [
+            (name, path)
+            for name in resolve_enabled_dbs("core")
+            if (path := self._db_paths[name]).is_file()
+        ]
+        estimated = self._estimate_source_bytes(
+            db_sources=sources, profile="core", include_artifacts=False
+        )
+        return estimated, _required_free_bytes(estimated, self._min_free_bytes)
 
     def list_archives(
         self,
@@ -1032,7 +1049,7 @@ class WorkstationBackupService:
     ) -> int:
         current_free = int(self._disk_usage_fn(target_dir).free)
         effective_free = current_free + max(0, staged_bytes_on_target)
-        required_free = max(min_free_bytes, raw_bytes_total * 2)
+        required_free = _required_free_bytes(raw_bytes_total, min_free_bytes)
         if effective_free >= required_free:
             return effective_free
         detail = (

@@ -56,6 +56,9 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupService,
+)
 from fastapi.testclient import TestClient
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -539,6 +542,10 @@ def _build_test_harness(
         @provide
         def provide_data_health(self) -> SystemDataHealthQueryService:
             return data_health_svc
+
+        @provide
+        def provide_backup(self) -> WorkstationBackupService:
+            return WorkstationBackupService(state_root)
 
         @provide
         def provide_create_acct(self) -> CreateAccountHandler:

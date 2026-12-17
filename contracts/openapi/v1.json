@@ -48997,6 +48997,30 @@
             "title": "Anomalies",
             "type": "array"
           },
+          "core_backup_estimated_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pre-compression size of the databases in a core hot backup now",
+            "title": "Core Backup Estimated Bytes"
+          },
+          "core_backup_required_free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free disk space the core hot backup's circuit breaker requires",
+            "title": "Core Backup Required Free Bytes"
+          },
           "current_clock": {
             "$ref": "#/components/schemas/QueryClockBoundaryResponse"
           },
@@ -49013,6 +49037,18 @@
             },
             "title": "Datasets",
             "type": "array"
+          },
+          "disk_free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free disk space on the state root volume",
+            "title": "Disk Free Bytes"
           },
           "drift_logs": {
             "items": {

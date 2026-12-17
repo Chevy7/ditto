@@ -24,8 +24,9 @@ Read [references/pipeline-checklist.md](references/pipeline-checklist.md) for le
 3. **Regenerate snapshot and Web bindings via authoritative generators** (never hand-edit generated files):
    ```bash
    uv run --no-sync python -m tooling.contracts.export_openapi --write
-   pnpm --dir apps/web run gen:api -- --write
+   pnpm --dir apps/web run gen:api --write
    ```
+   Run both from the worktree root: the lease hook authorizes protected writes by the shell's working directory.
    If Web routes under `apps/web/src/routes/` changed, also run `pnpm --dir apps/web run routes:generate`.
 4. **Adapt typed transport, feature adapters, and UI view models** in the same batch:
    - Keep `apps/web/src/api/transport.ts` rejecting undeclared 2xx statuses or media types before adapters run.

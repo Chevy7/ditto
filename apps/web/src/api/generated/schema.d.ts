@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: e69dafe0ae4ff42202de16af338dc40888e10b024999146c33bd9fc50f25ca4e
+ * Schema SHA-256: 44fdffbb0d79c32b39cef81b8fd33ce507b083de42a61fd2baade5dffb7e1f4b
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -24418,11 +24418,26 @@ export interface components {
             affected_uses?: string[];
             /** Anomalies */
             anomalies: components["schemas"]["DQAnomalyResponse"][];
+            /**
+             * Core Backup Estimated Bytes
+             * @description Pre-compression size of the databases in a core hot backup now
+             */
+            core_backup_estimated_bytes?: number | null;
+            /**
+             * Core Backup Required Free Bytes
+             * @description Free disk space the core hot backup's circuit breaker requires
+             */
+            core_backup_required_free_bytes?: number | null;
             current_clock: components["schemas"]["QueryClockBoundaryResponse"];
             /** Databases */
             databases?: components["schemas"]["DatabaseHealthSummaryResponse"][];
             /** Datasets */
             datasets: components["schemas"]["DatasetHealthEntryResponse"][];
+            /**
+             * Disk Free Bytes
+             * @description Free disk space on the state root volume
+             */
+            disk_free_bytes?: number | null;
             /** Drift Logs */
             drift_logs: components["schemas"]["HistoricalDriftResponse"][];
             intraday?: components["schemas"]["IntradaySystemHealthResponse"] | null;
