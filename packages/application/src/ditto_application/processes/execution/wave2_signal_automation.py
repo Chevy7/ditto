@@ -17,6 +17,7 @@ import numpy as np
 import polars as pl
 from ditto_backtest.vectorized.models import TRADING_DAYS_PER_YEAR
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.services.market_types import AdjType
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
@@ -106,6 +107,7 @@ from ditto_application.factor_engine.tradable_mask import (
     TradableMaskConfig,
     apply_tradable_mask,
 )
+from ditto_application.lake_market import adjusted_closes
 from ditto_application.lake_market_lookup import (
     load_close_prices_on,
     load_industry_map,
@@ -1041,8 +1043,18 @@ class Wave2EodSignalAutomation:
                 end_date=as_of_date,
                 instrument_ids=all_iids,
             )
-            if not df.is_empty() and "close" in df.columns:
-                frames.append(df.select("trade_date", "instrument_id", "close"))
+            if df.is_empty() or "close" not in df.columns:
+                continue
+            # Raw closes read a split or dividend as a crash; adjusted ones do not.
+            adjusted, reason = adjusted_closes(df, adj=AdjType.HFQ)
+            if adjusted is None:
+                _LOGGER.warning(
+                    "Wave 2 member proxy returns unavailable for %s: %s",
+                    dataset,
+                    reason,
+                )
+                return None
+            frames.append(adjusted.select("trade_date", "instrument_id", "close"))
         if not frames:
             return None
         combined = pl.concat(frames, how="vertical").sort(
@@ -1977,7 +1989,12 @@ def _load_daily_closes_by_date(
             continue
         if df.is_empty() or "close" not in df.columns:
             continue
-        for row in df.select("instrument_id", "trade_date", "close").iter_rows(
+        # On the latest price scale a split or dividend is not a loss of value.
+        adjusted, reason = adjusted_closes(df, adj=AdjType.QFQ, asof=end_date)
+        if adjusted is None:
+            _LOGGER.warning("Skipping %s close lookup in drawdown scan: %s", ds, reason)
+            continue
+        for row in adjusted.select("instrument_id", "trade_date", "close").iter_rows(
             named=True
         ):
             td_raw = row["trade_date"]

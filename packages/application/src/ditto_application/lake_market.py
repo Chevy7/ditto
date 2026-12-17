@@ -15,6 +15,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.errors import AdjustmentFactorMissingError
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.market_adjustment import apply_lake_adjustment
 from ditto_data.services.market_types import AdjType
@@ -23,6 +24,7 @@ from ditto_kernel.query_clock import POST_CLOSE, PRE_OPEN, QueryClock
 
 __all__ = [
     "LakeMarketReader",
+    "adjusted_closes",
     "clock_from_cutoff",
     "lake_version_id",
     "resolve_query_clock",
@@ -82,6 +84,21 @@ def lake_version_id(
     wm = control_store.get_watermark(dataset_key)
     gen = wm.lake_generation_id if wm is not None else 0
     return f"lake-v2:{dataset_key}:gen-{gen}"
+
+
+def adjusted_closes(
+    frame: pl.DataFrame, *, adj: AdjType, asof: date | None = None
+) -> tuple[pl.DataFrame | None, str | None]:
+    """
+    ``frame`` with OHLC adjusted by the lake factors, or ``(None, reason)``.
+
+    A missing or non-positive factor never degrades to raw prices; the caller
+    decides what having no adjusted prices means for it.
+    """
+    try:
+        return apply_lake_adjustment(frame, adj=adj, asof=asof), None
+    except AdjustmentFactorMissingError as exc:
+        return None, str(exc)
 
 
 class LakeMarketReader:
