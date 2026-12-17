@@ -5,9 +5,9 @@
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：无（全量清零总纲 Stage S1，见 [总纲蓝图](../../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
-- 关联：[local-197](local-197.md) · [local-202](local-202.md) · [local-204](local-204.md) · [ADR 0020](../../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
+- 关联：[local-197](local-197.md) · [local-202](local-202.md) · [local-204](local-204.md) · [local-205](local-205.md) · [local-206](local-206.md) · [ADR 0020](../../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
 - Blocked by：无（**当前 Frontier**）
-- 创建：2026-12-17 · 更新：2026-12-17
+- 创建：2026-12-17 · 更新：2026-12-18
 - GitHub 同步：无
 
 ## Problem Statement
@@ -167,3 +167,57 @@
 - **Wave 2 涨跌停**：ETF 上下限推导规则统一到根模块 `ditto_application/etf_price_limits.py`（`processes` 不得依赖 `queries`，`PublishedPaperInputs` 与 Wave 2 都从根模块取）；一字涨停撮合柱经真实 `_execute_planned_orders` → Paper 会话 → 撮合器验证为 `deferred / limit_up_no_buy`。
 - **`ref_dividend`**：日常补拉窗口不再被 31 天上限截断（自上次成功的水位起无界）；冷启动单只股票取数失败时整次失败，不再以部分覆盖落检查点。
 - **`/system` 热备遥测**：路由不再直接读文件系统，所需空闲与可用空闲都由 `WorkstationBackupService.core_backup_outlook()` 给出。
+
+### 2026-12-18 对抗性正确性审查修复（S1A，第三轴）
+
+同模型 fresh subagent 对 `c2f957582...88eaf90ac` 做对抗性审查，报 6 条（1 error、3 warning、2 info），都不是相对基线的回归。修掉 3 条，另 3 条并入 [local-206](local-206.md)：
+
+| 发现 | 修复 | 提交 |
+|---|---|---|
+| ETF 涨跌停价用二进制浮点 `round()`：前收 0.205 的跌停价算成 0.184，交易所是 0.185（10% 档 3.7% 的前收值偏低一档），一字跌停卖单经真实撮合器会放行成交 | 改为十进制四舍五入到 0.001；回测提供方原先用 Polars 半偶取整，与 Paper 口径不一致，改为同一规则的表达式版本，并用 0.001–20.000 × 10/20/30% 全网格测试把两个实现钉死 | `6fb2be3c6` |
+| `ref_dividend` 的水位是「已入库的最大公告日」：当晚 20:15 入库一条当日公告后，当晚更晚发布的当日公告永远不会再取 | 每晚固定重读最近 3 个自然日；水位陈旧时仍从水位次日起无界补齐 | `a216e5d61` |
+| 瘦身只查外键：保留表上的触发器或视图若指向被删表，命令报成功后首次使用时报 `no such table` | 盘点阶段把这类触发器/视图列为悬空引用并拒绝执行；挂在被删表上的触发器随表删除，不拦 | `b86320b77` |
+
+- **正式库只读核对**（2026-12-18，只读打开 `data/metadata/metadata.sqlite`）：触发器 0 个、视图 0 个、保留表外键指向 16 张退役表 0 条，新守卫不会拦住正式库瘦身。是否执行仍待确认（[local-206](local-206.md) A2）。
+- **并入 local-206**：分红取数瞬时失败会挡住当晚 EOD 信号与 Paper 跟跑（A1，待裁决）；校验失败后重跑不做完整性检查、中断后残留归档（B1）。
+
+### 2026-12-18 S1B 实施记录
+
+| 项 | 内容 | 提交 |
+|---|---|---|
+| S1B-4 | 盘中 1R 止损与自选突破评估器、盘前预检、微结构摘要在 eltdx 失败时改读腾讯报价并带降级标记；通知标题与正文标注「降级行情」；盘前预检没有实时价时不再判「可执行」；信号页给出降级提示 | `145f8e74f` |
+| S1B-3 | 策略配权代理收益矩阵用后复权价，回撤扫描用锚定扫描末日的复权价，都经数据层复权权威；缺因子列时拒绝回退原始价 | `a18384187` |
+| S1B-2 | `lagged_premium_rate` 移出净值可见性遮罩；`est_net_flow_cny` 只随份额可见性门控 | `f25560a4c` |
+| S1B-1 | Factor Lab `next_open` 入场只看开盘时点信息（未停牌、非一字、开盘未封涨停），不再读入场日的收盘涨停标志；端点收益复用 `research_labels.priced_forward_return`；新增面板列 `is_open_at_limit_up` | `c21d24aec` |
+
+实施与票面的出入：
+
+- **盘中脉冲未接腾讯兜底**。`LivePulseQueryService` 在主源失败时已返回全 `None` 并给原因，腾讯源没有全市场统计口径，补不了（[local-206](local-206.md) B4）。
+- **没有新增 HTTP 字段**。票面写「响应统一携带 `degraded_source` 与降级原因」；盘前预检与微结构沿用既有的 `freshness_semantics="degraded_tencent_fallback"` 与 `degraded_reason`，契约不变；`degraded_source`/`degraded_reason` 只出现在进程内的 finding 与告警候选上，通知里体现为标题后缀与正文说明。
+- **盘前预检「无价不判可执行」**。票面只要求「缺五档显式标注」；实现另外规定竞价与报价都没有给出价格时判 `tight_liquidity` 并写明「无实时价，未评估流动性」。四档判定里没有「未知」，这是保守的那一档。
+- **标签生成器没有被直接调用**。`build_forward_return_labels` 的持有期写死为 5（版本化标签身份的一部分），而诊断要同时算多个 horizon；做法是对齐它的因果规则并复用定价函数，再以它为 5 日 horizon 的对账 oracle 写进 PIT 哨兵。
+- **`next_open` 下没有 1 日持有期**。A 股 T+1 下最短合法持有是 2 个交易日，诊断入口把 1 日统一按 2 日处理（出场、年化、重叠修正的 t 统计一起变），衰减曲线从 2 日起。默认衰减曲线原来的 1 日点是 `open[t+1]→close[t+1]` 的非法 T+0 收益，现已不存在。
+- **涨停规则的归属**。「开盘即涨停」标志由面板构建层给出（股票用湖里的 `up_limit`，ETF 用统一的涨跌停规则推导），诊断层只消费标志，不自己推导交易所规则。
+- **回撤扫描的估值口径**。Paper 账本不入账拆股与分红，原始收盘在除权日读出假暴跌；锚定末日的复权价在没有公司行为的区间等于原始价，只在公司行为处保持连续。代价见 [local-206](local-206.md) B2。
+- **`_load_peak_and_latest_closes`（移动止损）未动**：复权列缺失时仍回退原始收盘。
+
+### 2026-12-18 S1B 两轴评审修复（标准轴 + 规格轴）
+
+标准轴 2 硬 + 2 软 + 6 条基线味道，规格轴 5 缺失 + 2 越界 + 2 疑似错误。按轴分开列出，一次批量修复：
+
+| 发现 | 修复 | 提交 |
+|---|---|---|
+| 标准·硬：盘前「无价不判可执行」写成了应用查询层对判定的改写 | 规则下沉到 `ditto_analysis.intraday.precheck`（`resolved_open is None` 即 `tight_liquidity`） | `df9d59dbc` |
+| 标准·硬：DI 一个 provider 拆成三个外加两个打包 dataclass，其中一个只做转包 | 收敛为两个 provider，`LiveQuoteAlertEvaluators` 由调度器 provider 直接消费；删掉转包层与多余打包类 | `df9d59dbc` |
+| 标准·软：ETF 面板的涨停价表达式是第三份拷贝 | 面板改用 `etf_limit_expr` | `65f2eeafe` |
+| 标准·软：`lagged_premium_rate` 移出遮罩后假设检验少了性质 | 补「随 K 线出现、任何时钟下不变」 | `fae6c7401` |
+| 规格·缺失：09:24 盘前告警没有降级标记，降级时仍逐标的询问已宕的主源 | finding 带降级来源与原因；降级后不再向主源要竞价、停牌与 ST 名单；通知标注降级 | `df9d59dbc` |
+| 规格·缺失：双源全挂只打日志，用户不可见 | 评估器抛 `IntradayQuotesUnavailableError`，调度器发新的 P0 告警 `ops_intraday_quotes_unavailable`，按检查项各自 60 分钟冷却 | `df9d59dbc` |
+| 规格·缺失：兜底只取到部分标的时只有日志 | 取不到报价的标的写进降级原因 | `df9d59dbc` |
+| 规格·错误：`h=1` 只挪了出场日，基准、年化与 Newey-West 仍按 1 期 | 入口统一按 2 日持有期处理 | `65f2eeafe` |
+| 规格·错误：一个缺失因子让整个数据集被跳过，回撤回落到成本、熔断开关失明 | 没有可用因子的 K 线按根跳过并记名；整列缺失仍拒绝 | `73a40a6e4` |
+| 味道：兄弟路径 `load_adjusted_close_series` 静默把原始价混进复权序列 | 同样按根跳过 | `73a40a6e4` |
+| 味道：降级文案拼装重复；页面把任何部分失败都叫「降级行情」 | 抽 `_degraded_marks`；页面按 `freshness_semantics` 区分措辞 | `df9d59dbc` |
+| 味道（未改，记入 [local-206](local-206.md) B5）：`degraded_source`/`degraded_reason` 成对散落、`fallback_quote_source=None` 默认关闭兜底、6 元组返回 | — | — |
+
+第三轴（对抗性正确性审查）对 `88eaf90ac...fae6c7401` 进行中，结果随后补记。
