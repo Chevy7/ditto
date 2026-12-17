@@ -19,7 +19,9 @@ test.describe("Stage A2C V15 Visual Craft, Geometry & Token Runtime Gates", () =
 		});
 
 		await expect(page.getByText("内部 ID")).toHaveCount(0);
-		const chartRegion = page.locator('[data-testid="chart-cockpit"], [data-chart-id^="instrument-candles-"]').first();
+		const chartRegion = page
+			.locator('[data-testid="chart-cockpit"], [data-chart-interaction-contract^="instrument-candles-"]')
+			.first();
 		await expect(chartRegion).toBeVisible();
 		const chartBox = await chartRegion.boundingBox();
 		expect(chartBox).not.toBeNull();

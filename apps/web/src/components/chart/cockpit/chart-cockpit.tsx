@@ -1682,7 +1682,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 									if (opt.value !== "percent" && showComparison) setShowComparison(false);
 								}}
 								className={[
-									"h-5 rounded-(--radius-2) px-1.5 font-data text-xs transition-colors",
+									"min-h-6 min-w-6 rounded-(--radius-2) px-2 font-data text-xs transition-colors",
 									effectiveScaleMode === opt.value
 										? "bg-(--surface-panel-elevated) font-semibold text-(--color-foreground)"
 										: "text-(--color-foreground-tertiary) hover:text-(--color-foreground)",
@@ -1728,7 +1728,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 										setDrawingTool(active ? "pointer" : tool.value);
 									}}
 									className={[
-										"h-5 rounded-(--radius-2) px-1.5 text-xs transition-colors",
+										"min-h-6 min-w-6 rounded-(--radius-2) px-2 text-xs transition-colors",
 										active
 											? "bg-(--brand-accent) font-medium text-(--brand-accent-fg)"
 											: "text-(--color-foreground-tertiary) hover:text-(--color-foreground)",
@@ -1747,7 +1747,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 									setDrawings([]);
 									setDrawingTool("pointer");
 								}}
-								className="h-5 rounded-(--radius-2) px-1.5 text-xs text-(--color-risk-critical-fg) hover:bg-(--color-interaction-hover-subtle-bg)"
+								className="min-h-6 min-w-6 rounded-(--radius-2) px-2 text-xs text-(--color-risk-critical-fg) hover:bg-(--color-interaction-hover-subtle-bg)"
 							>
 								清除({drawings.length})
 							</button>

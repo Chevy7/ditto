@@ -214,10 +214,9 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		});
 		await expect(page.getByText("实盘演练手工账户")).toBeVisible();
 
-		// Manual order entry via InstrumentAutocomplete + PA/ICT tag + local light PNG snapshot upload
+		// Manual order entry via InstrumentAutocomplete + collapsible Advanced Drawer (settlement, 1R, PA/ICT tag, local light PNG snapshot)
 		await page.getByLabel("事件类型").selectOption("buy");
 		await page.getByLabel("交易日期").fill("2026-06-05");
-		await page.getByLabel("结算日期").fill("2026-06-05");
 		const instrumentInput = page.getByLabel("标的（代码 / 中文名 / 拼音）");
 		await instrumentInput.fill("600519");
 		const option = page.getByRole("option", { name: /600519/ }).first();
@@ -226,6 +225,8 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await page.getByLabel("数量").fill("100");
 		await page.getByLabel("价格").fill("12.00");
 		await page.getByLabel("费用").fill("5");
+		await page.getByTestId("manual-composer-advanced-toggle").click();
+		await page.getByLabel("结算日期").fill("2026-06-05");
 		await page.getByLabel("计划入场价（1R）").fill("12.00");
 		await page.getByLabel("结构止损价（1R）").fill("11.00");
 		const fvgTagBtn = page.getByRole("button", { name: "ICT_FVG", exact: true });
