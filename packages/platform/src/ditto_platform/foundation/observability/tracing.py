@@ -159,32 +159,26 @@ class SpanContext:
 def configure_tracing(config: ObservabilityConfig) -> trace.Tracer:
     """配置 OTel Tracing。"""
     effective = config.get_effective_config()
-    resource = Resource.create({"service.name": config.service_name})
-
-    if not effective.tracing_enabled:
-        # Zero-overhead production no-op: do not allocate TracerProvider or spans.
+    recorded = (
+        effective.tracing_enabled
+        and effective.pytest_running
+        and effective.assertions_enabled
+    )
+    if not recorded:
+        # Zero-overhead no-op: OTLP was removed (ADR 0022), so outside the pytest
+        # in-memory path spans would only be built and dropped.
         _state.tracer = None
         return trace.NoOpTracer()
 
-    if effective.pytest_running and not effective.assertions_enabled:
-        _state.tracer = None
-        return trace.NoOpTracer()
-
-    if effective.pytest_running and effective.assertions_enabled:
-        _state.in_memory_exporter = InMemorySpanExporter()
-        provider = _attach_sampler(
-            TracerProvider(resource=resource),
-            ParentBased(TraceIdRatioBased(effective.tracing_sample_rate)),
-        )
-        provider.add_span_processor(SimpleSpanProcessor(_state.in_memory_exporter))
-        tracer = provider.get_tracer(__name__)
-        _state.tracer = tracer
-        return tracer
-
-    # OTLP was removed (ADR 0022) and no exporter is left: outside the pytest
-    # in-memory path, spans would only be built and dropped, so stay no-op.
-    _state.tracer = None
-    return trace.NoOpTracer()
+    _state.in_memory_exporter = InMemorySpanExporter()
+    provider = _attach_sampler(
+        TracerProvider(resource=Resource.create({"service.name": config.service_name})),
+        ParentBased(TraceIdRatioBased(effective.tracing_sample_rate)),
+    )
+    provider.add_span_processor(SimpleSpanProcessor(_state.in_memory_exporter))
+    tracer = provider.get_tracer(__name__)
+    _state.tracer = tracer
+    return tracer
 
 
 def span(
