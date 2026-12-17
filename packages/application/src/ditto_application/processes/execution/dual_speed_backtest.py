@@ -629,7 +629,13 @@ def _config_required_lookback(cfg: DualSpeedScreenConfig) -> int:
     if cfg.benchmark_ma_window is not None:
         lb = max(lb, int(cfg.benchmark_ma_window))
     if (
-        cfg.allocation_method in ("risk_parity", "cvxpy_turnover_penalized")
+        cfg.allocation_method
+        in (
+            "risk_parity",
+            "cvxpy_turnover_penalized",
+            "cvxpy_cvar",
+            "cvxpy_risk_parity",
+        )
         or cfg.macro_regime_filter == "risk_on_only"
     ):
         lb = max(lb, 60)
@@ -1072,7 +1078,34 @@ class DualSpeedBacktestService:
         self._validation = validation
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
         self._engine = VectorizedBacktestEngine()
-        self._recorded_trial_keys: set[str] = set()
+        self._trial_dedup_path = (
+            control_store.state_root / "trial_dedup_keys.json"
+            if hasattr(control_store, "state_root")
+            else None
+        )
+        self._recorded_trial_keys: set[str] = self._load_persisted_trial_keys()
+
+    def _load_persisted_trial_keys(self) -> set[str]:
+        if self._trial_dedup_path is None or not self._trial_dedup_path.exists():
+            return set()
+        try:
+            raw = orjson.loads(self._trial_dedup_path.read_bytes())
+        except (OSError, ValueError):
+            return set()
+        if isinstance(raw, list):
+            return {str(item) for item in raw if isinstance(item, str)}
+        return set()
+
+    def _persist_trial_keys(self) -> None:
+        if self._trial_dedup_path is None:
+            return
+        try:
+            self._trial_dedup_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._trial_dedup_path.with_suffix(".json.tmp")
+            tmp.write_bytes(orjson.dumps(sorted(self._recorded_trial_keys)))
+            tmp.replace(self._trial_dedup_path)
+        except OSError:
+            pass
 
     @property
     def panel_builder(self) -> FactorPanelBuilder:
@@ -1131,6 +1164,7 @@ class DualSpeedBacktestService:
             strategy_family, [sharpe], record=True, min_count=1
         )
         self._recorded_trial_keys.add(dedup_key)
+        self._persist_trial_keys()
         return (
             count,
             samples,
@@ -1786,6 +1820,7 @@ class DualSpeedBacktestService:
             min_count=max(1, len(request.param_values)),
         )
         self._recorded_trial_keys.add(wf_dedup_key)
+        self._persist_trial_keys()
         return (
             trial_count,
             trial_samples,

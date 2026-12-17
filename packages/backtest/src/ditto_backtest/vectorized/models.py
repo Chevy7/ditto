@@ -35,6 +35,8 @@ type AllocationMethod = Literal[
     "score_weight",
     "risk_parity",
     "cvxpy_turnover_penalized",
+    "cvxpy_cvar",
+    "cvxpy_risk_parity",
 ]
 type MacroRegimeFilter = Literal["none", "risk_on_only", "defensive_cash"]
 type TrailingStopMode = Literal["none", "hwm_pct", "atr_multiple"]

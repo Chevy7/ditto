@@ -83,6 +83,7 @@ class PracticalDiagnosticsConfig:
     min_cross_section: int = _MIN_CROSS_SECTION_DEFAULT
     regime_dimension: str | None = None
     regime_fallback_reason: str | None = None
+    entry_price_mode: Literal["next_open", "close"] = "next_open"
 
 
 @dataclass(frozen=True, slots=True)
@@ -873,25 +874,54 @@ def _build_regime_points(
     return tuple(points), source, resolved_reason
 
 
-def _build_fused_enriched(
+def _newey_west_t_stat(
+    values: Sequence[float],
+    *,
+    holding_period: int,
+) -> float:
+    """Compute one-sample t-stat using Bartlett-kernel Newey-West HAC SE."""
+    arr = np.asarray(values, dtype=np.float64)
+    arr = arr[np.isfinite(arr)]
+    n = int(arr.size)
+    if n <= 1:
+        return 0.0
+    mean_v = float(np.mean(arr))
+    residuals = arr - mean_v
+    if holding_period <= 1:
+        std_v = float(np.std(arr, ddof=1))
+        return (mean_v / (std_v / math.sqrt(n))) if std_v > _ZERO_TOL else 0.0
+    auto_lags = int(4.0 * ((max(1, n) / 100.0) ** (2.0 / 9.0)))
+    lags = min(n - 1, max(holding_period - 1, auto_lags))
+    gamma0 = float(np.dot(residuals, residuals)) / float(n)
+    lrv = gamma0
+    for lag in range(1, lags + 1):
+        weight = 1.0 - float(lag) / float(lags + 1)
+        cov_l = float(np.dot(residuals[lag:], residuals[:-lag])) / float(n)
+        lrv += 2.0 * weight * cov_l
+    # Finite-sample degrees-of-freedom scale matching sample variance n/(n-1)
+    se = math.sqrt(max(lrv, 0.0) / float(max(1, n - 1)))
+    if se <= _ZERO_TOL:
+        return 0.0
+    return mean_v / se
+
+
+def _select_narrow_panel(
     panel: pl.DataFrame,
     *,
     factor_col: str,
     price_col: str,
-    all_horizons: list[int],
-    lags: tuple[int, ...],
-    n_quantiles: int,
-) -> pl.DataFrame:
-    """Sort narrow columns if needed and compute fwd returns, single rank, & lags."""
-    work_dtype = (
-        pl.Float32 if panel.height >= _LARGE_PANEL_ROW_THRESHOLD else pl.Float64
-    )
+    open_col: str | None,
+) -> tuple[pl.DataFrame, bool]:
     select_cols: list[pl.Expr | str] = [
         "trade_date",
         "instrument_id",
         pl.col(factor_col).cast(pl.Float64, strict=False).alias("_f_raw"),
         pl.col(price_col).cast(pl.Float64, strict=False).alias("_p"),
     ]
+    if open_col is not None:
+        select_cols.append(
+            pl.col(open_col).cast(pl.Float64, strict=False).alias("_open_p")
+        )
     has_tradable_mask = "__tradable_mask__" in panel.columns
     if has_tradable_mask:
         select_cols.append(
@@ -900,6 +930,18 @@ def _build_fused_enriched(
             .fill_null(False)
             .alias("_tradable")
         )
+    for flag_col, alias_col in (
+        ("is_suspended", "_is_susp"),
+        ("is_one_word_limit", "_is_ow"),
+        ("is_limit_up", "_is_lu"),
+    ):
+        if flag_col in panel.columns:
+            select_cols.append(
+                pl.col(flag_col)
+                .cast(pl.Boolean, strict=False)
+                .fill_null(False)
+                .alias(alias_col)
+            )
     narrow = panel.select(select_cols)
     iid = pl.col("instrument_id")
     td = pl.col("trade_date")
@@ -912,6 +954,80 @@ def _build_fused_enriched(
     )
     if not is_sorted:
         narrow = narrow.sort(["instrument_id", "trade_date"])
+    return narrow, has_tradable_mask
+
+
+def _build_fused_enriched(
+    panel: pl.DataFrame,
+    *,
+    factor_col: str,
+    price_col: str,
+    all_horizons: list[int],
+    lags: tuple[int, ...],
+    n_quantiles: int,
+    entry_price_mode: Literal["next_open", "close"] = "next_open",
+) -> pl.DataFrame:
+    """Build calendar-aligned fillable forward returns, single rank, and lags."""
+    work_dtype = (
+        pl.Float32 if panel.height >= _LARGE_PANEL_ROW_THRESHOLD else pl.Float64
+    )
+    open_col = (
+        "adj_open"
+        if "adj_open" in panel.columns
+        else ("open" if "open" in panel.columns else None)
+    )
+    use_next_open = entry_price_mode == "next_open" and open_col is not None
+    narrow, has_tradable_mask = _select_narrow_panel(
+        panel, factor_col=factor_col, price_col=price_col, open_col=open_col
+    )
+    iid = pl.col("instrument_id")
+
+    # Attach exact market trading-session ordinals so forward returns never
+    # jump across multi-week suspensions via instrument row-shifts.
+    cal = (
+        narrow.select("trade_date")
+        .unique()
+        .sort("trade_date")
+        .with_row_index("_sord")
+        .with_columns(pl.col("_sord").cast(pl.Int64))
+    )
+    narrow = narrow.join(cal, on="trade_date", how="left")
+
+    buy_ok_expr = pl.lit(True)
+    sell_ok_expr = pl.lit(True)
+    if "_is_susp" in narrow.columns:
+        buy_ok_expr = buy_ok_expr & (~pl.col("_is_susp"))
+        sell_ok_expr = sell_ok_expr & (~pl.col("_is_susp"))
+    if "_is_ow" in narrow.columns:
+        buy_ok_expr = buy_ok_expr & (~pl.col("_is_ow"))
+    if "_is_lu" in narrow.columns:
+        buy_ok_expr = buy_ok_expr & (~pl.col("_is_lu"))
+
+    entry_price_expr = (
+        pl.when(buy_ok_expr & pl.col("_open_p").is_finite() & (pl.col("_open_p") > 0))
+        .then(pl.col("_open_p"))
+        .otherwise(None)
+        if use_next_open
+        else pl.when(buy_ok_expr & pl.col("_p").is_finite() & (pl.col("_p") > 0))
+        .then(pl.col("_p"))
+        .otherwise(None)
+    )
+    exit_price_expr = (
+        pl.when(sell_ok_expr & pl.col("_p").is_finite() & (pl.col("_p") > 0))
+        .then(pl.col("_p"))
+        .otherwise(None)
+    )
+    intraday_ret_expr = (
+        pl.when(
+            pl.col("_open_p").is_finite()
+            & (pl.col("_open_p") > 0)
+            & pl.col("_p").is_finite()
+        )
+        .then((pl.col("_p") / pl.col("_open_p") - 1.0).cast(work_dtype))
+        .otherwise(None)
+        if use_next_open
+        else pl.lit(None, dtype=work_dtype)
+    )
 
     pos_lags = sorted({lag for lag in lags if lag >= 1})
     factor_ok = (
@@ -919,13 +1035,14 @@ def _build_fused_enriched(
         if has_tradable_mask
         else pl.col("_f_raw").is_finite()
     )
-    with_fwd = narrow.with_columns(
+    base = narrow.with_columns(
         pl.when(factor_ok)
         .then(pl.col("_f_raw").cast(work_dtype))
         .otherwise(None)
         .alias("_f"),
         pl.when(
             (iid == iid.shift(1))
+            & (pl.col("_sord") == pl.col("_sord").shift(1) + 1)
             & pl.col("_p").is_finite()
             & pl.col("_p").shift(1).is_finite()
             & (pl.col("_p").shift(1) > 0)
@@ -933,19 +1050,62 @@ def _build_fused_enriched(
         .then((pl.col("_p") / pl.col("_p").shift(1) - 1.0).cast(work_dtype))
         .otherwise(None)
         .alias("_bwd_1d"),
-        *[
-            pl.when(
-                (iid == iid.shift(-h))
-                & pl.col("_p").is_finite()
-                & pl.col("_p").shift(-h).is_finite()
-                & (pl.col("_p") > 0)
+        intraday_ret_expr.alias("_entry_day_ret"),
+        entry_price_expr.alias("_entry_src"),
+        exit_price_expr.alias("_exit_src"),
+    )
+
+    # Calendar-session-aligned entry and exit price joins (suspension-safe!)
+    if use_next_open:
+        entry_lookup = base.select(
+            "instrument_id",
+            (pl.col("_sord") - 1).alias("_sord"),
+            pl.col("_entry_src").alias("_ep"),
+        )
+        with_entry = base.join(entry_lookup, on=["instrument_id", "_sord"], how="left")
+    else:
+        with_entry = base.with_columns(pl.col("_entry_src").alias("_ep"))
+
+    exit_lookup_base = base.select("instrument_id", "_sord", "_exit_src")
+    with_fwd = with_entry
+    for h in all_horizons:
+        h_lookup = exit_lookup_base.select(
+            "instrument_id",
+            (pl.col("_sord") - h).alias("_sord"),
+            pl.col("_exit_src").alias(f"_xp_{h}"),
+        )
+        with_fwd = (
+            with_fwd.join(h_lookup, on=["instrument_id", "_sord"], how="left")
+            .with_columns(
+                pl.when(
+                    pl.col("_ep").is_finite()
+                    & (pl.col("_ep") > 0)
+                    & pl.col(f"_xp_{h}").is_finite()
+                )
+                .then((pl.col(f"_xp_{h}") / pl.col("_ep") - 1.0).cast(work_dtype))
+                .otherwise(None)
+                .alias(f"_fwd_{h}")
             )
-            .then((pl.col("_p").shift(-h) / pl.col("_p") - 1.0).cast(work_dtype))
-            .otherwise(None)
-            .alias(f"_fwd_{h}")
-            for h in all_horizons
-        ],
-    ).drop([c for c in ("_f_raw", "_p", "_tradable") if c in narrow.columns])
+            .drop(f"_xp_{h}")
+        )
+
+    drop_cols = [
+        c
+        for c in (
+            "_f_raw",
+            "_p",
+            "_open_p",
+            "_tradable",
+            "_is_susp",
+            "_is_ow",
+            "_is_lu",
+            "_entry_src",
+            "_exit_src",
+            "_ep",
+        )
+        if c in with_fwd.columns
+    ]
+    with_fwd = with_fwd.drop(drop_cols)
 
     with_rank = with_fwd.with_columns(
         pl.col("_f")
@@ -1162,11 +1322,84 @@ def _extract_decay_and_autocorr(
     return tuple(decay_pts), tuple(ac_pts)
 
 
+def _compute_overlapping_tranche_mtm_daily(
+    enriched: pl.DataFrame,
+    *,
+    holding_period: int,
+    n_quantiles: int,
+    use_entry_day_ret: bool,
+) -> pl.DataFrame:
+    """Compute strictly causal H-tranche overlapping daily MTM quantile returns."""
+    h_span = max(1, holding_period)
+    if (
+        enriched.is_empty()
+        or "_sord" not in enriched.columns
+        or "_q" not in enriched.columns
+        or "_bwd_1d" not in enriched.columns
+    ):
+        return pl.DataFrame(
+            schema={
+                "trade_date": enriched.schema.get("trade_date", pl.Date),
+                "_q": pl.Int8,
+                "mtm_ret": pl.Float64,
+            }
+        )
+
+    cohorts = enriched.filter(pl.col("_q").is_not_null()).select(
+        "instrument_id",
+        pl.col("_sord").alias("_form_sord"),
+        pl.col("_q").cast(pl.Int8),
+    )
+    realized_cols = ["trade_date", "instrument_id", "_sord", "_bwd_1d"]
+    if use_entry_day_ret and "_entry_day_ret" in enriched.columns:
+        realized_cols.append("_entry_day_ret")
+    realized = enriched.select(realized_cols)
+
+    tranche_frames: list[pl.DataFrame] = []
+    for lag in range(1, h_span + 1):
+        ret_expr = (
+            pl.coalesce(pl.col("_entry_day_ret"), pl.col("_bwd_1d"))
+            if (lag == 1 and use_entry_day_ret and "_entry_day_ret" in realized.columns)
+            else pl.col("_bwd_1d")
+        )
+        shifted_cohorts = cohorts.select(
+            "instrument_id",
+            (pl.col("_form_sord") + lag).alias("_sord"),
+            "_q",
+        )
+        tranche_day = (
+            shifted_cohorts.join(realized, on=["instrument_id", "_sord"], how="inner")
+            .with_columns(ret_expr.cast(pl.Float64, strict=False).alias("_r"))
+            .filter(pl.col("_r").is_finite())
+            .group_by(["trade_date", "_q"])
+            .agg(pl.col("_r").mean().alias("_tranche_ret"))
+        )
+        tranche_frames.append(tranche_day)
+
+    if not tranche_frames:
+        return pl.DataFrame(
+            schema={
+                "trade_date": enriched.schema.get("trade_date", pl.Date),
+                "_q": pl.Int8,
+                "mtm_ret": pl.Float64,
+            }
+        )
+    all_tranches = pl.concat(tranche_frames)
+    return (
+        all_tranches.filter(pl.col("_q").is_between(1, n_quantiles))
+        .group_by(["trade_date", "_q"])
+        .agg(pl.col("_tranche_ret").mean().alias("mtm_ret"))
+        .sort(["trade_date", "_q"])
+    )
+
+
 def _build_quantiles_and_nav(
     daily: pl.DataFrame,
     q_daily: pl.DataFrame,
     cfg: PracticalDiagnosticsConfig,
     eff_periods: float,
+    *,
+    mtm_q_daily: pl.DataFrame | None = None,
 ) -> tuple[
     tuple[QuantilePerformance, ...],
     dict[int, tuple[float | None, ...]],
@@ -1191,23 +1424,44 @@ def _build_quantiles_and_nav(
         )
         for row in q_summary.to_dicts()
     )
+    use_mtm = mtm_q_daily is not None and not mtm_q_daily.is_empty()
     quantile_nav: dict[int, tuple[float | None, ...]] = {}
     for q_idx in range(1, cfg.n_quantiles + 1):
-        q_part = (
-            base_dates.join(
-                q_in_window.filter(pl.col("_q") == q_idx).select(
-                    "trade_date", "mean_ret"
-                ),
-                on="trade_date",
-                how="left",
+        if use_mtm and mtm_q_daily is not None:
+            q_part = (
+                base_dates.join(
+                    mtm_q_daily.filter(pl.col("_q") == q_idx).select(
+                        "trade_date", "mtm_ret"
+                    ),
+                    on="trade_date",
+                    how="left",
+                )
+                .sort("trade_date")
+                .with_columns(
+                    (1.0 + pl.col("mtm_ret").fill_null(0.0).clip(-0.99, 10.0))
+                    .cum_prod()
+                    .alias("nav")
+                )
             )
-            .sort("trade_date")
-            .with_columns(
-                (1.0 + pl.col("mean_ret").fill_null(0.0) / float(cfg.holding_period))
-                .cum_prod()
-                .alias("nav")
+        else:
+            q_part = (
+                base_dates.join(
+                    q_in_window.filter(pl.col("_q") == q_idx).select(
+                        "trade_date", "mean_ret"
+                    ),
+                    on="trade_date",
+                    how="left",
+                )
+                .sort("trade_date")
+                .with_columns(
+                    (
+                        1.0
+                        + pl.col("mean_ret").fill_null(0.0) / float(cfg.holding_period)
+                    )
+                    .cum_prod()
+                    .alias("nav")
+                )
             )
-        )
         quantile_nav[q_idx] = tuple(
             float(v) if v is not None and math.isfinite(float(v)) else None
             for v in q_part["nav"].to_list()
@@ -1217,6 +1471,64 @@ def _build_quantiles_and_nav(
         [q.annual_return for q in quantiles],
     )
     return quantiles, quantile_nav, monotonicity
+
+
+def _build_excess_nav_with_cost(
+    daily: pl.DataFrame,
+    turnover_df: pl.DataFrame,
+    mtm_q_daily: pl.DataFrame | None,
+    cfg: PracticalDiagnosticsConfig,
+) -> pl.DataFrame:
+    cost_rate_roundtrip = 2.0 * cfg.cost_bps_one_way / 10_000.0
+    excess_base = daily.join(turnover_df, on="trade_date", how="left").with_columns(
+        pl.col("top_turnover").fill_null(0.0)
+    )
+    excess_base = excess_base.with_columns(
+        (pl.col("excess_ret") - pl.col("top_turnover") * cost_rate_roundtrip).alias(
+            "net_excess_ret"
+        )
+    )
+    if mtm_q_daily is not None and not mtm_q_daily.is_empty():
+        top_mtm = mtm_q_daily.filter(pl.col("_q") == cfg.n_quantiles).select(
+            "trade_date", pl.col("mtm_ret").alias("_top_mtm")
+        )
+        univ_mtm = mtm_q_daily.group_by("trade_date").agg(
+            pl.col("mtm_ret").mean().alias("_univ_mtm")
+        )
+        return (
+            excess_base.join(top_mtm, on="trade_date", how="left")
+            .join(univ_mtm, on="trade_date", how="left")
+            .with_columns(
+                (
+                    pl.col("_top_mtm").fill_null(0.0)
+                    - pl.col("_univ_mtm").fill_null(0.0)
+                ).alias("_mtm_ex")
+            )
+            .with_columns(
+                (1.0 + pl.col("_mtm_ex").clip(-0.99, 10.0))
+                .cum_prod()
+                .alias("excess_nav"),
+                (
+                    1.0
+                    + (
+                        pl.col("_mtm_ex")
+                        - pl.col("top_turnover")
+                        * cost_rate_roundtrip
+                        / float(cfg.holding_period)
+                    ).clip(-0.99, 10.0)
+                )
+                .cum_prod()
+                .alias("net_excess_nav"),
+            )
+        )
+    return excess_base.with_columns(
+        (1.0 + pl.col("excess_ret").fill_null(0.0) / float(cfg.holding_period))
+        .cum_prod()
+        .alias("excess_nav"),
+        (1.0 + pl.col("net_excess_ret").fill_null(0.0) / float(cfg.holding_period))
+        .cum_prod()
+        .alias("net_excess_nav"),
+    )
 
 
 def compute_practical_factor_diagnostics(
@@ -1256,6 +1568,8 @@ def compute_practical_factor_diagnostics(
         )
 
     all_horizons = sorted({cfg.holding_period, *cfg.decay_horizons})
+    has_open_col = "adj_open" in panel.columns or "open" in panel.columns
+    use_next_open = cfg.entry_price_mode == "next_open" and has_open_col
     enriched = _build_fused_enriched(
         panel,
         factor_col=factor_col,
@@ -1263,6 +1577,7 @@ def compute_practical_factor_diagnostics(
         all_horizons=all_horizons,
         lags=cfg.autocorr_lags,
         n_quantiles=cfg.n_quantiles,
+        entry_price_mode=cfg.entry_price_mode,
     )
     daily_all, q_daily = _aggregate_fused_daily(
         enriched,
@@ -1293,10 +1608,8 @@ def compute_practical_factor_diagnostics(
     ic_ir = (
         (mean_rank_ic / ic_std) * math.sqrt(eff_periods) if ic_std > _ZERO_TOL else 0.0
     )
-    ic_t_stat = (
-        mean_rank_ic / (ic_std / math.sqrt(float(n_ic) / float(cfg.holding_period)))
-        if ic_std > _ZERO_TOL and n_ic > 1
-        else 0.0
+    ic_t_stat = _newey_west_t_stat(
+        ic_finite.to_list(), holding_period=cfg.holding_period
     )
     ic_win_rate = float((ic_finite > 0).sum()) / float(n_ic) if n_ic > 0 else 0.0
     pearson_finite = daily.filter(pl.col("pearson_ic").is_finite())["pearson_ic"]
@@ -1311,8 +1624,18 @@ def compute_practical_factor_diagnostics(
     dates_tuple, ic_series, monthly_ic = _build_ic_and_monthly(
         daily, rolling_ir_window=cfg.rolling_ir_window, eff_periods=eff_periods
     )
+    mtm_q_daily = (
+        _compute_overlapping_tranche_mtm_daily(
+            enriched,
+            holding_period=cfg.holding_period,
+            n_quantiles=cfg.n_quantiles,
+            use_entry_day_ret=use_next_open,
+        )
+        if cfg.holding_period > 1
+        else None
+    )
     quantiles, quantile_nav, monotonicity = _build_quantiles_and_nav(
-        daily, q_daily, cfg, eff_periods
+        daily, q_daily, cfg, eff_periods, mtm_q_daily=mtm_q_daily
     )
 
     main_ret_col = f"_fwd_{cfg.holding_period}"
@@ -1324,24 +1647,7 @@ def compute_practical_factor_diagnostics(
     turnover_df = _compute_top_quantile_turnover(
         top_members, holding_period=cfg.holding_period
     )
-    cost_rate_roundtrip = 2.0 * cfg.cost_bps_one_way / 10_000.0
-    excess_with_cost = (
-        daily.join(turnover_df, on="trade_date", how="left")
-        .with_columns(pl.col("top_turnover").fill_null(0.0))
-        .with_columns(
-            (pl.col("excess_ret") - pl.col("top_turnover") * cost_rate_roundtrip).alias(
-                "net_excess_ret"
-            )
-        )
-        .with_columns(
-            (1.0 + pl.col("excess_ret").fill_null(0.0) / float(cfg.holding_period))
-            .cum_prod()
-            .alias("excess_nav"),
-            (1.0 + pl.col("net_excess_ret").fill_null(0.0) / float(cfg.holding_period))
-            .cum_prod()
-            .alias("net_excess_nav"),
-        )
-    )
+    excess_with_cost = _build_excess_nav_with_cost(daily, turnover_df, mtm_q_daily, cfg)
     avg_top_turnover = _safe_float(excess_with_cost["top_turnover"].mean())
     top_annual = _safe_float(daily["top_ret"].mean()) * eff_periods
     net_ex_vals = excess_with_cost.filter(pl.col("net_excess_ret").is_finite())[
@@ -1763,6 +2069,82 @@ def _build_rolling_ridge_composite(
     return out, dict(folds[-1].weights), tuple(folds)
 
 
+def _build_causal_icir_composite(
+    standardized: pl.DataFrame,
+    subset: Sequence[str],
+    *,
+    spec: _CompositeSpec,
+) -> tuple[pl.DataFrame, dict[str, float], tuple[RollingRidgeFold, ...]]:
+    """Build strictly causal expanding-window ICIR composite with label purge."""
+    k = len(subset)
+    ordered = standardized.sort(["trade_date", "instrument_id"])
+    dates = (
+        ordered.select("trade_date").unique().sort("trade_date")["trade_date"].to_list()
+    )
+    if not dates:
+        return (
+            ordered.with_columns(pl.lit(None, dtype=pl.Float64).alias("composite")),
+            dict.fromkeys(subset, 1.0 / float(k)),
+            (),
+        )
+
+    purge = max(1, spec.holding_period)
+    ic_by_factor: dict[str, dict[object, float]] = {}
+    for name in subset:
+        daily_f, _, _, _ = _compute_daily_ic_and_top_excess(
+            ordered,
+            factor_col=name,
+            return_col=spec.return_col,
+            n_quantiles=spec.n_quantiles,
+            min_cross_section=spec.min_cross_section,
+            holding_period=spec.holding_period,
+        )
+        f_map: dict[object, float] = {}
+        for row in daily_f.select("trade_date", "rank_ic").iter_rows(named=True):
+            v = row["rank_ic"]
+            if v is not None and math.isfinite(float(v)):
+                f_map[row["trade_date"]] = float(v)
+        ic_by_factor[name] = f_map
+
+    eff_periods = float(TRADING_DAYS_PER_YEAR) / float(max(1, spec.holding_period))
+    min_warmup = min(5, max(2, (len(dates) - purge) // 2))
+    first_pred = min_warmup + purge
+    weights_by_date: dict[object, np.ndarray] = {}
+    last_weights: dict[str, float] = dict.fromkeys(subset, 1.0 / float(k))
+
+    for pred_idx in range(first_pred, len(dates)):
+        hist_dates = dates[: pred_idx - purge + 1]
+        raw_icirs = np.zeros(k, dtype=np.float64)
+        for idx, name in enumerate(subset):
+            f_map = ic_by_factor[name]
+            vals = [f_map[d] for d in hist_dates if d in f_map]
+            if len(vals) >= _MIN_PAIR_SAMPLES:
+                arr = np.asarray(vals, dtype=np.float64)
+                std_v = float(np.std(arr, ddof=1))
+                if std_v > _ZERO_TOL:
+                    raw_icirs[idx] = (
+                        float(np.mean(arr)) / std_v * math.sqrt(eff_periods)
+                    )
+        w_vec = _normalize_l1_weights(raw_icirs)
+        weights_by_date[dates[pred_idx]] = w_vec
+        last_weights = {name: float(w_vec[idx]) for idx, name in enumerate(subset)}
+
+    if not weights_by_date:
+        eq_w = 1.0 / float(k)
+        weighted_expr = sum(
+            (pl.col(name).fill_null(0.0) * eq_w for name in subset),
+            pl.lit(0.0),
+        )
+        valid_any = pl.any_horizontal([pl.col(name).is_not_null() for name in subset])
+        out = ordered.with_columns(
+            pl.when(valid_any).then(weighted_expr).otherwise(None).alias("composite")
+        )
+        return out, dict.fromkeys(subset, eq_w), ()
+
+    out = _apply_rolling_ridge_weights(ordered, subset, weights_by_date)
+    return out, last_weights, ()
+
+
 def _build_composite(
     standardized: pl.DataFrame,
     subset: Sequence[str],
@@ -1805,31 +2187,7 @@ def _build_composite(
         return out, weights, ()
 
     if spec.method == "icir_weighted":
-        raw_icirs: dict[str, float] = {}
-        for name in subset:
-            _, _, ir, _ = _compute_daily_ic_and_top_excess(
-                standardized,
-                factor_col=name,
-                return_col=spec.return_col,
-                n_quantiles=spec.n_quantiles,
-                min_cross_section=spec.min_cross_section,
-                holding_period=spec.holding_period,
-            )
-            raw_icirs[name] = ir
-        total_abs = sum(abs(v) for v in raw_icirs.values())
-        if total_abs <= _ZERO_TOL:
-            weights = dict.fromkeys(subset, 1.0 / float(k))
-        else:
-            weights = {name: val / total_abs for name, val in raw_icirs.items()}
-        weighted_expr = sum(
-            (pl.col(name).fill_null(0.0) * weights[name] for name in subset),
-            pl.lit(0.0),
-        )
-        valid_any = pl.any_horizontal([pl.col(name).is_not_null() for name in subset])
-        out = standardized.with_columns(
-            pl.when(valid_any).then(weighted_expr).otherwise(None).alias("composite")
-        )
-        return out, weights, ()
+        return _build_causal_icir_composite(standardized, subset, spec=spec)
 
     # sequential_orthogonalize: Gram-Schmidt orthogonalize factor i against 0..i-1
     working = standardized
@@ -1922,7 +2280,7 @@ def _combine_factors_core(
 
     oos_dates = (
         full_df.filter(pl.col("composite").is_not_null()).select("trade_date").unique()
-        if spec.method == "rolling_ridge"
+        if spec.method in ("rolling_ridge", "icir_weighted")
         else None
     )
 

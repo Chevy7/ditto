@@ -609,16 +609,42 @@ def _build_day_portfolio_buckets(
         ind_cap[ind] = ind_cap.get(ind, 0.0) + cap
         ind_pnl[ind] = ind_pnl.get(ind, 0.0) + pnl
 
-    scale = max(nav_basis, sum(ind_cap.values()), 1.0)
-    buckets = [
-        AppBrinsonBucketInput(
-            bucket=ind,
-            weight=min(1.0, cap_w / scale),
-            period_return=ind_pnl[ind] / cap_w,
+    sum_ind_cap = sum(ind_cap.values())
+    if sum_ind_cap <= _EPS:
+        return (AppBrinsonBucketInput("Cash", 1.0, 0.0),)
+
+    if sum_ind_cap <= nav_basis + _EPS:
+        buckets = [
+            AppBrinsonBucketInput(
+                bucket=ind,
+                weight=cap_w / nav_basis,
+                period_return=ind_pnl[ind] / cap_w,
+            )
+            for ind, cap_w in sorted(ind_cap.items())
+            if cap_w > _EPS
+        ]
+    else:
+        # Full/partial same-day rebalance recycles proceeds: keep exact daily
+        # portfolio return (sum(w * r) == total_pnl / nav_basis) without halving!
+        min_cash = max(
+            0.0, min(float(open_snap.cash.total), float(end_snap.cash.total))
         )
-        for ind, cap_w in sorted(ind_cap.items())
-        if cap_w > _EPS
-    ]
+        invested_frac = max(0.0, min(1.0, 1.0 - min_cash / nav_basis))
+        if invested_frac <= _EPS:
+            invested_frac = 1.0
+        buckets = []
+        for ind, cap_w in sorted(ind_cap.items()):
+            if cap_w <= _EPS:
+                continue
+            w_ind = invested_frac * (cap_w / sum_ind_cap)
+            denom = w_ind * nav_basis
+            buckets.append(
+                AppBrinsonBucketInput(
+                    bucket=ind,
+                    weight=w_ind,
+                    period_return=(ind_pnl[ind] / denom) if denom > _EPS else 0.0,
+                )
+            )
     cash_w = max(0.0, 1.0 - sum(b.weight for b in buckets))
     if cash_w > _EPS or not buckets:
         buckets.append(AppBrinsonBucketInput("Cash", max(cash_w, 0.0), 0.0))
@@ -866,9 +892,22 @@ def _portfolio_day_weights_and_return(
         cap_by_iid[iid] = cap
         total_pnl += e_mv + s_p - o_mv - b_c + div_cash.get(iid, 0.0)
 
-    scale = max(nav_basis, sum(cap_by_iid.values()), 1.0)
-    weights = {iid: cap / scale for iid, cap in cap_by_iid.items()}
-    port_ret = total_pnl / scale
+    # Always evaluate daily portfolio return against nav_basis (never divide
+    # by 2x nav_basis on full-rebalance days!). Use beginning-of-day exposure
+    # weights (falling back to end-of-day on inception day) so cash drag stays
+    # cleanly separated rather than inflating equity weight denominators.
+    port_ret = total_pnl / nav_basis
+    open_total = sum(v for v in open_pos.values() if v > _EPS)
+    if open_total > _EPS:
+        weights = {iid: mv / nav_basis for iid, mv in open_pos.items() if mv > _EPS}
+    else:
+        end_total = sum(v for v in end_pos.values() if v > _EPS)
+        denom = max(nav_basis, end_total)
+        weights = (
+            {iid: mv / denom for iid, mv in end_pos.items() if mv > _EPS}
+            if denom > _EPS
+            else {}
+        )
     return weights, port_ret
 
 

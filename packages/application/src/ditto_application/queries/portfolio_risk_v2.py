@@ -920,6 +920,13 @@ class PortfolioRiskOverviewQueryService:
             set(instrument_ids).issubset(covered) and len(covered) >= _MIN_CNE6_UNIVERSE
         ):
             return None
+        mask_expr = pl.lit(True)
+        if "is_st" in panel.columns:
+            mask_expr = mask_expr & (~pl.col("is_st").fill_null(False))
+        if "is_suspended" in panel.columns:
+            mask_expr = mask_expr & (~pl.col("is_suspended").fill_null(False))
+        panel = panel.with_columns(mask_expr.alias("__cne6_tradable__"))
+
         model = estimate_cne6_lite_model(
             panel,
             benchmark_returns=bench_df if not bench_df.is_empty() else None,
@@ -930,7 +937,7 @@ class PortfolioRiskOverviewQueryService:
                 covariance_lookback=window_days,
                 min_covariance_obs=_MIN_COV_OBSERVATIONS,
             ),
-            mask_col=None,
+            mask_col="__cne6_tradable__",
             as_of_date=as_of_date,
         )
         proj_cov = project_asset_covariance_cne6_lite(

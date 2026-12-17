@@ -218,17 +218,15 @@ def turnover_adjusted_ir(
     total_periods: int = 244,
 ) -> float:
     """
-    Turnover-adjusted IR correcting the Fundamental Law for IC autocorrelation.
+    Turnover-adjusted IR correcting the Fundamental Law for AR(1) IC autocorrelation.
 
-    Formula (Gordon Ritter, IAQF):
+    Uses the exact AR(1) long-run-variance effective breadth over rebalance intervals:
 
     ``IR_adj = IC * sqrt(BR_effective)``
 
-    where ``BR = total_periods / rebalance_freq`` and
-
-    ``BR_effective = BR * (1 - rho^2) / (1 - 2*rho*cos(pi/T) + rho^2)``
-
-    with ``rho = ic_autocorr_lag1`` and ``T = rebalance_freq``.
+    where ``BR = total_periods / rebalance_freq``, ``rho_T = rho ** rebalance_freq``,
+    and ``BR_effective = BR * (1 - rho_T) / (1 + rho_T)`` (bounded cleanly on
+    extreme negative serial correlation to prevent artificial breadth explosion).
 
     Args:
         mean_ic: Mean IC (IC1).
@@ -243,11 +241,12 @@ def turnover_adjusted_ir(
     if rebalance_freq <= 0 or total_periods <= 0:
         return 0.0
     br = total_periods / float(rebalance_freq)
-    rho = max(-0.999, min(0.999, float(ic_autocorr_lag1)))
+    rho = max(-0.99, min(0.99, float(ic_autocorr_lag1)))
     # AR(1) serial-correlation effective breadth over rebalance intervals:
     # positive autocorrelation strictly reduces independent breadth.
     rho_step = rho**rebalance_freq
-    br_effective = br * (1.0 - rho_step) / (1.0 + rho_step)
+    eff_mult = min(2.0, (1.0 - rho_step) / (1.0 + rho_step))
+    br_effective = br * eff_mult
     if br_effective <= 0:
         return 0.0
     return mean_ic * math.sqrt(br_effective)

@@ -55,6 +55,7 @@ from ditto_portfolio.rebalancing.allocation import (
 from ditto_portfolio.rebalancing.turnover_optimizer import (
     TurnoverOptimizationInput,
     estimate_causal_covariance,
+    extract_causal_return_scenarios,
     solve_turnover_penalized_weights,
 )
 from ditto_portfolio.strategy_portfolio_netting import (
@@ -2381,7 +2382,11 @@ def _compute_target_weights(
     method = spec.allocation.allocation_method
     raw_weights: dict[int, float]
 
-    if method == "cvxpy_turnover_penalized":
+    if method in {
+        "cvxpy_turnover_penalized",
+        "cvxpy_cvar",
+        "cvxpy_risk_parity",
+    }:
         return _compute_cvxpy_turnover_weights(
             selected=selected,
             scores=scores,
@@ -2474,6 +2479,20 @@ def _compute_cvxpy_turnover_weights(
                     cols_arr.append(np.full(pivoted.height, np.nan, dtype=np.float64))
             close_mat = np.column_stack(cols_arr)
     cov = estimate_causal_covariance(close_mat)
+    scenario_returns = (
+        extract_causal_return_scenarios(close_mat)
+        if spec.allocation.allocation_method == "cvxpy_cvar"
+        else None
+    )
+    opt_method: Literal["mvo", "historical_cvar", "risk_parity"] = (
+        "historical_cvar"
+        if spec.allocation.allocation_method == "cvxpy_cvar"
+        else (
+            "risk_parity"
+            if spec.allocation.allocation_method == "cvxpy_risk_parity"
+            else "mvo"
+        )
+    )
     industries = tuple(industry_map.get(iid) or None for iid in selected)
     res = solve_turnover_penalized_weights(
         TurnoverOptimizationInput(
@@ -2490,6 +2509,8 @@ def _compute_cvxpy_turnover_weights(
             max_industry_weight=spec.allocation.max_industry_weight,
             turnover_penalty_lambda=spec.allocation.turnover_penalty_lambda,
             source_snapshot_id=f"wave2:{spec.strategy_id}:{signal_date.isoformat()}",
+            method=opt_method,
+            scenario_returns=scenario_returns,
         )
     )
     return {
@@ -2696,7 +2717,12 @@ def _resolve_signal_lookback_and_deps(
     min_lookback = (
         60
         if spec.allocation.allocation_method
-        in {"risk_parity", "cvxpy_turnover_penalized"}
+        in {
+            "risk_parity",
+            "cvxpy_turnover_penalized",
+            "cvxpy_cvar",
+            "cvxpy_risk_parity",
+        }
         else 20
     )
     if spec.regime.target_vol_annual is not None:

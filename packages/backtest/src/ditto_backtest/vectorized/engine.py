@@ -6,6 +6,7 @@ import math
 import time
 from dataclasses import dataclass
 from datetime import date as _date
+from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -13,6 +14,7 @@ import polars as pl
 from ditto_portfolio.rebalancing.turnover_optimizer import (
     TurnoverOptimizationInput,
     estimate_causal_covariance,
+    extract_causal_return_scenarios,
     solve_turnover_penalized_weights,
 )
 
@@ -413,11 +415,14 @@ def _solve_cvxpy_row_weights(
     take = chosen_idx.size
     if take == 0:
         return np.zeros(0, dtype=np.float64)
+    scenario_returns: FloatArray2D | None = None
     if panel is not None:
         start = max(0, row_idx - _RISK_PARITY_LOOKBACK)
         close_win = panel.close[start : row_idx + 1, chosen_idx]
         fallback_vol = panel.volatility_20d[row_idx, chosen_idx]
         cov = estimate_causal_covariance(close_win, fallback_vol)
+        if spec.allocation_method == "cvxpy_cvar":
+            scenario_returns = extract_causal_return_scenarios(close_win)
         ids = tuple(int(panel.instrument_ids[int(c)]) for c in chosen_idx.tolist())
         if panel.industries_by_date is not None:
             row_inds = panel.industries_by_date[row_idx]
@@ -433,6 +438,11 @@ def _solve_cvxpy_row_weights(
         ids = tuple(int(c) + 1 for c in chosen_idx.tolist())
         industries = None
     current_w = tuple(float(prev_full_weights[int(c)]) for c in chosen_idx.tolist())
+    opt_method: Literal["mvo", "historical_cvar", "risk_parity"] = (
+        "historical_cvar"
+        if spec.allocation_method == "cvxpy_cvar"
+        else ("risk_parity" if spec.allocation_method == "cvxpy_risk_parity" else "mvo")
+    )
     solved = solve_turnover_penalized_weights(
         TurnoverOptimizationInput(
             instrument_ids=ids,
@@ -445,6 +455,8 @@ def _solve_cvxpy_row_weights(
             min_weight=spec.min_weight,
             turnover_penalty_lambda=spec.turnover_penalty_lambda,
             max_industry_weight=spec.max_industry_weight,
+            method=opt_method,
+            scenario_returns=scenario_returns,
         )
     )
     return np.asarray(solved.weights, dtype=np.float64)
@@ -500,7 +512,11 @@ def _compute_target_weights_and_counts(
             chosen_idx = finite_idx[part]
             chosen_vals = vals[part]
 
-        if method == "cvxpy_turnover_penalized":
+        if method in {
+            "cvxpy_turnover_penalized",
+            "cvxpy_cvar",
+            "cvxpy_risk_parity",
+        }:
             final_w = _solve_cvxpy_row_weights(
                 panel=panel,
                 row_idx=row_idx,

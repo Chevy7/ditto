@@ -9344,7 +9344,9 @@
               "inverse_vol",
               "score_weight",
               "risk_parity",
-              "cvxpy_turnover_penalized"
+              "cvxpy_turnover_penalized",
+              "cvxpy_cvar",
+              "cvxpy_risk_parity"
             ],
             "title": "Allocation Method",
             "type": "string"
@@ -9445,7 +9447,9 @@
               "inverse_vol",
               "score_weight",
               "risk_parity",
-              "cvxpy_turnover_penalized"
+              "cvxpy_turnover_penalized",
+              "cvxpy_cvar",
+              "cvxpy_risk_parity"
             ],
             "title": "Allocation Method",
             "type": "string"

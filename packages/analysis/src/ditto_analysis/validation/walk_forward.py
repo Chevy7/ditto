@@ -146,7 +146,7 @@ def build_walk_forward_splits(
             )
         )
         fold_idx += 1
-        cursor += step + embargo_days
+        cursor += step
 
     return tuple(splits)
 

@@ -67,6 +67,8 @@ class CNE6LiteConfig:
     min_cross_section: int = 8
     covariance_lookback: int = 252
     min_covariance_obs: int = 20
+    specific_halflife: float = 63.0
+    bayesian_shrinkage_q: float = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,7 +209,7 @@ def _standardize_style_column(
     *,
     mad_multiplier: float,
 ) -> pl.DataFrame:
-    """MAD-winsorize, industry/market median fill, and cross-section z-score."""
+    """MAD-winsorize, industry/market median fill, cap-weighted mean-0 z-score."""
     eligible = pl.col("_eligible")
     raw = pl.col(raw_col).cast(pl.Float64, strict=False)
     cur = frame.with_columns(
@@ -241,16 +243,96 @@ def _standardize_style_column(
         .otherwise(0.0)
         .alias(out_col)
     )
-    mean = pl.col(out_col).mean().over("trade_date")
+    # Barra CNE6 convention: cap-weighted mean = 0, equal-weight std = 1.
+    w_cap = (
+        pl.when(
+            eligible
+            & pl.col(out_col).is_not_null()
+            & pl.col("_circ_mv").is_finite()
+            & (pl.col("_circ_mv") > 0.0)
+        )
+        .then(pl.col("_circ_mv"))
+        .when(eligible & pl.col(out_col).is_not_null())
+        .then(1.0)
+        .otherwise(0.0)
+    )
+    w_sum = w_cap.sum().over("trade_date")
+    cap_mean = (
+        pl.when(w_sum > _ZERO_TOL)
+        .then((pl.col(out_col).fill_null(0.0) * w_cap).sum().over("trade_date") / w_sum)
+        .otherwise(pl.col(out_col).mean().over("trade_date"))
+    )
     std = pl.col(out_col).std(ddof=1).over("trade_date")
     return cur.with_columns(
         pl.when(~eligible)
         .then(None)
         .when(std.is_null() | (std <= _ZERO_TOL))
         .then(0.0)
-        .otherwise((pl.col(out_col) - mean) / std)
+        .otherwise((pl.col(out_col) - cap_mean) / std)
         .alias(out_col)
     )
+
+
+def _orthogonalize_style_against(
+    frame: pl.DataFrame,
+    *,
+    target_col: str,
+    control_cols: Sequence[str],
+    mad_multiplier: float,
+) -> pl.DataFrame:
+    """Cross-sectionally orthogonalize ``target_col`` against ``control_cols``."""
+    indexed = frame.with_row_index("__ortho_idx")
+    out_vals: list[float | None] = [None] * indexed.height
+    for part in indexed.partition_by("trade_date", maintain_order=True):
+        idxs = part["__ortho_idx"].to_list()
+        el = part["_eligible"].to_list()
+        y_all = part[target_col].to_list()
+        ctrl_lists = [part[c].to_list() for c in control_cols]
+        mv_all = part["_circ_mv"].to_list()
+        valid_pos = [
+            p
+            for p in range(len(idxs))
+            if el[p]
+            and y_all[p] is not None
+            and math.isfinite(float(y_all[p]))
+            and all(
+                ctrl_lists[j][p] is not None and math.isfinite(float(ctrl_lists[j][p]))
+                for j in range(len(control_cols))
+            )
+        ]
+        if len(valid_pos) <= len(control_cols) + 1:
+            for p in valid_pos:
+                out_vals[int(idxs[p])] = float(y_all[p])
+            continue
+        y_vec = np.asarray([float(y_all[p]) for p in valid_pos], dtype=np.float64)
+        x_cols = [np.ones(len(valid_pos), dtype=np.float64)] + [
+            np.asarray([float(ctrl_lists[j][p]) for p in valid_pos], dtype=np.float64)
+            for j in range(len(control_cols))
+        ]
+        x_mat = np.column_stack(x_cols)
+        raw_w = np.asarray(
+            [
+                float(mv_all[p])
+                if mv_all[p] is not None
+                and math.isfinite(float(mv_all[p]))
+                and float(mv_all[p]) > 0.0
+                else 1.0
+                for p in valid_pos
+            ],
+            dtype=np.float64,
+        )
+        sqrt_w = np.sqrt(raw_w / float(np.sum(raw_w)))
+        coeffs, *_ = np.linalg.lstsq(
+            x_mat * sqrt_w[:, None], y_vec * sqrt_w, rcond=None
+        )
+        res = y_vec - x_mat @ coeffs
+        for p, r_val in zip(valid_pos, res.tolist(), strict=True):
+            out_vals[int(idxs[p])] = float(r_val)
+    tmp_col = f"__ortho_tmp_{target_col}"
+    updated = frame.with_columns(pl.Series(tmp_col, out_vals, dtype=pl.Float64))
+    return _standardize_style_column(
+        updated, tmp_col, target_col, mad_multiplier=mad_multiplier
+    ).drop(tmp_col)
 
 
 def _prepare_exposure_panel(
@@ -515,6 +597,21 @@ def compute_cne6_lite_exposures(
             mad_multiplier=cfg.mad_multiplier,
         )
 
+    # Barra CNE6 collinearity control: orthogonalize Volatility against
+    # (Beta, Size) and Liquidity against Size, then re-standardize.
+    working = _orthogonalize_style_against(
+        working,
+        target_col="cne6_volatility",
+        control_cols=("cne6_beta", "cne6_size"),
+        mad_multiplier=cfg.mad_multiplier,
+    )
+    working = _orthogonalize_style_against(
+        working,
+        target_col="cne6_liquidity",
+        control_cols=("cne6_size",),
+        mad_multiplier=cfg.mad_multiplier,
+    )
+
     keep_original = [
         c for c in panel.columns if c not in CNE6_STYLE_COLUMNS and c != "daily_return"
     ]
@@ -531,18 +628,13 @@ def _solve_wls_cross_section(
     industries: Sequence[str],
     styles: np.ndarray,
     weights: np.ndarray,
-) -> tuple[dict[str, float], np.ndarray, np.ndarray]:
-    """Solve sqrt(circ_mv) WLS regression y = D_ind f_ind + S f_style + u."""
+) -> tuple[float, dict[str, float], np.ndarray, np.ndarray]:
+    """Solve Barra WLS: y = f_country + D_ind f_ind + S f_style + u."""
     unique_inds = sorted(set(industries))
     ind_to_idx = {name: idx for idx, name in enumerate(unique_inds)}
     n_obs = len(y)
     n_ind = len(unique_inds)
     n_styles = styles.shape[1]
-
-    design = np.zeros((n_obs, n_ind + n_styles), dtype=np.float64)
-    for row_idx, ind_name in enumerate(industries):
-        design[row_idx, ind_to_idx[ind_name]] = 1.0
-    design[:, n_ind:] = styles
 
     w_clean = np.where(np.isfinite(weights) & (weights > 0.0), weights, 0.0)
     if float(np.sum(w_clean)) <= _ZERO_TOL:
@@ -550,15 +642,57 @@ def _solve_wls_cross_section(
     w_norm = w_clean / float(np.sum(w_clean))
     sqrt_w = np.sqrt(w_norm)
 
-    x_w = design * sqrt_w[:, None]
-    y_w = y * sqrt_w
-    coeffs, *_ = np.linalg.lstsq(x_w, y_w, rcond=None)
+    # Industry WLS weight sums W_k = sum_{i in k} w_i
+    ind_weights = np.zeros(n_ind, dtype=np.float64)
+    row_ind_idx = np.empty(n_obs, dtype=np.int64)
+    for row_idx, ind_name in enumerate(industries):
+        k = ind_to_idx[ind_name]
+        row_ind_idx[row_idx] = k
+        ind_weights[k] += float(w_norm[row_idx])
+
+    if n_ind <= 1:
+        design = np.zeros((n_obs, 1 + n_styles), dtype=np.float64)
+        design[:, 0] = 1.0
+        design[:, 1:] = styles
+        coeffs, *_ = np.linalg.lstsq(design * sqrt_w[:, None], y * sqrt_w, rcond=None)
+        country_ret = float(coeffs[0])
+        ind_returns = dict.fromkeys(unique_inds, 0.0)
+        style_returns = coeffs[1:]
+        residuals = y - (design @ coeffs)
+        return country_ret, ind_returns, style_returns, residuals
+
+    # Eliminate pivot industry p (largest weight) via f_p = -sum_{k!=p} (W_k/W_p) f_k
+    pivot_idx = int(np.argmax(ind_weights))
+    pivot_w = max(float(ind_weights[pivot_idx]), _ZERO_TOL)
+    free_inds = [k for k in range(n_ind) if k != pivot_idx]
+    free_pos = {k: pos for pos, k in enumerate(free_inds)}
+
+    n_free = len(free_inds)
+    design = np.zeros((n_obs, 1 + n_free + n_styles), dtype=np.float64)
+    design[:, 0] = 1.0
+    for row_idx in range(n_obs):
+        k = int(row_ind_idx[row_idx])
+        if k == pivot_idx:
+            for pos, fk in enumerate(free_inds):
+                design[row_idx, 1 + pos] = -float(ind_weights[fk]) / pivot_w
+        else:
+            design[row_idx, 1 + free_pos[k]] = 1.0
+    design[:, 1 + n_free :] = styles
+
+    coeffs, *_ = np.linalg.lstsq(design * sqrt_w[:, None], y * sqrt_w, rcond=None)
     fitted = design @ coeffs
     residuals = y - fitted
 
-    ind_returns = {name: float(coeffs[idx]) for idx, name in enumerate(unique_inds)}
-    style_returns = coeffs[n_ind:]
-    return ind_returns, style_returns, residuals
+    country_ret = float(coeffs[0])
+    ind_returns: dict[str, float] = {}
+    pivot_accum = 0.0
+    for pos, fk in enumerate(free_inds):
+        val = float(coeffs[1 + pos])
+        ind_returns[unique_inds[fk]] = val
+        pivot_accum += float(ind_weights[fk]) * val
+    ind_returns[unique_inds[pivot_idx]] = -pivot_accum / pivot_w
+    style_returns = coeffs[1 + n_free :]
+    return country_ret, ind_returns, style_returns, residuals
 
 
 def _estimate_factor_covariance(
@@ -629,6 +763,93 @@ def _estimate_factor_covariance(
     return est.covariance, est.shrinkage, float(np.min(eigvals))
 
 
+def _estimate_ewma_bayesian_specific_variance(
+    residuals_df: pl.DataFrame,
+    *,
+    lookback: int,
+    halflife: float,
+    shrinkage_q: float,
+) -> dict[int, float]:
+    """Estimate EWMA specific variance with empirical-Bayes shrinkage."""
+    if residuals_df.is_empty():
+        return {}
+    recent_dates = (
+        residuals_df.select("trade_date")
+        .unique()
+        .sort("trade_date")
+        .tail(lookback)["trade_date"]
+        .to_list()
+    )
+    if not recent_dates:
+        return {}
+    n_dates = len(recent_dates)
+    decay = 0.5 ** (1.0 / max(1.0, float(halflife)))
+    date_weight = {
+        td: float(decay ** (n_dates - 1 - idx)) for idx, td in enumerate(recent_dates)
+    }
+    windowed = residuals_df.filter(pl.col("trade_date").is_in(recent_dates)).sort(
+        ["instrument_id", "trade_date"]
+    )
+    raw_var_by_iid: dict[int, tuple[float, int]] = {}
+    for part in windowed.partition_by("instrument_id", maintain_order=True):
+        iid = int(part["instrument_id"][0])
+        u = part["specific_return"].to_numpy().astype(np.float64)
+        w = np.asarray(
+            [date_weight.get(td, 0.0) for td in part["trade_date"].to_list()],
+            dtype=np.float64,
+        )
+        valid = np.isfinite(u) & (w > 0.0)
+        u_v = u[valid]
+        w_v = w[valid]
+        cnt = int(u_v.size)
+        if cnt < _MIN_COV_ROWS:
+            raw_var_by_iid[iid] = (_DEFAULT_SPECIFIC_VARIANCE, cnt)
+            continue
+        w_sum = float(np.sum(w_v))
+        if w_sum <= _ZERO_TOL:
+            raw_var_by_iid[iid] = (_DEFAULT_SPECIFIC_VARIANCE, cnt)
+            continue
+        wn = w_v / w_sum
+        mu = float(np.sum(wn * u_v))
+        denom = max(1.0 - float(np.sum(wn**2)), 1e-6)
+        ew_var = float(np.sum(wn * ((u_v - mu) ** 2))) / denom
+        if math.isfinite(ew_var) and ew_var > 0.0:
+            raw_var_by_iid[iid] = (max(ew_var, _MIN_SPECIFIC_VARIANCE), cnt)
+        else:
+            raw_var_by_iid[iid] = (_DEFAULT_SPECIFIC_VARIANCE, cnt)
+
+    # Empirical-Bayes shrinkage of raw specific std toward cross-sectional median
+    valid_stds = [
+        math.sqrt(v) for v, c in raw_var_by_iid.values() if c >= _MIN_COV_ROWS
+    ]
+    prior_std = (
+        float(np.median(valid_stds))
+        if valid_stds
+        else math.sqrt(_DEFAULT_SPECIFIC_VARIANCE)
+    )
+    cross_var = float(np.var(valid_stds)) if len(valid_stds) >= _MIN_COV_ROWS else 0.0
+    q_val = max(0.0, float(shrinkage_q))
+    shrunk: dict[int, float] = {}
+    for iid, (raw_v, cnt) in raw_var_by_iid.items():
+        if cnt < _MIN_COV_ROWS:
+            shrunk[iid] = max(prior_std**2, _MIN_SPECIFIC_VARIANCE)
+            continue
+        s_i = math.sqrt(raw_v)
+        diff_sq = (s_i - prior_std) ** 2
+        if q_val > 0.0 and (cross_var > _ZERO_TOL or diff_sq > _ZERO_TOL):
+            # Sample-size scaled empirical-Bayes intensity
+            sample_scale = math.sqrt(max(1.0, float(lookback)) / float(max(cnt, 1)))
+            nu = (q_val * cross_var * sample_scale) / (
+                q_val * cross_var * sample_scale + diff_sq + _ZERO_TOL
+            )
+            nu = max(0.0, min(0.5, nu))
+            s_post = (1.0 - nu) * s_i + nu * prior_std
+        else:
+            s_post = s_i
+        shrunk[iid] = max(s_post**2, _MIN_SPECIFIC_VARIANCE)
+    return shrunk
+
+
 def _empty_cne6_model_result(exposures: pl.DataFrame) -> CNE6LiteModelResult:
     return CNE6LiteModelResult(
         exposures=exposures,
@@ -673,14 +894,14 @@ def _run_daily_wls_regressions(
         raw_mv = part["_prev_mv"].fill_null(0.0).to_numpy().astype(np.float64)
         weights = np.sqrt(np.maximum(raw_mv, 0.0))
 
-        ind_ret_map, style_rets, res = _solve_wls_cross_section(
+        country_ret, ind_ret_map, style_rets, res = _solve_wls_cross_section(
             y=y,
             industries=inds,
             styles=styles_mat,
             weights=weights,
         )
         all_inds.update(ind_ret_map)
-        row_dict: dict[str, object] = {"trade_date": td}
+        row_dict: dict[str, object] = {"trade_date": td, "country": country_ret}
         for ind_name, val in ind_ret_map.items():
             row_dict[f"ind:{ind_name}"] = val
         for idx, s_name in enumerate(CNE6_STYLE_NAMES):
@@ -795,6 +1016,7 @@ def estimate_cne6_lite_model(
 
     industry_names = tuple(sorted(all_inds))
     factor_names = (
+        "country",
         *(f"ind:{ind}" for ind in industry_names),
         *(f"style:{s}" for s in CNE6_STYLE_NAMES),
     )
@@ -822,27 +1044,12 @@ def estimate_cne6_lite_model(
         min_observations=cfg.min_covariance_obs,
     )
 
-    recent_res_dates = (
-        residuals_df.select("trade_date")
-        .unique()
-        .sort("trade_date")
-        .tail(cfg.covariance_lookback)
+    specific_variance = _estimate_ewma_bayesian_specific_variance(
+        residuals_df,
+        lookback=cfg.covariance_lookback,
+        halflife=cfg.specific_halflife,
+        shrinkage_q=cfg.bayesian_shrinkage_q,
     )
-    windowed_residuals = residuals_df.join(
-        recent_res_dates, on="trade_date", how="semi"
-    )
-    spec_var_df = windowed_residuals.group_by("instrument_id").agg(
-        pl.col("specific_return").var(ddof=1).alias("_var"),
-        pl.len().alias("_n"),
-    )
-    specific_variance: dict[int, float] = {}
-    for row in spec_var_df.iter_rows(named=True):
-        iid = int(row["instrument_id"])
-        raw_v = row["_var"]
-        if raw_v is not None and math.isfinite(float(raw_v)) and float(raw_v) > 0.0:
-            specific_variance[iid] = max(float(raw_v), _MIN_SPECIFIC_VARIANCE)
-        else:
-            specific_variance[iid] = _DEFAULT_SPECIFIC_VARIANCE
 
     return CNE6LiteModelResult(
         exposures=exposures,
@@ -958,7 +1165,7 @@ def neutralize_factor_cne6_lite(
             dtype=np.float64,
         )
         weights = np.sqrt(np.maximum(raw_mv, 0.0))
-        _, _, res = _solve_wls_cross_section(
+        _, _, _, res = _solve_wls_cross_section(
             y=y,
             industries=inds,
             styles=styles_mat,
@@ -1023,6 +1230,8 @@ def project_asset_covariance_cne6_lite(
     for a_idx, iid in enumerate(instrument_ids):
         row = row_by_iid.get(int(iid))
         if row is not None:
+            if "country" in factor_idx:
+                b_mat[a_idx, factor_idx["country"]] = 1.0
             ind_val = (
                 str(row.get(ind_col) or "Unclassified") if ind_col else "Unclassified"
             )

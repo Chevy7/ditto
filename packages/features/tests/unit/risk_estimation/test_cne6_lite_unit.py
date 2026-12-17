@@ -110,10 +110,13 @@ def test_cne6_lite_exposures_produce_all_six_standardized_styles() -> None:
     last_day = exposures["trade_date"].max()
     last_cs = exposures.filter(pl.col("trade_date") == last_day)
     assert last_cs.height == 24
+    mvs = last_cs["circ_mv"].to_numpy().astype(np.float64)
+    mv_w = mvs / float(np.sum(mvs))
     for col in CNE6_STYLE_COLUMNS:
         vals = last_cs[col].to_numpy()
         assert np.all(np.isfinite(vals))
-        assert abs(float(np.mean(vals))) < 0.35
+        # Barra CNE6 convention: cap-weighted mean == 0, equal-weight std == 1
+        assert abs(float(np.dot(mv_w, vals))) < 1e-9
         assert float(np.std(vals, ddof=1)) == pytest.approx(1.0, abs=0.15)
 
     # Size exposure correlates strongly with log(circ_mv)
@@ -249,10 +252,15 @@ def test_cne6_lite_wls_exact_recovery_on_noiseless_factor_returns() -> None:
     )
     last_f = model.factor_returns.filter(pl.col("trade_date") == target_curr).to_dicts()
     assert len(last_f) == 1
+    assert "country" in last_f[0]
+    country_ret = float(last_f[0]["country"])
     for s_name, expected in true_styles.items():
         assert float(last_f[0][f"style:{s_name}"]) == pytest.approx(expected, abs=1e-9)
     for ind_name, expected in true_ind.items():
-        assert float(last_f[0][f"ind:{ind_name}"]) == pytest.approx(expected, abs=1e-9)
+        # Barra CNE6: country + pure zero-sum industry == total industry return
+        assert country_ret + float(last_f[0][f"ind:{ind_name}"]) == pytest.approx(
+            expected, abs=1e-9
+        )
 
     last_res = model.specific_residuals.filter(pl.col("trade_date") == target_curr)
     assert float(np.max(np.abs(last_res["specific_return"].to_numpy()))) < 1e-9

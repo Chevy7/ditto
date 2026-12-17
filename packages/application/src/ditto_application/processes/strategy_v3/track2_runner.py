@@ -54,6 +54,7 @@ from ditto_portfolio.accounting import Account, CashBook
 from ditto_portfolio.rebalancing.turnover_optimizer import (
     TurnoverOptimizationInput,
     estimate_causal_covariance,
+    extract_causal_return_scenarios,
     solve_turnover_penalized_weights,
 )
 from ditto_risk.pre_trade import (
@@ -314,6 +315,8 @@ def _required_lookback(spec: StrategySpecV3, expr_lookback: int) -> int:
     if spec.allocation.allocation_method in {
         "risk_parity",
         "cvxpy_turnover_penalized",
+        "cvxpy_cvar",
+        "cvxpy_risk_parity",
     }:
         lookback = max(lookback, _RISK_PARITY_LOOKBACK + 5)
     return lookback
@@ -808,11 +811,14 @@ def _solve_cvxpy_day_weights(
     t_idx = causal.close_history_idx.get(day_s)
     vols = causal.vol20_by_date.get(day_s, {})
     fallback_v = np.asarray([vols.get(i, 0.02) for i in selected_ids], dtype=np.float64)
+    scenario_returns: npt.NDArray[np.float64] | None = None
     if t_idx is not None and all(i in causal.close_id_col for i in selected_ids):
         cols = [causal.close_id_col[i] for i in selected_ids]
         start = max(0, t_idx - _RISK_PARITY_LOOKBACK)
         close_win = causal.close_matrix[start : t_idx + 1, cols]
         cov = estimate_causal_covariance(close_win, fallback_vol=fallback_v)
+        if spec.allocation.allocation_method == "cvxpy_cvar":
+            scenario_returns = extract_causal_return_scenarios(close_win)
     else:
         safe = np.where(
             np.isfinite(fallback_v) & (fallback_v > _MIN_VOL_FLOOR), fallback_v, 0.02
@@ -821,6 +827,15 @@ def _solve_cvxpy_day_weights(
     cur_map = current_weights_by_id or {}
     ind_map = causal.industry_by_date.get(day_s, {})
     industries = tuple(ind_map.get(i) or None for i in selected_ids)
+    opt_method: Literal["mvo", "historical_cvar", "risk_parity"] = (
+        "historical_cvar"
+        if spec.allocation.allocation_method == "cvxpy_cvar"
+        else (
+            "risk_parity"
+            if spec.allocation.allocation_method == "cvxpy_risk_parity"
+            else "mvo"
+        )
+    )
     opt_res = solve_turnover_penalized_weights(
         TurnoverOptimizationInput(
             instrument_ids=tuple(int(i) for i in selected_ids),
@@ -834,6 +849,8 @@ def _solve_cvxpy_day_weights(
             max_industry_weight=spec.allocation.max_industry_weight,
             turnover_penalty_lambda=spec.allocation.turnover_penalty_lambda,
             source_snapshot_id=f"strategy-v3:{spec.strategy_id}:{day_s}",
+            method=opt_method,
+            scenario_returns=scenario_returns,
         )
     )
     return np.asarray(opt_res.weights, dtype=np.float64)
@@ -853,7 +870,11 @@ def _compute_raw_weights_for_day(
     if k == 0:
         return np.zeros(0, dtype=np.float64)
     method = spec.allocation.allocation_method
-    if method == "cvxpy_turnover_penalized":
+    if method in {
+        "cvxpy_turnover_penalized",
+        "cvxpy_cvar",
+        "cvxpy_risk_parity",
+    }:
         return _solve_cvxpy_day_weights(
             spec=spec,
             day_s=day_s,
@@ -1068,7 +1089,11 @@ class _StrategyV3BundlePlanner:
         raw_w: npt.NDArray[np.float64],
         investable: float,
     ) -> tuple[npt.NDArray[np.float64], float]:
-        if self._spec.allocation.allocation_method == "cvxpy_turnover_penalized":
+        if self._spec.allocation.allocation_method in {
+            "cvxpy_turnover_penalized",
+            "cvxpy_cvar",
+            "cvxpy_risk_parity",
+        }:
             min_w = float(self._spec.allocation.min_weight)
             if min_w > _ZERO_TOL:
                 dropped = int(np.count_nonzero((raw_w > _ZERO_TOL) & (raw_w < min_w)))

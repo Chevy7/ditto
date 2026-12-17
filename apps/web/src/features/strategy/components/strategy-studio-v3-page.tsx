@@ -1282,6 +1282,8 @@ export function StrategyStudioV3Page({
 								<option value="risk_parity">风险平价 Risk Parity (ERC)</option>
 								<option value="score_weight">得分加权</option>
 								<option value="cvxpy_turnover_penalized">CVXPY 换手惩罚优化</option>
+								<option value="cvxpy_cvar">CVXPY 尾部风险最小化 (CVaR)</option>
+								<option value="cvxpy_risk_parity">CVXPY 凸风险平价 (ERC)</option>
 							</select>
 						</label>
 						<label className="grid gap-1 text-(--color-foreground-secondary)">

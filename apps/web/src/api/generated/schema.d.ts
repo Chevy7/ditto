@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 6ac7c607d316242adf15fc92d16ffde43ff1a3e46698771b8972c6c73d782929
+ * Schema SHA-256: a9029655de249db9dddc1eaec57bd3460452143379d556c61487ed5395004609
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -7957,7 +7957,7 @@ export interface components {
              * @default equal_weight
              * @enum {string}
              */
-            allocation_method: "equal_weight" | "inverse_vol" | "score_weight" | "risk_parity" | "cvxpy_turnover_penalized";
+            allocation_method: "equal_weight" | "inverse_vol" | "score_weight" | "risk_parity" | "cvxpy_turnover_penalized" | "cvxpy_cvar" | "cvxpy_risk_parity";
             /**
              * Cash Target
              * @default 0
@@ -8005,7 +8005,7 @@ export interface components {
              * Allocation Method
              * @enum {string}
              */
-            allocation_method: "equal_weight" | "inverse_vol" | "score_weight" | "risk_parity" | "cvxpy_turnover_penalized";
+            allocation_method: "equal_weight" | "inverse_vol" | "score_weight" | "risk_parity" | "cvxpy_turnover_penalized" | "cvxpy_cvar" | "cvxpy_risk_parity";
             /** Cash Target */
             cash_target: number;
             /** Enter Rank */
