@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
+from zoneinfo import ZoneInfo
 
 import orjson
 from ditto_execution.paper.session import PaperSessionStorePort
@@ -36,8 +37,12 @@ from ditto_portfolio.account_ledger import (
     ledger_parse_date,
 )
 from ditto_portfolio.account_projection import (
+    CONSOLIDATED_MANUAL_ACCOUNT_ID,
     AccountLedgerRebuilder,
     PortfolioSnapshot,
+    consolidate_ledger_hash,
+    consolidate_portfolio_snapshots,
+    is_consolidated_manual_account_id,
     resolve_effective_events,
 )
 from ditto_portfolio.account_returns import (
@@ -82,6 +87,7 @@ __all__ = [
     "HistoryQuality",
     "HistorySegmentView",
     "PaperHistoryRequest",
+    "PaperHistoryResolveInput",
 ]
 
 _LEDGER_HASH_PREFIX = "account-ledger:sha256:"
@@ -165,6 +171,21 @@ class PaperHistoryRequest(AccountHistoryRequest):
     def result_identity(self) -> dict[str, object]:
         """Extend the replay identity with the bound session."""
         return {**super().result_identity(), "session_id": self.session_id}
+
+
+@dataclass(frozen=True, kw_only=True)
+class PaperHistoryResolveInput:
+    """Optional-context request for interactive PAPER history resolution."""
+
+    account_id: str
+    start_date: str
+    end_date: str
+    session_id: str | None = None
+    knowledge_cutoff: datetime | None = None
+    publication_cutoff: datetime | None = None
+    data_version_ids: tuple[str, ...] | None = None
+    ledger_event_count: int | None = None
+    ledger_hash_value: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -369,9 +390,24 @@ class _AccountHistoryEngine:
         self._rebuilder = rebuilder
         self._flavor = flavor
 
+    @property
+    def journal(self) -> AccountEventJournalPort:
+        """Expose read-only access to the bound account journal."""
+        return self._journal
+
+    @property
+    def lake_market(self) -> LakeMarketReader:
+        """Expose read-only access to the bound LakeMarketReader."""
+        return self._lake_market
+
     def history(self, request: AccountHistoryRequest) -> AccountHistoryView:
         """Return the exact replayable series or fail closed."""
         _validate_request(request, self._flavor)
+        if (
+            self._flavor.account_kind is AccountKind.MANUAL
+            and is_consolidated_manual_account_id(request.account_id)
+        ):
+            return self._consolidated_manual_history(request)
         account = self._account(request.account_id)
         prefix = self._ledger_prefix(request)
         effective = resolve_effective_events(prefix)
@@ -380,6 +416,238 @@ class _AccountHistoryEngine:
             account=account,
             prefix=prefix,
             effective=effective,
+        )
+
+    def _load_consolidated_manual_streams(
+        self,
+        request: AccountHistoryRequest,
+    ) -> list[
+        tuple[AccountDefinition, tuple[AccountEvent, ...], tuple[AccountEvent, ...]]
+    ]:
+        manual_accounts = sorted(
+            (
+                acct
+                for acct in self._journal.list_accounts()
+                if acct.kind is AccountKind.MANUAL
+            ),
+            key=lambda a: a.account_id,
+        )
+        if not manual_accounts:
+            raise _error(
+                self._flavor,
+                "ACCOUNT_NOT_FOUND",
+                "no MANUAL accounts available for ALL_MANUAL history",
+                account_id=request.account_id,
+            )
+        streams: list[
+            tuple[AccountDefinition, tuple[AccountEvent, ...], tuple[AccountEvent, ...]]
+        ] = []
+        full_hashes: list[tuple[str, str]] = []
+        total_events = 0
+        for acct in manual_accounts:
+            evs = tuple(self._journal.list_events(acct.account_id))
+            if any(ev.recorded_at > request.knowledge_cutoff for ev in evs):
+                raise _error(
+                    self._flavor,
+                    "LEDGER_CUTOFF_HIDDEN",
+                    "consolidated ledger contains events recorded after the cutoff",
+                )
+            total_events += len(evs)
+            full_hashes.append((acct.account_id, ledger_hash(evs)))
+            streams.append((acct, evs, resolve_effective_events(evs)))
+
+        composite_hash = consolidate_ledger_hash(full_hashes)
+        if total_events != request.ledger_event_count:
+            raise _error(
+                self._flavor,
+                "LEDGER_REVISION_COUNT_INVALID",
+                "consolidated ledger event count differs from request",
+                requested=request.ledger_event_count,
+                actual=total_events,
+            )
+        if composite_hash != request.ledger_hash:
+            raise _error(
+                self._flavor,
+                "LEDGER_REVISION_MISMATCH",
+                "computed consolidated ledger revision hash differs from request",
+            )
+        return streams
+
+    def _collect_consolidated_observations(
+        self,
+        *,
+        streams: list[
+            tuple[AccountDefinition, tuple[AccountEvent, ...], tuple[AccountEvent, ...]]
+        ],
+        valuation: PublishedValuation,
+        valuation_dates: list[date],
+    ) -> tuple[
+        list[ValuationObservation],
+        list[tuple[str, tuple[PricedBar, ...]]],
+        dict[str, Decimal],
+        dict[str, tuple[HistoryQuality, ...]],
+    ]:
+        bar_dates = valuation.trading_days
+        bars = valuation.bars
+        observations: list[ValuationObservation] = []
+        priced_dates: list[tuple[str, tuple[PricedBar, ...]]] = []
+        display_cash: dict[str, Decimal] = {}
+        gap_quality: dict[str, tuple[HistoryQuality, ...]] = {}
+        previous_valued = False
+
+        for day in valuation_dates:
+            day_iso = day.isoformat()
+            unvalued_snaps = [
+                self._rebuild(acct, evs, day_iso, prices=None)
+                for acct, evs, _ in streams
+            ]
+            merged_unvalued = consolidate_portfolio_snapshots(
+                unvalued_snaps, as_of=day_iso
+            )
+            held = sorted(
+                int(pos.instrument_id)
+                for pos in merged_unvalued.positions
+                if pos.quantity > _ZERO
+            )
+            priced: list[PricedBar] = []
+            missing: list[HistoryQuality] = []
+            for iid in held:
+                priced_bar = price_at(
+                    instrument_id=iid,
+                    bars=bars.get(iid, ()),
+                    on_date=day,
+                    market_traded_on_date=(day in bar_dates),
+                )
+                if isinstance(priced_bar, PricedBar):
+                    priced.append(priced_bar)
+                else:
+                    missing.append(priced_bar)
+            if missing:
+                display_cash[day_iso] = merged_unvalued.cash.total
+                gap_quality[day_iso] = tuple(missing)
+                previous_valued = False
+                continue
+            price_map = {InstrumentId(b.instrument_id): b.price for b in priced}
+            valued_snaps = [
+                self._rebuild(acct, evs, day_iso, prices=price_map)
+                for acct, evs, _ in streams
+            ]
+            merged_snap = consolidate_portfolio_snapshots(valued_snaps, as_of=day_iso)
+            observations.append(
+                ValuationObservation(
+                    on_date=day_iso,
+                    total_value=merged_snap.total_value,
+                    gap_before=not previous_valued and bool(observations),
+                )
+            )
+            priced_dates.append((day_iso, tuple(priced)))
+            display_cash[day_iso] = merged_snap.cash.total
+            previous_valued = True
+        return observations, priced_dates, display_cash, gap_quality
+
+    def _consolidated_manual_history(
+        self,
+        request: AccountHistoryRequest,
+    ) -> AccountHistoryView:
+        streams = self._load_consolidated_manual_streams(request)
+        start = _parse_request_date(request.start_date, "start_date", self._flavor)
+        end = _parse_request_date(request.end_date, "end_date", self._flavor)
+        all_effective = tuple(ev for _, _, eff in streams for ev in eff)
+        flows = _effective_flows(
+            all_effective, start=request.start_date, end=request.end_date
+        )
+        event_dates = {
+            ledger_parse_date(ev.trade_date, "trade_date") for ev in all_effective
+        }
+        instrument_ids = {
+            int(pos.instrument_id)
+            for day in ({start} | {d for d in event_dates if start <= d <= end})
+            for acct, evs, _ in streams
+            for pos in self._rebuild(acct, evs, day.isoformat(), prices=None).positions
+            if pos.quantity > _ZERO
+        }
+        valuation = PublishedValuation(
+            self._lake_market,
+            request.data_version_ids,
+            start=start,
+            end=end,
+            instrument_ids=tuple(sorted(instrument_ids)),
+            knowledge_cutoff=request.knowledge_cutoff,
+            publication_cutoff=request.publication_cutoff,
+        )
+        inception = min(event_dates) if event_dates else None
+        valuation_dates = sorted(
+            day
+            for day in valuation.trading_days | event_dates
+            if start <= day <= end and (inception is None or day >= inception)
+        )
+        observations, priced_dates, display_cash, gap_quality = (
+            self._collect_consolidated_observations(
+                streams=streams,
+                valuation=valuation,
+                valuation_dates=valuation_dates,
+            )
+        )
+
+        observation_dates = {obs.on_date for obs in observations}
+        calculator_flows = tuple(
+            flow for flow in flows if flow.on_date in observation_dates
+        )
+        try:
+            series = compute_return_series(
+                observations=tuple(observations),
+                flows=calculator_flows,
+            )
+        except PortfolioError as exc:
+            raise _error(self._flavor, "RETURN_SERIES_INVALID", str(exc)) from exc
+
+        revision = LedgerRevision(
+            event_count=request.ledger_event_count,
+            ledger_hash=request.ledger_hash,
+        )
+        result_id = _result_id(
+            request,
+            revision=revision,
+            series=series,
+            priced_dates=tuple(priced_dates),
+            flows=flows,
+            flavor=self._flavor,
+        )
+        flows_by_date: dict[str, Decimal] = {}
+        for flow in flows:
+            if flow.kind is ExternalFlowKind.CASH:
+                flows_by_date[flow.on_date] = (
+                    flows_by_date.get(flow.on_date, _ZERO) + flow.amount
+                )
+        points = build_history_points(
+            series=series,
+            valuation_dates=valuation_dates,
+            priced_dates=dict(priced_dates),
+            display_cash=display_cash,
+            gap_quality=gap_quality,
+            flows_by_date=flows_by_date,
+        )
+        segments = build_history_segments(series)
+        valuation.assert_usable()
+        return AccountHistoryView(
+            result_id=result_id,
+            account_id=CONSOLIDATED_MANUAL_ACCOUNT_ID,
+            currency="CNY",
+            start_date=request.start_date,
+            end_date=request.end_date,
+            knowledge_cutoff=request.knowledge_cutoff,
+            publication_cutoff=request.publication_cutoff,
+            source_snapshot_ids=tuple(
+                f"canonical:{v}" for v in request.data_version_ids
+            ),
+            data_version_ids=request.data_version_ids,
+            data_limitations=valuation.limitations,
+            ledger_revision=revision,
+            method=series.method,
+            valuation_policy_version=VALUATION_POLICY_VERSION,
+            points=points,
+            segments=segments,
+            risk=build_account_risk_view(points=points, segments=segments),
         )
 
     def _account(self, account_id: str) -> AccountDefinition:
@@ -693,3 +961,105 @@ class GetPaperHistoryQuery:
                 session_account_id=session.account_id,
             )
         return self._engine.history(request)
+
+    def _resolve_session_id(self, account_id: str, session_id: str | None) -> str:
+        if session_id is not None:
+            return session_id
+        sessions = self._session_store.list_sessions(account_id)
+        if not sessions:
+            raise _error(
+                _PAPER_FLAVOR,
+                "SESSION_NOT_FOUND",
+                "paper account has no sessions",
+                account_id=account_id,
+            )
+        return sessions[-1].session_id
+
+    def _resolve_ledger_revision(
+        self,
+        *,
+        account_id: str,
+        ledger_event_count: int | None,
+        ledger_hash_value: str | None,
+    ) -> tuple[int, str, datetime | None]:
+        if (ledger_event_count is None) != (ledger_hash_value is None):
+            raise _error(
+                _PAPER_FLAVOR,
+                "REQUEST_INVALID",
+                "ledger_event_count and ledger_hash must be supplied together",
+            )
+        if ledger_event_count is not None and ledger_hash_value is not None:
+            return ledger_event_count, ledger_hash_value, None
+        events = self._engine.journal.list_events(account_id)
+        if not events:
+            raise _error(
+                _PAPER_FLAVOR,
+                "LEDGER_EMPTY",
+                "paper account has no ledger events",
+                account_id=account_id,
+            )
+        return len(events), ledger_hash(events), max(ev.recorded_at for ev in events)
+
+    def _resolve_data_versions(
+        self, data_version_ids: tuple[str, ...] | None
+    ) -> tuple[str, ...]:
+        if data_version_ids:
+            return data_version_ids
+        versions = [
+            self._engine.lake_market.version_id(ds)
+            for ds in ("equity_daily", "etf_daily")
+            if self._engine.lake_market.control_store.get_watermark(ds) is not None
+        ]
+        if not versions:
+            versions.append(self._engine.lake_market.version_id("equity_daily"))
+        return tuple(dict.fromkeys(versions))
+
+    def resolve_and_history(
+        self,
+        request: PaperHistoryResolveInput,
+    ) -> AccountHistoryView:
+        """Resolve omitted interactive context params, then replay fail-closed."""
+        resolved_session = self._resolve_session_id(
+            request.account_id, request.session_id
+        )
+        resolved_count, resolved_hash, latest_recorded = self._resolve_ledger_revision(
+            account_id=request.account_id,
+            ledger_event_count=request.ledger_event_count,
+            ledger_hash_value=request.ledger_hash_value,
+        )
+        end_d = _parse_request_date(request.end_date, "end_date", _PAPER_FLAVOR)
+        default_eod = datetime(
+            end_d.year,
+            end_d.month,
+            end_d.day,
+            23,
+            59,
+            59,
+            tzinfo=ZoneInfo("Asia/Shanghai"),
+        )
+        resolved_pc = request.publication_cutoff or (
+            request.knowledge_cutoff
+            if request.knowledge_cutoff is not None
+            else default_eod
+        )
+        if request.knowledge_cutoff is not None:
+            resolved_kc = request.knowledge_cutoff
+        elif latest_recorded is not None and latest_recorded > resolved_pc:
+            resolved_kc = latest_recorded
+        else:
+            resolved_kc = resolved_pc
+        resolved_versions = self._resolve_data_versions(request.data_version_ids)
+
+        return self.history(
+            PaperHistoryRequest(
+                account_id=request.account_id,
+                session_id=resolved_session,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                knowledge_cutoff=resolved_kc,
+                publication_cutoff=resolved_pc,
+                data_version_ids=resolved_versions,
+                ledger_event_count=resolved_count,
+                ledger_hash=resolved_hash,
+            )
+        )

@@ -60,7 +60,7 @@ export function BacktestOverlays({
 		) : active === "handoff" ? (
 			<div className="flex flex-wrap gap-2">
 				<a
-					className="rounded-(--radius-sm) bg-(--brand-accent) px-3 py-2 text-xs font-medium text-(--brand-accent-fg)"
+					className="rounded-(--radius-sm) bg-(--action-primary-bg) px-3 py-2 text-xs font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover)"
 					href={strategyHref}
 				>
 					前往策略详情

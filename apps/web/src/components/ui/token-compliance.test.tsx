@@ -51,8 +51,13 @@ describe("core UI primitive token compliance", () => {
 		expect(violations.join("\n")).toBe("");
 	});
 
-	it("keeps cva primitive variants on Ditto semantic tokens", () => {
-		expect(buttonVariants()).toContain("bg-(--color-accent)");
+	it("keeps cva primitive variants on Ditto V15 semantic tokens (achromatic primary CTA)", () => {
+		const primary = buttonVariants();
+		expect(primary).toContain("bg-(--action-primary-bg)");
+		expect(primary).toContain("text-(--action-primary-fg)");
+		expect(primary).toContain("hover:bg-(--action-primary-hover)");
+		expect(primary).not.toContain("bg-(--color-accent)");
+		expect(primary).not.toContain("bg-(--brand-accent)");
 		expect(buttonVariants({ variant: "outline" })).toContain("border-(--color-border-default)");
 		expect(badgeVariants()).toContain("bg-(--color-accent)");
 		expect(tabsListVariants()).toContain("bg-(--color-surface-muted)");

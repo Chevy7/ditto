@@ -104,7 +104,7 @@ function printTokenFiles(result: PipelineResult): void {
 
 function printThemeFiles(result: PipelineResult): void {
 	console.log("Theme files:");
-	const rootDefaults = new Set(["dark.json"]);
+	const rootDefaults = new Set(["mist.json"]);
 
 	for (const themeFile of result.themesGenerated) {
 		const label = themeFile.padEnd(22);

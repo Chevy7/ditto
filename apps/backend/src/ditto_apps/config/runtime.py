@@ -63,6 +63,11 @@ class RuntimePaths:
     state_root: Path
     cache_root: Path
 
+    @property
+    def intraday_cache_root(self) -> Path:
+        """Isolated physical root for Tier-2.5 intraday Parquet caches."""
+        return self.cache_root / "intraday"
+
 
 @dataclass(frozen=True, slots=True)
 class ReadinessCheck:

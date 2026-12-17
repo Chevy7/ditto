@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { Dialog as DialogPrimitive } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiError } from "@/api/errors";
 import { ChartCockpit } from "@/components/chart";
 import { BACKTEST_EXECUTION_STAGES, StageProgressBar } from "@/components/data";
 import { Button } from "@/components/ui/button";
@@ -23,9 +25,90 @@ import {
 	type UpdateStrategyV3Body,
 	updateStrategyV3,
 } from "../api/strategy-v3";
+import { StrategyStudyDraftPanel } from "./strategy-study-draft-panel";
+
+export interface StrategyStudioPaperAccountOption {
+	readonly accountId: string;
+	readonly accountName: string;
+	readonly boundStrategyId?: string | null | undefined;
+	readonly boundStrategyName?: string | null | undefined;
+}
 
 export interface StrategyStudioV3PageProps {
 	readonly strategyId: string;
+	readonly paperAccounts?: readonly StrategyStudioPaperAccountOption[] | undefined;
+	readonly onActivated?: (() => void) | undefined;
+	readonly initialStudyId?: string | undefined;
+	readonly initialMonth?: string | undefined;
+}
+
+type PaperBindingMode = "auto_create_dedicated" | "bind_existing" | "none";
+
+interface RebindConflictState {
+	readonly targetAccountId: string;
+	readonly boundStrategyId: string;
+	readonly boundStrategyName: string;
+	readonly detail: string;
+}
+
+const DRAFT_STORAGE_PREFIX = "ditto:strategy-v3-draft:";
+
+interface StoredStrategyDraft {
+	readonly savedAt: string;
+	readonly baseVersion: number;
+	readonly baseSpecHash: string;
+	readonly draft: StrategyV3Response;
+}
+
+function readStoredDraft(strategyId: string): StoredStrategyDraft | null {
+	if (typeof window === "undefined") return null;
+	try {
+		const raw = window.sessionStorage.getItem(`${DRAFT_STORAGE_PREFIX}${strategyId}`);
+		if (!raw) return null;
+		const parsed = JSON.parse(raw) as StoredStrategyDraft;
+		if (!parsed || typeof parsed !== "object" || !parsed.draft || parsed.draft.strategy_id !== strategyId) {
+			return null;
+		}
+		return parsed;
+	} catch {
+		return null;
+	}
+}
+
+function writeStoredDraft(strategyId: string, payload: StoredStrategyDraft): void {
+	if (typeof window === "undefined") return;
+	try {
+		window.sessionStorage.setItem(`${DRAFT_STORAGE_PREFIX}${strategyId}`, JSON.stringify(payload));
+	} catch {
+		// Ignore quota errors in private browsing.
+	}
+}
+
+function clearStoredDraft(strategyId: string): void {
+	if (typeof window === "undefined") return;
+	try {
+		window.sessionStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${strategyId}`);
+	} catch {
+		// Ignore storage errors.
+	}
+}
+
+function extractRebindConflict(error: unknown, fallbackAccountId: string): RebindConflictState | null {
+	if (!(error instanceof ApiError)) return null;
+	if (error.status !== 409 || error.errorCode !== "PAPER_ACCOUNT_BOUND_CONFLICT") return null;
+	const payload = error.payload as { readonly details?: Record<string, unknown> } | null;
+	const details = payload && typeof payload === "object" ? payload.details : undefined;
+	const targetAccountId =
+		typeof details?.["target_paper_account_id"] === "string" ? details["target_paper_account_id"] : fallbackAccountId;
+	const boundStrategyId = typeof details?.["bound_strategy_id"] === "string" ? details["bound_strategy_id"] : "unknown";
+	const boundStrategyName =
+		typeof details?.["bound_strategy_name"] === "string" ? details["bound_strategy_name"] : boundStrategyId;
+	return {
+		targetAccountId,
+		boundStrategyId,
+		boundStrategyName,
+		detail: error.detail ?? error.message,
+	};
 }
 
 const INPUT_CLASS =
@@ -64,11 +147,18 @@ function buildUpdateBody(current: StrategyV3Response): UpdateStrategyV3Body {
 	};
 }
 
-export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) {
+export function StrategyStudioV3Page({
+	strategyId,
+	paperAccounts = [],
+	onActivated,
+	initialStudyId,
+	initialMonth,
+}: StrategyStudioV3PageProps) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const isHistoricalReadOnly = clockMode === "historical";
 	const anchorDate = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso();
 
 	const specQuery = useQuery({
@@ -84,18 +174,26 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 
 	const [draft, setDraft] = useState<StrategyV3Response | null>(null);
 	const [dirty, setDirty] = useState(false);
+	const [pendingStoredDraft, setPendingStoredDraft] = useState<StoredStrategyDraft | null>(null);
 	const [confirmingArchive, setConfirmingArchive] = useState(false);
 	const [startDate, setStartDate] = useState(() => isoDateOffset(anchorDate, -365));
 	const [endDate, setEndDate] = useState(() => anchorDate);
 	const [paperPriceMode, setPaperPriceMode] = useState<"next_open" | "next_vwap">("next_open");
+	const [paperBindingMode, setPaperBindingMode] = useState<PaperBindingMode>("auto_create_dedicated");
+	const [targetPaperAccountId, setTargetPaperAccountId] = useState("");
+	const [dedicatedInitialCash, setDedicatedInitialCash] = useState("1000000");
+	const [rebindConflict, setRebindConflict] = useState<RebindConflictState | null>(null);
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
 
-	// Dual-speed backtest state with AbortController cancellation
+	// Dual-speed backtest state with AbortController cancellation & verified spec hash tracking
 	const abortRef = useRef<AbortController | null>(null);
 	const [runningKind, setRunningKind] = useState<"fast" | "full" | null>(null);
 	const [stageIndex, setStageIndex] = useState(0);
 	const [fastResult, setFastResult] = useState<FastScreenResponse | null>(null);
 	const [fullResult, setFullResult] = useState<StrategyV3FullBacktestResponse | null>(null);
+	const [screenSpecHash, setScreenSpecHash] = useState<string | null>(null);
+	const [verifiedSpecHash, setVerifiedSpecHash] = useState<string | null>(null);
+	const checkedStoredDraftRef = useRef<string | null>(null);
 
 	useEffect(() => {
 		if (clockMode === "historical" && clockAsOfDate && endDate > clockAsOfDate) {
@@ -111,15 +209,37 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 		}
 	}, [dirty, draft?.strategy_id, specQuery.data]);
 
+	// Detect persisted unsaved local draft once server spec loads for this strategyId
+	useEffect(() => {
+		if (!specQuery.data || checkedStoredDraftRef.current === strategyId) return;
+		checkedStoredDraftRef.current = strategyId;
+		if (specQuery.data.state !== "draft") {
+			clearStoredDraft(strategyId);
+			setPendingStoredDraft(null);
+			return;
+		}
+		const stored = readStoredDraft(strategyId);
+		if (stored && JSON.stringify(buildUpdateBody(stored.draft)) !== JSON.stringify(buildUpdateBody(specQuery.data))) {
+			setPendingStoredDraft(stored);
+		} else {
+			setPendingStoredDraft(null);
+		}
+	}, [specQuery.data, strategyId]);
+
 	// Reset backtest state & cancel in-flight requests whenever strategyId changes or on unmount.
 	useEffect(() => {
 		void strategyId;
 		abortRef.current?.abort();
 		abortRef.current = null;
+		checkedStoredDraftRef.current = null;
 		setRunningKind(null);
 		setFastResult(null);
 		setFullResult(null);
+		setScreenSpecHash(null);
+		setVerifiedSpecHash(null);
 		setConfirmingArchive(false);
+		setRebindConflict(null);
+		setPendingStoredDraft(null);
 		return () => {
 			abortRef.current?.abort();
 		};
@@ -129,20 +249,35 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 	const diffBlocks = useMemo(() => new Set((diffQuery.data?.diffs ?? []).map((d) => d.block)), [diffQuery.data?.diffs]);
 
 	const patchDraft = (updater: (prev: StrategyV3Response) => StrategyV3Response) => {
-		setDraft((prev) => (prev ? updater(prev) : prev));
+		setDraft((prev) => {
+			if (!prev) return prev;
+			const next = updater(prev);
+			writeStoredDraft(strategyId, {
+				savedAt: new Date().toISOString(),
+				baseVersion: prev.version,
+				baseSpecHash: prev.spec_hash,
+				draft: next,
+			});
+			return next;
+		});
 		setDirty(true);
+		setPendingStoredDraft(null);
 	};
 
 	const saveMutation = useMutation({
 		mutationFn: async (current: StrategyV3Response) => updateStrategyV3(strategyId, buildUpdateBody(current)),
 		onSuccess: (updated) => {
+			clearStoredDraft(strategyId);
+			setPendingStoredDraft(null);
+			queryClient.setQueryData(strategyV3Keys.detail(strategyId), updated);
 			setDraft(updated);
 			setDirty(false);
 			setFeedback({
 				kind: "ok",
 				text: `已保存草稿 v${updated.version}（spec_hash ${shortIdentity(updated.spec_hash)}）。`,
 			});
-			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.diff(strategyId) });
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.list() });
 		},
 		onError: (err) => {
 			setFeedback({ kind: "error", text: `保存草稿失败：${err instanceof Error ? err.message : String(err)}` });
@@ -150,28 +285,56 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 	});
 
 	const activateMutation = useMutation({
-		mutationFn: async () => {
+		mutationFn: async (opts: { readonly confirmRebind?: boolean } = {}) => {
+			if (isHistoricalReadOnly) {
+				throw new Error("历史快照只读模式下已禁用策略激活");
+			}
 			// Persist unsaved edits first so activation never silently discards local changes.
 			if (dirty && draft && isDraft) {
 				const saved = await updateStrategyV3(strategyId, buildUpdateBody(draft));
+				clearStoredDraft(strategyId);
+				queryClient.setQueryData(strategyV3Keys.detail(strategyId), saved);
 				setDraft(saved);
 				setDirty(false);
 			}
+			const parsedCash = Number(dedicatedInitialCash);
+			const validCash = Number.isFinite(parsedCash) && parsedCash > 0 ? parsedCash : 1_000_000;
 			return activateStrategyV3(strategyId, {
-				auto_follow_paper: true,
+				auto_follow_paper: paperBindingMode !== "none",
 				paper_price_mode: paperPriceMode,
+				paper_binding_mode: paperBindingMode,
+				...(paperBindingMode === "bind_existing" && targetPaperAccountId
+					? { target_paper_account_id: targetPaperAccountId }
+					: {}),
+				initial_cash: validCash,
+				confirm_rebind: Boolean(opts.confirmRebind),
 			});
 		},
 		onSuccess: (activated) => {
+			clearStoredDraft(strategyId);
+			setRebindConflict(null);
+			queryClient.setQueryData(strategyV3Keys.detail(strategyId), activated);
 			setDraft(activated);
 			setDirty(false);
+			const bindingNote = activated.paper_binding
+				? `已绑定模拟账户「${activated.paper_binding.account_name}」`
+				: activated.auto_follow_paper
+					? `Paper 自动跟跑（${activated.paper_price_mode}）`
+					: "未绑定 Paper 模拟账户";
 			setFeedback({
 				kind: "ok",
-				text: `策略已激活（Active）并开启 Paper 自动跟跑（${activated.paper_price_mode}）；每晚 Wave 2 后自动生成次日信号。`,
+				text: `策略已激活（Active）· ${bindingNote}；每晚 Wave 2 后自动生成次日信号。`,
 			});
-			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.list() });
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.diff(strategyId) });
+			onActivated?.();
 		},
 		onError: (err) => {
+			const conflict = extractRebindConflict(err, targetPaperAccountId);
+			if (conflict) {
+				setRebindConflict(conflict);
+				return;
+			}
 			setFeedback({ kind: "error", text: `激活失败：${err instanceof Error ? err.message : String(err)}` });
 		},
 	});
@@ -179,11 +342,14 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 	const archiveMutation = useMutation({
 		mutationFn: () => archiveStrategyV3(strategyId),
 		onSuccess: (archived) => {
+			clearStoredDraft(strategyId);
+			queryClient.setQueryData(strategyV3Keys.detail(strategyId), archived);
 			setDraft(archived);
 			setDirty(false);
 			setConfirmingArchive(false);
 			setFeedback({ kind: "ok", text: "策略已归档（Archived），不再参与盘后信号生成。" });
-			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.list() });
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.diff(strategyId) });
 		},
 		onError: (err) => {
 			setConfirmingArchive(false);
@@ -215,13 +381,18 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 		const effectiveEndDate = pitAsOf && endDate > pitAsOf ? pitAsOf : endDate;
 
 		try {
-			// Auto-persist dirty draft before running backtest so server evaluates the exact displayed spec.
+			let activeSpec = draft;
+			// Auto-persist dirty draft before running backtest and sync TanStack cache so edited params NEVER revert.
 			if (dirty && draft && isDraft) {
 				const saved = await updateStrategyV3(strategyId, buildUpdateBody(draft));
 				if (abortRef.current !== controller) return;
+				clearStoredDraft(strategyId);
+				queryClient.setQueryData(strategyV3Keys.detail(strategyId), saved);
 				setDraft(saved);
 				setDirty(false);
+				activeSpec = saved;
 			}
+			const currentHash = activeSpec?.spec_hash ?? null;
 			if (kind === "fast") {
 				const res = await runStrategyV3FastScreen(
 					strategyId,
@@ -236,6 +407,7 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 				);
 				if (abortRef.current !== controller) return;
 				setFastResult(res);
+				setScreenSpecHash(currentHash);
 				setStageIndex(BACKTEST_EXECUTION_STAGES.length - 1);
 				setFeedback({
 					kind: "ok",
@@ -258,10 +430,13 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 				if (abortRef.current !== controller) return;
 				setFullResult(res);
 				setFastResult(res.screen);
+				const resolvedVerifiedHash = res.verified_spec_hash ?? res.spec_hash ?? currentHash;
+				setVerifiedSpecHash(resolvedVerifiedHash);
+				setScreenSpecHash(resolvedVerifiedHash);
 				setStageIndex(BACKTEST_EXECUTION_STAGES.length - 1);
 				setFeedback({
 					kind: "ok",
-					text: `写实终验完成：年化 ${res.screen.annual_return_pct.toFixed(2)}% · Sharpe ${res.screen.sharpe.toFixed(2)} · DSR 显著概率 ${(res.screen.dsr.deflated_sharpe_prob * 100).toFixed(1)}%。`,
+					text: `Track 2 写实终验完成（成交 ${res.total_trades} 笔）：年化 ${res.screen.annual_return_pct.toFixed(2)}% · Sharpe ${res.screen.sharpe.toFixed(2)} · DSR 显著概率 ${(res.screen.dsr.deflated_sharpe_prob * 100).toFixed(1)}%。`,
 				});
 			}
 		} catch (err) {
@@ -279,6 +454,19 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 	};
 
 	const activeScreen = fullResult?.screen ?? fastResult;
+	const isResultStale = useMemo(() => {
+		if (!activeScreen || !draft) return false;
+		if (dirty) return true;
+		if (fullResult !== null) {
+			return verifiedSpecHash !== null && verifiedSpecHash !== draft.spec_hash;
+		}
+		return screenSpecHash !== null && screenSpecHash !== draft.spec_hash;
+	}, [activeScreen, dirty, draft, fullResult, screenSpecHash, verifiedSpecHash]);
+	const activationBlocked =
+		isHistoricalReadOnly ||
+		isResultStale ||
+		activateMutation.isPending ||
+		(paperBindingMode === "bind_existing" && !targetPaperAccountId);
 	const navBars = useMemo(
 		() =>
 			(activeScreen?.nav_series ?? []).map(([iso, nav]) => ({
@@ -398,14 +586,65 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 								<option value="next_open">Paper: 次日开盘价</option>
 								<option value="next_vwap">Paper: 次日 VWAP</option>
 							</select>
+							<select
+								aria-label="Paper 绑定方式"
+								value={paperBindingMode}
+								onChange={(e) => setPaperBindingMode(e.currentTarget.value as PaperBindingMode)}
+								className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1 text-xs text-(--color-foreground)"
+							>
+								<option value="auto_create_dedicated">新建 1:1 专属模拟盘</option>
+								<option value="bind_existing">绑定已有模拟账户</option>
+								<option value="none">仅激活策略（不绑定 Paper）</option>
+							</select>
+							{paperBindingMode === "auto_create_dedicated" && (
+								<label className="inline-flex items-center gap-1 text-xs text-(--color-foreground-secondary)">
+									初始资金
+									<input
+										aria-label="专属模拟盘初始资金"
+										type="number"
+										step="10000"
+										min="10000"
+										value={dedicatedInitialCash}
+										onChange={(e) => setDedicatedInitialCash(e.currentTarget.value)}
+										className="w-24 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground)"
+									/>
+								</label>
+							)}
+							{paperBindingMode === "bind_existing" && (
+								<select
+									aria-label="目标已有 Paper 账户"
+									value={targetPaperAccountId}
+									onChange={(e) => setTargetPaperAccountId(e.currentTarget.value)}
+									className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1 text-xs text-(--color-foreground)"
+								>
+									<option value="">选择已有 Paper 账户</option>
+									{paperAccounts.map((acc) => (
+										<option key={acc.accountId} value={acc.accountId}>
+											{acc.accountName}
+											{acc.boundStrategyName ? `（当前绑定：${acc.boundStrategyName}）` : "（空闲）"}
+										</option>
+									))}
+								</select>
+							)}
 							<Button
 								size="sm"
 								variant="default"
-								disabled={activateMutation.isPending}
-								onClick={() => activateMutation.mutate()}
+								disabled={activationBlocked}
+								title={
+									isHistoricalReadOnly
+										? "历史快照只读模式下已禁用激活"
+										: isResultStale
+											? "配置已变更，请先重跑终验后再激活"
+											: undefined
+								}
+								onClick={() => activateMutation.mutate({ confirmRebind: false })}
 								data-testid="strategy-v3-activate"
 							>
-								一键激活并开启 Paper 自动跟跑
+								{isHistoricalReadOnly
+									? "历史只读 · 禁激活"
+									: isResultStale
+										? "请重验后激活"
+										: "一键激活并开启 Paper 自动跟跑"}
 							</Button>
 						</>
 					)}
@@ -449,6 +688,73 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 				</div>
 			</header>
 
+			{pendingStoredDraft && isDraft && (
+				<div
+					role="status"
+					data-testid="strategy-v3-draft-restore-banner"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-sm) border border-(--risk-medium-fg)/50 bg-(--risk-medium-bg) px-3 py-2 text-xs text-(--risk-medium-fg)"
+				>
+					<span>检测到本策略有未保存的本地编辑草稿，可一键恢复或丢弃。</span>
+					<div className="flex items-center gap-2">
+						<Button
+							size="sm"
+							variant="default"
+							onClick={() => {
+								setDraft(pendingStoredDraft.draft);
+								setDirty(true);
+								setPendingStoredDraft(null);
+							}}
+						>
+							恢复未保存修改
+						</Button>
+						<Button
+							size="sm"
+							variant="secondary"
+							onClick={() => {
+								clearStoredDraft(strategyId);
+								setPendingStoredDraft(null);
+							}}
+						>
+							丢弃本地草稿
+						</Button>
+					</div>
+				</div>
+			)}
+
+			{draft.state === "active" && draft.paper_binding && (
+				<section
+					aria-label="策略激活与模拟账户绑定回执"
+					data-testid="strategy-v3-activation-readback"
+					className="grid gap-2 rounded-(--radius-md) border border-(--chart-combo-paper)/50 bg-(--color-surface-1) p-3 text-xs sm:grid-cols-3"
+				>
+					<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2">
+						<div className="font-semibold text-(--model-stable-fg)">1. 策略已激活</div>
+						<div className="mt-0.5 text-(--color-foreground)">
+							{draft.name} · v{draft.version}（Active）
+						</div>
+					</div>
+					<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2">
+						<div className="font-semibold text-(--chart-combo-paper)">2. 已绑定模拟账户</div>
+						<div className="mt-0.5 text-(--color-foreground)">
+							{draft.paper_binding.account_name}
+							{draft.paper_binding.account_created ? "（新建专属 1:1 账户）" : ""}
+							{draft.paper_binding.initial_cash !== null && draft.paper_binding.initial_cash !== undefined
+								? ` · 初始资金 ¥${Number(draft.paper_binding.initial_cash).toLocaleString("en-US")}`
+								: ""}
+							{draft.paper_binding.rebound_from_strategy_name
+								? ` · 已从「${draft.paper_binding.rebound_from_strategy_name}」换绑`
+								: ""}
+						</div>
+					</div>
+					<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2">
+						<div className="font-semibold text-(--color-foreground)">3. 下次信号预期</div>
+						<div className="mt-0.5 font-data text-(--color-foreground-secondary)">
+							{draft.paper_binding.next_signal_date ?? "下个交易日 Wave 2 盘后"} · {draft.paper_binding.price_mode}
+						</div>
+					</div>
+				</section>
+			)}
+
 			{runningKind !== null && (
 				<StageProgressBar
 					title={
@@ -482,6 +788,15 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 					积木配置为只读；如需迭代参数请点击右上角「克隆为新草稿」。
 				</div>
 			)}
+
+			<StrategyStudyDraftPanel
+				strategyName={draft.name}
+				formula={draft.alpha.composite_expression ?? draft.alpha.factors[0]?.expression ?? ""}
+				startDate={startDate}
+				endDate={endDate}
+				initialStudyId={initialStudyId}
+				initialMonth={initialMonth}
+			/>
 
 			{/* Parent-version automatic field diff highlight strip */}
 			{diffQuery.data && diffQuery.data.diffs.length > 0 && (
@@ -789,6 +1104,111 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 							/>
 						</label>
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							追踪止损模式
+							<select
+								disabled={!isDraft}
+								data-testid="strategy-v3-trailing-stop-mode"
+								value={draft.regime.trailing_stop_mode ?? "none"}
+								onChange={(e) => {
+									const mode = e.currentTarget.value as StrategyV3Response["regime"]["trailing_stop_mode"];
+									patchDraft((p) => ({
+										...p,
+										regime: {
+											...p.regime,
+											trailing_stop_mode: mode,
+											...(mode === "none" ? { trailing_stop_value: null } : {}),
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							>
+								<option value="none">无</option>
+								<option value="hwm_pct">高水位追踪止损 HWM</option>
+								<option value="atr_multiple">ATR 动态止损</option>
+							</select>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							追踪止损阈值（
+							{draft.regime.trailing_stop_mode === "atr_multiple" ? "ATR_20 倍数，如 2.5" : "比例，如 0.1 = 10%"}
+							）
+							<input
+								disabled={!isDraft || (draft.regime.trailing_stop_mode ?? "none") === "none"}
+								data-testid="strategy-v3-trailing-stop-value"
+								type="number"
+								step={draft.regime.trailing_stop_mode === "atr_multiple" ? "0.1" : "0.01"}
+								min={draft.regime.trailing_stop_mode === "atr_multiple" ? "0.1" : "0.01"}
+								placeholder={
+									draft.regime.trailing_stop_mode === "atr_multiple"
+										? "如 2.5×ATR_20"
+										: draft.regime.trailing_stop_mode === "hwm_pct"
+											? "如 0.10 = 10% 回撤"
+											: "启用追踪止损后填写"
+								}
+								value={draft.regime.trailing_stop_value ?? ""}
+								onChange={(e) => {
+									const raw = e.currentTarget.value;
+									const parsed = Number(raw);
+									patchDraft((p) => ({
+										...p,
+										regime: {
+											...p.regime,
+											trailing_stop_value: raw === "" || !Number.isFinite(parsed) || parsed <= 0 ? null : parsed,
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							年化目标波动率 (Vol Targeting)
+							<input
+								disabled={!isDraft}
+								data-testid="strategy-v3-target-vol-annual"
+								type="number"
+								step="0.01"
+								min="0.01"
+								placeholder="留空不控仓，如 0.15 = 15%"
+								value={draft.regime.target_vol_annual ?? ""}
+								onChange={(e) => {
+									const raw = e.currentTarget.value;
+									const parsed = Number(raw);
+									patchDraft((p) => ({
+										...p,
+										regime: {
+											...p.regime,
+											target_vol_annual: raw === "" || !Number.isFinite(parsed) || parsed <= 0 ? null : parsed,
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							防御替代资产（国债/短融/黄金 ETF ID）
+							<input
+								disabled={!isDraft}
+								data-testid="strategy-v3-defensive-asset-id"
+								type="number"
+								step="1"
+								min="1"
+								placeholder="留空切现金，如国债/短融/黄金 ETF ID"
+								value={draft.regime.defensive_asset_instrument_id ?? ""}
+								onChange={(e) => {
+									const raw = e.currentTarget.value.trim();
+									const parsed = Number.parseInt(raw, 10);
+									patchDraft((p) => ({
+										...p,
+										regime: {
+											...p.regime,
+											defensive_asset_instrument_id:
+												raw === "" || !Number.isInteger(parsed) || parsed < 1 ? null : parsed,
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
 							移动止损（比例，如 0.1 = 10%）
 							<input
 								disabled={!isDraft}
@@ -861,6 +1281,7 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 								<option value="inverse_vol">波动率倒数 Inverse Vol</option>
 								<option value="risk_parity">风险平价 Risk Parity (ERC)</option>
 								<option value="score_weight">得分加权</option>
+								<option value="cvxpy_turnover_penalized">CVXPY 换手惩罚优化</option>
 							</select>
 						</label>
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
@@ -933,6 +1354,56 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 									patchDraft((p) => ({
 										...p,
 										allocation: { ...p.allocation, exit_rank: exitRank },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							换手惩罚系数 λ (CVXPY)
+							<input
+								disabled={!isDraft}
+								data-testid="strategy-v3-turnover-penalty-lambda"
+								type="number"
+								step="0.005"
+								min="0"
+								placeholder="留空默认，如 0.02"
+								value={draft.allocation.turnover_penalty_lambda ?? ""}
+								onChange={(e) => {
+									const raw = e.currentTarget.value;
+									const parsed = Number(raw);
+									patchDraft((p) => ({
+										...p,
+										allocation: {
+											...p.allocation,
+											turnover_penalty_lambda: raw === "" || !Number.isFinite(parsed) || parsed < 0 ? null : parsed,
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							申万一级行业集中度上限
+							<input
+								disabled={!isDraft}
+								data-testid="strategy-v3-max-industry-weight"
+								type="number"
+								step="0.01"
+								min="0.01"
+								max="1"
+								placeholder="留空不限，如 0.25 = 25%"
+								value={draft.allocation.max_industry_weight ?? ""}
+								onChange={(e) => {
+									const raw = e.currentTarget.value;
+									const parsed = Number(raw);
+									patchDraft((p) => ({
+										...p,
+										allocation: {
+											...p.allocation,
+											max_industry_weight:
+												raw === "" || !Number.isFinite(parsed) || parsed <= 0 || parsed > 1 ? null : parsed,
+										},
 									}));
 								}}
 								className={INPUT_CLASS}
@@ -1093,8 +1564,45 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 				<section
 					aria-label="策略回测验证结果"
 					data-testid="strategy-v3-backtest-results"
-					className="space-y-3 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3"
+					className={`space-y-3 rounded-(--radius-md) border bg-(--color-surface-1) p-3 ${
+						isResultStale ? "border-(--risk-medium-fg)" : "border-(--color-border-subtle)"
+					}`}
 				>
+					<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) pb-2 text-xs">
+						<div className="flex flex-wrap items-center gap-2">
+							<span className="font-semibold text-(--color-foreground)">
+								{fullResult
+									? fullResult.engine_track === "track2"
+										? "Track 2 写实事件终验结果"
+										: "Track 1 初筛结果"
+									: "Track 1 极速初筛结果"}
+							</span>
+							{fullResult && (
+								<span data-testid="strategy-v3-track2-meta" className="font-data text-(--color-foreground-secondary)">
+									成交 {fullResult.total_trades} 笔 · spec_hash {shortIdentity(fullResult.spec_hash)}
+								</span>
+							)}
+							{isResultStale && (
+								<span
+									data-testid="strategy-v3-stale-badge"
+									className="rounded-(--radius-sm) border border-(--risk-medium-fg)/50 bg-(--risk-medium-bg) px-2 py-0.5 font-medium text-(--risk-medium-fg)"
+								>
+									配置已变更 · 结果过期（请重新运行验证后再激活）
+								</span>
+							)}
+						</div>
+						{fullResult?.run_id && (
+							<Link
+								to="/research/backtests/$id"
+								params={{ id: fullResult.run_id }}
+								data-testid="strategy-v3-persisted-run-link"
+								className="font-medium text-(--brand-accent) underline underline-offset-2"
+							>
+								打开持久化回测记录 →
+							</Link>
+						)}
+					</div>
+
 					<div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6 text-xs">
 						{[
 							["累计收益", `${activeScreen.total_return_pct.toFixed(2)}%`],
@@ -1121,7 +1629,7 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 								<span>DSR 防过拟合门</span>
 								<span
 									data-testid="strategy-v3-dsr-badge"
-									className={`rounded-xs px-1.5 py-0.5 text-[11px] font-medium ${
+									className={`rounded-xs px-1.5 py-0.5 text-xs font-medium ${
 										activeScreen.dsr.is_statistically_significant
 											? "bg-(--model-stable-bg) text-(--model-stable-fg)"
 											: "bg-(--risk-medium-bg) text-(--risk-medium-fg)"
@@ -1132,12 +1640,34 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 							</div>
 							<div className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
 								{(activeScreen.dsr.deflated_sharpe_prob * 100).toFixed(1)}%
-								<span className="ml-1 text-[11px] font-normal text-(--color-foreground-secondary)">
+								<span className="ml-1 text-xs font-normal text-(--color-foreground-secondary)">
 									({activeScreen.dsr.n_trials} trials)
 								</span>
 							</div>
+							<div className="mt-0.5 text-xs text-(--color-foreground-secondary)">
+								{activeScreen.dsr.trial_note ??
+									(activeScreen.dsr.trial_incremented ? "新参数假设 · 试验计数 +1" : "同参数复跑 · 计数不变")}
+							</div>
 						</div>
 					</div>
+
+					{fullResult?.rule_triggers && (
+						<div
+							data-testid="strategy-v3-rule-triggers"
+							className="flex flex-wrap items-center gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-2 font-data text-xs text-(--color-foreground-secondary)"
+						>
+							<span className="font-sans font-medium text-(--color-foreground)">5 积木与 A 股撮合规则触发计数：</span>
+							<span>单票裁剪 {fullResult.rule_triggers.single_weight_cap_clips}</span>
+							<span>· 宽度降仓 {fullResult.rule_triggers.breadth_de_risk_days} 天</span>
+							<span>· 四月空仓 {fullResult.rule_triggers.april_empty_days} 天</span>
+							<span>· 一字拦截 {fullResult.rule_triggers.one_word_limit_blocks}</span>
+							<span>· 涨跌停拦截 {fullResult.rule_triggers.limit_blocks}</span>
+							<span>· 停牌顺延 {fullResult.rule_triggers.suspension_deferrals}</span>
+							<span>· 移动止损 {fullResult.rule_triggers.trailing_stop_exits}</span>
+							<span>· 目标波动降仓 {fullResult.rule_triggers.vol_target_de_risk_days ?? 0} 天</span>
+							<span>· ADV限流 {fullResult.rule_triggers.adv_capped_orders}</span>
+						</div>
+					)}
 
 					{navBars.length >= 2 && (
 						<ChartCockpit
@@ -1163,15 +1693,24 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 					)}
 
 					{fullResult?.walk_forward && (
-						<div className="text-xs text-(--color-foreground-secondary)">
-							Walk-Forward OOS 均值 Sharpe{" "}
-							<strong className="font-data text-(--color-foreground)">
-								{fullResult.walk_forward.oos_sharpe_mean.toFixed(2)}
-							</strong>{" "}
-							· 样本外正收益折占比{" "}
-							<strong className="font-data text-(--color-foreground)">
-								{(fullResult.walk_forward.oos_positive_fold_ratio * 100).toFixed(0)}%
-							</strong>
+						<div data-testid="strategy-v3-wf-summary" className="text-xs text-(--color-foreground-secondary)">
+							{fullResult.walk_forward.verification_status === "insufficient_window" ? (
+								<span className="font-medium text-(--risk-medium-fg)">
+									Walk-Forward：样本不足 · 未验证（已观测 {fullResult.walk_forward.observed_days ?? 0}{" "}
+									个交易日，至少需要 {fullResult.walk_forward.required_min_days ?? 180} 个交易日方可滚动样本外检验）
+								</span>
+							) : (
+								<>
+									Walk-Forward OOS 均值 Sharpe{" "}
+									<strong className="font-data text-(--color-foreground)">
+										{fullResult.walk_forward.oos_sharpe_mean.toFixed(2)}
+									</strong>{" "}
+									· 样本外正收益折占比{" "}
+									<strong className="font-data text-(--color-foreground)">
+										{(fullResult.walk_forward.oos_positive_fold_ratio * 100).toFixed(0)}%
+									</strong>
+								</>
+							)}
 							{fullResult.capacity && (
 								<>
 									{" "}
@@ -1185,6 +1724,43 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 					)}
 				</section>
 			)}
+
+			{/* Explicit conflict confirmation dialog when rebinding an occupied Paper account */}
+			<DialogPrimitive.Root open={rebindConflict !== null} onOpenChange={(open) => !open && setRebindConflict(null)}>
+				{rebindConflict && (
+					<DialogPrimitive.Portal>
+						<DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-(--surface-overlay)/80" />
+						<DialogPrimitive.Content
+							data-testid="strategy-v3-rebind-conflict-dialog"
+							className="fixed top-[50%] left-[50%] z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-(--radius-md) border border-(--risk-critical-fg) bg-(--color-surface-2) p-4 shadow-lg focus:outline-none"
+						>
+							<DialogPrimitive.Title className="text-sm font-semibold text-(--risk-critical-fg)">
+								确认更换 Paper 模拟账户绑定
+							</DialogPrimitive.Title>
+							<p className="mt-2 text-xs leading-5 text-(--color-foreground)">
+								模拟账户 <strong className="font-data">{rebindConflict.targetAccountId}</strong> 当前正在自动跟跑策略{" "}
+								<strong>「{rebindConflict.boundStrategyName}」</strong>
+								。继续绑定将会解除原策略的自动跟跑并切换为当前策略「
+								{draft.name}」。
+							</p>
+							<div className="mt-4 flex items-center justify-end gap-2">
+								<Button size="sm" variant="secondary" onClick={() => setRebindConflict(null)}>
+									取消，保留原绑定
+								</Button>
+								<Button
+									size="sm"
+									variant="default"
+									disabled={activateMutation.isPending}
+									data-testid="strategy-v3-confirm-rebind"
+									onClick={() => activateMutation.mutate({ confirmRebind: true })}
+								>
+									确认解除原策略并换绑
+								</Button>
+							</div>
+						</DialogPrimitive.Content>
+					</DialogPrimitive.Portal>
+				)}
+			</DialogPrimitive.Root>
 		</div>
 	);
 }

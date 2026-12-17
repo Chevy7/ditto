@@ -30,6 +30,10 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
 
 from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.alerts import (
+    AlertChannelTransport,
+    AlertManagerTransport,
+)
 from ditto_application.processes.execution.backtest_audit import (
     BacktestReportRecovery,
     recover_backtest_report,
@@ -49,10 +53,15 @@ from ditto_application.processes.quality import (
     QualityPatrolService,
 )
 from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
+from ditto_application.queries.backtest import BacktestQueryFacade
+from ditto_application.queries.backtest_divergence import (
+    BacktestDivergenceQueryService,
+)
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.run import RunReadModel
+from ditto_application.research_workspace_contracts import ResearchMathPort
 from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = ["AppProcessProvider"]
@@ -222,3 +231,23 @@ class AppProcessProvider(Provider):
     def factor_bridge(self) -> FactorBridge:
         """因子桥接服务."""
         return FactorBridge()
+
+    @provide
+    def alert_channel_transport(
+        self,
+        alert_manager: AlertManager,
+    ) -> AlertChannelTransport:
+        """Adapt platform AlertManager to the Q11 TieredAlertService transport port."""
+        return AlertManagerTransport(alert_manager)
+
+    @provide
+    def backtest_divergence_query_service(
+        self,
+        backtest_query: BacktestQueryFacade,
+        math_port: ResearchMathPort,
+    ) -> BacktestDivergenceQueryService:
+        """Provide two-run backtest first-divergence-day comparison query service."""
+        return BacktestDivergenceQueryService(
+            backtest_query=backtest_query,
+            math_port=math_port,
+        )

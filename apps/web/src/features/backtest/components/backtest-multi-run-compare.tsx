@@ -1,11 +1,17 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
+import type { SavedComparisonEvidenceResponse } from "@/api/research-workspace";
 import { ChartCockpit, ChartLegend } from "@/components/chart";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref, saveRecentResearchSnapshot } from "@/lib/recent-research";
+
+const LazyBacktestDivergencePanel = lazy(() =>
+	import("./backtest-divergence-panel").then((module) => ({ default: module.BacktestDivergencePanel })),
+);
+
 import {
 	fetchBacktestBenchmark,
 	fetchBacktestNav,
@@ -85,8 +91,10 @@ export interface BacktestMultiRunCompareProps {
 	readonly initialFromDate?: string | null;
 	readonly initialToDate?: string | null;
 	readonly initialPinnedDate?: string | null;
+	readonly activeSubTab?: string | undefined;
 	readonly suppressContinuePersist?: boolean;
 	readonly onContextChange?: (state: BacktestCompareContextState) => void;
+	readonly onRestoreEvidenceTab?: ((tab: string) => void) | undefined;
 }
 
 function dateToUnix(iso: string): number | null {
@@ -246,8 +254,10 @@ export function BacktestMultiRunCompare({
 	initialFromDate = null,
 	initialToDate = null,
 	initialPinnedDate = null,
+	activeSubTab = "compare",
 	suppressContinuePersist = false,
 	onContextChange,
+	onRestoreEvidenceTab,
 }: BacktestMultiRunCompareProps) {
 	const { resources, refetchAll } = useRunResources(runs);
 	const [hiddenRuns, setHiddenRuns] = useState<ReadonlySet<string>>(new Set());
@@ -1158,6 +1168,45 @@ export function BacktestMultiRunCompare({
 							</section>
 						</aside>
 					</div>
+
+					{/* Stage N3C: First-Divergence-Day, Real-Calendar Gap Breaking, 4-Item Cost & Saved Evidence (lazy-loaded) */}
+					{effectiveBaselineId && effectiveVariantId && (
+						<Suspense
+							fallback={
+								<p className="py-3 text-center text-xs text-(--color-foreground-secondary)">
+									正在加载首分歧日与比较证据面板…
+								</p>
+							}
+						>
+							<LazyBacktestDivergencePanel
+								baselineRunId={effectiveBaselineId}
+								variantRunId={effectiveVariantId}
+								activeSubTab={activeSubTab}
+								cursorDate={pinnedDate}
+								zoomStart={commonStart}
+								zoomEnd={commonEnd}
+								benchmarkPoints={
+									benchmarkQuery.data
+										? benchmarkQuery.data.dates.map((d, i) => ({
+												tradeDate: d,
+												value: benchmarkQuery.data?.navs[i] ?? null,
+											}))
+										: undefined
+								}
+								onJumpToDate={(iso) => setPinnedDate(iso)}
+								onApplyEvidence={(ev: SavedComparisonEvidenceResponse) => {
+									setBaselineId(ev.baseline_run_id);
+									setVariantId(ev.variant_run_id);
+									setPinnedDate(ev.cursor_date ?? null);
+									setCommonStart(ev.zoom_start ?? "");
+									setCommonEnd(ev.zoom_end ?? "");
+									if (ev.active_tab && onRestoreEvidenceTab) {
+										onRestoreEvidenceTab(ev.active_tab);
+									}
+								}}
+							/>
+						</Suspense>
+					)}
 
 					{/* Below-chart Diff-First Pinned-Day Trades & Billed Fees Panel */}
 					{tradesDrawerOpen && pinnedDate && (

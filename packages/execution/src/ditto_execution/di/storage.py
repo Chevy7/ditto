@@ -16,7 +16,12 @@ from ditto_platform.foundation import (
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 
 from ditto_execution.audit import EXECUTION_AUDIT_DDL, ExecutionAuditService
-from ditto_execution.contracts import BrokerEventDataPort
+from ditto_execution.contracts import (
+    BrokerEventDataPort,
+    MarketWorkspaceStorePort,
+    ResearchWorkspaceStorePort,
+    SignalExecutionPlanStorePort,
+)
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_execution.paper.sqlite_store import (
     PAPER_SESSION_DDL,
@@ -30,9 +35,21 @@ from ditto_execution.storage.sqlite.broker_events import (
     BROKER_EVENTS_DDL,
     SqliteBrokerEventStore,
 )
+from ditto_execution.storage.sqlite.market_workspace import (
+    MARKET_WORKSPACE_DDL,
+    SqliteMarketWorkspaceStore,
+)
 from ditto_execution.storage.sqlite.reconciliation import (
     REPAIR_WORKFLOW_DDL,
     SQLiteRepairWorkflowStore,
+)
+from ditto_execution.storage.sqlite.research_workspace import (
+    RESEARCH_WORKSPACE_DDL,
+    SqliteResearchWorkspaceStore,
+)
+from ditto_execution.storage.sqlite.signal_plans import (
+    SIGNAL_EXECUTION_PLANS_DDL,
+    SqliteSignalExecutionPlanStore,
 )
 
 __all__ = [
@@ -82,6 +99,16 @@ TRADING_SQLITE_MIGRATIONS: tuple[SQLiteMigration, ...] = (
         version=1,
         name="initial_trading_ledger_v1",
         apply=_apply_trading_v1_migration,
+    ),
+    SQLiteMigration(
+        version=2,
+        name="signal_execution_plans_and_draft_batches_v2",
+        sql=SIGNAL_EXECUTION_PLANS_DDL,
+    ),
+    SQLiteMigration(
+        version=3,
+        name="user_authored_market_and_research_workspace_v3",
+        sql=MARKET_WORKSPACE_DDL + RESEARCH_WORKSPACE_DDL,
     ),
 )
 
@@ -187,3 +214,42 @@ class ExecutionStorageProvider(Provider):
     ) -> BrokerEventDataPort:
         """券商事件窄 Port."""
         return SqliteBrokerEventStore(sqlite_client)
+
+    @provide
+    def signal_execution_plan_store(
+        self,
+        database: ExecutionDatabase,
+        sqlite_client: ExecutionSQLiteClient,
+        _schema_initialized: None,
+    ) -> SignalExecutionPlanStorePort:
+        """Bind multi-fill plans & order draft batches to ``trading.sqlite``."""
+        return SqliteSignalExecutionPlanStore(
+            sqlite_client,
+            ensure_schema=not database.schema_initialized,
+        )
+
+    @provide
+    def market_workspace_store(
+        self,
+        database: ExecutionDatabase,
+        sqlite_client: ExecutionSQLiteClient,
+        _schema_initialized: None,
+    ) -> MarketWorkspaceStorePort:
+        """Bind watchlist, observations & custom calendar to ``trading.sqlite``."""
+        return SqliteMarketWorkspaceStore(
+            sqlite_client,
+            ensure_schema=not database.schema_initialized,
+        )
+
+    @provide
+    def research_workspace_store(
+        self,
+        database: ExecutionDatabase,
+        sqlite_client: ExecutionSQLiteClient,
+        _schema_initialized: None,
+    ) -> ResearchWorkspaceStorePort:
+        """Bind research drafts, notes & blind replay to ``trading.sqlite``."""
+        return SqliteResearchWorkspaceStore(
+            sqlite_client,
+            ensure_schema=not database.schema_initialized,
+        )

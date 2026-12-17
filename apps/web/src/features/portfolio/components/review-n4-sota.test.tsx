@@ -1,0 +1,190 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { server } from "@/mocks/server";
+import { ReviewCockpitPage } from "./review-cockpit-page";
+
+vi.mock("@/components/chart", async () => {
+	const actual = await vi.importActual<typeof import("@/components/chart")>("@/components/chart");
+	return {
+		...actual,
+		ChartCockpit: ({ ariaLabel }: { readonly ariaLabel?: string }) => (
+			<section data-testid="mock-chart-cockpit" aria-label={ariaLabel} />
+		),
+	};
+});
+
+vi.mock("@tanstack/react-router", async () => {
+	const actual = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
+	return {
+		...actual,
+		Link: ({ children, to, ...props }: { children: ReactNode; to: string; [key: string]: unknown }) => (
+			<a href={to} {...props}>
+				{children}
+			</a>
+		),
+	};
+});
+
+function createWrapper() {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return ({ children }: { children: ReactNode }) => (
+		<QueryClientProvider client={client}>{children}</QueryClientProvider>
+	);
+}
+
+afterEach(() => {
+	server.resetHandlers();
+	vi.restoreAllMocks();
+});
+
+describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Live-vs-Backtest Drift & Markdown Report Modal", () => {
+	it("renders lazy-loaded CNE6-Lite 6-Style Attribution panel with Industry, 6 styles, and Specific Stock-Selection Carino breakdown", async () => {
+		render(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
+			{ wrapper: createWrapper() },
+		);
+
+		const stylePanel = await screen.findByTestId("review-style-attribution-panel");
+		expect(stylePanel).toBeInTheDocument();
+		expect(stylePanel).toHaveTextContent("+0.38%"); // industry_contribution
+		expect(stylePanel).toHaveTextContent("+0.46%"); // style_total_contribution
+		expect(stylePanel).toHaveTextContent("+0.36%"); // specific_contribution
+		expect(stylePanel).toHaveTextContent("+1.20%"); // excess_return
+
+		for (const styleName of ["Size", "Beta", "Momentum", "Volatility", "Value", "Liquidity"]) {
+			expect(stylePanel).toHaveTextContent(styleName);
+		}
+		expect(stylePanel).toHaveTextContent("+0.28%"); // Momentum contribution
+		expect(stylePanel).toHaveTextContent("+0.62"); // Momentum avg_active_exposure
+	});
+
+	it("renders lazy-loaded Live/Paper vs Backtest Daily Drift Reconciliation panel with dual NAV SVG chart and 3-way drift decomposition", async () => {
+		server.use(
+			http.get("/api/v1/paper/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "paper-1",
+								account_kind: "paper",
+								account_name: "自动跟跑模拟盘",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+							},
+						],
+					},
+				}),
+			),
+		);
+
+		render(
+			<ReviewCockpitPage
+				initialAccountId="manual-a"
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-15"
+				strategyOptions={[{ strategyId: "strat-v3-1", name: "趋势动量 v3" }]}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+
+		// Bind Paper account comparator -> triggers Live/Paper vs Backtest Drift query
+		await screen.findByTestId("review-cash-identity");
+		fireEvent.change(screen.getByLabelText("对照 Paper 账户"), { target: { value: "paper-1" } });
+
+		const driftPanel = await screen.findByTestId("review-live-backtest-drift-panel");
+		expect(driftPanel).toBeInTheDocument();
+		expect(driftPanel).toHaveTextContent("隔离重跑 Track 2");
+		expect(driftPanel).toHaveTextContent("成交价差");
+
+		// Dual NAV comparison SVG chart
+		const svgChart = within(driftPanel).getByTestId("review-drift-nav-chart");
+		expect(svgChart.querySelectorAll("polyline").length).toBeGreaterThanOrEqual(2);
+
+		// 3-way drift decomposition: data revision, fill price spread, missed fill halt/limit
+		const decomp = within(driftPanel).getByTestId("review-drift-decomposition");
+		expect(decomp).toHaveTextContent("上游数据修订");
+		expect(decomp).toHaveTextContent("−0.15%");
+		expect(decomp).toHaveTextContent("成交价差");
+		expect(decomp).toHaveTextContent("−0.28%");
+		expect(decomp).toHaveTextContent("停牌 / 涨跌停漏单");
+		expect(decomp).toHaveTextContent("−0.14%");
+
+		// Trade mismatch & data revision evidence details
+		expect(driftPanel).toHaveTextContent("600519.SH");
+		expect(driftPanel).toHaveTextContent("000001.SZ");
+		expect(driftPanel).toHaveTextContent("equity_daily");
+	});
+
+	it("fetches GET /api/v1/portfolio/review/report-markdown on click, opens preview modal with copy-to-clipboard and .md download", async () => {
+		const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report-md");
+		const revokeUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+		const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText: writeTextSpy },
+		});
+
+		const requestedUrls: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/review/report-markdown", ({ request }) => {
+				requestedUrls.push(request.url);
+				return HttpResponse.json({
+					data: {
+						account_id: "manual-a",
+						start_date: "2026-10-01",
+						end_date: "2026-10-15",
+						filename: "ditto-periodic-review-manual-a-2026-10-01-2026-10-15.md",
+						sections_included: ["metadata", "cash_identity", "brinson_and_style", "action_checklist"],
+						markdown:
+							"# Ditto 周期复盘报告\n\n## 1. 资金恒等式\n- 期末 248,000\n\n## 7. 未解复查清单\n- [ ] 复核追高偏差",
+					},
+				});
+			}),
+		);
+
+		render(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
+			{ wrapper: createWrapper() },
+		);
+
+		const reportBtn = await screen.findByTestId("review-export-report-markdown");
+		fireEvent.click(reportBtn);
+
+		const modal = await screen.findByTestId("review-markdown-report-modal");
+		const content = await within(modal).findByTestId("review-markdown-report-content");
+		expect(requestedUrls).toHaveLength(1);
+		expect(requestedUrls[0]).toContain("account_id=manual-a");
+		expect(content).toHaveTextContent("## 1. 资金恒等式");
+		expect(modal).toHaveTextContent("ditto-periodic-review-manual-a-2026-10-01-2026-10-15.md");
+
+		// Copy to clipboard
+		fireEvent.click(within(modal).getByTestId("review-markdown-copy-btn"));
+		await waitFor(() => expect(writeTextSpy).toHaveBeenCalledTimes(1));
+		expect(writeTextSpy.mock.calls[0]?.[0]).toContain("## 7. 未解复查清单");
+		expect(await within(modal).findByText(/已复制/)).toBeInTheDocument();
+
+		// Download .md file
+		fireEvent.click(within(modal).getByTestId("review-markdown-download-btn"));
+		expect(createUrlSpy).toHaveBeenCalledTimes(1);
+		expect(revokeUrlSpy).toHaveBeenCalledTimes(1);
+
+		// Close modal via Escape key after reopening & verify API error branch
+		fireEvent.click(within(modal).getByRole("button", { name: "关闭报告预览" }));
+		expect(screen.queryByTestId("review-markdown-report-modal")).not.toBeInTheDocument();
+
+		server.use(
+			http.get("/api/v1/portfolio/review/report-markdown", () =>
+				HttpResponse.json({ detail: "markdown export unavailable" }, { status: 500 }),
+			),
+		);
+		fireEvent.click(screen.getByTestId("review-export-report-markdown"));
+		const errModal = await screen.findByTestId("review-markdown-report-modal");
+		expect(await within(errModal).findByRole("alert")).toHaveTextContent("Markdown 复盘报告生成失败");
+		fireEvent.keyDown(window, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByTestId("review-markdown-report-modal")).not.toBeInTheDocument());
+	});
+});

@@ -1,8 +1,22 @@
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type ConcentrationAblationResponse,
+	getStudyDraft,
+	researchWorkspaceKeys,
+	type StudyValidationScopeLiteral,
+} from "@/api/research-workspace";
+import { HistoricalIndependentBanner, PrivateResearchNotesPanel } from "@/components/domain";
+import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
-import { type FactorLabSubTab, saveRecentResearchSnapshot } from "@/lib/recent-research";
+import {
+	type FactorLabSubTab,
+	type FactorResumeContext,
+	readRecentResearchSnapshot,
+	saveRecentResearchSnapshot,
+} from "@/lib/recent-research";
 import type { FactorCatalogItem } from "../api/factor-catalog";
 import {
 	type AssetClassParam,
@@ -14,6 +28,7 @@ import {
 	type FactorEvaluateResult,
 	type FactorMaskConfig,
 	type FactorPreprocessConfig,
+	type MacroRegimeDimensionParam,
 	type StrategyBlock2Draft,
 } from "../api/factor-lab";
 import type { UniverseDefinition } from "../api/universes";
@@ -24,9 +39,10 @@ import {
 	useFactorPresets,
 	useFactorSchemaDictionary,
 } from "../hooks/use-factor-lab";
-import { useUniverseMembers } from "../hooks/use-universes";
+import { useUniverseMembers, useUniverses } from "../hooks/use-universes";
 import { type DslErrorLocation, parseDslErrorLocation } from "./dsl-syntax";
 import { FactorDslEditor } from "./factor-dsl-editor";
+import { FactorFalsifiedArchiveDrawer } from "./factor-falsified-archive";
 import { FactorCatalogDrawer, FactorUniverseDrawer } from "./factor-lab-drawers";
 import { FactorMaskPreprocessBar } from "./factor-mask-preprocess-bar";
 import { FactorQuadrantDiagnostics, type FactorQuickChartSelection } from "./factor-quadrant-diagnostics";
@@ -41,57 +57,98 @@ export interface FactorLabPageProps {
 	readonly initialFactor?: string;
 	readonly initialPreset?: string;
 	readonly initialTab?: FactorLabSubTab;
+	readonly initialMonth?: string;
+	readonly initialStudyId?: string;
+	readonly resumeFromRecent?: boolean;
 	readonly onOpenQuickChart?: (selection: FactorQuickChartSelection) => void;
 }
 
 const DEFAULT_EXPRESSION = "ret = eq.close / ts_delay(eq.close, 20) - 1; cs_rank(ret)";
 
-function defaultDateRange(asOfDate: string | null): { readonly start: string; readonly end: string } {
-	const end = asOfDate && isValidIsoCalendarDate(asOfDate) ? asOfDate : new Date().toISOString().slice(0, 10);
+function defaultDateRange(): { readonly start: string; readonly end: string } {
+	const end = new Date().toISOString().slice(0, 10);
 	const start = isValidIsoCalendarDate(end) ? dateYearsBefore(end, 3) : "2022-01-01";
 	return { start, end };
 }
 
-function clampDateWindow(
-	startDate: string,
-	endDate: string,
-	clockCutoff: string | null,
-): { readonly start: string; readonly end: string } {
-	const clampedEnd = clockCutoff && endDate > clockCutoff ? clockCutoff : endDate;
-	const clampedStart =
-		startDate > clampedEnd
-			? isValidIsoCalendarDate(clampedEnd)
-				? dateYearsBefore(clampedEnd, 1)
-				: clampedEnd
-			: startDate;
-	return { start: clampedStart, end: clampedEnd };
+function normalizeDateWindow(startDate: string, endDate: string): { readonly start: string; readonly end: string } {
+	const normalizedStart =
+		startDate > endDate ? (isValidIsoCalendarDate(endDate) ? dateYearsBefore(endDate, 1) : endDate) : startDate;
+	return { start: normalizedStart, end: endDate };
 }
 
 export function FactorLabPage({
 	initialFactor,
 	initialPreset,
 	initialTab = "cross-section",
+	initialMonth,
+	initialStudyId,
+	resumeFromRecent = false,
 	onOpenQuickChart,
 }: FactorLabPageProps) {
 	const navigate = useNavigate();
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const isHistoricalMode = clockMode === "historical";
 	const effectiveClockCutoff =
 		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate) ? clockAsOfDate : null;
 
-	const initialDates = useMemo(() => defaultDateRange(effectiveClockCutoff), [effectiveClockCutoff]);
-	const [expression, setExpression] = useState<string>(() => (initialFactor ? initialFactor : DEFAULT_EXPRESSION));
-	const [assetClass, setAssetClass] = useState<AssetClassParam>("stock");
-	const [holdingPeriod, setHoldingPeriod] = useState<number>(5);
-	const [startDate, setStartDate] = useState<string>(initialDates.start);
-	const [endDate, setEndDate] = useState<string>(initialDates.end);
+	const initialResume = useMemo<FactorResumeContext | null>(() => {
+		if (!resumeFromRecent || initialFactor || initialPreset) return null;
+		const snapshot = readRecentResearchSnapshot();
+		return snapshot?.kind === "factor" ? (snapshot.factorResumeContext ?? null) : null;
+	}, [initialFactor, initialPreset, resumeFromRecent]);
+
+	const initialDates = useMemo(() => defaultDateRange(), []);
+	const [expression, setExpression] = useState<string>(() =>
+		initialFactor ? initialFactor : (initialResume?.expression ?? DEFAULT_EXPRESSION),
+	);
+	const [assetClass, setAssetClass] = useState<AssetClassParam>(() => initialResume?.assetClass ?? "stock");
+	const [holdingPeriod, setHoldingPeriod] = useState<number>(() => initialResume?.holdingPeriod ?? 5);
+	const [startDate, setStartDate] = useState<string>(() => initialResume?.startDate ?? initialDates.start);
+	const [endDate, setEndDate] = useState<string>(() => initialResume?.endDate ?? initialDates.end);
 	const [mask, setMask] = useState<FactorMaskConfig>(DEFAULT_FACTOR_MASK);
 	const [preprocess, setPreprocess] = useState<FactorPreprocessConfig>(DEFAULT_FACTOR_PREPROCESS);
+	const [regimeDimension, setRegimeDimension] = useState<MacroRegimeDimensionParam>("erp");
 
 	const [selectedUniverse, setSelectedUniverse] = useState<UniverseDefinition | null>(null);
+	const [resumedContext, setResumedContext] = useState<FactorResumeContext | null>(initialResume);
 	const [universeDrawerOpen, setUniverseDrawerOpen] = useState(false);
 	const [catalogDrawerOpen, setCatalogDrawerOpen] = useState(false);
-	const [bottomTab, setBottomTab] = useState<FactorLabSubTab>(initialTab);
+	const [falsifiedArchiveOpen, setFalsifiedArchiveOpen] = useState(false);
+	const [notesOpen, setNotesOpen] = useState(false);
+	const [bottomTab, setBottomTab] = useState<FactorLabSubTab>(() => initialResume?.bottomTab ?? initialTab);
+
+	// Stage N3C strictly decoupled 3-axis research state (changing one NEVER resets the other two)
+	const [regimeHighlight, setRegimeHighlight] = useState<string | null>(null);
+	const [observationMonth, setObservationMonth] = useState<string | null>(() => initialMonth ?? null);
+	const [validationScope, setValidationScope] = useState<StudyValidationScopeLiteral>("all_crash_3of3");
+	const [ablationActive, setAblationActive] = useState(false);
+	const [ablationResult, setAblationResult] = useState<ConcentrationAblationResponse | null>(null);
+
+	const studyDraftQuery = useQuery({
+		queryKey: researchWorkspaceKeys.studyDraft(initialStudyId ?? ""),
+		queryFn: ({ signal }) => getStudyDraft(initialStudyId!, signal),
+		enabled: Boolean(initialStudyId),
+	});
+	const studyHydratedRef = useRef<string | null>(null);
+	useEffect(() => {
+		if (!initialStudyId || !studyDraftQuery.data || studyHydratedRef.current === initialStudyId) return;
+		studyHydratedRef.current = initialStudyId;
+		const draft = studyDraftQuery.data;
+		setExpression(draft.formula);
+		if (isValidIsoCalendarDate(draft.date_start)) setStartDate(draft.date_start);
+		if (isValidIsoCalendarDate(draft.date_end)) setEndDate(draft.date_end);
+		setRegimeHighlight(draft.regime_highlight ?? null);
+		setValidationScope(draft.validation_scope);
+		setObservationMonth(initialMonth ?? draft.active_month ?? draft.observation_months.at(-1) ?? null);
+	}, [initialMonth, initialStudyId, studyDraftQuery.data]);
+
+	useEffect(() => {
+		if (initialMonth) {
+			setObservationMonth(initialMonth);
+		}
+	}, [initialMonth]);
 
 	const [evalResult, setEvalResult] = useState<FactorEvaluateResult | null>(null);
 	const [errorLocation, setErrorLocation] = useState<DslErrorLocation | null>(null);
@@ -101,14 +158,8 @@ export function FactorLabPage({
 	const [combineError, setCombineError] = useState<string | null>(null);
 	const [scratchpad, setScratchpad] = useState<readonly ScratchpadEntry[]>(() => loadScratchpadHistory());
 
-	const effectiveWindow = useMemo(
-		() => clampDateWindow(startDate, endDate, effectiveClockCutoff),
-		[effectiveClockCutoff, endDate, startDate],
-	);
-	const universeMembersQuery = useUniverseMembers(
-		selectedUniverse?.universeId ?? "",
-		effectiveClockCutoff ?? effectiveWindow.end,
-	);
+	const effectiveWindow = useMemo(() => normalizeDateWindow(startDate, endDate), [endDate, startDate]);
+	const universeMembersQuery = useUniverseMembers(selectedUniverse?.universeId ?? "", effectiveWindow.end);
 	const universeMemberIds = useMemo(
 		() => (selectedUniverse && universeMembersQuery.data ? universeMembersQuery.data.map((m) => m.instrumentId) : []),
 		[selectedUniverse, universeMembersQuery.data],
@@ -116,6 +167,7 @@ export function FactorLabPage({
 
 	const dictionaryQuery = useFactorSchemaDictionary();
 	const presetsQuery = useFactorPresets();
+	const universesQuery = useUniverses();
 	const evaluateMutation = useEvaluateFactorMutation();
 	const correlationMutation = useFactorCorrelationMutation();
 	const combineMutation = useFactorCombineMutation();
@@ -124,17 +176,16 @@ export function FactorLabPage({
 	const corrAbortRef = useRef<AbortController | null>(null);
 	const combineAbortRef = useRef<AbortController | null>(null);
 	const presetAppliedRef = useRef(false);
+	const resumedUniverseAppliedRef = useRef(false);
 
-	// Clamp BOTH endDate and startDate whenever QueryClock enters historical mode earlier than current window
 	useEffect(() => {
-		if (!effectiveClockCutoff) return;
-		if (endDate > effectiveClockCutoff) {
-			setEndDate(effectiveClockCutoff);
+		if (!resumedContext?.universeId || resumedUniverseAppliedRef.current || !universesQuery.data) return;
+		const matched = universesQuery.data.find((u) => u.universeId === resumedContext.universeId);
+		if (matched) {
+			resumedUniverseAppliedRef.current = true;
+			setSelectedUniverse(matched);
 		}
-		if (startDate > effectiveClockCutoff) {
-			setStartDate(dateYearsBefore(effectiveClockCutoff, 1));
-		}
-	}, [effectiveClockCutoff, endDate, startDate]);
+	}, [resumedContext?.universeId, universesQuery.data]);
 
 	const resolveUniverseConstraint = useCallback((): {
 		readonly blockedReason: string | null;
@@ -143,7 +194,7 @@ export function FactorLabPage({
 		if (!selectedUniverse) return { blockedReason: null, instrumentIds: null };
 		if (universeMembersQuery.isLoading) {
 			return {
-				blockedReason: `正在按 PIT 截止日 ${effectiveClockCutoff ?? effectiveWindow.end} 解析资产池「${selectedUniverse.name}」成员，请稍候重试。`,
+				blockedReason: `正在按分析截止日 ${effectiveWindow.end} 解析资产池「${selectedUniverse.name}」成员，请稍候重试。`,
 				instrumentIds: null,
 			};
 		}
@@ -155,13 +206,12 @@ export function FactorLabPage({
 		}
 		if (universeMemberIds.length === 0) {
 			return {
-				blockedReason: `资产池「${selectedUniverse.name}」在截止日 ${effectiveClockCutoff ?? effectiveWindow.end} 无有效成员（0 只），已 fail-closed 拦截全市场评估。`,
+				blockedReason: `资产池「${selectedUniverse.name}」在截止日 ${effectiveWindow.end} 无有效成员（0 只），已 fail-closed 拦截全市场评估。`,
 				instrumentIds: null,
 			};
 		}
 		return { blockedReason: null, instrumentIds: universeMemberIds };
 	}, [
-		effectiveClockCutoff,
 		effectiveWindow.end,
 		selectedUniverse,
 		universeMemberIds,
@@ -174,6 +224,7 @@ export function FactorLabPage({
 			readonly expression?: string;
 			readonly assetClass?: AssetClassParam;
 			readonly holdingPeriod?: number;
+			readonly regimeDimension?: MacroRegimeDimensionParam;
 		}) => {
 			const expr = (override?.expression ?? expression).trim();
 			if (!expr) {
@@ -196,17 +247,19 @@ export function FactorLabPage({
 			setErrorLocation(null);
 			const nextAsset = override?.assetClass ?? assetClass;
 			const nextHorizon = override?.holdingPeriod ?? holdingPeriod;
-			const { start: clampedStart, end: clampedEnd } = clampDateWindow(startDate, endDate, effectiveClockCutoff);
+			const nextRegimeDimension = override?.regimeDimension ?? regimeDimension;
+			const { start: windowStart, end: windowEnd } = normalizeDateWindow(startDate, endDate);
 
 			evaluateMutation.mutate(
 				{
 					input: {
 						expression: expr,
-						startDate: clampedStart,
-						endDate: clampedEnd,
-						asOfDate: effectiveClockCutoff,
+						startDate: windowStart,
+						endDate: windowEnd,
+						asOfDate: null,
 						assetClass: nextAsset,
 						holdingPeriod: nextHorizon,
+						regimeDimension: nextRegimeDimension,
 						instrumentIds: universeCheck.instrumentIds,
 						mask,
 						preprocess,
@@ -234,15 +287,33 @@ export function FactorLabPage({
 						saveRecentResearchSnapshot({
 							title: `因子评估：${res.expression.slice(0, 32)}`,
 							kind: "factor",
-							href: `/research/factors?tab=${bottomTab}`,
-							dateRange: `${clampedStart} → ${clampedEnd}`,
+							href: `/research/factors?tab=${bottomTab}&resume=1`,
+							dateRange: `${windowStart} → ${windowEnd}`,
 							pinnedDate: res.latestDate,
 							baselineLabel: "扣费净超额",
 							variantLabel: "纯多头超额",
 							dates: res.dates.slice(-40),
 							baselineValues: res.longOnlyNetExcessNav.slice(-40),
 							variantValues: res.longOnlyExcessNav.slice(-40),
+							factorResumeContext: {
+								expression: res.expression,
+								assetClass: nextAsset,
+								startDate: windowStart,
+								endDate: windowEnd,
+								holdingPeriod: nextHorizon,
+								universeId: selectedUniverse?.universeId ?? null,
+								universeName: selectedUniverse?.name ?? null,
+								bottomTab,
+								summary: {
+									meanRankIc: res.meanRankIc,
+									icIr: res.icIr,
+									longOnlyNetExcessAnnual: res.longOnlyNetExcessAnnual,
+									avgTopTurnover: res.avgTopTurnover,
+									latestDate: res.latestDate,
+								},
+							},
 						});
+						setResumedContext(null);
 					},
 					onError: (err) => {
 						if (abortRef.current !== controller) return;
@@ -255,14 +326,16 @@ export function FactorLabPage({
 		[
 			assetClass,
 			bottomTab,
-			effectiveClockCutoff,
 			endDate,
 			evaluateMutation,
 			expression,
 			holdingPeriod,
 			mask,
 			preprocess,
+			regimeDimension,
 			resolveUniverseConstraint,
+			selectedUniverse?.name,
+			selectedUniverse?.universeId,
 			startDate,
 		],
 	);
@@ -322,14 +395,14 @@ export function FactorLabPage({
 			const controller = new AbortController();
 			corrAbortRef.current = controller;
 			setCorrelationError(null);
-			const { start: clampedStart, end: clampedEnd } = clampDateWindow(startDate, endDate, effectiveClockCutoff);
+			const { start: windowStart, end: windowEnd } = normalizeDateWindow(startDate, endDate);
 			correlationMutation.mutate(
 				{
 					input: {
 						factors,
-						startDate: clampedStart,
-						endDate: clampedEnd,
-						asOfDate: effectiveClockCutoff,
+						startDate: windowStart,
+						endDate: windowEnd,
+						asOfDate: null,
 						assetClass,
 						instrumentIds: universeCheck.instrumentIds,
 						mask,
@@ -351,16 +424,7 @@ export function FactorLabPage({
 				},
 			);
 		},
-		[
-			assetClass,
-			correlationMutation,
-			effectiveClockCutoff,
-			endDate,
-			mask,
-			preprocess,
-			resolveUniverseConstraint,
-			startDate,
-		],
+		[assetClass, correlationMutation, endDate, mask, preprocess, resolveUniverseConstraint, startDate],
 	);
 
 	const handleRunCombine = useCallback(
@@ -374,14 +438,14 @@ export function FactorLabPage({
 			const controller = new AbortController();
 			combineAbortRef.current = controller;
 			setCombineError(null);
-			const { start: clampedStart, end: clampedEnd } = clampDateWindow(startDate, endDate, effectiveClockCutoff);
+			const { start: windowStart, end: windowEnd } = normalizeDateWindow(startDate, endDate);
 			combineMutation.mutate(
 				{
 					input: {
 						factors,
-						startDate: clampedStart,
-						endDate: clampedEnd,
-						asOfDate: effectiveClockCutoff,
+						startDate: windowStart,
+						endDate: windowEnd,
+						asOfDate: null,
 						method,
 						assetClass,
 						holdingPeriod,
@@ -405,17 +469,7 @@ export function FactorLabPage({
 				},
 			);
 		},
-		[
-			assetClass,
-			combineMutation,
-			effectiveClockCutoff,
-			endDate,
-			holdingPeriod,
-			mask,
-			preprocess,
-			resolveUniverseConstraint,
-			startDate,
-		],
+		[assetClass, combineMutation, endDate, holdingPeriod, mask, preprocess, resolveUniverseConstraint, startDate],
 	);
 
 	const handleSendBlock2Draft = useCallback(
@@ -433,20 +487,33 @@ export function FactorLabPage({
 			data-info-unit="factor-lab-v2"
 			className="flex flex-col gap-(--density-gutter) p-(--density-panel-padding)"
 		>
-			<header className="flex flex-wrap items-baseline justify-between gap-2">
-				<div>
+			<header className="flex flex-wrap items-center justify-between gap-2">
+				<div className="min-w-0">
 					<h1 className="font-heading text-lg font-semibold text-(--color-foreground)">因子实验室 · Factor Lab</h1>
-					<p className="text-xs text-(--color-foreground-secondary)">
+					<p className="truncate text-xs text-(--color-foreground-secondary)">
 						零物化内存 Polars 因子评估（&lt;2s）· 跨表 DSL · 可交易池掩码与中性化 · A 股纯多头实战诊断
 					</p>
 				</div>
-				{evalResult && (
-					<span className="font-data text-xs text-(--color-foreground-secondary) tabular-nums">
-						依赖列：{evalResult.dependencies.join(", ") || "—"} · 回看 {evalResult.lookback}d · 最新截面{" "}
-						{evalResult.latestDate ?? "—"}
-					</span>
-				)}
+				<div className="flex shrink-0 items-center gap-2">
+					{evalResult && (
+						<span className="max-w-md truncate font-data text-xs text-(--color-foreground-secondary) tabular-nums">
+							依赖列：{evalResult.dependencies.join(", ") || "—"} · 回看 {evalResult.lookback}d · 最新截面{" "}
+							{evalResult.latestDate ?? "—"}
+						</span>
+					)}
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						data-testid="factor-header-falsified-btn"
+						onClick={() => setFalsifiedArchiveOpen(true)}
+					>
+						证伪档案库
+					</Button>
+				</div>
 			</header>
+
+			<HistoricalIndependentBanner isHistorical={isHistoricalMode} asOfDate={effectiveClockCutoff} />
 
 			<FactorDslEditor
 				expression={expression}
@@ -487,6 +554,58 @@ export function FactorLabPage({
 				maskSummary={evalResult?.maskSummary ?? null}
 			/>
 
+			{resumedContext && !evalResult && (
+				<section
+					data-testid="factor-lab-resumed-banner"
+					className="flex flex-wrap items-center justify-between gap-3 rounded-(--radius-md) border border-(--brand-accent) bg-(--color-surface-2) px-3 py-2.5 text-xs text-(--color-foreground)"
+				>
+					<div className="min-w-0 space-y-1">
+						<div className="flex flex-wrap items-center gap-2">
+							<span className="font-semibold">已恢复上次因子研究上下文</span>
+							<span className="font-data text-(--color-foreground-secondary)">
+								区间 {resumedContext.startDate} → {resumedContext.endDate} ·{" "}
+								{resumedContext.assetClass === "etf" ? "ETF" : "A股"} · 持有 {resumedContext.holdingPeriod}d
+								{resumedContext.universeName ? ` · 资产池：${resumedContext.universeName}` : ""}
+							</span>
+						</div>
+						<p className="truncate font-data text-(--color-foreground-secondary)">公式：{resumedContext.expression}</p>
+						{resumedContext.summary && (
+							<div className="flex flex-wrap gap-3 font-data text-(--color-foreground-secondary) tabular-nums">
+								<span>
+									上次 Rank IC：
+									{resumedContext.summary.meanRankIc !== null ? resumedContext.summary.meanRankIc.toFixed(3) : "—"}
+								</span>
+								<span>ICIR：{resumedContext.summary.icIr !== null ? resumedContext.summary.icIr.toFixed(2) : "—"}</span>
+								<span>
+									扣费年化超额：
+									{resumedContext.summary.longOnlyNetExcessAnnual !== null
+										? `${(resumedContext.summary.longOnlyNetExcessAnnual * 100).toFixed(1)}%`
+										: "—"}
+								</span>
+								{resumedContext.summary.latestDate && <span>截面日：{resumedContext.summary.latestDate}</span>}
+							</div>
+						)}
+					</div>
+					<div className="flex shrink-0 items-center gap-2">
+						<button
+							type="button"
+							data-testid="factor-lab-resumed-rerun-btn"
+							onClick={() => runEvaluation()}
+							className="rounded-(--radius-sm) bg-(--action-primary-bg) px-2.5 py-1 text-xs font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover)"
+						>
+							立即重算当前配方
+						</button>
+						<button
+							type="button"
+							onClick={() => setResumedContext(null)}
+							className="rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-2 py-1 text-xs text-(--color-foreground-secondary)"
+						>
+							收起
+						</button>
+					</div>
+				</section>
+			)}
+
 			{evalResult ? (
 				<FactorQuadrantDiagnostics
 					result={evalResult}
@@ -519,6 +638,32 @@ export function FactorLabPage({
 					onRunCombine={handleRunCombine}
 					onSendBlock2Draft={handleSendBlock2Draft}
 					{...(onOpenQuickChart ? { onOpenQuickChart } : {})}
+					presetKey={initialPreset ?? studyDraftQuery.data?.preset_key ?? "custom-factor"}
+					universeScope={selectedUniverse?.universeId ?? "csi800"}
+					startDate={effectiveWindow.start}
+					endDate={effectiveWindow.end}
+					regimeHighlight={regimeHighlight}
+					onRegimeHighlightChange={setRegimeHighlight}
+					observationMonth={observationMonth}
+					onObservationMonthChange={setObservationMonth}
+					autoFocusTargetMonth={initialMonth ?? null}
+					validationScope={validationScope}
+					onValidationScopeChange={setValidationScope}
+					ablationActive={ablationActive}
+					ablationResult={ablationResult}
+					onAblationChange={(active, data) => {
+						setAblationActive(active);
+						setAblationResult(data);
+					}}
+					onOpenFalsifiedArchive={() => setFalsifiedArchiveOpen(true)}
+					onNavigateToStrategyLibrary={() => {
+						void navigate({ to: "/research/strategies" });
+					}}
+					regimeDimension={regimeDimension}
+					onRegimeDimensionChange={(nextDim) => {
+						setRegimeDimension(nextDim);
+						runEvaluation({ regimeDimension: nextDim });
+					}}
 				/>
 			) : (
 				<section
@@ -526,7 +671,7 @@ export function FactorLabPage({
 					className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-6 text-center"
 				>
 					<p className="text-sm font-medium text-(--color-foreground)">
-						选择上方任一冷启动经典配方，或在编辑器中按 ⌘Enter 即时运行内存因子评估
+						选择上方任一内置经典配方，或在编辑器中按 ⌘Enter 即时运行内存因子评估
 					</p>
 					<p className="mt-1 text-xs text-(--color-foreground-secondary)">
 						无需提前物化快照或填写 Snapshot ID；将同步产出 IC/滚动 IR、多期秩衰减、A 股纯多头净超额、宏观 Regime
@@ -534,6 +679,38 @@ export function FactorLabPage({
 					</p>
 				</section>
 			)}
+
+			{isHistoricalMode || notesOpen ? (
+				<PrivateResearchNotesPanel
+					snapshotAsOfDate={effectiveClockCutoff ?? effectiveWindow.end}
+					subjectType="factor"
+					subjectId={initialStudyId ?? initialPreset ?? "active-factor"}
+					isHistoricalMode={isHistoricalMode}
+					title="因子私人研究手记（绑定快照日）"
+				/>
+			) : (
+				<div className="flex items-center justify-between rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) px-3 py-2 text-xs">
+					<span className="text-(--text-secondary)">
+						私人研究手记（绑定快照日 {effectiveWindow.end} · 持久化至 SQLite）
+					</span>
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						data-testid="factor-private-notes-toggle"
+						onClick={() => setNotesOpen(true)}
+					>
+						展开私人手记
+					</Button>
+				</div>
+			)}
+
+			<FactorFalsifiedArchiveDrawer
+				open={falsifiedArchiveOpen}
+				onOpenChange={setFalsifiedArchiveOpen}
+				currentFormula={expression}
+				currentUniverse={selectedUniverse?.universeId ?? "csi800"}
+			/>
 
 			<FactorUniverseDrawer
 				open={universeDrawerOpen}

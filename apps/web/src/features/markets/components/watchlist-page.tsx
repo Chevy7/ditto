@@ -1,9 +1,24 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
+import type { LiveQuoteItemResponse } from "@/api/intraday";
+import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/api/signal-plans";
+import {
+	deleteWatchlistItem,
+	importLegacyWatchlist,
+	listWatchlistItems,
+	type UpsertWatchlistItemInput,
+	upsertWatchlistItem,
+	type WatchlistItemResponse,
+	watchlistItemsKeys,
+} from "@/api/watchlist-items";
+import { PriceRuler } from "@/components/data";
+import { HistoricalIndependentBanner } from "@/components/domain";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
+import { Button } from "@/components/ui/button";
+import { useNavigationTrailStore } from "@/features/navigation";
 import {
 	CatalogLayout,
 	Panel,
@@ -13,6 +28,8 @@ import {
 	toQueryClockParams,
 	useQueryClockStore,
 } from "@/features/shell";
+import { useLiveQuotes } from "@/hooks/use-live-quotes";
+import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { LOCAL_WATCHLIST_STORAGE_KEY, readLocalWatchlist } from "@/lib/local-watchlist";
 import { fetchWatchlistQuotes, type WatchlistQuoteItem, type WatchlistQuotesMode } from "../api/watchlist-quotes";
@@ -84,6 +101,14 @@ export interface WatchlistQuickChartSlotProps {
 
 const QUOTE_CELL_WIDTH_CLASS = "inline-flex w-[24rem] flex-none justify-end";
 
+function isCrossBorderQdiiEtf(instrument: MarketCatalogInstrument): boolean {
+	if (instrument.asset_class !== "etf") return false;
+	return (
+		/^(513|1595\d{2}|1596\d{2})/.test(instrument.ticker) ||
+		/纳指|标普|QDII|恒生|日经|海外|美国|德国|道琼斯|港股/i.test(instrument.name)
+	);
+}
+
 export function WatchlistPage({
 	resolveEntry,
 	searchCatalog,
@@ -99,8 +124,12 @@ export function WatchlistPage({
 	readonly sourceJudgmentId?: string;
 	readonly returnReviewId?: string;
 }) {
+	const queryClient = useQueryClient();
 	const navigate = useNavigate();
-	const [ids, setIds] = useState<number[]>(readLocalWatchlist);
+	const [pendingLegacyIds, setPendingLegacyIds] = useState<readonly number[]>(readLocalWatchlist);
+	const [isMigratingLegacy, setIsMigratingLegacy] = useState<boolean>(() => readLocalWatchlist().length > 0);
+	const [migratedNote, setMigratedNote] = useState<string | null>(null);
+	const migrationAttemptedRef = useRef(false);
 	const [mode, setMode] = useState<WatchlistQuotesMode>(readStoredMode);
 	const [selectedId, setSelectedId] = useState<number | null>(() => readStoredSelectedId(readLocalWatchlist()));
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
@@ -119,8 +148,82 @@ export function WatchlistPage({
 		livePhase: clockLivePhase,
 	});
 
+	// SQLite-backed mixed Watchlist query (Tier-1 persistence + hot backup).
+	// Wait for one-time legacy localStorage migration before issuing the initial GET
+	// so a pre-import GET cannot finish after POST /import-legacy and overwrite cache
+	// (TanStack Query v5 skips cancelRefetch when initial query data is still undefined).
+	const sqliteItemsQuery = useQuery({
+		queryKey: watchlistItemsKeys.list(),
+		queryFn: ({ signal }) => listWatchlistItems(undefined, signal),
+		enabled: !isMigratingLegacy,
+		retry: false,
+	});
+	const signalPlansProgress = useSignalPlansProgress();
+
+	// Automatic one-time idempotent migration from legacy browser localStorage to SQLite
 	useEffect(() => {
-		localStorage.setItem(LOCAL_WATCHLIST_STORAGE_KEY, JSON.stringify(ids));
+		if (migrationAttemptedRef.current) return;
+		const legacy = readLocalWatchlist();
+		if (legacy.length === 0) {
+			migrationAttemptedRef.current = true;
+			setIsMigratingLegacy(false);
+			return;
+		}
+		migrationAttemptedRef.current = true;
+		void importLegacyWatchlist(
+			legacy.map((instrumentId, idx) => ({
+				instrument_id: instrumentId,
+				sort_order: idx,
+			})),
+		)
+			.then(async (res) => {
+				await queryClient.cancelQueries({ queryKey: watchlistItemsKeys.all });
+				queryClient.setQueryData(watchlistItemsKeys.list(), res.items);
+				try {
+					localStorage.removeItem(LOCAL_WATCHLIST_STORAGE_KEY);
+				} catch {
+					// Ignore restricted localStorage
+				}
+				setPendingLegacyIds([]);
+				if (res.imported_count > 0) {
+					setMigratedNote(`已自动迁移 ${res.imported_count} 只旧版浏览器自选至 SQLite 持久化表。`);
+				}
+				setIsMigratingLegacy(false);
+				void queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
+			})
+			.catch(() => {
+				// Keep pendingLegacyIds visible on transient network failure; still load SQLite items
+				setIsMigratingLegacy(false);
+			});
+	}, [queryClient]);
+
+	const sqliteItemById = useMemo(() => {
+		const map = new Map<number, WatchlistItemResponse>();
+		for (const item of sqliteItemsQuery.data ?? []) {
+			map.set(item.instrument_id, item);
+		}
+		return map;
+	}, [sqliteItemsQuery.data]);
+
+	const ids = useMemo<number[]>(() => {
+		const seen = new Set<number>();
+		const ordered: number[] = [];
+		for (const item of sqliteItemsQuery.data ?? []) {
+			if (!seen.has(item.instrument_id)) {
+				seen.add(item.instrument_id);
+				ordered.push(item.instrument_id);
+			}
+		}
+		for (const legacyId of pendingLegacyIds) {
+			if (!seen.has(legacyId)) {
+				seen.add(legacyId);
+				ordered.push(legacyId);
+			}
+		}
+		return ordered;
+	}, [pendingLegacyIds, sqliteItemsQuery.data]);
+
+	useEffect(() => {
 		if (ids.length === 0) {
 			setSelectedId(null);
 			setQuickChartOpen(false);
@@ -128,6 +231,38 @@ export function WatchlistPage({
 			setSelectedId(ids[0] ?? null);
 		}
 	}, [ids, selectedId]);
+
+	const upsertMutation = useMutation({
+		mutationFn: ({ instrumentId, body }: { readonly instrumentId: number; readonly body: UpsertWatchlistItemInput }) =>
+			upsertWatchlistItem(instrumentId, body),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
+		},
+	});
+
+	const deleteMutation = useMutation({
+		mutationFn: (instrumentId: number) => deleteWatchlistItem(instrumentId),
+		onSuccess: (_res, removedId) => {
+			setPendingLegacyIds((prev) => prev.filter((id) => id !== removedId));
+			void queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
+		},
+	});
+
+	const clearAllMutation = useMutation({
+		mutationFn: async (targetIds: readonly number[]) => {
+			await Promise.all(targetIds.map((id) => deleteWatchlistItem(id).catch(() => null)));
+			try {
+				localStorage.removeItem(LOCAL_WATCHLIST_STORAGE_KEY);
+			} catch {
+				// Ignore restricted localStorage
+			}
+		},
+		onSuccess: () => {
+			setPendingLegacyIds([]);
+			setActiveOverlay(null);
+			void queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
+		},
+	});
 
 	useEffect(() => {
 		try {
@@ -160,6 +295,11 @@ export function WatchlistPage({
 			}),
 		enabled: ids.length > 0,
 		retry: false,
+	});
+	const liveQuotes = useLiveQuotes({
+		instrumentIds: ids,
+		clockMode: clockKey.mode,
+		asOfDate: clockKey.asOfDate,
 	});
 
 	const quoteByInstrument = useMemo(() => {
@@ -216,6 +356,12 @@ export function WatchlistPage({
 		if (selectedId === null) return;
 		const quoteItem = quoteByInstrument.get(selectedId);
 		const observeDate = mode === "common_date" ? commonTradeDate : (quoteItem?.quote_date ?? null);
+		useNavigationTrailStore.getState().pushFrame({
+			route: "/markets/watchlist",
+			label: "自选清单",
+			selectionKey: String(selectedId),
+			focusSelector: `[data-trail-selection-key="${selectedId}"]`,
+		});
 		void navigate({
 			to: "/instruments/$id",
 			params: { id: String(selectedId) },
@@ -259,13 +405,21 @@ export function WatchlistPage({
 	}, [activeOverlay, ids, openSelectedInstrument, selectedId]);
 
 	function addInstrument(instrumentId: number): void {
-		setIds((current) => (current.includes(instrumentId) ? current : [...current, instrumentId]));
+		upsertMutation.mutate({
+			instrumentId,
+			body: { sort_order: ids.length },
+		});
 		setSelectedId(instrumentId);
 		setActiveOverlay(null);
 	}
 
 	const mainContent = (
 		<div className="flex h-full min-h-0 flex-col">
+			{isHistoricalClock && (
+				<div className="shrink-0 border-b border-(--color-border-subtle) px-4 py-2">
+					<HistoricalIndependentBanner isHistorical={isHistoricalClock} asOfDate={clockAsOfDate} />
+				</div>
+			)}
 			<section
 				aria-label="观察列表摘要"
 				className="grid shrink-0 grid-cols-1 divide-y divide-(--color-border-subtle) border-b border-(--color-border-subtle) bg-(--color-surface-panel-base) md:grid-cols-3 md:divide-x md:divide-y-0"
@@ -274,7 +428,17 @@ export function WatchlistPage({
 			>
 				<div className="flex min-w-0 flex-col justify-center px-4 py-2.5">
 					<span className="text-xs text-(--color-foreground-tertiary)">当前清单</span>
-					<span className="mt-1 font-data text-sm">{ids.length} 个本地标的</span>
+					<div className="mt-1 flex flex-wrap items-center gap-2">
+						<span className="font-data text-sm">{ids.length} 个 SQLite 自选标的</span>
+						{liveQuotes.isActive && (
+							<span
+								data-testid="watchlist-live-reference-badge"
+								className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
+							>
+								盘中实时参考{liveQuotes.isLiveFetching ? " · 刷新中" : ""}
+							</span>
+						)}
+					</div>
 				</div>
 				<div className="flex min-w-0 flex-col justify-center px-4 py-2.5" data-testid="watchlist-anchor">
 					<span className="text-xs text-(--color-foreground-tertiary)">
@@ -343,13 +507,22 @@ export function WatchlistPage({
 			>
 				<Panel className="m-(--density-panel-padding)" data-info-unit="watchlist-main">
 					<PanelHeader
-						title="本地 Watchlist"
+						title="SQLite 混合自选清单"
 						subtitle={
 							mode === "common_date" && commonTradeDate
 								? `${ids.length} symbols · 共同交易日 ${commonTradeDate}（缺报价显式标注，不填0不充数）`
-								: `${ids.length} symbols · J/K 选行 · Space 联动 K 线 · Enter 展开详情`
+								: `${ids.length} symbols · J/K 选行 · Space 联动 K 线 · Enter 展开详情 · 含价位标尺与关注逻辑`
 						}
 					/>
+					{migratedNote && (
+						<p
+							role="status"
+							data-testid="watchlist-legacy-migrated-note"
+							className="border-b border-(--border-subtle) bg-(--surface-strip) px-4 py-1.5 text-xs text-(--text-secondary)"
+						>
+							{migratedNote}
+						</p>
+					)}
 					<PanelBody>
 						{ids.length === 0 && (
 							<div className="p-12 text-center">
@@ -365,10 +538,13 @@ export function WatchlistPage({
 									<WatchlistEntryRow
 										key={id}
 										instrumentId={id}
+										sqliteItem={sqliteItemById.get(id)}
+										syncedPlan={signalPlansProgress.byInstrumentId.get(id)}
 										mode={mode}
 										commonTradeDate={commonTradeDate}
 										marketLatestDate={marketLatestDate}
 										quoteItem={quoteByInstrument.get(id)}
+										liveQuote={liveQuotes.isActive ? liveQuotes.quoteByInstrumentId.get(id) : undefined}
 										quotesLoading={quotesQuery.isLoading}
 										quotesError={quotesQuery.isError}
 										onRetryQuotes={() => void quotesQuery.refetch()}
@@ -387,7 +563,9 @@ export function WatchlistPage({
 											}
 										}}
 										resolveEntry={resolveEntry}
-										onRemove={() => setIds((current) => current.filter((entry) => entry !== id))}
+										onSavePlan={(body) => upsertMutation.mutate({ instrumentId: id, body })}
+										savingPlan={upsertMutation.isPending}
+										onRemove={() => deleteMutation.mutate(id)}
 									/>
 								))}
 							</ul>
@@ -447,10 +625,13 @@ export function WatchlistPage({
 					>
 						<PanelHeader title="保存与证据边界" />
 						<PanelBody className="space-y-3 p-(--density-panel-padding) text-sm leading-6 text-(--color-foreground-secondary)">
-							<p>此清单仅保存在当前浏览器，不会同步到服务端或其他设备。</p>
 							<p>
-								A 股与 ETF
-								各自按真实最新可发布行情日展示；落后于市场最新日的资产类别显式标注「待更新」，与已确认停牌区分。
+								此清单与计划价位、关注逻辑、失效条件已持久化至本地 SQLite（Tier-1
+								关键业务数据，纳入工作站热备），首次进入时自动幂等迁移旧版浏览器自选。
+							</p>
+							<p>
+								A 股、场内 ETF 与跨境 QDII（T+1
+								净值滞后）各自按真实最新可发布行情日展示；落后于市场最新日的资产类别显式标注「待更新」，与已确认停牌区分。
 							</p>
 							<p>
 								切换「最近共同交易日」时，若单只标的在共同日无报价且无停牌证据，系统明确标注「缺该日报价」，绝不填 0
@@ -463,10 +644,7 @@ export function WatchlistPage({
 			<WatchlistOverlay
 				active={activeOverlay}
 				count={ids.length}
-				onClear={() => {
-					setIds([]);
-					setActiveOverlay(null);
-				}}
+				onClear={() => clearAllMutation.mutate(ids)}
 				onClose={() => setActiveOverlay(null)}
 				addForm={<WatchlistSearchForm savedIds={ids} searchCatalog={searchCatalog} onAdd={addInstrument} />}
 			/>
@@ -476,10 +654,13 @@ export function WatchlistPage({
 
 function WatchlistEntryRow({
 	instrumentId,
+	sqliteItem,
+	syncedPlan,
 	mode,
 	commonTradeDate,
 	marketLatestDate,
 	quoteItem,
+	liveQuote,
 	quotesLoading,
 	quotesError,
 	onRetryQuotes,
@@ -488,14 +669,19 @@ function WatchlistEntryRow({
 	onToggleQuickChart,
 	onRegisterMeta,
 	registerRowRef,
+	onSavePlan,
+	savingPlan,
 	onRemove,
 	resolveEntry,
 }: {
 	readonly instrumentId: number;
+	readonly sqliteItem: WatchlistItemResponse | undefined;
+	readonly syncedPlan: SignalPlanDetailResponse | undefined;
 	readonly mode: WatchlistQuotesMode;
 	readonly commonTradeDate: string | null;
 	readonly marketLatestDate: string | null;
 	readonly quoteItem: WatchlistQuoteItem | undefined;
+	readonly liveQuote: LiveQuoteItemResponse | undefined;
 	readonly quotesLoading: boolean;
 	readonly quotesError: boolean;
 	readonly onRetryQuotes: () => void;
@@ -504,9 +690,34 @@ function WatchlistEntryRow({
 	readonly onToggleQuickChart: () => void;
 	readonly onRegisterMeta: (instrument: MarketCatalogInstrument) => void;
 	readonly registerRowRef: (el: HTMLElement | null) => void;
+	readonly onSavePlan: (body: UpsertWatchlistItemInput) => void;
+	readonly savingPlan: boolean;
 	readonly onRemove: () => void;
 	readonly resolveEntry: WatchlistEntryFn;
 }) {
+	const [editingPlan, setEditingPlan] = useState(false);
+	const [entryStr, setEntryStr] = useState("");
+	const [stopStr, setStopStr] = useState("");
+	const [targetStr, setTargetStr] = useState("");
+	const [thesisStr, setThesisStr] = useState("");
+	const [invalidationStr, setInvalidationStr] = useState("");
+
+	const openEditor = () => {
+		setEntryStr(sqliteItem?.planned_entry != null ? String(sqliteItem.planned_entry) : "");
+		setStopStr(sqliteItem?.planned_stop != null ? String(sqliteItem.planned_stop) : "");
+		setTargetStr(sqliteItem?.planned_target != null ? String(sqliteItem.planned_target) : "");
+		setThesisStr(sqliteItem?.thesis ?? "");
+		setInvalidationStr(sqliteItem?.invalidation_condition ?? "");
+		setEditingPlan(true);
+	};
+
+	const parseOptNum = (raw: string): number | null => {
+		const trimmed = raw.trim();
+		if (!trimmed) return null;
+		const parsed = Number(trimmed);
+		return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+	};
+
 	const entry = useQuery({
 		queryKey: ["watchlist-entry", instrumentId],
 		queryFn: () => resolveEntry(instrumentId),
@@ -576,6 +787,15 @@ function WatchlistEntryRow({
 	const instrument = entry.data;
 	const observeDate = mode === "common_date" ? commonTradeDate : (quoteItem?.quote_date ?? null);
 	const linkSearch = observeDate && quoteItem?.close != null ? ({ tab: "chart", observeDate } as const) : undefined;
+	const spotPrice = liveQuote?.last_price ?? quoteItem?.close ?? null;
+	const hasRulerLevels =
+		sqliteItem?.planned_stop != null || sqliteItem?.planned_entry != null || sqliteItem?.planned_target != null;
+	const linkedPlanProgressLabel = syncedPlan
+		? formatPlanProgressShort(syncedPlan.progress)
+		: sqliteItem?.today_plan_progress
+			? sqliteItem.today_plan_progress.progress_label
+			: null;
+	const isQdii = isCrossBorderQdiiEtf(instrument);
 
 	return (
 		<li
@@ -584,72 +804,233 @@ function WatchlistEntryRow({
 			data-instrument-id={instrument.instrument_id}
 			data-selected={selected ? "true" : "false"}
 			data-row-state={instrument.is_active ? "active" : "delisted"}
-			className={`flex flex-wrap items-center gap-x-4 gap-y-1 border-l-2 px-4 py-2.5 text-sm transition-colors ${
+			className={`flex flex-col gap-2 border-l-2 px-4 py-2.5 text-sm transition-colors ${
 				selected
 					? "border-l-(--brand-accent) bg-(--interaction-selected-bg)"
 					: "border-l-transparent hover:bg-(--color-interaction-hover-subtle-bg)"
 			}`}
 		>
-			<div className="min-w-[11rem] flex-1">
-				<Link
-					ref={registerRowRef}
-					to="/instruments/$id"
-					params={{ id: String(instrument.instrument_id) }}
-					{...(linkSearch ? { search: linkSearch } : {})}
-					onFocus={onSelect}
-					onClick={onSelect}
-					className="font-medium hover:text-(--color-accent)"
-				>
-					{instrument.name}
-				</Link>
-				<p className="font-mono text-xs text-(--color-foreground-tertiary)">ID {instrument.instrument_id}</p>
+			<div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+				<div className="min-w-[11rem] flex-1">
+					<div className="flex flex-wrap items-center gap-1.5">
+						<Link
+							ref={registerRowRef}
+							to="/instruments/$id"
+							params={{ id: String(instrument.instrument_id) }}
+							{...(linkSearch ? { search: linkSearch } : {})}
+							data-trail-selection-key={String(instrument.instrument_id)}
+							onFocus={onSelect}
+							onClick={() => {
+								onSelect();
+								useNavigationTrailStore.getState().pushFrame({
+									route: "/markets/watchlist",
+									label: "自选清单",
+									selectionKey: String(instrument.instrument_id),
+									focusSelector: `[data-trail-selection-key="${instrument.instrument_id}"]`,
+								});
+							}}
+							className="font-medium hover:text-(--color-accent)"
+						>
+							{instrument.name}
+						</Link>
+						{isQdii && (
+							<span
+								data-testid={`watchlist-qdii-lag-${instrument.instrument_id}`}
+								className="rounded-(--radius-2) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-1.5 py-0.5 text-xs font-medium text-(--text-warning)"
+							>
+								QDII T+1 净值滞后
+							</span>
+						)}
+						{linkedPlanProgressLabel && (
+							<span
+								data-testid={`watchlist-plan-progress-${instrument.instrument_id}`}
+								className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs text-(--brand-accent-stamp-fg)"
+							>
+								今日计划 · {linkedPlanProgressLabel}
+							</span>
+						)}
+					</div>
+					<p className="font-mono text-xs text-(--color-foreground-tertiary)">ID {instrument.instrument_id}</p>
+				</div>
+				<span className="w-32 font-mono text-xs text-(--color-foreground-secondary)">
+					{instrument.ticker} · {instrument.exchange}
+				</span>
+				<span className="flex w-24 items-center gap-1 text-(--color-foreground-tertiary)">
+					{instrument.asset_class}
+					{instrument.is_active ? null : (
+						<span className="rounded bg-(--color-risk-warning)/10 px-1 py-0.5 text-xs text-(--color-risk-warning)">
+							已退出
+						</span>
+					)}
+				</span>
+				<WatchlistQuoteCell
+					mode={mode}
+					commonTradeDate={commonTradeDate}
+					marketLatestDate={marketLatestDate}
+					instrumentName={instrument.name}
+					item={quoteItem}
+					liveQuote={liveQuote}
+					isLoading={quotesLoading}
+					isError={quotesError}
+					onRetry={onRetryQuotes}
+				/>
+				<div className="flex shrink-0 items-center gap-1.5">
+					<button
+						type="button"
+						data-testid={`watchlist-edit-plan-${instrument.instrument_id}`}
+						onClick={(event) => {
+							event.stopPropagation();
+							if (editingPlan) {
+								setEditingPlan(false);
+							} else {
+								openEditor();
+							}
+						}}
+						className="rounded-md border border-(--color-border-subtle) px-2 py-1 text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+					>
+						{editingPlan ? "收起计划" : "计划/逻辑"}
+					</button>
+					<button
+						type="button"
+						aria-label={`快查 K 线 ${instrument.name}`}
+						data-testid={`watchlist-quick-chart-${instrument.instrument_id}`}
+						onClick={(event) => {
+							event.stopPropagation();
+							onToggleQuickChart();
+						}}
+						className="rounded-md border border-(--color-border-subtle) px-2 py-1 text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+					>
+						K线
+					</button>
+					<button
+						type="button"
+						aria-label={`移除 ${instrument.name}`}
+						onClick={(event) => {
+							event.stopPropagation();
+							onRemove();
+						}}
+						className="rounded-md border border-(--color-border-subtle) px-2 py-1 text-xs hover:bg-(--color-interaction-hover-subtle-bg)"
+					>
+						移除
+					</button>
+				</div>
 			</div>
-			<span className="w-32 font-mono text-xs text-(--color-foreground-secondary)">
-				{instrument.ticker} · {instrument.exchange}
-			</span>
-			<span className="flex w-24 items-center gap-1 text-(--color-foreground-tertiary)">
-				{instrument.asset_class}
-				{instrument.is_active ? null : (
-					<span className="rounded bg-(--color-risk-warning)/10 px-1 py-0.5 text-xs text-(--color-risk-warning)">
-						已退出
-					</span>
-				)}
-			</span>
-			<WatchlistQuoteCell
-				mode={mode}
-				commonTradeDate={commonTradeDate}
-				marketLatestDate={marketLatestDate}
-				instrumentName={instrument.name}
-				item={quoteItem}
-				isLoading={quotesLoading}
-				isError={quotesError}
-				onRetry={onRetryQuotes}
-			/>
-			<div className="flex shrink-0 items-center gap-1.5">
-				<button
-					type="button"
-					aria-label={`快查 K 线 ${instrument.name}`}
-					data-testid={`watchlist-quick-chart-${instrument.instrument_id}`}
-					onClick={(event) => {
-						event.stopPropagation();
-						onToggleQuickChart();
-					}}
-					className="rounded-md border border-(--color-border-subtle) px-2 py-1 text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+
+			{/* PriceRuler + Thesis / Invalidation Summary */}
+			{(hasRulerLevels || sqliteItem?.thesis || sqliteItem?.invalidation_condition) && (
+				<div className="flex flex-wrap items-center justify-between gap-3 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-3 py-1.5 text-xs">
+					{hasRulerLevels && (
+						<PriceRuler
+							stopPrice={sqliteItem?.planned_stop ?? null}
+							entryPrice={sqliteItem?.planned_entry ?? null}
+							spotPrice={spotPrice}
+							targetPrice={sqliteItem?.planned_target ?? null}
+						/>
+					)}
+					<div className="min-w-0 flex-1 space-y-0.5 text-(--text-secondary)">
+						{sqliteItem?.thesis && (
+							<p className="truncate">
+								<span className="font-medium text-(--text-primary)">逻辑：</span>
+								{sqliteItem.thesis}
+							</p>
+						)}
+						{sqliteItem?.invalidation_condition && (
+							<p className="truncate">
+								<span className="font-medium text-(--status-warn-fg)">失效：</span>
+								{sqliteItem.invalidation_condition}
+							</p>
+						)}
+					</div>
+				</div>
+			)}
+
+			{/* Inline SQLite Plan Levels & Thesis / Invalidation Editor */}
+			{editingPlan && (
+				<div
+					data-testid={`watchlist-plan-editor-${instrument.instrument_id}`}
+					className="grid gap-2 rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) p-2.5 text-xs sm:grid-cols-3"
 				>
-					K线
-				</button>
-				<button
-					type="button"
-					aria-label={`移除 ${instrument.name}`}
-					onClick={(event) => {
-						event.stopPropagation();
-						onRemove();
-					}}
-					className="rounded-md border border-(--color-border-subtle) px-2 py-1 text-xs hover:bg-(--color-interaction-hover-subtle-bg)"
-				>
-					移除
-				</button>
-			</div>
+					<label className="grid gap-1 text-(--text-secondary)">
+						计划入场价
+						<input
+							aria-label="计划入场价"
+							type="number"
+							step="0.01"
+							value={entryStr}
+							onChange={(e) => setEntryStr(e.currentTarget.value)}
+							className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-1 font-data text-xs text-(--text-primary)"
+						/>
+					</label>
+					<label className="grid gap-1 text-(--text-secondary)">
+						计划止损价
+						<input
+							aria-label="计划止损价"
+							type="number"
+							step="0.01"
+							value={stopStr}
+							onChange={(e) => setStopStr(e.currentTarget.value)}
+							className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-1 font-data text-xs text-(--text-primary)"
+						/>
+					</label>
+					<label className="grid gap-1 text-(--text-secondary)">
+						计划目标价
+						<input
+							aria-label="计划目标价"
+							type="number"
+							step="0.01"
+							value={targetStr}
+							onChange={(e) => setTargetStr(e.currentTarget.value)}
+							className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-1 font-data text-xs text-(--text-primary)"
+						/>
+					</label>
+					<label className="grid gap-1 text-(--text-secondary) sm:col-span-3">
+						关注逻辑
+						<input
+							aria-label="关注逻辑"
+							type="text"
+							value={thesisStr}
+							onChange={(e) => setThesisStr(e.currentTarget.value)}
+							placeholder="记录趋势/结构位或景气逻辑…"
+							className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-1 text-xs text-(--text-primary)"
+						/>
+					</label>
+					<label className="grid gap-1 text-(--text-secondary) sm:col-span-3">
+						失效条件
+						<input
+							aria-label="失效条件"
+							type="text"
+							value={invalidationStr}
+							onChange={(e) => setInvalidationStr(e.currentTarget.value)}
+							placeholder="明确跌破何处或什么事件后放弃跟踪…"
+							className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-1 text-xs text-(--text-primary)"
+						/>
+					</label>
+					<div className="flex justify-end gap-2 sm:col-span-3">
+						<Button type="button" size="xs" variant="outline" onClick={() => setEditingPlan(false)}>
+							取消
+						</Button>
+						<Button
+							type="button"
+							size="xs"
+							variant="default"
+							disabled={savingPlan}
+							data-testid={`watchlist-save-plan-${instrument.instrument_id}`}
+							onClick={() => {
+								onSavePlan({
+									planned_entry: parseOptNum(entryStr),
+									planned_stop: parseOptNum(stopStr),
+									planned_target: parseOptNum(targetStr),
+									thesis: thesisStr.trim(),
+									invalidation_condition: invalidationStr.trim(),
+								});
+								setEditingPlan(false);
+							}}
+						>
+							保存至 SQLite
+						</Button>
+					</div>
+				</div>
+			)}
 		</li>
 	);
 }
@@ -660,6 +1041,7 @@ function WatchlistQuoteCell({
 	marketLatestDate,
 	instrumentName,
 	item,
+	liveQuote,
 	isLoading,
 	isError,
 	onRetry,
@@ -669,6 +1051,7 @@ function WatchlistQuoteCell({
 	readonly marketLatestDate: string | null;
 	readonly instrumentName: string;
 	readonly item: WatchlistQuoteItem | undefined;
+	readonly liveQuote: LiveQuoteItemResponse | undefined;
 	readonly isLoading: boolean;
 	readonly isError: boolean;
 	readonly onRetry: () => void;
@@ -728,6 +1111,17 @@ function WatchlistQuoteCell({
 
 	return (
 		<span className={`${QUOTE_CELL_WIDTH_CLASS} flex items-baseline justify-end gap-3`}>
+			{liveQuote && (
+				<span
+					data-testid={`watchlist-live-quote-${liveQuote.instrument_id ?? liveQuote.ts_code}`}
+					className="rounded-(--radius-2) bg-(--surface-canvas) px-1.5 py-0.5 font-data text-xs tabular-nums text-(--brand-accent)"
+				>
+					实时 {liveQuote.last_price.toFixed(2)}
+					{liveQuote.change_pct != null
+						? ` ${liveQuote.change_pct > 0 ? "+" : liveQuote.change_pct < 0 ? "−" : ""}${Math.abs(liveQuote.change_pct).toFixed(2)}%`
+						: ""}
+				</span>
+			)}
 			<span data-quote-field="close" className="w-20 text-right font-data text-sm tabular-nums">
 				{item.close.toFixed(2)}
 			</span>
@@ -814,7 +1208,7 @@ function WatchlistSearchForm({
 				<button
 					type="submit"
 					disabled={draft.trim().length === 0}
-					className="w-full rounded-md bg-(--brand-accent) px-3 py-2 text-sm font-medium text-(--brand-accent-fg) disabled:opacity-50"
+					className="w-full rounded-md bg-(--action-primary-bg) px-3 py-2 text-sm font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover) disabled:opacity-50"
 				>
 					检索
 				</button>

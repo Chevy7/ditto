@@ -1,0 +1,239 @@
+import { describe, expect, it } from "vitest";
+import {
+	batchSimulateSignals,
+	bookSignalPlanLeg,
+	confirmSignalPlanLeg,
+	formatPlanProgressShort,
+	listOrderDraftBatches,
+	listSignalPlans,
+	previewSignalVeto,
+	saveOrderDraftBatch,
+	signalPlanKeys,
+	undoLastSignalPlanLeg,
+	unvetoSignalPlan,
+	upsertSignalPlan,
+	vetoSignalPlan,
+	withdrawSignalPlanConfirm,
+} from "./signal-plans";
+
+describe("signal-plans API adapter", () => {
+	it("builds stable query keys", () => {
+		expect(signalPlanKeys.list()).toEqual(["signal-plans", "list", {}]);
+		expect(signalPlanKeys.list({ accountId: "manual-a", signalDate: "2026-10-15" })).toEqual([
+			"signal-plans",
+			"list",
+			{ accountId: "manual-a", signalDate: "2026-10-15" },
+		]);
+		expect(signalPlanKeys.batches({ accountId: "manual-a" })).toEqual([
+			"signal-plans",
+			"batches",
+			{ accountId: "manual-a" },
+		]);
+	});
+
+	it("formats canonical short progress labels prioritizing pending confirmation over booked/remaining", () => {
+		expect(
+			formatPlanProgressShort({
+				planned_shares: 700,
+				booked_shares: 400,
+				confirmed_pending_shares: 200,
+				remaining_shares: 100,
+				progress_label: "待登记 200 股",
+				status: "partially_booked",
+			}),
+		).toBe("待登记 200 股 · 已登记 400 / 700 股");
+
+		expect(
+			formatPlanProgressShort({
+				planned_shares: 700,
+				booked_shares: 0,
+				confirmed_pending_shares: 300,
+				remaining_shares: 400,
+				progress_label: "待登记 300 股",
+				status: "pending",
+			}),
+		).toBe("待登记 300 股");
+
+		expect(
+			formatPlanProgressShort({
+				planned_shares: 700,
+				booked_shares: 400,
+				confirmed_pending_shares: 0,
+				remaining_shares: 300,
+				progress_label: "已登记 400 / 700 股 · 余 300 股",
+				status: "partially_booked",
+			}),
+		).toBe("已登记 400 / 700 股 · 余 300 股");
+
+		expect(
+			formatPlanProgressShort({
+				planned_shares: 700,
+				booked_shares: 700,
+				confirmed_pending_shares: 0,
+				remaining_shares: 0,
+				progress_label: "已全额登记 700 / 700 股",
+				status: "fully_booked",
+			}),
+		).toBe("已全额登记 700 / 700 股");
+
+		expect(
+			formatPlanProgressShort({
+				planned_shares: 700,
+				booked_shares: 0,
+				confirmed_pending_shares: 0,
+				remaining_shares: 700,
+				progress_label: "",
+				status: "vetoed",
+			}),
+		).toBe("已否决");
+
+		expect(
+			formatPlanProgressShort({
+				planned_shares: 700,
+				booked_shares: 0,
+				confirmed_pending_shares: 0,
+				remaining_shares: 700,
+				progress_label: "",
+				status: "pending",
+			}),
+		).toBe("计划 700 股");
+	});
+
+	it("executes full multi-fill plan lifecycle against typed contract endpoints", async () => {
+		const initial = await listSignalPlans();
+		expect(Array.isArray(initial)).toBe(true);
+
+		const created = await upsertSignalPlan({
+			plan_id: "plan-exit-700",
+			account_id: "manual-a",
+			signal_date: "2026-10-15",
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: "2026-10-15",
+			instrument_id: 1000001,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60,
+			stop_price: 55,
+			target_price: 70,
+			risk_1r: 3500,
+		});
+		expect(created.plan_id).toBe("plan-exit-700");
+		expect(created.progress.remaining_shares).toBe(700);
+
+		const filtered = await listSignalPlans({
+			accountId: "manual-a",
+			signalDate: "2026-10-15",
+			instrumentId: 1000001,
+			status: "pending",
+		});
+		expect(filtered.some((p) => p.plan_id === "plan-exit-700")).toBe(true);
+
+		const confirmed = await confirmSignalPlanLeg("plan-exit-700", {
+			shares: 300,
+			price: 60.5,
+			executed_at: "10:15:00",
+		});
+		expect(confirmed.confirmed_pending?.shares).toBe(300);
+		expect(confirmed.progress.remaining_shares).toBe(400);
+
+		const withdrawn = await withdrawSignalPlanConfirm("plan-exit-700");
+		expect(withdrawn.cleared_shares).toBe(300);
+		expect(withdrawn.plan.confirmed_pending).toBeNull();
+
+		await confirmSignalPlanLeg("plan-exit-700", {
+			shares: 400,
+			price: 60.2,
+			executed_at: "10:15:00",
+		});
+		const booked = await bookSignalPlanLeg("plan-exit-700", {
+			actor: "trader",
+			fees: "10",
+			tax: "12",
+			note: "first leg",
+		});
+		expect(booked.plan.progress.booked_shares).toBe(400);
+		expect(booked.plan.progress.remaining_shares).toBe(300);
+
+		// Book without explicit body tests optional body branch
+		await confirmSignalPlanLeg("plan-exit-700", {
+			shares: 200,
+			price: 61.0,
+			executed_at: "10:40:00",
+		});
+		const booked2 = await bookSignalPlanLeg("plan-exit-700");
+		expect(booked2.plan.progress.booked_shares).toBe(600);
+
+		const undone = await undoLastSignalPlanLeg("plan-exit-700", { note: "rollback leg 2" });
+		expect(undone.restored_draft.shares).toBe(200);
+		expect(undone.plan.progress.booked_shares).toBe(400);
+
+		// Undo without body tests optional body branch
+		const undone1 = await undoLastSignalPlanLeg("plan-exit-700");
+		expect(undone1.plan.progress.booked_shares).toBe(0);
+
+		const vetoed = await vetoSignalPlan("plan-exit-700");
+		expect(vetoed.status).toBe("vetoed");
+
+		const unvetoed = await unvetoSignalPlan("plan-exit-700");
+		expect(unvetoed.status).toBe("pending");
+	});
+
+	it("executes batch-simulate, veto-preview, and order-draft-batches endpoints", async () => {
+		const sim = await batchSimulateSignals({
+			account_id: "manual-a",
+			starting_cash: 100_000,
+			total_equity: 250_000,
+			items: [
+				{
+					plan_id: "plan-1",
+					instrument_id: 1000001,
+					ts_code: "600519.SH",
+					name: "贵州茅台",
+					side: "sell",
+					planned_shares: 700,
+					booked_shares: 0,
+					confirmed_pending_shares: 300,
+					confirmed_pending_price: 60,
+					remaining_unconfirmed_shares: 400,
+					plan_price: 60,
+					industry: "食品饮料",
+				},
+			],
+		});
+		expect(sim.var_status).toBe("uncomputed");
+		expect(sim.stress_status).toBe("uncomputed");
+		expect(sim.leave_one_out_cash_options.length).toBeGreaterThanOrEqual(1);
+
+		const preview = await previewSignalVeto({
+			mode: "not_in_batch",
+			account_id: "manual-a",
+			starting_cash: 100_000,
+			total_equity: 250_000,
+			target: {
+				instrument_id: 1000002,
+				ts_code: "300750.SZ",
+				name: "宁德时代",
+				side: "buy",
+				planned_shares: 200,
+				plan_price: 100,
+			},
+			batch_items: [],
+		});
+		expect(preview.mode).toBe("not_in_batch");
+		expect(preview.batch_cash_delta).toBe(0);
+
+		const savedBatch = await saveOrderDraftBatch({
+			account_id: "manual-a",
+			signal_date: "2026-10-15",
+			items: [{ instrument_id: 1000001, shares: 300 }],
+			cash_summary: { full_batch_cash: 118000 },
+		});
+		expect(savedBatch.account_id).toBe("manual-a");
+
+		const batches = await listOrderDraftBatches({ accountId: "manual-a", signalDate: "2026-10-15", limit: 10 });
+		expect(batches.some((b) => b.batch_id === savedBatch.batch_id)).toBe(true);
+
+		const allBatches = await listOrderDraftBatches();
+		expect(Array.isArray(allBatches)).toBe(true);
+	});
+});

@@ -1,0 +1,250 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/api/signal-plans";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
+import { server } from "@/mocks/server";
+import { InstrumentChartView } from "./instrument-chart-view";
+import { InstrumentMetaStrip } from "./instrument-meta-strip";
+
+vi.mock("@/components/chart", async () => {
+	const actual = await vi.importActual<typeof import("@/components/chart")>("@/components/chart");
+	return {
+		...actual,
+		ChartCockpit: ({
+			chartId,
+			series,
+			referenceLines,
+			priceLabels,
+			identity,
+		}: {
+			readonly chartId: string;
+			readonly series: readonly { readonly bars: readonly unknown[] }[];
+			readonly referenceLines?: readonly { readonly id: string; readonly label: string }[];
+			readonly priceLabels?: readonly { readonly id: string; readonly label: string; readonly valueText: string }[];
+			readonly identity: { readonly period?: string | null };
+		}) => (
+			<div
+				data-testid={`mock-cockpit-${chartId}`}
+				data-period={identity.period ?? ""}
+				data-bar-count={String(series[0]?.bars.length ?? 0)}
+				data-ref-labels={(referenceLines ?? []).map((l) => l.label).join("|")}
+				data-price-labels={(priceLabels ?? []).map((l) => `${l.label} ${l.valueText}`).join("|")}
+			/>
+		),
+	};
+});
+
+function createWrapper() {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return ({ children }: { children: ReactNode }) => (
+		<QueryClientProvider client={client}>{children}</QueryClientProvider>
+	);
+}
+
+afterEach(() => {
+	server.resetHandlers();
+});
+
+describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Switch, SQLite Observation, Focus Mode F & Plan Progress Sync", () => {
+	it("defaults to '明日候选' from Screener, saves observation to SQLite, switches to '今日已有计划' in-place preserving timeframe/window, and hides switcher when only one object exists", async () => {
+		const user = userEvent.setup();
+		// Seed a today plan for instrument 1000001 so dual-context has BOTH tomorrow candidate + today plan
+		await upsertSignalPlan({
+			plan_id: "plan-chart-700",
+			account_id: "manual-a",
+			signal_date: "2026-10-15",
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: "2026-10-15",
+			instrument_id: 1000001,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60.0,
+			stop_price: 55.0,
+			target_price: 70.0,
+		});
+		await confirmSignalPlanLeg("plan-chart-700", { shares: 400, price: 60.0, executed_at: "10:15:00" });
+		await bookSignalPlanLeg("plan-chart-700", {
+			actor: "trader",
+			trade_date: "2026-10-15",
+			settlement_date: "2026-10-15",
+		});
+
+		render(
+			<>
+				<InstrumentMetaStrip id="1000001" observeDate="2026-10-15" />
+				<InstrumentChartView id="1000001" source="screener" observeDate="2026-10-15" />
+			</>,
+			{ wrapper: createWrapper() },
+		);
+
+		// View 4 of 7-view sync in InstrumentMetaStrip
+		await waitFor(() => {
+			expect(screen.getByTestId("instrument-meta-plan-progress")).toHaveTextContent("已登记 400 / 700 股 · 余 300 股");
+		});
+
+		// From Screener -> defaults to "明日候选"
+		const rail = await screen.findByTestId("chart-decision-rail");
+		expect(rail).toHaveAttribute("data-object-mode", "tomorrow_candidate");
+		expect(rail).toHaveTextContent("观察中 · 待今日收盘确认 · 最早明日开盘");
+
+		// Save observation to SQLite
+		fireEvent.change(screen.getByTestId("chart-observation-note-input"), {
+			target: { value: "突破 K1 关注明日开盘量能" },
+		});
+		await user.click(screen.getByTestId("chart-save-observation-btn"));
+		await waitFor(() => {
+			expect(rail).toHaveTextContent("突破 K1 关注明日开盘量能");
+		});
+
+		// Switch timeframe to weekly first -> switching dual-object MUST keep period="weekly" unchanged!
+		await user.click(screen.getByRole("button", { name: "周" }));
+		await waitFor(() => {
+			expect(screen.getByTestId("mock-cockpit-instrument-candles-1000001")).toHaveAttribute("data-period", "weekly");
+		});
+
+		// Switcher "查看今日已有计划" is visible because has_both_objects === true
+		const switchBtn = screen.getByTestId("chart-dual-object-switch-btn");
+		expect(switchBtn).toHaveTextContent("查看今日已有计划");
+		await user.click(switchBtn);
+
+		// In-place switch: right rail switches to today_plan, referenceLines update, period stays "weekly"
+		expect(rail).toHaveAttribute("data-object-mode", "today_plan");
+		expect(rail).toHaveTextContent("已登记 400 / 700 股 · 余 300 股");
+		expect(screen.getByTestId("mock-cockpit-instrument-candles-1000001")).toHaveAttribute("data-period", "weekly");
+		expect(screen.getByTestId("mock-cockpit-instrument-candles-1000001").getAttribute("data-ref-labels")).toContain(
+			"计划入场",
+		);
+		expect(screen.getByTestId("chart-dual-object-switch-btn")).toHaveTextContent("切回明日候选");
+
+		// When only ONE object exists (no today plan), switcher MUST NOT render
+		server.use(
+			http.get("/api/v1/market/instruments/:instrumentId/dual-context", ({ params }) =>
+				HttpResponse.json({
+					data: {
+						instrument_id: Number(params["instrumentId"]),
+						ts_code: "300750.SZ",
+						name: "宁德时代",
+						asset_class: "stock",
+						clock: {
+							mode: "live",
+							as_of_date: "2026-10-15",
+							phase: "POST_CLOSE",
+							display_label: "实时 · 2026-10-15",
+						},
+						has_both_objects: false,
+						is_suspended: false,
+						candidate_object: {
+							source: "screener",
+							screener_id: "mom-20",
+							screener_name: "动量精选",
+							rank: 5,
+							prev_rank: 14,
+							score: 0.9,
+							planned_entry: 210.0,
+							thesis: "",
+							invalidation_condition: "",
+							temporal_context: {
+								observation_date: "2026-10-15",
+								basis_close_date: "2026-10-15",
+								earliest_executable_date: "2026-10-16",
+							},
+						},
+						today_plan_object: null,
+					},
+				}),
+			),
+		);
+		render(<InstrumentChartView id="1000002" source="screener" observeDate="2026-10-15" />, {
+			wrapper: createWrapper(),
+		});
+		await waitFor(() => {
+			expect(screen.getAllByTestId("chart-decision-rail")).toHaveLength(2);
+		});
+		// Only the first instance (1000001) has the switcher button; 1000002 does not!
+		expect(screen.getAllByTestId("chart-dual-object-switch-btn")).toHaveLength(1);
+	});
+
+	it("toggles Focus Mode with 'F', keeps persistent halt indicator visible across timeframes, and exits Focus Mode on Esc BEFORE trail.pop()", async () => {
+		const user = userEvent.setup();
+		const fallbackTrailPop = vi.fn(() => true);
+		const detachFallback = attachGlobalShortcuts({
+			priority: "fallback",
+			onEscape: fallbackTrailPop,
+		});
+
+		server.use(
+			http.get("/api/v1/market/instruments/:instrumentId/dual-context", ({ params }) =>
+				HttpResponse.json({
+					data: {
+						instrument_id: Number(params["instrumentId"]),
+						ts_code: "600519.SH",
+						name: "贵州茅台",
+						asset_class: "stock",
+						clock: {
+							mode: "live",
+							as_of_date: "2026-10-15",
+							phase: "POST_CLOSE",
+							display_label: "实时 · 2026-10-15",
+						},
+						has_both_objects: false,
+						is_suspended: true,
+						candidate_object: {
+							source: "screener",
+							screener_id: "mom-20",
+							screener_name: "动量精选",
+							rank: 3,
+							prev_rank: 12,
+							score: 0.95,
+							planned_entry: 60.0,
+							thesis: "",
+							invalidation_condition: "",
+							temporal_context: {
+								observation_date: "2026-10-15",
+								basis_close_date: "2026-10-15",
+								earliest_executable_date: "2026-10-16",
+							},
+						},
+						today_plan_object: null,
+					},
+				}),
+			),
+		);
+
+		try {
+			render(<InstrumentChartView id="1000001" source="screener" observeDate="2026-10-15" />, {
+				wrapper: createWrapper(),
+			});
+
+			const layout = await screen.findByTestId("chart-workspace-layout");
+			expect(layout).toHaveAttribute("data-focus-mode", "false");
+			expect(await screen.findByTestId("chart-decision-rail")).toBeInTheDocument();
+			expect(screen.getByTestId("chart-persistent-halt-indicator")).toHaveTextContent("停牌");
+
+			// Press F -> enters focus mode, collapses right rail, KEEPS halt indicator visible!
+			fireEvent.keyDown(window, { key: "f" });
+			expect(layout).toHaveAttribute("data-focus-mode", "true");
+			expect(screen.queryByTestId("chart-decision-rail")).not.toBeInTheDocument();
+			expect(screen.getByTestId("chart-persistent-halt-indicator")).toBeVisible();
+
+			// Switching timeframe while in focus mode STILL keeps halt indicator visible
+			await user.click(screen.getByRole("button", { name: "周" }));
+			expect(screen.getByTestId("chart-persistent-halt-indicator")).toBeVisible();
+
+			// First Esc -> exits focus mode ONLY (does NOT invoke fallback trail.pop()!)
+			fireEvent.keyDown(window, { key: "Escape" });
+			expect(layout).toHaveAttribute("data-focus-mode", "false");
+			expect(screen.getByTestId("chart-decision-rail")).toBeInTheDocument();
+			expect(fallbackTrailPop).not.toHaveBeenCalled();
+
+			// Second Esc -> now focus mode is off, so fallback trail.pop() runs!
+			fireEvent.keyDown(window, { key: "Escape" });
+			expect(fallbackTrailPop).toHaveBeenCalledTimes(1);
+		} finally {
+			detachFallback();
+		}
+	});
+});

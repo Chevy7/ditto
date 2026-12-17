@@ -12,11 +12,14 @@ from ditto_backtest._constants import TRADING_DAYS_PER_YEAR
 
 __all__ = [
     "TRADING_DAYS_PER_YEAR",
+    "AllocationMethod",
+    "MacroRegimeFilter",
     "ParameterAxis",
     "ParameterSweepCell",
     "ParameterSweepResult",
     "PriceMode",
     "RebalanceFreq",
+    "TrailingStopMode",
     "VectorizedBacktestConfig",
     "VectorizedBacktestResult",
     "VectorizedMarketPanel",
@@ -26,7 +29,18 @@ __all__ = [
 
 type PriceMode = Literal["next_open", "next_vwap", "close"]
 type RebalanceFreq = Literal["daily", "weekly", "monthly"]
+type AllocationMethod = Literal[
+    "equal_weight",
+    "inverse_vol",
+    "score_weight",
+    "risk_parity",
+    "cvxpy_turnover_penalized",
+]
+type MacroRegimeFilter = Literal["none", "risk_on_only", "defensive_cash"]
+type TrailingStopMode = Literal["none", "hwm_pct", "atr_multiple"]
+type FloatArray1D = npt.NDArray[np.float64]
 type FloatArray2D = npt.NDArray[np.float64]
+type BoolArray1D = npt.NDArray[np.bool_]
 type BoolArray2D = npt.NDArray[np.bool_]
 
 
@@ -45,6 +59,14 @@ class VectorizedMarketPanel:
     is_limit_down: BoolArray2D
     adv_20d: FloatArray2D
     volatility_20d: FloatArray2D
+    breadth_pct: FloatArray1D | None = None
+    pre_window_index_close: FloatArray1D | None = None
+    high: FloatArray2D | None = None
+    low: FloatArray2D | None = None
+    atr_20: FloatArray2D | None = None
+    industries: tuple[str, ...] | None = None
+    industries_by_date: tuple[tuple[str, ...], ...] | None = None
+    is_etf_mask: BoolArray1D | None = None
 
     def __post_init__(self) -> None:
         """Validate all panel matrices share shape ``(len(dates), len(ids))``."""
@@ -69,19 +91,79 @@ class VectorizedMarketPanel:
                     f"does not match expected {expected}"
                 )
                 raise ValueError(msg)
+        for opt_2d in ("high", "low", "atr_20"):
+            arr = getattr(self, opt_2d)
+            if arr is not None and arr.shape != expected:
+                msg = (
+                    f"VectorizedMarketPanel.{opt_2d} shape {arr.shape} "
+                    f"does not match expected {expected}"
+                )
+                raise ValueError(msg)
+        if self.breadth_pct is not None and self.breadth_pct.shape != (t_len,):
+            msg = (
+                f"VectorizedMarketPanel.breadth_pct shape {self.breadth_pct.shape} "
+                f"does not match expected {(t_len,)}"
+            )
+            raise ValueError(msg)
+        self._validate_industries(t_len=t_len, n_len=n_len)
+        if self.is_etf_mask is not None and self.is_etf_mask.shape != (n_len,):
+            msg = (
+                f"VectorizedMarketPanel.is_etf_mask shape {self.is_etf_mask.shape} "
+                f"does not match expected {(n_len,)}"
+            )
+            raise ValueError(msg)
+
+    def _validate_industries(self, *, t_len: int, n_len: int) -> None:
+        if self.industries is not None and len(self.industries) != n_len:
+            msg = (
+                f"VectorizedMarketPanel.industries length {len(self.industries)} "
+                f"does not match expected {n_len}"
+            )
+            raise ValueError(msg)
+        if self.industries_by_date is None:
+            return
+        if len(self.industries_by_date) != t_len:
+            msg = (
+                "VectorizedMarketPanel.industries_by_date length "
+                f"{len(self.industries_by_date)} does not match expected {t_len}"
+            )
+            raise ValueError(msg)
+        for row_inds in self.industries_by_date:
+            if len(row_inds) != n_len:
+                msg = (
+                    "VectorizedMarketPanel.industries_by_date row length "
+                    f"{len(row_inds)} does not match expected {n_len}"
+                )
+                raise ValueError(msg)
 
 
 @dataclass(frozen=True, slots=True)
 class VectorizedBacktestConfig:
-    """Execution, rebalance, cost, and impact assumptions for Track 1."""
+    """Execution, rebalance, Block 3/4 overlays, cost, and impact assumptions."""
 
     initial_cash: float = 1_000_000.0
     rebalance_freq: RebalanceFreq = "weekly"
     rebalance_interval_days: int | None = None
+    rebalance_weekday_offset: int | None = None
     price_mode: PriceMode = "next_open"
     top_k: int = 20
     exit_rank: int | None = None
     weight_scheme: Literal["equal", "score_weighted"] = "equal"
+    allocation_method: AllocationMethod | None = None
+    cash_target: float = 0.0
+    max_single_weight: float = 1.0
+    min_weight: float = 0.0
+    turnover_penalty_lambda: float | None = None
+    max_industry_weight: float | None = None
+    macro_regime_filter: MacroRegimeFilter = "none"
+    breadth_min_pct: float | None = None
+    april_small_cap_empty: bool = False
+    benchmark_ma_window: int | None = None
+    trailing_stop_pct: float | None = None
+    trailing_stop_mode: TrailingStopMode = "none"
+    trailing_stop_value: float | None = None
+    target_vol_annual: float | None = None
+    defensive_asset_instrument_id: int | None = None
     commission_rate: float = 0.0003
     stamp_duty_rate: float = 0.0005
     transfer_fee_rate: float = 0.00001
@@ -116,6 +198,14 @@ class VectorizedBacktestResult:
     blocked_sells: int
     adv_capped_orders: int
     elapsed_ms: float
+    single_weight_cap_clips: int = 0
+    min_weight_drops: int = 0
+    breadth_de_risk_days: int = 0
+    april_empty_days: int = 0
+    benchmark_ma_off_days: int = 0
+    macro_defensive_days: int = 0
+    trailing_stop_exits: int = 0
+    vol_target_de_risk_days: int = 0
 
 
 @dataclass(frozen=True, slots=True)

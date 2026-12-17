@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from ditto_data.state.control_store import (
     CONTROL_TABLE_NAMES,
+    DEFAULT_ALERT_PREFERENCES,
+    AlertDispatchLogInput,
+    AlertPreferenceInput,
     DQAnomalyInput,
     InstrumentMasterRow,
     LakeCommitRecord,
     StateControlStore,
+    state_control_migrations,
+)
+from ditto_platform.foundation.db.sqlite_migrator import (
+    read_sqlite_user_version,
+    run_sqlite_migrations,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupPolicy,
@@ -30,7 +38,8 @@ def test_control_store_creates_eight_wal_tables_and_calendar_precomputation(
     assert store.db_path == tmp_path / "state" / "ditto.sqlite"
     assert store.journal_mode().lower() == "wal"
     assert store.table_names() == frozenset(CONTROL_TABLE_NAMES)
-    assert len(CONTROL_TABLE_NAMES) == 10
+    assert len(CONTROL_TABLE_NAMES) == 12
+    assert store.user_version() == 2
     assert store.integrity_check() == "ok"
     assert store.check_size_budget().within_budget is True
 
@@ -443,3 +452,226 @@ def test_control_store_readonly_uri_handles_hash_and_question_paths(
     assert store.is_trading_day(date(2026, 6, 5)) is True
     # Raw `file:<path>?mode=ro` truncates at '#' and silently creates `tmp_path/work`.
     assert not (tmp_path / "work").exists()
+
+
+@pytest.mark.integration
+def test_control_store_upgrades_real_v1_sqlite_to_v2_preserving_prior_rows(
+    tmp_path: Path,
+) -> None:
+    """Real v1 ditto.sqlite upgrades atomically to v2 with alert tables & index."""
+    state_dir = tmp_path / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    db_path = state_dir / "ditto.sqlite"
+
+    # Seed a genuine v1 database using ONLY migration #1.
+    v1_migrations = state_control_migrations()[:1]
+    assert len(v1_migrations) == 1
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("PRAGMA journal_mode = WAL")
+        run_sqlite_migrations(conn, v1_migrations)
+        assert read_sqlite_user_version(conn) == 1
+        conn.execute(
+            """
+            INSERT INTO trading_calendar (
+                exchange, trade_date, is_open, session_ordinal,
+                prev_open_date, next_open_date
+            ) VALUES ('SSE', '2026-06-12', 1, 1, NULL, NULL)
+            """
+        )
+        conn.commit()
+        v1_tables = {
+            str(r[0])
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+        }
+        assert "alert_preferences" not in v1_tables
+        assert "alert_dispatch_log" not in v1_tables
+
+    # Opening StateControlStore upgrades v1 -> v2 preserving existing data.
+    store = StateControlStore(state_dir)
+    assert store.user_version() == 2
+    assert store.integrity_check() == "ok"
+    assert store.table_names() == frozenset(CONTROL_TABLE_NAMES)
+    assert {"alert_preferences", "alert_dispatch_log"}.issubset(store.table_names())
+    assert store.is_trading_day(date(2026, 6, 12)) is True
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        indexes = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' "
+                "AND tbl_name='alert_dispatch_log'"
+            ).fetchall()
+        ]
+        assert any("dedup" in idx for idx in indexes)
+
+    prefs = {p.rule_key: p for p in store.list_alert_preferences()}
+    assert set(prefs) == set(DEFAULT_ALERT_PREFERENCES)
+    assert len(prefs) == 9
+    assert prefs["ops_wave_failure"].macos_enabled is True
+    assert prefs["ops_wave_failure"].email_enabled is True
+    assert prefs["ops_wave_failure"].cooldown_minutes == 60
+    assert prefs["decision_intraday_1r_stop_breach"].macos_enabled is True
+    assert prefs["decision_intraday_1r_stop_breach"].email_enabled is False
+    assert prefs["decision_intraday_1r_stop_breach"].cooldown_minutes == 0
+
+
+@pytest.mark.integration
+def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
+    tmp_path: Path,
+) -> None:
+    """Alert preferences, dedup/cooldown logs, and v2 backup/restore stay intact."""
+    store = StateControlStore(tmp_path / "state")
+    updated = store.upsert_alert_preferences(
+        [
+            AlertPreferenceInput(
+                rule_key="decision_wave2_signals_ready",
+                enabled=True,
+                macos_enabled=True,
+                email_enabled=True,
+                cooldown_minutes=0,
+            ),
+            AlertPreferenceInput(
+                rule_key="ops_wave_failure",
+                enabled=True,
+                macos_enabled=True,
+                email_enabled=False,
+                cooldown_minutes=30,
+            ),
+        ]
+    )
+    assert len(updated) == 2
+    wave2_pref = store.get_alert_preference("decision_wave2_signals_ready")
+    assert wave2_pref is not None
+    assert wave2_pref.email_enabled is True
+    ops_pref = store.get_alert_preference("ops_wave_failure")
+    assert ops_pref is not None
+    assert ops_pref.cooldown_minutes == 30
+
+    t0 = datetime(2026, 6, 12, 10, 0, tzinfo=UTC)
+    assert (
+        store.has_alert_dispatched_for_day(
+            rule_key="decision_intraday_1r_stop_breach",
+            subject_key="600519.SH",
+            trade_date="2026-06-12",
+            channel="macos",
+        )
+        is False
+    )
+    # Failed attempt does NOT count as delivered for dedup.
+    store.record_alert_dispatch(
+        AlertDispatchLogInput(
+            rule_key="decision_intraday_1r_stop_breach",
+            subject_key="600519.SH",
+            trade_date="2026-06-12",
+            channel="macos",
+            severity="warning",
+            status="failed",
+            title="1R Stop Breach",
+            body="transient error",
+            dispatched_at=t0.isoformat(),
+        )
+    )
+    assert (
+        store.has_alert_dispatched_for_day(
+            rule_key="decision_intraday_1r_stop_breach",
+            subject_key="600519.SH",
+            trade_date="2026-06-12",
+            channel="macos",
+        )
+        is False
+    )
+
+    logged = store.record_alert_dispatch(
+        AlertDispatchLogInput(
+            rule_key="decision_intraday_1r_stop_breach",
+            subject_key="600519.SH",
+            trade_date="2026-06-12",
+            channel="macos",
+            severity="warning",
+            status="sent",
+            title="1R Stop Breach",
+            body="600519.SH broke 1R stop",
+            dispatched_at=t0.isoformat(),
+        )
+    )
+    assert logged.dispatch_id > 0
+    assert (
+        store.has_alert_dispatched_for_day(
+            rule_key="decision_intraday_1r_stop_breach",
+            subject_key="600519.SH",
+            trade_date="2026-06-12",
+            channel="macos",
+        )
+        is True
+    )
+    assert (
+        store.has_alert_dispatched_for_day(
+            rule_key="decision_intraday_1r_stop_breach",
+            subject_key="000001.SZ",
+            trade_date="2026-06-12",
+            channel="macos",
+        )
+        is False
+    )
+
+    store.record_alert_dispatch(
+        AlertDispatchLogInput(
+            rule_key="ops_wave_failure",
+            subject_key="wave1",
+            trade_date="2026-06-12",
+            channel="macos",
+            severity="error",
+            status="sent",
+            title="Wave 1 Failed",
+            body="timeout",
+            dispatched_at=t0.isoformat(),
+        )
+    )
+    assert (
+        store.is_alert_in_cooldown(
+            rule_key="ops_wave_failure",
+            subject_key="wave1",
+            channel="macos",
+            cooldown_minutes=30,
+            now=t0 + timedelta(minutes=29),
+        )
+        is True
+    )
+    assert (
+        store.is_alert_in_cooldown(
+            rule_key="ops_wave_failure",
+            subject_key="wave1",
+            channel="macos",
+            cooldown_minutes=30,
+            now=t0 + timedelta(minutes=30),
+        )
+        is False
+    )
+
+    recent = store.list_alert_dispatch_log(limit=10)
+    assert len(recent) == 3
+    assert recent[0].rule_key == "ops_wave_failure"
+
+    backup_svc = WorkstationBackupService(
+        tmp_path,
+        policy=WorkstationBackupPolicy(min_free_bytes=0),
+    )
+    receipt = backup_svc.backup(profile="core", dbs=("ditto",))
+    assert receipt.status == "completed"
+    assert receipt.archive_path is not None
+
+    restored_root = tmp_path / "restored_v2"
+    restored_svc = WorkstationBackupService(
+        restored_root,
+        policy=WorkstationBackupPolicy(min_free_bytes=0),
+    )
+    restored_svc.restore(receipt.archive_path)
+    restored_store = StateControlStore(restored_root / "state")
+    assert restored_store.user_version() == 2
+    restored_pref = restored_store.get_alert_preference("decision_wave2_signals_ready")
+    assert restored_pref is not None
+    assert restored_pref.email_enabled is True
+    assert len(restored_store.list_alert_dispatch_log(limit=10)) == 3

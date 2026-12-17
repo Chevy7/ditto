@@ -86,20 +86,22 @@ interface PanelBodyProps extends HTMLAttributes<HTMLDivElement> {
 	children: ReactNode;
 	/** 频繁切换内容的证据面板可关闭入场动画（动画层在无等待截图下有纹理竞态）。 */
 	reveal?: boolean;
+	/** 页面外层已是唯一滚动容器时关闭内层 overflow-y-auto，避免双滚动条与 Axe scrollable-region-focusable 告警。 */
+	scrollable?: boolean;
 }
 
 /**
- * PanelBody -- flex-1 content region with overflow-y scroll.
+ * PanelBody -- flex-1 content region with optional overflow-y scroll.
  * Applies scroll-reveal entrance animation to content unless opted out.
  */
-export function PanelBody({ className, children, reveal = true, ...rest }: PanelBodyProps) {
+export function PanelBody({ className, children, reveal = true, scrollable = true, ...rest }: PanelBodyProps) {
 	const { ref, isVisible } = useScrollReveal();
 
 	return (
 		<div
 			ref={reveal ? ref : undefined}
 			className={[
-				"flex-1 overflow-y-auto overflow-x-hidden",
+				scrollable ? "flex-1 overflow-y-auto overflow-x-hidden" : "flex-1",
 				reveal && "reveal-up",
 				reveal && isVisible && "is-visible",
 				className,

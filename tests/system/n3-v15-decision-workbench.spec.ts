@@ -1,0 +1,685 @@
+import { expect, test } from "@playwright/test";
+import { expectNoSeriousA11yBothThemes } from "./axe-helper";
+import { captureBrowserErrors, requiredEnvironment } from "./test-helpers";
+
+const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
+const apiOrigin = requiredEnvironment("DITTO_SYSTEM_API_ORIGIN");
+const API_HEADERS = { "X-Ditto-API-Contract-Version": "v1" } as const;
+
+const MAOTAI_ID = 100001;
+const HALT_ID = 100004;
+const QDII_ETF_ID = 200001;
+const WATCHLIST_STORAGE_KEY = "ditto.market-watchlist.v1";
+
+/** All 17 authoritative V15 production routes (Stage N3B adds /markets/calendar; Stage N4 zero expansion). */
+const AUTHORITATIVE_17_ROUTES: readonly { readonly id: string; readonly path: string }[] = [
+	{ id: "/", path: "/" },
+	{ id: "/instruments/$id", path: `/instruments/${MAOTAI_ID}?tab=chart&observeDate=2026-06-05` },
+	{ id: "/markets", path: "/markets?view=macro" },
+	{ id: "/markets/calendar", path: "/markets/calendar?month=2026-06&account_id=manual-n3-primary" },
+	{ id: "/markets/screener", path: "/markets/screener" },
+	{ id: "/markets/watchlist", path: "/markets/watchlist" },
+	{ id: "/portfolio/accounts", path: "/portfolio/accounts?tab=manual&account_id=manual-n3-primary" },
+	{
+		id: "/portfolio/review",
+		path: "/portfolio/review?account_id=manual-n3-primary&account_kind=manual&start_date=2026-06-01&end_date=2026-06-05",
+	},
+	{ id: "/portfolio/risk", path: "/portfolio/risk?account_id=manual-n3-primary" },
+	{ id: "/portfolio/signals", path: "/portfolio/signals" },
+	{ id: "/research/backtests", path: "/research/backtests" },
+	{ id: "/research/backtests/$id", path: "/research/backtests/n3-bt-base" },
+	{ id: "/research/factors", path: "/research/factors" },
+	{ id: "/research/strategies", path: "/research/strategies" },
+	{ id: "/research/strategies/$id", path: "/research/strategies/strat-n3-alpha" },
+	{ id: "/system", path: "/system" },
+	{ id: "/system/settings", path: "/system/settings" },
+];
+
+test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, Multi-Fill, Calendar, Screener, Chart, Research & Anti-Peeking Blind Replay", () => {
+	test("1. All 17 authoritative routes pass Mist+Carbon Axe with 0 serious/critical violations, retired routes stay 404, and grayscale preserves non-color semantics", async ({
+		page,
+	}) => {
+		test.setTimeout(120_000);
+		const browserErrors = captureBrowserErrors(page);
+		await page.setViewportSize({ width: 1366, height: 820 });
+
+		expect(AUTHORITATIVE_17_ROUTES).toHaveLength(17);
+		for (const route of AUTHORITATIVE_17_ROUTES) {
+			await page.goto(`${webOrigin}${route.path}`, { waitUntil: "networkidle" });
+			await expect(page.locator("#root"), `route ${route.id} rendered`).not.toBeEmpty();
+			await expect(page.getByText("Not Found"), `route ${route.id} is not 404`).toHaveCount(0);
+			await expectNoSeriousA11yBothThemes(page);
+		}
+
+		// Verify 17-route zero expansion: retired routes remain Not Found
+		for (const retired of ["/showcase", "/markets/a-shares", "/research/factors/fx-1", "/portfolio/manual"]) {
+			await page.goto(`${webOrigin}${retired}`, { waitUntil: "networkidle" });
+			await expect(page.getByText("Not Found")).toBeVisible();
+		}
+
+		// Grayscale simulation (T12): tri-state decision glyphs & signed figures keep full text/symbol semantics under grayscale(1)
+		await page.goto(`${webOrigin}/portfolio/signals`, { waitUntil: "networkidle" });
+		await page.getByLabel("信号日期").fill("2026-06-05");
+		await page.getByLabel("对照 Manual 账户").selectOption("manual-n3-primary");
+		await expect(page.getByTestId("signal-plan-execution-panel")).toBeVisible();
+		await page.evaluate(() => {
+			document.documentElement.style.filter = "grayscale(1)";
+		});
+		await expect(page.locator("[data-slot='tri-state-decision-glyph']").first()).toBeVisible();
+		await expect(page.getByTestId("signal-plan-execution-panel")).toContainText("当前剩余 700 股");
+		await page.evaluate(() => {
+			document.documentElement.style.filter = "";
+		});
+
+		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
+	});
+
+	test("2. Stage N3A (T01-T03 + T11): Multi-fill conservation & immutable reversal undo, 7-view sync, batch what-if leave-one-out, 3-mode veto preview, 4dp 1R 0px price input stability & Accounts 4 independent drafts", async ({
+		page,
+	}) => {
+		test.setTimeout(90_000);
+		const browserErrors = captureBrowserErrors(page);
+		await page.setViewportSize({ width: 1440, height: 860 });
+
+		await page.goto(`${webOrigin}/portfolio/signals`, { waitUntil: "networkidle" });
+		await page.getByLabel("信号日期").fill("2026-06-05");
+		await page.getByLabel("对照 Manual 账户").selectOption("manual-n3-primary");
+
+		const execPanel = page.getByTestId("signal-plan-execution-panel");
+		await expect(execPanel).toBeVisible();
+		await expect(execPanel).toContainText("当前剩余 700 股");
+
+		// 3 layout presets (62/38 -> 48/52 -> 59/41 -> 62/38)
+		const layoutSplit = page.getByTestId("signals-layout-split");
+		await expect(layoutSplit).toHaveAttribute("data-signals-layout", "62/38");
+		await page.getByTestId("signals-layout-preset-48/52").click();
+		await expect(layoutSplit).toHaveAttribute("data-signals-layout", "48/52");
+		await page.getByTestId("signals-layout-preset-59/41").click();
+		await expect(layoutSplit).toHaveAttribute("data-signals-layout", "59/41");
+		await page.getByTestId("signals-layout-preset-62/38").click();
+
+		// Draft 300 shares first -> confirm -> verify confirmation isolation & Batch leave-one-out on remaining 400 ONLY!
+		await execPanel.getByLabel("本笔成交股数").fill("300");
+		await expect(execPanel).toContainText("登记后还剩 400 股");
+		await expect(execPanel.getByTestId("plan-whole-veto-btn")).toBeVisible();
+		await expect(execPanel.getByTestId("plan-1r-resize-btn")).toBeVisible();
+
+		await execPanel.getByTestId("plan-executed-at-input").fill("10:10:00");
+		const confirmCb = execPanel.getByTestId("plan-confirm-checkbox");
+		await confirmCb.click();
+
+		// Confirmation isolation: whole-plan veto & 1R resize disappear immediately; withdraw-confirm appears
+		await expect(execPanel.getByTestId("plan-whole-veto-btn")).toHaveCount(0);
+		await expect(execPanel.getByTestId("plan-1r-resize-btn")).toHaveCount(0);
+		await expect(execPanel.getByTestId("plan-withdraw-confirm-btn")).toContainText("撤回本笔确认");
+
+		// Muscle-memory Tab flow: confirm checkbox -> 1x Tab executed_at -> 1x Tab primary book button
+		await confirmCb.focus();
+		await page.keyboard.press("Tab");
+		await expect(execPanel.getByTestId("plan-executed-at-input")).toBeFocused();
+		await page.keyboard.press("Tab");
+		const bookBtn = execPanel.getByTestId("plan-book-leg-btn");
+		await expect(bookBtn).toBeFocused();
+		await expect(bookBtn).toContainText("登记本笔卖出 300 股");
+
+		// Batch what-if with confirmed 300 fixed + leave-one-out removing ONLY remaining 400 shares on SharedZeroCashAxis
+		await page.getByTestId("signal-batch-check-sig-n3-exit-700").click();
+		await page.getByTestId("signals-batch-compare-btn").click();
+		await expect(page.getByTestId("shared-zero-cash-axis")).toBeVisible();
+		const batchPanel = page.getByTestId("signals-batch-panel");
+		await expect(batchPanel).toContainText("未重算");
+		await expect(batchPanel).toContainText(/固定已确认|已确认 300 股/);
+		await expect(batchPanel).toContainText("400 股");
+
+		// 3-mode veto preview: BUY SMIC is NOT in batch -> mode="not_in_batch" & batch cash delta = ¥0.00
+		await page.getByTestId("signal-veto-btn-sig-n3-buy-smic").click();
+		const vetoPreview = page.getByTestId("signal-veto-preview-box");
+		await expect(vetoPreview).toHaveAttribute("data-veto-mode", "not_in_batch");
+		await expect(vetoPreview).toContainText("批量现金变化 ¥0.00");
+		await page.keyboard.press("Escape");
+
+		// Switch selection back to 600519.SH (which has confirmed 300 shares pending)
+		await page.locator("tr", { hasText: "600519.SH" }).first().click();
+
+		// Withdraw confirmation (draft-only, zero ledger writes) -> whole-veto returns -> verify in_batch veto & unveto restore
+		await execPanel.getByTestId("plan-withdraw-confirm-btn").click();
+		await expect(execPanel.getByTestId("plan-whole-veto-btn")).toBeVisible();
+
+		await page.getByTestId("signal-veto-btn-sig-n3-exit-700").click();
+		await expect(page.getByTestId("signal-veto-preview-box")).toHaveAttribute("data-veto-mode", "in_batch");
+		await page.getByTestId("signal-veto-submit").click();
+		await expect(page.getByTestId("signal-unveto-btn-sig-n3-exit-700")).toBeVisible();
+		await expect(page.getByTestId("signal-batch-check-sig-n3-exit-700")).not.toBeChecked();
+		await page.getByTestId("signal-unveto-btn-sig-n3-exit-700").click();
+		await expect(page.getByTestId("signal-batch-check-sig-n3-exit-700")).toBeChecked();
+
+		// Multi-fill leg #1 (400 @ 10:15:00) -> book -> leg #2 (200 @ 10:40:00) -> undo leg #2 via immutable reversal!
+		await execPanel.getByLabel("本笔成交股数").fill("400");
+		await execPanel.getByTestId("plan-executed-at-input").fill("10:15:00");
+		await execPanel.getByTestId("plan-confirm-checkbox").click();
+		await expect(bookBtn).toBeEnabled();
+		await bookBtn.click();
+		await expect(execPanel).toContainText("当前剩余 300 股");
+		await expect(execPanel).toContainText("已登记 400 / 700 股 · 余 300 股");
+		await expect(execPanel).toContainText("10:15:00");
+
+		await execPanel.getByLabel("本笔成交股数").fill("200");
+		await expect(execPanel).toContainText("登记后还剩 100 股");
+		await execPanel.getByTestId("plan-executed-at-input").fill("10:40:00");
+		await execPanel.getByTestId("plan-confirm-checkbox").click();
+		// Locked while confirmed_pending exists
+		await expect(execPanel.getByTestId("plan-undo-last-leg-btn")).toBeDisabled();
+		await bookBtn.click();
+		await expect(execPanel).toContainText("当前剩余 100 股");
+
+		const undoBtn = execPanel.getByTestId("plan-undo-last-leg-btn");
+		await expect(undoBtn).toContainText("撤销第 2 笔登记");
+		await expect(undoBtn).toBeEnabled();
+		await undoBtn.click();
+
+		// Restored draft = 200 shares @ 10:40:00, back to 400 booked / 300 remaining, leg #1 10:15:00 preserved
+		await expect(execPanel).toContainText("当前剩余 300 股");
+		await expect(execPanel.getByLabel("本笔成交股数")).toHaveValue("200");
+		await expect(execPanel).toContainText("10:15:00");
+		await expect(execPanel).toContainText("已冲正");
+
+		// Verify real immutable reversal event appended in Manual SQLite ledger
+		const ledgerRes = await page.request.get(
+			`${apiOrigin}/api/v1/manual/accounts/manual-n3-primary/ledger?as_of=2026-06-05`,
+			{ headers: API_HEADERS },
+		);
+		expect(ledgerRes.status()).toBe(200);
+		const ledgerEvents = (await ledgerRes.json()).data.events as Array<{ reverses_event_id: string | null }>;
+		expect(ledgerEvents.some((e) => Boolean(e.reverses_event_id))).toBe(true);
+
+		// 4dp 1R ratio (1.0012% -> 0.9980%) + EXACT 0px Chromium bounding-box stability on price input!
+		await page.getByTestId("ditto-table-row").nth(1).click();
+		const riskReadout = page.getByTestId("plan-1r-ratio-4dp");
+		await expect(riskReadout).toContainText("1.0012%");
+		await expect(riskReadout).toContainText("超预算");
+
+		const priceInput = page.getByTestId("plan-draft-price-input");
+		await priceInput.scrollIntoViewIfNeeded();
+		const boxBefore = await priceInput.boundingBox();
+		expect(boxBefore).not.toBeNull();
+		await priceInput.fill("95.60");
+		await expect(riskReadout).toContainText("0.9980%");
+		await expect(riskReadout).not.toContainText("超预算");
+		const boxAfter = await priceInput.boundingBox();
+		expect(boxAfter).not.toBeNull();
+		expect(Math.abs(boxAfter!.x - boxBefore!.x)).toBeLessThanOrEqual(0.5);
+		expect(Math.abs(boxAfter!.y - boxBefore!.y)).toBeLessThanOrEqual(0.5);
+
+		// Verify Risk same-origin comparison (含已登记 + 互斥 本笔 vs 整笔 + 未重算)
+		await page.goto(
+			`${webOrigin}/portfolio/risk?account_id=manual-n3-primary&plan_id=plan-n3-exit-700&shares=200&price=60.5`,
+			{ waitUntil: "networkidle" },
+		);
+		const sameOrigin = page.getByTestId("risk-same-origin-section");
+		await expect(sameOrigin).toContainText("已登记 400 / 700 股 · 余 300 股");
+		await expect(page.getByTestId("risk-starting-cash-basis")).toContainText("含已登记");
+		await expect(page.getByTestId("risk-mutually-exclusive-compare")).toContainText("互斥");
+		await expect(page.getByTestId("risk-uncomputed-honesty-badges")).toContainText("VaR：未重算");
+
+		// Accounts 4 independent directional drafts + cross-page overwrite guard + 7-view position progress sync
+		await page.goto(`${webOrigin}/portfolio/accounts?tab=manual&account_id=manual-n3-primary`, {
+			waitUntil: "networkidle",
+		});
+		await expect(page.getByTestId(`manual-position-plan-progress-${MAOTAI_ID}`)).toContainText(
+			"已登记 400 / 700 股 · 余 300 股",
+		);
+
+		await page.getByLabel("数量").fill("500");
+		await page.getByLabel("价格").fill("60.50");
+		await page.getByLabel("备注").fill("买单草稿-茅台");
+
+		await page.getByTestId("manual-draft-tab-sell").click();
+		await expect(page.getByLabel("数量")).toHaveValue("");
+		await page.getByLabel("数量").fill("300");
+		await page.getByLabel("备注").fill("卖单草稿-减仓");
+
+		await page.getByTestId("manual-draft-tab-deposit").click();
+		await page.getByLabel("总额").fill("50000");
+		await page.getByLabel("备注").fill("银证转入草稿");
+
+		await page.getByTestId("manual-draft-tab-withdraw").click();
+		await page.getByLabel("总额").fill("12000");
+		await page.getByLabel("备注").fill("银证转出草稿");
+
+		// Cycle back across all 4 tabs -> 100% preserved
+		await page.getByTestId("manual-draft-tab-buy").click();
+		await expect(page.getByLabel("数量")).toHaveValue("500");
+		await expect(page.getByLabel("备注")).toHaveValue("买单草稿-茅台");
+		await page.getByTestId("manual-draft-tab-sell").click();
+		await expect(page.getByLabel("数量")).toHaveValue("300");
+		await expect(page.getByLabel("备注")).toHaveValue("卖单草稿-减仓");
+		await page.getByTestId("manual-draft-tab-deposit").click();
+		await expect(page.getByLabel("总额")).toHaveValue("50000");
+		await page.getByTestId("manual-draft-tab-withdraw").click();
+		await expect(page.getByLabel("总额")).toHaveValue("12000");
+
+		// Real SPA cross-page incoming plan draft (Accounts -> Command Palette -> Instrument Chart -> "建计划草稿")
+		// arriving onto populated BUY draft -> overwrite guard asks "替换为新标的" / "保留原稿" without losing draft
+		await page.getByTestId("manual-draft-tab-buy").click();
+		await page.getByRole("button", { name: "打开全局命令" }).click();
+		const paletteDialog = page.getByRole("dialog");
+		await expect(paletteDialog).toBeVisible();
+		await paletteDialog.locator("input").first().fill("688981");
+		await paletteDialog.getByText("中芯国际").first().click();
+		await expect(page).toHaveURL(/\/instruments\/100002/);
+		const draftLink = page.getByTestId("chart-create-plan-draft-link");
+		await expect(draftLink).toBeVisible();
+		await draftLink.click();
+		await expect(page).toHaveURL(/\/portfolio\/accounts/);
+		const openPrimaryAccountBtn = page.getByRole("button", { name: "打开 V15 主实盘账户" });
+		if (await openPrimaryAccountBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
+			await openPrimaryAccountBtn.click();
+		}
+		const guard = page.getByTestId("manual-draft-overwrite-guard");
+		await expect(guard).toBeVisible();
+		await expect(guard).toContainText("替换为新标的");
+		await expect(guard).toContainText("保留原稿");
+		await guard.getByTestId("manual-draft-keep-btn").click();
+		await expect(guard).toHaveCount(0);
+		await expect(page.getByLabel("备注")).toHaveValue("买单草稿-茅台");
+
+		expect(browserErrors).toEqual([]);
+	});
+
+	test("3. Stage N3B (T04-T05 + T11): /markets/calendar 3-source & personal CRUD reload, SQLite Watchlist import-legacy, Screener RankCrossingPlot locked K1/K2 bounding-box, Chart dual-object switch & Focus Mode F + Esc unwind", async ({
+		page,
+	}) => {
+		test.setTimeout(90_000);
+		const browserErrors = captureBrowserErrors(page);
+		await page.setViewportSize({ width: 1440, height: 860 });
+
+		// 1. /markets/calendar: 3-source events + active vs exited holding + synced 400/700 exit progress + personal event CRUD across reload
+		await page.goto(`${webOrigin}/markets/calendar?month=2026-06&account_id=manual-n3-primary`, {
+			waitUntil: "networkidle",
+		});
+		const eventList = page.getByRole("region", { name: "即将到来事件倒计时清单" });
+		await expect(eventList).toContainText("贵州茅台");
+		await expect(eventList).toContainText("已登记 400 / 700 股 · 余 300 股");
+		await expect(eventList).toContainText("宁德时代");
+		await expect(eventList).toContainText("已退出 · 警示已解除");
+
+		// Personal event Create -> Reload -> Edit -> Reload -> Delete -> Reload
+		await page.getByLabel("个人事件日期").fill("2026-06-25");
+		await page.getByLabel("事件标题").fill("N3B 调仓复查日");
+		await page.getByLabel("事件备注").fill("核对半导体止损位");
+		await page.getByTestId("calendar-personal-submit").click();
+		await expect(eventList).toContainText("N3B 调仓复查日");
+
+		await page.reload({ waitUntil: "networkidle" });
+		await expect(eventList).toContainText("N3B 调仓复查日");
+
+		const editableCard = eventList.locator("[data-event-editable='true']", { hasText: "N3B 调仓复查日" }).first();
+		await editableCard.getByRole("button", { name: "编辑" }).click();
+		await page.getByLabel("事件标题").fill("N3B 调仓复查日（已修订）");
+		await page.getByTestId("calendar-personal-submit").click();
+		await expect(eventList).toContainText("N3B 调仓复查日（已修订）");
+
+		await page.reload({ waitUntil: "networkidle" });
+		await expect(eventList).toContainText("N3B 调仓复查日（已修订）");
+
+		const updatedCard = eventList
+			.locator("[data-event-editable='true']", { hasText: "N3B 调仓复查日（已修订）" })
+			.first();
+		await updatedCard.getByRole("button", { name: "删除" }).click();
+		await updatedCard.getByRole("button", { name: "确认删除" }).click();
+		await expect(eventList).not.toContainText("N3B 调仓复查日（已修订）");
+		await page.reload({ waitUntil: "networkidle" });
+		await expect(eventList).not.toContainText("N3B 调仓复查日（已修订）");
+
+		// 2. SQLite Watchlist import-legacy from localStorage + QDII T+1 + synced plan progress + reload persistence
+		await page.evaluate(
+			([k, v]: [string, string]) => window.localStorage.setItem(k, v),
+			[WATCHLIST_STORAGE_KEY, JSON.stringify([MAOTAI_ID, QDII_ETF_ID])] as [string, string],
+		);
+		await page.goto(`${webOrigin}/markets/watchlist`, { waitUntil: "networkidle" });
+		await expect
+			.poll(async () => page.evaluate((k: string) => window.localStorage.getItem(k), WATCHLIST_STORAGE_KEY))
+			.toBeNull();
+		await expect(page.getByTestId(`watchlist-plan-progress-${MAOTAI_ID}`)).toContainText(
+			"已登记 400 / 700 股 · 余 300 股",
+		);
+		await expect(page.getByTestId(`watchlist-qdii-lag-${QDII_ETF_ID}`)).toContainText("QDII T+1");
+		await page.reload({ waitUntil: "networkidle" });
+		await expect(page.getByTestId(`watchlist-plan-progress-${MAOTAI_ID}`)).toBeVisible();
+
+		// 3. Screener RankCrossingPlot: dual-temporal banner, PF-4 legend, and locked K1/K2 Chromium pixel coords across filter switches
+		await page.goto(`${webOrigin}/markets/screener`, { waitUntil: "networkidle" });
+		await page.getByLabel("选股观察日").fill("2026-06-05");
+		await page.getByLabel("选股观察日").blur();
+
+		const dualBanner = page.getByTestId("screener-dual-temporal-banner");
+		await expect(dualBanner).toContainText("观察中 · 待今日收盘确认 · 最早明日开盘");
+		await expect(dualBanner).toContainText("今日计划 · 依据昨日收盘");
+		await expect(page.getByTestId("rank-crossing-legend")).toContainText("○ 昨日 → ● 今日 · 右移升名");
+		await expect(page.getByTestId(`screener-today-plan-progress-${MAOTAI_ID}`)).toContainText(
+			"已登记 400 / 700 股 · 余 300 股",
+		);
+
+		const firstPlot = page.getByTestId("rank-crossing-plot").first();
+		await expect(firstPlot).toBeVisible();
+		const k1AttrBefore = await firstPlot.getAttribute("data-k1-x");
+		const k2AttrBefore = await firstPlot.getAttribute("data-k2-x");
+		const k2LineBefore = await firstPlot.locator("line").nth(1).boundingBox();
+		const k1LineBefore = await firstPlot.locator("line").nth(2).boundingBox();
+		const plotBoxBefore = await firstPlot.boundingBox();
+		expect(k1LineBefore).not.toBeNull();
+		expect(k2LineBefore).not.toBeNull();
+		expect(plotBoxBefore).not.toBeNull();
+
+		// Filter to 新增进入 -> K1/K2 SVG attributes AND actual Chromium pixel X coords + plot height stay 0px locked!
+		await page.getByTestId("screener-filter-added").click();
+		const addedPlot = page.getByTestId("rank-crossing-plot").first();
+		await expect(addedPlot).toHaveAttribute("data-k1-x", k1AttrBefore ?? "");
+		await expect(addedPlot).toHaveAttribute("data-k2-x", k2AttrBefore ?? "");
+		const k2LineAfter = await addedPlot.locator("line").nth(1).boundingBox();
+		const k1LineAfter = await addedPlot.locator("line").nth(2).boundingBox();
+		const plotBoxAfter = await addedPlot.boundingBox();
+		expect(Math.abs(k1LineAfter!.x - k1LineBefore!.x)).toBeLessThanOrEqual(0.5);
+		expect(Math.abs(k2LineAfter!.x - k2LineBefore!.x)).toBeLessThanOrEqual(0.5);
+		expect(Math.abs(plotBoxAfter!.height - plotBoxBefore!.height)).toBeLessThanOrEqual(0.5);
+
+		// 4. Chart dual-object in-place switching from Screener -> preserves weekly timeframe + saves SQLite observation
+		await page.getByTestId(`screener-open-chart-${MAOTAI_ID}`).click();
+		await expect(page).toHaveURL(new RegExp(`/instruments/${MAOTAI_ID}.*source=screener`));
+		await expect(page.getByTestId("instrument-meta-plan-progress")).toContainText("已登记 400 / 700 股 · 余 300 股");
+
+		const rail = page.getByTestId("chart-decision-rail");
+		await expect(rail).toHaveAttribute("data-object-mode", "tomorrow_candidate");
+		await page.getByTestId("chart-observation-note-input").fill("突破 K1 关注明日开盘量能");
+		await page.getByTestId("chart-save-observation-btn").click();
+		await expect(rail).toContainText("突破 K1 关注明日开盘量能");
+
+		// Switch to weekly period BEFORE dual-object switch -> weekly MUST stay locked in-place
+		await page.getByRole("button", { name: "周" }).click();
+		const weeklyBtn = page.getByRole("button", { name: "周" });
+		await expect(weeklyBtn).toHaveAttribute("aria-pressed", "true");
+
+		const switchBtn = page.getByTestId("chart-dual-object-switch-btn");
+		await expect(switchBtn).toContainText("查看今日已有计划");
+		await switchBtn.click();
+		await expect(rail).toHaveAttribute("data-object-mode", "today_plan");
+		await expect(rail).toContainText("已登记 400 / 700 股 · 余 300 股");
+		await expect(weeklyBtn).toHaveAttribute("aria-pressed", "true");
+		await expect(switchBtn).toContainText("切回明日候选");
+
+		// 5. Focus Mode 'F' + persistent halt indicator + 2-stage Esc unwind (1st Esc exits Focus Mode, 2nd Esc unwinds trail)
+		await page.goto(`${webOrigin}/markets/screener`, { waitUntil: "networkidle" });
+		await page.goto(`${webOrigin}/instruments/${HALT_ID}?source=screener&observeDate=2026-06-05`, {
+			waitUntil: "networkidle",
+		});
+		const layout = page.getByTestId("chart-workspace-layout");
+		await expect(layout).toHaveAttribute("data-focus-mode", "false");
+		await expect(page.getByTestId("chart-decision-rail")).toBeVisible();
+		await expect(page.getByTestId("chart-persistent-halt-indicator")).toContainText("停牌");
+
+		// Blur any focused input, press F -> Focus Mode ON, right rail collapses, halt indicator stays visible
+		await page.locator("body").click({ position: { x: 80, y: 80 } });
+		await page.keyboard.press("f");
+		await expect(layout).toHaveAttribute("data-focus-mode", "true");
+		await expect(page.getByTestId("chart-decision-rail")).toHaveCount(0);
+		await expect(page.getByTestId("chart-persistent-halt-indicator")).toBeVisible();
+
+		// 1st Esc exits Focus Mode ONLY (remains on /instruments/100004!)
+		await page.keyboard.press("Escape");
+		await expect(layout).toHaveAttribute("data-focus-mode", "false");
+		await expect(page.getByTestId("chart-decision-rail")).toBeVisible();
+		await expect(page).toHaveURL(new RegExp(`/instruments/${HALT_ID}`));
+
+		expect(browserErrors).toEqual([]);
+	});
+
+	test("4. Stage N3C (T06-T11): Factor Lab 3-axis/ablation/Cmd+K month search/Esc focus return, Strategy 3/3 vs 2/3, Backtest first-divergence & evidence reopen, Review waterfall & full-canvas anti-peeking Blind Replay 0px radio stability, Historical 3-layer & writable Private Notes", async ({
+		page,
+	}) => {
+		test.setTimeout(120_000);
+		const browserErrors = captureBrowserErrors(page);
+		await page.setViewportSize({ width: 1440, height: 860 });
+
+		// 1. Factor Lab: real evaluation -> 3-axis decoupling, Top-2 ablation, short/long formula stability, single-stop keyboard IC, Cmd+K -> Esc focus return
+		await page.goto(`${webOrigin}/research/factors`, { waitUntil: "networkidle" });
+		await page.getByLabel("评估起始日").fill("2025-11-03");
+		await page.getByLabel("评估截止日").fill("2026-06-05");
+		const dslInput = page.getByLabel(/Polars 跨表 DSL 表达式/u);
+		await dslInput.fill("ts_pct_change(eq.close, 5)");
+
+		// Verify eval button Y stability across short vs long formula input
+		const runBtn = page.getByTestId("factor-eval-run");
+		const runBoxShort = await runBtn.boundingBox();
+		expect(runBoxShort).not.toBeNull();
+		await dslInput.fill(
+			"cs_rank(ts_pct_change(eq.close, 5)) + cs_rank(ts_pct_change(eq.close, 10)) - cs_rank(ts_std(eq.close, 10))",
+		);
+		const runBoxLong = await runBtn.boundingBox();
+		expect(Math.abs(runBoxLong!.y - runBoxShort!.y)).toBeLessThanOrEqual(1);
+		await dslInput.fill("ts_pct_change(eq.close, 5)");
+
+		await runBtn.click();
+		const icSlider = page.getByTestId("factor-monthly-ic-slider");
+		await expect(icSlider).toBeVisible({ timeout: 25_000 });
+
+		// Decouple Axis 1 (Regime Highlight), Axis 2 (Observation Month), Axis 3 (Validation Scope)
+		const initialMonthText = (await icSlider.getAttribute("aria-valuetext")) ?? "";
+		const regimeBtn = page.locator("[data-testid^='factor-axis-regime-']").nth(1);
+		await regimeBtn.click();
+		await expect(regimeBtn).toHaveAttribute("aria-pressed", "true");
+		await expect(icSlider).toHaveAttribute("aria-valuetext", initialMonthText);
+
+		await page.getByTestId("factor-axis-scope-failed_only_2of3").click();
+		await expect(page.getByTestId("factor-axis-scope-failed_only_2of3")).toHaveAttribute("aria-pressed", "true");
+		await expect(regimeBtn).toHaveAttribute("aria-pressed", "true");
+		await expect(icSlider).toHaveAttribute("aria-valuetext", initialMonthText);
+
+		// Single-stop keyboard navigation: Home -> ArrowRight -> Cmd+K month search -> Esc focus return -> ArrowRight continues!
+		await icSlider.focus();
+		await page.keyboard.press("Home");
+		const firstMonthVal = (await icSlider.getAttribute("aria-valuetext")) ?? "";
+		await page.keyboard.press("ArrowRight");
+		const secondMonthVal = (await icSlider.getAttribute("aria-valuetext")) ?? "";
+		expect(secondMonthVal).not.toBe(firstMonthVal);
+
+		await page.keyboard.press("ControlOrMeta+k");
+		const paletteInput = page.getByTestId("command-palette-input");
+		await expect(paletteInput).toBeVisible();
+		await paletteInput.fill("2026-06");
+		await expect(page.getByTestId("command-item-study-study-n3-crash-3of3-2026-06")).toBeVisible();
+
+		// Press Esc -> closes palette AND returns focus directly to icSlider -> next ArrowRight advances month seamlessly!
+		await page.keyboard.press("Escape");
+		await expect(paletteInput).toHaveCount(0);
+		await expect(icSlider).toBeFocused();
+		await page.keyboard.press("ArrowRight");
+		const thirdMonthVal = (await icSlider.getAttribute("aria-valuetext")) ?? "";
+		expect(thirdMonthVal).not.toBe(secondMonthVal);
+
+		// Top-2 concentration ablation toggle
+		const ablationBtn = page.getByTestId("factor-top2-ablation-toggle");
+		await expect(ablationBtn).toContainText("剔除表现最好的两个月");
+		await ablationBtn.click();
+		await expect(ablationBtn).toContainText("恢复全样本");
+		await expect(page.getByTestId("factor-ablation-summary")).toContainText("pp");
+		await ablationBtn.click();
+		await expect(ablationBtn).toContainText("剔除表现最好的两个月");
+
+		// Save study draft & archive falsified hypothesis
+		await page.getByTestId("factor-save-study-draft").click();
+		await expect(page.getByTestId("factor-study-draft-receipt")).toBeVisible();
+
+		await page.getByTestId("factor-falsified-archive-trigger").click();
+		await expect(page.getByTestId("factor-falsified-archive-panel")).toBeVisible();
+		await page.getByTestId("falsified-evidence-input").fill("剔除极值月后年化显著缩水");
+		await page.getByTestId("falsified-archive-submit").click();
+		await expect(page.getByTestId("factor-falsified-archive-panel")).toContainText("剔除极值月后年化显著缩水");
+		await page.keyboard.press("Escape");
+
+		// Cmd+K shorthand month search ("26-03") -> click result navigates directly to Factor Lab at 2026-03
+		await page.keyboard.press("ControlOrMeta+k");
+		await page.getByTestId("command-palette-input").fill("26-03");
+		await page.getByTestId("command-item-study-study-n3-crash-3of3-2026-03").click();
+		await expect(page).toHaveURL(/\/research\/factors\?.*month=2026-03/);
+
+		// 2. Strategy Studio 3/3 vs 2/3 (本次未纳入 · 原读数为正 & 待对照) + Strategy Library topic grouping
+		await page.goto(`${webOrigin}/research/strategies/strat-n3-alpha?studyId=study-n3-crash-3of3`, {
+			waitUntil: "networkidle",
+		});
+		await expect(page.getByTestId("strategy-study-draft-panel")).toBeVisible();
+		await expect(page.getByTestId("study-scope-row-2026-05")).toContainText("待对照");
+		await expect(page.getByTestId("study-scope-row-2026-05")).not.toContainText("0.000");
+
+		await page.getByTestId("study-scope-toggle-failed_only_2of3").click();
+		await expect(page.getByTestId("study-scope-row-2026-06")).toContainText("本次未纳入 · 原读数为正");
+		await expect(page.getByTestId("study-scope-row-2026-06")).toContainText("+0.100");
+		await expect(page.getByTestId("study-scope-ratio-badge")).toContainText("2 / 3");
+		await expectNoSeriousA11yBothThemes(page);
+
+		await page.goto(`${webOrigin}/research/strategies`, { waitUntil: "networkidle" });
+		const topicGroup = page.getByTestId("strategy-library-topic-small-cap-quality-rev");
+		await expect(topicGroup).toBeVisible();
+		await expect(topicGroup).toContainText("2 / 3");
+		await expect(topicGroup).toContainText("剔除正例月");
+		await expect(page.getByTestId("study-bookmark-study-n3-crash-3of3-2026-06")).toHaveAttribute(
+			"href",
+			"/research/factors?month=2026-06&studyId=study-n3-crash-3of3",
+		);
+
+		// 3. Backtest First-Divergence-Day Separation + 4-item Cost Breakdown + Saved Comparison Evidence Reopen
+		await page.goto(`${webOrigin}/research/backtests`, { waitUntil: "networkidle" });
+		await page.getByRole("checkbox", { name: "加入对比 n3-bt-base" }).check();
+		await page.getByRole("checkbox", { name: "加入对比 n3-bt-var" }).check();
+		await page.getByRole("button", { name: "回测对比" }).click();
+		const cmpDialog = page.getByRole("dialog", { name: "回测对比" });
+		await expect(cmpDialog.getByTestId("backtest-divergence-panel")).toBeVisible();
+		await expect(cmpDialog.getByTestId("divergence-same-day-diff")).toContainText("分歧当日收益差");
+		await expect(cmpDialog.getByTestId("divergence-post-5d-impact")).toContainText("分歧后 5 日持仓影响");
+		const costTable = cmpDialog.getByTestId("divergence-cost-breakdown-table");
+		await expect(costTable).toContainText("佣金");
+		await expect(costTable).toContainText("印花税");
+		await expect(costTable).toContainText("过户费");
+		await expect(costTable).toContainText("滑点");
+
+		// Save comparison evidence -> reload -> reopen!
+		await cmpDialog.getByTestId("evidence-judgment-input").fill("变体在首分歧日显著降低滑点损耗");
+		await cmpDialog.getByTestId("evidence-save-btn").click();
+		const receipt = cmpDialog.getByTestId("saved-evidence-receipt");
+		await expect(receipt).toBeVisible();
+		const reopenBtn = cmpDialog.locator("[data-testid^='evidence-reopen-']").first();
+		await expect(reopenBtn).toBeVisible();
+		await reopenBtn.click();
+		await expectNoSeriousA11yBothThemes(page);
+		await page.keyboard.press("Escape");
+
+		// 4. Review Single-Stop Keyboard Waterfall + Full-Canvas Anti-Peeking Blind Replay (0px Radio Stability + Zero Future Leakage!)
+		await page.goto(
+			`${webOrigin}/portfolio/review?account_id=manual-n3-primary&account_kind=manual&start_date=2026-06-01&end_date=2026-06-05`,
+			{ waitUntil: "networkidle" },
+		);
+		await page.getByLabel("绑定对照 Paper 账户").selectOption("paper-n3-review");
+		await page.getByLabel("绑定对照 Model 策略").selectOption("strat-n3-alpha");
+		const wfSlider = page.getByTestId("execution-alpha-waterfall-kbd-track");
+		await expect(wfSlider).toBeVisible();
+		await wfSlider.focus();
+		await page.keyboard.press("ArrowRight");
+		await page.keyboard.press("ArrowRight");
+		await page.keyboard.press("ArrowRight");
+		await expect(page.getByTestId("review-waterfall-evidence-rail")).toBeVisible();
+
+		// Enter Full-Canvas Anti-Peeking Blind Replay and inspect real HTTP payload to prove ZERO future bar leakage!
+		const createBlindRespPromise = page.waitForResponse(
+			(res) =>
+				res.url().includes("/api/v1/portfolio/review/blind-replay/sessions") && res.request().method() === "POST",
+		);
+		await page.getByTestId("review-open-blind-replay").click();
+		const createBlindResp = await createBlindRespPromise;
+		expect(createBlindResp.status()).toBe(201);
+		const blindInitData = (await createBlindResp.json()).data as {
+			step_view: {
+				current_step: number;
+				visible_bars: Array<{ bar_index: number }>;
+				revealed_outcome: unknown;
+			};
+		};
+		expect(blindInitData.step_view.revealed_outcome).toBeNull();
+		expect(
+			blindInitData.step_view.visible_bars.every((b) => b.bar_index <= blindInitData.step_view.current_step),
+		).toBe(true);
+
+		// Global shell QueryClock pill & Review future calendar MUST be hidden in full-canvas mode!
+		await expect(page.getByTestId("blind-replay-workspace")).toBeVisible();
+		await expect(page.getByTestId("query-clock-pill")).toHaveCount(0);
+		await expect(page.getByTestId("review-cash-identity")).toHaveCount(0);
+		await expect(page.getByTestId("blind-replay-caliber-badge")).toContainText("首次盲测");
+		const barsBox = page.getByTestId("blind-replay-visible-bars");
+		const initCount = Number((await barsBox.getAttribute("data-visible-count")) ?? "0");
+		expect(initCount).toBeGreaterThanOrEqual(1);
+
+		// Draft on initial bar -> step forward with ']' -> type step draft -> measure radio bounding box BEFORE '[' rewind
+		await page.getByTestId("blind-replay-action-trim_half").click();
+		await page.getByTestId("blind-replay-draft-note").fill("初始柱减仓推演草稿");
+		await page.locator("body").click({ position: { x: 40, y: 40 } });
+		await page.keyboard.press("]");
+		await expect(barsBox).toHaveAttribute("data-visible-count", String(initCount + 1));
+
+		const trimRadio = page.getByTestId("blind-replay-action-trim_half");
+		const radioBoxBefore = await trimRadio.boundingBox();
+		expect(radioBoxBefore).not.toBeNull();
+
+		// Press '[' to rewind -> caliber switches to 回看, prior draft restored, AND decision radio moves 0px!
+		await page.keyboard.press("[");
+		await expect(page.getByTestId("blind-replay-caliber-badge")).toContainText("回看");
+		await expect(page.getByTestId("blind-replay-draft-note")).toHaveValue("初始柱减仓推演草稿");
+		const radioBoxAfter = await trimRadio.boundingBox();
+		expect(radioBoxAfter).not.toBeNull();
+		expect(Math.abs(radioBoxAfter!.x - radioBoxBefore!.x)).toBeLessThanOrEqual(0.5);
+		expect(Math.abs(radioBoxAfter!.y - radioBoxBefore!.y)).toBeLessThanOrEqual(0.5);
+
+		// Lock & reveal -> honest 回看 caliber + revealed outcome -> Retry -> 再次练习 -> Exit restores global shell
+		await page.getByTestId("blind-replay-lock-btn").click();
+		await expect(page.getByTestId("blind-replay-outcome-panel")).toBeVisible();
+		await expect(page.getByTestId("blind-replay-caliber-badge")).toContainText("回看");
+		await expectNoSeriousA11yBothThemes(page);
+
+		await page.getByTestId("blind-replay-retry-btn").click();
+		await expect(page.getByTestId("blind-replay-caliber-badge")).toContainText("再次练习");
+		await expect(page.getByTestId("blind-replay-outcome-panel")).toHaveCount(0);
+
+		await page.getByTestId("blind-replay-exit-btn").click();
+		await expect(page.getByTestId("query-clock-pill")).toBeVisible();
+
+		// 5. Historical QueryClock 3-Layer Rules & Writable Private Research Notes persisting in SQLite
+		await page.goto(`${webOrigin}/research/backtests/n3-bt-base`, { waitUntil: "networkidle" });
+		await page.getByTestId("query-clock-pill").click();
+		await page.getByTestId("query-clock-date-input").fill("2026-06-03");
+		await page.getByTestId("query-clock-phase-POST_CLOSE").click();
+		await page.keyboard.press("Escape");
+
+		const strip = page.getByTestId("backtest-temporal-layers-strip");
+		await expect(strip).toContainText("快照日");
+		await expect(strip).toContainText("2026-06-03");
+		await expect(strip).toContainText("末样本日");
+		await expect(strip).toContainText("游标读数日");
+
+		// Private notes remain WRITABLE in historical snapshot mode & persist across reload!
+		const noteInput = page.getByTestId("private-note-input");
+		await expect(noteInput).toBeEnabled();
+		await noteInput.fill("历史快照 2026-06-03 下的独立私人研究手记");
+		await page.getByTestId("private-note-save").click();
+		await expect(page.getByTestId("private-notes-panel")).toContainText("历史快照 2026-06-03 下的独立私人研究手记");
+
+		// Independent-period pages preserve historical QueryClock via SPA navigation & show "独立时段 · 账本与计划只读"
+		await page.getByRole("link", { name: "因子实验室" }).click();
+		await expect(page).toHaveURL(/\/research\/factors/);
+		await expect(page.getByTestId("historical-independent-banner")).toContainText("独立时段 · 账本与计划只读");
+		await page.getByRole("link", { name: "市场" }).click();
+		await page.getByRole("link", { name: "事件日历" }).click();
+		await expect(page).toHaveURL(/\/markets\/calendar/);
+		await expect(page.getByTestId("calendar-historical-notice")).toContainText("独立时段 · 账本与计划只读");
+		await expect(page.getByTestId("calendar-personal-submit")).toBeDisabled();
+
+		await page.getByTestId("query-clock-banner-return-live").click();
+		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
+	});
+});

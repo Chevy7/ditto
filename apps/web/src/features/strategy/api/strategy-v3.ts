@@ -65,6 +65,7 @@ export const CLASSIC_STRATEGY_V3_RECIPES: readonly StrategyV3Recipe[] = [
 			regime: {
 				macro_regime_filter: "none",
 				breadth_min_pct: null,
+				trailing_stop_mode: "none",
 				trailing_stop_pct: 0.08,
 				april_small_cap_empty: false,
 				benchmark_ma_window: 20,
@@ -130,6 +131,7 @@ export const CLASSIC_STRATEGY_V3_RECIPES: readonly StrategyV3Recipe[] = [
 			regime: {
 				macro_regime_filter: "none",
 				breadth_min_pct: 35,
+				trailing_stop_mode: "none",
 				trailing_stop_pct: 0.12,
 				april_small_cap_empty: true,
 				benchmark_ma_window: 60,
@@ -192,6 +194,7 @@ export const CLASSIC_STRATEGY_V3_RECIPES: readonly StrategyV3Recipe[] = [
 			regime: {
 				macro_regime_filter: "risk_on_only",
 				breadth_min_pct: 40,
+				trailing_stop_mode: "none",
 				trailing_stop_pct: 0.1,
 				april_small_cap_empty: false,
 				benchmark_ma_window: 60,
@@ -267,13 +270,23 @@ export async function diffStrategyV3(strategyId: string, version?: number): Prom
 	});
 }
 
+export type ActivateStrategyV3Input = Omit<ActivateStrategyV3Body, "initial_cash" | "confirm_rebind"> & {
+	readonly initial_cash?: number;
+	readonly confirm_rebind?: boolean;
+};
+
 export async function activateStrategyV3(
 	strategyId: string,
-	body: ActivateStrategyV3Body = {},
+	body: ActivateStrategyV3Input = {},
 ): Promise<StrategyV3Response> {
+	const { initial_cash = 1_000_000, confirm_rebind = false, ...rest } = body;
 	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/activate", {
 		params: { path: { strategy_id: strategyId } },
-		body,
+		body: {
+			...rest,
+			initial_cash,
+			confirm_rebind,
+		},
 	});
 }
 

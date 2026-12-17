@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ─────────────────────────────────────────────
-// Ditto WCAG 2.1 Contrast Audit
-// Checks all surface/text token pairs for AA compliance
+// Ditto WCAG 2.2 AA 4-Way Contrast & PF-1 Hue Consistency Audit
+// Audits all 4 combinations: mist+cn, mist+intl, carbon+cn, carbon+intl
 // ─────────────────────────────────────────────
 
 import {
@@ -16,16 +16,18 @@ import {
 } from "./token-utils.mjs";
 
 // ── Token pair definitions ──
-// surface tokens (backgrounds) × text tokens (foregrounds)
 
 const SURFACE_PATTERNS = [
 	"surface-app",
+	"surface-chrome",
+	"surface-canvas",
 	"surface-panel-base",
 	"surface-panel-elevated",
 	"surface-strip",
 	"surface-overlay",
 	"surface-modal",
 	"surface-muted",
+	"surface-well",
 	"surface-elevated",
 	"surface-frosted",
 	"surface-frosted-subtle",
@@ -48,16 +50,13 @@ const TEXT_PATTERNS = [
 	"code-text",
 	"brand-signature-fg",
 ];
-// brand-accent-fg 是 on-accent 按钮白字（配 --brand-accent 蓝底），不是
-// on-surface 文本——从 surface 对集移除，改由 BADGE_COMBOS 的 accent 对守护。
 
 const TEXT_USAGE_TIERS = Object.freeze({
 	"text-disabled": "decorative",
 	"text-quaternary": "metadata",
 	"text-data-stale": "operational",
-	"text-tertiary": "metadata",
+	"text-tertiary": "operational",
 	"text-secondary": "operational",
-	// 弱化状态（平盘/已取消）视觉意图即弱于常规操作文本（#555 裁决留档）
 	"market-flat-fg": "metadata",
 	"execution-cancelled-fg": "metadata",
 });
@@ -84,6 +83,11 @@ const USAGE_TIER_GATES = Object.freeze({
 		requiresNonColorMarker: true,
 	},
 	badge: {
+		failBelow: 4.5,
+		warnBelow: null,
+		requiresNonColorMarker: false,
+	},
+	"ui-component": {
 		failBelow: 3,
 		warnBelow: 4.5,
 		requiresNonColorMarker: false,
@@ -92,14 +96,18 @@ const USAGE_TIER_GATES = Object.freeze({
 
 const BG_PATTERNS = ["overlay-2", "overlay-3", "overlay-4", "overlay-6", "overlay-8", "overlay-10", "overlay-12"];
 
-// Domain/LED fg tokens audited against the two primary surfaces in BOTH themes (#555:
-// 此前 domain fg 不在对集——dark 亦未守护，light 校准值首次获得门禁覆盖)。
 const DOMAIN_FG_PATTERNS = [
 	"market-up-fg",
 	"market-down-fg",
 	"market-flat-fg",
 	"market-strong-fg",
 	"market-weak-fg",
+	"status-warn-fg",
+	"status-danger-fg",
+	"status-ok-fg",
+	"account-model-fg",
+	"account-paper-fg",
+	"account-manual-fg",
 	"risk-low-fg",
 	"risk-medium-fg",
 	"risk-high-fg",
@@ -122,8 +130,6 @@ const DOMAIN_FG_PATTERNS = [
 	"model-degrading-fg",
 	"model-drifting-fg",
 	"model-invalid-fg",
-	"agent-running-fg",
-	"agent-failed-fg",
 	"status-led-healthy",
 	"status-led-degraded",
 	"status-led-warning",
@@ -135,10 +141,19 @@ const DOMAIN_FG_PATTERNS = [
 ];
 const DOMAIN_FG_SURFACES = ["surface-app", "surface-panel-base"];
 
-// 同色系淡底徽章组合（fg on its α-tint bg composited over panel-base）。
-// #555 裁决：badge 按 UI 组件级 3:1 gate（WCAG 1.4.11）——状态徽章有
-// border/bg/text 三重编码；4.5 以上记 pass，3–4.5 记 warn 提示。
+// Soft & opaque badge/stamp/CTA combos (composited over surface-panel-base when alpha < 1).
 const BADGE_COMBOS = [
+	["action-primary-fg", "action-primary-bg"],
+	["action-primary-fg", "action-primary-hover"],
+	["brand-accent-fg", "brand-accent"],
+	["brand-accent", "brand-accent-subtle"],
+	["brand-accent-stamp-fg", "brand-accent-subtle"],
+	["status-warn-fg", "status-warn-bg"],
+	["status-danger-fg", "status-danger-bg"],
+	["status-ok-fg", "status-ok-bg"],
+	["account-model-fg", "account-model-bg"],
+	["account-paper-fg", "account-paper-bg"],
+	["account-manual-fg", "account-manual-bg"],
 	["status-led-critical", "risk-critical-bg"],
 	["status-led-warning", "risk-medium-bg"],
 	["status-led-info", "execution-partial-bg"],
@@ -148,14 +163,27 @@ const BADGE_COMBOS = [
 	["risk-critical-fg", "risk-critical-bg"],
 	["market-up-fg", "market-up-bg"],
 	["market-down-fg", "market-down-bg"],
-	// accent 按钮前景：白字配 brand-accent 蓝底（不透明 α=1），同按 UI 组件级
-	// 3:1 裁决（dark 3.20 / light 4.63，按钮形状+底色多重编码）
-	["brand-accent-fg", "brand-accent"],
+	["market-up-fg", "market-up-stamp-bg"],
+	["market-down-fg", "market-down-stamp-bg"],
 ];
 
-// Chart Cockpit series tokens audited against the chart pane surface in BOTH themes.
-// 涨跌 up/down 在 intl 市场配色下互为同值换位，对比度等价，不重复设对。
+// Selected-row contrast pairs (every text role inside a selected row MUST stay >= 4.5:1)
+const SELECTED_ROW_FG_PATTERNS = [
+	"text-primary",
+	"text-secondary",
+	"text-muted-on-selected",
+	"market-up-sel-fg",
+	"market-down-sel-fg",
+];
+
+// 7-step Market Heatmap pairs (Scale 1 — MUST flip bg & fg together on CN/Intl!)
+const HEATMAP_STEPS = ["hm-p3", "hm-p2", "hm-p1", "hm-0", "hm-n1", "hm-n2", "hm-n3"];
+
+// 9-step Statistical Diverging pairs (Scale 2 — NEVER flips on CN/Intl!)
+const STAT_STEPS = ["st-n4", "st-n3", "st-n2", "st-n1", "st-0", "st-p1", "st-p2", "st-p3", "st-p4"];
+
 const CHART_SERIES_PATTERNS = [
+	"chart-axis-text",
 	"chart-series-up",
 	"chart-series-down",
 	"chart-series-neutral",
@@ -179,38 +207,45 @@ const CHART_SERIES_PATTERNS = [
 ];
 const CHART_SURFACE = "chart-bg";
 
-const STATIC_AUDIT_TOKEN_VALUES = Object.freeze({});
+// Non-text UI boundary check (>= 3:1 WCAG 1.4.11)
+const FOCUS_RING_SURFACES = ["surface-app", "surface-panel-base"];
 
-// ── Build token map ──
+// ── Build token map (exact CSS cascade order) ──
 
-function extractBlocks(css, selector) {
-	// Plain-selector blocks only: compound selectors like `[data-theme="light"][data-domain="…"]`
-	// carry narrower semantics and are intentionally not merged into the theme overlay.
-	const pattern = new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "g");
+export function extractBlocks(css, selector) {
+	const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+	const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	// Anchor to line/block boundary so `[data-market-region="intl"]` never matches
+	// compound `[data-theme="carbon"][data-market-region="intl"]`.
+	const pattern = new RegExp(`(?:^|[}\\n])\\s*${escaped}\\s*\\{([^}]*)\\}`, "g");
 	let combined = "";
-	for (const match of css.matchAll(pattern)) {
+	for (const match of stripped.matchAll(pattern)) {
 		combined += `${match[1]}\n`;
 	}
 	return combined;
 }
 
-function buildTokenMap(theme = "dark") {
+export function buildTokenMap(theme = "mist", region = "cn") {
 	const files = readAllTokenFiles();
-	let allCss = "";
-	let themeCss = "";
+	let rootCss = "";
+	let carbonCss = "";
+	let intlCss = "";
+	let carbonIntlCss = "";
+
 	for (const { css } of files) {
-		allCss += extractBlocks(css, ":root");
-		if (theme === "light") {
-			// extractBlocks escapes the selector itself — pass the RAW selector.
-			// （历史 bug：此处曾传已转义的 \[data-theme="light"\]，双重转义使
-			// light 覆写从未进入 token map，chart「双主题」段实际审计了两遍 dark。）
-			themeCss += extractBlocks(css, '[data-theme="light"]');
+		rootCss += extractBlocks(css, ":root");
+		if (theme === "carbon") {
+			carbonCss += extractBlocks(css, '[data-theme="carbon"]');
+		}
+		if (region === "intl") {
+			intlCss += extractBlocks(css, '[data-market-region="intl"]');
+		}
+		if (theme === "carbon" && region === "intl") {
+			carbonIntlCss += extractBlocks(css, '[data-theme="carbon"][data-market-region="intl"]');
 		}
 	}
-	const tokens = extractTokensFromCss(allCss + (theme === "light" ? themeCss : ""));
-	for (const [name, value] of Object.entries(STATIC_AUDIT_TOKEN_VALUES)) {
-		tokens[name] = value;
-	}
+
+	const tokens = extractTokensFromCss(rootCss + carbonCss + intlCss + carbonIntlCss);
 	for (const [name, value] of Object.entries(tokens)) {
 		tokens[`--${name}`] = value;
 	}
@@ -245,7 +280,7 @@ function parseAuditVar(value) {
 	};
 }
 
-function resolveAuditColor(value, tokens, seen = new Set()) {
+export function resolveAuditColor(value, tokens, seen = new Set()) {
 	if (seen.has(value)) return null;
 	seen.add(value);
 
@@ -287,7 +322,7 @@ function classifyByTier(usageTier, ratio) {
 		return { usageTier, status: "report", pass: true, requiresNonColorMarker: gate.requiresNonColorMarker };
 	}
 
-	if (usageTier === "metadata" || usageTier === "badge") {
+	if (gate.warnBelow !== null) {
 		if (ratio < gate.failBelow)
 			return { usageTier, status: "fail", pass: false, requiresNonColorMarker: gate.requiresNonColorMarker };
 		if (ratio < gate.warnBelow)
@@ -319,54 +354,7 @@ function addUnresolved(unresolved, token, role, reason) {
 	unresolved.push({ token, role, reason });
 }
 
-function auditDomainFgs(themes, results, counts, unresolved) {
-	for (const { name: themeName, tokens } of themes) {
-		for (const surfName of DOMAIN_FG_SURFACES) {
-			const surfVal = tokens[surfName];
-			const surfColor = surfVal ? resolveAuditColor(surfVal, tokens) : null;
-			if (!surfColor) {
-				addUnresolved(
-					unresolved,
-					surfName,
-					`domain-fg surface (${themeName})`,
-					surfVal ? `could not resolve ${surfVal}` : "missing from token map",
-				);
-				continue;
-			}
-			for (const fgName of DOMAIN_FG_PATTERNS) {
-				const fgVal = tokens[fgName];
-				if (!fgVal) {
-					addUnresolved(
-						unresolved,
-						fgName,
-						`domain-fg (${themeName})`,
-						"token is declared for audit but missing from token map",
-					);
-					continue;
-				}
-				const fgColor = resolveAuditColor(fgVal, tokens);
-				if (!fgColor) {
-					addUnresolved(unresolved, fgName, `domain-fg (${themeName})`, `could not resolve ${fgVal}`);
-					continue;
-				}
-				const ratio = contrastRatio(surfColor.luminance, fgColor.luminance);
-				const classification = classifyContrast(fgName, ratio);
-				updateCounts(classification, counts);
-				results.push({
-					surface: `${surfName} (${themeName})`,
-					text: fgName,
-					ratio,
-					level: wcagLevel(ratio),
-					...classification,
-				});
-			}
-		}
-	}
-}
-
 function compositeEffLuminance(bgColor, surfColor) {
-	// CSS alpha compositing happens per channel in gamma-encoded sRGB space,
-	// then converts to relative luminance for the WCAG ratio.
 	const alpha = bgColor.alpha;
 	const effR = bgColor.rgb[0] * alpha + surfColor.rgb[0] * (1 - alpha);
 	const effG = bgColor.rgb[1] * alpha + surfColor.rgb[1] * (1 - alpha);
@@ -378,15 +366,68 @@ function compositeEffLuminance(bgColor, surfColor) {
 	);
 }
 
-function auditBadgeCombos(themes, results, counts, unresolved) {
-	for (const { name: themeName, tokens } of themes) {
+function isVermilionHue(oklch) {
+	return oklch.H >= 0 && oklch.H <= 45;
+}
+
+function isEmeraldHue(oklch) {
+	return oklch.H >= 145 && oklch.H <= 185;
+}
+
+function auditDomainFgs(combos, results, counts, unresolved) {
+	for (const { name: comboName, tokens } of combos) {
+		for (const surfName of DOMAIN_FG_SURFACES) {
+			const surfVal = tokens[surfName];
+			const surfColor = surfVal ? resolveAuditColor(surfVal, tokens) : null;
+			if (!surfColor) {
+				addUnresolved(
+					unresolved,
+					surfName,
+					`domain-fg surface (${comboName})`,
+					surfVal ? `could not resolve ${surfVal}` : "missing from token map",
+				);
+				continue;
+			}
+			for (const fgName of DOMAIN_FG_PATTERNS) {
+				const fgVal = tokens[fgName];
+				if (!fgVal) {
+					addUnresolved(
+						unresolved,
+						fgName,
+						`domain-fg (${comboName})`,
+						"token is declared for audit but missing from token map",
+					);
+					continue;
+				}
+				const fgColor = resolveAuditColor(fgVal, tokens);
+				if (!fgColor) {
+					addUnresolved(unresolved, fgName, `domain-fg (${comboName})`, `could not resolve ${fgVal}`);
+					continue;
+				}
+				const ratio = contrastRatio(surfColor.luminance, fgColor.luminance);
+				const classification = classifyContrast(fgName, ratio);
+				updateCounts(classification, counts);
+				results.push({
+					surface: `${surfName} (${comboName})`,
+					text: fgName,
+					ratio,
+					level: wcagLevel(ratio),
+					...classification,
+				});
+			}
+		}
+	}
+}
+
+function auditBadgeCombos(combos, results, counts, unresolved) {
+	for (const { name: comboName, tokens } of combos) {
 		const surfVal = tokens["surface-panel-base"];
 		const surfColor = surfVal ? resolveAuditColor(surfVal, tokens) : null;
 		if (!surfColor) {
 			addUnresolved(
 				unresolved,
 				"surface-panel-base",
-				`badge base (${themeName})`,
+				`badge base (${comboName})`,
 				"badge composite base is missing or unresolvable",
 			);
 			continue;
@@ -395,20 +436,20 @@ function auditBadgeCombos(themes, results, counts, unresolved) {
 			const fgVal = tokens[fgName];
 			const bgVal = tokens[bgName];
 			if (!fgVal || !bgVal) {
-				addUnresolved(unresolved, `${fgName}/${bgName}`, `badge (${themeName})`, "combo token missing from token map");
+				addUnresolved(unresolved, `${fgName}/${bgName}`, `badge (${comboName})`, "combo token missing from token map");
 				continue;
 			}
 			const fgColor = resolveAuditColor(fgVal, tokens);
 			const bgColor = resolveAuditColor(bgVal, tokens);
 			if (!fgColor || !bgColor) {
-				addUnresolved(unresolved, `${fgName}/${bgName}`, `badge (${themeName})`, "combo color unresolvable");
+				addUnresolved(unresolved, `${fgName}/${bgName}`, `badge (${comboName})`, "combo color unresolvable");
 				continue;
 			}
 			const ratio = contrastRatio(compositeEffLuminance(bgColor, surfColor), fgColor.luminance);
 			const classification = classifyByTier("badge", ratio);
 			updateCounts(classification, counts);
 			results.push({
-				surface: `${bgName} (on panel-base, ${themeName})`,
+				surface: `${bgName} (on panel-base, ${comboName})`,
 				text: fgName,
 				ratio,
 				level: wcagLevel(ratio),
@@ -419,23 +460,194 @@ function auditBadgeCombos(themes, results, counts, unresolved) {
 	}
 }
 
-// ── Main ──
+function auditSelectedRows(combos, results, counts, unresolved) {
+	for (const { name: comboName, tokens } of combos) {
+		const selVal = tokens["interaction-selected-bg"];
+		const panelVal = tokens["surface-panel-base"];
+		const selColor = selVal ? resolveAuditColor(selVal, tokens) : null;
+		const panelColor = panelVal ? resolveAuditColor(panelVal, tokens) : null;
+		if (!selColor || !panelColor) {
+			addUnresolved(
+				unresolved,
+				"interaction-selected-bg",
+				`selected-row (${comboName})`,
+				"selected surface or panel base missing/unresolvable",
+			);
+			continue;
+		}
+		const bgLum = selColor.alpha < 1 ? compositeEffLuminance(selColor, panelColor) : selColor.luminance;
+		for (const fgName of SELECTED_ROW_FG_PATTERNS) {
+			const fgVal = tokens[fgName];
+			if (!fgVal) {
+				addUnresolved(unresolved, fgName, `selected-row (${comboName})`, "missing from token map");
+				continue;
+			}
+			const fgColor = resolveAuditColor(fgVal, tokens);
+			if (!fgColor) {
+				addUnresolved(unresolved, fgName, `selected-row (${comboName})`, `could not resolve ${fgVal}`);
+				continue;
+			}
+			const ratio = contrastRatio(bgLum, fgColor.luminance);
+			const classification = classifyByTier("operational", ratio);
+			updateCounts(classification, counts);
+			results.push({
+				surface: `interaction-selected-bg (${comboName})`,
+				text: fgName,
+				ratio,
+				level: wcagLevel(ratio),
+				...classification,
+			});
+		}
+	}
+}
 
-function auditChartSeries(themes, results, counts, unresolved) {
-	for (const { name: themeName, tokens } of themes) {
+function auditHeatmapAndHueConsistency(combos, state) {
+	const { results, counts, unresolved, hueViolations } = state;
+	for (const { name: comboName, region, tokens } of combos) {
+		const isCn = region === "cn";
+		const expectedPositive = isCn ? isVermilionHue : isEmeraldHue;
+		const expectedNegative = isCn ? isEmeraldHue : isVermilionHue;
+		const expectedPosLabel = isCn ? "vermilion [0..45]" : "emerald [145..185]";
+		const expectedNegLabel = isCn ? "emerald [145..185]" : "vermilion [0..45]";
+
+		// Check market-up/down & stamp backgrounds flip consistently with region
+		for (const [tokenName, checkFn, expectedLabel] of [
+			["market-up-fg", expectedPositive, expectedPosLabel],
+			["market-up-sel-fg", expectedPositive, expectedPosLabel],
+			["market-up-stamp-bg", expectedPositive, expectedPosLabel],
+			["market-down-fg", expectedNegative, expectedNegLabel],
+			["market-down-sel-fg", expectedNegative, expectedNegLabel],
+			["market-down-stamp-bg", expectedNegative, expectedNegLabel],
+		]) {
+			const raw = tokens[tokenName];
+			const resolved = raw ? resolveAuditColor(raw, tokens) : null;
+			if (!resolved) {
+				addUnresolved(unresolved, tokenName, `market-hue (${comboName})`, "missing or unresolvable");
+				continue;
+			}
+			if (resolved.oklch.C > 0.01 && !checkFn(resolved.oklch)) {
+				hueViolations.push(
+					`[${comboName}] ${tokenName}: hue ${resolved.oklch.H.toFixed(1)}° violates ${expectedLabel} (PF-1)`,
+				);
+			}
+		}
+
+		for (const step of HEATMAP_STEPS) {
+			const fgName = `${step}-fg`;
+			const bgVal = tokens[step];
+			const fgVal = tokens[fgName];
+			if (!bgVal || !fgVal) {
+				addUnresolved(unresolved, `${step}/${fgName}`, `heatmap (${comboName})`, "missing from token map");
+				continue;
+			}
+			const bgColor = resolveAuditColor(bgVal, tokens);
+			const fgColor = resolveAuditColor(fgVal, tokens);
+			if (!bgColor || !fgColor) {
+				addUnresolved(unresolved, `${step}/${fgName}`, `heatmap (${comboName})`, "could not resolve oklch");
+				continue;
+			}
+			const ratio = contrastRatio(bgColor.luminance, fgColor.luminance);
+			const classification = classifyByTier("data-critical", ratio);
+			updateCounts(classification, counts);
+			results.push({
+				surface: `${step} (${comboName})`,
+				text: fgName,
+				ratio,
+				level: wcagLevel(ratio),
+				...classification,
+			});
+
+			// PF-1 Hue Consistency Check on positive/negative heatmap cells & their chromatic foregrounds
+			if (step.startsWith("hm-p")) {
+				if (bgColor.oklch.C > 0.01 && !expectedPositive(bgColor.oklch)) {
+					hueViolations.push(
+						`[${comboName}] ${step} bg hue ${bgColor.oklch.H.toFixed(1)}° violates ${expectedPosLabel} (PF-1)`,
+					);
+				}
+				if (fgColor.oklch.C > 0.01 && !expectedPositive(fgColor.oklch)) {
+					hueViolations.push(
+						`[${comboName}] ${fgName} fg hue ${fgColor.oklch.H.toFixed(1)}° mismatches ${step} (${expectedPosLabel}) (PF-1)`,
+					);
+				}
+			} else if (step.startsWith("hm-n")) {
+				if (bgColor.oklch.C > 0.01 && !expectedNegative(bgColor.oklch)) {
+					hueViolations.push(
+						`[${comboName}] ${step} bg hue ${bgColor.oklch.H.toFixed(1)}° violates ${expectedNegLabel} (PF-1)`,
+					);
+				}
+				if (fgColor.oklch.C > 0.01 && !expectedNegative(fgColor.oklch)) {
+					hueViolations.push(
+						`[${comboName}] ${fgName} fg hue ${fgColor.oklch.H.toFixed(1)}° mismatches ${step} (${expectedNegLabel}) (PF-1)`,
+					);
+				}
+			}
+		}
+	}
+}
+
+function auditStatScaleAndInvariance(combos, state) {
+	const { results, counts, unresolved, hueViolations } = state;
+	const byThemeRegion = new Map(combos.map((c) => [`${c.theme}:${c.region}`, c.tokens]));
+	for (const { name: comboName, tokens } of combos) {
+		for (const step of STAT_STEPS) {
+			const fgName = `${step}-fg`;
+			const bgVal = tokens[step];
+			const fgVal = tokens[fgName];
+			if (!bgVal || !fgVal) {
+				addUnresolved(unresolved, `${step}/${fgName}`, `stat-scale (${comboName})`, "missing from token map");
+				continue;
+			}
+			const bgColor = resolveAuditColor(bgVal, tokens);
+			const fgColor = resolveAuditColor(fgVal, tokens);
+			if (!bgColor || !fgColor) {
+				addUnresolved(unresolved, `${step}/${fgName}`, `stat-scale (${comboName})`, "could not resolve oklch");
+				continue;
+			}
+			const ratio = contrastRatio(bgColor.luminance, fgColor.luminance);
+			const classification = classifyByTier("data-critical", ratio);
+			updateCounts(classification, counts);
+			results.push({
+				surface: `${step} (${comboName})`,
+				text: fgName,
+				ratio,
+				level: wcagLevel(ratio),
+				...classification,
+			});
+		}
+	}
+
+	// Verify Scale 2 statistical ramp NEVER flips between CN and Intl
+	for (const theme of ["mist", "carbon"]) {
+		const cnTokens = byThemeRegion.get(`${theme}:cn`);
+		const intlTokens = byThemeRegion.get(`${theme}:intl`);
+		if (!cnTokens || !intlTokens) continue;
+		for (const step of STAT_STEPS) {
+			for (const key of [step, `${step}-fg`]) {
+				if (cnTokens[key] !== intlTokens[key]) {
+					hueViolations.push(
+						`[${theme}] Statistical scale token --${key} mutated between CN (${cnTokens[key]}) and Intl (${intlTokens[key]})`,
+					);
+				}
+			}
+		}
+	}
+}
+
+function auditChartSeries(combos, results, counts, unresolved) {
+	for (const { name: comboName, tokens } of combos) {
 		const surfVal = tokens[CHART_SURFACE];
 		if (!surfVal) {
 			addUnresolved(
 				unresolved,
 				CHART_SURFACE,
-				"chart-surface",
+				`chart-surface (${comboName})`,
 				"token is declared for audit but missing from token map",
 			);
 			continue;
 		}
 		const surfColor = resolveAuditColor(surfVal, tokens);
 		if (!surfColor) {
-			addUnresolved(unresolved, CHART_SURFACE, "chart-surface", `could not resolve ${surfVal}`);
+			addUnresolved(unresolved, CHART_SURFACE, `chart-surface (${comboName})`, `could not resolve ${surfVal}`);
 			continue;
 		}
 		for (const seriesName of CHART_SERIES_PATTERNS) {
@@ -444,14 +656,14 @@ function auditChartSeries(themes, results, counts, unresolved) {
 				addUnresolved(
 					unresolved,
 					seriesName,
-					`chart-series (${themeName})`,
+					`chart-series (${comboName})`,
 					"token is declared for audit but missing from token map",
 				);
 				continue;
 			}
 			const seriesColor = resolveAuditColor(seriesVal, tokens);
 			if (!seriesColor) {
-				addUnresolved(unresolved, seriesName, `chart-series (${themeName})`, `could not resolve ${seriesVal}`);
+				addUnresolved(unresolved, seriesName, `chart-series (${comboName})`, `could not resolve ${seriesVal}`);
 				continue;
 			}
 			const ratio = contrastRatio(surfColor.luminance, seriesColor.luminance);
@@ -464,7 +676,7 @@ function auditChartSeries(themes, results, counts, unresolved) {
 			};
 			updateCounts(classification, counts);
 			results.push({
-				surface: `${CHART_SURFACE} (${themeName})`,
+				surface: `${CHART_SURFACE} (${comboName})`,
 				text: seriesName,
 				ratio,
 				level,
@@ -474,51 +686,63 @@ function auditChartSeries(themes, results, counts, unresolved) {
 	}
 }
 
-function main() {
-	const tokens = buildTokenMap("dark");
+function auditFocusRing(baseThemes, results, counts, unresolved) {
+	for (const { name: themeName, tokens } of baseThemes) {
+		const focusVal = tokens["border-focus"];
+		const focusColor = focusVal ? resolveAuditColor(focusVal, tokens) : null;
+		if (!focusColor) {
+			addUnresolved(unresolved, "border-focus", `focus-ring (${themeName})`, "missing or unresolvable");
+			continue;
+		}
+		for (const surfName of FOCUS_RING_SURFACES) {
+			const surfVal = tokens[surfName];
+			const surfColor = surfVal ? resolveAuditColor(surfVal, tokens) : null;
+			if (!surfColor) continue;
+			const ratio = contrastRatio(surfColor.luminance, focusColor.luminance);
+			const classification = classifyByTier("ui-component", ratio);
+			updateCounts(classification, counts);
+			results.push({
+				surface: `${surfName} (${themeName})`,
+				text: "border-focus",
+				ratio,
+				level: wcagLevel(ratio),
+				...classification,
+			});
+		}
+	}
+}
+
+export function runContrastAudit() {
+	const combos = [
+		{ name: "mist+cn", theme: "mist", region: "cn", tokens: buildTokenMap("mist", "cn") },
+		{ name: "mist+intl", theme: "mist", region: "intl", tokens: buildTokenMap("mist", "intl") },
+		{ name: "carbon+cn", theme: "carbon", region: "cn", tokens: buildTokenMap("carbon", "cn") },
+		{ name: "carbon+intl", theme: "carbon", region: "intl", tokens: buildTokenMap("carbon", "intl") },
+	];
+	const baseThemes = [combos[0], combos[2]];
+
 	const results = [];
-	const counts = {
-		pass: 0,
-		fail: 0,
-		warn: 0,
-		report: 0,
-	};
+	const counts = { pass: 0, fail: 0, warn: 0, report: 0 };
 	const unresolved = [];
 	const skipped = [];
+	const hueViolations = [];
 
-	const themes = [
-		{ name: "dark", tokens },
-		{ name: "light", tokens: buildTokenMap("light") },
-	];
-
-	// Surface × Text pairs, BOTH themes (#558：text 家族 light 校准获得工具守护)
-	for (const { name: themeName, tokens: themeTokens } of themes) {
+	// Surface × Text pairs in Mist and Carbon
+	for (const { name: themeName, tokens: themeTokens } of baseThemes) {
 		for (const surfName of SURFACE_PATTERNS) {
 			for (const textName of TEXT_PATTERNS) {
 				const surfVal = themeTokens[surfName];
 				const textVal = themeTokens[textName];
 				if (!surfVal) {
-					addUnresolved(
-						unresolved,
-						surfName,
-						`surface (${themeName})`,
-						"token is declared for audit but missing from token map",
-					);
+					addUnresolved(unresolved, surfName, `surface (${themeName})`, "missing from token map");
 					continue;
 				}
 				if (!textVal) {
-					addUnresolved(
-						unresolved,
-						textName,
-						`text (${themeName})`,
-						"token is declared for audit but missing from token map",
-					);
+					addUnresolved(unresolved, textName, `text (${themeName})`, "missing from token map");
 					continue;
 				}
-
 				const surfColor = resolveAuditColor(surfVal, themeTokens);
 				const textColor = resolveAuditColor(textVal, themeTokens);
-
 				if (!surfColor) {
 					addUnresolved(unresolved, surfName, `surface (${themeName})`, `could not resolve ${surfVal}`);
 					continue;
@@ -536,12 +760,10 @@ function main() {
 					}
 					continue;
 				}
-
 				const ratio = contrastRatio(surfColor.luminance, textColor.luminance);
 				const level = wcagLevel(ratio);
 				const classification = classifyContrast(textName, ratio);
 				updateCounts(classification, counts);
-
 				results.push({
 					surface: `${surfName} (${themeName})`,
 					text: textName,
@@ -551,86 +773,75 @@ function main() {
 				});
 			}
 		}
-	}
 
-	// Semi-transparent overlay × Text pairs
-	for (const bgName of BG_PATTERNS) {
-		for (const textName of ["text-primary", "text-secondary", "text-tertiary"]) {
-			const bgVal = tokens[bgName];
-			const textVal = tokens[textName];
-			if (!bgVal) {
-				addUnresolved(unresolved, bgName, "overlay", "token is declared for audit but missing from token map");
-				continue;
+		// Semi-transparent overlay × Text pairs on surface-panel-base
+		for (const bgName of BG_PATTERNS) {
+			for (const textName of ["text-primary", "text-secondary", "text-tertiary"]) {
+				const bgVal = themeTokens[bgName];
+				const textVal = themeTokens[textName];
+				const surfVal = themeTokens["surface-panel-base"];
+				if (!bgVal || !textVal || !surfVal) {
+					addUnresolved(unresolved, bgName, `overlay (${themeName})`, "missing from token map");
+					continue;
+				}
+				const bgColor = resolveAuditColor(bgVal, themeTokens);
+				const textColor = resolveAuditColor(textVal, themeTokens);
+				const surfColor = resolveAuditColor(surfVal, themeTokens);
+				if (!bgColor || !textColor || !surfColor) {
+					addUnresolved(unresolved, bgName, `overlay (${themeName})`, "could not resolve color");
+					continue;
+				}
+				const effLum = compositeEffLuminance(bgColor, surfColor);
+				const ratio = contrastRatio(effLum, textColor.luminance);
+				const level = wcagLevel(ratio);
+				const classification = classifyContrast(textName, ratio);
+				updateCounts(classification, counts);
+				results.push({
+					surface: `${bgName} (on panel-base, ${themeName})`,
+					text: textName,
+					ratio,
+					level,
+					composited: true,
+					...classification,
+				});
 			}
-			if (!textVal) {
-				addUnresolved(unresolved, textName, "text", "token is declared for audit but missing from token map");
-				continue;
-			}
-
-			const bgColor = resolveAuditColor(bgVal, tokens);
-			const textColor = resolveAuditColor(textVal, tokens);
-			if (!bgColor) {
-				addUnresolved(unresolved, bgName, "overlay", `could not resolve ${bgVal}`);
-				continue;
-			}
-			if (!textColor) {
-				addUnresolved(unresolved, textName, "text", `could not resolve ${textVal}`);
-				continue;
-			}
-
-			// Effective luminance when overlay composited on surface-app
-			const surfVal = tokens["surface-app"];
-			if (!surfVal) {
-				addUnresolved(unresolved, "surface-app", "surface", "overlay composite base is missing from token map");
-				continue;
-			}
-			const surfColor = resolveAuditColor(surfVal, tokens);
-			if (!surfColor) {
-				addUnresolved(unresolved, "surface-app", "surface", `overlay composite base could not resolve ${surfVal}`);
-				continue;
-			}
-
-			const effLum = compositeEffLuminance(bgColor, surfColor);
-
-			const ratio = contrastRatio(effLum, textColor.luminance);
-			const level = wcagLevel(ratio);
-			const classification = classifyContrast(textName, ratio);
-			updateCounts(classification, counts);
-
-			results.push({
-				surface: `${bgName} (on surface-app)`,
-				text: textName,
-				ratio,
-				level,
-				composited: true,
-				...classification,
-			});
 		}
 	}
 
-	// Chart Cockpit series × chart pane surface, audited in BOTH themes (dark :root + light overlay)
-	auditChartSeries(themes, results, counts, unresolved);
+	auditFocusRing(baseThemes, results, counts, unresolved);
+	auditSelectedRows(combos, results, counts, unresolved);
+	auditChartSeries(combos, results, counts, unresolved);
+	auditDomainFgs(combos, results, counts, unresolved);
+	auditBadgeCombos(combos, results, counts, unresolved);
+	const auditState = { results, counts, unresolved, hueViolations };
+	auditHeatmapAndHueConsistency(combos, auditState);
+	auditStatScaleAndInvariance(combos, auditState);
 
-	// Domain fg × primary surfaces, BOTH themes (#555)
-	auditDomainFgs(themes, results, counts, unresolved);
+	return { results, counts, unresolved, skipped, hueViolations };
+}
 
-	// Badge 同色淡底组合（UI 组件级 3:1 裁决档），BOTH themes（#555）
-	auditBadgeCombos(themes, results, counts, unresolved);
+function main() {
+	const { results, counts, unresolved, skipped, hueViolations } = runContrastAudit();
 
-	// Sort: failures first, then warnings, then reports, then passes
 	const statusOrder = { fail: 0, warn: 1, report: 2, pass: 3 };
 	results.sort((a, b) => {
 		if (a.status !== b.status) return statusOrder[a.status] - statusOrder[b.status];
 		return a.ratio - b.ratio;
 	});
 
-	// ── Output ──
-
-	console.log("\n## WCAG 2.1 Contrast Audit — surface×text/chart/domain fg/badge, both themes\n");
+	console.log("\n## WCAG 2.2 AA 4-Way Contrast Audit — Mist/Carbon × CN/Intl\n");
 	console.log(`Pairs checked: ${results.length}`);
 	console.log(
-		`${emoji(7)} Pass: ${counts.pass}  ${emoji(3)} Warn: ${counts.warn}  ${emoji(1)} Failed pairs: ${counts.fail}  Unresolved: ${unresolved.length}  Report: ${counts.report}\n`,
+		`${emoji(7)} Pass: ${counts.pass}  ${emoji(3)} Warn: ${counts.warn}  ${emoji(1)} Failed pairs: ${counts.fail}  Unresolved: ${unresolved.length}  Hue violations: ${hueViolations.length}  Report: ${counts.report}\n`,
 	);
+
+	if (hueViolations.length > 0) {
+		console.log("### PF-1 Hue Consistency / Scale Isolation Violations\n");
+		for (const violation of hueViolations) {
+			console.log(`  - ${violation}`);
+		}
+		console.log("");
+	}
 
 	if (unresolved.length > 0) {
 		console.log("### Unresolved Audit Tokens\n");
@@ -665,7 +876,7 @@ function main() {
 	}
 
 	if (counts.warn > 0) {
-		console.log("### Warnings (metadata below 4.5:1)\n");
+		console.log("### Warnings (below 4.5:1)\n");
 		console.log("| Surface | Text | Usage | Ratio | Level |");
 		console.log("|---------|------|-------|-------|-------|");
 		for (const r of results.filter((r) => r.status === "warn")) {
@@ -676,32 +887,6 @@ function main() {
 		console.log("");
 	}
 
-	if (counts.report > 0) {
-		console.log("### Decorative Reports (non-gating)\n");
-		console.log("| Surface | Text | Usage | Ratio | Level |");
-		console.log("|---------|------|-------|-------|-------|");
-		for (const r of results.filter((r) => r.status === "report")) {
-			console.log(
-				`| ${r.surface} | ${r.text} | ${r.usageTier} | ${formatRatio(r.ratio)} | ${emoji(r.ratio)} ${r.level} |`,
-			);
-		}
-		console.log("");
-	}
-
-	const dataCritical = results.filter((r) => r.usageTier === "data-critical");
-	if (dataCritical.length > 0) {
-		console.log("### Data-Critical Checked Pairs\n");
-		console.log("| Surface | Text | Usage | Ratio | Level |");
-		console.log("|---------|------|-------|-------|-------|");
-		for (const r of dataCritical) {
-			console.log(
-				`| ${r.surface} | ${r.text} | ${r.usageTier} | ${formatRatio(r.ratio)} | ${emoji(r.ratio)} ${r.level} |`,
-			);
-		}
-		console.log("");
-	}
-
-	// Top 10 weakest passing pairs
 	const passing = results.filter((r) => r.status === "pass" && r.level !== "AAA");
 	if (passing.length > 0) {
 		console.log("### Weakest Passing Pairs\n");
@@ -715,19 +900,18 @@ function main() {
 		console.log("");
 	}
 
-	if (results.some((r) => r.requiresNonColorMarker)) {
-		console.log("Data-critical text usage requires a non-color marker in UI contexts where status is conveyed.");
-	}
-
-	const totalFailures = counts.fail + unresolved.length;
+	const totalFailures = counts.fail + unresolved.length + hueViolations.length;
 	console.log(
 		totalFailures === 0
-			? "All gating pairs pass their contrast tier."
-			: `${counts.fail} pair(s) fail contrast tier gates; ${unresolved.length} unresolved audit token(s).`,
+			? "All 4-way gating pairs pass WCAG 2.2 AA and PF-1 hue consistency gates."
+			: `${counts.fail} pair(s) fail contrast gates; ${unresolved.length} unresolved token(s); ${hueViolations.length} hue violation(s).`,
 	);
 
 	const reportOnly = process.argv.includes("--report-only");
 	process.exit(!reportOnly && totalFailures > 0 ? 1 : 0);
 }
 
-main();
+const isDirectRun = process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;
+if (isDirectRun) {
+	main();
+}

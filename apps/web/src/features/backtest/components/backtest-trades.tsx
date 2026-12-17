@@ -370,7 +370,7 @@ function TradeEvidenceDrawer({
 				<a
 					href={drillHref(trade.entryDate, "buy")}
 					data-testid={`drill-link-buy-${trade.instrumentId}-${trade.entryDate}`}
-					className="rounded-(--radius-sm) bg-(--brand-accent) px-3 py-2 text-xs font-medium text-(--brand-accent-fg)"
+					className="rounded-(--radius-sm) bg-(--action-primary-bg) px-3 py-2 text-xs font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover)"
 				>
 					K 线定位 · 买入（{trade.entryDate}）
 				</a>

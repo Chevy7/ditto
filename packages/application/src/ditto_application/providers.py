@@ -1,7 +1,7 @@
 """
 App 层 DI Provider — 应用编排服务注册。
 
-十个 Provider 按职责分离：
+九个 Provider 按职责分离：
 - AppAccountLedgerProvider: 账户账本命令与精确查询
 - AppPaperProvider: Paper 账户、会话、撮合、恢复与对账用例
 - AppCommandProvider: Command Handler 注册（providers_command 模块）

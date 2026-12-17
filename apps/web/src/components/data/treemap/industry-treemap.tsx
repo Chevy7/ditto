@@ -247,13 +247,13 @@ export function IndustryTreemap({
 				ctx.rect(x + 4, y + 3, w - 8, h - 6);
 				ctx.clip();
 				ctx.fillStyle = palette.textPrimary;
-				ctx.font = w >= 110 && h >= 48 ? "600 12px Inter, sans-serif" : "500 11px Inter, sans-serif";
+				ctx.font = w >= 110 && h >= 48 ? "600 12px Inter, sans-serif" : "500 12px Inter, sans-serif";
 				ctx.textBaseline = "top";
 				ctx.fillText(cell.node.name, x + 5, y + 4);
-				if (h >= 42 && cell.node.subtitle) {
+				if (h >= 44 && cell.node.subtitle) {
 					ctx.fillStyle = palette.textMuted;
-					ctx.font = "500 11px 'JetBrains Mono', monospace";
-					ctx.fillText(cell.node.subtitle, x + 5, y + 20);
+					ctx.font = "500 12px 'JetBrains Mono', monospace";
+					ctx.fillText(cell.node.subtitle, x + 5, y + 21);
 				}
 				ctx.restore();
 			}

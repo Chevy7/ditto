@@ -11,6 +11,7 @@ from ditto_data.state.control_store import (
     SignalVetoRow,
     StateControlStore,
 )
+from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
 from ditto_application.exceptions import AppCommandError
 
@@ -46,6 +47,15 @@ class SignalVetoCommandHandler:
 
     def record(self, command: RecordSignalVetoCommand) -> SignalVetoRow:
         """Validate and persist one signal veto."""
+        if is_consolidated_manual_account_id(command.account_id):
+            raise AppCommandError(
+                "ALL_MANUAL is a virtual consolidated read-only view and "
+                "cannot be mutated",
+                details={
+                    "code": "CONSOLIDATED_ACCOUNT_READ_ONLY",
+                    "account_id": command.account_id,
+                },
+            )
         try:
             return self._store.record_signal_veto(
                 SignalVetoInput(

@@ -171,4 +171,52 @@ describe("useBarReplay", () => {
 		expect(result.current.cutoffTime).toBeNull();
 		expect(result.current.visibleBars).toEqual([]);
 	});
+
+	it("truncates intraday referenceLines by confirmedTime and hides full-day volumeProfile during replay", () => {
+		const t0935 = Math.floor(Date.parse("2026-10-16T09:35:00+08:00") / 1000);
+		const t0945 = Math.floor(Date.parse("2026-10-16T09:45:00+08:00") / 1000);
+		const t1000 = Math.floor(Date.parse("2026-10-16T10:00:00+08:00") / 1000);
+		const minuteBars: readonly CockpitBar[] = [
+			{ time: t0935, open: 95, high: 95.4, low: 94.8, close: 95.2, volume: 1000 },
+			{ time: t0945, open: 95.2, high: 95.7, low: 95.1, close: 95.6, volume: 1200 },
+			{ time: t1000, open: 95.6, high: 96.1, low: 95.5, close: 96.0, volume: 1500 },
+		];
+		const referenceLines = [
+			{ id: "pdc", label: "昨收", price: 94.6, color: "var(--chart-axis-text)" },
+			{ id: "orb15", label: "ORB-15 H", price: 95.7, color: "var(--brand-accent)", confirmedTime: t0945 },
+			{ id: "orb30", label: "ORB-30 H", price: 96.1, color: "var(--brand-accent)", confirmedTime: t1000 },
+		];
+		const volumeProfile = {
+			vpocPrice: 95.6,
+			vahPrice: 96.0,
+			valPrice: 95.0,
+			bins: [{ priceLow: 95.0, priceHigh: 96.0, totalVolume: 3700 }],
+		};
+
+		const { result } = renderHook(() =>
+			useBarReplay({
+				bars: minuteBars,
+				referenceLines,
+				volumeProfile,
+			}),
+		);
+
+		expect(result.current.visibleReferenceLines).toHaveLength(3);
+		expect(result.current.visibleVolumeProfile).toEqual(volumeProfile);
+
+		// At 09:35: only PDH/PDC (no confirmedTime) visible; ORB-15/30 and full-day VPOC MUST NOT leak!
+		act(() => result.current.startReplay(0));
+		expect(result.current.visibleReferenceLines.map((l) => l.id)).toEqual(["pdc"]);
+		expect(result.current.visibleVolumeProfile).toBeNull();
+
+		// Step to 09:45: ORB-15 appears, ORB-30 still hidden, VPOC still hidden
+		act(() => result.current.step(1));
+		expect(result.current.visibleReferenceLines.map((l) => l.id)).toEqual(["pdc", "orb15"]);
+		expect(result.current.visibleVolumeProfile).toBeNull();
+
+		// Exit replay: full overlays restored
+		act(() => result.current.stopReplay());
+		expect(result.current.visibleReferenceLines).toHaveLength(3);
+		expect(result.current.visibleVolumeProfile).toEqual(volumeProfile);
+	});
 });

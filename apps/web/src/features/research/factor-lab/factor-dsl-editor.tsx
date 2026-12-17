@@ -196,9 +196,9 @@ export function FactorDslEditor({
 			data-testid="factor-dsl-editor"
 			className="rounded-(--radius-md) border border-(--color-border) bg-(--color-surface-1)"
 		>
-			{/* Single compact toolbar row */}
-			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) px-3 py-2">
-				<div className="flex flex-wrap items-center gap-2">
+			{/* Single compact toolbar row with geometry-locked CTA slot (0px shift across short/long formulas) */}
+			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) px-3 py-2 lg:flex-nowrap">
+				<div className="flex min-w-0 flex-wrap items-center gap-2">
 					<Button
 						type="button"
 						variant="outline"
@@ -270,7 +270,6 @@ export function FactorDslEditor({
 							type="date"
 							aria-label="评估截止日"
 							value={endDate}
-							max={clockAsOfDate ?? undefined}
 							onChange={(e) => onEndDateChange(e.target.value)}
 							className="h-7 rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-1.5 font-data text-xs text-(--color-foreground)"
 						/>
@@ -280,12 +279,12 @@ export function FactorDslEditor({
 							data-testid="factor-clock-cutoff"
 							className="rounded-(--radius-xs) border border-(--brand-accent) px-1.5 py-0.5 font-data text-xs text-(--brand-accent)"
 						>
-							PIT 截断 {clockAsOfDate}
+							独立时段 · 快照日 {clockAsOfDate}
 						</span>
 					)}
 				</div>
 
-				<div className="flex flex-wrap items-center gap-2">
+				<div className="flex shrink-0 items-center gap-2">
 					<Button
 						type="button"
 						variant="outline"
@@ -322,7 +321,7 @@ export function FactorDslEditor({
 					data-testid="factor-presets-bar"
 					className="flex flex-wrap items-center gap-2 border-b border-(--color-border-subtle) bg-(--color-surface-0) px-3 py-1.5 text-xs"
 				>
-					<span className="font-medium text-(--color-foreground-secondary)">冷启动经典配方：</span>
+					<span className="font-medium text-(--color-foreground-secondary)">内置经典配方：</span>
 					{presets.map((preset) => (
 						<button
 							key={preset.presetId}
@@ -447,12 +446,12 @@ export function FactorDslEditor({
 						<span>Polars 跨表 DSL 表达式（支持局部绑定 `ret = ...;`，幂运算 `^`，以及 eq.*/fin.*/etf.*/macro.*）</span>
 						<span className="font-data tabular-nums">{expression.length} / 2000 字符</span>
 					</label>
-					<div className="relative overflow-hidden rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-0)">
+					<div className="relative h-28 overflow-hidden rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-0)">
 						<pre
 							ref={highlightPreRef}
 							aria-hidden="true"
 							data-testid="factor-dsl-highlight-layer"
-							className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre-wrap break-words p-2.5 font-mono text-sm leading-relaxed"
+							className="pointer-events-none absolute inset-0 m-0 h-28 overflow-hidden whitespace-pre-wrap break-words p-2.5 font-mono text-sm leading-relaxed"
 						>
 							{highlightedTokens.map((tok) => (
 								<span key={tok.start} className={HIGHLIGHT_CLASS_BY_KIND[tok.kind]}>
@@ -484,7 +483,7 @@ export function FactorDslEditor({
 							}}
 							onKeyDown={handleEditorKeyDown}
 							placeholder="示例：ret = eq.close / ts_delay(eq.close, 20) - 1; cs_rank(ret)"
-							className="relative z-10 w-full resize-y bg-transparent p-2.5 font-mono text-sm leading-relaxed text-transparent caret-(--color-foreground) selection:bg-(--color-interaction-active-bg) placeholder:text-(--color-foreground-secondary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+							className="relative z-10 h-28 w-full resize-none overflow-y-auto bg-transparent p-2.5 font-mono text-sm leading-relaxed text-transparent caret-(--color-foreground) selection:bg-(--color-interaction-active-bg) placeholder:text-(--color-foreground-secondary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 						/>
 					</div>
 

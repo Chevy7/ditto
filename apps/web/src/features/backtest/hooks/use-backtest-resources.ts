@@ -46,11 +46,11 @@ export function useBacktestNav(runId: string) {
 	});
 }
 
-export function useBacktestBenchmark(runId: string) {
+export function useBacktestBenchmark(runId: string, enabled = true) {
 	return useQuery({
 		queryKey: backtestKeys.benchmark(runId),
 		queryFn: () => fetchBacktestBenchmark(runId),
-		enabled: runId.length > 0,
+		enabled: enabled && runId.length > 0,
 	});
 }
 

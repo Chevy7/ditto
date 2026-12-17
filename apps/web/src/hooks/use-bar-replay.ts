@@ -5,7 +5,10 @@ import type {
 	CockpitOverlay,
 	CockpitPriceZone,
 	CockpitSubPane,
+	ReferenceLineSpec,
+	VolumeProfileSpec,
 } from "@/components/chart/cockpit";
+import { filterReferenceLinesByCutoff } from "@/components/chart/cockpit";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 
 export interface UseBarReplayInput {
@@ -14,6 +17,8 @@ export interface UseBarReplayInput {
 	readonly subPanes?: readonly CockpitSubPane[] | undefined;
 	readonly markers?: readonly CockpitMarker[] | undefined;
 	readonly priceZones?: readonly CockpitPriceZone[] | undefined;
+	readonly referenceLines?: readonly ReferenceLineSpec[] | undefined;
+	readonly volumeProfile?: VolumeProfileSpec | null | undefined;
 	readonly initialActive?: boolean | undefined;
 	readonly initialCutoffIndex?: number | undefined;
 }
@@ -30,6 +35,8 @@ export interface UseBarReplayResult {
 	readonly visibleSubPanes: readonly CockpitSubPane[];
 	readonly visibleMarkers: readonly CockpitMarker[];
 	readonly visiblePriceZones: readonly CockpitPriceZone[];
+	readonly visibleReferenceLines: readonly ReferenceLineSpec[];
+	readonly visibleVolumeProfile: VolumeProfileSpec | null;
 	readonly startReplay: (atIndex?: number) => void;
 	readonly stopReplay: () => void;
 	readonly toggleReplay: () => void;
@@ -56,6 +63,8 @@ export function useBarReplay({
 	subPanes = [],
 	markers = [],
 	priceZones = [],
+	referenceLines = [],
+	volumeProfile = null,
 	initialActive = false,
 	initialCutoffIndex,
 }: UseBarReplayInput): UseBarReplayResult {
@@ -163,6 +172,14 @@ export function useBarReplay({
 			}));
 	}, [cutoffTime, priceZones, replayActive]);
 
+	const visibleReferenceLines = useMemo(() => {
+		if (!replayActive || cutoffTime === null) return referenceLines;
+		return filterReferenceLinesByCutoff(referenceLines, cutoffTime);
+	}, [cutoffTime, referenceLines, replayActive]);
+
+	// Full-day tick Volume Profile is known only post-close: always suppress during active replay.
+	const visibleVolumeProfile = replayActive ? null : (volumeProfile ?? null);
+
 	return {
 		replayActive,
 		cutoffIndex,
@@ -175,6 +192,8 @@ export function useBarReplay({
 		visibleSubPanes,
 		visibleMarkers,
 		visiblePriceZones,
+		visibleReferenceLines,
+		visibleVolumeProfile,
 		startReplay,
 		stopReplay,
 		toggleReplay,

@@ -110,6 +110,8 @@ export function AccountHistoryPanel({
 	fetchHistory,
 	comparisonEntry,
 	reviewContext,
+	autoResolveContext = false,
+	defaultDataVersionIds = [],
 }: {
 	readonly scopeLabel: string;
 	readonly scopeNote: string;
@@ -126,24 +128,28 @@ export function AccountHistoryPanel({
 		| undefined;
 	/** 提供时在历史结果上渲染「复盘本期间」入口，携带账户+期间+result_id 预填。 */
 	readonly reviewContext?: AccountReviewEntryContext | undefined;
+	/** 允许服务端按账户与日期上下文自动解析规范数据版本与截止时点（Paper 默认开启，免手填版本 ID）。 */
+	readonly autoResolveContext?: boolean | undefined;
+	/** 从工作流注入的已发布规范数据版本 ID（Manual 账户自动填充，避免手工输入逗号分隔 ID）。 */
+	readonly defaultDataVersionIds?: readonly string[] | undefined;
 }) {
 	const [startDate, setStartDate] = useState(shiftDate(asOf, -30));
 	const [endDate, setEndDate] = useState(asOf);
-	const [cutoff, setCutoff] = useState(new Date().toISOString());
+	const [cutoff, setCutoff] = useState(() => `${asOf}T23:59:59+08:00`);
 	const [versionsText, setVersionsText] = useState("");
 	const [identity, setIdentity] = useState<ManualHistoryQueryIdentity | null>(null);
 
-	const snapshots = versionsText
+	const manualSnapshots = versionsText
 		.split(/[,,，\s]+/)
 		.map((value) => value.trim())
 		.filter(Boolean);
+	const effectiveSnapshots = manualSnapshots.length > 0 ? manualSnapshots : [...defaultDataVersionIds];
 	const canSubmit =
 		startDate !== "" &&
 		endDate !== "" &&
 		startDate <= endDate &&
-		cutoff !== "" &&
-		snapshots.length > 0 &&
-		ledgerRevision.event_count > 0;
+		ledgerRevision.event_count > 0 &&
+		(autoResolveContext || (cutoff !== "" && effectiveSnapshots.length > 0));
 
 	const historyQuery = useQuery({
 		queryKey: queryKeyFor(identity ?? FALLBACK_IDENTITY),
@@ -174,73 +180,89 @@ export function AccountHistoryPanel({
 						</span>
 					)}
 				</div>
-				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">{scopeNote}</p>
+				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">{scopeNote}</p>
 			</header>
-			<div className="grid gap-2 px-4 py-3 sm:grid-cols-2 xl:grid-cols-5">
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					开始日期
-					<input
-						aria-label="历史开始日期"
-						type="date"
-						className={INPUT_CLASS}
-						value={startDate}
-						onChange={(event) => setStartDate(event.currentTarget.value)}
-					/>
-				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					结束日期
-					<input
-						aria-label="历史结束日期"
-						type="date"
-						className={INPUT_CLASS}
-						value={endDate}
-						onChange={(event) => setEndDate(event.currentTarget.value)}
-					/>
-				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary) xl:col-span-2">
-					知识/发布截止
-					<input
-						aria-label="知识截止"
-						className={`${INPUT_CLASS} w-full`}
-						value={cutoff}
-						onChange={(event) => setCutoff(event.currentTarget.value)}
-					/>
-				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary) sm:col-span-2 xl:col-span-5">
-					规范数据版本（逗号分隔）
-					<input
-						aria-label="规范数据版本"
-						className={`${INPUT_CLASS} w-full`}
-						placeholder="已发布的规范数据版本 ID"
-						value={versionsText}
-						onChange={(event) => setVersionsText(event.currentTarget.value)}
-					/>
-				</label>
-				<div className="flex items-end">
-					<button
-						type="button"
-						className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-1.5 text-xs font-medium text-(--color-foreground) disabled:opacity-50"
-						disabled={!canSubmit}
-						onClick={() => {
-							if (!canSubmit) return;
-							setIdentity({
-								start_date: startDate,
-								end_date: endDate,
-								knowledge_cutoff: cutoff,
-								publication_cutoff: cutoff,
-								data_version_ids: snapshots,
-								ledger_event_count: ledgerRevision.event_count,
-								ledger_hash: ledgerRevision.ledger_hash,
-							});
-						}}
-					>
-						查询历史
-					</button>
+			<div className="space-y-2.5 px-4 py-3">
+				<div className="grid gap-2 sm:grid-cols-3">
+					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+						开始日期
+						<input
+							aria-label="历史开始日期"
+							type="date"
+							className={INPUT_CLASS}
+							value={startDate}
+							onChange={(event) => setStartDate(event.currentTarget.value)}
+						/>
+					</label>
+					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+						结束日期
+						<input
+							aria-label="历史结束日期"
+							type="date"
+							className={INPUT_CLASS}
+							value={endDate}
+							onChange={(event) => setEndDate(event.currentTarget.value)}
+						/>
+					</label>
+					<div className="flex items-end">
+						<button
+							type="button"
+							className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-1.5 text-xs font-medium text-(--color-foreground) disabled:opacity-50"
+							disabled={!canSubmit}
+							onClick={() => {
+								if (!canSubmit) return;
+								setIdentity({
+									start_date: startDate,
+									end_date: endDate,
+									knowledge_cutoff: cutoff,
+									publication_cutoff: cutoff,
+									data_version_ids: effectiveSnapshots,
+									ledger_event_count: ledgerRevision.event_count,
+									ledger_hash: ledgerRevision.ledger_hash,
+								});
+							}}
+						>
+							查询历史
+						</button>
+					</div>
 				</div>
+				<details className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs text-(--color-foreground-secondary)">
+					<summary className="cursor-pointer select-none font-medium text-(--color-foreground)">
+						高级 PIT 快照参数（
+						{autoResolveContext || defaultDataVersionIds.length > 0 ? "默认自动解析 · 可选覆盖" : "自定义快照覆盖"}）
+					</summary>
+					<div className="mt-2 grid gap-2 sm:grid-cols-2">
+						<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+							知识/发布截止
+							<input
+								aria-label="知识截止"
+								className={`${INPUT_CLASS} w-full`}
+								value={cutoff}
+								onChange={(event) => setCutoff(event.currentTarget.value)}
+							/>
+						</label>
+						<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+							规范数据版本（逗号分隔，留空自动解析）
+							<input
+								aria-label="规范数据版本"
+								className={`${INPUT_CLASS} w-full`}
+								placeholder={
+									defaultDataVersionIds.length > 0
+										? `已自动解析 ${defaultDataVersionIds.length} 项最新快照`
+										: "留空由服务端自动解析最新已发布快照"
+								}
+								value={versionsText}
+								onChange={(event) => setVersionsText(event.currentTarget.value)}
+							/>
+						</label>
+					</div>
+				</details>
 			</div>
 			{identity === null && (
 				<p className="px-4 pb-4 text-xs text-(--color-foreground-tertiary)">
-					填写区间与规范数据版本后查询；外部资金流需要在录入时声明时点，否则该日收益留空。
+					{autoResolveContext || defaultDataVersionIds.length > 0
+						? "选择开始与结束日期后直接点击「查询历史」（系统自动解析最新规范数据版本与 PIT 截止时点）；外部资金流需要在录入时声明时点，否则该日收益留空。"
+						: "填写区间与规范数据版本后查询；外部资金流需要在录入时声明时点，否则该日收益留空。"}
 				</p>
 			)}
 			{historyQuery.isError && (
@@ -329,13 +351,13 @@ export function AccountHistoryResult({
 						key={segment.segment_id}
 						className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2"
 					>
-						<p className="text-[11px] text-(--color-foreground-tertiary)">
+						<p className="text-xs text-(--color-foreground-tertiary)">
 							分段 {segment.segment_id} · {segment.start_date} ~ {segment.end_date}
 						</p>
 						<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
 							{formatPercent(segment.linked_return)}
 						</p>
-						<p className="mt-1 text-[11px] text-(--color-foreground-secondary)">
+						<p className="mt-1 text-xs text-(--color-foreground-secondary)">
 							{CLOSED_REASON_LABELS[segment.closed_reason] ?? segment.closed_reason}
 						</p>
 					</div>

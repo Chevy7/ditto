@@ -7,6 +7,7 @@ import {
 	HistogramSeries,
 	type IChartApi,
 	type ISeriesApi,
+	type ISeriesPrimitive,
 	LineSeries,
 	LineStyle,
 	type LogicalRange,
@@ -27,10 +28,12 @@ import {
 	directionColorToken,
 	FRESHNESS_THRESHOLDS,
 	type FreshnessBucket,
+	formatBarTimestamp,
 	formatReadoutTime,
 	lastNonNullClose,
 	mergedGapRanges,
 	splitByFreshness,
+	splitContiguousLineRuns,
 	toCandleSeriesData,
 	toCsvExport,
 	toHistogramSeriesData,
@@ -41,9 +44,17 @@ import {
 import type { CockpitLineStyle } from "./chart-legend";
 import { useChartTheme } from "./chart-theme";
 import { broadcastCrosshairTime, broadcastVisibleRange, joinRangeGroup } from "./cockpit-link";
+import { type CollisionPriceLabelSpec, CollisionPriceLabelsOverlay } from "./collision-price-labels-overlay";
+import {
+	DecisionBracketLiveBarOverlay,
+	type LiveInFlightBarSpec,
+	type OffsetBracketSpec,
+} from "./decision-bracket-live-bar-overlay";
 import { PaneBands } from "./pane-bands";
 import { PriceZones } from "./price-zones";
+import { type ReferenceLineSpec, ReferenceLinesOverlay } from "./reference-lines-overlay";
 import { type RightEndLabelItem, RightEndLabels } from "./right-end-labels";
+import { VolumeProfileOverlay, type VolumeProfileSpec } from "./volume-profile-overlay";
 
 /**
  * Chart Cockpit 核心 shell：lightweight-charts 5 多 pane 工作台。
@@ -175,6 +186,14 @@ export type ChartCockpitProps = {
 	readonly bands?: readonly CockpitBand[];
 	/** 主图价格区间矩形（支撑/阻力/箱体）。 */
 	readonly priceZones?: readonly CockpitPriceZone[];
+	/** LWC ISeriesPrimitive #1: 日内/交易参考线（PDH/PDL/PDC/ORB-15/VWAP/止损/计划价）。 */
+	readonly referenceLines?: readonly ReferenceLineSpec[];
+	/** LWC ISeriesPrimitive #2: 右侧 14% 宽度 32 档成交量分布（VPOC/VAH/VAL，随 PNG 导出保留）。 */
+	readonly volumeProfile?: VolumeProfileSpec | null;
+	/** LWC ISeriesPrimitive #3: 防碰撞右侧价签优先级引擎（stop > plan/cost > drift > prevClose > note）。 */
+	readonly priceLabels?: readonly CollisionPriceLabelSpec[];
+	/** LWC ISeriesPrimitive #4: 计划价 ↔ 现价/成交价偏移连接括号（在途空心柱自动由 isComplete=false 派生）。 */
+	readonly offsetBracket?: OffsetBracketSpec | null;
 	/** 受控钉住交易日（Unix 秒）；传入时由外部状态/URL 驱动钉住竖线，不重置缩放。 */
 	readonly pinnedTime?: number | null;
 	/** 钉住交易日变更回调（点击或 Enter 钉住，再次点击或 Esc 取消）。 */
@@ -219,6 +238,8 @@ const EMPTY_SUBPANES: readonly CockpitSubPane[] = [];
 const EMPTY_BANDS: readonly CockpitBand[] = [];
 const EMPTY_PRICE_ZONES: readonly CockpitPriceZone[] = [];
 const EMPTY_MARKERS: readonly CockpitMarker[] = [];
+const EMPTY_REFERENCE_LINES: readonly ReferenceLineSpec[] = [];
+const EMPTY_PRICE_LABELS: readonly CollisionPriceLabelSpec[] = [];
 
 function toLwcLineStyle(style?: CockpitLineStyle): LineStyle {
 	if (style === "dashed") return LineStyle.Dashed;
@@ -380,6 +401,10 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		subPanes = EMPTY_SUBPANES,
 		bands = EMPTY_BANDS,
 		priceZones = EMPTY_PRICE_ZONES,
+		referenceLines = EMPTY_REFERENCE_LINES,
+		volumeProfile = null,
+		priceLabels = EMPTY_PRICE_LABELS,
+		offsetBracket = null,
 		pinnedTime: controlledPinnedTime,
 		selectedRange = null,
 		onRangeSelect,
@@ -407,6 +432,20 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	const rightEndLabelsRef = useRef<RightEndLabels | null>(null);
 	const primarySeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
 	const contentSeriesRef = useRef<ISeriesApi<SeriesType, Time>[]>([]);
+	const attachedSeriesPrimitivesRef = useRef<{
+		readonly series: ISeriesApi<SeriesType, Time>;
+		readonly primitives: readonly ISeriesPrimitive<Time>[];
+	} | null>(null);
+	const detachSeriesPrimitives = useCallback(() => {
+		const active = attachedSeriesPrimitivesRef.current;
+		if (!active) return;
+		if (typeof active.series.detachPrimitive === "function") {
+			for (const primitive of active.primitives) {
+				active.series.detachPrimitive(primitive);
+			}
+		}
+		attachedSeriesPrimitivesRef.current = null;
+	}, []);
 	const applyingLinkedRangeRef = useRef(false);
 	const applyingLinkedCrosshairRef = useRef(false);
 	const propsRef = useRef(props);
@@ -536,6 +575,13 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			// 有序列声明左轴时启用，保证数值参照系（12_ditto_data_views_spec §15.3）。
 			...(hasLeftPriceScale ? { leftPriceScale: { borderColor: theme.axisLine, visible: true } } : {}),
 			rightPriceScale: { borderColor: theme.axisLine },
+			...(timeVisible
+				? {
+						localization: {
+							timeFormatter: (time: Time) => (typeof time === "number" ? formatBarTimestamp(time, true) : String(time)),
+						},
+					}
+				: {}),
 			timeScale: {
 				borderColor: theme.axisLine,
 				timeVisible,
@@ -630,6 +676,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		});
 
 		return () => {
+			detachSeriesPrimitives();
 			leave();
 			chart.remove();
 			chartRef.current = null;
@@ -651,12 +698,108 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		timeVisible,
 		showRightEndLabels,
 		hasLeftPriceScale,
+		detachSeriesPrimitives,
 	]);
+
+	const attachDecisionPrimitives = useCallback(() => {
+		const primaryForPrimitives = primarySeriesRef.current;
+		detachSeriesPrimitives();
+		const chart = chartRef.current;
+		if (chart) {
+			const timeScale = chart.timeScale() as { applyOptions?: (opts: { rightOffset: number }) => void };
+			if (typeof timeScale.applyOptions === "function") {
+				timeScale.applyOptions({ rightOffset: showRightEndLabels || priceLabels.length > 0 ? 18 : 4 });
+			}
+		}
+		if (!primaryForPrimitives || typeof primaryForPrimitives.attachPrimitive !== "function") return;
+		const nextPrimitives: ISeriesPrimitive<Time>[] = [];
+		if (referenceLines.length > 0) {
+			const refOverlay = new ReferenceLinesOverlay({
+				levels: referenceLines.map((level) => ({
+					...level,
+					color: theme.resolve(level.color),
+					...(level.bandFill ? { bandFill: theme.resolve(level.bandFill) } : {}),
+				})),
+			});
+			primaryForPrimitives.attachPrimitive(refOverlay);
+			nextPrimitives.push(refOverlay);
+		}
+		if (volumeProfile && volumeProfile.bins.length > 0) {
+			const vpOverlay = new VolumeProfileOverlay({
+				profile: volumeProfile,
+				barColor: theme.resolve("var(--chart-vpoc-bar)"),
+				vpocColor: theme.resolve("var(--chart-vpoc)"),
+				vpocLineColor: theme.resolve("var(--brand-accent)"),
+				valueAreaLineColor: theme.axisText,
+			});
+			primaryForPrimitives.attachPrimitive(vpOverlay);
+			nextPrimitives.push(vpOverlay);
+		}
+		if (priceLabels.length > 0) {
+			const labelsOverlay = new CollisionPriceLabelsOverlay({
+				labels: priceLabels.map((item) => ({
+					...item,
+					color: theme.resolve(item.color),
+				})),
+				backgroundColor: theme.background,
+				textColor: theme.resolve("var(--text-primary)"),
+				solidTextColor: theme.resolve("var(--action-primary-fg)"),
+			});
+			primaryForPrimitives.attachPrimitive(labelsOverlay);
+			nextPrimitives.push(labelsOverlay);
+		}
+		const tailBar = series[0]?.kind === "candle" ? series[0].bars.at(-1) : undefined;
+		const liveBarSpec: LiveInFlightBarSpec | null =
+			tailBar && tailBar.isComplete === false && tailBar.close !== null
+				? {
+						time: tailBar.time,
+						open: tailBar.open ?? tailBar.close,
+						high: tailBar.high ?? Math.max(tailBar.open ?? tailBar.close, tailBar.close),
+						low: tailBar.low ?? Math.min(tailBar.open ?? tailBar.close, tailBar.close),
+						close: tailBar.close,
+						isComplete: false,
+					}
+				: null;
+		if (offsetBracket || liveBarSpec) {
+			const decisionOverlay = new DecisionBracketLiveBarOverlay({
+				bracket: offsetBracket
+					? {
+							...offsetBracket,
+							color: theme.resolve(offsetBracket.color),
+							planColor: theme.resolve(offsetBracket.planColor),
+						}
+					: null,
+				liveBar: liveBarSpec,
+				backgroundColor: theme.background,
+				upColor: theme.up,
+				downColor: theme.down,
+			});
+			primaryForPrimitives.attachPrimitive(decisionOverlay);
+			nextPrimitives.push(decisionOverlay);
+		}
+		if (nextPrimitives.length > 0) {
+			attachedSeriesPrimitivesRef.current = { series: primaryForPrimitives, primitives: nextPrimitives };
+		}
+	}, [
+		detachSeriesPrimitives,
+		offsetBracket,
+		priceLabels,
+		referenceLines,
+		series,
+		showRightEndLabels,
+		theme,
+		volumeProfile,
+	]);
+
+	const attachDecisionPrimitivesRef = useRef(attachDecisionPrimitives);
+	attachDecisionPrimitivesRef.current = attachDecisionPrimitives;
+	const skipNextPrimitiveAttachRef = useRef(false);
 
 	// 内容 effect：序列/水位线/成交量随数据、新鲜度或主题更新。
 	useEffect(() => {
 		const chart = chartRef.current;
 		if (!chart) return;
+		detachSeriesPrimitives();
 		for (const existing of contentSeriesRef.current) {
 			chart.removeSeries(existing);
 		}
@@ -665,6 +808,44 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		let primary: ISeriesApi<"Line", Time> | null = null;
 		let primaryCandle: ISeriesApi<"Candlestick", Time> | null = null;
 		const seriesApiById = new Map<string, ISeriesApi<"Line", Time>>();
+		const addGapSafeLineSeries = (
+			points: readonly CockpitBar[],
+			options: Parameters<typeof chart.addSeries<"Line">>[1],
+			paneIndex: number,
+		): ISeriesApi<"Line", Time> => {
+			const runs = splitContiguousLineRuns(points);
+			if (runs.length <= 1) {
+				const single = chart.addSeries(LineSeries, options, paneIndex);
+				single.setData(toLineSeriesData(points));
+				contentSeriesRef.current.push(single);
+				return single;
+			}
+			// Preserve full whitespace timeline so LWC 5.x reserves gap width without drawing a connecting bridge line.
+			const anchor = chart.addSeries(
+				LineSeries,
+				{
+					color: "transparent",
+					lineVisible: false,
+					priceLineVisible: false,
+					lastValueVisible: false,
+					crosshairMarkerVisible: false,
+					...(options?.priceScaleId ? { priceScaleId: options.priceScaleId } : {}),
+				},
+				paneIndex,
+			);
+			const sortedTimeline = [...points].sort((a, b) => a.time - b.time).map((bar) => ({ time: bar.time as Time }));
+			anchor.setData(sortedTimeline);
+			contentSeriesRef.current.push(anchor);
+			let lastSeries: ISeriesApi<"Line", Time> = anchor;
+			for (const run of runs) {
+				const runSeries = chart.addSeries(LineSeries, options, paneIndex);
+				runSeries.setData(toLineSeriesData(run));
+				contentSeriesRef.current.push(runSeries);
+				lastSeries = runSeries;
+			}
+			return lastSeries;
+		};
+
 		for (const spec of series) {
 			if (spec.kind === "candle") {
 				// 蜡烛为 EOD 语义：不做 freshness 分段（时变透明度仅用于实时线序列）。
@@ -691,8 +872,8 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				? splitByFreshness(spec.bars, effectiveNowMs)
 				: [{ bucket: "live", points: spec.bars }];
 			for (const segment of segments) {
-				const line = chart.addSeries(
-					LineSeries,
+				const line = addGapSafeLineSeries(
+					segment.points,
 					{
 						color: withAlpha(baseColor, theme.freshness[segment.bucket]),
 						lineWidth: spec.lineWidth ?? 2,
@@ -704,8 +885,6 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					},
 					0,
 				);
-				line.setData(toLineSeriesData(segment.points));
-				contentSeriesRef.current.push(line);
 				seriesApiById.set(spec.id, line);
 				if (!primary) {
 					primary = line;
@@ -713,14 +892,17 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			}
 		}
 		primarySeriesRef.current = primary ?? primaryCandle;
+		// 绑定 4 个 LWC 5.x ISeriesPrimitive 原语至主序列（同时允许后续轻量原地刷新，不触发 fitContent 重置缩放窗口）。
+		attachDecisionPrimitivesRef.current();
+		skipNextPrimitiveAttachRef.current = true;
 		// 主 pane 比例在每次内容重填时都显式声明：重填会重建 pane，旧的
 		// stretch 随销毁丢失，不重设会回退均分（主图不再占主导）。
 		chart.panes()[0]?.setStretchFactor(PRICE_PANE_STRETCH);
 
-		// 主图叠加线（MA/Donchian/净值等）：pane 0，warm-up 断口由 whitespace 语义承载。
+		// 主图叠加线（MA/Donchian/净值等）：pane 0，断口拆段防止 LWC 5.x 桥接缺失区间。
 		for (const overlay of overlays) {
-			const line = chart.addSeries(
-				LineSeries,
+			addGapSafeLineSeries(
+				overlay.points,
 				{
 					color: theme.resolve(overlay.color),
 					lineWidth: overlay.lineWidth ?? 1,
@@ -731,8 +913,6 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				},
 				0,
 			);
-			line.setData(toLineSeriesData(overlay.points));
-			contentSeriesRef.current.push(line);
 		}
 
 		let nextPaneIndex = 1;
@@ -770,8 +950,8 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					contentSeriesRef.current.push(histogram);
 					continue;
 				}
-				const line = chart.addSeries(
-					LineSeries,
+				addGapSafeLineSeries(
+					paneSeries.points,
 					{
 						color: theme.resolve(paneSeries.color),
 						lineWidth: 2,
@@ -782,8 +962,6 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					},
 					nextPaneIndex,
 				);
-				line.setData(toLineSeriesData(paneSeries.points));
-				contentSeriesRef.current.push(line);
 			}
 			chart.panes()[nextPaneIndex]?.setStretchFactor((pane.height ?? SUB_PANE_HEIGHT) / SUB_PANE_HEIGHT);
 			nextPaneIndex += 1;
@@ -958,7 +1136,17 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		showVolumePane,
 		showRightEndLabels,
 		publishPaneHeights,
+		detachSeriesPrimitives,
 	]);
+
+	// 轻量原地刷新参考线 / 价格标签 / 筹码分布 / 偏移框（双对象原地切换不销毁序列、不调用 fitContent，100% 保留缩放窗口与十字星）。
+	useEffect(() => {
+		if (skipNextPrimitiveAttachRef.current) {
+			skipNextPrimitiveAttachRef.current = false;
+			return;
+		}
+		attachDecisionPrimitives();
+	}, [attachDecisionPrimitives]);
 
 	// 非受控模式下：当序列已加载且不含已钉住的交易日，或 chartId 切换时清除陈旧钉住状态。
 	useEffect(() => {
@@ -1141,12 +1329,12 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		const canvas = document.createElement("canvas");
 		const ctx = canvas.getContext("2d");
 		if (!ctx) return;
-		ctx.font = "11px sans-serif";
+		ctx.font = "12px sans-serif";
 		// footer 行按画布宽换行：多 run 身份可达数百字符，单行绘制会被右缘裁掉
 		const wrapped = footerLines.flatMap((line) =>
 			wrapFooterLine((text) => ctx.measureText(text).width, line, shot.width - 12),
 		);
-		const footerHeight = 10 + wrapped.length * 14;
+		const footerHeight = 12 + wrapped.length * 16;
 		canvas.width = shot.width;
 		canvas.height = shot.height + footerHeight;
 		ctx.fillStyle = theme.background;
@@ -1154,9 +1342,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		ctx.drawImage(shot, 0, 0);
 		ctx.fillStyle = theme.axisText;
 		// 重设 canvas 尺寸会重置 2D 状态（字体/填充），换行测量后须重设
-		ctx.font = "11px sans-serif";
+		ctx.font = "12px sans-serif";
 		wrapped.forEach((line, index) => {
-			ctx.fillText(line, 6, shot.height + 12 + index * 14);
+			ctx.fillText(line, 6, shot.height + 14 + index * 16);
 		});
 		canvas.toBlob((blob) => {
 			if (blob) {
@@ -1194,7 +1382,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					data-pinned={pinnedTime !== null ? String(pinnedTime) : undefined}
 					className="mb-1.5 flex items-center gap-x-2.5 overflow-x-auto whitespace-nowrap border-b border-[var(--color-border-subtle)] pb-1.5 font-data text-[var(--text-xs)] text-[var(--color-foreground-secondary)] tabular-nums"
 				>
-					<span className="font-medium text-[var(--color-foreground)]">{formatDayLabel(activePriceBar.time)}</span>
+					<span className="font-medium text-[var(--color-foreground)]">
+						{timeVisible ? formatBarTimestamp(activePriceBar.time, true) : formatDayLabel(activePriceBar.time)}
+					</span>
 					<span>O {(activePriceBar.open ?? activePriceBar.close).toFixed(2)}</span>
 					<span>H {(activePriceBar.high ?? activePriceBar.close).toFixed(2)}</span>
 					<span>L {(activePriceBar.low ?? activePriceBar.close).toFixed(2)}</span>
@@ -1219,7 +1409,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					{pinnedTime !== null && (
 						<span className="ml-auto inline-flex items-center gap-1.5">
 							<span className="rounded border border-[var(--brand-accent)] px-1.5 py-0.5 text-[var(--brand-accent)]">
-								已钉住 {formatDayLabel(pinnedTime)}
+								已钉住 {timeVisible ? formatBarTimestamp(pinnedTime, true) : formatDayLabel(pinnedTime)}
 							</span>
 							<button
 								type="button"

@@ -363,3 +363,395 @@ class TestParameterSweep2D:
         )
         assert apply_named_param(base, "impact_y", 0.25).impact_y == 0.25
         assert apply_named_param(base, "unknown_axis", 42) == base
+
+
+class TestTrack1FiveBlockAlignment:
+    """Verify Track 1 enforces Block 3 & Block 4 constraints consistently."""
+
+    def test_max_single_weight_cap_redistributes_or_retains_cash_and_changes_nav(
+        self,
+    ) -> None:
+        from ditto_backtest.vectorized.engine import apply_weight_constraints
+
+        # 1) Uncapped stocks absorb clipped excess up to investable=0.90
+        raw = np.array([0.60, 0.15, 0.15, 0.10], dtype=np.float64)
+        capped, clips, min_drops = apply_weight_constraints(
+            raw, investable=0.90, max_single_weight=0.30, min_weight=0.0
+        )
+        assert clips == 1
+        assert min_drops == 0
+        assert capped[0] == pytest.approx(0.30)
+        assert float(np.sum(capped)) == pytest.approx(0.90)
+        assert all(w <= 0.30 + 1e-12 for w in capped)
+
+        # 2) When all chosen stocks hit cap (3 * 0.05 = 0.15 < 1.0), surplus stays cash
+        capped_all, clips_all, _ = apply_weight_constraints(
+            np.array([1.0, 1.0, 1.0], dtype=np.float64),
+            investable=1.0,
+            max_single_weight=0.05,
+            min_weight=0.0,
+        )
+        assert clips_all == 3
+        assert np.allclose(capped_all, [0.05, 0.05, 0.05])
+
+        # 3) Engine NAV with 5% cap vs 25% cap differs materially on trending panel
+        panel, signals = _make_panel(t_len=30, n_len=4, seed=7)
+        eng = VectorizedBacktestEngine()
+        res_25 = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                rebalance_freq="weekly",
+                top_k=2,
+                max_single_weight=0.25,
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_model="none",
+            ),
+        )
+        res_05 = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                rebalance_freq="weekly",
+                top_k=2,
+                max_single_weight=0.05,
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_model="none",
+            ),
+        )
+        assert res_05.single_weight_cap_clips > 0
+        assert res_25.single_weight_cap_clips > 0
+        assert res_05.nav[-1] != pytest.approx(res_25.nav[-1], rel=1e-4)
+        # 5% cap invests <=10% total vs 50% total, so total return magnitude is smaller
+        assert abs(res_05.total_return) < abs(res_25.total_return)
+
+    def test_allocation_methods_cash_target_and_min_weight_take_effect(self) -> None:
+        t_len = 40
+        dates = tuple(
+            (date(2025, 1, 2) + timedelta(days=i)).isoformat() for i in range(t_len)
+        )
+        # Asset 0: steady +0.4%/day (low vol); Asset 1: volatile alternating -2%/+2.2%
+        c0 = 10.0 * np.cumprod(np.full(t_len, 1.004))
+        alt = np.where(np.arange(t_len) % 2 == 0, 1.025, 0.980)
+        c1 = 10.0 * np.cumprod(alt)
+        close = np.column_stack([c0, c1])
+        false_b = np.zeros((t_len, 2), dtype=np.bool_)
+        vol = np.column_stack([np.full(t_len, 0.005), np.full(t_len, 0.04)])
+        panel = VectorizedMarketPanel(
+            dates=dates,
+            instrument_ids=(1, 2),
+            open=close.copy(),
+            close=close,
+            vwap=close.copy(),
+            is_suspended=false_b.copy(),
+            is_one_word_limit=false_b.copy(),
+            is_limit_up=false_b.copy(),
+            is_limit_down=false_b.copy(),
+            adv_20d=np.full((t_len, 2), 1e9),
+            volatility_20d=vol,
+        )
+        signals = np.tile(np.array([1.0, 2.0]), (t_len, 1))
+        eng = VectorizedBacktestEngine()
+
+        res_eq = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                rebalance_freq="weekly",
+                top_k=2,
+                allocation_method="equal_weight",
+                cash_target=0.0,
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_model="none",
+            ),
+        )
+        res_inv = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                rebalance_freq="weekly",
+                top_k=2,
+                allocation_method="inverse_vol",
+                cash_target=0.0,
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_model="none",
+            ),
+        )
+        res_rp = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                rebalance_freq="weekly",
+                top_k=2,
+                allocation_method="risk_parity",
+                cash_target=0.2,
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_model="none",
+            ),
+        )
+        res_minw = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                rebalance_freq="weekly",
+                top_k=2,
+                allocation_method="score_weight",
+                min_weight=0.45,
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_model="none",
+            ),
+        )
+        assert res_inv.nav[-1] != pytest.approx(res_eq.nav[-1], rel=1e-4)
+        assert res_rp.nav[-1] != pytest.approx(res_eq.nav[-1], rel=1e-4)
+        assert res_minw.min_weight_drops > 0
+
+    def test_block3_regime_overlays_and_trailing_stop_trigger_counts(self) -> None:
+        # Build 30-day panel spanning March 20 -> April 18, 2025
+        t_len = 30
+        dates = tuple(
+            (date(2025, 3, 20) + timedelta(days=i)).isoformat() for i in range(t_len)
+        )
+        # Stock 0 rises 15 days then drops 12% (triggers trailing stop + breadth < 100%)
+        c0 = np.array(
+            [10.0 * (1.01**i) for i in range(15)]
+            + [10.0 * (1.01**14) * (0.985 ** (i - 14)) for i in range(15, t_len)],
+            dtype=np.float64,
+        )
+        # Stock 1 monotonically declines so breadth is never 100% once MA20 warms up
+        c1 = np.array([10.0 * (0.995**i) for i in range(t_len)], dtype=np.float64)
+        close = np.column_stack([c0, c1])
+        false_b = np.zeros((t_len, 2), dtype=np.bool_)
+        panel = VectorizedMarketPanel(
+            dates=dates,
+            instrument_ids=(1, 2),
+            open=close.copy(),
+            close=close,
+            vwap=close.copy(),
+            is_suspended=false_b.copy(),
+            is_one_word_limit=false_b.copy(),
+            is_limit_up=false_b.copy(),
+            is_limit_down=false_b.copy(),
+            adv_20d=np.full((t_len, 2), 1e9),
+            volatility_20d=np.full((t_len, 2), 0.02),
+        )
+        signals = np.tile(np.array([2.0, 1.0]), (t_len, 1))
+        eng = VectorizedBacktestEngine()
+
+        # 1) defensive_cash stays 100% cash
+        res_def = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                rebalance_freq="daily",
+                top_k=1,
+                macro_regime_filter="defensive_cash",
+            ),
+        )
+        assert res_def.macro_defensive_days > 0
+        assert all(v == pytest.approx(1_000_000.0) for v in res_def.nav)
+
+        # 2) breadth_min_pct=100.0 gates out buys once MA20 has >=5 samples
+        res_breadth = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                rebalance_freq="daily",
+                top_k=1,
+                breadth_min_pct=100.0,
+            ),
+        )
+        assert res_breadth.breadth_de_risk_days > 0
+
+        # 3) april_small_cap_empty liquidates during April
+        res_april = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                rebalance_freq="daily",
+                top_k=1,
+                april_small_cap_empty=True,
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_model="none",
+            ),
+        )
+        assert res_april.april_empty_days > 0
+        april_indices = [i for i, d in enumerate(dates) if d[5:7] == "04"]
+        # After first April execution day, portfolio is 100% cash -> flat NAV in April
+        assert res_april.nav[april_indices[-1]] == pytest.approx(
+            res_april.nav[april_indices[1]], rel=1e-9
+        )
+
+        # 4) benchmark_ma_window triggers when equal-weight index drops below MA5
+        res_bma = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                rebalance_freq="daily",
+                top_k=1,
+                benchmark_ma_window=5,
+            ),
+        )
+        assert res_bma.benchmark_ma_off_days > 0
+
+        # 5) trailing_stop_pct exits Stock 0 on non-rebalance day when drawdown >= 5%
+        res_stop = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                rebalance_freq="monthly",
+                top_k=1,
+                trailing_stop_pct=0.05,
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_model="none",
+            ),
+        )
+        assert res_stop.trailing_stop_exits >= 1
+
+    @pytest.mark.pit
+    def test_track1_block3_block4_no_future_lookahead_sentinel(self) -> None:
+        """Future sentinel: mutating bars after T_cut never changes NAV[0..T_cut]."""
+        panel, signals = _make_panel(t_len=35, n_len=5, seed=99)
+        t_cut = 20
+        close_mut = panel.close.copy()
+        open_mut = panel.open.copy()
+        vwap_mut = panel.vwap.copy()
+        close_mut[t_cut + 1 :] *= 5.0
+        open_mut[t_cut + 1 :] *= 5.0
+        vwap_mut[t_cut + 1 :] *= 5.0
+        sig_mut = signals.copy()
+        sig_mut[t_cut + 1 :] = -999.0
+
+        mutated = VectorizedMarketPanel(
+            dates=panel.dates,
+            instrument_ids=panel.instrument_ids,
+            open=open_mut,
+            close=close_mut,
+            vwap=vwap_mut,
+            is_suspended=panel.is_suspended,
+            is_one_word_limit=panel.is_one_word_limit,
+            is_limit_up=panel.is_limit_up,
+            is_limit_down=panel.is_limit_down,
+            adv_20d=panel.adv_20d,
+            volatility_20d=panel.volatility_20d,
+        )
+        cfg = VectorizedBacktestConfig(
+            rebalance_freq="weekly",
+            top_k=3,
+            allocation_method="risk_parity",
+            max_single_weight=0.25,
+            cash_target=0.1,
+            breadth_min_pct=40.0,
+            benchmark_ma_window=5,
+            trailing_stop_pct=0.05,
+        )
+        eng = VectorizedBacktestEngine()
+        base_res = eng.run(panel, signals=signals, config=cfg)
+        mut_res = eng.run(mutated, signals=sig_mut, config=cfg)
+        assert base_res.nav[: t_cut + 1] == pytest.approx(
+            mut_res.nav[: t_cut + 1], rel=1e-12
+        )
+
+    def test_2d_sweep_supports_new_block4_config_fields(self) -> None:
+        panel, signals = _make_panel(t_len=30, n_len=5, seed=11)
+        sweep = run_parameter_sweep_2d(
+            panel,
+            x_axis=ParameterAxis("top_k", (2, 4)),
+            y_axis=ParameterAxis("max_single_weight", (0.05, 0.25)),
+            base_config=VectorizedBacktestConfig(
+                allocation_method="inverse_vol",
+                cash_target=0.05,
+            ),
+            base_signals=signals,
+        )
+        assert len(sweep.cells) == 4
+        assert len({round(c.annual_return, 6) for c in sweep.cells}) > 1
+
+    @pytest.mark.pit
+    def test_track1_pit_industry_per_rebalance_date_zero_future_leak(self) -> None:
+        """Regression (#7): Track 1 CVXPY industry cap uses PIT per-date industries."""
+        from ditto_backtest.vectorized.engine import build_panel_from_dataframe
+
+        # 3 stocks over 12 dates; Stock 1 is "房地产" on dates 0..5, then reclassified
+        # on dates 6..11 to either "计算机" (baseline) or "银行" (future sentinel).
+        # Stocks 2 & 3 are "计算机" throughout.
+        def _build_df(future_ind_stock1: str) -> pl.DataFrame:
+            rows: list[dict[str, object]] = []
+            for t in range(12):
+                d = (date(2025, 1, 2) + timedelta(days=t)).isoformat()
+                ind1 = "房地产" if t < 6 else future_ind_stock1
+                specs = [
+                    (1, ind1, 10.0 * (1.03**t), 3.0),
+                    (2, "计算机", 10.0 * (1.01**t), 2.5),
+                    (3, "计算机", 10.0 * (0.99**t), 2.0),
+                ]
+                for iid, ind, px, sig in specs:
+                    rows.append(
+                        {
+                            "trade_date": d,
+                            "instrument_id": iid,
+                            "open": px,
+                            "close": px,
+                            "vwap": px,
+                            "adv_20d": 1e9,
+                            "is_suspended": False,
+                            "is_one_word_limit": False,
+                            "is_limit_up": False,
+                            "is_limit_down": False,
+                            "industry": ind,
+                            "signal": sig,
+                        }
+                    )
+            return pl.DataFrame(rows)
+
+        p_base, sig_base = build_panel_from_dataframe(
+            _build_df("计算机"), signal_col="signal"
+        )
+        p_sentinel, sig_sentinel = build_panel_from_dataframe(
+            _build_df("银行"), signal_col="signal"
+        )
+        cfg = VectorizedBacktestConfig(
+            rebalance_freq="weekly",
+            top_k=3,
+            allocation_method="cvxpy_turnover_penalized",
+            max_single_weight=0.50,
+            max_industry_weight=0.40,
+            turnover_penalty_lambda=0.001,
+            commission_rate=0.0,
+            stamp_duty_rate=0.0,
+            transfer_fee_rate=0.0,
+            base_slippage_bps=0.0,
+            impact_model="none",
+        )
+        eng = VectorizedBacktestEngine()
+        res_base = eng.run(p_base, signals=sig_base, config=cfg)
+        res_sentinel = eng.run(p_sentinel, signals=sig_sentinel, config=cfg)
+
+        # Future industry reclassification on day 6+ MUST NOT alter NAV on days 0..5!
+        assert res_base.nav[:6] == pytest.approx(res_sentinel.nav[:6], rel=1e-12)
+        # On day 0, Stock 1 is "房地产" (not sharing the 0.40 "计算机" cap with 2 & 3),
+        # so total invested weight on day 0 is ~0.80 (0.40 + 0.40), NOT capped to 0.40!
+        assert res_base.nav[5] > 1.0 + 0.04

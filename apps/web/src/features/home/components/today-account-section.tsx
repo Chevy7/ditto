@@ -1,5 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
+import type { LiveQuoteItemResponse } from "@/api/intraday";
+import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/api/signal-plans";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { ContributionBar } from "@/components/data/contribution-bar";
 import { pctDirectionClass } from "@/lib/format-market";
@@ -13,6 +15,7 @@ import {
 export interface TodayAccountSectionProps {
 	readonly accountPnl: TodayAccountPnlResponse | null;
 	readonly accountsDegraded?: boolean;
+	readonly fallbackReason?: string | null;
 	readonly activeInstrumentId: number | null;
 	readonly onFocusInstrument: (instrumentId: number) => void;
 	readonly onOpenInstrument?: (instrumentId: number, observeDate?: string | null) => void;
@@ -25,6 +28,10 @@ export interface TodayAccountSectionProps {
 		},
 		el: HTMLElement | null,
 	) => void;
+	readonly liveQuotes?: ReadonlyMap<number, LiveQuoteItemResponse> | undefined;
+	readonly liveQuotesActive?: boolean | undefined;
+	readonly liveQuotesFetching?: boolean | undefined;
+	readonly planByInstrumentId?: ReadonlyMap<number, SignalPlanDetailResponse> | undefined;
 }
 
 function directionArrow(value: number): string {
@@ -36,10 +43,15 @@ function directionArrow(value: number): string {
 export function TodayAccountSection({
 	accountPnl,
 	accountsDegraded = false,
+	fallbackReason = null,
 	activeInstrumentId,
 	onFocusInstrument,
 	onOpenInstrument,
 	onToggleQuickChart,
+	liveQuotes,
+	liveQuotesActive = false,
+	liveQuotesFetching = false,
+	planByInstrumentId,
 }: TodayAccountSectionProps) {
 	const [reconcileOpen, setReconcileOpen] = useState(false);
 
@@ -81,6 +93,14 @@ export function TodayAccountSection({
 						<path d="M3 9h14" />
 					</svg>
 					<h2>当日持仓损益</h2>
+					{liveQuotesActive && (
+						<span
+							data-testid="today-live-quotes-badge"
+							className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
+						>
+							盘中实时参考{liveQuotesFetching ? " · 刷新中" : ""}
+						</span>
+					)}
 				</div>
 
 				{vm ? (
@@ -146,6 +166,16 @@ export function TodayAccountSection({
 					</Link>
 				</div>
 
+				{fallbackReason && (
+					<p
+						role="status"
+						data-testid="today-account-fallback-notice"
+						className="rounded-(--radius-sm) border border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg) px-2 py-1 text-xs text-(--color-foreground-secondary)"
+					>
+						{fallbackReason}
+					</p>
+				)}
+
 				{accountsDegraded && (
 					<p role="status" data-testid="today-accounts-degraded" className="text-xs text-(--text-warning)">
 						部分账户目录读取失败，已按服务端默认账户口径展示。
@@ -169,22 +199,44 @@ export function TodayAccountSection({
 									sticky: true,
 									alwaysVisible: true,
 									sortKey: "name",
-									render: (item) => (
-										<div className="flex items-baseline gap-2">
-											<Link
-												to="/instruments/$id"
-												params={{ id: String(item.instrumentId) }}
-												search={{
-													tab: "chart",
-													...(vm.asOf ? { observeDate: vm.asOf } : {}),
-												}}
-												className="font-medium text-(--color-foreground) hover:text-(--text-link)"
-											>
-												{item.name}
-											</Link>
-											<span className="font-data text-(--color-foreground-tertiary)">{item.tsCode}</span>
-										</div>
-									),
+									render: (item) => {
+										const syncedPlan = planByInstrumentId?.get(item.instrumentId);
+										return (
+											<div className="flex flex-wrap items-baseline gap-2">
+												<Link
+													to="/instruments/$id"
+													params={{ id: String(item.instrumentId) }}
+													search={{
+														tab: "chart",
+														...(vm.asOf ? { observeDate: vm.asOf } : {}),
+													}}
+													className="font-medium text-(--color-foreground) hover:text-(--text-link)"
+												>
+													{item.name}
+												</Link>
+												<span className="font-data text-(--color-foreground-tertiary)">{item.tsCode}</span>
+												{syncedPlan && (
+													<span
+														data-testid={`today-holding-plan-progress-${item.instrumentId}`}
+														className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs text-(--brand-accent-stamp-fg)"
+													>
+														{formatPlanProgressShort(syncedPlan.progress)}
+													</span>
+												)}
+												{liveQuotesActive && liveQuotes?.get(item.instrumentId) && (
+													<span
+														data-testid={`today-live-price-${item.instrumentId}`}
+														className="rounded-(--radius-2) bg-(--surface-canvas) px-1.5 py-0.5 font-data text-xs tabular-nums text-(--text-secondary)"
+													>
+														现 {liveQuotes.get(item.instrumentId)!.last_price.toFixed(2)}
+														{liveQuotes.get(item.instrumentId)!.change_pct != null
+															? ` (${liveQuotes.get(item.instrumentId)!.change_pct! > 0 ? "+" : liveQuotes.get(item.instrumentId)!.change_pct! < 0 ? "−" : ""}${Math.abs(liveQuotes.get(item.instrumentId)!.change_pct!).toFixed(2)}%)`
+															: ""}
+													</span>
+												)}
+											</div>
+										);
+									},
 								},
 								{
 									id: "contributionBar",

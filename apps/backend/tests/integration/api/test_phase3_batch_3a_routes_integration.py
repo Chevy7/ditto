@@ -664,7 +664,10 @@ def _exercise_paper_and_review_cockpit(client: TestClient, days: list[date]) -> 
     assert r_cockpit.status_code == 200, r_cockpit.text
     cockpit = r_cockpit.json()["data"]
     assert cockpit["cash_identity"]["reconciles"] is True
-    assert abs(cockpit["alpha_waterfall"]["identity_error"]) <= 1e-10
+    assert cockpit["comparability"]["is_comparable"] is False
+    assert "model_strategy_missing" in cockpit["comparability"]["missing_comparators"]
+    assert cockpit["alpha_waterfall"] is None
+    assert cockpit["brinson"]["benchmark_caliber"] == "equal_weight_fallback"
     assert abs(cockpit["brinson"]["residual_error"]) <= 1e-10
     assert cockpit["trade_count"] == 1
     assert cockpit["r_sample_count"] == 1

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import {
@@ -9,6 +9,16 @@ import {
 	type ManualFlowPosition,
 	uploadManualAttachment,
 } from "../api/manual-accounts";
+import {
+	fromManualDraftDirection,
+	type IncomingManualPlanDraft,
+	isManualDraftPopulated,
+	MANUAL_DRAFT_TABS,
+	type ManualDraftDirection,
+	type ManualEventDraftSnapshot,
+	toManualDraftDirection,
+	useManualDraftsStore,
+} from "../lib/manual-drafts.store";
 
 const INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-(--border-focus)";
@@ -44,25 +54,47 @@ const ALLOWED_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "md"]);
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 const MAX_ATTACHMENTS = 3;
 
-interface EventFormState {
-	readonly eventType: ManualBusinessEventType;
-	readonly tradeDate: string;
-	readonly settlementDate: string;
-	readonly instrument: InstrumentAutocompleteOption | null;
-	readonly quantity: string;
-	readonly price: string;
-	readonly grossAmount: string;
-	readonly fees: string;
-	readonly tax: string;
-	readonly note: string;
-	readonly attachmentRefs: readonly string[];
-	readonly externalReference: string;
-	readonly flowPosition: string;
-	readonly plannedEntry: string;
-	readonly plannedStop: string;
-	readonly plannedTarget: string;
-	readonly risk1r: string;
-	readonly tags: readonly string[];
+type EventFormState = ManualEventDraftSnapshot;
+
+function emptyDirectionForm(asOf: string, eventType: ManualBusinessEventType = "buy"): EventFormState {
+	return {
+		eventType,
+		tradeDate: asOf,
+		executedAt: "",
+		settlementDate: asOf,
+		instrument: null,
+		quantity: "",
+		price: "",
+		grossAmount: "",
+		fees: "",
+		tax: "",
+		note: "",
+		attachmentRefs: [],
+		externalReference: "",
+		flowPosition: "",
+		plannedEntry: "",
+		plannedStop: "",
+		plannedTarget: "",
+		risk1r: "",
+		tags: [],
+	};
+}
+
+function buildIncomingDraftForm(asOf: string, incoming: IncomingManualPlanDraft): EventFormState {
+	return {
+		...emptyDirectionForm(asOf, incoming.side),
+		instrument: {
+			instrumentId: incoming.instrumentId,
+			tsCode: incoming.tsCode,
+			name: incoming.name,
+		},
+		quantity: incoming.quantity != null && incoming.quantity > 0 ? String(incoming.quantity) : "",
+		price: incoming.price != null && incoming.price > 0 ? String(incoming.price) : "",
+		plannedEntry: incoming.price != null && incoming.price > 0 ? String(incoming.price) : "",
+		plannedStop: incoming.stop != null && incoming.stop > 0 ? String(incoming.stop) : "",
+		plannedTarget: incoming.target != null && incoming.target > 0 ? String(incoming.target) : "",
+		note: incoming.note ?? "",
+	};
 }
 
 function emptyForm(
@@ -85,6 +117,7 @@ function emptyForm(
 	return {
 		eventType,
 		tradeDate: event?.trade_date ?? asOf,
+		executedAt: event?.executed_at ?? "",
 		settlementDate: event?.settlement_date ?? asOf,
 		instrument: matchedInstrument,
 		quantity: event?.quantity ?? "",
@@ -212,6 +245,7 @@ function toBody(form: EventFormState, key: string): ManualEventBody {
 		settlement_date: form.settlementDate,
 		tax: form.tax || "0",
 		trade_date: form.tradeDate,
+		...(form.executedAt.trim() ? { executed_at: form.executedAt.trim() } : {}),
 		flow_position:
 			form.eventType === "deposit" || form.eventType === "withdrawal"
 				? (FLOW_POSITION_OPTIONS.find((option) => option.value === form.flowPosition)?.value ?? null)
@@ -277,6 +311,8 @@ export function ManualAccountEventComposer({
 	isSearchingInstruments = false,
 	onInstrumentSearchChange,
 	correctionTarget,
+	incomingPlanDraft,
+	onConsumeIncomingDraft,
 	onSubmit,
 	onCancelCorrection,
 }: {
@@ -288,21 +324,98 @@ export function ManualAccountEventComposer({
 	readonly isSearchingInstruments?: boolean | undefined;
 	readonly onInstrumentSearchChange?: ((query: string) => void) | undefined;
 	readonly correctionTarget?: ManualAccountEvent | undefined;
+	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
+	readonly onConsumeIncomingDraft?: (() => void) | undefined;
 	readonly onSubmit: (body: ManualEventBody) => Promise<void> | void;
 	readonly onCancelCorrection?: () => void;
 }) {
-	const [form, setForm] = useState<EventFormState>(() => emptyForm(asOf, correctionTarget, instrumentOptions));
+	const isCorrection = Boolean(correctionTarget);
+	const draftAccountKey = accountId ?? "__default__";
+	const savedDraftsForAccount = useManualDraftsStore((state) => state.draftsByAccount[draftAccountKey]);
+	const setStoredDraft = useManualDraftsStore((state) => state.setDraft);
+	const clearStoredDraft = useManualDraftsStore((state) => state.clearDraft);
+
+	const [form, setForm] = useState<EventFormState>(() => {
+		if (correctionTarget) {
+			return emptyForm(asOf, correctionTarget, instrumentOptions);
+		}
+		const savedBuy = useManualDraftsStore.getState().draftsByAccount[draftAccountKey]?.buy;
+		return savedBuy ?? emptyForm(asOf, undefined, instrumentOptions);
+	});
+	const [pendingOverwrite, setPendingOverwrite] = useState<IncomingManualPlanDraft | null>(null);
+	const lastHandledIncomingRef = useRef<IncomingManualPlanDraft | undefined>(undefined);
 	const [customTagInput, setCustomTagInput] = useState("");
 	const [uploadError, setUploadError] = useState<string | null>(null);
 	const [uploading, setUploading] = useState(false);
 	const accountIdRef = useRef(accountId);
 	accountIdRef.current = accountId;
 
-	const isCorrection = Boolean(correctionTarget);
 	const keyPrefix = isCorrection ? "manual-correction" : "manual-event";
 	const [draftKey, setDraftKey] = useState<string>(() => idempotencyKey(keyPrefix));
+
+	const persistIfDirectionDraft = (next: EventFormState) => {
+		if (isCorrection) return;
+		const dir = toManualDraftDirection(next.eventType);
+		if (dir) {
+			setStoredDraft(draftAccountKey, dir, next);
+		}
+	};
+
+	const switchEventType = (nextType: ManualBusinessEventType) => {
+		if (isCorrection) {
+			setForm((current) => ({ ...current, eventType: nextType }));
+			setDraftKey(idempotencyKey(keyPrefix));
+			return;
+		}
+		const currentDir = toManualDraftDirection(form.eventType);
+		if (currentDir) {
+			setStoredDraft(draftAccountKey, currentDir, form);
+		}
+		const targetDir = toManualDraftDirection(nextType);
+		if (targetDir) {
+			const restored = useManualDraftsStore.getState().draftsByAccount[draftAccountKey]?.[targetDir];
+			setForm(restored ? { ...restored, eventType: nextType } : emptyDirectionForm(asOf, nextType));
+		} else {
+			setForm((current) => ({ ...current, eventType: nextType }));
+		}
+		setDraftKey(idempotencyKey(keyPrefix));
+	};
+
+	const switchDraftTab = (dir: ManualDraftDirection) => {
+		switchEventType(fromManualDraftDirection(dir));
+	};
+
+	// Guard cross-page "建计划草稿" arrival: apply directly if target direction draft is empty;
+	// otherwise ask explicit "替换为新标的 / 保留原稿" confirmation (never silently overwrite).
+	useEffect(() => {
+		if (isCorrection || !incomingPlanDraft || incomingPlanDraft === lastHandledIncomingRef.current) return;
+		lastHandledIncomingRef.current = incomingPlanDraft;
+		const targetDir: ManualDraftDirection = incomingPlanDraft.side;
+		const currentDir = toManualDraftDirection(form.eventType);
+		const existingTargetDraft =
+			currentDir === targetDir ? form : useManualDraftsStore.getState().draftsByAccount[draftAccountKey]?.[targetDir];
+		if (isManualDraftPopulated(existingTargetDraft)) {
+			setPendingOverwrite(incomingPlanDraft);
+			return;
+		}
+		if (currentDir && currentDir !== targetDir) {
+			setStoredDraft(draftAccountKey, currentDir, form);
+		}
+		const nextForm = buildIncomingDraftForm(asOf, incomingPlanDraft);
+		setStoredDraft(draftAccountKey, targetDir, nextForm);
+		setForm(nextForm);
+		setDraftKey(idempotencyKey(keyPrefix));
+		onConsumeIncomingDraft?.();
+	}, [asOf, draftAccountKey, form, incomingPlanDraft, isCorrection, keyPrefix, onConsumeIncomingDraft, setStoredDraft]);
+
 	const change = <K extends keyof EventFormState>(key: K, value: EventFormState[K]) => {
-		setForm((current) => ({ ...current, [key]: value }));
+		if (key === "eventType") {
+			switchEventType(value as ManualBusinessEventType);
+			return;
+		}
+		const next = { ...form, [key]: value };
+		setForm(next);
+		persistIfDirectionDraft(next);
 		setDraftKey(idempotencyKey(keyPrefix));
 	};
 	const estimate = useMemo(() => preview(form), [form]);
@@ -382,13 +495,110 @@ export function ManualAccountEventComposer({
 
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
-			<header className="border-b border-(--color-border-subtle) px-4 py-3">
-				<p className="text-sm font-semibold text-(--color-foreground)">
-					{isCorrection ? `更正 ${correctionTarget?.event_id}` : "录入账户事件（代码联想 · 1R · 标签 · 本地轻快照）"}
-				</p>
-				<p className="mt-1 text-xs text-(--color-foreground-secondary)">
-					提交前先核对净现金、费用和持仓变化；提交后只可追加冲正或更正。附件仅落本地目录，SQLite 零 Blob。
-				</p>
+			<header className="border-b border-(--color-border-subtle) px-4 py-3 space-y-2">
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<div>
+						<p className="text-sm font-semibold text-(--color-foreground)">
+							{isCorrection
+								? `更正 ${correctionTarget?.event_id}`
+								: "录入账户事件（代码联想 · 1R · 标签 · 本地轻快照）"}
+						</p>
+						<p className="mt-1 text-xs text-(--color-foreground-secondary)">
+							提交前先核对净现金、费用和持仓变化；提交后只可追加冲正或更正。买入 / 卖出 / 转入 / 转出 4
+							方向草稿独立保留。
+						</p>
+					</div>
+					{!isCorrection && (
+						<div
+							role="tablist"
+							aria-label="四方向独立草稿切换"
+							data-testid="manual-draft-tabs"
+							className="inline-flex overflow-hidden rounded-(--radius-3) border border-(--border-subtle)"
+						>
+							{MANUAL_DRAFT_TABS.map((tab) => {
+								const activeDir = toManualDraftDirection(form.eventType);
+								const selected = activeDir === tab.id;
+								const hasDraft = selected
+									? isManualDraftPopulated(form)
+									: isManualDraftPopulated(savedDraftsForAccount?.[tab.id]);
+								return (
+									<button
+										key={tab.id}
+										type="button"
+										role="tab"
+										aria-selected={selected}
+										data-testid={`manual-draft-tab-${tab.id}`}
+										onClick={() => switchDraftTab(tab.id)}
+										className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+											selected
+												? "bg-(--interaction-selected-bg) font-semibold text-(--text-primary)"
+												: "bg-(--surface-panel-base) text-(--text-secondary) hover:bg-(--surface-hover)"
+										}`}
+									>
+										<span>{tab.label}草稿</span>
+										{hasDraft && (
+											<span
+												aria-hidden="true"
+												title={`${tab.label}存在未提交草稿`}
+												className="inline-block h-1.5 w-1.5 rounded-full bg-(--brand-accent)"
+											/>
+										)}
+									</button>
+								);
+							})}
+						</div>
+					)}
+				</div>
+				{pendingOverwrite && (
+					<div
+						role="alert"
+						data-testid="manual-draft-overwrite-guard"
+						className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--status-warn-fg)/50 bg-(--status-warn-bg) px-3 py-2 text-xs text-(--status-warn-fg)"
+					>
+						<span>
+							当前「{pendingOverwrite.side === "sell" ? "卖出" : "买入"}」方向已有未提交草稿；来自跨页的新标的{" "}
+							<strong className="font-data">
+								{pendingOverwrite.tsCode} {pendingOverwrite.name}
+							</strong>{" "}
+							已暂停写入，请选择：
+						</span>
+						<div className="flex flex-wrap items-center gap-2">
+							<Button
+								type="button"
+								size="sm"
+								variant="default"
+								data-testid="manual-draft-replace-btn"
+								onClick={() => {
+									const targetDir = pendingOverwrite.side;
+									const currentDir = toManualDraftDirection(form.eventType);
+									if (currentDir && currentDir !== targetDir) {
+										setStoredDraft(draftAccountKey, currentDir, form);
+									}
+									const nextForm = buildIncomingDraftForm(asOf, pendingOverwrite);
+									setStoredDraft(draftAccountKey, targetDir, nextForm);
+									setForm(nextForm);
+									setDraftKey(idempotencyKey(keyPrefix));
+									setPendingOverwrite(null);
+									onConsumeIncomingDraft?.();
+								}}
+							>
+								替换为新标的
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								data-testid="manual-draft-keep-btn"
+								onClick={() => {
+									setPendingOverwrite(null);
+									onConsumeIncomingDraft?.();
+								}}
+							>
+								保留原稿
+							</Button>
+						</div>
+					</div>
+				)}
 			</header>
 			<div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
@@ -459,6 +669,21 @@ export function ManualAccountEventComposer({
 
 				{isTradeEvent && (
 					<>
+						<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+							成交时刻（选填 HH:MM:SS）
+							<input
+								aria-label="成交时刻（HH:MM:SS）"
+								data-testid="manual-event-executed-at"
+								className={INPUT_CLASS}
+								type="text"
+								placeholder="如 10:15:20"
+								value={form.executedAt}
+								onChange={(event) => change("executedAt", event.currentTarget.value)}
+							/>
+							<span className="text-xs text-(--color-foreground-tertiary)">
+								留空保持原账本哈希不变；当日不可填未来时刻
+							</span>
+						</label>
 						<Field
 							label="计划入场价（1R）"
 							type="number"
@@ -655,7 +880,15 @@ export function ManualAccountEventComposer({
 					<Button
 						type="button"
 						disabled={busy || uploading || !form.tradeDate || !form.settlementDate}
-						onClick={() => void onSubmit(toBody(form, draftKey))}
+						onClick={async () => {
+							await onSubmit(toBody(form, draftKey));
+							if (!isCorrection) {
+								const submittedDir = toManualDraftDirection(form.eventType);
+								if (submittedDir) {
+									clearStoredDraft(draftAccountKey, submittedDir);
+								}
+							}
+						}}
 					>
 						{busy ? "提交中…" : isCorrection ? "追加更正事件" : "记入不可变流水"}
 					</Button>

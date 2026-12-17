@@ -136,7 +136,7 @@ export function MonthlyPnlCalendarHeatmap({
 								type="button"
 								aria-label="上个月"
 								onClick={handlePrevMonth}
-								className="px-2 py-0.5 text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+								className="inline-flex min-h-6 min-w-6 items-center justify-center px-2 py-1 text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 							>
 								‹
 							</button>
@@ -144,7 +144,7 @@ export function MonthlyPnlCalendarHeatmap({
 								type="button"
 								aria-label="下个月"
 								onClick={handleNextMonth}
-								className="border-l border-(--color-border-subtle) px-2 py-0.5 text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+								className="inline-flex min-h-6 min-w-6 items-center justify-center border-l border-(--color-border-subtle) px-2 py-1 text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 							>
 								›
 							</button>
@@ -177,9 +177,9 @@ export function MonthlyPnlCalendarHeatmap({
 
 					const bgClass =
 						pnl > 0
-							? "bg-(--market-up-bg) border-(--market-up-fg)/30"
+							? "bg-(--market-up-stamp-bg) border-(--market-up-fg)/30"
 							: pnl < 0
-								? "bg-(--market-down-bg) border-(--market-down-fg)/30"
+								? "bg-(--market-down-stamp-bg) border-(--market-down-fg)/30"
 								: "bg-(--color-surface-strip)/60 border-(--color-border-subtle)";
 
 					return (

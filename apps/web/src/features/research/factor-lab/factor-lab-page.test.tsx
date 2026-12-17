@@ -100,6 +100,8 @@ const MOCK_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 		{ year: 2024, month: 10, days: 18, meanIc: -0.02 },
 		{ year: 2024, month: 11, days: 11, meanIc: 0.06 },
 	],
+	annualIcMatrix: [{ year: 2024, meanIc: 0.051, icIr: 0.71, hitRate: 0.63, days: 244 }],
+	famaMacbeth: { meanSlope: 0.004, nwTStat: 2.9, pValue: 0.004, periods: 244, nwLags: 5, rSquaredAvg: 0.02 },
 	quantiles: [
 		{ quantile: 1, annualReturn: -0.04, meanPeriodReturn: -0.001, avgCount: 24 },
 		{ quantile: 5, annualReturn: 0.21, meanPeriodReturn: 0.004, avgCount: 24 },
@@ -120,6 +122,9 @@ const MOCK_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 		{ regime: "低波上行", meanIc: 0.062, icIr: 0.84, longOnlyExcessAnnual: 0.14, days: 140 },
 		{ regime: "高波震荡", meanIc: -0.012, icIr: -0.18, longOnlyExcessAnnual: -0.02, days: 104 },
 	],
+	regimeDimension: "erp",
+	regimeSource: "macro_quadrant",
+	regimeFallbackReason: null,
 	topHoldings: [
 		{
 			instrumentId: 101,
@@ -277,6 +282,7 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 			compositeIr: 0.91,
 			compositeLongOnlyExcess: 0.15,
 			nDates: 244,
+			rollingWeights: [],
 			dropOne: [
 				{
 					factorName: "current_factor",
@@ -306,11 +312,11 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 
 		expect(screen.getByTestId("factor-clock-cutoff")).toHaveTextContent("2024-10-31");
 
-		// Trigger via Cmd+Enter -> shows inline line:col error
+		// Trigger via Cmd+Enter -> shows inline line:col error (independent window does not clamp to historical QueryClock)
 		const textarea = screen.getByLabelText(/Polars 跨表 DSL 表达式/u);
 		fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
 		await waitFor(() => expect(screen.getByTestId("factor-dsl-error")).toHaveTextContent("第 1 行，第 12 列"));
-		expect(evalSpy.mock.calls[0]?.[0].asOfDate).toBe("2024-10-31");
+		expect(evalSpy.mock.calls[0]?.[0].asOfDate).toBeNull();
 
 		// Re-run succeeds -> run correlation & combiner
 		fireEvent.click(screen.getByTestId("factor-eval-run"));
@@ -444,12 +450,13 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 			.mockRejectedValue(new Error("correlation backend 500"));
 		const combineSpy = vi.spyOn(factorLabApi, "combineFactors").mockRejectedValue(new Error("combine backend 422"));
 
-		// Leap-day historical QueryClock produces valid startDate (2021-03-01 or 2021-02-28, never 2021-02-29)
+		// Historical QueryClock keeps Factor Lab independent window while leap-day start normalization stays valid
 		useQueryClockStore.setState({ mode: "historical", asOfDate: "2024-02-29", phase: "POST_CLOSE" });
 		renderWithQuery(<FactorLabPage />);
 		const startInput = screen.getByLabelText("评估起始日") as HTMLInputElement;
+		const endInput = screen.getByLabelText("评估截止日") as HTMLInputElement;
 		expect(startInput.value).not.toBe("2021-02-29");
-		expect(startInput.value <= "2024-02-29").toBe(true);
+		expect(endInput.getAttribute("max")).toBeNull();
 
 		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
 		fireEvent.click(await screen.findByRole("button", { name: "选用" }));

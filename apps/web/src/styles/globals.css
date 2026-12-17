@@ -7,11 +7,11 @@
 @import "./design-tokens/tokens-interaction.css";
 @import "./design-tokens/tokens-domain.css";
 @import "./design-tokens/tokens-density.css";
-@import "./themes/dark.css";
-@import "./themes/light.css";
+@import "./themes/mist.css";
+@import "./themes/carbon.css";
 @import "./themes/market-intl.css";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:is([data-theme="carbon"], [data-theme="carbon"] *));
 
 /* ══════════════════════════════════════════════════════════
  * 共享 Design Tokens（唯一真理源 — Single Source of Truth）
@@ -76,6 +76,7 @@
 	--color-surface-4: var(--surface-modal);
 	--color-surface-5: var(--surface-modal);
 	--color-surface-app: var(--surface-app);
+	--color-surface-chrome: var(--surface-chrome);
 	--color-surface-canvas: var(--surface-canvas);
 	--color-surface-panel-base: var(--surface-panel-base);
 	--color-surface-panel-elevated: var(--surface-panel-elevated);
@@ -84,7 +85,13 @@
 	--color-surface-modal: var(--surface-modal);
 	--color-surface-frosted: var(--surface-frosted);
 	--color-surface-muted: var(--surface-muted);
+	--color-surface-well: var(--surface-well);
 	--color-surface-elevated: var(--surface-elevated);
+
+	/* ── 非彩色主 CTA ── */
+	--color-action-primary-bg: var(--action-primary-bg);
+	--color-action-primary-hover: var(--action-primary-hover);
+	--color-action-primary-fg: var(--action-primary-fg);
 
 	/* ── 文本层级 ── */
 	--color-foreground: var(--text-primary);
@@ -168,13 +175,19 @@
 	--color-execution-cancelled: var(--execution-cancelled-fg);
 	--color-execution-rejected: var(--execution-rejected-fg);
 
-	/* ── AI Agent 域 ── */
-	--color-agent-running: var(--agent-running-fg);
-	--color-agent-running-fg: var(--agent-running-fg);
-	--color-agent-idle: var(--agent-idle-fg);
-	--color-agent-error: var(--agent-failed-fg);
-	--color-agent-success: var(--execution-filled-fg);
-	--color-agent-thinking: var(--cyan-500);
+	/* ── V15 状态与三账户锁定色 ── */
+	--color-status-warn-fg: var(--status-warn-fg);
+	--color-status-warn-bg: var(--status-warn-bg);
+	--color-status-danger-fg: var(--status-danger-fg);
+	--color-status-danger-bg: var(--status-danger-bg);
+	--color-status-ok-fg: var(--status-ok-fg);
+	--color-status-ok-bg: var(--status-ok-bg);
+	--color-account-model-fg: var(--account-model-fg);
+	--color-account-model-bg: var(--account-model-bg);
+	--color-account-paper-fg: var(--account-paper-fg);
+	--color-account-paper-bg: var(--account-paper-bg);
+	--color-account-manual-fg: var(--account-manual-fg);
+	--color-account-manual-bg: var(--account-manual-bg);
 
 	/* ── 系统域 ── */
 	--color-status-healthy-fg: var(--system-healthy-fg);
@@ -265,16 +278,16 @@
 	--color-progress: var(--brand-500);
 	--height-progress: 2px;
 
-	/* ── 字号（对齐 24px Today 双主读数与 rem 缩放） ── */
-	--text-xs: var(--font-size-10);
-	--text-sm: var(--font-size-12);
-	--text-base: var(--font-size-13);
-	--text-md: var(--font-size-14);
+	/* ── 字号（V15 整数对齐 rem 字阶，严格 0.75rem / 12px 硬底线 — PF-3） ── */
+	--text-xs: var(--font-size-12);
+	--text-sm: var(--font-size-13);
+	--text-base: var(--font-size-14);
+	--text-md: var(--font-size-15);
 	--text-lg: var(--font-size-16);
 	--text-xl: var(--font-size-18);
-	--text-2xl: var(--font-size-24);
+	--text-2xl: var(--font-size-20);
 	--text-3xl: var(--font-size-24);
-	--text-4xl: var(--font-size-24);
+	--text-4xl: var(--font-size-34);
 
 	/* ── 间距（prototype 4pt base → Tailwind step） ── */
 	--spacing-0-5: 2px;
@@ -298,11 +311,13 @@
 	--radius-xl: 16px;
 	--radius-full: 9999px;
 
-	/* ── 动效 ── */
+	/* ── 动效（V15 90/150/190ms 棘轮缓动） ── */
 	--duration-fast: var(--motion-duration-fast);
 	--duration-normal: var(--motion-duration-normal);
+	--duration-split: var(--motion-duration-split);
 	--duration-slow: var(--motion-duration-slow);
 	--duration-sidebar-collapse: var(--shell-sidebar-collapse-duration);
+	--ease-detent: var(--motion-easing-detent);
 	--ease-default: var(--motion-easing-standard);
 	--ease-in: var(--motion-easing-emphasis);
 	--ease-out: var(--motion-easing-standard);
@@ -323,30 +338,23 @@
 	--line-height-normal: 1.5;
 	--line-height-relaxed: 1.6;
 
-	/* ── Shell 布局 ── */
+	/* ── Shell 布局（V15 52px 左栏 + 44px 顶栏 + 28px 状态栏） ── */
 	--width-rail: var(--shell-rail-width);
 	--width-rail-collapsed: var(--shell-rail-collapsed);
 	--width-sidebar: var(--shell-sidebar-width);
 	--width-sidebar-collapsed: var(--shell-sidebar-collapsed-width);
 	--width-detail: var(--shell-detail-width);
 	--width-drawer: var(--shell-drawer-width);
+	--height-topbar: var(--shell-topbar-height);
 	--height-header: var(--shell-header-height);
 	--height-subnav: var(--shell-subnav-height);
 	--height-context-bar: var(--shell-context-bar-height);
 	--height-scope-strip: var(--shell-scope-strip-height);
 	--height-status-bar: var(--shell-status-bar-height);
-	--width-activity: var(--shell-analytical-activity-width);
-	--height-analysis-band: var(--shell-analytical-band-height);
 	--height-portfolio-analysis-band: var(--shell-portfolio-analysis-band-height);
-	--width-radar-right-rail: var(--shell-radar-right-rail-width);
 	--width-catalog-detail: var(--shell-catalog-detail-width);
 	--width-ops-detail: var(--shell-ops-detail-width);
 	--width-signals-detail: var(--shell-signals-detail-width);
-	--width-studio-source: 240px;
-	--width-studio-inspector: 300px;
-	--height-studio-bottom: var(--shell-studio-bottom-height);
-	--width-copilot-session: 220px;
-	--width-copilot-context: 280px;
 
 	/* ── 组件结构 ── */
 	--height-btn-sm: 28px;
@@ -386,7 +394,6 @@
 
 	/* ── Sidebar Collapse ── */
 	--sidebar-width: var(--shell-sidebar-width);
-	--activity-width: var(--shell-analytical-activity-width);
 }
 
 html {
@@ -470,11 +477,34 @@ tr[data-selected="true"],
 	box-shadow: inset 2px 0 var(--brand-accent);
 }
 
-/* ── Data typography: JetBrains Mono + tabular alignment + slashed zero ── */
+/* ── Data typography: tabular + lining alignment + slashed zero + currency/decimal de-emphasis ── */
 .font-data {
 	font-family: var(--font-data);
-	font-variant-numeric: tabular-nums slashed-zero;
+	font-variant-numeric: tabular-nums lining-nums slashed-zero;
 	letter-spacing: 0;
+}
+
+.num-currency {
+	font-size: 0.75em;
+	font-weight: var(--font-weight-medium);
+	color: var(--text-tertiary);
+	margin-right: 0.125rem;
+}
+
+.num-decimal {
+	font-size: 0.8em;
+	font-weight: var(--font-weight-regular);
+	color: var(--text-tertiary);
+}
+
+/* ── V15 Seamless 1px Hairline Bands & Dividers (replaces nested card chrome) ── */
+.hairline-band {
+	background-color: var(--surface-panel-base);
+	border-bottom: 1px solid var(--border-subtle);
+}
+
+.hairline-divider {
+	border-color: var(--border-subtle);
 }
 
 /* ── Positions summary: header accent border ── */
@@ -485,7 +515,6 @@ tr[data-selected="true"],
 /* ── Sidebar Collapse Transition ── */
 [data-sidebar-collapsed] {
 	--sidebar-width: var(--shell-sidebar-collapsed-width);
-	--activity-width: var(--shell-sidebar-collapsed-width);
 }
 
 /* Sidebar grid-template-columns transition */
@@ -493,8 +522,15 @@ tr[data-selected="true"],
 	transition: grid-template-columns var(--duration-sidebar-collapse) var(--ease-default);
 }
 
-/* ── Respect reduced motion ── */
+/* ── Respect reduced motion (zeroes tokens + global fallback without !important) ── */
 @media (prefers-reduced-motion: reduce) {
+	:root {
+		--motion-duration-fast: 0.01ms;
+		--motion-duration-normal: 0.01ms;
+		--motion-duration-split: 0.01ms;
+		--motion-duration-slow: 0.01ms;
+		--shell-sidebar-collapse-duration: 0.01ms;
+	}
 	*,
 	*::before,
 	*::after {
@@ -514,40 +550,52 @@ tr[data-selected="true"],
 		var(--stat-missing-stripe) 3px,
 		var(--stat-missing-stripe) 4px
 	);
+	color: var(--color-foreground);
 }
 /* Exact 0.000: neutral gray midpoint (never mapped to positive bucket) */
 .heat-cell[data-heat="zero"] {
 	background: var(--stat-zero);
+	color: var(--st-0-fg);
 }
 .heat-cell[data-heat="neg-1"] {
 	background: var(--stat-neg-1);
+	color: var(--st-n1-fg);
 }
 .heat-cell[data-heat="neg-2"] {
 	background: var(--stat-neg-2);
+	color: var(--st-n2-fg);
 }
 .heat-cell[data-heat="neg-3"] {
 	background: var(--stat-neg-3);
+	color: var(--st-n3-fg);
 }
 .heat-cell[data-heat="neg-4"] {
 	background: var(--stat-neg-4);
+	color: var(--st-n4-fg);
 }
 .heat-cell[data-heat="neg-5"] {
 	background: var(--stat-neg-5);
+	color: var(--st-n4-fg);
 }
 .heat-cell[data-heat="pos-1"] {
 	background: var(--stat-pos-1);
+	color: var(--st-p1-fg);
 }
 .heat-cell[data-heat="pos-2"] {
 	background: var(--stat-pos-2);
+	color: var(--st-p2-fg);
 }
 .heat-cell[data-heat="pos-3"] {
 	background: var(--stat-pos-3);
+	color: var(--st-p3-fg);
 }
 .heat-cell[data-heat="pos-4"] {
 	background: var(--stat-pos-4);
+	color: var(--st-p4-fg);
 }
 .heat-cell[data-heat="pos-5"] {
 	background: var(--stat-pos-5);
+	color: var(--st-p4-fg);
 }
 
 /* ── Portfolio drift chart: 单 as_of 三组合两两权重漂移发散条 ──

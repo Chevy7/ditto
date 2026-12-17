@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Literal
 
 from ditto_kernel.identity import InstrumentId
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 __all__ = [
     "AccountCommandReceiptResponse",
@@ -36,9 +36,12 @@ __all__ = [
     "PortfolioPositionSnapshotResponse",
     "PortfolioSnapshotResponse",
     "PreviewReversalBody",
+    "PreviewStatementImportBody",
     "ReversalPositionDeltaResponse",
     "ReversalPreviewResponse",
     "ReverseManualEventBody",
+    "StatementImportPreviewResponse",
+    "StatementPreviewRowResponse",
     "UploadManualAttachmentBody",
 ]
 
@@ -121,6 +124,7 @@ class ManualEventBody(BaseModel):
     risk_1r: Decimal | None = Field(default=None, gt=0, strict=False)
     tags: tuple[str, ...] | None = Field(default=None, strict=False)
     signal_id: str | None = Field(default=None, max_length=256)
+    executed_at: str | None = Field(default=None, max_length=16)
 
 
 class CorrectManualEventBody(BaseModel):
@@ -213,6 +217,7 @@ class AccountEventResponse(BaseModel):
     risk_1r: Decimal | None = None
     tags: tuple[str, ...] = ()
     signal_id: str | None = None
+    executed_at: str | None = None
     event_hash: str
 
 
@@ -492,17 +497,45 @@ class ReversalPreviewResponse(BaseModel):
 
 
 class ImportManualCsvBody(BaseModel):
-    """Idempotent broker CSV statement import request."""
+    """Idempotent broker statement CSV/TSV/Tonghuashun import request."""
 
     model_config = _REQUEST_CONFIG
 
-    csv_text: str = Field(min_length=1, max_length=2_000_000)
+    csv_text: str | None = Field(default=None, min_length=1, max_length=2_000_000)
+    content_base64: str | None = Field(default=None, min_length=1, max_length=3_000_000)
     actor: str = Field(default="csv-import", min_length=1, max_length=256)
     batch_id: str | None = Field(default=None, min_length=1, max_length=128)
+    parser_format: Literal["auto", "ditto_csv", "tonghuashun"] = "auto"
+    merge_same_order: bool = True
+
+    @model_validator(mode="after")
+    def _validate_content(self) -> ImportManualCsvBody:
+        if self.csv_text is None and self.content_base64 is None:
+            raise ValueError("either csv_text or content_base64 must be provided")
+        return self
+
+
+class PreviewStatementImportBody(BaseModel):
+    """Dry-run broker statement parsing & idempotent deduplication preview request."""
+
+    model_config = _REQUEST_CONFIG
+
+    csv_text: str | None = Field(default=None, min_length=1, max_length=2_000_000)
+    content_base64: str | None = Field(default=None, min_length=1, max_length=3_000_000)
+    actor: str = Field(default="csv-import", min_length=1, max_length=256)
+    batch_id: str | None = Field(default=None, min_length=1, max_length=128)
+    parser_format: Literal["auto", "ditto_csv", "tonghuashun"] = "auto"
+    merge_same_order: bool = True
+
+    @model_validator(mode="after")
+    def _validate_content(self) -> PreviewStatementImportBody:
+        if self.csv_text is None and self.content_base64 is None:
+            raise ValueError("either csv_text or content_base64 must be provided")
+        return self
 
 
 class CsvImportErrorRowResponse(BaseModel):
-    """One rejected CSV statement row."""
+    """One rejected CSV/TSV statement row."""
 
     model_config = _RESPONSE_CONFIG
 
@@ -511,7 +544,7 @@ class CsvImportErrorRowResponse(BaseModel):
 
 
 class CsvImportResponse(BaseModel):
-    """Summary of an idempotent broker statement CSV import."""
+    """Summary of an idempotent broker statement CSV/TSV import."""
 
     model_config = _RESPONSE_CONFIG
 
@@ -521,6 +554,60 @@ class CsvImportResponse(BaseModel):
     failed_count: int
     event_ids: tuple[str, ...]
     errors: tuple[CsvImportErrorRowResponse, ...]
+    parser_format_used: Literal["ditto_csv", "tonghuashun"] = "ditto_csv"
+    detected_encoding: str = "utf-8"
+    merged_order_groups: int = 0
+    warnings: tuple[str, ...] = ()
+
+
+class StatementPreviewRowResponse(BaseModel):
+    """One parsed statement item preview with dedup status and merge metadata."""
+
+    model_config = _RESPONSE_CONFIG
+
+    row_numbers: tuple[int, ...]
+    status: Literal["new", "duplicate", "conflict"]
+    event_type: str
+    trade_date: str
+    executed_at: str | None
+    instrument_id: int | None
+    raw_symbol: str | None
+    raw_security_name: str | None
+    raw_operation: str | None
+    order_id: str | None
+    quantity: Decimal
+    price: Decimal
+    gross_amount: Decimal
+    fees: Decimal
+    tax: Decimal
+    merged_fill_count: int
+    business_fingerprint: str
+    idempotency_key: str
+    warnings: tuple[str, ...] = ()
+
+
+class StatementImportPreviewResponse(BaseModel):
+    """Structured dry-run preview & diff warnings before committing statement import."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    parser_format_used: Literal["ditto_csv", "tonghuashun"]
+    detected_encoding: str
+    delimiter: str
+    total_rows: int
+    new_count: int
+    duplicate_count: int
+    conflict_count: int
+    failed_count: int
+    merged_order_groups: int
+    can_commit: bool
+    before_cash_available: Decimal
+    after_cash_available: Decimal
+    cash_delta: Decimal
+    items: tuple[StatementPreviewRowResponse, ...]
+    errors: tuple[CsvImportErrorRowResponse, ...]
+    warnings: tuple[str, ...]
 
 
 class UploadManualAttachmentBody(BaseModel):

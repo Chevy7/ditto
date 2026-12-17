@@ -1,4 +1,32 @@
 export {
+	type CreateStrategyPortfolioBody,
+	createStrategyPortfolio,
+	type DeleteStrategyPortfolioResponse,
+	deleteStrategyPortfolio,
+	type GenerateNettedSignalsInput,
+	generateStrategyPortfolioNettedSignals,
+	getStrategyPortfolio,
+	getStrategyPortfolioAnalytics,
+	listStrategyPortfolios,
+	type MemberSymbolContributionResponse,
+	type NettedSignalItemResponse,
+	type NettedSymbolDetailResponse,
+	type PortfolioMemberBody,
+	type PortfolioMemberResponse,
+	type PortfolioRebalanceSyncMode,
+	type PortfolioStatus,
+	type PortfolioWeightingMode,
+	type RollingCorrelationResponse,
+	type StrategyPortfolioAnalyticsParams,
+	type StrategyPortfolioAnalyticsResponse,
+	type StrategyPortfolioListResponse,
+	type StrategyPortfolioNettedSignalsResponse,
+	type StrategyPortfolioResponse,
+	strategyPortfolioKeys,
+	type UpdateStrategyPortfolioBody,
+	updateStrategyPortfolio,
+} from "./api/strategy-portfolios";
+export {
 	activateStrategyV3,
 	archiveStrategyV3,
 	CLASSIC_STRATEGY_V3_RECIPES,
@@ -18,6 +46,10 @@ export {
 	updateStrategyV3,
 } from "./api/strategy-v3";
 export { StrategyListV3Page } from "./components/strategy-list-v3-page";
-export { StrategyStudioV3Page, type StrategyStudioV3PageProps } from "./components/strategy-studio-v3-page";
+export {
+	type StrategyStudioPaperAccountOption,
+	StrategyStudioV3Page,
+	type StrategyStudioV3PageProps,
+} from "./components/strategy-studio-v3-page";
 export { useStrategies } from "./hooks/use-strategies";
 export { useStrategyVersions } from "./hooks/use-strategy-versions";

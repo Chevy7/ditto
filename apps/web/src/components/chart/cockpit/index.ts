@@ -24,10 +24,13 @@ export {
 	type FreshnessBucket,
 	type FreshnessSegment,
 	findGapRanges,
+	formatBarTimestamp,
 	formatExportTime,
 	formatReadoutTime,
 	freshnessBucket,
 	type GapRange,
+	type IntradayBarPeriod,
+	isIntradayPeriod,
 	type LinePoint,
 	lastNonNullClose,
 	type SeriesDirection,
@@ -47,7 +50,32 @@ export {
 	joinRangeGroup,
 	type RangeGroupMember,
 } from "./cockpit-link";
+export {
+	type CollisionPriceLabelInput,
+	type CollisionPriceLabelSpec,
+	CollisionPriceLabelsOverlay,
+	type CollisionPriceLabelsOverlayOptions,
+	PRICE_LABEL_PRIORITY,
+	type PriceLabelPriority,
+	type ResolvedPriceLabel,
+	resolveCollisionPriceLabels,
+} from "./collision-price-labels-overlay";
+export {
+	type BracketGeometry,
+	computeBracketGeometry,
+	DecisionBracketLiveBarOverlay,
+	type DecisionBracketLiveBarOverlayOptions,
+	type LiveInFlightBarSpec,
+	type OffsetBracketSpec,
+} from "./decision-bracket-live-bar-overlay";
 export { type PriceZoneRect, PriceZones, type PriceZonesOptions } from "./price-zones";
+export {
+	filterReferenceLinesByCutoff,
+	type ReferenceLineSpec,
+	type ReferenceLineStyle,
+	ReferenceLinesOverlay,
+	type ReferenceLinesOverlayOptions,
+} from "./reference-lines-overlay";
 export {
 	type PositionedRightEndLabel,
 	type RightEndLabelItem,
@@ -55,3 +83,12 @@ export {
 	type RightEndLabelsOptions,
 	resolveLabelPositions,
 } from "./right-end-labels";
+export {
+	type ComputedVolumeProfileBar,
+	type ComputedVolumeProfileGeometry,
+	computeVolumeProfileBars,
+	type VolumeProfileBinSpec,
+	VolumeProfileOverlay,
+	type VolumeProfileOverlayOptions,
+	type VolumeProfileSpec,
+} from "./volume-profile-overlay";

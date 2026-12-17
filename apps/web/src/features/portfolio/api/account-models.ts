@@ -49,6 +49,7 @@ export interface ManualEventBody {
 	risk_1r?: number | string | null;
 	tags?: string[] | null;
 	signal_id?: string | null;
+	executed_at?: string | null;
 }
 
 export interface CorrectManualEventBody {
@@ -83,6 +84,7 @@ export interface ManualAccountEvent {
 	readonly event_hash: string;
 	readonly event_id: string;
 	readonly event_type: ManualAccountEventType;
+	readonly executed_at?: string | null;
 	readonly external_reference: string | null;
 	readonly fees: string;
 	readonly flow_position: ManualFlowPosition | null;
@@ -318,6 +320,15 @@ export interface AccountCatalogEntry {
 	readonly account_name: string;
 	readonly currency: "CNY";
 	readonly opened_at: string;
+	readonly auto_follow?: boolean | undefined;
+	readonly bound_strategy_id?: string | null | undefined;
+	readonly bound_strategy_name?: string | null | undefined;
+	readonly latest_session_id?: string | null | undefined;
+	readonly latest_session_status?: string | null | undefined;
+	readonly latest_session_trade_date?: string | null | undefined;
+	readonly ledger_event_count?: number | undefined;
+	readonly ledger_hash?: string | null | undefined;
+	readonly price_mode?: string | null | undefined;
 }
 
 export interface PaperSessionCatalogEntry {
@@ -424,10 +435,10 @@ export interface CreatePaperAccountBody {
 
 export interface CreatePaperSessionBody {
 	account_id: string;
-	idempotency_key: string;
-	session_id: string;
+	idempotency_key?: string | null;
+	session_id?: string | null;
 	start_immediately: boolean;
-	strategy_id: string;
+	strategy_id?: string | null;
 	trade_date: string;
 }
 
@@ -687,6 +698,12 @@ export interface PaperSignalSuggestions {
 	readonly package_artifact_id: string | null;
 	readonly package_checksum: string | null;
 	readonly suggestions: readonly PaperSignalSuggestion[];
+}
+
+export const CONSOLIDATED_MANUAL_ACCOUNT_ID = "ALL_MANUAL" as const;
+
+export function isConsolidatedManualAccountId(accountId: string | null | undefined): boolean {
+	return typeof accountId === "string" && accountId.trim() === CONSOLIDATED_MANUAL_ACCOUNT_ID;
 }
 
 export function sameSnapshotSet(left: readonly string[], right: readonly string[]): boolean {

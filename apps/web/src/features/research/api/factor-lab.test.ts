@@ -331,4 +331,297 @@ describe("factor-lab API adapter (through real apiClient + MSW)", () => {
 			holdingPeriod: 5,
 		});
 	});
+
+	it("propagates Stage N4 neutralization_mode, regime_dimension, Fama-MacBeth, annual IC matrix, and rolling_ridge weights", async () => {
+		const captured: {
+			evalBody?: Record<string, unknown>;
+			corrBody?: Record<string, unknown>;
+			combineBody?: Record<string, unknown>;
+		} = {};
+
+		server.use(
+			http.post("*/api/v1/research/factors/evaluate", async ({ request }) => {
+				captured.evalBody = (await request.json()) as Record<string, unknown>;
+				return HttpResponse.json({
+					data: {
+						expression: "cs_rank(fin.roe_ttm)",
+						dependencies: ["fin.roe_ttm"],
+						lookback: 20,
+						elapsed_ms: 210,
+						n_dates: 488,
+						avg_cross_section: 2800,
+						latest_date: "2025-12-31",
+						mask_summary: {
+							total_rows: 1000,
+							eligible_rows: 920,
+							excluded_st: 10,
+							excluded_suspended: 10,
+							excluded_new_listing: 10,
+							excluded_one_word_limit: 5,
+							excluded_board: 20,
+							excluded_low_adv: 25,
+							excluded_unlock: 0,
+							excluded_holder_reduce: 0,
+							excluded_earnings_loss: 0,
+						},
+						mean_rank_ic: 0.048,
+						ic_std: 0.07,
+						ic_ir: 0.68,
+						ic_t_stat: 3.8,
+						ic_win_rate: 0.64,
+						mean_pearson_ic: 0.044,
+						long_only_top_annual_return: 0.21,
+						long_only_excess_annual: 0.13,
+						long_only_net_excess_annual: 0.11,
+						long_only_excess_sharpe: 1.5,
+						avg_top_turnover: 0.18,
+						monotonicity: 0.94,
+						dates: ["2025-12-30", "2025-12-31"],
+						ic_series: [{ trade_date: "2025-12-30", ic: 0.05, rolling_ir: 0.7 }],
+						monthly_ic: [{ year: 2025, month: 12, days: 22, mean_ic: 0.052 }],
+						annual_ic_matrix: [
+							{ year: 2024, mean_ic: 0.041, ic_ir: 0.62, hit_rate: 0.61, days: 242 },
+							{ year: 2025, mean_ic: 0.055, ic_ir: 0.74, hit_rate: 0.67, days: 246 },
+						],
+						fama_macbeth: {
+							mean_slope: 0.0038,
+							nw_t_stat: 2.94,
+							p_value: 0.0033,
+							periods: 488,
+							nw_lags: 5,
+							r_squared_avg: 0.024,
+						},
+						regime_dimension: "net_liquidity",
+						regime_source: "macro_quadrant",
+						regime_fallback_reason: null,
+						quantiles: [{ quantile: 5, annual_return: 0.21, mean_period_return: 0.004, avg_count: 560 }],
+						quantile_nav: { Q5: [1, 1.03] },
+						long_only_excess_nav: [1, 1.02],
+						long_only_net_excess_nav: [1, 1.015],
+						horizon_decay: [{ horizon: 5, mean_ic: 0.048, ic_ir: 0.68, long_only_excess_annual: 0.13 }],
+						rank_autocorrelation: [{ lag: 1, autocorr: 0.9 }],
+						regime_ic: [
+							{ regime: "流动性扩张", mean_ic: 0.062, ic_ir: 0.85, long_only_excess_annual: 0.16, days: 260 },
+							{ regime: "流动性收缩", mean_ic: 0.021, ic_ir: 0.31, long_only_excess_annual: 0.05, days: 228 },
+						],
+						top_holdings: [],
+						bottom_holdings: [],
+						industry_deviations: [],
+						mcap_deviations: [],
+					},
+				});
+			}),
+			http.post("*/api/v1/research/factors/correlation-matrix", async ({ request }) => {
+				captured.corrBody = (await request.json()) as Record<string, unknown>;
+				return HttpResponse.json({
+					data: {
+						factor_names: ["roe", "mom"],
+						matrix: [
+							[1, 0.12],
+							[0.12, 1],
+						],
+						n_dates: 488,
+					},
+				});
+			}),
+			http.post("*/api/v1/research/factors/combine", async ({ request }) => {
+				captured.combineBody = (await request.json()) as Record<string, unknown>;
+				return HttpResponse.json({
+					data: {
+						method: "rolling_ridge",
+						weights: { roe: 0.62, mom: 0.38 },
+						composite_ic: 0.064,
+						composite_ir: 0.92,
+						composite_long_only_excess: 0.165,
+						n_dates: 488,
+						drop_one: [],
+						rolling_weights: [
+							{
+								effective_date: "2024-06-03",
+								train_start_date: "2024-03-01",
+								train_end_date: "2024-05-31",
+								alpha: 1.0,
+								weights: { roe: 0.55, mom: 0.45 },
+							},
+							{
+								effective_date: "2024-07-01",
+								train_start_date: "2024-04-01",
+								train_end_date: "2024-06-28",
+								alpha: 10.0,
+								weights: { roe: 0.62, mom: 0.38 },
+							},
+						],
+						block2_draft: {
+							combine_method: "rolling_ridge",
+							asset_class: "stock",
+							factors: [
+								{ name: "roe", expression: "cs_rank(fin.roe_ttm)", weight: 0.62 },
+								{ name: "mom", expression: "cs_rank(eq.close / ts_delay(eq.close, 20) - 1)", weight: 0.38 },
+							],
+							holding_period: 5,
+							composite_expression: "0.62 * roe + 0.38 * mom",
+						},
+					},
+				});
+			}),
+		);
+
+		const evalRes = await evaluateFactorExpression({
+			expression: "cs_rank(fin.roe_ttm)",
+			startDate: "2024-01-01",
+			endDate: "2025-12-31",
+			assetClass: "stock",
+			holdingPeriod: 5,
+			regimeDimension: "net_liquidity",
+			preprocess: {
+				...DEFAULT_FACTOR_PREPROCESS,
+				neutralizationMode: "cne6_lite",
+			},
+		});
+
+		expect(captured.evalBody?.["regime_dimension"]).toBe("net_liquidity");
+		expect(captured.evalBody?.["preprocess"]).toMatchObject({
+			neutralization_mode: "cne6_lite",
+			neutralize_industry_size: false,
+		});
+		expect(evalRes.famaMacbeth).toEqual({
+			meanSlope: 0.0038,
+			nwTStat: 2.94,
+			pValue: 0.0033,
+			periods: 488,
+			nwLags: 5,
+			rSquaredAvg: 0.024,
+		});
+		expect(evalRes.annualIcMatrix).toHaveLength(2);
+		expect(evalRes.annualIcMatrix[1]).toEqual({ year: 2025, meanIc: 0.055, icIr: 0.74, hitRate: 0.67, days: 246 });
+		expect(evalRes.regimeDimension).toBe("net_liquidity");
+		expect(evalRes.regimeSource).toBe("macro_quadrant");
+		expect(evalRes.regimeFallbackReason).toBeNull();
+
+		await computeFactorCorrelationMatrix({
+			factors: [
+				{ name: "roe", expression: "cs_rank(fin.roe_ttm)" },
+				{ name: "mom", expression: "cs_rank(eq.close / ts_delay(eq.close, 20) - 1)" },
+			],
+			startDate: "2024-01-01",
+			endDate: "2025-12-31",
+			assetClass: "stock",
+			preprocess: {
+				...DEFAULT_FACTOR_PREPROCESS,
+				neutralizationMode: "industry_size",
+				neutralizeIndustrySize: true,
+			},
+		});
+		expect(captured.corrBody?.["preprocess"]).toMatchObject({
+			neutralization_mode: "industry_size",
+			neutralize_industry_size: true,
+		});
+
+		const combined = await combineFactors({
+			factors: [
+				{ name: "roe", expression: "cs_rank(fin.roe_ttm)" },
+				{ name: "mom", expression: "cs_rank(eq.close / ts_delay(eq.close, 20) - 1)" },
+			],
+			startDate: "2024-01-01",
+			endDate: "2025-12-31",
+			method: "rolling_ridge",
+			assetClass: "stock",
+			holdingPeriod: 5,
+			preprocess: {
+				...DEFAULT_FACTOR_PREPROCESS,
+				neutralizationMode: "cne6_lite",
+			},
+			ridgeAlphas: [0.5, 5.0],
+			ridgeTrainWindow: 90,
+			ridgeRebalanceStep: 15,
+		});
+		expect(captured.combineBody?.["preprocess"]).toMatchObject({
+			neutralization_mode: "cne6_lite",
+		});
+		expect(captured.combineBody?.["ridge_alphas"]).toEqual([0.5, 5.0]);
+		expect(captured.combineBody?.["ridge_train_window"]).toBe(90);
+		expect(captured.combineBody?.["ridge_rebalance_step"]).toBe(15);
+		expect(combined.rollingWeights).toEqual([
+			{
+				effectiveDate: "2024-06-03",
+				trainStartDate: "2024-03-01",
+				trainEndDate: "2024-05-31",
+				alpha: 1.0,
+				weights: { roe: 0.55, mom: 0.45 },
+			},
+			{
+				effectiveDate: "2024-07-01",
+				trainStartDate: "2024-04-01",
+				trainEndDate: "2024-06-28",
+				alpha: 10.0,
+				weights: { roe: 0.62, mom: 0.38 },
+			},
+		]);
+	});
+
+	it("works end-to-end against default MSW factor-lab handlers across neutralization, regimes, correlation & rolling ridge", async () => {
+		const evalDefault = await evaluateFactorExpression({
+			expression: "cs_rank(fin.roe_ttm)",
+			startDate: "2024-01-01",
+			endDate: "2025-12-31",
+			assetClass: "stock",
+			holdingPeriod: 5,
+			regimeDimension: "erp",
+		});
+		expect(evalDefault.famaMacbeth?.periods).toBe(244);
+		expect(evalDefault.annualIcMatrix.length).toBe(3);
+		expect(evalDefault.regimeSource).toBe("macro_quadrant");
+
+		const evalCne6 = await evaluateFactorExpression({
+			expression: "cs_rank(fin.roe_ttm)",
+			startDate: "2024-01-01",
+			endDate: "2025-12-31",
+			assetClass: "stock",
+			holdingPeriod: 5,
+			regimeDimension: "net_liquidity",
+			preprocess: { ...DEFAULT_FACTOR_PREPROCESS, neutralizationMode: "cne6_lite" },
+		});
+		expect(evalCne6.regimeDimension).toBe("net_liquidity");
+		expect(evalCne6.meanRankIc).toBeLessThan(evalDefault.meanRankIc);
+
+		const corr = await computeFactorCorrelationMatrix({
+			factors: [
+				{ name: "roe", expression: "cs_rank(fin.roe_ttm)" },
+				{ name: "mom", expression: "cs_rank(eq.close / ts_delay(eq.close, 20) - 1)" },
+			],
+			startDate: "2024-01-01",
+			endDate: "2025-12-31",
+			assetClass: "stock",
+		});
+		expect(corr.matrix).toEqual([
+			[1, 0.24],
+			[0.24, 1],
+		]);
+
+		const ridge = await combineFactors({
+			factors: [
+				{ name: "roe", expression: "cs_rank(fin.roe_ttm)" },
+				{ name: "mom", expression: "cs_rank(eq.close / ts_delay(eq.close, 20) - 1)" },
+			],
+			startDate: "2024-01-01",
+			endDate: "2025-12-31",
+			method: "rolling_ridge",
+			assetClass: "stock",
+			holdingPeriod: 5,
+		});
+		expect(ridge.rollingWeights.length).toBe(3);
+
+		const equalCombined = await combineFactors({
+			factors: [
+				{ name: "roe", expression: "cs_rank(fin.roe_ttm)" },
+				{ name: "mom", expression: "cs_rank(eq.close / ts_delay(eq.close, 20) - 1)" },
+			],
+			startDate: "2024-01-01",
+			endDate: "2025-12-31",
+			method: "icir_weighted",
+			assetClass: "stock",
+			holdingPeriod: 5,
+		});
+		expect(equalCombined.rollingWeights).toEqual([]);
+	});
 });

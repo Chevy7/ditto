@@ -199,7 +199,32 @@ class TestCscvPbo:
         with pytest.raises(ValueError, match="exceed purge_days"):
             build_walk_forward_splits(dates, train_days=5, test_days=5, purge_days=5)
 
-        empty = summarize_walk_forward(())
+        empty = summarize_walk_forward((), required_min_days=304, observed_days=35)
         assert empty.folds == ()
         assert empty.oos_sharpe_mean == 0.0
         assert empty.combined_oos_sharpe == 0.0
+        assert empty.verification_status == "insufficient_window"
+        assert empty.required_min_days == 304
+        assert empty.observed_days == 35
+
+        verified = summarize_walk_forward(
+            [
+                WalkForwardFoldMetrics(
+                    fold_index=0,
+                    train_start="2024-01-02",
+                    train_end="2024-06-01",
+                    test_start="2024-06-10",
+                    test_end="2024-09-01",
+                    in_sample_sharpe=1.2,
+                    out_of_sample_sharpe=0.8,
+                    out_of_sample_annual_return_pct=10.0,
+                    out_of_sample_max_drawdown_pct=-4.0,
+                    best_params={"top_k": 10},
+                )
+            ],
+            required_min_days=120,
+            observed_days=200,
+        )
+        assert verified.verification_status == "verified"
+        assert verified.required_min_days == 120
+        assert verified.observed_days == 200

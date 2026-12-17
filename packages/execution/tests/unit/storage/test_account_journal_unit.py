@@ -345,3 +345,41 @@ def test_recovery_rejects_non_text_account_columns(
 
     with pytest.raises(AccountJournalIntegrityError, match="account_name must be text"):
         journal.get_account(account.account_id)
+
+
+def test_sqlite_journal_roundtrips_executed_at_absent_when_unset(
+    sqlite_client: SQLiteClient,
+) -> None:
+    journal = SqliteAccountEventJournal(sqlite_client)
+    account = journal.create_account(_account())
+
+    without_ts = journal.append(_buy(account, event_id="no-ts", idempotency_key="k1"))
+    raw_without = _stored_payload(sqlite_client, without_ts.event_id)
+    assert "executed_at" not in raw_without
+
+    with_ts = journal.append(
+        create_account_event(
+            account=account,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.BUY,
+                event_id="with-ts",
+                trade_date="2026-08-31",
+                settlement_date="2026-09-01",
+                recorded_at=NOW,
+                idempotency_key="k2",
+                actor="user:chevy",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=InstrumentId(600519),
+                quantity=Decimal("100"),
+                price=Decimal("100.1234"),
+                executed_at="09:35:12",
+            ),
+        )
+    )
+    raw_with = _stored_payload(sqlite_client, with_ts.event_id)
+    assert raw_with["executed_at"] == "09:35:12"
+
+    loaded = journal.get_event(account.account_id, with_ts.event_id)
+    assert loaded == with_ts
+    assert loaded is not None
+    assert loaded.executed_at == "09:35:12"

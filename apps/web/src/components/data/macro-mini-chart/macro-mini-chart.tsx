@@ -33,10 +33,10 @@ export interface MacroMiniChartProps {
 }
 
 const VIEW_WIDTH = 520;
-const PAD_LEFT = 46;
-const PAD_RIGHT = 96;
-const PAD_TOP = 14;
-const PAD_BOTTOM = 24;
+const PAD_LEFT = 52;
+const PAD_RIGHT = 112;
+const PAD_TOP = 16;
+const PAD_BOTTOM = 26;
 
 function strokeDashArray(style: MiniChartLineStyle | undefined): string | undefined {
 	if (style === "dashed") return "5 3";
@@ -77,7 +77,14 @@ function buildPath(
 	count: number,
 	plotSize: { readonly width: number; readonly height: number },
 	[min, max]: [number, number],
-): { readonly path: string; readonly lastX: number; readonly lastY: number; readonly lastValue: number } | null {
+): {
+	readonly path: string;
+	readonly lastX: number;
+	readonly lastY: number;
+	readonly lastValue: number;
+	readonly finiteCount: number;
+	readonly lastIndex: number;
+} | null {
 	const { width: plotW, height: plotH } = plotSize;
 	const span = max - min || 1;
 	const parts: string[] = [];
@@ -85,6 +92,8 @@ function buildPath(
 	let lastX = PAD_LEFT;
 	let lastY = PAD_TOP + plotH / 2;
 	let lastValue = Number.NaN;
+	let finiteCount = 0;
+	let lastIndex = -1;
 
 	for (let i = 0; i < count; i++) {
 		const val = values[i];
@@ -99,10 +108,12 @@ function buildPath(
 		lastX = x;
 		lastY = y;
 		lastValue = val;
+		finiteCount += 1;
+		lastIndex = i;
 	}
 
 	if (parts.length === 0 || !Number.isFinite(lastValue)) return null;
-	return { path: parts.join(" "), lastX, lastY, lastValue };
+	return { path: parts.join(" "), lastX, lastY, lastValue, finiteCount, lastIndex };
 }
 
 export function MacroMiniChart({
@@ -247,7 +258,7 @@ export function MacroMiniChart({
 					y={PAD_TOP + 8}
 					textAnchor="end"
 					fill="var(--chart-axis-text)"
-					fontSize={10}
+					fontSize={12}
 					className="font-data"
 				>
 					{computed.leftFormat ? computed.leftFormat(computed.leftDomain[1]) : computed.leftDomain[1].toFixed(2)}
@@ -257,26 +268,50 @@ export function MacroMiniChart({
 					y={PAD_TOP + plotH}
 					textAnchor="end"
 					fill="var(--chart-axis-text)"
-					fontSize={10}
+					fontSize={12}
 					className="font-data"
 				>
 					{computed.leftFormat ? computed.leftFormat(computed.leftDomain[0]) : computed.leftDomain[0].toFixed(2)}
 				</text>
 
-				{/* Series polylines */}
-				{computed.renderedSeries.map((item) => (
-					<path
-						key={item.spec.id}
-						data-series-id={item.spec.id}
-						d={item.path}
-						fill="none"
-						stroke={item.spec.color}
-						strokeWidth={1.75}
-						strokeDasharray={strokeDashArray(item.spec.lineStyle)}
-						strokeLinejoin="round"
-						strokeLinecap="round"
-					/>
-				))}
+				{/* Series polylines & explicit single-point dots (SVG ignores 1-point M-only paths) */}
+				{computed.renderedSeries.map((item) =>
+					item.finiteCount === 1 ? (
+						<g key={item.spec.id}>
+							<circle
+								data-testid={`macro-mini-chart-dot-${item.spec.id}`}
+								data-series-id={item.spec.id}
+								cx={item.lastX}
+								cy={item.lastY}
+								r={3.5}
+								fill={item.spec.color}
+							/>
+							<text
+								data-testid={`macro-mini-chart-single-point-${item.spec.id}`}
+								x={Math.min(PAD_LEFT + plotW - 4, Math.max(PAD_LEFT + 4, item.lastX))}
+								y={Math.max(PAD_TOP + 10, item.lastY - 8)}
+								textAnchor={item.lastX > PAD_LEFT + plotW * 0.65 ? "end" : "start"}
+								fill={item.spec.color}
+								fontSize={12}
+								className="font-data"
+							>
+								单点 · {dates[item.lastIndex] ?? lastDate} · 暂无趋势
+							</text>
+						</g>
+					) : (
+						<path
+							key={item.spec.id}
+							data-series-id={item.spec.id}
+							d={item.path}
+							fill="none"
+							stroke={item.spec.color}
+							strokeWidth={1.75}
+							strokeDasharray={strokeDashArray(item.spec.lineStyle)}
+							strokeLinejoin="round"
+							strokeLinecap="round"
+						/>
+					),
+				)}
 
 				{/* Right-end direct labels + terminal values (Scale 4 convention) */}
 				{computed.renderedSeries.map((item, idx) => {
@@ -289,7 +324,7 @@ export function MacroMiniChart({
 							x={PAD_LEFT + plotW + 6}
 							y={labelY}
 							fill={item.spec.color}
-							fontSize={10}
+							fontSize={12}
 							className="font-data"
 						>
 							{item.spec.label} {formatted}
@@ -298,7 +333,7 @@ export function MacroMiniChart({
 				})}
 
 				{/* Date axis endpoints */}
-				<text x={PAD_LEFT} y={height - 6} fill="var(--chart-axis-text)" fontSize={10} className="font-data">
+				<text x={PAD_LEFT} y={height - 6} fill="var(--chart-axis-text)" fontSize={12} className="font-data">
 					{firstDate}
 				</text>
 				<text
@@ -306,7 +341,7 @@ export function MacroMiniChart({
 					y={height - 6}
 					textAnchor="end"
 					fill="var(--chart-axis-text)"
-					fontSize={10}
+					fontSize={12}
 					className="font-data"
 				>
 					{lastDate}

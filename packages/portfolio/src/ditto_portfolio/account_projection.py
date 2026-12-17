@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from hashlib import sha256
+from typing import Final
 
 from ditto_kernel.identity import InstrumentId
 
@@ -62,15 +64,40 @@ from ditto_portfolio.account_ledger import (
 )
 
 __all__ = [
+    "CONSOLIDATED_MANUAL_ACCOUNT_ID",
+    "CONSOLIDATED_MANUAL_ACCOUNT_NAME",
     "AccountLedgerRebuilder",
     "CashFlowDecomposition",
     "CashSnapshot",
     "PortfolioPositionSnapshot",
     "PortfolioSnapshot",
+    "consolidate_cash_flow_decompositions",
+    "consolidate_ledger_hash",
+    "consolidate_portfolio_snapshots",
     "decompose_cash_flow",
+    "is_consolidated_manual_account_id",
     "resolve_control_state",
     "resolve_effective_events",
 ]
+
+CONSOLIDATED_MANUAL_ACCOUNT_ID: Final[str] = "ALL_MANUAL"
+CONSOLIDATED_MANUAL_ACCOUNT_NAME: Final[str] = "全部实盘合并 (只读)"
+
+
+def is_consolidated_manual_account_id(account_id: str | None) -> bool:
+    """Return True when ``account_id`` targets the virtual ALL_MANUAL view."""
+    if account_id is None:
+        return False
+    return account_id.strip().upper() == CONSOLIDATED_MANUAL_ACCOUNT_ID
+
+
+def consolidate_ledger_hash(account_hashes: Sequence[tuple[str, str]]) -> str:
+    """Build deterministic composite ledger revision hash over ordered accounts."""
+    ordered = sorted(account_hashes, key=lambda item: item[0])
+    payload = "\n".join(f"{acct_id}:{lhash}" for acct_id, lhash in ordered).encode(
+        "utf-8"
+    )
+    return f"account-ledger:sha256:{sha256(payload).hexdigest()}"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -600,4 +627,174 @@ def decompose_cash_flow(
         derived_cash_total=derived_cash_total,
         snapshot_cash_total=snapshot_cash_total,
         reconciles=derived_cash_total == snapshot_cash_total,
+    )
+
+
+@dataclass
+class _MergedPositionAcc:
+    quantity: Decimal = _ZERO
+    available_quantity: Decimal = _ZERO
+    cost_total: Decimal = _ZERO
+    market_value: Decimal = _ZERO
+    realized_pnl: Decimal = _ZERO
+    unrealized_pnl: Decimal = _ZERO
+    total_fees: Decimal = _ZERO
+    last_price: Decimal = _ZERO
+
+
+def consolidate_portfolio_snapshots(
+    snapshots: Sequence[PortfolioSnapshot],
+    *,
+    as_of: str,
+    currency: str = "CNY",
+    account_id: str = CONSOLIDATED_MANUAL_ACCOUNT_ID,
+) -> PortfolioSnapshot:
+    """Merge multiple MANUAL account snapshots under one PIT valuation snapshot."""
+    _parse_date(as_of, "as_of")
+    ordered = sorted(snapshots, key=lambda snap: snap.account_id)
+    for snap in ordered:
+        if snap.account_kind is not AccountKind.MANUAL:
+            raise AccountLedgerError(
+                f"consolidated manual view requires MANUAL accounts: {snap.account_id}"
+            )
+        if snap.currency != currency:
+            raise AccountLedgerError(
+                f"consolidated manual view currency mismatch: "
+                f"{snap.currency} != {currency}"
+            )
+
+    avail_cash = _ZERO
+    settled_cash = _ZERO
+    frozen_cash = _ZERO
+    realized_total = _ZERO
+    total_fees = _ZERO
+    event_count = 0
+    valuation_complete = True
+    by_instrument: dict[InstrumentId, _MergedPositionAcc] = {}
+
+    for snap in ordered:
+        avail_cash = _money(avail_cash + snap.cash.available)
+        settled_cash = _money(settled_cash + snap.cash.settled)
+        frozen_cash = _money(frozen_cash + snap.cash.frozen)
+        realized_total = _money(realized_total + snap.realized_pnl)
+        total_fees = _money(total_fees + snap.total_fees)
+        event_count += snap.event_count
+        valuation_complete = valuation_complete and snap.valuation_complete
+        for pos in snap.positions:
+            acc = by_instrument.get(pos.instrument_id)
+            if acc is None:
+                acc = _MergedPositionAcc()
+                by_instrument[pos.instrument_id] = acc
+            acc.quantity = _quantity(acc.quantity + pos.quantity)
+            acc.available_quantity = _quantity(
+                acc.available_quantity + pos.available_quantity
+            )
+            acc.cost_total += pos.average_cost * pos.quantity
+            acc.market_value = _money(acc.market_value + pos.market_value)
+            acc.realized_pnl = _money(acc.realized_pnl + pos.realized_pnl)
+            acc.unrealized_pnl = _money(acc.unrealized_pnl + pos.unrealized_pnl)
+            acc.total_fees = _money(acc.total_fees + pos.total_fees)
+            acc.last_price = pos.last_price
+
+    merged_positions: list[PortfolioPositionSnapshot] = []
+    for iid, acc in sorted(by_instrument.items(), key=lambda item: int(item[0])):
+        if acc.quantity <= _ZERO:
+            continue
+        avg_cost = _price(acc.cost_total / acc.quantity)
+        last_price = (
+            _price(acc.market_value / acc.quantity)
+            if acc.market_value > _ZERO
+            else _price(acc.last_price)
+        )
+        merged_positions.append(
+            PortfolioPositionSnapshot(
+                instrument_id=iid,
+                quantity=acc.quantity,
+                available_quantity=acc.available_quantity,
+                average_cost=avg_cost,
+                last_price=last_price,
+                market_value=acc.market_value,
+                realized_pnl=acc.realized_pnl,
+                unrealized_pnl=acc.unrealized_pnl,
+                total_fees=acc.total_fees,
+            )
+        )
+
+    positions_tuple = tuple(merged_positions)
+    cash_snap = CashSnapshot(
+        available=avail_cash,
+        settled=settled_cash,
+        frozen=frozen_cash,
+    )
+    total_unrealized = _money(
+        sum((pos.unrealized_pnl for pos in positions_tuple), _ZERO)
+    )
+    total_value = _money(
+        cash_snap.total + sum((pos.market_value for pos in positions_tuple), _ZERO)
+    )
+    composite_hash = consolidate_ledger_hash(
+        [(snap.account_id, snap.ledger_hash) for snap in ordered]
+    )
+    return PortfolioSnapshot(
+        account_id=account_id,
+        account_kind=AccountKind.MANUAL,
+        as_of=as_of,
+        currency=currency,
+        cash=cash_snap,
+        positions=positions_tuple,
+        total_value=total_value,
+        realized_pnl=realized_total,
+        unrealized_pnl=total_unrealized,
+        total_fees=total_fees,
+        event_count=event_count,
+        ledger_hash=composite_hash,
+        valuation_complete=valuation_complete,
+    )
+
+
+def consolidate_cash_flow_decompositions(
+    decompositions: Sequence[CashFlowDecomposition],
+    consolidated_snapshot: PortfolioSnapshot,
+) -> CashFlowDecomposition:
+    """Sum per-account cash-flow decompositions and tie out against merged cash."""
+    opening_cash = _money(sum((d.opening_cash for d in decompositions), _ZERO))
+    external_inflows = _money(sum((d.external_inflows for d in decompositions), _ZERO))
+    external_outflows = _money(
+        sum((d.external_outflows for d in decompositions), _ZERO)
+    )
+    fees = _money(sum((d.fees for d in decompositions), _ZERO))
+    taxes = _money(sum((d.taxes for d in decompositions), _ZERO))
+    interest = _money(sum((d.interest for d in decompositions), _ZERO))
+    dividends = _money(sum((d.dividends for d in decompositions), _ZERO))
+    trade_net_cash = _money(sum((d.trade_net_cash for d in decompositions), _ZERO))
+    security_transfers = sum(d.security_transfer_count for d in decompositions)
+    corporate_actions = sum(d.corporate_action_count for d in decompositions)
+    derived_cash_total = _money(
+        opening_cash
+        + external_inflows
+        + external_outflows
+        + fees
+        + taxes
+        + interest
+        + dividends
+        + trade_net_cash
+    )
+    snapshot_cash_total = consolidated_snapshot.cash.total
+    return CashFlowDecomposition(
+        opening_cash=opening_cash,
+        external_inflows=external_inflows,
+        external_outflows=external_outflows,
+        fees=fees,
+        taxes=taxes,
+        interest=interest,
+        dividends=dividends,
+        trade_net_cash=trade_net_cash,
+        security_transfer_count=security_transfers,
+        corporate_action_count=corporate_actions,
+        derived_cash_total=derived_cash_total,
+        snapshot_cash_total=snapshot_cash_total,
+        reconciles=(
+            derived_cash_total == snapshot_cash_total
+            and all(d.reconciles for d in decompositions)
+        ),
     )

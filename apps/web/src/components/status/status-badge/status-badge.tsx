@@ -39,7 +39,7 @@ const BG_COLOR_MAP: Record<BadgeVariant, string> = {
 	error: "bg-(--color-status-led-error)/8",
 	trade: "bg-(--color-execution-filled)/8",
 	risk: "bg-(--color-risk-warning)/8",
-	research: "bg-(--color-agent-thinking)/8",
+	research: "bg-(--brand-accent-subtle)",
 	platform: "bg-(--color-system-healthy)/8",
 	data: "bg-(--color-quality-good)/8",
 	priority: "bg-(--color-market-up)/8",

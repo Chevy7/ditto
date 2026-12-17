@@ -102,7 +102,17 @@ def _request_body_schema(method: str, path: str) -> dict[str, Any]:
     raw = json_media.get("schema", {})
     if not isinstance(raw, dict):
         return {}
-    return _resolve_schema(raw)
+    resolved = _resolve_schema(raw)
+    if "properties" not in resolved and ("anyOf" in resolved or "oneOf" in resolved):
+        for branch in resolved.get("anyOf") or resolved.get("oneOf") or ():
+            if not isinstance(branch, dict):
+                continue
+            candidate = _resolve_schema(branch)
+            if candidate.get("type") != "null" and isinstance(
+                candidate.get("properties"), dict
+            ):
+                return candidate
+    return resolved
 
 
 def _has_required_body_fields(method: str, path: str) -> bool:

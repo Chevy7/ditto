@@ -88,6 +88,7 @@ const DRAFT_SPEC: strategyV3Api.StrategyV3Response = {
 	regime: {
 		macro_regime_filter: "none",
 		breadth_min_pct: null,
+		trailing_stop_mode: "none",
 		trailing_stop_pct: 0.1,
 		april_small_cap_empty: true,
 		benchmark_ma_window: 60,
@@ -166,6 +167,7 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 		const fastSpy = vi.spyOn(strategyV3Api, "runStrategyV3FastScreen").mockResolvedValue({
 			strategy_family: "strat-demo",
 			trial_count: 1,
+			trial_incremented: true,
 			elapsed_ms: 350,
 			total_return_pct: 22.4,
 			annual_return_pct: 22.4,
@@ -190,6 +192,7 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 				n_observations: 240,
 				n_trials: 1,
 				is_statistically_significant: true,
+				trial_incremented: true,
 			},
 			tearsheet: {
 				top_drawdowns: [],
@@ -254,9 +257,12 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 			strategy_id: "strat-demo",
 			strategy_version: 2,
 			spec_hash: "current567890",
+			engine_track: "track2",
+			total_trades: 12,
 			screen: {
 				strategy_family: "strat-demo",
 				trial_count: 2,
+				trial_incremented: true,
 				elapsed_ms: 4200,
 				total_return_pct: 31.5,
 				annual_return_pct: 25.0,
@@ -285,6 +291,7 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 					n_observations: 240,
 					n_trials: 2,
 					is_statistically_significant: true,
+					trial_incremented: true,
 				},
 				tearsheet: {
 					top_drawdowns: [],
@@ -295,6 +302,7 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 				},
 			},
 			walk_forward: {
+				verification_status: "verified",
 				folds: [],
 				combined_oos_return_pct: 18.2,
 				combined_oos_sharpe: 1.45,
@@ -313,6 +321,7 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 					n_observations: 240,
 					n_trials: 2,
 					is_statistically_significant: true,
+					trial_incremented: true,
 				},
 			},
 			capacity: {

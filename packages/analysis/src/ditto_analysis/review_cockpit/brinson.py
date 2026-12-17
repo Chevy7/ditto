@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 
 __all__ = [
+    "STYLE_ATTRIBUTION_ORDER",
     "BrinsonAttributionReport",
     "BrinsonBucketAttribution",
     "BrinsonBucketInput",
@@ -15,10 +16,23 @@ __all__ = [
     "ContributionItem",
     "SegmentReturnInput",
     "SegmentReturnSummary",
+    "StyleAttributionPeriodInput",
+    "StyleAttributionReport",
+    "StyleContributionItem",
     "compute_brinson_attribution",
     "compute_segment_returns",
+    "compute_style_attribution",
     "compute_top_contributors",
 ]
+
+STYLE_ATTRIBUTION_ORDER: tuple[str, ...] = (
+    "size",
+    "beta",
+    "momentum",
+    "volatility",
+    "value",
+    "liquidity",
+)
 
 _WEIGHT_SUM_TOL = 1e-6
 _IDENTITY_TOL = 1e-10
@@ -338,6 +352,163 @@ def compute_top_contributors(
             contribution_bps=item.contribution_return * 10_000.0,
         )
         for item in ordered[:top_n]
+    )
+
+
+def _empty_float_map() -> dict[str, float]:
+    return {}
+
+
+@dataclass(frozen=True, slots=True)
+class StyleAttributionPeriodInput:
+    """Single-period active industry + 6-style contributions for Carino linking."""
+
+    period_label: str
+    portfolio_return: float
+    benchmark_return: float
+    industry_contribution: float
+    style_contributions: Mapping[str, float]
+    style_active_exposures: Mapping[str, float] = field(
+        default_factory=_empty_float_map
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class StyleContributionItem:
+    """Linked multi-period contribution and mean active exposure for one style."""
+
+    style: str
+    avg_active_exposure: float
+    contribution: float
+
+
+@dataclass(frozen=True, slots=True)
+class StyleAttributionReport:
+    """Complete Carino-linked industry + 6-style + specific residual attribution."""
+
+    portfolio_return: float
+    benchmark_return: float
+    excess_return: float
+    industry_contribution: float
+    style_total_contribution: float
+    specific_contribution: float
+    residual_error: float
+    periods_count: int
+    styles: tuple[StyleContributionItem, ...]
+
+
+def _parse_style_period(
+    period: StyleAttributionPeriodInput,
+) -> tuple[float, float, float, dict[str, float], dict[str, float], float]:
+    rp = float(period.portfolio_return)
+    rb = float(period.benchmark_return)
+    ind_c = float(period.industry_contribution)
+    if not (math.isfinite(rp) and math.isfinite(rb) and math.isfinite(ind_c)):
+        msg = f"style attribution period {period.period_label!r} has non-finite values"
+        raise ValueError(msg)
+    if rp <= -1.0 or rb <= -1.0:
+        raise ValueError("Carino linking requires period returns > -100%")
+    s_map: dict[str, float] = {}
+    for k, v in period.style_contributions.items():
+        fv = float(v)
+        if not math.isfinite(fv):
+            msg = f"style {k!r} contribution in {period.period_label!r} is non-finite"
+            raise ValueError(msg)
+        s_map[k] = fv
+    e_map = {
+        k: float(v)
+        for k, v in period.style_active_exposures.items()
+        if math.isfinite(float(v))
+    }
+    spec_c = (rp - rb) - ind_c - sum(s_map.values())
+    return rp, rb, ind_c, s_map, e_map, spec_c
+
+
+def compute_style_attribution(
+    periods: Sequence[StyleAttributionPeriodInput],
+) -> StyleAttributionReport:
+    """
+    Compute multi-period Carino-linked industry + 6-style + specific attribution.
+
+    Guarantees ``abs((industry + sum(styles) + specific) - (R_p - R_b)) <= 1e-10``.
+    """
+    if not periods:
+        return StyleAttributionReport(
+            portfolio_return=0.0,
+            benchmark_return=0.0,
+            excess_return=0.0,
+            industry_contribution=0.0,
+            style_total_contribution=0.0,
+            specific_contribution=0.0,
+            residual_error=0.0,
+            periods_count=0,
+            styles=(),
+        )
+
+    parsed = [_parse_style_period(p) for p in periods]
+    period_rp = [row[0] for row in parsed]
+    period_rb = [row[1] for row in parsed]
+    period_ind = [row[2] for row in parsed]
+    period_styles = [row[3] for row in parsed]
+    period_exps = [row[4] for row in parsed]
+    period_spec = [row[5] for row in parsed]
+    discovered_styles: set[str] = set(STYLE_ATTRIBUTION_ORDER)
+    for s_map, e_map in zip(period_styles, period_exps, strict=True):
+        discovered_styles.update(s_map.keys())
+        discovered_styles.update(e_map.keys())
+
+    comp_rp = math.prod(1.0 + r for r in period_rp) - 1.0
+    comp_rb = math.prod(1.0 + r for r in period_rb) - 1.0
+    excess = comp_rp - comp_rb
+    scales = (
+        [1.0]
+        if len(periods) == 1
+        else [
+            _carino_k(rp, rb) / _carino_k(comp_rp, comp_rb)
+            for rp, rb in zip(period_rp, period_rb, strict=True)
+        ]
+    )
+
+    ordered_styles = [
+        *STYLE_ATTRIBUTION_ORDER,
+        *sorted(s for s in discovered_styles if s not in STYLE_ATTRIBUTION_ORDER),
+    ]
+    n_periods = float(len(periods))
+    ind_total = sum(
+        scale * ind_c for scale, ind_c in zip(scales, period_ind, strict=True)
+    )
+    spec_total = sum(
+        scale * spec_c for scale, spec_c in zip(scales, period_spec, strict=True)
+    )
+    style_items = [
+        StyleContributionItem(
+            style=style_name,
+            avg_active_exposure=(
+                sum(e_map.get(style_name, 0.0) for e_map in period_exps) / n_periods
+            ),
+            contribution=sum(
+                scale * s_map.get(style_name, 0.0)
+                for scale, s_map in zip(scales, period_styles, strict=True)
+            ),
+        )
+        for style_name in ordered_styles
+    ]
+    style_total = sum(item.contribution for item in style_items)
+    residual = abs((ind_total + style_total + spec_total) - excess)
+    if residual > _IDENTITY_TOL:
+        msg = f"Style attribution residual={residual:.3e} exceeds {_IDENTITY_TOL}"
+        raise AssertionError(msg)
+
+    return StyleAttributionReport(
+        portfolio_return=comp_rp,
+        benchmark_return=comp_rb,
+        excess_return=excess,
+        industry_contribution=ind_total,
+        style_total_contribution=style_total,
+        specific_contribution=spec_total,
+        residual_error=residual,
+        periods_count=len(periods),
+        styles=tuple(style_items),
     )
 
 

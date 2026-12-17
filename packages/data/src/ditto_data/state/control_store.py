@@ -18,7 +18,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from importlib.resources import files
 from pathlib import Path
 from typing import Final, Literal, cast
@@ -33,7 +33,12 @@ from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 __all__ = [
     "CONTROL_TABLE_NAMES",
+    "DEFAULT_ALERT_PREFERENCES",
     "DEFAULT_STATE_SQLITE_BUDGET_BYTES",
+    "AlertDispatchLogInput",
+    "AlertDispatchLogRow",
+    "AlertPreferenceInput",
+    "AlertPreferenceRow",
     "DQAnomalyInput",
     "DQAnomalyRow",
     "DQDisposition",
@@ -64,6 +69,8 @@ CONTROL_TABLE_NAMES: Final[tuple[str, ...]] = (
     "historical_drift_log",
     "strategy_trial_counter",
     "signal_vetoes",
+    "alert_preferences",
+    "alert_dispatch_log",
 )
 
 DEFAULT_STATE_SQLITE_BUDGET_BYTES: Final[int] = 50 * 1024 * 1024
@@ -298,6 +305,166 @@ class DQAnomalyInput:
     disposition: DQDisposition = "quarantined"
 
 
+@dataclass(frozen=True, slots=True)
+class AlertPreferenceInput:
+    """Input payload for persisting one tiered alert rule preference."""
+
+    rule_key: str
+    enabled: bool
+    macos_enabled: bool
+    email_enabled: bool
+    cooldown_minutes: int
+
+
+@dataclass(frozen=True, slots=True)
+class AlertPreferenceRow:
+    """Persisted or default alert rule preference in ``alert_preferences``."""
+
+    rule_key: str
+    enabled: bool
+    macos_enabled: bool
+    email_enabled: bool
+    cooldown_minutes: int
+    updated_at: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class AlertDispatchLogInput:
+    """Input payload for recording one alert dispatch attempt."""
+
+    rule_key: str
+    subject_key: str
+    trade_date: str
+    channel: str
+    severity: str
+    status: str
+    title: str
+    body: str
+    dispatched_at: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AlertDispatchLogRow:
+    """Persisted alert dispatch history row in ``alert_dispatch_log``."""
+
+    dispatch_id: int
+    rule_key: str
+    subject_key: str
+    trade_date: str
+    channel: str
+    severity: str
+    status: str
+    title: str
+    body: str
+    dispatched_at: str
+
+
+_DELIVERED_ALERT_STATUSES: Final[tuple[str, ...]] = (
+    "sent",
+    "smtp_accepted",
+    "pending_confirmation",
+)
+
+# Canonical Q11 defaults:
+# - P0 Ops: macOS + email dual-push, 60-minute anti-storm cooldown.
+# - P1 Decision/Risk: macOS-only by default (optional email), once-per-day dedup.
+DEFAULT_ALERT_PREFERENCES: Final[dict[str, AlertPreferenceInput]] = {
+    "ops_wave_failure": AlertPreferenceInput(
+        rule_key="ops_wave_failure",
+        enabled=True,
+        macos_enabled=True,
+        email_enabled=True,
+        cooldown_minutes=60,
+    ),
+    "ops_dq_severe": AlertPreferenceInput(
+        rule_key="ops_dq_severe",
+        enabled=True,
+        macos_enabled=True,
+        email_enabled=True,
+        cooldown_minutes=60,
+    ),
+    "ops_backup_failure": AlertPreferenceInput(
+        rule_key="ops_backup_failure",
+        enabled=True,
+        macos_enabled=True,
+        email_enabled=True,
+        cooldown_minutes=60,
+    ),
+    "ops_disk_low_circuit_breaker": AlertPreferenceInput(
+        rule_key="ops_disk_low_circuit_breaker",
+        enabled=True,
+        macos_enabled=True,
+        email_enabled=True,
+        cooldown_minutes=60,
+    ),
+    "decision_wave2_signals_ready": AlertPreferenceInput(
+        rule_key="decision_wave2_signals_ready",
+        enabled=True,
+        macos_enabled=True,
+        email_enabled=False,
+        cooldown_minutes=0,
+    ),
+    "decision_preopen_auction_anomaly": AlertPreferenceInput(
+        rule_key="decision_preopen_auction_anomaly",
+        enabled=True,
+        macos_enabled=True,
+        email_enabled=False,
+        cooldown_minutes=0,
+    ),
+    "decision_intraday_1r_stop_breach": AlertPreferenceInput(
+        rule_key="decision_intraday_1r_stop_breach",
+        enabled=True,
+        macos_enabled=True,
+        email_enabled=False,
+        cooldown_minutes=0,
+    ),
+    "decision_watchlist_entry_breakout": AlertPreferenceInput(
+        rule_key="decision_watchlist_entry_breakout",
+        enabled=True,
+        macos_enabled=True,
+        email_enabled=False,
+        cooldown_minutes=0,
+    ),
+    "decision_upcoming_corporate_events_3d": AlertPreferenceInput(
+        rule_key="decision_upcoming_corporate_events_3d",
+        enabled=True,
+        macos_enabled=True,
+        email_enabled=False,
+        cooldown_minutes=0,
+    ),
+}
+
+_V2_ALERTS_SCHEMA_SQL: Final[str] = """
+CREATE TABLE IF NOT EXISTS alert_preferences (
+    rule_key TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    macos_enabled INTEGER NOT NULL CHECK (macos_enabled IN (0, 1)),
+    email_enabled INTEGER NOT NULL CHECK (email_enabled IN (0, 1)),
+    cooldown_minutes INTEGER NOT NULL CHECK (cooldown_minutes >= 0),
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alert_dispatch_log (
+    dispatch_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rule_key TEXT NOT NULL,
+    subject_key TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    status TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    dispatched_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_alert_dispatch_log_dedup
+    ON alert_dispatch_log (rule_key, subject_key, trade_date, channel);
+
+CREATE INDEX IF NOT EXISTS idx_alert_dispatch_log_dispatched_at
+    ON alert_dispatch_log (dispatched_at DESC);
+"""
+
+
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -321,6 +488,11 @@ def state_control_migrations() -> tuple[SQLiteMigration, ...]:
             version=1,
             name="initial_control_store_v2",
             sql=_load_schema_sql(),
+        ),
+        SQLiteMigration(
+            version=2,
+            name="add_tiered_alert_tables",
+            sql=_V2_ALERTS_SCHEMA_SQL,
         ),
     )
 
@@ -1850,6 +2022,310 @@ class StateControlStore:
                 ),
             ).fetchall()
         return [_row_to_signal_veto(row) for row in rows]
+
+    # ------------------------------------------------------------------
+    # Tiered Alert Preferences & Dispatch Deduplication Log (v2 tables)
+    # ------------------------------------------------------------------
+
+    def get_alert_preference(self, rule_key: str) -> AlertPreferenceRow | None:
+        """Return effective alert preference (persisted override or Q11 default)."""
+        cleaned_key = rule_key.strip()
+        if not cleaned_key:
+            return None
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT rule_key, enabled, macos_enabled, email_enabled,
+                       cooldown_minutes, updated_at
+                FROM alert_preferences
+                WHERE rule_key = ?
+                """,
+                (cleaned_key,),
+            ).fetchone()
+        if row is not None:
+            return _row_to_alert_preference(row)
+        default = DEFAULT_ALERT_PREFERENCES.get(cleaned_key)
+        if default is None:
+            return None
+        return AlertPreferenceRow(
+            rule_key=default.rule_key,
+            enabled=default.enabled,
+            macos_enabled=default.macos_enabled,
+            email_enabled=default.email_enabled,
+            cooldown_minutes=default.cooldown_minutes,
+            updated_at=None,
+        )
+
+    def list_alert_preferences(self) -> list[AlertPreferenceRow]:
+        """Return all alert preferences overlaying persisted rows onto Q11 defaults."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT rule_key, enabled, macos_enabled, email_enabled,
+                       cooldown_minutes, updated_at
+                FROM alert_preferences
+                ORDER BY rule_key ASC
+                """
+            ).fetchall()
+        persisted = {str(r["rule_key"]): _row_to_alert_preference(r) for r in rows}
+        ordered: list[AlertPreferenceRow] = []
+        for key, default in DEFAULT_ALERT_PREFERENCES.items():
+            if key in persisted:
+                ordered.append(persisted.pop(key))
+            else:
+                ordered.append(
+                    AlertPreferenceRow(
+                        rule_key=default.rule_key,
+                        enabled=default.enabled,
+                        macos_enabled=default.macos_enabled,
+                        email_enabled=default.email_enabled,
+                        cooldown_minutes=default.cooldown_minutes,
+                        updated_at=None,
+                    )
+                )
+        for extra_key in sorted(persisted):
+            ordered.append(persisted[extra_key])
+        return ordered
+
+    def upsert_alert_preferences(
+        self,
+        items: Sequence[AlertPreferenceInput],
+    ) -> list[AlertPreferenceRow]:
+        """Atomically persist one or more alert rule preferences."""
+        if not items:
+            return []
+        now = _now_iso()
+        validated: list[tuple[str, int, int, int, int, str]] = []
+        keys_in_order: list[str] = []
+        for item in items:
+            key = item.rule_key.strip()
+            if not key:
+                msg = "alert preference rule_key must be non-empty"
+                raise ValueError(msg)
+            if item.cooldown_minutes < 0:
+                msg = (
+                    f"cooldown_minutes must be >= 0 for {key!r}, "
+                    f"got {item.cooldown_minutes}"
+                )
+                raise ValueError(msg)
+            keys_in_order.append(key)
+            validated.append(
+                (
+                    key,
+                    1 if item.enabled else 0,
+                    1 if item.macos_enabled else 0,
+                    1 if item.email_enabled else 0,
+                    int(item.cooldown_minutes),
+                    now,
+                )
+            )
+        with self._connect() as conn, conn:
+            conn.executemany(
+                """
+                INSERT INTO alert_preferences (
+                    rule_key, enabled, macos_enabled, email_enabled,
+                    cooldown_minutes, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(rule_key) DO UPDATE SET
+                    enabled = excluded.enabled,
+                    macos_enabled = excluded.macos_enabled,
+                    email_enabled = excluded.email_enabled,
+                    cooldown_minutes = excluded.cooldown_minutes,
+                    updated_at = excluded.updated_at
+                """,
+                validated,
+            )
+            fetched = conn.execute(
+                """
+                SELECT rule_key, enabled, macos_enabled, email_enabled,
+                       cooldown_minutes, updated_at
+                FROM alert_preferences
+                WHERE rule_key IN (SELECT value FROM json_each(?))
+                """,
+                (json.dumps(list(dict.fromkeys(keys_in_order))),),
+            ).fetchall()
+        by_key = {str(r["rule_key"]): _row_to_alert_preference(r) for r in fetched}
+        return [by_key[key] for key in dict.fromkeys(keys_in_order) if key in by_key]
+
+    def has_alert_dispatched_for_day(
+        self,
+        *,
+        rule_key: str,
+        subject_key: str,
+        trade_date: str,
+        channel: str | None = None,
+        statuses: Sequence[str] = _DELIVERED_ALERT_STATUSES,
+    ) -> bool:
+        """Return whether an alert was already sent for ``(rule, subject, day)``."""
+        if not statuses:
+            return False
+        statuses_json = json.dumps(list(statuses))
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT 1
+                FROM alert_dispatch_log
+                WHERE rule_key = ?
+                  AND subject_key = ?
+                  AND trade_date = ?
+                  AND (? IS NULL OR channel = ?)
+                  AND status IN (SELECT value FROM json_each(?))
+                LIMIT 1
+                """,
+                (rule_key, subject_key, trade_date, channel, channel, statuses_json),
+            ).fetchone()
+        return row is not None
+
+    def is_alert_in_cooldown(
+        self,
+        *,
+        rule_key: str,
+        subject_key: str,
+        channel: str,
+        cooldown_minutes: int,
+        now: datetime | None = None,
+        statuses: Sequence[str] = _DELIVERED_ALERT_STATUSES,
+    ) -> bool:
+        """Return whether ``(rule, subject, channel)`` is inside its cooldown."""
+        if cooldown_minutes <= 0 or not statuses:
+            return False
+        reference_now = (now or datetime.now(UTC)).astimezone(UTC)
+        statuses_json = json.dumps(list(statuses))
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT dispatched_at
+                FROM alert_dispatch_log
+                WHERE rule_key = ?
+                  AND subject_key = ?
+                  AND channel = ?
+                  AND status IN (SELECT value FROM json_each(?))
+                ORDER BY dispatch_id DESC
+                LIMIT 1
+                """,
+                (rule_key, subject_key, channel, statuses_json),
+            ).fetchone()
+        if row is None:
+            return False
+        raw_ts = str(row["dispatched_at"])
+        try:
+            last_dt = datetime.fromisoformat(raw_ts)
+        except ValueError:
+            return False
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=UTC)
+        elapsed = reference_now - last_dt.astimezone(UTC)
+        return elapsed < timedelta(minutes=cooldown_minutes)
+
+    def record_alert_dispatch(
+        self,
+        entry: AlertDispatchLogInput,
+    ) -> AlertDispatchLogRow:
+        """Append one alert dispatch log entry and return the persisted row."""
+        rule_key = entry.rule_key.strip()
+        subject_key = entry.subject_key.strip()
+        trade_date = entry.trade_date.strip()
+        channel = entry.channel.strip()
+        if not rule_key or not subject_key or not trade_date or not channel:
+            msg = "rule_key, subject_key, trade_date, and channel must be non-empty"
+            raise ValueError(msg)
+        dispatched_at = (entry.dispatched_at or _now_iso()).strip()
+        with self._connect() as conn, conn:
+            cur = conn.execute(
+                """
+                INSERT INTO alert_dispatch_log (
+                    rule_key, subject_key, trade_date, channel,
+                    severity, status, title, body, dispatched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rule_key,
+                    subject_key,
+                    trade_date,
+                    channel,
+                    entry.severity.strip() or "info",
+                    entry.status.strip() or "unknown",
+                    entry.title,
+                    entry.body,
+                    dispatched_at,
+                ),
+            )
+            dispatch_id = int(cur.lastrowid or 0)
+        return AlertDispatchLogRow(
+            dispatch_id=dispatch_id,
+            rule_key=rule_key,
+            subject_key=subject_key,
+            trade_date=trade_date,
+            channel=channel,
+            severity=entry.severity.strip() or "info",
+            status=entry.status.strip() or "unknown",
+            title=entry.title,
+            body=entry.body,
+            dispatched_at=dispatched_at,
+        )
+
+    def list_alert_dispatch_log(
+        self,
+        *,
+        rule_key: str | None = None,
+        subject_key: str | None = None,
+        trade_date: str | None = None,
+        channel: str | None = None,
+        limit: int = 100,
+    ) -> list[AlertDispatchLogRow]:
+        """Return recent alert dispatch history ordered newest-first."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT dispatch_id, rule_key, subject_key, trade_date, channel,
+                       severity, status, title, body, dispatched_at
+                FROM alert_dispatch_log
+                WHERE (? IS NULL OR rule_key = ?)
+                  AND (? IS NULL OR subject_key = ?)
+                  AND (? IS NULL OR trade_date = ?)
+                  AND (? IS NULL OR channel = ?)
+                ORDER BY dispatch_id DESC
+                LIMIT ?
+                """,
+                (
+                    rule_key,
+                    rule_key,
+                    subject_key,
+                    subject_key,
+                    trade_date,
+                    trade_date,
+                    channel,
+                    channel,
+                    max(1, int(limit)),
+                ),
+            ).fetchall()
+        return [_row_to_alert_dispatch_log(row) for row in rows]
+
+
+def _row_to_alert_preference(row: sqlite3.Row) -> AlertPreferenceRow:
+    return AlertPreferenceRow(
+        rule_key=str(row["rule_key"]),
+        enabled=bool(row["enabled"]),
+        macos_enabled=bool(row["macos_enabled"]),
+        email_enabled=bool(row["email_enabled"]),
+        cooldown_minutes=int(row["cooldown_minutes"]),
+        updated_at=str(row["updated_at"]) if row["updated_at"] is not None else None,
+    )
+
+
+def _row_to_alert_dispatch_log(row: sqlite3.Row) -> AlertDispatchLogRow:
+    return AlertDispatchLogRow(
+        dispatch_id=int(row["dispatch_id"]),
+        rule_key=str(row["rule_key"]),
+        subject_key=str(row["subject_key"]),
+        trade_date=str(row["trade_date"]),
+        channel=str(row["channel"]),
+        severity=str(row["severity"]),
+        status=str(row["status"]),
+        title=str(row["title"]),
+        body=str(row["body"]),
+        dispatched_at=str(row["dispatched_at"]),
+    )
 
 
 def _row_to_signal_veto(row: sqlite3.Row) -> SignalVetoRow:

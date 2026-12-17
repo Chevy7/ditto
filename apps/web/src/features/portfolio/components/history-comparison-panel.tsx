@@ -391,19 +391,19 @@ function ComparisonRunChart({
 						strokeDasharray="6 3"
 					/>
 				))}
-			<text x={CHART_PADDING} y={18} fontSize={11} fill="var(--chart-series-neutral)">
+			<text x={CHART_PADDING} y={18} fontSize={12} fill="var(--chart-series-neutral)">
 				{dateLabels[0] ?? ""}
 			</text>
-			<text x={CHART_WIDTH - CHART_PADDING} y={18} fontSize={11} fill="var(--chart-series-neutral)" textAnchor="end">
+			<text x={CHART_WIDTH - CHART_PADDING} y={18} fontSize={12} fill="var(--chart-series-neutral)" textAnchor="end">
 				{dateLabels[1] ?? ""}
 			</text>
 			{kinds.map((kind, index) => (
-				<text key={kind} x={CHART_PADDING + index * 96} y={CHART_HEIGHT - 8} fontSize={11} fill={LEG_COLORS[kind]}>
+				<text key={kind} x={CHART_PADDING + index * 96} y={CHART_HEIGHT - 8} fontSize={12} fill={LEG_COLORS[kind]}>
 					■ {LEG_LABELS[kind]}
 				</text>
 			))}
 			{benchmarkRun !== null && (
-				<text x={CHART_PADDING + 96 * kinds.length} y={CHART_HEIGHT - 8} fontSize={11} fill={BENCHMARK_COLOR}>
+				<text x={CHART_PADDING + 96 * kinds.length} y={CHART_HEIGHT - 8} fontSize={12} fill={BENCHMARK_COLOR}>
 					■ {BENCHMARK_LABEL}
 				</text>
 			)}
@@ -615,7 +615,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 						Model / Paper / Manual
 					</span>
 				</div>
-				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 					从首个共同有效估值点归一比较；断口与再注资分段不连接，缺口不跨段归一。缺哪类腿都可提交：
 					已有腿照常比较，缺失腿在结果区解释为什么不可比（票 777）。
 				</p>
@@ -943,11 +943,11 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 										className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2"
 										data-testid={`history-comparison-window-return-${kind}`}
 									>
-										<p className={`text-[11px] ${LEG_TEXT_CLASSES[kind]}`}>{LEG_LABELS[kind]} 共同段收益</p>
+										<p className={`text-xs ${LEG_TEXT_CLASSES[kind]}`}>{LEG_LABELS[kind]} 共同段收益</p>
 										<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
 											{formatWindowReturn(selectedRun.window_returns[kind] ?? null)}
 										</p>
-										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+										<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 											{selectedRun.start_date} ~ {selectedRun.end_date} · {selectedRun.point_count} 点
 										</p>
 									</div>
@@ -1078,10 +1078,10 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 										data-testid={`history-comparison-leg-${leg.kind}`}
 										className="rounded-(--radius-sm) border border-dashed border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2"
 									>
-										<p className={`text-[11px] font-semibold ${LEG_TEXT_CLASSES[leg.kind]}`}>{LEG_LABELS[leg.kind]}</p>
+										<p className={`text-xs font-semibold ${LEG_TEXT_CLASSES[leg.kind]}`}>{LEG_LABELS[leg.kind]}</p>
 										<p
 											data-testid={`history-comparison-leg-absent-${leg.kind}`}
-											className="mt-1 text-[11px] text-(--color-foreground-secondary)"
+											className="mt-1 text-xs text-(--color-foreground-secondary)"
 										>
 											{ABSENT_LEG_NOTES[leg.kind]}（empty_reason={LEG_ABSENT_REASON}）
 										</p>
@@ -1094,11 +1094,11 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 									data-testid={`history-comparison-leg-${leg.kind}`}
 									className="rounded-(--radius-sm) border border-(--color-border-subtle) px-3 py-2"
 								>
-									<p className={`text-[11px] font-semibold ${LEG_TEXT_CLASSES[leg.kind]}`}>{LEG_LABELS[leg.kind]}</p>
-									<p className="mt-1 break-all font-data text-[11px] text-(--color-foreground-tertiary)">
+									<p className={`text-xs font-semibold ${LEG_TEXT_CLASSES[leg.kind]}`}>{LEG_LABELS[leg.kind]}</p>
+									<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">
 										<IdentityText value={leg.result_id} />
 									</p>
-									<p className="mt-1 break-all text-[11px] text-(--color-foreground-secondary)">
+									<p className="mt-1 break-all text-xs text-(--color-foreground-secondary)">
 										{leg.point_count} 点 · 缺口 {leg.gap_count} · 分段 {leg.segment_count}
 										{leg.ledger_revision !== null ? (
 											<>
@@ -1111,14 +1111,14 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 										)}
 										{leg.target_count !== null ? ` · 目标 ${leg.target_count}` : ""}
 									</p>
-									<p className="text-[11px] text-(--color-foreground-tertiary)">
+									<p className="text-xs text-(--color-foreground-tertiary)">
 										有效日 {leg.first_valued_date ?? "—"} ~ {leg.last_valued_date ?? "—"}
 									</p>
 									{leg.kind !== "model" && leg.ledger_revision !== null && identity !== null && (
 										<button
 											type="button"
 											data-testid={`history-comparison-pin-${leg.kind}`}
-											className="mt-1 text-[11px] underline"
+											className="mt-1 text-xs underline"
 											onClick={() => pinLedgerRevision(leg.kind, pinned === null ? leg.ledger_revision : null)}
 										>
 											{pinned === null ? "按此修订重放" : "解除钉住（解析当前）"}

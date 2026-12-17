@@ -1,22 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ConcentrationAblationResponse, StudyValidationScopeLiteral } from "@/api/research-workspace";
 import { ChartCockpit, type CockpitSeriesSpec } from "@/components/chart";
 import {
 	CorrelationMatrixGrid,
 	DeviationBar,
 	DittoTable,
 	type DittoTableColumn,
+	HoldingDecayZeroBars,
 	StatHeatmapGrid,
 } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import type {
+	AnnualIcRow,
 	CombineMethodParam,
 	DropOneContribution,
 	FactorCombineResult,
 	FactorCorrelationResult,
 	FactorCrossSectionEntry,
 	FactorEvaluateResult,
+	MacroRegimeDimensionParam,
 	StrategyBlock2Draft,
 } from "../api/factor-lab";
+import { FactorMonthlyIcSlider } from "./factor-monthly-ic-slider";
+import { FactorResearchQuestionsPanel } from "./factor-research-questions-panel";
+import { RollingRidgeWeightsChart } from "./rolling-ridge-weights-chart";
 import type { ScratchpadEntry } from "./scratchpad-storage";
 
 export interface FactorQuickChartSelection {
@@ -53,7 +60,32 @@ export interface FactorQuadrantDiagnosticsProps {
 	) => void;
 	readonly onSendBlock2Draft: (draft: StrategyBlock2Draft) => void;
 	readonly onOpenQuickChart?: (selection: FactorQuickChartSelection) => void;
+	readonly presetKey?: string | undefined;
+	readonly universeScope?: string | undefined;
+	readonly startDate?: string | undefined;
+	readonly endDate?: string | undefined;
+	readonly regimeHighlight?: string | null | undefined;
+	readonly onRegimeHighlightChange?: ((regime: string | null) => void) | undefined;
+	readonly observationMonth?: string | null | undefined;
+	readonly onObservationMonthChange?: ((ym: string) => void) | undefined;
+	readonly autoFocusTargetMonth?: string | null | undefined;
+	readonly validationScope?: StudyValidationScopeLiteral | undefined;
+	readonly onValidationScopeChange?: ((scope: StudyValidationScopeLiteral) => void) | undefined;
+	readonly ablationActive?: boolean | undefined;
+	readonly ablationResult?: ConcentrationAblationResponse | null | undefined;
+	readonly onAblationChange?: ((active: boolean, data: ConcentrationAblationResponse | null) => void) | undefined;
+	readonly onOpenFalsifiedArchive?: (() => void) | undefined;
+	readonly onNavigateToStrategyLibrary?: (() => void) | undefined;
+	readonly regimeDimension?: MacroRegimeDimensionParam | undefined;
+	readonly onRegimeDimensionChange?: ((dimension: MacroRegimeDimensionParam) => void) | undefined;
 }
+
+const MACRO_REGIME_DIMENSIONS: readonly { readonly id: MacroRegimeDimensionParam; readonly label: string }[] = [
+	{ id: "erp", label: "ERP" },
+	{ id: "net_liquidity", label: "净流动性" },
+	{ id: "breadth", label: "市场宽度" },
+	{ id: "volatility", label: "波动率" },
+] as const;
 
 const QUANTILE_COLORS = [
 	"var(--chart-quantile-1)",
@@ -99,6 +131,24 @@ export function FactorQuadrantDiagnostics({
 	onRunCombine,
 	onSendBlock2Draft,
 	onOpenQuickChart,
+	presetKey = "custom-factor",
+	universeScope = "csi800",
+	startDate = "2024-01-01",
+	endDate = "2026-10-15",
+	regimeHighlight = null,
+	onRegimeHighlightChange,
+	observationMonth = null,
+	onObservationMonthChange,
+	autoFocusTargetMonth = null,
+	validationScope = "all_crash_3of3",
+	onValidationScopeChange,
+	ablationActive = false,
+	ablationResult = null,
+	onAblationChange,
+	onOpenFalsifiedArchive,
+	onNavigateToStrategyLibrary,
+	regimeDimension = "erp",
+	onRegimeDimensionChange,
 }: FactorQuadrantDiagnosticsProps) {
 	const [crossSectionSide, setCrossSectionSide] = useState<"top" | "bottom">("top");
 	const [activeHoldingKey, setActiveHoldingKey] = useState<string | null>(null);
@@ -203,8 +253,30 @@ export function FactorQuadrantDiagnostics({
 				format: (v) => v.toFixed(3),
 			});
 		}
+		if (ablationActive && ablationResult && ablationResult.ablation.curve_points.length > 0) {
+			specs.push({
+				id: "q5-top2-ablated",
+				label: "压力 Q5（剔除最佳2月）",
+				color: "var(--status-warn-fg)",
+				lineStyle: "dotted",
+				lineWidth: 2,
+				bars: ablationResult.ablation.curve_points.map((pt) => ({
+					time: dateToUnix(`${pt.month}-28`),
+					close: pt.ablated_q5_nav,
+					volume: null,
+				})),
+				format: (v) => v.toFixed(3),
+			});
+		}
 		return specs;
-	}, [result.dates, result.longOnlyExcessNav, result.longOnlyNetExcessNav, result.quantileNav]);
+	}, [
+		ablationActive,
+		ablationResult,
+		result.dates,
+		result.longOnlyExcessNav,
+		result.longOnlyNetExcessNav,
+		result.quantileNav,
+	]);
 
 	// Quadrant ③: Macro Regime IC StatHeatmapGrid
 	const regimeHeatmap = useMemo(() => {
@@ -438,6 +510,54 @@ export function FactorQuadrantDiagnostics({
 		[],
 	);
 
+	const annualIcColumns = useMemo<readonly DittoTableColumn<AnnualIcRow>[]>(
+		() => [
+			{
+				id: "year",
+				header: "自然年",
+				alwaysVisible: true,
+				sortable: true,
+				sortKey: "year",
+				render: (r) => <span className="font-data font-semibold tabular-nums">{r.year}</span>,
+			},
+			{
+				id: "meanIc",
+				header: "年度 Rank IC",
+				numeric: true,
+				sortable: true,
+				alwaysVisible: true,
+				sortKey: "meanIc",
+				render: (r) => <span className="font-data font-medium tabular-nums">{formatSigned(r.meanIc, 3)}</span>,
+			},
+			{
+				id: "icIr",
+				header: "年度 ICIR",
+				numeric: true,
+				sortable: true,
+				alwaysVisible: true,
+				sortKey: "icIr",
+				render: (r) => <span className="font-data tabular-nums">{formatSigned(r.icIr, 2)}</span>,
+			},
+			{
+				id: "hitRate",
+				header: "IC 胜率",
+				numeric: true,
+				sortable: true,
+				sortKey: "hitRate",
+				render: (r) => <span className="font-data tabular-nums">{(r.hitRate * 100).toFixed(1)}%</span>,
+			},
+			{
+				id: "days",
+				header: "交易日数",
+				numeric: true,
+				sortable: true,
+				sortKey: "days",
+				render: (r) => <span className="font-data text-(--color-foreground-secondary) tabular-nums">{r.days}</span>,
+			},
+		],
+		[],
+	);
+
 	const comparedEntry = scratchpad.find((item) => item.id === compareScratchpadId) ?? null;
 
 	return (
@@ -490,6 +610,118 @@ export function FactorQuadrantDiagnostics({
 					</div>
 				))}
 			</section>
+
+			{/* Stage N4: Fama-MacBeth Newey-West HAC Card + Annual IC/IR Stability Matrix */}
+			<div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+				<section
+					aria-label="Fama-MacBeth Newey-West HAC 横截面检验"
+					data-testid="factor-fama-macbeth-card"
+					className="space-y-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+				>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<h3 className="font-semibold text-(--color-foreground)">Fama-MacBeth 横截面回归 (Newey-West HAC)</h3>
+						{result.famaMacbeth ? (
+							<span
+								className={`rounded-(--radius-xs) border px-1.5 py-0.5 font-data text-xs font-medium ${
+									Math.abs(result.famaMacbeth.nwTStat) >= 2 && result.famaMacbeth.pValue < 0.05
+										? "border-(--status-ok-fg)/40 bg-(--status-ok-bg) text-(--status-ok-fg)"
+										: "border-(--status-warn-fg)/40 bg-(--status-warn-bg) text-(--status-warn-fg)"
+								}`}
+							>
+								{Math.abs(result.famaMacbeth.nwTStat) >= 2 && result.famaMacbeth.pValue < 0.05
+									? "HAC 显著 (|t|≥2)"
+									: "HAC 未达显著门槛"}
+							</span>
+						) : null}
+					</div>
+					{result.famaMacbeth ? (
+						<div className="space-y-2 font-data tabular-nums">
+							<dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">均值斜率</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
+										{formatSigned(result.famaMacbeth.meanSlope, 4)}
+									</dd>
+								</div>
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">Newey-West t 值</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
+										{formatSigned(result.famaMacbeth.nwTStat, 2)}
+									</dd>
+								</div>
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">双尾 p 值</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
+										{result.famaMacbeth.pValue.toFixed(4)}
+									</dd>
+								</div>
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">有效横截面期数</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
+										{result.famaMacbeth.periods}
+									</dd>
+								</div>
+							</dl>
+							<p className="text-(--color-foreground-secondary)">
+								HAC 滞后阶数 lag={result.famaMacbeth.nwLags} · 横截面平均 R²{" "}
+								{(result.famaMacbeth.rSquaredAvg * 100).toFixed(2)}%
+							</p>
+						</div>
+					) : (
+						<p className="text-(--color-foreground-secondary)">
+							当前区间横截面样本不足，暂无法计算 Fama-MacBeth Newey-West HAC 回归统计。
+						</p>
+					)}
+				</section>
+
+				<section
+					aria-label="年度 IC/IR 稳定性矩阵"
+					data-testid="factor-annual-ic-matrix"
+					className="space-y-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+				>
+					<div className="flex items-center justify-between gap-2">
+						<h3 className="font-semibold text-(--color-foreground)">年度 IC / IR 稳定性矩阵</h3>
+						<span className="font-data text-(--color-foreground-secondary) tabular-nums">
+							覆盖 {result.annualIcMatrix.length} 个自然年
+						</span>
+					</div>
+					<DittoTable
+						tableId="factor-annual-ic-stability"
+						caption="自然年 Rank IC 与 ICIR 稳定性"
+						rows={result.annualIcMatrix}
+						columns={annualIcColumns}
+						getRowKey={(r) => String(r.year)}
+						showPresetBar={false}
+						emptyMessage="当前样本未跨自然年或无有效年度 IC 数据。"
+					/>
+				</section>
+			</div>
+
+			{/* Stage N3C: 3-Axis Decoupling Controls & 3 Inline Research Questions */}
+			{onRegimeHighlightChange &&
+				onObservationMonthChange &&
+				onValidationScopeChange &&
+				onAblationChange &&
+				onOpenFalsifiedArchive && (
+					<FactorResearchQuestionsPanel
+						result={result}
+						presetKey={presetKey}
+						universeScope={universeScope}
+						startDate={startDate}
+						endDate={endDate}
+						regimeHighlight={regimeHighlight}
+						onRegimeHighlightChange={onRegimeHighlightChange}
+						observationMonth={observationMonth}
+						onObservationMonthChange={onObservationMonthChange}
+						validationScope={validationScope}
+						onValidationScopeChange={onValidationScopeChange}
+						ablationActive={ablationActive}
+						ablationResult={ablationResult}
+						onAblationChange={onAblationChange}
+						onOpenFalsifiedArchive={onOpenFalsifiedArchive}
+						onNavigateToStrategyLibrary={onNavigateToStrategyLibrary}
+					/>
+				)}
 
 			{/* Quadrant ① & ② side-by-side on desktop */}
 			<div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -555,6 +787,32 @@ export function FactorQuadrantDiagnostics({
 							})}
 						</div>
 					</div>
+
+					{onObservationMonthChange && (
+						<FactorMonthlyIcSlider
+							monthlyIc={result.monthlyIc}
+							regimeNames={result.regimeIc.map((r) => r.regime)}
+							regimeHighlight={regimeHighlight}
+							observationMonth={observationMonth}
+							onObservationMonthChange={onObservationMonthChange}
+							autoFocusTargetMonth={autoFocusTargetMonth}
+						/>
+					)}
+
+					<HoldingDecayZeroBars
+						title="多期持有 IC 衰减（共用零基线）"
+						subtitle={`当前 H=${activeHorizon}d`}
+						items={result.horizonDecay.map((pt) => ({
+							key: String(pt.horizon),
+							label: `${pt.horizon}d`,
+							value: pt.meanIc,
+							formattedValue: formatSigned(pt.meanIc, 3),
+							emphasis: pt.horizon === activeHorizon ? "accent" : "default",
+						}))}
+						activeKey={String(activeHorizon)}
+						onSelect={(key) => onSelectHorizon(Number(key))}
+						testId="factor-horizon-decay-zero-bars"
+					/>
 
 					<StatHeatmapGrid
 						title="月度 Rank IC 热图"
@@ -627,16 +885,65 @@ export function FactorQuadrantDiagnostics({
 						</ul>
 					</section>
 
-					{/* Quadrant ③: Macro Regime IC (Statistics diverging palette) + Multi-factor Correlation Matrix */}
-					<StatHeatmapGrid
-						title="宏观 / 市场 Regime 分段 IC 热图"
-						ariaLabel="宏观 Regime 分段 IC 热图"
-						rowHeaderLabel="状态"
-						rowLabels={regimeHeatmap.rowLabels}
-						colLabels={["Rank IC", "ICIR", "纯多头超额"]}
-						cells={regimeHeatmap.cells}
-						testId="factor-regime-ic-heatmap"
-					/>
+					{/* Quadrant ③: Real 4-Quadrant Macro Regime IC Selector + StatHeatmapGrid */}
+					<section
+						aria-label="宏观四象限 Regime IC 分段诊断"
+						data-testid="factor-macro-regime-section"
+						className="space-y-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+					>
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<fieldset aria-label="宏观 Regime 维度" className="inline-flex flex-wrap items-center gap-1 border-0 p-0">
+								<span className="mr-1 font-semibold text-(--color-foreground)">宏观维度：</span>
+								{MACRO_REGIME_DIMENSIONS.map((dim) => {
+									const active = (result.regimeDimension ?? regimeDimension) === dim.id;
+									return (
+										<button
+											key={dim.id}
+											type="button"
+											aria-pressed={active}
+											data-testid={`factor-regime-dim-${dim.id}`}
+											onClick={() => onRegimeDimensionChange?.(dim.id)}
+											className={`rounded-(--radius-sm) border px-2 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+												active
+													? "border-(--brand-accent) bg-(--color-surface-0) font-medium text-(--brand-accent)"
+													: "border-(--color-border-subtle) text-(--color-foreground-secondary)"
+											}`}
+										>
+											{dim.label}
+										</button>
+									);
+								})}
+							</fieldset>
+							<span
+								data-testid="factor-regime-source-badge"
+								className={`rounded-(--radius-xs) border px-1.5 py-0.5 font-data text-xs font-medium ${
+									result.regimeSource === "macro_quadrant"
+										? "border-(--status-ok-fg)/40 bg-(--status-ok-bg) text-(--status-ok-fg)"
+										: "border-(--status-warn-fg)/40 bg-(--status-warn-bg) text-(--status-warn-fg)"
+								}`}
+							>
+								{result.regimeSource === "macro_quadrant" ? "真实宏观四象限" : "20日涨跌回退切片"}
+							</span>
+						</div>
+						{(result.regimeSource === "return_20d_fallback" || result.regimeFallbackReason) && (
+							<div
+								role="status"
+								data-testid="factor-regime-fallback-notice"
+								className="rounded-(--radius-xs) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-2.5 py-1.5 text-xs text-(--status-warn-fg)"
+							>
+								{result.regimeFallbackReason ?? "所选区间真实宏观状态数据覆盖不足，已自动回退至 20 日涨跌分段切片。"}
+							</div>
+						)}
+						<StatHeatmapGrid
+							title="宏观 / 市场 Regime 分段 IC 热图"
+							ariaLabel="宏观 Regime 分段 IC 热图"
+							rowHeaderLabel="状态"
+							rowLabels={regimeHeatmap.rowLabels}
+							colLabels={["Rank IC", "ICIR", "纯多头超额"]}
+							cells={regimeHeatmap.cells}
+							testId="factor-regime-ic-heatmap"
+						/>
+					</section>
 				</div>
 			</div>
 
@@ -839,6 +1146,7 @@ export function FactorQuadrantDiagnostics({
 											{ id: "equal_weight", label: "等权" },
 											{ id: "icir_weighted", label: "ICIR 加权" },
 											{ id: "sequential_orthogonalize", label: "顺序正交化" },
+											{ id: "rolling_ridge", label: "滚动岭回归 (Walk-Forward Ridge)" },
 										] as const
 									).map((m) => (
 										<button
@@ -933,6 +1241,9 @@ export function FactorQuadrantDiagnostics({
 										>
 											已保存多因子 Block 2 打分草稿并准备交接至策略库。
 										</div>
+									)}
+									{combineResult.rollingWeights.length > 0 && (
+										<RollingRidgeWeightsChart folds={combineResult.rollingWeights} />
 									)}
 									<DittoTable
 										tableId="factor-drop-one-contributions"

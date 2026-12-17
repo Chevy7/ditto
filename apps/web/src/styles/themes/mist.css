@@ -1,0 +1,7 @@
+/* 冰川银雾（Mist）亮色主题 — V15 默认
+ * 共享 token（design-tokens/）已在 :root 中直接定义完整 Mist OKLCH 色板。
+ */
+
+:root {
+	color-scheme: light;
+}

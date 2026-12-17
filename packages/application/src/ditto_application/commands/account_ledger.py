@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import csv
-import io
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from datetime import date, datetime, time
+from decimal import Decimal
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Final, Literal
+from typing import Final, Literal, cast
+from zoneinfo import ZoneInfo
 
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
@@ -27,10 +26,20 @@ from ditto_portfolio.account_ledger import (
 )
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
+    is_consolidated_manual_account_id,
     resolve_control_state,
 )
 
 from ditto_application.attachment_contracts import AttachmentStorePort
+from ditto_application.commands.statement_parsers import (
+    ParsedStatementEvent,
+    ParsedStatementItem,
+    StatementFormat,
+    StatementParseResult,
+    StatementParserFormat,
+    SymbolResolver,
+    parse_statement,
+)
 from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
@@ -48,6 +57,8 @@ __all__ = [
     "ManualEventInput",
     "RecordManualEventCommand",
     "ReverseManualEventCommand",
+    "StatementImportPreviewResult",
+    "StatementPreviewRow",
     "TradeEventTerms",
 ]
 
@@ -57,6 +68,16 @@ _ALLOWED_ATTACHMENT_EXTS: Final[frozenset[str]] = frozenset(
     {"png", "jpg", "jpeg", "webp", "md"}
 )
 _LEGACY_EXTERNAL_REF_EXTS: Final[frozenset[str]] = frozenset({"pdf", "csv", "txt"})
+_SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
+
+
+def _coerce_instrument_id(value: InstrumentId | None) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise AppCommandError(f"invalid instrument_id: {value!r}") from exc
 
 
 def _classify_attachment_ref(ref: str) -> bool:
@@ -144,6 +165,7 @@ class TradeEventTerms:
     price: Decimal
     fees: Decimal = Decimal("0")
     tax: Decimal = Decimal("0")
+    executed_at: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -172,6 +194,7 @@ class ManualEventInput:
     risk_1r: Decimal | None = None
     tags: tuple[str, ...] = ()
     signal_id: str | None = None
+    executed_at: str | None = None
     source: AccountEventSource = AccountEventSource.MANUAL_ENTRY
 
     @staticmethod
@@ -219,6 +242,7 @@ class ManualEventInput:
             price=terms.price,
             fees=terms.fees,
             tax=terms.tax,
+            executed_at=terms.executed_at,
         )
 
     @classmethod
@@ -301,7 +325,7 @@ class CsvImportErrorRow:
 
 @dataclass(frozen=True, slots=True)
 class CsvImportResult:
-    """Summary of an idempotent broker statement CSV import."""
+    """Summary of an idempotent broker statement CSV/TSV import."""
 
     account_id: str
     imported_count: int
@@ -309,6 +333,97 @@ class CsvImportResult:
     failed_count: int
     event_ids: tuple[str, ...]
     errors: tuple[CsvImportErrorRow, ...]
+    parser_format_used: StatementFormat = "ditto_csv"
+    detected_encoding: str = "utf-8"
+    merged_order_groups: int = 0
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class StatementPreviewRow:
+    """One parsed statement item preview with idempotent deduplication status."""
+
+    row_numbers: tuple[int, ...]
+    status: Literal["new", "duplicate", "conflict"]
+    event_type: str
+    trade_date: str
+    executed_at: str | None
+    instrument_id: int | None
+    raw_symbol: str | None
+    raw_security_name: str | None
+    raw_operation: str | None
+    order_id: str | None
+    quantity: Decimal
+    price: Decimal
+    gross_amount: Decimal
+    fees: Decimal
+    tax: Decimal
+    merged_fill_count: int
+    business_fingerprint: str
+    idempotency_key: str
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class StatementImportPreviewResult:
+    """Dry-run diff preview before committing a broker statement import."""
+
+    account_id: str
+    parser_format_used: StatementFormat
+    detected_encoding: str
+    delimiter: str
+    total_rows: int
+    new_count: int
+    duplicate_count: int
+    conflict_count: int
+    failed_count: int
+    merged_order_groups: int
+    can_commit: bool
+    before_cash_available: Decimal
+    after_cash_available: Decimal
+    cash_delta: Decimal
+    items: tuple[StatementPreviewRow, ...]
+    errors: tuple[CsvImportErrorRow, ...]
+    warnings: tuple[str, ...]
+
+
+def _reject_consolidated_write(account_id: str) -> None:
+    if is_consolidated_manual_account_id(account_id):
+        raise AppCommandError(
+            "ALL_MANUAL is a virtual consolidated read-only view and cannot be mutated",
+            details={
+                "code": "CONSOLIDATED_ACCOUNT_READ_ONLY",
+                "account_id": account_id,
+            },
+        )
+
+
+def _parsed_to_manual_input(ev: ParsedStatementEvent) -> ManualEventInput:
+    return ManualEventInput(
+        event_type=ev.event_type,
+        trade_date=ev.trade_date,
+        settlement_date=ev.settlement_date,
+        idempotency_key=ev.idempotency_key,
+        actor=ev.actor,
+        source=ev.source,
+        instrument_id=ev.instrument_id,
+        quantity=ev.quantity,
+        price=ev.price,
+        gross_amount=ev.gross_amount,
+        fees=ev.fees,
+        tax=ev.tax,
+        net_cash=ev.net_cash,
+        flow_position=ev.flow_position,
+        note=ev.note,
+        external_reference=ev.external_reference,
+        planned_entry=ev.planned_entry,
+        planned_stop=ev.planned_stop,
+        planned_target=ev.planned_target,
+        risk_1r=ev.risk_1r,
+        tags=ev.tags,
+        signal_id=ev.signal_id,
+        executed_at=ev.executed_at,
+    )
 
 
 class CreateAccountHandler:
@@ -319,6 +434,7 @@ class CreateAccountHandler:
 
     def handle(self, command: CreateAccountCommand) -> AccountCommandReceipt:
         """Create an identity or return an exact replay receipt."""
+        _reject_consolidated_write(command.account_id)
         try:
             requested = AccountDefinition(
                 account_id=command.account_id,
@@ -350,11 +466,13 @@ class ManualAccountCommandHandler:
         clock: Callable[[], datetime],
         rebuilder: AccountLedgerRebuilder | None = None,
         attachment_store: AttachmentStorePort | None = None,
+        symbol_resolver: SymbolResolver | None = None,
     ) -> None:
         self._journal = journal
         self._clock = clock
         self._rebuilder = rebuilder or AccountLedgerRebuilder()
         self._attachment_store = attachment_store
+        self._symbol_resolver = symbol_resolver
 
     def record(self, command: RecordManualEventCommand) -> AccountCommandReceipt:
         """Append one normal business event with exact idempotency."""
@@ -451,66 +569,402 @@ class ManualAccountCommandHandler:
             reverses_event_id=target.event_id,
         )
 
+    def _evaluate_preview_item(
+        self,
+        *,
+        account: AccountDefinition,
+        item: ParsedStatementItem,
+        now: datetime,
+    ) -> tuple[
+        StatementPreviewRow | None,
+        AccountEvent | None,
+        CsvImportErrorRow | None,
+        str | None,
+    ]:
+        manual_inp = _parsed_to_manual_input(item.event)
+        existing = self._journal.find_by_idempotency_key(
+            account.account_id, manual_inp.idempotency_key
+        )
+        recorded_at = existing.recorded_at if existing is not None else now
+        event_id = (
+            existing.event_id
+            if existing is not None
+            else _event_id(account.account_id, manual_inp.idempotency_key)
+        )
+        try:
+            if existing is None and manual_inp.executed_at is not None:
+                _validate_executed_at_clock(
+                    trade_date=manual_inp.trade_date,
+                    executed_at=manual_inp.executed_at,
+                    now=now,
+                )
+            ev = create_account_event(
+                account=account,
+                draft=_event_draft(
+                    input_=manual_inp,
+                    event_type=manual_inp.event_type,
+                    event_id=event_id,
+                    recorded_at=recorded_at,
+                    reverses_event_id=None,
+                    corrects_event_id=None,
+                    replacement_event_type=None,
+                ),
+            )
+        except (AppCommandError, AccountLedgerError, ValueError) as exc:
+            err = CsvImportErrorRow(row_number=item.row_numbers[0], reason=str(exc))
+            return None, None, err, None
+
+        row_warnings = list(item.warnings)
+        conflict_msg: str | None = None
+        new_ev: AccountEvent | None = None
+        if existing is not None:
+            if existing.event_hash == ev.event_hash:
+                row_status: Literal["new", "duplicate", "conflict"] = "duplicate"
+            else:
+                row_status = "conflict"
+                conflict_msg = (
+                    f"idempotency_key payload conflict: {manual_inp.idempotency_key}"
+                )
+                row_warnings.append(conflict_msg)
+        else:
+            row_status = "new"
+            new_ev = ev
+
+        preview_row = StatementPreviewRow(
+            row_numbers=item.row_numbers,
+            status=row_status,
+            event_type=manual_inp.event_type.value,
+            trade_date=manual_inp.trade_date,
+            executed_at=manual_inp.executed_at,
+            instrument_id=_coerce_instrument_id(manual_inp.instrument_id),
+            raw_symbol=item.raw_symbol,
+            raw_security_name=item.raw_security_name,
+            raw_operation=item.raw_operation,
+            order_id=item.order_id,
+            quantity=ev.quantity,
+            price=ev.price,
+            gross_amount=ev.gross_amount,
+            fees=ev.fees,
+            tax=ev.tax,
+            merged_fill_count=item.merged_fill_count,
+            business_fingerprint=item.business_fingerprint,
+            idempotency_key=manual_inp.idempotency_key,
+            warnings=tuple(row_warnings),
+        )
+        return preview_row, new_ev, None, conflict_msg
+
+    def preview_statement_import(
+        self,
+        *,
+        account_id: str,
+        raw_content: bytes | str,
+        actor: str,
+        batch_idempotency_key: str | None = None,
+        parser_format: StatementParserFormat = "auto",
+        merge_same_order: bool = True,
+    ) -> StatementImportPreviewResult:
+        """Dry-run statement parsing, dedup classification, and ledger rebuild."""
+        account = self._manual_account(account_id)
+        raw_bytes = (
+            raw_content
+            if isinstance(raw_content, bytes)
+            else raw_content.lstrip("\ufeff").strip().encode("utf-8")
+        )
+        if not raw_bytes:
+            raise AppCommandError("statement payload must be non-empty")
+        resolved_batch_key = (
+            batch_idempotency_key.strip()
+            if batch_idempotency_key is not None and batch_idempotency_key.strip()
+            else f"csv:{sha256(raw_bytes).hexdigest()[:16]}"
+        )
+        parsed = parse_statement(
+            raw_content,
+            parser_format=parser_format,
+            actor=actor,
+            batch_key=resolved_batch_key,
+            symbol_resolver=self._symbol_resolver,
+            merge_same_order=merge_same_order,
+        )
+
+        existing_events = tuple(self._journal.list_events(account_id))
+        now = self._clock()
+        base_as_of = (
+            max(ev.trade_date for ev in existing_events)
+            if existing_events
+            else (
+                max(it.event.trade_date for it in parsed.items)
+                if parsed.items
+                else now.date().isoformat()
+            )
+        )
+        before_snap = self._rebuilder.rebuild(
+            account=account,
+            events=existing_events,
+            as_of=base_as_of,
+        )
+
+        preview_rows: list[StatementPreviewRow] = []
+        errors: list[CsvImportErrorRow] = [
+            CsvImportErrorRow(row_number=e.row_number, reason=e.reason)
+            for e in parsed.errors
+        ]
+        warnings = list(parsed.warnings)
+        candidate_new_events: list[AccountEvent] = []
+        counts = {"new": 0, "duplicate": 0, "conflict": 0}
+
+        for item in parsed.items:
+            p_row, new_ev, err_row, conflict_msg = self._evaluate_preview_item(
+                account=account,
+                item=item,
+                now=now,
+            )
+            if err_row is not None:
+                errors.append(err_row)
+                continue
+            if p_row is not None:
+                preview_rows.append(p_row)
+                counts[p_row.status] += 1
+            if new_ev is not None:
+                candidate_new_events.append(new_ev)
+            if conflict_msg is not None:
+                warnings.append(conflict_msg)
+
+        after_cash = before_snap.cash.available
+        rebuild_ok = True
+        if candidate_new_events:
+            all_events = (*existing_events, *candidate_new_events)
+            try:
+                after_snap = self._rebuilder.rebuild(
+                    account=account,
+                    events=all_events,
+                    as_of=max(ev.trade_date for ev in all_events),
+                )
+                after_cash = after_snap.cash.available
+            except AccountLedgerError as exc:
+                rebuild_ok = False
+                warnings.append(f"账本预演校验失败: {exc}")
+
+        can_commit = rebuild_ok and counts["conflict"] == 0 and len(errors) == 0
+        return StatementImportPreviewResult(
+            account_id=account_id,
+            parser_format_used=parsed.parser_name,
+            detected_encoding=parsed.detected_encoding,
+            delimiter=parsed.delimiter,
+            total_rows=parsed.total_rows,
+            new_count=counts["new"],
+            duplicate_count=counts["duplicate"],
+            conflict_count=counts["conflict"],
+            failed_count=len(errors),
+            merged_order_groups=parsed.merged_order_groups,
+            can_commit=can_commit,
+            before_cash_available=before_snap.cash.available,
+            after_cash_available=after_cash,
+            cash_delta=after_cash - before_snap.cash.available,
+            items=tuple(preview_rows),
+            errors=tuple(errors),
+            warnings=tuple(dict.fromkeys(warnings)),
+        )
+
     def import_csv(
         self,
         *,
         account_id: str,
-        csv_text: str,
+        csv_text: str = "",
         actor: str,
         batch_idempotency_key: str | None = None,
+        parser_format: StatementParserFormat = "auto",
+        merge_same_order: bool = True,
+        raw_bytes: bytes | None = None,
     ) -> CsvImportResult:
-        """Import broker statement CSV rows into the MANUAL journal idempotently."""
-        self._manual_account(account_id)
-        normalized = csv_text.lstrip("\ufeff").strip()
-        if not normalized:
-            raise AppCommandError("csv_text must be non-empty")
-        reader = csv.DictReader(io.StringIO(normalized))
-        if not reader.fieldnames:
-            raise AppCommandError("CSV header row is required")
+        """Import broker statement CSV/TSV rows into the MANUAL journal idempotently."""
+        account = self._manual_account(account_id)
+        raw_input, resolved_batch_key = self._prepare_import_input(
+            csv_text=csv_text,
+            raw_bytes=raw_bytes,
+            batch_idempotency_key=batch_idempotency_key,
+        )
+        parsed = parse_statement(
+            raw_input,
+            parser_format=parser_format,
+            actor=actor,
+            batch_key=resolved_batch_key,
+            symbol_resolver=self._symbol_resolver,
+            merge_same_order=merge_same_order,
+        )
+        # Validate the entire chronologically sorted batch before committing any row
+        # so reverse-ordered or partially invalid files never leave partial writes.
+        candidate_new_events, replayed_event_ids, errors = self._validate_import_batch(
+            account=account,
+            parsed=parsed,
+        )
+        if errors:
+            return CsvImportResult(
+                account_id=account_id,
+                imported_count=0,
+                replayed_count=0,
+                failed_count=len(errors),
+                event_ids=(),
+                errors=tuple(errors),
+                parser_format_used=parsed.parser_name,
+                detected_encoding=parsed.detected_encoding,
+                merged_order_groups=parsed.merged_order_groups,
+                warnings=parsed.warnings,
+            )
+
+        committed_ids = self._commit_import_batch(
+            candidate_new_events=candidate_new_events,
+            replayed_event_ids=replayed_event_ids,
+        )
+        return CsvImportResult(
+            account_id=account_id,
+            imported_count=len(candidate_new_events),
+            replayed_count=len(replayed_event_ids),
+            failed_count=0,
+            event_ids=tuple(committed_ids),
+            errors=(),
+            parser_format_used=parsed.parser_name,
+            detected_encoding=parsed.detected_encoding,
+            merged_order_groups=parsed.merged_order_groups,
+            warnings=parsed.warnings,
+        )
+
+    @staticmethod
+    def _prepare_import_input(
+        *,
+        csv_text: str,
+        raw_bytes: bytes | None,
+        batch_idempotency_key: str | None,
+    ) -> tuple[bytes | str, str]:
+        if raw_bytes is not None:
+            raw_input: bytes | str = raw_bytes
+            hash_basis = raw_bytes
+        else:
+            normalized = csv_text.lstrip("\ufeff").strip()
+            if not normalized:
+                raise AppCommandError("csv_text must be non-empty")
+            raw_input = normalized
+            hash_basis = normalized.encode("utf-8")
         resolved_batch_key = (
             batch_idempotency_key.strip()
             if batch_idempotency_key is not None and batch_idempotency_key.strip()
-            else f"csv:{sha256(normalized.encode('utf-8')).hexdigest()[:16]}"
+            else f"csv:{sha256(hash_basis).hexdigest()[:16]}"
         )
+        return raw_input, resolved_batch_key
 
-        imported = 0
-        replayed = 0
-        event_ids: list[str] = []
-        errors: list[CsvImportErrorRow] = []
-        for idx, row in enumerate(reader, start=2):
-            try:
-                event_input = _parse_csv_event_row(
-                    row=row,
-                    row_index=idx,
-                    actor=actor,
-                    batch_key=resolved_batch_key,
+    def _check_batch_ledger_replay(
+        self,
+        *,
+        account: AccountDefinition,
+        candidate_new_events: list[AccountEvent],
+        parsed: StatementParseResult,
+        errors: list[CsvImportErrorRow],
+    ) -> None:
+        if errors or not candidate_new_events:
+            return
+        existing_events = tuple(self._journal.list_events(account.account_id))
+        all_events = (*existing_events, *candidate_new_events)
+        try:
+            self._rebuilder.rebuild(
+                account=account,
+                events=all_events,
+                as_of=max(ev.trade_date for ev in all_events),
+            )
+        except AccountLedgerError as exc:
+            row_num = parsed.items[0].row_numbers[0] if parsed.items else 1
+            errors.append(CsvImportErrorRow(row_number=row_num, reason=str(exc)))
+
+    def _validate_import_batch(
+        self,
+        *,
+        account: AccountDefinition,
+        parsed: StatementParseResult,
+    ) -> tuple[list[AccountEvent], list[str], list[CsvImportErrorRow]]:
+        now = self._clock()
+        errors: list[CsvImportErrorRow] = [
+            CsvImportErrorRow(row_number=e.row_number, reason=e.reason)
+            for e in parsed.errors
+        ]
+        candidate_new_events: list[AccountEvent] = []
+        replayed_event_ids: list[str] = []
+        seen_in_batch: dict[str, AccountEvent] = {}
+
+        for item in parsed.items:
+            p_row, new_ev, err_row, conflict_msg = self._evaluate_preview_item(
+                account=account,
+                item=item,
+                now=now,
+            )
+            if err_row is not None:
+                errors.append(err_row)
+                continue
+            if conflict_msg is not None or (
+                p_row is not None and p_row.status == "conflict"
+            ):
+                errors.append(
+                    CsvImportErrorRow(
+                        row_number=item.row_numbers[0],
+                        reason=conflict_msg or "idempotency_key payload conflict",
+                    )
                 )
-                receipt = self.record(
-                    RecordManualEventCommand(account_id=account_id, event=event_input)
+                continue
+            if p_row is not None and p_row.status == "duplicate":
+                existing_ev = self._journal.find_by_idempotency_key(
+                    account.account_id, item.event.idempotency_key
                 )
-                if receipt.status == "created":
-                    imported += 1
-                else:
-                    replayed += 1
-                if receipt.event is not None:
-                    event_ids.append(receipt.event.event_id)
-            except (
-                AppCommandError,
-                AppConflictError,
-                ValueError,
-                InvalidOperation,
-            ) as exc:
-                errors.append(CsvImportErrorRow(row_number=idx, reason=str(exc)))
-        return CsvImportResult(
-            account_id=account_id,
-            imported_count=imported,
-            replayed_count=replayed,
-            failed_count=len(errors),
-            event_ids=tuple(event_ids),
-            errors=tuple(errors),
+                if existing_ev is not None:
+                    replayed_event_ids.append(existing_ev.event_id)
+                continue
+            if new_ev is None:
+                continue
+            prior = seen_in_batch.get(new_ev.idempotency_key)
+            if prior is None:
+                seen_in_batch[new_ev.idempotency_key] = new_ev
+                candidate_new_events.append(new_ev)
+            elif prior.event_hash != new_ev.event_hash:
+                errors.append(
+                    CsvImportErrorRow(
+                        row_number=item.row_numbers[0],
+                        reason=(
+                            f"idempotency_key payload conflict: "
+                            f"{new_ev.idempotency_key}"
+                        ),
+                    )
+                )
+            else:
+                replayed_event_ids.append(prior.event_id)
+
+        self._check_batch_ledger_replay(
+            account=account,
+            candidate_new_events=candidate_new_events,
+            parsed=parsed,
+            errors=errors,
         )
+        return candidate_new_events, replayed_event_ids, errors
+
+    def _commit_import_batch(
+        self,
+        *,
+        candidate_new_events: list[AccountEvent],
+        replayed_event_ids: list[str],
+    ) -> list[str]:
+        committed_ids: list[str] = list(replayed_event_ids)
+        if not candidate_new_events:
+            return committed_ids
+        append_many = getattr(self._journal, "append_many", None)
+        if callable(append_many):
+            created_batch = cast(
+                tuple[AccountEvent, ...],
+                append_many(tuple(candidate_new_events)),
+            )
+            committed_ids.extend(ev.event_id for ev in created_batch)
+            return committed_ids
+        for ev in candidate_new_events:
+            created = self._journal.append(ev)
+            committed_ids.append(created.event_id)
+        return committed_ids
 
     def _manual_account(self, account_id: str) -> AccountDefinition:
+        _reject_consolidated_write(account_id)
         account = self._journal.get_account(account_id)
         if account is None:
             raise AppNotFoundError(f"account not found: {account_id}")
@@ -550,7 +1004,14 @@ class ManualAccountCommandHandler:
             account.account_id,
             input_.idempotency_key,
         )
-        recorded_at = existing.recorded_at if existing is not None else self._clock()
+        now = self._clock()
+        if existing is None and input_.executed_at is not None:
+            _validate_executed_at_clock(
+                trade_date=input_.trade_date,
+                executed_at=input_.executed_at,
+                now=now,
+            )
+        recorded_at = existing.recorded_at if existing is not None else now
         event_id = (
             existing.event_id
             if existing is not None
@@ -631,70 +1092,38 @@ def _event_draft(
         risk_1r=input_.risk_1r,
         tags=input_.tags,
         signal_id=input_.signal_id,
+        executed_at=input_.executed_at,
     )
 
 
-def _parse_csv_event_row(
+def _validate_executed_at_clock(
     *,
-    row: dict[str, str | None],
-    row_index: int,
-    actor: str,
-    batch_key: str,
-) -> ManualEventInput:
-    def _cell(key: str, default: str = "") -> str:
-        val = row.get(key)
-        return val.strip() if isinstance(val, str) else default
-
-    raw_type = _cell("event_type").lower()
-    if not raw_type:
-        raise AppCommandError("missing event_type")
-    event_type = ManualEventInput.parse_business_event_type(raw_type)
-    trade_date = _cell("trade_date")
-    settlement_date = _cell("settlement_date") or trade_date
-    raw_iid = _cell("instrument_id")
-    if raw_iid:
-        try:
-            instrument_id: InstrumentId | None = InstrumentId(int(raw_iid))
-        except ValueError as exc:
-            raise AppCommandError(f"invalid instrument_id: {raw_iid!r}") from exc
-    else:
-        instrument_id = None
-    raw_tags = _cell("tags")
-    tags = (
-        tuple(t.strip() for t in raw_tags.replace(";", ",").split(",") if t.strip())
-        if raw_tags
-        else ()
-    )
-    raw_flow = _cell("flow_position")
-    flow_pos = ManualEventInput.parse_flow_position(raw_flow) if raw_flow else None
-    row_idem = _cell("idempotency_key") or f"{batch_key}:row:{row_index}"
-    return ManualEventInput(
-        event_type=event_type,
-        trade_date=trade_date,
-        settlement_date=settlement_date,
-        idempotency_key=row_idem,
-        actor=actor,
-        source=AccountEventSource.FILE_IMPORT,
-        instrument_id=instrument_id,
-        quantity=Decimal(_cell("quantity") or "0"),
-        price=Decimal(_cell("price") or "0"),
-        gross_amount=Decimal(_cell("gross_amount") or "0"),
-        fees=Decimal(_cell("fees") or "0"),
-        tax=Decimal(_cell("tax") or "0"),
-        flow_position=flow_pos,
-        note=_cell("note"),
-        external_reference=_cell("external_reference") or None,
-        planned_entry=(
-            Decimal(_cell("planned_entry")) if _cell("planned_entry") else None
-        ),
-        planned_stop=Decimal(_cell("planned_stop")) if _cell("planned_stop") else None,
-        planned_target=(
-            Decimal(_cell("planned_target")) if _cell("planned_target") else None
-        ),
-        risk_1r=Decimal(_cell("risk_1r")) if _cell("risk_1r") else None,
-        tags=tags,
-        signal_id=_cell("signal_id") or None,
-    )
+    trade_date: str,
+    executed_at: str,
+    now: datetime,
+) -> None:
+    """Reject same-day (or future-day) future execution timestamps in CST."""
+    cleaned = executed_at.strip()
+    try:
+        parsed_time = time.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise AppCommandError("executed_at must be HH:MM:SS") from exc
+    if len(cleaned) != len("09:30:00"):
+        raise AppCommandError("executed_at must be HH:MM:SS")
+    try:
+        trade_day = date.fromisoformat(trade_date)
+    except ValueError as exc:
+        raise AppCommandError("trade_date must be YYYY-MM-DD") from exc
+    now_cst = now.astimezone(_SHANGHAI_TZ)
+    today_cst = now_cst.date()
+    normalized_ts = parsed_time.strftime("%H:%M:%S")
+    if trade_day > today_cst or (
+        trade_day == today_cst and normalized_ts > now_cst.strftime("%H:%M:%S")
+    ):
+        raise AppCommandError(
+            f"executed_at {normalized_ts} cannot be in the future "
+            + f"for {trade_date} (now CST {now_cst.strftime('%H:%M:%S')})"
+        )
 
 
 def _event_id(account_id: str, idempotency_key: str) -> str:

@@ -1,5 +1,5 @@
 import { Link, useLocation } from "@tanstack/react-router";
-import { type DomainId, getDomainConfig } from "@/features/navigation";
+import { type DomainId, getDomainConfig, useNavigationTrailStore } from "@/features/navigation";
 
 interface DomainSubNavProps {
 	readonly activeDomain: DomainId;
@@ -13,12 +13,12 @@ function isSubNavActive(pathname: string, itemPath: string, exact?: boolean): bo
 }
 
 /**
- * 36px persistent domain sub-navigation bar.
- * Always visible in Markets / Research / Portfolio / System so every page is
- * reachable in 1–2 clicks with zero orphan routes. Omitted on Today (`/`).
+ * Single-row domain sub-navigation tabs rendered inside the 44px V15 topbar.
+ * Clicking any sub-tab clears the navigation drill-down trail. Omitted on Today (`/`).
  */
 export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 	const { pathname } = useLocation();
+	const clearTrail = useNavigationTrailStore((state) => state.clearTrail);
 	const domain = getDomainConfig(activeDomain);
 
 	if (domain.subNav.length === 0) {
@@ -29,7 +29,7 @@ export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 		<nav
 			aria-label={`${domain.label}子导航`}
 			data-slot="domain-sub-nav"
-			className="flex h-(--height-subnav) shrink-0 items-center gap-1 overflow-x-auto border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-3"
+			className="flex h-full min-w-0 items-center gap-1 overflow-x-auto"
 		>
 			{domain.subNav.map((item) => {
 				const active = isSubNavActive(pathname, item.path, item.exact);
@@ -38,11 +38,12 @@ export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 						key={item.path}
 						to={item.path}
 						aria-current={active ? "page" : undefined}
+						onClick={clearTrail}
 						className={[
-							"relative flex h-full shrink-0 items-center px-2.5 text-sm whitespace-nowrap transition-colors",
+							"relative flex h-full shrink-0 items-center px-2.5 text-sm whitespace-nowrap transition-colors duration-(--duration-fast) ease-(--ease-detent)",
 							active
-								? "border-b-2 border-(--brand-accent) font-medium text-(--color-foreground)"
-								: "border-b-2 border-transparent text-(--color-foreground-secondary) hover:text-(--color-foreground)",
+								? "border-b-2 border-(--text-primary) font-semibold text-(--text-primary)"
+								: "border-b-2 border-transparent font-medium text-(--text-tertiary) hover:text-(--text-primary)",
 						].join(" ")}
 					>
 						{item.label}

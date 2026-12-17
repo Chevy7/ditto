@@ -5,7 +5,8 @@ function isDomainActive(domainId: DomainId, pathname: string): boolean {
 	const domain = DOMAINS.find((d) => d.id === domainId);
 	if (!domain) return false;
 	if (domainId === "home") return pathname === "/";
-	return pathname.startsWith(domain.path);
+	if (pathname.startsWith(domain.path)) return true;
+	return domain.extraPathPrefixes?.some((prefix) => pathname.startsWith(prefix)) ?? false;
 }
 
 export function useActiveDomain(): DomainId {

@@ -10,15 +10,25 @@ from typing import Annotated, Never
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppError, AppQueryError
+from ditto_application.queries.live_backtest_drift import (
+    LiveBacktestDriftQueryService,
+)
 from ditto_application.queries.review_cockpit import ReviewCockpitQueryService
+from ditto_application.queries.review_markdown_export import (
+    ReviewMarkdownExportQueryService,
+    ReviewMarkdownExportRequest,
+)
 from fastapi import APIRouter, Query
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.review_cockpit import (
     CalendarDayCellResponse,
+    LiveBacktestDriftResponse,
     ReviewCalendarResponse,
     ReviewCockpitResponse,
+    ReviewMarkdownExportQueryParams,
+    ReviewMarkdownExportResponse,
     ReviewTagStatsResponse,
     ReviewTradesResponse,
     TagExpectancyRowResponse,
@@ -30,7 +40,11 @@ router = APIRouter(prefix="/portfolio/review", tags=["portfolio"])
 def _raise_review_error(exc: Exception) -> Never:
     if isinstance(exc, AppQueryError):
         code = str(exc.details.get("code", "REVIEW_COCKPIT_INVALID"))
-        if code == "ACCOUNT_NOT_FOUND":
+        if code in {
+            "ACCOUNT_NOT_FOUND",
+            "STRATEGY_NOT_FOUND",
+            "BACKTEST_RUN_NOT_FOUND",
+        }:
             raise NotFoundError(str(exc)) from exc
         raise UnprocessableEntityError(str(exc), error_code=code) from exc
     raise UnprocessableEntityError(
@@ -51,8 +65,9 @@ async def get_review_cockpit(
     query: Annotated[ReviewCockpitQueryService, FromComponent()],
     paper_account_id: Annotated[str | None, Query(min_length=1)] = None,
     strategy_id: Annotated[str | None, Query(min_length=1)] = None,
+    benchmark_index_code: Annotated[str | None, Query(min_length=1)] = None,
 ) -> APIResponse[ReviewCockpitResponse]:
-    """Return Weekly Review cash identity, 4-leg Alpha Waterfall, Brinson & plans."""
+    """Return Weekly Review identity, 8-step Alpha Waterfall, Carino Brinson & plans."""
     try:
         view = await asyncio.to_thread(
             query.get_cockpit,
@@ -61,6 +76,7 @@ async def get_review_cockpit(
             end_date=end_date,
             paper_account_id=paper_account_id,
             strategy_id=strategy_id,
+            benchmark_index_code=benchmark_index_code,
         )
     except (AppError, ValueError) as exc:
         _raise_review_error(exc)
@@ -168,5 +184,68 @@ async def get_review_calendar(
             month=month,
             days=tuple(CalendarDayCellResponse.model_validate(d) for d in days),
         ),
+        read_semantics="pit_asof",
+    )
+
+
+@router.get(
+    "/live-backtest-drift",
+    response_model=APIResponse[LiveBacktestDriftResponse],
+    operation_id="portfolio_review_live_backtest_drift",
+)
+@inject
+async def get_live_backtest_drift(
+    paper_account_id: Annotated[str, Query(min_length=1)],
+    drift_query: Annotated[LiveBacktestDriftQueryService, FromComponent()],
+    strategy_id: Annotated[str | None, Query(min_length=1)] = None,
+    start_date: Annotated[date | None, Query()] = None,
+    end_date: Annotated[date | None, Query()] = None,
+    backtest_run_id: Annotated[str | None, Query(min_length=1)] = None,
+) -> APIResponse[LiveBacktestDriftResponse]:
+    """Align Paper NAV vs isolated same-window Track 2 backtest & decompose drift."""
+    try:
+        view = await asyncio.to_thread(
+            drift_query.get_drift,
+            paper_account_id=paper_account_id,
+            strategy_id=strategy_id,
+            start_date=start_date,
+            end_date=end_date,
+            backtest_run_id=backtest_run_id,
+        )
+    except (AppError, ValueError) as exc:
+        _raise_review_error(exc)
+    return APIResponse(
+        data=LiveBacktestDriftResponse.model_validate(view),
+        read_semantics="pit_asof",
+    )
+
+
+@router.get(
+    "/report-markdown",
+    response_model=APIResponse[ReviewMarkdownExportResponse],
+    operation_id="portfolio_review_export_markdown",
+)
+@inject
+async def export_review_markdown(
+    params: Annotated[ReviewMarkdownExportQueryParams, Query()],
+    export_query: Annotated[ReviewMarkdownExportQueryService, FromComponent()],
+) -> APIResponse[ReviewMarkdownExportResponse]:
+    """Generate a structured Markdown periodic review report across review views."""
+    try:
+        exported = await asyncio.to_thread(
+            export_query.export_markdown,
+            ReviewMarkdownExportRequest(
+                account_id=params.account_id,
+                start_date=params.start_date,
+                end_date=params.end_date,
+                paper_account_id=params.paper_account_id,
+                strategy_id=params.strategy_id,
+                benchmark_index_code=params.benchmark_index_code,
+            ),
+        )
+    except (AppError, ValueError) as exc:
+        _raise_review_error(exc)
+    return APIResponse(
+        data=ReviewMarkdownExportResponse.model_validate(exported),
         read_semantics="pit_asof",
     )

@@ -11,16 +11,20 @@ import numpy as np
 import polars as pl
 
 from ditto_features.errors import EvaluationError
+from ditto_features.evaluation.metrics._math import EvaluationColumns
+from ditto_features.evaluation.metrics.fama_macbeth import fama_macbeth
 from ditto_features.evaluation.metrics.orthogonalization import orthogonalize
 
 __all__ = [
     "TRADING_DAYS_PER_YEAR",
+    "AnnualICRow",
     "CombineMethod",
     "CrossSectionEntry",
     "DeviationBarItem",
     "DropOneContribution",
     "FactorCombinationResult",
     "FactorCorrelationMatrix",
+    "FamaMacBethSummary",
     "HorizonDecayPoint",
     "MonthlyICPoint",
     "PracticalDiagnosticsConfig",
@@ -29,7 +33,10 @@ __all__ = [
     "RankAutocorrPoint",
     "RegimeICPoint",
     "RollingIRPoint",
+    "RollingRidgeConfig",
+    "RollingRidgeFold",
     "combine_factors_with_drop_one",
+    "combine_factors_with_rolling_ridge",
     "compute_factor_correlation_matrix",
     "compute_practical_factor_diagnostics",
 ]
@@ -37,8 +44,18 @@ __all__ = [
 TRADING_DAYS_PER_YEAR = 244
 
 type CombineMethod = Literal[
-    "equal_weight", "icir_weighted", "sequential_orthogonalize"
+    "equal_weight",
+    "icir_weighted",
+    "sequential_orthogonalize",
+    "rolling_ridge",
 ]
+
+_DEFAULT_RIDGE_ALPHAS: tuple[float, ...] = (0.1, 1.0, 10.0, 100.0)
+_DEFAULT_RIDGE_TRAIN_WINDOW = 60
+_DEFAULT_RIDGE_REBALANCE_STEP = 20
+_MIN_RIDGE_TRAIN_DATES = 15
+_MIN_INNER_TRAIN_DATES = 3
+_MIN_INNER_VAL_DATES = 2
 
 _MIN_CROSS_SECTION_DEFAULT = 5
 _MIN_PAIR_SAMPLES = 2
@@ -64,6 +81,8 @@ class PracticalDiagnosticsConfig:
     autocorr_lags: tuple[int, ...] = (1, 5, 10, 20)
     top_k: int = 20
     min_cross_section: int = _MIN_CROSS_SECTION_DEFAULT
+    regime_dimension: str | None = None
+    regime_fallback_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +168,29 @@ class DeviationBarItem:
 
 
 @dataclass(frozen=True, slots=True)
+class FamaMacBethSummary:
+    """Fama-MacBeth cross-sectional regression summary with Newey-West HAC t-stat."""
+
+    mean_slope: float
+    nw_t_stat: float
+    p_value: float
+    periods: int
+    nw_lags: int = 0
+    r_squared_avg: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class AnnualICRow:
+    """Year-by-year factor IC, ICIR, and hit rate stability row."""
+
+    year: int
+    mean_ic: float
+    ic_ir: float
+    hit_rate: float
+    days: int
+
+
+@dataclass(frozen=True, slots=True)
 class PracticalFactorDiagnostics:
     """Complete A-share practical factor diagnostics output."""
 
@@ -181,6 +223,13 @@ class PracticalFactorDiagnostics:
     bottom_holdings: tuple[CrossSectionEntry, ...]
     industry_deviations: tuple[DeviationBarItem, ...]
     mcap_deviations: tuple[DeviationBarItem, ...]
+    fama_macbeth: FamaMacBethSummary | None = None
+    annual_ic_matrix: tuple[AnnualICRow, ...] = ()
+    regime_source: Literal["macro_quadrant", "return_20d_fallback"] = (
+        "return_20d_fallback"
+    )
+    regime_dimension: str | None = None
+    regime_fallback_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +259,27 @@ class DropOneContribution:
 
 
 @dataclass(frozen=True, slots=True)
+class RollingRidgeConfig:
+    """Hyperparameters for walk-forward causal L2 Ridge combination."""
+
+    train_window: int = _DEFAULT_RIDGE_TRAIN_WINDOW
+    rebalance_step: int = _DEFAULT_RIDGE_REBALANCE_STEP
+    alphas: tuple[float, ...] = _DEFAULT_RIDGE_ALPHAS
+    purge_days: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RollingRidgeFold:
+    """Single causal walk-forward Ridge fold regularization and factor weights."""
+
+    effective_date: str
+    train_start_date: str
+    train_end_date: str
+    alpha: float
+    weights: dict[str, float]
+
+
+@dataclass(frozen=True, slots=True)
 class FactorCombinationResult:
     """Result of multi-factor combination with exact Drop-One attribution."""
 
@@ -222,6 +292,7 @@ class FactorCombinationResult:
     n_dates: int
     drop_one: tuple[DropOneContribution, ...]
     composite_frame: pl.DataFrame
+    rolling_weights: tuple[RollingRidgeFold, ...] = ()
 
 
 def _safe_float(val: object, default: float = 0.0) -> float:
@@ -434,6 +505,8 @@ def _compute_latest_cross_section(
     tuple[DeviationBarItem, ...],
 ]:
     """Extract latest date Top-K / Bottom-K stocks and industry/mcap deviation bars."""
+    if panel.is_empty() or factor_col not in panel.columns:
+        return None, (), (), (), ()
     valid = panel.filter(pl.col(factor_col).cast(pl.Float64, strict=False).is_finite())
     if valid.is_empty():
         return None, (), (), (), ()
@@ -563,6 +636,9 @@ def _empty_practical_diagnostics(
     bottom_holdings: tuple[CrossSectionEntry, ...],
     ind_devs: tuple[DeviationBarItem, ...],
     mcap_devs: tuple[DeviationBarItem, ...],
+    *,
+    regime_dimension: str | None = None,
+    regime_fallback_reason: str | None = None,
 ) -> PracticalFactorDiagnostics:
     return PracticalFactorDiagnostics(
         n_dates=0,
@@ -594,6 +670,11 @@ def _empty_practical_diagnostics(
         bottom_holdings=bottom_holdings,
         industry_deviations=ind_devs,
         mcap_deviations=mcap_devs,
+        fama_macbeth=None,
+        annual_ic_matrix=(),
+        regime_source="return_20d_fallback",
+        regime_dimension=regime_dimension,
+        regime_fallback_reason=regime_fallback_reason,
     )
 
 
@@ -653,21 +734,124 @@ def _build_ic_and_monthly(
     return dates_tuple, ic_series, monthly_ic
 
 
+def _build_annual_ic_matrix(
+    daily: pl.DataFrame,
+    *,
+    eff_periods: float,
+) -> tuple[AnnualICRow, ...]:
+    """Compute year-by-year Rank IC, ICIR, and hit rate stability matrix."""
+    finite_daily = daily.filter(pl.col("rank_ic").is_finite()).with_columns(
+        pl.col("trade_date").dt.year().alias("_year")
+    )
+    if finite_daily.is_empty():
+        return ()
+    rows: list[AnnualICRow] = []
+    for part in finite_daily.sort(["_year", "trade_date"]).partition_by(
+        "_year", maintain_order=True
+    ):
+        yr = int(part["_year"][0])
+        ic_s = part["rank_ic"]
+        days_n = part.height
+        mean_ic = _safe_float(ic_s.mean())
+        std_ic = _safe_float(ic_s.std(ddof=1)) if days_n > 1 else 0.0
+        ic_ir = (
+            (mean_ic / std_ic) * math.sqrt(eff_periods) if std_ic > _ZERO_TOL else 0.0
+        )
+        hit_rate = float((ic_s > 0).sum()) / float(days_n) if days_n > 0 else 0.0
+        rows.append(
+            AnnualICRow(
+                year=yr,
+                mean_ic=mean_ic,
+                ic_ir=ic_ir,
+                hit_rate=hit_rate,
+                days=days_n,
+            )
+        )
+    return tuple(rows)
+
+
+def _compute_fama_macbeth_summary(
+    enriched: pl.DataFrame,
+    *,
+    main_ret_col: str,
+    holding_period: int,
+    min_cross_section: int,
+) -> FamaMacBethSummary | None:
+    """Run cross-sectional Fama-MacBeth regression with Newey-West HAC t-stat."""
+    fm_input = enriched.select(
+        "trade_date",
+        "instrument_id",
+        pl.col("_f").cast(pl.Float64, strict=False).alias("_f"),
+        pl.col(main_ret_col).cast(pl.Float64, strict=False).alias(main_ret_col),
+    ).filter(pl.col("_f").is_finite() & pl.col(main_ret_col).is_finite())
+    if fm_input.is_empty():
+        return None
+
+    n_dates = fm_input.select("trade_date").n_unique()
+    auto_lags = int(4.0 * ((max(1, n_dates) / 100.0) ** (2.0 / 9.0)))
+    nw_lags = max(1, holding_period - 1, auto_lags)
+    factor_df = fm_input.select("trade_date", "instrument_id", "_f")
+    return_df = fm_input.select("trade_date", "instrument_id", main_ret_col)
+    res = fama_macbeth(
+        factor_df,
+        return_df,
+        min_cross_section=min_cross_section,
+        nw_lags=nw_lags,
+        columns=EvaluationColumns(
+            date="trade_date",
+            entity="instrument_id",
+            factor="_f",
+            return_col=main_ret_col,
+        ),
+    )
+    if res.n_periods == 0:
+        return None
+    return FamaMacBethSummary(
+        mean_slope=res.factor_exposure,
+        nw_t_stat=res.exposure_t_stat,
+        p_value=res.exposure_p_value,
+        periods=res.n_periods,
+        nw_lags=min(nw_lags, max(0, res.n_periods - 1)),
+        r_squared_avg=res.r_squared_avg,
+    )
+
+
 def _build_regime_points(
     daily: pl.DataFrame,
     regime_series: pl.DataFrame | None,
     eff_periods: float,
-) -> tuple[RegimeICPoint, ...]:
-    regimes_df = (
-        regime_series
-        if regime_series is not None and not regime_series.is_empty()
-        else _derive_default_regimes(daily)
+    *,
+    fallback_reason: str | None = None,
+) -> tuple[
+    tuple[RegimeICPoint, ...],
+    Literal["macro_quadrant", "return_20d_fallback"],
+    str | None,
+]:
+    use_macro = regime_series is not None and not regime_series.is_empty()
+    regime_joined = (
+        daily.join(regime_series, on="trade_date", how="inner").filter(
+            pl.col("rank_ic").is_finite()
+        )
+        if use_macro and regime_series is not None
+        else pl.DataFrame()
     )
-    regime_joined = daily.join(regimes_df, on="trade_date", how="inner").filter(
-        pl.col("rank_ic").is_finite()
-    )
+    if use_macro and not regime_joined.is_empty():
+        source: Literal["macro_quadrant", "return_20d_fallback"] = "macro_quadrant"
+        resolved_reason: str | None = None
+    else:
+        source = "return_20d_fallback"
+        if fallback_reason is not None:
+            resolved_reason = fallback_reason
+        elif use_macro:
+            resolved_reason = "macro_regime_no_date_overlap"
+        else:
+            resolved_reason = "macro_regime_series_not_supplied"
+        regimes_df = _derive_default_regimes(daily)
+        regime_joined = daily.join(regimes_df, on="trade_date", how="inner").filter(
+            pl.col("rank_ic").is_finite()
+        )
     if regime_joined.is_empty():
-        return ()
+        return (), source, resolved_reason
     points: list[RegimeICPoint] = []
     for reg_name in (
         regime_joined.select("regime").unique(maintain_order=True)["regime"].to_list()
@@ -686,7 +870,7 @@ def _build_regime_points(
                 days=sub.height,
             )
         )
-    return tuple(points)
+    return tuple(points), source, resolved_reason
 
 
 def _build_fused_enriched(
@@ -1062,7 +1246,13 @@ def compute_practical_factor_diagnostics(
     )
     if panel.is_empty() or price_col not in panel.columns:
         return _empty_practical_diagnostics(
-            latest_date, top_holdings, bottom_holdings, ind_devs, mcap_devs
+            latest_date,
+            top_holdings,
+            bottom_holdings,
+            ind_devs,
+            mcap_devs,
+            regime_dimension=cfg.regime_dimension,
+            regime_fallback_reason=cfg.regime_fallback_reason,
         )
 
     all_horizons = sorted({cfg.holding_period, *cfg.decay_horizons})
@@ -1086,7 +1276,13 @@ def compute_practical_factor_diagnostics(
     daily = daily_all.filter(pl.col("_main_ok"))
     if daily.is_empty():
         return _empty_practical_diagnostics(
-            latest_date, top_holdings, bottom_holdings, ind_devs, mcap_devs
+            latest_date,
+            top_holdings,
+            bottom_holdings,
+            ind_devs,
+            mcap_devs,
+            regime_dimension=cfg.regime_dimension,
+            regime_fallback_reason=cfg.regime_fallback_reason,
         )
 
     eff_periods = float(TRADING_DAYS_PER_YEAR) / float(cfg.holding_period)
@@ -1169,6 +1365,20 @@ def compute_practical_factor_diagnostics(
         has_bench=has_bench,
     )
 
+    regime_points, regime_source, resolved_fallback_reason = _build_regime_points(
+        daily,
+        regime_series,
+        eff_periods,
+        fallback_reason=cfg.regime_fallback_reason,
+    )
+    annual_ic_matrix = _build_annual_ic_matrix(daily, eff_periods=eff_periods)
+    fm_summary = _compute_fama_macbeth_summary(
+        enriched,
+        main_ret_col=main_ret_col,
+        holding_period=cfg.holding_period,
+        min_cross_section=cfg.min_cross_section,
+    )
+
     return PracticalFactorDiagnostics(
         n_dates=daily.height,
         avg_cross_section=_safe_float(daily["n_obs"].mean()),
@@ -1199,12 +1409,17 @@ def compute_practical_factor_diagnostics(
         ),
         horizon_decay=decay_points,
         rank_autocorrelation=autocorr_points,
-        regime_ic=_build_regime_points(daily, regime_series, eff_periods),
+        regime_ic=regime_points,
         latest_date=latest_date,
         top_holdings=top_holdings,
         bottom_holdings=bottom_holdings,
         industry_deviations=ind_devs,
         mcap_deviations=mcap_devs,
+        fama_macbeth=fm_summary,
+        annual_ic_matrix=annual_ic_matrix,
+        regime_source=regime_source,
+        regime_dimension=cfg.regime_dimension,
+        regime_fallback_reason=resolved_fallback_reason,
     )
 
 
@@ -1285,31 +1500,298 @@ def _standardize_columns(
     return frame.with_columns(*exprs)
 
 
+def _solve_ridge_weights(
+    xtx: np.ndarray,
+    xty: np.ndarray,
+    n_obs: int,
+    alpha: float,
+) -> np.ndarray:
+    """Solve (X^T X + alpha * n * I) w = X^T y deterministically in pure NumPy."""
+    k = xtx.shape[0]
+    reg = xtx + (alpha * float(max(1, n_obs))) * np.eye(k, dtype=np.float64)
+    try:
+        w = np.linalg.solve(reg, xty)
+    except np.linalg.LinAlgError:
+        w, *_ = np.linalg.lstsq(reg, xty, rcond=None)
+    return w
+
+
+def _normalize_l1_weights(raw: np.ndarray) -> np.ndarray:
+    norm = float(np.sum(np.abs(raw)))
+    if not math.isfinite(norm) or norm <= _ZERO_TOL:
+        return np.full(raw.shape[0], 1.0 / float(raw.shape[0]), dtype=np.float64)
+    return raw / norm
+
+
+@dataclass(frozen=True, slots=True)
+class _CompositeSpec:
+    method: CombineMethod
+    holding_period: int
+    n_quantiles: int
+    min_cross_section: int
+    return_col: str
+    ridge_config: RollingRidgeConfig = RollingRidgeConfig()
+
+
+type _DateRidgeStats = dict[
+    int, tuple[np.ndarray, np.ndarray, int, np.ndarray, np.ndarray]
+]
+
+
+def _accumulate_ridge_stats(
+    indices: Sequence[int],
+    date_stats: _DateRidgeStats,
+    k: int,
+) -> tuple[np.ndarray, np.ndarray, int]:
+    xtx = np.zeros((k, k), dtype=np.float64)
+    xty = np.zeros(k, dtype=np.float64)
+    n_obs = 0
+    for d_idx in indices:
+        st = date_stats.get(d_idx)
+        if st is None:
+            continue
+        xtx += st[0]
+        xty += st[1]
+        n_obs += st[2]
+    return xtx, xty, n_obs
+
+
+def _score_ridge_weights(
+    w_norm: np.ndarray,
+    val_indices: Sequence[int],
+    date_stats: _DateRidgeStats,
+) -> float:
+    corrs: list[float] = []
+    for d_idx in val_indices:
+        st = date_stats.get(d_idx)
+        if st is None:
+            continue
+        x_d, y_d = st[3], st[4]
+        pred = x_d @ w_norm
+        p_c = pred - float(np.mean(pred))
+        denom = float(np.linalg.norm(p_c) * np.linalg.norm(y_d))
+        if denom > _ZERO_TOL:
+            corrs.append(float(np.dot(p_c, y_d) / denom))
+    return float(np.mean(corrs)) if corrs else -math.inf
+
+
+def _select_ridge_alpha(
+    *,
+    train_indices: list[int],
+    date_stats: _DateRidgeStats,
+    purge: int,
+    alphas: tuple[float, ...],
+) -> float:
+    """Pick L2 penalty alpha via strictly chronological inner train/val split."""
+    if len(alphas) == 1:
+        return float(alphas[0])
+    split_pos = int(len(train_indices) * 0.7)
+    inner_val = train_indices[split_pos:]
+    inner_train = train_indices[: max(0, split_pos - purge)]
+    if (
+        len(inner_train) < _MIN_INNER_TRAIN_DATES
+        or len(inner_val) < _MIN_INNER_VAL_DATES
+    ):
+        return float(alphas[len(alphas) // 2])
+
+    k = next(iter(date_stats.values()))[0].shape[0]
+    xtx_in, xty_in, n_in = _accumulate_ridge_stats(inner_train, date_stats, k)
+    if n_in == 0:
+        return float(alphas[len(alphas) // 2])
+
+    best_alpha = float(alphas[0])
+    best_score = -math.inf
+    for alpha in alphas:
+        w_norm = _normalize_l1_weights(
+            _solve_ridge_weights(xtx_in, xty_in, n_in, float(alpha))
+        )
+        score = _score_ridge_weights(w_norm, inner_val, date_stats)
+        if score > best_score + _ZERO_TOL:
+            best_score = score
+            best_alpha = float(alpha)
+    return best_alpha
+
+
+def _compute_date_ridge_stats(
+    ordered: pl.DataFrame,
+    subset: Sequence[str],
+    *,
+    return_col: str,
+    min_cross_section: int,
+    date_to_idx: dict[object, int],
+) -> _DateRidgeStats:
+    date_stats: _DateRidgeStats = {}
+    for part in ordered.partition_by("trade_date", maintain_order=True):
+        d_idx = date_to_idx[part["trade_date"][0]]
+        y_raw = part[return_col].cast(pl.Float64, strict=False).to_numpy()
+        x_mat = np.column_stack(
+            [part[name].cast(pl.Float64, strict=False).to_numpy() for name in subset]
+        )
+        valid_mask = np.isfinite(y_raw) & np.all(np.isfinite(x_mat), axis=1)
+        n_valid = int(np.sum(valid_mask))
+        if n_valid < min_cross_section:
+            continue
+        xv = x_mat[valid_mask]
+        yv = y_raw[valid_mask]
+        yv_c = yv - float(np.mean(yv))
+        date_stats[d_idx] = (xv.T @ xv, xv.T @ yv_c, n_valid, xv, yv_c)
+    return date_stats
+
+
+def _apply_rolling_ridge_weights(
+    ordered: pl.DataFrame,
+    subset: Sequence[str],
+    weights_by_date: dict[object, np.ndarray],
+) -> pl.DataFrame:
+    k = len(subset)
+    weight_rows = [
+        {
+            "trade_date": td,
+            **{f"__rw_{idx}": float(w_vec[idx]) for idx in range(k)},
+        }
+        for td, w_vec in weights_by_date.items()
+    ]
+    joined = ordered.join(pl.DataFrame(weight_rows), on="trade_date", how="left")
+    has_fold = pl.col("__rw_0").is_not_null()
+    valid_any = pl.any_horizontal([pl.col(name).is_not_null() for name in subset])
+    weighted_expr = sum(
+        (
+            pl.col(name).fill_null(0.0) * pl.col(f"__rw_{idx}")
+            for idx, name in enumerate(subset)
+        ),
+        pl.lit(0.0),
+    )
+    return joined.with_columns(
+        pl.when(has_fold & valid_any)
+        .then(weighted_expr)
+        .otherwise(None)
+        .alias("composite")
+    ).drop([f"__rw_{idx}" for idx in range(k)])
+
+
+def _build_rolling_ridge_composite(
+    standardized: pl.DataFrame,
+    subset: Sequence[str],
+    *,
+    spec: _CompositeSpec,
+) -> tuple[pl.DataFrame, dict[str, float], tuple[RollingRidgeFold, ...]]:
+    """Build strictly causal walk-forward Ridge composite in pure NumPy/Polars."""
+    k = len(subset)
+    rcfg = spec.ridge_config
+    purge = max(
+        1,
+        spec.holding_period,
+        rcfg.purge_days if rcfg.purge_days is not None else spec.holding_period,
+    )
+    step = max(1, rcfg.rebalance_step)
+    window = max(5, rcfg.train_window)
+    min_train = min(window, _MIN_RIDGE_TRAIN_DATES)
+    alpha_grid = (
+        tuple(float(a) for a in rcfg.alphas if math.isfinite(a) and a > 0.0)
+        or _DEFAULT_RIDGE_ALPHAS
+    )
+
+    ordered = standardized.sort(["trade_date", "instrument_id"])
+    dates = (
+        ordered.select("trade_date").unique().sort("trade_date")["trade_date"].to_list()
+    )
+    if not dates:
+        return (
+            ordered.with_columns(pl.lit(None, dtype=pl.Float64).alias("composite")),
+            dict.fromkeys(subset, 1.0 / float(k)),
+            (),
+        )
+
+    date_to_idx = {d: i for i, d in enumerate(dates)}
+    date_stats = _compute_date_ridge_stats(
+        ordered,
+        subset,
+        return_col=spec.return_col,
+        min_cross_section=spec.min_cross_section,
+        date_to_idx=date_to_idx,
+    )
+
+    first_refit = (min_train - 1) + purge
+    folds: list[RollingRidgeFold] = []
+    weights_by_date: dict[object, np.ndarray] = {}
+    current_w: np.ndarray | None = None
+
+    for pred_idx in range(first_refit, len(dates)):
+        if (pred_idx - first_refit) % step == 0:
+            train_end_idx = pred_idx - purge
+            train_start_idx = max(0, train_end_idx - window + 1)
+            train_indices = list(range(train_start_idx, train_end_idx + 1))
+            xtx, xty, n_obs = _accumulate_ridge_stats(train_indices, date_stats, k)
+            if n_obs > 0:
+                chosen_alpha = _select_ridge_alpha(
+                    train_indices=train_indices,
+                    date_stats=date_stats,
+                    purge=purge,
+                    alphas=alpha_grid,
+                )
+                current_w = _normalize_l1_weights(
+                    _solve_ridge_weights(xtx, xty, n_obs, chosen_alpha)
+                )
+                folds.append(
+                    RollingRidgeFold(
+                        effective_date=str(dates[pred_idx]),
+                        train_start_date=str(dates[train_start_idx]),
+                        train_end_date=str(dates[train_end_idx]),
+                        alpha=chosen_alpha,
+                        weights={
+                            name: float(current_w[idx])
+                            for idx, name in enumerate(subset)
+                        },
+                    )
+                )
+        if current_w is not None:
+            weights_by_date[dates[pred_idx]] = current_w
+
+    if not folds:
+        eq_w = 1.0 / float(k)
+        weighted_expr = sum(
+            (pl.col(name).fill_null(0.0) * eq_w for name in subset),
+            pl.lit(0.0),
+        )
+        valid_any = pl.any_horizontal([pl.col(name).is_not_null() for name in subset])
+        out = ordered.with_columns(
+            pl.when(valid_any).then(weighted_expr).otherwise(None).alias("composite")
+        )
+        return out, dict.fromkeys(subset, eq_w), ()
+
+    out = _apply_rolling_ridge_weights(ordered, subset, weights_by_date)
+    return out, dict(folds[-1].weights), tuple(folds)
+
+
 def _build_composite(
     standardized: pl.DataFrame,
     subset: Sequence[str],
     *,
-    method: CombineMethod,
-    holding_period: int,
-    n_quantiles: int,
-    min_cross_section: int,
-    return_col: str,
-) -> tuple[pl.DataFrame, dict[str, float]]:
+    spec: _CompositeSpec,
+) -> tuple[pl.DataFrame, dict[str, float], tuple[RollingRidgeFold, ...]]:
     """Combine a subset of standardized factors into a composite series."""
     k = len(subset)
     if k == 0:
-        return standardized.with_columns(
-            pl.lit(None, dtype=pl.Float64).alias("composite")
-        ), {}
+        return (
+            standardized.with_columns(
+                pl.lit(None, dtype=pl.Float64).alias("composite")
+            ),
+            {},
+            (),
+        )
 
     if k == 1:
         only = subset[0]
         return (
             standardized.with_columns(pl.col(only).alias("composite")),
             {only: 1.0},
+            (),
         )
 
-    if method == "equal_weight":
+    if spec.method == "rolling_ridge":
+        return _build_rolling_ridge_composite(standardized, subset, spec=spec)
+
+    if spec.method == "equal_weight":
         w = 1.0 / float(k)
         weights = dict.fromkeys(subset, w)
         weighted_expr = sum(
@@ -1320,18 +1802,18 @@ def _build_composite(
         out = standardized.with_columns(
             pl.when(valid_any).then(weighted_expr).otherwise(None).alias("composite")
         )
-        return out, weights
+        return out, weights, ()
 
-    if method == "icir_weighted":
+    if spec.method == "icir_weighted":
         raw_icirs: dict[str, float] = {}
         for name in subset:
             _, _, ir, _ = _compute_daily_ic_and_top_excess(
                 standardized,
                 factor_col=name,
-                return_col=return_col,
-                n_quantiles=n_quantiles,
-                min_cross_section=min_cross_section,
-                holding_period=holding_period,
+                return_col=spec.return_col,
+                n_quantiles=spec.n_quantiles,
+                min_cross_section=spec.min_cross_section,
+                holding_period=spec.holding_period,
             )
             raw_icirs[name] = ir
         total_abs = sum(abs(v) for v in raw_icirs.values())
@@ -1347,7 +1829,7 @@ def _build_composite(
         out = standardized.with_columns(
             pl.when(valid_any).then(weighted_expr).otherwise(None).alias("composite")
         )
-        return out, weights
+        return out, weights, ()
 
     # sequential_orthogonalize: Gram-Schmidt orthogonalize factor i against 0..i-1
     working = standardized
@@ -1373,7 +1855,7 @@ def _build_composite(
             target_df,
             controls_long,
             method="sequential",
-            min_cross_section=min_cross_section,
+            min_cross_section=spec.min_cross_section,
         )
         ortho_col = f"__ortho_{idx}_{target_name}"
         working = working.join(
@@ -1394,77 +1876,69 @@ def _build_composite(
     out = working.with_columns(
         pl.when(valid_any).then(weighted_expr).otherwise(None).alias("composite")
     )
-    return out, weights
+    return out, weights, ()
 
 
-def combine_factors_with_drop_one(
+def _combine_factors_core(
     wide_factors: pl.DataFrame,
     forward_returns: pl.DataFrame,
     *,
     factor_names: Sequence[str],
-    method: CombineMethod = "equal_weight",
-    holding_period: int = 5,
-    n_quantiles: int = 5,
-    min_cross_section: int = _MIN_CROSS_SECTION_DEFAULT,
+    spec: _CompositeSpec,
 ) -> FactorCombinationResult:
-    """Combine 2-6 factors and compute exact Drop-One marginal contribution."""
-    return_col = "forward_return"
     names = tuple(factor_names)
     if len(names) < _MIN_COMBINE_FACTORS or len(names) > _MAX_COMBINE_FACTORS:
         raise EvaluationError(
             f"Factor combiner requires between 2 and 6 factors, got {len(names)}",
             field="factor_names",
         )
-    if method not in ("equal_weight", "icir_weighted", "sequential_orthogonalize"):
+    if spec.method not in (
+        "equal_weight",
+        "icir_weighted",
+        "sequential_orthogonalize",
+        "rolling_ridge",
+    ):
         raise EvaluationError(
-            f"Unsupported combine method: {method!r}",
+            f"Unsupported combine method: {spec.method!r}",
             field="method",
         )
 
     joined = wide_factors.select("trade_date", "instrument_id", *names).join(
-        forward_returns.select("trade_date", "instrument_id", return_col),
+        forward_returns.select("trade_date", "instrument_id", spec.return_col),
         on=["trade_date", "instrument_id"],
         how="inner",
     )
     standardized = _standardize_columns(joined, names)
 
-    full_df, weights = _build_composite(
-        standardized,
-        names,
-        method=method,
-        holding_period=holding_period,
-        n_quantiles=n_quantiles,
-        min_cross_section=min_cross_section,
-        return_col=return_col,
-    )
+    full_df, weights, rolling_weights = _build_composite(standardized, names, spec=spec)
     full_daily, full_ic, full_ir, full_ex = _compute_daily_ic_and_top_excess(
         full_df,
         factor_col="composite",
-        return_col=return_col,
-        n_quantiles=n_quantiles,
-        min_cross_section=min_cross_section,
-        holding_period=holding_period,
+        return_col=spec.return_col,
+        n_quantiles=spec.n_quantiles,
+        min_cross_section=spec.min_cross_section,
+        holding_period=spec.holding_period,
+    )
+
+    oos_dates = (
+        full_df.filter(pl.col("composite").is_not_null()).select("trade_date").unique()
+        if spec.method == "rolling_ridge"
+        else None
     )
 
     drop_one_list: list[DropOneContribution] = []
     for dropped in names:
         remaining = tuple(name for name in names if name != dropped)
-        sub_df, _ = _build_composite(
-            standardized,
-            remaining,
-            method=method,
-            holding_period=holding_period,
-            n_quantiles=n_quantiles,
-            min_cross_section=min_cross_section,
-            return_col=return_col,
-        )
+        sub_df, _, _ = _build_composite(standardized, remaining, spec=spec)
+        if oos_dates is not None:
+            sub_df = sub_df.join(oos_dates, on="trade_date", how="semi")
         _, sub_ic, sub_ir, sub_ex = _compute_daily_ic_and_top_excess(
             sub_df,
             factor_col="composite",
-            return_col=return_col,
-            n_quantiles=n_quantiles,
-            min_cross_section=min_cross_section,
-            holding_period=holding_period,
+            return_col=spec.return_col,
+            n_quantiles=spec.n_quantiles,
+            min_cross_section=spec.min_cross_section,
+            holding_period=spec.holding_period,
         )
         drop_one_list.append(
             DropOneContribution(
@@ -1483,7 +1957,7 @@ def combine_factors_with_drop_one(
         )
 
     return FactorCombinationResult(
-        method=method,
+        method=spec.method,
         factor_names=names,
         weights=weights,
         composite_ic=full_ic,
@@ -1492,4 +1966,58 @@ def combine_factors_with_drop_one(
         n_dates=full_daily.height,
         drop_one=tuple(drop_one_list),
         composite_frame=full_df.select("trade_date", "instrument_id", "composite"),
+        rolling_weights=rolling_weights,
+    )
+
+
+def combine_factors_with_drop_one(
+    wide_factors: pl.DataFrame,
+    forward_returns: pl.DataFrame,
+    *,
+    factor_names: Sequence[str],
+    method: CombineMethod = "equal_weight",
+    holding_period: int = 5,
+    n_quantiles: int = 5,
+    min_cross_section: int = _MIN_CROSS_SECTION_DEFAULT,
+) -> FactorCombinationResult:
+    """Combine 2-6 factors and compute exact Drop-One marginal contribution."""
+    return _combine_factors_core(
+        wide_factors,
+        forward_returns,
+        factor_names=factor_names,
+        spec=_CompositeSpec(
+            method=method,
+            holding_period=holding_period,
+            n_quantiles=n_quantiles,
+            min_cross_section=min_cross_section,
+            return_col="forward_return",
+        ),
+    )
+
+
+def combine_factors_with_rolling_ridge(
+    wide_factors: pl.DataFrame,
+    forward_returns: pl.DataFrame,
+    *,
+    factor_names: Sequence[str],
+    holding_period: int = 5,
+    n_quantiles: int = 5,
+    min_cross_section: int = _MIN_CROSS_SECTION_DEFAULT,
+    ridge_config: RollingRidgeConfig | None = None,
+) -> FactorCombinationResult:
+    """Combine 2-6 factors via strictly causal walk-forward Ridge + Drop-One."""
+    return _combine_factors_core(
+        wide_factors,
+        forward_returns,
+        factor_names=factor_names,
+        spec=_CompositeSpec(
+            method="rolling_ridge",
+            holding_period=holding_period,
+            n_quantiles=n_quantiles,
+            min_cross_section=min_cross_section,
+            return_col="forward_return",
+            ridge_config=(
+                ridge_config if ridge_config is not None else RollingRidgeConfig()
+            ),
+        ),
     )

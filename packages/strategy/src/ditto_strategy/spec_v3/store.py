@@ -38,12 +38,14 @@ from ditto_strategy.spec_v3.models import (
     StrategyLifecycleState,
     StrategySpecV3,
     StrategySpecV3Error,
+    TrailingStopModeV3,
     UniverseMaskBlock,
 )
 from ditto_strategy.spec_v3.screener import (
     ScreenerCandidate,
     ScreenerRunSnapshot,
     ScreenerSpec,
+    ScreenerTemporalContext,
 )
 
 __all__ = [
@@ -294,6 +296,24 @@ def _deserialize_spec(payload_json: str) -> StrategySpecV3:
                 if reg.get("benchmark_ma_window") is not None
                 else None
             ),
+            trailing_stop_mode=cast(
+                TrailingStopModeV3, str(reg.get("trailing_stop_mode", "none"))
+            ),
+            trailing_stop_value=(
+                float(cast(float | int, reg["trailing_stop_value"]))
+                if reg.get("trailing_stop_value") is not None
+                else None
+            ),
+            target_vol_annual=(
+                float(cast(float | int, reg["target_vol_annual"]))
+                if reg.get("target_vol_annual") is not None
+                else None
+            ),
+            defensive_asset_instrument_id=(
+                int(cast(int, reg["defensive_asset_instrument_id"]))
+                if reg.get("defensive_asset_instrument_id") is not None
+                else None
+            ),
         ),
         allocation=AllocationRebalanceBlock(
             allocation_method=cast(
@@ -314,6 +334,16 @@ def _deserialize_spec(payload_json: str) -> StrategySpecV3:
             min_weight=float(cast(float | int, alloc.get("min_weight", 0.0))),
             enter_rank=int(cast(int, alloc.get("enter_rank", 20))),
             exit_rank=int(cast(int, alloc.get("exit_rank", 30))),
+            turnover_penalty_lambda=(
+                float(cast(float | int, alloc["turnover_penalty_lambda"]))
+                if alloc.get("turnover_penalty_lambda") is not None
+                else None
+            ),
+            max_industry_weight=(
+                float(cast(float | int, alloc["max_industry_weight"]))
+                if alloc.get("max_industry_weight") is not None
+                else None
+            ),
         ),
         execution=ExecutionAssumptionsBlock(
             price_mode=cast(PriceModeV3, str(exe.get("price_mode", "next_open"))),
@@ -420,6 +450,20 @@ class StrategySpecV3StorePort(Protocol):
         """Read latest or exact StrategySpecV3 version."""
         ...
 
+    def get_active(self, strategy_id: str) -> StrategySpecV3 | None:
+        """Read the Active StrategySpecV3 version for ``strategy_id``, if any."""
+        ...
+
+    def get_version(self, strategy_id: str, version: int) -> StrategySpecV3 | None:
+        """Read one exact StrategySpecV3 version."""
+        ...
+
+    def get_by_spec_hash(
+        self, strategy_id: str, spec_hash: str
+    ) -> StrategySpecV3 | None:
+        """Read the StrategySpecV3 version matching ``(strategy_id, spec_hash)``."""
+        ...
+
     def list_versions(self, strategy_id: str) -> tuple[StrategySpecV3, ...]:
         """List all versions for one strategy newest first."""
         ...
@@ -484,6 +528,28 @@ class ScreenerV2StorePort(Protocol):
         """Read latest prior snapshot strictly before ``before_date``."""
         ...
 
+    def list_recent_prior_same_spec_runs(
+        self,
+        screener_id: str,
+        *,
+        spec_hash: str,
+        before_date: date,
+        as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+        limit: int = 30,
+    ) -> tuple[ScreenerRunSnapshot, ...]:
+        """List recent prior snapshots strictly before ``before_date`` newest first."""
+        ...
+
+    def list_runs_on_or_before(
+        self,
+        trade_date: date,
+        *,
+        as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+        limit: int = 20,
+    ) -> tuple[ScreenerRunSnapshot, ...]:
+        """List latest saved runs across screeners on or before ``trade_date``."""
+        ...
+
 
 class EodSignalV3StorePort(Protocol):
     """Protocol port for persisted Wave 2 EodSignalPackageV3 records."""
@@ -508,6 +574,16 @@ class EodSignalV3StorePort(Protocol):
         on_or_before: date | None = None,
     ) -> EodSignalPackageV3 | None:
         """Read latest signal package for a strategy on or before cutoff."""
+        ...
+
+    def list_for_strategy_range(
+        self,
+        strategy_id: str,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> tuple[EodSignalPackageV3, ...]:
+        """List signal packages for a strategy in ascending ``signal_date`` order."""
         ...
 
 
@@ -761,6 +837,36 @@ class SQLiteStrategySpecV3Store:
             )
         return _deserialize_spec(str(row["payload_json"])) if row is not None else None
 
+    def get_active(self, strategy_id: str) -> StrategySpecV3 | None:
+        """Fetch the Active version of ``strategy_id`` (never an unactivated Draft)."""
+        row = self._client.fetchone(
+            """
+            SELECT payload_json FROM strategy_specs_v3
+            WHERE strategy_id = ? AND state = 'active'
+            ORDER BY version DESC LIMIT 1
+            """,
+            (strategy_id,),
+        )
+        return _deserialize_spec(str(row["payload_json"])) if row is not None else None
+
+    def get_version(self, strategy_id: str, version: int) -> StrategySpecV3 | None:
+        """Fetch one exact StrategySpecV3 version."""
+        return self.get(strategy_id, version=version)
+
+    def get_by_spec_hash(
+        self, strategy_id: str, spec_hash: str
+    ) -> StrategySpecV3 | None:
+        """Fetch the StrategySpecV3 version matching an exact ``spec_hash``."""
+        row = self._client.fetchone(
+            """
+            SELECT payload_json FROM strategy_specs_v3
+            WHERE strategy_id = ? AND spec_hash = ?
+            ORDER BY version DESC LIMIT 1
+            """,
+            (strategy_id, spec_hash),
+        )
+        return _deserialize_spec(str(row["payload_json"])) if row is not None else None
+
     def list_versions(self, strategy_id: str) -> tuple[StrategySpecV3, ...]:
         """List all versions of one strategy ordered newest first."""
         rows = self._client.fetchall(
@@ -910,6 +1016,23 @@ class SQLiteScreenerV2Store:
             "trade_date": snapshot.trade_date.isoformat(),
             "as_of_phase": snapshot.as_of_phase,
             "created_at": snapshot.created_at.isoformat(),
+            "entry_rank_threshold": snapshot.entry_rank_threshold,
+            "exit_rank_threshold": snapshot.exit_rank_threshold,
+            "temporal_context": (
+                {
+                    "observation_date": (
+                        snapshot.temporal_context.observation_date.isoformat()
+                    ),
+                    "basis_close_date": (
+                        snapshot.temporal_context.basis_close_date.isoformat()
+                    ),
+                    "earliest_executable_date": (
+                        snapshot.temporal_context.earliest_executable_date.isoformat()
+                    ),
+                }
+                if snapshot.temporal_context is not None
+                else None
+            ),
             "candidates": [
                 {
                     "instrument_id": c.instrument_id,
@@ -923,6 +1046,10 @@ class SQLiteScreenerV2Store:
                     "is_tradable": c.is_tradable,
                     "close": c.close,
                     "sparkline_10d": list(c.sparkline_10d),
+                    "prev_rank": c.prev_rank,
+                    "stay_days": c.stay_days,
+                    "entry_rank_threshold": c.entry_rank_threshold,
+                    "exit_rank_threshold": c.exit_rank_threshold,
                 }
                 for c in snapshot.candidates
             ],
@@ -999,6 +1126,53 @@ class SQLiteScreenerV2Store:
             else None
         )
 
+    def list_recent_prior_same_spec_runs(
+        self,
+        screener_id: str,
+        *,
+        spec_hash: str,
+        before_date: date,
+        as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+        limit: int = 30,
+    ) -> tuple[ScreenerRunSnapshot, ...]:
+        """List recent prior runs strictly before ``before_date`` newest first."""
+        rows = self._client.fetchall(
+            """
+            SELECT payload_json FROM screener_saved_runs
+            WHERE screener_id = ? AND spec_hash = ? AND trade_date < ?
+              AND as_of_phase = ?
+            ORDER BY trade_date DESC
+            LIMIT ?
+            """,
+            (
+                screener_id,
+                spec_hash,
+                before_date.isoformat(),
+                as_of_phase,
+                max(1, limit),
+            ),
+        )
+        return tuple(_deserialize_screener_run(str(r["payload_json"])) for r in rows)
+
+    def list_runs_on_or_before(
+        self,
+        trade_date: date,
+        *,
+        as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+        limit: int = 20,
+    ) -> tuple[ScreenerRunSnapshot, ...]:
+        """List latest saved runs across screeners on or before ``trade_date``."""
+        rows = self._client.fetchall(
+            """
+            SELECT payload_json FROM screener_saved_runs
+            WHERE trade_date <= ? AND as_of_phase = ?
+            ORDER BY trade_date DESC, created_at DESC
+            LIMIT ?
+            """,
+            (trade_date.isoformat(), as_of_phase, max(1, limit)),
+        )
+        return tuple(_deserialize_screener_run(str(r["payload_json"])) for r in rows)
+
 
 def _deserialize_screener(payload_json: str) -> ScreenerSpec:
     data = cast(dict[str, object], orjson.loads(payload_json))
@@ -1052,9 +1226,36 @@ def _deserialize_screener_run(payload_json: str) -> ScreenerRunSnapshot:
             sparkline_10d=tuple(
                 float(x) for x in cast(list[float | int], c.get("sparkline_10d", []))
             ),
+            prev_rank=(
+                int(cast(int, c["prev_rank"]))
+                if c.get("prev_rank") is not None
+                else None
+            ),
+            stay_days=int(cast(int, c.get("stay_days", 1))),
+            entry_rank_threshold=(
+                int(cast(int, c["entry_rank_threshold"]))
+                if c.get("entry_rank_threshold") is not None
+                else None
+            ),
+            exit_rank_threshold=(
+                int(cast(int, c["exit_rank_threshold"]))
+                if c.get("exit_rank_threshold") is not None
+                else None
+            ),
         )
         for c in raw_cands
     )
+    raw_ctx = data.get("temporal_context")
+    temporal_context: ScreenerTemporalContext | None = None
+    if isinstance(raw_ctx, dict):
+        ctx_d = cast(dict[str, object], raw_ctx)
+        temporal_context = ScreenerTemporalContext(
+            observation_date=date.fromisoformat(str(ctx_d["observation_date"])),
+            basis_close_date=date.fromisoformat(str(ctx_d["basis_close_date"])),
+            earliest_executable_date=date.fromisoformat(
+                str(ctx_d["earliest_executable_date"])
+            ),
+        )
     return ScreenerRunSnapshot(
         run_id=str(data["run_id"]),
         screener_id=str(data["screener_id"]),
@@ -1064,6 +1265,17 @@ def _deserialize_screener_run(payload_json: str) -> ScreenerRunSnapshot:
         as_of_phase=cast(Literal["PRE_OPEN", "POST_CLOSE"], str(data["as_of_phase"])),
         candidates=candidates,
         created_at=datetime.fromisoformat(str(data["created_at"])),
+        entry_rank_threshold=(
+            int(cast(int, data["entry_rank_threshold"]))
+            if data.get("entry_rank_threshold") is not None
+            else None
+        ),
+        exit_rank_threshold=(
+            int(cast(int, data["exit_rank_threshold"]))
+            if data.get("exit_rank_threshold") is not None
+            else None
+        ),
+        temporal_context=temporal_context,
     )
 
 
@@ -1184,6 +1396,36 @@ class SQLiteEodSignalV3Store:
         return (
             _deserialize_eod_pkg(str(row["payload_json"])) if row is not None else None
         )
+
+    def list_for_strategy_range(
+        self,
+        strategy_id: str,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> tuple[EodSignalPackageV3, ...]:
+        """List latest-version EOD signal packages per date within date bounds."""
+        start_s = start_date.isoformat() if start_date is not None else None
+        end_s = end_date.isoformat() if end_date is not None else None
+        rows = self._client.fetchall(
+            """
+            SELECT signal_date, payload_json FROM eod_signal_packages_v3
+            WHERE strategy_id = ?
+              AND (? IS NULL OR signal_date >= ?)
+              AND (? IS NULL OR signal_date <= ?)
+            ORDER BY signal_date ASC, strategy_version DESC
+            """,
+            (strategy_id, start_s, start_s, end_s, end_s),
+        )
+        seen_dates: set[str] = set()
+        out: list[EodSignalPackageV3] = []
+        for row in rows:
+            s_day = str(row["signal_date"])
+            if s_day in seen_dates:
+                continue
+            seen_dates.add(s_day)
+            out.append(_deserialize_eod_pkg(str(row["payload_json"])))
+        return tuple(out)
 
 
 def _deserialize_eod_pkg(payload_json: str) -> EodSignalPackageV3:

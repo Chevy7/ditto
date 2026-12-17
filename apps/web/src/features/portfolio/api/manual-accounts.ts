@@ -2,8 +2,10 @@ import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 import {
 	type AccountCatalogEntry,
+	CONSOLIDATED_MANUAL_ACCOUNT_ID,
 	type CorrectManualEventBody,
 	type CreateManualAccountBody,
+	isConsolidatedManualAccountId,
 	type ManualAccountHistory,
 	type ManualAccountLedger,
 	type ManualAccountReceipt,
@@ -14,28 +16,43 @@ import {
 	sameSnapshotSet,
 } from "./account-models";
 
-export type {
-	AccountCatalogEntry,
-	AccountPositionSnapshot,
-	CashFlowDecomposition,
-	CorrectManualEventBody,
-	CreateManualAccountBody,
-	ManualAccount,
-	ManualAccountEvent,
-	ManualAccountHistory,
-	ManualAccountLedger,
-	ManualAccountReceipt,
-	ManualBusinessEventType,
-	ManualEventBody,
-	ManualFlowPosition,
-	ManualHistoryQueryIdentity,
-	ManualLedgerRevision,
-	ReverseManualEventBody,
+export {
+	type AccountCatalogEntry,
+	type AccountPositionSnapshot,
+	type CashFlowDecomposition,
+	CONSOLIDATED_MANUAL_ACCOUNT_ID,
+	type CorrectManualEventBody,
+	type CreateManualAccountBody,
+	isConsolidatedManualAccountId,
+	type ManualAccount,
+	type ManualAccountEvent,
+	type ManualAccountHistory,
+	type ManualAccountLedger,
+	type ManualAccountReceipt,
+	type ManualBusinessEventType,
+	type ManualEventBody,
+	type ManualFlowPosition,
+	type ManualHistoryQueryIdentity,
+	type ManualLedgerRevision,
+	type ReverseManualEventBody,
 } from "./account-models";
 
 export type ReversalPreviewResponse = components["schemas"]["ReversalPreviewResponse"];
 export type CsvImportResponse = components["schemas"]["CsvImportResponse"];
 export type ManualAttachmentResponse = components["schemas"]["ManualAttachmentResponse"];
+export type StatementParserFormat = components["schemas"]["PreviewStatementImportBody"]["parser_format"];
+export type PreviewStatementImportBody = components["schemas"]["PreviewStatementImportBody"];
+export type StatementImportPreviewResponse = components["schemas"]["StatementImportPreviewResponse"];
+export type StatementPreviewRowResponse = components["schemas"]["StatementPreviewRowResponse"];
+
+export interface ManualStatementImportBody {
+	readonly csv_text?: string | null;
+	readonly content_base64?: string | null;
+	readonly parser_format?: StatementParserFormat;
+	readonly merge_same_order?: boolean;
+	readonly actor?: string;
+	readonly batch_id?: string | null;
+}
 
 export async function createManualAccount(body: CreateManualAccountBody): Promise<ManualAccountReceipt> {
 	return (await apiClient.post("/api/v1/manual/accounts", { body })) as unknown as ManualAccountReceipt;
@@ -46,15 +63,33 @@ export async function fetchManualAccounts(): Promise<readonly AccountCatalogEntr
 	return payload.accounts as unknown as readonly AccountCatalogEntry[];
 }
 
+export async function fetchManualAccountsCatalog(
+	options: { readonly includeConsolidated?: boolean | undefined } = {},
+): Promise<readonly AccountCatalogEntry[]> {
+	const payload = options.includeConsolidated
+		? await apiClient.get("/api/v1/manual/accounts", {
+				params: { query: { include_consolidated: true } },
+			})
+		: await apiClient.get("/api/v1/manual/accounts");
+	return payload.accounts as unknown as readonly AccountCatalogEntry[];
+}
+
 export async function fetchManualAccountLedger(
 	accountId: string,
 	asOf: string,
 	recordedThrough?: string,
+	options?: { readonly consolidatedManual?: boolean | undefined },
 ): Promise<ManualAccountLedger> {
+	const consolidated = Boolean(options?.consolidatedManual) || isConsolidatedManualAccountId(accountId);
+	const resolvedAccountId = consolidated ? CONSOLIDATED_MANUAL_ACCOUNT_ID : accountId;
 	return (await apiClient.get("/api/v1/manual/accounts/{account_id}/ledger", {
 		params: {
-			path: { account_id: accountId },
-			query: { as_of: asOf, ...(recordedThrough ? { recorded_through: recordedThrough } : {}) },
+			path: { account_id: resolvedAccountId },
+			query: {
+				as_of: asOf,
+				...(recordedThrough ? { recorded_through: recordedThrough } : {}),
+				...(consolidated ? { consolidated_manual: true } : {}),
+			},
 		},
 	})) as unknown as ManualAccountLedger;
 }
@@ -62,10 +97,13 @@ export async function fetchManualAccountLedger(
 export async function fetchManualAccountHistory(
 	accountId: string,
 	identity: ManualHistoryQueryIdentity,
+	options?: { readonly consolidatedManual?: boolean | undefined },
 ): Promise<ManualAccountHistory> {
+	const consolidated = Boolean(options?.consolidatedManual) || isConsolidatedManualAccountId(accountId);
+	const resolvedAccountId = consolidated ? CONSOLIDATED_MANUAL_ACCOUNT_ID : accountId;
 	const result = (await apiClient.get("/api/v1/manual/accounts/{account_id}/history", {
 		params: {
-			path: { account_id: accountId },
+			path: { account_id: resolvedAccountId },
 			query: {
 				start_date: identity.start_date,
 				end_date: identity.end_date,
@@ -74,6 +112,7 @@ export async function fetchManualAccountHistory(
 				data_version_ids: [...identity.data_version_ids],
 				ledger_event_count: identity.ledger_event_count,
 				ledger_hash: identity.ledger_hash,
+				...(consolidated ? { consolidated_manual: true } : {}),
 			},
 		},
 	})) as unknown as ManualAccountHistory;
@@ -84,7 +123,7 @@ export async function fetchManualAccountHistory(
 		throw new Error("manual-history:sha256: prefix required");
 	}
 	if (
-		result.account_id !== accountId ||
+		result.account_id !== resolvedAccountId ||
 		result.start_date !== identity.start_date ||
 		result.end_date !== identity.end_date ||
 		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids) ||
@@ -139,18 +178,42 @@ export async function previewManualReversal(
 	});
 }
 
-export async function importManualCsv(
+export async function previewManualStatementImport(
 	accountId: string,
-	body: { readonly csv_text: string; readonly actor?: string; readonly batch_id?: string | null },
+	body: ManualStatementImportBody,
+): Promise<StatementImportPreviewResponse> {
+	return apiClient.post("/api/v1/portfolio/manual-accounts/{account_id}/import-statement/preview", {
+		params: { path: { account_id: accountId } },
+		body: {
+			actor: body.actor ?? "local-user",
+			batch_id: body.batch_id ?? null,
+			content_base64: body.content_base64 ?? null,
+			csv_text: body.csv_text ?? null,
+			merge_same_order: body.merge_same_order ?? true,
+			parser_format: body.parser_format ?? "auto",
+		},
+	});
+}
+
+export async function importManualStatement(
+	accountId: string,
+	body: ManualStatementImportBody,
 ): Promise<CsvImportResponse> {
 	return apiClient.post("/api/v1/manual/accounts/{account_id}/import-csv", {
 		params: { path: { account_id: accountId } },
 		body: {
-			csv_text: body.csv_text,
+			csv_text: body.csv_text ?? null,
+			content_base64: body.content_base64 ?? null,
 			actor: body.actor ?? "local-user",
 			batch_id: body.batch_id ?? null,
+			merge_same_order: body.merge_same_order ?? true,
+			parser_format: body.parser_format ?? "auto",
 		},
 	});
+}
+
+export async function importManualCsv(accountId: string, body: ManualStatementImportBody): Promise<CsvImportResponse> {
+	return importManualStatement(accountId, body);
 }
 
 export async function uploadManualAttachment(

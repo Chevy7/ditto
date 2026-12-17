@@ -1,44 +1,35 @@
 /* ─────────────────────────────────────────────
- * Ditto Design Tokens — Shell Layer (Workstation v2)
- * Layer 3: Single-row 48px five-domain header + 36px persistent sub-nav
+ * Ditto Design Tokens — Tier 3 Shell Geometry (V15 Desktop Shell)
+ * Layer 3: 52px 5-domain left rail + 44px single-row top sub-bar + 28px unified status bar
  * ───────────────────────────────────────────── */
 
 :root {
-	/* ── Base Shell ── */
-	--shell-rail-width: 0px;
-	--shell-rail-collapsed: 0px;
-	--shell-header-height: 48px;
-	--shell-subnav-height: 36px;
-	--shell-sidebar-width: 320px;
-	--shell-sidebar-collapsed-width: 56px;
-	--shell-detail-width: 340px;
+	/* ── V15 Shell Core Geometry ── */
+	--shell-rail-width: 52px;
+	--shell-rail-collapsed: 52px;
+	--shell-topbar-height: 44px;
+	--shell-header-height: 44px;
+	--shell-subnav-height: 44px;
+	--shell-status-bar-height: 28px;
+	--shell-sidebar-width: 312px;
+	--shell-sidebar-collapsed-width: 52px;
+	--shell-detail-width: 348px;
 	--shell-drawer-width: 440px;
 	--shell-quick-chart-width: 45%;
 
-	/* ── Context Bar ── */
+	/* ── Context Bar & Scope Strip ── */
 	--shell-context-bar-height: 2rem;
-
-	/* ── Scope Strip ── */
 	--shell-scope-strip-height: 2rem;
 
-	/* ── Sidebar Collapse Animation ── */
-	--shell-sidebar-collapse-duration: 180ms;
-	--shell-sidebar-collapse-easing: cubic-bezier(0.4, 0, 0.2, 1);
+	/* ── Sidebar & Split Animation (V15 detent curve) ── */
+	--shell-sidebar-collapse-duration: 190ms;
+	--shell-sidebar-collapse-easing: cubic-bezier(0.22, 1, 0.36, 1);
 
-	/* ── Status Bar ── */
-	--shell-status-bar-height: 1.5rem;
-
-	/* ── Per-Shell Overrides ── */
+	/* ── Per-Shell Live Pane Widths ── */
 	--shell-screener-sidebar-width: 280px;
 	--shell-signals-detail-width: 380px;
 	--shell-research-detail-width: 340px;
-	--shell-analytical-activity-width: 300px;
-	--shell-analytical-band-height: 220px;
 	--shell-portfolio-analysis-band-height: 180px;
-	--shell-radar-right-rail-width: 300px;
-	--shell-catalog-detail-width: 320px;
+	--shell-catalog-detail-width: 348px;
 	--shell-ops-detail-width: 340px;
-	--shell-studio-bottom-height: 10.75rem;
-	--shell-alpha-source-width: 17.25rem;
-	--shell-alpha-inspector-width: 22.5rem;
 }

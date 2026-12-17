@@ -1,0 +1,16 @@
+/* 纯炭（Carbon）暗色主题覆盖 — 零蓝雾纯黑灰
+ * 共享 token（design-tokens/）已包含完整 [data-theme="carbon"] 覆盖；
+ * 此文件保留 color-scheme 与 React 兼容别名。
+ */
+
+[data-theme="carbon"] {
+	color-scheme: dark;
+
+	--color-surface-hover: var(--interaction-hover-subtle-bg);
+	--color-surface-base: var(--surface-panel-base);
+	--color-surface-elevated: var(--surface-panel-elevated);
+	--color-status-success: var(--system-healthy-fg);
+	--color-status-error: var(--system-down-fg);
+	--color-status-warning: var(--risk-medium-fg);
+	--color-border-primary: var(--border-strong);
+}

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useCallback, useRef, useState } from "react";
 import { ContextBar, ContextBarItem, ContextBarSep } from "@/components/indicator/context-bar";
 import { Button } from "@/components/ui/button";
-import { Panel, PanelBody, PanelHeader, StatusBar } from "@/features/shell";
+import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import type { MarketContext } from "../api/market-evidence";
 import type {
 	MarketCatalogInstrument,
@@ -125,7 +125,7 @@ export function MarketsPage({
 	const context = contextQuery.isError ? undefined : contextQuery.data;
 
 	const workspaceContent = (
-		<div className="flex min-h-full flex-col pb-(--height-status-bar)">
+		<div className="flex min-h-full flex-col">
 			{/* Top Context Bar: Observation Anchor, Coverage, Regime, and Status */}
 			<ContextBar>
 				<ContextBarItem
@@ -252,8 +252,6 @@ export function MarketsPage({
 					{etfCandidates}
 				</div>
 			</div>
-
-			<StatusBar />
 		</div>
 	);
 

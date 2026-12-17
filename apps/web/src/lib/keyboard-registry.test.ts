@@ -222,4 +222,83 @@ describe("keyboard-registry", () => {
 			expect(CHORD_ROUTES[secondKey]).toBe(path);
 		}
 	});
+
+	it("triggers onToggleTheme on bare T outside inputs without breaking G+T navigation chord", () => {
+		const onToggleTheme = vi.fn();
+		const onNavigate = vi.fn();
+		const input = document.createElement("input");
+		document.body.appendChild(input);
+
+		const detach = attachGlobalShortcuts({ onToggleTheme, onNavigate });
+
+		// Bare 't' toggles theme
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "t", cancelable: true }));
+		expect(onToggleTheme).toHaveBeenCalledTimes(1);
+		expect(onNavigate).not.toHaveBeenCalled();
+
+		// Inside editable input, 't' is suppressed
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true, cancelable: true }));
+		expect(onToggleTheme).toHaveBeenCalledTimes(1);
+
+		// G + T chord navigates to "/" and does NOT toggle theme
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "g", cancelable: true }));
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "t", cancelable: true }));
+		expect(onNavigate).toHaveBeenCalledWith("/");
+		expect(onToggleTheme).toHaveBeenCalledTimes(1);
+
+		detach();
+		input.remove();
+	});
+
+	it("unwinds Escape strictly in priority order: modal -> default -> fallback (trail)", () => {
+		const order: string[] = [];
+		let modalOpen = true;
+		let splitOpen = true;
+		let trailDepth = 1;
+
+		const detachSplit = attachGlobalShortcuts({
+			priority: "default",
+			onEscape: () => {
+				if (splitOpen) {
+					splitOpen = false;
+					order.push("split");
+					return true;
+				}
+				return false;
+			},
+		});
+		// Register fallback AFTER default to prove priority beats LIFO registration order.
+		const detachFallback = attachGlobalShortcuts({
+			priority: "fallback",
+			onEscape: () => {
+				if (trailDepth > 0) {
+					trailDepth -= 1;
+					order.push("trail");
+					return true;
+				}
+				return false;
+			},
+		});
+		const detachModal = attachGlobalShortcuts({
+			priority: "modal",
+			onEscape: () => {
+				if (modalOpen) {
+					modalOpen = false;
+					order.push("modal");
+					return true;
+				}
+				return false;
+			},
+		});
+
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+
+		expect(order).toEqual(["modal", "split", "trail"]);
+
+		detachModal();
+		detachSplit();
+		detachFallback();
+	});
 });

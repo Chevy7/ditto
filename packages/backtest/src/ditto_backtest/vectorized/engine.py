@@ -10,9 +10,15 @@ from datetime import date as _date
 import numpy as np
 import numpy.typing as npt
 import polars as pl
+from ditto_portfolio.rebalancing.turnover_optimizer import (
+    TurnoverOptimizationInput,
+    estimate_causal_covariance,
+    solve_turnover_penalized_weights,
+)
 
 from ditto_backtest.vectorized.models import (
     TRADING_DAYS_PER_YEAR,
+    AllocationMethod,
     BoolArray2D,
     FloatArray2D,
     PriceMode,
@@ -24,7 +30,11 @@ from ditto_backtest.vectorized.models import (
 
 __all__ = [
     "VectorizedBacktestEngine",
+    "apply_weight_constraints",
     "build_panel_from_dataframe",
+    "compute_causal_atr_20",
+    "compute_portfolio_realized_vol_annual",
+    "compute_risk_parity_weights_np",
     "select_rebalance_mask",
     "signals_to_target_weights",
 ]
@@ -33,23 +43,150 @@ type FloatArray1D = npt.NDArray[np.float64]
 type BoolArray1D = npt.NDArray[np.bool_]
 
 _ZERO_TOL = 1e-12
+_MIN_VOL_FLOOR = 1e-6
+_ISO_MONTH_END = 7
 _BPS_DIVISOR = 10_000.0
 _WEEKLY_DAYS = 5
 _MONTHLY_DAYS = 21
+_BREADTH_MA_WINDOW = 20
+_BREADTH_MIN_SAMPLES = 5
+_RISK_ON_MAX_WINDOW = 60
+_RISK_ON_MIN_SAMPLES = 5
+_RISK_PARITY_LOOKBACK = 60
+_RISK_PARITY_MIN_OBS = 5
+_RISK_PARITY_ITERS = 30
+_ATR_WINDOW = 20
+_ATR_MIN_SAMPLES = 2
+_VOL_TARGET_WINDOW = 20
+_VOL_TARGET_MIN_OBS = 5
 
 
-def _weekly_rebalance_mask(dates: tuple[str, ...]) -> BoolArray1D:
+def compute_causal_atr_20(panel: VectorizedMarketPanel) -> FloatArray2D:
+    """Compute strictly causal 20-day Average True Range matrix ``[T x N]``."""
+    if panel.atr_20 is not None:
+        return panel.atr_20
+    close = panel.close
+    t_len, n_len = close.shape
+    if t_len == 0 or n_len == 0:
+        return np.zeros((t_len, n_len), dtype=np.float64)
+    prev_close = np.full((t_len, n_len), np.nan, dtype=np.float64)
+    if t_len > 1:
+        prev_close[1:] = close[:-1]
+    if panel.high is not None and panel.low is not None:
+        hl = np.abs(panel.high - panel.low)
+        hc = np.abs(panel.high - prev_close)
+        lc = np.abs(panel.low - prev_close)
+        tr = np.where(
+            np.isfinite(prev_close),
+            np.maximum(hl, np.maximum(hc, lc)),
+            hl,
+        )
+    else:
+        tr = np.abs(close - prev_close)
+    valid = np.isfinite(tr) & (tr >= 0.0)
+    cs_v = np.cumsum(np.where(valid, tr, 0.0), axis=0)
+    cs_c = np.cumsum(valid.astype(np.int64), axis=0)
+    win_sum = cs_v.copy()
+    win_cnt = cs_c.copy()
+    if t_len > _ATR_WINDOW:
+        win_sum[_ATR_WINDOW:] = cs_v[_ATR_WINDOW:] - cs_v[:-_ATR_WINDOW]
+        win_cnt[_ATR_WINDOW:] = cs_c[_ATR_WINDOW:] - cs_c[:-_ATR_WINDOW]
+    return np.where(
+        win_cnt >= _ATR_MIN_SAMPLES,
+        win_sum / np.maximum(win_cnt, 1),
+        np.nan,
+    )
+
+
+def compute_portfolio_realized_vol_annual(
+    panel: VectorizedMarketPanel,
+    row_idx: int,
+    weights: FloatArray1D,
+) -> float:
+    """Compute strictly causal annualized realized vol of ``weights`` at ``row_idx``."""
+    active = np.flatnonzero(np.isfinite(weights) & (weights > _ZERO_TOL))
+    if active.size == 0 or row_idx < 0:
+        return 0.0
+    w_act = weights[active]
+    start = max(0, row_idx - _VOL_TARGET_WINDOW)
+    close_win = panel.close[start : row_idx + 1, active]
+    if close_win.shape[0] >= _VOL_TARGET_MIN_OBS + 1:
+        prev = close_win[:-1]
+        curr = close_win[1:]
+        valid = np.isfinite(prev) & np.isfinite(curr) & (prev > _ZERO_TOL)
+        if int(np.count_nonzero(np.any(valid, axis=1))) >= _VOL_TARGET_MIN_OBS:
+            rets = np.where(valid, (curr - prev) / np.where(valid, prev, 1.0), 0.0)
+            port_rets = rets @ w_act
+            daily_std = float(np.std(port_rets, ddof=1))
+            if math.isfinite(daily_std) and daily_std > _ZERO_TOL:
+                return daily_std * math.sqrt(TRADING_DAYS_PER_YEAR)
+    vols = panel.volatility_20d[row_idx, active]
+    safe_v = np.where(np.isfinite(vols) & (vols > _MIN_VOL_FLOOR), vols, 0.02)
+    return math.sqrt(float(np.sum((w_act * safe_v) ** 2))) * math.sqrt(
+        TRADING_DAYS_PER_YEAR
+    )
+
+
+def _weekly_rebalance_mask(
+    dates: tuple[str, ...],
+    weekday_offset: int | None = None,
+) -> BoolArray1D:
     mask = np.zeros(len(dates), dtype=np.bool_)
-    prev_yw: tuple[int, int] | None = None
+    if weekday_offset is None:
+        prev_yw: tuple[int, int] | None = None
+        try:
+            for idx, dt_str in enumerate(dates):
+                iso = _date.fromisoformat(dt_str[:10]).isocalendar()
+                yw = (iso.year, iso.week)
+                if yw != prev_yw:
+                    mask[idx] = True
+                    prev_yw = yw
+        except ValueError:
+            mask[::_WEEKLY_DAYS] = True
+        return mask
+
+    target_wd = max(0, min(4, int(weekday_offset)))
+    groups: list[list[tuple[int, int]]] = []
+    prev_group_yw: tuple[int, int] | None = None
     try:
         for idx, dt_str in enumerate(dates):
-            iso = _date.fromisoformat(dt_str[:10]).isocalendar()
+            parsed = _date.fromisoformat(dt_str[:10])
+            iso = parsed.isocalendar()
             yw = (iso.year, iso.week)
-            if yw != prev_yw:
-                mask[idx] = True
-                prev_yw = yw
+            if yw != prev_group_yw:
+                groups.append([])
+                prev_group_yw = yw
+            groups[-1].append((idx, parsed.weekday()))
     except ValueError:
-        mask[::_WEEKLY_DAYS] = True
+        start = target_wd % _WEEKLY_DAYS
+        mask[start::_WEEKLY_DAYS] = True
+        return mask
+
+    for grp in groups:
+        chosen = next((i for i, wd in grp if wd >= target_wd), grp[-1][0])
+        mask[chosen] = True
+    return mask
+
+
+def _monthly_rebalance_mask(
+    dates: tuple[str, ...],
+    *,
+    weekday_offset: int | None = None,
+) -> BoolArray1D:
+    mask = np.zeros(len(dates), dtype=np.bool_)
+    month_groups: list[list[int]] = []
+    prev_ym = ""
+    for idx, dt_str in enumerate(dates):
+        ym = dt_str[:7]
+        if ym != prev_ym:
+            month_groups.append([])
+            prev_ym = ym
+        month_groups[-1].append(idx)
+    off = 0 if weekday_offset is None else max(0, int(weekday_offset))
+    for m_grp in month_groups:
+        mask[m_grp[min(off, len(m_grp) - 1)]] = True
+    if not mask.any():
+        mask[::_MONTHLY_DAYS] = True
     return mask
 
 
@@ -57,6 +194,7 @@ def select_rebalance_mask(
     dates: tuple[str, ...],
     freq: RebalanceFreq,
     interval_days: int | None = None,
+    weekday_offset: int | None = None,
 ) -> BoolArray1D:
     """Return boolean vector of length ``T`` marking rebalance execution days."""
     t_len = len(dates)
@@ -64,23 +202,19 @@ def select_rebalance_mask(
     if t_len == 0:
         return mask
     if interval_days is not None and interval_days >= 1:
-        mask[::interval_days] = True
+        start = (
+            max(0, int(weekday_offset)) % interval_days
+            if weekday_offset is not None
+            else 0
+        )
+        mask[start::interval_days] = True
         return mask
     if freq == "daily":
         mask[:] = True
         return mask
     if freq == "weekly":
-        return _weekly_rebalance_mask(dates)
-    # Monthly: first trading day of each calendar month (or fallback every 21 days)
-    prev_ym = ""
-    for idx, dt_str in enumerate(dates):
-        ym = dt_str[:7]
-        if ym != prev_ym:
-            mask[idx] = True
-            prev_ym = ym
-    if not mask.any():
-        mask[::_MONTHLY_DAYS] = True
-    return mask
+        return _weekly_rebalance_mask(dates, weekday_offset=weekday_offset)
+    return _monthly_rebalance_mask(dates, weekday_offset=weekday_offset)
 
 
 def _select_buffered_row(
@@ -108,51 +242,245 @@ def _select_buffered_row(
     return np.asarray(chosen_list, dtype=np.int64), set(chosen_list)
 
 
-def _assign_row_weights(
-    weights: FloatArray2D,
+def apply_weight_constraints(
+    raw_weights: FloatArray1D,
     *,
+    investable: float,
+    max_single_weight: float = 1.0,
+    min_weight: float = 0.0,
+) -> tuple[FloatArray1D, int, int]:
+    """
+    Normalize positive weights to ``investable``, drop below ``min_weight``, cap max.
+
+    Excess above ``max_single_weight`` redistributes proportionally to uncapped
+    positions; once all remaining positions sit at the cap, any remaining
+    surplus is retained in cash. Returns ``(weights, cap_clips, min_drops)``.
+    """
+    n = raw_weights.size
+    if n == 0 or investable <= _ZERO_TOL:
+        return np.zeros(n, dtype=np.float64), 0, 0
+
+    w = np.where(
+        np.isfinite(raw_weights) & (raw_weights > _ZERO_TOL), raw_weights, 0.0
+    ).astype(np.float64, copy=True)
+    total = float(np.sum(w))
+    if total <= _ZERO_TOL:
+        return np.zeros(n, dtype=np.float64), 0, 0
+    w = (w / total) * investable
+
+    min_drops = 0
+    if min_weight > _ZERO_TOL:
+        below = (w > _ZERO_TOL) & (w < min_weight - _ZERO_TOL)
+        min_drops = int(np.count_nonzero(below))
+        if min_drops > 0:
+            w[below] = 0.0
+            rem_sum = float(np.sum(w))
+            if rem_sum <= _ZERO_TOL:
+                return np.zeros(n, dtype=np.float64), 0, min_drops
+            w = (w / rem_sum) * investable
+
+    cap = min(1.0, max(_ZERO_TOL, float(max_single_weight)))
+    capped = np.zeros(n, dtype=np.bool_)
+    for _ in range(n + 1):
+        over = (~capped) & (w > cap + _ZERO_TOL)
+        if not np.any(over):
+            break
+        excess = float(np.sum(w[over] - cap))
+        w[over] = cap
+        capped |= over
+        free = (~capped) & (w > _ZERO_TOL)
+        free_sum = float(np.sum(w[free]))
+        if free_sum <= _ZERO_TOL:
+            break
+        w[free] += excess * (w[free] / free_sum)
+
+    cap_clips = int(np.count_nonzero(capped))
+    return w, cap_clips, min_drops
+
+
+def compute_risk_parity_weights_np(
+    close_window: FloatArray2D,
+    fallback_vol: FloatArray1D,
+) -> FloatArray1D:
+    """Fast causal NumPy risk-parity weights over trailing closes (K <= 500)."""
+    k = fallback_vol.size
+    if k <= 1:
+        return np.ones(k, dtype=np.float64)
+    if close_window.shape[0] < _RISK_PARITY_MIN_OBS + 1:
+        inv_v = 1.0 / np.where(
+            np.isfinite(fallback_vol) & (fallback_vol > _MIN_VOL_FLOOR),
+            fallback_vol,
+            0.02,
+        )
+        return inv_v / float(np.sum(inv_v))
+
+    prev = close_window[:-1]
+    curr = close_window[1:]
+    valid = np.isfinite(prev) & np.isfinite(curr) & (prev > _ZERO_TOL)
+    rets = np.where(valid, (curr - prev) / np.where(valid, prev, 1.0), 0.0)
+    if np.count_nonzero(np.any(valid, axis=1)) < _RISK_PARITY_MIN_OBS:
+        inv_v = 1.0 / np.where(
+            np.isfinite(fallback_vol) & (fallback_vol > _MIN_VOL_FLOOR),
+            fallback_vol,
+            0.02,
+        )
+        return inv_v / float(np.sum(inv_v))
+
+    cov = np.atleast_2d(np.cov(rets, rowvar=False)).astype(np.float64)
+    cov = np.where(np.isfinite(cov), cov, 0.0)
+    cov = cov + np.eye(k, dtype=np.float64) * 1e-6
+
+    w = np.full(k, 1.0 / float(k), dtype=np.float64)
+    for _ in range(_RISK_PARITY_ITERS):
+        sigma_w = cov @ w
+        port_var = float(np.dot(w, sigma_w))
+        if port_var <= _ZERO_TOL:
+            break
+        rc = w * sigma_w
+        target = port_var / float(k)
+        w = w * np.sqrt(np.maximum(target / np.maximum(rc, _ZERO_TOL), 1e-6))
+        w_sum = float(np.sum(w))
+        if w_sum <= _ZERO_TOL:
+            return np.full(k, 1.0 / float(k), dtype=np.float64)
+        w /= w_sum
+    return w
+
+
+def _resolve_allocation_method(
+    allocation_method: AllocationMethod | None,
+    weight_scheme: str,
+) -> AllocationMethod:
+    if allocation_method is not None:
+        return allocation_method
+    if weight_scheme == "score_weighted":
+        return "score_weight"
+    return "equal_weight"
+
+
+def _raw_row_weights(
+    *,
+    panel: VectorizedMarketPanel | None,
     row_idx: int,
     chosen_idx: npt.NDArray[np.intp] | npt.NDArray[np.int64],
     chosen_vals: FloatArray1D,
-    weight_scheme: str,
-) -> None:
+    method: AllocationMethod,
+) -> FloatArray1D:
     take = chosen_idx.size
-    if weight_scheme == "score_weighted":
+    if take == 0:
+        return np.zeros(0, dtype=np.float64)
+    if method == "score_weight":
         min_val = float(chosen_vals.min().item())
         shifted = chosen_vals - min_val + 1e-6
         total = float(shifted.sum().item())
         if total > _ZERO_TOL:
-            weights[row_idx, chosen_idx] = shifted / total
-            return
-    weights[row_idx, chosen_idx] = 1.0 / float(take)
+            return shifted / total
+        return np.full(take, 1.0 / float(take), dtype=np.float64)
+    if method == "inverse_vol" and panel is not None:
+        vol = panel.volatility_20d[row_idx, chosen_idx]
+        safe_vol = np.where(np.isfinite(vol) & (vol > _MIN_VOL_FLOOR), vol, 0.02)
+        inv = 1.0 / safe_vol
+        return inv / float(np.sum(inv))
+    if method == "risk_parity" and panel is not None:
+        start = max(0, row_idx - _RISK_PARITY_LOOKBACK)
+        close_win = panel.close[start : row_idx + 1, chosen_idx]
+        fallback_vol = panel.volatility_20d[row_idx, chosen_idx]
+        return compute_risk_parity_weights_np(close_win, fallback_vol)
+    return np.full(take, 1.0 / float(take), dtype=np.float64)
 
 
-def signals_to_target_weights(
-    signals: FloatArray2D,
+@dataclass(frozen=True, slots=True)
+class _TargetWeightSpec:
+    top_k: int
+    exit_rank: int | None = None
+    weight_scheme: str = "equal"
+    allocation_method: AllocationMethod | None = None
+    cash_target: float = 0.0
+    max_single_weight: float = 1.0
+    min_weight: float = 0.0
+    turnover_penalty_lambda: float | None = None
+    max_industry_weight: float | None = None
+
+
+def _solve_cvxpy_row_weights(
     *,
-    top_k: int,
-    exit_rank: int | None = None,
-    weight_scheme: str = "equal",
+    panel: VectorizedMarketPanel | None,
+    row_idx: int,
+    chosen_idx: npt.NDArray[np.intp] | npt.NDArray[np.int64],
+    chosen_vals: FloatArray1D,
+    prev_full_weights: FloatArray1D,
+    spec: _TargetWeightSpec,
+) -> FloatArray1D:
+    take = chosen_idx.size
+    if take == 0:
+        return np.zeros(0, dtype=np.float64)
+    if panel is not None:
+        start = max(0, row_idx - _RISK_PARITY_LOOKBACK)
+        close_win = panel.close[start : row_idx + 1, chosen_idx]
+        fallback_vol = panel.volatility_20d[row_idx, chosen_idx]
+        cov = estimate_causal_covariance(close_win, fallback_vol)
+        ids = tuple(int(panel.instrument_ids[int(c)]) for c in chosen_idx.tolist())
+        if panel.industries_by_date is not None:
+            row_inds = panel.industries_by_date[row_idx]
+            industries: tuple[str, ...] | None = tuple(
+                row_inds[int(c)] for c in chosen_idx.tolist()
+            )
+        elif panel.industries is not None:
+            industries = tuple(panel.industries[int(c)] for c in chosen_idx.tolist())
+        else:
+            industries = None
+    else:
+        cov = np.eye(take, dtype=np.float64) * 0.0004
+        ids = tuple(int(c) + 1 for c in chosen_idx.tolist())
+        industries = None
+    current_w = tuple(float(prev_full_weights[int(c)]) for c in chosen_idx.tolist())
+    solved = solve_turnover_penalized_weights(
+        TurnoverOptimizationInput(
+            instrument_ids=ids,
+            scores=tuple(float(v) for v in chosen_vals.tolist()),
+            covariance=cov,
+            current_weights=current_w,
+            industries=industries,
+            cash_target=spec.cash_target,
+            max_single_weight=spec.max_single_weight,
+            min_weight=spec.min_weight,
+            turnover_penalty_lambda=spec.turnover_penalty_lambda,
+            max_industry_weight=spec.max_industry_weight,
+        )
+    )
+    return np.asarray(solved.weights, dtype=np.float64)
+
+
+def _compute_target_weights_and_counts(
+    signals: FloatArray2D,
+    spec: _TargetWeightSpec,
+    *,
+    panel: VectorizedMarketPanel | None = None,
     active_rows: BoolArray1D | None = None,
-) -> FloatArray2D:
-    """Convert raw ``[T x N]`` signals into non-negative long-only target weights."""
+) -> tuple[FloatArray2D, npt.NDArray[np.int64], npt.NDArray[np.int64]]:
     t_len, n_len = signals.shape
     weights = np.zeros((t_len, n_len), dtype=np.float64)
-    if t_len == 0 or n_len == 0 or top_k <= 0:
-        return weights
+    row_cap_clips = np.zeros(t_len, dtype=np.int64)
+    row_min_drops = np.zeros(t_len, dtype=np.int64)
+    if t_len == 0 or n_len == 0 or spec.top_k <= 0:
+        return weights, row_cap_clips, row_min_drops
 
-    k = min(top_k, n_len)
-    use_buffer = exit_rank is not None and exit_rank > k
-    k2 = min(exit_rank, n_len) if use_buffer and exit_rank is not None else k
+    method = _resolve_allocation_method(spec.allocation_method, spec.weight_scheme)
+    investable = max(0.0, 1.0 - float(spec.cash_target))
+    k = min(spec.top_k, n_len)
+    use_buffer = spec.exit_rank is not None and spec.exit_rank > k
+    k2 = min(spec.exit_rank, n_len) if use_buffer and spec.exit_rank is not None else k
     prev_held: set[int] = set()
+    prev_weights = np.zeros(n_len, dtype=np.float64)
     row_indices = (
         np.flatnonzero(active_rows) if active_rows is not None else range(t_len)
     )
     for t in row_indices:
-        row = signals[t]
+        row_idx = int(t)
+        row = signals[row_idx]
         finite_idx = np.flatnonzero(np.isfinite(row))
         if finite_idx.size == 0:
             prev_held = set()
+            prev_weights = np.zeros(n_len, dtype=np.float64)
             continue
         vals = row[finite_idx]
         if use_buffer:
@@ -171,13 +499,75 @@ def signals_to_target_weights(
             )
             chosen_idx = finite_idx[part]
             chosen_vals = vals[part]
-        _assign_row_weights(
-            weights,
-            row_idx=int(t),
-            chosen_idx=chosen_idx,
-            chosen_vals=chosen_vals,
+
+        if method == "cvxpy_turnover_penalized":
+            final_w = _solve_cvxpy_row_weights(
+                panel=panel,
+                row_idx=row_idx,
+                chosen_idx=chosen_idx,
+                chosen_vals=chosen_vals,
+                prev_full_weights=prev_weights,
+                spec=spec,
+            )
+            clips = 0
+            drops = 0
+        else:
+            raw_w = _raw_row_weights(
+                panel=panel,
+                row_idx=row_idx,
+                chosen_idx=chosen_idx,
+                chosen_vals=chosen_vals,
+                method=method,
+            )
+            final_w, clips, drops = apply_weight_constraints(
+                raw_w,
+                investable=investable,
+                max_single_weight=spec.max_single_weight,
+                min_weight=spec.min_weight,
+            )
+        weights[row_idx, chosen_idx] = final_w
+        prev_weights = weights[row_idx].copy()
+        row_cap_clips[row_idx] = clips
+        row_min_drops[row_idx] = drops
+    return weights, row_cap_clips, row_min_drops
+
+
+def signals_to_target_weights(
+    signals: FloatArray2D,
+    *,
+    top_k: int,
+    exit_rank: int | None = None,
+    weight_scheme: str = "equal",
+    config: VectorizedBacktestConfig | None = None,
+    panel: VectorizedMarketPanel | None = None,
+    active_rows: BoolArray1D | None = None,
+) -> FloatArray2D:
+    """Convert raw ``[T x N]`` signals into non-negative long-only target weights."""
+    spec = (
+        _TargetWeightSpec(
+            top_k=config.top_k,
+            exit_rank=config.exit_rank,
+            weight_scheme=config.weight_scheme,
+            allocation_method=config.allocation_method,
+            cash_target=config.cash_target,
+            max_single_weight=config.max_single_weight,
+            min_weight=config.min_weight,
+            turnover_penalty_lambda=config.turnover_penalty_lambda,
+            max_industry_weight=config.max_industry_weight,
+        )
+        if config is not None
+        else _TargetWeightSpec(
+            top_k=top_k,
+            exit_rank=exit_rank,
             weight_scheme=weight_scheme,
         )
+    )
+    weights, _, _ = _compute_target_weights_and_counts(
+        signals,
+        spec,
+        panel=panel,
+        active_rows=active_rows,
+    )
     return weights
 
 
@@ -288,22 +678,157 @@ class _DayContext:
     vol_row: FloatArray1D
 
 
+@dataclass(frozen=True, slots=True)
+class _RegimeSignals:
+    breadth_pct: FloatArray1D
+    bench_below_ma: BoolArray1D
+    macro_risk_off: BoolArray1D
+
+
+def _resolve_defensive_col(
+    panel: VectorizedMarketPanel,
+    cfg: VectorizedBacktestConfig,
+) -> int | None:
+    if cfg.defensive_asset_instrument_id is None:
+        return None
+    try:
+        return panel.instrument_ids.index(int(cfg.defensive_asset_instrument_id))
+    except ValueError:
+        return None
+
+
+def _compute_causal_breadth(
+    panel: VectorizedMarketPanel,
+    cfg: VectorizedBacktestConfig,
+    *,
+    exclude_col: int | None = None,
+) -> FloatArray1D:
+    t_len = len(panel.dates)
+    if panel.breadth_pct is not None:
+        return panel.breadth_pct
+    if cfg.breadth_min_pct is None:
+        return np.full(t_len, np.nan, dtype=np.float64)
+    close = panel.close
+    finite = np.isfinite(close) & (close > _ZERO_TOL)
+    if exclude_col is not None and 0 <= exclude_col < close.shape[1]:
+        finite = finite.copy()
+        finite[:, exclude_col] = False
+    vals = np.where(finite, close, 0.0)
+    cs_val = np.cumsum(vals, axis=0)
+    cs_cnt = np.cumsum(finite.astype(np.int64), axis=0)
+    win = _BREADTH_MA_WINDOW
+    win_sum = cs_val.copy()
+    win_cnt = cs_cnt.copy()
+    if t_len > win:
+        win_sum[win:] = cs_val[win:] - cs_val[:-win]
+        win_cnt[win:] = cs_cnt[win:] - cs_cnt[:-win]
+    valid_ma = (win_cnt >= _BREADTH_MIN_SAMPLES) & finite & (~panel.is_suspended)
+    ma20 = np.where(valid_ma, win_sum / np.maximum(win_cnt, 1), np.nan)
+    above = valid_ma & (close > ma20)
+    denom = np.sum(valid_ma, axis=1)
+    numer = np.sum(above, axis=1)
+    return np.where(denom > 0, (numer / np.maximum(denom, 1)) * 100.0, np.nan)
+
+
+def _rolling_below_ma(
+    full_idx: FloatArray1D,
+    *,
+    window: int,
+    min_samples: int,
+    prefix_len: int,
+) -> BoolArray1D:
+    valid = np.isfinite(full_idx) & (full_idx > _ZERO_TOL)
+    cs_v = np.cumsum(np.where(valid, full_idx, 0.0))
+    cs_c = np.cumsum(valid.astype(np.int64))
+    w_sum = cs_v.copy()
+    w_cnt = cs_c.copy()
+    if full_idx.size > window:
+        w_sum[window:] = cs_v[window:] - cs_v[:-window]
+        w_cnt[window:] = cs_c[window:] - cs_c[:-window]
+    w_ma = np.where(w_cnt >= min_samples, w_sum / np.maximum(w_cnt, 1), np.nan)
+    return (valid & np.isfinite(w_ma) & (full_idx < w_ma))[prefix_len:]
+
+
+def _compute_causal_regime(
+    panel: VectorizedMarketPanel,
+    cfg: VectorizedBacktestConfig,
+    *,
+    exclude_col: int | None = None,
+) -> _RegimeSignals:
+    t_len = len(panel.dates)
+    breadth = _compute_causal_breadth(panel, cfg, exclude_col=exclude_col)
+    bench_below = np.zeros(t_len, dtype=np.bool_)
+    macro_off = np.zeros(t_len, dtype=np.bool_)
+    need_idx = (
+        cfg.benchmark_ma_window is not None or cfg.macro_regime_filter == "risk_on_only"
+    )
+    if need_idx and t_len > 0:
+        close = panel.close
+        finite = np.isfinite(close) & (close > _ZERO_TOL)
+        if exclude_col is not None and 0 <= exclude_col < close.shape[1]:
+            finite = finite.copy()
+            finite[:, exclude_col] = False
+        cnt = np.sum(finite, axis=1)
+        idx_close = np.where(
+            cnt > 0,
+            np.sum(np.where(finite, close, 0.0), axis=1) / np.maximum(cnt, 1),
+            np.nan,
+        )
+        prefix_len = 0
+        if (
+            panel.pre_window_index_close is not None
+            and panel.pre_window_index_close.size > 0
+        ):
+            prefix = panel.pre_window_index_close.astype(np.float64, copy=False)
+            full_idx = np.concatenate([prefix, idx_close])
+            prefix_len = prefix.size
+        else:
+            full_idx = idx_close
+        if cfg.benchmark_ma_window is not None:
+            bwin = max(2, int(cfg.benchmark_ma_window))
+            bench_below = _rolling_below_ma(
+                full_idx, window=bwin, min_samples=bwin, prefix_len=prefix_len
+            )
+        if cfg.macro_regime_filter == "risk_on_only":
+            macro_off = _rolling_below_ma(
+                full_idx,
+                window=_RISK_ON_MAX_WINDOW,
+                min_samples=_RISK_ON_MIN_SAMPLES,
+                prefix_len=prefix_len,
+            )
+
+    return _RegimeSignals(
+        breadth_pct=breadth,
+        bench_below_ma=bench_below,
+        macro_risk_off=macro_off,
+    )
+
+
 @dataclass(slots=True)
 class _SimState:
     shares: FloatArray1D
     bought_today: FloatArray1D
     last_valid_close: FloatArray1D
+    peak_close: FloatArray1D
     cash: float
     comm_rate: float
-    stamp_rate: float
-    transfer_rate: float
-    t_plus_1: bool
+    stamp_rate_vec: FloatArray1D
+    transfer_rate_vec: FloatArray1D
+    t_plus_1_vec: BoolArray1D
     total_notional: float = 0.0
     total_fees: float = 0.0
     total_slippage: float = 0.0
     blocked_buys: int = 0
     blocked_sells: int = 0
     adv_capped: int = 0
+    single_weight_cap_clips: int = 0
+    min_weight_drops: int = 0
+    breadth_de_risk_days: int = 0
+    april_empty_days: int = 0
+    benchmark_ma_off_days: int = 0
+    macro_defensive_days: int = 0
+    trailing_stop_exits: int = 0
+    vol_target_de_risk_days: int = 0
 
 
 def _cap_by_adv(
@@ -317,6 +842,48 @@ def _cap_by_adv(
     cap = np.where(valid_adv, max_participation * adv_row, np.inf)
     capped = int(np.count_nonzero(order_val > cap + _ZERO_TOL))
     return np.minimum(order_val, cap), capped
+
+
+def _is_april_date(date_str: str) -> bool:
+    return len(date_str) >= _ISO_MONTH_END and date_str[5:7] == "04"
+
+
+def _defensive_weights(
+    n_len: int,
+    defensive_col: int | None,
+    investable: float,
+) -> FloatArray1D:
+    w = np.zeros(n_len, dtype=np.float64)
+    if (
+        defensive_col is not None
+        and 0 <= defensive_col < n_len
+        and investable > _ZERO_TOL
+    ):
+        w[defensive_col] = investable
+    return w
+
+
+def _init_sim_state(
+    panel: VectorizedMarketPanel,
+    cfg: VectorizedBacktestConfig,
+    n_len: int,
+) -> _SimState:
+    etf_cols = (
+        panel.is_etf_mask.astype(np.bool_, copy=False)
+        if panel.is_etf_mask is not None
+        else np.full(n_len, bool(cfg.is_etf), dtype=np.bool_)
+    )
+    return _SimState(
+        shares=np.zeros(n_len, dtype=np.float64),
+        bought_today=np.zeros(n_len, dtype=np.float64),
+        last_valid_close=np.zeros(n_len, dtype=np.float64),
+        peak_close=np.zeros(n_len, dtype=np.float64),
+        cash=float(cfg.initial_cash),
+        comm_rate=max(0.0, cfg.commission_rate),
+        stamp_rate_vec=np.where(etf_cols, 0.0, max(0.0, cfg.stamp_duty_rate)),
+        transfer_rate_vec=np.where(etf_cols, 0.0, max(0.0, cfg.transfer_fee_rate)),
+        t_plus_1_vec=np.where(etf_cols, False, bool(cfg.enforce_t_plus_1)),
+    )
 
 
 class VectorizedBacktestEngine:
@@ -357,23 +924,25 @@ class VectorizedBacktestEngine:
             )
 
         rebal_mask = select_rebalance_mask(
-            panel.dates, cfg.rebalance_freq, cfg.rebalance_interval_days
+            panel.dates,
+            cfg.rebalance_freq,
+            cfg.rebalance_interval_days,
+            weekday_offset=cfg.rebalance_weekday_offset,
         )
-        weights_mat = self._resolve_weights(
+        def_col = _resolve_defensive_col(panel, cfg)
+        exclude_def = def_col if (def_col is not None and not cfg.is_etf) else None
+        weights_mat, row_cap_clips, row_min_drops = self._resolve_weights(
             panel, signals, target_weights, cfg, active_rows=rebal_mask
         )
-        exec_prices = _select_execution_prices(panel, cfg.price_mode)
-
-        state = _SimState(
-            shares=np.zeros(n_len, dtype=np.float64),
-            bought_today=np.zeros(n_len, dtype=np.float64),
-            last_valid_close=np.zeros(n_len, dtype=np.float64),
-            cash=float(cfg.initial_cash),
-            comm_rate=max(0.0, cfg.commission_rate),
-            stamp_rate=0.0 if cfg.is_etf else max(0.0, cfg.stamp_duty_rate),
-            transfer_rate=0.0 if cfg.is_etf else max(0.0, cfg.transfer_fee_rate),
-            t_plus_1=cfg.enforce_t_plus_1 and not cfg.is_etf,
+        regime = _compute_causal_regime(panel, cfg, exclude_col=exclude_def)
+        atr_mat = (
+            compute_causal_atr_20(panel)
+            if cfg.trailing_stop_mode == "atr_multiple"
+            else None
         )
+        exec_prices = _select_execution_prices(panel, cfg.price_mode)
+        investable = max(0.0, 1.0 - float(cfg.cash_target))
+        state = _init_sim_state(panel, cfg, n_len)
         nav_arr = np.empty(t_len, dtype=np.float64)
 
         for t in range(t_len):
@@ -385,16 +954,80 @@ class VectorizedBacktestEngine:
             )
 
             sig_idx = t - cfg.signal_lag
-            if sig_idx >= 0 and rebal_mask[sig_idx]:
+            stopped = self._check_trailing_stops(
+                panel,
+                sig_idx,
+                state,
+                cfg,
+                atr_mat=atr_mat,
+                defensive_col=def_col,
+            )
+            non_def_held = state.shares > _ZERO_TOL
+            if def_col is not None:
+                non_def_held = non_def_held.copy()
+                non_def_held[def_col] = False
+            april_force_exit = (
+                cfg.april_small_cap_empty
+                and _is_april_date(panel.dates[t])
+                and sig_idx >= 0
+                and bool(np.any(non_def_held))
+            )
+
+            if sig_idx >= 0 and (rebal_mask[sig_idx] or april_force_exit):
+                gated = self._evaluate_regime_gate(
+                    exec_date=panel.dates[t],
+                    sig_idx=sig_idx,
+                    regime=regime,
+                    state=state,
+                    cfg=cfg,
+                )
+                if gated:
+                    target_w = _defensive_weights(n_len, def_col, investable)
+                else:
+                    target_w = weights_mat[sig_idx].copy()
+                    state.single_weight_cap_clips += int(row_cap_clips[sig_idx])
+                    state.min_weight_drops += int(row_min_drops[sig_idx])
+                    if stopped is not None and np.any(stopped):
+                        target_w[stopped] = 0.0
+                        state.trailing_stop_exits += int(np.count_nonzero(stopped))
+                    if cfg.target_vol_annual is not None:
+                        target_w = self._apply_vol_targeting(
+                            panel=panel,
+                            sig_idx=sig_idx,
+                            target_w=target_w,
+                            investable=investable,
+                            defensive_col=def_col,
+                            state=state,
+                            cfg=cfg,
+                        )
                 self._execute_rebalance_day(
                     panel=panel,
                     t=t,
-                    target_w=weights_mat[sig_idx],
+                    target_w=target_w,
+                    exec_p=exec_prices[t],
+                    state=state,
+                    cfg=cfg,
+                )
+            elif stopped is not None and np.any(stopped):
+                state.trailing_stop_exits += int(np.count_nonzero(stopped))
+                self._execute_stop_sells(
+                    panel=panel,
+                    t=t,
+                    stopped=stopped,
                     exec_p=exec_prices[t],
                     state=state,
                     cfg=cfg,
                 )
 
+            held_now = state.shares > _ZERO_TOL
+            state.peak_close = np.where(
+                held_now,
+                np.maximum(
+                    state.peak_close,
+                    np.where(valid_close, close_t, state.peak_close),
+                ),
+                0.0,
+            )
             mtm_prices = np.where(valid_close, close_t, state.last_valid_close)
             nav_arr[t] = state.cash + float(np.dot(state.shares, mtm_prices))
 
@@ -433,7 +1066,147 @@ class VectorizedBacktestEngine:
             blocked_sells=state.blocked_sells,
             adv_capped_orders=state.adv_capped,
             elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            single_weight_cap_clips=state.single_weight_cap_clips,
+            min_weight_drops=state.min_weight_drops,
+            breadth_de_risk_days=state.breadth_de_risk_days,
+            april_empty_days=state.april_empty_days,
+            benchmark_ma_off_days=state.benchmark_ma_off_days,
+            macro_defensive_days=state.macro_defensive_days,
+            trailing_stop_exits=state.trailing_stop_exits,
+            vol_target_de_risk_days=state.vol_target_de_risk_days,
         )
+
+    @staticmethod
+    def _evaluate_regime_gate(
+        *,
+        exec_date: str,
+        sig_idx: int,
+        regime: _RegimeSignals,
+        state: _SimState,
+        cfg: VectorizedBacktestConfig,
+    ) -> bool:
+        if cfg.macro_regime_filter == "defensive_cash":
+            state.macro_defensive_days += 1
+            return True
+        if cfg.macro_regime_filter == "risk_on_only" and bool(
+            regime.macro_risk_off[sig_idx]
+        ):
+            state.macro_defensive_days += 1
+            return True
+        if cfg.april_small_cap_empty and _is_april_date(exec_date):
+            state.april_empty_days += 1
+            return True
+        if cfg.breadth_min_pct is not None:
+            bval = float(regime.breadth_pct[sig_idx])
+            if math.isfinite(bval) and bval < cfg.breadth_min_pct:
+                state.breadth_de_risk_days += 1
+                return True
+        if cfg.benchmark_ma_window is not None and bool(regime.bench_below_ma[sig_idx]):
+            state.benchmark_ma_off_days += 1
+            return True
+        return False
+
+    @staticmethod
+    def _apply_vol_targeting(
+        *,
+        panel: VectorizedMarketPanel,
+        sig_idx: int,
+        target_w: FloatArray1D,
+        investable: float,
+        defensive_col: int | None,
+        state: _SimState,
+        cfg: VectorizedBacktestConfig,
+    ) -> FloatArray1D:
+        if cfg.target_vol_annual is None or cfg.target_vol_annual <= _ZERO_TOL:
+            return target_w
+        realized_vol = compute_portfolio_realized_vol_annual(panel, sig_idx, target_w)
+        if realized_vol <= cfg.target_vol_annual + _ZERO_TOL:
+            return target_w
+        scale = max(0.0, min(1.0, float(cfg.target_vol_annual) / realized_vol))
+        scaled = target_w * scale
+        state.vol_target_de_risk_days += 1
+        if defensive_col is not None and 0 <= defensive_col < scaled.size:
+            freed = max(0.0, investable - float(np.sum(scaled)))
+            scaled[defensive_col] += freed
+        return scaled
+
+    @staticmethod
+    def _check_trailing_stops(
+        panel: VectorizedMarketPanel,
+        sig_idx: int,
+        state: _SimState,
+        cfg: VectorizedBacktestConfig,
+        *,
+        atr_mat: FloatArray2D | None = None,
+        defensive_col: int | None = None,
+    ) -> BoolArray1D | None:
+        mode = cfg.trailing_stop_mode
+        if sig_idx < 0 or (mode == "none" and cfg.trailing_stop_pct is None):
+            return None
+        held = (state.shares > _ZERO_TOL) & (state.peak_close > _ZERO_TOL)
+        if defensive_col is not None and 0 <= defensive_col < held.size:
+            held = held.copy()
+            held[defensive_col] = False
+        if not np.any(held):
+            return None
+        close_sig = panel.close[sig_idx]
+        valid_sig = np.isfinite(close_sig) & (close_sig > _ZERO_TOL)
+        if mode == "atr_multiple":
+            if (
+                atr_mat is None
+                or cfg.trailing_stop_value is None
+                or cfg.trailing_stop_value <= 0.0
+            ):
+                return None
+            atr_row = atr_mat[sig_idx]
+            valid_atr = np.isfinite(atr_row) & (atr_row > _ZERO_TOL)
+            threshold = state.peak_close - float(cfg.trailing_stop_value) * atr_row
+            return held & valid_sig & valid_atr & (close_sig <= threshold + _ZERO_TOL)
+        stop_pct = (
+            cfg.trailing_stop_value
+            if mode == "hwm_pct" and cfg.trailing_stop_value is not None
+            else cfg.trailing_stop_pct
+        )
+        if stop_pct is None:
+            return None
+        threshold = state.peak_close * (1.0 - float(stop_pct))
+        return held & valid_sig & (close_sig <= threshold + _ZERO_TOL)
+
+    def _execute_stop_sells(
+        self,
+        *,
+        panel: VectorizedMarketPanel,
+        t: int,
+        stopped: BoolArray1D,
+        exec_p: FloatArray1D,
+        state: _SimState,
+        cfg: VectorizedBacktestConfig,
+    ) -> None:
+        valid_exec = np.isfinite(exec_p) & (exec_p > _ZERO_TOL)
+        mtm_exec = np.where(valid_exec, exec_p, state.last_valid_close)
+        delta_val = np.where(stopped, -state.shares * mtm_exec, 0.0)
+        if cfg.price_mode == "next_open":
+            blocked_sell = (
+                (~valid_exec) | panel.is_suspended[t] | panel.is_one_word_limit[t]
+            )
+        else:
+            blocked_sell = (
+                (~valid_exec)
+                | panel.is_suspended[t]
+                | panel.is_one_word_limit[t]
+                | panel.is_limit_down[t]
+            )
+        want_sell = delta_val < -_ZERO_TOL
+        state.blocked_sells += int(np.count_nonzero(want_sell & blocked_sell))
+        day = _DayContext(
+            delta_val=delta_val,
+            exec_p=exec_p,
+            valid_exec=valid_exec,
+            mtm_exec=mtm_exec,
+            adv_row=panel.adv_20d[t],
+            vol_row=panel.volatility_20d[t],
+        )
+        self._apply_sells(day, want_sell & (~blocked_sell), state, cfg)
 
     def _resolve_weights(
         self,
@@ -443,7 +1216,9 @@ class VectorizedBacktestEngine:
         cfg: VectorizedBacktestConfig,
         *,
         active_rows: BoolArray1D | None = None,
-    ) -> FloatArray2D:
+    ) -> tuple[FloatArray2D, npt.NDArray[np.int64], npt.NDArray[np.int64]]:
+        t_len = len(panel.dates)
+        zero_counts = np.zeros(t_len, dtype=np.int64)
         if target_weights is not None:
             if target_weights.shape != panel.close.shape:
                 msg = (
@@ -451,7 +1226,7 @@ class VectorizedBacktestEngine:
                     f"does not match panel shape {panel.close.shape}"
                 )
                 raise ValueError(msg)
-            return target_weights
+            return target_weights, zero_counts, zero_counts.copy()
         if signals is None:
             msg = (
                 "VectorizedBacktestEngine.run requires either signals or target_weights"
@@ -463,11 +1238,20 @@ class VectorizedBacktestEngine:
                 f"does not match panel shape {panel.close.shape}"
             )
             raise ValueError(msg)
-        return signals_to_target_weights(
+        return _compute_target_weights_and_counts(
             signals,
-            top_k=cfg.top_k,
-            exit_rank=cfg.exit_rank,
-            weight_scheme=cfg.weight_scheme,
+            _TargetWeightSpec(
+                top_k=cfg.top_k,
+                exit_rank=cfg.exit_rank,
+                weight_scheme=cfg.weight_scheme,
+                allocation_method=cfg.allocation_method,
+                cash_target=cfg.cash_target,
+                max_single_weight=cfg.max_single_weight,
+                min_weight=cfg.min_weight,
+                turnover_penalty_lambda=cfg.turnover_penalty_lambda,
+                max_industry_weight=cfg.max_industry_weight,
+            ),
+            panel=panel,
             active_rows=active_rows,
         )
 
@@ -545,11 +1329,12 @@ class VectorizedBacktestEngine:
         cfg: VectorizedBacktestConfig,
     ) -> None:
         sell_val = np.where(sell_mask, -day.delta_val, 0.0)
-        if state.t_plus_1:
-            sellable = np.maximum(state.shares - state.bought_today, 0.0)
-            sell_val = np.minimum(sell_val, sellable * day.mtm_exec)
-        else:
-            sell_val = np.minimum(sell_val, state.shares * day.mtm_exec)
+        sellable = np.where(
+            state.t_plus_1_vec,
+            np.maximum(state.shares - state.bought_today, 0.0),
+            state.shares,
+        )
+        sell_val = np.minimum(sell_val, sellable * day.mtm_exec)
 
         sell_val, capped = _cap_by_adv(sell_val, day.adv_row, cfg.max_adv_participation)
         state.adv_capped += capped
@@ -570,11 +1355,11 @@ class VectorizedBacktestEngine:
             sell_shares = np.floor((sell_shares * (1.0 + _ZERO_TOL)) / lot) * lot
         sell_shares = np.minimum(sell_shares, state.shares)
         actual_val = sell_shares * day.exec_p
-        fee_rate = state.comm_rate + state.stamp_rate + state.transfer_rate
+        fee_rate_vec = state.comm_rate + state.stamp_rate_vec + state.transfer_rate_vec
         # Sell execution price cannot fall below zero: cap sell slippage so net
         # sell proceeds (actual_val - fees - slip_cost) are strictly non-negative.
-        capped_sell_slip = np.minimum(sell_slip, max(0.0, 1.0 - fee_rate))
-        fees = float(np.sum(actual_val * fee_rate))
+        capped_sell_slip = np.minimum(sell_slip, np.maximum(0.0, 1.0 - fee_rate_vec))
+        fees = float(np.sum(actual_val * fee_rate_vec))
         slip_cost = float(np.sum(actual_val * capped_sell_slip))
         state.shares -= sell_shares
         state.cash += float(np.sum(actual_val)) - fees - slip_cost
@@ -601,8 +1386,8 @@ class VectorizedBacktestEngine:
             impact_model=cfg.impact_model,
             impact_y=cfg.impact_y,
         )
-        fee_rate = state.comm_rate + state.transfer_rate
-        required = float(np.sum(buy_val * (1.0 + fee_rate + buy_slip)))
+        fee_rate_vec = state.comm_rate + state.transfer_rate_vec
+        required = float(np.sum(buy_val * (1.0 + fee_rate_vec + buy_slip)))
         if required > state.cash and required > _ZERO_TOL:
             buy_val = buy_val * max(0.0, state.cash / required)
             buy_slip = _slippage_rate_vec(
@@ -621,7 +1406,7 @@ class VectorizedBacktestEngine:
             lot = float(cfg.lot_size)
             buy_shares = np.floor((buy_shares * (1.0 + _ZERO_TOL)) / lot) * lot
         actual_val = buy_shares * day.exec_p
-        fees = float(np.sum(actual_val * fee_rate))
+        fees = float(np.sum(actual_val * fee_rate_vec))
         slip_cost = float(np.sum(actual_val * buy_slip))
         outflow = float(np.sum(actual_val)) + fees + slip_cost
         if outflow > state.cash + _ZERO_TOL and outflow > _ZERO_TOL:
@@ -631,7 +1416,7 @@ class VectorizedBacktestEngine:
                 lot = float(cfg.lot_size)
                 buy_shares = np.floor(buy_shares / lot) * lot
             actual_val = buy_shares * day.exec_p
-            fees = float(np.sum(actual_val * fee_rate))
+            fees = float(np.sum(actual_val * fee_rate_vec))
             slip_cost = float(np.sum(actual_val * buy_slip))
             outflow = float(np.sum(actual_val)) + fees + slip_cost
 
@@ -721,31 +1506,9 @@ def build_panel_from_dataframe(
             out[row_t, row_i] = vals
         return out
 
-    close_col = "adj_close" if "adj_close" in ordered.columns else "close"
-    if close_col == "adj_close":
-        open_col = (
-            "adj_open"
-            if "adj_open" in ordered.columns
-            else (
-                "eq.open"
-                if "eq.open" in ordered.columns
-                else ("etf.open" if "etf.open" in ordered.columns else "open")
-            )
-        )
-        vwap_col = (
-            "adj_vwap"
-            if "adj_vwap" in ordered.columns
-            else (
-                "eq.vwap"
-                if "eq.vwap" in ordered.columns
-                else ("etf.vwap" if "etf.vwap" in ordered.columns else "vwap")
-            )
-        )
-    else:
-        open_col = "open"
-        vwap_col = "vwap"
-    adv_col = "adv_20d" if "adv_20d" in ordered.columns else "eq.adv_20d"
-
+    close_col, open_col, vwap_col, adv_col, high_col, low_col = _resolve_panel_columns(
+        ordered.columns
+    )
     if "volatility_20d" not in ordered.columns and close_col in ordered.columns:
         ordered = (
             ordered.sort(["instrument_id", "trade_date"])
@@ -765,9 +1528,12 @@ def build_panel_from_dataframe(
     close_mat = _fill_float(close_col)
     open_mat = _fill_float(open_col, fallback=close_mat)
     vwap_mat = _fill_float(vwap_col, fallback=close_mat)
+    high_mat = _fill_float(high_col, fallback=close_mat) if high_col else None
+    low_mat = _fill_float(low_col, fallback=close_mat) if low_col else None
     adv_mat = _fill_float(adv_col)
     vol_mat = _fill_float("volatility_20d")
     vol_mat = np.where(np.isfinite(vol_mat), vol_mat, 0.02)
+    industries_by_date = _extract_pit_industries_by_date(ordered, dates, inst_ids)
 
     panel = VectorizedMarketPanel(
         dates=dates,
@@ -781,6 +1547,78 @@ def build_panel_from_dataframe(
         is_limit_down=_fill_bool("is_limit_down", default=False),
         adv_20d=adv_mat,
         volatility_20d=vol_mat,
+        high=high_mat,
+        low=low_mat,
+        industries_by_date=industries_by_date,
     )
     sig_mat = _fill_float(signal_col) if signal_col is not None else None
     return panel, sig_mat
+
+
+def _resolve_panel_columns(
+    columns: list[str],
+) -> tuple[str, str, str, str, str | None, str | None]:
+    col_set = set(columns)
+    close_col = "adj_close" if "adj_close" in col_set else "close"
+    if close_col == "adj_close":
+        open_col = next(
+            (c for c in ("adj_open", "eq.open", "etf.open") if c in col_set), "open"
+        )
+        vwap_col = next(
+            (c for c in ("adj_vwap", "eq.vwap", "etf.vwap") if c in col_set), "vwap"
+        )
+    else:
+        open_col = "open"
+        vwap_col = "vwap"
+    adv_col = "adv_20d" if "adv_20d" in col_set else "eq.adv_20d"
+    high_col = next(
+        (c for c in ("eq.high", "etf.high", "market.high", "high") if c in col_set),
+        None,
+    )
+    low_col = next(
+        (c for c in ("eq.low", "etf.low", "market.low", "low") if c in col_set), None
+    )
+    return close_col, open_col, vwap_col, adv_col, high_col, low_col
+
+
+def _extract_pit_industries_by_date(
+    ordered: pl.DataFrame,
+    dates: tuple[str, ...],
+    inst_ids: tuple[int, ...],
+) -> tuple[tuple[str, ...], ...] | None:
+    """Build strictly causal ``(T, N)`` per-date industry matrix (forward-fill only)."""
+    ind_col = (
+        "industry"
+        if "industry" in ordered.columns
+        else ("eq.industry" if "eq.industry" in ordered.columns else None)
+    )
+    if ind_col is None:
+        return None
+    date_to_idx = {d: i for i, d in enumerate(dates)}
+    id_to_idx = {iid: j for j, iid in enumerate(inst_ids)}
+    t_len = len(dates)
+    n_len = len(inst_ids)
+    grid: list[list[str | None]] = [[None] * n_len for _ in range(t_len)]
+    for row in ordered.select("trade_date", "instrument_id", ind_col).iter_rows(
+        named=True
+    ):
+        ti = date_to_idx.get(str(row["trade_date"]))
+        ci = id_to_idx.get(int(row["instrument_id"]))
+        if ti is not None and ci is not None and row[ind_col] is not None:
+            raw = str(row[ind_col]).strip()
+            if raw:
+                grid[ti][ci] = raw
+
+    # Strictly causal forward-fill along time axis: never peeks at future labels!
+    last_known = ["Unclassified"] * n_len
+    rows_out: list[tuple[str, ...]] = []
+    for ti in range(t_len):
+        row_vals = grid[ti]
+        resolved: list[str] = []
+        for ci in range(n_len):
+            val = row_vals[ci]
+            if val is not None:
+                last_known[ci] = val
+            resolved.append(last_known[ci])
+        rows_out.append(tuple(resolved))
+    return tuple(rows_out)

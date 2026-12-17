@@ -709,7 +709,7 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 
 		expect(await screen.findByTestId("backtest-live-progress")).toBeInTheDocument();
 		expect(isIndependentCompareTab()).toBe(true);
-		expect(screen.getByTestId("backtest-parameter-sweep")).toBeInTheDocument();
+		expect(await screen.findByTestId("backtest-parameter-sweep")).toBeInTheDocument();
 
 		// Open caliber popover sheet
 		fireEvent.click(screen.getByTestId("backtest-caliber-popover-trigger"));

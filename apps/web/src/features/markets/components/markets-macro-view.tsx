@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { MacroMiniChart } from "@/components/data/macro-mini-chart";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
-import { Panel, PanelBody, PanelHeader } from "@/features/shell";
+import { Panel, PanelBody, PanelHeader, useQueryClockStore } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatPct, formatSignedPct } from "@/lib/format-market";
 import { useMacroQuadrants } from "../hooks/use-markets-v2";
@@ -28,6 +28,9 @@ function rebaseSeriesTo100(values: readonly (number | null | undefined)[]): {
 
 export function MarketsMacroView() {
 	const [lookbackYears, setLookbackYears] = useState<number>(10);
+	const clockMode = useQueryClockStore((state) => state.mode);
+	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
+	const isHistoricalMode = clockMode === "historical";
 	const query = useMacroQuadrants(lookbackYears);
 
 	if (query.isLoading) {
@@ -99,6 +102,45 @@ export function MarketsMacroView() {
 					))}
 				</div>
 			</div>
+
+			{/* Historical Mode: Non-Same-Window Stage Strip strictly separated outside chart time axes */}
+			{isHistoricalMode && (
+				<section
+					aria-label="非同窗阶段条独立示例"
+					data-testid="macro-historical-stage-strip"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-strip) px-3 py-2 text-xs"
+				>
+					<div className="flex flex-wrap items-center gap-2">
+						<span className="rounded-(--radius-2) border border-(--brand-accent) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-medium text-(--brand-accent-stamp-fg)">
+							独立示例
+						</span>
+						<span className="font-medium text-(--text-primary)">非同窗宏观阶段参考条（已移出时间横轴）</span>
+						<span className="text-(--text-secondary)">
+							快照日 {clockAsOfDate ?? data.clock?.as_of_date ?? "—"} 仅作对照，不与下方时间轴混画同窗坐标
+						</span>
+					</div>
+					<div className="flex flex-wrap items-center gap-1.5 font-data text-(--text-secondary)">
+						{["宽松修复", "景气扩张", "滞胀紧缩", "衰退防御"].map((stage, idx) => {
+							const pct = q1.current_percentile_rank;
+							const activeIdx =
+								pct === null || pct === undefined ? -1 : pct >= 0.7 ? 0 : pct >= 0.45 ? 1 : pct >= 0.2 ? 2 : 3;
+							const isMatch = idx === activeIdx;
+							return (
+								<span
+									key={stage}
+									className={`rounded-(--radius-2) border px-2 py-0.5 ${
+										isMatch
+											? "border-(--brand-accent) bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
+											: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-tertiary)"
+									}`}
+								>
+									{stage}
+								</span>
+							);
+						})}
+					</div>
+				</section>
+			)}
 
 			{/* 2×2 Responsive Quadrant Grid */}
 			<div className="grid grid-cols-1 gap-(--section-gap) lg:grid-cols-2">
@@ -258,7 +300,19 @@ export function MarketsMacroView() {
 						/>
 						{hasRiskAssetCurves && (
 							<div className="border-t border-(--color-border-subtle) pt-2">
-								<p className="mb-1 text-xs text-(--color-foreground-tertiary)">黄金 / 纳指相对走势（起点 = 100）</p>
+								<div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs text-(--color-foreground-tertiary)">
+									<span>黄金 / 纳指相对走势（起点 = 100）</span>
+									<span data-testid="macro-risk-assets-spot" className="font-data tabular-nums">
+										纵轴为归一读数 · 现价：黄金{" "}
+										{q3.latest_gold_close !== null && q3.latest_gold_close !== undefined
+											? q3.latest_gold_close.toFixed(0)
+											: "—"}{" "}
+										· 纳指{" "}
+										{q3.latest_nasdaq_close !== null && q3.latest_nasdaq_close !== undefined
+											? q3.latest_nasdaq_close.toFixed(0)
+											: "—"}
+									</span>
+								</div>
 								<MacroMiniChart
 									title="黄金与纳指相对走势"
 									ariaLabel="黄金与纳指归一化相对走势图"
@@ -271,10 +325,7 @@ export function MarketsMacroView() {
 											values: goldRebased.indexed,
 											color: "var(--chart-run-5)",
 											lineStyle: "solid",
-											formatValue: () =>
-												q3.latest_gold_close !== null && q3.latest_gold_close !== undefined
-													? q3.latest_gold_close.toFixed(0)
-													: "—",
+											formatValue: (v) => v.toFixed(1),
 										},
 										{
 											id: "nasdaq",
@@ -282,15 +333,25 @@ export function MarketsMacroView() {
 											values: nasdaqRebased.indexed,
 											color: "var(--chart-run-6)",
 											lineStyle: "dashed",
-											formatValue: () =>
-												q3.latest_nasdaq_close !== null && q3.latest_nasdaq_close !== undefined
-													? q3.latest_nasdaq_close.toFixed(0)
-													: "—",
+											formatValue: (v) => v.toFixed(1),
 										},
 									]}
 								/>
 							</div>
 						)}
+						<div
+							data-testid="macro-copper-gold-raw-reading"
+							className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-strip) px-2.5 py-1.5 text-xs"
+						>
+							<span className="font-medium text-(--text-secondary)">原始读数区 · 铜金比（单点）</span>
+							<span className="font-data text-(--text-tertiary) tabular-nums">
+								黄金现货{" "}
+								{q3.latest_gold_close !== null && q3.latest_gold_close !== undefined
+									? q3.latest_gold_close.toFixed(1)
+									: "—"}{" "}
+								· 铜金比单点移出时间轴，仅展示原始读数（零伪趋势线）
+							</span>
+						</div>
 					</PanelBody>
 				</Panel>
 

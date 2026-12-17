@@ -9,6 +9,7 @@ from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import FeeModel, InstrumentRuleProvider
 
 from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.execution.fee_override import OverrideFeeModel
 
 
 def build_fee_statement(
@@ -18,16 +19,21 @@ def build_fee_statement(
     display_map: dict[InstrumentId, str] | None,
 ) -> dict[str, object] | None:
     """Never backfill legacy/override costs with a different model at read time."""
-    if provider is None or not isinstance(model, AShareFeeModel):
+    if provider is None or not isinstance(model, (AShareFeeModel, OverrideFeeModel)):
         return None
     rows: list[dict[str, object]] = []
     for fill in report.fill_log:
         day = fill.event_time.date().isoformat()
-        schedule = provider.get_fee_schedule(fill.instrument_id, day)
-        if schedule is None:
+        raw_schedule = provider.get_fee_schedule(fill.instrument_id, day)
+        if raw_schedule is None:
             raise AppProcessError(f"missing executed fee schedule: {fill.fill_id}")
+        schedule = (
+            model.effective_schedule(raw_schedule)
+            if isinstance(model, OverrideFeeModel)
+            else raw_schedule
+        )
         commission, stamp, transfer = model.components(
-            fill.fill_price, fill.filled_quantity, fill.direction, schedule
+            fill.fill_price, fill.filled_quantity, fill.direction, raw_schedule
         )
         if not isclose(
             commission + stamp + transfer, fill.fee, rel_tol=1e-12, abs_tol=1e-8

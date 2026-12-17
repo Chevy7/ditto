@@ -147,7 +147,7 @@ export function SessionTriagePanel({
 									<p className="truncate font-data text-xs font-semibold text-(--color-foreground)">
 										订单 {execution.order_id}
 									</p>
-									<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+									<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 										{fill
 											? `${fill.direction.toUpperCase()} ${fill.quantity} @ ${fill.fill_price}`
 											: `原因：${execution.reason ?? "未提供"}`}
@@ -159,7 +159,7 @@ export function SessionTriagePanel({
 									{CATEGORY_LABEL[category]}
 								</span>
 							</div>
-							<p className="mt-1.5 text-[11px] leading-5 text-(--color-foreground-secondary)">
+							<p className="mt-1.5 text-xs leading-5 text-(--color-foreground-secondary)">
 								下一步：{executionNextStep(category, governedEtf)}
 							</p>
 						</div>
@@ -172,7 +172,7 @@ export function SessionTriagePanel({
 								<p className="truncate font-data text-xs font-semibold text-(--color-foreground)">
 									订单 {refusal.orderId}
 								</p>
-								<p className="mt-1 break-all text-[11px] text-(--color-foreground-tertiary)">
+								<p className="mt-1 break-all text-xs text-(--color-foreground-tertiary)">
 									证据：［{refusal.code}］{refusal.detail}
 								</p>
 							</div>
@@ -180,7 +180,7 @@ export function SessionTriagePanel({
 								服务端拒绝
 							</span>
 						</div>
-						<p className="mt-1.5 text-[11px] leading-5 text-(--color-foreground-secondary)">
+						<p className="mt-1.5 text-xs leading-5 text-(--color-foreground-secondary)">
 							下一步：{refusalNextStep(governedEtf, sessionStatus)}
 						</p>
 					</div>
@@ -198,7 +198,7 @@ export function SessionTriagePanel({
 							{EOD_SUMMARY_LABEL[status]}
 						</span>
 					</div>
-					<p className="mt-1.5 text-[11px] leading-5 text-(--color-foreground-secondary)">
+					<p className="mt-1.5 text-xs leading-5 text-(--color-foreground-secondary)">
 						{eodNextStep(reconciliation, status)}
 					</p>
 				</div>

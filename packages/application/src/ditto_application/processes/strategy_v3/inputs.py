@@ -28,7 +28,9 @@ from ditto_strategy.spec_v3.models import (
     RegimeExitBlock,
     ScreenerFilterRule,
     StandardizeMethodV3,
+    StrategySpecV3,
     StrategySpecV3Error,
+    TrailingStopModeV3,
     UniverseMaskBlock,
 )
 from ditto_strategy.spec_v3.screener import ScreenerSpec
@@ -47,9 +49,13 @@ __all__ = [
     "ExecutionAssumptionsInput",
     "FullBacktestV3Output",
     "FullBacktestV3Request",
+    "PaperBindingMode",
     "RegimeExitInput",
+    "RuleTriggerSummary",
     "ScreenerFilterRuleInput",
     "ScreenerSpecInput",
+    "StrategyActivationOutput",
+    "StrategyPaperBindingReceipt",
     "StrategyV3CreateInput",
     "StrategyV3UpdateInput",
     "UniverseMaskInput",
@@ -117,6 +123,10 @@ class RegimeExitInput:
     trailing_stop_pct: float | None = None
     april_small_cap_empty: bool = False
     benchmark_ma_window: int | None = None
+    trailing_stop_mode: TrailingStopModeV3 = "none"
+    trailing_stop_value: float | None = None
+    target_vol_annual: float | None = None
+    defensive_asset_instrument_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +141,8 @@ class AllocationRebalanceInput:
     min_weight: float = 0.0
     enter_rank: int = 20
     exit_rank: int = 30
+    turnover_penalty_lambda: float | None = None
+    max_industry_weight: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +213,32 @@ class StrategyV3UpdateInput:
     paper_price_mode: PaperPriceModeV3 | None = None
 
 
+type PaperBindingMode = Literal["auto_create_dedicated", "bind_existing", "none"]
+
+
+@dataclass(frozen=True, slots=True)
+class StrategyPaperBindingReceipt:
+    """Readback & activation receipt for 1:1 StrategyV3 -> Paper account binding."""
+
+    account_id: str
+    account_name: str
+    auto_follow: bool
+    price_mode: PaperPriceModeV3
+    account_created: bool = False
+    initial_cash: float | None = None
+    next_signal_date: str | None = None
+    rebound_from_strategy_id: str | None = None
+    rebound_from_strategy_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StrategyActivationOutput:
+    """Combined StrategyV3 activation result with optional Paper binding receipt."""
+
+    spec: StrategySpecV3
+    paper_binding: StrategyPaperBindingReceipt | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class FullBacktestV3Request:
     """Parameters for running realistic full backtest validation on a StrategySpecV3."""
@@ -215,6 +253,41 @@ class FullBacktestV3Request:
 
 
 @dataclass(frozen=True, slots=True)
+class RuleTriggerSummary:
+    """Deterministic counts of Block 3 / Block 4 / A-share execution rule triggers."""
+
+    breadth_de_risk_days: int = 0
+    macro_de_risk_days: int = 0
+    benchmark_ma_de_risk_days: int = 0
+    april_empty_days: int = 0
+    trailing_stop_exits: int = 0
+    single_weight_cap_clips: int = 0
+    min_weight_drops: int = 0
+    suspension_deferrals: int = 0
+    one_word_limit_blocks: int = 0
+    limit_blocks: int = 0
+    adv_capped_orders: int = 0
+    vol_target_de_risk_days: int = 0
+
+    def to_dict(self) -> dict[str, int]:
+        """Serialize trigger counts into a JSON-ready mapping."""
+        return {
+            "breadth_de_risk_days": self.breadth_de_risk_days,
+            "macro_de_risk_days": self.macro_de_risk_days,
+            "benchmark_ma_de_risk_days": self.benchmark_ma_de_risk_days,
+            "april_empty_days": self.april_empty_days,
+            "trailing_stop_exits": self.trailing_stop_exits,
+            "single_weight_cap_clips": self.single_weight_cap_clips,
+            "min_weight_drops": self.min_weight_drops,
+            "suspension_deferrals": self.suspension_deferrals,
+            "one_word_limit_blocks": self.one_word_limit_blocks,
+            "limit_blocks": self.limit_blocks,
+            "adv_capped_orders": self.adv_capped_orders,
+            "vol_target_de_risk_days": self.vol_target_de_risk_days,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class FullBacktestV3Output:
     """Realistic full-backtest validation bundle for a 5-block StrategySpecV3."""
 
@@ -224,6 +297,12 @@ class FullBacktestV3Output:
     screen: FastScreenOutput
     walk_forward: WalkForwardOutput | None
     capacity: CapacityCurveOutput | None
+    run_id: str | None = None
+    engine_track: Literal["track1", "track2"] = "track2"
+    verified_spec_hash: str | None = None
+    rule_triggers: RuleTriggerSummary | None = None
+    total_trades: int = 0
+    final_nav: float | None = None
 
 
 def to_universe_block(inp: UniverseMaskInput) -> UniverseMaskBlock:
@@ -293,6 +372,10 @@ def to_regime_block(inp: RegimeExitInput) -> RegimeExitBlock:
             trailing_stop_pct=inp.trailing_stop_pct,
             april_small_cap_empty=inp.april_small_cap_empty,
             benchmark_ma_window=inp.benchmark_ma_window,
+            trailing_stop_mode=inp.trailing_stop_mode,
+            trailing_stop_value=inp.trailing_stop_value,
+            target_vol_annual=inp.target_vol_annual,
+            defensive_asset_instrument_id=inp.defensive_asset_instrument_id,
         )
     except StrategySpecV3Error as exc:
         raise AppCommandError(str(exc)) from exc
@@ -310,6 +393,8 @@ def to_allocation_block(inp: AllocationRebalanceInput) -> AllocationRebalanceBlo
             min_weight=inp.min_weight,
             enter_rank=inp.enter_rank,
             exit_rank=inp.exit_rank,
+            turnover_penalty_lambda=inp.turnover_penalty_lambda,
+            max_industry_weight=inp.max_industry_weight,
         )
     except StrategySpecV3Error as exc:
         raise AppCommandError(str(exc)) from exc

@@ -9,12 +9,13 @@ payload, avoiding binary floating-point drift during replay.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
 from decimal import Decimal
 from types import TracebackType
 from typing import cast
+from uuid import uuid4
 
 import orjson
 from ditto_kernel.identity import InstrumentId
@@ -27,6 +28,7 @@ from ditto_portfolio.account_ledger import (
     AccountEventType,
     AccountKind,
     AccountLedgerChronologyConflict,
+    AccountLedgerError,
     AccountLedgerRevisionConflict,
     FlowPosition,
     create_account_event,
@@ -162,6 +164,10 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
 
     def create_account(self, account: AccountDefinition) -> AccountDefinition:
         """Create an immutable identity or replay the exact existing identity."""
+        if account.account_id.strip().upper() == "ALL_MANUAL":
+            raise AccountLedgerError(
+                "ALL_MANUAL is a reserved virtual consolidated account identifier"
+            )
         existing = self.get_account(account.account_id)
         if existing is not None:
             if existing != account:
@@ -204,6 +210,30 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
         """Append exactly one immutable event."""
         return self.append_many((event,))[0]
 
+    @contextmanager
+    def _write_tx(self) -> Generator[None]:
+        connection = self._db
+        if connection.in_transaction:
+            sp = f"ditto_journal_{uuid4().hex[:12]}"
+            connection.execute(f"SAVEPOINT {sp}")
+            try:
+                yield
+            except BaseException:
+                connection.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                connection.execute(f"RELEASE SAVEPOINT {sp}")
+                raise
+            else:
+                connection.execute(f"RELEASE SAVEPOINT {sp}")
+            return
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            connection.rollback()
+            raise
+        else:
+            connection.commit()
+
     def append_if_revision(
         self,
         event: AccountEvent,
@@ -213,43 +243,33 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
         """
         Append only when the account stream still matches the expected revision.
 
-        The check and the insert share one ``BEGIN IMMEDIATE`` transaction, so
+        The check and the insert share one ``BEGIN IMMEDIATE`` transaction (or
+        a nested savepoint inside an outer ``trading.sqlite`` transaction), so
         any concurrent append invalidates this one instead of racing past it.
         The guarded append also refuses to trail events dated after it, because
         the ledger projection replays in append order.
         """
         connection = self._db
         try:
-            connection.execute("BEGIN IMMEDIATE")
-            current = ledger_hash_from_event_hashes(
-                row[0]
-                for row in connection.execute(
-                    _LIST_EVENT_HASHES,
-                    (event.account_id,),
-                ).fetchall()
-            )
-            if current != expected_ledger_hash:
-                raise AccountLedgerRevisionConflict(
-                    f"account ledger revision conflict: {event.account_id}"
+            with self._write_tx():
+                current = ledger_hash_from_event_hashes(
+                    row[0]
+                    for row in connection.execute(
+                        _LIST_EVENT_HASHES,
+                        (event.account_id,),
+                    ).fetchall()
                 )
-            if self._has_later_trade_date_uncommitted(event.account_id, event):
-                raise AccountLedgerChronologyConflict(
-                    f"account ledger trails later trade dates: {event.account_id}"
-                )
-            self._append_uncommitted(event)
-            connection.commit()
-        except (AccountLedgerRevisionConflict, AccountLedgerChronologyConflict):
-            connection.rollback()
-            raise
-        except AccountJournalConflictError:
-            connection.rollback()
-            raise
+                if current != expected_ledger_hash:
+                    raise AccountLedgerRevisionConflict(
+                        f"account ledger revision conflict: {event.account_id}"
+                    )
+                if self._has_later_trade_date_uncommitted(event.account_id, event):
+                    raise AccountLedgerChronologyConflict(
+                        f"account ledger trails later trade dates: {event.account_id}"
+                    )
+                self._append_uncommitted(event)
         except sqlite3.IntegrityError as exc:
-            connection.rollback()
             raise AccountJournalConflictError("account event append conflict") from exc
-        except Exception:
-            connection.rollback()
-            raise
         return event
 
     def _has_later_trade_date_uncommitted(
@@ -273,21 +293,12 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
         """Append a batch atomically and roll back every row on any conflict."""
         if not events:
             return ()
-        connection = self._db
         try:
-            connection.execute("BEGIN IMMEDIATE")
-            for event in events:
-                self._append_uncommitted(event)
-            connection.commit()
-        except AccountJournalConflictError:
-            connection.rollback()
-            raise
+            with self._write_tx():
+                for event in events:
+                    self._append_uncommitted(event)
         except sqlite3.IntegrityError as exc:
-            connection.rollback()
             raise AccountJournalConflictError("account event append conflict") from exc
-        except Exception:
-            connection.rollback()
-            raise
         return events
 
     def _append_uncommitted(self, event: AccountEvent) -> None:
@@ -426,6 +437,8 @@ def _serialize_event(event: AccountEvent) -> str:
         payload["tags"] = event.tags
     if event.signal_id is not None:
         payload["signal_id"] = event.signal_id
+    if event.executed_at is not None:
+        payload["executed_at"] = event.executed_at
     return orjson.dumps(payload, option=orjson.OPT_SORT_KEYS).decode()
 
 
@@ -499,6 +512,7 @@ def _deserialize_event(payload_json: str, account: AccountDefinition) -> Account
             risk_1r=Decimal(risk_1r_raw) if risk_1r_raw is not None else None,
             tags=tags,
             signal_id=_optional_text(payload, "signal_id"),
+            executed_at=_optional_text(payload, "executed_at"),
         ),
     )
     if event.event_hash != _text(payload, "event_hash"):

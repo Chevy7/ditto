@@ -1,16 +1,31 @@
 import { create } from "zustand";
 import { devtools, persist } from "zustand/middleware";
 
-export type Theme = "dark" | "light";
-export type Density = "dense" | "compact" | "comfortable";
+export type Theme = "mist" | "carbon";
+export type Density = "compact" | "standard" | "relaxed";
 export type MarketRegion = "cn" | "intl";
 
-/** Normalize persisted density values, migrating legacy `"default"` → `"compact"`. */
+/** Normalize theme values, migrating legacy Graphite G `"light"` → `"mist"` and `"dark"` → `"carbon"`. */
+export function normalizeTheme(raw: unknown): Theme {
+	if (raw === "carbon" || raw === "dark") return "carbon";
+	return "mist";
+}
+
+/** Normalize density values, migrating legacy `"dense"` → `"compact"`, `"comfortable"` → `"relaxed"`, `"default"` → `"standard"`. */
 export function normalizeDensity(raw: unknown): Density {
-	if (raw === "dense" || raw === "compact" || raw === "comfortable") {
+	if (raw === "compact" || raw === "standard" || raw === "relaxed") {
 		return raw;
 	}
-	return "compact";
+	if (raw === "dense") return "compact";
+	if (raw === "comfortable") return "relaxed";
+	return "standard";
+}
+
+function migrateDensityFromV2(raw: unknown): Density {
+	if (raw === "dense") return "compact";
+	if (raw === "compact") return "standard";
+	if (raw === "comfortable") return "relaxed";
+	return normalizeDensity(raw);
 }
 
 export function normalizeMarketRegion(raw: unknown): MarketRegion {
@@ -27,6 +42,7 @@ interface UIPreferencesState {
 
 interface UIPreferencesActions {
 	readonly setTheme: (theme: Theme) => void;
+	readonly toggleTheme: () => void;
 	readonly setDensity: (density: Density) => void;
 	readonly setMarketRegion: (region: MarketRegion) => void;
 	readonly setDefaultHomeAccount: (accountId: string) => void;
@@ -44,13 +60,9 @@ function applyAttributesToDom(
 ): void {
 	const root = document.documentElement;
 
-	if (theme === "dark") {
-		root.removeAttribute("data-theme");
-	} else {
-		root.setAttribute("data-theme", theme);
-	}
+	root.setAttribute("data-theme", theme);
 
-	if (density === "compact") {
+	if (density === "standard") {
 		root.removeAttribute("data-density");
 	} else {
 		root.setAttribute("data-density", density);
@@ -73,16 +85,24 @@ export const useUIPreferences = create<UIPreferences>()(
 	devtools(
 		persist(
 			(set, get) => ({
-				theme: "dark",
-				density: "compact",
+				theme: "mist",
+				density: "standard",
 				marketRegion: "cn",
-				defaultHomeAccount: "model",
+				defaultHomeAccount: "",
 				sidebarCollapsed: false,
 
 				setTheme: (theme: Theme) => {
+					const normalized = normalizeTheme(theme);
 					const { density, marketRegion, sidebarCollapsed } = get();
-					set({ theme });
-					applyAttributesToDom(theme, density, marketRegion, sidebarCollapsed);
+					set({ theme: normalized });
+					applyAttributesToDom(normalized, density, marketRegion, sidebarCollapsed);
+				},
+
+				toggleTheme: () => {
+					const { theme, density, marketRegion, sidebarCollapsed } = get();
+					const next: Theme = theme === "mist" ? "carbon" : "mist";
+					set({ theme: next });
+					applyAttributesToDom(next, density, marketRegion, sidebarCollapsed);
 				},
 
 				setDensity: (density: Density) => {
@@ -112,29 +132,34 @@ export const useUIPreferences = create<UIPreferences>()(
 
 				applyThemeToDom: () => {
 					const { theme, density, marketRegion, sidebarCollapsed } = get();
-					applyAttributesToDom(theme, normalizeDensity(density), normalizeMarketRegion(marketRegion), sidebarCollapsed);
+					applyAttributesToDom(
+						normalizeTheme(theme),
+						normalizeDensity(density),
+						normalizeMarketRegion(marketRegion),
+						sidebarCollapsed,
+					);
 				},
 			}),
 			{
 				name: "ditto-ui-prefs",
-				version: 2,
-				migrate: (persistedState: unknown) => {
+				version: 3,
+				migrate: (persistedState: unknown, version: number) => {
 					if (!persistedState || typeof persistedState !== "object") {
 						return {
-							theme: "dark" as const,
-							density: "compact" as const,
+							theme: "mist" as const,
+							density: "standard" as const,
 							marketRegion: "cn" as const,
-							defaultHomeAccount: "model",
+							defaultHomeAccount: "",
 							sidebarCollapsed: false,
 						};
 					}
 					const raw = persistedState as Record<string, unknown>;
 					const rawAccount = typeof raw["defaultHomeAccount"] === "string" ? raw["defaultHomeAccount"].trim() : "";
 					return {
-						theme: raw["theme"] === "light" ? ("light" as const) : ("dark" as const),
-						density: normalizeDensity(raw["density"]),
+						theme: normalizeTheme(raw["theme"]),
+						density: version < 3 ? migrateDensityFromV2(raw["density"]) : normalizeDensity(raw["density"]),
 						marketRegion: normalizeMarketRegion(raw["marketRegion"]),
-						defaultHomeAccount: rawAccount || "model",
+						defaultHomeAccount: rawAccount,
 						sidebarCollapsed: Boolean(raw["sidebarCollapsed"]),
 					};
 				},
@@ -145,14 +170,14 @@ export const useUIPreferences = create<UIPreferences>()(
 					const raw = persistedState as Record<string, unknown>;
 					return {
 						...currentState,
-						theme: raw["theme"] === "light" ? "light" : raw["theme"] === "dark" ? "dark" : currentState.theme,
+						theme: raw["theme"] !== undefined ? normalizeTheme(raw["theme"]) : currentState.theme,
 						density: raw["density"] !== undefined ? normalizeDensity(raw["density"]) : currentState.density,
 						marketRegion:
 							raw["marketRegion"] !== undefined
 								? normalizeMarketRegion(raw["marketRegion"])
 								: currentState.marketRegion,
 						defaultHomeAccount:
-							typeof raw["defaultHomeAccount"] === "string" && raw["defaultHomeAccount"].trim().length > 0
+							typeof raw["defaultHomeAccount"] === "string"
 								? raw["defaultHomeAccount"].trim()
 								: currentState.defaultHomeAccount,
 						sidebarCollapsed:

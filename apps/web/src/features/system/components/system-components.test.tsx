@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
+import { useUIPreferences } from "@/features/shell";
 import { systemHandlers } from "@/mocks/handlers/system";
 import { server } from "@/mocks/server";
 import { SystemSettingsPage } from "./settings-page";
@@ -349,11 +350,119 @@ describe("SystemPage v2", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("无法加载数据健康状态");
 		expect(screen.getByTestId("system-action-fallback")).toBeDisabled();
 	});
+
+	it("renders business-first status hero, proportional 08:00-23:00 4-wave clock axis, intraday source/cache telemetry, and prunes intraday cache", async () => {
+		render(<SystemPage />, { wrapper: createWrapper() });
+
+		const hero = await screen.findByTestId("system-business-status-hero");
+		expect(hero).toHaveTextContent("现在能做什么");
+
+		const clockAxis = screen.getByTestId("system-proportional-clock-axis");
+		expect(clockAxis).toHaveTextContent("08:00");
+		expect(clockAxis).toHaveTextContent("23:00");
+
+		const intradayPanel = screen.getByTestId("system-intraday-health-panel");
+		expect(intradayPanel).toHaveTextContent("eltdx");
+		expect(intradayPanel).toHaveTextContent("tencent_ifzq");
+
+		fireEvent.click(screen.getByTestId("system-prune-intraday-cache"));
+		await waitFor(() => {
+			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("日内缓存清理完成");
+		});
+	});
+
+	it("renders offline hero and circuit-open intraday telemetry states", async () => {
+		server.use(
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({
+					data: {
+						overall_status: "critical",
+						service_alive: false,
+						lake_initialized: true,
+						latest_available_date: "2026-10-16",
+						recommended_action: null,
+						use_readiness: [],
+						affected_uses: [],
+						current_clock: { as_of_date: "2026-10-16", phase: "POST_CLOSE" },
+						waves: [
+							{
+								wave: "wave1",
+								label: "Wave 1",
+								schedule_time_shanghai: "invalid",
+								latest_status: "failed",
+								ready_datasets: 0,
+								total_datasets: 1,
+								last_run_at: null,
+								next_run_at: null,
+								last_duration_ms: null,
+								failed_datasets: ["equity_daily"],
+							},
+						],
+						datasets: [],
+						anomalies: [],
+						drift_logs: [],
+						sqlite_size_bytes: 1_048_576,
+						sqlite_budget_bytes: 52_428_800,
+						sqlite_within_budget: true,
+						upstream_sources: [],
+						intraday: {
+							freshness_semantics: "degraded_tencent_fallback",
+							primary_source: {
+								provider: "eltdx",
+								enabled: true,
+								status: "circuit_open",
+								circuit_open: true,
+								connected_clients: 0,
+								consecutive_failures: 3,
+								cooldown_remaining_seconds: 120,
+								last_latency_ms: null,
+								last_error: "TCP timeout",
+							},
+							fallback_source: {
+								provider: "tencent_ifzq",
+								enabled: true,
+								status: "degraded",
+								circuit_open: false,
+								connected_clients: 1,
+								consecutive_failures: 1,
+								cooldown_remaining_seconds: 0,
+								last_latency_ms: 210,
+								last_error: null,
+							},
+							cache: {
+								total_bytes: 1_900_000_000,
+								max_total_bytes: 2_000_000_000,
+								usage_ratio: 0.95,
+								bars_file_count: 100,
+								ticks_file_count: 20,
+								cache_hits: 0,
+								cache_misses: 0,
+								hit_rate: null,
+							},
+						},
+					},
+				}),
+			),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+		expect(await screen.findByTestId("system-business-status-hero")).toHaveTextContent("后端服务离线");
+		expect(screen.getByTestId("system-intraday-health-panel")).toHaveTextContent("熔断打开");
+		expect(screen.getByTestId("system-intraday-health-panel")).toHaveTextContent("TCP timeout");
+	});
 });
 
-describe("SystemSettingsPage v2", () => {
-	it("updates Graphite G theme, CN/Intl market colors, density, and home account, and displays read-only upstream sources & TradingView attribution", async () => {
-		render(<SystemSettingsPage />, { wrapper: createWrapper() });
+describe("SystemSettingsPage v15", () => {
+	it("updates V15 Mist/Carbon theme, CN/Intl market colors, 35/42/50px density, home account, and live collapsible Token & De-colorized Corner Inspector", async () => {
+		useUIPreferences.setState({ theme: "mist", density: "standard", marketRegion: "cn", defaultHomeAccount: "model" });
+		render(
+			<SystemSettingsPage
+				availableAccounts={[
+					{ accountId: "manual-main", name: "手工主账户", kind: "manual" },
+					{ accountId: "paper-01", name: "趋势模拟盘", kind: "paper" },
+				]}
+			/>,
+			{ wrapper: createWrapper() },
+		);
 
 		await waitFor(() => {
 			expect(screen.getByTestId("settings-upstream-sources")).toHaveTextContent("tushare");
@@ -362,20 +471,117 @@ describe("SystemSettingsPage v2", () => {
 		expect(screen.getByTestId("settings-tradingview-link")).toHaveAttribute("href", "https://www.tradingview.com/");
 		expect(screen.queryByText("暂不可用")).not.toBeInTheDocument();
 
-		fireEvent.click(screen.getByTestId("settings-theme-light"));
-		expect(document.documentElement).toHaveAttribute("data-theme", "light");
+		fireEvent.click(screen.getByTestId("settings-theme-carbon"));
+		expect(document.documentElement).toHaveAttribute("data-theme", "carbon");
 
 		fireEvent.click(screen.getByTestId("settings-region-intl"));
 		expect(document.documentElement).toHaveAttribute("data-market-region", "intl");
 
-		fireEvent.click(screen.getByTestId("settings-density-dense"));
-		expect(document.documentElement).toHaveAttribute("data-density", "dense");
-		expect(screen.getByTestId("settings-density-dense")).toHaveTextContent("紧凑 (34px)");
-		expect(screen.getByTestId("settings-density-compact")).toHaveTextContent("标准 (36px)");
-		expect(screen.getByTestId("settings-density-comfortable")).toHaveTextContent("宽松 (42px)");
+		fireEvent.click(screen.getByTestId("settings-density-compact"));
+		expect(document.documentElement).toHaveAttribute("data-density", "compact");
+		expect(screen.getByTestId("settings-density-compact")).toHaveTextContent("紧凑 (35px)");
+		expect(screen.getByTestId("settings-density-standard")).toHaveTextContent("标准 (42px)");
+		expect(screen.getByTestId("settings-density-relaxed")).toHaveTextContent("宽松 (50px)");
 
-		expect(screen.getByTestId("settings-home-account-model")).toHaveAttribute("aria-pressed", "true");
-		fireEvent.click(screen.getByTestId("settings-home-account-paper"));
-		expect(screen.getByTestId("settings-home-account-paper")).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByTestId("settings-home-account-fallback")).toHaveTextContent("手工主账户");
+		const accountSelect = screen.getByTestId("settings-home-account-select");
+		fireEvent.change(accountSelect, { target: { value: "paper-01" } });
+		expect(accountSelect).toHaveValue("paper-01");
+		expect(screen.queryByTestId("settings-home-account-fallback")).not.toBeInTheDocument();
+
+		// Collapsible live Token & De-colorized Corner Inspector
+		const inspectorToggle = screen.getByTestId("settings-token-inspector-toggle");
+		expect(inspectorToggle).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(inspectorToggle);
+		expect(inspectorToggle).toHaveAttribute("aria-expanded", "true");
+
+		const canvas = screen.getByTestId("token-inspector-canvas");
+		expect(canvas).toHaveTextContent("行情热图");
+		expect(canvas).toHaveTextContent("统计发散");
+		expect(canvas).toHaveTextContent("纳斯达克 100 ETF");
+		expect(canvas.className).not.toContain("grayscale");
+
+		const grayToggle = screen.getByTestId("token-inspector-grayscale-toggle");
+		fireEvent.click(grayToggle);
+		expect(grayToggle).toHaveAttribute("aria-pressed", "true");
+		expect(canvas.className).toContain("grayscale");
+	});
+
+	it("renders always-visible V15 live corner preview, persists per-rule macOS/email alert toggles, and sends test notifications", async () => {
+		useUIPreferences.setState({ theme: "mist", density: "standard", marketRegion: "cn", defaultHomeAccount: "" });
+		const putBodies: Array<Record<string, unknown>> = [];
+		const testBodies: Array<Record<string, unknown>> = [];
+
+		server.use(
+			http.put("/api/v1/system/alerts/preferences", async ({ request }) => {
+				const body = (await request.json()) as Record<string, unknown>;
+				putBodies.push(body);
+				return HttpResponse.json({
+					data: {
+						channels: { macos_available: true, macos_enabled: true, email_configured: false },
+						rules: [
+							{
+								rule_key: "wave_failure",
+								label: "数据湖波次失败 / 阻断",
+								description: "Wave 1/2/3/4 关键表拉取失败或 L1 拒写阻断",
+								tier: "P0",
+								enabled: false,
+								macos_enabled: true,
+								email_enabled: true,
+								dedup_mode: "cooldown",
+								cooldown_minutes: 30,
+								updated_at: "2026-10-16T15:20:00+08:00",
+							},
+						],
+					},
+				});
+			}),
+			http.post("/api/v1/system/alerts/test", async ({ request }) => {
+				const body = (await request.json()) as Record<string, unknown>;
+				testBodies.push(body);
+				return HttpResponse.json({
+					data: {
+						ok: true,
+						requested_channel: "both",
+						sent_at: "2026-10-16T15:21:00+08:00",
+						results: [
+							{ channel: "macos", ok: true, status: "sent", reason: null },
+							{ channel: "email", ok: false, status: "not_configured", reason: "未配置 SMTP 凭据" },
+						],
+					},
+				});
+			}),
+		);
+
+		render(<SystemSettingsPage />, { wrapper: createWrapper() });
+
+		// Always-visible V15 live corner preview reacts to theme & density
+		const preview = await screen.findByTestId("settings-live-corner-preview");
+		expect(preview).toHaveTextContent("国泰中证全指证券公司交易型开放式指数证券投资基金");
+		expect(preview).toHaveTextContent("停牌");
+		expect(preview).toHaveTextContent("200 股");
+		fireEvent.click(screen.getByTestId("settings-density-relaxed"));
+		expect(preview).toHaveTextContent("宽松 (50px)");
+
+		// Per-rule alerts table & toggle persistence
+		const alertsPanel = await screen.findByTestId("settings-alerts-panel");
+		expect(alertsPanel).toHaveTextContent("P0");
+		const ruleToggle = await screen.findByTestId("alert-rule-enabled-wave_failure");
+		fireEvent.click(ruleToggle);
+		await waitFor(() => expect(putBodies).toHaveLength(1));
+
+		const macosToggle = screen.getByTestId("alert-rule-macos-wave_failure");
+		const emailToggle = screen.getByTestId("alert-rule-email-wave_failure");
+		expect(macosToggle).toBeDisabled();
+		expect(emailToggle).toBeDisabled();
+
+		// Send test notification and inspect per-channel delivery receipt
+		fireEvent.change(screen.getByLabelText("测试通知通道"), { target: { value: "macos" } });
+		fireEvent.click(screen.getByTestId("settings-send-test-alert"));
+		await waitFor(() => expect(testBodies).toHaveLength(1));
+		const receipt = await screen.findByTestId("settings-test-alert-receipt");
+		expect(receipt).toHaveTextContent("macos");
+		expect(receipt).toHaveTextContent("email");
+		expect(receipt).toHaveTextContent("未配置 SMTP");
 	});
 });

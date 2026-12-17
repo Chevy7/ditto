@@ -82,6 +82,7 @@ class ArtifactPersistContext:
     run_config_hash: str = ""
     terminal_status: ReportTerminalStatus = "completed"
     terminal_error: str = ""
+    extra_report_fields: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -217,6 +218,7 @@ def persist_artifact(
         resume_provenance=ctx.resume_provenance,
         strategy_promotion=strategy_promotion,
         fee_statement=ctx.fee_statement,
+        extra_report_fields=ctx.extra_report_fields,
     )
 
     def write(directory: Path | None) -> dict[str, Path]:

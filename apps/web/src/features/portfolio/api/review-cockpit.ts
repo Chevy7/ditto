@@ -10,6 +10,18 @@ export type TagExpectancyRowResponse = components["schemas"]["TagExpectancyRowRe
 export type ReviewCalendarResponse = components["schemas"]["ReviewCalendarResponse"];
 export type CalendarDayCellResponse = components["schemas"]["CalendarDayCellResponse"];
 export type PlanDeviationItemResponse = components["schemas"]["PlanDeviationItemResponse"];
+export type IntradayTcaResponse = components["schemas"]["IntradayTcaResponse"];
+export type SessionTimeBucketStatResponse = components["schemas"]["SessionTimeBucketStatResponse"];
+export type TradeIntradayTcaResponse = components["schemas"]["TradeIntradayTcaResponse"];
+export type BootstrapCi95Response = components["schemas"]["BootstrapCi95Response"];
+export type StyleAttributionResponse = components["schemas"]["StyleAttributionResponse"];
+export type StyleContributionItemResponse = components["schemas"]["StyleContributionItemResponse"];
+export type LiveBacktestDriftResponse = components["schemas"]["LiveBacktestDriftResponse"];
+export type LiveBacktestDriftReportResponse = components["schemas"]["LiveBacktestDriftReportResponse"];
+export type DriftDailyPointResponse = components["schemas"]["DriftDailyPointResponse"];
+export type DriftTradeMismatchResponse = components["schemas"]["DriftTradeMismatchResponse"];
+export type DataRevisionLogResponse = components["schemas"]["DataRevisionLogResponse"];
+export type ReviewMarkdownExportResponse = components["schemas"]["ReviewMarkdownExportResponse"];
 
 export const reviewCockpitKeys = {
 	all: ["portfolio-review-cockpit"] as const,
@@ -19,6 +31,7 @@ export const reviewCockpitKeys = {
 		readonly endDate: string;
 		readonly paperAccountId?: string | undefined;
 		readonly strategyId?: string | undefined;
+		readonly benchmarkIndexCode?: string | undefined;
 	}) => [...reviewCockpitKeys.all, "cockpit", params] as const,
 	trades: (params: {
 		readonly accountId: string;
@@ -30,6 +43,27 @@ export const reviewCockpitKeys = {
 		[...reviewCockpitKeys.all, "tag-stats", params] as const,
 	calendar: (params: { readonly accountId: string; readonly year: number; readonly month: number }) =>
 		[...reviewCockpitKeys.all, "calendar", params] as const,
+	intradayTca: (params: {
+		readonly accountId: string;
+		readonly startDate: string;
+		readonly endDate: string;
+		readonly asOfDate?: string | null | undefined;
+	}) => [...reviewCockpitKeys.all, "intraday-tca", params] as const,
+	liveBacktestDrift: (params: {
+		readonly paperAccountId: string;
+		readonly strategyId?: string | undefined;
+		readonly startDate?: string | undefined;
+		readonly endDate?: string | undefined;
+		readonly backtestRunId?: string | undefined;
+	}) => [...reviewCockpitKeys.all, "live-backtest-drift", params] as const,
+	markdownReport: (params: {
+		readonly accountId: string;
+		readonly startDate: string;
+		readonly endDate: string;
+		readonly paperAccountId?: string | undefined;
+		readonly strategyId?: string | undefined;
+		readonly benchmarkIndexCode?: string | undefined;
+	}) => [...reviewCockpitKeys.all, "report-markdown", params] as const,
 };
 
 export async function fetchReviewCockpit(params: {
@@ -38,6 +72,7 @@ export async function fetchReviewCockpit(params: {
 	readonly endDate: string;
 	readonly paperAccountId?: string | undefined;
 	readonly strategyId?: string | undefined;
+	readonly benchmarkIndexCode?: string | undefined;
 }): Promise<ReviewCockpitResponse> {
 	return apiClient.get("/api/v1/portfolio/review/cockpit", {
 		params: {
@@ -47,6 +82,7 @@ export async function fetchReviewCockpit(params: {
 				end_date: params.endDate,
 				...(params.paperAccountId ? { paper_account_id: params.paperAccountId } : {}),
 				...(params.strategyId ? { strategy_id: params.strategyId } : {}),
+				...(params.benchmarkIndexCode ? { benchmark_index_code: params.benchmarkIndexCode } : {}),
 			},
 		},
 	});
@@ -118,5 +154,81 @@ export async function fetchReplayMoneyflow(params: {
 			end_date: params.endDate,
 			allow_experimental_data: false,
 		},
+	});
+}
+
+export async function fetchReviewIntradayTca(
+	params: {
+		readonly accountId: string;
+		readonly startDate: string;
+		readonly endDate: string;
+		readonly asOfDate?: string | null | undefined;
+		readonly bootstrapIters?: number | undefined;
+		readonly seed?: number | undefined;
+	},
+	signal?: AbortSignal,
+): Promise<IntradayTcaResponse> {
+	return apiClient.get("/api/v1/portfolio/review/intraday-tca", {
+		params: {
+			query: {
+				account_id: params.accountId,
+				start_date: params.startDate,
+				end_date: params.endDate,
+				...(params.asOfDate ? { as_of_date: params.asOfDate } : {}),
+				...(params.bootstrapIters !== undefined ? { bootstrap_iters: params.bootstrapIters } : {}),
+				...(params.seed !== undefined ? { seed: params.seed } : {}),
+			},
+		},
+		...(signal ? { signal } : {}),
+	});
+}
+
+export async function fetchLiveBacktestDrift(
+	params: {
+		readonly paperAccountId: string;
+		readonly strategyId?: string | undefined;
+		readonly startDate?: string | undefined;
+		readonly endDate?: string | undefined;
+		readonly backtestRunId?: string | undefined;
+	},
+	signal?: AbortSignal,
+): Promise<LiveBacktestDriftResponse> {
+	return apiClient.get("/api/v1/portfolio/review/live-backtest-drift", {
+		params: {
+			query: {
+				paper_account_id: params.paperAccountId,
+				...(params.strategyId ? { strategy_id: params.strategyId } : {}),
+				...(params.startDate ? { start_date: params.startDate } : {}),
+				...(params.endDate ? { end_date: params.endDate } : {}),
+				...(params.backtestRunId ? { backtest_run_id: params.backtestRunId } : {}),
+			},
+		},
+		...(signal ? { signal } : {}),
+	});
+}
+
+export async function exportReviewMarkdownReport(
+	params: {
+		readonly accountId: string;
+		readonly startDate: string;
+		readonly endDate: string;
+		readonly paperAccountId?: string | undefined;
+		readonly strategyId?: string | undefined;
+		readonly benchmarkIndexCode?: string | undefined;
+	},
+	signal?: AbortSignal,
+): Promise<ReviewMarkdownExportResponse> {
+	return apiClient.get("/api/v1/portfolio/review/report-markdown", {
+		params: {
+			query: {
+				account_id: params.accountId,
+				start_date: params.startDate,
+				end_date: params.endDate,
+				...(params.paperAccountId ? { paper_account_id: params.paperAccountId } : {}),
+				...(params.strategyId ? { strategy_id: params.strategyId } : {}),
+				...(params.benchmarkIndexCode ? { benchmark_index_code: params.benchmarkIndexCode } : {}),
+			},
+		},
+		...(signal ? { signal } : {}),
 	});
 }

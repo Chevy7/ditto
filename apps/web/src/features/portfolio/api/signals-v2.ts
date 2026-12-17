@@ -7,6 +7,10 @@ export type PreTrade1RBody = components["schemas"]["PreTrade1RBody"];
 export type PreTrade1RResponse = components["schemas"]["PreTrade1RResponse"];
 export type RecordSignalVetoBody = components["schemas"]["RecordSignalVetoBody"];
 export type SignalVetoResponse = components["schemas"]["SignalVetoResponse"];
+export type PreOpenCheckRequest = components["schemas"]["PreOpenCheckRequest"];
+export type PreOpenCheckResponse = components["schemas"]["PreOpenCheckResponse"];
+export type PreOpenCheckItemResponse = components["schemas"]["PreOpenCheckItemResponse"];
+export type PrecheckVerdictLiteral = components["schemas"]["PrecheckVerdictLiteral"];
 
 export const signalsV2Keys = {
 	all: ["portfolio-signals-v2"] as const,
@@ -65,4 +69,14 @@ export async function fetchSignalVetoes(params?: {
 		},
 	});
 	return data.vetoes;
+}
+
+export async function runSignalsPreOpenCheck(
+	body: PreOpenCheckRequest,
+	signal?: AbortSignal,
+): Promise<PreOpenCheckResponse> {
+	return apiClient.post("/api/v1/portfolio/signals/pre-open-check", {
+		body,
+		...(signal ? { signal } : {}),
+	});
 }

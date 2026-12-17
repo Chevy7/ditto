@@ -278,7 +278,7 @@ export function StatHeatmapGrid({
 														: cell?.highlighted
 															? "border-(--color-foreground)"
 															: "border-(--color-border-subtle)"
-												} text-(--color-foreground)`}
+												}`}
 											>
 												<span className="leading-none">{text}</span>
 												{cell?.badge && <span className="mt-0.5 text-xs leading-none opacity-80">{cell.badge}</span>}

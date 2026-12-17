@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 
 from dishka import Provider, Scope, provide
 from ditto_data.config import DataSourceSettings, DataStoreSettings
@@ -18,12 +18,18 @@ from ditto_data.services.lake_v2_runtime import (
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.state.control_store import StateControlStore
+from ditto_execution.contracts import (
+    MarketWorkspaceStorePort,
+    ResearchWorkspaceStorePort,
+    SignalExecutionPlanStorePort,
+)
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
 )
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_strategy.contracts import StrategyCatalogReader
+from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
 from ditto_strategy.spec_v3.store import (
     SQLiteEodSignalV3Store,
     SQLiteScreenerV2Store,
@@ -36,11 +42,27 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
+from ditto_application.commands.account_ledger import ManualAccountCommandHandler
+from ditto_application.commands.signal_plans import ManualAccountCommandLedgerAdapter
 from ditto_application.commands.signals_v2 import SignalVetoCommandHandler
 from ditto_application.factor_engine.combiner import FactorCombinerService
 from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
 from ditto_application.factor_engine.pipeline import FactorLabService
 from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.alerts import (
+    AlertChannelTransport,
+    SchedulerAlertEvaluators,
+    TieredAlertService,
+    evaluate_lake_preopen_signal_anomalies,
+    evaluate_upcoming_corporate_events_3d,
+    summarize_wave2_signals,
+)
+from ditto_application.processes.execution.backtest_process import (
+    BacktestServiceOptions,
+)
+from ditto_application.processes.execution.backtest_robustness import (
+    BacktestRobustnessService,
+)
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
 )
@@ -50,6 +72,7 @@ from ditto_application.processes.execution.operate_paper_session import (
 from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2AutomationStores,
     Wave2EodSignalAutomation,
+    default_wave2_kill_switch_policy,
 )
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
 from ditto_application.processes.ingestion.system_v2_actions import (
@@ -60,22 +83,55 @@ from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveTaskPayload,
 )
+from ditto_application.processes.markets.calendar_workspace import (
+    MarketsCalendarService,
+)
+from ditto_application.processes.markets.market_workspace import (
+    MarketWorkspaceService,
+)
+from ditto_application.processes.portfolio.signal_plans import (
+    ManualLedgerMutationPort,
+    SignalBatchSimulationService,
+    SignalExecutionPlanService,
+)
+from ditto_application.processes.research.workspace import (
+    BlindReplayIntradayBarLoader,
+    ResearchWorkspaceService,
+)
+from ditto_application.processes.strategy_v3.portfolio_service import (
+    StrategyPortfolioDeps,
+    StrategyPortfolioService,
+)
 from ditto_application.processes.strategy_v3.service import (
     ScreenerV2Service,
+    StrategyV3RuntimeDeps,
     StrategyV3Service,
 )
+from ditto_application.processes.strategy_v3.track2_runner import (
+    Track2IsolatedSnapshotRequest,
+    run_strategy_v3_track2_isolated_snapshot,
+)
+from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
+from ditto_application.queries.live_backtest_drift import IsolatedTrack2RunnerFn
 from ditto_application.queries.markets_v2 import MarketsV2QueryService
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.signals_v2 import SignalsV2QueryService
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_application.queries.today_summary import TodaySummaryQueryService
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
+from ditto_application.research_workspace_contracts import ResearchMathPort
+from ditto_application.review_cockpit_contracts import IsolatedTrack2Snapshot
 from ditto_application.validation_contracts import ValidationToolsPort
 
-__all__ = ["AppLakeV2Provider", "ReviewCockpitRuntimeDeps", "WaveSchedulerSources"]
+__all__ = [
+    "AppLakeV2Provider",
+    "LiveBacktestDriftRuntimeDeps",
+    "ReviewCockpitRuntimeDeps",
+    "WaveSchedulerSources",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +153,15 @@ class ReviewCockpitRuntimeDeps:
     strategy_store: SQLiteStrategySpecV3Store
     signal_store: SQLiteEodSignalV3Store
     factor_lab: FactorLabService
+
+
+@dataclass(frozen=True, slots=True)
+class LiveBacktestDriftRuntimeDeps:
+    """Application-plane Paper/Track2/Backtest bundle for drift reconciliation."""
+
+    paper_store: PaperSessionStorePort
+    isolated_track2_runner: IsolatedTrack2RunnerFn
+    backtest_query: BacktestQueryFacade
 
 
 def _adapt_wave_handler(
@@ -130,10 +195,58 @@ class AppLakeV2Provider(Provider):
         return LakeMarketReader(lake_query=lake_query, control_store=store)
 
     @provide
+    def tiered_alert_service(
+        self,
+        store: StateControlStore,
+        alert_transport: AlertChannelTransport,
+    ) -> TieredAlertService:
+        """Provide the Q11 macOS + email dual-channel tiered alert engine."""
+        return TieredAlertService(
+            control_store=store,
+            transport=alert_transport,
+        )
+
+    @provide
+    def optional_tiered_alert_service(
+        self,
+        alert_service: TieredAlertService,
+    ) -> TieredAlertService | None:
+        """Expose optional DI binding for ``TieredAlertService``."""
+        return alert_service
+
+    @provide
+    def scheduler_alert_evaluators(
+        self,
+        signal_store: SQLiteEodSignalV3Store,
+        store: StateControlStore,
+        lake_query: LakeQueryService,
+        account_journal: AccountEventJournalPort,
+    ) -> SchedulerAlertEvaluators:
+        """Provide PIT-safe Wave 2, pre-open, and 3-day corporate event evaluators."""
+        return SchedulerAlertEvaluators(
+            wave2_summary=lambda d: summarize_wave2_signals(
+                signal_store=signal_store,
+                signal_date=d,
+            ),
+            preopen_auction=lambda d: evaluate_lake_preopen_signal_anomalies(
+                signal_store=signal_store,
+                control_store=store,
+                trade_date=d,
+            ),
+            corporate_events_3d=lambda d: evaluate_upcoming_corporate_events_3d(
+                control_store=store,
+                lake_query=lake_query,
+                account_journal=account_journal,
+                trade_date=d,
+            ),
+        )
+
+    @provide
     def workstation_backup_service(
         self,
         store: StateControlStore,
         data_store_settings: DataStoreSettings,
+        alert_service: TieredAlertService | None = None,
     ) -> WorkstationBackupService:
         """Provide the single unified tiered workstation hot-backup service."""
         return WorkstationBackupService(
@@ -143,6 +256,9 @@ class AppLakeV2Provider(Provider):
                 "ditto": store.db_path,
                 "metadata": data_store_settings.resolved_sqlite_path,
             },
+            on_failure_alert=(
+                alert_service.on_backup_failure if alert_service is not None else None
+            ),
         )
 
     @provide
@@ -347,6 +463,20 @@ class AppLakeV2Provider(Provider):
         )
 
     @provide
+    def backtest_robustness_service(
+        self,
+        dual_speed: DualSpeedBacktestService,
+        strategy_store: SQLiteStrategySpecV3Store,
+        backtest_query: BacktestQueryFacade,
+    ) -> BacktestRobustnessService:
+        """Provide Stage N4C backtest robustness 3-pack service."""
+        return BacktestRobustnessService(
+            dual_speed=dual_speed,
+            strategy_store=strategy_store,
+            nav_series_loader=backtest_query.get_nav_series,
+        )
+
+    @provide
     def wave2_automation_stores(
         self,
         strategy_store: SQLiteStrategySpecV3Store,
@@ -354,6 +484,7 @@ class AppLakeV2Provider(Provider):
         store: StateControlStore,
         paper_store: PaperSessionStorePort,
         account_journal: AccountEventJournalPort,
+        portfolio_store: SQLiteStrategyPortfolioStore,
     ) -> Wave2AutomationStores:
         """Provide store bundle for Wave 2 EOD signal automation."""
         return Wave2AutomationStores(
@@ -362,6 +493,7 @@ class AppLakeV2Provider(Provider):
             control_store=store,
             paper_store=paper_store,
             account_journal=account_journal,
+            portfolio_store=portfolio_store,
         )
 
     @provide
@@ -378,6 +510,7 @@ class AppLakeV2Provider(Provider):
             panel_builder=panel_builder,
             lake_query=lake_query,
             operate_paper=operate_paper,
+            kill_switch_policy=default_wave2_kill_switch_policy(),
         )
 
     @provide
@@ -385,9 +518,48 @@ class AppLakeV2Provider(Provider):
         self,
         strategy_store: SQLiteStrategySpecV3Store,
         dual_speed: DualSpeedBacktestService,
+        lake_market: LakeMarketReader,
+        backtest_services: BacktestServiceOptions,
+        store: StateControlStore,
+        paper_store: PaperSessionStorePort,
+        account_journal: AccountEventJournalPort,
     ) -> StrategyV3Service:
         """Provide 5-block StrategySpecV3 CRUD, diff, lifecycle & backtest service."""
-        return StrategyV3Service(store=strategy_store, dual_speed=dual_speed)
+        return StrategyV3Service(
+            store=strategy_store,
+            dual_speed=dual_speed,
+            runtime=StrategyV3RuntimeDeps(
+                lake_market=lake_market,
+                backtest_services=backtest_services,
+                control_store=store,
+                paper_store=paper_store,
+                account_journal=account_journal,
+            ),
+        )
+
+    @provide
+    def strategy_portfolio_service(
+        self,
+        portfolio_store: SQLiteStrategyPortfolioStore,
+        strategy_store: SQLiteStrategySpecV3Store,
+        signal_store: SQLiteEodSignalV3Store,
+        store: StateControlStore,
+        lake_query: LakeQueryService,
+        strategy_v3_service: StrategyV3Service,
+        wave2_automation: Wave2EodSignalAutomation,
+    ) -> StrategyPortfolioService:
+        """Provide multi-strategy StrategyPortfolio & cross-strategy netting service."""
+        return StrategyPortfolioService(
+            StrategyPortfolioDeps(
+                portfolio_store=portfolio_store,
+                strategy_store=strategy_store,
+                signal_store=signal_store,
+                control_store=store,
+                lake_query=lake_query,
+                strategy_v3_service=strategy_v3_service,
+                wave2_automation=wave2_automation,
+            )
+        )
 
     @provide
     def screener_v2_service(
@@ -432,6 +604,18 @@ class AppLakeV2Provider(Provider):
         return SignalVetoCommandHandler(control_store=store)
 
     @provide
+    def manual_ledger_mutation_port(
+        self,
+        manual_handler: ManualAccountCommandHandler,
+        account_journal: AccountEventJournalPort,
+    ) -> ManualLedgerMutationPort:
+        """Bind immutable Manual trade booking & reversal adapter for signal plans."""
+        return ManualAccountCommandLedgerAdapter(
+            manual_handler,
+            journal=account_journal,
+        )
+
+    @provide
     def review_cockpit_runtime_deps(
         self,
         account_journal: AccountEventJournalPort,
@@ -449,4 +633,141 @@ class AppLakeV2Provider(Provider):
             strategy_store=strategy_store,
             signal_store=signal_store,
             factor_lab=factor_lab,
+        )
+
+    @provide
+    def live_backtest_drift_runtime_deps(
+        self,
+        paper_store: PaperSessionStorePort,
+        strategy_store: SQLiteStrategySpecV3Store,
+        lake_market: LakeMarketReader,
+        dual_speed: DualSpeedBacktestService,
+        backtest_query: BacktestQueryFacade,
+    ) -> LiveBacktestDriftRuntimeDeps:
+        """Provide isolated Track 2 + Paper deps for live-vs-backtest drift."""
+
+        def _run_isolated_track2(
+            strategy_id: str,
+            start_date: date,
+            end_date: date,
+            initial_cash: float,
+            *,
+            version: int | None = None,
+            spec_hash: str | None = None,
+        ) -> IsolatedTrack2Snapshot:
+            return run_strategy_v3_track2_isolated_snapshot(
+                Track2IsolatedSnapshotRequest(
+                    strategy_id=strategy_id,
+                    start_date=start_date,
+                    end_date=end_date,
+                    initial_cash=initial_cash,
+                    version=version,
+                    spec_hash=spec_hash,
+                ),
+                strategy_store=strategy_store,
+                lake_market=lake_market,
+                dual_speed=dual_speed,
+            )
+
+        return LiveBacktestDriftRuntimeDeps(
+            paper_store=paper_store,
+            isolated_track2_runner=_run_isolated_track2,
+            backtest_query=backtest_query,
+        )
+
+    @provide
+    def signal_execution_plan_service(
+        self,
+        store: SignalExecutionPlanStorePort,
+        manual_ledger: ManualLedgerMutationPort,
+    ) -> SignalExecutionPlanService:
+        """Provide multi-fill signal execution plan orchestrator."""
+        return SignalExecutionPlanService(
+            store=store,
+            manual_ledger=manual_ledger,
+            clock=lambda: datetime.now(UTC),
+        )
+
+    @provide
+    def signal_batch_simulation_service(
+        self,
+        store: SignalExecutionPlanStorePort,
+        account_journal: AccountEventJournalPort,
+        lake_query: LakeQueryService,
+        control_store: StateControlStore,
+    ) -> SignalBatchSimulationService:
+        """Provide deterministic batch what-if & veto preview service."""
+        return SignalBatchSimulationService(
+            plan_store=store,
+            account_journal=account_journal,
+            lake_query=lake_query,
+            control_store=control_store,
+        )
+
+    @provide
+    def markets_calendar_service(
+        self,
+        lake_query: LakeQueryService,
+        control_store: StateControlStore,
+        account_journal: AccountEventJournalPort,
+        plan_store: SignalExecutionPlanStorePort,
+        market_store: MarketWorkspaceStorePort,
+    ) -> MarketsCalendarService:
+        """Provide 3-source PIT Markets Event Calendar & personal events service."""
+        return MarketsCalendarService(
+            lake_query=lake_query,
+            control_store=control_store,
+            account_journal=account_journal,
+            plan_store=plan_store,
+            market_store=market_store,
+            clock_fn=lambda: datetime.now(UTC),
+        )
+
+    @provide
+    def market_workspace_service(
+        self,
+        market_store: MarketWorkspaceStorePort,
+        plan_store: SignalExecutionPlanStorePort,
+        screener_store: SQLiteScreenerV2Store,
+        signal_store: SQLiteEodSignalV3Store,
+        control_store: StateControlStore,
+        lake_query: LakeQueryService,
+    ) -> MarketWorkspaceService:
+        """Provide Watchlist CRUD, legacy import, observations & Chart dual-context."""
+        return MarketWorkspaceService(
+            market_store=market_store,
+            plan_store=plan_store,
+            screener_store=screener_store,
+            signal_store=signal_store,
+            control_store=control_store,
+            lake_query=lake_query,
+            clock_fn=lambda: datetime.now(UTC),
+        )
+
+    @provide
+    def default_blind_replay_intraday_bar_loader(
+        self,
+    ) -> BlindReplayIntradayBarLoader | None:
+        """Default optional 5m bar loader (overridden by composition root)."""
+        return None
+
+    @provide
+    def research_workspace_service(
+        self,
+        research_store: ResearchWorkspaceStorePort,
+        math_port: ResearchMathPort,
+        factor_lab: FactorLabService,
+        lake_query: LakeQueryService,
+        control_store: StateControlStore,
+        intraday_bar_loader: BlindReplayIntradayBarLoader | None,
+    ) -> ResearchWorkspaceService:
+        """Provide study drafts, hypotheses, notes, ablation & blind replay."""
+        return ResearchWorkspaceService(
+            research_store=research_store,
+            math_port=math_port,
+            factor_lab=factor_lab,
+            lake_query=lake_query,
+            control_store=control_store,
+            clock_fn=lambda: datetime.now(UTC),
+            intraday_bar_loader=intraday_bar_loader,
         )

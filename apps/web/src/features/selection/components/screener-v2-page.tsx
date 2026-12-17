@@ -1,10 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useRouter } from "@tanstack/react-router";
+import { Dialog as DialogPrimitive } from "radix-ui";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DittoTable, type DittoTableColumn } from "@/components/data";
+import { formatPlanProgressShort } from "@/api/signal-plans";
+import { DittoTable, type DittoTableColumn, RankCrossingLegend, RankCrossingPlot } from "@/components/data";
 import { MiniSparkline } from "@/components/data-viz";
+import { PrivateResearchNotesPanel } from "@/components/domain";
 import { Button } from "@/components/ui/button";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
+import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { shortIdentity } from "@/lib/short-identity";
 import {
@@ -132,14 +138,21 @@ export function ScreenerV2Page({
 	renderQuickChartSplit,
 }: ScreenerV2PageProps) {
 	const queryClient = useQueryClient();
+	const router = useRouter({ warn: false });
+	const signalPlans = useSignalPlansProgress();
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockPhase = useQueryClockStore((s) => s.phase);
+	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
+	const isHistoricalReadOnly = clockMode === "historical";
 	const containerRef = useRef<HTMLDivElement | null>(null);
+	const planTriggerRef = useRef<HTMLElement | null>(null);
 
-	const initialObsDate = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso();
+	const initialObsDate =
+		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso());
 	const [observationDate, setObservationDate] = useState(initialObsDate);
 	const [activeTab, setActiveTab] = useState<"changes" | "run">("changes");
+	const [changeFilter, setChangeFilter] = useState<"all" | "added" | "exited">("all");
 
 	// Block 1 (Universe & Mask) + Block 2 (Alpha / Ranking) state — identical to StrategySpecV3 Block 1+2.
 	const [screenerId, setScreenerId] = useState("screener-momentum-clean");
@@ -166,6 +179,23 @@ export function ScreenerV2Page({
 	const [planModal, setPlanModal] = useState<PlanDraftModalState | null>(null);
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
 	const [latestRun, setLatestRun] = useState<Awaited<ReturnType<typeof runScreenerV2>> | null>(null);
+
+	// React immediately to global QueryClock changes: clear future runs/modals & sync date
+	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
+	useEffect(() => {
+		const nextSig = `${clockMode}|${clockAsOfDate ?? ""}`;
+		if (nextSig === prevClockSigRef.current) return;
+		prevClockSigRef.current = nextSig;
+		setLatestRun(null);
+		setPlanModal(null);
+		setSelectedInstrumentId(null);
+		setQuickChartOpen(false);
+		if (clockMode === "historical" && clockAsOfDate) {
+			setObservationDate(clockAsOfDate);
+		} else if (clockMode === "live" && clockLiveDate) {
+			setObservationDate(clockLiveDate);
+		}
+	}, [clockAsOfDate, clockLiveDate, clockMode]);
 
 	const currentSpec = useMemo<ScreenerSpecBody>(
 		() => ({
@@ -240,7 +270,7 @@ export function ScreenerV2Page({
 	});
 
 	const changesQuery = useQuery({
-		queryKey: screenerV2Keys.changes(observationDate),
+		queryKey: [...screenerV2Keys.changes(observationDate), clockMode, clockAsOfDate ?? ""] as const,
 		queryFn: () => fetchScreenerDailyChanges(observationDate),
 		enabled: Boolean(observationDate),
 	});
@@ -251,7 +281,7 @@ export function ScreenerV2Page({
 				spec: currentSpec,
 				as_of_date: observationDate,
 				phase: clockPhase,
-				save_run: true,
+				save_run: !isHistoricalReadOnly,
 			}),
 		onSuccess: (snapshot) => {
 			setLatestRun(snapshot);
@@ -349,8 +379,20 @@ export function ScreenerV2Page({
 		},
 	});
 
+	const closePlanModal = useCallback((savedTop: number) => {
+		setPlanModal(null);
+		const scroller = findScrollContainer(containerRef.current);
+		if (scroller) scroller.scrollTop = savedTop;
+		const trigger = planTriggerRef.current;
+		if (trigger?.isConnected) {
+			window.requestAnimationFrame(() => trigger.focus());
+		}
+	}, []);
+
 	const openPlanModalForSource = useCallback(
 		(item: ScreenerChangeItemResponse, clickedSource: ScreenerChangeSourceResponse) => {
+			if (isHistoricalReadOnly) return;
+			planTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 			const scroller = findScrollContainer(containerRef.current);
 			setPlanModal({
 				instrumentId: item.instrument_id,
@@ -367,27 +409,50 @@ export function ScreenerV2Page({
 				savedScrollTop: scroller?.scrollTop ?? 0,
 			});
 		},
-		[],
+		[isHistoricalReadOnly],
 	);
 
-	// Allow closing Next-Day Plan dialog via Escape while preserving scrollTop.
-	useEffect(() => {
-		if (!planModal) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") {
-				event.preventDefault();
-				const savedTop = planModal.savedScrollTop;
-				setPlanModal(null);
-				const scroller = findScrollContainer(containerRef.current);
-				if (scroller) scroller.scrollTop = savedTop;
-			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [planModal]);
-
-	const changeItems = changesQuery.data?.items ?? [];
+	const changeItems = useMemo(() => {
+		const raw = changesQuery.data?.items ?? [];
+		if (isHistoricalReadOnly && clockAsOfDate) {
+			return raw.filter((item) => item.sources.every((src) => src.current_date <= clockAsOfDate));
+		}
+		return raw;
+	}, [changesQuery.data?.items, clockAsOfDate, isHistoricalReadOnly]);
+	const filteredChangeItems = useMemo(() => {
+		if (changeFilter === "all") return changeItems;
+		return changeItems.filter((item) => item.sources.some((src) => src.change_kind === changeFilter));
+	}, [changeFilter, changeItems]);
 	const runCandidates = latestRun?.candidates ?? [];
+
+	// Fixed K1 / K2 rank thresholds across ALL filter states (PF-4 coordinate stability)
+	const fixedCrossingThresholds = useMemo(() => {
+		let k1 = 10;
+		let k2 = 30;
+		for (const item of changeItems) {
+			for (const src of item.sources) {
+				if (typeof src.entry_rank_threshold === "number" && src.entry_rank_threshold > 0) {
+					k1 = src.entry_rank_threshold;
+				}
+				if (typeof src.exit_rank_threshold === "number" && src.exit_rank_threshold > 0) {
+					k2 = src.exit_rank_threshold;
+				}
+			}
+		}
+		if (typeof latestRun?.entry_rank_threshold === "number" && latestRun.entry_rank_threshold > 0) {
+			k1 = latestRun.entry_rank_threshold;
+		}
+		if (typeof latestRun?.exit_rank_threshold === "number" && latestRun.exit_rank_threshold > 0) {
+			k2 = latestRun.exit_rank_threshold;
+		}
+		return { k1, k2, maxRank: Math.max(50, k2 + 15) };
+	}, [changeItems, latestRun?.entry_rank_threshold, latestRun?.exit_rank_threshold]);
+
+	const temporalContext = activeTab === "run" ? latestRun?.temporal_context : changesQuery.data?.temporal_context;
+	const activeTodayPlansCount = useMemo(
+		() => signalPlans.plans.filter((p) => p.status !== "vetoed").length,
+		[signalPlans.plans],
+	);
 
 	const quickChartTarget = useMemo(() => {
 		if (selectedInstrumentId === null) return null;
@@ -421,12 +486,41 @@ export function ScreenerV2Page({
 				alwaysVisible: true,
 				sortable: true,
 				accessor: (row) => row.ts_code,
-				render: (row) => (
-					<div className="flex flex-col">
-						<span className="font-data font-medium text-(--color-foreground)">{row.ts_code}</span>
-						<span className="text-xs text-(--color-foreground-secondary)">{row.name}</span>
-					</div>
-				),
+				render: (row) => {
+					const syncedPlan = signalPlans.byInstrumentId.get(row.instrument_id);
+					return (
+						<div className="flex flex-col gap-0.5">
+							<span className="font-data font-medium text-(--color-foreground)">{row.ts_code}</span>
+							<span className="text-xs text-(--color-foreground-secondary)">{row.name}</span>
+							{syncedPlan && (
+								<span
+									data-testid={`screener-today-plan-progress-${row.instrument_id}`}
+									className="w-fit rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs text-(--brand-accent-stamp-fg)"
+								>
+									今日计划 · {formatPlanProgressShort(syncedPlan.progress)}
+								</span>
+							)}
+						</div>
+					);
+				},
+			},
+			{
+				id: "rank_crossing",
+				header: "排名穿越 (K₁ / K₂)",
+				alwaysVisible: true,
+				render: (row) => {
+					const src = row.sources.find((s) => s.prev_rank != null || s.rank != null) ?? row.sources[0];
+					return (
+						<RankCrossingPlot
+							prevRank={src?.prev_rank ?? null}
+							rank={src?.rank ?? null}
+							k1={fixedCrossingThresholds.k1}
+							k2={fixedCrossingThresholds.k2}
+							maxRank={fixedCrossingThresholds.maxRank}
+							instrumentName={`${row.ts_code} ${row.name}`}
+						/>
+					);
+				},
 			},
 			{
 				id: "sources",
@@ -439,8 +533,8 @@ export function ScreenerV2Page({
 								key={`${src.screener_id}:${src.change_kind}`}
 								className={`rounded-(--radius-sm) border px-1.5 py-0.5 text-xs ${
 									src.change_kind === "added"
-										? "border-(--market-up-fg)/40 bg-(--market-up-bg) text-(--market-up-fg)"
-										: "border-(--market-down-fg)/40 bg-(--market-down-bg) text-(--market-down-fg)"
+										? "border-(--market-up-fg)/40 bg-(--market-up-stamp-bg) text-(--market-up-fg)"
+										: "border-(--market-down-fg)/40 bg-(--market-down-stamp-bg) text-(--market-down-fg)"
 								}`}
 							>
 								{src.screener_name} · {src.change_kind === "added" ? "新增" : "退出"}
@@ -489,15 +583,58 @@ export function ScreenerV2Page({
 			},
 			{
 				id: "comparison",
-				header: "比较基准日",
+				header: "比较基准日 / 看图",
 				alwaysVisible: true,
 				render: (row) => {
 					const dates = [...new Set(row.sources.map((s) => s.comparison_date))];
-					return <span className="font-data text-xs text-(--color-foreground-secondary)">较 {dates.join(" / ")}</span>;
+					const chartHref = `/instruments/${row.instrument_id}?tab=chart&source=screener&observeDate=${encodeURIComponent(observationDate)}`;
+					const pushScreenerTrail = () => {
+						useNavigationTrailStore.getState().pushFrame({
+							route: "/markets/screener",
+							label: "选股器",
+							selectionKey: String(row.instrument_id),
+							focusSelector: `[data-testid="screener-open-chart-${row.instrument_id}"]`,
+						});
+					};
+					return (
+						<div className="flex flex-col items-start gap-1">
+							<span className="font-data text-xs text-(--color-foreground-secondary)">较 {dates.join(" / ")}</span>
+							{router ? (
+								<Link
+									to="/instruments/$id"
+									params={{ id: String(row.instrument_id) }}
+									search={{ tab: "chart", source: "screener", observeDate: observationDate }}
+									data-testid={`screener-open-chart-${row.instrument_id}`}
+									data-trail-selection-key={String(row.instrument_id)}
+									onClick={pushScreenerTrail}
+									className="text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+								>
+									看图（明日候选）→
+								</Link>
+							) : (
+								<a
+									href={chartHref}
+									data-testid={`screener-open-chart-${row.instrument_id}`}
+									data-trail-selection-key={String(row.instrument_id)}
+									onClick={pushScreenerTrail}
+									className="text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+								>
+									看图（明日候选）→
+								</a>
+							)}
+						</div>
+					);
 				},
 			},
 		],
-		[],
+		[
+			fixedCrossingThresholds.k1,
+			fixedCrossingThresholds.k2,
+			fixedCrossingThresholds.maxRank,
+			observationDate,
+			router,
+			signalPlans.byInstrumentId,
+		],
 	);
 
 	const runColumns = useMemo<readonly DittoTableColumn<ScreenerCandidateResponse>[]>(
@@ -518,11 +655,38 @@ export function ScreenerV2Page({
 				alwaysVisible: true,
 				sortable: true,
 				accessor: (row) => row.ts_code,
+				render: (row) => {
+					const syncedPlan = signalPlans.byInstrumentId.get(row.instrument_id);
+					return (
+						<div className="flex flex-col gap-0.5">
+							<span className="font-data font-medium text-(--color-foreground)">{row.ts_code}</span>
+							<span className="text-xs text-(--color-foreground-secondary)">{row.name}</span>
+							{syncedPlan && (
+								<span
+									data-testid={`screener-run-plan-progress-${row.instrument_id}`}
+									className="w-fit rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs text-(--brand-accent-stamp-fg)"
+								>
+									今日计划 · {formatPlanProgressShort(syncedPlan.progress)}
+								</span>
+							)}
+						</div>
+					);
+				},
+			},
+			{
+				id: "rank_crossing",
+				header: "排名穿越 (K₁ / K₂)",
+				alwaysVisible: true,
 				render: (row) => (
-					<div className="flex flex-col">
-						<span className="font-data font-medium text-(--color-foreground)">{row.ts_code}</span>
-						<span className="text-xs text-(--color-foreground-secondary)">{row.name}</span>
-					</div>
+					<RankCrossingPlot
+						prevRank={row.prev_rank ?? null}
+						rank={row.rank}
+						k1={fixedCrossingThresholds.k1}
+						k2={fixedCrossingThresholds.k2}
+						maxRank={fixedCrossingThresholds.maxRank}
+						instrumentName={`${row.ts_code} ${row.name}`}
+						stayDays={row.stay_days}
+					/>
 				),
 			},
 			{
@@ -568,7 +732,12 @@ export function ScreenerV2Page({
 					`${row.hit_value !== null ? row.hit_value.toFixed(3) : row.score.toFixed(3)}${row.threshold !== null ? ` / ${row.threshold.toFixed(2)}` : ""}`,
 			},
 		],
-		[],
+		[
+			fixedCrossingThresholds.k1,
+			fixedCrossingThresholds.k2,
+			fixedCrossingThresholds.maxRank,
+			signalPlans.byInstrumentId,
+		],
 	);
 
 	const statusInfo = changesQuery.data ? CHANGE_STATUS_COPY[changesQuery.data.status] : null;
@@ -581,7 +750,19 @@ export function ScreenerV2Page({
 		>
 			<header className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border-subtle) pb-3">
 				<div>
-					<h1 className="text-lg font-semibold text-(--color-foreground)">选股器 v2 · 每日变化清单与 Block 1+2 复用</h1>
+					<div className="flex flex-wrap items-center gap-2">
+						<h1 className="text-lg font-semibold text-(--color-foreground)">
+							选股器 v2 · 每日变化清单与 Block 1+2 复用
+						</h1>
+						{isHistoricalReadOnly && (
+							<span
+								data-testid="screener-historical-readonly-badge"
+								className="rounded-(--radius-sm) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-2 py-0.5 text-xs font-medium text-(--risk-medium-fg)"
+							>
+								历史快照只读（≤ {clockAsOfDate}）· 写操作已禁用
+							</span>
+						)}
+					</div>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
 						复用 5 积木策略 Block 1（宇宙与排雷）+ Block 2（打分排序）；支持 J/K 扫行、Space
 						分屏快查与一键无损转策略草稿。
@@ -593,15 +774,22 @@ export function ScreenerV2Page({
 						<input
 							aria-label="选股观察日"
 							type="date"
+							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
 							value={observationDate}
-							onChange={(e) => setObservationDate(e.currentTarget.value)}
+							onChange={(e) => {
+								const raw = e.currentTarget.value;
+								const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
+								setObservationDate(clamped);
+								setLatestRun(null);
+							}}
 							className={INPUT_CLASS}
 						/>
 					</label>
 					<Button
 						variant="secondary"
 						size="sm"
-						disabled={watchMutation.isPending}
+						disabled={isHistoricalReadOnly || watchMutation.isPending}
+						title={isHistoricalReadOnly ? "历史快照只读模式下不可保存跟踪" : undefined}
 						onClick={() => watchMutation.mutate()}
 					>
 						加入每日跟踪
@@ -609,7 +797,8 @@ export function ScreenerV2Page({
 					<Button
 						variant="secondary"
 						size="sm"
-						disabled={draftMutation.isPending}
+						disabled={isHistoricalReadOnly || draftMutation.isPending}
+						title={isHistoricalReadOnly ? "历史快照只读模式下不可创建策略草稿" : undefined}
 						onClick={() => draftMutation.mutate()}
 						data-testid="screener-to-strategy-draft"
 					>
@@ -622,7 +811,7 @@ export function ScreenerV2Page({
 						onClick={() => runMutation.mutate()}
 						data-testid="screener-run-button"
 					>
-						{runMutation.isPending ? "筛选运行中…" : "运行筛选"}
+						{runMutation.isPending ? "筛选运行中…" : isHistoricalReadOnly ? "运行筛选（只读预览）" : "运行筛选"}
 					</Button>
 				</div>
 			</header>
@@ -833,6 +1022,33 @@ export function ScreenerV2Page({
 				</div>
 			</section>
 
+			{/* Explicit Dual-Temporal Separation Banner (US 11–12): Tomorrow Candidates vs Today Plans */}
+			<section
+				aria-label="双时态语义隔离"
+				data-testid="screener-dual-temporal-banner"
+				className="grid gap-2 rounded-(--radius-md) border border-(--border-subtle) bg-(--surface-strip) p-2.5 text-xs md:grid-cols-2"
+			>
+				<div className="flex flex-wrap items-center gap-2">
+					<span className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-2 py-0.5 font-medium text-(--brand-accent-stamp-fg)">
+						观察中 · 待今日收盘确认 · 最早明日开盘
+					</span>
+					<span className="font-data text-(--text-secondary)">
+						观察日 {temporalContext?.observation_date ?? observationDate}
+						{temporalContext?.earliest_executable_date
+							? ` · 最早可执行 ${temporalContext.earliest_executable_date}`
+							: ""}
+					</span>
+				</div>
+				<div className="flex flex-wrap items-center justify-between gap-2 md:justify-end">
+					<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-0.5 font-medium text-(--text-primary)">
+						今日计划 · 依据昨日收盘
+					</span>
+					<span className="font-data text-(--text-secondary)">
+						活跃计划 {activeTodayPlansCount} 笔（不与明日候选混淆）
+					</span>
+				</div>
+			</section>
+
 			{/* Tabs: Daily Added/Exited Change List vs Live Run Result */}
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="inline-flex overflow-hidden rounded-(--radius-sm) border border-(--color-border-subtle)">
@@ -874,6 +1090,43 @@ export function ScreenerV2Page({
 
 			{activeTab === "changes" ? (
 				<section aria-label="每日新增退出变化清单" className="space-y-2">
+					<div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-3 py-1.5 text-xs">
+						<fieldset
+							aria-label="穿越方向筛选"
+							data-testid="screener-change-filter-group"
+							className="m-0 inline-flex overflow-hidden rounded-(--radius-2) border border-(--border-subtle) p-0"
+						>
+							{(
+								[
+									{ id: "all", label: `全部 (${changeItems.length})` },
+									{
+										id: "added",
+										label: `新增进入 (${changeItems.filter((i) => i.sources.some((s) => s.change_kind === "added")).length})`,
+									},
+									{
+										id: "exited",
+										label: `退出跌出 (${changeItems.filter((i) => i.sources.some((s) => s.change_kind === "exited")).length})`,
+									},
+								] as const
+							).map((opt) => (
+								<button
+									key={opt.id}
+									type="button"
+									aria-pressed={changeFilter === opt.id}
+									data-testid={`screener-filter-${opt.id}`}
+									onClick={() => setChangeFilter(opt.id)}
+									className={`px-2 py-1 font-data text-xs transition-colors ${
+										changeFilter === opt.id
+											? "bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
+											: "bg-(--surface-panel-base) text-(--text-secondary) hover:bg-(--surface-hover)"
+									}`}
+								>
+									{opt.label}
+								</button>
+							))}
+						</fieldset>
+						<RankCrossingLegend k1={fixedCrossingThresholds.k1} k2={fixedCrossingThresholds.k2} />
+					</div>
 					{changesQuery.isLoading ? (
 						<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-6 text-center text-xs text-(--color-foreground-secondary)">
 							正在比对每日固定筛选变化…
@@ -890,7 +1143,7 @@ export function ScreenerV2Page({
 							tableId="screener-v2-changes"
 							caption="选股器每日新增与退出变化清单"
 							tableAriaLabel="选股器每日新增与退出变化清单"
-							rows={changeItems}
+							rows={filteredChangeItems}
 							columns={changeColumns}
 							getRowKey={(row) => String(row.instrument_id)}
 							showPresetBar
@@ -945,6 +1198,8 @@ export function ScreenerV2Page({
 												<Button
 													size="sm"
 													variant="secondary"
+													disabled={isHistoricalReadOnly}
+													title={isHistoricalReadOnly ? "历史快照只读模式下不可记入次日计划" : undefined}
 													data-testid={`screener-plan-btn-${row.instrument_id}-${src.screener_id}`}
 													onClick={() => openPlanModalForSource(row, src)}
 												>
@@ -981,136 +1236,163 @@ export function ScreenerV2Page({
 				</section>
 			)}
 
-			{/* §1.4 Next-Day Plan Modal with strict state & preservation guarantees */}
-			{planModal && (
-				<div
-					role="dialog"
-					aria-modal="true"
-					aria-label="记入次日计划"
-					data-testid="screener-next-day-plan-modal"
-					className="fixed inset-0 z-50 flex items-center justify-center bg-(--surface-overlay)/80 p-4"
-				>
-					<div className="w-full max-w-lg rounded-(--radius-md) border border-(--color-border-primary) bg-(--color-surface-2) p-4 shadow-lg">
-						<div className="flex items-center justify-between border-b border-(--color-border-subtle) pb-2">
-							<h2 className="text-sm font-semibold text-(--color-foreground)">
-								记入次日计划 · {planModal.tsCode} {planModal.name}
-							</h2>
-							<span className="font-data text-xs text-(--color-foreground-secondary)">观察日 {observationDate}</span>
-						</div>
+			{isHistoricalReadOnly && (
+				<PrivateResearchNotesPanel
+					snapshotAsOfDate={clockAsOfDate ?? observationDate}
+					subjectType="screener"
+					subjectId={screenerId.trim() || "all"}
+					isHistoricalMode={isHistoricalReadOnly}
+					title="选股私人研究手记（绑定快照日）"
+				/>
+			)}
 
-						<div className="mt-3 space-y-3 text-xs">
-							<fieldset className="space-y-1.5">
-								<legend className="font-medium text-(--color-foreground)">
-									引用的筛选依据（默认仅勾选当前展开项）
-								</legend>
-								{planModal.allSources.map((src) => {
-									const checked = planModal.checkedScreenerIds.includes(src.screener_id);
-									return (
-										<label
-											key={src.screener_id}
-											className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5"
-										>
-											<span className="flex items-center gap-2 text-(--color-foreground)">
-												<input
-													type="checkbox"
-													checked={checked}
-													onChange={(e) => {
-														const next = e.currentTarget.checked
-															? [...planModal.checkedScreenerIds, src.screener_id]
-															: planModal.checkedScreenerIds.filter((id) => id !== src.screener_id);
-														setPlanModal({ ...planModal, checkedScreenerIds: next });
-													}}
-												/>
-												{src.screener_name} · {src.change_kind === "added" ? "新增" : "退出"}
-											</span>
-											<span className="font-data text-(--color-foreground-secondary)">较 {src.comparison_date}</span>
+			{/* §1.4 Next-Day Plan Modal with Radix Dialog focus trap & return-focus + scrollTop preservation */}
+			<DialogPrimitive.Root
+				open={planModal !== null}
+				onOpenChange={(open) => {
+					if (!open && planModal) {
+						closePlanModal(planModal.savedScrollTop);
+					}
+				}}
+			>
+				{planModal && (
+					<DialogPrimitive.Portal>
+						<DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-(--surface-overlay)/80" />
+						<DialogPrimitive.Content
+							aria-label="记入次日计划"
+							data-testid="screener-next-day-plan-modal"
+							onCloseAutoFocus={(event) => {
+								event.preventDefault();
+								const trigger = planTriggerRef.current;
+								if (trigger?.isConnected) {
+									trigger.focus();
+								}
+							}}
+							className="fixed top-[50%] left-[50%] z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-(--radius-md) border border-(--color-border-primary) bg-(--color-surface-2) p-4 shadow-lg focus:outline-none"
+						>
+							<div className="flex items-center justify-between border-b border-(--color-border-subtle) pb-2">
+								<DialogPrimitive.Title className="text-sm font-semibold text-(--color-foreground)">
+									记入次日计划 · {planModal.tsCode} {planModal.name}
+								</DialogPrimitive.Title>
+								<span className="font-data text-xs text-(--color-foreground-secondary)">观察日 {observationDate}</span>
+							</div>
+
+							<div className="mt-3 space-y-3 text-xs">
+								<fieldset className="space-y-1.5">
+									<legend className="font-medium text-(--color-foreground)">
+										引用的筛选依据（默认仅勾选当前展开项）
+									</legend>
+									{planModal.allSources.map((src) => {
+										const checked = planModal.checkedScreenerIds.includes(src.screener_id);
+										return (
+											<label
+												key={src.screener_id}
+												className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5"
+											>
+												<span className="flex items-center gap-2 text-(--color-foreground)">
+													<input
+														type="checkbox"
+														checked={checked}
+														onChange={(e) => {
+															const next = e.currentTarget.checked
+																? [...planModal.checkedScreenerIds, src.screener_id]
+																: planModal.checkedScreenerIds.filter((id) => id !== src.screener_id);
+															setPlanModal({ ...planModal, checkedScreenerIds: next });
+														}}
+													/>
+													{src.screener_name} · {src.change_kind === "added" ? "新增" : "退出"}
+												</span>
+												<span className="font-data text-(--color-foreground-secondary)">较 {src.comparison_date}</span>
+											</label>
+										);
+									})}
+								</fieldset>
+
+								<label className="grid gap-1 text-(--color-foreground-secondary)">
+									账户归属（默认留空 = 纯观察计划，不自动归入 Paper/首页账户）
+									<select
+										aria-label="次日计划账户归属"
+										value={planModal.accountId}
+										onChange={(e) => setPlanModal({ ...planModal, accountId: e.currentTarget.value })}
+										className={INPUT_CLASS}
+									>
+										<option value="">纯观察计划（不绑定账户）</option>
+										{manualAccounts.map((acc) => (
+											<option key={acc.accountId} value={acc.accountId}>
+												Manual · {acc.accountName} ({acc.accountId})
+											</option>
+										))}
+									</select>
+								</label>
+
+								<div className="space-y-1.5">
+									<div className="flex items-center justify-between">
+										<label htmlFor="screener-plan-verify-text" className="text-(--color-foreground-secondary)">
+											明天要验证什么（手写自由文本，绝不自动解析为机器规则）
 										</label>
-									);
-								})}
-							</fieldset>
-
-							<label className="grid gap-1 text-(--color-foreground-secondary)">
-								账户归属（默认留空 = 纯观察计划，不自动归入 Paper/首页账户）
-								<select
-									aria-label="次日计划账户归属"
-									value={planModal.accountId}
-									onChange={(e) => setPlanModal({ ...planModal, accountId: e.currentTarget.value })}
-									className={INPUT_CLASS}
-								>
-									<option value="">纯观察计划（不绑定账户）</option>
-									{manualAccounts.map((acc) => (
-										<option key={acc.accountId} value={acc.accountId}>
-											Manual · {acc.accountName} ({acc.accountId})
-										</option>
-									))}
-								</select>
-							</label>
-
-							<div className="space-y-1.5">
-								<div className="flex items-center justify-between">
-									<label htmlFor="screener-plan-verify-text" className="text-(--color-foreground-secondary)">
-										明天要验证什么（手写自由文本，绝不自动解析为机器规则）
-									</label>
-									<button
-										type="button"
-										data-testid="screener-adopt-filter-rule"
-										onClick={() => {
-											const checkedSources = planModal.allSources.filter((src) =>
-												planModal.checkedScreenerIds.includes(src.screener_id),
-											);
-											const ruleText = buildStructuredRuleText(
-												checkedSources.length > 0 ? checkedSources : planModal.allSources,
-											);
-											setPlanModal({ ...planModal, structuredCondition: ruleText });
-										}}
-										className="text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
-									>
-										沿用筛选条件
-									</button>
-								</div>
-								<textarea
-									id="screener-plan-verify-text"
-									rows={3}
-									placeholder="留空或手写明天开盘/盘后需要人工验证的价格结构与量价观察…"
-									value={planModal.nextDayPlanText}
-									onChange={(e) => setPlanModal({ ...planModal, nextDayPlanText: e.currentTarget.value })}
-									className={`${INPUT_CLASS} w-full`}
-								/>
-								{planModal.structuredCondition && (
-									<div
-										data-testid="screener-structured-condition"
-										className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1.5 text-(--color-foreground)"
-									>
-										<span>已绑定结构化条件：{planModal.structuredCondition}</span>
 										<button
 											type="button"
-											onClick={() => setPlanModal({ ...planModal, structuredCondition: null })}
-											className="text-(--color-foreground-secondary) underline"
+											data-testid="screener-adopt-filter-rule"
+											onClick={() => {
+												const checkedSources = planModal.allSources.filter((src) =>
+													planModal.checkedScreenerIds.includes(src.screener_id),
+												);
+												const ruleText = buildStructuredRuleText(
+													checkedSources.length > 0 ? checkedSources : planModal.allSources,
+												);
+												setPlanModal({ ...planModal, structuredCondition: ruleText });
+											}}
+											className="text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 										>
-											清除
+											沿用筛选条件
 										</button>
 									</div>
-								)}
+									<textarea
+										id="screener-plan-verify-text"
+										rows={3}
+										placeholder="留空或手写明天开盘/盘后需要人工验证的价格结构与量价观察…"
+										value={planModal.nextDayPlanText}
+										onChange={(e) => setPlanModal({ ...planModal, nextDayPlanText: e.currentTarget.value })}
+										className={`${INPUT_CLASS} w-full`}
+									/>
+									{planModal.structuredCondition && (
+										<div
+											data-testid="screener-structured-condition"
+											className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1.5 text-(--color-foreground)"
+										>
+											<span>已绑定结构化条件：{planModal.structuredCondition}</span>
+											<button
+												type="button"
+												onClick={() => setPlanModal({ ...planModal, structuredCondition: null })}
+												className="text-(--color-foreground-secondary) underline"
+											>
+												清除
+											</button>
+										</div>
+									)}
+								</div>
 							</div>
-						</div>
 
-						<div className="mt-4 flex items-center justify-end gap-2">
-							<Button variant="secondary" size="sm" onClick={() => setPlanModal(null)}>
-								取消
-							</Button>
-							<Button
-								variant="default"
-								size="sm"
-								disabled={savePlanMutation.isPending || planModal.checkedScreenerIds.length === 0}
-								onClick={() => savePlanMutation.mutate(planModal)}
-								data-testid="screener-save-plan-submit"
-							>
-								{savePlanMutation.isPending ? "保存中…" : "保存并返回原行"}
-							</Button>
-						</div>
-					</div>
-				</div>
-			)}
+							<div className="mt-4 flex items-center justify-end gap-2">
+								<Button variant="secondary" size="sm" onClick={() => closePlanModal(planModal.savedScrollTop)}>
+									取消
+								</Button>
+								<Button
+									variant="default"
+									size="sm"
+									disabled={
+										isHistoricalReadOnly || savePlanMutation.isPending || planModal.checkedScreenerIds.length === 0
+									}
+									onClick={() => savePlanMutation.mutate(planModal)}
+									data-testid="screener-save-plan-submit"
+								>
+									{savePlanMutation.isPending ? "保存中…" : "保存并返回原行"}
+								</Button>
+							</div>
+						</DialogPrimitive.Content>
+					</DialogPrimitive.Portal>
+				)}
+			</DialogPrimitive.Root>
 		</div>
 	);
 

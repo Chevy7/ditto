@@ -1,4 +1,13 @@
 export {
+	type CreateObservationBody,
+	createInstrumentObservation,
+	dualContextKeys,
+	fetchInstrumentDualContext,
+	type InstrumentDualContextResponse,
+	type InstrumentObservationResponse,
+	listInstrumentObservations,
+} from "./api/dual-context";
+export {
 	type ETFCandidate,
 	type ETFField,
 	type ETFTracking,

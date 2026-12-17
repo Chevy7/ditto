@@ -1,5 +1,7 @@
 """HTTP-facing error classes shared by app adapters and middleware."""
 
+from collections.abc import Mapping
+
 from ditto_kernel.exceptions import DittoError
 
 
@@ -21,8 +23,9 @@ class APIError(DittoError):
         message: str,
         status_code: int = 500,
         error_code: str = "INTERNAL_ERROR",
+        details: Mapping[str, object] | None = None,
     ) -> None:
-        super().__init__(message)
+        super().__init__(message, details=details)
         self.message = message
         self.status_code = status_code
         self.error_code = error_code
@@ -98,8 +101,16 @@ class ConflictError(APIError):
 
     """
 
-    def __init__(self, message: str, *, error_code: str = "CONFLICT") -> None:
-        super().__init__(message, status_code=409, error_code=error_code)
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_code: str = "CONFLICT",
+        details: Mapping[str, object] | None = None,
+    ) -> None:
+        super().__init__(
+            message, status_code=409, error_code=error_code, details=details
+        )
 
 
 class ForbiddenError(APIError):

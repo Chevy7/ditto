@@ -15,6 +15,7 @@ __all__ = [
     "OrderStateError",
     "OrderSubmitError",
     "ReconciliationError",
+    "SignalPlanConflictError",
     "TemporaryError",
 ]
 
@@ -65,3 +66,7 @@ class InsufficientFundsError(OrderSubmitError):
 
 class AuditError(ExecutionError):
     """审计失败."""
+
+
+class SignalPlanConflictError(ExecutionError):
+    """信号执行计划版本并发冲突或试图篡改已冲销成交腿."""

@@ -3,8 +3,11 @@
 // JSON output: path utilities, nested value setting, grouping.
 // ─────────────────────────────────────────────
 
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { groupBySelector, setNestedValue, tokenNameToNestedPath } from "./dtcg-writer";
+import { buildThemeFiles, groupBySelector, setNestedValue, tokenNameToNestedPath } from "./dtcg-writer";
 import type { DtcgToken, RawCssToken } from "./types";
 
 describe("dtcg-writer", () => {
@@ -255,9 +258,9 @@ describe("dtcg-writer", () => {
 					name: "brand-500",
 					value: "oklch(0.550 0.100 235)",
 					sourceFile: "tokens-base.css",
-					selector: '[data-theme="light"]',
+					selector: '[data-theme="carbon"]',
 					layer: "base",
-					context: "light",
+					context: "carbon",
 				},
 			];
 
@@ -265,7 +268,7 @@ describe("dtcg-writer", () => {
 
 			expect(groups.size).toBe(2);
 			expect(groups.get(":root")?.length).toBe(2);
-			expect(groups.get('[data-theme="light"]')?.length).toBe(1);
+			expect(groups.get('[data-theme="carbon"]')?.length).toBe(1);
 		});
 
 		it("returns empty map for empty array", () => {
@@ -288,6 +291,99 @@ describe("dtcg-writer", () => {
 			const groups = groupBySelector(tokens);
 			expect(groups.size).toBe(1);
 			expect(groups.get(":root")?.length).toBe(1);
+		});
+	});
+
+	// ── buildThemeFiles (selector isolation) ───
+
+	describe("buildThemeFiles", () => {
+		it("isolates carbon, intl, and compound carbon+intl overrides without clobbering", () => {
+			const dir = mkdtempSync(join(tmpdir(), "ditto-dtcg-writer-"));
+			try {
+				const tokens: RawCssToken[] = [
+					{
+						name: "hm-p2-fg",
+						value: "oklch(1 0 0)",
+						sourceFile: "tokens-domain.css",
+						selector: ":root",
+						layer: "domain",
+						context: "default",
+					},
+					{
+						name: "hm-p2-fg",
+						value: "oklch(0.95301 0.01874 25.604)",
+						sourceFile: "tokens-domain.css",
+						selector: '[data-theme="carbon"]',
+						layer: "domain",
+						context: "carbon",
+					},
+					{
+						name: "hm-p2-fg",
+						value: "oklch(1 0 0)",
+						sourceFile: "tokens-domain.css",
+						selector: '[data-market-region="intl"]',
+						layer: "domain",
+						context: "intl",
+					},
+					{
+						name: "hm-p2-fg",
+						value: "oklch(0.96109 0.02482 174.749)",
+						sourceFile: "tokens-domain.css",
+						selector: '[data-theme="carbon"][data-market-region="intl"]',
+						layer: "domain",
+						context: "carbonIntl",
+					},
+					{
+						name: "density-row-height",
+						value: "2.1875rem",
+						sourceFile: "tokens-density.css",
+						selector: '[data-density="compact"]',
+						layer: "density",
+						context: "density",
+					},
+					{
+						name: "density-row-height",
+						value: "3.125rem",
+						sourceFile: "tokens-density.css",
+						selector: '[data-density="relaxed"]',
+						layer: "density",
+						context: "density",
+					},
+				];
+
+				buildThemeFiles(tokens, new Map(), dir);
+
+				const mist = JSON.parse(readFileSync(join(dir, "themes/mist.json"), "utf-8")) as Record<string, unknown>;
+				const carbon = JSON.parse(readFileSync(join(dir, "themes/carbon.json"), "utf-8")) as Record<
+					string,
+					{ $extensions?: { "com.ditto-app"?: { oklch?: string } } }
+				>;
+				const intl = JSON.parse(readFileSync(join(dir, "themes/market-intl.json"), "utf-8")) as Record<
+					string,
+					{ $extensions?: { "com.ditto-app"?: { oklch?: string } } }
+				>;
+				const carbonIntl = JSON.parse(readFileSync(join(dir, "themes/carbon-intl.json"), "utf-8")) as Record<
+					string,
+					{ $extensions?: { "com.ditto-app"?: { oklch?: string } } }
+				>;
+				const compact = JSON.parse(readFileSync(join(dir, "themes/density-compact.json"), "utf-8")) as Record<
+					string,
+					Record<string, { $value: string }>
+				>;
+				const relaxed = JSON.parse(readFileSync(join(dir, "themes/density-relaxed.json"), "utf-8")) as Record<
+					string,
+					Record<string, { $value: string }>
+				>;
+
+				expect(mist).toEqual({});
+				expect(carbon["hm-p2-fg"]?.$extensions?.["com.ditto-app"]?.oklch).toBe("oklch(0.95301 0.01874 25.604)");
+				expect(intl["hm-p2-fg"]?.$extensions?.["com.ditto-app"]?.oklch).toBe("oklch(1 0 0)");
+				expect(carbonIntl["hm-p2-fg"]?.$extensions?.["com.ditto-app"]?.oklch).toBe("oklch(0.96109 0.02482 174.749)");
+				expect(compact["density"]?.["row-height"]?.$value).toBe("2.1875rem");
+				expect(relaxed["density"]?.["row-height"]?.$value).toBe("3.125rem");
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
 		});
 	});
 });

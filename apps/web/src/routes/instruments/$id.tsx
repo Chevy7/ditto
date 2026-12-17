@@ -7,6 +7,11 @@ function optionalString(value: unknown): string | undefined {
 	return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
+function parseSource(raw: unknown): InstrumentHubSearch["source"] {
+	if (raw === "screener" || raw === "signals" || raw === "watchlist" || raw === "calendar") return raw;
+	return undefined;
+}
+
 export function parseInstrumentSearch(search: Record<string, unknown>): InstrumentHubSearch {
 	const tab = search["tab"];
 	const direction = optionalString(search["drillDirection"]);
@@ -28,13 +33,14 @@ export function parseInstrumentSearch(search: Record<string, unknown>): Instrume
 					}
 				: undefined,
 		observeDate,
+		source: parseSource(search["source"]),
 	};
 }
 
 /**
  * Serialize `InstrumentHubSearch` back into flat URL search params when switching `?tab=`,
- * preserving backtest drill context (`focusDate`, `drillRunId`, `drillAsOf`, `drillDirection`)
- * and `observeDate` cleanly across tab switches.
+ * preserving backtest drill context (`focusDate`, `drillRunId`, `drillAsOf`, `drillDirection`),
+ * `observeDate`, and dual-context entry `source` cleanly across tab switches.
  */
 export function serializeInstrumentSearch(
 	prev: InstrumentHubSearch,
@@ -43,6 +49,7 @@ export function serializeInstrumentSearch(
 	return {
 		tab: nextTab,
 		...(prev.observeDate ? { observeDate: prev.observeDate } : {}),
+		...(prev.source ? { source: prev.source } : {}),
 		...(prev.drill
 			? {
 					focusDate: prev.drill.date,

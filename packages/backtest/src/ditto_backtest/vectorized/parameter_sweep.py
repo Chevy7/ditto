@@ -33,6 +33,8 @@ CONFIG_SWEEP_KEYS = frozenset(
         "max_adv_participation",
         "base_slippage_bps",
         "impact_y",
+        "max_single_weight",
+        "cash_target",
     }
 )
 
@@ -91,17 +93,30 @@ def apply_named_param(
     value: float | int,
 ) -> VectorizedBacktestConfig:
     """Apply a supported scalar sweep axis override to ``VectorizedBacktestConfig``."""
-    if name == "top_k":
-        return replace(config, top_k=max(1, int(value)))
-    if name in {"rebalance_interval_days", "rebalance_days"}:
-        return replace(config, rebalance_interval_days=max(1, int(value)))
-    if name == "max_adv_participation":
-        return replace(config, max_adv_participation=max(0.0, float(value)))
-    if name == "base_slippage_bps":
-        return replace(config, base_slippage_bps=max(0.0, float(value)))
-    if name == "impact_y":
-        return replace(config, impact_y=max(0.0, float(value)))
-    return config
+    overrides: dict[str, Callable[[float | int], VectorizedBacktestConfig]] = {
+        "top_k": lambda v: replace(config, top_k=max(1, int(v))),
+        "rebalance_interval_days": lambda v: replace(
+            config, rebalance_interval_days=max(1, int(v))
+        ),
+        "rebalance_days": lambda v: replace(
+            config, rebalance_interval_days=max(1, int(v))
+        ),
+        "max_adv_participation": lambda v: replace(
+            config, max_adv_participation=max(0.0, float(v))
+        ),
+        "base_slippage_bps": lambda v: replace(
+            config, base_slippage_bps=max(0.0, float(v))
+        ),
+        "impact_y": lambda v: replace(config, impact_y=max(0.0, float(v))),
+        "max_single_weight": lambda v: replace(
+            config, max_single_weight=min(1.0, max(1e-6, float(v)))
+        ),
+        "cash_target": lambda v: replace(
+            config, cash_target=min(0.999999, max(0.0, float(v)))
+        ),
+    }
+    fn = overrides.get(name)
+    return fn(value) if fn is not None else config
 
 
 _apply_named_param = apply_named_param

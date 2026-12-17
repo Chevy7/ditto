@@ -13,6 +13,7 @@ from ditto_application.processes.ingestion.system_v2_actions import (
     SystemV2OperatorActions,
 )
 from ditto_application.processes.ingestion.wave_catchup import SHANGHAI_TZ
+from ditto_application.queries.intraday import IntradayOpsQueryService
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupError,
@@ -24,6 +25,11 @@ from ditto_apps.api.errors import APIError, UnprocessableEntityError
 from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.jobs.scheduler import EmbeddedWaveScheduler
 from ditto_apps.models.common import APIResponse
+from ditto_apps.models.intraday import (
+    IntradayCacheHealthResponse,
+    IntradaySourceHealthResponse,
+    IntradaySystemHealthResponse,
+)
 from ditto_apps.models.system_v2 import (
     BackupSqliteReceiptResponse,
     DatabaseHealthSummaryResponse,
@@ -132,6 +138,52 @@ async def _build_database_summaries(
     ]
 
 
+async def _build_intraday_health(
+    ops: IntradayOpsQueryService | None,
+) -> IntradaySystemHealthResponse | None:
+    if ops is None:
+        return None
+    snap = await asyncio.to_thread(ops.get_health)
+    p = snap.primary_source
+    f = snap.fallback_source
+    c = snap.cache
+    return IntradaySystemHealthResponse(
+        freshness_semantics=snap.freshness_semantics,
+        primary_source=IntradaySourceHealthResponse(
+            provider=p.provider,
+            enabled=p.enabled,
+            status=p.status,
+            circuit_open=p.circuit_open,
+            consecutive_failures=p.consecutive_failures,
+            cooldown_remaining_seconds=p.cooldown_remaining_seconds,
+            connected_clients=p.connected_clients,
+            last_latency_ms=p.last_latency_ms,
+            last_error=p.last_error,
+        ),
+        fallback_source=IntradaySourceHealthResponse(
+            provider=f.provider,
+            enabled=f.enabled,
+            status=f.status,
+            circuit_open=f.circuit_open,
+            consecutive_failures=f.consecutive_failures,
+            cooldown_remaining_seconds=f.cooldown_remaining_seconds,
+            connected_clients=f.connected_clients,
+            last_latency_ms=f.last_latency_ms,
+            last_error=f.last_error,
+        ),
+        cache=IntradayCacheHealthResponse(
+            total_bytes=c.total_bytes,
+            max_total_bytes=c.max_total_bytes,
+            usage_ratio=c.usage_ratio,
+            bars_file_count=c.bars_file_count,
+            ticks_file_count=c.ticks_file_count,
+            cache_hits=c.cache_hits,
+            cache_misses=c.cache_misses,
+            hit_rate=c.hit_rate,
+        ),
+    )
+
+
 @router.get(
     "/data-health",
     response_model=APIResponse[SystemDataHealthResponse],
@@ -141,12 +193,14 @@ async def _build_database_summaries(
 async def get_system_data_health(
     request: Request,
     service: Annotated[SystemDataHealthQueryService, FromComponent()],
+    intraday_ops: Annotated[IntradayOpsQueryService | None, FromComponent()],
 ) -> APIResponse[SystemDataHealthResponse]:
     """Read Data Layer v2 health: scheduler, 3 DBs, backup receipt, waves & DQ."""
     view = await asyncio.to_thread(service.get_data_health)
     scheduler_health, next_run_by_wave = _build_scheduler_health(request)
     latest_backup = _build_latest_backup_summary(request)
     databases = await _build_database_summaries(request)
+    intraday_health = await _build_intraday_health(intraday_ops)
 
     return APIResponse(
         data=SystemDataHealthResponse(
@@ -272,6 +326,7 @@ async def get_system_data_health(
             scheduler=scheduler_health,
             latest_backup=latest_backup,
             databases=databases,
+            intraday=intraday_health,
         )
     )
 

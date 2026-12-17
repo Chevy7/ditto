@@ -515,3 +515,215 @@ def test_attachment_ref_validation_allows_legacy_refs_and_blocks_unsafe_paths() 
                     ),
                 )
             )
+
+
+def test_executed_at_rejects_same_day_future_and_allows_historical_backfill() -> None:
+    from zoneinfo import ZoneInfo
+
+    cst = ZoneInfo("Asia/Shanghai")
+    # 2026-08-31 10:15:00 CST == 2026-08-31 02:15:00 UTC
+    clock_now = datetime(2026, 8, 31, 10, 15, 0, tzinfo=cst)
+    journal = _MemoryJournal()
+    _create_manual_account(journal)
+    handler = ManualAccountCommandHandler(journal=journal, clock=lambda: clock_now)
+
+    handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput.cash(
+                event_type="opening_cash",
+                trade_date="2026-08-25",
+                settlement_date="2026-08-25",
+                idempotency_key="open-exec",
+                actor="user:chevy",
+                amount=Decimal("200000"),
+            ),
+        )
+    )
+
+    # Historical backfill in 09:15:00-15:00:00 succeeds even at 10:15 CST.
+    hist_receipt = handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput(
+                event_type=AccountEventType.BUY,
+                trade_date="2026-08-28",
+                settlement_date="2026-08-29",
+                idempotency_key="hist-buy",
+                actor="user:chevy",
+                instrument_id=InstrumentId(600519),
+                quantity=Decimal("100"),
+                price=Decimal("100"),
+                executed_at="14:55:00",
+            ),
+        )
+    )
+    assert hist_receipt.event is not None
+    assert hist_receipt.event.executed_at == "14:55:00"
+
+    # Same-day executed_at <= now_cst succeeds.
+    today_ok = handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput(
+                event_type=AccountEventType.BUY,
+                trade_date="2026-08-31",
+                settlement_date="2026-09-01",
+                idempotency_key="today-ok",
+                actor="user:chevy",
+                instrument_id=InstrumentId(600519),
+                quantity=Decimal("100"),
+                price=Decimal("100"),
+                executed_at="10:15:00",
+            ),
+        )
+    )
+    assert today_ok.event is not None
+    assert today_ok.event.executed_at == "10:15:00"
+
+    # Same-day executed_at > now_cst is rejected fail-closed.
+    with pytest.raises(AppCommandError, match="future"):
+        handler.record(
+            RecordManualEventCommand(
+                account_id="manual-main",
+                event=ManualEventInput(
+                    event_type=AccountEventType.BUY,
+                    trade_date="2026-08-31",
+                    settlement_date="2026-09-01",
+                    idempotency_key="today-future",
+                    actor="user:chevy",
+                    instrument_id=InstrumentId(600519),
+                    quantity=Decimal("100"),
+                    price=Decimal("100"),
+                    executed_at="10:15:01",
+                ),
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("column_name", "raw_value", "expected"),
+    [
+        ("executed_at", "09:35:12", "09:35:12"),
+        ("成交时间", "9:35", "09:35:00"),
+        ("成交时刻", "2026-08-28 14:30:05", "14:30:05"),
+        ("委托成交时间", "093512", "09:35:12"),
+    ],
+)
+def test_csv_import_detects_and_normalizes_executed_at_columns(
+    column_name: str,
+    raw_value: str,
+    expected: str,
+) -> None:
+    journal = _MemoryJournal()
+    _create_manual_account(journal)
+    handler = _manual(journal)
+    handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput.cash(
+                event_type="opening_cash",
+                trade_date="2026-08-25",
+                settlement_date="2026-08-25",
+                idempotency_key="open-csv",
+                actor="user:chevy",
+                amount=Decimal("200000"),
+            ),
+        )
+    )
+
+    csv_text = (
+        f"event_type,trade_date,settlement_date,instrument_id,quantity,price,{column_name}\n"
+        f"buy,2026-08-28,2026-08-29,600519,100,100,{raw_value}\n"
+    )
+    result = handler.import_csv(
+        account_id="manual-main",
+        csv_text=csv_text,
+        actor="user:chevy",
+    )
+    assert result.failed_count == 0, result.errors
+    assert result.imported_count == 1
+    imported = journal.get_event("manual-main", result.event_ids[0])
+    assert imported is not None
+    assert imported.executed_at == expected
+
+
+def test_import_csv_reverse_chronological_ths_atomic_and_reordered_reimport() -> None:
+    """Regression (#9 & #10): reverse THS commits atomically & re-imports cleanly."""
+    journal = _MemoryJournal()
+    CreateAccountHandler(journal=journal).handle(
+        CreateAccountCommand.manual(
+            account_id="manual-ths",
+            name="THS Account",
+            opened_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+    )
+
+    def _resolver(symbol: str, trade_date: object) -> int | None:
+        del trade_date
+        return 600519 if symbol in {"600519", "600519.SH"} else None
+
+    handler = ManualAccountCommandHandler(
+        journal=journal,
+        clock=lambda: datetime(2026, 6, 10, 8, 0, tzinfo=UTC),
+        symbol_resolver=_resolver,
+    )
+
+    # 1. Reverse-ordered THS export (SELL -> BUY -> DEPOSIT with 成交金额=0.00)
+    reverse_ths = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t发生金额\t佣金\t印花税",
+            "20260605\t14:00:00\t600519\t贵州茅台\t证券卖出\t100\t12.00\t1200.00\t1193.80\t5.00\t1.20",
+            "20260604\t10:02:00\t600519\t贵州茅台\t证券买入\t100\t10.00\t1000.00\t-1005.00\t5.00\t0",
+            "20260604\t10:01:00\t600519\t贵州茅台\t证券买入\t100\t10.00\t1000.00\t-1005.00\t5.00\t0",
+            "20260603\t09:00:00\t\t\t银证转入\t0\t0.00\t0.00\t50000.00\t0\t0",
+        ]
+    )
+    res1 = handler.import_csv(
+        account_id="manual-ths",
+        csv_text=reverse_ths,
+        actor="user:chevy",
+        parser_format="tonghuashun",
+    )
+    assert res1.failed_count == 0, res1.errors
+    assert res1.imported_count == 4
+    assert res1.replayed_count == 0
+
+    # 2. Re-import exact same fills in opposite order -> 0 conflicts, 4 replayed!
+    forward_ths = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t发生金额\t佣金\t印花税",
+            "20260603\t09:00:00\t\t\t银证转入\t0\t0.00\t0.00\t50000.00\t0\t0",
+            "20260604\t10:01:00\t600519\t贵州茅台\t证券买入\t100\t10.00\t1000.00\t-1005.00\t5.00\t0",
+            "20260604\t10:02:00\t600519\t贵州茅台\t证券买入\t100\t10.00\t1000.00\t-1005.00\t5.00\t0",
+            "20260605\t14:00:00\t600519\t贵州茅台\t证券卖出\t100\t12.00\t1200.00\t1193.80\t5.00\t1.20",
+        ]
+    )
+    res2 = handler.import_csv(
+        account_id="manual-ths",
+        csv_text=forward_ths,
+        actor="user:chevy",
+        parser_format="tonghuashun",
+    )
+    assert res2.failed_count == 0, res2.errors
+    assert res2.imported_count == 0
+    assert res2.replayed_count == 4
+
+    # 3. Invalid batch (oversell) commits ZERO partial rows (no orphaned DEPOSIT)!
+    before_count = len(journal.list_events("manual-ths"))
+    bad_batch = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t发生金额\t佣金\t印花税",
+            "20260608\t09:00:00\t\t\t银证转入\t0\t0.00\t0.00\t10000.00\t0\t0",
+            "20260609\t10:00:00\t600519\t贵州茅台\t证券卖出\t99900\t12.00\t1198800.00\t1198800.00\t0\t0",
+        ]
+    )
+    res_bad = handler.import_csv(
+        account_id="manual-ths",
+        csv_text=bad_batch,
+        actor="user:chevy",
+        parser_format="tonghuashun",
+    )
+    assert res_bad.failed_count >= 1
+    assert res_bad.imported_count == 0
+    assert len(journal.list_events("manual-ths")) == before_count

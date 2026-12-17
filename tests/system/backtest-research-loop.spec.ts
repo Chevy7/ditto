@@ -37,7 +37,7 @@ test.describe.serial("backtest research loop: multi-run NAV compare, research ju
 		await page.getByRole("button", { name: `选择回测 ${RUN_A}` }).click();
 		await page.getByRole("link", { name: "打开回测结果" }).click();
 		await page.getByRole("button", { name: "加入对比", exact: true }).click();
-		await expect(page.getByRole("status")).toContainText("已加入对比");
+		await expect(page.getByRole("main").getByRole("status")).toContainText("已加入对比");
 		await page.reload();
 		await expect(page.getByRole("button", { name: "移出对比", exact: true })).toBeVisible();
 

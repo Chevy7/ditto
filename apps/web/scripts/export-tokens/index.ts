@@ -42,12 +42,12 @@ const DEFAULT_CONFIG: ExportConfig = {
 
 /** The 6 theme files expected in outputDir/themes/. */
 const EXPECTED_THEME_FILES = [
-	"dark.json",
-	"light.json",
-	"domain-signatures.json",
+	"mist.json",
+	"carbon.json",
 	"market-intl.json",
-	"density-comfortable.json",
-	"density-dense.json",
+	"carbon-intl.json",
+	"density-compact.json",
+	"density-relaxed.json",
 ] as const;
 
 // ── Public API: Pipeline Runner ──────────────
@@ -215,10 +215,10 @@ export function validateDtcgOutput(outputDir: string): ValidationResult {
 			const parsed = safeParseJson(filePath, errors, `theme:${filename}`);
 			if (!parsed) continue;
 
-			// dark.json is allowed to be empty `{}`
-			if (filename === "dark.json") {
+			// mist.json is allowed to be empty `{}`
+			if (filename === "mist.json") {
 				if (Object.keys(parsed).length > 0) {
-					warnings.push("dark.json should be empty `{}` (:root IS the dark default)");
+					warnings.push("mist.json should be empty `{}` (:root IS the Mist light default)");
 				}
 				continue;
 			}

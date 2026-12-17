@@ -1,15 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
+import type { LiveQuoteItemResponse } from "@/api/intraday";
+import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/api/signal-plans";
 import { DittoTable, type DittoTableColumn, type InstrumentAutocompleteOption } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
+import { useQueryClockStore } from "@/features/shell";
+import { useLiveQuotes } from "@/hooks/use-live-quotes";
+import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import {
+	CONSOLIDATED_MANUAL_ACCOUNT_ID,
 	correctManualAccountEvent,
 	createManualAccount,
 	fetchManualAccountLedger,
 	fetchManualAccounts,
+	isConsolidatedManualAccountId,
 	type ManualAccountEvent,
 	type ManualAccountLedger,
 	type ManualEventBody,
@@ -19,6 +26,8 @@ import {
 	reverseManualAccountEvent,
 } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
+import { fetchPortfolioRiskOverview, riskV2Keys } from "../api/risk-v2";
+import type { IncomingManualPlanDraft } from "../lib/manual-drafts.store";
 import { AccountIdentityStrip } from "./account-identity-strip";
 import { ManualAccountEventComposer } from "./manual-account-event-composer";
 import { ManualCashFlowPanel } from "./manual-cash-flow-panel";
@@ -212,7 +221,7 @@ function LedgerChangeExplanationStrip({ explanation }: { readonly explanation: L
 			<p className="mt-1 font-data tabular-nums">
 				账面现金 {formatMoney(explanation.cashBefore)} → {formatMoney(explanation.cashAfter)}
 			</p>
-			<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+			<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 				余额、成本与收益以重建后的快照与资金构成分解为准；本条只对比两次服务端读数，不在前端重算金融规则。
 			</p>
 		</section>
@@ -242,8 +251,12 @@ function ManualAccountSelector({
 }) {
 	const accountsQuery = useQuery({
 		queryKey: tradingKeys.manualAccounts(),
-		queryFn: fetchManualAccounts,
+		queryFn: () => fetchManualAccounts(),
 	});
+	const realAccounts = useMemo(
+		() => (accountsQuery.data ?? []).filter((account) => !isConsolidatedManualAccountId(account.account_id)),
+		[accountsQuery.data],
+	);
 	return (
 		<section
 			aria-label="选择 MANUAL 账户"
@@ -269,14 +282,37 @@ function ManualAccountSelector({
 					</Button>
 				</div>
 			)}
-			{accountsQuery.data && accountsQuery.data.length === 0 && (
+			{accountsQuery.data && realAccounts.length === 0 && (
 				<p className="mt-4 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-4 text-xs text-(--color-foreground-secondary)">
 					还没有 MANUAL 账户；可在下方创建第一个。
 				</p>
 			)}
-			{accountsQuery.data && accountsQuery.data.length > 0 && (
+			{accountsQuery.data && realAccounts.length > 0 && (
 				<ul className="mt-4 divide-y divide-(--color-border-subtle)">
-					{accountsQuery.data.map((account) => (
+					<li className="flex items-center justify-between gap-3 rounded-(--radius-sm) bg-(--color-surface-strip) px-3 py-2.5">
+						<div className="min-w-0">
+							<div className="flex flex-wrap items-center gap-2">
+								<p className="truncate text-sm font-semibold text-(--color-foreground)">全部实盘合并 (ALL_MANUAL)</p>
+								<span className="rounded-(--radius-sm) border border-(--chart-combo-manual)/50 px-1.5 py-0.5 text-xs font-medium text-(--chart-combo-manual)">
+									只读聚合 · {realAccounts.length} 个实盘账户
+								</span>
+							</div>
+							<p className="mt-0.5 truncate text-xs text-(--color-foreground-tertiary)">
+								汇总全部活跃 Manual 账户总净资产、现金占比、合并持仓与申万行业集中度（禁止写操作）
+							</p>
+						</div>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							data-testid="open-all-manual-consolidated"
+							aria-label="打开全部实盘合并 (ALL_MANUAL)"
+							onClick={() => onAccountSelected?.(CONSOLIDATED_MANUAL_ACCOUNT_ID)}
+						>
+							查看合并总览
+						</Button>
+					</li>
+					{realAccounts.map((account) => (
 						<li key={account.account_id} className="flex items-center justify-between gap-3 py-2.5">
 							<div className="min-w-0">
 								<p className="truncate text-sm font-medium text-(--color-foreground)">{account.account_name}</p>
@@ -466,22 +502,51 @@ function WorkspaceEntry({
 	);
 }
 
-function SnapshotSummary({ snapshot }: { readonly snapshot: ManualAccountLedger["snapshot"] }) {
-	const metrics = [
-		["总资产", formatMoney(snapshot.total_value)],
-		["可用现金", formatMoney(snapshot.cash.available)],
-		["已实现 PnL", formatMoney(snapshot.realized_pnl)],
-		["未实现 PnL", formatMoney(snapshot.unrealized_pnl)],
-		["累计费用", formatMoney(snapshot.total_fees)],
-	] as const;
+function SnapshotSummary({
+	snapshot,
+	showCashRatio = false,
+	testId,
+}: {
+	readonly snapshot: ManualAccountLedger["snapshot"];
+	readonly showCashRatio?: boolean | undefined;
+	readonly testId?: string | undefined;
+}) {
+	const totalVal = Number(snapshot.total_value);
+	const cashVal = Number(snapshot.cash.available);
+	const cashRatioText =
+		Number.isFinite(totalVal) && totalVal > 0 && Number.isFinite(cashVal)
+			? `${((cashVal / totalVal) * 100).toFixed(1)}%`
+			: "—";
+	const metrics = showCashRatio
+		? ([
+				["合并总权益", formatMoney(snapshot.total_value)],
+				["合并可用现金", formatMoney(snapshot.cash.available)],
+				["现金占比", cashRatioText],
+				["已实现 PnL", formatMoney(snapshot.realized_pnl)],
+				["未实现 PnL", formatMoney(snapshot.unrealized_pnl)],
+				["累计费用", formatMoney(snapshot.total_fees)],
+			] as const)
+		: ([
+				["总资产", formatMoney(snapshot.total_value)],
+				["可用现金", formatMoney(snapshot.cash.available)],
+				["已实现 PnL", formatMoney(snapshot.realized_pnl)],
+				["未实现 PnL", formatMoney(snapshot.unrealized_pnl)],
+				["累计费用", formatMoney(snapshot.total_fees)],
+			] as const);
 	return (
-		<section aria-label="账户快照" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+		<section
+			aria-label="账户快照"
+			data-testid={testId}
+			className={
+				showCashRatio ? "grid gap-2 sm:grid-cols-2 xl:grid-cols-6" : "grid gap-2 sm:grid-cols-2 xl:grid-cols-5"
+			}
+		>
 			{metrics.map(([label, value]) => (
 				<div
 					key={label}
 					className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-panel-base) px-3 py-2.5"
 				>
-					<p className="text-[11px] text-(--color-foreground-tertiary)">{label}</p>
+					<p className="text-xs text-(--color-foreground-tertiary)">{label}</p>
 					<p className="mt-1 text-right font-data text-base font-semibold tabular-nums text-(--color-foreground)">
 						{value}
 					</p>
@@ -491,11 +556,33 @@ function SnapshotSummary({ snapshot }: { readonly snapshot: ManualAccountLedger[
 	);
 }
 
-function PositionsTable({ snapshot }: { readonly snapshot: ManualAccountLedger["snapshot"] }) {
+function PositionsTable({
+	snapshot,
+	liveQuotes,
+	liveQuotesActive,
+	liveQuotesFetching,
+	planByInstrumentId,
+}: {
+	readonly snapshot: ManualAccountLedger["snapshot"];
+	readonly liveQuotes: ReadonlyMap<number, LiveQuoteItemResponse>;
+	readonly liveQuotesActive: boolean;
+	readonly liveQuotesFetching: boolean;
+	readonly planByInstrumentId: ReadonlyMap<number, SignalPlanDetailResponse>;
+}) {
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
-			<header className="flex items-center justify-between border-b border-(--color-border-subtle) px-4 py-3">
-				<h2 className="text-sm font-semibold text-(--color-foreground)">持仓</h2>
+			<header className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) px-4 py-3">
+				<div className="flex items-center gap-2">
+					<h2 className="text-sm font-semibold text-(--color-foreground)">持仓</h2>
+					{liveQuotesActive && (
+						<span
+							data-testid="accounts-live-reference-badge"
+							className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
+						>
+							盘中实时参考{liveQuotesFetching ? " · 刷新中" : ""}
+						</span>
+					)}
+				</div>
 				<span className="font-data text-xs text-(--color-foreground-tertiary)">{snapshot.positions.length} 只</span>
 			</header>
 			<DittoTable
@@ -512,7 +599,22 @@ function PositionsTable({ snapshot }: { readonly snapshot: ManualAccountLedger["
 							alwaysVisible: true,
 							sortable: true,
 							sortKey: "instrument_id",
-							render: (p) => <span className="font-data font-semibold">{p.instrument_id}</span>,
+							render: (p) => {
+								const plan = planByInstrumentId.get(p.instrument_id);
+								return (
+									<div className="flex flex-col gap-0.5">
+										<span className="font-data font-semibold">{p.instrument_id}</span>
+										{plan && (
+											<span
+												data-testid={`manual-position-plan-progress-${p.instrument_id}`}
+												className="font-data text-xs text-(--brand-accent)"
+											>
+												{formatPlanProgressShort(plan.progress)}
+											</span>
+										)}
+									</div>
+								);
+							},
 						},
 						{
 							id: "quantity",
@@ -525,7 +627,24 @@ function PositionsTable({ snapshot }: { readonly snapshot: ManualAccountLedger["
 							id: "cost",
 							header: "成本 / 估值",
 							numeric: true,
-							render: (p) => `${p.average_cost} / ${p.last_price}`,
+							render: (p) => {
+								const live = liveQuotesActive ? liveQuotes.get(p.instrument_id) : undefined;
+								return (
+									<div className="flex flex-col items-end">
+										<span>
+											{p.average_cost} / {p.last_price}
+										</span>
+										{live && (
+											<span
+												data-testid={`manual-position-live-${p.instrument_id}`}
+												className="font-data text-xs text-(--brand-accent)"
+											>
+												实时 {live.last_price.toFixed(2)}
+											</span>
+										)}
+									</div>
+								);
+							},
 						},
 						{
 							id: "market_value",
@@ -564,6 +683,7 @@ function LedgerPanel({
 	ledgerHash,
 	valuationComplete,
 	busy,
+	readOnly = false,
 	reversalTarget,
 	reversalReason,
 	reversalPreview,
@@ -579,6 +699,7 @@ function LedgerPanel({
 	readonly ledgerHash: string;
 	readonly valuationComplete: boolean;
 	readonly busy: boolean;
+	readonly readOnly?: boolean | undefined;
 	readonly reversalTarget?: ManualAccountEvent | undefined;
 	/** 冲正原因提升到工作面：与目标、幂等键构成同一份草稿（票 773）。 */
 	readonly reversalReason: string;
@@ -620,7 +741,7 @@ function LedgerPanel({
 				<div className="flex items-center justify-between gap-3">
 					<h2 className="text-sm font-semibold text-(--color-foreground)">流水与数据完整性</h2>
 					<span
-						className={`rounded-full px-2 py-0.5 text-[11px] ${events.length === snapshotEventCount && valuationComplete ? "bg-(--color-status-healthy-bg) text-(--color-status-healthy-fg)" : "bg-(--color-risk-warning-bg) text-(--color-risk-warning-fg)"}`}
+						className={`rounded-full px-2 py-0.5 text-xs ${events.length === snapshotEventCount && valuationComplete ? "bg-(--color-status-healthy-bg) text-(--color-status-healthy-fg)" : "bg-(--color-risk-warning-bg) text-(--color-risk-warning-fg)"}`}
 					>
 						{events.length === snapshotEventCount && valuationComplete ? "重建完整" : "需要核对"}
 					</span>
@@ -628,9 +749,11 @@ function LedgerPanel({
 				<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">
 					<IdentityText value={ledgerHash} />
 				</p>
-				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">不可直接编辑；冲正和更正会追加新事件</p>
+				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
+					{readOnly ? "全部实盘合并只读审计流水；更正或冲正须切换至具体单账户" : "不可直接编辑；冲正和更正会追加新事件"}
+				</p>
 			</header>
-			{reversalTarget && (
+			{!readOnly && reversalTarget && (
 				<div className="border-b border-(--color-border-subtle) bg-(--color-risk-warning-bg) p-3">
 					<p className="text-xs font-medium text-(--color-risk-warning-fg)">冲正 {reversalTarget.event_id}</p>
 					{reversalPreviewLoading && (
@@ -665,7 +788,7 @@ function LedgerPanel({
 						</div>
 					)}
 					{reversalCorrections.length > 0 && (
-						<div className="mt-2 text-[11px] text-(--color-risk-warning-fg)">
+						<div className="mt-2 text-xs text-(--color-risk-warning-fg)">
 							{/* 再冲正守卫（票 local-004）：目标是已更正原事件时，先看清将一并废止的更正链与影响。 */}
 							<p>本次影响：冲正将使原事件与其更正一并退出重建，原文保留可审计。</p>
 							<p className="mt-1 font-data">
@@ -693,7 +816,7 @@ function LedgerPanel({
 							确认追加冲正
 						</Button>
 					</div>
-					<p className="mt-2 text-[11px] text-(--color-risk-warning-fg)">
+					<p className="mt-2 text-xs text-(--color-risk-warning-fg)">
 						同一冲正草稿重试复用同一幂等键，服务端精确重放不重复入账；修改原因视为新草稿（票 773）。
 					</p>
 				</div>
@@ -705,8 +828,8 @@ function LedgerPanel({
 					const corrected = correctedIds.has(event.event_id);
 					// 入口拆分（票 local-004）：未被控制=更正+冲正；已更正未冲正=仅冲正
 					//（服务端允许 kill chain 撤销整条更正链，但拒绝二次更正）；已冲正=无入口（死亡事件）。
-					const canCorrect = isBusinessEvent && !reversed && !corrected;
-					const canReverse = isBusinessEvent && !reversed;
+					const canCorrect = !readOnly && isBusinessEvent && !reversed && !corrected;
+					const canReverse = !readOnly && isBusinessEvent && !reversed;
 					return (
 						<article key={event.event_id} className="border-b border-(--color-border-subtle) px-4 py-3 last:border-b-0">
 							<div className="flex items-start justify-between gap-3">
@@ -719,8 +842,9 @@ function LedgerPanel({
 									</div>
 									<p className="mt-1 text-xs text-(--color-foreground-secondary)">{event.note || "无备注"}</p>
 									<p className="mt-1 font-data text-xs text-(--color-foreground-tertiary)">
-										{event.trade_date} · 净现金 {formatMoney(event.net_cash)} · 数量 {formatQuantity(event.quantity)} ·
-										费用 {formatMoney(event.fees)}
+										{event.trade_date}
+										{event.executed_at ? ` ${event.executed_at}` : ""} · 净现金 {formatMoney(event.net_cash)} · 数量{" "}
+										{formatQuantity(event.quantity)} · 费用 {formatMoney(event.fees)}
 									</p>
 									{/* 追溯链可见：控制事件指向原事件，原事件标注生效状态（票 773）。 */}
 									{event.corrects_event_id && (
@@ -734,17 +858,17 @@ function LedgerPanel({
 										</p>
 									)}
 									{reversed && (
-										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+										<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 											已冲正：不再参与重建，原文保留可审计
 										</p>
 									)}
 									{!reversed && corrected && (
-										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+										<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 											已更正：按更正事件重建，原文保留可审计
 										</p>
 									)}
 									{!reversed && corrected && (
-										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+										<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 											可再冲正：冲正原事件将一并废止其更正，用于撤销错误更正
 										</p>
 									)}
@@ -803,6 +927,9 @@ export function ManualAccountWorkspace({
 	instrumentOptions = [],
 	isSearchingInstruments = false,
 	onInstrumentSearchChange,
+	availableDataVersionIds = [],
+	incomingPlanDraft,
+	onConsumeIncomingDraft,
 }: {
 	readonly accountId?: string | undefined;
 	readonly asOf?: string | undefined;
@@ -812,8 +939,12 @@ export function ManualAccountWorkspace({
 	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
 	readonly isSearchingInstruments?: boolean | undefined;
 	readonly onInstrumentSearchChange?: ((query: string) => void) | undefined;
+	readonly availableDataVersionIds?: readonly string[] | undefined;
+	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
+	readonly onConsumeIncomingDraft?: (() => void) | undefined;
 }) {
 	const effectiveAsOf = asOf ?? localIsoDate();
+	const isConsolidated = isConsolidatedManualAccountId(accountId);
 	const queryClient = useQueryClient();
 	const [message, setMessage] = useState<string | null>(null);
 	const [explanation, setExplanation] = useState<ExplanationState>();
@@ -823,15 +954,43 @@ export function ManualAccountWorkspace({
 	const activeExplanation = explanation?.accountId === accountId ? explanation?.value : undefined;
 	const activeCorrectionTarget = correctionTarget?.account_id === accountId ? correctionTarget : undefined;
 	const activeReversalDraft = reversalDraft?.target.account_id === accountId ? reversalDraft : undefined;
+	const clockMode = useQueryClockStore((state) => state.mode);
+	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 	const ledgerQuery = useQuery({
 		queryKey: tradingKeys.manualLedger(accountId ?? "unselected", effectiveAsOf),
-		queryFn: () => fetchManualAccountLedger(accountId ?? "", effectiveAsOf),
+		queryFn: () =>
+			fetchManualAccountLedger(accountId ?? "", effectiveAsOf, undefined, { consolidatedManual: isConsolidated }),
 		enabled: Boolean(accountId),
+	});
+	const consolidatedRiskQuery = useQuery({
+		queryKey: riskV2Keys.overview(effectiveAsOf, CONSOLIDATED_MANUAL_ACCOUNT_ID, true),
+		queryFn: () =>
+			fetchPortfolioRiskOverview({
+				asOfDate: effectiveAsOf,
+				accountId: CONSOLIDATED_MANUAL_ACCOUNT_ID,
+				consolidatedManual: true,
+			}),
+		enabled: isConsolidated,
+		retry: false,
+	});
+	const positionInstrumentIds = useMemo(
+		() => (ledgerQuery.data?.snapshot.positions ?? []).map((p) => p.instrument_id),
+		[ledgerQuery.data?.snapshot.positions],
+	);
+	const liveQuotes = useLiveQuotes({
+		instrumentIds: positionInstrumentIds,
+		clockMode,
+		asOfDate: clockAsOfDate,
+		enabled: Boolean(accountId),
+	});
+	const { byInstrumentId: planByInstrumentId } = useSignalPlansProgress({
+		accountId: isConsolidated ? undefined : accountId,
+		enabled: Boolean(accountId) && !isConsolidated,
 	});
 	const reversalPreviewQuery = useQuery({
 		queryKey: ["manual-reversal-preview", accountId, activeReversalDraft?.target.event_id, effectiveAsOf],
 		queryFn: () => previewManualReversal(accountId ?? "", activeReversalDraft?.target.event_id ?? "", effectiveAsOf),
-		enabled: Boolean(accountId && activeReversalDraft?.target.event_id),
+		enabled: !isConsolidated && Boolean(accountId && activeReversalDraft?.target.event_id),
 		retry: false,
 	});
 	const refresh = async () => {
@@ -991,27 +1150,103 @@ export function ManualAccountWorkspace({
 	return (
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="manual" accountId={account.account_id} accountName={account.name} />
-			{onSwitchAccount && (
-				<div className="flex justify-end px-4 pt-3">
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						aria-label={`切换账户（当前 ${account.name}）`}
-						onClick={onSwitchAccount}
-					>
-						切换账户
-					</Button>
+			{(onSwitchAccount || (!isConsolidated && onAccountSelected)) && (
+				<div className="flex flex-wrap justify-end gap-2 px-4 pt-3">
+					{!isConsolidated && onAccountSelected && (
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							data-testid="switch-to-all-manual-btn"
+							onClick={() => onAccountSelected(CONSOLIDATED_MANUAL_ACCOUNT_ID)}
+						>
+							全部实盘合并 (ALL_MANUAL)
+						</Button>
+					)}
+					{onSwitchAccount && (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							aria-label={`切换账户（当前 ${account.name}）`}
+							onClick={onSwitchAccount}
+						>
+							切换账户
+						</Button>
+					)}
 				</div>
 			)}
 			<div className="grid gap-4 p-4">
-				<SnapshotSummary snapshot={snapshot} />
+				{isConsolidated && (
+					<div
+						data-testid="manual-consolidated-readonly-banner"
+						className="rounded-(--radius-md) border border-(--chart-combo-manual)/50 bg-(--color-surface-strip) px-4 py-3 text-xs"
+					>
+						<p className="font-semibold text-(--color-foreground)">全部实盘合并 (ALL_MANUAL) · 虚拟只读聚合视图</p>
+						<p className="mt-1 text-(--color-foreground-secondary)">
+							已汇总全部活跃 Manual
+							实盘账户的总净资产、现金占比、合并持仓与申万一级行业集中度；任何录单、出入金、冲正、更正或交割单导入均已强制隐藏，请切换至具体单账户操作。
+						</p>
+					</div>
+				)}
+				<SnapshotSummary
+					snapshot={snapshot}
+					showCashRatio={isConsolidated}
+					testId={isConsolidated ? "manual-consolidated-summary" : undefined}
+				/>
+				{isConsolidated && consolidatedRiskQuery.data && (
+					<section
+						aria-label="合并申万一级行业集中度"
+						data-testid="manual-consolidated-industry-exposure"
+						className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4 space-y-2.5 text-xs"
+					>
+						<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
+							<h2 className="text-sm font-semibold text-(--color-foreground)">合并申万一级行业集中度</h2>
+							<span className="font-data tabular-nums text-(--color-foreground-secondary)">
+								Top-1 {consolidatedRiskQuery.data.top1_weight_pct.toFixed(1)}% · Top-5{" "}
+								{consolidatedRiskQuery.data.top5_weight_pct.toFixed(1)}% · HHI{" "}
+								{consolidatedRiskQuery.data.hhi.toFixed(3)}
+							</span>
+						</div>
+						{consolidatedRiskQuery.data.industry_exposures.length === 0 ? (
+							<p className="text-(--color-foreground-secondary)">当前合并持仓暂无行业暴露。</p>
+						) : (
+							<div className="space-y-2">
+								{consolidatedRiskQuery.data.industry_exposures.map((item) => {
+									const pct = Math.max(0, Math.min(100, item.weight_pct));
+									return (
+										<div key={item.label} className="space-y-1">
+											<div className="flex items-center justify-between gap-2">
+												<span className="font-medium text-(--color-foreground)">
+													{item.label}（{item.position_count} 只）
+												</span>
+												<span className="font-data tabular-nums text-(--color-foreground-secondary)">
+													{item.weight_pct.toFixed(1)}% · ¥
+													{new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(item.market_value)}
+												</span>
+											</div>
+											<svg
+												viewBox="0 0 100 6"
+												preserveAspectRatio="none"
+												className="h-1.5 w-full rounded-xs"
+												aria-hidden="true"
+											>
+												<rect x={0} y={0} width={100} height={6} fill="var(--risk-gauge-track)" />
+												<rect x={0} y={0} width={pct} height={6} fill="var(--chart-combo-manual)" />
+											</svg>
+										</div>
+									);
+								})}
+							</div>
+						)}
+					</section>
+				)}
 				<ManualCashFlowPanel
 					decomposition={ledgerQuery.data.cash_flow}
 					realizedPnl={snapshot.realized_pnl}
 					unrealizedPnl={snapshot.unrealized_pnl}
 				/>
-				{message && (
+				{!isConsolidated && message && (
 					<div
 						role="status"
 						className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs text-(--color-foreground-secondary)"
@@ -1019,35 +1254,49 @@ export function ManualAccountWorkspace({
 						{message}
 					</div>
 				)}
-				{activeExplanation && <LedgerChangeExplanationStrip explanation={activeExplanation} />}
+				{!isConsolidated && activeExplanation && <LedgerChangeExplanationStrip explanation={activeExplanation} />}
 				<ManualHistoryPanel
 					accountId={account.account_id}
 					asOf={effectiveAsOf}
 					ledgerRevision={ledgerQuery.data.ledger_revision}
+					defaultDataVersionIds={availableDataVersionIds}
+					consolidatedManual={isConsolidated}
 				/>
 				<div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.75fr)]">
 					<div className="grid content-start gap-4">
-						<ManualAccountEventComposer
-							key={`${account.account_id}:${activeCorrectionTarget?.event_id ?? "new-event"}`}
-							accountId={account.account_id}
-							asOf={effectiveAsOf}
-							busy={busy}
-							positions={snapshot.positions}
-							instrumentOptions={instrumentOptions}
-							isSearchingInstruments={isSearchingInstruments}
-							onInstrumentSearchChange={onInstrumentSearchChange}
-							correctionTarget={activeCorrectionTarget}
-							onSubmit={submitEvent}
-							onCancelCorrection={() => setCorrectionTarget(undefined)}
+						{!isConsolidated && (
+							<>
+								<ManualAccountEventComposer
+									key={`${account.account_id}:${activeCorrectionTarget?.event_id ?? "new-event"}`}
+									accountId={account.account_id}
+									asOf={effectiveAsOf}
+									busy={busy}
+									positions={snapshot.positions}
+									instrumentOptions={instrumentOptions}
+									isSearchingInstruments={isSearchingInstruments}
+									onInstrumentSearchChange={onInstrumentSearchChange}
+									correctionTarget={activeCorrectionTarget}
+									incomingPlanDraft={incomingPlanDraft}
+									onConsumeIncomingDraft={onConsumeIncomingDraft}
+									onSubmit={submitEvent}
+									onCancelCorrection={() => setCorrectionTarget(undefined)}
+								/>
+								{/* 对账单流水导入（Stage N4D：同花顺/Ditto 可插拔预览与幂等入账）。 */}
+								<ManualStatementImportPanel
+									key={account.account_id}
+									accountId={account.account_id}
+									events={events}
+									onImported={refresh}
+								/>
+							</>
+						)}
+						<PositionsTable
+							snapshot={snapshot}
+							liveQuotes={liveQuotes.quoteByInstrumentId}
+							liveQuotesActive={liveQuotes.isActive}
+							liveQuotesFetching={liveQuotes.isLiveFetching}
+							planByInstrumentId={planByInstrumentId}
 						/>
-						{/* 对账单流水导入（票 772）：与单笔录入同一事件端点与幂等语义。 */}
-						<ManualStatementImportPanel
-							key={account.account_id}
-							accountId={account.account_id}
-							events={events}
-							onImported={refresh}
-						/>
-						<PositionsTable snapshot={snapshot} />
 					</div>
 					<LedgerPanel
 						events={events}
@@ -1055,10 +1304,11 @@ export function ManualAccountWorkspace({
 						ledgerHash={snapshot.ledger_hash}
 						valuationComplete={snapshot.valuation_complete}
 						busy={busy}
-						reversalTarget={activeReversalDraft?.target}
+						readOnly={isConsolidated}
+						reversalTarget={isConsolidated ? undefined : activeReversalDraft?.target}
 						reversalReason={activeReversalDraft?.reason ?? ""}
-						reversalPreview={reversalPreviewQuery.data ?? null}
-						reversalPreviewLoading={reversalPreviewQuery.isLoading}
+						reversalPreview={isConsolidated ? null : (reversalPreviewQuery.data ?? null)}
+						reversalPreviewLoading={isConsolidated ? false : reversalPreviewQuery.isLoading}
 						onConfirmReversal={reverse}
 						onReversalReasonChange={(value) =>
 							// 原因是冲正载荷的一部分：改原因即新草稿换新键，

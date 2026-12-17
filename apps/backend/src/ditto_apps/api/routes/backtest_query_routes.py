@@ -134,6 +134,8 @@ def to_run_response(summary: RunSummary) -> RunResponse:
         total_days=summary.total_days,
         report_state=summary.report_state,
         frequency_issue=summary.frequency_issue,
+        spec_hash=summary.spec_hash,
+        engine_track=summary.engine_track,
     )
 
 

@@ -47,6 +47,7 @@ from ditto_application.queries.paper_session import GetPaperSessionQuery
 from ditto_application.queries.portfolio_history import (
     GetPaperHistoryQuery,
     PaperHistoryRequest,
+    PaperHistoryResolveInput,
 )
 from ditto_application.queries.strategy_signal_suggestions import (
     StrategySignalSuggestionQuery,
@@ -97,9 +98,14 @@ def _raise_error(exc: Exception) -> Never:
         raise NotFoundError(str(exc)) from exc
     if isinstance(exc, AppConflictError):
         raise ConflictError(str(exc), error_code="PAPER_CONFLICT") from exc
+    code = (
+        str(exc.details.get("code") or "PAPER_INPUT_INVALID")
+        if isinstance(exc, (AppCommandError, AppProcessError, AppQueryError))
+        else "PAPER_INPUT_INVALID"
+    )
     raise UnprocessableEntityError(
         str(exc),
-        error_code="PAPER_INPUT_INVALID",
+        error_code=code,
     ) from exc
 
 
@@ -171,20 +177,47 @@ async def get_paper_account_history(
 ) -> APIResponse[PaperHistoryResponse]:
     """Replay one session-bound PAPER revision into a return series."""
     try:
-        result = await asyncio.to_thread(
-            query.history,
-            PaperHistoryRequest(
-                account_id=account_id,
-                session_id=params.session_id,
-                start_date=params.start_date.isoformat(),
-                end_date=params.end_date.isoformat(),
-                knowledge_cutoff=params.knowledge_cutoff,
-                publication_cutoff=params.publication_cutoff,
-                data_version_ids=tuple(params.data_version_ids),
-                ledger_event_count=params.ledger_event_count,
-                ledger_hash=params.ledger_hash,
-            ),
-        )
+        if (
+            params.session_id is not None
+            and params.knowledge_cutoff is not None
+            and params.publication_cutoff is not None
+            and params.data_version_ids is not None
+            and params.ledger_event_count is not None
+            and params.ledger_hash is not None
+        ):
+            result = await asyncio.to_thread(
+                query.history,
+                PaperHistoryRequest(
+                    account_id=account_id,
+                    session_id=params.session_id,
+                    start_date=params.start_date.isoformat(),
+                    end_date=params.end_date.isoformat(),
+                    knowledge_cutoff=params.knowledge_cutoff,
+                    publication_cutoff=params.publication_cutoff,
+                    data_version_ids=tuple(params.data_version_ids),
+                    ledger_event_count=params.ledger_event_count,
+                    ledger_hash=params.ledger_hash,
+                ),
+            )
+        else:
+            result = await asyncio.to_thread(
+                query.resolve_and_history,
+                PaperHistoryResolveInput(
+                    account_id=account_id,
+                    start_date=params.start_date.isoformat(),
+                    end_date=params.end_date.isoformat(),
+                    session_id=params.session_id,
+                    knowledge_cutoff=params.knowledge_cutoff,
+                    publication_cutoff=params.publication_cutoff,
+                    data_version_ids=(
+                        tuple(params.data_version_ids)
+                        if params.data_version_ids is not None
+                        else None
+                    ),
+                    ledger_event_count=params.ledger_event_count,
+                    ledger_hash_value=params.ledger_hash,
+                ),
+            )
     except (AppQueryError, ValueError) as exc:
         if (
             isinstance(exc, AppQueryError)
@@ -330,22 +363,40 @@ async def create_paper_session(
 ) -> APIResponse[PaperSessionCommandResponse]:
     """Create and optionally start one formal paper session."""
     try:
+        trade_date_s = body.trade_date.isoformat()
+        if (
+            body.session_id is None
+            or body.strategy_id is None
+            or body.idempotency_key is None
+        ):
+            session_id, strategy_id, idempotency_key = await asyncio.to_thread(
+                handler.resolve_session_defaults,
+                account_id=body.account_id,
+                trade_date=trade_date_s,
+                session_id=body.session_id,
+                strategy_id=body.strategy_id,
+                idempotency_key=body.idempotency_key,
+            )
+        else:
+            session_id = body.session_id
+            strategy_id = body.strategy_id
+            idempotency_key = body.idempotency_key
         receipt = await asyncio.to_thread(
             handler.create,
             CreatePaperSessionCommand(
-                session_id=body.session_id,
+                session_id=session_id,
                 account_id=body.account_id,
-                strategy_id=body.strategy_id,
-                trade_date=body.trade_date.isoformat(),
-                idempotency_key=body.idempotency_key,
+                strategy_id=strategy_id,
+                trade_date=trade_date_s,
+                idempotency_key=idempotency_key,
             ),
         )
         if body.start_immediately:
             receipt = await asyncio.to_thread(
                 handler.start,
                 StartPaperSessionCommand(
-                    session_id=body.session_id,
-                    idempotency_key=f"{body.idempotency_key}:start",
+                    session_id=session_id,
+                    idempotency_key=f"{idempotency_key}:start",
                 ),
             )
     except (AppCommandError, ValueError) as exc:

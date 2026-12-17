@@ -6,11 +6,13 @@ from datetime import date, timedelta
 
 import pytest
 from ditto_risk.portfolio_risk import (
+    AccountEquityPoint,
     PositionRiskInput,
     classify_market_cap_cny,
     compute_exposure_bars,
     compute_portfolio_concentration,
     compute_portfolio_tail_risk,
+    compute_realized_account_max_drawdown,
 )
 
 
@@ -71,3 +73,87 @@ def test_portfolio_tail_risk_split_adjusted_and_zero_close_guarded() -> None:
     assert tail.max_drawdown_pct == pytest.approx(0.0)
     assert tail.annualized_volatility_pct == pytest.approx(0.0)
     assert tail.var_95_daily_pct == pytest.approx(0.0)
+    assert tail.sample_days == 2
+
+
+def test_portfolio_tail_risk_returns_none_when_empty_or_short_history() -> None:
+    """Empty positions or <2 return observations must return None (never 0.0)."""
+    base = date(2026, 1, 5)
+    empty = compute_portfolio_tail_risk(
+        weights_by_instrument={},
+        adjusted_closes_by_instrument={},
+    )
+    assert empty.max_drawdown_pct is None
+    assert empty.annualized_volatility_pct is None
+    assert empty.var_95_daily_pct is None
+    assert empty.sample_days == 0
+
+    # Two price bars => only 1 daily return (<2) => insufficient history
+    short = compute_portfolio_tail_risk(
+        weights_by_instrument={1: 1.0},
+        adjusted_closes_by_instrument={
+            1: [(base, 10.0), (base + timedelta(days=1), 10.5)]
+        },
+    )
+    assert short.max_drawdown_pct is None
+    assert short.annualized_volatility_pct is None
+    assert short.var_95_daily_pct is None
+    assert short.sample_days == 1
+
+
+def test_realized_account_max_drawdown_flow_adjusted_and_honest_none() -> None:
+    """Realized drawdown ignores pure external flows and returns None for <2 points."""
+    d0 = date(2026, 1, 5)
+    d1 = date(2026, 1, 6)
+    d2 = date(2026, 1, 7)
+    d3 = date(2026, 1, 8)
+    d4 = date(2026, 1, 9)
+
+    single = compute_realized_account_max_drawdown(
+        [
+            AccountEquityPoint(
+                trade_date=d0, total_equity=100_000.0, net_external_flow=100_000.0
+            )
+        ]
+    )
+    assert single.max_drawdown_pct is None
+    assert single.peak_date is None
+    assert single.trough_date is None
+    assert single.observation_days == 1
+
+    # Pure deposit +50k then withdrawal -80k with zero market PnL => 0.0% drawdown!
+    pure_flows = compute_realized_account_max_drawdown(
+        [
+            AccountEquityPoint(
+                trade_date=d0, total_equity=100_000.0, net_external_flow=100_000.0
+            ),
+            AccountEquityPoint(
+                trade_date=d1, total_equity=150_000.0, net_external_flow=50_000.0
+            ),
+            AccountEquityPoint(
+                trade_date=d2, total_equity=70_000.0, net_external_flow=-80_000.0
+            ),
+        ]
+    )
+    assert pure_flows.max_drawdown_pct == pytest.approx(0.0)
+    assert pure_flows.observation_days == 3
+
+    # Real market trajectory: 100k -> 120k (+20%) -> 90k (-25% from peak)
+    # -> +50k deposit on flat market (140k) -> 154k (+10%)
+    real_curve = compute_realized_account_max_drawdown(
+        [
+            AccountEquityPoint(
+                trade_date=d0, total_equity=100_000.0, net_external_flow=100_000.0
+            ),
+            AccountEquityPoint(trade_date=d1, total_equity=120_000.0),
+            AccountEquityPoint(trade_date=d2, total_equity=90_000.0),
+            AccountEquityPoint(
+                trade_date=d3, total_equity=140_000.0, net_external_flow=50_000.0
+            ),
+            AccountEquityPoint(trade_date=d4, total_equity=154_000.0),
+        ]
+    )
+    assert real_curve.max_drawdown_pct == pytest.approx(-25.0)
+    assert real_curve.peak_date == d1
+    assert real_curve.trough_date == d2
+    assert real_curve.observation_days == 5

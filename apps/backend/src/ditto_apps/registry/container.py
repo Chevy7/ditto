@@ -18,6 +18,7 @@ from ditto_strategy.di import get_strategy_providers
 
 from .account_review import AccountPeriodReviewCompositionProvider
 from .infra._factory import get_infra_providers
+from .infra.intraday import IntradayCompositionProvider, IntradayProvider
 from .infra.risk_persistence import RiskPersistenceProvider
 from .infra.trading_storage import TradingStorageProvider
 from .manual_attachments import (
@@ -45,6 +46,7 @@ def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, 
         *get_analysis_providers(),  # Analysis 存储层
         *get_execution_providers(),  # Execution 存储层
         TradingStorageProvider(),  # 将 execution 绑定到独立 trading 恢复单元
+        IntradayProvider(),  # 绑定隔离的 eltdx/Tencent 源与 Tier-2.5/3 日内缓存
         NextDayPlanCompositionProvider(),  # Analysis→Application 计划记录适配
         ResearchJudgmentCompositionProvider(),  # Analysis→Application 研究判断适配
         ValidationCompositionProvider(),  # Analysis→Application 防过拟合校验适配
@@ -55,6 +57,7 @@ def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, 
         # Analysis→Application 账户期间复盘适配
         AccountPeriodReviewCompositionProvider(),
         *get_app_providers(),  # App 层
+        IntradayCompositionProvider(),  # 日内查询、复权保护与实盘告警评估器
         ManualAccountAttachmentWiringProvider(),  # 绑定磁盘附件安全校验到手工账本命令
         RiskPersistenceProvider(),  # 显式覆盖 V3 fail-closed reader
         RuntimeHandlesProvider(),  # 组合 3 库探针、补跑探针与通知管理器

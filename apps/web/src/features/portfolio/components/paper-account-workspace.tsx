@@ -5,6 +5,8 @@ import { ApiError } from "@/api/errors";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
+import { useQueryClockStore } from "@/features/shell";
+import { useLiveQuotes } from "@/hooks/use-live-quotes";
 import {
 	createPaperAccount,
 	createPaperSession,
@@ -70,49 +72,66 @@ function formatMoney(value: string | number): string {
 	return new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(parsed);
 }
 
+export interface PaperStrategyOption {
+	readonly strategyId: string;
+	readonly name: string;
+	readonly version?: number | undefined;
+}
+
 type OnboardingProps = {
 	readonly asOf: string;
+	readonly strategyOptions?: readonly PaperStrategyOption[] | undefined;
 	readonly onWorkspaceSelected?: ((accountId: string, sessionId: string) => void) | undefined;
 };
 
-function ManualOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
-	const [accountId, setAccountId] = useState("");
+function mintSlugId(prefix: string): string {
+	const raw = crypto.randomUUID().replaceAll("-", "").slice(0, 10);
+	return `${prefix}-${raw}`;
+}
+
+function ManualOnboarding({ asOf, strategyOptions = [], onWorkspaceSelected }: OnboardingProps) {
 	const [accountName, setAccountName] = useState("");
-	const [sessionId, setSessionId] = useState("");
-	const [strategyId, setStrategyId] = useState("");
-	const [initialCash, setInitialCash] = useState("");
+	const [strategyId, setStrategyId] = useState(() => strategyOptions[0]?.strategyId ?? "");
+	const [initialCash, setInitialCash] = useState("1000000");
 	const [tradeDate, setTradeDate] = useState(asOf);
 	const [message, setMessage] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 
-	const ready = [accountId, accountName, sessionId, strategyId, initialCash, tradeDate].every((value) => value.trim());
+	const effectiveStrategyId = strategyId || strategyOptions[0]?.strategyId || "";
+	const ready =
+		accountName.trim() !== "" &&
+		initialCash.trim() !== "" &&
+		Number(initialCash) > 0 &&
+		tradeDate.trim() !== "" &&
+		(strategyOptions.length === 0 || effectiveStrategyId !== "");
 
 	async function create(): Promise<void> {
 		if (!ready) return;
 		setBusy(true);
 		setMessage(null);
 		try {
-			const normalizedAccount = accountId.trim();
-			const normalizedSession = sessionId.trim();
+			const generatedAccountId = mintSlugId("paper");
+			const generatedSessionId = mintSlugId(`session-${tradeDate.replaceAll("-", "")}`);
+			const resolvedStrategyId = effectiveStrategyId || "manual-paper-sandbox";
 			await createPaperAccount({
-				account_id: normalizedAccount,
+				account_id: generatedAccountId,
 				currency: "CNY",
-				idempotency_key: `${normalizedAccount}:create:v1`,
+				idempotency_key: `${generatedAccountId}:create:v1`,
 				initial_cash: initialCash,
 				name: accountName.trim(),
 				opened_at: `${tradeDate}T09:00:00+08:00`,
 				trade_date: tradeDate,
 			});
-			await createPaperSession({
-				account_id: normalizedAccount,
-				idempotency_key: `${normalizedSession}:create:v1`,
-				session_id: normalizedSession,
+			const sessionReceipt = await createPaperSession({
+				account_id: generatedAccountId,
+				idempotency_key: `${generatedSessionId}:create:v1`,
+				session_id: generatedSessionId,
 				start_immediately: true,
-				strategy_id: strategyId.trim(),
+				strategy_id: resolvedStrategyId,
 				trade_date: tradeDate,
 			});
 			setMessage("PAPER 账户已隔离创建，会话已启动");
-			onWorkspaceSelected?.(normalizedAccount, normalizedSession);
+			onWorkspaceSelected?.(generatedAccountId, sessionReceipt.session.session_id || generatedSessionId);
 		} catch (error) {
 			setMessage(errorMessage(error));
 		} finally {
@@ -123,30 +142,43 @@ function ManualOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
 	return (
 		<div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.65fr)]">
 			<section className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5">
-				<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--color-risk-warning-fg)">
-					PAPER SESSION
-				</p>
+				<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--chart-combo-paper)">PAPER SESSION</p>
 				<h1 className="mt-2 text-xl font-semibold text-(--color-foreground)">创建隔离的模拟账户</h1>
 				<p className="mt-2 max-w-2xl text-sm leading-6 text-(--color-foreground-secondary)">
-					账户只接收 Ditto 模拟撮合产生的事实。订单、成交假设、行情快照和账本事件都保留独立哈希，不连接券商。
+					账户只接收 Ditto 模拟撮合产生的事实。账户与会话编号由系统自动生成，无需手填内部
+					ID，订单、成交假设与账本事件均保留独立哈希。
 				</p>
 				<div className="mt-5 grid gap-3 sm:grid-cols-2">
-					{[
-						["Paper 账户 ID", accountId, setAccountId],
-						["Paper 账户名称", accountName, setAccountName],
-						["Paper 会话 ID", sessionId, setSessionId],
-						["策略 ID", strategyId, setStrategyId],
-					].map(([label, value, setter]) => (
-						<label key={label as string} className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-							{label as string}
-							<input
-								aria-label={label as string}
-								className={INPUT_CLASS}
-								value={value as string}
-								onChange={(event) => (setter as (next: string) => void)(event.currentTarget.value)}
-							/>
-						</label>
-					))}
+					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+						Paper 账户名称
+						<input
+							aria-label="Paper 账户名称"
+							placeholder="例如：动量轮动专属模拟盘"
+							className={INPUT_CLASS}
+							value={accountName}
+							onChange={(event) => setAccountName(event.currentTarget.value)}
+						/>
+					</label>
+					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+						跟跑策略（按名称与版本选择）
+						<select
+							aria-label="选择跟跑策略"
+							className={INPUT_CLASS}
+							value={effectiveStrategyId}
+							onChange={(event) => setStrategyId(event.currentTarget.value)}
+						>
+							{strategyOptions.length === 0 ? (
+								<option value="">独立模拟盘（暂不绑定策略）</option>
+							) : (
+								strategyOptions.map((opt) => (
+									<option key={opt.strategyId} value={opt.strategyId}>
+										{opt.name}
+										{opt.version !== undefined ? ` (v${opt.version})` : ""}
+									</option>
+								))
+							)}
+						</select>
+					</label>
 					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 						交易日
 						<input
@@ -182,7 +214,7 @@ function ManualOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
 			<aside className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-strip) p-5">
 				<h2 className="text-sm font-semibold text-(--color-foreground)">运行边界</h2>
 				<ol className="mt-3 space-y-3 text-xs leading-5 text-(--color-foreground-secondary)">
-					<li>1. 每个会话固定一个账户、策略和交易日。</li>
+					<li>1. 账户与会话编号自动生成，按策略名称选择绑定关系。</li>
 					<li>2. 行情可见性、手数、T+1、涨跌停和停牌规则 fail closed。</li>
 					<li>3. 执行先持久化，再写账本；中断后由恢复入口补齐。</li>
 					<li>4. 日终必须核对成交与账本数量和哈希。</li>
@@ -294,7 +326,7 @@ function SessionResumeCard({
 															<p className="truncate font-data text-xs text-(--color-foreground)">
 																{session.session_id}
 															</p>
-															<p className="mt-0.5 truncate text-[11px] text-(--color-foreground-tertiary)">
+															<p className="mt-0.5 truncate text-xs text-(--color-foreground-tertiary)">
 																{session.trade_date} · {SESSION_STATUS_LABEL[session.status] ?? session.status} ·{" "}
 																{session.strategy_id}
 															</p>
@@ -322,14 +354,14 @@ function SessionResumeCard({
 	);
 }
 
-function PaperOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
+function PaperOnboarding({ asOf, strategyOptions, onWorkspaceSelected }: OnboardingProps) {
 	return (
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="paper" />
 			<div className="mx-auto max-w-6xl p-6">
 				<SessionResumeCard onWorkspaceSelected={onWorkspaceSelected} />
 				<div className="mt-5">
-					<ManualOnboarding asOf={asOf} onWorkspaceSelected={onWorkspaceSelected} />
+					<ManualOnboarding asOf={asOf} strategyOptions={strategyOptions} onWorkspaceSelected={onWorkspaceSelected} />
 				</div>
 			</div>
 		</div>
@@ -347,7 +379,7 @@ function Metric({
 }) {
 	return (
 		<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-panel-base) px-3 py-2.5">
-			<p className="text-[11px] text-(--color-foreground-tertiary)">{label}</p>
+			<p className="text-xs text-(--color-foreground-tertiary)">{label}</p>
 			<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--color-foreground)">{value}</p>
 			{detail && <p className="mt-1 text-xs text-(--color-foreground-tertiary)">{detail}</p>}
 		</div>
@@ -716,7 +748,7 @@ function OrderComposer({
 				</Button>
 			</footer>
 			{governedEtf ? null : (
-				<p className="border-t border-(--color-border-subtle) px-4 py-2 text-[11px] leading-5 text-(--color-foreground-tertiary)">
+				<p className="border-t border-(--color-border-subtle) px-4 py-2 text-xs leading-5 text-(--color-foreground-tertiary)">
 					同一草稿重复提交或响应丢失后重试会复用同一订单号与幂等键，服务端按既有回执精确重放，不重复写入；修改任一字段或成功提交后启用新草稿。
 				</p>
 			)}
@@ -833,7 +865,7 @@ function SignalSuggestionPanel({
 													</span>
 												</div>
 												{/* break-words：capped_by_cash 等无空格长 token 在窄视口必须可断行。 */}
-												<div className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-(--color-foreground-tertiary)">
+												<div className="mt-1 flex flex-wrap gap-x-3 text-xs text-(--color-foreground-tertiary)">
 													<span>目标权重 {(row.target_weight * 100).toFixed(2)}%</span>
 													<span>当前 {(row.current_weight * 100).toFixed(2)}%</span>
 													<span>Δ {(row.delta_weight * 100).toFixed(2)}%</span>
@@ -932,7 +964,7 @@ function ExecutionList({
 					</div>
 					<span className="font-data text-xs text-(--color-foreground-tertiary)">{executions.length}</span>
 				</div>
-				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">{summary}</p>
+				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">{summary}</p>
 			</header>
 			<div className="divide-y divide-(--color-border-subtle)">
 				{executions.map((execution) => (
@@ -944,7 +976,7 @@ function ExecutionList({
 					>
 						<div className="min-w-0">
 							<p className="truncate font-data text-xs font-semibold text-(--color-foreground)">{execution.order_id}</p>
-							<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+							<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 								{execution.fill
 									? `${execution.fill.direction.toUpperCase()} ${execution.fill.quantity} @ ${execution.fill.fill_price}`
 									: (execution.reason ?? "无成交")}
@@ -989,7 +1021,7 @@ function FillInspector({ execution }: { readonly execution?: PaperExecutionRecei
 				<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">
 					<IdentityText value={execution.request_hash} />
 				</p>
-				<p className="mt-1 text-[11px] leading-5 text-(--color-foreground-tertiary)">
+				<p className="mt-1 text-xs leading-5 text-(--color-foreground-tertiary)">
 					{operatorGiven
 						? "快照与规则为人工给定（operator-snapshot · 人工条件模拟）；以下哈希是模拟撮合证据，未经行情核验。"
 						: `本执行快照与规则来自受管行情源 ${execution.market_source}（非人工给定）；以下哈希是撮合证据。`}
@@ -1064,7 +1096,7 @@ function DriftAttribution({ executions }: { readonly executions: readonly PaperE
 				<Metric label="费用" value={formatMoney(figures.cost - figures.tax)} />
 				<Metric label="税费" value={formatMoney(figures.tax)} />
 			</div>
-			<p className="mt-3 rounded-(--radius-sm) bg-(--color-surface-strip) px-3 py-2 text-[11px] text-(--color-foreground-secondary)">
+			<p className="mt-3 rounded-(--radius-sm) bg-(--color-surface-strip) px-3 py-2 text-xs text-(--color-foreground-secondary)">
 				Model → Paper 权重差：等待 PortfolioComparisonView；当前不从 UI 推断。
 			</p>
 		</section>
@@ -1075,15 +1107,19 @@ export function PaperAccountWorkspace({
 	accountId,
 	sessionId,
 	asOf,
+	strategyOptions = [],
 	onWorkspaceSelected,
 }: {
 	readonly accountId?: string | undefined;
 	readonly sessionId?: string | undefined;
 	readonly asOf?: string | undefined;
+	readonly strategyOptions?: readonly PaperStrategyOption[] | undefined;
 	readonly onWorkspaceSelected?: ((accountId: string, sessionId: string) => void) | undefined;
 }) {
 	const effectiveAsOf = asOf ?? localIsoDate();
 	const queryClient = useQueryClient();
+	const clockMode = useQueryClockStore((state) => state.mode);
+	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 	const [selectedExecutionId, setSelectedExecutionId] = useState<string>();
 	const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 	// 信号建议确认结果（票 local-006）：填入草稿即「确认」，提交仍由人工在模拟订单面板完成。
@@ -1110,6 +1146,16 @@ export function PaperAccountWorkspace({
 		queryFn: () => fetchPaperAccountLedger(accountId ?? "", effectiveAsOf),
 		enabled: Boolean(accountId),
 	});
+	const positionInstrumentIds = useMemo(
+		() => (ledgerQuery.data?.snapshot.positions ?? []).map((p) => p.instrument_id),
+		[ledgerQuery.data?.snapshot.positions],
+	);
+	const liveQuotes = useLiveQuotes({
+		instrumentIds: positionInstrumentIds,
+		clockMode,
+		asOfDate: clockAsOfDate,
+		enabled: Boolean(accountId && sessionId),
+	});
 	const operateMutation = useMutation({
 		mutationFn: (body: Parameters<typeof operatePaperOrder>[1]) => operatePaperOrder(sessionId ?? "", body),
 	});
@@ -1130,7 +1176,13 @@ export function PaperAccountWorkspace({
 		operateMutation.isPending || pauseMutation.isPending || reconcileMutation.isPending || recoverMutation.isPending;
 
 	if (!accountId || !sessionId)
-		return <PaperOnboarding asOf={effectiveAsOf} onWorkspaceSelected={onWorkspaceSelected} />;
+		return (
+			<PaperOnboarding
+				asOf={effectiveAsOf}
+				strategyOptions={strategyOptions}
+				onWorkspaceSelected={onWorkspaceSelected}
+			/>
+		);
 	const selectedAccountId = accountId;
 	const selectedSessionId = sessionId;
 
@@ -1345,6 +1397,7 @@ export function PaperAccountWorkspace({
 							scopeLabel="模拟成交（Paper）"
 							scopeNote={`只读重放：模拟账本修订 ${ledger.snapshot.event_count} 条事件；会话 ${selectedSessionId} 已绑定账户，不读取实盘账本${governedEtf ? "" : "；全部为模拟撮合产物，未经行情核验"}`}
 							asOf={session.session.trade_date}
+							autoResolveContext
 							ledgerRevision={{
 								event_count: ledger.snapshot.event_count,
 								ledger_hash: ledger.snapshot.ledger_hash,
@@ -1370,6 +1423,77 @@ export function PaperAccountWorkspace({
 							}}
 						/>
 						<DriftAttribution executions={session.executions} />
+						<section
+							aria-label="模拟账户持仓"
+							data-testid="paper-holdings-section"
+							className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4"
+						>
+							<header className="mb-3 flex flex-wrap items-center justify-between gap-2">
+								<div className="flex items-center gap-2">
+									<h2 className="text-sm font-semibold text-(--color-foreground)">模拟账户持仓</h2>
+									{liveQuotes.isActive && (
+										<span
+											data-testid="paper-live-reference-badge"
+											className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
+										>
+											盘中实时参考{liveQuotes.isLiveFetching ? " · 刷新中" : ""}
+										</span>
+									)}
+								</div>
+								<span className="font-data text-xs text-(--color-foreground-tertiary)">
+									{ledger.snapshot.positions.length} 只
+								</span>
+							</header>
+							{ledger.snapshot.positions.length === 0 ? (
+								<p className="text-xs text-(--color-foreground-tertiary)">当前模拟账户暂无持仓。</p>
+							) : (
+								<div className="overflow-x-auto">
+									<table className="w-full border-collapse text-left text-xs">
+										<thead>
+											<tr className="border-b border-(--color-border-subtle) text-(--color-foreground-tertiary)">
+												<th className="py-1.5 pr-3 font-medium">Instrument ID</th>
+												<th className="py-1.5 pr-3 text-right font-medium">数量 / 可用</th>
+												<th className="py-1.5 pr-3 text-right font-medium">成本 / 估值</th>
+												<th className="py-1.5 text-right font-medium">市值</th>
+											</tr>
+										</thead>
+										<tbody className="divide-y divide-(--color-border-subtle) font-data tabular-nums">
+											{ledger.snapshot.positions.map((pos) => {
+												const live = liveQuotes.isActive
+													? liveQuotes.quoteByInstrumentId.get(pos.instrument_id)
+													: undefined;
+												return (
+													<tr key={pos.instrument_id}>
+														<td className="py-2 pr-3 font-semibold text-(--color-foreground)">{pos.instrument_id}</td>
+														<td className="py-2 pr-3 text-right text-(--color-foreground-secondary)">
+															{pos.quantity} / {pos.available_quantity}
+														</td>
+														<td className="py-2 pr-3 text-right">
+															<div className="flex flex-col items-end">
+																<span className="text-(--color-foreground)">
+																	{pos.average_cost} / {pos.last_price}
+																</span>
+																{live && (
+																	<span
+																		data-testid={`paper-position-live-${pos.instrument_id}`}
+																		className="text-xs text-(--brand-accent)"
+																	>
+																		实时 {live.last_price.toFixed(2)}
+																	</span>
+																)}
+															</div>
+														</td>
+														<td className="py-2 text-right text-(--color-foreground)">
+															{formatMoney(pos.market_value)}
+														</td>
+													</tr>
+												);
+											})}
+										</tbody>
+									</table>
+								</div>
+							)}
+						</section>
 						<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4">
 							<div className="grid gap-2 sm:grid-cols-3">
 								<Metric label="总资产" value={formatMoney(ledger.snapshot.total_value)} />

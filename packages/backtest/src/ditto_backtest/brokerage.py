@@ -653,6 +653,11 @@ class BacktestBrokerage:
     ) -> None:
         if self._order_gaps is None:
             return
+        target_qty = float(
+            ticket.leaves_quantity
+            if ticket.leaves_quantity > 0
+            else ticket.order.quantity
+        )
         self._order_gaps.append(
             OrderExecutionGap(
                 trade_date,
@@ -660,6 +665,8 @@ class BacktestBrokerage:
                 ticket.order.instrument_id,
                 reason,
                 can_retry,
+                side="sell" if ticket.order.direction == OrderSide.SELL else "buy",
+                target_quantity=target_qty,
             )
         )
 

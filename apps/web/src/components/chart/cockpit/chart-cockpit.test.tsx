@@ -79,12 +79,17 @@ const paneStubs = [
 	},
 ];
 
+const seriesAttachPrimitive = vi.fn<(primitive: object) => void>();
+const seriesDetachPrimitive = vi.fn<(primitive: object) => void>();
+
 const chartStub = {
 	addSeries: vi.fn((_definition: unknown, _options: unknown, _paneIndex?: number) => {
 		return {
 			setData: vi.fn((data: unknown[]) => {
 				seriesDataCalls.push(data);
 			}),
+			attachPrimitive: seriesAttachPrimitive,
+			detachPrimitive: seriesDetachPrimitive,
 			remove: vi.fn(),
 		};
 	}),
@@ -334,16 +339,44 @@ describe("ChartCockpit 数据映射", () => {
 		expect(flat).toContainEqual({ time: 300, value: 12 });
 	});
 
+	it("splits internal null gaps into separate non-null LineSeries runs plus whitespace anchor so LWC 5.x does not bridge gaps", () => {
+		renderCockpit();
+		// Anchor whitespace timeline + [t100] run + [t300] run = 3 series; no single run contains both t100 and t300
+		expect(chartStub.addSeries).toHaveBeenCalledTimes(3);
+		const dataRunsWithValues = seriesDataCalls.filter((pts) =>
+			pts.some((p) => typeof p === "object" && p !== null && "value" in p),
+		);
+		expect(dataRunsWithValues).toEqual([[{ time: 100, value: 10 }], [{ time: 300, value: 12 }]]);
+	});
+
 	it("splits freshness-faded series into one engine series per bucket run", () => {
-		// ages at nowMs=400s：t100→300s（stale 边界）、t200/t300→aging
-		renderCockpit({ freshnessFade: true, nowMs: 400 * 1000 });
+		// ages at nowMs=400s：t100→300s（stale 边界）、t200/t300→aging（连续无缺失）
+		renderCockpit({
+			freshnessFade: true,
+			nowMs: 400 * 1000,
+			series: [
+				{
+					id: "close",
+					bars: [
+						{ time: 100, close: 10, volume: 1_000 },
+						{ time: 200, close: 11, volume: 1_100 },
+						{ time: 300, close: 12, volume: 1_200 },
+					],
+					color: "var(--chart-series-up)",
+				},
+			],
+		});
 		expect(chartStub.addSeries).toHaveBeenCalledTimes(2);
 		// 第二段（aging）以前段最后一点为连接点，折线不断开。
-		expect(seriesDataCalls[1]).toEqual([{ time: 100, value: 10 }, { time: 200 }, { time: 300, value: 12 }]);
+		expect(seriesDataCalls[1]).toEqual([
+			{ time: 100, value: 10 },
+			{ time: 200, value: 11 },
+			{ time: 300, value: 12 },
+		]);
 	});
 
 	it("renders each freshness run at its bucket alpha from the token ramp", () => {
-		// ages at nowMs=1h：全部 expired（0.25）；base 色走 fallback 涨色 → #eb6268
+		// ages at nowMs=1h：全部 expired（0.25）；base 色走 Mist :root fallback 涨色 → #b93226
 		renderCockpit({
 			freshnessFade: true,
 			nowMs: 3_600 * 1000,
@@ -351,13 +384,14 @@ describe("ChartCockpit 数据映射", () => {
 		});
 		expect(chartStub.addSeries).toHaveBeenCalledWith(
 			expect.anything(),
-			expect.objectContaining({ color: "rgba(252, 125, 126, 0.25)" }),
+			expect.objectContaining({ color: "rgba(185, 50, 38, 0.25)" }),
 			0,
 		);
 	});
 
 	it("renders overlays on pane 0 and sub-panes after the volume pane", () => {
 		renderCockpit({
+			series: [{ id: "close", kind: "candle", bars: BARS, color: "var(--chart-series-up)" }],
 			showVolumePane: true,
 			overlays: [
 				{
@@ -465,7 +499,7 @@ describe("ChartCockpit 数据映射", () => {
 		});
 		expect(chartStub.addSeries).toHaveBeenCalledWith(
 			expect.anything(),
-			expect.objectContaining({ upColor: "#fc7d7e", downColor: "#6cc28c" }),
+			expect.objectContaining({ upColor: "#b93226", downColor: "#127053" }),
 			0,
 		);
 		expect(seriesDataCalls[0]).toEqual([{ time: 100, open: 10, high: 11, low: 9, close: 10.5 }, { time: 200 }]);
@@ -1270,5 +1304,128 @@ describe("ChartCockpit 导出", () => {
 			expect.objectContaining({ time: 200, shape: "circle", position: "aboveBar", text: "SH" }),
 			expect.objectContaining({ time: 300, shape: "circle", position: "belowBar", text: "SL" }),
 		]);
+	});
+
+	it("displays Asia/Shanghai MM-DD HH:mm Data Window and cleanly detaches/re-attaches 4 ISeriesPrimitives across removeSeries", () => {
+		seriesAttachPrimitive.mockClear();
+		seriesDetachPrimitive.mockClear();
+		const t1015 = Math.floor(Date.parse("2026-10-16T10:15:00+08:00") / 1000);
+		const t1030 = Math.floor(Date.parse("2026-10-16T10:30:00+08:00") / 1000);
+		const minuteBars = [
+			{ time: t1015, open: 95.0, high: 95.8, low: 94.9, close: 95.6, volume: 120_000, isComplete: true },
+			{ time: t1030, open: 95.6, high: 96.4, low: 95.4, close: 96.2, volume: 95_000, isComplete: false },
+		];
+		const props = {
+			chartId: "intraday-prim",
+			rangeId: "intraday-prim",
+			ariaLabel: "分钟图原语测试",
+			timeVisible: true,
+			series: [{ id: "ohlc", kind: "candle" as const, color: "var(--chart-series-up)", bars: minuteBars }],
+			referenceLines: [{ id: "pdh", label: "PDH", price: 96.8, color: "var(--brand-accent)" }],
+			volumeProfile: {
+				vpocPrice: 95.5,
+				vahPrice: 96.1,
+				valPrice: 95.0,
+				bins: [{ priceLow: 95.0, priceHigh: 96.0, totalVolume: 215_000 }],
+			},
+			priceLabels: [
+				{
+					id: "stop",
+					label: "止损",
+					price: 93.0,
+					valueText: "93.00",
+					color: "var(--status-danger-fg)",
+					priority: 0 as const,
+				},
+			],
+			offsetBracket: {
+				planPrice: 94.8,
+				measurePrice: 96.2,
+				label: "偏离 +1.40",
+				color: "var(--status-warn-fg)",
+				planColor: "var(--brand-accent)",
+			},
+			identity: { dataSourceName: "eltdx", period: "15m" },
+		};
+
+		const { rerender, unmount } = render(<ChartCockpit {...props} />);
+		expect(screen.getByTestId("chart-data-window-intraday-prim").textContent).toContain("10-16 10:30");
+		expect(seriesAttachPrimitive).toHaveBeenCalledTimes(4);
+
+		// Re-render with updated bars triggers removeSeries -> must detach old 4 primitives before re-attaching 4 new ones
+		rerender(
+			<ChartCockpit
+				{...props}
+				series={[
+					{
+						id: "ohlc",
+						kind: "candle",
+						color: "var(--chart-series-up)",
+						bars: [
+							...minuteBars,
+							{ time: t1030 + 900, open: 96.2, high: 96.9, low: 96.1, close: 96.7, volume: 110_000, isComplete: false },
+						],
+					},
+				]}
+			/>,
+		);
+		expect(seriesDetachPrimitive).toHaveBeenCalledTimes(4);
+		expect(seriesAttachPrimitive).toHaveBeenCalledTimes(8);
+
+		unmount();
+		expect(seriesDetachPrimitive).toHaveBeenCalledTimes(8);
+	});
+
+	it("updates referenceLines and priceLabels in-place without calling fitContent (preserves zoom window across dual-object switch)", () => {
+		const bars = [
+			{ time: Date.UTC(2026, 9, 14) / 1000, open: 58, high: 61, low: 57, close: 60, volume: 1000 },
+			{ time: Date.UTC(2026, 9, 15) / 1000, open: 60, high: 62, low: 59, close: 61, volume: 1200 },
+		];
+		const stableSeries: CockpitSeriesSpec[] = [{ id: "ohlc", kind: "candle", color: "var(--chart-series-up)", bars }];
+		const { rerender } = render(
+			<ChartCockpit
+				chartId="dual-switch-preserve"
+				rangeId="dual-switch-preserve"
+				ariaLabel="双对象原地切换保持视口"
+				series={stableSeries}
+				referenceLines={[
+					{ id: "cand", label: "明日候选观察价", price: 60, color: "var(--brand-accent)", lineStyle: "dashed" },
+				]}
+				priceLabels={[]}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+		const fitCountBefore = fitContent.mock.calls.length;
+		const seriesCallsBefore = seriesDataCalls.length;
+
+		// Switch from tomorrow_candidate -> today_plan (updates referenceLines + priceLabels ONLY)
+		rerender(
+			<ChartCockpit
+				chartId="dual-switch-preserve"
+				rangeId="dual-switch-preserve"
+				ariaLabel="双对象原地切换保持视口"
+				series={stableSeries}
+				referenceLines={[
+					{ id: "entry", label: "计划入场", price: 60, color: "var(--brand-accent)", lineStyle: "solid" },
+					{ id: "stop", label: "结构止损", price: 55, color: "var(--market-down-fg)", lineStyle: "dashed" },
+				]}
+				priceLabels={[
+					{
+						id: "lbl-entry",
+						label: "计划入场",
+						price: 60,
+						valueText: "60.00",
+						color: "var(--brand-accent)",
+						priority: 1,
+						solid: true,
+					},
+				]}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+
+		// ZERO extra fitContent calls and ZERO series rebuilds!
+		expect(fitContent).toHaveBeenCalledTimes(fitCountBefore);
+		expect(seriesDataCalls.length).toBe(seriesCallsBefore);
 	});
 });

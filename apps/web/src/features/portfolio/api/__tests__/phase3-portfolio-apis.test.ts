@@ -4,12 +4,20 @@ import { server } from "@/mocks/server";
 import {
 	fetchReviewCalendar,
 	fetchReviewCockpit,
+	fetchReviewIntradayTca,
 	fetchReviewTagStats,
 	fetchReviewTrades,
 	reviewCockpitKeys,
 } from "../review-cockpit";
 import { fetchPortfolioRiskOverview, riskV2Keys } from "../risk-v2";
-import { fetchSignalVetoes, fetchTodaySignals, recordSignalVeto, signalsV2Keys, sizePreTrade1R } from "../signals-v2";
+import {
+	fetchSignalVetoes,
+	fetchTodaySignals,
+	recordSignalVeto,
+	runSignalsPreOpenCheck,
+	signalsV2Keys,
+	sizePreTrade1R,
+} from "../signals-v2";
 
 afterEach(() => {
 	server.resetHandlers();
@@ -111,6 +119,15 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 							reconciles: true,
 							discrepancy: 0,
 						},
+						comparability: {
+							is_comparable: true,
+							missing_comparators: [],
+							model_basis: "rebalanced_signals",
+							veto_counterfactual_rule: "fixed_horizon_with_paper_costs",
+							veto_evaluated_count: 0,
+							veto_total_count: 0,
+							veto_coverage_ratio: null,
+						},
 						alpha_waterfall: {
 							model_return: 0.03,
 							paper_return: 0.026,
@@ -119,14 +136,19 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 							delta_timing: -0.001,
 							delta_veto: 0,
 							delta_override_exit: 0,
+							delta_unexplained_residual: 0,
 							discretionary_return: 0,
 							early_exit_return: 0,
 							residual_override_return: 0,
 							total_gap_return: -0.005,
 							identity_error: 0,
+							steps: [],
 							legs: [],
 						},
 						brinson: {
+							benchmark_index_code: "000300.SH",
+							benchmark_caliber: "index_weights",
+							benchmark_fallback_reason: null,
 							portfolio_return: 0.025,
 							benchmark_return: 0.02,
 							excess_return: 0.005,
@@ -209,6 +231,7 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 					data: {
 						as_of_date: "2026-10-15",
 						account_id: "manual-a",
+						account_state: "ready",
 						total_equity: 248_000,
 						cash_weight_pct: 20,
 						position_count: 2,
@@ -219,6 +242,16 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 						var_95_daily_pct: 1.9,
 						annualized_volatility_pct: 18,
 						max_drawdown_pct: -5,
+						realized_account_max_drawdown: -3.5,
+						realized_account_observation_days: 45,
+						current_holdings_simulated_120d_risk: {
+							label: "120d_current_holdings_simulation",
+							window_days: 120,
+							sample_days: 120,
+							max_drawdown_pct: -5,
+							annualized_volatility_pct: 18,
+							var_95_daily_pct: 1.9,
+						},
 						industry_exposures: [],
 						market_cap_exposures: [],
 						factor_health: [],
@@ -241,5 +274,42 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 			"2026-10-15",
 			"manual-b",
 		]);
+	});
+
+	it("covers intraday TCA and pre-open check adapters and query keys", async () => {
+		const tca = await fetchReviewIntradayTca({
+			accountId: "manual-a",
+			startDate: "2026-10-01",
+			endDate: "2026-10-16",
+			asOfDate: "2026-10-16",
+			bootstrapIters: 500,
+			seed: 7,
+		});
+		expect(tca.account_id).toBe("manual-a");
+		expect(tca.time_buckets).toHaveLength(5);
+		expect(tca.orthogonality_note.length).toBeGreaterThan(0);
+
+		const tcaMinimal = await fetchReviewIntradayTca({
+			accountId: "manual-a",
+			startDate: "2026-10-01",
+			endDate: "2026-10-16",
+		});
+		expect(tcaMinimal.total_trades).toBeGreaterThan(0);
+		expect(
+			reviewCockpitKeys.intradayTca({
+				accountId: "manual-a",
+				startDate: "2026-10-01",
+				endDate: "2026-10-16",
+			}),
+		).toHaveLength(3);
+
+		const check = await runSignalsPreOpenCheck({
+			as_of_date: "2026-10-16",
+			clock_mode: "live",
+			account_id: "manual-a",
+			items: [{ instrument_id: 1, side: "buy", planned_order_cny: 40_000 }],
+		});
+		expect(check.items).toHaveLength(1);
+		expect(check.items?.[0]?.verdict).toBeDefined();
 	});
 });

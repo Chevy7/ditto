@@ -1,15 +1,16 @@
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { StageProgressBar } from "@/components/data";
+import { PrivateResearchNotesPanel } from "@/components/domain";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ObjectHubLayout, ShellHeaderExtension } from "@/features/shell";
+import { ObjectHubLayout, ShellHeaderExtension, useQueryClockStore } from "@/features/shell";
 import {
 	type BacktestDetailTab,
 	type BacktestRouteSearch,
@@ -39,16 +40,27 @@ import { BacktestDividends } from "./backtest-dividends";
 import { BacktestFeeStatementView } from "./backtest-fee-statement";
 import { BacktestJudgmentSection } from "./backtest-judgment-section";
 import { BacktestKpiStrip } from "./backtest-kpi-strip";
-import { type BacktestCompareContextState, BacktestMultiRunCompare } from "./backtest-multi-run-compare";
+import type { BacktestCompareContextState } from "./backtest-multi-run-compare";
 import { type BacktestOverlayId, BacktestOverlays, backtestActions } from "./backtest-overlays";
 import { BacktestOverview } from "./backtest-overview";
-import { BacktestParameterSweep } from "./backtest-parameter-sweep";
 import { BacktestRequestPanel } from "./backtest-request-panel";
 import { BacktestReturnsView } from "./backtest-returns-view";
 import { BacktestRunCoverage } from "./backtest-run-coverage";
 import { BacktestTrades } from "./backtest-trades";
 import { BacktestUsage } from "./backtest-usage";
 import { BacktestYearlyTable } from "./backtest-yearly-table";
+
+const LazyBacktestMultiRunCompare = lazy(() =>
+	import("./backtest-multi-run-compare").then((module) => ({ default: module.BacktestMultiRunCompare })),
+);
+const LazyBacktestParameterSweep = lazy(() =>
+	import("./backtest-parameter-sweep").then((module) => ({ default: module.BacktestParameterSweep })),
+);
+const LazyBacktestRobustnessPanel = lazy(() =>
+	import("./backtest-robustness-panel").then((module) => ({ default: module.BacktestRobustnessPanel })),
+);
+
+type BacktestWorkspaceTab = BacktestDetailTab | "robustness";
 
 export interface BacktestPageProps {
 	readonly routeSearch?: BacktestRouteSearch;
@@ -98,6 +110,10 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 		return parseBacktestRouteSearch(Object.fromEntries(new URLSearchParams(window.location.search).entries()));
 	}, [propRouteSearch]);
 	const queryClient = useQueryClient();
+	const clockMode = useQueryClockStore((s) => s.mode);
+	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const isHistoricalMode = clockMode === "historical";
+	const [notesOpen, setNotesOpen] = useState(false);
 	const runId = id ?? "";
 	const runQuery = useBacktestRun(runId);
 	const isIndependentTab = routeSearch.compareTab === "1";
@@ -128,7 +144,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 	}, [runId, sessionCompareIds, urlCompareIds]);
 
 	const [compareNotice, setCompareNotice] = useState("");
-	const [tab, setTab] = useState<BacktestDetailTab>(() => routeSearch.tab ?? "overview");
+	const [tab, setTab] = useState<BacktestWorkspaceTab>(() => routeSearch.tab ?? "overview");
 	const [activeOverlay, setActiveOverlay] = useState<BacktestOverlayId | null>(null);
 	const [caliberOpen, setCaliberOpen] = useState(false);
 	const [copiedId, setCopiedId] = useState(false);
@@ -293,7 +309,11 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 				</div>
 			</ShellHeaderExtension>
 
-			<Tabs value={tab} onValueChange={(value) => setTab(value as BacktestDetailTab)} className="min-h-0 flex-1 gap-0">
+			<Tabs
+				value={tab}
+				onValueChange={(value) => setTab(value as BacktestWorkspaceTab)}
+				className="min-h-0 flex-1 gap-0"
+			>
 				<ObjectHubLayout
 					className="grid-rows-[auto_40px_minmax(0,1fr)_32px]"
 					meta={
@@ -374,6 +394,35 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 								</div>
 							</div>
 
+							{/* Stage N3C: Layered Snapshot / Last Sample / Cursor Reading Date Strip (US 26) */}
+							<div
+								data-testid="backtest-temporal-layers-strip"
+								className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-(--border-subtle) bg-(--surface-canvas) px-3 py-1 font-data text-xs text-(--text-secondary) tabular-nums"
+							>
+								<span>
+									快照日：
+									<strong className="text-(--text-primary)">
+										{isHistoricalMode && clockAsOfDate ? clockAsOfDate : "今日实时"}
+									</strong>
+								</span>
+								<span>
+									末样本日：<strong className="text-(--text-primary)">{report?.periodEnd ?? "未发布"}</strong>
+								</span>
+								<span>
+									游标读数日：<strong className="text-(--text-primary)">{compareCtx.pinnedDate ?? "未固定"}</strong>
+								</span>
+								{!isHistoricalMode && (
+									<button
+										type="button"
+										data-testid="backtest-private-notes-toggle"
+										onClick={() => setNotesOpen((v) => !v)}
+										className="ml-auto font-sans text-xs text-(--brand-accent) hover:underline"
+									>
+										{notesOpen ? "收起私人手记" : "私人研究手记"}
+									</button>
+								)}
+							</div>
+
 							{inProgress ? (
 								<div className="p-2">
 									<StageProgressBar
@@ -425,6 +474,9 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 								<TabsTrigger value="sweep" data-testid="backtest-tab-sweep">
 									2D 参数热图
 								</TabsTrigger>
+								<TabsTrigger value="robustness" data-testid="backtest-tab-robustness">
+									稳健性压测 3 件套
+								</TabsTrigger>
 								<TabsTrigger value="audit">审计证据</TabsTrigger>
 							</TabsList>
 						</nav>
@@ -448,6 +500,19 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 											</p>
 										)}
 										<BacktestRequestPanel key={`overview-${run.runId}`} run={run} />
+										{(isHistoricalMode || notesOpen) && (
+											<PrivateResearchNotesPanel
+												snapshotAsOfDate={
+													isHistoricalMode && clockAsOfDate
+														? clockAsOfDate
+														: (report?.periodEnd ?? new Date().toISOString().slice(0, 10))
+												}
+												subjectType="backtest_run"
+												subjectId={run.runId}
+												isHistoricalMode={isHistoricalMode}
+												title="回测私人研究手记（绑定快照日）"
+											/>
+										)}
 									</div>
 								</WorkbenchPanel>
 							</TabsContent>
@@ -544,16 +609,38 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 										<p className="text-xs text-(--color-foreground-secondary)">正在读取所选对比运行元数据…</p>
 									) : (
 										<div className="space-y-4">
-											<BacktestMultiRunCompare
-												runs={compareRuns}
-												initialBaselineId={routeSearch.baseline ?? null}
-												initialVariantId={routeSearch.variant ?? null}
-												initialFromDate={routeSearch.from ?? null}
-												initialToDate={routeSearch.to ?? null}
-												initialPinnedDate={routeSearch.pinnedDate ?? null}
-												suppressContinuePersist={isIndependentTab}
-												onContextChange={setCompareCtx}
-											/>
+											<Suspense
+												fallback={
+													<p className="py-4 text-center text-xs text-(--color-foreground-secondary)">
+														正在加载多运行对比工作台…
+													</p>
+												}
+											>
+												<LazyBacktestMultiRunCompare
+													runs={compareRuns}
+													initialBaselineId={routeSearch.baseline ?? null}
+													initialVariantId={routeSearch.variant ?? null}
+													initialFromDate={routeSearch.from ?? null}
+													initialToDate={routeSearch.to ?? null}
+													initialPinnedDate={routeSearch.pinnedDate ?? null}
+													activeSubTab={tab === "robustness" ? "compare" : tab}
+													suppressContinuePersist={isIndependentTab}
+													onContextChange={setCompareCtx}
+													onRestoreEvidenceTab={(nextTab) => {
+														if (
+															nextTab === "overview" ||
+															nextTab === "report" ||
+															nextTab === "trades" ||
+															nextTab === "audit" ||
+															nextTab === "compare" ||
+															nextTab === "sweep" ||
+															nextTab === "robustness"
+														) {
+															setTab(nextTab);
+														}
+													}}
+												/>
+											</Suspense>
 											<BacktestJudgmentSection
 												runIds={activeCompareIds}
 												runs={compareRuns}
@@ -572,7 +659,37 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 									title="2D 参数邻域稳健性热图"
 									description="Track 1 向量化 5×5 参数高原热图（统计发散色阶，点击任意格右侧即时联动净值曲线）。"
 								>
-									<BacktestParameterSweep defaultStrategyFamily={run.strategyId} />
+									<Suspense
+										fallback={
+											<p className="py-4 text-center text-xs text-(--color-foreground-secondary)">
+												正在加载 2D 参数稳健性热图…
+											</p>
+										}
+									>
+										<LazyBacktestParameterSweep defaultStrategyFamily={run.strategyId} />
+									</Suspense>
+								</WorkbenchPanel>
+							</TabsContent>
+							<TabsContent value="robustness" className="m-0 h-full min-h-0 overflow-y-auto">
+								<WorkbenchPanel
+									title="SOTA 稳健性压测 3 件套"
+									description="调仓日运气偏移矩阵、1×–3× 成本倍数敏感度曲线与 10 日块状 Block Bootstrap 蒙特卡洛。"
+								>
+									<Suspense
+										fallback={
+											<p className="py-4 text-center text-xs text-(--color-foreground-secondary)">
+												正在加载稳健性压测 3 件套…
+											</p>
+										}
+									>
+										<LazyBacktestRobustnessPanel
+											runId={run.runId}
+											strategyId={run.strategyId}
+											defaultStartDate={report?.periodStart ?? null}
+											defaultEndDate={report?.periodEnd ?? null}
+											defaultRebalanceFreq={report?.rebalanceFreq ?? null}
+										/>
+									</Suspense>
 								</WorkbenchPanel>
 							</TabsContent>
 							<TabsContent value="audit" className="m-0 h-full min-h-0 overflow-y-auto">

@@ -3,14 +3,14 @@ import type { Density, MarketRegion, Theme } from "../hooks/use-ui-preferences";
 import { useUIPreferences } from "../hooks/use-ui-preferences";
 
 const densityOptions: readonly { readonly value: Density; readonly label: string }[] = [
-	{ value: "dense", label: "紧凑" },
-	{ value: "compact", label: "标准" },
-	{ value: "comfortable", label: "宽松" },
+	{ value: "compact", label: "紧凑" },
+	{ value: "standard", label: "标准" },
+	{ value: "relaxed", label: "宽松" },
 ];
 
 const themeOptions: readonly { readonly value: Theme; readonly label: string }[] = [
-	{ value: "dark", label: "暗色" },
-	{ value: "light", label: "亮色" },
+	{ value: "mist", label: "冰川银雾" },
+	{ value: "carbon", label: "纯炭" },
 ];
 
 const marketRegionOptions: readonly { readonly value: MarketRegion; readonly label: string }[] = [
@@ -95,7 +95,7 @@ export function ViewPreferencesMenu() {
 						</div>
 					</div>
 					<div className="mt-2 space-y-1 border-t border-(--color-border-subtle) pt-2">
-						<p className="px-1 text-xs font-medium text-(--color-foreground-tertiary)">主题（Graphite G）</p>
+						<p className="px-1 text-xs font-medium text-(--color-foreground-tertiary)">主题（T 瞬切）</p>
 						<div className="grid grid-cols-2 gap-1">
 							{themeOptions.map((option) => (
 								<button

@@ -1,16 +1,22 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DittoTable, type DittoTableColumn } from "@/components/data";
+import { listStudyDrafts, researchWorkspaceKeys } from "@/api/research-workspace";
+import { formatPlanProgressShort } from "@/api/signal-plans";
+import { DittoTable, type DittoTableColumn, LiveMarketPulseBar } from "@/components/data";
 import { FlowBar } from "@/components/data/flow-bar";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
-import { StatusBar, useUIPreferences } from "@/features/shell";
+import { useNavigationTrailStore } from "@/features/navigation";
+import { useQueryClockStore, useUIPreferences } from "@/features/shell";
+import { useLiveQuotes, useTodayLivePulse } from "@/hooks/use-live-quotes";
+import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import type { RecentResearchSnapshot } from "@/lib/recent-research";
-import type { HomeAccountOption, WatchlistAlertResponse } from "../api/today-summary";
+import { type HomeAccountOption, resolveHomeAccountSelection, type WatchlistAlertResponse } from "../api/today-summary";
 import { useTodaySummary } from "../hooks";
 import { TodayAccountSection } from "./today-account-section";
 import { TodayContinueRail } from "./today-continue-rail";
@@ -60,7 +66,14 @@ export function HomePage({
 	renderQuickChartSplit,
 }: HomePageProps) {
 	const defaultHomeAccount = useUIPreferences((state) => state.defaultHomeAccount);
+	const accountSelection = useMemo(
+		() => resolveHomeAccountSelection(defaultHomeAccount, availableAccounts),
+		[availableAccounts, defaultHomeAccount],
+	);
 	const summaryQuery = useTodaySummary(defaultHomeAccount, availableAccounts);
+	const clockMode = useQueryClockStore((state) => state.mode);
+	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
+	const livePulse = useTodayLivePulse({ clockMode, asOfDate: clockAsOfDate });
 	const navigate = useNavigate();
 
 	const [activeInstrumentId, setActiveInstrumentId] = useState<number | null>(null);
@@ -70,6 +83,12 @@ export function HomePage({
 
 	const openInstrumentFullScreen = useCallback(
 		(instrumentId: number, observeDate?: string | null) => {
+			useNavigationTrailStore.getState().pushFrame({
+				route: "/",
+				label: "今日驾驶舱",
+				selectionKey: String(instrumentId),
+				focusSelector: `[data-trail-selection-key="today-instrument-${instrumentId}"]`,
+			});
 			void navigate({
 				to: "/instruments/$id",
 				params: { id: String(instrumentId) },
@@ -83,6 +102,21 @@ export function HomePage({
 	);
 
 	const summary = summaryQuery.data;
+	const holdingInstrumentIds = useMemo(
+		() => (summary?.account_pnl?.contributions ?? []).map((item) => item.instrument_id),
+		[summary?.account_pnl?.contributions],
+	);
+	const liveQuotes = useLiveQuotes({
+		instrumentIds: holdingInstrumentIds,
+		clockMode,
+		asOfDate: clockAsOfDate,
+	});
+	const signalPlansProgress = useSignalPlansProgress();
+	const studyDraftsQuery = useQuery({
+		queryKey: researchWorkspaceKeys.studyDrafts(),
+		queryFn: ({ signal }) => listStudyDrafts(undefined, signal),
+		retry: false,
+	});
 
 	const navigableTargets = useMemo<readonly TodayQuickChartTarget[]>(() => {
 		if (!summary) return [];
@@ -175,11 +209,11 @@ export function HomePage({
 		breadth?.up_ratio !== null && breadth?.up_ratio !== undefined ? `${(breadth.up_ratio * 100).toFixed(1)}%` : "—";
 
 	const mainCanvas = (
-		<div className="flex min-h-full flex-col pb-(--height-status-bar)">
+		<div className="flex min-h-full flex-col">
 			<div className="grid min-h-0 flex-1 grid-cols-1 min-[900px]:grid-cols-[minmax(0,1fr)_clamp(244px,23vw,308px)]">
 				{/* Narrow (<900px): Continue-research collapses into top single-row strip */}
 				<div className="order-1 min-[900px]:order-2">
-					<TodayContinueRail snapshot={recentResearch ?? null} />
+					<TodayContinueRail snapshot={recentResearch ?? null} studyDrafts={studyDraftsQuery.data?.drafts} />
 				</div>
 
 				{/* Today A Continuous Canvas (.day-sheet) */}
@@ -206,6 +240,12 @@ export function HomePage({
 								tradeDate={summary.clock?.as_of_date ?? breadth.trade_date ?? null}
 								phase={summary.clock?.phase === "PRE_OPEN" ? "PRE_OPEN" : "POST_CLOSE"}
 								pulse={summary.macro_pulse}
+							/>
+
+							<LiveMarketPulseBar
+								pulse={livePulse.query.data ?? null}
+								isActive={livePulse.isActive}
+								isFetching={livePulse.query.isFetching}
 							/>
 
 							{!summary.data_available && (
@@ -255,6 +295,15 @@ export function HomePage({
 									<Link
 										to="/markets"
 										search={{ view: "industry" }}
+										data-trail-selection-key="today-breadth-markets"
+										onClick={() =>
+											useNavigationTrailStore.getState().pushFrame({
+												route: "/",
+												label: "今日驾驶舱",
+												selectionKey: "today-breadth-markets",
+												focusSelector: '[data-trail-selection-key="today-breadth-markets"]',
+											})
+										}
 										className="pt-0.5 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
 									>
 										申万行业热力图 →
@@ -319,10 +368,15 @@ export function HomePage({
 							<TodayAccountSection
 								accountPnl={summary.account_pnl ?? null}
 								accountsDegraded={accountsDegraded}
+								fallbackReason={accountSelection.fallbackReason}
 								activeInstrumentId={activeInstrumentId}
 								onFocusInstrument={setActiveInstrumentId}
 								onOpenInstrument={openInstrumentFullScreen}
 								onToggleQuickChart={openQuickChartFor}
+								liveQuotes={liveQuotes.quoteByInstrumentId}
+								liveQuotesActive={liveQuotes.isActive}
+								liveQuotesFetching={liveQuotes.isLiveFetching}
+								planByInstrumentId={signalPlansProgress.byInstrumentId}
 							/>
 
 							{/* Section 3: Watchlist Alerts & Active Strategy New Signals */}
@@ -401,6 +455,15 @@ export function HomePage({
 																			tab: "chart",
 																			...(alert.trade_date ? { observeDate: alert.trade_date } : {}),
 																		}}
+																		data-trail-selection-key={`today-instrument-${alert.instrument_id}`}
+																		onClick={() =>
+																			useNavigationTrailStore.getState().pushFrame({
+																				route: "/",
+																				label: "今日驾驶舱",
+																				selectionKey: String(alert.instrument_id),
+																				focusSelector: `[data-trail-selection-key="today-instrument-${alert.instrument_id}"]`,
+																			})
+																		}
 																		className="font-medium text-(--color-foreground) hover:text-(--text-link)"
 																	>
 																		{alert.name}
@@ -485,6 +548,41 @@ export function HomePage({
 										)}
 									</div>
 
+									{/* Synced Multi-Fill Execution Plan Progress (View 1 of 7-View Sync) */}
+									{signalPlansProgress.plans.length > 0 && (
+										<div
+											data-testid="today-execution-plans-strip"
+											className="border-t border-(--color-border-subtle) pt-3"
+										>
+											<h3 className="mb-1.5 text-xs font-medium text-(--color-foreground-secondary)">
+												今日分批执行进度同步（{signalPlansProgress.plans.length}）
+											</h3>
+											<ul className="flex flex-wrap gap-2">
+												{signalPlansProgress.plans.map((plan) => (
+													<li key={plan.plan_id}>
+														<Link
+															to="/portfolio/signals"
+															data-testid={`today-plan-progress-${plan.plan_id}`}
+															data-trail-selection-key={`today-plan-${plan.plan_id}`}
+															onClick={() =>
+																useNavigationTrailStore.getState().pushFrame({
+																	route: "/",
+																	label: "今日驾驶舱",
+																	selectionKey: plan.plan_id,
+																	focusSelector: `[data-testid="today-plan-progress-${plan.plan_id}"]`,
+																})
+															}
+															className="inline-flex items-center gap-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-1 font-data text-xs text-(--text-primary) hover:border-(--brand-accent)"
+														>
+															<span>#{plan.instrument_id}</span>
+															<span className="text-(--brand-accent)">{formatPlanProgressShort(plan.progress)}</span>
+														</Link>
+													</li>
+												))}
+											</ul>
+										</div>
+									)}
+
 									{/* Active strategy signals */}
 									<div className="border-t border-(--color-border-subtle) pt-3">
 										<h3 className="mb-1.5 text-xs font-medium text-(--color-foreground-secondary)">
@@ -502,6 +600,15 @@ export function HomePage({
 														<div className="min-w-0">
 															<Link
 																to="/portfolio/signals"
+																data-trail-selection-key={`today-signal-${sig.strategy_id}`}
+																onClick={() =>
+																	useNavigationTrailStore.getState().pushFrame({
+																		route: "/",
+																		label: "今日驾驶舱",
+																		selectionKey: sig.strategy_id,
+																		focusSelector: `[data-trail-selection-key="today-signal-${sig.strategy_id}"]`,
+																	})
+																}
 																className="font-medium text-(--color-foreground) hover:text-(--text-link)"
 															>
 																{sig.strategy_name}
@@ -523,7 +630,6 @@ export function HomePage({
 					) : null}
 				</div>
 			</div>
-			<StatusBar />
 		</div>
 	);
 

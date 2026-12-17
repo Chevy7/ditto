@@ -268,6 +268,9 @@ def create_error_response(params: ErrorResponse) -> JSONResponse:
     if params.error_code:
         content["error_code"] = params.error_code
 
+    if params.details:
+        content["details"] = params.details
+
     if params.request_id:
         content["request_id"] = params.request_id
 
@@ -303,6 +306,7 @@ async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
             error=exc.__class__.__name__,
             detail=exc.message,
             error_code=exc.error_code,
+            details=dict(exc.details) if exc.details else None,
             request_id=request_id,
         )
     )

@@ -170,15 +170,20 @@ describe("Typography compliance", () => {
 		...readAllFiles(join(SRC_ROOT, "styles"), [".css"], ["node_modules", ".test."]),
 	]);
 
-	// text-[10px] → text-xs, text-[13px] → text-base, text-[24px] → text-3xl
+	// 12px floor & integer-aligned rem typography scale (PF-3): ban sub-12px and half-px sizes
 	const FORBIDDEN_FONT_SIZES: Record<string, string> = {
-		"text-\\[10px\\]": "text-xs",
-		"text-\\[13px\\]": "text-base",
+		"text-\\[10px\\]": "text-xs (12px floor)",
+		"text-\\[11px\\]": "text-xs (12px floor)",
+		"text-\\[12\\.5px\\]": "text-sm (13px / 0.8125rem)",
+		"text-\\[13px\\]": "text-sm",
+		"text-\\[13\\.5px\\]": "text-base (14px / 0.875rem)",
+		"text-\\[14\\.5px\\]": "text-md (15px / 0.9375rem)",
 		"text-\\[24px\\]": "text-3xl",
 		"text-\\[var\\(--text-xs\\)\\]": "text-xs",
 		"text-\\[var\\(--text-sm\\)\\]": "text-sm",
-		"text-\\[var\\(--font-size-10\\)\\]": "text-xs",
-		"text-\\[var\\(--font-size-12\\)\\]": "text-sm",
+		"text-\\[var\\(--font-size-10\\)\\]": "text-xs (12px floor)",
+		"text-\\[var\\(--font-size-11\\)\\]": "text-xs (12px floor)",
+		"text-\\[var\\(--font-size-12\\)\\]": "text-xs",
 	};
 
 	it("no arbitrary pixel font sizes that should use semantic utilities", () => {
@@ -211,6 +216,53 @@ describe("Typography compliance", () => {
 		}
 
 		expect(violations.join("\n"), `${violations.length} negative letter-spacing usages found:\n`).toBe("");
+	});
+
+	it("keeps all CSS stylesheets free of !important overrides (PF-2)", () => {
+		const cssFiles = readAllFiles(join(SRC_ROOT, "styles"), [".css"], ["node_modules", ".test."]);
+		const violations: string[] = [];
+
+		for (const [filePath, content] of cssFiles) {
+			const relPath = relativeSourcePath(filePath);
+			const stripped = content.replace(/\/\*[\s\S]*?\*\//g, "");
+			if (/!important\b/i.test(stripped)) {
+				violations.push(`${relPath}: contains !important`);
+			}
+		}
+
+		expect(violations.join("\n"), `${violations.length} CSS files with !important found:\n`).toBe("");
+	});
+
+	it("enforces 12px (0.75rem) typography floor in base tokens and globals.css (PF-3)", () => {
+		const tokensBase = readFileSync(join(SRC_ROOT, "styles/design-tokens/tokens-base.css"), "utf-8");
+		const globalsCss = readFileSync(join(SRC_ROOT, "styles/globals.css"), "utf-8");
+		expect(tokensBase).not.toContain("--font-size-10:");
+		expect(tokensBase).not.toContain("--font-size-11:");
+		expect(tokensBase).toContain("--font-size-12: 0.75rem;");
+		expect(globalsCss).toContain("--text-xs: var(--font-size-12);");
+	});
+
+	it("enforces >=12px font floor across all SVG, Canvas, and utility typography in features & components (PF-3)", () => {
+		const allTsFiles = new Map([
+			...readAllFiles(join(SRC_ROOT, "features"), [".ts", ".tsx"], ["node_modules", ".test."]),
+			...readAllFiles(join(SRC_ROOT, "components"), [".ts", ".tsx"], ["node_modules", ".test."]),
+		]);
+		const sub12Patterns: readonly RegExp[] = [
+			/\btext-\[(?:[6-9]|1[01])px\]/g,
+			/\bfontSize\s*=\s*(?:\{\s*(?:[6-9]|1[01])\s*\}|"(?:[6-9]|1[01])(?:px)?")/g,
+			/\.font\s*=\s*[^;\n]*\b(?:[6-9]|1[01])px\b/g,
+		];
+		const violations: string[] = [];
+		for (const [filePath, content] of allTsFiles) {
+			const relPath = relativeSourcePath(filePath);
+			for (const pattern of sub12Patterns) {
+				const matches = content.match(pattern);
+				if (matches) {
+					violations.push(`${relPath}: ${matches.join(", ")}`);
+				}
+			}
+		}
+		expect(violations.join("\n"), `${violations.length} sub-12px typography violations found:\n`).toBe("");
 	});
 });
 

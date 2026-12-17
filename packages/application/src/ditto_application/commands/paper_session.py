@@ -103,6 +103,40 @@ class PaperSessionCommandHandler:
         self._clock = clock
         self._reconciler = reconciler
 
+    def resolve_session_defaults(
+        self,
+        *,
+        account_id: str,
+        trade_date: str,
+        session_id: str | None = None,
+        strategy_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> tuple[str, str, str]:
+        """Resolve ergonomic session_id, strategy_id, and idempotency_key defaults."""
+        resolved_strategy = strategy_id
+        if resolved_strategy is None:
+            binding = self._store.get_auto_follow_binding(account_id)
+            if binding is not None:
+                resolved_strategy = binding.strategy_id
+            else:
+                prior_sessions = self._store.list_sessions(account_id)
+                if prior_sessions:
+                    resolved_strategy = prior_sessions[-1].strategy_id
+        if not resolved_strategy:
+            raise AppCommandError(
+                f"strategy_id is required when PAPER account '{account_id}' "
+                "has no bound strategy"
+            )
+        resolved_session = (
+            session_id if session_id is not None else f"paper:{account_id}:{trade_date}"
+        )
+        resolved_idem = (
+            idempotency_key
+            if idempotency_key is not None
+            else f"create:{resolved_session}:{resolved_strategy}"
+        )
+        return resolved_session, resolved_strategy, resolved_idem
+
     def create(self, command: CreatePaperSessionCommand) -> PaperSessionCommandReceipt:
         """Create or exactly replay one paper session."""
         request_hash = _hash("create", command)

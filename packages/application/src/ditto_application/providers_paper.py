@@ -16,6 +16,7 @@ from ditto_application.processes.execution.operate_paper_session import (
 from ditto_application.processes.execution.reconcile_paper_account import (
     ReconcilePaperAccount,
 )
+from ditto_application.processes.strategy_v3.service import StrategyV3Service
 from ditto_application.queries.account_catalog import (
     ListPaperAccountsQuery,
     ListPaperSessionsQuery,
@@ -89,9 +90,15 @@ class AppPaperProvider(Provider):
     def paper_accounts_query(
         self,
         account_journal: AccountEventJournalPort,
+        store: PaperSessionStorePort,
+        strategy_v3: StrategyV3Service,
     ) -> ListPaperAccountsQuery:
-        """List PAPER accounts for pickers without hand-typed identifiers."""
-        return ListPaperAccountsQuery(journal=account_journal)
+        """List PAPER accounts with bound strategy & session context for pickers."""
+        return ListPaperAccountsQuery(
+            journal=account_journal,
+            store=store,
+            strategy_name_lookup=strategy_v3.resolve_strategy_name,
+        )
 
     @provide
     def paper_sessions_query(

@@ -30,11 +30,19 @@ export function CatalogLayout({ toolbar, main, detail, className }: CatalogLayou
 					{toolbar}
 				</div>
 			)}
-			<div className="min-h-0 min-w-0 [grid-area:main] lg:overflow-y-auto" data-slot="main">
+			<div
+				className="min-h-0 min-w-0 [grid-area:main] lg:overflow-y-auto"
+				data-slot="main"
+				data-scroll-pane="catalog-main"
+			>
 				{main}
 			</div>
 			{detail && (
-				<div className="min-h-0 min-w-0 [grid-area:detail] lg:overflow-y-auto" data-slot="detail">
+				<div
+					className="min-h-0 min-w-0 [grid-area:detail] lg:overflow-y-auto"
+					data-slot="detail"
+					data-scroll-pane="catalog-detail"
+				>
 					{detail}
 				</div>
 			)}

@@ -1,5 +1,7 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { LinkedQuickChartWorkflow } from "./linked-quick-chart-workflow";
 
 const mockNavigate = vi.fn();
@@ -34,42 +36,63 @@ vi.mock("@/features/instruments", () => ({
 }));
 
 describe("LinkedQuickChartWorkflow extensions", () => {
-	it("forwards markers, priceZones, initialFocusTime, and renders extraPanels", () => {
+	beforeEach(() => {
+		mockNavigate.mockReset();
+		useNavigationTrailStore.getState().clearTrail();
+		window.history.replaceState({}, "", "/markets");
+	});
+
+	it("forwards markers, priceZones, initialFocusTime, renders extraPanels, supports 5-tier intraday switching, and pushes a TrailFrame on expand", async () => {
 		capturedCockpitProps.length = 0;
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(
-			<LinkedQuickChartWorkflow
-				open
-				onClose={vi.fn()}
-				target={{
-					instrumentId: 1,
-					ticker: "000001.SZ",
-					name: "平安银行",
-					observeDate: "2024-11-08",
-					markers: [{ id: "m1", time: 1731024000, direction: "buy", label: "买 1000" }],
-					priceZones: [
-						{
-							id: "z1",
-							from: 1731024000,
-							to: 1731110400,
-							lowPrice: 9.8,
-							highPrice: 11,
-							color: "var(--chart-series-up)",
-							label: "MAE/MFE",
-						},
-					],
-					initialFocusTime: 1731024000,
-					extraPanels: <div>排雷胶囊与成交证据</div>,
-				}}
-			>
-				<div>主工作区</div>
-			</LinkedQuickChartWorkflow>,
+			<QueryClientProvider client={client}>
+				<LinkedQuickChartWorkflow
+					open
+					onClose={vi.fn()}
+					target={{
+						instrumentId: 1,
+						ticker: "000001.SZ",
+						name: "平安银行",
+						observeDate: "2024-11-08",
+						markers: [{ id: "m1", time: 1731024000, direction: "buy", label: "买 1000" }],
+						priceZones: [
+							{
+								id: "z1",
+								from: 1731024000,
+								to: 1731110400,
+								lowPrice: 9.8,
+								highPrice: 11,
+								color: "var(--chart-series-up)",
+								label: "MAE/MFE",
+							},
+						],
+						initialFocusTime: 1731024000,
+						extraPanels: <div>排雷胶囊与成交证据</div>,
+					}}
+				>
+					<div>主工作区</div>
+				</LinkedQuickChartWorkflow>
+			</QueryClientProvider>,
 		);
 
-		expect(screen.getByTestId("mock-quick-cockpit")).toBeInTheDocument();
+		expect(await screen.findByTestId("mock-quick-cockpit")).toBeInTheDocument();
 		expect(screen.getByTestId("quick-chart-extra-panels")).toHaveTextContent("排雷胶囊与成交证据");
 		const lastProps = capturedCockpitProps[capturedCockpitProps.length - 1]!;
 		expect(lastProps["markers"]).toHaveLength(1);
 		expect(lastProps["priceZones"]).toHaveLength(1);
 		expect(lastProps["initialFocusTime"]).toBe(1731024000);
+
+		fireEvent.click(screen.getByTestId("quick-chart-period-15m"));
+		await waitFor(() => {
+			const latest = capturedCockpitProps[capturedCockpitProps.length - 1]!;
+			expect(latest["timeVisible"]).toBe(true);
+		});
+
+		fireEvent.click(screen.getByTestId("quick-chart-expand"));
+		expect(useNavigationTrailStore.getState().frames).toHaveLength(1);
+		expect(useNavigationTrailStore.getState().frames[0]?.route).toBe("/markets");
+		expect(useNavigationTrailStore.getState().frames[0]?.selectionKey).toBe("000001.SZ");
+		expect(mockNavigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/instruments/$id", params: { id: "1" } }));
 	});
 });

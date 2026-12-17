@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as signalPlansApi from "@/api/signal-plans";
 import * as screenerApi from "../api/screener-v2";
 import { ScreenerV2Page } from "./screener-v2-page";
 
@@ -15,6 +16,7 @@ describe("ScreenerV2Page", () => {
 	});
 
 	it("aggregates multi-screener changes per instrument, converts to strategy draft, and preserves §1.4 next-day plan contract", async () => {
+		vi.spyOn(signalPlansApi, "listSignalPlans").mockResolvedValue([]);
 		vi.spyOn(screenerApi, "listWatchedScreeners").mockResolvedValue([]);
 		vi.spyOn(screenerApi, "fetchScreenerDailyChanges").mockResolvedValue({
 			observation_date: "2026-12-12",
@@ -157,6 +159,7 @@ describe("ScreenerV2Page", () => {
 					is_tradable: true,
 					close: 4.12,
 					sparkline_10d: [4.0, 4.05, 4.12],
+					stay_days: 1,
 				},
 			],
 		});
@@ -357,6 +360,7 @@ describe("ScreenerV2Page", () => {
 					threshold: 1.0,
 					metric_label: "mom_20d",
 					is_tradable: true,
+					stay_days: 1,
 				},
 				{
 					instrument_id: 300750,
@@ -370,6 +374,7 @@ describe("ScreenerV2Page", () => {
 					threshold: null,
 					metric_label: "mom_20d",
 					is_tradable: false,
+					stay_days: 1,
 				},
 			],
 		});

@@ -1,8 +1,9 @@
 import { useParams } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
+import { deleteWatchlistItem, upsertWatchlistItem } from "@/api/watchlist-items";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ObjectHubLayout, StatusBar } from "@/features/shell";
+import { ObjectHubLayout } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { addToLocalWatchlist, toggleLocalWatchlist } from "@/lib/local-watchlist";
 import type { InstrumentDrillContext } from "../types";
@@ -14,11 +15,15 @@ import { type InstrumentOverlayId, InstrumentPageOverlays, instrumentActions } f
 
 export type InstrumentHubTab = "chart" | "fundamentals" | "capital" | "technical";
 
+export type InstrumentChartEntrySource = "screener" | "signals" | "watchlist" | "calendar";
+
 export interface InstrumentHubSearch {
 	readonly tab?: InstrumentHubTab | "overview";
 	readonly drill?: InstrumentDrillContext | undefined;
 	/** 观察日锚点（自选/筛选带入）：合法 YYYY-MM-DD 时图表截至日期锚定该日。 */
 	readonly observeDate?: string | undefined;
+	/** 进入来源（Screener 默认「明日候选」，Signals 默认「今日已有计划」）。 */
+	readonly source?: InstrumentChartEntrySource | undefined;
 }
 
 export interface InstrumentTechnicalSlotProps {
@@ -69,6 +74,7 @@ export function InstrumentHubPage({
 			setFeedback("标的 identity 无效，未写入本机自选");
 		} else {
 			addToLocalWatchlist(numericId);
+			void upsertWatchlistItem(numericId, {}).catch(() => null);
 			setFeedback(`Instrument ${instrumentId} 已加入本机自选`);
 		}
 		setActiveOverlay(null);
@@ -81,6 +87,11 @@ export function InstrumentHubPage({
 			onListKey: (key) => {
 				if (key !== "w") return;
 				const added = toggleLocalWatchlist(numericId);
+				if (added) {
+					void upsertWatchlistItem(numericId, {}).catch(() => null);
+				} else {
+					void deleteWatchlistItem(numericId).catch(() => null);
+				}
 				setFeedback(added ? `Instrument ${instrumentId} 已加入本机自选` : `Instrument ${instrumentId} 已移出本机自选`);
 			},
 		});
@@ -90,7 +101,6 @@ export function InstrumentHubPage({
 		<>
 			<Tabs value={activeTab} onValueChange={handleTabChange} className="h-full">
 				<ObjectHubLayout
-					className="pb-(--height-status-bar)"
 					meta={
 						<div data-info-level="l1" data-info-unit="instrument-meta">
 							<InstrumentMetaStrip id={instrumentId} observeDate={search.observeDate} />
@@ -114,7 +124,12 @@ export function InstrumentHubPage({
 						<>
 							<TabsContent value="chart" className="m-0 h-full min-h-0 overflow-y-auto">
 								<div data-info-level="l1" data-info-unit="instrument-chart">
-									<InstrumentChartView id={instrumentId} drill={search.drill} observeDate={search.observeDate} />
+									<InstrumentChartView
+										id={instrumentId}
+										drill={search.drill}
+										observeDate={search.observeDate}
+										source={search.source}
+									/>
 								</div>
 							</TabsContent>
 							<TabsContent value="fundamentals" className="m-0 h-full min-h-0 overflow-y-auto">
@@ -154,7 +169,6 @@ export function InstrumentHubPage({
 					}
 				/>
 			</Tabs>
-			<StatusBar />
 			<InstrumentPageOverlays
 				active={activeOverlay}
 				instrumentId={instrumentId}

@@ -3,6 +3,26 @@ import { isValidIsoCalendarDate } from "./iso-calendar-date";
 export const RECENT_RESEARCH_STORAGE_KEY = "ditto.recent-research.v1";
 export const COMPARE_TAB_SESSION_KEY = "ditto.independent-compare-tab.v1";
 
+export interface FactorResumeSummary {
+	readonly meanRankIc: number | null;
+	readonly icIr: number | null;
+	readonly longOnlyNetExcessAnnual: number | null;
+	readonly avgTopTurnover: number | null;
+	readonly latestDate: string | null;
+}
+
+export interface FactorResumeContext {
+	readonly expression: string;
+	readonly assetClass: "stock" | "etf";
+	readonly startDate: string;
+	readonly endDate: string;
+	readonly holdingPeriod: number;
+	readonly universeId: string | null;
+	readonly universeName: string | null;
+	readonly bottomTab: FactorLabSubTab;
+	readonly summary: FactorResumeSummary | null;
+}
+
 export interface RecentResearchSnapshot {
 	readonly title: string;
 	readonly kind: "factor" | "backtest";
@@ -14,6 +34,7 @@ export interface RecentResearchSnapshot {
 	readonly dates: readonly string[];
 	readonly baselineValues: readonly (number | null)[];
 	readonly variantValues: readonly (number | null)[];
+	readonly factorResumeContext?: FactorResumeContext | null;
 }
 
 export type BacktestDetailTab = "overview" | "report" | "trades" | "audit" | "compare" | "sweep";
@@ -29,6 +50,7 @@ export interface BacktestRouteSearch {
 	readonly to?: string;
 	readonly pinnedDate?: string;
 	readonly judgmentId?: string;
+	readonly evidenceId?: string;
 	readonly compareTab?: "1";
 }
 
@@ -38,9 +60,13 @@ export interface FactorLabRouteSearch {
 	readonly factor?: string;
 	readonly preset?: string;
 	readonly tab?: FactorLabSubTab;
+	readonly resume?: "1";
+	readonly month?: string;
+	readonly studyId?: string;
 }
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._:,/-]+$/u;
+const YEAR_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/u;
 const VALID_BACKTEST_TABS = new Set<string>(["overview", "report", "trades", "audit", "compare", "sweep"]);
 const VALID_FACTOR_TABS = new Set<string>(["scratchpad", "cross-section", "combiner"]);
 
@@ -49,6 +75,12 @@ function cleanSafeString(value: unknown, maxLength = 256): string | undefined {
 	const trimmed = value.trim();
 	if (!trimmed || trimmed.length > maxLength || !SAFE_ID_PATTERN.test(trimmed)) return undefined;
 	return trimmed;
+}
+
+function cleanYearMonth(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const trimmed = value.trim();
+	return YEAR_MONTH_PATTERN.test(trimmed) ? trimmed : undefined;
 }
 
 function cleanIsoDate(value: unknown): string | undefined {
@@ -69,6 +101,7 @@ export function parseBacktestRouteSearch(search: Record<string, unknown>): Backt
 	const to = cleanIsoDate(search["to"]);
 	const pinnedDate = cleanIsoDate(search["pinnedDate"]);
 	const judgmentId = cleanSafeString(search["judgmentId"], 160);
+	const evidenceId = cleanSafeString(search["evidenceId"], 160);
 	const compareTab = search["compareTab"] === "1" || search["compareTab"] === 1 ? "1" : undefined;
 
 	return {
@@ -82,6 +115,7 @@ export function parseBacktestRouteSearch(search: Record<string, unknown>): Backt
 		...(to ? { to } : {}),
 		...(pinnedDate ? { pinnedDate } : {}),
 		...(judgmentId ? { judgmentId } : {}),
+		...(evidenceId ? { evidenceId } : {}),
 		...(compareTab ? { compareTab } : {}),
 	};
 }
@@ -91,10 +125,16 @@ export function parseFactorLabRouteSearch(search: Record<string, unknown>): Fact
 	const preset = cleanSafeString(search["preset"], 128);
 	const rawTab = typeof search["tab"] === "string" ? search["tab"].trim() : "";
 	const tab = VALID_FACTOR_TABS.has(rawTab) ? (rawTab as FactorLabSubTab) : undefined;
+	const resume = search["resume"] === "1" || search["resume"] === 1 ? "1" : undefined;
+	const month = cleanYearMonth(search["month"]);
+	const studyId = cleanSafeString(search["studyId"], 128);
 	return {
 		...(factor ? { factor } : {}),
 		...(preset ? { preset } : {}),
 		...(tab ? { tab } : {}),
+		...(resume ? { resume } : {}),
+		...(month ? { month } : {}),
+		...(studyId ? { studyId } : {}),
 	};
 }
 
@@ -107,6 +147,7 @@ export function buildBacktestCompareHref(params: {
 	readonly to?: string | null;
 	readonly pinnedDate?: string | null;
 	readonly judgmentId?: string | null;
+	readonly evidenceId?: string | null;
 	readonly tab?: BacktestDetailTab;
 	readonly compareTab?: boolean;
 }): string {
@@ -122,6 +163,7 @@ export function buildBacktestCompareHref(params: {
 	if (params.to && isValidIsoCalendarDate(params.to)) search.set("to", params.to);
 	if (params.pinnedDate && isValidIsoCalendarDate(params.pinnedDate)) search.set("pinnedDate", params.pinnedDate);
 	if (params.judgmentId) search.set("judgmentId", params.judgmentId);
+	if (params.evidenceId) search.set("evidenceId", params.evidenceId);
 	if (params.compareTab) search.set("compareTab", "1");
 	const query = search.toString();
 	return query ? `${base}?${query}` : base;
@@ -163,6 +205,47 @@ export function saveRecentResearchSnapshot(
 	}
 }
 
+function parseFactorResumeContext(raw: unknown): FactorResumeContext | null {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+	const rec = raw as Record<string, unknown>;
+	if (typeof rec["expression"] !== "string" || rec["expression"].trim().length === 0) return null;
+	const startDate = cleanIsoDate(rec["startDate"]);
+	const endDate = cleanIsoDate(rec["endDate"]);
+	if (!startDate || !endDate) return null;
+	const rawAsset = rec["assetClass"];
+	const assetClass: "stock" | "etf" = rawAsset === "etf" ? "etf" : "stock";
+	const rawHorizon = rec["holdingPeriod"];
+	const holdingPeriod =
+		typeof rawHorizon === "number" && Number.isFinite(rawHorizon) && rawHorizon > 0 ? Math.round(rawHorizon) : 5;
+	const rawTab = typeof rec["bottomTab"] === "string" ? rec["bottomTab"].trim() : "";
+	const bottomTab: FactorLabSubTab = VALID_FACTOR_TABS.has(rawTab) ? (rawTab as FactorLabSubTab) : "cross-section";
+	const rawSummary = rec["summary"];
+	let summary: FactorResumeSummary | null = null;
+	if (rawSummary && typeof rawSummary === "object" && !Array.isArray(rawSummary)) {
+		const s = rawSummary as Record<string, unknown>;
+		const toNum = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+		summary = {
+			meanRankIc: toNum(s["meanRankIc"]),
+			icIr: toNum(s["icIr"]),
+			longOnlyNetExcessAnnual: toNum(s["longOnlyNetExcessAnnual"]),
+			avgTopTurnover: toNum(s["avgTopTurnover"]),
+			latestDate: typeof s["latestDate"] === "string" ? s["latestDate"] : null,
+		};
+	}
+	return {
+		expression: rec["expression"],
+		assetClass,
+		startDate,
+		endDate,
+		holdingPeriod,
+		universeId: typeof rec["universeId"] === "string" && rec["universeId"].trim() ? rec["universeId"].trim() : null,
+		universeName:
+			typeof rec["universeName"] === "string" && rec["universeName"].trim() ? rec["universeName"].trim() : null,
+		bottomTab,
+		summary,
+	};
+}
+
 export function readRecentResearchSnapshot(): RecentResearchSnapshot | null {
 	if (typeof window === "undefined") return null;
 	try {
@@ -179,6 +262,7 @@ export function readRecentResearchSnapshot(): RecentResearchSnapshot | null {
 		) {
 			return null;
 		}
+		const factorResumeContext = parseFactorResumeContext(rec["factorResumeContext"]);
 		return {
 			title: rec["title"],
 			kind: rec["kind"] === "factor" ? "factor" : "backtest",
@@ -194,6 +278,7 @@ export function readRecentResearchSnapshot(): RecentResearchSnapshot | null {
 			variantValues: Array.isArray(rec["variantValues"])
 				? rec["variantValues"].map((v) => (typeof v === "number" && Number.isFinite(v) ? v : null))
 				: [],
+			...(factorResumeContext ? { factorResumeContext } : {}),
 		};
 	} catch {
 		return null;

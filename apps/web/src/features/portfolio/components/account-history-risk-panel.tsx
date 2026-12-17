@@ -60,11 +60,11 @@ function HeadlineMetric({
 			className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2"
 			data-testid={testId}
 		>
-			<p className="text-[11px] text-(--color-foreground-tertiary)">{label}</p>
+			<p className="text-xs text-(--color-foreground-tertiary)">{label}</p>
 			<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
 				<span className="block">{value}</span>
 			</p>
-			{note !== null && <p className="mt-1 text-[11px] text-(--color-foreground-secondary)">{note}</p>}
+			{note !== null && <p className="mt-1 text-xs text-(--color-foreground-secondary)">{note}</p>}
 		</div>
 	);
 }
@@ -96,10 +96,10 @@ function SegmentRiskCard({
 			className="rounded-(--radius-sm) border border-(--color-border-subtle) px-3 py-2"
 			data-testid={`account-risk-segment-${segment.segment_id}`}
 		>
-			<p className="text-[11px] text-(--color-foreground-tertiary)">
+			<p className="text-xs text-(--color-foreground-tertiary)">
 				分段 {index + 1}（{segment.segment_id}）· {segment.start_date} ~ {segment.end_date}
 			</p>
-			<dl className="mt-1 grid grid-cols-3 gap-2 text-[11px]">
+			<dl className="mt-1 grid grid-cols-3 gap-2 text-xs">
 				<div>
 					<dt className="text-(--color-foreground-tertiary)">年化波动率</dt>
 					<dd className="mt-0.5 font-data tabular-nums text-(--color-foreground)">{volatility}</dd>
@@ -115,7 +115,7 @@ function SegmentRiskCard({
 					</dd>
 				</div>
 			</dl>
-			<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+			<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 				{segment.point_count} 点 · {volatilityNote} · 回撤 {drawdownNote}
 				{chainDisclosure}
 			</p>
@@ -141,7 +141,7 @@ export function AccountHistoryRiskPanel({ risk }: { readonly risk: AccountRisk }
 		>
 			<div className="flex flex-wrap items-center gap-2">
 				<h3 className="text-sm font-semibold text-(--color-foreground)">账户历史风险</h3>
-				<span className="rounded-full bg-(--color-surface-strip) px-2 py-0.5 text-[11px] text-(--color-foreground-tertiary)">
+				<span className="rounded-full bg-(--color-surface-strip) px-2 py-0.5 text-xs text-(--color-foreground-tertiary)">
 					{risk.risk_policy_version}
 				</span>
 			</div>
@@ -149,7 +149,7 @@ export function AccountHistoryRiskPanel({ risk }: { readonly risk: AccountRisk }
 				<p
 					role="note"
 					data-testid="account-risk-gap-note"
-					className="mt-2 rounded-(--radius-sm) border border-(--color-risk-warning-fg) bg-(--color-risk-warning-bg) px-2 py-1 text-[11px] text-(--color-risk-warning-fg)"
+					className="mt-2 rounded-(--radius-sm) border border-(--color-risk-warning-fg) bg-(--color-risk-warning-bg) px-2 py-1 text-xs text-(--color-risk-warning-fg)"
 				>
 					估值缺口 {risk.gap_day_count} 天（占窗口 {formatRatio(risk.gap_day_ratio)}）：
 					缺口日不参与分段与风险计算，指标只覆盖可估值区间，未跨缺口平滑。
@@ -200,15 +200,12 @@ export function AccountHistoryRiskPanel({ risk }: { readonly risk: AccountRisk }
 				</div>
 			)}
 			{!anyComputable && risk.segments.length <= 1 && (
-				<p
-					className="mt-2 text-[11px] text-(--color-foreground-secondary)"
-					data-testid="account-risk-insufficient-note"
-				>
+				<p className="mt-2 text-xs text-(--color-foreground-secondary)" data-testid="account-risk-insufficient-note">
 					序列不足：可用估值点 {risk.valued_point_count} 个 （{single?.return_count ?? 0} 条日收益），
 					波动率与回撤不可计算；下方表格展示原始逐日数据，不以 0 冒充。
 				</p>
 			)}
-			<p className="mt-2 text-[11px] text-(--color-foreground-tertiary)">
+			<p className="mt-2 text-xs text-(--color-foreground-tertiary)">
 				窗口 {risk.point_count} 行 · 可估值 {risk.valued_point_count} 点 · 分段 {risk.segment_count} · 指标由服务端按{" "}
 				{risk.risk_policy_version} 从同一重放序列派生，跨段不链接。
 			</p>

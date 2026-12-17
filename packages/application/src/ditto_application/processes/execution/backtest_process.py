@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -348,6 +348,11 @@ class BacktestServiceOptions:
     delisting_valuation: Callable[[AccountView, str], DelistingValuation] | None = None
     report_request_hash: str = ""
     replay_frozen_inputs: bool = False
+    input_bundle_builder: Callable[[StepContext], StrategyInputBundle] | None = None
+    extra_report_fields: Mapping[str, object] | None = None
+    extra_report_fields_factory: (
+        Callable[[BacktestReport], Mapping[str, object]] | None
+    ) = None
 
 
 def _assert_resume_hash(*, label: str, expected: str, actual: str) -> None:
@@ -456,6 +461,7 @@ class BacktestService:
                         "base_spec_hash": self._config.base_spec_hash,
                         "spec_hash": self._config.spec_hash,
                         "parameter_hash": self._config.parameter_hash,
+                        "engine_track": "track2",
                         "research_snapshot_id": self._config.research_snapshot_id,
                         "research_snapshot_manifest_hash": (
                             self._config.research_snapshot_manifest_hash
@@ -776,14 +782,18 @@ class BacktestService:
         progress_days: list[int] | None = None,
     ) -> EngineOptions:
         """构建 EngineOptions — 含 event_bus/cancel/progress 回调。"""
-        input_bundle_builder = build_backtest_input_bundle_builder(
-            compiled=self._options.compiled_expressions,
-            pipeline=self._pipeline,
-            data_feed=self._data_feed,
-            strategy_id=self._config.strategy_id,
-            run_id=run_id,
-            prediction_signals=self._options.prediction_signals,
-            observed_close_returns=self._config.research_snapshot_id is None,
+        input_bundle_builder = (
+            self._options.input_bundle_builder
+            if self._options.input_bundle_builder is not None
+            else build_backtest_input_bundle_builder(
+                compiled=self._options.compiled_expressions,
+                pipeline=self._pipeline,
+                data_feed=self._data_feed,
+                strategy_id=self._config.strategy_id,
+                run_id=run_id,
+                prediction_signals=self._options.prediction_signals,
+                observed_close_returns=self._config.research_snapshot_id is None,
+            )
         )
         run_svc = self._options.run_service
         should_stop: Callable[[], bool] | None = None
@@ -1002,6 +1012,11 @@ class BacktestService:
         run = runs.get_run(run_id) if request_hash and runs else None
         if request_hash and run is None:
             raise AppProcessError("backtest report has no durable run identity")
+        extra_fields: dict[str, object] = {}
+        if self._options.extra_report_fields is not None:
+            extra_fields.update(self._options.extra_report_fields)
+        if self._options.extra_report_fields_factory is not None:
+            extra_fields.update(self._options.extra_report_fields_factory(report))
         persist_artifact(
             ArtifactPersistContext(
                 run_id=run_id,
@@ -1014,6 +1029,7 @@ class BacktestService:
                 else "",
                 terminal_status=terminal_status,
                 terminal_error=terminal_error,
+                extra_report_fields=extra_fields or None,
                 fee_statement=build_fee_statement(
                     report,
                     self._options.rule_provider,

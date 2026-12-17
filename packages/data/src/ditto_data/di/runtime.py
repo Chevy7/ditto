@@ -164,8 +164,45 @@ def _rebuild_legacy_universe_constituent_if_needed(conn: sqlite3.Connection) -> 
     )
 
 
+def _apply_strategy_portfolios_v3(conn: sqlite3.Connection) -> None:
+    """Create multi-strategy portfolio tables for N4B StrategyPortfolio layer."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS strategy_portfolios (
+            portfolio_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            weighting_mode TEXT NOT NULL
+                CHECK (weighting_mode IN ('fixed', 'inverse_vol', 'risk_parity')),
+            rebalance_sync_mode TEXT NOT NULL DEFAULT 'unified'
+                CHECK (rebalance_sync_mode IN ('unified', 'independent')),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'paused', 'archived')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS strategy_portfolio_members (
+            portfolio_id TEXT NOT NULL,
+            strategy_id TEXT NOT NULL,
+            fixed_weight REAL,
+            enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+            PRIMARY KEY (portfolio_id, strategy_id),
+            FOREIGN KEY (portfolio_id)
+                REFERENCES strategy_portfolios(portfolio_id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_strategy_portfolio_members_strategy "
+        "ON strategy_portfolio_members (strategy_id)"
+    )
+
+
 def metadata_sqlite_migrations(schema_path: Path) -> tuple[SQLiteMigration, ...]:
-    """Build ordered migrations for ``metadata.sqlite`` including v0/v1 upgrades."""
+    """Build ordered migrations for ``metadata.sqlite`` including v0/v1/v2 upgrades."""
     schema_sql = schema_path.read_text(encoding="utf-8")
 
     def _apply_metadata_v1(conn: sqlite3.Connection) -> None:
@@ -193,6 +230,11 @@ def metadata_sqlite_migrations(schema_path: Path) -> tuple[SQLiteMigration, ...]
             name="metadata_drop_legacy_universe_constituent_instrument_fk",
             apply=_rebuild_legacy_universe_constituent_if_needed,
             disable_foreign_keys=True,
+        ),
+        SQLiteMigration(
+            version=3,
+            name="metadata_add_strategy_portfolios_v3",
+            apply=_apply_strategy_portfolios_v3,
         ),
     )
 
