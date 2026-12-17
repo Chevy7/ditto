@@ -16,6 +16,9 @@ from ditto_application.commands.quality_reconciliation import (
     ReconcileSourcesHandler,
 )
 from ditto_application.config import get_all_datasets
+from ditto_application.processes.ingestion.legacy_metadata_tables import (
+    RETIRED_V1_TABLES,
+)
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
@@ -41,19 +44,17 @@ from ditto_application.queries.publication_verification import (
 from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_kernel.exceptions import DittoError
 from ditto_platform.foundation import get_environment
-from ditto_platform.foundation.storage.legacy_metadata_compaction import (
-    LegacyMetadataActiveLockError,
-    LegacyMetadataCompactionError,
-    inventory_legacy_metadata,
-)
-from ditto_platform.foundation.storage.legacy_metadata_compaction import (
-    compact_legacy_metadata as run_legacy_metadata_compaction,
-)
 from ditto_platform.foundation.storage.sqlite_backup import (
     SQLiteBackupError,
     backup_database,
     inspect_database,
     restore_database,
+)
+from ditto_platform.foundation.storage.sqlite_table_compaction import (
+    SqliteTableCompactionError,
+    SqliteTableCompactionLockError,
+    compact_tables,
+    inventory_tables,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
     BackupProfile,
@@ -91,7 +92,7 @@ _COL_STATUS = 10
 _COL_RECORDS = 10
 
 
-def _output_sqlite_failure(reason: str, error: SQLiteBackupError) -> None:
+def _output_sqlite_failure(reason: str, error: Exception) -> None:
     output_json_dict(
         {
             "status": "failed",
@@ -389,36 +390,27 @@ def compact_legacy_metadata_cmd(
     ).db_path("metadata")
     try:
         if dry_run:
-            report = inventory_legacy_metadata(database)
+            report = inventory_tables(database, RETIRED_V1_TABLES)
         else:
-            inventory = inventory_legacy_metadata(database).to_dict()
+            inventory = inventory_tables(database, RETIRED_V1_TABLES).to_dict()
             if not yes:
                 output_json_dict({**inventory, "status": "confirmation_required"})
                 raise typer.Exit(2)
-            report = run_legacy_metadata_compaction(
+            report = compact_tables(
                 database,
+                RETIRED_V1_TABLES,
                 archive_dir=archive_dir
                 or resolved_root / "backups" / "legacy-metadata",
                 state_root=resolved_root,
             )
-    except LegacyMetadataActiveLockError as exc:
-        output_json_dict(
-            {
-                "status": "failed",
-                "reason": "LEGACY_METADATA_ACTIVE_LOCK",
-                "detail": str(exc),
-            }
+    except (SqliteTableCompactionError, SQLiteBackupError) as exc:
+        # A workstation without ``metadata.sqlite`` surfaces as ``SQLiteBackupError``.
+        _output_sqlite_failure(
+            "LEGACY_METADATA_ACTIVE_LOCK"
+            if isinstance(exc, SqliteTableCompactionLockError)
+            else "LEGACY_METADATA_COMPACTION_FAILED",
+            exc,
         )
-        raise typer.Exit(1) from exc
-    except LegacyMetadataCompactionError as exc:
-        output_json_dict(
-            {
-                "status": "failed",
-                "reason": "LEGACY_METADATA_COMPACTION_FAILED",
-                "detail": str(exc),
-            }
-        )
-        raise typer.Exit(1) from exc
     output_json_dict({"status": "completed", **report.to_dict()})
 
 

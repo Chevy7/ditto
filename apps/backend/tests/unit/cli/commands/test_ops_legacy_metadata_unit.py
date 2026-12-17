@@ -83,3 +83,18 @@ def test_compact_legacy_metadata_fails_closed_while_the_server_runs(
     assert result.exit_code == 1
     assert '"reason": "LEGACY_METADATA_ACTIVE_LOCK"' in result.stdout
     assert not (state_root / "backups").exists()
+
+
+def test_compact_legacy_metadata_reports_a_missing_database_as_json(
+    tmp_path: Path,
+) -> None:
+    state_root = tmp_path / "workstation"
+    state_root.mkdir()
+
+    result = CliRunner().invoke(
+        app, ["compact-legacy-metadata", "--state-root", str(state_root), "--yes"]
+    )
+
+    assert result.exit_code == 1
+    assert '"reason": "LEGACY_METADATA_COMPACTION_FAILED"' in result.stdout
+    assert "does not exist" in result.stdout
