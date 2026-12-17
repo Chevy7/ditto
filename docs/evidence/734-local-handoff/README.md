@@ -14,6 +14,7 @@
 | [local-202 · Stage S2：V15 空间建筑与排印大重构 — 6 大高频核心工作台](local-tickets/local-202.md) | Stage S2 · Blocked by local-201 | `ready-for-agent` · 等待 `local-201`（`S2A → S2B → S2C`） |
 | [local-203 · Stage S3：V15 其余 11 页全覆盖收口与真实视觉像素门禁](local-tickets/local-203.md) | Stage S3 · Blocked by local-202 | `ready-for-agent` · 等待 `local-202`（`S3A → S3B → S3C`） |
 | [local-204 · Stage S4：真多资产（28 表数据湖）、策略同源核心与冷启动架构终局闭环](local-tickets/local-204.md) | Stage S4 · Blocked by local-201 | `ready-for-agent` · `local-201` 后可与 `S2/S3` 并行（`S4A → S4B → S4C`） |
+| [local-205 · P0：Lake v2 主表播种不延续遗留 instrument_id，历史账本持仓被静默错配](local-tickets/local-205.md) | 独立 P0 · 实施 `local-201` S1A-4 时发现 · Blocked by 维护者裁决 | `needs-triage` · 下一次 Wave 2（2026-12-18 20:15）前需止血 |
 
 ### 2026-12-17 冲刺个人量化业界顶尖主线（Apex SOTA Closure · `local-197..200`）
 

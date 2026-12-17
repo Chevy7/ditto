@@ -125,3 +125,36 @@
 - **S1B 第 3 项扩大一项（已裁决）**：`wave2_signal_automation.py` 的 `_load_daily_closes_by_date`（回撤扫描）同样只取未复权 `close`，随策略组合权重矩阵一并改为复权价，实施前先读清其消费方语义。
 - **未决**：`core` 热备档是否回到 ADR 0022（只备 `trading` 与 `ditto`）。现状是 local-197 把 `core` 扩成默认三库，而备份目录上限仍是 500 MiB；待瘦身工具落地后按 `metadata.sqlite` 实际体积再定，届时同步 `docs/runbooks/backup-restore.md`。
 - **本机前置处置（2026-12-17，维护者授权）**：日常波次全红的根因是 `instrument_master` 为空——行情类抓手以主表为闸门，空则在发上游请求前返回空帧，而日常波次与 Web 冷启动都不播种主表。当晚删除了零生产读取的 v1 遗留目录（`data/` 下 `provider_payloads`、`source_observations`、`canonical`、`capital`、`market`、`fundamental`，约 20 GB），并对正式库执行 `ditto data bootstrap --start-year 2026 --end-year 2026` 播种主表；全史冷启动等 S1A 的分红区间修复合入后续跑。
+
+### 2026-12-17 晚 S1A 实施记录
+
+分支 `local-201-s1-live-trust`（基线 `c2f957582`）逐项提交：
+
+| 项 | 内容 | 提交 |
+|---|---|---|
+| S1A-1 | Wave 2 撮合柱读 `up_limit`/`down_limit`，ETF 按 `pre_close × (1 ± limit_pct)` 推导 | `00e363e6c` |
+| S1A-2 | `ref_dividend` 按 `ts_code` 取全史冷启动；Wave 2 向前补拉自然日窗口内的周末公告 | `4c33feb3c` |
+| S1A-5 | `tracing_exporter="none"` 时不再建 TracerProvider、不装内核追踪桥；12 处宿主 `date.today()` 改上海墙钟 | `34578ed80` |
+| S1A-3 | `ditto ops compact-legacy-metadata`（只读盘点 → 归档校验 SHA-256 → 独占锁内删表 → VACUUM → integrity_check） | `54cd11265` |
+| S1A-4 前半 | `/system/data-health` 带热备预估体积、熔断所需空闲与磁盘可用；顶栏标明控制库 `ditto.sqlite` | `8983da114` |
+| S1A-4 后半 | 未映射持仓的遗留名称回退**暂缓**，票面前提与实测不符 | 见 [local-205](local-205.md) |
+
+实施与票面的出入：
+
+- **瘦身白名单是 16 张，不是「91 张废表」**。按「生产源码有无 SQL 引用」逐表核对，零引用的 v1 行情/财务/参考表为 `valuation_metrics`、`margin_trading`、`pledge_ratio`、`index_weight`、`balance_sheet`、`income_statement`、`cash_flow`、`income_statement_receipts`、`corporate_actions`、`dividend`、`fund_holder`、`fund_report_evidence`、`etf_reference_observation`、`macro_indicators`、`macro_indicator_data`、`st_change_history`。`industry_basic` 因保留表 `industry_mapping` 的外键指向它而不入单。正式库实测这 16 张约 8.8 GiB（`valuation_metrics` 含索引 3.8 GiB、`etf_reference_observation` 1.8 GiB、`fund_report_evidence` 1.6 GiB、`margin_trading` 1.0 GiB），瘦身后整库约 1 GiB（压降约 90%），达不到票面期望的「几十 MiB」。
+- **未入单的孤儿表**（生产源码零 SQL 引用，是否扩入白名单待裁决）：`ingestion_cursor`、`ingestion_partition_events`、`provider_snapshot_observations`、`provider_snapshot_observation_events`、`provider_snapshot_raw_observations`、`quarantine_failed_data`、`price_limit_config`、`industry_rotation_snapshot`、`research_case`、`selection_policy_snapshot`、`selection_run`、`strategy_activation_event`、`strategy_decision_event`、`strategy_version`、`instrument_etf`/`instrument_index`/`instrument_stock`/`instrument_mapping`/`instrument_name_history`；`derived_invalidation`/`derived_shadow_slot`/`derived_spec_operator` 仍由 `schema.sql` 建表。`ingestion_log`、`ingestion_partition_checkpoints`、`provider_snapshots` 仅被 `apps/backend/src/ditto_apps/scripts/data_live_gate.py` 引用。仍占体积的活跃表：`strategy_artifact`（166 MiB）、`strategy_run_checkpoint`（150 MiB）、`provider_snapshots` 族（约 200 MiB）、`ingestion_partition_*`（约 180 MiB）。
+- **瘦身命令只在临时夹具上验证**，未对正式库执行。正式库执行前需单独确认：归档需要约 10.4 GB 空闲磁盘，`backup_database` 的逐行逻辑哈希会让整库归档耗时数分钟以上，服务必须已停止。
+- **tracing**：`tracing_exporter` 的类型就是 `Literal["none"]`，原来其后的 OTLP 分支是不可达代码，已直接删除。
+- **时区**：另修了 `fundamental.py` 的未来日期校验（与 `capital.py` 同族），共 12 处。
+- **契约**：`contracts/openapi/approved-breaks.yaml` 里 16 条 #68 已消费的条目会让 `task check-contract` 失败，已清空；技能文档的 `gen:api -- --write` 在 pnpm 10 下会报 `unrecognized arguments`，改为 `gen:api --write`。
+- **热备预估的口径**按夜间 Wave 3 的 `backup(profile="core")`（三库）计算；`ditto data` CLI 路径的 `run_v2_cli_core_backup` 只备 `trading`（或 `ditto`），两者不一致。
+
+留档（未在本票处理，均已在上文或 [local-205](local-205.md) 立项）：
+
+- `ditto_kernel.clock.RealtimeClock`（Paper 运行时内核与 `PaperOrderSynchronizer`）仍用宿主本地时间的 naive `now()`/`today()`。
+- `capital_market.py` 与 `industry.py` 中 `knowledge_date` 的默认值仍是宿主 `date.today()`，属 PIT 知识日语义，需单独评估。
+- `docs/runbooks/backup-restore.md` 仍写「core 仅备 `trading.sqlite`」，与代码的三库口径不符，随未决的 `core` 档位裁决一并同步。
+- 归档包沿用源的 WAL 日志模式，只读打开会在同目录留下空的 `-wal`/`-shm`。
+- `task type` 不检查测试文件，pre-commit 的 `ty (tests, changed files)` 才检查。
+
+未决的 `core` 档位（第 4 项）现在有了输入：瘦身后 `metadata.sqlite` 约 1 GiB，热备熔断要求空闲不低于其 2 倍。
