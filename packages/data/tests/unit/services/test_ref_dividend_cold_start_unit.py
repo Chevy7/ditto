@@ -13,6 +13,7 @@ import pytest
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors import SourceFetchError
 from ditto_data.lake.schemas import empty_lake_frame
+from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.services import lake_v2_runtime
 from ditto_data.services._lake_v2_fetchers import (
     fetch_ref_dividend_history,
@@ -193,10 +194,43 @@ def test_window_is_unbounded_for_reruns_and_stale_watermarks(
 ) -> None:
     store = _store(tmp_path)
     _seed_watermark(store, latest=date(2026, 12, 14))
-    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 12, 14)
+    # A same-day rerun re-reads the last three natural days.
+    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 12, 12)
     # A workstation idle for months still recovers every missed announcement.
     _seed_watermark(store, latest=date(2026, 1, 5))
     assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 1, 6)
+
+
+def test_window_rereads_days_whose_announcements_arrive_after_the_fetch(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    # Monday evening stored one announcement dated Monday. The watermark is the
+    # newest stored ann_date, so it moves to Monday even though announcements
+    # published later that night are still missing; Tuesday must re-read Monday.
+    writer.write_partition(
+        "ref_dividend",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ts_code": ["000001.SZ"],
+                "ann_date": [date(2026, 12, 14)],
+                "ex_date": [date(2026, 12, 25)],
+                "record_date": [date(2026, 12, 24)],
+                "pay_date": [date(2026, 12, 26)],
+                "cash_div_tax": [1.5],
+                "stk_div": [0.0],
+                "div_proc": ["实施"],
+            }
+        ),
+        partition_key="all",
+    )
+
+    watermark = store.get_watermark("ref_dividend")
+    assert watermark is not None
+    assert watermark.latest_business_date == date(2026, 12, 14)
+    assert ref_dividend_window_start(store, date(2026, 12, 15)) == date(2026, 12, 13)
 
 
 def test_failed_stock_or_day_raises_instead_of_committing_partial_coverage(

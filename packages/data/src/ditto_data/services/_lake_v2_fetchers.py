@@ -1768,6 +1768,9 @@ _REF_DIVIDEND_FIELDS: Final[str] = (
 # holidays are caught up from the last successful day, however far back it is:
 # a skipped day is a permanently missed announcement.
 _DIVIDEND_LOOKBACK_DAYS: Final[int] = 7
+# The watermark is the newest ann_date already stored, and announcements for a
+# day keep reaching upstream after the evening fetch: the last days are re-read.
+_DIVIDEND_REREAD_DAYS: Final[int] = 3
 
 
 def _shape_ref_dividend(raw: pl.DataFrame, inst_df: pl.DataFrame) -> pl.DataFrame:
@@ -1814,9 +1817,8 @@ def ref_dividend_window_start(
     latest = watermark.latest_business_date if watermark is not None else None
     if latest is None:
         return target_date - timedelta(days=_DIVIDEND_LOOKBACK_DAYS - 1)
-    if latest >= target_date:
-        return target_date
-    return latest + timedelta(days=1)
+    recheck_from = target_date - timedelta(days=_DIVIDEND_REREAD_DAYS - 1)
+    return min(latest + timedelta(days=1), recheck_from)
 
 
 def fetch_ref_dividend_range(
