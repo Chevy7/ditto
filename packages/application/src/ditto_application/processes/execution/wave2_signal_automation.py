@@ -210,6 +210,41 @@ class _ExecBar:
     limit_down: float | None = None
 
 
+# Same default as PublishedPaperInputs for ETFs whose bar carries no limit_pct.
+_DEFAULT_ETF_LIMIT_PCT: Final[float] = 0.10
+
+
+def _limit_number(value: object) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+def _bar_price_limits(
+    dataset: str, row: dict[str, object]
+) -> tuple[float | None, float | None]:
+    """
+    Exchange limit prices for one lake bar.
+
+    ``equity_daily`` stores ``up_limit``/``down_limit``. ``etf_daily`` only stores
+    ``pre_close`` and ``limit_pct``, so its limits are derived the same way as in
+    ``PublishedPaperInputs.market``; a missing ratio falls back to the 10% main
+    board ETF default instead of switching interception off.
+    """
+    if dataset == "equity_daily":
+        return _limit_number(row.get("up_limit")), _limit_number(row.get("down_limit"))
+    pre_close = _limit_number(row.get("pre_close"))
+    if pre_close is None:
+        return None, None
+    limit_pct = _limit_number(row.get("limit_pct"))
+    ratio = (
+        limit_pct
+        if limit_pct is not None and 0.0 < limit_pct < 1.0
+        else _DEFAULT_ETF_LIMIT_PCT
+    )
+    return round(pre_close * (1.0 + ratio), 3), round(pre_close * (1.0 - ratio), 3)
+
+
 @dataclass(frozen=True, slots=True)
 class _RebalancePlanRequest:
     """Bundled inputs for mechanical Paper auto-follow order planning."""
@@ -1825,8 +1860,7 @@ class Wave2EodSignalAutomation:
                 open_p = float(row.get("open") or close_p)
                 vol = float(row.get("volume") or 0.0)
                 amt = float(row.get("amount") or 0.0)
-                raw_lu = row.get("limit_up")
-                raw_ld = row.get("limit_down")
+                limit_up, limit_down = _bar_price_limits(dataset, row)
                 bars[iid] = _ExecBar(
                     open=open_p,
                     high=float(row.get("high") or max(open_p, close_p)),
@@ -1836,8 +1870,8 @@ class Wave2EodSignalAutomation:
                     volume=vol,
                     amount=amt,
                     is_suspended=bool(row.get("is_suspended", False)),
-                    limit_up=float(raw_lu) if raw_lu is not None else None,
-                    limit_down=float(raw_ld) if raw_ld is not None else None,
+                    limit_up=limit_up,
+                    limit_down=limit_down,
                 )
         return bars
 
