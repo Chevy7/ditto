@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 769b264075c503d6f36c9a35766756a0a38fb402362a23c0a97a6d7e856616be
+ * Schema SHA-256: 58c2f1e8640b18beb736227dcfb84210b2661862fde3569d231fd012182e6913
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -66,6 +66,26 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "delete /api/v1/research/comparison-evidences/{evidence_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "delete /api/v1/research/custom-factors/{factor_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "delete /api/v1/research/external-signals/{signal_name}": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -1006,6 +1026,26 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/research/comparison-evidences": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/research/custom-factors": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/research/external-signals": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2076,6 +2116,26 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "post /api/v1/research/custom-factors": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/research/external-signals": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "post /api/v1/research/factors/combine": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -2529,6 +2589,18 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["evidence_id"],
+    },
+  },
+  "delete /api/v1/research/custom-factors/{factor_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["factor_id"],
+    },
+  },
+  "delete /api/v1/research/external-signals/{signal_name}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["signal_name"],
     },
   },
   "delete /api/v1/research/falsified-hypotheses/{hypothesis_id}": {
@@ -3099,6 +3171,17 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "query": ["baseline_run_id", "variant_run_id"],
+    },
+  },
+  "get /api/v1/research/custom-factors": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["asset_class"],
+    },
+  },
+  "get /api/v1/research/external-signals": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
     },
   },
   "get /api/v1/research/factors": {
@@ -3687,6 +3770,16 @@ export const operationRequestContracts = {
     },
   },
   "post /api/v1/research/comparison-evidences": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/research/custom-factors": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/research/external-signals": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
     },

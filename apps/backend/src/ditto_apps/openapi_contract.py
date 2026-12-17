@@ -149,6 +149,7 @@ _V1_ROUTERS = (
     portfolio_comparison.router,
     portfolio_intraday.router,
     factor_lab_routes.router,
+    factor_lab_routes.library_router,
     research_catalog_routes.router,
     research_factor_evaluation_routes.router,
     research_judgment_routes.router,

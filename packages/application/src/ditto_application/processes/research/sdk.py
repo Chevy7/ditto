@@ -1,0 +1,420 @@
+"""
+Zero-DI Python / Jupyter Research SDK for Ditto Data Lake v2.
+
+Allows quantitative researchers working in Jupyter, Marimo, or standalone Python
+scripts to pull strictly PIT-safe Polars panels, train external ML models
+(LightGBM / PyTorch / CatBoost outside Ditto's runtime), register external
+alpha signals, evaluate factors through Ditto's institutional Factor Lab, and
+run realistic Track 2 A-share/ETF backtests without any Dishka DI boilerplate.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Literal
+
+import polars as pl
+from ditto_backtest.statistics import BacktestReport
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.state.control_store import (
+    CustomFactorInput,
+    CustomFactorRow,
+    ExternalAlphaSignalRow,
+    StateControlStore,
+)
+from ditto_kernel.query_clock import QueryClock
+from ditto_strategy.spec_v3.models import StrategySpecV3
+
+from ditto_application.factor_engine.external_signals import (
+    ExternalSignalRegistryService,
+)
+from ditto_application.factor_engine.panel_builder import (
+    AssetClass,
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
+from ditto_application.factor_engine.pipeline import (
+    FactorEvaluationOutput,
+    FactorEvaluationRequest,
+    FactorLabService,
+    NeutralizationMode,
+    PreprocessConfig,
+)
+from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.execution.dual_speed_backtest import (
+    DualSpeedBacktestService,
+)
+from ditto_application.processes.strategy_v3.track2_runner import (
+    Track2V3RunRequest,
+    run_strategy_v3_track2_isolated,
+)
+from ditto_application.validation_contracts import (
+    CscvPboView,
+    DeflatedSharpeView,
+    WalkForwardFoldSpec,
+    WalkForwardSplitView,
+    WalkForwardSummaryView,
+)
+
+__all__ = [
+    "ResearchWorkspace",
+    "SdkFactorEvalOptions",
+    "SdkPanelOptions",
+    "backtest_track2",
+    "evaluate_factor",
+    "export_parquet",
+    "load_panel",
+    "open_research_workspace",
+    "register_external_signal",
+]
+
+
+def _parse_date(value: date | str) -> date:
+    return value if isinstance(value, date) else date.fromisoformat(value)
+
+
+@dataclass(frozen=True, slots=True)
+class SdkPanelOptions:
+    """Optional parameters for ``ResearchWorkspace.load_panel``."""
+
+    asset_class: AssetClass = "stock"
+    dependencies: tuple[str, ...] = ()
+    as_of_date: date | str | None = None
+    instrument_ids: tuple[int, ...] | None = None
+    lookback_days: int = 0
+    include_quarantined: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SdkFactorEvalOptions:
+    """Optional parameters for ``ResearchWorkspace.evaluate_factor``."""
+
+    asset_class: AssetClass = "stock"
+    as_of_date: date | str | None = None
+    instrument_ids: tuple[int, ...] | None = None
+    holding_period: int = 5
+    n_quantiles: int = 5
+    neutralization_mode: NeutralizationMode = "none"
+    cost_bps_one_way: float = 15.0
+    top_k: int = 20
+    mask: TradableMaskConfig | None = None
+
+
+class _IsolatedValidationStub:
+    """Minimal ValidationToolsPort stub for isolated Track 2 SDK runs."""
+
+    def compute_deflated_sharpe(
+        self,
+        daily_returns: Sequence[float],
+        *,
+        n_trials: int = 1,
+        trial_sharpes: Sequence[float] = (),
+    ) -> DeflatedSharpeView:
+        raise NotImplementedError("Isolated SDK Track 2 run does not compute DSR")
+
+    def compute_cscv_pbo(
+        self,
+        trial_returns: Sequence[Sequence[float]],
+        *,
+        n_partitions: int = 8,
+    ) -> CscvPboView:
+        raise NotImplementedError("Isolated SDK Track 2 run does not compute CSCV")
+
+    def build_walk_forward_splits(
+        self,
+        dates: Sequence[str],
+        *,
+        train_days: int,
+        test_days: int,
+        step_days: int | None = None,
+        purge_days: int = 5,
+        embargo_days: int = 5,
+        expanding: bool = False,
+    ) -> tuple[WalkForwardSplitView, ...]:
+        raise NotImplementedError("Isolated SDK Track 2 run does not compute WFA")
+
+    def summarize_walk_forward(
+        self,
+        folds: Sequence[WalkForwardFoldSpec],
+        *,
+        combined_oos_daily_returns: Sequence[float],
+        required_min_days: int | None = None,
+        observed_days: int | None = None,
+    ) -> WalkForwardSummaryView:
+        raise NotImplementedError("Isolated SDK Track 2 run does not summarize WFA")
+
+
+class ResearchWorkspace:
+    """Self-contained zero-DI research facade bound to a Ditto data root."""
+
+    def __init__(self, data_root: str | Path) -> None:
+        resolved = Path(data_root).expanduser().resolve(strict=False)
+        self._data_root = resolved
+        self._lake_root = resolved / "lake"
+        self._state_root = resolved / "state"
+        self._external_signals_dir = resolved / "external_signals"
+        self._control_store = StateControlStore(self._state_root)
+        self._reader = LakePartitionReader(self._lake_root)
+        self._cache = LakeHotCache(
+            reader=self._reader,
+            control_store=self._control_store,
+        )
+        self._lake_query = LakeQueryService(
+            cache=self._cache,
+            control_store=self._control_store,
+        )
+        self._panel_builder = FactorPanelBuilder(
+            lake_query=self._lake_query,
+            control_store=self._control_store,
+        )
+        self._factor_lab = FactorLabService(panel_builder=self._panel_builder)
+        self._external_signals = ExternalSignalRegistryService(self._control_store)
+        self._lake_market = LakeMarketReader(
+            lake_query=self._lake_query,
+            control_store=self._control_store,
+        )
+
+    @property
+    def data_root(self) -> Path:
+        """Return resolved Ditto data root directory."""
+        return self._data_root
+
+    @property
+    def control_store(self) -> StateControlStore:
+        """Return the underlying Tier 2 SQLite control store."""
+        return self._control_store
+
+    def load_panel(
+        self,
+        *,
+        start_date: date | str,
+        end_date: date | str,
+        dependencies: Sequence[str] = (),
+        as_of_date: date | str | None = None,
+        options: SdkPanelOptions | None = None,
+    ) -> pl.DataFrame:
+        """Load a strictly PIT-enforced Polars wide panel from Lake v2."""
+        opts = options if options is not None else SdkPanelOptions()
+        start = _parse_date(start_date)
+        end = _parse_date(end_date)
+        raw_as_of = as_of_date if as_of_date is not None else opts.as_of_date
+        cutoff = _parse_date(raw_as_of) if raw_as_of is not None else end
+        merged_deps = tuple(dict.fromkeys((*opts.dependencies, *dependencies)))
+        return self._panel_builder.build_panel(
+            PanelBuildRequest(
+                clock=QueryClock.post_close(cutoff),
+                start_date=start,
+                end_date=end,
+                asset_class=opts.asset_class,
+                dependencies=merged_deps,
+                lookback_days=max(0, int(opts.lookback_days)),
+                instrument_ids=opts.instrument_ids,
+                include_quarantined=opts.include_quarantined,
+            )
+        )
+
+    def evaluate_factor(
+        self,
+        expression: str,
+        *,
+        start_date: date | str,
+        end_date: date | str,
+        options: SdkFactorEvalOptions | None = None,
+    ) -> FactorEvaluationOutput:
+        """Compile and evaluate a factor expression (including ext.* signals)."""
+        opts = options if options is not None else SdkFactorEvalOptions()
+        start = _parse_date(start_date)
+        end = _parse_date(end_date)
+        cutoff = _parse_date(opts.as_of_date) if opts.as_of_date is not None else end
+        return self._factor_lab.evaluate(
+            FactorEvaluationRequest(
+                expression=expression,
+                clock=QueryClock.post_close(cutoff),
+                start_date=start,
+                end_date=end,
+                asset_class=opts.asset_class,
+                instrument_ids=opts.instrument_ids,
+                mask=opts.mask if opts.mask is not None else TradableMaskConfig(),
+                preprocess=PreprocessConfig(
+                    neutralization_mode=opts.neutralization_mode,
+                    neutralize_industry_size=(
+                        opts.neutralization_mode == "industry_size"
+                    ),
+                ),
+                holding_period=opts.holding_period,
+                n_quantiles=opts.n_quantiles,
+                cost_bps_one_way=opts.cost_bps_one_way,
+                top_k=opts.top_k,
+            )
+        )
+
+    def backtest_track2(
+        self,
+        spec: StrategySpecV3,
+        *,
+        start_date: date | str,
+        end_date: date | str,
+        as_of_date: date | str | None = None,
+        initial_cash: float = 1_000_000.0,
+    ) -> BacktestReport:
+        """Execute an isolated, realistic Track 2 A-share/ETF backtest."""
+        start = _parse_date(start_date)
+        end = _parse_date(end_date)
+        cutoff = _parse_date(as_of_date) if as_of_date is not None else end
+        dual_speed = DualSpeedBacktestService(
+            panel_builder=self._panel_builder,
+            control_store=self._control_store,
+            validation=_IsolatedValidationStub(),
+        )
+        return run_strategy_v3_track2_isolated(
+            Track2V3RunRequest(
+                spec=spec,
+                start_date=start,
+                end_date=end,
+                as_of_date=cutoff,
+                initial_cash=initial_cash,
+            ),
+            lake_market=self._lake_market,
+            dual_speed=dual_speed,
+        )
+
+    def register_external_signal(
+        self,
+        signal_name: str,
+        source: pl.DataFrame | str | Path,
+        *,
+        asset_class: Literal["stock", "etf"] = "stock",
+        description: str = "",
+        output_path: str | Path | None = None,
+    ) -> ExternalAlphaSignalRow:
+        """Validate and register an external ML/custom alpha signal table."""
+        if isinstance(source, pl.DataFrame):
+            target = (
+                Path(output_path)
+                if output_path is not None
+                else self._external_signals_dir / f"{signal_name.strip()}.parquet"
+            )
+            return self._external_signals.register_frame(
+                signal_name=signal_name,
+                frame=source,
+                output_path=target,
+                asset_class=asset_class,
+                description=description,
+            )
+        return self._external_signals.register_file(
+            signal_name=signal_name,
+            file_path=source,
+            asset_class=asset_class,
+            description=description,
+        )
+
+    def list_external_signals(self) -> tuple[ExternalAlphaSignalRow, ...]:
+        """List registered external alpha signals."""
+        return self._factor_lab.list_external_signals()
+
+    def save_custom_factor(self, entry: CustomFactorInput) -> CustomFactorRow:
+        """Persist a validated custom factor expression into ditto.sqlite."""
+        return self._factor_lab.upsert_custom_factor(entry)
+
+    def list_custom_factors(
+        self,
+        *,
+        asset_class: AssetClass | None = None,
+    ) -> tuple[CustomFactorRow, ...]:
+        """List saved custom factors from ditto.sqlite."""
+        return self._factor_lab.list_custom_factors(asset_class=asset_class)
+
+
+def open_research_workspace(data_root: str | Path) -> ResearchWorkspace:
+    """Open a zero-DI Ditto research workspace bound to ``data_root``."""
+    return ResearchWorkspace(data_root)
+
+
+def export_parquet(frame: pl.DataFrame, path: str | Path) -> Path:
+    """Atomically export any Polars DataFrame to a Parquet file."""
+    target = Path(path).expanduser().resolve(strict=False)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.tmp")
+    frame.write_parquet(tmp)
+    tmp.replace(target)
+    return target
+
+
+def load_panel(
+    data_root: str | Path,
+    *,
+    start_date: date | str,
+    end_date: date | str,
+    dependencies: Sequence[str] = (),
+    as_of_date: date | str | None = None,
+    options: SdkPanelOptions | None = None,
+) -> pl.DataFrame:
+    """Convenience wrapper: open workspace and load a PIT-safe Polars panel."""
+    return open_research_workspace(data_root).load_panel(
+        start_date=start_date,
+        end_date=end_date,
+        dependencies=dependencies,
+        as_of_date=as_of_date,
+        options=options,
+    )
+
+
+def evaluate_factor(
+    data_root: str | Path,
+    expression: str,
+    *,
+    start_date: date | str,
+    end_date: date | str,
+    options: SdkFactorEvalOptions | None = None,
+) -> FactorEvaluationOutput:
+    """Convenience wrapper: evaluate a factor DSL expression over Lake v2."""
+    return open_research_workspace(data_root).evaluate_factor(
+        expression,
+        start_date=start_date,
+        end_date=end_date,
+        options=options,
+    )
+
+
+def backtest_track2(
+    data_root: str | Path,
+    spec: StrategySpecV3,
+    *,
+    start_date: date | str,
+    end_date: date | str,
+    as_of_date: date | str | None = None,
+    initial_cash: float = 1_000_000.0,
+) -> BacktestReport:
+    """Convenience wrapper: execute an isolated Track 2 backtest over Lake v2."""
+    return open_research_workspace(data_root).backtest_track2(
+        spec,
+        start_date=start_date,
+        end_date=end_date,
+        as_of_date=as_of_date,
+        initial_cash=initial_cash,
+    )
+
+
+def register_external_signal(
+    data_root: str | Path,
+    signal_name: str,
+    source: pl.DataFrame | str | Path,
+    *,
+    asset_class: Literal["stock", "etf"] = "stock",
+    description: str = "",
+    output_path: str | Path | None = None,
+) -> ExternalAlphaSignalRow:
+    """Convenience wrapper: register a PIT-validated external alpha signal."""
+    return open_research_workspace(data_root).register_external_signal(
+        signal_name,
+        source,
+        asset_class=asset_class,
+        description=description,
+        output_path=output_path,
+    )

@@ -1,8 +1,8 @@
 # local-200 · Stage A4：开放研究生态、多资产 SOTA 纵深与肥尾风控/架构瘦身
 
 - 本地 ID：`local-200`
-- 状态：`ready-for-agent`
-- 标签：`ready-for-agent`
+- 状态：`in-progress`
+- 标签：`in-progress`
 - 负责人：antigravity
 - 父票：无（Apex SOTA 总纲 Stage A4，见 [总纲蓝图](../../../plans/2026-12-17-ditto-apex-sota-closure-roadmap.md)）
 - 关联：[local-199](local-199.md)

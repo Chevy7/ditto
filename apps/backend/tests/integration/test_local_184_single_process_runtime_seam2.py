@@ -246,7 +246,7 @@ def _assert_restored_state_matches(state_root: Path) -> None:
             assert row is not None
             assert row[0] == "ledger-truth-v1"
         assert reopened_state.is_trading_day(date(2026, 6, 12)) is True
-        assert reopened_state.user_version() == 2
+        assert reopened_state.user_version() == 3
         with reopened_meta.get_connection() as conn:
             row = conn.execute("SELECT v FROM seam2_meta WHERE k='strategy'").fetchone()
             assert row is not None
@@ -408,7 +408,7 @@ def test_seam2_part2_sqlite_sequential_migrations_upgrade_and_atomic_rollback(
     try:
         assert meta_pool.user_version() >= 0
         assert trading_pool.user_version() == 4
-        assert state_store.user_version() == 2
+        assert state_store.user_version() == 3
     finally:
         meta_pool.close_all()
         trading_pool.close_all()
@@ -780,7 +780,7 @@ async def _assert_live_lifespan_readyz_v1() -> None:
             expected_details = {
                 "metadata_db": "ok (v3)",
                 "trading_db": "ok (v4)",
-                "state_db": "ok (v2)",
+                "state_db": "ok (v3)",
             }
             for key, expected_detail in expected_details.items():
                 assert checks[key]["ok"] is True

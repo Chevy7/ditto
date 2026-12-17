@@ -610,3 +610,58 @@ export async function combineFactors(
 		},
 	};
 }
+
+export type CustomFactorLibraryItem = components["schemas"]["CustomFactorLibraryItemResponse"];
+export type CustomFactorUpsertInput = components["schemas"]["CustomFactorUpsertRequestBody"];
+export type ExternalAlphaSignalItem = components["schemas"]["ExternalAlphaSignalResponse"];
+export type ExternalAlphaSignalRegisterInput = components["schemas"]["ExternalAlphaSignalRegisterRequestBody"];
+
+export async function fetchCustomFactors(
+	assetClass?: AssetClassParam,
+	signal?: AbortSignal,
+): Promise<readonly CustomFactorLibraryItem[]> {
+	return apiClient.get("/api/v1/research/custom-factors", {
+		...(assetClass ? { params: { query: { asset_class: assetClass } } } : {}),
+		...(signal ? { signal } : {}),
+	});
+}
+
+export async function upsertCustomFactor(
+	body: CustomFactorUpsertInput,
+	signal?: AbortSignal,
+): Promise<CustomFactorLibraryItem> {
+	return apiClient.post("/api/v1/research/custom-factors", {
+		body,
+		...(signal ? { signal } : {}),
+	});
+}
+
+export async function deleteCustomFactor(factorId: string, signal?: AbortSignal): Promise<{ deleted: boolean }> {
+	return apiClient.delete("/api/v1/research/custom-factors/{factor_id}", {
+		params: { path: { factor_id: factorId } },
+		...(signal ? { signal } : {}),
+	});
+}
+
+export async function fetchExternalSignals(signal?: AbortSignal): Promise<readonly ExternalAlphaSignalItem[]> {
+	return apiClient.get("/api/v1/research/external-signals", {
+		...(signal ? { signal } : {}),
+	});
+}
+
+export async function registerExternalSignal(
+	body: ExternalAlphaSignalRegisterInput,
+	signal?: AbortSignal,
+): Promise<ExternalAlphaSignalItem> {
+	return apiClient.post("/api/v1/research/external-signals", {
+		body,
+		...(signal ? { signal } : {}),
+	});
+}
+
+export async function deleteExternalSignal(signalName: string, signal?: AbortSignal): Promise<{ deleted: boolean }> {
+	return apiClient.delete("/api/v1/research/external-signals/{signal_name}", {
+		params: { path: { signal_name: signalName } },
+		...(signal ? { signal } : {}),
+	});
+}

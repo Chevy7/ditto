@@ -650,4 +650,52 @@ export const researchHandlers: RequestHandler[] = [
 		if (idx >= 0) mockPrivateNotes.splice(idx, 1);
 		return HttpResponse.json({ data: { resource_id: id, deleted: idx >= 0 } });
 	}),
+	http.get("/api/v1/research/custom-factors", () => HttpResponse.json({ data: [] })),
+	http.post("/api/v1/research/custom-factors", async ({ request }) => {
+		const body = (await request.json()) as Record<string, unknown>;
+		const now = new Date().toISOString();
+		return HttpResponse.json({
+			data: {
+				factor_id: "cf_mock_1",
+				name: String(body["name"] ?? "custom"),
+				expression: String(body["expression"] ?? "eq.close"),
+				asset_class: body["asset_class"] === "etf" ? "etf" : "stock",
+				category: String(body["category"] ?? "custom"),
+				description: String(body["description"] ?? ""),
+				tags: [],
+				last_ic: typeof body["last_ic"] === "number" ? body["last_ic"] : null,
+				last_icir: typeof body["last_icir"] === "number" ? body["last_icir"] : null,
+				created_at: now,
+				updated_at: now,
+			},
+		});
+	}),
+	http.delete("/api/v1/research/custom-factors/:factorId", ({ params }) =>
+		HttpResponse.json({ data: { deleted: true, item_id: String(params["factorId"]) } }),
+	),
+	http.get("/api/v1/research/external-signals", () => HttpResponse.json({ data: [] })),
+	http.post("/api/v1/research/external-signals", async ({ request }) => {
+		const body = (await request.json()) as Record<string, unknown>;
+		const now = new Date().toISOString();
+		return HttpResponse.json({
+			data: {
+				signal_name: String(body["signal_name"] ?? "ext_alpha"),
+				storage_path: String(body["file_path"] ?? "/tmp/alpha.parquet"),
+				file_format: String(body["file_path"] ?? "").endsWith(".csv") ? "csv" : "parquet",
+				asset_class: body["asset_class"] === "etf" ? "etf" : "stock",
+				description: String(body["description"] ?? ""),
+				row_count: 1200,
+				instrument_count: 300,
+				min_trade_date: "2025-01-02",
+				max_trade_date: "2026-10-15",
+				has_available_at: true,
+				checksum_sha256: "abc123",
+				registered_at: now,
+				updated_at: now,
+			},
+		});
+	}),
+	http.delete("/api/v1/research/external-signals/:signalName", ({ params }) =>
+		HttpResponse.json({ data: { deleted: true, item_id: String(params["signalName"]) } }),
+	),
 ];

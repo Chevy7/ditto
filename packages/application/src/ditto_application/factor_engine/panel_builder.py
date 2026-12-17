@@ -13,6 +13,9 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.query_clock import QueryClock
 
+from ditto_application.factor_engine.external_signals import (
+    ExternalSignalRegistryService,
+)
 from ditto_application.factor_engine.macro_regime import (
     MacroRegimeDimension,
     MacroRegimeSeriesResult,
@@ -93,6 +96,11 @@ class FactorPanelBuilder:
         self._lake = lake_query
         self._store = control_store
 
+    @property
+    def control_store(self) -> StateControlStore:
+        """Return the underlying Tier 2 SQLite control store."""
+        return self._store
+
     def build_panel(self, request: PanelBuildRequest) -> pl.DataFrame:
         """Build a PIT-safe wide Polars panel covering eq/fin/etf/macro fields."""
         effective_end = min(request.end_date, request.clock.as_of_date)
@@ -116,7 +124,38 @@ class FactorPanelBuilder:
                 end_date=effective_end,
                 deps=deps,
             )
+        ext_deps = sorted(dep for dep in deps if dep.startswith("ext."))
+        if ext_deps:
+            panel = self._attach_external_signal_columns(
+                panel,
+                clock=request.clock,
+                start_date=padded_start,
+                end_date=effective_end,
+                ext_deps=ext_deps,
+            )
         return panel.sort(["instrument_id", "trade_date"])
+
+    def _attach_external_signal_columns(
+        self,
+        panel: pl.DataFrame,
+        *,
+        clock: QueryClock,
+        start_date: date,
+        end_date: date,
+        ext_deps: Sequence[str],
+    ) -> pl.DataFrame:
+        registry = ExternalSignalRegistryService(self._store)
+        out = panel
+        for dep in ext_deps:
+            signal_name = dep.removeprefix("ext.")
+            sig_df = registry.load_pit_signal(
+                signal_name,
+                clock=clock,
+                start_date=start_date,
+                end_date=end_date,
+            )
+            out = out.join(sig_df, on=["instrument_id", "trade_date"], how="left")
+        return out
 
     def load_macro_regime_series(
         self,

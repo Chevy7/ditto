@@ -14,11 +14,12 @@ from ditto_application.factor_engine.combiner import (
     FactorCombinerService,
 )
 from ditto_application.factor_engine.pipeline import (
+    CustomFactorInput,
     FactorCorrelationOptions,
     FactorEvaluationRequest,
     FactorLabService,
 )
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Query
 
 from ditto_apps.api.errors import raise_business_error
 from ditto_apps.api.routes._factor_common import (
@@ -30,9 +31,15 @@ from ditto_apps.api.routes._factor_common import (
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.factor_lab import (
     AnnualIcRowResponse,
+    AssetClassParam,
     CrossSectionEntryResponse,
+    CustomFactorLibraryItemResponse,
+    CustomFactorUpsertRequestBody,
+    DeleteResearchItemResponse,
     DeviationBarItemResponse,
     DropOneContributionResponse,
+    ExternalAlphaSignalRegisterRequestBody,
+    ExternalAlphaSignalResponse,
     FactorCombineRequestBody,
     FactorCombineResponse,
     FactorCorrelationMatrixResponse,
@@ -57,6 +64,7 @@ from ditto_apps.models.factor_lab import (
 )
 
 router = APIRouter(prefix="/research/factors", tags=["research"])
+library_router = APIRouter(prefix="/research", tags=["research"])
 
 
 @router.get(
@@ -316,4 +324,136 @@ async def combine_factors(
                 for fold in out.rolling_weights
             ),
         )
+    )
+
+
+@library_router.get(
+    "/custom-factors",
+    response_model=APIResponse[tuple[CustomFactorLibraryItemResponse, ...]],
+    operation_id="research_list_custom_factors",
+)
+@inject
+async def list_custom_factors(
+    service: Annotated[FactorLabService, FromComponent()],
+    asset_class: Annotated[AssetClassParam | None, Query()] = None,
+) -> APIResponse[tuple[CustomFactorLibraryItemResponse, ...]]:
+    """List persistent custom factors stored in ditto.sqlite."""
+    rows = await asyncio.to_thread(service.list_custom_factors, asset_class=asset_class)
+    return APIResponse(
+        data=tuple(CustomFactorLibraryItemResponse.model_validate(r) for r in rows)
+    )
+
+
+@library_router.post(
+    "/custom-factors",
+    response_model=APIResponse[CustomFactorLibraryItemResponse],
+    operation_id="research_upsert_custom_factor",
+)
+@inject
+async def upsert_custom_factor(
+    body: CustomFactorUpsertRequestBody,
+    service: Annotated[FactorLabService, FromComponent()],
+) -> APIResponse[CustomFactorLibraryItemResponse]:
+    """Validate and persist a custom factor expression into ditto.sqlite."""
+    try:
+        row = await asyncio.to_thread(
+            service.upsert_custom_factor,
+            CustomFactorInput(
+                name=body.name,
+                expression=body.expression,
+                asset_class=body.asset_class,
+                category=body.category,
+                description=body.description,
+                tags=body.tags,
+                last_ic=body.last_ic,
+                last_icir=body.last_icir,
+                factor_id=body.factor_id,
+            ),
+        )
+    except AppValidationError as exc:
+        raise_factor_validation_error(exc)
+    except (AppError, ValueError) as exc:
+        raise_business_error(exc)
+    return APIResponse(data=CustomFactorLibraryItemResponse.model_validate(row))
+
+
+@library_router.delete(
+    "/custom-factors/{factor_id}",
+    response_model=APIResponse[DeleteResearchItemResponse],
+    operation_id="research_delete_custom_factor",
+)
+@inject
+async def delete_custom_factor(
+    factor_id: str,
+    service: Annotated[FactorLabService, FromComponent()],
+) -> APIResponse[DeleteResearchItemResponse]:
+    """Delete one persisted custom factor by id."""
+    deleted = await asyncio.to_thread(service.delete_custom_factor, factor_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=404, detail=f"custom factor not found: {factor_id}"
+        )
+    return APIResponse(data=DeleteResearchItemResponse(deleted=True, item_id=factor_id))
+
+
+@library_router.get(
+    "/external-signals",
+    response_model=APIResponse[tuple[ExternalAlphaSignalResponse, ...]],
+    operation_id="research_list_external_signals",
+)
+@inject
+async def list_external_signals(
+    service: Annotated[FactorLabService, FromComponent()],
+) -> APIResponse[tuple[ExternalAlphaSignalResponse, ...]]:
+    """List PIT-validated external alpha signal tables registered in ditto.sqlite."""
+    rows = await asyncio.to_thread(service.list_external_signals)
+    return APIResponse(
+        data=tuple(ExternalAlphaSignalResponse.model_validate(r) for r in rows)
+    )
+
+
+@library_router.post(
+    "/external-signals",
+    response_model=APIResponse[ExternalAlphaSignalResponse],
+    operation_id="research_register_external_signal",
+)
+@inject
+async def register_external_signal(
+    body: ExternalAlphaSignalRegisterRequestBody,
+    service: Annotated[FactorLabService, FromComponent()],
+) -> APIResponse[ExternalAlphaSignalResponse]:
+    """Validate and register an external Parquet/CSV alpha signal file."""
+    try:
+        row = await asyncio.to_thread(
+            service.register_external_signal_file,
+            signal_name=body.signal_name,
+            file_path=body.file_path,
+            asset_class=body.asset_class,
+            description=body.description,
+        )
+    except AppValidationError as exc:
+        raise_factor_validation_error(exc)
+    except (AppError, ValueError) as exc:
+        raise_business_error(exc)
+    return APIResponse(data=ExternalAlphaSignalResponse.model_validate(row))
+
+
+@library_router.delete(
+    "/external-signals/{signal_name}",
+    response_model=APIResponse[DeleteResearchItemResponse],
+    operation_id="research_delete_external_signal",
+)
+@inject
+async def delete_external_signal(
+    signal_name: str,
+    service: Annotated[FactorLabService, FromComponent()],
+) -> APIResponse[DeleteResearchItemResponse]:
+    """Unregister an external alpha signal without deleting user disk files."""
+    deleted = await asyncio.to_thread(service.delete_external_signal, signal_name)
+    if not deleted:
+        raise HTTPException(
+            status_code=404, detail=f"external signal not found: {signal_name}"
+        )
+    return APIResponse(
+        data=DeleteResearchItemResponse(deleted=True, item_id=signal_name)
     )
