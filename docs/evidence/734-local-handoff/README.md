@@ -4,13 +4,24 @@
 
 用户要求全部切换为本地记录，等待 GitHub 恢复。当前规则见[任务记录约定](../../agents/issue-tracker.md)；本目录继续承接本地票，历史远端编号保留作关联。本次切换仅涉及任务记录，不新增 commit/push/merge 或真实数据操作授权；下方旧交付 playbook 按其历史上下文阅读，执行权限仍以当前 AGENTS 为准。
 
-### 2026-12-16 个人工作站现网止血与第一梯队工程封板（当前唯一收尾 Frontier）
+### 2026-12-16 下一阶段主线：V15 工作站落地、`local-178` 合流与 SOTA 量化能力建设（已全部合入 `main`）
+
+2026-12-16 工程底座封板（[local-192](local-tickets/local-192.md) PR #61 `c68c9c3f0` 合入 `main`）后，结合 [V15 交互工作站设计](../../design/2026-12-16-ditto-workstation-v15/README.md)、[Phase 4（`local-178`）方案](../../plans/2026-12-14-local-178-phase4-intraday-microstructure-and-review-plan.md)、[2026-12-15 日用与界面评审](../../research/workstation-ux-2026-12-15/README.md) 及后端/前端源码全量审计，维护者经三轮全量决策树深挖（Q1–Q19）正式定案 [下一阶段总纲蓝图](../../plans/2026-12-16-ditto-v15-and-sota-next-phase-roadmap.md)：直接以 V15 为实施基线，严守零新增付费源与工程封板红线，按“N1 P0 信任止血 → N2（`local-178` + V15 银雾/纯炭 OKLCH 壳层 + macOS/邮件告警合流）→ N3（V15 多笔执行/双时态/研究溯源/盲测 + `/markets/calendar` + SQLite 迁移）→ N4（Barra-Lite 6 风格、多策略组合与跨资产防御、稳健性与实盘漂移对账、多账户汇总、同花顺交割单后置扩展）”四阶段零返工推进。**2026-12-17 全部四阶段（含 `local-178` 合流）已通过 [PR #63](https://github.com/Chevy7/ditto/pull/63)（`4fd4e2e62`，N1A）与 [PR #64](https://github.com/Chevy7/ditto/pull/64)（`75bdaeec8`，N1B–N4）三轴独立审查与远端 29/29 CI + Deep CI 全绿合入 `main`**：
+
+| 本地记录 | 阶段与依赖 | 标签与当前状态 |
+| --- | --- | --- |
+| [local-193 · Stage N1：P0 信任止血、真 Track 2 终验与数据/复盘闭环修复](local-tickets/local-193.md) | Stage N1 · Blocked by 无 | `done` · Batch N1A 经 [PR #63](https://github.com/Chevy7/ditto/pull/63)（`4fd4e2e62`）、Batch N1B+N1C 经 [PR #64](https://github.com/Chevy7/ditto/pull/64)（`75bdaeec8`）全量合入 `main` |
+| [local-194 · Stage N2：V15 壳层视觉底座、`local-178` 微观结构与 TCA 合流及 macOS/邮件告警](local-tickets/local-194.md) | Stage N2 · Blocked by local-193（合流 `local-178`） | `done` · 已完整合流 `local-178` 并经 [PR #64](https://github.com/Chevy7/ditto/pull/64)（`75bdaeec8`）合入 `main` |
+| [local-195 · Stage N3：V15 深度决策状态机、`/markets/calendar` 事件日历与 SQLite 研究态持久化](local-tickets/local-195.md) | Stage N3 · Blocked by local-194 | `done` · 经 [PR #64](https://github.com/Chevy7/ditto/pull/64)（`75bdaeec8`）合入 `main`（17 路由 `/markets/calendar` + `trading.sqlite` v2/v3 11 表闭环） |
+| [local-196 · Stage N4：业界 SOTA 个人全栈量化纵深（Barra-Lite、多策略防御、稳健性与偏移对账）](local-tickets/local-196.md) | Stage N4 · Blocked by local-195 | `done` · 4.1–4.4（含同花顺解析器与合成样本测试）已全量经 [PR #64](https://github.com/Chevy7/ditto/pull/64)（`75bdaeec8`）合入 `main`（真实脱敏交割单可按需复验） |
+
+### 2026-12-16 个人工作站现网止血与第一梯队工程封板（已完成封板）
 
 2026-12-16 终审四视角复评（基于 `50f1e576e`）确认 [ADR 0023](../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) 四批改造已使工程体系跃升至 A- 级；维护者拍板先解决本机现网日历补种、磁盘/日志防膨胀与常驻发布迁稳（含 macOS Keychain 去明文密钥），再以单 PR 完成第一梯队 6 项高价值代码加固后**正式封板工程基建**，暂不开启第二梯队（`v0.1.0` 对外发版与真实大模型盲测）：
 
 | 本地记录 | 阶段与依赖 | 标签与当前状态 |
 | --- | --- | --- |
-| [local-192 · 个人工作站现网止血与第一梯队工程封板规格](local-tickets/local-192.md) | 最终工程封板 Spec（父票 `local-187`）· Blocked by 无 | `ready-for-agent` · **当前唯一 Frontier**：阶段一本机现网修复 → 阶段二第一梯队单 PR 代码封板 |
+| [local-192 · 个人工作站现网止血与第一梯队工程封板规格](local-tickets/local-192.md) | 最终工程封板 Spec（父票 `local-187`）· Blocked by 无 | `done` · 已通过 PR #61（`c68c9c3f0`）合入 `main`，工程基建正式封板 |
 
 ### 2026-12-15 交付可靠性收口、退役全局 Merge Freeze 与真 A+ 封板主线
 
@@ -49,7 +60,7 @@
 | [local-175 · Phase 1B PIT 财务 TTM/旧层清理/因子 P0 + Today v2/宏观板/行业热力 + `conftest`/PIT 并行](local-tickets/local-175.md) | Phase 1B · Blocked by local-174 | `ready-for-agent` · 等待 Phase 1A 合并 |
 | [local-176 · Phase 2 秒级内存因子/双速回测/瘦身防过拟合 + 因子 IDE/2D 热图/12-03 对比 + E2E 下沉/全量契约](local-tickets/local-176.md) | Phase 2 · Blocked by local-175 | `ready-for-agent` · 等待 Phase 1B 合并 |
 | [local-177 · Phase 3 策略 5 积木/单账本/四腿 Alpha + 5 积木 Studio/复盘驾驶舱/全站终审 + `uv_build`/均衡分片](local-tickets/local-177.md) | Phase 3 · Blocked by local-176 | `ready-for-agent` · 等待 Phase 2 合并 |
-| [local-178 · Phase 4 微观结构缓存（`eltdx` `5m` 原子层+逐笔）、多标实时快照、盘前竞价预检与日内 TCA 复盘](local-tickets/local-178.md) | Phase 4 · 前置 `local-174`/`177` 与 `5B-2`（`tach.toml`）均已合并 | `ready-for-agent` · 方案与 4 项裁决已定案（见 [Phase 4 四批次计划](../../plans/2026-12-14-local-178-phase4-intraday-microstructure-and-review-plan.md)），可开 Batch 4A |
+| [local-178 · Phase 4 微观结构缓存（`eltdx` `5m` 原子层+逐笔）、多标实时快照、盘前竞价预检与日内 TCA 复盘](local-tickets/local-178.md) | Phase 4 · 已合流至 `local-194` | `done` · 已与 [local-194](local-tickets/local-194.md) 一体化合流并经 [PR #64](https://github.com/Chevy7/ditto/pull/64)（`75bdaeec8`）合入 `main` |
 | [local-180 · Phase 5 2026 原生极速静态工具链（`tsgo`/`ty`/`tach`）与平台收口](local-tickets/local-180.md) | Phase 5 · Blocked by local-179, local-177 | `ready-for-agent` · Phase 5A（PR #27）、Batch 5B-1（PR #41）、Batch 5B-2（PR #42）已合入；Batch 5B-3/4 收官 PR（`ty 1.4.0` + 退役影子套件 + 接缝 4 SLO 收口；`linux/arm64` 2026-12-14 裁定延后）待合并关票 |
 
 数据架构工作已从缓存迁入持久本地记录：

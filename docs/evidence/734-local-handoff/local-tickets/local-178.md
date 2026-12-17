@@ -1,15 +1,15 @@
 # local-178 · Phase 4：全栈微观结构、盘中执行预检、多标实时报价与日内 TCA 复盘
 
 - 本地 ID：`local-178`
-- 状态：开放（前置 `local-174`、`local-177` 与 Phase 5B `local-180` `#41–#43` 均已合入 `main@a3362b351`，细化方案与 4 项前置裁决已定案，可按 `Batch 4A -> 4D` 启动）
-- 标签：`ready-for-agent`
-- 负责人：未认领
-- 父票：[local-173](local-173.md)
-- 实施蓝本：[Phase 4 四批次细化架构与实施方案](../../../plans/2026-12-14-local-178-phase4-intraday-microstructure-and-review-plan.md)（`Batch 4A / 4B / 4C / 4D`，维护者裁决 `D1–D4` 已全部授权）
-- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [local-174](local-174.md) · [local-177](local-177.md) · [local-180](local-180.md)
-- Blocked by：无（`local-174`、`local-177`、`Batch 5B-2` 已合并）
-- 创建：2026-12-10 · 更新：2026-12-14
-- GitHub 同步：未同步；URL：无
+- 状态：已完成（已按 [下一阶段总纲蓝图](../../../plans/2026-12-16-ditto-v15-and-sota-next-phase-roadmap.md) 与 [local-194](local-194.md) 一体化合流实施，经 [PR #64](https://github.com/Chevy7/ditto/pull/64) 合入 `main` `75bdaeec8`）
+- 标签：`done`
+- 负责人：antigravity
+- 父票：[local-173](local-173.md)（并合流至 [local-194](local-194.md)）
+- 实施蓝本：[Phase 4 四批次细化架构与实施方案](../../../plans/2026-12-14-local-178-phase4-intraday-microstructure-and-review-plan.md) · [下一阶段总纲蓝图](../../../plans/2026-12-16-ditto-v15-and-sota-next-phase-roadmap.md)（维护者裁决 `D1–D4` 与 `Q1–Q19` 已全部授权）
+- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [V15 最终修改计划](../../../design/2026-12-16-ditto-workstation-v15-design-plan.md) · [local-193](local-193.md) · [local-194](local-194.md)
+- Blocked by：[local-193](local-193.md)（已解除）
+- 创建：2026-12-10 · 更新：2026-12-17
+- GitHub 同步：PR #64 已合入；URL：https://github.com/Chevy7/ditto/pull/64
 
 ## 目标与范围
 
@@ -44,3 +44,12 @@
 
 - **接缝 1（隔离存储 + 并发 + `tach.toml` 边界测试）**：验证 `intraday_cache` 命中零重复网络请求、并发多标/多窗口无锁冲突与坏文件、未收盘在途 Bar 不落盘、超容量自动清理、上游故障优雅降级、`data/lake/` 与 `lake_generation_id` 零变化，且 `task arch-check`（`tach check`）100% 拦截回测/因子/主湖越权导入。
 - **接缝 2 & 3（FastAPI + `task check-contract` + Playwright `task test-system`）**：验证多标实时报价、盘前竞价预检、复盘分钟下钻与 `executed_at` 锚点、日内 TCA 展示、历史时间机器自动屏蔽实时态及源缺失优雅回退日线；`task verify-push` 全绿。
+
+## 2026-12-17 验收与关票记录
+
+- **交付 PR 与合入提交**：[PR #64](https://github.com/Chevy7/ditto/pull/64)（分支 `codex/v15-sota-next-phase-roadmap`，终版 `ef86c2445`，2026-12-17T00:56:07Z squash 合入 `main` 为 `75bdaeec8`）；与 [local-194](local-194.md) 一次性合流交付全部 `Batch 4A–4D` 能力。
+- **核心落地核验**：
+  - `eltdx>=3.3.8,<4` + 腾讯 `ifzq` 降级源、Tier-2.5 `cache_root/intraday`（`5m` 原子层 + 已收盘逐笔 + `512 MiB` 惰性 LRU + 并发 Singleflight/原子替换）、Tier-3 纯内存实时快照与 `tach.toml` 白名单锁死全部落地并通过合成越权探针与 PIT 隔离测试；
+  - Manual 单账本零迁移可选 `executed_at`（含未来时刻拒收与历史事件哈希不变 Hypothesis 验证）、纯零 I/O 微结构（`PDH/PDL`/`ORB`/`VWAP`/`VPOC`/ICT/Wyckoff）与双口径 A 股 T+1 TCA 引擎及 7+3 增量 OpenAPI 端点全部上线；
+  - 前端在 V15 银雾/纯炭 OKLCH 壳层上完成 5 档阶梯看图、4 个 LWC `ISeriesPrimitive`、4 个纯 SVG/CSS 微结构原语、活跃页签 5s 实时刷新、盘前竞价预检、分钟复盘下钻与日内源健康/缓存清理。
+- **三轴审查与远端门禁**：三轴独立审查（[审查汇总评论](https://github.com/Chevy7/ditto/pull/64#issuecomment-7790158075)）阻断项清零；远端 CI（`49944851514`）与 Deep CI（`49944851531`）**29/29 全绿**（含 OpenAPI 558/558、Web 静态/1,020 4-way WCAG/1,612 Vitest/172.34 KiB gzip、8/8 监督系统 E2E 47/47 Playwright 用例、后端覆盖率 `line 93.55%` / `branch 82.13%` / `patch 92.63%`）。本票正式关闭。
