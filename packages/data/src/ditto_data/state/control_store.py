@@ -13,6 +13,7 @@ import math
 import os
 import sqlite3
 import tempfile
+import threading
 import uuid
 from bisect import bisect_left, bisect_right
 from collections.abc import Generator, Iterable, Mapping, Sequence
@@ -44,11 +45,15 @@ __all__ = [
     "AlertPreferenceInput",
     "AlertPreferenceRow",
     "AlertPreferencesStorePort",
+    "CustomFactorInput",
+    "CustomFactorRow",
     "DQAnomalyInput",
     "DQAnomalyRow",
     "DQDisposition",
     "DQSeverity",
     "DatasetWatermarkRow",
+    "ExternalAlphaSignalInput",
+    "ExternalAlphaSignalRow",
     "HistoricalDriftRow",
     "IngestionRunInput",
     "IngestionRunRow",
@@ -77,6 +82,8 @@ CONTROL_TABLE_NAMES: Final[tuple[str, ...]] = (
     "signal_vetoes",
     "alert_preferences",
     "alert_dispatch_log",
+    "custom_factors",
+    "external_alpha_signals",
 )
 
 DEFAULT_STATE_SQLITE_BUDGET_BYTES: Final[int] = 50 * 1024 * 1024
@@ -95,6 +102,74 @@ _BOOTSTRAP_CHECKPOINT_FILENAME: Final[str] = "bootstrap_v2_checkpoint.json"
 _CN_SHARED_CALENDAR_EXCHANGES: Final[frozenset[str]] = frozenset({"SZSE", "BSE"})
 _MAX_TRIAL_SHARPE_SAMPLES: Final[int] = 1000
 _MAX_ABS_SHARPE_SAMPLE: Final[float] = 1e9
+
+
+@dataclass(frozen=True, slots=True)
+class CustomFactorInput:
+    """Input payload for persisting a custom factor expression in ditto.sqlite."""
+
+    name: str
+    expression: str
+    asset_class: Literal["stock", "etf"] = "stock"
+    category: str = "custom"
+    description: str = ""
+    tags: tuple[str, ...] = ()
+    last_ic: float | None = None
+    last_icir: float | None = None
+    factor_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CustomFactorRow:
+    """Persisted custom factor library entry from ``custom_factors``."""
+
+    factor_id: str
+    name: str
+    expression: str
+    asset_class: Literal["stock", "etf"]
+    category: str
+    description: str
+    tags: tuple[str, ...]
+    last_ic: float | None
+    last_icir: float | None
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalAlphaSignalInput:
+    """Input payload for registering a PIT-validated external signal file."""
+
+    signal_name: str
+    storage_path: str
+    file_format: Literal["parquet", "csv"]
+    asset_class: Literal["stock", "etf"] = "stock"
+    description: str = ""
+    row_count: int = 0
+    instrument_count: int = 0
+    min_trade_date: date | None = None
+    max_trade_date: date | None = None
+    has_available_at: bool = False
+    checksum_sha256: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalAlphaSignalRow:
+    """Registered external alpha signal table metadata in ``external_alpha_signals``."""
+
+    signal_name: str
+    storage_path: str
+    file_format: Literal["parquet", "csv"]
+    asset_class: Literal["stock", "etf"]
+    description: str
+    row_count: int
+    instrument_count: int
+    min_trade_date: date | None
+    max_trade_date: date | None
+    has_available_at: bool
+    checksum_sha256: str
+    registered_at: str
+    updated_at: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -471,6 +546,42 @@ CREATE INDEX IF NOT EXISTS idx_alert_dispatch_log_dispatched_at
 """
 
 
+_V3_RESEARCH_LIBRARY_SCHEMA_SQL: Final[str] = """
+CREATE TABLE IF NOT EXISTS custom_factors (
+    factor_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    expression TEXT NOT NULL,
+    asset_class TEXT NOT NULL DEFAULT 'stock' CHECK (asset_class IN ('stock', 'etf')),
+    category TEXT NOT NULL DEFAULT 'custom',
+    description TEXT NOT NULL DEFAULT '',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    last_ic REAL,
+    last_icir REAL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_factors_updated_at
+    ON custom_factors (updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS external_alpha_signals (
+    signal_name TEXT PRIMARY KEY,
+    storage_path TEXT NOT NULL,
+    file_format TEXT NOT NULL CHECK (file_format IN ('parquet', 'csv')),
+    asset_class TEXT NOT NULL DEFAULT 'stock' CHECK (asset_class IN ('stock', 'etf')),
+    description TEXT NOT NULL DEFAULT '',
+    row_count INTEGER NOT NULL DEFAULT 0 CHECK (row_count >= 0),
+    instrument_count INTEGER NOT NULL DEFAULT 0 CHECK (instrument_count >= 0),
+    min_trade_date TEXT,
+    max_trade_date TEXT,
+    has_available_at INTEGER NOT NULL DEFAULT 0 CHECK (has_available_at IN (0, 1)),
+    checksum_sha256 TEXT NOT NULL DEFAULT '',
+    registered_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -500,6 +611,11 @@ def state_control_migrations() -> tuple[SQLiteMigration, ...]:
             name="add_tiered_alert_tables",
             sql=_V2_ALERTS_SCHEMA_SQL,
         ),
+        SQLiteMigration(
+            version=3,
+            name="add_research_custom_factors_and_external_signals",
+            sql=_V3_RESEARCH_LIBRARY_SCHEMA_SQL,
+        ),
     )
 
 
@@ -514,6 +630,13 @@ class StateControlStore:
         self._state_root = resolved
         self._state_root.mkdir(parents=True, exist_ok=True)
         self._db_path = self._state_root / db_filename
+        self._calendar_lock = threading.Lock()
+        self._calendar_local_writes = 0
+        self._calendar_cache_sig: (
+            tuple[tuple[tuple[int, int] | None, tuple[int, int] | None], int] | None
+        ) = None
+        self._calendar_all_by_exchange: dict[str, dict[date, bool]] = {}
+        self._calendar_open_by_exchange: dict[str, tuple[date, ...]] = {}
         self._ensure_initialized()
 
     @property
@@ -535,7 +658,7 @@ class StateControlStore:
             conn = sqlite3.connect(self._db_path, timeout=30.0)
         conn.row_factory = sqlite3.Row
         try:
-            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA busy_timeout = 15000")
             if not readonly:
                 conn.execute("PRAGMA foreign_keys = ON")
             yield conn
@@ -668,7 +791,85 @@ class StateControlStore:
                     """,
                     payload,
                 )
+        with self._calendar_lock:
+            self._calendar_local_writes += 1
+            self._calendar_cache_sig = None
         return len(incoming)
+
+    def _calendar_file_signature(
+        self,
+    ) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
+        """Return lightweight ``(mtime_ns, size)`` signature for DB + WAL files."""
+        try:
+            db_st = self._db_path.stat()
+            db_sig: tuple[int, int] | None = (db_st.st_mtime_ns, db_st.st_size)
+        except OSError:
+            db_sig = None
+        wal_path = Path(f"{self._db_path}-wal")
+        try:
+            wal_st = wal_path.stat()
+            # A 0-byte WAL created when opening a readonly connection holds zero
+            # committed frames; treat it as equivalent to no WAL so readonly opens
+            # do not spuriously invalidate the snapshot signature.
+            wal_sig: tuple[int, int] | None = (
+                (wal_st.st_mtime_ns, wal_st.st_size) if wal_st.st_size > 0 else None
+            )
+        except OSError:
+            wal_sig = None
+        return (db_sig, wal_sig)
+
+    def _get_calendar_snapshot(
+        self,
+    ) -> tuple[dict[str, dict[date, bool]], dict[str, tuple[date, ...]]]:
+        """
+        Return an mtime-validated in-memory snapshot of ``trading_calendar``.
+
+        Avoids opening/closing thousands of short-lived SQLite connections
+        during multi-year PIT queries and backtests while immediately
+        observing both in-process ``upsert_trading_calendar`` calls and
+        external WAL commits.
+        """
+        with self._calendar_lock:
+            sig_before = (self._calendar_file_signature(), self._calendar_local_writes)
+            if self._calendar_cache_sig == sig_before:
+                return (
+                    self._calendar_all_by_exchange,
+                    self._calendar_open_by_exchange,
+                )
+            with self._connect(readonly=True) as conn:
+                rows = conn.execute(
+                    """
+                    SELECT exchange, trade_date, is_open
+                    FROM trading_calendar
+                    ORDER BY exchange ASC, trade_date ASC
+                    """
+                ).fetchall()
+            all_by_ex: dict[str, dict[date, bool]] = {}
+            open_lists: dict[str, list[date]] = {}
+            for row in rows:
+                ex = str(row["exchange"])
+                d = date.fromisoformat(str(row["trade_date"]))
+                is_open = bool(row["is_open"])
+                all_by_ex.setdefault(ex, {})[d] = is_open
+                if is_open:
+                    open_lists.setdefault(ex, []).append(d)
+            open_by_ex = {ex: tuple(days) for ex, days in open_lists.items()}
+            sig_after = (self._calendar_file_signature(), self._calendar_local_writes)
+            self._calendar_all_by_exchange = all_by_ex
+            self._calendar_open_by_exchange = open_by_ex
+            # Only stamp the cache if no concurrent WAL/local write happened
+            # during the read; otherwise leave sig invalidated so next call reloads.
+            self._calendar_cache_sig = sig_before if sig_after == sig_before else None
+            return all_by_ex, open_by_ex
+
+    @staticmethod
+    def _resolve_cached_exchange(
+        all_by_ex: Mapping[str, Mapping[date, bool]],
+        exchange: str,
+    ) -> str:
+        if exchange not in _CN_SHARED_CALENDAR_EXCHANGES:
+            return exchange
+        return exchange if all_by_ex.get(exchange) else "SSE"
 
     @staticmethod
     def _resolve_calendar_exchange(conn: sqlite3.Connection, exchange: str) -> str:
@@ -689,96 +890,64 @@ class StateControlStore:
         return exchange if row is not None else "SSE"
 
     def _load_open_days(self, exchange: str = "SSE") -> list[date]:
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            rows = conn.execute(
-                """
-                SELECT trade_date FROM trading_calendar
-                WHERE exchange = ? AND is_open = 1
-                ORDER BY trade_date ASC
-                """,
-                (effective_exchange,),
-            ).fetchall()
-        return [date.fromisoformat(str(row["trade_date"])) for row in rows]
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        return list(open_by_ex.get(effective_exchange, ()))
 
     def is_trading_day(self, day: date, *, exchange: str = "SSE") -> bool:
         """Return whether ``day`` is open (fail-closed if unrecorded)."""
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            row = conn.execute(
-                """
-                SELECT is_open FROM trading_calendar
-                WHERE exchange = ? AND trade_date = ?
-                """,
-                (effective_exchange, day.isoformat()),
-            ).fetchone()
-        if row is None:
+        all_by_ex, _ = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        exchange_days = all_by_ex.get(effective_exchange)
+        if exchange_days is None or day not in exchange_days:
             msg = (
                 f"Trading calendar has no record for {day.isoformat()} "
                 f"(exchange={exchange})"
             )
             raise LookupError(msg)
-        return bool(row["is_open"])
+        return exchange_days[day]
 
     def next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return the first open trading day strictly after ``day``."""
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            row = conn.execute(
-                """
-                SELECT trade_date FROM trading_calendar
-                WHERE exchange = ? AND is_open = 1 AND trade_date > ?
-                ORDER BY trade_date ASC LIMIT 1
-                """,
-                (effective_exchange, day.isoformat()),
-            ).fetchone()
-        if row is None:
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        open_days = open_by_ex.get(effective_exchange, ())
+        idx = bisect_right(open_days, day)
+        if idx >= len(open_days):
             msg = (
                 f"No open trading day strictly after {day.isoformat()} "
                 f"(exchange={exchange})"
             )
             raise LookupError(msg)
-        return date.fromisoformat(str(row["trade_date"]))
+        return open_days[idx]
 
     def on_or_next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return ``day`` if open, else the first open trading day after ``day``."""
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            row = conn.execute(
-                """
-                SELECT trade_date FROM trading_calendar
-                WHERE exchange = ? AND is_open = 1 AND trade_date >= ?
-                ORDER BY trade_date ASC LIMIT 1
-                """,
-                (effective_exchange, day.isoformat()),
-            ).fetchone()
-        if row is None:
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        open_days = open_by_ex.get(effective_exchange, ())
+        idx = bisect_left(open_days, day)
+        if idx >= len(open_days):
             msg = (
                 f"No open trading day on or after {day.isoformat()} "
                 f"(exchange={exchange})"
             )
             raise LookupError(msg)
-        return date.fromisoformat(str(row["trade_date"]))
+        return open_days[idx]
 
     def prev_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return the latest open trading day strictly before ``day``."""
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            row = conn.execute(
-                """
-                SELECT trade_date FROM trading_calendar
-                WHERE exchange = ? AND is_open = 1 AND trade_date < ?
-                ORDER BY trade_date DESC LIMIT 1
-                """,
-                (effective_exchange, day.isoformat()),
-            ).fetchone()
-        if row is None:
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        open_days = open_by_ex.get(effective_exchange, ())
+        idx = bisect_left(open_days, day) - 1
+        if idx < 0:
             msg = (
                 f"No open trading day strictly before {day.isoformat()} "
                 f"(exchange={exchange})"
             )
             raise LookupError(msg)
-        return date.fromisoformat(str(row["trade_date"]))
+        return open_days[idx]
 
     def offset_trading_days(
         self,
@@ -788,12 +957,21 @@ class StateControlStore:
         exchange: str = "SSE",
     ) -> date:
         """Advance or step back by ``offset`` open trading sessions from ``day``."""
-        open_days = self._load_open_days(exchange)
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        open_days = open_by_ex.get(effective_exchange, ())
         if not open_days:
             msg = f"Trading calendar is empty for exchange={exchange}"
             raise LookupError(msg)
         if offset == 0:
-            return self.on_or_next_trading_day(day, exchange=exchange)
+            idx = bisect_left(open_days, day)
+            if idx >= len(open_days):
+                msg = (
+                    f"No open trading day on or after {day.isoformat()} "
+                    f"(exchange={exchange})"
+                )
+                raise LookupError(msg)
+            return open_days[idx]
         if offset > 0:
             idx = bisect_left(open_days, day)
             # If day is open, +1 is next open session; if closed, first open > day.
@@ -817,19 +995,12 @@ class StateControlStore:
         self, *, exchange: str = "SSE"
     ) -> tuple[date | None, date | None]:
         """Return ``(min_open_date, max_open_date)`` recorded in the calendar."""
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            row = conn.execute(
-                """
-                SELECT MIN(trade_date) AS min_d, MAX(trade_date) AS max_d
-                FROM trading_calendar
-                WHERE exchange = ? AND is_open = 1
-                """,
-                (effective_exchange,),
-            ).fetchone()
-        if row is None:
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        open_days = open_by_ex.get(effective_exchange, ())
+        if not open_days:
             return None, None
-        return _parse_optional_date(row["min_d"]), _parse_optional_date(row["max_d"])
+        return open_days[0], open_days[-1]
 
     def list_trading_days(
         self,
@@ -839,20 +1010,16 @@ class StateControlStore:
         exchange: str = "SSE",
     ) -> list[date]:
         """Return all open trading dates in ``[start, end]`` sorted ascending."""
-        start_s = start.isoformat() if isinstance(start, date) else str(start)
-        end_s = end.isoformat() if isinstance(end, date) else str(end)
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            rows = conn.execute(
-                """
-                SELECT trade_date FROM trading_calendar
-                WHERE exchange = ? AND is_open = 1
-                  AND trade_date >= ? AND trade_date <= ?
-                ORDER BY trade_date ASC
-                """,
-                (effective_exchange, start_s, end_s),
-            ).fetchall()
-        return [date.fromisoformat(str(row["trade_date"])) for row in rows]
+        start_d = start if isinstance(start, date) else date.fromisoformat(str(start))
+        end_d = end if isinstance(end, date) else date.fromisoformat(str(end))
+        if end_d < start_d:
+            return []
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        open_days = open_by_ex.get(effective_exchange, ())
+        lo = bisect_left(open_days, start_d)
+        hi = bisect_right(open_days, end_d)
+        return list(open_days[lo:hi])
 
     def list_calendar_range(
         self,
@@ -2337,6 +2504,272 @@ class StateControlStore:
             ).fetchall()
         return [_row_to_alert_dispatch_log(row) for row in rows]
 
+    # ── Custom Factor Library (ditto.sqlite v3) ──────────────────────
+
+    def upsert_custom_factor(self, entry: CustomFactorInput) -> CustomFactorRow:
+        """Create or update a persistent custom factor expression."""
+        cleaned_name = entry.name.strip()
+        cleaned_expr = entry.expression.strip()
+        if not cleaned_name:
+            raise ValueError("custom factor name must be non-empty")
+        if not cleaned_expr:
+            raise ValueError("custom factor expression must be non-empty")
+        now = _now_iso()
+        factor_id = (
+            entry.factor_id.strip()
+            if entry.factor_id and entry.factor_id.strip()
+            else f"cf_{uuid.uuid4().hex[:12]}"
+        )
+        tags_json = json.dumps([t.strip() for t in entry.tags if t.strip()])
+        with self._connect() as conn:
+            has_explicit_id = bool(entry.factor_id and entry.factor_id.strip())
+            if has_explicit_id:
+                existing = conn.execute(
+                    """
+                    SELECT factor_id, created_at
+                    FROM custom_factors
+                    WHERE factor_id = ?
+                    """,
+                    (factor_id,),
+                ).fetchone()
+                name_conflict = conn.execute(
+                    """
+                    SELECT factor_id
+                    FROM custom_factors
+                    WHERE name = ? AND factor_id != ?
+                    """,
+                    (cleaned_name, factor_id),
+                ).fetchone()
+                if name_conflict is not None:
+                    raise ValueError(
+                        f"custom factor name already exists: {cleaned_name}"
+                    )
+            else:
+                existing = conn.execute(
+                    """
+                    SELECT factor_id, created_at
+                    FROM custom_factors
+                    WHERE name = ?
+                    """,
+                    (cleaned_name,),
+                ).fetchone()
+            resolved_id = (
+                str(existing["factor_id"]) if existing is not None else factor_id
+            )
+            created_at = str(existing["created_at"]) if existing is not None else now
+            conn.execute(
+                """
+                INSERT INTO custom_factors (
+                    factor_id, name, expression, asset_class, category,
+                    description, tags_json, last_ic, last_icir, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(factor_id) DO UPDATE SET
+                    name = excluded.name,
+                    expression = excluded.expression,
+                    asset_class = excluded.asset_class,
+                    category = excluded.category,
+                    description = excluded.description,
+                    tags_json = excluded.tags_json,
+                    last_ic = COALESCE(excluded.last_ic, custom_factors.last_ic),
+                    last_icir = COALESCE(excluded.last_icir, custom_factors.last_icir),
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    resolved_id,
+                    cleaned_name,
+                    cleaned_expr,
+                    entry.asset_class,
+                    entry.category.strip() or "custom",
+                    entry.description.strip(),
+                    tags_json,
+                    entry.last_ic,
+                    entry.last_icir,
+                    created_at,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                """
+                SELECT factor_id, name, expression, asset_class, category,
+                       description, tags_json, last_ic, last_icir,
+                       created_at, updated_at
+                FROM custom_factors
+                WHERE factor_id = ?
+                """,
+                (resolved_id,),
+            ).fetchone()
+        if row is None:
+            raise RuntimeError(f"failed to read persisted custom factor {resolved_id}")
+        return _row_to_custom_factor(row)
+
+    def get_custom_factor(self, factor_id: str) -> CustomFactorRow | None:
+        """Fetch one persisted custom factor by id."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT factor_id, name, expression, asset_class, category,
+                       description, tags_json, last_ic, last_icir,
+                       created_at, updated_at
+                FROM custom_factors
+                WHERE factor_id = ?
+                """,
+                (factor_id.strip(),),
+            ).fetchone()
+        return _row_to_custom_factor(row) if row is not None else None
+
+    def list_custom_factors(
+        self,
+        *,
+        asset_class: Literal["stock", "etf"] | None = None,
+    ) -> list[CustomFactorRow]:
+        """List persistent custom factors ordered newest-first."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT factor_id, name, expression, asset_class, category,
+                       description, tags_json, last_ic, last_icir,
+                       created_at, updated_at
+                FROM custom_factors
+                WHERE (? IS NULL OR asset_class = ?)
+                ORDER BY updated_at DESC, name ASC
+                """,
+                (asset_class, asset_class),
+            ).fetchall()
+        return [_row_to_custom_factor(row) for row in rows]
+
+    def delete_custom_factor(self, factor_id: str) -> bool:
+        """Delete one persisted custom factor by id."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM custom_factors WHERE factor_id = ?",
+                (factor_id.strip(),),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    # ── External Alpha Signal Registry (ditto.sqlite v3) ─────────────
+
+    def upsert_external_signal(
+        self,
+        entry: ExternalAlphaSignalInput,
+    ) -> ExternalAlphaSignalRow:
+        """Register or update a PIT-validated external alpha signal table."""
+        cleaned_name = entry.signal_name.strip()
+        cleaned_path = entry.storage_path.strip()
+        if not cleaned_name:
+            raise ValueError("external signal_name must be non-empty")
+        if not cleaned_path:
+            raise ValueError("external storage_path must be non-empty")
+        now = _now_iso()
+        with self._connect() as conn:
+            existing = conn.execute(
+                """
+                SELECT registered_at
+                FROM external_alpha_signals
+                WHERE signal_name = ?
+                """,
+                (cleaned_name,),
+            ).fetchone()
+            registered_at = (
+                str(existing["registered_at"]) if existing is not None else now
+            )
+            conn.execute(
+                """
+                INSERT INTO external_alpha_signals (
+                    signal_name, storage_path, file_format, asset_class, description,
+                    row_count, instrument_count, min_trade_date, max_trade_date,
+                    has_available_at, checksum_sha256, registered_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(signal_name) DO UPDATE SET
+                    storage_path = excluded.storage_path,
+                    file_format = excluded.file_format,
+                    asset_class = excluded.asset_class,
+                    description = excluded.description,
+                    row_count = excluded.row_count,
+                    instrument_count = excluded.instrument_count,
+                    min_trade_date = excluded.min_trade_date,
+                    max_trade_date = excluded.max_trade_date,
+                    has_available_at = excluded.has_available_at,
+                    checksum_sha256 = excluded.checksum_sha256,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    cleaned_name,
+                    cleaned_path,
+                    entry.file_format,
+                    entry.asset_class,
+                    entry.description.strip(),
+                    max(0, int(entry.row_count)),
+                    max(0, int(entry.instrument_count)),
+                    entry.min_trade_date.isoformat()
+                    if entry.min_trade_date is not None
+                    else None,
+                    entry.max_trade_date.isoformat()
+                    if entry.max_trade_date is not None
+                    else None,
+                    1 if entry.has_available_at else 0,
+                    entry.checksum_sha256.strip(),
+                    registered_at,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                """
+                SELECT signal_name, storage_path, file_format, asset_class, description,
+                       row_count, instrument_count, min_trade_date, max_trade_date,
+                       has_available_at, checksum_sha256, registered_at, updated_at
+                FROM external_alpha_signals
+                WHERE signal_name = ?
+                """,
+                (cleaned_name,),
+            ).fetchone()
+        if row is None:
+            raise RuntimeError(
+                f"failed to read persisted external signal {cleaned_name}"
+            )
+        return _row_to_external_signal(row)
+
+    def get_external_signal(self, signal_name: str) -> ExternalAlphaSignalRow | None:
+        """Fetch one registered external alpha signal by name."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT signal_name, storage_path, file_format, asset_class, description,
+                       row_count, instrument_count, min_trade_date, max_trade_date,
+                       has_available_at, checksum_sha256, registered_at, updated_at
+                FROM external_alpha_signals
+                WHERE signal_name = ?
+                """,
+                (signal_name.strip(),),
+            ).fetchone()
+        return _row_to_external_signal(row) if row is not None else None
+
+    def list_external_signals(self) -> list[ExternalAlphaSignalRow]:
+        """List all registered external alpha signals ordered by name."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT signal_name, storage_path, file_format, asset_class, description,
+                       row_count, instrument_count, min_trade_date, max_trade_date,
+                       has_available_at, checksum_sha256, registered_at, updated_at
+                FROM external_alpha_signals
+                ORDER BY signal_name ASC
+                """
+            ).fetchall()
+        return [_row_to_external_signal(row) for row in rows]
+
+    def delete_external_signal(self, signal_name: str) -> bool:
+        """Unregister an external alpha signal without deleting user files on disk."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM external_alpha_signals WHERE signal_name = ?",
+                (signal_name.strip(),),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
 
 class AlertPreferencesStorePort(Protocol):
     """Port for reading and persisting Q11 alert rule preferences."""
@@ -2545,4 +2978,39 @@ def _row_to_signal_veto(row: sqlite3.Row) -> SignalVetoRow:
         note=str(row["note"]),
         account_id=str(row["account_id"]) if row["account_id"] is not None else None,
         created_at=str(row["created_at"]),
+    )
+
+
+def _row_to_custom_factor(row: sqlite3.Row) -> CustomFactorRow:
+    raw_tags = json.loads(str(row["tags_json"] or "[]"))
+    return CustomFactorRow(
+        factor_id=str(row["factor_id"]),
+        name=str(row["name"]),
+        expression=str(row["expression"]),
+        asset_class=cast(Literal["stock", "etf"], str(row["asset_class"])),
+        category=str(row["category"]),
+        description=str(row["description"]),
+        tags=tuple(str(t) for t in raw_tags),
+        last_ic=float(row["last_ic"]) if row["last_ic"] is not None else None,
+        last_icir=float(row["last_icir"]) if row["last_icir"] is not None else None,
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _row_to_external_signal(row: sqlite3.Row) -> ExternalAlphaSignalRow:
+    return ExternalAlphaSignalRow(
+        signal_name=str(row["signal_name"]),
+        storage_path=str(row["storage_path"]),
+        file_format=cast(Literal["parquet", "csv"], str(row["file_format"])),
+        asset_class=cast(Literal["stock", "etf"], str(row["asset_class"])),
+        description=str(row["description"]),
+        row_count=int(row["row_count"]),
+        instrument_count=int(row["instrument_count"]),
+        min_trade_date=_parse_optional_date(row["min_trade_date"]),
+        max_trade_date=_parse_optional_date(row["max_trade_date"]),
+        has_available_at=bool(row["has_available_at"]),
+        checksum_sha256=str(row["checksum_sha256"]),
+        registered_at=str(row["registered_at"]),
+        updated_at=str(row["updated_at"]),
     )

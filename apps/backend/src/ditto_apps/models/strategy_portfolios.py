@@ -11,12 +11,14 @@ __all__ = [
     "CreateStrategyPortfolioBody",
     "DeleteStrategyPortfolioResponse",
     "GenerateNettedSignalsBody",
+    "JointCashSimulationResponse",
     "MemberSymbolContributionResponse",
     "NettedSignalItemResponse",
     "NettedSymbolDetailResponse",
     "PortfolioMemberBody",
     "PortfolioMemberResponse",
     "RollingCorrelationResponse",
+    "SimulateJointCashBody",
     "StrategyPortfolioAnalyticsResponse",
     "StrategyPortfolioListResponse",
     "StrategyPortfolioNettedSignalsResponse",
@@ -231,3 +233,52 @@ class StrategyPortfolioNettedSignalsResponse(BaseModel):
     netting_efficiency_pct: float
     items: tuple[NettedSignalItemResponse, ...]
     symbol_details: tuple[NettedSymbolDetailResponse, ...]
+
+
+class SimulateJointCashBody(BaseModel):
+    """Request body for true joint-cash multi-strategy Track 2 netting simulation."""
+
+    model_config = _REQUEST_CONFIG
+
+    start_date: date
+    end_date: date
+    as_of_date: date | None = None
+    initial_cash_cny: float = Field(default=1_000_000.0, gt=0.0, le=1e12)
+    commission_rate: float = Field(default=0.00025, ge=0.0, le=0.01)
+    slippage_bps: float = Field(default=5.0, ge=0.0, le=200.0)
+    enable_gc001: bool = False
+    gc001_default_annual_rate: float = Field(default=0.018, ge=0.0, le=0.25)
+    hedge_product: Literal["IF", "IC", "IM", "IH"] | None = None
+    target_beta: float = Field(default=0.0, ge=0.0, le=1.5)
+
+
+class JointCashSimulationResponse(BaseModel):
+    """Realized single-pool joint-cash netting vs separate-sleeve baseline report."""
+
+    model_config = _RESPONSE_CONFIG
+
+    strategy_ids: tuple[str, ...]
+    member_weights: dict[str, float]
+    dates: tuple[str, ...]
+    netted_nav_series: tuple[tuple[str, float], ...]
+    unnetted_nav_series: tuple[tuple[str, float], ...]
+    hedged_nav_series: tuple[tuple[str, float], ...] = ()
+    gross_turnover: float
+    net_turnover: float
+    saved_turnover: float
+    netting_efficiency_pct: float
+    unnetted_total_cost_cny: float
+    netted_total_cost_cny: float
+    realized_netting_savings_cny: float
+    gc001_repo_income_cny: float
+    futures_hedge_pnl_cny: float
+    futures_roll_cost_cny: float
+    realized_unhedged_beta: float | None = None
+    realized_hedged_beta: float | None = None
+    netted_total_return: float
+    unnetted_total_return: float
+    netting_alpha_bps: float
+    netted_sharpe: float
+    netted_max_drawdown: float
+    netted_order_count: int
+    unnetted_order_count: int

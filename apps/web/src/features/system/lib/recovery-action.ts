@@ -46,7 +46,7 @@ export function parseRecoveryAction(raw: string | null | undefined): ParsedRecov
 			kind: "trigger_wave",
 			wave: "wave1",
 			buttonLabel: "一键拉取 Wave 1",
-			description: "首次初始化请运行 ditto data bootstrap --years 3，或立即执行 Wave 1 拉取核心行情",
+			description: "首次初始化请运行 ditto data bootstrap --start-year 2020，或立即执行 Wave 1 拉取核心行情",
 			rawAction: action,
 		};
 	}

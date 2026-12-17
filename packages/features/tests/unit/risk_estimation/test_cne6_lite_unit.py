@@ -11,6 +11,7 @@ from ditto_features.risk_estimation.cne6_lite import (
     CNE6_STYLE_COLUMNS,
     CNE6_STYLE_NAMES,
     CNE6LiteConfig,
+    _estimate_ewma_bayesian_specific_variance,
     compute_cne6_lite_exposures,
     estimate_cne6_lite_model,
     neutralize_factor_cne6_lite,
@@ -110,10 +111,13 @@ def test_cne6_lite_exposures_produce_all_six_standardized_styles() -> None:
     last_day = exposures["trade_date"].max()
     last_cs = exposures.filter(pl.col("trade_date") == last_day)
     assert last_cs.height == 24
+    mvs = last_cs["circ_mv"].to_numpy().astype(np.float64)
+    mv_w = mvs / float(np.sum(mvs))
     for col in CNE6_STYLE_COLUMNS:
         vals = last_cs[col].to_numpy()
         assert np.all(np.isfinite(vals))
-        assert abs(float(np.mean(vals))) < 0.35
+        # Barra CNE6 convention: cap-weighted mean == 0, equal-weight std == 1
+        assert abs(float(np.dot(mv_w, vals))) < 1e-9
         assert float(np.std(vals, ddof=1)) == pytest.approx(1.0, abs=0.15)
 
     # Size exposure correlates strongly with log(circ_mv)
@@ -249,10 +253,15 @@ def test_cne6_lite_wls_exact_recovery_on_noiseless_factor_returns() -> None:
     )
     last_f = model.factor_returns.filter(pl.col("trade_date") == target_curr).to_dicts()
     assert len(last_f) == 1
+    assert "country" in last_f[0]
+    country_ret = float(last_f[0]["country"])
     for s_name, expected in true_styles.items():
         assert float(last_f[0][f"style:{s_name}"]) == pytest.approx(expected, abs=1e-9)
     for ind_name, expected in true_ind.items():
-        assert float(last_f[0][f"ind:{ind_name}"]) == pytest.approx(expected, abs=1e-9)
+        # Barra CNE6: country + pure zero-sum industry == total industry return
+        assert country_ret + float(last_f[0][f"ind:{ind_name}"]) == pytest.approx(
+            expected, abs=1e-9
+        )
 
     last_res = model.specific_residuals.filter(pl.col("trade_date") == target_curr)
     assert float(np.max(np.abs(last_res["specific_return"].to_numpy()))) < 1e-9
@@ -399,3 +408,35 @@ def test_cne6_lite_pit_future_sentinel_invariance() -> None:
             rtol=0.0,
             atol=1e-12,
         )
+
+
+def test_cne6_lite_empirical_bayes_shrinks_outlier_more_than_median() -> None:
+    """Outlier specific risk shrinks proportionally harder toward prior median."""
+    rng = np.random.default_rng(99)
+    days = _trading_days(date(2025, 1, 2), 40)
+    rows: list[dict[str, object]] = []
+    # 18 typical stocks with std ~0.015, 1 mild stock ~0.025, 1 extreme outlier ~0.18
+    for iid in range(1, 21):
+        vol = 0.18 if iid == 20 else (0.025 if iid == 19 else 0.015)
+        series = rng.normal(0.0, vol, size=len(days))
+        for td, u in zip(days, series.tolist(), strict=True):
+            rows.append(
+                {"trade_date": td, "instrument_id": iid, "specific_return": float(u)}
+            )
+    residuals_df = pl.DataFrame(rows)
+    raw = _estimate_ewma_bayesian_specific_variance(
+        residuals_df, lookback=40, halflife=20.0, shrinkage_q=0.0
+    )
+    shrunk = _estimate_ewma_bayesian_specific_variance(
+        residuals_df, lookback=40, halflife=20.0, shrinkage_q=1.0
+    )
+    prior_std = float(np.median([np.sqrt(v) for v in raw.values()]))
+    raw_mild = float(np.sqrt(raw[19]))
+    post_mild = float(np.sqrt(shrunk[19]))
+    raw_out = float(np.sqrt(raw[20]))
+    post_out = float(np.sqrt(shrunk[20]))
+
+    frac_mild = (raw_mild - post_mild) / max(raw_mild - prior_std, 1e-12)
+    frac_out = (raw_out - post_out) / max(raw_out - prior_std, 1e-12)
+    assert post_out < raw_out
+    assert frac_out > frac_mild > 0.0

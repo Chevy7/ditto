@@ -48,6 +48,13 @@ import {
 	sizePreTrade1R,
 	type TodaySignalRowResponse,
 } from "../api/signals-v2";
+import { downloadTextBlob } from "../lib/download";
+import {
+	formatOrderBasketCsv,
+	ORDER_BASKET_FORMAT_OPTIONS,
+	type OrderBasketFormat,
+	type OrderBasketRowInput,
+} from "../lib/order-basket-export";
 import { SignalBatchSimulationPanel } from "./signal-batch-simulation-panel";
 import { SignalPlanExecutionPanel } from "./signal-plan-execution-panel";
 
@@ -203,6 +210,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	const [preOpenResult, setPreOpenResult] = useState<PreOpenCheckResponse | null>(null);
 	const [checkedMicrostructure, setCheckedMicrostructure] = useState<LiveMicrostructureItemResponse | null>(null);
 	const [layoutPreset, setLayoutPreset] = useState<SignalsLayoutPreset>("62/38");
+	const [basketFormat, setBasketFormat] = useState<OrderBasketFormat>("qmt");
 	const [batchSelectedIds, setBatchSelectedIds] = useState<readonly string[]>([]);
 	const [batchRevision, setBatchRevision] = useState(0);
 	const [batchSimResult, setBatchSimResult] = useState<BatchSimulateResponse | null>(null);
@@ -335,13 +343,41 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 		enabled: Boolean(signalDate),
 	});
 
-	const signals = useMemo(() => {
+	const [strategyFilter, setStrategyFilter] = useState<string>("");
+	const [nettedPortfolioOnly, setNettedPortfolioOnly] = useState<boolean>(false);
+
+	const strategyFilterOptions = useMemo(() => {
 		const raw = signalsQuery.data?.signals ?? [];
-		if (clockMode === "historical" && clockAsOfDate) {
-			return raw.filter((s) => s.signal_date <= clockAsOfDate);
+		const map = new Map<string, { readonly id: string; readonly name: string; readonly isPortfolio: boolean }>();
+		for (const row of raw) {
+			if (!map.has(row.strategy_id)) {
+				map.set(row.strategy_id, {
+					id: row.strategy_id,
+					name: row.strategy_name,
+					isPortfolio: row.strategy_id.startsWith("portfolio:"),
+				});
+			}
 		}
-		return raw;
-	}, [clockAsOfDate, clockMode, signalsQuery.data?.signals]);
+		return Array.from(map.values());
+	}, [signalsQuery.data?.signals]);
+
+	const hasNettedPortfolioSignals = useMemo(
+		() => strategyFilterOptions.some((o) => o.isPortfolio),
+		[strategyFilterOptions],
+	);
+
+	const signals = useMemo(() => {
+		let rows = signalsQuery.data?.signals ?? [];
+		if (clockMode === "historical" && clockAsOfDate) {
+			rows = rows.filter((s) => s.signal_date <= clockAsOfDate);
+		}
+		if (nettedPortfolioOnly) {
+			rows = rows.filter((s) => s.strategy_id.startsWith("portfolio:"));
+		} else if (strategyFilter) {
+			rows = rows.filter((s) => s.strategy_id === strategyFilter);
+		}
+		return rows;
+	}, [clockAsOfDate, clockMode, nettedPortfolioOnly, signalsQuery.data?.signals, strategyFilter]);
 
 	const plansProgress = useSignalPlansProgress({
 		accountId: effectiveManualId || undefined,
@@ -1282,6 +1318,69 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	const isSignalsError = signalsQuery.isError;
 	const hasSignals = !isSignalsError && signals.length > 0;
 
+	const exportableBasketRows = useMemo<readonly OrderBasketRowInput[]>(() => {
+		const actionableRows = signals.filter((row) => row.direction !== "hold" && !row.is_vetoed);
+		const targetRows =
+			batchSelectedIds.length > 0
+				? actionableRows.filter((row) => batchSelectedIds.includes(row.signal_id))
+				: actionableRows;
+		return targetRows.flatMap((row) => {
+			const plan = getPlanForSignal(row);
+			const planPrice = plan ? Number(plan.plan_price) : Number(getPlanForRow(row).entry);
+			const price = Number.isFinite(planPrice) && planPrice > 0 ? planPrice : row.reference_price;
+			const shares =
+				plan?.progress.remaining_shares ??
+				plan?.progress.planned_shares ??
+				buildBatchItemForRow(row).planned_shares ??
+				100;
+			if (!Number.isFinite(shares) || shares <= 0) return [];
+			const side: "buy" | "sell" =
+				row.direction === "sell" || (row.direction !== "buy" && row.weight_delta_vs_manual < 0) ? "sell" : "buy";
+			return [
+				{
+					tsCode: row.ts_code,
+					name: row.name,
+					side,
+					quantity: shares,
+					price,
+					strategyName: row.strategy_name,
+				},
+			];
+		});
+	}, [batchSelectedIds, buildBatchItemForRow, getPlanForRow, getPlanForSignal, signals]);
+
+	const handleDownloadBasketCsv = () => {
+		if (exportableBasketRows.length === 0) return;
+		const csv = formatOrderBasketCsv(basketFormat, exportableBasketRows, { includeBom: true });
+		const meta = ORDER_BASKET_FORMAT_OPTIONS.find((opt) => opt.id === basketFormat);
+		const filename = `ditto-order-basket-${meta?.fileSuffix ?? basketFormat}-${signalDate}.csv`;
+		downloadTextBlob(csv, filename);
+		setFeedback({
+			kind: "ok",
+			text: `已导出 ${meta?.label ?? basketFormat} 指令篮子（${exportableBasketRows.length} 条，纯离线文件，不触发自动下单）。`,
+		});
+	};
+
+	const handleCopyBasketClipboard = async () => {
+		if (exportableBasketRows.length === 0) return;
+		const text = formatOrderBasketCsv(basketFormat, exportableBasketRows, { includeBom: false });
+		try {
+			if (navigator.clipboard?.writeText) {
+				await navigator.clipboard.writeText(text);
+			}
+			const meta = ORDER_BASKET_FORMAT_OPTIONS.find((opt) => opt.id === basketFormat);
+			setFeedback({
+				kind: "ok",
+				text: `已复制 ${meta?.label ?? basketFormat} 指令篮子（${exportableBasketRows.length} 条）至剪贴板，请至券商终端核对后手动导入。`,
+			});
+		} catch (err) {
+			setFeedback({
+				kind: "error",
+				text: `复制指令篮子失败：${err instanceof Error ? err.message : String(err)}`,
+			});
+		}
+	};
+
 	const fillDeviation = useMemo(() => {
 		if (!fillDraft) return null;
 		const actualQty = Number(fillDraft.quantity);
@@ -1303,7 +1402,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			<header
 				data-info-level="l1"
 				data-info-unit="portfolio-signals-summary"
-				className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border-subtle) pb-3"
+				className="hairline-band flex flex-wrap items-center justify-between gap-3 px-1 pb-3"
 			>
 				<div>
 					<div className="flex flex-wrap items-center gap-2">
@@ -1381,6 +1480,32 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 							</option>
 						))}
 					</select>
+					<select
+						aria-label="筛选策略或策略组合"
+						data-testid="signals-strategy-filter"
+						value={strategyFilter}
+						disabled={nettedPortfolioOnly}
+						onChange={(e) => setStrategyFilter(e.currentTarget.value)}
+						className={INPUT_CLASS}
+					>
+						<option value="">全部策略与组合</option>
+						{strategyFilterOptions.map((opt) => (
+							<option key={opt.id} value={opt.id}>
+								{opt.isPortfolio ? `组合净头寸 · ${opt.name}` : `策略 · ${opt.name}`}
+							</option>
+						))}
+					</select>
+					{hasNettedPortfolioSignals && (
+						<label className="inline-flex items-center gap-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-1 text-(--text-primary)">
+							<input
+								type="checkbox"
+								data-testid="signals-netted-only-toggle"
+								checked={nettedPortfolioOnly}
+								onChange={(e) => setNettedPortfolioOnly(e.currentTarget.checked)}
+							/>
+							仅看组合净头寸
+						</label>
+					)}
 					<fieldset
 						className="m-0 inline-flex overflow-hidden rounded-(--radius-3) border border-(--border-subtle) p-0"
 						aria-label="信号页三档分屏预设"
@@ -1415,6 +1540,58 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					</Button>
 				</div>
 			</header>
+
+			{/* Semi-automated Order Basket Export Strip (QMT / PTrade / THS / EastMoney — strictly offline CSV/clipboard) */}
+			{hasSignals && (
+				<div
+					data-testid="signals-order-basket-bar"
+					className="hairline-band flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+				>
+					<div className="flex flex-wrap items-center gap-2">
+						<span className="font-medium text-(--text-primary)">离线指令篮子导出（不直连券商下单）</span>
+						<span className="font-data text-(--text-tertiary)">
+							{batchSelectedIds.length > 0
+								? `已勾选 ${exportableBasketRows.length} 条`
+								: `全部可执行信号 ${exportableBasketRows.length} 条`}
+						</span>
+					</div>
+					<div className="flex flex-wrap items-center gap-1.5">
+						<select
+							aria-label="指令篮子终端格式"
+							data-testid="signals-basket-format-select"
+							value={basketFormat}
+							onChange={(e) => setBasketFormat(e.currentTarget.value as OrderBasketFormat)}
+							className={INPUT_CLASS}
+						>
+							{ORDER_BASKET_FORMAT_OPTIONS.map((opt) => (
+								<option key={opt.id} value={opt.id}>
+									{opt.label}
+								</option>
+							))}
+						</select>
+						<Button
+							type="button"
+							size="xs"
+							variant="secondary"
+							data-testid="signals-basket-export-csv-btn"
+							disabled={exportableBasketRows.length === 0}
+							onClick={handleDownloadBasketCsv}
+						>
+							导出篮子 CSV
+						</Button>
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="signals-basket-copy-btn"
+							disabled={exportableBasketRows.length === 0}
+							onClick={() => void handleCopyBasketClipboard()}
+						>
+							复制指令篮子
+						</Button>
+					</div>
+				</div>
+			)}
 
 			{preOpenResult && (
 				<section
@@ -1468,8 +1645,8 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				</div>
 			)}
 
-			<div className="grid gap-2 sm:grid-cols-4 text-xs">
-				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+			<div className="hairline-band grid divide-y divide-(--border-subtle) sm:grid-cols-4 sm:divide-x sm:divide-y-0 text-xs">
+				<div className="px-3 py-2">
 					<div className="text-(--color-foreground-secondary)">活跃策略数</div>
 					<div
 						data-testid="signals-kpi-active-strategies"
@@ -1478,7 +1655,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						{isSignalsError ? "—" : (signalsQuery.data?.active_strategy_count ?? 0)}
 					</div>
 				</div>
-				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+				<div className="px-3 py-2">
 					<div className="text-(--color-foreground-secondary)">今日信号总数</div>
 					<div
 						data-testid="signals-kpi-total"
@@ -1487,7 +1664,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						{isSignalsError ? "—" : signals.length}
 					</div>
 				</div>
-				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+				<div className="px-3 py-2">
 					<div className="text-(--color-foreground-secondary)">排雷提示</div>
 					<div
 						data-testid="signals-kpi-minefield"
@@ -1496,7 +1673,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						{isSignalsError ? "—" : minefieldCount}
 					</div>
 				</div>
-				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
+				<div className="px-3 py-2">
 					<div className="text-(--color-foreground-secondary)">已主动否决（Veto）</div>
 					<div
 						data-testid="signals-kpi-veto"
@@ -1677,7 +1854,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 
 				{/* Right pane: V15 Multi-Fill Execution Plan & Share Conservation */}
 				{hasSignals && selectedSignal && (
-					<div className="min-w-0">
+					<div className="hairline-divider min-w-0 xl:border-l xl:pl-(--density-gutter)">
 						<SignalPlanExecutionPanel
 							signal={selectedSignal}
 							plan={selectedPlan}

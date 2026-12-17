@@ -38,12 +38,14 @@ def test_single_trade_orthogonal_tca_three_part_identity_and_t0_lockin() -> None
     d = date(2026, 12, 11)
     # Buy 1,000 shares @ 10.00 when prev_close=10.00, open=10.20, day_vwap=10.50
     # Fees + tax = 50.00 CNY; risk_1r = 500.00 CNY
-    # Same-day 5m bars: ignore 09:40 low=9.00 before fill; keep 10:05 and 14:55.
+    # Same-day 5m bars: ignore 09:40 and 10:05 (10:00-10:05 straddles fill 10:02);
+    # keep strictly post-fill bars 10:10 (10:05-10:10) and 14:55.
     bars_5m = (
         _bar(
             d, 9, 40, low=9.00, high=10.30, close=10.10
         ),  # strictly before fill 10:02!
-        _bar(d, 10, 5, low=9.70, high=10.20, close=10.05),  # contains fill 10:02
+        _bar(d, 10, 5, low=9.10, high=10.90, close=10.05),  # straddles fill 10:02!
+        _bar(d, 10, 10, low=9.70, high=10.20, close=10.05),  # strictly post-fill!
         _bar(d, 14, 55, low=10.10, high=10.80, close=10.70),
     )
     trade = IntradayTcaTradeInput(
@@ -99,7 +101,8 @@ def test_single_trade_orthogonal_tca_three_part_identity_and_t0_lockin() -> None
     assert res.net_excess_bps is not None
     assert res.price_diff_bps - res.fees_bps == pytest.approx(res.net_excess_bps)
 
-    # T+0 lock-in 5m MAE/MFE must ONLY use bars >= 10:02 (ignoring 09:40 low=9.00!)
+    # T+0 lock-in 5m MAE/MFE must ONLY use strictly post-fill bars (bar_start >= 10:02)
+    # excluding both 09:40 (low=9.00) and straddling 10:05 bar (low=9.10, high=10.90)!
     # min_low = 9.70 -> mae_pct = -0.03, mae_cny = -300 -> mae_r = -300/500 = -0.60
     # max_high = 10.80 -> mfe_pct = +0.08, mfe_cny = +800 -> mfe_r = +800/500 = +1.60
     assert res.t0_lockin_mae_pct == pytest.approx(-0.03)

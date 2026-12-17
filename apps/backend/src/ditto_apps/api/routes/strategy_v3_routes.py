@@ -450,6 +450,24 @@ async def archive_strategy_v3(
     return APIResponse(data=StrategyV3Response.model_validate(archived))
 
 
+@router.delete(
+    "/{strategy_id}",
+    response_model=APIResponse[bool],
+    operation_id="strategies_v3_delete_draft",
+)
+@inject
+async def delete_draft_strategy_v3(
+    strategy_id: Annotated[str, Path(min_length=1)],
+    service: Annotated[StrategyV3Service, FromComponent()],
+) -> APIResponse[bool]:
+    """Delete a draft-only StrategySpecV3 (refuses active or archived strategies)."""
+    try:
+        deleted = await asyncio.to_thread(service.delete_draft, strategy_id)
+    except (AppError, ValueError) as exc:
+        _raise_strategy_error(exc)
+    return APIResponse(data=deleted)
+
+
 @router.post(
     "/{strategy_id}/clone",
     response_model=APIResponse[StrategyV3Response],

@@ -44,7 +44,7 @@ from ditto_platform.services import AlertManager, NotificationLevel
 from ditto_apps.config.runtime import override_state_root
 from ditto_apps.jobs.subprocess_executor import (
     BoundedSubprocessExecutor,
-    get_subprocess_executor,
+    get_wave_subprocess_executor,
 )
 from ditto_apps.registry.container import make_app_container
 
@@ -970,7 +970,7 @@ class EmbeddedWaveScheduler:
 
         if self._wave_runner is not None:
             if self._run_in_subprocess:
-                executor = self._executor or get_subprocess_executor()
+                executor = self._executor or get_wave_subprocess_executor()
                 try:
                     return await executor.run_async(
                         self._wave_runner, wave, target_date
@@ -988,7 +988,7 @@ class EmbeddedWaveScheduler:
                 str(self._state_root),
             )
 
-        executor = self._executor or get_subprocess_executor()
+        executor = self._executor or get_wave_subprocess_executor()
         return await executor.run_async(
             execute_wave_in_subprocess,
             wave,

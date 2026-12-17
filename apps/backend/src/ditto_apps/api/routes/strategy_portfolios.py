@@ -16,6 +16,7 @@ from ditto_application.exceptions import (
 )
 from ditto_application.processes.strategy_v3.portfolio_service import (
     CreateStrategyPortfolioInput,
+    JointCashSimulationInput,
     PortfolioMemberInput,
     StrategyPortfolioService,
     UpdateStrategyPortfolioInput,
@@ -32,7 +33,9 @@ from ditto_apps.models.strategy_portfolios import (
     CreateStrategyPortfolioBody,
     DeleteStrategyPortfolioResponse,
     GenerateNettedSignalsBody,
+    JointCashSimulationResponse,
     PortfolioMemberBody,
+    SimulateJointCashBody,
     StrategyPortfolioAnalyticsResponse,
     StrategyPortfolioListResponse,
     StrategyPortfolioNettedSignalsResponse,
@@ -240,3 +243,37 @@ async def generate_strategy_portfolio_netted_signals(
     except AppError as exc:
         _raise_portfolio_error(exc)
     return APIResponse(data=StrategyPortfolioNettedSignalsResponse.model_validate(view))
+
+
+@router.post(
+    "/{portfolio_id}/simulate-joint",
+    response_model=APIResponse[JointCashSimulationResponse],
+    operation_id="strategy_portfolios_simulate_joint",
+)
+@inject
+async def simulate_strategy_portfolio_joint_cash(
+    portfolio_id: Annotated[str, Path(min_length=1, max_length=128)],
+    body: SimulateJointCashBody,
+    service: Annotated[StrategyPortfolioService, FromComponent()],
+) -> APIResponse[JointCashSimulationResponse]:
+    """Run joint-cash multi-strategy netting simulation with GC001/futures overlays."""
+    try:
+        res = await asyncio.to_thread(
+            service.simulate_joint_cash_backtest,
+            portfolio_id,
+            JointCashSimulationInput(
+                start_date=body.start_date,
+                end_date=body.end_date,
+                as_of_date=body.as_of_date,
+                initial_cash_cny=body.initial_cash_cny,
+                commission_rate=body.commission_rate,
+                slippage_bps=body.slippage_bps,
+                enable_gc001=body.enable_gc001,
+                gc001_default_annual_rate=body.gc001_default_annual_rate,
+                hedge_product=body.hedge_product,
+                target_beta=body.target_beta,
+            ),
+        )
+    except AppError as exc:
+        _raise_portfolio_error(exc)
+    return APIResponse(data=JointCashSimulationResponse.model_validate(res))

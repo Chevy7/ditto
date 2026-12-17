@@ -21,15 +21,30 @@ vi.mock("@/components/chart", () => ({
 }));
 
 let mockUniverseMembersData: readonly { readonly instrumentId: number }[] = [{ instrumentId: 1 }, { instrumentId: 2 }];
+const mockUniverseUpdate = vi.fn((_args: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.());
+const mockUniverseRemove = vi.fn((_id: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.());
+const mockUniverseRefetch = vi.fn(async () => ({}));
 
 vi.mock("../hooks/use-universes", () => ({
 	useUniverses: () => ({
 		isLoading: false,
 		isError: false,
-		data: [{ universeId: "hs300", name: "沪深300", universeType: "index", description: "", sourceRef: "" }],
+		data: [
+			{ universeId: "hs300", name: "沪深300", universeType: "index", description: "", sourceRef: "" },
+			{ universeId: "custom_core", name: "自选核心", universeType: "custom", description: "核心", sourceRef: "" },
+		],
 	}),
-	useUniverseMembers: () => ({ isLoading: false, isError: false, data: mockUniverseMembersData }),
-	useUniverseCommands: () => ({ create: { mutate: vi.fn(), isPending: false, isError: false, error: null } }),
+	useUniverseMembers: () => ({
+		isLoading: false,
+		isError: false,
+		data: mockUniverseMembersData,
+		refetch: mockUniverseRefetch,
+	}),
+	useUniverseCommands: () => ({
+		create: { mutate: vi.fn(), isPending: false, isError: false, error: null },
+		update: { mutate: mockUniverseUpdate, isPending: false, isError: false, error: null },
+		remove: { mutate: mockUniverseRemove, isPending: false, isError: false, error: null },
+	}),
 }));
 
 vi.mock("../hooks/use-factor-catalog", () => ({
@@ -313,8 +328,9 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		expect(screen.getByTestId("factor-clock-cutoff")).toHaveTextContent("2024-10-31");
 
 		// Trigger via Cmd+Enter -> shows inline line:col error (independent window does not clamp to historical QueryClock)
-		const textarea = screen.getByLabelText(/Polars 跨表 DSL 表达式/u);
-		fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
+		await screen.findByTestId("factor-dsl-codemirror");
+		const editor = screen.getByRole("textbox", { name: /Polars 跨表 DSL 表达式/u });
+		fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
 		await waitFor(() => expect(screen.getByTestId("factor-dsl-error")).toHaveTextContent("第 1 行，第 12 列"));
 		expect(evalSpy.mock.calls[0]?.[0].asOfDate).toBeNull();
 
@@ -347,20 +363,21 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		fireEvent.click(screen.getByTestId("factor-dict-toggle"));
 		fireEvent.click(screen.getByTestId("factor-dict-toggle"));
 
-		// Open Factor Catalog Drawer, filter, and derive real DSL expression into editor
+		// Open Factor Catalog Drawer, filter, and derive real DSL expression into CodeMirror editor
+		await screen.findByTestId("factor-dsl-codemirror");
 		fireEvent.click(screen.getByTestId("factor-open-catalog-drawer"));
 		expect(await screen.findByRole("dialog")).toBeInTheDocument();
 		fireEvent.change(screen.getByLabelText("筛选因子库"), { target: { value: "slope" } });
 		fireEvent.click(screen.getByRole("button", { name: "派生试算" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-		expect((screen.getByLabelText(/Polars 跨表 DSL 表达式/u) as HTMLTextAreaElement).value).toBe(
+		expect(screen.getByRole("textbox", { name: /Polars 跨表 DSL 表达式/u })).toHaveTextContent(
 			"ts_slope(etf.close, 20) * ts_r2(etf.close, 20)",
 		);
 
 		// Open Universe Drawer, select universe (auto-resolves PIT members in FactorLabPage)
 		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
 		expect(await screen.findByRole("dialog")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "选用" }));
+		fireEvent.click(screen.getAllByRole("button", { name: "选用" })[0]!);
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(screen.getByTestId("factor-open-universe-drawer")).toHaveTextContent("沪深300 (2)");
 
@@ -381,20 +398,14 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		fireEvent.click(screen.getByTestId("factor-preprocess-winsorizeMad"));
 		fireEvent.click(screen.getByTestId("factor-preprocess-standardize"));
 
-		// Dictionary operator tab, search, insert operator, and inline autocomplete
+		// Dictionary operator tab, search, and click-to-insert operator directly into CodeMirror cursor
 		fireEvent.click(screen.getByTestId("factor-dict-group-op"));
 		fireEvent.change(screen.getByLabelText("搜索字段或算子"), { target: { value: "slope" } });
 		const opBtn = screen.getByTestId("factor-insert-op-ts_slope");
 		fireEvent.mouseEnter(opBtn);
 		fireEvent.focus(opBtn);
 		fireEvent.click(opBtn);
-		const textarea = screen.getByLabelText(/Polars 跨表 DSL 表达式/u) as HTMLTextAreaElement;
-		fireEvent.change(textarea, { target: { value: "eq.cl", selectionStart: 5 } });
-		expect(screen.getByTestId("factor-dsl-completions")).toBeInTheDocument();
-		fireEvent.keyDown(textarea, { key: "ArrowDown" });
-		fireEvent.keyDown(textarea, { key: "ArrowUp" });
-		fireEvent.keyDown(textarea, { key: "Tab" });
-		expect(textarea.value).toContain("eq.close");
+		expect(screen.getByRole("textbox", { name: /Polars 跨表 DSL 表达式/u })).toHaveTextContent("ts_slope(");
 
 		// Edit start/end dates and run evaluation
 		fireEvent.change(screen.getByLabelText("评估起始日"), { target: { value: "2022-01-01" } });
@@ -459,7 +470,8 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		expect(endInput.getAttribute("max")).toBeNull();
 
 		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
-		fireEvent.click(await screen.findByRole("button", { name: "选用" }));
+		const chooseButtons = await screen.findAllByRole("button", { name: "选用" });
+		fireEvent.click(chooseButtons[0]!);
 		fireEvent.click(screen.getByTestId("factor-eval-run"));
 		expect(await screen.findByTestId("factor-dsl-error")).toHaveTextContent("fail-closed");
 		expect(evalSpy).not.toHaveBeenCalled();
@@ -491,5 +503,50 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		expect(await screen.findByTestId("factor-combine-error")).toHaveTextContent("combine backend 422");
 		expect(corrSpy).toHaveBeenCalledTimes(1);
 		expect(combineSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("exports Factor Lab IC CSV, toggles Open Research panel with default MSW handlers, and edits/deletes custom universe members", async () => {
+		mockUniverseMembersData = [{ instrumentId: 1000001 }, { instrumentId: 1000002 }];
+		mockUniverseUpdate.mockClear();
+		mockUniverseRemove.mockClear();
+		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
+		const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:factor-ic-csv");
+		const revokeUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+		const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+		renderWithQuery(<FactorLabPage />);
+
+		// Evaluate then export IC CSV
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		await screen.findByTestId("factor-quadrant-diagnostics");
+		fireEvent.click(screen.getByTestId("factor-export-csv-btn"));
+		expect(createUrlSpy).toHaveBeenCalledTimes(1);
+		expect(clickSpy).toHaveBeenCalledTimes(1);
+		expect(revokeUrlSpy).toHaveBeenCalledWith("blob:factor-ic-csv");
+
+		// Open SQLite custom factor library & external signals panel via default MSW handlers
+		fireEvent.click(screen.getByTestId("factor-open-research-toggle"));
+		expect(await screen.findByTestId("factor-open-research-panel")).toBeInTheDocument();
+		fireEvent.change(screen.getByTestId("factor-library-name-input"), { target: { value: "default_msw_factor" } });
+		fireEvent.click(screen.getByTestId("factor-library-save-btn"));
+		const loadBtn = await screen.findByRole("button", { name: "载入" });
+		fireEvent.click(loadBtn);
+		fireEvent.change(screen.getByTestId("ext-signal-name-input"), { target: { value: "msw_sig" } });
+		fireEvent.change(screen.getByTestId("ext-signal-path-input"), { target: { value: "/tmp/msw_sig.parquet" } });
+		fireEvent.click(screen.getByTestId("ext-signal-register-btn"));
+		const insertBtn = await screen.findByTestId("ext-signal-insert-msw_sig");
+		fireEvent.click(insertBtn);
+		fireEvent.click(screen.getByTestId("ext-signal-delete-msw_sig"));
+
+		// Select custom universe in drawer -> add/duplicate/remove member + delete custom universe
+		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
+		const chooseBtns = await screen.findAllByRole("button", { name: "选用" });
+		fireEvent.click(chooseBtns[1]!);
+		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
+		expect(await screen.findByTestId("factor-universe-member-editor")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("factor-universe-remove-member-1000001"));
+		expect(mockUniverseUpdate).toHaveBeenCalled();
+		fireEvent.click(screen.getByTestId("factor-universe-delete-btn"));
+		expect(mockUniverseRemove).toHaveBeenCalledWith("custom_core", expect.anything());
 	});
 });

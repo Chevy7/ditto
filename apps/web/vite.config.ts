@@ -120,6 +120,11 @@ export default defineConfig(({ mode }) => {
 								priority: 20,
 							},
 							{
+								name: "vendor-codemirror",
+								test: /[\\/]node_modules[\\/](?:@codemirror|@lezer|style-mod|w3c-keyname|crelt)[\\/]/u,
+								priority: 18,
+							},
+							{
 								name: "vendor-radix",
 								test: /[\\/]node_modules[\\/](?:radix-ui|@radix-ui)[\\/]/u,
 								priority: 15,

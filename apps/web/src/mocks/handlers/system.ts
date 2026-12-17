@@ -708,4 +708,45 @@ export const systemHandlers: RequestHandler[] = [
 			},
 		});
 	}),
+
+	http.get("/api/v1/system/bootstrap-status", () =>
+		HttpResponse.json({
+			data: {
+				job_id: null,
+				status: "idle",
+				start_date: null,
+				end_date: null,
+				total_datasets: 26,
+				completed_datasets: 0,
+				failed_datasets: 0,
+				progress_pct: 0,
+				current_dataset: null,
+				started_at: null,
+				finished_at: null,
+				error: null,
+				datasets: [],
+			},
+		}),
+	),
+
+	http.post("/api/v1/system/actions/bootstrap", async ({ request }) => {
+		const body = (await request.json().catch(() => ({}))) as { start_date?: string; end_date?: string | null };
+		return HttpResponse.json({
+			data: {
+				job_id: "bootstrap-mock",
+				status: "completed",
+				start_date: body.start_date ?? "2025-01-01",
+				end_date: body.end_date ?? null,
+				total_datasets: 26,
+				completed_datasets: 26,
+				failed_datasets: 0,
+				progress_pct: 100,
+				current_dataset: null,
+				started_at: "2026-10-16T13:15:00+08:00",
+				finished_at: "2026-10-16T13:16:00+08:00",
+				error: null,
+				datasets: [],
+			},
+		});
+	}),
 ];

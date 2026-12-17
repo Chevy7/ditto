@@ -7,6 +7,7 @@ export {
 	isDittoTablePresetId,
 } from "./presets";
 export {
+	cycleMultiSortState,
 	cycleSortState,
 	type DittoTableSortState,
 	loadTableColumnPrefs,

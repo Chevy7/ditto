@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 6ac7c607d316242adf15fc92d16ffde43ff1a3e46698771b8972c6c73d782929
+ * Schema SHA-256: e69dafe0ae4ff42202de16af338dc40888e10b024999146c33bd9fc50f25ca4e
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -318,7 +318,13 @@ export interface paths {
         get: operations["backtests_get_run"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Terminal Run
+         * @description 删除已失败或已取消的回测运行记录（运行中/已完成记录不可删）.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        delete: operations["backtests_delete_run"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1391,6 +1397,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/manual/accounts/{account_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename Manual Account
+         * @description Rename display name of an existing MANUAL account without altering events.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        patch: operations["manual_rename_account"];
+        trace?: never;
+    };
     "/api/v1/manual/accounts/{account_id}/attachments": {
         parameters: {
             query?: never;
@@ -2239,6 +2267,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/markets/screener/watched/{screener_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Watched Screener
+         * @description Delete a daily post-close watched screener by id.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        delete: operations["markets_screener_delete_watched"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/metadata/etf-candidates": {
         parameters: {
             query?: never;
@@ -2706,6 +2756,28 @@ export interface paths {
         get: operations["paper_get_session_signal_suggestions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/portfolio/accounts/{account_id}/reconcile-snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reconcile Account Snapshot Route
+         * @description Diff broker holdings & cash snapshot vs Ditto ledger and propose drafts.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["portfolio_reconcile_account_snapshot"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3220,6 +3292,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/portfolio/signal-plans/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Signal Plan
+         * @description Delete an unbooked signal execution plan (refuses plans with booked legs).
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        delete: operations["portfolio_delete_signal_plan"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/portfolio/signal-plans/{plan_id}/book": {
         parameters: {
             query?: never;
@@ -3551,6 +3645,106 @@ export interface paths {
          *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
          */
         delete: operations["research_delete_comparison_evidence"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/custom-factors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Custom Factors
+         * @description List persistent custom factors stored in ditto.sqlite.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        get: operations["research_list_custom_factors"];
+        put?: never;
+        /**
+         * Upsert Custom Factor
+         * @description Validate and persist a custom factor expression into ditto.sqlite.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        post: operations["research_upsert_custom_factor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/custom-factors/{factor_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Custom Factor
+         * @description Delete one persisted custom factor by id.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        delete: operations["research_delete_custom_factor"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/external-signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List External Signals
+         * @description List PIT-validated external alpha signal tables registered in ditto.sqlite.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        get: operations["research_list_external_signals"];
+        put?: never;
+        /**
+         * Register External Signal
+         * @description Validate and register an external Parquet/CSV alpha signal file.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        post: operations["research_register_external_signal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/external-signals/{signal_name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete External Signal
+         * @description Unregister an external alpha signal without deleting user disk files.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        delete: operations["research_delete_external_signal"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4208,6 +4402,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/strategies/v3/portfolios/{portfolio_id}/simulate-joint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Simulate Strategy Portfolio Joint Cash
+         * @description Run joint-cash multi-strategy netting simulation with GC001/futures overlays.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["strategy_portfolios_simulate_joint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/strategies/v3/specs": {
         parameters: {
             query?: never;
@@ -4258,7 +4474,13 @@ export interface paths {
          */
         put: operations["strategies_v3_update"];
         post?: never;
-        delete?: never;
+        /**
+         * Delete Draft Strategy V3
+         * @description Delete a draft-only StrategySpecV3 (refuses active or archived strategies).
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        delete: operations["strategies_v3_delete_draft"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4563,6 +4785,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/actions/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Action Start Bootstrap
+         * @description Trigger background or synchronous 26-table historical lake bootstrap.
+         *
+         *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
+         */
+        post: operations["system_action_bootstrap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/actions/doctor": {
         parameters: {
             query?: never;
@@ -4695,6 +4939,28 @@ export interface paths {
          *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
          */
         post: operations["system_send_test_alert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/bootstrap-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Bootstrap Status
+         * @description Return live progress for the 26-table historical lake bootstrap.
+         *
+         *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
+         */
+        get: operations["system_get_bootstrap_status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4989,10 +5255,34 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[AccountResponse] */
+        APIResponse_AccountResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["AccountResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[AccountReviewResponse] */
         APIResponse_AccountReviewResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["AccountReviewResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[AccountSnapshotReconciliationResponse] */
+        APIResponse_AccountSnapshotReconciliationResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["AccountSnapshotReconciliationResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -5157,6 +5447,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[BootstrapStatusResponse] */
+        APIResponse_BootstrapStatusResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["BootstrapStatusResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[CalendarCustomEventResponse] */
         APIResponse_CalendarCustomEventResponse_: {
             /** @description 响应数据 */
@@ -5289,6 +5591,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[CustomFactorLibraryItemResponse] */
+        APIResponse_CustomFactorLibraryItemResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["CustomFactorLibraryItemResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[DQSummaryResponse] */
         APIResponse_DQSummaryResponse_: {
             /** @description 响应数据 */
@@ -5353,6 +5667,18 @@ export interface components {
         APIResponse_DeleteObservationResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["DeleteObservationResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[DeleteResearchItemResponse] */
+        APIResponse_DeleteResearchItemResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["DeleteResearchItemResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -5437,6 +5763,18 @@ export interface components {
         APIResponse_EtfNavResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["EtfNavResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[ExternalAlphaSignalResponse] */
+        APIResponse_ExternalAlphaSignalResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["ExternalAlphaSignalResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -5761,6 +6099,18 @@ export interface components {
         APIResponse_IntradayVolumeProfileResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["IntradayVolumeProfileResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[JointCashSimulationResponse] */
+        APIResponse_JointCashSimulationResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["JointCashSimulationResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -7332,6 +7682,36 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[tuple[CustomFactorLibraryItemResponse, ...]] */
+        APIResponse_tuple_CustomFactorLibraryItemResponse__________: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["CustomFactorLibraryItemResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[tuple[ExternalAlphaSignalResponse, ...]] */
+        APIResponse_tuple_ExternalAlphaSignalResponse__________: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["ExternalAlphaSignalResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[tuple[FactorEvaluationRunSummaryResponse, ...]] */
         APIResponse_tuple_FactorEvaluationRunSummaryResponse__________: {
             /**
@@ -7658,6 +8038,36 @@ export interface components {
             window_return: string | null;
         };
         /**
+         * AccountSnapshotReconciliationResponse
+         * @description Structured reconciliation report between Ditto ledger and broker snapshot.
+         */
+        AccountSnapshotReconciliationResponse: {
+            /** Account Id */
+            account_id: string;
+            /** Adjustment Drafts */
+            adjustment_drafts: components["schemas"]["ReconciliationAdjustmentDraftResponse"][];
+            /** As Of */
+            as_of: string;
+            /** Broker Cash */
+            broker_cash: string;
+            /** Cash Delta */
+            cash_delta: string;
+            /** Ditto Cash Total */
+            ditto_cash_total: string;
+            /** Matched Count */
+            matched_count: number;
+            /** Mismatch Count */
+            mismatch_count: number;
+            /** Position Diffs */
+            position_diffs: components["schemas"]["PositionReconciliationDiffResponse"][];
+            /** Reconciled */
+            reconciled: boolean;
+            /** Unresolved Count */
+            unresolved_count: number;
+            /** Warnings */
+            warnings: string[];
+        };
+        /**
          * AccountStateComparisonResponse
          * @description Replay 账户状态对比响应.
          */
@@ -7957,7 +8367,7 @@ export interface components {
              * @default equal_weight
              * @enum {string}
              */
-            allocation_method: "equal_weight" | "inverse_vol" | "score_weight" | "risk_parity" | "cvxpy_turnover_penalized";
+            allocation_method: "equal_weight" | "inverse_vol" | "score_weight" | "risk_parity" | "cvxpy_turnover_penalized" | "cvxpy_cvar" | "cvxpy_risk_parity";
             /**
              * Cash Target
              * @default 0
@@ -8005,7 +8415,7 @@ export interface components {
              * Allocation Method
              * @enum {string}
              */
-            allocation_method: "equal_weight" | "inverse_vol" | "score_weight" | "risk_parity" | "cvxpy_turnover_penalized";
+            allocation_method: "equal_weight" | "inverse_vol" | "score_weight" | "risk_parity" | "cvxpy_turnover_penalized" | "cvxpy_cvar" | "cvxpy_risk_parity";
             /** Cash Target */
             cash_target: number;
             /** Enter Rank */
@@ -9456,6 +9866,34 @@ export interface components {
             plan: components["schemas"]["SignalPlanDetailResponse"];
         };
         /**
+         * BootstrapActionRequest
+         * @description Request body for ``POST /api/v1/system/actions/bootstrap``.
+         */
+        BootstrapActionRequest: {
+            /**
+             * Datasets
+             * @description Optional subset of lake datasets (defaults to all 26 tables)
+             */
+            datasets?: string[] | null;
+            /**
+             * End Date
+             * @description Backfill end date (defaults to today)
+             */
+            end_date?: string | null;
+            /**
+             * Run Async
+             * @description Run in a background thread and return immediately when True
+             * @default true
+             */
+            run_async: boolean;
+            /**
+             * Start Date
+             * Format: date
+             * @description Historical backfill start date (YYYY-MM-DD)
+             */
+            start_date: string;
+        };
+        /**
          * BootstrapCi95Response
          * @description Deterministic non-parametric bootstrap 95% confidence interval.
          */
@@ -9472,6 +9910,26 @@ export interface components {
             seed: number;
             /** Upper */
             upper: number;
+        };
+        /**
+         * BootstrapDatasetProgressResponse
+         * @description Single dataset status inside a 26-table historical bootstrap run.
+         */
+        BootstrapDatasetProgressResponse: {
+            /** Dataset Key */
+            dataset_key: string;
+            /** Detail */
+            detail?: string | null;
+            /**
+             * Rows Written
+             * @default 0
+             */
+            rows_written: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "succeeded" | "skipped" | "failed";
         };
         /**
          * BootstrapQuantilesResponse
@@ -9492,6 +9950,44 @@ export interface components {
             p99: number;
             /** Std */
             std: number;
+        };
+        /**
+         * BootstrapStatusResponse
+         * @description Live progress payload for ``GET /api/v1/system/bootstrap-status`` & action.
+         */
+        BootstrapStatusResponse: {
+            /** Completed Datasets */
+            completed_datasets: number;
+            /** Current Dataset */
+            current_dataset?: string | null;
+            /**
+             * Datasets
+             * @default []
+             */
+            datasets: components["schemas"]["BootstrapDatasetProgressResponse"][];
+            /** End Date */
+            end_date?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Failed Datasets */
+            failed_datasets: number;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Job Id */
+            job_id?: string | null;
+            /** Progress Pct */
+            progress_pct: number;
+            /** Start Date */
+            start_date?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "idle" | "running" | "completed" | "failed";
+            /** Total Datasets */
+            total_datasets: number;
         };
         /**
          * BrinsonAttributionResponse
@@ -9549,6 +10045,20 @@ export interface components {
             selection_effect: number;
             /** Total Effect */
             total_effect: number;
+        };
+        /**
+         * BrokerPositionSnapshotItem
+         * @description One broker-reported holding line submitted for reconciliation.
+         */
+        BrokerPositionSnapshotItem: {
+            /** Avg Cost */
+            avg_cost?: number | string | null;
+            /** Name */
+            name?: string | null;
+            /** Quantity */
+            quantity: number | string;
+            /** Symbol Or Id */
+            symbol_or_id: string;
         };
         /**
          * CalendarCustomEventResponse
@@ -12045,6 +12555,12 @@ export interface components {
             /** Account Id */
             account_id: string;
             /**
+             * Broker Template
+             * @default ditto_csv
+             * @enum {string}
+             */
+            broker_template: "ditto_csv" | "tonghuashun" | "eastmoney" | "huatai" | "citic" | "cms";
+            /**
              * Detected Encoding
              * @default utf-8
              */
@@ -12075,6 +12591,66 @@ export interface components {
              * @default []
              */
             warnings: string[];
+        };
+        /**
+         * CustomFactorLibraryItemResponse
+         * @description Persisted custom factor entry stored in ditto.sqlite.
+         */
+        CustomFactorLibraryItemResponse: {
+            asset_class: components["schemas"]["AssetClassParam"];
+            /** Category */
+            category: string;
+            /** Created At */
+            created_at: string;
+            /** Description */
+            description: string;
+            /** Expression */
+            expression: string;
+            /** Factor Id */
+            factor_id: string;
+            /** Last Ic */
+            last_ic?: number | null;
+            /** Last Icir */
+            last_icir?: number | null;
+            /** Name */
+            name: string;
+            /** Tags */
+            tags: string[];
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
+         * CustomFactorUpsertRequestBody
+         * @description Create or update a persistent custom factor expression in ditto.sqlite.
+         */
+        CustomFactorUpsertRequestBody: {
+            /** @default stock */
+            asset_class: components["schemas"]["AssetClassParam"];
+            /**
+             * Category
+             * @default custom
+             */
+            category: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Expression */
+            expression: string;
+            /** Factor Id */
+            factor_id?: string | null;
+            /** Last Ic */
+            last_ic?: number | null;
+            /** Last Icir */
+            last_icir?: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Tags
+             * @default []
+             */
+            tags: string[];
         };
         /**
          * DQAnomalyResponse
@@ -12816,6 +13392,16 @@ export interface components {
             deleted: boolean;
             /** Observation Id */
             observation_id: string;
+        };
+        /**
+         * DeleteResearchItemResponse
+         * @description Deletion receipt for custom factor or external signal registration.
+         */
+        DeleteResearchItemResponse: {
+            /** Deleted */
+            deleted: boolean;
+            /** Item Id */
+            item_id: string;
         };
         /**
          * DeleteResearchResourceResponse
@@ -13967,6 +14553,57 @@ export interface components {
             weight_pct: number;
         };
         /**
+         * ExternalAlphaSignalRegisterRequestBody
+         * @description Register a local PIT-validated Parquet/CSV external alpha signal table.
+         */
+        ExternalAlphaSignalRegisterRequestBody: {
+            /** @default stock */
+            asset_class: components["schemas"]["AssetClassParam"];
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** File Path */
+            file_path: string;
+            /** Signal Name */
+            signal_name: string;
+        };
+        /**
+         * ExternalAlphaSignalResponse
+         * @description Registered external alpha signal table metadata.
+         */
+        ExternalAlphaSignalResponse: {
+            asset_class: components["schemas"]["AssetClassParam"];
+            /** Checksum Sha256 */
+            checksum_sha256: string;
+            /** Description */
+            description: string;
+            /**
+             * File Format
+             * @enum {string}
+             */
+            file_format: "parquet" | "csv";
+            /** Has Available At */
+            has_available_at: boolean;
+            /** Instrument Count */
+            instrument_count: number;
+            /** Max Trade Date */
+            max_trade_date?: string | null;
+            /** Min Trade Date */
+            min_trade_date?: string | null;
+            /** Registered At */
+            registered_at: string;
+            /** Row Count */
+            row_count: number;
+            /** Signal Name */
+            signal_name: string;
+            /** Storage Path */
+            storage_path: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
          * FactorCombineItemRequest
          * @description Named factor expression item.
          */
@@ -14098,6 +14735,27 @@ export interface components {
              * Format: date
              */
             start_date: string;
+        };
+        /**
+         * FactorCrowdingAlertResponse
+         * @description Structured fat-tail kurtosis, holdings correlation, or IC-decay risk alert.
+         */
+        FactorCrowdingAlertResponse: {
+            /** Code */
+            code: string;
+            /** Detail */
+            detail: string;
+            /** Metric Value */
+            metric_value: number;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "warning" | "critical";
+            /** Threshold */
+            threshold: number;
+            /** Title */
+            title: string;
         };
         /**
          * FactorDailyCoverageResponse
@@ -15996,7 +16654,7 @@ export interface components {
              * @default auto
              * @enum {string}
              */
-            parser_format: "auto" | "ditto_csv" | "tonghuashun";
+            parser_format: "auto" | "ditto_csv" | "tonghuashun" | "eastmoney" | "huatai" | "citic" | "cms";
         };
         /**
          * Indicator
@@ -16989,6 +17647,76 @@ export interface components {
             treatment?: string | null;
             /** Verified */
             verified: boolean;
+        };
+        /**
+         * JointCashSimulationResponse
+         * @description Realized single-pool joint-cash netting vs separate-sleeve baseline report.
+         */
+        JointCashSimulationResponse: {
+            /** Dates */
+            dates: string[];
+            /** Futures Hedge Pnl Cny */
+            futures_hedge_pnl_cny: number;
+            /** Futures Roll Cost Cny */
+            futures_roll_cost_cny: number;
+            /** Gc001 Repo Income Cny */
+            gc001_repo_income_cny: number;
+            /** Gross Turnover */
+            gross_turnover: number;
+            /**
+             * Hedged Nav Series
+             * @default []
+             */
+            hedged_nav_series: [
+                string,
+                number
+            ][];
+            /** Member Weights */
+            member_weights: {
+                [key: string]: number;
+            };
+            /** Net Turnover */
+            net_turnover: number;
+            /** Netted Max Drawdown */
+            netted_max_drawdown: number;
+            /** Netted Nav Series */
+            netted_nav_series: [
+                string,
+                number
+            ][];
+            /** Netted Order Count */
+            netted_order_count: number;
+            /** Netted Sharpe */
+            netted_sharpe: number;
+            /** Netted Total Cost Cny */
+            netted_total_cost_cny: number;
+            /** Netted Total Return */
+            netted_total_return: number;
+            /** Netting Alpha Bps */
+            netting_alpha_bps: number;
+            /** Netting Efficiency Pct */
+            netting_efficiency_pct: number;
+            /** Realized Hedged Beta */
+            realized_hedged_beta?: number | null;
+            /** Realized Netting Savings Cny */
+            realized_netting_savings_cny: number;
+            /** Realized Unhedged Beta */
+            realized_unhedged_beta?: number | null;
+            /** Saved Turnover */
+            saved_turnover: number;
+            /** Strategy Ids */
+            strategy_ids: string[];
+            /** Unnetted Nav Series */
+            unnetted_nav_series: [
+                string,
+                number
+            ][];
+            /** Unnetted Order Count */
+            unnetted_order_count: number;
+            /** Unnetted Total Cost Cny */
+            unnetted_total_cost_cny: number;
+            /** Unnetted Total Return */
+            unnetted_total_return: number;
         };
         JsonPrimitive: boolean | number | string | null;
         "JsonValue-Input": components["schemas"]["JsonPrimitive"] | components["schemas"]["JsonValue-Input"][] | {
@@ -19004,7 +19732,9 @@ export interface components {
              */
             slippage_bps: number;
             /** Strategy Id */
-            strategy_id: string;
+            strategy_id?: string | null;
+            /** Strategy Portfolio Id */
+            strategy_portfolio_id?: string | null;
         };
         /**
          * PaperAutoFollowResponse
@@ -19024,6 +19754,8 @@ export interface components {
             slippage_bps: number;
             /** Strategy Id */
             strategy_id: string | null;
+            /** Strategy Portfolio Id */
+            strategy_portfolio_id?: string | null;
             /** Updated At */
             updated_at: string | null;
         };
@@ -20031,6 +20763,11 @@ export interface components {
             /** Cash Weight Pct */
             cash_weight_pct: number | null;
             correlation_matrix_120d?: components["schemas"]["HoldingsCorrelationMatrixResponse"] | null;
+            /**
+             * Crowding Alerts
+             * @default []
+             */
+            crowding_alerts: components["schemas"]["FactorCrowdingAlertResponse"][];
             current_holdings_simulated_120d_risk: components["schemas"]["SimulatedHoldingsRiskResponse"];
             /** Factor Health */
             factor_health: components["schemas"]["FactorHealthLightResponse"][];
@@ -20273,6 +21010,33 @@ export interface components {
         };
         /** @enum {string} */
         PortfolioStatusDTO: "active" | "paused" | "archived";
+        /**
+         * PositionReconciliationDiffResponse
+         * @description Per-security reconciliation result between Ditto ledger and broker snapshot.
+         */
+        PositionReconciliationDiffResponse: {
+            /** Broker Avg Cost */
+            broker_avg_cost: string | null;
+            /** Broker Quantity */
+            broker_quantity: string;
+            /** Delta Quantity */
+            delta_quantity: string;
+            /** Ditto Avg Cost */
+            ditto_avg_cost: string | null;
+            /** Ditto Quantity */
+            ditto_quantity: string;
+            /** Instrument Id */
+            instrument_id: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "matched" | "qty_mismatch" | "missing_in_ditto" | "extra_in_ditto" | "unresolved_symbol";
+            /** Symbol */
+            symbol: string;
+        };
         /**
          * Post5dImpactContributorResponse
          * @description Per-instrument post-5d impact strictly excluding divergence day.
@@ -20547,7 +21311,7 @@ export interface components {
              * @default auto
              * @enum {string}
              */
-            parser_format: "auto" | "ditto_csv" | "tonghuashun";
+            parser_format: "auto" | "ditto_csv" | "tonghuashun" | "eastmoney" | "huatai" | "citic" | "cms";
         };
         /** @enum {string} */
         PriceModeParam: "next_open" | "next_vwap" | "close";
@@ -20844,12 +21608,72 @@ export interface components {
             weekday_label: string;
         };
         /**
+         * ReconcileAccountSnapshotBody
+         * @description Broker holdings & cash snapshot submitted for diffing against Ditto ledger.
+         */
+        ReconcileAccountSnapshotBody: {
+            /**
+             * As Of
+             * Format: date
+             */
+            as_of: string;
+            /** Broker Cash */
+            broker_cash: number | string;
+            /**
+             * Broker Positions
+             * @default []
+             */
+            broker_positions: components["schemas"]["BrokerPositionSnapshotItem"][];
+            /** Snapshot Text */
+            snapshot_text?: string | null;
+        };
+        /**
          * ReconcilePaperSessionBody
          * @description Request one exact EOD reconciliation.
          */
         ReconcilePaperSessionBody: {
             /** Idempotency Key */
             idempotency_key: string;
+        };
+        /**
+         * ReconciliationAdjustmentDraftResponse
+         * @description One ready-to-commit adjustment event draft to close a reconciliation gap.
+         */
+        ReconciliationAdjustmentDraftResponse: {
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "cash" | "position";
+            /** Draft Id */
+            draft_id: string;
+            /**
+             * Event Type
+             * @enum {string}
+             */
+            event_type: "deposit" | "withdrawal" | "dividend" | "interest" | "fee" | "transfer_in" | "transfer_out";
+            /** Flow Position */
+            flow_position: ("start_of_day" | "end_of_day" | "intraday") | null;
+            /** Gross Amount */
+            gross_amount: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Instrument Id */
+            instrument_id: number | null;
+            /** Note */
+            note: string;
+            /** Price */
+            price: string;
+            /** Quantity */
+            quantity: string;
+            /** Reason */
+            reason: string;
+            /** Settlement Date */
+            settlement_date: string;
+            /** Symbol */
+            symbol: string | null;
+            /** Trade Date */
+            trade_date: string;
         };
         /**
          * RecordSignalVetoBody
@@ -21078,6 +21902,14 @@ export interface components {
             trade_date: string;
             /** Volume */
             volume: number;
+        };
+        /**
+         * RenameManualAccountBody
+         * @description Update the display name of an existing MANUAL account.
+         */
+        RenameManualAccountBody: {
+            /** Name */
+            name: string;
         };
         /**
          * ReplayEvidenceSummaryResponse
@@ -22734,20 +23566,82 @@ export interface components {
             veto_tags: string[];
         };
         /**
+         * SimulateJointCashBody
+         * @description Request body for true joint-cash multi-strategy Track 2 netting simulation.
+         */
+        SimulateJointCashBody: {
+            /** As Of Date */
+            as_of_date?: string | null;
+            /**
+             * Commission Rate
+             * @default 0.00025
+             */
+            commission_rate: number;
+            /**
+             * Enable Gc001
+             * @default false
+             */
+            enable_gc001: boolean;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * Gc001 Default Annual Rate
+             * @default 0.018
+             */
+            gc001_default_annual_rate: number;
+            /** Hedge Product */
+            hedge_product?: ("IF" | "IC" | "IM" | "IH") | null;
+            /**
+             * Initial Cash Cny
+             * @default 1000000
+             */
+            initial_cash_cny: number;
+            /**
+             * Slippage Bps
+             * @default 5
+             */
+            slippage_bps: number;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * Target Beta
+             * @default 0
+             */
+            target_beta: number;
+        };
+        /**
          * SimulatedHoldingsRiskResponse
          * @description Explicitly labeled 120d current-holdings back-projected risk simulation.
          */
         SimulatedHoldingsRiskResponse: {
             /** Annualized Volatility Pct */
             annualized_volatility_pct: number | null;
+            /** Cornish Fisher Var 95 Pct */
+            cornish_fisher_var_95_pct?: number | null;
+            /** Cvar 95 Daily Pct */
+            cvar_95_daily_pct?: number | null;
+            /** Cvar 99 Daily Pct */
+            cvar_99_daily_pct?: number | null;
             /** Label */
             label: string;
             /** Max Drawdown Pct */
             max_drawdown_pct: number | null;
+            /** Return Excess Kurtosis */
+            return_excess_kurtosis?: number | null;
+            /** Return Skewness */
+            return_skewness?: number | null;
             /** Sample Days */
             sample_days: number;
             /** Var 95 Daily Pct */
             var_95_daily_pct: number | null;
+            /** Var 99 Daily Pct */
+            var_99_daily_pct?: number | null;
             /** Window Days */
             window_days: number;
         };
@@ -22874,6 +23768,12 @@ export interface components {
             after_cash_available: string;
             /** Before Cash Available */
             before_cash_available: string;
+            /**
+             * Broker Template
+             * @default ditto_csv
+             * @enum {string}
+             */
+            broker_template: "ditto_csv" | "tonghuashun" | "eastmoney" | "huatai" | "citic" | "cms";
             /** Can Commit */
             can_commit: boolean;
             /** Cash Delta */
@@ -27112,6 +28012,94 @@ export interface operations {
             };
         };
     };
+    backtests_delete_run: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_bool_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     backtests_get_audit: {
         parameters: {
             query?: {
@@ -31027,6 +32015,98 @@ export interface operations {
             };
         };
     };
+    manual_rename_account: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameManualAccountBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_AccountResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     manual_upload_attachment: {
         parameters: {
             query?: never;
@@ -34836,6 +35916,94 @@ export interface operations {
             };
         };
     };
+    markets_screener_delete_watched: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                screener_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_bool_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     metadata_list_etf_candidates: {
         parameters: {
             query: {
@@ -36771,6 +37939,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_PaperSignalSuggestionsResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    portfolio_reconcile_account_snapshot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconcileAccountSnapshotBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_AccountSnapshotReconciliationResponse_"];
                 };
             };
             /** @description Bad request */
@@ -39221,6 +40481,94 @@ export interface operations {
             };
         };
     };
+    portfolio_delete_signal_plan: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_bool_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     portfolio_book_signal_plan_leg: {
         parameters: {
             query?: never;
@@ -40595,6 +41943,536 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_DeleteResearchResourceResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_list_custom_factors: {
+        parameters: {
+            query?: {
+                asset_class?: components["schemas"]["AssetClassParam"] | null;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_tuple_CustomFactorLibraryItemResponse__________"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_upsert_custom_factor: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomFactorUpsertRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_CustomFactorLibraryItemResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_delete_custom_factor: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                factor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_DeleteResearchItemResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_list_external_signals: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_tuple_ExternalAlphaSignalResponse__________"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_register_external_signal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalAlphaSignalRegisterRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_ExternalAlphaSignalResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_delete_external_signal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                signal_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_DeleteResearchItemResponse_"];
                 };
             };
             /** @description Bad request */
@@ -43990,6 +45868,98 @@ export interface operations {
             };
         };
     };
+    strategy_portfolios_simulate_joint: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                portfolio_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulateJointCashBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_JointCashSimulationResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     strategies_v3_list: {
         parameters: {
             query?: {
@@ -44283,6 +46253,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_StrategyV3Response_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    strategies_v3_delete_draft: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_bool_"];
                 };
             };
             /** @description Bad request */
@@ -45610,6 +47668,96 @@ export interface operations {
             };
         };
     };
+    system_action_bootstrap: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BootstrapActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_BootstrapStatusResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     system_action_doctor: {
         parameters: {
             query?: never;
@@ -46165,6 +48313,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_TestAlertResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    system_get_bootstrap_status: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_BootstrapStatusResponse_"];
                 };
             };
             /** @description Bad request */

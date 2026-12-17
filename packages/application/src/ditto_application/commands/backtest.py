@@ -693,6 +693,21 @@ class CancelRunHandler:
 
         self._run_service.mark_cancelled(run_id)
 
+    def delete_terminal(self, run_id: str) -> bool:
+        """Delete a failed or cancelled backtest run; reject active/completed runs."""
+        record = self._run_service.get_run(run_id)
+        if record is None:
+            raise AppCommandError(f"Run not found: {run_id}")
+        if record.status not in {"failed", "cancelled"}:
+            raise AppCommandError(
+                f"Cannot delete run in '{record.status}' status; "
+                "only failed or cancelled runs can be deleted"
+            )
+        deleter = getattr(self._run_service, "delete_terminal_run", None)
+        if not callable(deleter):
+            raise AppCommandError("configured run store does not support deletion")
+        return bool(deleter(run_id))
+
 
 class RetryRunHandler:
     """

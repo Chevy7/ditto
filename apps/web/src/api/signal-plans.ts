@@ -167,6 +167,12 @@ export async function unvetoSignalPlan(planId: string): Promise<SignalPlanDetail
 	});
 }
 
+export async function deleteSignalPlan(planId: string): Promise<boolean> {
+	return apiClient.delete("/api/v1/portfolio/signal-plans/{plan_id}", {
+		params: { path: { plan_id: planId } },
+	});
+}
+
 export async function batchSimulateSignals(body: BatchSimulateInput): Promise<BatchSimulateResponse> {
 	return apiClient.post("/api/v1/portfolio/signals/batch-simulate", {
 		body: { max_industry_weight: 0.3, single_risk_1r_budget_pct: 0.01, ...body } as BatchSimulateBody,

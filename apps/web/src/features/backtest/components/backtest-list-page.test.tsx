@@ -186,4 +186,40 @@ describe("BacktestListPage", () => {
 		await user.click(ninth);
 		expect(screen.getByTestId("compare-selection-count")).toHaveTextContent("8/8");
 	});
+
+	it("surfaces an explicit error alert when deleting a failed backtest run fails", async () => {
+		const user = userEvent.setup();
+		server.use(
+			http.get("/api/v1/backtests/runs", () =>
+				HttpResponse.json({
+					data: [
+						{
+							run_id: "bt-failed-del",
+							strategy_id: "seed_etf_industry_rotation",
+							strategy_version: "4",
+							mode: "backtest",
+							status: "failed",
+							started_at: "2026-08-28T09:00:00Z",
+							completed_at: "2026-08-28T09:02:00Z",
+							error_message: "boom",
+							parent_run_id: "",
+							benchmark_return: null,
+							progress_pct: 50,
+							current_step: "failed",
+							completed_days: 10,
+							total_days: 20,
+						},
+					],
+				}),
+			),
+			http.delete("/api/v1/backtests/runs/bt-failed-del", () =>
+				HttpResponse.json({ detail: "run locked by audit" }, { status: 409 }),
+			),
+		);
+
+		render(<BacktestListPage />, { wrapper });
+		const delBtn = await screen.findByTestId("backtest-delete-run-bt-failed-del");
+		await user.click(delBtn);
+		expect(await screen.findByTestId("backtest-delete-error")).toHaveTextContent(/删除回测失败/);
+	});
 });

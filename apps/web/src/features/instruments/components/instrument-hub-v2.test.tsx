@@ -59,11 +59,11 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		expect(screen.queryByRole("tab", { name: "概览" })).toBeNull();
 		expect(screen.getByRole("tab", { name: "行情" })).toHaveAttribute("aria-selected", "true");
 
-		// Press W global shortcut toggles local watchlist on and off
+		// Press W global shortcut toggles watchlist on and off
 		fireEvent.keyDown(window, { key: "w" });
-		expect(screen.getByText(/已加入本机自选/)).toBeInTheDocument();
+		expect(screen.getByText(/已加入自选股/)).toBeInTheDocument();
 		fireEvent.keyDown(window, { key: "w" });
-		expect(screen.getByText(/已移出本机自选/)).toBeInTheDocument();
+		expect(screen.getByText(/已移出自选股/)).toBeInTheDocument();
 
 		// Click fundamentals tab -> triggers controlled onTabChange("fundamentals")
 		await user.click(screen.getByRole("tab", { name: "财务与事件" }));

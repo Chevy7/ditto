@@ -22,6 +22,7 @@ const THEME_FILE_MAP = [
 		selectorPattern: '[data-theme="carbon"][data-market-region="intl"]',
 		excludePatterns: [],
 	},
+	{ filename: "density-ultra-compact.json", selectorPattern: 'data-density="ultra-compact"', excludePatterns: [] },
 	{ filename: "density-compact.json", selectorPattern: 'data-density="compact"', excludePatterns: [] },
 	{ filename: "density-relaxed.json", selectorPattern: 'data-density="relaxed"', excludePatterns: [] },
 ] as const;
@@ -469,6 +470,9 @@ export function buildThemeFiles(
 		setNestedValue(carbonIntlObj, path, dtcg);
 	}
 	writeFileSync(join(themesDir, "carbon-intl.json"), serializeJson(carbonIntlObj));
+
+	// ── density-ultra-compact.json ──────────────
+	writeDensityFile({ themesDir, bySelector, overrideDtcg, nameToDtcg, preset: "ultra-compact" });
 
 	// ── density-compact.json ────────────────────
 	writeDensityFile({ themesDir, bySelector, overrideDtcg, nameToDtcg, preset: "compact" });

@@ -83,6 +83,47 @@
         "title": "APIResponse[AccountLedgerResponse]",
         "type": "object"
       },
+      "APIResponse_AccountResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AccountResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[AccountResponse]",
+        "type": "object"
+      },
       "APIResponse_AccountReviewResponse_": {
         "properties": {
           "data": {
@@ -122,6 +163,47 @@
           "data"
         ],
         "title": "APIResponse[AccountReviewResponse]",
+        "type": "object"
+      },
+      "APIResponse_AccountSnapshotReconciliationResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AccountSnapshotReconciliationResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[AccountSnapshotReconciliationResponse]",
         "type": "object"
       },
       "APIResponse_AlertPreferencesResponse_": {
@@ -657,6 +739,47 @@
         "title": "APIResponse[BookSignalPlanLegResponse]",
         "type": "object"
       },
+      "APIResponse_BootstrapStatusResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BootstrapStatusResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[BootstrapStatusResponse]",
+        "type": "object"
+      },
       "APIResponse_CalendarCustomEventResponse_": {
         "properties": {
           "data": {
@@ -1108,6 +1231,47 @@
         "title": "APIResponse[CsvImportResponse]",
         "type": "object"
       },
+      "APIResponse_CustomFactorLibraryItemResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CustomFactorLibraryItemResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[CustomFactorLibraryItemResponse]",
+        "type": "object"
+      },
       "APIResponse_DQSummaryResponse_": {
         "properties": {
           "data": {
@@ -1352,6 +1516,47 @@
           "data"
         ],
         "title": "APIResponse[DeleteObservationResponse]",
+        "type": "object"
+      },
+      "APIResponse_DeleteResearchItemResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DeleteResearchItemResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[DeleteResearchItemResponse]",
         "type": "object"
       },
       "APIResponse_DeleteResearchResourceResponse_": {
@@ -1639,6 +1844,47 @@
           "data"
         ],
         "title": "APIResponse[EtfNavResponse]",
+        "type": "object"
+      },
+      "APIResponse_ExternalAlphaSignalResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ExternalAlphaSignalResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[ExternalAlphaSignalResponse]",
         "type": "object"
       },
       "APIResponse_FactorCombineResponse_": {
@@ -2746,6 +2992,47 @@
           "data"
         ],
         "title": "APIResponse[IntradayVolumeProfileResponse]",
+        "type": "object"
+      },
+      "APIResponse_JointCashSimulationResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/JointCashSimulationResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[JointCashSimulationResponse]",
         "type": "object"
       },
       "APIResponse_LineageResponse_": {
@@ -7904,6 +8191,96 @@
         "title": "APIResponse[tuple[ClassicBacktestRecipeResponse, ...]]",
         "type": "object"
       },
+      "APIResponse_tuple_CustomFactorLibraryItemResponse__________": {
+        "properties": {
+          "data": {
+            "description": "响应数据",
+            "items": {
+              "$ref": "#/components/schemas/CustomFactorLibraryItemResponse"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[tuple[CustomFactorLibraryItemResponse, ...]]",
+        "type": "object"
+      },
+      "APIResponse_tuple_ExternalAlphaSignalResponse__________": {
+        "properties": {
+          "data": {
+            "description": "响应数据",
+            "items": {
+              "$ref": "#/components/schemas/ExternalAlphaSignalResponse"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[tuple[ExternalAlphaSignalResponse, ...]]",
+        "type": "object"
+      },
       "APIResponse_tuple_FactorEvaluationRunSummaryResponse__________": {
         "properties": {
           "data": {
@@ -8830,6 +9207,87 @@
         "title": "AccountRiskSegmentResponse",
         "type": "object"
       },
+      "AccountSnapshotReconciliationResponse": {
+        "description": "Structured reconciliation report between Ditto ledger and broker snapshot.",
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "adjustment_drafts": {
+            "items": {
+              "$ref": "#/components/schemas/ReconciliationAdjustmentDraftResponse"
+            },
+            "title": "Adjustment Drafts",
+            "type": "array"
+          },
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "broker_cash": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Broker Cash",
+            "type": "string"
+          },
+          "cash_delta": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cash Delta",
+            "type": "string"
+          },
+          "ditto_cash_total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Ditto Cash Total",
+            "type": "string"
+          },
+          "matched_count": {
+            "title": "Matched Count",
+            "type": "integer"
+          },
+          "mismatch_count": {
+            "title": "Mismatch Count",
+            "type": "integer"
+          },
+          "position_diffs": {
+            "items": {
+              "$ref": "#/components/schemas/PositionReconciliationDiffResponse"
+            },
+            "title": "Position Diffs",
+            "type": "array"
+          },
+          "reconciled": {
+            "title": "Reconciled",
+            "type": "boolean"
+          },
+          "unresolved_count": {
+            "title": "Unresolved Count",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "account_id",
+          "as_of",
+          "reconciled",
+          "ditto_cash_total",
+          "broker_cash",
+          "cash_delta",
+          "matched_count",
+          "mismatch_count",
+          "unresolved_count",
+          "position_diffs",
+          "adjustment_drafts",
+          "warnings"
+        ],
+        "title": "AccountSnapshotReconciliationResponse",
+        "type": "object"
+      },
       "AccountStateComparisonResponse": {
         "description": "Replay 账户状态对比响应.",
         "properties": {
@@ -9344,7 +9802,9 @@
               "inverse_vol",
               "score_weight",
               "risk_parity",
-              "cvxpy_turnover_penalized"
+              "cvxpy_turnover_penalized",
+              "cvxpy_cvar",
+              "cvxpy_risk_parity"
             ],
             "title": "Allocation Method",
             "type": "string"
@@ -9445,7 +9905,9 @@
               "inverse_vol",
               "score_weight",
               "risk_parity",
-              "cvxpy_turnover_penalized"
+              "cvxpy_turnover_penalized",
+              "cvxpy_cvar",
+              "cvxpy_risk_parity"
             ],
             "title": "Allocation Method",
             "type": "string"
@@ -12973,6 +13435,57 @@
         "title": "BookSignalPlanLegResponse",
         "type": "object"
       },
+      "BootstrapActionRequest": {
+        "additionalProperties": false,
+        "description": "Request body for ``POST /api/v1/system/actions/bootstrap``.",
+        "properties": {
+          "datasets": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional subset of lake datasets (defaults to all 26 tables)",
+            "title": "Datasets"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Backfill end date (defaults to today)",
+            "title": "End Date"
+          },
+          "run_async": {
+            "default": true,
+            "description": "Run in a background thread and return immediately when True",
+            "title": "Run Async",
+            "type": "boolean"
+          },
+          "start_date": {
+            "description": "Historical backfill start date (YYYY-MM-DD)",
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_date"
+        ],
+        "title": "BootstrapActionRequest",
+        "type": "object"
+      },
       "BootstrapCi95Response": {
         "description": "Deterministic non-parametric bootstrap 95% confidence interval.",
         "properties": {
@@ -13010,6 +13523,48 @@
           "seed"
         ],
         "title": "BootstrapCi95Response",
+        "type": "object"
+      },
+      "BootstrapDatasetProgressResponse": {
+        "description": "Single dataset status inside a 26-table historical bootstrap run.",
+        "properties": {
+          "dataset_key": {
+            "title": "Dataset Key",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "rows_written": {
+            "default": 0,
+            "title": "Rows Written",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "running",
+              "succeeded",
+              "skipped",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset_key",
+          "status"
+        ],
+        "title": "BootstrapDatasetProgressResponse",
         "type": "object"
       },
       "BootstrapQuantilesResponse": {
@@ -13055,6 +13610,131 @@
           "std"
         ],
         "title": "BootstrapQuantilesResponse",
+        "type": "object"
+      },
+      "BootstrapStatusResponse": {
+        "description": "Live progress payload for ``GET /api/v1/system/bootstrap-status`` & action.",
+        "properties": {
+          "completed_datasets": {
+            "title": "Completed Datasets",
+            "type": "integer"
+          },
+          "current_dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Dataset"
+          },
+          "datasets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BootstrapDatasetProgressResponse"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "failed_datasets": {
+            "title": "Failed Datasets",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "progress_pct": {
+            "title": "Progress Pct",
+            "type": "number"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "idle",
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total_datasets": {
+            "title": "Total Datasets",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "total_datasets",
+          "completed_datasets",
+          "failed_datasets",
+          "progress_pct"
+        ],
+        "title": "BootstrapStatusResponse",
         "type": "object"
       },
       "BrinsonAttributionResponse": {
@@ -13192,6 +13872,65 @@
           "total_effect"
         ],
         "title": "BrinsonBucketResponse",
+        "type": "object"
+      },
+      "BrokerPositionSnapshotItem": {
+        "additionalProperties": false,
+        "description": "One broker-reported holding line submitted for reconciliation.",
+        "properties": {
+          "avg_cost": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Cost"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "symbol_or_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Symbol Or Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol_or_id",
+          "quantity"
+        ],
+        "title": "BrokerPositionSnapshotItem",
         "type": "object"
       },
       "CalendarCustomEventResponse": {
@@ -19076,6 +19815,19 @@
             "title": "Account Id",
             "type": "string"
           },
+          "broker_template": {
+            "default": "ditto_csv",
+            "enum": [
+              "ditto_csv",
+              "tonghuashun",
+              "eastmoney",
+              "huatai",
+              "citic",
+              "cms"
+            ],
+            "title": "Broker Template",
+            "type": "string"
+          },
           "detected_encoding": {
             "default": "utf-8",
             "title": "Detected Encoding",
@@ -19139,6 +19891,167 @@
           "errors"
         ],
         "title": "CsvImportResponse",
+        "type": "object"
+      },
+      "CustomFactorLibraryItemResponse": {
+        "additionalProperties": false,
+        "description": "Persisted custom factor entry stored in ditto.sqlite.",
+        "properties": {
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "expression": {
+            "title": "Expression",
+            "type": "string"
+          },
+          "factor_id": {
+            "title": "Factor Id",
+            "type": "string"
+          },
+          "last_ic": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ic"
+          },
+          "last_icir": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Icir"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "factor_id",
+          "name",
+          "expression",
+          "asset_class",
+          "category",
+          "description",
+          "tags",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CustomFactorLibraryItemResponse",
+        "type": "object"
+      },
+      "CustomFactorUpsertRequestBody": {
+        "additionalProperties": false,
+        "description": "Create or update a persistent custom factor expression in ditto.sqlite.",
+        "properties": {
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam",
+            "default": "stock"
+          },
+          "category": {
+            "default": "custom",
+            "maxLength": 40,
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "expression": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Expression",
+            "type": "string"
+          },
+          "factor_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Factor Id"
+          },
+          "last_ic": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ic"
+          },
+          "last_icir": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Icir"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "expression"
+        ],
+        "title": "CustomFactorUpsertRequestBody",
         "type": "object"
       },
       "DQAnomalyResponse": {
@@ -20526,6 +21439,26 @@
           "deleted"
         ],
         "title": "DeleteObservationResponse",
+        "type": "object"
+      },
+      "DeleteResearchItemResponse": {
+        "additionalProperties": false,
+        "description": "Deletion receipt for custom factor or external signal registration.",
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "item_id"
+        ],
+        "title": "DeleteResearchItemResponse",
         "type": "object"
       },
       "DeleteResearchResourceResponse": {
@@ -23561,6 +24494,132 @@
         "title": "ExposureBarItemResponse",
         "type": "object"
       },
+      "ExternalAlphaSignalRegisterRequestBody": {
+        "additionalProperties": false,
+        "description": "Register a local PIT-validated Parquet/CSV external alpha signal table.",
+        "properties": {
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam",
+            "default": "stock"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "file_path": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "File Path",
+            "type": "string"
+          },
+          "signal_name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Signal Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal_name",
+          "file_path"
+        ],
+        "title": "ExternalAlphaSignalRegisterRequestBody",
+        "type": "object"
+      },
+      "ExternalAlphaSignalResponse": {
+        "additionalProperties": false,
+        "description": "Registered external alpha signal table metadata.",
+        "properties": {
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam"
+          },
+          "checksum_sha256": {
+            "title": "Checksum Sha256",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "file_format": {
+            "enum": [
+              "parquet",
+              "csv"
+            ],
+            "title": "File Format",
+            "type": "string"
+          },
+          "has_available_at": {
+            "title": "Has Available At",
+            "type": "boolean"
+          },
+          "instrument_count": {
+            "title": "Instrument Count",
+            "type": "integer"
+          },
+          "max_trade_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Trade Date"
+          },
+          "min_trade_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Trade Date"
+          },
+          "registered_at": {
+            "title": "Registered At",
+            "type": "string"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "signal_name": {
+            "title": "Signal Name",
+            "type": "string"
+          },
+          "storage_path": {
+            "title": "Storage Path",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal_name",
+          "storage_path",
+          "file_format",
+          "asset_class",
+          "description",
+          "row_count",
+          "instrument_count",
+          "has_available_at",
+          "checksum_sha256",
+          "registered_at",
+          "updated_at"
+        ],
+        "title": "ExternalAlphaSignalResponse",
+        "type": "object"
+      },
       "FactorCombineItemRequest": {
         "additionalProperties": false,
         "description": "Named factor expression item.",
@@ -23860,6 +24919,50 @@
           "end_date"
         ],
         "title": "FactorCorrelationRequestBody",
+        "type": "object"
+      },
+      "FactorCrowdingAlertResponse": {
+        "description": "Structured fat-tail kurtosis, holdings correlation, or IC-decay risk alert.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "metric_value": {
+            "title": "Metric Value",
+            "type": "number"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "threshold": {
+            "title": "Threshold",
+            "type": "number"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "title",
+          "detail",
+          "metric_value",
+          "threshold"
+        ],
+        "title": "FactorCrowdingAlertResponse",
         "type": "object"
       },
       "FactorDailyCoverageResponse": {
@@ -28382,7 +29485,11 @@
             "enum": [
               "auto",
               "ditto_csv",
-              "tonghuashun"
+              "tonghuashun",
+              "eastmoney",
+              "huatai",
+              "citic",
+              "cms"
             ],
             "title": "Parser Format",
             "type": "string"
@@ -30873,6 +31980,200 @@
           "knowledge_date"
         ],
         "title": "IssuerNoticeResponse",
+        "type": "object"
+      },
+      "JointCashSimulationResponse": {
+        "description": "Realized single-pool joint-cash netting vs separate-sleeve baseline report.",
+        "properties": {
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "futures_hedge_pnl_cny": {
+            "title": "Futures Hedge Pnl Cny",
+            "type": "number"
+          },
+          "futures_roll_cost_cny": {
+            "title": "Futures Roll Cost Cny",
+            "type": "number"
+          },
+          "gc001_repo_income_cny": {
+            "title": "Gc001 Repo Income Cny",
+            "type": "number"
+          },
+          "gross_turnover": {
+            "title": "Gross Turnover",
+            "type": "number"
+          },
+          "hedged_nav_series": {
+            "default": [],
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Hedged Nav Series",
+            "type": "array"
+          },
+          "member_weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Member Weights",
+            "type": "object"
+          },
+          "net_turnover": {
+            "title": "Net Turnover",
+            "type": "number"
+          },
+          "netted_max_drawdown": {
+            "title": "Netted Max Drawdown",
+            "type": "number"
+          },
+          "netted_nav_series": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Netted Nav Series",
+            "type": "array"
+          },
+          "netted_order_count": {
+            "title": "Netted Order Count",
+            "type": "integer"
+          },
+          "netted_sharpe": {
+            "title": "Netted Sharpe",
+            "type": "number"
+          },
+          "netted_total_cost_cny": {
+            "title": "Netted Total Cost Cny",
+            "type": "number"
+          },
+          "netted_total_return": {
+            "title": "Netted Total Return",
+            "type": "number"
+          },
+          "netting_alpha_bps": {
+            "title": "Netting Alpha Bps",
+            "type": "number"
+          },
+          "netting_efficiency_pct": {
+            "title": "Netting Efficiency Pct",
+            "type": "number"
+          },
+          "realized_hedged_beta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Hedged Beta"
+          },
+          "realized_netting_savings_cny": {
+            "title": "Realized Netting Savings Cny",
+            "type": "number"
+          },
+          "realized_unhedged_beta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Unhedged Beta"
+          },
+          "saved_turnover": {
+            "title": "Saved Turnover",
+            "type": "number"
+          },
+          "strategy_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Strategy Ids",
+            "type": "array"
+          },
+          "unnetted_nav_series": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Unnetted Nav Series",
+            "type": "array"
+          },
+          "unnetted_order_count": {
+            "title": "Unnetted Order Count",
+            "type": "integer"
+          },
+          "unnetted_total_cost_cny": {
+            "title": "Unnetted Total Cost Cny",
+            "type": "number"
+          },
+          "unnetted_total_return": {
+            "title": "Unnetted Total Return",
+            "type": "number"
+          }
+        },
+        "required": [
+          "strategy_ids",
+          "member_weights",
+          "dates",
+          "netted_nav_series",
+          "unnetted_nav_series",
+          "gross_turnover",
+          "net_turnover",
+          "saved_turnover",
+          "netting_efficiency_pct",
+          "unnetted_total_cost_cny",
+          "netted_total_cost_cny",
+          "realized_netting_savings_cny",
+          "gc001_repo_income_cny",
+          "futures_hedge_pnl_cny",
+          "futures_roll_cost_cny",
+          "netted_total_return",
+          "unnetted_total_return",
+          "netting_alpha_bps",
+          "netted_sharpe",
+          "netted_max_drawdown",
+          "netted_order_count",
+          "unnetted_order_count"
+        ],
+        "title": "JointCashSimulationResponse",
         "type": "object"
       },
       "JsonPrimitive": {
@@ -35895,14 +37196,33 @@
             "type": "number"
           },
           "strategy_id": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Strategy Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "strategy_portfolio_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Portfolio Id"
           }
         },
         "required": [
-          "strategy_id",
           "auto_follow"
         ],
         "title": "PaperAutoFollowBody",
@@ -35941,6 +37261,17 @@
               }
             ],
             "title": "Strategy Id"
+          },
+          "strategy_portfolio_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Portfolio Id"
           },
           "updated_at": {
             "anyOf": [
@@ -38427,6 +39758,14 @@
               }
             ]
           },
+          "crowding_alerts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FactorCrowdingAlertResponse"
+            },
+            "title": "Crowding Alerts",
+            "type": "array"
+          },
           "current_holdings_simulated_120d_risk": {
             "$ref": "#/components/schemas/SimulatedHoldingsRiskResponse"
           },
@@ -39073,6 +40412,93 @@
           "archived"
         ],
         "type": "string"
+      },
+      "PositionReconciliationDiffResponse": {
+        "description": "Per-security reconciliation result between Ditto ledger and broker snapshot.",
+        "properties": {
+          "broker_avg_cost": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker Avg Cost"
+          },
+          "broker_quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Broker Quantity",
+            "type": "string"
+          },
+          "delta_quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Delta Quantity",
+            "type": "string"
+          },
+          "ditto_avg_cost": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ditto Avg Cost"
+          },
+          "ditto_quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Ditto Quantity",
+            "type": "string"
+          },
+          "instrument_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "matched",
+              "qty_mismatch",
+              "missing_in_ditto",
+              "extra_in_ditto",
+              "unresolved_symbol"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "instrument_id",
+          "symbol",
+          "name",
+          "ditto_quantity",
+          "broker_quantity",
+          "delta_quantity",
+          "ditto_avg_cost",
+          "broker_avg_cost"
+        ],
+        "title": "PositionReconciliationDiffResponse",
+        "type": "object"
       },
       "Post5dImpactContributorResponse": {
         "description": "Per-instrument post-5d impact strictly excluding divergence day.",
@@ -39931,7 +41357,11 @@
             "enum": [
               "auto",
               "ditto_csv",
-              "tonghuashun"
+              "tonghuashun",
+              "eastmoney",
+              "huatai",
+              "citic",
+              "cms"
             ],
             "title": "Parser Format",
             "type": "string"
@@ -40631,6 +42061,56 @@
         "title": "RebalanceTimingSlotResponse",
         "type": "object"
       },
+      "ReconcileAccountSnapshotBody": {
+        "additionalProperties": false,
+        "description": "Broker holdings & cash snapshot submitted for diffing against Ditto ledger.",
+        "properties": {
+          "as_of": {
+            "format": "date",
+            "title": "As Of",
+            "type": "string"
+          },
+          "broker_cash": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Broker Cash"
+          },
+          "broker_positions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BrokerPositionSnapshotItem"
+            },
+            "title": "Broker Positions",
+            "type": "array"
+          },
+          "snapshot_text": {
+            "anyOf": [
+              {
+                "maxLength": 500000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Text"
+          }
+        },
+        "required": [
+          "as_of",
+          "broker_cash"
+        ],
+        "title": "ReconcileAccountSnapshotBody",
+        "type": "object"
+      },
       "ReconcilePaperSessionBody": {
         "additionalProperties": false,
         "description": "Request one exact EOD reconciliation.",
@@ -40646,6 +42126,127 @@
           "idempotency_key"
         ],
         "title": "ReconcilePaperSessionBody",
+        "type": "object"
+      },
+      "ReconciliationAdjustmentDraftResponse": {
+        "description": "One ready-to-commit adjustment event draft to close a reconciliation gap.",
+        "properties": {
+          "category": {
+            "enum": [
+              "cash",
+              "position"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "draft_id": {
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "event_type": {
+            "enum": [
+              "deposit",
+              "withdrawal",
+              "dividend",
+              "interest",
+              "fee",
+              "transfer_in",
+              "transfer_out"
+            ],
+            "title": "Event Type",
+            "type": "string"
+          },
+          "flow_position": {
+            "anyOf": [
+              {
+                "enum": [
+                  "start_of_day",
+                  "end_of_day",
+                  "intraday"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Position"
+          },
+          "gross_amount": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Gross Amount",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "instrument_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Id"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "price": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Price",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "settlement_date": {
+            "title": "Settlement Date",
+            "type": "string"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_id",
+          "category",
+          "event_type",
+          "trade_date",
+          "settlement_date",
+          "idempotency_key",
+          "instrument_id",
+          "symbol",
+          "quantity",
+          "price",
+          "gross_amount",
+          "flow_position",
+          "note",
+          "reason"
+        ],
+        "title": "ReconciliationAdjustmentDraftResponse",
         "type": "object"
       },
       "RecordSignalVetoBody": {
@@ -41239,6 +42840,23 @@
           "relative_volume"
         ],
         "title": "RelativeVolumePointResponse",
+        "type": "object"
+      },
+      "RenameManualAccountBody": {
+        "additionalProperties": false,
+        "description": "Update the display name of an existing MANUAL account.",
+        "properties": {
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "RenameManualAccountBody",
         "type": "object"
       },
       "ReplayEvidenceSummaryResponse": {
@@ -45166,6 +46784,97 @@
         "title": "SignalVetoResponse",
         "type": "object"
       },
+      "SimulateJointCashBody": {
+        "additionalProperties": false,
+        "description": "Request body for true joint-cash multi-strategy Track 2 netting simulation.",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "commission_rate": {
+            "default": 0.00025,
+            "maximum": 0.01,
+            "minimum": 0.0,
+            "title": "Commission Rate",
+            "type": "number"
+          },
+          "enable_gc001": {
+            "default": false,
+            "title": "Enable Gc001",
+            "type": "boolean"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "gc001_default_annual_rate": {
+            "default": 0.018,
+            "maximum": 0.25,
+            "minimum": 0.0,
+            "title": "Gc001 Default Annual Rate",
+            "type": "number"
+          },
+          "hedge_product": {
+            "anyOf": [
+              {
+                "enum": [
+                  "IF",
+                  "IC",
+                  "IM",
+                  "IH"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hedge Product"
+          },
+          "initial_cash_cny": {
+            "default": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000000000.0,
+            "title": "Initial Cash Cny",
+            "type": "number"
+          },
+          "slippage_bps": {
+            "default": 5.0,
+            "maximum": 200.0,
+            "minimum": 0.0,
+            "title": "Slippage Bps",
+            "type": "number"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "target_beta": {
+            "default": 0.0,
+            "maximum": 1.5,
+            "minimum": 0.0,
+            "title": "Target Beta",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "SimulateJointCashBody",
+        "type": "object"
+      },
       "SimulatedHoldingsRiskResponse": {
         "description": "Explicitly labeled 120d current-holdings back-projected risk simulation.",
         "properties": {
@@ -45179,6 +46888,39 @@
               }
             ],
             "title": "Annualized Volatility Pct"
+          },
+          "cornish_fisher_var_95_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cornish Fisher Var 95 Pct"
+          },
+          "cvar_95_daily_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cvar 95 Daily Pct"
+          },
+          "cvar_99_daily_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cvar 99 Daily Pct"
           },
           "label": {
             "title": "Label",
@@ -45195,6 +46937,28 @@
             ],
             "title": "Max Drawdown Pct"
           },
+          "return_excess_kurtosis": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Excess Kurtosis"
+          },
+          "return_skewness": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Skewness"
+          },
           "sample_days": {
             "title": "Sample Days",
             "type": "integer"
@@ -45209,6 +46973,17 @@
               }
             ],
             "title": "Var 95 Daily Pct"
+          },
+          "var_99_daily_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Var 99 Daily Pct"
           },
           "window_days": {
             "title": "Window Days",
@@ -45551,6 +47326,19 @@
           "before_cash_available": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Before Cash Available",
+            "type": "string"
+          },
+          "broker_template": {
+            "default": "ditto_csv",
+            "enum": [
+              "ditto_csv",
+              "tonghuashun",
+              "eastmoney",
+              "huatai",
+              "citic",
+              "cms"
+            ],
+            "title": "Broker Template",
             "type": "string"
           },
           "can_commit": {
@@ -54850,6 +56638,120 @@
       }
     },
     "/api/v1/backtests/runs/{run_id}": {
+      "delete": {
+        "description": "删除已失败或已取消的回测运行记录（运行中/已完成记录不可删）.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "backtests_delete_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_bool_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Delete Terminal Run",
+        "tags": [
+          "backtests"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      },
       "get": {
         "description": "获取回测运行详情.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "backtests_get_run",
@@ -61075,6 +62977,133 @@
         "x-ditto-maturity": "initial-focus"
       }
     },
+    "/api/v1/manual/accounts/{account_id}": {
+      "patch": {
+        "description": "Rename display name of an existing MANUAL account without altering events.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "manual_rename_account",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameManualAccountBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_AccountResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Rename Manual Account",
+        "tags": [
+          "manual"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
     "/api/v1/manual/accounts/{account_id}/attachments": {
       "post": {
         "description": "Store one safe local lightweight snapshot/note under <state_root>/attachments.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
@@ -66566,6 +68595,122 @@
         "x-ditto-maturity": "initial-focus"
       }
     },
+    "/api/v1/markets/screener/watched/{screener_id}": {
+      "delete": {
+        "description": "Delete a daily post-close watched screener by id.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "markets_screener_delete_watched",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "screener_id",
+            "required": true,
+            "schema": {
+              "title": "Screener Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_bool_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Delete Watched Screener",
+        "tags": [
+          "markets"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
     "/api/v1/metadata/etf-candidates": {
       "get": {
         "description": "Compare ETFs by exposure using one explicit published reference snapshot.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
@@ -69643,6 +71788,133 @@
         "summary": "Get Paper Session Signal Suggestions",
         "tags": [
           "paper"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/portfolio/accounts/{account_id}/reconcile-snapshot": {
+      "post": {
+        "description": "Diff broker holdings & cash snapshot vs Ditto ledger and propose drafts.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "portfolio_reconcile_account_snapshot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconcileAccountSnapshotBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_AccountSnapshotReconciliationResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Reconcile Account Snapshot Route",
+        "tags": [
+          "portfolio"
         ],
         "x-ditto-maturity": "initial-focus"
       }
@@ -73654,6 +75926,123 @@
         "x-ditto-maturity": "initial-focus"
       }
     },
+    "/api/v1/portfolio/signal-plans/{plan_id}": {
+      "delete": {
+        "description": "Delete an unbooked signal execution plan (refuses plans with booked legs).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "portfolio_delete_signal_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_bool_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Delete Signal Plan",
+        "tags": [
+          "portfolio"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
     "/api/v1/portfolio/signal-plans/{plan_id}/book": {
       "post": {
         "description": "Book ``confirmed_pending`` to the Manual ledger and append a fill leg.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
@@ -75709,6 +78098,698 @@
           }
         },
         "summary": "Delete Comparison Evidence",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      }
+    },
+    "/api/v1/research/custom-factors": {
+      "get": {
+        "description": "List persistent custom factors stored in ditto.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_list_custom_factors",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "asset_class",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AssetClassParam"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Asset Class"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_tuple_CustomFactorLibraryItemResponse__________"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "List Custom Factors",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      },
+      "post": {
+        "description": "Validate and persist a custom factor expression into ditto.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_upsert_custom_factor",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomFactorUpsertRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_CustomFactorLibraryItemResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Upsert Custom Factor",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      }
+    },
+    "/api/v1/research/custom-factors/{factor_id}": {
+      "delete": {
+        "description": "Delete one persisted custom factor by id.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_delete_custom_factor",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "factor_id",
+            "required": true,
+            "schema": {
+              "title": "Factor Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_DeleteResearchItemResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Delete Custom Factor",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      }
+    },
+    "/api/v1/research/external-signals": {
+      "get": {
+        "description": "List PIT-validated external alpha signal tables registered in ditto.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_list_external_signals",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_tuple_ExternalAlphaSignalResponse__________"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "List External Signals",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      },
+      "post": {
+        "description": "Validate and register an external Parquet/CSV alpha signal file.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_register_external_signal",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalAlphaSignalRegisterRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ExternalAlphaSignalResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Register External Signal",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      }
+    },
+    "/api/v1/research/external-signals/{signal_name}": {
+      "delete": {
+        "description": "Unregister an external alpha signal without deleting user disk files.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_delete_external_signal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "signal_name",
+            "required": true,
+            "schema": {
+              "title": "Signal Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_DeleteResearchItemResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Delete External Signal",
         "tags": [
           "research"
         ],
@@ -80418,6 +83499,134 @@
         "x-ditto-maturity": "initial-focus"
       }
     },
+    "/api/v1/strategies/v3/portfolios/{portfolio_id}/simulate-joint": {
+      "post": {
+        "description": "Run joint-cash multi-strategy netting simulation with GC001/futures overlays.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "strategy_portfolios_simulate_joint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "portfolio_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Portfolio Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulateJointCashBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_JointCashSimulationResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Simulate Strategy Portfolio Joint Cash",
+        "tags": [
+          "strategies"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
     "/api/v1/strategies/v3/specs": {
       "get": {
         "description": "List latest StrategySpecV3 records optionally filtered by lifecycle state.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
@@ -80662,6 +83871,121 @@
       }
     },
     "/api/v1/strategies/v3/specs/{strategy_id}": {
+      "delete": {
+        "description": "Delete a draft-only StrategySpecV3 (refuses active or archived strategies).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "strategies_v3_delete_draft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_bool_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Delete Draft Strategy V3",
+        "tags": [
+          "strategies"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      },
       "get": {
         "description": "Read one exact 5-block StrategySpecV3 (latest or specific version).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_v3_get",
@@ -82660,6 +85984,123 @@
         "x-ditto-maturity": "infrastructure"
       }
     },
+    "/api/v1/system/actions/bootstrap": {
+      "post": {
+        "description": "Trigger background or synchronous 26-table historical lake bootstrap.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "operationId": "system_action_bootstrap",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BootstrapActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_BootstrapStatusResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Action Start Bootstrap",
+        "tags": [
+          "system"
+        ],
+        "x-ditto-maturity": "infrastructure"
+      }
+    },
     "/api/v1/system/actions/doctor": {
       "post": {
         "description": "Run Tier 1 Parquet + Tier 2 SQLite doctor inspection and return real receipt.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
@@ -83451,6 +86892,113 @@
           }
         },
         "summary": "Send Test Alert",
+        "tags": [
+          "system"
+        ],
+        "x-ditto-maturity": "infrastructure"
+      }
+    },
+    "/api/v1/system/bootstrap-status": {
+      "get": {
+        "description": "Return live progress for the 26-table historical lake bootstrap.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "operationId": "system_get_bootstrap_status",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_BootstrapStatusResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Bootstrap Status",
         "tags": [
           "system"
         ],

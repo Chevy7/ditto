@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import {
@@ -13,8 +13,10 @@ import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { CatalogLayout, Panel, PanelBody, PanelHeader, useQueryClockStore } from "@/features/shell";
+import { shanghaiTodayIso } from "@/lib/format-market";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref } from "@/lib/recent-research";
+import { deleteBacktestRun } from "../api/backtests";
 import { type FastScreenResult, fetchClassicBacktestRecipes, runFastScreen } from "../api/dual-speed";
 import { useBacktestRuns } from "../hooks";
 import { comparisonLifetime, useBacktestComparison } from "../hooks/use-backtest-comparison";
@@ -101,6 +103,7 @@ export function BacktestListPage({
 }) {
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const queryClient = useQueryClient();
 	const effectiveAsOf =
 		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate) ? clockAsOfDate : null;
 
@@ -128,9 +131,10 @@ export function BacktestListPage({
 	const [fastImpactY, setFastImpactY] = useState(0.25);
 	const [fastMaxAdv, setFastMaxAdv] = useState(0.05);
 	const [fastStartDate, setFastStartDate] = useState("2021-01-01");
-	const [fastEndDate, setFastEndDate] = useState(effectiveAsOf ?? new Date().toISOString().slice(0, 10));
+	const [fastEndDate, setFastEndDate] = useState(effectiveAsOf ?? shanghaiTodayIso());
 	const [fastResult, setFastResult] = useState<FastScreenResult | null>(null);
 	const [fastError, setFastError] = useState<string | null>(null);
+	const [deleteError, setDeleteError] = useState<string | null>(null);
 	const fastAbortRef = useRef<AbortController | null>(null);
 
 	useEffect(() => {
@@ -308,8 +312,37 @@ export function BacktestListPage({
 					</span>
 				),
 			},
+			{
+				id: "actions",
+				header: "操作",
+				render: (run) => {
+					const st = run.status.toLowerCase();
+					if (st !== "failed" && st !== "cancelled") return null;
+					return (
+						<Button
+							type="button"
+							size="xs"
+							variant="destructive"
+							data-testid={`backtest-delete-run-${run.runId}`}
+							onClick={(e) => {
+								e.stopPropagation();
+								setDeleteError(null);
+								void deleteBacktestRun(run.runId)
+									.then(() => {
+										void queryClient.invalidateQueries({ queryKey: ["backtests"] });
+									})
+									.catch((err: unknown) => {
+										setDeleteError(err instanceof Error ? err.message : "删除回测记录失败");
+									});
+							}}
+						>
+							删除
+						</Button>
+					);
+				},
+			},
 		],
-		[compareAtCapacity, compareIds, selected?.runId, setIncluded],
+		[compareAtCapacity, compareIds, queryClient, selected?.runId, setIncluded],
 	);
 
 	return (
@@ -448,6 +481,16 @@ export function BacktestListPage({
 								className="rounded-(--radius-sm) border border-(--color-risk-critical-fg) p-2.5 text-xs text-(--color-risk-critical-fg)"
 							>
 								Track 1 初筛失败：{fastError}
+							</p>
+						)}
+
+						{deleteError && (
+							<p
+								role="alert"
+								data-testid="backtest-delete-error"
+								className="rounded-(--radius-sm) border border-(--color-risk-critical-fg) p-2.5 text-xs text-(--color-risk-critical-fg)"
+							>
+								删除回测失败：{deleteError}
 							</p>
 						)}
 

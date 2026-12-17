@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -371,7 +372,12 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 		fireEvent.change(screen.getByLabelText("最小上市天数"), { target: { value: "90" } });
 		fireEvent.change(screen.getByLabelText("最小 20 日均成交额"), { target: { value: "5000000" } });
 		fireEvent.click(screen.getByLabelText("排除 ST"));
-		fireEvent.change(screen.getByLabelText("复合打分公式（DSL）"), { target: { value: "ts_pct_change(close, 10)" } });
+		const alphaEditorHost = await screen.findByTestId("strategy-v3-alpha-codemirror");
+		const cmView = EditorView.findFromDOM(alphaEditorHost.querySelector(".cm-editor") as HTMLElement);
+		expect(cmView).not.toBeNull();
+		cmView?.dispatch({
+			changes: { from: 0, to: cmView.state.doc.length, insert: "ts_pct_change(close, 10)" },
+		});
 		fireEvent.change(screen.getByLabelText("合成方式"), { target: { value: "ic_weighted" } });
 		fireEvent.change(screen.getByLabelText("标准化"), { target: { value: "rank" } });
 		fireEvent.change(screen.getByLabelText("Top-K 候选"), { target: { value: "15" } });

@@ -98,8 +98,8 @@ test.describe.serial("Workstation V15 shell (52px/44px/28px), Mist/Carbon, Query
 		await page.setViewportSize({ width: 1366, height: 768 });
 		await page.goto(`${webOrigin}/system/settings`, { waitUntil: "networkidle" });
 
-		// Verify real settings controls, live corner preview, alerts panel & TradingView attribution link.
-		await expect(page.getByTestId("settings-live-corner-preview")).toBeVisible();
+		// Verify real settings controls, alerts panel & TradingView attribution link; dev visual diagnostics collapsed by default.
+		await expect(page.getByTestId("settings-live-corner-preview")).toHaveCount(0);
 		await expect(page.getByTestId("settings-alerts-panel")).toBeVisible();
 		await expect(page.getByTestId("settings-upstream-sources")).toBeVisible();
 		const tvLink = page.getByTestId("settings-tradingview-link");
@@ -116,7 +116,8 @@ test.describe.serial("Workstation V15 shell (52px/44px/28px), Mist/Carbon, Query
 		await expect(page.locator("html")).toHaveAttribute("data-theme", "carbon");
 		await expect(page.locator("html")).toHaveAttribute("data-market-region", "intl");
 
-		// Verify live corner preview reacts to density & alerts table persists toggles and sends test notification
+		// Expand developer diagnostics toggle to verify live corner preview reacts to density
+		await page.getByTestId("settings-dev-diagnostics-toggle").click();
 		const preview = page.getByTestId("settings-live-corner-preview");
 		await expect(preview).toContainText("国泰中证全指证券公司交易型开放式指数证券投资基金");
 		await page.getByTestId("settings-density-relaxed").click();

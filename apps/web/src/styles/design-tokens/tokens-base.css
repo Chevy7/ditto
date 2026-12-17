@@ -79,8 +79,8 @@
 	--font-family-heading:
 		"Geist Sans", "Inter", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", system-ui,
 		sans-serif;
-	--font-family-numeric: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-	--font-family-code: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+	--font-family-numeric: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+	--font-family-code: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
 	/* ── Icon Optical Weights ── */
 	--icon-size-nav: 18px;

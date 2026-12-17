@@ -17,11 +17,12 @@ import type {
 	ReferenceLineSpec,
 } from "@/components/chart";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
-import { LinkedQuickChartSplit } from "@/components/shell";
+import { LinkedQuickChartSplit, type QuickChartLayoutMode, type QuickChartSyncGroup } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { toCockpitBars, tradeDateToUnix, useInstrumentChart } from "@/features/instruments";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
+import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import {
 	INTRADAY_LABEL_PRIORITY,
@@ -31,6 +32,7 @@ import {
 	mapVolumeProfileToSpec,
 } from "@/lib/intraday-chart-mapping";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
+import { LinkedQuickChartPaneCard } from "./linked-quick-chart-pane-card";
 
 const LazyChartCockpit = lazy(() => import("@/components/chart").then((module) => ({ default: module.ChartCockpit })));
 
@@ -74,9 +76,15 @@ export function LinkedQuickChartWorkflow({
 	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 	const clockPhase = useQueryClockStore((state) => state.phase);
 	const [period, setPeriod] = useState<BarPeriod>("daily");
+	const [layoutMode, setLayoutMode] = useState<QuickChartLayoutMode>("single");
+	const [syncGroup, setSyncGroup] = useState<QuickChartSyncGroup>("A");
 	const [showVwap, setShowVwap] = useState(true);
 	const [showRefLines, setShowRefLines] = useState(true);
 	const [showVpoc, setShowVpoc] = useState(false);
+
+	const symbolSearch = useInstrumentSearchOptions([], open && layoutMode !== "single");
+	const primaryRangeId =
+		syncGroup === "none" ? `quick-chart-range-${target?.instrumentId ?? "none"}` : `quick-grid-group-${syncGroup}`;
 
 	const effectiveEndDate = useMemo(() => {
 		if (clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate)) {
@@ -306,6 +314,10 @@ export function LinkedQuickChartWorkflow({
 			title={target ? `${target.ticker} ${target.name}` : "联动 K 线快查"}
 			{...(subtitle ? { subtitle } : {})}
 			returnFocusEl={returnFocusEl ?? null}
+			layoutMode={layoutMode}
+			onLayoutModeChange={setLayoutMode}
+			syncGroup={syncGroup}
+			onSyncGroupChange={setSyncGroup}
 			onExpandFullScreen={
 				target
 					? () => {
@@ -436,9 +448,9 @@ export function LinkedQuickChartWorkflow({
 							}
 						>
 							<LazyChartCockpit
-								key={`${target?.instrumentId ?? "none"}-${usingIntraday ? period : "daily"}`}
+								key={`${target?.instrumentId ?? "none"}-${usingIntraday ? period : "daily"}-${layoutMode}`}
 								chartId={`quick-chart-${target?.instrumentId ?? "none"}`}
-								rangeId={`quick-chart-range-${target?.instrumentId ?? "none"}`}
+								rangeId={primaryRangeId}
 								ariaLabel={`${target?.ticker ?? ""} ${target?.name ?? ""} 联动 K 线快查`}
 								series={[
 									{
@@ -456,7 +468,7 @@ export function LinkedQuickChartWorkflow({
 								offsetBracket={quickOffsetBracket}
 								timeVisible={usingIntraday}
 								showVolumePane
-								height={340}
+								height={layoutMode === "quad" ? 240 : 340}
 								{...(!usingIntraday && target?.markers && target.markers.length > 0 ? { markers: target.markers } : {})}
 								{...(!usingIntraday && target?.priceZones && target.priceZones.length > 0
 									? { priceZones: target.priceZones }
@@ -479,6 +491,38 @@ export function LinkedQuickChartWorkflow({
 								}}
 							/>
 						</Suspense>
+					)}
+					{target && layoutMode !== "single" && (
+						<div
+							data-testid={layoutMode === "quad" ? "quick-chart-quad-grid" : "quick-chart-dual-grid"}
+							className={layoutMode === "quad" ? "grid grid-cols-1 gap-2 md:grid-cols-2" : "grid grid-cols-1 gap-2"}
+						>
+							{(layoutMode === "quad"
+								? ([
+										{ slot: 1, period: "weekly" as const },
+										{ slot: 2, period: "60m" as const },
+										{ slot: 3, period: "15m" as const },
+									] as const)
+								: ([{ slot: 1, period: "60m" as const }] as const)
+							).map((pane) => (
+								<LinkedQuickChartPaneCard
+									key={`grid-slot-${pane.slot}-${pane.period}`}
+									paneIndex={pane.slot}
+									defaultPeriod={pane.period}
+									defaultInstrumentId={target.instrumentId}
+									defaultTicker={target.ticker}
+									defaultName={target.name}
+									startDate={startDate}
+									effectiveEndDate={effectiveEndDate}
+									clockMode={clockMode}
+									clockAsOfDate={clockAsOfDate}
+									inheritedSyncGroup={syncGroup}
+									symbolOptions={symbolSearch.options}
+									onSymbolSearchQueryChange={symbolSearch.setQuery}
+									height={layoutMode === "quad" ? 220 : 260}
+								/>
+							))}
+						</div>
 					)}
 					{target?.extraPanels && <div data-testid="quick-chart-extra-panels">{target.extraPanels}</div>}
 				</div>

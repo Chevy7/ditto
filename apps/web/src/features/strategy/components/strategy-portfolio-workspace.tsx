@@ -8,6 +8,7 @@ import {
 	deleteStrategyPortfolio,
 	generateStrategyPortfolioNettedSignals,
 	getStrategyPortfolioAnalytics,
+	type JointCashSimulationResponse,
 	listStrategyPortfolios,
 	type NettedSignalItemResponse,
 	type NettedSymbolDetailResponse,
@@ -18,6 +19,7 @@ import {
 	type RollingCorrelationResponse,
 	type StrategyPortfolioNettedSignalsResponse,
 	type StrategyPortfolioResponse,
+	simulateStrategyPortfolioJointCash,
 	strategyPortfolioKeys,
 	updateStrategyPortfolio,
 } from "../api/strategy-portfolios";
@@ -363,6 +365,42 @@ export function StrategyPortfolioWorkspace() {
 		onError: (err) => {
 			setConfirmDeleteId(null);
 			setFeedback({ kind: "error", text: `删除组合失败：${err instanceof Error ? err.message : String(err)}` });
+		},
+	});
+
+	const [jointStartDate, setJointStartDate] = useState("2025-01-02");
+	const [jointEndDate, setJointEndDate] = useState("2026-10-15");
+	const [jointEnableGc001, setJointEnableGc001] = useState(true);
+	const [jointHedgeProduct, setJointHedgeProduct] = useState<"" | "IF" | "IC" | "IM" | "IH">("");
+	const [jointResult, setJointResult] = useState<JointCashSimulationResponse | null>(null);
+
+	const jointSimMutation = useMutation({
+		mutationFn: async () => {
+			if (!resolvedPortfolio) throw new Error("请先选择一个策略组合");
+			const parsedCap = Number(capitalCny);
+			const validCap = Number.isFinite(parsedCap) && parsedCap > 0 ? parsedCap : 1_000_000;
+			return simulateStrategyPortfolioJointCash(resolvedPortfolio.portfolio_id, {
+				start_date: jointStartDate,
+				end_date: jointEndDate,
+				as_of_date: effectiveAsOf ?? jointEndDate,
+				initial_cash_cny: validCap,
+				commission_rate: 0.00025,
+				slippage_bps: 5.0,
+				enable_gc001: jointEnableGc001,
+				gc001_default_annual_rate: 0.018,
+				hedge_product: jointHedgeProduct || null,
+				target_beta: 0.0,
+			});
+		},
+		onSuccess: (res) => {
+			setJointResult(res);
+			setFeedback({
+				kind: "ok",
+				text: `联合资金池 Track 2 轧差仿真完成：轧差效率 ${res.netting_efficiency_pct.toFixed(1)}%，真实省费 ¥${res.realized_netting_savings_cny.toLocaleString("en-US", { maximumFractionDigits: 2 })}（+${res.netting_alpha_bps.toFixed(1)} bps）。`,
+			});
+		},
+		onError: (err) => {
+			setFeedback({ kind: "error", text: `联合资金池仿真失败：${err instanceof Error ? err.message : String(err)}` });
 		},
 	});
 
@@ -1023,6 +1061,118 @@ export function StrategyPortfolioWorkspace() {
 									emptyMessage="本次轧差未产生可执行净额信号。"
 								/>
 							</div>
+						)}
+					</section>
+
+					<section
+						data-testid="portfolio-joint-cash-sim-panel"
+						className="space-y-3 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+					>
+						<div className="flex flex-wrap items-end justify-between gap-2">
+							<div>
+								<h3 className="text-sm font-semibold text-(--color-foreground)">
+									联合资金池 Track 2 轧差回测（含 GC001 闲置资金逆回购 &amp; 股指期货 Beta 对冲）
+								</h3>
+								<p className="mt-0.5 text-(--color-foreground-secondary)">
+									所有成员策略共用单一现金/持仓池，同日反向买卖先内部轧差后再计真实历史印花税、佣金与滑点，直出轧差前后对比。
+								</p>
+							</div>
+							<div className="flex flex-wrap items-end gap-2">
+								<label className="grid gap-1 text-(--color-foreground-secondary)">
+									开始日
+									<input
+										type="date"
+										value={jointStartDate}
+										onChange={(e) => setJointStartDate(e.currentTarget.value)}
+										className={`${INPUT_CLS} w-36`}
+									/>
+								</label>
+								<label className="grid gap-1 text-(--color-foreground-secondary)">
+									截止日
+									<input
+										type="date"
+										value={jointEndDate}
+										onChange={(e) => setJointEndDate(e.currentTarget.value)}
+										className={`${INPUT_CLS} w-36`}
+									/>
+								</label>
+								<label className="grid gap-1 text-(--color-foreground-secondary)">
+									期指 Beta 中性对冲
+									<select
+										aria-label="股指期货对冲品种"
+										data-testid="portfolio-joint-hedge-select"
+										value={jointHedgeProduct}
+										onChange={(e) => setJointHedgeProduct(e.currentTarget.value as "" | "IF" | "IC" | "IM" | "IH")}
+										className={`${INPUT_CLS} w-32`}
+									>
+										<option value="">纯多头不对冲</option>
+										<option value="IF">IF (沪深300)</option>
+										<option value="IC">IC (中证500)</option>
+										<option value="IM">IM (中证1000)</option>
+										<option value="IH">IH (上证50)</option>
+									</select>
+								</label>
+								<label className="inline-flex h-8 items-center gap-1.5 text-(--color-foreground-secondary)">
+									<input
+										type="checkbox"
+										data-testid="portfolio-joint-gc001-toggle"
+										checked={jointEnableGc001}
+										onChange={(e) => setJointEnableGc001(e.currentTarget.checked)}
+									/>
+									GC001 逆回购生息
+								</label>
+								<Button
+									type="button"
+									size="sm"
+									disabled={jointSimMutation.isPending}
+									data-testid="portfolio-run-joint-sim-btn"
+									onClick={() => jointSimMutation.mutate()}
+								>
+									{jointSimMutation.isPending ? "联合资金池回测中…" : "运行联合轧差仿真"}
+								</Button>
+							</div>
+						</div>
+
+						{jointResult && (
+							<dl
+								data-testid="portfolio-joint-sim-result"
+								className="grid grid-cols-2 gap-2 font-data tabular-nums sm:grid-cols-5"
+							>
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">真实省费 / 净值增益</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--status-ok-fg)">
+										¥{jointResult.realized_netting_savings_cny.toLocaleString("en-US", { maximumFractionDigits: 2 })} (
+										{jointResult.netting_alpha_bps >= 0 ? "+" : ""}
+										{jointResult.netting_alpha_bps.toFixed(1)} bps)
+									</dd>
+								</div>
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">毛换手 → 净换手</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
+										{formatPct(jointResult.gross_turnover)} → {formatPct(jointResult.net_turnover)}
+									</dd>
+								</div>
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">轧差后累计收益 / Sharpe</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
+										{formatSignedPct(jointResult.netted_total_return)} · {jointResult.netted_sharpe.toFixed(2)}
+									</dd>
+								</div>
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">GC001 闲置逆回购收益</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
+										¥{jointResult.gc001_repo_income_cny.toLocaleString("en-US", { maximumFractionDigits: 2 })}
+									</dd>
+								</div>
+								<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+									<dt className="font-sans text-(--color-foreground-secondary)">期指对冲 Beta / 损益</dt>
+									<dd className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
+										{jointResult.realized_hedged_beta != null
+											? `β ${jointResult.realized_unhedged_beta?.toFixed(2) ?? "—"}→${jointResult.realized_hedged_beta.toFixed(2)}`
+											: "未启用对冲"}
+									</dd>
+								</div>
+							</dl>
 						)}
 					</section>
 				</div>

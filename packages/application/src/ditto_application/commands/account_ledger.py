@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -31,7 +31,15 @@ from ditto_portfolio.account_projection import (
 )
 
 from ditto_application.attachment_contracts import AttachmentStorePort
+from ditto_application.commands.account_reconciliation import (
+    AccountSnapshotReconciliationResult,
+    BrokerPositionSnapshotInput,
+    InstrumentLabelLookup,
+    ReconciliationLookups,
+    reconcile_account_snapshot,
+)
 from ditto_application.commands.statement_parsers import (
+    BrokerTemplate,
     ParsedStatementEvent,
     ParsedStatementItem,
     StatementFormat,
@@ -334,6 +342,7 @@ class CsvImportResult:
     event_ids: tuple[str, ...]
     errors: tuple[CsvImportErrorRow, ...]
     parser_format_used: StatementFormat = "ditto_csv"
+    broker_template: BrokerTemplate = "ditto_csv"
     detected_encoding: str = "utf-8"
     merged_order_groups: int = 0
     warnings: tuple[str, ...] = ()
@@ -385,6 +394,7 @@ class StatementImportPreviewResult:
     items: tuple[StatementPreviewRow, ...]
     errors: tuple[CsvImportErrorRow, ...]
     warnings: tuple[str, ...]
+    broker_template: BrokerTemplate = "ditto_csv"
 
 
 def _reject_consolidated_write(account_id: str) -> None:
@@ -467,12 +477,58 @@ class ManualAccountCommandHandler:
         rebuilder: AccountLedgerRebuilder | None = None,
         attachment_store: AttachmentStorePort | None = None,
         symbol_resolver: SymbolResolver | None = None,
+        instrument_label_lookup: InstrumentLabelLookup | None = None,
     ) -> None:
         self._journal = journal
         self._clock = clock
         self._rebuilder = rebuilder or AccountLedgerRebuilder()
         self._attachment_store = attachment_store
         self._symbol_resolver = symbol_resolver
+        self._instrument_label_lookup = instrument_label_lookup
+
+    def reconcile_snapshot(
+        self,
+        *,
+        account_id: str,
+        as_of: str,
+        broker_cash: Decimal,
+        broker_positions: Sequence[BrokerPositionSnapshotInput] = (),
+        snapshot_text: str | None = None,
+    ) -> AccountSnapshotReconciliationResult:
+        """Compare broker holdings & cash snapshot against rebuilt ledger at as_of."""
+        account = self._manual_account(account_id)
+        existing_events = tuple(self._journal.list_events(account_id))
+        snap = self._rebuilder.rebuild(
+            account=account,
+            events=existing_events,
+            as_of=as_of,
+        )
+        return reconcile_account_snapshot(
+            snapshot=snap,
+            as_of=as_of,
+            broker_cash=broker_cash,
+            broker_positions=broker_positions,
+            snapshot_text=snapshot_text,
+            lookups=ReconciliationLookups(
+                symbol_resolver=self._symbol_resolver,
+                label_lookup=self._instrument_label_lookup,
+            ),
+        )
+
+    def rename_account(self, *, account_id: str, name: str) -> AccountDefinition:
+        """Rename a MANUAL account display label without mutating immutable events."""
+        _reject_consolidated_write(account_id)
+        _ = self._manual_account(account_id)
+        cleaned = name.strip()
+        if not cleaned:
+            raise AppCommandError("account name must be non-empty")
+        renamer = getattr(self._journal, "rename_account", None)
+        if not callable(renamer):
+            raise AppCommandError("configured account journal does not support rename")
+        updated = renamer(account_id, cleaned)
+        if not isinstance(updated, AccountDefinition):
+            raise AppCommandError("unexpected rename_account return value")
+        return updated
 
     def record(self, command: RecordManualEventCommand) -> AccountCommandReceipt:
         """Append one normal business event with exact idempotency."""
@@ -749,6 +805,7 @@ class ManualAccountCommandHandler:
         return StatementImportPreviewResult(
             account_id=account_id,
             parser_format_used=parsed.parser_name,
+            broker_template=parsed.broker_template,
             detected_encoding=parsed.detected_encoding,
             delimiter=parsed.delimiter,
             total_rows=parsed.total_rows,
@@ -807,6 +864,7 @@ class ManualAccountCommandHandler:
                 event_ids=(),
                 errors=tuple(errors),
                 parser_format_used=parsed.parser_name,
+                broker_template=parsed.broker_template,
                 detected_encoding=parsed.detected_encoding,
                 merged_order_groups=parsed.merged_order_groups,
                 warnings=parsed.warnings,
@@ -824,6 +882,7 @@ class ManualAccountCommandHandler:
             event_ids=tuple(committed_ids),
             errors=(),
             parser_format_used=parsed.parser_name,
+            broker_template=parsed.broker_template,
             detected_encoding=parsed.detected_encoding,
             merged_order_groups=parsed.merged_order_groups,
             warnings=parsed.warnings,

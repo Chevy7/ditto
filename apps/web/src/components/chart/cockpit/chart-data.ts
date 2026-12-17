@@ -163,12 +163,16 @@ export function splitContiguousLineRuns(bars: readonly CockpitBar[]): readonly (
 
 export type CandlePoint = CandlestickData<Time> | WhitespaceData<Time>;
 
-/** 蜡烛图映射：close 缺失 → whitespace 断口；OHLC 缺失以 close 退化（不造形）。 */
+/**
+ * 蜡烛图映射：close 缺失或盘中在途未收盘柱 (`isComplete === false`) → whitespace 断口；
+ * 在途柱由 `DecisionBracketLiveBarOverlay` 独立绘制空心实时柱，避免实心+空心双重重叠。
+ * OHLC 缺失以 close 退化（不造形）。
+ */
 export function toCandleSeriesData(bars: readonly CockpitBar[]): CandlePoint[] {
 	return [...bars]
 		.sort((a, b) => a.time - b.time)
 		.map((bar) => {
-			if (bar.close === null) {
+			if (bar.close === null || bar.isComplete === false) {
 				return { time: bar.time as Time };
 			}
 			return {

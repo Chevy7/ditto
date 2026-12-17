@@ -1,0 +1,155 @@
+"""PIT & fail-closed panel builder regressions for Stage A1 Batch A1A."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+
+import polars as pl
+import pytest
+from ditto_application.factor_engine.panel_builder import (
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
+from ditto_application.lake_market_lookup import load_cne6_lite_market_panel
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.query_clock import QueryClock
+
+
+def _seed_store(
+    tmp_path: Path,
+) -> tuple[LakeQueryService, StateControlStore, LakePartitionWriter]:
+    store = StateControlStore(tmp_path / "state")
+    days: list[tuple[date, bool]] = []
+    cur = date(2025, 1, 1)
+    while cur <= date(2025, 1, 31):
+        days.append((cur, cur.weekday() < 5))
+        cur += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", days)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=201,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                is_active=True,
+            ),
+        ]
+    )
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    reader = LakePartitionReader(tmp_path / "lake")
+    lake = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+    return lake, store, writer
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
+    tmp_path: Path,
+) -> None:
+    lake, store, writer = _seed_store(tmp_path)
+    d1, d2 = date(2025, 1, 2), date(2025, 1, 3)
+
+    eq_df = pl.DataFrame(
+        {
+            "instrument_id": [101, 101],
+            "trade_date": [d1, d2],
+            "ts_code": ["000001.SZ", "000001.SZ"],
+            "board": ["main", "main"],
+            "open": [10.0, 10.2],
+            "high": [10.5, 10.6],
+            "low": [9.9, 10.0],
+            "close": [10.0, 10.5],
+            "pre_close": [9.8, 10.0],
+            "volume": [1000.0, 1200.0],
+            "amount": [10_000.0, 12_600.0],
+            # d2 simulates Fuyao fallback: missing adj_factor + adj_status="MISSING"
+            "adj_factor": [10.0, None],
+            "up_limit": [11.0, 11.0],
+            "down_limit": [9.0, 9.0],
+            "limit_rule": ["main_10pct", "main_10pct"],
+            "is_suspended": [False, False],
+            "is_st": [False, False],
+            "is_limit_up": [False, False],
+            "is_limit_down": [False, False],
+            "is_one_word_limit": [False, False],
+            "adj_status": ["OK", "MISSING"],
+            "source": ["tushare", "fuyao_fallback"],
+        }
+    )
+    writer.write_partition("equity_daily", eq_df, partition_key="2025")
+
+    cn_macro = pl.DataFrame(
+        {
+            "indicator_code": ["CN_BOND_YIELD_10Y"],
+            "obs_date": [d1],
+            "period_end": [d1],
+            "available_date": [d1],
+            # Percentage format (2.30%) must normalize to 0.023 decimal
+            "value": [2.30],
+            "frequency": ["daily"],
+            "source": ["eastmoney"],
+        }
+    )
+    writer.write_partition("macro_cn_macro", cn_macro, partition_key="all")
+
+    idx_val = pl.DataFrame(
+        {
+            "index_code": ["000300.SH", "000300.SH"],
+            "trade_date": [d1, d2],
+            "pe": [12.5, 12.5],
+            "pe_ttm": [12.5, 12.5],  # earnings yield = 0.08
+            "pb": [1.3, 1.3],
+            "dv_ttm": [0.03, 0.03],
+            "turnover_rate": [0.01, 0.01],
+            "total_mv": [5e13, 5e13],
+            "float_mv": [4e13, 4e13],
+            "source": ["tushare", "tushare"],
+        }
+    )
+    writer.write_partition("index_valuation", idx_val, partition_key="all")
+    lake._cache.invalidate()
+
+    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    panel = builder.build_panel(
+        PanelBuildRequest(
+            clock=QueryClock.post_close(d2),
+            start_date=d1,
+            end_date=d2,
+            asset_class="stock",
+            dependencies=("macro.cn_10y", "macro.csi300_erp"),
+        )
+    ).sort("trade_date")
+
+    assert panel["adj_close"][0] == pytest.approx(100.0)
+    # Must fail closed (None), NEVER multiply by 1.0 to fabricate a -89.5% crash!
+    assert panel["adj_close"][1] is None
+    assert panel["macro.cn_10y"][0] == pytest.approx(0.023)
+    assert panel["macro.csi300_erp"][0] == pytest.approx(0.08 - 0.023)
+
+    # Also verify CNE6-Lite panel lookup fails closed on missing adj_factor
+    cne6_panel, _bench = load_cne6_lite_market_panel(
+        lake_query=lake, start_date=d1, end_date=d2
+    )
+    cne6_sorted = cne6_panel.sort("trade_date")
+    assert cne6_sorted["adj_close"][0] == pytest.approx(100.0)
+    assert cne6_sorted["adj_close"][1] is None

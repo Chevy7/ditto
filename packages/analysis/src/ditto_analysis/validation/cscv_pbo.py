@@ -48,34 +48,64 @@ def _sharpe_columns(
 def _select_combinations(
     n_partitions: int,
     max_combinations: int,
+    *,
+    seed: int = 42,
 ) -> list[tuple[int, ...]]:
     half = n_partitions // 2
     total = math.comb(n_partitions, half)
     if total <= max_combinations:
         return list(itertools.combinations(range(n_partitions), half))
-    # Deterministic stride sampling so CSCV stays reproducible without RNG drift
-    step = max(1, total // max_combinations)
+    # Deterministic seeded uniform sampling without lexicographical bias
+    rng = np.random.default_rng(seed)
+    chosen_indices = {
+        int(i) for i in rng.choice(total, size=max_combinations, replace=False)
+    }
     selected: list[tuple[int, ...]] = []
     for idx, combo in enumerate(itertools.combinations(range(n_partitions), half)):
-        if idx % step == 0:
+        if idx in chosen_indices:
             selected.append(combo)
             if len(selected) >= max_combinations:
                 break
     return selected
 
 
+def _average_ranks(vec: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Compute average tie-aware ranks in pure NumPy."""
+    n = vec.size
+    order = np.argsort(vec, kind="mergesort")
+    sorted_v = vec[order]
+    ranks = np.empty(n, dtype=np.float64)
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and abs(float(sorted_v[j] - sorted_v[i])) <= _ZERO_TOL:
+            j += 1
+        avg_r = 0.5 * (i + j - 1) + 1.0
+        ranks[order[i:j]] = avg_r
+        i = j
+    return ranks
+
+
 def _rank_corr_and_slope(
     is_vec: npt.NDArray[np.float64],
     oos_vec: npt.NDArray[np.float64],
 ) -> tuple[float, float]:
+    """Compute Spearman rank correlation and OLS degradation slope."""
     is_var = float(np.var(is_vec))
-    oos_var = float(np.var(oos_vec))
     if is_var <= _ZERO_TOL:
         return 0.0, 0.0
     cov = float(np.mean((is_vec - np.mean(is_vec)) * (oos_vec - np.mean(oos_vec))))
     slope = cov / is_var
-    corr = cov / math.sqrt(is_var * oos_var) if oos_var > _ZERO_TOL else 0.0
-    return corr, slope
+
+    r_is = _average_ranks(is_vec)
+    r_oos = _average_ranks(oos_vec)
+    r_is_var = float(np.var(r_is))
+    r_oos_var = float(np.var(r_oos))
+    if r_is_var <= _ZERO_TOL or r_oos_var <= _ZERO_TOL:
+        return 0.0, slope
+    r_cov = float(np.mean((r_is - np.mean(r_is)) * (r_oos - np.mean(r_oos))))
+    spearman = r_cov / math.sqrt(r_is_var * r_oos_var)
+    return float(max(-1.0, min(1.0, spearman))), slope
 
 
 def _validate_cscv_inputs(
@@ -104,6 +134,7 @@ def compute_cscv_pbo(
     n_partitions: int = 8,
     max_combinations: int = 252,
     periods_per_year: int = _TRADING_DAYS_PER_YEAR,
+    purge_days: int = 0,
 ) -> CscvPboResult:
     """
     Compute Probability of Backtest Overfitting (PBO) via CSCV.
@@ -119,8 +150,13 @@ def compute_cscv_pbo(
         Upper bound on evaluated ``C(S, S/2)`` combinations (default 252).
     periods_per_year:
         Annualization factor (default 244 A-share trading days).
+    purge_days:
+        Optional boundary purge (days) trimmed from IS blocks adjacent to OOS
+        blocks to eliminate serial label leakage across split boundaries.
 
     """
+    if purge_days < 0:
+        raise ValueError("purge_days must be >= 0")
     clean, t_len, m_trials = _validate_cscv_inputs(trial_returns, n_partitions)
     block_size = t_len // n_partitions
     trimmed = clean[: block_size * n_partitions]
@@ -139,10 +175,21 @@ def compute_cscv_pbo(
     overfit_count = 0
 
     for is_indices in combos:
-        oos_indices = tuple(sorted(all_idx - set(is_indices)))
-        is_sharpes = _sharpe_columns(
-            np.vstack([blocks[i] for i in is_indices]), sqrt_ppy
-        )
+        oos_set = all_idx - set(is_indices)
+        oos_indices = tuple(sorted(oos_set))
+        is_parts: list[npt.NDArray[np.float64]] = []
+        for b_idx in is_indices:
+            blk = blocks[b_idx]
+            if purge_days > 0 and blk.shape[0] > _MIN_TRIALS:
+                trim_left = purge_days if (b_idx - 1) in oos_set else 0
+                trim_right = purge_days if (b_idx + 1) in oos_set else 0
+                if trim_left + trim_right < blk.shape[0] - 1:
+                    end_s = (
+                        blk.shape[0] - trim_right if trim_right > 0 else blk.shape[0]
+                    )
+                    blk = blk[trim_left:end_s]
+            is_parts.append(blk)
+        is_sharpes = _sharpe_columns(np.vstack(is_parts), sqrt_ppy)
         oos_sharpes = _sharpe_columns(
             np.vstack([blocks[i] for i in oos_indices]), sqrt_ppy
         )

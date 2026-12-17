@@ -4,9 +4,17 @@ import { formatPlanProgressShort } from "@/api/signal-plans";
 import { Metric } from "@/components/data/metric";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
+import { useQueryClockStore } from "@/features/shell";
+import { useLiveQuotes } from "@/hooks/use-live-quotes";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { ErrorState } from "@/lib/error-boundary";
-import { formatCnyCompact, formatPct, formatSignedPct } from "@/lib/format-market";
+import {
+	formatCnyCompact,
+	formatPct,
+	formatSignedPct,
+	pctDirectionClass,
+	splitCurrencyParts,
+} from "@/lib/format-market";
 import { useInstrumentDetail, useInstrumentRiskProfile } from "../hooks";
 
 const LOADING_METRIC_IDS = ["identity", "status", "asset", "listed"] as const;
@@ -21,8 +29,17 @@ interface InstrumentMetaStripProps {
 export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProps) {
 	const query = useInstrumentDetail(id);
 	const riskQuery = useInstrumentRiskProfile(id, 30, observeDate);
+	const clockMode = useQueryClockStore((s) => s.mode);
+	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const numericId = Number(id);
 	const validNumericId = Number.isInteger(numericId) && numericId > 0;
+	const liveQuotes = useLiveQuotes({
+		instrumentIds: validNumericId ? [numericId] : [],
+		clockMode,
+		asOfDate: clockMode === "historical" ? clockAsOfDate : null,
+		enabled: validNumericId,
+	});
+	const liveQuote = validNumericId ? liveQuotes.quoteByInstrumentId.get(numericId) : undefined;
 	const planProgress = useSignalPlansProgress({
 		instrumentId: validNumericId ? numericId : undefined,
 		enabled: validNumericId,
@@ -76,16 +93,48 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 		setExpandedCategory((prev) => (prev === category ? null : category));
 	};
 
+	const displayPrice =
+		liveQuote?.last_price != null && Number.isFinite(liveQuote.last_price) && liveQuote.last_price > 0
+			? liveQuote.last_price
+			: risk?.latest_close != null && Number.isFinite(risk.latest_close) && risk.latest_close > 0
+				? risk.latest_close
+				: null;
+	const displayChangePct =
+		liveQuote?.change_pct != null && Number.isFinite(liveQuote.change_pct) ? liveQuote.change_pct / 100 : null;
+	const displayPriceParts = displayPrice !== null ? splitCurrencyParts(displayPrice, { digits: 2 }) : null;
+
 	return (
 		<div className="flex flex-col">
-			{/* Top Identity + QDII Badge Row */}
-			<div className="flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
-				<div className="min-w-44">
-					<div className="text-lg font-bold text-(--color-foreground)">{instrument.name}</div>
-					<div className="font-mono text-xs text-(--color-foreground-tertiary)">
+			{/* Compact Row 1: Identity + Live/Close Price + %chg + Core Metadata + QDII Badge (no raw internal ID) */}
+			<div className="hairline-band flex flex-wrap items-center gap-x-5 gap-y-1.5 px-4 py-2">
+				<div className="flex items-baseline gap-2.5">
+					<h1 className="text-base font-semibold leading-tight text-(--color-foreground)">{instrument.name}</h1>
+					<span className="font-data text-xs text-(--color-foreground-tertiary)">
 						{instrument.ticker} · {instrument.exchange}
-					</div>
+					</span>
 				</div>
+
+				{displayPriceParts && (
+					<div
+						data-testid="instrument-meta-price"
+						className={`flex items-baseline gap-2 font-data tabular-nums ${pctDirectionClass(displayChangePct)}`}
+					>
+						<span className="text-lg font-semibold leading-none">
+							<span className="num-currency">¥</span>
+							{displayPriceParts.integer}
+							<span className="num-decimal">{displayPriceParts.decimal}</span>
+						</span>
+						{displayChangePct !== null && (
+							<span className="text-xs font-medium">{formatSignedPct(displayChangePct)}</span>
+						)}
+						{liveQuotes.isActive && liveQuote && (
+							<span className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)">
+								盘中
+							</span>
+						)}
+					</div>
+				)}
+
 				<StatusBadge
 					variant={instrument.is_active ? "healthy" : "warning"}
 					label={instrument.is_active ? "交易中" : "停牌 / 非活跃"}
@@ -99,18 +148,17 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 						今日计划 · {formatPlanProgressShort(syncedPlan.progress)}
 					</span>
 				)}
-				<div className="flex flex-1 flex-wrap gap-6">
+				<div className="flex flex-1 flex-wrap items-center gap-x-5 gap-y-1 text-xs">
 					<Metric variant="strip" label="资产类别" value={instrument.asset_class} />
 					<Metric variant="strip" label="交易所" value={instrument.exchange} />
 					<Metric variant="strip" label="上市日期" value={instrument.list_date ?? "未报告"} />
-					<Metric variant="strip" label="内部 ID" value={String(instrument.instrument_id)} />
 				</div>
 
 				{/* Cross-border QDII NAV Lag & Premium Badge */}
 				{hasQdiiLag && (
 					<div
 						data-testid="instrument-qdii-lag-badge"
-						className="inline-flex flex-wrap items-center gap-2 rounded-(--radius-sm) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-2.5 py-1 text-xs"
+						className="inline-flex flex-wrap items-center gap-2 rounded-(--radius-sm) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-2 py-0.5 text-xs"
 					>
 						<span className="font-medium text-(--text-warning)">
 							{qdiiLagDays > 0 ? `QDII 滞后 T-${qdiiLagDays}` : "ETF 净值"}
@@ -143,11 +191,11 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 				</div>
 			)}
 
-			{/* 30-Day Structured Risk-Minefield Pills Strip */}
+			{/* Compact Row 2: 30-Day Structured Risk-Minefield Pills Strip */}
 			{risk && (
 				<div
 					data-testid="instrument-risk-pills"
-					className="flex flex-wrap items-center gap-2 border-t border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-2 text-xs"
+					className="flex flex-wrap items-center gap-2 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-1 text-xs"
 				>
 					<span className="text-(--color-foreground-tertiary)">近 {risk.window_days} 日排雷：</span>
 

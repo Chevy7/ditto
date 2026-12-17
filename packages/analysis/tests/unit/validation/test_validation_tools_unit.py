@@ -39,8 +39,9 @@ class TestWalkForwardSplitter:
             assert sp.test_indices[0] - sp.train_indices[-1] == 6
             assert sp.purged_days == 5
             assert sp.embargo_days == 5
-        # Next fold shifts by step_days + embargo_days = 65
-        assert splits[1].train_indices[0] - splits[0].train_indices[0] == 65
+        # Continuous OOS tiling: next fold shifts by step_days = 60 (no OOS holes)
+        assert splits[1].train_indices[0] - splits[0].train_indices[0] == 60
+        assert splits[1].test_indices[0] == splits[0].test_indices[-1] + 1
 
     def test_expanding_window_keeps_origin_and_summarizes(self) -> None:
         dates = [f"2024-D{i:03d}" for i in range(300)]

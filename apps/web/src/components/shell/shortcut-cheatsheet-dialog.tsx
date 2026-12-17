@@ -38,7 +38,7 @@ export function ShortcutCheatsheetDialog({
 			<DialogPrimitive.Portal>
 				<DialogPrimitive.Overlay
 					data-slot="shortcut-cheatsheet-backdrop"
-					className="fixed inset-0 z-50 bg-(--color-surface-overlay)"
+					className="fixed inset-0 z-(--z-modal) bg-(--surface-modal-backdrop)"
 				/>
 				<DialogPrimitive.Content
 					aria-label="快捷键速查"
@@ -57,7 +57,7 @@ export function ShortcutCheatsheetDialog({
 					onEscapeKeyDown={(event) => {
 						event.stopPropagation();
 					}}
-					className="fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-strong) bg-(--color-surface-2) focus:outline-none"
+					className="fixed top-1/2 left-1/2 z-(--z-modal) flex max-h-[85vh] w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-(--radius-card) border border-(--color-border-strong) bg-(--color-surface-modal) shadow-(--interaction-popover-shadow) focus:outline-none"
 				>
 					<div className="flex items-center justify-between border-b border-(--color-border) px-4 py-3">
 						<div>

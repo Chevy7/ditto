@@ -441,4 +441,44 @@ describe("ScreenerV2Page", () => {
 		await waitFor(() => expect(seenStrategyIds).toHaveLength(2));
 		expect(seenStrategyIds[0]).not.toBe(seenStrategyIds[1]);
 	});
+
+	it("surfaces visible error feedback when deleting a watched screener rejects", async () => {
+		vi.spyOn(screenerApi, "listWatchedScreeners").mockResolvedValue([
+			{
+				screener_id: "watched-del-err",
+				name: "待删跟踪器",
+				enabled: true,
+				universe: {
+					asset_class: "stock",
+					exclude_st: true,
+					exclude_suspended: true,
+					exclude_one_word_limit: true,
+					exclude_recent_unlock_30d: false,
+					exclude_recent_holder_reduce_30d: false,
+					min_listing_days: 60,
+					min_adv_20d: 1000,
+				},
+				alpha: {
+					top_k: 20,
+					factors: [{ name: "mom", expression: "cs_rank(eq.close)", direction: "desc", weight: 1 }],
+					filter_rules: [],
+				},
+			} as unknown as Awaited<ReturnType<typeof screenerApi.listWatchedScreeners>>[number],
+		]);
+		vi.spyOn(screenerApi, "fetchScreenerDailyChanges").mockResolvedValue({
+			observation_date: "2026-12-12",
+			status: "no_changes",
+			comparable_screener_count: 1,
+			watched_screener_count: 1,
+			items: [],
+		});
+		vi.spyOn(screenerApi, "deleteWatchedScreener").mockRejectedValue(new Error("后端拒绝删除"));
+
+		renderWithQuery(<ScreenerV2Page />);
+		const loader = await screen.findByLabelText("载入已关注筛选器");
+		fireEvent.change(loader, { target: { value: "watched-del-err" } });
+		const delBtn = await screen.findByTestId("screener-delete-watched-btn");
+		fireEvent.click(delBtn);
+		await waitFor(() => expect(screen.getByTestId("screener-feedback")).toHaveTextContent("后端拒绝删除"));
+	});
 });

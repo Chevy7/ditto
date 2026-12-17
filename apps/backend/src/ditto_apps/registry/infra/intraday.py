@@ -445,6 +445,7 @@ class IntradayCompositionProvider(Provider):
         live_store: EphemeralLiveStore,
         control_store: StateControlStore,
         lake_query: LakeQueryService,
+        fallback_source: TencentIfzqFallbackSource,
     ) -> IntradayMarketQueryService:
         """Provide isolated intraday quotes, bars, VPOC & microstructure service."""
         return IntradayMarketQueryService(
@@ -453,6 +454,7 @@ class IntradayCompositionProvider(Provider):
             live_store=live_store,
             control_store=control_store,
             lake_query=lake_query,
+            fallback_quote_source=fallback_source,
         )
 
     @provide

@@ -1,22 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type DittoDslCompletionOption, DittoDslEditor, type DittoDslEditorHandle } from "@/components/code";
 import { Button } from "@/components/ui/button";
 import type { AssetClassParam, FactorLabPreset, FactorSchemaDictionary } from "../api/factor-lab";
-import {
-	type DslCompletionItem,
-	type DslErrorLocation,
-	type DslHighlightKind,
-	extractTokenBeforeCursor,
-	matchDslCompletions,
-	tokenizeDslExpression,
-} from "./dsl-syntax";
-
-const HIGHLIGHT_CLASS_BY_KIND: Record<DslHighlightKind, string> = {
-	plain: "text-(--color-foreground)",
-	field: "font-medium text-(--brand-accent)",
-	operator: "font-medium text-(--chart-run-2)",
-	number: "text-(--color-foreground)",
-	keyword: "text-(--color-foreground-secondary)",
-};
+import type { DslErrorLocation } from "./dsl-syntax";
 
 export interface FactorDslEditorProps {
 	readonly expression: string;
@@ -79,7 +65,7 @@ export function FactorDslEditor({
 	onOpenUniverseDrawer,
 	onOpenCatalogDrawer,
 }: FactorDslEditorProps) {
-	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+	const editorRef = useRef<DittoDslEditorHandle | null>(null);
 	const [sidebarOpen, setSidebarOpen] = useState(true);
 	const [activeGroup, setActiveGroup] = useState<(typeof NAMESPACE_GROUPS)[number]["id"]>(
 		assetClass === "etf" ? "etf" : "eq",
@@ -95,82 +81,36 @@ export function FactorDslEditor({
 	}, [assetClass]);
 	const [dictSearch, setDictSearch] = useState("");
 	const [hoveredDoc, setHoveredDoc] = useState<string | null>(null);
-	const [cursorPos, setCursorPos] = useState(expression.length);
-	const [completionIndex, setCompletionIndex] = useState(0);
-	const [completionDismissed, setCompletionDismissed] = useState(false);
-	const highlightedTokens = useMemo(() => tokenizeDslExpression(expression), [expression]);
-	const highlightPreRef = useRef<HTMLPreElement | null>(null);
 
-	const { token: currentToken, start: tokenStart } = useMemo(
-		() => extractTokenBeforeCursor(expression, cursorPos),
-		[expression, cursorPos],
-	);
-
-	const completions = useMemo(
-		() => (completionDismissed ? [] : matchDslCompletions(dictionary, currentToken, 8)),
-		[completionDismissed, currentToken, dictionary],
-	);
+	const completionOptions = useMemo<readonly DittoDslCompletionOption[]>(() => {
+		if (!dictionary) return [];
+		return [
+			...dictionary.fields.map((field) => ({
+				kind: "field" as const,
+				insertText: field.name,
+				label: field.name,
+				detail: field.label,
+				meta: `${field.unit || "数值"} · ${field.dataset}`,
+			})),
+			...dictionary.operators.map((op) => ({
+				kind: "operator" as const,
+				insertText: `${op.name}()`,
+				label: op.signature,
+				detail: op.description,
+				meta: op.category,
+			})),
+		];
+	}, [dictionary]);
 
 	const insertAtCursor = useCallback(
-		(snippet: string, replaceTokenStart?: number) => {
-			const el = textareaRef.current;
-			const selStart = replaceTokenStart ?? el?.selectionStart ?? expression.length;
-			const selEnd = el?.selectionEnd ?? expression.length;
-			const next = `${expression.slice(0, selStart)}${snippet}${expression.slice(selEnd)}`;
-			onExpressionChange(next);
-			setCompletionDismissed(true);
-			const nextCursor = snippet.endsWith("()") ? selStart + snippet.length - 1 : selStart + snippet.length;
-			setCursorPos(nextCursor);
-			window.requestAnimationFrame(() => {
-				if (textareaRef.current) {
-					textareaRef.current.focus();
-					textareaRef.current.setSelectionRange(nextCursor, nextCursor);
-				}
-			});
-		},
-		[expression, onExpressionChange],
-	);
-
-	const acceptCompletion = useCallback(
-		(item: DslCompletionItem) => {
-			insertAtCursor(item.insertText, tokenStart);
-		},
-		[insertAtCursor, tokenStart],
-	);
-
-	const handleEditorKeyDown = useCallback(
-		(event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-			if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-				event.preventDefault();
-				onEvaluate();
+		(snippet: string) => {
+			if (editorRef.current) {
+				editorRef.current.insertAtCursor(snippet);
 				return;
 			}
-			if (completions.length > 0) {
-				if (event.key === "ArrowDown") {
-					event.preventDefault();
-					setCompletionIndex((idx) => (idx + 1) % completions.length);
-					return;
-				}
-				if (event.key === "ArrowUp") {
-					event.preventDefault();
-					setCompletionIndex((idx) => (idx - 1 + completions.length) % completions.length);
-					return;
-				}
-				if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
-					const picked = completions[completionIndex] ?? completions[0];
-					if (picked) {
-						event.preventDefault();
-						acceptCompletion(picked);
-						return;
-					}
-				}
-				if (event.key === "Escape") {
-					event.preventDefault();
-					setCompletionDismissed(true);
-				}
-			}
+			onExpressionChange(`${expression}${snippet}`);
 		},
-		[acceptCompletion, completionIndex, completions, onEvaluate],
+		[expression, onExpressionChange],
 	);
 
 	const filteredFields = useMemo(() => {
@@ -439,86 +379,27 @@ export function FactorDslEditor({
 				)}
 
 				<div className="relative flex flex-col p-3 lg:col-span-1">
-					<label
-						htmlFor="factor-dsl-input"
-						className="mb-1 flex items-center justify-between text-xs text-(--color-foreground-secondary)"
-					>
+					<div className="mb-1 flex items-center justify-between text-xs text-(--color-foreground-secondary)">
 						<span>Polars 跨表 DSL 表达式（支持局部绑定 `ret = ...;`，幂运算 `^`，以及 eq.*/fin.*/etf.*/macro.*）</span>
 						<span className="font-data tabular-nums">{expression.length} / 2000 字符</span>
-					</label>
-					<div className="relative h-28 overflow-hidden rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-0)">
-						<pre
-							ref={highlightPreRef}
-							aria-hidden="true"
-							data-testid="factor-dsl-highlight-layer"
-							className="pointer-events-none absolute inset-0 m-0 h-28 overflow-hidden whitespace-pre-wrap break-words p-2.5 font-mono text-sm leading-relaxed"
-						>
-							{highlightedTokens.map((tok) => (
-								<span key={tok.start} className={HIGHLIGHT_CLASS_BY_KIND[tok.kind]}>
-									{tok.text}
-								</span>
-							))}
-							{expression.endsWith("\n") ? " " : null}
-						</pre>
-						<textarea
-							id="factor-dsl-input"
-							ref={textareaRef}
-							rows={4}
-							spellCheck={false}
-							value={expression}
-							onScroll={(e) => {
-								if (highlightPreRef.current) {
-									highlightPreRef.current.scrollTop = e.currentTarget.scrollTop;
-									highlightPreRef.current.scrollLeft = e.currentTarget.scrollLeft;
-								}
-							}}
-							onChange={(e) => {
-								onExpressionChange(e.target.value);
-								setCursorPos(e.target.selectionStart ?? e.target.value.length);
-								setCompletionIndex(0);
-								setCompletionDismissed(false);
-							}}
-							onSelect={(e) => {
-								setCursorPos(e.currentTarget.selectionStart ?? expression.length);
-							}}
-							onKeyDown={handleEditorKeyDown}
-							placeholder="示例：ret = eq.close / ts_delay(eq.close, 20) - 1; cs_rank(ret)"
-							className="relative z-10 h-28 w-full resize-none overflow-y-auto bg-transparent p-2.5 font-mono text-sm leading-relaxed text-transparent caret-(--color-foreground) selection:bg-(--color-interaction-active-bg) placeholder:text-(--color-foreground-secondary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
-						/>
 					</div>
-
-					{/* Lightweight inline autocomplete popover (zero Monaco overhead) */}
-					{completions.length > 0 && (
-						<div
-							role="listbox"
-							aria-label="DSL 自动补全建议"
-							data-testid="factor-dsl-completions"
-							className="mt-1 max-h-40 overflow-y-auto rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-0) p-1"
-						>
-							{completions.map((item, idx) => (
-								<button
-									key={`${item.kind}-${item.label}`}
-									type="button"
-									role="option"
-									aria-selected={idx === completionIndex}
-									onMouseDown={(e) => {
-										e.preventDefault();
-										acceptCompletion(item);
-									}}
-									className={`flex w-full items-center justify-between gap-2 rounded-(--radius-xs) px-2 py-1 text-left text-xs ${
-										idx === completionIndex
-											? "bg-(--color-interaction-hover-subtle-bg) font-medium text-(--brand-accent)"
-											: "text-(--color-foreground)"
-									}`}
-								>
-									<span className="font-mono">{item.label}</span>
-									<span className="truncate text-(--color-foreground-secondary)">
-										{item.detail} · {item.meta}
-									</span>
-								</button>
-							))}
-						</div>
-					)}
+					<DittoDslEditor
+						ref={editorRef}
+						id="factor-dsl-input"
+						testId="factor-dsl-codemirror"
+						value={expression}
+						onChange={onExpressionChange}
+						onEvaluate={() => onEvaluate()}
+						completions={completionOptions}
+						diagnostic={
+							errorLocation
+								? { line: errorLocation.line, column: errorLocation.column, message: errorLocation.message }
+								: null
+						}
+						ariaLabel="Polars 跨表 DSL 表达式"
+						placeholderText="示例：ret = eq.close / ts_delay(eq.close, 20) - 1; cs_rank(ret)"
+						minHeightPx={112}
+					/>
 
 					{/* Inline line:column syntax error diagnostic */}
 					{errorLocation && (

@@ -205,9 +205,36 @@ def _read_keyring_secret(service: str, key: str) -> str | None:
     return holder["value"]
 
 
-def resolve_runtime_secret(env_var: str, service: str, key: str) -> str | None:
-    """Resolve one runtime secret via env var first, then timeout-guarded keyring."""
-    return os.getenv(env_var) or _load_keyring_secret(service, key)
+def read_local_tushare_env_token(data_root: Path) -> str | None:
+    """Read TUSHARE_TOKEN persisted by ``ditto setup --token`` under data_root."""
+    env_file = data_root / "config" / "tushare.env"
+    if not env_file.is_file():
+        return None
+    try:
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if line.startswith("TUSHARE_TOKEN="):
+                val = line.split("=", 1)[1].strip()
+                if val:
+                    return val
+    except OSError:
+        return None
+    return None
+
+
+def resolve_runtime_secret(
+    env_var: str,
+    service: str,
+    key: str,
+    *,
+    data_root: Path | None = None,
+) -> str | None:
+    """Resolve one runtime secret via env var, keyring, or setup tushare.env."""
+    resolved = os.getenv(env_var) or _load_keyring_secret(service, key)
+    if resolved:
+        return resolved
+    if env_var == "TUSHARE_TOKEN" and data_root is not None:
+        return read_local_tushare_env_token(data_root)
+    return None
 
 
 def preload_runtime_secrets() -> None:
@@ -228,6 +255,11 @@ def preload_runtime_secrets() -> None:
             # `BoundedSubprocessExecutor` inherit credentials without hitting
             # headless Keychain. Never log secret values or persist to disk.
             os.environ[env_var] = secret
+        elif env_var == "TUSHARE_TOKEN":
+            if local_tok := read_local_tushare_env_token(
+                load_data_store_settings().data_root
+            ):
+                os.environ[env_var] = local_tok
     if probed and raw_existing != "1":
         os.environ[_KEYRING_PRELOADED_ENV_VAR] = ",".join(sorted(probed))
 
@@ -374,7 +406,10 @@ class ConfigProvider(Provider):
         return settings.data_root
 
     @provide
-    def data_source_settings(self, config_loader: ConfigLoader) -> DataSourceSettings:
+    def data_source_settings(
+        self,
+        config_loader: ConfigLoader,
+    ) -> DataSourceSettings:
         """加载数据源配置。"""
         data_source_values = load_env_file(config_loader, "data_source")
         if endpoint := os.getenv("TUSHARE_HTTP_BASE_URL"):
@@ -383,12 +418,12 @@ class ConfigProvider(Provider):
             if data_source_values.get(secret_key) is None:
                 data_source_values.pop(secret_key, None)
 
-        # Token 加载优先级：环境变量 > keyring > 配置文件
-        # 安全规范：Token 不应明文存储在配置文件中
-
+        # Token 加载优先级：环境变量 > keyring > setup 本地 config/tushare.env
         # Tushare Token
-        token: str | None = os.getenv("TUSHARE_TOKEN") or _load_keyring_secret(
-            "tushare", "token"
+        token: str | None = (
+            os.getenv("TUSHARE_TOKEN")
+            or _load_keyring_secret("tushare", "token")
+            or read_local_tushare_env_token(load_data_store_settings().data_root)
         )
         if token:
             data_source_values["tushare_token"] = token

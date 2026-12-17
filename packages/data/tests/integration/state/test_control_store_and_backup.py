@@ -38,8 +38,8 @@ def test_control_store_creates_eight_wal_tables_and_calendar_precomputation(
     assert store.db_path == tmp_path / "state" / "ditto.sqlite"
     assert store.journal_mode().lower() == "wal"
     assert store.table_names() == frozenset(CONTROL_TABLE_NAMES)
-    assert len(CONTROL_TABLE_NAMES) == 12
-    assert store.user_version() == 2
+    assert len(CONTROL_TABLE_NAMES) == 14
+    assert store.user_version() == 3
     assert store.integrity_check() == "ok"
     assert store.check_size_budget().within_budget is True
 
@@ -489,12 +489,17 @@ def test_control_store_upgrades_real_v1_sqlite_to_v2_preserving_prior_rows(
         assert "alert_preferences" not in v1_tables
         assert "alert_dispatch_log" not in v1_tables
 
-    # Opening StateControlStore upgrades v1 -> v2 preserving existing data.
+    # Opening StateControlStore upgrades v1 -> v3 preserving existing data.
     store = StateControlStore(state_dir)
-    assert store.user_version() == 2
+    assert store.user_version() == 3
     assert store.integrity_check() == "ok"
     assert store.table_names() == frozenset(CONTROL_TABLE_NAMES)
-    assert {"alert_preferences", "alert_dispatch_log"}.issubset(store.table_names())
+    assert {
+        "alert_preferences",
+        "alert_dispatch_log",
+        "custom_factors",
+        "external_alpha_signals",
+    }.issubset(store.table_names())
     assert store.is_trading_day(date(2026, 6, 12)) is True
 
     with closing(sqlite3.connect(db_path)) as conn:
@@ -670,7 +675,7 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
     )
     restored_svc.restore(receipt.archive_path)
     restored_store = StateControlStore(restored_root / "state")
-    assert restored_store.user_version() == 2
+    assert restored_store.user_version() == 3
     restored_pref = restored_store.get_alert_preference("decision_wave2_signals_ready")
     assert restored_pref is not None
     assert restored_pref.email_enabled is True

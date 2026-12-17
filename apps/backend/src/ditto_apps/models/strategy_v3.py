@@ -228,6 +228,8 @@ class AllocationRebalanceBlockBody(BaseModel):
         "score_weight",
         "risk_parity",
         "cvxpy_turnover_penalized",
+        "cvxpy_cvar",
+        "cvxpy_risk_parity",
     ] = "equal_weight"
     rebalance_freq: Literal["daily", "weekly", "monthly"] = "weekly"
     rebalance_interval_days: int | None = Field(default=None, ge=1, le=252)
@@ -251,6 +253,8 @@ class AllocationRebalanceBlockResponse(BaseModel):
         "score_weight",
         "risk_parity",
         "cvxpy_turnover_penalized",
+        "cvxpy_cvar",
+        "cvxpy_risk_parity",
     ]
     rebalance_freq: Literal["daily", "weekly", "monthly"]
     rebalance_interval_days: int | None

@@ -5,7 +5,7 @@ description: >
   Local-first A-share stock and ETF quantitative decision, intraday microstructure,
   paper-trading, and manual-account workstation built on the V15 Mist (Glacier Silver)
   and Carbon (Pure Obsidian) OKLCH design system, 52px/44px/28px desktop shell, and
-  16 authoritative product routes.
+  17 authoritative product routes.
 
 colors:
   # ── L1 Neutral Primitives — Mist (Glacier Silver Light Default) ──
@@ -51,7 +51,7 @@ colors:
     account-identities:
       model:        "Steel Blue (--account-model-fg / --chart-combo-model)"
       paper:        "Slate Purple (--account-paper-fg / --chart-combo-paper)"
-      manual:       "Burnished Brass (--account-manual-fg / --chart-combo-manual)"
+      manual:       "Burnished Copper H=42° (--account-manual-fg / --chart-combo-manual, separated from Warning Amber)"
 
   # ── L6 Interaction (High-Contrast Solid Focus & Selected Row Contrast Preservation) ──
   interaction:
@@ -87,9 +87,10 @@ shell:
 
 density:
   presets:
-    compact:  { row-height: 35px, visible-rows-220px: 6 }
-    standard: { row-height: 42px, visible-rows-220px: 5 }
-    relaxed:  { row-height: 50px, visible-rows-220px: 4 }
+    ultra-compact: { row-height: 28px, visible-rows-220px: 8 }
+    compact:       { row-height: 35px, visible-rows-220px: 6 }
+    standard:      { row-height: 42px, visible-rows-220px: 5 }
+    relaxed:       { row-height: 50px, visible-rows-220px: 4 }
 
 motion:
   durations: { fast: 150ms, detent: 190ms, normal: 200ms }

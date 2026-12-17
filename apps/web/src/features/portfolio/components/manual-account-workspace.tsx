@@ -23,6 +23,7 @@ import {
 	previewManualReversal,
 	type ReversalPreviewResponse,
 	recordManualAccountEvent,
+	renameManualAccount,
 	reverseManualAccountEvent,
 } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
@@ -32,6 +33,7 @@ import { AccountIdentityStrip } from "./account-identity-strip";
 import { ManualAccountEventComposer } from "./manual-account-event-composer";
 import { ManualCashFlowPanel } from "./manual-cash-flow-panel";
 import { ManualHistoryPanel } from "./manual-history-panel";
+import { ManualSnapshotReconcilePanel } from "./manual-snapshot-reconcile-panel";
 import { ManualStatementImportPanel } from "./manual-statement-import-panel";
 
 const INPUT_CLASS =
@@ -947,6 +949,9 @@ export function ManualAccountWorkspace({
 	const isConsolidated = isConsolidatedManualAccountId(accountId);
 	const queryClient = useQueryClient();
 	const [message, setMessage] = useState<string | null>(null);
+	const [renamingAccount, setRenamingAccount] = useState(false);
+	const [renameDraft, setRenameDraft] = useState("");
+	const [renameBusy, setRenameBusy] = useState(false);
 	const [explanation, setExplanation] = useState<ExplanationState>();
 	const [correctionTarget, setCorrectionTarget] = useState<ManualAccountEvent>();
 	const [reversalDraft, setReversalDraft] = useState<ReversalDraft>();
@@ -1147,11 +1152,75 @@ export function ManualAccountWorkspace({
 		}
 	}
 
+	async function handleRenameAccount(): Promise<void> {
+		if (!accountId || !renameDraft.trim()) return;
+		setRenameBusy(true);
+		try {
+			await renameManualAccount(accountId, renameDraft.trim());
+			setRenamingAccount(false);
+			setMessage(`账户名称已更新为「${renameDraft.trim()}」（不可变流水保持不变）`);
+			await refresh();
+		} catch (error) {
+			setMessage(errorMessage(error));
+		} finally {
+			setRenameBusy(false);
+		}
+	}
+
 	return (
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="manual" accountId={account.account_id} accountName={account.name} />
-			{(onSwitchAccount || (!isConsolidated && onAccountSelected)) && (
-				<div className="flex flex-wrap justify-end gap-2 px-4 pt-3">
+			{(!isConsolidated || onSwitchAccount) && (
+				<div className="flex flex-wrap items-center justify-end gap-2 px-4 pt-3">
+					{!isConsolidated && (
+						<div className="inline-flex items-center gap-1.5">
+							{renamingAccount ? (
+								<>
+									<input
+										aria-label="新账户名称"
+										data-testid="manual-rename-account-input"
+										type="text"
+										value={renameDraft}
+										onChange={(e) => setRenameDraft(e.currentTarget.value)}
+										className={INPUT_CLASS}
+									/>
+									<Button
+										type="button"
+										size="sm"
+										data-testid="manual-rename-account-save"
+										disabled={!renameDraft.trim() || renameBusy}
+										onClick={() => void handleRenameAccount()}
+									>
+										{renameBusy ? "保存中…" : "保存名称"}
+									</Button>
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										onClick={() => {
+											setRenamingAccount(false);
+											setRenameDraft(account.name);
+										}}
+									>
+										取消
+									</Button>
+								</>
+							) : (
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									data-testid="manual-rename-account-btn"
+									onClick={() => {
+										setRenameDraft(account.name);
+										setRenamingAccount(true);
+									}}
+								>
+									重命名账户
+								</Button>
+							)}
+						</div>
+					)}
 					{!isConsolidated && onAccountSelected && (
 						<Button
 							type="button"
@@ -1281,12 +1350,20 @@ export function ManualAccountWorkspace({
 									onSubmit={submitEvent}
 									onCancelCorrection={() => setCorrectionTarget(undefined)}
 								/>
-								{/* 对账单流水导入（Stage N4D：同花顺/Ditto 可插拔预览与幂等入账）。 */}
+								{/* 对账单流水导入（Stage A3A：.xlsx/.xls 五大券商 + Ditto 可插拔预览与幂等入账）。 */}
 								<ManualStatementImportPanel
 									key={account.account_id}
 									accountId={account.account_id}
 									events={events}
 									onImported={refresh}
+								/>
+								{/* 券商持仓与资金快照差异对账 + 一键调账草稿（Stage A3A / local-199）。 */}
+								<ManualSnapshotReconcilePanel
+									key={`reconcile-${account.account_id}`}
+									accountId={account.account_id}
+									asOf={effectiveAsOf}
+									currentCash={snapshot.cash.total}
+									onReconciled={refresh}
 								/>
 							</>
 						)}

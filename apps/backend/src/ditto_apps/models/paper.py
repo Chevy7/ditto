@@ -8,7 +8,7 @@ from typing import Literal, Self
 
 from ditto_application.paper_contracts import PaperExecutionInfo
 from ditto_kernel.identity import InstrumentId
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ditto_apps.models.account_ledger import (
     AccountRiskResponse,
@@ -567,10 +567,21 @@ class PaperAutoFollowBody(BaseModel):
 
     model_config = _REQUEST_CONFIG
 
-    strategy_id: str = Field(min_length=1, max_length=128)
+    strategy_id: str | None = Field(default=None, min_length=1, max_length=128)
+    strategy_portfolio_id: str | None = Field(
+        default=None, min_length=1, max_length=128
+    )
     auto_follow: bool
     price_mode: Literal["next_open", "next_vwap"] = "next_open"
     slippage_bps: float = Field(default=2.0, ge=0.0, le=500.0)
+
+    @model_validator(mode="after")
+    def _require_target_binding(self) -> Self:
+        if not self.strategy_id and not self.strategy_portfolio_id:
+            raise ValueError(
+                "either strategy_id or strategy_portfolio_id must be provided"
+            )
+        return self
 
 
 class PaperAutoFollowResponse(BaseModel):
@@ -580,6 +591,7 @@ class PaperAutoFollowResponse(BaseModel):
 
     account_id: str
     strategy_id: str | None
+    strategy_portfolio_id: str | None = None
     auto_follow: bool
     price_mode: Literal["next_open", "next_vwap"]
     slippage_bps: float

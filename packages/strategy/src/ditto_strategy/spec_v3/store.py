@@ -763,6 +763,27 @@ class SQLiteStrategySpecV3Store:
                 self._upsert_row(archive_strategy(prior_spec, now=now))
         return archived
 
+    def delete_draft_strategy(self, strategy_id: str) -> bool:
+        """Delete a draft-only strategy; refuse if any version was active/archived."""
+        with self._immediate_tx():
+            rows = self._client.fetchall(
+                "SELECT state FROM strategy_specs_v3 WHERE strategy_id = ?",
+                (strategy_id,),
+            )
+            if not rows:
+                return False
+            non_draft = [str(r["state"]) for r in rows if str(r["state"]) != "draft"]
+            if non_draft:
+                raise StrategyLifecycleError(
+                    f"cannot delete non-draft strategy {strategy_id} "
+                    f"(states={sorted(set(non_draft))}); archive it instead"
+                )
+            self._client.execute(
+                "DELETE FROM strategy_specs_v3 WHERE strategy_id = ?",
+                (strategy_id,),
+            )
+        return True
+
     def clone_latest(
         self,
         strategy_id: str,
@@ -998,6 +1019,15 @@ class SQLiteScreenerV2Store:
         return (
             _deserialize_screener(str(row["payload_json"])) if row is not None else None
         )
+
+    def delete_watched_filter(self, screener_id: str) -> bool:
+        """Delete one watched screener definition by id."""
+        cur = self._filters_client.execute(
+            "DELETE FROM screener_watched_filters WHERE screener_id = ?",
+            (screener_id,),
+        )
+        self._filters_client.commit()
+        return cur.rowcount > 0
 
     def list_watched_filters(
         self, *, enabled_only: bool = True

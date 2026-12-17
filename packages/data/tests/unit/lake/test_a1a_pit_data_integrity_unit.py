@@ -1,0 +1,853 @@
+"""PIT future-sentinel and data-integrity regressions for Stage A1 Batch A1A."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any, cast
+
+import polars as pl
+import pytest
+from ditto_data.config import DataSourceSettings
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.financial_ttm import (
+    build_financial_ttm,
+    deduplicate_financial_disclosures,
+)
+from ditto_data.lake.layout import LAKE_DATASET_SPECS, get_lake_dataset_spec
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.services._lake_v2_fetchers import (
+    _attach_pit_names,
+    _price_limit_rule_expr,
+    fetch_etf_daily_dates,
+    fetch_ref_industry_member,
+    fetch_smart_pledge_margin_dates,
+)
+from ditto_data.services.lake_v2_runtime import (
+    _build_bootstrap_dispatch,
+    _concat_or_empty,
+    _fetch_bootstrap_instruments,
+)
+from ditto_data.sources.bond.cn_bond_yield import (
+    CnBondYieldFetchResult,
+    CnBondYieldProvider,
+)
+from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.query_clock import QueryClock
+
+
+def _seed_cal(store: StateControlStore, start: date, end: date) -> None:
+    days: list[tuple[date, bool]] = []
+    cur = start
+    while cur <= end:
+        days.append((cur, cur.weekday() < 5))
+        cur += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", days)
+
+
+class _StubBondProvider:
+    def fetch(self, *, start_date: date, end_date: date) -> CnBondYieldFetchResult:
+        _ = start_date
+        return CnBondYieldFetchResult(
+            frame=pl.DataFrame(
+                {
+                    "indicator_code": ["CN_BOND_YIELD_10Y"],
+                    "obs_date": [end_date],
+                    "period_end": [end_date],
+                    "available_date": [end_date],
+                    "value": [2.30],
+                    "frequency": ["daily"],
+                    "source": ["eastmoney"],
+                }
+            ),
+            provider_used="eastmoney",
+            degraded=False,
+            severity="OK",
+            carry_forward_days=0,
+            degraded_reason=None,
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_financial_restatement_later_ann_date_does_not_leak_into_prior_pit(
+    tmp_path: Path,
+) -> None:
+    """Restated filing (ann_date > f_ann_date) stays invisible before ann_date."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_cal(store, date(2024, 1, 1), date(2025, 12, 31))
+
+    raw = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "ts_code": ["000001.SZ", "000001.SZ"],
+            "end_date": [date(2023, 12, 31), date(2023, 12, 31)],
+            "f_ann_date": [date(2024, 4, 22), date(2024, 4, 22)],
+            "ann_date": [date(2024, 4, 22), date(2025, 4, 10)],
+            "statement_type": ["income", "income"],
+            "report_type": [1, 1],
+            "update_flag": [0, 1],
+            "total_revenue": [1000.0, 9999.0],
+            "operate_profit": [200.0, 1999.0],
+            "n_income": [100.0, 999.0],
+            "basic_eps": [1.0, 9.99],
+            "total_assets": [None, None],
+            "total_liab": [None, None],
+            "total_hldr_eqy_exc_min_int": [None, None],
+            "n_cashflow_act": [None, None],
+        }
+    )
+
+    dedup = deduplicate_financial_disclosures(raw, control_store=store)
+    assert dedup.frame.height == 2
+
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer.write_partition("equity_financial_raw", dedup.frame, partition_key="2024")
+    reader = LakePartitionReader(tmp_path / "lake")
+    lake = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+
+    vis_2024 = lake.query(
+        "equity_financial_raw", clock=QueryClock.post_close(date(2024, 6, 3))
+    )
+    assert vis_2024.height == 1
+    assert vis_2024["total_revenue"][0] == pytest.approx(1000.0)
+
+    vis_2025 = lake.query(
+        "equity_financial_raw", clock=QueryClock.post_close(date(2025, 4, 15))
+    )
+    assert vis_2025.height == 2
+    assert sorted(vis_2025["total_revenue"].to_list()) == pytest.approx(
+        [1000.0, 9999.0]
+    )
+
+    ttm = build_financial_ttm(raw, control_store=store).frame
+    rev_2024 = ttm.filter(pl.col("available_date") <= date(2024, 6, 3))[
+        "revenue_ttm"
+    ].to_list()
+    assert rev_2024 == pytest.approx([1000.0])
+
+
+@pytest.mark.unit
+def test_lake_query_service_fails_closed_on_unknown_visibility_rule(
+    tmp_path: Path,
+) -> None:
+    store = StateControlStore(tmp_path / "state")
+    reader = LakePartitionReader(tmp_path / "lake")
+    lake = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+    bad_spec = replace(
+        get_lake_dataset_spec("equity_daily"), visibility_rule="unknown_rule"
+    )
+    with pytest.raises(ValueError, match="Unsupported lake visibility_rule"):
+        lake._apply_visibility_rule(
+            bad_spec,
+            pl.DataFrame({"trade_date": [date(2025, 1, 2)]}),
+            QueryClock.post_close(date(2025, 1, 2)),
+        )
+
+
+@pytest.mark.unit
+def test_price_limit_rules_historical_chinext_star_bse_and_st() -> None:
+    df = pl.DataFrame(
+        {
+            "ts_code": [
+                "830799.BJ",
+                "688001.SH",
+                "300001.SZ",
+                "300001.SZ",
+                "300002.SZ",
+                "600001.SH",
+                "600002.SH",
+            ],
+            "trade_date": [
+                date(2024, 1, 2),
+                date(2024, 1, 2),
+                date(2020, 8, 21),
+                date(2020, 8, 24),
+                date(2020, 8, 21),
+                date(2024, 1, 2),
+                date(2024, 1, 2),
+            ],
+            "is_st": [True, True, False, True, True, True, False],
+        }
+    )
+    out = df.select(_price_limit_rule_expr(pl.col("is_st")).alias("rule"))[
+        "rule"
+    ].to_list()
+    assert out == [
+        "bse_30pct",
+        "star_chinext_20pct",
+        "main_10pct",
+        "star_chinext_20pct",
+        "st_5pct",
+        "st_5pct",
+        "main_10pct",
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_attach_pit_names_does_not_leak_live_st_when_missing_from_namechange() -> None:
+    joined = pl.DataFrame(
+        {
+            "ts_code": ["000001.SZ", "000002.SZ"],
+            "trade_date": [date(2019, 1, 2), date(2019, 1, 2)],
+            "name": ["平安银行", "*ST万科"],
+        }
+    )
+    nc = pl.DataFrame(
+        {
+            "ts_code": ["000001.SZ"],
+            "name": ["平安银行"],
+            "start_date": ["20120802"],
+            "end_date": [None],
+        }
+    )
+    out = _attach_pit_names(joined, nc).sort("ts_code")
+    assert out["_pit_name"].to_list() == ["平安银行", ""]
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_fetch_ref_industry_member_fetches_historical_and_current(
+    tmp_path: Path,
+) -> None:
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1_000_001,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                is_active=True,
+            )
+        ]
+    )
+
+    class _Client:
+        def __init__(self) -> None:
+            self.flags_seen: list[str] = []
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            _ = (api_name, fields)
+            flag = str(params.get("is_new"))
+            self.flags_seen.append(flag)
+            if flag == "Y":
+                return pl.DataFrame(
+                    {
+                        "l1_code": ["801780.SI"],
+                        "l1_name": ["银行"],
+                        "ts_code": ["000001.SZ"],
+                        "in_date": ["20210101"],
+                        "out_date": [None],
+                    }
+                )
+            return pl.DataFrame(
+                {
+                    "l1_code": ["801790.SI"],
+                    "l1_name": ["非银金融"],
+                    "ts_code": ["000001.SZ"],
+                    "in_date": ["20150101"],
+                    "out_date": ["20210101"],
+                }
+            )
+
+    client = _Client()
+    frame = fetch_ref_industry_member(
+        client=cast(TushareClient, client), control_store=store
+    ).sort("effective_from")
+    assert client.flags_seen == ["Y", "N"]
+    assert frame.height == 2
+    assert frame["industry_name"].to_list() == ["非银金融", "银行"]
+    assert frame["effective_to"].to_list() == [date(2021, 1, 1), None]
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_single_day_etf_wave_uses_prior_share_and_causal_qdii_lagged_premium(
+    tmp_path: Path,
+) -> None:
+    store = StateControlStore(tmp_path / "state")
+    _seed_cal(store, date(2025, 1, 1), date(2025, 1, 31))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2_000_001,
+                ts_code="513100.SH",
+                ticker="513100",
+                name="纳指ETF",
+                asset_class="etf",
+                exchange="SSE",
+                is_active=True,
+                etf_category="cross_border",
+                settlement_cycle=0,
+                limit_pct=0.10,
+                nav_lag_days=2,
+            )
+        ]
+    )
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    prior_day = pl.DataFrame(
+        {
+            "instrument_id": [2_000_001],
+            "trade_date": [date(2025, 1, 2)],
+            "ts_code": ["513100.SH"],
+            "etf_category": ["cross_border"],
+            "open": [1.0],
+            "high": [1.02],
+            "low": [0.99],
+            "close": [1.01],
+            "pre_close": [1.0],
+            "volume": [100_000.0],
+            "amount": [101_000.0],
+            "fund_adj": [1.0],
+            "adj_status": ["OK"],
+            "unit_nav": [1.0],
+            "accum_nav": [1.0],
+            "nav_as_of_date": [date(2025, 1, 2)],
+            "nav_available_date": [date(2025, 1, 4)],
+            "nav_premium_rate": [None],
+            "lagged_premium_rate": [None],
+            "fund_share": [1_000_000.0],
+            "share_as_of_date": [date(2025, 1, 2)],
+            "share_change_1d": [None],
+            "est_net_flow_cny": [None],
+            "settlement_cycle": [0],
+            "limit_pct": [0.10],
+            "source": ["tushare"],
+        }
+    )
+    writer.write_partition("etf_daily", prior_day, partition_key="2025")
+    reader = LakePartitionReader(tmp_path / "lake")
+
+    class _EtfClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            _ = fields
+            d_str = str(params.get("trade_date") or params.get("nav_date") or "")
+            if api_name == "fund_daily":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513100.SH"],
+                        "trade_date": [d_str],
+                        "open": [1.02],
+                        "high": [1.05],
+                        "low": [1.01],
+                        "close": [1.04],
+                        "pre_close": [1.01],
+                        "vol": [1200.0],
+                        "amount": [124.8],
+                    }
+                )
+            if api_name == "fund_adj":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513100.SH"],
+                        "trade_date": [d_str],
+                        "adj_factor": [1.0],
+                    }
+                )
+            if api_name == "fund_nav":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513100.SH"],
+                        "nav_date": [d_str],
+                        "ann_date": [d_str],
+                        "unit_nav": [1.20],
+                        "accum_nav": [1.20],
+                    }
+                )
+            if api_name == "fund_share":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513100.SH"],
+                        "trade_date": [d_str],
+                        "fd_share": [120.0],  # 1,200,000 shares
+                    }
+                )
+            return pl.DataFrame()
+
+    out = fetch_etf_daily_dates(
+        client=cast(TushareClient, _EtfClient()),
+        control_store=store,
+        trade_dates=(date(2025, 1, 3),),
+        lake_reader=reader,
+    )
+    assert out.height == 1
+    assert out["share_change_1d"][0] == pytest.approx(200_000.0)
+    # Neither prior_day (nav_available_date=2025-01-04) nor today (2025-01-05)
+    # has a causally announced NAV on 2025-01-03: BOTH est_net_flow_cny and
+    # lagged_premium_rate must stay None rather than leaking today's 1.20 NAV!
+    assert out["est_net_flow_cny"][0] is None
+    assert out["lagged_premium_rate"][0] is None
+
+
+@pytest.mark.unit
+def test_pledge_margin_fetches_both_margin_and_pledge_stat(tmp_path: Path) -> None:
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1_000_001,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                is_active=True,
+            )
+        ]
+    )
+
+    class _Client:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            _ = (fields, params)
+            if api_name == "margin_detail":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ"],
+                        "trade_date": ["20250506"],
+                        "rzye": [1e8],
+                        "rqye": [2e6],
+                        "rzmre": [5e6],
+                        "rqmcl": [1e4],
+                    }
+                )
+            if api_name == "pledge_stat":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ"],
+                        "end_date": ["20250506"],
+                        "pledge_ratio": [18.5],
+                        "total_share": [100_000.0],
+                    }
+                )
+            return pl.DataFrame()
+
+    df = fetch_smart_pledge_margin_dates(
+        client=cast(TushareClient, _Client()),
+        control_store=store,
+        trade_dates=(date(2025, 5, 6),),
+    ).sort("record_type")
+    assert df["record_type"].to_list() == ["margin", "pledge"]
+    pledge = df.filter(pl.col("record_type") == "pledge").row(0, named=True)
+    # Tushare pledge_ratio uses percentage points (0..100), preserved monotonically.
+    assert pledge["pledge_ratio"] == pytest.approx(18.5)
+    assert pledge["total_shares"] == pytest.approx(1_000_000_000.0)
+
+
+@pytest.mark.unit
+def test_bootstrap_instrument_ids_do_not_collide_and_all_26_tables_registered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1_000_001,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=2_000_001,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                is_active=True,
+            ),
+        ]
+    )
+
+    class _Client:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> _Client:
+            return self
+
+        def __exit__(self, *_args: Any) -> None:
+            return None
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            _ = fields
+            if api_name == "stock_basic" and params.get("list_status") == "L":
+                # New IPO listed BEFORE existing 000001.SZ must NOT hijack 1_000_001
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000099.SZ", "000001.SZ"],
+                        "symbol": ["000099", "000001"],
+                        "name": ["中信海直", "平安银行"],
+                        "exchange": ["SZSE", "SZSE"],
+                        "market": ["主板", "主板"],
+                        "list_date": ["20000731", "19910403"],
+                        "delist_date": [None, None],
+                        "list_status": ["L", "L"],
+                    }
+                )
+            if api_name == "fund_basic" and params.get("status") == "D":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["510999.SH"],
+                        "name": ["已退市ETF"],
+                        "market": ["E"],
+                        "list_date": ["20160101"],
+                        "delist_date": ["20230101"],
+                        "status": ["D"],
+                    }
+                )
+            return pl.DataFrame()
+
+    monkeypatch.setattr("ditto_data.services.lake_v2_runtime.TushareClient", _Client)
+    settings = DataSourceSettings(tushare_token="test-token")
+    rows = _fetch_bootstrap_instruments(store, settings)
+    by_code = {r.ts_code: r.instrument_id for r in rows}
+    assert by_code["000001.SZ"] == 1_000_001
+    assert by_code["000099.SZ"] == 1_000_002
+    assert by_code["510999.SH"] == 2_000_002
+
+    dispatch = _build_bootstrap_dispatch(
+        control_store=store,
+        cn_bond_provider=cast(CnBondYieldProvider, _StubBondProvider()),
+        source_settings=settings,
+        start_year=2025,
+        end_year=2025,
+        lake_reader=LakePartitionReader(tmp_path / "lake"),
+    )
+    assert set(dispatch.keys()) == set(LAKE_DATASET_SPECS.keys())
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
+    tmp_path: Path,
+) -> None:
+    """Single-day QDII Wave 2 loads prior NAV & LakeQuery masks est_net_flow_cny."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_cal(store, date(2025, 1, 1), date(2025, 1, 31))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2_000_001,
+                ts_code="513100.SH",
+                ticker="513100",
+                name="纳指ETF",
+                asset_class="etf",
+                exchange="SSE",
+                is_active=True,
+                etf_category="cross_border",
+                settlement_cycle=0,
+                limit_pct=0.10,
+                nav_lag_days=2,
+            )
+        ]
+    )
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    prior_rows = pl.DataFrame(
+        {
+            "instrument_id": [2_000_001, 2_000_001],
+            "trade_date": [date(2025, 1, 1), date(2025, 1, 2)],
+            "ts_code": ["513100.SH", "513100.SH"],
+            "etf_category": ["cross_border", "cross_border"],
+            "open": [1.0, 1.0],
+            "high": [1.0, 1.02],
+            "low": [1.0, 0.99],
+            "close": [1.0, 1.01],
+            "pre_close": [1.0, 1.0],
+            "volume": [100_000.0, 100_000.0],
+            "amount": [100_000.0, 101_000.0],
+            "fund_adj": [1.0, 1.0],
+            "adj_status": ["OK", "OK"],
+            "unit_nav": [1.0, 1.15],
+            "accum_nav": [1.0, 1.15],
+            "nav_as_of_date": [date(2025, 1, 1), date(2025, 1, 2)],
+            "nav_available_date": [date(2025, 1, 3), date(2025, 1, 4)],
+            "nav_premium_rate": [None, None],
+            "lagged_premium_rate": [None, None],
+            "fund_share": [900_000.0, 1_000_000.0],
+            "share_as_of_date": [date(2025, 1, 1), date(2025, 1, 2)],
+            "share_change_1d": [None, 100_000.0],
+            "est_net_flow_cny": [None, None],
+            "settlement_cycle": [0, 0],
+            "limit_pct": [0.10, 0.10],
+            "source": ["tushare", "tushare"],
+        }
+    )
+    writer.write_partition("etf_daily", prior_rows, partition_key="2025")
+    reader = LakePartitionReader(tmp_path / "lake")
+
+    class _QdiiClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            _ = fields
+            d_str = str(params.get("trade_date") or params.get("nav_date") or "")
+            if api_name == "fund_daily":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513100.SH"],
+                        "trade_date": [d_str],
+                        "open": [1.02],
+                        "high": [1.05],
+                        "low": [1.01],
+                        "close": [1.04],
+                        "pre_close": [1.01],
+                        "vol": [1200.0],
+                        "amount": [124.8],
+                    }
+                )
+            if api_name == "fund_adj":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513100.SH"],
+                        "trade_date": [d_str],
+                        "adj_factor": [1.0],
+                    }
+                )
+            if api_name == "fund_nav":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513100.SH"],
+                        "nav_date": [d_str],
+                        "ann_date": [d_str],
+                        "unit_nav": [1.50],
+                        "accum_nav": [1.50],
+                    }
+                )
+            if api_name == "fund_share":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513100.SH"],
+                        "trade_date": [d_str],
+                        "fd_share": [120.0],  # 1,200,000 shares
+                    }
+                )
+            return pl.DataFrame()
+
+    out = fetch_etf_daily_dates(
+        client=cast(TushareClient, _QdiiClient()),
+        control_store=store,
+        trade_dates=(date(2025, 1, 3),),
+        lake_reader=reader,
+    )
+    assert out.height == 1
+    # 2025-01-01 NAV (1.0) became available on 2025-01-03; 2025-01-02 (1.15) and
+    # 2025-01-03 (1.50) are still unannounced -> causal flow & premium use 1.0!
+    assert out["lagged_premium_rate"][0] == pytest.approx(0.04)
+    assert out["est_net_flow_cny"][0] == pytest.approx(200_000.0)
+
+    # Write combined partition with a later nav_available_date (2025-01-08) so that
+    # at PRE_OPEN(2025-01-06) share_ok is True while nav_ok is still False ->
+    # fund_share is visible yet est_net_flow_cny MUST remain masked until 2025-01-08!
+    out_delayed_nav = out.with_columns(
+        pl.lit(date(2025, 1, 8)).alias("nav_available_date")
+    )
+    writer.write_partition(
+        "etf_daily",
+        pl.concat([prior_rows, out_delayed_nav], how="vertical_relaxed"),
+        partition_key="2025",
+    )
+    query_svc = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+    masked = query_svc.query(
+        "etf_daily",
+        clock=QueryClock.pre_open(date(2025, 1, 6)),
+        start_date=date(2025, 1, 3),
+        end_date=date(2025, 1, 3),
+    )
+    assert masked.height == 1
+    assert masked["fund_share"][0] == pytest.approx(1_200_000.0)
+    assert masked["unit_nav"][0] is None
+    assert masked["est_net_flow_cny"][0] is None
+    visible = query_svc.query(
+        "etf_daily",
+        clock=QueryClock.post_close(date(2025, 1, 8)),
+        start_date=date(2025, 1, 3),
+        end_date=date(2025, 1, 3),
+    )
+    assert visible["est_net_flow_cny"][0] == pytest.approx(200_000.0)
+
+
+@pytest.mark.unit
+def test_etf_prior_share_fallback_restricted_to_first_row_only(tmp_path: Path) -> None:
+    """Missing middle session fund_share must not reuse batch-start _prior_share."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_cal(store, date(2025, 1, 1), date(2025, 1, 31))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2_000_002,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                is_active=True,
+                etf_category="broad_equity",
+                settlement_cycle=1,
+                limit_pct=0.10,
+                nav_lag_days=1,
+            )
+        ]
+    )
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer.write_partition(
+        "etf_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [2_000_002],
+                "trade_date": [date(2025, 1, 2)],
+                "ts_code": ["510300.SH"],
+                "etf_category": ["broad_equity"],
+                "open": [4.0],
+                "high": [4.0],
+                "low": [4.0],
+                "close": [4.0],
+                "pre_close": [4.0],
+                "volume": [10_000.0],
+                "amount": [40_000.0],
+                "fund_adj": [1.0],
+                "adj_status": ["OK"],
+                "unit_nav": [4.0],
+                "accum_nav": [4.0],
+                "nav_as_of_date": [date(2025, 1, 2)],
+                "nav_available_date": [date(2025, 1, 2)],
+                "nav_premium_rate": [0.0],
+                "lagged_premium_rate": [0.0],
+                "fund_share": [1_000_000.0],
+                "share_as_of_date": [date(2025, 1, 2)],
+                "share_change_1d": [None],
+                "est_net_flow_cny": [None],
+                "settlement_cycle": [1],
+                "limit_pct": [0.10],
+                "source": ["tushare"],
+            }
+        ),
+        partition_key="2025",
+    )
+    reader = LakePartitionReader(tmp_path / "lake")
+
+    class _GapShareClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            _ = fields
+            d_str = str(params.get("trade_date") or params.get("nav_date") or "")
+            share_map = {"20250103": 120.0, "20250107": 125.0}
+            result = pl.DataFrame()
+            if api_name == "fund_daily":
+                result = pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH"],
+                        "trade_date": [d_str],
+                        "open": [4.0],
+                        "high": [4.1],
+                        "low": [3.9],
+                        "close": [4.0],
+                        "pre_close": [4.0],
+                        "vol": [100.0],
+                        "amount": [40.0],
+                    }
+                )
+            elif api_name == "fund_adj":
+                result = pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH"],
+                        "trade_date": [d_str],
+                        "adj_factor": [1.0],
+                    }
+                )
+            elif api_name == "fund_nav":
+                result = pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH"],
+                        "nav_date": [d_str],
+                        "ann_date": [d_str],
+                        "unit_nav": [4.0],
+                        "accum_nav": [4.0],
+                    }
+                )
+            elif api_name == "fund_share" and d_str in share_map:
+                result = pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH"],
+                        "trade_date": [d_str],
+                        "fd_share": [share_map[d_str]],
+                    }
+                )
+            return result
+
+    out = fetch_etf_daily_dates(
+        client=cast(TushareClient, _GapShareClient()),
+        control_store=store,
+        trade_dates=(date(2025, 1, 3), date(2025, 1, 6), date(2025, 1, 7)),
+        lake_reader=reader,
+    ).sort("trade_date")
+    changes = out["share_change_1d"].to_list()
+    assert changes[0] == pytest.approx(200_000.0)
+    assert changes[1] is None
+    # Index 2 follows a missing-share session and MUST be None (not 1.25M - 1.0M)!
+    assert changes[2] is None
+
+
+@pytest.mark.unit
+def test_pledge_ratio_preserves_monotonic_percentage_points_and_concat_empty(
+    tmp_path: Path,
+) -> None:
+    """pledge_ratio keeps percentage points monotonically; empty concat keeps schema."""
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1_000_001 + i,
+                ts_code=code,
+                ticker=code.split(".")[0],
+                name=f"股{i}",
+                asset_class="stock",
+                exchange="SZSE",
+                is_active=True,
+            )
+            for i, code in enumerate(("000001.SZ", "000002.SZ", "000003.SZ"))
+        ]
+    )
+
+    class _PledgeClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            _ = (fields, params)
+            if api_name == "pledge_stat":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ", "000002.SZ", "000003.SZ"],
+                        "end_date": ["20250506", "20250506", "20250506"],
+                        "pledge_ratio": [0.85, 1.0, 9.63],
+                        "total_share": [100_000.0, 100_000.0, 100_000.0],
+                    }
+                )
+            return pl.DataFrame()
+
+    df = fetch_smart_pledge_margin_dates(
+        client=cast(TushareClient, _PledgeClient()),
+        control_store=store,
+        trade_dates=(date(2025, 5, 6),),
+    ).sort("instrument_id")
+    ratios = df["pledge_ratio"].to_list()
+    assert ratios == pytest.approx([0.85, 1.0, 9.63])
+    assert ratios[0] < ratios[1] < ratios[2]
+
+    empty_ind = _concat_or_empty("smart_industry_flow", [])
+    assert empty_ind.is_empty()
+    assert "trade_date" in empty_ind.columns

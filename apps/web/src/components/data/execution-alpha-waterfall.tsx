@@ -85,9 +85,9 @@ function formatSignedBps(fraction: number): string {
 }
 
 const CHART_WIDTH = 760;
-const CHART_HEIGHT = 224;
-const PAD_TOP = 28;
-const PAD_BOTTOM = 40;
+const CHART_HEIGHT = 240;
+const PAD_TOP = 32;
+const PAD_BOTTOM = 48;
 const PAD_X = 24;
 const PLOT_HEIGHT = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
 
@@ -407,6 +407,10 @@ export function ExecutionAlphaWaterfall({
 						const y2 = toY(bar.endVal);
 						const rectY = Math.min(y1, y2);
 						const rectH = Math.max(4, Math.abs(y2 - y1));
+						const isNegativeBar = bar.displayValue < 0 || bar.endVal < bar.startVal;
+						const valueLabelY = isNegativeBar
+							? Math.min(CHART_HEIGHT - 28, rectY + rectH + 14)
+							: Math.max(14, rectY - 6);
 						const leg = bar.interactiveLeg;
 						const isSelected = leg !== undefined && selectedLegId === leg.legId;
 						const isHovered = hoveredId === bar.id;
@@ -444,7 +448,7 @@ export function ExecutionAlphaWaterfall({
 										/>
 										<text
 											x={centerX}
-											y={Math.max(14, rectY - 6)}
+											y={valueLabelY}
 											textAnchor="middle"
 											fill="var(--text-primary)"
 											fontSize={12}
@@ -454,7 +458,7 @@ export function ExecutionAlphaWaterfall({
 										</text>
 										<text
 											x={centerX}
-											y={CHART_HEIGHT - 14}
+											y={CHART_HEIGHT - 10}
 											textAnchor="middle"
 											fill={isSelected || isHovered ? "var(--text-primary)" : "var(--text-secondary)"}
 											fontSize={12}
@@ -487,7 +491,7 @@ export function ExecutionAlphaWaterfall({
 										/>
 										<text
 											x={centerX}
-											y={Math.max(14, rectY - 6)}
+											y={valueLabelY}
 											textAnchor="middle"
 											fill="var(--text-primary)"
 											fontSize={12}
@@ -497,7 +501,7 @@ export function ExecutionAlphaWaterfall({
 										</text>
 										<text
 											x={centerX}
-											y={CHART_HEIGHT - 14}
+											y={CHART_HEIGHT - 10}
 											textAnchor="middle"
 											fill="var(--text-secondary)"
 											fontSize={12}

@@ -731,6 +731,28 @@ class SignalExecutionPlanService:
             )
         return view
 
+    def delete_plan(self, plan_id: str) -> bool:
+        """Delete an unbooked signal execution plan; refuse plans with booked legs."""
+        plan = self._load_plan(plan_id)
+        _reject_consolidated_account(plan.account_id)
+        if plan.legs:
+            raise AppConflictError(
+                f"cannot delete signal plan {plan_id} with booked fill legs",
+                code="PLAN_HAS_BOOKED_LEGS",
+            )
+        deleter = getattr(self._store, "delete_plan", None)
+        if not callable(deleter):
+            raise AppCommandError(
+                "configured signal plan store does not support plan deletion"
+            )
+        try:
+            deleted = bool(deleter(plan_id))
+        except SignalPlanConflictError as exc:
+            raise AppConflictError(str(exc), code="PLAN_HAS_BOOKED_LEGS") from exc
+        if not deleted:
+            raise AppNotFoundError(f"signal execution plan not found: {plan_id}")
+        return True
+
     def list_draft_batches(
         self,
         *,

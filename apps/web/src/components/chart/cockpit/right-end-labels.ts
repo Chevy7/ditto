@@ -145,7 +145,7 @@ export class RightEndLabels implements IPanePrimitive<Time> {
 					if (layout.length === 0) return;
 
 					ctx.save();
-					ctx.font = '500 12px "JetBrains Mono", ui-monospace, monospace';
+					ctx.font = '500 12px "Geist Mono", ui-monospace, monospace';
 					ctx.textBaseline = "middle";
 
 					for (const { item, y } of layout) {

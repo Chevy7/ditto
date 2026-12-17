@@ -189,6 +189,7 @@ tasks:
     cmds:
     - pnpm run audit:tokens:dead-links --ci {{.CLI_ARGS}}
     - pnpm run audit:tokens:contrast
+    - pnpm run audit:tokens:craft
     - pnpm run build:tokens:check
     - pnpm run test:scripts -- scripts/chart-fallback-sync.test.mjs
     dir: apps/web

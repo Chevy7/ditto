@@ -338,7 +338,10 @@ def _build_tushare_wave_handlers(
         "etf_daily": lambda d: _run_batch(
             "etf_daily",
             lambda c: fetch_etf_daily_dates(
-                client=c, control_store=control_store, trade_dates=(d,)
+                client=c,
+                control_store=control_store,
+                trade_dates=(d,),
+                lake_reader=lake_reader,
             ),
             partition_key=str(d.year),
         ),
@@ -626,12 +629,68 @@ def _exchange_from_ts_code(ts_code: str) -> str:
     return {"SH": "SSE", "SZ": "SZSE", "BJ": "BSE", "CSI": "CSI"}.get(suffix, suffix)
 
 
-def _fetch_bootstrap_instruments(
-    control_store: StateControlStore,
+_STOCK_ID_MIN: Final[int] = 1_000_000
+_STOCK_ID_START: Final[int] = 1_000_001
+_ETF_ID_MIN: Final[int] = 2_000_000
+_ETF_ID_START: Final[int] = 2_000_001
+_INDEX_ID_MIN: Final[int] = 3_000_000
+_INDEX_ID_START: Final[int] = 3_000_001
+_INDEX_ID_MAX: Final[int] = 4_000_000
+
+
+class _BootstrapIdAllocator:
+    """Collision-free monotonic ID allocator seeded from existing master rows."""
+
+    def __init__(self, existing: Sequence[InstrumentMasterRow]) -> None:
+        self._by_code: dict[str, int] = {r.ts_code: r.instrument_id for r in existing}
+        self._used: set[int] = {r.instrument_id for r in existing}
+        self._cursors: dict[str, int] = {
+            "stock": _next_range_id(
+                existing, "stock", _STOCK_ID_MIN, _ETF_ID_MIN, _STOCK_ID_START
+            ),
+            "etf": _next_range_id(
+                existing, "etf", _ETF_ID_MIN, _INDEX_ID_MIN, _ETF_ID_START
+            ),
+            "index": _next_range_id(
+                existing, "index", _INDEX_ID_MIN, _INDEX_ID_MAX, _INDEX_ID_START
+            ),
+        }
+
+    def allocate(self, asset_class: str, ts_code: str) -> int:
+        existing = self._by_code.get(ts_code)
+        if existing is not None:
+            return existing
+        candidate = self._cursors[asset_class]
+        while candidate in self._used:
+            candidate += 1
+        self._used.add(candidate)
+        self._by_code[ts_code] = candidate
+        self._cursors[asset_class] = candidate + 1
+        return candidate
+
+
+def _next_range_id(
+    existing: Sequence[InstrumentMasterRow],
+    asset_class: str,
+    low: int,
+    high: int,
+    default_start: int,
+) -> int:
+    return max(
+        (
+            r.instrument_id + 1
+            for r in existing
+            if r.asset_class == asset_class and low <= r.instrument_id < high
+        ),
+        default=default_start,
+    )
+
+
+def _query_bootstrap_catalog_frames(
     source_settings: DataSourceSettings,
-) -> list[InstrumentMasterRow]:
-    rows: list[InstrumentMasterRow] = []
+) -> tuple[pl.DataFrame, pl.DataFrame]:
     stock_frames: list[pl.DataFrame] = []
+    fund_frames: list[pl.DataFrame] = []
     with TushareClient(
         settings=source_settings, token=source_settings.tushare_token
     ) as client:
@@ -647,12 +706,20 @@ def _fetch_bootstrap_instruments(
                 part = pl.DataFrame()
             if not part.is_empty():
                 stock_frames.append(part)
-        funds = client.query(
-            "fund_basic",
-            "ts_code,name,market,list_date,delist_date,status",
-            market="E",
-        )
-
+        for fund_status in (None, "D"):
+            try:
+                f_params: dict[str, object] = {"market": "E"}
+                if fund_status is not None:
+                    f_params["status"] = fund_status
+                f_part = client.query(
+                    "fund_basic",
+                    "ts_code,name,market,list_date,delist_date,status",
+                    **f_params,
+                )
+            except Exception:
+                f_part = pl.DataFrame()
+            if not f_part.is_empty():
+                fund_frames.append(f_part)
     stocks = (
         pl.concat(stock_frames, how="diagonal_relaxed").unique(
             subset=["ts_code"], keep="first"
@@ -660,15 +727,29 @@ def _fetch_bootstrap_instruments(
         if stock_frames
         else pl.DataFrame()
     )
-    next_stock_id = 1_000_001
+    funds = (
+        pl.concat(fund_frames, how="diagonal_relaxed").unique(
+            subset=["ts_code"], keep="first"
+        )
+        if fund_frames
+        else pl.DataFrame()
+    )
+    return stocks, funds
+
+
+def _fetch_bootstrap_instruments(
+    control_store: StateControlStore,
+    source_settings: DataSourceSettings,
+) -> list[InstrumentMasterRow]:
+    rows: list[InstrumentMasterRow] = []
+    stocks, funds = _query_bootstrap_catalog_frames(source_settings)
+    allocator = _BootstrapIdAllocator(control_store.list_instruments())
+
     for row in stocks.iter_rows(named=True):
         ts_code = str(row["ts_code"])
-        existing = control_store.resolve_instrument_id(ts_code)
-        iid = existing if existing is not None else next_stock_id
-        next_stock_id = max(next_stock_id, iid + 1)
         rows.append(
             InstrumentMasterRow(
-                instrument_id=iid,
+                instrument_id=allocator.allocate("stock", ts_code),
                 ts_code=ts_code,
                 ticker=str(row.get("symbol") or ts_code.split(".", maxsplit=1)[0]),
                 name=str(row.get("name") or ts_code),
@@ -682,15 +763,11 @@ def _fetch_bootstrap_instruments(
         )
 
     etfs = classify_etf_rules(funds) if not funds.is_empty() else pl.DataFrame()
-    next_etf_id = 2_000_001
     for row in etfs.iter_rows(named=True):
         ts_code = str(row["ts_code"])
-        existing = control_store.resolve_instrument_id(ts_code)
-        iid = existing if existing is not None else next_etf_id
-        next_etf_id = max(next_etf_id, iid + 1)
         rows.append(
             InstrumentMasterRow(
-                instrument_id=iid,
+                instrument_id=allocator.allocate("etf", ts_code),
                 ts_code=ts_code,
                 ticker=ts_code.split(".", maxsplit=1)[0],
                 name=str(row.get("name") or ts_code),
@@ -706,14 +783,10 @@ def _fetch_bootstrap_instruments(
             )
         )
 
-    next_index_id = 3_000_001
     for idx_code in CORE_CN_INDICES:
-        existing = control_store.resolve_instrument_id(idx_code)
-        iid = existing if existing is not None else next_index_id
-        next_index_id = max(next_index_id, iid + 1)
         rows.append(
             InstrumentMasterRow(
-                instrument_id=iid,
+                instrument_id=allocator.allocate("index", idx_code),
                 ts_code=idx_code,
                 ticker=idx_code.split(".", maxsplit=1)[0],
                 name=idx_code,
@@ -729,14 +802,23 @@ _DEFAULT_BOOTSTRAP_DATASETS: tuple[str, ...] = (
     "index_daily",
     "index_valuation",
     "index_futures_basis",
+    "index_weights",
     "ref_industry_member",
+    "ref_dividend",
+    "etf_dividend",
     "equity_financial_raw",
     "equity_financial_ttm",
     "equity_earnings_events",
     "equity_daily",
     "equity_daily_basic",
+    "equity_moneyflow",
     "etf_daily",
+    "smart_limit_list",
+    "smart_pledge_margin",
+    "smart_share_float",
+    "smart_repurchase",
     "macro_cn_macro",
+    "macro_fx_commodity",
 )
 
 
@@ -881,6 +963,12 @@ def _fetch_ttm_bootstrap(
     )
 
 
+def _concat_or_empty(dataset_key: str, frames: list[pl.DataFrame]) -> pl.DataFrame:
+    if not frames:
+        return empty_lake_frame(dataset_key)
+    return pl.concat(frames, how="diagonal_relaxed")
+
+
 def _build_bootstrap_dispatch(
     *,
     control_store: StateControlStore,
@@ -1007,7 +1095,80 @@ def _build_bootstrap_dispatch(
         ),
         "etf_daily": lambda y: _ts(
             lambda c: fetch_etf_daily_dates(
+                client=c,
+                control_store=control_store,
+                trade_dates=_open_days(y),
+                lake_reader=_reader(),
+            )
+        ),
+        "equity_cyq_perf": lambda y: _ts(
+            lambda c: fetch_equity_cyq_perf_dates(
                 client=c, control_store=control_store, trade_dates=_open_days(y)
+            )
+        ),
+        "ref_dividend": lambda _y: _ts(
+            lambda c: fetch_ref_dividend_range(
+                client=c, control_store=control_store, target_date=full_end
+            )
+        ),
+        "etf_dividend": lambda _y: _ts(
+            lambda c: fetch_etf_dividend_range(
+                client=c,
+                control_store=control_store,
+                start_date=full_start,
+                end_date=full_end,
+            )
+        ),
+        "index_weights": lambda y: _ts(
+            lambda c: fetch_index_weights_range(
+                client=c,
+                control_store=control_store,
+                start_date=max(full_start, date(y, 1, 1)),
+                end_date=min(full_end, date(y, 12, 31)),
+            )
+        ),
+        "macro_fx_commodity": lambda _y: _ts(
+            lambda c: fetch_macro_fx_commodity_range(
+                client=c, start_date=full_start, end_date=full_end
+            )
+        ),
+        "smart_top_list_inst": lambda y: _ts(
+            lambda c: fetch_smart_top_list_inst_dates(
+                client=c, control_store=control_store, trade_dates=_open_days(y)
+            )
+        ),
+        "smart_industry_flow": lambda y: _ts(
+            lambda c: _concat_or_empty(
+                "smart_industry_flow",
+                [
+                    df
+                    for d in _open_days(y)
+                    if not (
+                        df := fetch_smart_industry_flow_day(
+                            settings=source_settings, client=c, target_date=d
+                        )
+                    ).is_empty()
+                ],
+            )
+        ),
+        "smart_holder_number": lambda _y: _ts(
+            lambda c: fetch_smart_holder_window(
+                settings=source_settings,
+                client=c,
+                control_store=control_store,
+                target_date=full_end,
+                kind="number",
+                lookback_days=max(1, (full_end - full_start).days),
+            )
+        ),
+        "smart_holder_trade": lambda _y: _ts(
+            lambda c: fetch_smart_holder_window(
+                settings=source_settings,
+                client=c,
+                control_store=control_store,
+                target_date=full_end,
+                kind="trade",
+                lookback_days=max(1, (full_end - full_start).days),
             )
         ),
         "smart_limit_list": lambda y: _ts(

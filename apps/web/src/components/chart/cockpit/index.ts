@@ -3,6 +3,8 @@ export {
 	ChartCockpit,
 	type ChartCockpitIdentity,
 	type ChartCockpitProps,
+	type ChartDrawingTool,
+	type ChartScaleMode,
 	type CockpitBand,
 	type CockpitMarker,
 	type CockpitMarkerKind,
@@ -68,6 +70,12 @@ export {
 	type LiveInFlightBarSpec,
 	type OffsetBracketSpec,
 } from "./decision-bracket-live-bar-overlay";
+export {
+	type ChartDrawingItem,
+	DrawingToolsOverlay,
+	type DrawingToolsOverlayOptions,
+	formatRulerSummary,
+} from "./drawing-tools-overlay";
 export { type PriceZoneRect, PriceZones, type PriceZonesOptions } from "./price-zones";
 export {
 	filterReferenceLinesByCutoff,

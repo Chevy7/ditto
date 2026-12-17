@@ -406,6 +406,23 @@ def load_adv_20_cny_map(
     return out
 
 
+def _fail_closed_adj_expr(
+    columns: Sequence[str], col_name: str = "adj_factor"
+) -> pl.Expr:
+    if col_name not in columns:
+        return pl.lit(None, dtype=pl.Float64)
+    raw_adj = pl.col(col_name).cast(pl.Float64, strict=False)
+    adj_ok = raw_adj.is_not_null() & (raw_adj > 0.0)
+    if "adj_status" in columns:
+        adj_ok = adj_ok & (
+            ~pl.col("adj_status")
+            .cast(pl.String)
+            .fill_null("")
+            .is_in(["MISSING", "SUSPECT_JUMP"])
+        )
+    return pl.when(adj_ok).then(raw_adj).otherwise(None)
+
+
 def load_cne6_lite_market_panel(
     lake_query: LakeQueryService,
     *,
@@ -432,11 +449,7 @@ def load_cne6_lite_market_panel(
     if eq.is_empty() or "close" not in eq.columns:
         return pl.DataFrame(), empty_bench
 
-    adj_expr = (
-        pl.col("adj_factor").cast(pl.Float64, strict=False).fill_null(1.0)
-        if "adj_factor" in eq.columns
-        else pl.lit(1.0)
-    )
+    adj_expr = _fail_closed_adj_expr(eq.columns, "adj_factor")
     amt_expr = (
         pl.col("amount").cast(pl.Float64, strict=False)
         if "amount" in eq.columns

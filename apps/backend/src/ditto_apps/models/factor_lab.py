@@ -462,3 +462,77 @@ class FactorCombineResponse(BaseModel):
     drop_one: tuple[DropOneContributionResponse, ...]
     block2_draft: StrategyBlock2DraftResponse
     rolling_weights: tuple[RollingRidgeFoldResponse, ...] = ()
+
+
+class CustomFactorUpsertRequestBody(BaseModel):
+    """Create or update a persistent custom factor expression in ditto.sqlite."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    factor_id: str | None = Field(default=None, max_length=64)
+    name: str = Field(min_length=1, max_length=80)
+    expression: str = Field(min_length=1, max_length=2000)
+    asset_class: AssetClassParam = "stock"
+    category: str = Field(default="custom", max_length=40)
+    description: str = Field(default="", max_length=500)
+    tags: tuple[str, ...] = ()
+    last_ic: float | None = None
+    last_icir: float | None = None
+
+
+class CustomFactorLibraryItemResponse(BaseModel):
+    """Persisted custom factor entry stored in ditto.sqlite."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    factor_id: str
+    name: str
+    expression: str
+    asset_class: AssetClassParam
+    category: str
+    description: str
+    tags: tuple[str, ...]
+    last_ic: float | None = None
+    last_icir: float | None = None
+    created_at: str
+    updated_at: str
+
+
+class ExternalAlphaSignalRegisterRequestBody(BaseModel):
+    """Register a local PIT-validated Parquet/CSV external alpha signal table."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    signal_name: str = Field(min_length=1, max_length=64)
+    file_path: str = Field(min_length=1, max_length=512)
+    asset_class: AssetClassParam = "stock"
+    description: str = Field(default="", max_length=500)
+
+
+class ExternalAlphaSignalResponse(BaseModel):
+    """Registered external alpha signal table metadata."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    signal_name: str
+    storage_path: str
+    file_format: Literal["parquet", "csv"]
+    asset_class: AssetClassParam
+    description: str
+    row_count: int
+    instrument_count: int
+    min_trade_date: date | None = None
+    max_trade_date: date | None = None
+    has_available_at: bool
+    checksum_sha256: str
+    registered_at: str
+    updated_at: str
+
+
+class DeleteResearchItemResponse(BaseModel):
+    """Deletion receipt for custom factor or external signal registration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    deleted: bool
+    item_id: str

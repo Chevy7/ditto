@@ -4,6 +4,17 @@
 
 用户要求全部切换为本地记录，等待 GitHub 恢复。当前规则见[任务记录约定](../../agents/issue-tracker.md)；本目录继续承接本地票，历史远端编号保留作关联。本次切换仅涉及任务记录，不新增 commit/push/merge 或真实数据操作授权；下方旧交付 playbook 按其历史上下文阅读，执行权限仍以当前 AGENTS 为准。
 
+### 2026-12-17 冲刺个人量化业界顶尖主线（Apex SOTA Closure · `local-197..200`）
+
+基于 `origin/main@c5890a6aa` 四角色源码级严苛评审，维护者正式批准[冲刺个人量化业界顶尖总纲蓝图](../../plans/2026-12-17-ditto-apex-sota-closure-roadmap.md)，按四阶段 13 批原子提交清零全部残余 PIT/数学/运行时硬伤、填平 V15 原型→React 实装鸿沟、打通实盘最后一公里并开放 Python/外部信号与多资产纵深：
+
+| 本地记录 | 阶段与依赖 | 标签与当前状态 |
+| --- | --- | --- |
+| [local-197 · Stage A1：P0 信任止血、PIT/数学封洞与运行时灾备硬化](local-tickets/local-197.md) | Stage A1 · Blocked by 无 | `done` · `A1A → A1B → A1C → A1D` 已全量完成并验收 |
+| [local-198 · Stage A2：V15 像素级实装、图表/编辑器/表格重构与真实 React 视觉门](local-tickets/local-198.md) | Stage A2 · Blocked by local-197 | `done` · `A2A → A2B → A2C` 已全量完成并验收 |
+| [local-199 · Stage A3：实盘最后一公里、冷启动闭环与 4K 高频多窗格](local-tickets/local-199.md) | Stage A3 · Blocked by local-198 | `done` · `A3A → A3B → A3C` 已全量完成并验收 |
+| [local-200 · Stage A4：开放研究生态、多资产 SOTA 纵深与肥尾风控/架构瘦身](local-tickets/local-200.md) | Stage A4 · Blocked by local-199 | `done` · `A4A → A4B → A4C` 已全量完成并验收 |
+
 ### 2026-12-16 下一阶段主线：V15 工作站落地、`local-178` 合流与 SOTA 量化能力建设（已全部合入 `main`）
 
 2026-12-16 工程底座封板（[local-192](local-tickets/local-192.md) PR #61 `c68c9c3f0` 合入 `main`）后，结合 [V15 交互工作站设计](../../design/2026-12-16-ditto-workstation-v15/README.md)、[Phase 4（`local-178`）方案](../../plans/2026-12-14-local-178-phase4-intraday-microstructure-and-review-plan.md)、[2026-12-15 日用与界面评审](../../research/workstation-ux-2026-12-15/README.md) 及后端/前端源码全量审计，维护者经三轮全量决策树深挖（Q1–Q19）正式定案 [下一阶段总纲蓝图](../../plans/2026-12-16-ditto-v15-and-sota-next-phase-roadmap.md)：直接以 V15 为实施基线，严守零新增付费源与工程封板红线，按“N1 P0 信任止血 → N2（`local-178` + V15 银雾/纯炭 OKLCH 壳层 + macOS/邮件告警合流）→ N3（V15 多笔执行/双时态/研究溯源/盲测 + `/markets/calendar` + SQLite 迁移）→ N4（Barra-Lite 6 风格、多策略组合与跨资产防御、稳健性与实盘漂移对账、多账户汇总、同花顺交割单后置扩展）”四阶段零返工推进。**2026-12-17 全部四阶段（含 `local-178` 合流）已通过 [PR #63](https://github.com/Chevy7/ditto/pull/63)（`4fd4e2e62`，N1A）与 [PR #64](https://github.com/Chevy7/ditto/pull/64)（`75bdaeec8`，N1B–N4）三轴独立审查与远端 29/29 CI + Deep CI 全绿合入 `main`**：

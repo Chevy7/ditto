@@ -22,6 +22,9 @@ export type DoctorCheckItem = components["schemas"]["DoctorCheckItemResponse"];
 export type BackupSqliteReceipt = components["schemas"]["BackupSqliteReceiptResponse"];
 export type FallbackSourceActionRequest = components["schemas"]["FallbackSourceActionRequest"];
 export type FallbackSourceReceipt = components["schemas"]["FallbackSourceReceiptResponse"];
+export type BootstrapActionRequest = components["schemas"]["BootstrapActionRequest"];
+export type BootstrapDatasetProgress = components["schemas"]["BootstrapDatasetProgressResponse"];
+export type BootstrapStatus = components["schemas"]["BootstrapStatusResponse"];
 export type IntradaySystemHealth = components["schemas"]["IntradaySystemHealthResponse"];
 export type IntradayCachePruneRequest = components["schemas"]["IntradayCachePruneRequest"];
 export type IntradayCachePruneReceipt = components["schemas"]["IntradayCachePruneResponse"];
@@ -96,4 +99,19 @@ export function updateAlertPreferences(request: AlertPreferencesUpdateRequest): 
 
 export function sendTestAlert(request: TestAlertRequest): Promise<TestAlertReceipt> {
 	return apiClient.post("/api/v1/system/alerts/test", { body: request });
+}
+
+export function fetchSystemBootstrapStatus(): Promise<BootstrapStatus> {
+	return apiClient.get("/api/v1/system/bootstrap-status");
+}
+
+export function startSystemBootstrap(request: BootstrapActionRequest): Promise<BootstrapStatus> {
+	return apiClient.post("/api/v1/system/actions/bootstrap", {
+		body: {
+			start_date: request.start_date,
+			...(request.end_date ? { end_date: request.end_date } : {}),
+			...(request.datasets ? { datasets: request.datasets } : {}),
+			run_async: request.run_async ?? true,
+		},
+	});
 }

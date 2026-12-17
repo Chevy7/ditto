@@ -221,6 +221,24 @@ async def cancel_run(
     )
 
 
+@router.delete(
+    "/runs/{run_id}",
+    response_model=APIResponse[bool],
+    operation_id="backtests_delete_run",
+)
+@inject
+async def delete_terminal_run(
+    run_id: str,
+    handler: Annotated[CancelRunHandler, FromComponent()],
+) -> APIResponse[bool]:
+    """删除已失败或已取消的回测运行记录（运行中/已完成记录不可删）."""
+    try:
+        deleted = await run_blocking(handler.delete_terminal, run_id)
+    except (AppError, ValueError) as exc:
+        raise_business_error(exc, default_conflict=True)
+    return APIResponse(data=deleted)
+
+
 @router.post(
     "/runs/{run_id}/retry",
     status_code=202,

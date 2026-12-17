@@ -192,6 +192,12 @@ export async function cancelBacktestRun(runId: string): Promise<{ readonly runId
 	return { runId: dto.run_id, status: dto.status };
 }
 
+export async function deleteBacktestRun(runId: string): Promise<boolean> {
+	return apiClient.delete("/api/v1/backtests/runs/{run_id}", {
+		params: { path: { run_id: runId } },
+	});
+}
+
 export function pollBacktestRun(
 	runId: string,
 	options: {

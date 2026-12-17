@@ -1413,6 +1413,30 @@ def _scale_hfq_limits(frame: pl.DataFrame, *, adj: AdjType) -> pl.DataFrame:
     return frame.with_columns(exprs) if exprs else frame
 
 
+def _fail_closed_vol_price_expr(
+    ecols: set[str],
+    *,
+    already_adjusted: bool,
+) -> pl.Expr:
+    factor_col = (
+        "adj_factor"
+        if "adj_factor" in ecols
+        else ("fund_adj" if "fund_adj" in ecols else None)
+    )
+    if already_adjusted or factor_col is None:
+        return pl.col("close").cast(pl.Float64)
+    raw_f = pl.col(factor_col).cast(pl.Float64, strict=False)
+    f_ok = raw_f.is_not_null() & (raw_f > 0.0)
+    if "adj_status" in ecols:
+        f_ok = f_ok & (
+            ~pl.col("adj_status")
+            .cast(pl.String)
+            .fill_null("")
+            .is_in(["MISSING", "SUSPECT_JUMP"])
+        )
+    return pl.when(f_ok).then(pl.col("close").cast(pl.Float64) * raw_f).otherwise(None)
+
+
 def _enrich_bar_frame(
     frame: pl.DataFrame,
     *,
@@ -1461,16 +1485,8 @@ def _enrich_bar_frame(
     if "volatility_20d" not in ecols and "close" in ecols:
         # Use split-adjusted close when raw bars carry adj_factor/fund_adj so
         # corporate splits do not spike 20d volatility; lag by 1 session for PIT.
-        factor_col = (
-            "adj_factor"
-            if "adj_factor" in ecols
-            else ("fund_adj" if "fund_adj" in ecols else None)
-        )
-        vol_price = (
-            pl.col("close").cast(pl.Float64)
-            * pl.col(factor_col).cast(pl.Float64, strict=False).fill_null(1.0)
-            if (not already_adjusted and factor_col is not None)
-            else pl.col("close").cast(pl.Float64)
+        vol_price = _fail_closed_vol_price_expr(
+            ecols, already_adjusted=already_adjusted
         )
         ret_expr = vol_price.pct_change().over("instrument_id")
         micro.append(

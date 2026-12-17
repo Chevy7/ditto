@@ -349,14 +349,23 @@ def fetch_equity_financial_raw_window(
     if not raw_parts:
         return empty_lake_frame("equity_financial_raw")
 
-    joined = (
-        pl.concat(raw_parts, how="diagonal_relaxed")
-        .with_columns(
-            pl.coalesce("f_ann_date", "ann_date").alias("f_ann_date"),
-            pl.coalesce("ann_date", "f_ann_date").alias("ann_date"),
+    raw_joined = pl.concat(raw_parts, how="diagonal_relaxed").with_columns(
+        pl.coalesce("f_ann_date", "ann_date").alias("f_ann_date"),
+        pl.coalesce("ann_date", "f_ann_date").alias("ann_date"),
+    )
+    eff_ann = (
+        pl.when(
+            (pl.col("update_flag").cast(pl.Int64, strict=False) == 1)
+            & pl.col("f_ann_date").is_not_null()
+            & pl.col("ann_date").is_not_null()
+            & (pl.col("ann_date") > pl.col("f_ann_date"))
         )
-        .drop_nulls(subset=["ts_code", "end_date", "f_ann_date"])
-        .filter(pl.col("f_ann_date") <= end_date)
+        .then(pl.col("ann_date"))
+        .otherwise(pl.coalesce("f_ann_date", "ann_date"))
+    )
+    joined = (
+        raw_joined.drop_nulls(subset=["ts_code", "end_date", "f_ann_date"])
+        .filter(eff_ann <= end_date)
         .join(inst_df, on="ts_code", how="inner")
     )
     if joined.is_empty():
@@ -444,7 +453,18 @@ def _filter_affected_financial_raw(
     window_start: date,
     target_date: date,
 ) -> tuple[pl.DataFrame, set[int]]:
-    eff_ann = pl.coalesce("f_ann_date", "ann_date")
+    eff_ann = (
+        pl.when(
+            (pl.col("update_flag").cast(pl.Int64, strict=False) == 1)
+            & pl.col("f_ann_date").is_not_null()
+            & pl.col("ann_date").is_not_null()
+            & (pl.col("ann_date") > pl.col("f_ann_date"))
+        )
+        .then(pl.col("ann_date"))
+        .otherwise(pl.coalesce("f_ann_date", "ann_date"))
+        if "update_flag" in lake_raw.columns
+        else pl.coalesce("f_ann_date", "ann_date")
+    )
     asof_raw = lake_raw.filter(eff_ann <= target_date)
     in_win = asof_raw.filter(eff_ann >= window_start)
     affected_ids: set[int] = {

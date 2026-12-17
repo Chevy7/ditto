@@ -2,11 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { formatPlanProgressShort } from "@/api/signal-plans";
-import { ShareConservationScale } from "@/components/data";
+import { InstrumentAutocomplete, type InstrumentAutocompleteOption, ShareConservationScale } from "@/components/data";
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
+import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import {
@@ -129,8 +130,9 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 	const [formDate, setFormDate] = useState<string>(() => `${initialMonth ?? anchorDate.slice(0, 7)}-15`);
 	const [formTitle, setFormTitle] = useState("");
 	const [formCategory, setFormCategory] = useState("personal");
-	const [formInstrumentId, setFormInstrumentId] = useState("");
+	const [formInstrument, setFormInstrument] = useState<InstrumentAutocompleteOption | null>(null);
 	const [formNotes, setFormNotes] = useState("");
+	const instrumentSearch = useInstrumentSearchOptions(formInstrument ? [formInstrument] : []);
 	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
 
@@ -165,8 +167,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 			if (isHistorical) throw new Error("历史快照只读模式下不可写入个人事件");
 			const trimmedTitle = formTitle.trim();
 			if (!trimmedTitle) throw new Error("请填写事件标题");
-			const parsedInst = formInstrumentId.trim() ? Number(formInstrumentId.trim()) : null;
-			const validInst = parsedInst !== null && Number.isInteger(parsedInst) && parsedInst > 0 ? parsedInst : null;
+			const validInst = formInstrument?.instrumentId ?? null;
 			if (editingEventId) {
 				return updateCalendarCustomEvent(editingEventId, {
 					event_date: formDate,
@@ -192,7 +193,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 			});
 			setEditingEventId(null);
 			setFormTitle("");
-			setFormInstrumentId("");
+			setFormInstrument(null);
 			setFormNotes("");
 			void queryClient.invalidateQueries({ queryKey: marketsCalendarKeys.all });
 		},
@@ -260,7 +261,15 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 		setFormDate(ev.event_date);
 		setFormTitle(ev.title);
 		setFormCategory(ev.category || "personal");
-		setFormInstrumentId(ev.instrument_id ? String(ev.instrument_id) : "");
+		setFormInstrument(
+			ev.instrument_id
+				? {
+						instrumentId: ev.instrument_id,
+						tsCode: ev.ts_code ?? `#${ev.instrument_id}`,
+						name: ev.instrument_name ?? `标的 #${ev.instrument_id}`,
+					}
+				: null,
+		);
 		setFormNotes(ev.notes ?? "");
 	};
 
@@ -579,17 +588,16 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 									className={INPUT_CLASS}
 								/>
 							</label>
-							<label className="grid gap-1 text-(--text-secondary)">
-								关联标的 ID（选填）
-								<input
-									aria-label="关联标的ID"
-									type="number"
-									placeholder="如 1000001"
-									value={formInstrumentId}
-									onChange={(e) => setFormInstrumentId(e.currentTarget.value)}
-									className={INPUT_CLASS}
-								/>
-							</label>
+							<InstrumentAutocomplete
+								label="关联标的（选填，代码/名称/拼音）"
+								placeholder="搜索 600519 / 茅台 / gzmt"
+								options={instrumentSearch.options}
+								value={formInstrument}
+								isLoading={instrumentSearch.isLoading}
+								onQueryChange={instrumentSearch.setQuery}
+								onSelect={setFormInstrument}
+								testId="calendar-instrument-autocomplete"
+							/>
 						</div>
 						<label className="grid gap-1 text-(--text-secondary)">
 							备注

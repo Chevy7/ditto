@@ -7,11 +7,13 @@ import io
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, time
+from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from hashlib import sha256
 from typing import Final, Literal, Protocol
 
+import openpyxl
+import xlrd
 from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
@@ -23,6 +25,7 @@ from ditto_portfolio.account_ledger import (
 from ditto_application.exceptions import AppCommandError
 
 __all__ = [
+    "BrokerTemplate",
     "DittoStandardCsvParser",
     "ParsedStatementEvent",
     "ParsedStatementItem",
@@ -39,8 +42,97 @@ __all__ = [
 ]
 
 type StatementFormat = Literal["ditto_csv", "tonghuashun"]
-type StatementParserFormat = Literal["auto", "ditto_csv", "tonghuashun"]
+type BrokerTemplate = Literal[
+    "ditto_csv",
+    "tonghuashun",
+    "eastmoney",
+    "huatai",
+    "citic",
+    "cms",
+]
+type StatementParserFormat = Literal[
+    "auto",
+    "ditto_csv",
+    "tonghuashun",
+    "eastmoney",
+    "huatai",
+    "citic",
+    "cms",
+]
 type SymbolResolver = Callable[[str, date | None], int | None]
+
+_XLSX_MAGIC: Final[bytes] = b"PK\x03\x04"
+_XLS_MAGIC: Final[bytes] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_REPO_SYMBOL_PREFIXES: Final[tuple[str, ...]] = (
+    "204001",
+    "204002",
+    "204003",
+    "204004",
+    "204007",
+    "204014",
+    "204028",
+    "131810",
+    "131811",
+    "131800",
+    "131801",
+    "131809",
+)
+_SKIP_INFO_OP_KEYWORDS: Final[tuple[str, ...]] = (
+    "新股申购",
+    "新股配号",
+    "配号",
+    "转债申购",
+    "可转债申购",
+    "发债申购",
+    "申购配号",
+    "融券回购",
+    "拆出质押",
+    "回购拆出",
+    "质押式回购拆出",
+    "国债逆回购拆出",
+    "逆回购拆出",
+    "融券回购拆出",
+)
+_GC001_MATURE_KEYWORDS: Final[tuple[str, ...]] = (
+    "拆出质押购回",
+    "质押式回购购回",
+    "逆回购到期",
+    "国债逆回购到期",
+    "质押回购到期",
+    "回购到期",
+    "回购购回",
+    "回购利息",
+    "逆回购利息",
+    "融券购回",
+)
+_CB_CONVERT_KEYWORDS: Final[tuple[str, ...]] = (
+    "转债转股",
+    "可转债转股",
+    "债转股",
+    "债券转股",
+)
+_CB_BUY_KEYWORDS: Final[tuple[str, ...]] = (
+    "可转债买入",
+    "转债买入",
+    "债券买入",
+    "转债中签",
+    "可转债中签",
+    "转债中签缴款",
+    "可转债缴款",
+)
+_CB_SELL_KEYWORDS: Final[tuple[str, ...]] = (
+    "可转债卖出",
+    "转债卖出",
+    "债券卖出",
+)
+_IPO_BUY_KEYWORDS: Final[tuple[str, ...]] = (
+    "新股中签缴款",
+    "新股缴款",
+    "新股中签",
+    "中签缴款",
+    "新股入账",
+    "新股上市",
+)
 
 _MONEY_Q: Final[Decimal] = Decimal("0.01")
 _PRICE_Q: Final[Decimal] = Decimal("0.0001")
@@ -81,6 +173,7 @@ _SIX_DIGIT_RE: Final = re.compile(r"^\d{6}$")
 
 _THS_DATE_COLS: Final[tuple[str, ...]] = (
     "成交日期",
+    "交割日期",
     "发生日期",
     "交收日期",
     "业务日期",
@@ -106,6 +199,9 @@ _THS_NAME_COLS: Final[tuple[str, ...]] = (
 )
 _THS_OP_COLS: Final[tuple[str, ...]] = (
     "业务名称",
+    "业务标志",
+    "业务类型",
+    "业务摘要",
     "买卖标志",
     "操作",
     "业务类别",
@@ -114,6 +210,7 @@ _THS_OP_COLS: Final[tuple[str, ...]] = (
 )
 _THS_QTY_COLS: Final[tuple[str, ...]] = (
     "成交数量",
+    "成交股数",
     "发生数量",
     "发生股数",
     "数量",
@@ -141,12 +238,14 @@ _THS_STAMP_COLS: Final[tuple[str, ...]] = ("印花税",)
 _THS_OTHER_FEE_COLS: Final[tuple[str, ...]] = (
     "过户费",
     "其他杂费",
+    "其他费",
     "经手费",
     "证管费",
     "其他费用",
 )
 _THS_ORDER_COLS: Final[tuple[str, ...]] = (
     "合同编号",
+    "合同号",
     "委托编号",
     "委托号",
     "申请编号",
@@ -290,6 +389,7 @@ class StatementParseResult:
     errors: tuple[StatementParseError, ...]
     warnings: tuple[str, ...]
     merged_order_groups: int = 0
+    broker_template: BrokerTemplate = "ditto_csv"
 
 
 class StatementParser(Protocol):
@@ -317,14 +417,97 @@ class StatementParser(Protocol):
         ...
 
 
+def _stringify_excel_cell(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return (
+            value.date().isoformat()
+            if (value.hour, value.minute, value.second) == (0, 0, 0)
+            else value.strftime("%Y-%m-%d %H:%M:%S")
+        )
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, bool | int):
+        return str(value)
+    if isinstance(value, float):
+        return (
+            f"{value:.0f}"
+            if value.is_integer()
+            else f"{value:.8f}".rstrip("0").rstrip(".")
+        )
+    return str(value).strip()
+
+
+def _rows_to_csv_text(rows: Sequence[Sequence[str]]) -> str:
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    for row in rows:
+        if any(cell.strip() for cell in row):
+            writer.writerow(row)
+    return buf.getvalue()
+
+
+def _decode_xlsx_bytes(raw: bytes) -> tuple[str, str]:
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    except Exception as exc:
+        raise AppCommandError(f"invalid .xlsx workbook: {exc}") from exc
+    try:
+        for ws in wb.worksheets:
+            rows = [
+                [_stringify_excel_cell(cell) for cell in row]
+                for row in ws.iter_rows(values_only=True)
+            ]
+            csv_text = _rows_to_csv_text(rows)
+            if csv_text.strip():
+                return csv_text, "xlsx"
+    finally:
+        wb.close()
+    raise AppCommandError("xlsx workbook contains no non-empty rows")
+
+
+def _decode_xls_bytes(raw: bytes) -> tuple[str, str]:
+    try:
+        wb = xlrd.open_workbook(file_contents=raw)
+    except Exception as exc:
+        raise AppCommandError(f"invalid binary .xls workbook: {exc}") from exc
+    for sheet in wb.sheets():
+        rows: list[list[str]] = []
+        for r_idx in range(sheet.nrows):
+            out_row: list[str] = []
+            for c_idx in range(sheet.ncols):
+                cell = sheet.cell(r_idx, c_idx)
+                if cell.ctype == xlrd.XL_CELL_DATE:
+                    try:
+                        serial_date = float(cell.value)
+                        dt = xlrd.xldate_as_datetime(serial_date, wb.datemode)
+                    except (TypeError, ValueError) as exc:
+                        raise AppCommandError(f"invalid xls date cell: {exc}") from exc
+                    out_row.append(_stringify_excel_cell(dt))
+                elif cell.ctype == xlrd.XL_CELL_EMPTY:
+                    out_row.append("")
+                else:
+                    out_row.append(_stringify_excel_cell(cell.value))
+            rows.append(out_row)
+        csv_text = _rows_to_csv_text(rows)
+        if csv_text.strip():
+            return csv_text, "xls"
+    raise AppCommandError("xls workbook contains no non-empty rows")
+
+
 def decode_statement_bytes(raw: bytes | str) -> tuple[str, str]:
-    """Decode UTF-8-SIG, UTF-8, or GB18030/GBK statement bytes into clean text."""
+    """Decode binary .xlsx/.xls or UTF-8-SIG/UTF-8/GB18030/GBK statement bytes."""
     if isinstance(raw, str):
         if raw.startswith("\ufeff"):
             return raw.lstrip("\ufeff"), "utf-8-sig"
         return raw, "utf-8"
     if not raw:
         raise AppCommandError("statement payload must be non-empty")
+    if raw.startswith(_XLSX_MAGIC):
+        return _decode_xlsx_bytes(raw)
+    if raw.startswith(_XLS_MAGIC):
+        return _decode_xls_bytes(raw)
     if raw.startswith(b"\xef\xbb\xbf"):
         try:
             return raw.decode("utf-8-sig"), "utf-8-sig"
@@ -335,7 +518,9 @@ def decode_statement_bytes(raw: bytes | str) -> tuple[str, str]:
             return raw.decode(encoding), encoding
         except UnicodeDecodeError:
             continue
-    raise AppCommandError("unable to decode statement file as UTF-8, GB18030, or GBK")
+    raise AppCommandError(
+        "unable to decode statement file as XLSX, XLS, UTF-8, GB18030, or GBK"
+    )
 
 
 def _clean_cell(raw: str | None) -> str:
@@ -777,6 +962,138 @@ class _RawThsRow:
     flow_position: FlowPosition | None
     order_id: str | None
     note: str
+    tags: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
+def _detect_cn_broker_template(headers: Sequence[str]) -> BrokerTemplate:
+    cleaned = {_clean_cell(h) for h in headers}
+    if "交割日期" in cleaned or "业务标志" in cleaned or "资金本次余额" in cleaned:
+        return "huatai"
+    if "业务类型" in cleaned or "成交股数" in cleaned or "清算金额" in cleaned:
+        return "citic"
+    if "业务摘要" in cleaned or "合同号" in cleaned:
+        return "cms"
+    if "资金余额" in cleaned and "发生日期" in cleaned and "发生金额" in cleaned:
+        return "eastmoney"
+    return "tonghuashun"
+
+
+def _is_repo_symbol(raw_symbol: str | None) -> bool:
+    if not raw_symbol:
+        return False
+    bare = _clean_cell(raw_symbol).split(".", 1)[0]
+    return bare.startswith(_REPO_SYMBOL_PREFIXES)
+
+
+_SPECIAL_CN_OP_RULES: Final[
+    tuple[tuple[tuple[str, ...], AccountEventType, tuple[str, ...]], ...]
+] = (
+    (_CB_BUY_KEYWORDS, AccountEventType.BUY, ("可转债",)),
+    (_CB_SELL_KEYWORDS, AccountEventType.SELL, ("可转债",)),
+    (_IPO_BUY_KEYWORDS, AccountEventType.BUY, ("新股中签",)),
+)
+
+
+_GC001_TRADE_AMT_COLS: Final[tuple[str, ...]] = (
+    "成交金额",
+    "成交额",
+    "成交总金额",
+    "本金",
+    "发生本金",
+)
+_GC001_PRINCIPAL_FLOOR_CNY: Final[Decimal] = Decimal("10000")
+
+
+def _is_cb_symbol(raw_symbol: str | None) -> bool:
+    if not raw_symbol:
+        return False
+    digits = _clean_cell(raw_symbol).split(".", 1)[0]
+    if _is_repo_symbol(raw_symbol):
+        return False
+    return digits.startswith(("11", "12", "13"))
+
+
+def _match_special_cn_operation(
+    cleaned: str,
+    lowered: str,
+    raw_symbol: str | None,
+    signed_qty: Decimal | None = None,
+) -> tuple[bool, AccountEventType | None, tuple[str, ...], str | None]:
+    if any(kw in lowered for kw in _GC001_MATURE_KEYWORDS) or (
+        _is_repo_symbol(raw_symbol)
+        and any(k in lowered for k in ("购回", "到期", "利息"))
+    ):
+        return True, AccountEventType.INTEREST, ("GC001逆回购",), None
+    if any(kw in lowered for kw in _SKIP_INFO_OP_KEYWORDS) or (
+        _is_repo_symbol(raw_symbol)
+        and any(k in lowered for k in ("拆出", "卖出", "回购"))
+    ):
+        return (
+            True,
+            None,
+            (),
+            f"已跳过非成交/本金拆出行 ({cleaned}), 避免重复计入外部现金流",
+        )
+    if any(kw in lowered for kw in _CB_CONVERT_KEYWORDS):
+        # Map outgoing convertible bond leg -> TRANSFER_OUT (reduces bond holding)
+        # and incoming converted stock leg -> TRANSFER_IN (creates/increases equity)
+        # so AccountLedgerRebuilder preserves exact share conservation without
+        # doubling bonds or crashing on newly converted equity positions.
+        is_outgoing = (signed_qty is not None and signed_qty < _ZERO) or (
+            _is_cb_symbol(raw_symbol)
+            and (signed_qty is None or signed_qty <= _ZERO or "入" not in lowered)
+        )
+        ev = (
+            AccountEventType.TRANSFER_OUT
+            if is_outgoing
+            else AccountEventType.TRANSFER_IN
+        )
+        return (
+            True,
+            ev,
+            ("可转债转股",),
+            (
+                f"可转债转股 ({cleaned}) 已按方向映射为 {ev.value}, "
+                "请核对转股后股数与成本基数"
+            ),
+        )
+    for keywords, ev_type, tags in _SPECIAL_CN_OP_RULES:
+        if any(kw in lowered for kw in keywords):
+            return True, ev_type, tags, None
+    return False, None, (), None
+
+
+def _classify_cn_operation(
+    raw_op: str,
+    *,
+    raw_symbol: str | None = None,
+    signed_qty: Decimal | None = None,
+) -> tuple[AccountEventType | None, tuple[str, ...], str | None]:
+    """Classify Chinese broker operations including GC001, CBs, and IPOs."""
+    cleaned = _clean_cell(raw_op)
+    lowered = cleaned.lower()
+    if not cleaned:
+        raise AppCommandError("missing 业务名称/买卖标志/操作")
+    matched, special_type, special_tags, special_warn = _match_special_cn_operation(
+        cleaned, lowered, raw_symbol, signed_qty=signed_qty
+    )
+    if matched:
+        return special_type, special_tags, special_warn
+    for keywords, ev_type in _THS_OP_MAP:
+        if any(kw in lowered for kw in keywords):
+            return ev_type, (), None
+    short_side = {
+        "买": AccountEventType.BUY,
+        "B": AccountEventType.BUY,
+        "b": AccountEventType.BUY,
+        "卖": AccountEventType.SELL,
+        "S": AccountEventType.SELL,
+        "s": AccountEventType.SELL,
+    }.get(cleaned)
+    if short_side is not None:
+        return short_side, (), None
+    raise AppCommandError(f"unsupported broker statement operation: {cleaned!r}")
 
 
 def _first_col(row: Mapping[str, str], aliases: Sequence[str]) -> str:
@@ -852,16 +1169,20 @@ class TonghuashunStatementParser:
         batch_key: str,
         symbol_resolver: SymbolResolver | None = None,
         merge_same_order: bool = True,
+        broker_template_override: BrokerTemplate | None = None,
     ) -> StatementParseResult:
-        """Parse Tonghuashun GBK/UTF-8 CSV or tab-delimited .xls/.tsv statement."""
+        """Parse Chinese broker XLSX/XLS/CSV/TSV statements across 5 templates."""
         del (
             batch_key
-        )  # Tonghuashun fingerprints are strictly business-field deterministic
+        )  # Chinese broker fingerprints are strictly business-field deterministic
         text, encoding = decode_statement_bytes(raw)
         normalized = text.strip()
         if not normalized:
             raise AppCommandError("statement payload must be non-empty")
         delim, headers, header_idx = _detect_delimiter_and_headers(normalized)
+        detected_template = broker_template_override or _detect_cn_broker_template(
+            headers
+        )
         body_lines = [line for line in normalized.splitlines() if line.strip()][
             header_idx:
         ]
@@ -883,13 +1204,15 @@ class TonghuashunStatementParser:
                 continue
             total_rows += 1
             try:
-                parsed_rows.append(
-                    self._parse_ths_row(
-                        row_map=row_map,
-                        row_number=idx,
-                        symbol_resolver=symbol_resolver,
-                    )
+                parsed_row, skip_warning = self._parse_ths_row(
+                    row_map=row_map,
+                    row_number=idx,
+                    symbol_resolver=symbol_resolver,
                 )
+                if skip_warning is not None:
+                    warnings.append(f"第 {idx} 行: {skip_warning}")
+                if parsed_row is not None:
+                    parsed_rows.append(parsed_row)
             except (AppCommandError, ValueError, InvalidOperation) as exc:
                 errors.append(StatementParseError(row_number=idx, reason=str(exc)))
 
@@ -908,6 +1231,7 @@ class TonghuashunStatementParser:
             errors=tuple(errors),
             warnings=tuple(warnings),
             merged_order_groups=merged_groups,
+            broker_template=detected_template,
         )
 
     @staticmethod
@@ -974,7 +1298,12 @@ class TonghuashunStatementParser:
         fees: Decimal,
         tax: Decimal,
     ) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal, FlowPosition | None]:
-        if ev_type in {AccountEventType.BUY, AccountEventType.SELL}:
+        if ev_type in {
+            AccountEventType.BUY,
+            AccountEventType.SELL,
+            AccountEventType.TRANSFER_IN,
+            AccountEventType.TRANSFER_OUT,
+        }:
             return cls._normalize_ths_trade_amounts(
                 ev_type=ev_type,
                 qty=qty,
@@ -997,6 +1326,9 @@ class TonghuashunStatementParser:
                 raise AppCommandError(f"{label} gross_amount must be positive")
             return _ZERO, _ZERO, resolved_gross, _ZERO, _ZERO, None
 
+        if ev_type is AccountEventType.OTHER_CORPORATE_ACTION:
+            return qty, price, gross, fees, tax, None
+
         if gross <= _ZERO:
             label = {
                 AccountEventType.DEPOSIT: "银证转入",
@@ -1016,17 +1348,24 @@ class TonghuashunStatementParser:
         row_map: Mapping[str, str],
         row_number: int,
         symbol_resolver: SymbolResolver | None,
-    ) -> _RawThsRow:
+    ) -> tuple[_RawThsRow | None, str | None]:
         trade_date_s = _normalize_trade_date(_first_col(row_map, _THS_DATE_COLS))
         trade_day = date.fromisoformat(trade_date_s)
         raw_time = _first_col(row_map, _THS_TIME_COLS)
         executed_at = _normalize_executed_at(raw_time) if raw_time else None
 
-        raw_op = _first_col(row_map, _THS_OP_COLS)
-        ev_type = _classify_ths_operation(raw_op)
-
         raw_symbol = _first_col(row_map, _THS_SYMBOL_COLS) or None
         raw_name = _first_col(row_map, _THS_NAME_COLS) or None
+        raw_op = _first_col(row_map, _THS_OP_COLS)
+        signed_qty = _parse_decimal(
+            _first_col(row_map, _THS_QTY_COLS), field_name="quantity"
+        )
+        ev_type, extra_tags, op_warning = _classify_cn_operation(
+            raw_op, raw_symbol=raw_symbol, signed_qty=signed_qty
+        )
+        if ev_type is None:
+            return None, op_warning
+
         order_id = _first_col(row_map, _THS_ORDER_COLS) or None
         note = _first_col(row_map, _THS_NOTE_COLS)
 
@@ -1036,18 +1375,50 @@ class TonghuashunStatementParser:
             trade_day=trade_day,
             symbol_resolver=symbol_resolver,
         )
-        raw_qty = abs(
-            _parse_decimal(_first_col(row_map, _THS_QTY_COLS), field_name="quantity")
-        )
+        raw_qty = abs(signed_qty)
         raw_price = abs(
             _parse_decimal(_first_col(row_map, _THS_PRICE_COLS), field_name="price")
         )
-        if ev_type in {AccountEventType.BUY, AccountEventType.SELL}:
+        if ev_type in {
+            AccountEventType.BUY,
+            AccountEventType.SELL,
+            AccountEventType.TRANSFER_IN,
+            AccountEventType.TRANSFER_OUT,
+        }:
             raw_gross = abs(
                 _parse_decimal(
                     _first_col(row_map, _THS_GROSS_COLS), field_name="gross_amount"
                 )
             )
+        elif "GC001逆回购" in extra_tags:
+            trade_amt = _first_nonzero_decimal_col(
+                row_map, _GC001_TRADE_AMT_COLS, field_name="成交金额"
+            )
+            settle_amt = _first_nonzero_decimal_col(
+                row_map,
+                ("发生金额", "清算金额", "金额"),
+                field_name="gross_amount",
+            )
+            if settle_amt > trade_amt > _ZERO:
+                raw_gross = settle_amt - trade_amt
+            elif trade_amt > _ZERO and settle_amt <= trade_amt:
+                return (
+                    None,
+                    (
+                        f"已跳过逆回购本金归还行 (成交本金={trade_amt}, "
+                        f"发生金额={settle_amt}), 净利息为 0"
+                    ),
+                )
+            elif trade_amt <= _ZERO and settle_amt >= _GC001_PRINCIPAL_FLOOR_CNY:
+                return (
+                    None,
+                    (
+                        f"逆回购到期行缺少成交本金金额 (发生金额={settle_amt}), "
+                        "已跳过以避免将本金误记为利息"
+                    ),
+                )
+            else:
+                raw_gross = settle_amt
         else:
             # Non-trade cash/dividend/tax/fee rows often put "0.00" in 成交金额
             # and the actual amount in 发生金额 / 清算金额.
@@ -1067,23 +1438,29 @@ class TonghuashunStatementParser:
             tax=_quantize_money(stamp),
         )
         note_parts = [part for part in (raw_op, raw_name, note) if part]
-        return _RawThsRow(
-            row_number=row_number,
-            event_type=ev_type,
-            trade_date=trade_date_s,
-            executed_at=executed_at,
-            instrument_id=instrument_id,
-            raw_symbol=raw_symbol,
-            raw_name=raw_name,
-            raw_operation=raw_op,
-            quantity=qty,
-            price=_quantize_price(price) if price > _ZERO else _ZERO,
-            gross_amount=_quantize_money(gross) if gross > _ZERO else _ZERO,
-            fees=fees,
-            tax=tax,
-            flow_position=flow_pos,
-            order_id=order_id,
-            note=" | ".join(dict.fromkeys(note_parts)),
+        row_warnings = (op_warning,) if op_warning is not None else ()
+        return (
+            _RawThsRow(
+                row_number=row_number,
+                event_type=ev_type,
+                trade_date=trade_date_s,
+                executed_at=executed_at,
+                instrument_id=instrument_id,
+                raw_symbol=raw_symbol,
+                raw_name=raw_name,
+                raw_operation=raw_op,
+                quantity=qty,
+                price=_quantize_price(price) if price > _ZERO else _ZERO,
+                gross_amount=_quantize_money(gross) if gross > _ZERO else _ZERO,
+                fees=fees,
+                tax=tax,
+                flow_position=flow_pos,
+                order_id=order_id,
+                note=" | ".join(dict.fromkeys(note_parts)),
+                tags=extra_tags,
+                warnings=row_warnings,
+            ),
+            None,
         )
 
     @staticmethod
@@ -1129,6 +1506,7 @@ class TonghuashunStatementParser:
             flow_position=first.flow_position,
             note=note,
             external_reference=first.order_id,
+            tags=tuple(dict.fromkeys(tag for leg in legs for tag in leg.tags)),
             executed_at=earliest_time,
         )
         return ev, row_nums, warn_msg
@@ -1195,7 +1573,8 @@ class TonghuashunStatementParser:
                 row_nums = (slot.row_number,)
                 draft_ev = _row_to_event(slot, actor=actor)
                 fill_count = 1
-                item_warnings = ()
+                item_warnings = slot.warnings
+                warnings.extend(slot.warnings)
                 meta_row = slot
             assembled.append((draft_ev, row_nums, fill_count, item_warnings, meta_row))
 
@@ -1264,6 +1643,7 @@ def _row_to_event(row: _RawThsRow, *, actor: str) -> ParsedStatementEvent:
         flow_position=row.flow_position,
         note=row.note,
         external_reference=row.order_id,
+        tags=row.tags,
         executed_at=row.executed_at,
     )
 
@@ -1272,6 +1652,12 @@ _DEFAULT_PARSERS: Final[tuple[StatementParser, ...]] = (
     DittoStandardCsvParser(),
     TonghuashunStatementParser(),
 )
+
+
+def _as_cn_broker_template(value: StatementParserFormat) -> BrokerTemplate | None:
+    if value in {"tonghuashun", "eastmoney", "huatai", "citic", "cms"}:
+        return value
+    return None
 
 
 def parse_statement(
@@ -1286,22 +1672,32 @@ def parse_statement(
 ) -> StatementParseResult:
     """Detect or select a StatementParser and parse raw broker statement data."""
     text, _encoding = decode_statement_bytes(raw)
+    broker_override = _as_cn_broker_template(parser_format)
     if parser_format == "ditto_csv":
         selected: StatementParser | None = next(
             (p for p in parsers if p.format_name == "ditto_csv"), None
         )
-    elif parser_format == "tonghuashun":
+    elif broker_override is not None:
         selected = next((p for p in parsers if p.format_name == "tonghuashun"), None)
     else:
         _delim, headers, _idx = _detect_delimiter_and_headers(text)
         selected = next((p for p in parsers if p.can_parse(headers)), None)
         if selected is None:
             raise AppCommandError(
-                "unable to auto-detect statement format from headers; "
-                "supported formats: ditto_csv, tonghuashun"
+                "unable to auto-detect statement format from headers; supported "
+                "formats: ditto_csv, tonghuashun, eastmoney, huatai, citic, cms"
             )
     if selected is None:
         raise AppCommandError(f"unsupported statement parser_format: {parser_format}")
+    if isinstance(selected, TonghuashunStatementParser):
+        return selected.parse(
+            raw,
+            actor=actor,
+            batch_key=batch_key,
+            symbol_resolver=symbol_resolver,
+            merge_same_order=merge_same_order,
+            broker_template_override=broker_override,
+        )
     return selected.parse(
         raw,
         actor=actor,

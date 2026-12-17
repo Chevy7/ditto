@@ -252,7 +252,7 @@ export function IndustryTreemap({
 				ctx.fillText(cell.node.name, x + 5, y + 4);
 				if (h >= 44 && cell.node.subtitle) {
 					ctx.fillStyle = palette.textMuted;
-					ctx.font = "500 12px 'JetBrains Mono', monospace";
+					ctx.font = "500 12px 'Geist Mono', ui-monospace, monospace";
 					ctx.fillText(cell.node.subtitle, x + 5, y + 21);
 				}
 				ctx.restore();

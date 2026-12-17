@@ -40,12 +40,13 @@ const DEFAULT_CONFIG: ExportConfig = {
 
 // ── Theme File Constants ─────────────────────
 
-/** The 6 theme files expected in outputDir/themes/. */
+/** The 7 theme files expected in outputDir/themes/. */
 const EXPECTED_THEME_FILES = [
 	"mist.json",
 	"carbon.json",
 	"market-intl.json",
 	"carbon-intl.json",
+	"density-ultra-compact.json",
 	"density-compact.json",
 	"density-relaxed.json",
 ] as const;

@@ -4,16 +4,24 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { ChartCockpit } from "@/components/chart";
-import { BACKTEST_EXECUTION_STAGES, StageProgressBar } from "@/components/data";
+import { type DittoDslCompletionOption, DittoDslEditor } from "@/components/code";
+import {
+	BACKTEST_EXECUTION_STAGES,
+	InstrumentAutocomplete,
+	type InstrumentAutocompleteOption,
+	StageProgressBar,
+} from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { useQueryClockStore } from "@/features/shell";
+import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { shortIdentity } from "@/lib/short-identity";
 import {
 	activateStrategyV3,
 	archiveStrategyV3,
 	cloneStrategyV3,
+	deleteDraftStrategyV3,
 	diffStrategyV3,
 	type FastScreenResponse,
 	getStrategyV3,
@@ -110,6 +118,27 @@ function extractRebindConflict(error: unknown, fallbackAccountId: string): Rebin
 		detail: error.detail ?? error.message,
 	};
 }
+
+const STUDIO_DSL_COMPLETIONS: readonly DittoDslCompletionOption[] = [
+	{ kind: "operator", insertText: "cs_rank()", label: "cs_rank(x)", detail: "截面百分比排序", meta: "截面算子" },
+	{ kind: "operator", insertText: "cs_zscore()", label: "cs_zscore(x)", detail: "截面标准化", meta: "截面算子" },
+	{ kind: "operator", insertText: "ts_delay()", label: "ts_delay(x, d)", detail: "时序滞后 d 日", meta: "时序算子" },
+	{ kind: "operator", insertText: "ts_mean()", label: "ts_mean(x, d)", detail: "滚动均值", meta: "时序算子" },
+	{ kind: "operator", insertText: "ts_std()", label: "ts_std(x, d)", detail: "滚动波动率", meta: "时序算子" },
+	{
+		kind: "operator",
+		insertText: "ts_pct_change()",
+		label: "ts_pct_change(x, d)",
+		detail: "d 日收益率",
+		meta: "时序算子",
+	},
+	{ kind: "operator", insertText: "ts_slope()", label: "ts_slope(x, d)", detail: "滚动斜率", meta: "时序算子" },
+	{ kind: "field", insertText: "eq.close", label: "eq.close", detail: "复权收盘价", meta: "个股日频" },
+	{ kind: "field", insertText: "eq.amount", label: "eq.amount", detail: "成交额", meta: "个股日频" },
+	{ kind: "field", insertText: "fin.roe_ttm", label: "fin.roe_ttm", detail: "ROE(TTM)", meta: "PIT 财报" },
+	{ kind: "field", insertText: "etf.close", label: "etf.close", detail: "ETF 复权收盘", meta: "ETF 日频" },
+	{ kind: "field", insertText: "macro.cn_10y", label: "macro.cn_10y", detail: "中国10Y国债收益率", meta: "宏观" },
+];
 
 const INPUT_CLASS =
 	"w-full rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-(--border-focus)";
@@ -368,6 +397,27 @@ export function StrategyStudioV3Page({
 			setFeedback({ kind: "error", text: `克隆失败：${err instanceof Error ? err.message : String(err)}` });
 		},
 	});
+
+	const deleteDraftMutation = useMutation({
+		mutationFn: () => deleteDraftStrategyV3(strategyId),
+		onSuccess: () => {
+			clearStoredDraft(strategyId);
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
+			setFeedback({ kind: "ok", text: `已永久删除草稿策略 ${strategyId}` });
+			void navigate({ to: "/research/strategies" });
+		},
+		onError: (err) => {
+			setFeedback({ kind: "error", text: `删除草稿失败：${err instanceof Error ? err.message : String(err)}` });
+		},
+	});
+	const defensiveAssetId = draft?.regime.defensive_asset_instrument_id ?? null;
+	const defensiveSelectedOption: InstrumentAutocompleteOption | null = defensiveAssetId
+		? { instrumentId: defensiveAssetId, tsCode: `#${defensiveAssetId}`, name: `防御 ETF #${defensiveAssetId}` }
+		: null;
+	const defensiveInstrumentSearch = useInstrumentSearchOptions(
+		defensiveSelectedOption ? [defensiveSelectedOption] : [],
+		isDraft,
+	);
 
 	const handleRunBacktest = async (kind: "fast" | "full") => {
 		abortRef.current?.abort();
@@ -685,6 +735,17 @@ export function StrategyStudioV3Page({
 					>
 						克隆为新草稿
 					</Button>
+					{isDraft && draft.version === 1 && (
+						<Button
+							size="sm"
+							variant="destructive"
+							disabled={deleteDraftMutation.isPending}
+							onClick={() => deleteDraftMutation.mutate()}
+							data-testid="strategy-v3-delete-draft"
+						>
+							{deleteDraftMutation.isPending ? "删除中…" : "删除草稿"}
+						</Button>
+					)}
 				</div>
 			</header>
 
@@ -928,13 +989,18 @@ export function StrategyStudioV3Page({
 						)}
 					</div>
 					<div className="grid gap-2 text-xs">
-						<label className="grid gap-1 text-(--color-foreground-secondary)">
-							复合打分公式（DSL）
-							<input
+						<div className="grid gap-1 text-(--color-foreground-secondary)">
+							<span>复合打分公式（DSL）</span>
+							<DittoDslEditor
+								id="strategy-v3-alpha-dsl"
+								testId="strategy-v3-alpha-codemirror"
+								ariaLabel="复合打分公式（DSL）"
 								disabled={!isDraft}
 								value={draft.alpha.composite_expression}
-								onChange={(e) => {
-									const expr = e.currentTarget.value;
+								completions={STUDIO_DSL_COMPLETIONS}
+								minHeightPx={68}
+								placeholderText="示例：cs_zscore(ts_pct_change(eq.close, 20)) + cs_rank(fin.roe_ttm)"
+								onChange={(expr) => {
 									patchDraft((p) => ({
 										...p,
 										alpha: {
@@ -947,9 +1013,8 @@ export function StrategyStudioV3Page({
 										},
 									}));
 								}}
-								className={INPUT_CLASS}
 							/>
-						</label>
+						</div>
 						<div className="grid gap-2 sm:grid-cols-3">
 							<label className="grid gap-1 text-(--color-foreground-secondary)">
 								合成方式
@@ -1183,31 +1248,32 @@ export function StrategyStudioV3Page({
 								className={INPUT_CLASS}
 							/>
 						</label>
-						<label className="grid gap-1 text-(--color-foreground-secondary)">
-							防御替代资产（国债/短融/黄金 ETF ID）
-							<input
+						<div className="min-w-48">
+							<InstrumentAutocomplete
+								label="防御替代资产（国债/短融/黄金 ETF，留空切现金）"
+								placeholder="搜索 511010 / 黄金ETF / hjetf"
 								disabled={!isDraft}
-								data-testid="strategy-v3-defensive-asset-id"
-								type="number"
-								step="1"
-								min="1"
-								placeholder="留空切现金，如国债/短融/黄金 ETF ID"
-								value={draft.regime.defensive_asset_instrument_id ?? ""}
-								onChange={(e) => {
-									const raw = e.currentTarget.value.trim();
-									const parsed = Number.parseInt(raw, 10);
+								options={defensiveInstrumentSearch.options}
+								value={
+									defensiveAssetId
+										? (defensiveInstrumentSearch.options.find((o) => o.instrumentId === defensiveAssetId) ??
+											defensiveSelectedOption)
+										: null
+								}
+								isLoading={defensiveInstrumentSearch.isLoading}
+								onQueryChange={defensiveInstrumentSearch.setQuery}
+								onSelect={(opt) => {
 									patchDraft((p) => ({
 										...p,
 										regime: {
 											...p.regime,
-											defensive_asset_instrument_id:
-												raw === "" || !Number.isInteger(parsed) || parsed < 1 ? null : parsed,
+											defensive_asset_instrument_id: opt ? opt.instrumentId : null,
 										},
 									}));
 								}}
-								className={INPUT_CLASS}
+								testId="strategy-v3-defensive-asset-autocomplete"
 							/>
-						</label>
+						</div>
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
 							移动止损（比例，如 0.1 = 10%）
 							<input
@@ -1282,6 +1348,8 @@ export function StrategyStudioV3Page({
 								<option value="risk_parity">风险平价 Risk Parity (ERC)</option>
 								<option value="score_weight">得分加权</option>
 								<option value="cvxpy_turnover_penalized">CVXPY 换手惩罚优化</option>
+								<option value="cvxpy_cvar">CVXPY 尾部风险最小化 (CVaR)</option>
+								<option value="cvxpy_risk_parity">CVXPY 凸风险平价 (ERC)</option>
 							</select>
 						</label>
 						<label className="grid gap-1 text-(--color-foreground-secondary)">

@@ -44,6 +44,13 @@ export function InstrumentAutocomplete({
 	const [highlightedIndex, setHighlightedIndex] = useState(0);
 	const prevValueIdRef = useRef<number | null>(value?.instrumentId ?? null);
 	const userClearedRef = useRef(false);
+	const blurTimerRef = useRef<number | null>(null);
+	const cancelBlurTimer = () => {
+		if (blurTimerRef.current !== null) {
+			window.clearTimeout(blurTimerRef.current);
+			blurTimerRef.current = null;
+		}
+	};
 
 	useEffect(() => {
 		const nextId = value?.instrumentId ?? null;
@@ -100,12 +107,20 @@ export function InstrumentAutocomplete({
 					disabled={disabled}
 					placeholder={placeholder}
 					value={query}
-					onFocus={() => setOpen(true)}
+					onFocus={() => {
+						cancelBlurTimer();
+						setOpen(true);
+					}}
 					onBlur={() => {
 						// Allow option click to settle before closing listbox.
-						window.setTimeout(() => setOpen(false), 120);
+						cancelBlurTimer();
+						blurTimerRef.current = window.setTimeout(() => {
+							blurTimerRef.current = null;
+							setOpen(false);
+						}, 120);
 					}}
 					onChange={(event) => {
+						cancelBlurTimer();
 						const next = event.currentTarget.value;
 						setQuery(next);
 						setOpen(true);

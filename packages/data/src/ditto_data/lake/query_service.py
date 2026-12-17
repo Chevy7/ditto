@@ -28,8 +28,8 @@ _ETF_SHARE_COLUMNS = (
     "fund_share",
     "share_as_of_date",
     "share_change_1d",
-    "est_net_flow_cny",
 )
+_ETF_SHARE_AND_NAV_COLUMNS = ("est_net_flow_cny",)
 _ETF_NAV_COLUMNS = (
     "unit_nav",
     "accum_nav",
@@ -143,7 +143,12 @@ class LakeQueryService:
             "cn_macro_empirical_lag": self._apply_cn_macro_visibility,
         }
         handler = handlers.get(spec.visibility_rule)
-        return handler(frame, clock) if handler is not None else frame
+        if handler is None:
+            raise ValueError(
+                f"Unsupported lake visibility_rule {spec.visibility_rule!r} "
+                f"for dataset {spec.dataset_key!r} (fail-closed)."
+            )
+        return handler(frame, clock)
 
     def query(
         self,
@@ -193,7 +198,7 @@ class LakeQueryService:
 
         if not frame.is_empty() and spec.date_column in frame.columns:
             date_expr = (
-                pl.coalesce(["f_ann_date", "ann_date"])
+                self._financial_effective_ann_expr(frame)
                 if spec.date_column == "f_ann_date" and "ann_date" in frame.columns
                 else pl.col(spec.date_column)
             )
@@ -277,6 +282,11 @@ class LakeQueryService:
                 if col in visible.columns
             ],
             *[
+                pl.when(share_ok & nav_ok).then(pl.col(col)).otherwise(None).alias(col)
+                for col in _ETF_SHARE_AND_NAV_COLUMNS
+                if col in visible.columns
+            ],
+            *[
                 pl.when(nav_ok).then(pl.col(col)).otherwise(None).alias(col)
                 for col in _ETF_NAV_COLUMNS
                 if col in visible.columns
@@ -309,13 +319,26 @@ class LakeQueryService:
             ["trade_date", "instrument_id"]
         )
 
+    @staticmethod
+    def _financial_effective_ann_expr(frame: pl.DataFrame) -> pl.Expr:
+        base = pl.coalesce(["f_ann_date", "ann_date"])
+        if "update_flag" not in frame.columns:
+            return base
+        is_restated = (
+            (pl.col("update_flag").cast(pl.Int64, strict=False) == 1)
+            & pl.col("f_ann_date").is_not_null()
+            & pl.col("ann_date").is_not_null()
+            & (pl.col("ann_date") > pl.col("f_ann_date"))
+        )
+        return pl.when(is_restated).then(pl.col("ann_date")).otherwise(base)
+
     def _apply_financial_visibility(
         self,
         frame: pl.DataFrame,
         clock: QueryClock,
     ) -> pl.DataFrame:
         with_anchor = frame.with_columns(
-            pl.coalesce(["f_ann_date", "ann_date"]).alias("_effective_ann_date")
+            self._financial_effective_ann_expr(frame).alias("_effective_ann_date")
         ).filter(pl.col("_effective_ann_date").is_not_null())
         if with_anchor.is_empty():
             return frame.head(0)

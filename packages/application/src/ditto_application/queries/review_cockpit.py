@@ -18,6 +18,7 @@ from ditto_portfolio.account_ledger import (
     AccountEventJournalPort,
     AccountEventType,
     AccountKind,
+    FlowPosition,
 )
 from ditto_portfolio.account_projection import (
     CONSOLIDATED_MANUAL_ACCOUNT_ID,
@@ -28,15 +29,23 @@ from ditto_portfolio.account_projection import (
     is_consolidated_manual_account_id,
     resolve_effective_events,
 )
+from ditto_portfolio.account_returns import (
+    ExternalFlow,
+    ExternalFlowKind,
+    ValuationObservation,
+    compute_return_series,
+)
 from ditto_risk.portfolio_risk import classify_market_cap_cny
 from ditto_strategy.spec_v3.store import EodSignalV3StorePort, StrategySpecV3StorePort
 
 from ditto_application.account_review_contracts import AccountPeriodReviewReader
 from ditto_application.exceptions import AppQueryError
 from ditto_application.lake_market_lookup import (
+    latest_series_value_on_or_before,
     load_close_prices_on,
     load_industry_map,
     load_market_cap_cny_map,
+    load_raw_close_series,
 )
 from ditto_application.next_day_plan_contracts import NextDayPlanReader
 from ditto_application.queries._lake_v2_helpers import shift_date_clamped
@@ -723,52 +732,131 @@ class ReviewCockpitQueryService:
         return summary, nav_basis
 
     @staticmethod
+    def _vwap_by_key(
+        buckets: Mapping[tuple[str, int, str], list[tuple[float, float]]],
+    ) -> dict[tuple[str, int, str], float]:
+        out: dict[tuple[str, int, str], float] = {}
+        for key, pairs in buckets.items():
+            tot_q = sum(q for _, q in pairs)
+            if tot_q > _EPS:
+                out[key] = sum(n for n, _ in pairs) / tot_q
+        return out
+
+    def _load_paper_fill_reference_map(
+        self,
+        paper_account_id: str | None,
+        start_date: date,
+        end_date: date,
+    ) -> tuple[dict[tuple[str, int, str], float], dict[tuple[str, int, str], float]]:
+        """Map Paper fills by (signal_id, iid, dir) and (trade_date, iid, dir)."""
+        if not paper_account_id:
+            return {}, {}
+        paper_acct = self._journal.get_account(paper_account_id)
+        if paper_acct is None or paper_acct.kind is not AccountKind.PAPER:
+            return {}, {}
+        visible = _events_up_to(
+            tuple(self._journal.list_events(paper_account_id)), end_date
+        )
+        s_iso = start_date.isoformat()
+        e_iso = end_date.isoformat()
+        sig_notional: dict[tuple[str, int, str], list[tuple[float, float]]] = {}
+        day_notional: dict[tuple[str, int, str], list[tuple[float, float]]] = {}
+        for ev in resolve_effective_events(visible):
+            et = ev.replacement_event_type or ev.event_type
+            if (
+                not (s_iso <= ev.trade_date <= e_iso)
+                or ev.instrument_id is None
+                or et not in {AccountEventType.BUY, AccountEventType.SELL}
+            ):
+                continue
+            px, qty = float(ev.price), float(ev.quantity)
+            if px <= _EPS or qty <= _EPS:
+                continue
+            direction = "buy" if et is AccountEventType.BUY else "sell"
+            iid = int(ev.instrument_id)
+            if ev.signal_id:
+                sig_notional.setdefault((ev.signal_id, iid, direction), []).append(
+                    (px * qty, qty)
+                )
+            day_notional.setdefault((ev.trade_date, iid, direction), []).append(
+                (px * qty, qty)
+            )
+        return self._vwap_by_key(sig_notional), self._vwap_by_key(day_notional)
+
+    @staticmethod
+    def _build_override_inputs(ctx: _WaterfallInputs) -> list[AppOverrideTradeInput]:
+        override_inputs: list[AppOverrideTradeInput] = []
+        for trade in ctx.trades:
+            if trade.signal_id is None:
+                override_inputs.append(
+                    AppOverrideTradeInput(
+                        trade_id=trade.trade_id,
+                        kind="discretionary",
+                        estimated_return_impact=trade.net_pnl / ctx.nav_basis,
+                    )
+                )
+            elif (
+                any(tag in _EARLY_EXIT_TAGS for tag in trade.tags)
+                and trade.is_closed
+                and trade.exit_price is not None
+            ):
+                end_px_dec = ctx.end_prices.get(InstrumentId(trade.instrument_id))
+                if end_px_dec is not None and float(end_px_dec) > _EPS:
+                    cf_delta = (
+                        (float(trade.exit_price) - float(end_px_dec))
+                        * float(trade.quantity)
+                        / ctx.nav_basis
+                    )
+                    override_inputs.append(
+                        AppOverrideTradeInput(
+                            trade_id=trade.trade_id,
+                            kind="early_exit",
+                            estimated_return_impact=cf_delta,
+                        )
+                    )
+        return override_inputs
+
     def _collect_timing_and_overrides(
+        self,
         ctx: _WaterfallInputs,
     ) -> tuple[list[AppTimingTradeInput], list[AppOverrideTradeInput]]:
-        timing_inputs: list[AppTimingTradeInput] = []
-        override_inputs: list[AppOverrideTradeInput] = []
         if ctx.nav_basis <= _EPS:
-            return timing_inputs, override_inputs
+            return [], []
+        paper_by_sig, paper_by_day = self._load_paper_fill_reference_map(
+            ctx.paper_account_id, ctx.start_date, ctx.end_date
+        )
+        timing_inputs: list[AppTimingTradeInput] = []
         for ev in ctx.period_events:
             eff_type = ev.replacement_event_type or ev.event_type
             if (
                 eff_type not in {AccountEventType.BUY, AccountEventType.SELL}
                 or ev.instrument_id is None
                 or ev.signal_id is None
-                or ev.planned_entry is None
             ):
+                continue
+            direction: Literal["buy", "sell"] = (
+                "buy" if eff_type is AccountEventType.BUY else "sell"
+            )
+            iid = int(ev.instrument_id)
+            paper_px = (
+                paper_by_sig.get((ev.signal_id, iid, direction))
+                or paper_by_day.get((ev.trade_date, iid, direction))
+                or (float(ev.planned_entry) if ev.planned_entry is not None else None)
+            )
+            if paper_px is None or paper_px <= _EPS:
                 continue
             timing_inputs.append(
                 AppTimingTradeInput(
                     trade_id=ev.event_id,
-                    instrument_id=int(ev.instrument_id),
-                    direction="buy" if eff_type is AccountEventType.BUY else "sell",
-                    paper_reference_price=float(ev.planned_entry),
+                    instrument_id=iid,
+                    direction=direction,
+                    paper_reference_price=paper_px,
                     manual_fill_price=float(ev.price),
                     quantity=float(ev.quantity),
                     portfolio_nav_basis=ctx.nav_basis,
                 )
             )
-        for trade in ctx.trades:
-            impact = trade.net_pnl / ctx.nav_basis
-            if trade.signal_id is None:
-                override_inputs.append(
-                    AppOverrideTradeInput(
-                        trade_id=trade.trade_id,
-                        kind="discretionary",
-                        estimated_return_impact=impact,
-                    )
-                )
-            elif any(tag in _EARLY_EXIT_TAGS for tag in trade.tags):
-                override_inputs.append(
-                    AppOverrideTradeInput(
-                        trade_id=trade.trade_id,
-                        kind="early_exit",
-                        estimated_return_impact=impact,
-                    )
-                )
-        return timing_inputs, override_inputs
+        return timing_inputs, self._build_override_inputs(ctx)
 
     def _resolve_paper_comparator(
         self,
@@ -818,10 +906,19 @@ class ReviewCockpitQueryService:
         ctx: _WaterfallInputs,
     ) -> tuple[ReviewComparability, AppExecutionAlphaWaterfall | None]:
         missing: list[str] = []
+        manual_twr = self._account_period_twr(
+            account_id=ctx.account_id,
+            start_date=ctx.start_date,
+            end_date=ctx.end_date,
+        )
         manual_ret: float | None = (
-            ctx.cash_identity.net_pnl_after_fees / ctx.nav_basis
-            if ctx.nav_basis > _EPS
-            else None
+            manual_twr
+            if manual_twr is not None
+            else (
+                ctx.cash_identity.net_pnl_after_fees / ctx.nav_basis
+                if ctx.nav_basis > _EPS
+                else None
+            )
         )
         if manual_ret is None:
             missing.append("manual_period_return_unavailable")
@@ -1366,6 +1463,119 @@ class ReviewCockpitQueryService:
             for inp in replay_inputs
         )
 
+    def _account_period_twr(
+        self,
+        *,
+        account_id: str,
+        start_date: date,
+        end_date: date,
+    ) -> float | None:
+        """Compute exact money-precise TWR via ``ditto_portfolio.account_returns``."""
+        account, all_events, rebuilder = self._resolve_account_stream(account_id)
+        visible = _events_up_to(all_events, end_date)
+        if not visible:
+            return None
+        eff = self._resolve_effective_for_stream(
+            account_id=account_id, visible_events=visible
+        )
+        prior_day = start_date - timedelta(days=1)
+        s_iso = start_date.isoformat()
+        e_iso = end_date.isoformat()
+        has_mid_flow = any(
+            (ev.replacement_event_type or ev.event_type)
+            in {
+                AccountEventType.DEPOSIT,
+                AccountEventType.WITHDRAWAL,
+                AccountEventType.OPENING_CASH,
+            }
+            and s_iso < ev.trade_date <= e_iso
+            for ev in eff
+        )
+        if not has_mid_flow:
+            return None
+
+        cal_days = self._control_store.list_trading_days(start_date, end_date)
+        ev_days = {
+            date.fromisoformat(ev.trade_date)
+            for ev in eff
+            if s_iso <= ev.trade_date <= e_iso
+        }
+        obs_days = sorted({prior_day, *cal_days, *ev_days, end_date})
+        acct_iids = sorted(
+            {int(ev.instrument_id) for ev in eff if ev.instrument_id is not None}
+        )
+        raw_closes = (
+            load_raw_close_series(
+                self._lake_query,
+                instrument_ids=acct_iids,
+                start_date=shift_date_clamped(prior_day, -15),
+                end_date=end_date,
+            )
+            if acct_iids
+            else {}
+        )
+        valuations: list[ValuationObservation] = []
+        for d in obs_days:
+            px_map = {
+                InstrumentId(iid): px
+                for iid in acct_iids
+                if (px := latest_series_value_on_or_before(raw_closes.get(iid, ()), d))
+                is not None
+            }
+            snap = rebuilder.rebuild(
+                account=account,
+                events=visible,
+                as_of=d.isoformat(),
+                valuation_prices=px_map,
+            )
+            valuations.append(
+                ValuationObservation(
+                    on_date=d.isoformat(),
+                    total_value=snap.total_value,
+                )
+            )
+        flows: list[ExternalFlow] = []
+        for ev in eff:
+            if not (s_iso <= ev.trade_date <= e_iso):
+                continue
+            et = ev.replacement_event_type or ev.event_type
+            if et in {
+                AccountEventType.OPENING_CASH,
+                AccountEventType.DEPOSIT,
+                AccountEventType.WITHDRAWAL,
+            }:
+                pos = (
+                    ev.flow_position
+                    if ev.flow_position is not None
+                    else (
+                        FlowPosition.START_OF_DAY
+                        if et is AccountEventType.OPENING_CASH
+                        else FlowPosition.END_OF_DAY
+                    )
+                )
+                flows.append(
+                    ExternalFlow(
+                        on_date=ev.trade_date,
+                        amount=ev.net_cash,
+                        kind=ExternalFlowKind.CASH,
+                        position=pos,
+                    )
+                )
+            elif et in {
+                AccountEventType.OPENING_POSITION,
+                AccountEventType.TRANSFER_IN,
+                AccountEventType.TRANSFER_OUT,
+            }:
+                return None
+
+        series = compute_return_series(
+            observations=tuple(valuations),
+            flows=tuple(flows),
+        )
+        if len(series.segments) == 1 and series.segments[0].linked_return is not None:
+            return float(series.segments[0].linked_return)
+        return None
+
     def _account_period_return(
         self,
         account_id: str | None,
@@ -1374,13 +1584,19 @@ class ReviewCockpitQueryService:
         start_prices: dict[InstrumentId, Decimal],
         end_prices: dict[InstrumentId, Decimal],
     ) -> float | None:
-        if not account_id:
+        account = self._journal.get_account(account_id) if account_id else None
+        if account is None or not account_id:
             return None
-        account = self._journal.get_account(account_id)
-        if account is None:
-            return None
+        twr_val = self._account_period_twr(
+            account_id=account_id,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        if twr_val is not None:
+            return twr_val
         events = tuple(self._journal.list_events(account_id))
-        if not events:
+        visible = _events_up_to(events, end_date) if events else ()
+        if not visible:
             return None
         prior_day = start_date - timedelta(days=1)
         open_snap = self._rebuilder.rebuild(
@@ -1395,9 +1611,6 @@ class ReviewCockpitQueryService:
             as_of=end_date.isoformat(),
             valuation_prices=end_prices,
         )
-        visible = _events_up_to(events, end_date)
-        if not visible:
-            return None
         eff = resolve_effective_events(visible)
         period_ev = tuple(
             e
@@ -1409,9 +1622,7 @@ class ReviewCockpitQueryService:
             ending_snap=end_snap,
             period_events=period_ev,
         )
-        if nav_basis <= _EPS:
-            return None
-        return summary.net_pnl_after_fees / nav_basis
+        return (summary.net_pnl_after_fees / nav_basis) if nav_basis > _EPS else None
 
     def _load_ohlc_bars(
         self,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -12,6 +13,9 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.query_clock import QueryClock
 
+from ditto_application.factor_engine.external_signals import (
+    ExternalSignalRegistryService,
+)
 from ditto_application.factor_engine.macro_regime import (
     MacroRegimeDimension,
     MacroRegimeSeriesResult,
@@ -92,6 +96,11 @@ class FactorPanelBuilder:
         self._lake = lake_query
         self._store = control_store
 
+    @property
+    def control_store(self) -> StateControlStore:
+        """Return the underlying Tier 2 SQLite control store."""
+        return self._store
+
     def build_panel(self, request: PanelBuildRequest) -> pl.DataFrame:
         """Build a PIT-safe wide Polars panel covering eq/fin/etf/macro fields."""
         effective_end = min(request.end_date, request.clock.as_of_date)
@@ -115,7 +124,38 @@ class FactorPanelBuilder:
                 end_date=effective_end,
                 deps=deps,
             )
+        ext_deps = sorted(dep for dep in deps if dep.startswith("ext."))
+        if ext_deps:
+            panel = self._attach_external_signal_columns(
+                panel,
+                clock=request.clock,
+                start_date=padded_start,
+                end_date=effective_end,
+                ext_deps=ext_deps,
+            )
         return panel.sort(["instrument_id", "trade_date"])
+
+    def _attach_external_signal_columns(
+        self,
+        panel: pl.DataFrame,
+        *,
+        clock: QueryClock,
+        start_date: date,
+        end_date: date,
+        ext_deps: Sequence[str],
+    ) -> pl.DataFrame:
+        registry = ExternalSignalRegistryService(self._store)
+        out = panel
+        for dep in ext_deps:
+            signal_name = dep.removeprefix("ext.")
+            sig_df = registry.load_pit_signal(
+                signal_name,
+                clock=clock,
+                start_date=start_date,
+                end_date=end_date,
+            )
+            out = out.join(sig_df, on=["instrument_id", "trade_date"], how="left")
+        return out
 
     def load_macro_regime_series(
         self,
@@ -165,6 +205,46 @@ class FactorPanelBuilder:
                     .alias("market_return"),
                 )
         return pl.DataFrame(schema={"trade_date": pl.Date, "market_return": pl.Float64})
+
+    def load_benchmark_close_series(
+        self,
+        *,
+        clock: QueryClock,
+        benchmark_code: str = "000300.SH",
+        start_date: date,
+        end_date: date,
+    ) -> dict[date, float]:
+        """Load PIT-safe benchmark daily close map bounded by QueryClock."""
+        effective_end = min(end_date, clock.as_of_date)
+        idx_df = self._lake.query(
+            "index_daily",
+            clock=clock,
+            start_date=start_date,
+            end_date=effective_end,
+        )
+        if (
+            idx_df.is_empty()
+            or "index_code" not in idx_df.columns
+            or "close" not in idx_df.columns
+        ):
+            return {}
+        sub = (
+            idx_df.filter(pl.col("index_code") == benchmark_code)
+            .sort("trade_date")
+            .select("trade_date", pl.col("close").cast(pl.Float64, strict=False))
+        )
+        out: dict[date, float] = {}
+        for row in sub.iter_rows(named=True):
+            td = row["trade_date"]
+            val = row["close"]
+            if (
+                isinstance(td, date)
+                and val is not None
+                and math.isfinite(float(val))
+                and float(val) > 0.0
+            ):
+                out[td] = float(val)
+        return out
 
     def load_benchmark_returns(
         self,
@@ -218,7 +298,16 @@ class FactorPanelBuilder:
         if not etf_df.is_empty() and "ts_code" in etf_df.columns:
             sub = etf_df.filter(pl.col("ts_code") == benchmark_code).sort("trade_date")
             if not sub.is_empty():
-                adj = pl.col("close") * pl.col("fund_adj").fill_null(1.0)
+                raw_adj = pl.col("fund_adj").cast(pl.Float64, strict=False)
+                adj_ok = raw_adj.is_not_null() & (raw_adj > 0.0)
+                if "adj_status" in sub.columns:
+                    adj_ok = adj_ok & (
+                        ~pl.col("adj_status")
+                        .cast(pl.String)
+                        .fill_null("")
+                        .is_in(["MISSING", "SUSPECT_JUMP"])
+                    )
+                adj = pl.when(adj_ok).then(pl.col("close") * raw_adj).otherwise(None)
                 return _build_ret_frame(sub.with_columns(adj.alias("_adj")), "_adj")
         return pl.DataFrame(
             schema={
@@ -245,7 +334,16 @@ class FactorPanelBuilder:
         if etf.is_empty():
             return etf
         etf = etf.sort(["instrument_id", "trade_date"])
-        adj = pl.col("fund_adj").cast(pl.Float64, strict=False).fill_null(1.0)
+        raw_fund_adj = pl.col("fund_adj").cast(pl.Float64, strict=False)
+        fund_adj_ok = raw_fund_adj.is_not_null() & (raw_fund_adj > 0.0)
+        if "adj_status" in etf.columns and not request.include_quarantined:
+            fund_adj_ok = fund_adj_ok & (
+                ~pl.col("adj_status")
+                .cast(pl.String)
+                .fill_null("")
+                .is_in(["MISSING", "SUSPECT_JUMP"])
+            )
+        adj = pl.when(fund_adj_ok).then(raw_fund_adj).otherwise(None)
         adj_close = pl.col("close") * adj
         adj_open = pl.col("open") * adj
         adj_high = pl.col("high") * adj
@@ -383,7 +481,16 @@ class FactorPanelBuilder:
             return eq
 
         eq = eq.sort(["instrument_id", "trade_date"])
-        adj = pl.col("adj_factor").cast(pl.Float64, strict=False).fill_null(1.0)
+        raw_eq_adj = pl.col("adj_factor").cast(pl.Float64, strict=False)
+        eq_adj_ok = raw_eq_adj.is_not_null() & (raw_eq_adj > 0.0)
+        if "adj_status" in eq.columns and not request.include_quarantined:
+            eq_adj_ok = eq_adj_ok & (
+                ~pl.col("adj_status")
+                .cast(pl.String)
+                .fill_null("")
+                .is_in(["MISSING", "SUSPECT_JUMP"])
+            )
+        adj = pl.when(eq_adj_ok).then(raw_eq_adj).otherwise(None)
         adj_close = pl.col("close") * adj
         adj_open = pl.col("open") * adj
         adj_high = pl.col("high") * adj
@@ -970,7 +1077,7 @@ class FactorPanelBuilder:
             cn.filter(
                 pl.col("indicator_code")
                 .str.to_lowercase()
-                .is_in(["cn_10y", "cn_bond_10y", "cgb_10y"])
+                .is_in(["cn_10y", "cn_bond_10y", "cn_bond_yield_10y", "cgb_10y"])
             )
             .with_columns(pl.col("available_date").alias("_m_date"))
             .drop_nulls("_m_date")
@@ -978,7 +1085,10 @@ class FactorPanelBuilder:
             .unique(subset=["_m_date"], keep="last")
             .select(
                 "_m_date",
-                pl.col("value").cast(pl.Float64, strict=False).alias("macro.cn_10y"),
+                pl.when(pl.col("value").cast(pl.Float64, strict=False).abs() > 1.0)
+                .then(pl.col("value").cast(pl.Float64, strict=False) / 100.0)
+                .otherwise(pl.col("value").cast(pl.Float64, strict=False))
+                .alias("macro.cn_10y"),
             )
             .sort("_m_date")
         )

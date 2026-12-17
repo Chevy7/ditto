@@ -6,6 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ObjectHubLayout } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { addToLocalWatchlist, toggleLocalWatchlist } from "@/lib/local-watchlist";
+import { useInstrumentDetail } from "../hooks/use-instrument-workspace";
 import type { InstrumentDrillContext } from "../types";
 import { InstrumentCapitalView } from "./instrument-capital-view";
 import { InstrumentChartView } from "./instrument-chart-view";
@@ -49,6 +50,10 @@ export function InstrumentHubPage({
 }) {
 	const { id } = useParams({ strict: false }) as { id: string };
 	const instrumentId = id ?? "";
+	const detailQuery = useInstrumentDetail(instrumentId);
+	const instrumentLabel = detailQuery.data
+		? `${detailQuery.data.ticker}${detailQuery.data.exchange === "SSE" ? ".SH" : detailQuery.data.exchange === "SZSE" ? ".SZ" : detailQuery.data.exchange === "BSE" ? ".BJ" : ""} ${detailQuery.data.name}`
+		: `标的 #${instrumentId}`;
 	const [localTab, setLocalTab] = useState<InstrumentHubTab>(() => normalizeTab(search.tab));
 	const [activeOverlay, setActiveOverlay] = useState<InstrumentOverlayId | null>(null);
 	const [feedback, setFeedback] = useState<string | null>(null);
@@ -75,7 +80,7 @@ export function InstrumentHubPage({
 		} else {
 			addToLocalWatchlist(numericId);
 			void upsertWatchlistItem(numericId, {}).catch(() => null);
-			setFeedback(`Instrument ${instrumentId} 已加入本机自选`);
+			setFeedback(`${instrumentLabel} 已加入自选股`);
 		}
 		setActiveOverlay(null);
 	}
@@ -92,10 +97,10 @@ export function InstrumentHubPage({
 				} else {
 					void deleteWatchlistItem(numericId).catch(() => null);
 				}
-				setFeedback(added ? `Instrument ${instrumentId} 已加入本机自选` : `Instrument ${instrumentId} 已移出本机自选`);
+				setFeedback(added ? `${instrumentLabel} 已加入自选股` : `${instrumentLabel} 已移出自选股`);
 			},
 		});
-	}, [instrumentId]);
+	}, [instrumentId, instrumentLabel]);
 
 	return (
 		<>
@@ -108,7 +113,7 @@ export function InstrumentHubPage({
 					}
 					tabs={
 						<div
-							className="flex h-11 items-center border-b border-(--color-border-subtle) px-3"
+							className="hairline-band flex h-9 items-center px-3"
 							data-info-level="l1"
 							data-info-unit="instrument-tabs"
 						>

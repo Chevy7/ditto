@@ -587,6 +587,18 @@ class SQLiteStrategyRunWriter:
         )
         return updated > 0
 
+    @traced("store.strategy_run_writer.delete_terminal_run")
+    def delete_terminal_run(self, run_id: str) -> bool:
+        """Delete a failed or cancelled run record without touching active/completed."""
+        conn = self._pool.get_connection()
+        cursor = conn.execute(
+            "DELETE FROM strategy_runs "
+            "WHERE run_id = ? AND status IN ('failed', 'cancelled')",
+            (run_id,),
+        )
+        self._pool.commit()
+        return cursor.rowcount > 0
+
     @traced("store.strategy_run_writer.mark_pending_failed")
     def mark_pending_failed(self, run_id: str, error_message: str = "") -> bool:
         """Fail only an unclaimed pending run, preserving a running owner."""

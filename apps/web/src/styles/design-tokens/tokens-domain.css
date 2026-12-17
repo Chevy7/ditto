@@ -16,13 +16,13 @@
 	--status-ok-fg: var(--green-500);
 	--status-ok-bg: oklch(0.95679 0.0143 169.242);
 
-	/* ── Scale 3: Locked Three-Account Identities (independent semantic aliases — Mist Light) ── */
+	/* ── Scale 3: Locked Three-Account Identities (Burnished Copper Manual H~42° != Warning Amber H~66°) ── */
 	--account-model-fg: var(--brand-500);
 	--account-model-bg: oklch(0.95113 0.01274 244.256);
 	--account-paper-fg: var(--purple-500);
 	--account-paper-bg: oklch(0.94634 0.01524 302.552);
-	--account-manual-fg: var(--amber-500);
-	--account-manual-bg: var(--status-warn-bg);
+	--account-manual-fg: oklch(0.475 0.128 42);
+	--account-manual-bg: oklch(0.958 0.018 42);
 
 	/* ── Domain Soft Background Primitives (Mist Light) ── */
 	--domain-bg-green: var(--status-ok-bg);
@@ -128,7 +128,8 @@
 
 	--account-model-bg: oklch(0.70494 0.06813 244.737 / 0.15);
 	--account-paper-bg: oklch(0.71211 0.0686 295.336 / 0.16);
-	--account-manual-bg: var(--status-warn-bg);
+	--account-manual-fg: oklch(0.755 0.132 42);
+	--account-manual-bg: oklch(0.755 0.132 42 / 0.14);
 
 	--domain-bg-green: var(--status-ok-bg);
 	--domain-bg-amber: var(--status-warn-bg);

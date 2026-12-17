@@ -45,6 +45,7 @@ import { FactorDslEditor } from "./factor-dsl-editor";
 import { FactorFalsifiedArchiveDrawer } from "./factor-falsified-archive";
 import { FactorCatalogDrawer, FactorUniverseDrawer } from "./factor-lab-drawers";
 import { FactorMaskPreprocessBar } from "./factor-mask-preprocess-bar";
+import { buildFactorEvaluationCsv, FactorOpenResearchPanel } from "./factor-open-research-panel";
 import { FactorQuadrantDiagnostics, type FactorQuickChartSelection } from "./factor-quadrant-diagnostics";
 import {
 	loadScratchpadHistory,
@@ -116,6 +117,7 @@ export function FactorLabPage({
 	const [universeDrawerOpen, setUniverseDrawerOpen] = useState(false);
 	const [catalogDrawerOpen, setCatalogDrawerOpen] = useState(false);
 	const [falsifiedArchiveOpen, setFalsifiedArchiveOpen] = useState(false);
+	const [openResearchOpen, setOpenResearchOpen] = useState(false);
 	const [notesOpen, setNotesOpen] = useState(false);
 	const [bottomTab, setBottomTab] = useState<FactorLabSubTab>(() => initialResume?.bottomTab ?? initialTab);
 
@@ -496,11 +498,40 @@ export function FactorLabPage({
 				</div>
 				<div className="flex shrink-0 items-center gap-2">
 					{evalResult && (
-						<span className="max-w-md truncate font-data text-xs text-(--color-foreground-secondary) tabular-nums">
-							依赖列：{evalResult.dependencies.join(", ") || "—"} · 回看 {evalResult.lookback}d · 最新截面{" "}
-							{evalResult.latestDate ?? "—"}
-						</span>
+						<>
+							<span className="max-w-md truncate font-data text-xs text-(--color-foreground-secondary) tabular-nums">
+								依赖列：{evalResult.dependencies.join(", ") || "—"} · 回看 {evalResult.lookback}d · 最新截面{" "}
+								{evalResult.latestDate ?? "—"}
+							</span>
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								data-testid="factor-export-csv-btn"
+								onClick={() => {
+									const csv = buildFactorEvaluationCsv(evalResult);
+									const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+									const url = URL.createObjectURL(blob);
+									const a = document.createElement("a");
+									a.href = url;
+									a.download = `ditto-factor-ic-${effectiveWindow.end}.csv`;
+									a.click();
+									URL.revokeObjectURL(url);
+								}}
+							>
+								导出 IC CSV
+							</Button>
+						</>
 					)}
+					<Button
+						type="button"
+						size="xs"
+						variant={openResearchOpen ? "default" : "outline"}
+						data-testid="factor-open-research-toggle"
+						onClick={() => setOpenResearchOpen((v) => !v)}
+					>
+						因子库 / 外部信号
+					</Button>
 					<Button
 						type="button"
 						size="xs"
@@ -514,6 +545,20 @@ export function FactorLabPage({
 			</header>
 
 			<HistoricalIndependentBanner isHistorical={isHistoricalMode} asOfDate={effectiveClockCutoff} />
+
+			{openResearchOpen && (
+				<FactorOpenResearchPanel
+					currentExpression={expression}
+					assetClass={assetClass}
+					evalResult={evalResult}
+					legacyScratchpad={scratchpad}
+					onLoadExpression={(expr, nextAsset) => {
+						setExpression(expr);
+						setAssetClass(nextAsset);
+					}}
+					onInsertSnippet={(snippet) => setExpression(snippet)}
+				/>
+			)}
 
 			<FactorDslEditor
 				expression={expression}

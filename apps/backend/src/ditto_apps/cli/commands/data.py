@@ -32,9 +32,11 @@ app = typer.Typer(
 )
 
 
-def _resolve_cli_credentials() -> V2CliCredentials:
+def _resolve_cli_credentials(*, data_root: Path | None = None) -> V2CliCredentials:
     return V2CliCredentials(
-        tushare_token=resolve_runtime_secret("TUSHARE_TOKEN", "tushare", "token"),
+        tushare_token=resolve_runtime_secret(
+            "TUSHARE_TOKEN", "tushare", "token", data_root=data_root
+        ),
         fred_api_key=resolve_runtime_secret("FRED_API_KEY", "fred", "api_key"),
         http_base_url=os.getenv("TUSHARE_HTTP_BASE_URL") or None,
         fuyao_api_key=resolve_runtime_secret("FUYAO_API_KEY", "fuyao", "api_key"),
@@ -208,7 +210,7 @@ def wave_cmd(
     _, _, _, scheduler = build_v2_cli_services(
         data_root=d_root,
         state_root=s_root,
-        credentials=_resolve_cli_credentials(),
+        credentials=_resolve_cli_credentials(data_root=d_root),
         trading_sqlite_path=storage_env.trading_sqlite_path,
         metadata_sqlite_path=storage_env.metadata_sqlite_path,
         enabled_dbs=storage_env.enabled_dbs,
@@ -305,7 +307,7 @@ def bootstrap_cmd(
             state_root=s_root,
             start_year=start_year,
             end_year=end_year,
-            credentials=_resolve_cli_credentials(),
+            credentials=_resolve_cli_credentials(data_root=d_root),
             trading_sqlite_path=storage_env.trading_sqlite_path,
             metadata_sqlite_path=storage_env.metadata_sqlite_path,
         )

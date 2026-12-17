@@ -36,24 +36,19 @@ interface WeightedItem {
 	readonly area: number;
 }
 
-function worstAspectRatio(row: readonly WeightedItem[], sideLength: number): number {
-	if (row.length === 0 || sideLength <= 0) return Number.POSITIVE_INFINITY;
-	let sum = 0;
-	let minArea = Number.POSITIVE_INFINITY;
-	let maxArea = 0;
-	for (const item of row) {
-		sum += item.area;
-		if (item.area < minArea) minArea = item.area;
-		if (item.area > maxArea) maxArea = item.area;
-	}
-	if (sum <= 0 || minArea <= 0) return Number.POSITIVE_INFINITY;
+function worstAspectRatio(sum: number, minArea: number, maxArea: number, sideLength: number): number {
+	if (sum <= 0 || minArea <= 0 || sideLength <= 0) return Number.POSITIVE_INFINITY;
 	const s2 = sideLength * sideLength;
 	const sum2 = sum * sum;
 	return Math.max((s2 * maxArea) / sum2, sum2 / (s2 * minArea));
 }
 
-function layoutRow(row: readonly WeightedItem[], rect: TreemapRect, out: TreemapLayoutCell[]): TreemapRect {
-	const rowSum = row.reduce((acc, item) => acc + item.area, 0);
+function layoutRow(
+	row: readonly WeightedItem[],
+	rowSum: number,
+	rect: TreemapRect,
+	out: TreemapLayoutCell[],
+): TreemapRect {
 	if (rowSum <= 0 || rect.width <= 0 || rect.height <= 0) {
 		return rect;
 	}
@@ -109,44 +104,65 @@ export function computeSquarifiedLayout(
 		return [];
 	}
 
-	const positive = nodes.filter((node) => Number.isFinite(node.areaValue) && node.areaValue > 0);
-	if (positive.length === 0) {
+	const positive: TreemapNode[] = [];
+	let totalValue = 0;
+	for (const node of nodes) {
+		if (Number.isFinite(node.areaValue) && node.areaValue > 0) {
+			positive.push(node);
+			totalValue += node.areaValue;
+		}
+	}
+	if (positive.length === 0 || totalValue <= 0) {
 		return [];
 	}
 
-	const totalValue = positive.reduce((sum, node) => sum + node.areaValue, 0);
-	const totalArea = bounds.width * bounds.height;
-	const weighted: WeightedItem[] = [...positive]
-		.sort((left, right) => right.areaValue - left.areaValue || left.id.localeCompare(right.id))
-		.map((node) => ({
-			node,
-			area: (node.areaValue / totalValue) * totalArea,
-		}));
+	positive.sort((left, right) => {
+		const delta = right.areaValue - left.areaValue;
+		if (delta !== 0) return delta;
+		return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+	});
+
+	const areaScale = (bounds.width * bounds.height) / totalValue;
+	const weighted: WeightedItem[] = positive.map((node) => ({
+		node,
+		area: node.areaValue * areaScale,
+	}));
 
 	const cells: TreemapLayoutCell[] = [];
 	let currentRect = bounds;
 	let row: WeightedItem[] = [];
+	let rowSum = 0;
+	let rowMin = 0;
+	let rowMax = 0;
 
 	for (const item of weighted) {
 		const shortSide = Math.min(currentRect.width, currentRect.height);
 		if (shortSide <= 0) break;
 		if (row.length === 0) {
 			row.push(item);
+			rowSum = item.area;
+			rowMin = item.area;
+			rowMax = item.area;
 			continue;
 		}
-		const currentWorst = worstAspectRatio(row, shortSide);
-		const candidateRow = [...row, item];
-		const nextWorst = worstAspectRatio(candidateRow, shortSide);
+		const currentWorst = worstAspectRatio(rowSum, rowMin, rowMax, shortSide);
+		const nextSum = rowSum + item.area;
+		const nextWorst = worstAspectRatio(nextSum, item.area, rowMax, shortSide);
 		if (nextWorst <= currentWorst) {
 			row.push(item);
+			rowSum = nextSum;
+			rowMin = item.area;
 		} else {
-			currentRect = layoutRow(row, currentRect, cells);
+			currentRect = layoutRow(row, rowSum, currentRect, cells);
 			row = [item];
+			rowSum = item.area;
+			rowMin = item.area;
+			rowMax = item.area;
 		}
 	}
 
 	if (row.length > 0) {
-		layoutRow(row, currentRect, cells);
+		layoutRow(row, rowSum, currentRect, cells);
 	}
 
 	return cells;

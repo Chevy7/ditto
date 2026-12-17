@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { ContextSection } from "@/components/domain";
 import { IdentityText } from "@/components/ui/identity-text";
+import { useQueryClockStore } from "@/features/shell";
+import { shanghaiTodayIso } from "@/lib/format-market";
 import type { CapitalProfile as CapitalProfileResponse } from "../api/capital-profile";
 import { useCapitalProfile, useInstrumentDetail } from "../hooks/use-instrument-workspace";
 
-// 上海日(chart view 同款 +8h 偏移,correctness F7)。
-function dateDaysAgo(days: number): string {
-	const shanghaiNow = Date.now() + 8 * 3600 * 1000;
-	return new Date(shanghaiNow - days * 86400 * 1000).toISOString().slice(0, 10);
+function shiftIsoDays(isoDate: string, deltaDays: number): string {
+	const base = new Date(`${isoDate}T00:00:00Z`);
+	if (Number.isNaN(base.getTime())) return isoDate;
+	base.setUTCDate(base.getUTCDate() + deltaDays);
+	return base.toISOString().slice(0, 10);
 }
 
 type CapitalProfile = {
@@ -137,30 +140,66 @@ function PledgeProfile({ profile }: { readonly profile: NonNullable<CapitalProfi
 	);
 }
 
+function formatInstrumentDisplayCode(ticker: string, exchange?: string | null): string {
+	if (ticker.includes(".") || !exchange) return ticker;
+	const suffix = exchange === "SSE" ? "SH" : exchange === "SZSE" ? "SZ" : exchange === "BSE" ? "BJ" : exchange;
+	return `${ticker}.${suffix}`;
+}
+
 export function InstrumentCapitalView({ id }: { readonly id: string }) {
-	const [startDate, setStartDate] = useState(() => dateDaysAgo(30));
-	const [endDate, setEndDate] = useState(() => dateDaysAgo(0));
+	const rawClockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockAsOfDate = rawClockAsOfDate ?? shanghaiTodayIso();
+	const clockPhase = useQueryClockStore((s) => s.phase);
+	const clockMode = useQueryClockStore((s) => s.mode);
+	const [startDate, setStartDate] = useState(() => shiftIsoDays(clockAsOfDate, -30));
+	const [endDate, setEndDate] = useState(() => clockAsOfDate);
 	const [includeExperimental, setIncludeExperimental] = useState(true);
+
+	useEffect(() => {
+		setEndDate(clockAsOfDate);
+		setStartDate(shiftIsoDays(clockAsOfDate, -30));
+	}, [clockAsOfDate]);
+
+	const effectiveEndDate = endDate > clockAsOfDate ? clockAsOfDate : endDate;
+	const effectiveStartDate = startDate > effectiveEndDate ? shiftIsoDays(effectiveEndDate, -30) : startDate;
+
 	const detail = useInstrumentDetail(id);
 	const assetClass = detail.data?.asset_class;
+	const isEtf = assetClass === "etf";
 	const query = useCapitalProfile(id, {
-		startDate,
-		endDate,
+		startDate: effectiveStartDate,
+		endDate: effectiveEndDate,
 		allowExperimental: includeExperimental,
 	});
 	const profile = query.data as CapitalProfile | undefined;
 	const seatOccurrences = new Map<string, number>();
-	// 画像仅适用于沪深个股。
-	const notApplicable = assetClass != null && assetClass !== "stock";
+	const etfFlowStats = useMemo(() => {
+		if (!isEtf || !profile) return null;
+		const rows = profile.moneyflow.rows;
+		const totalNet = rows.reduce((acc, r) => acc + (r.net_mf_amount ?? 0), 0);
+		const positiveDays = rows.filter((r) => (r.net_mf_amount ?? 0) > 0).length;
+		return {
+			sampleDays: rows.length,
+			totalNetWan: totalNet,
+			positiveDays,
+			latestDate: profile.moneyflow.latest_trade_date ?? effectiveEndDate,
+		};
+	}, [effectiveEndDate, isEtf, profile]);
+	// 个股完整资金画像；ETF 展示份额申赎与净申购流；其余类别提示不适用。
+	const notApplicable = assetClass != null && assetClass !== "stock" && assetClass !== "etf";
 
 	return (
 		<div className="p-[var(--density-panel-padding)]">
-			<ContextSection title="资金画像">
+			<ContextSection title={isEtf ? "ETF 份额申赎与资金流" : "资金画像"}>
 				<div
 					className="flex flex-wrap items-center gap-4 border-b border-(--color-border-subtle) p-3 text-xs text-(--color-foreground-tertiary)"
 					data-info-unit="capital-profile-toolbar"
 				>
-					<span>日度窗口显示当前已知记录。质押显示截至日已可见记录。</span>
+					<span>
+						QueryClock 截止日 <strong className="font-data text-(--color-foreground)">{clockAsOfDate}</strong> ·{" "}
+						{clockPhase === "PRE_OPEN" ? "盘前" : "盘后"}
+						{clockMode === "historical" ? "（历史回放严格 PIT 截断）" : ""}
+					</span>
 					<button
 						type="button"
 						disabled={query.isFetching || !includeExperimental || notApplicable}
@@ -182,7 +221,8 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 						开始日期
 						<input
 							type="date"
-							value={startDate}
+							max={clockAsOfDate}
+							value={effectiveStartDate}
 							onChange={(event) => setStartDate(event.currentTarget.value)}
 							className="rounded-md border border-(--color-border-primary) bg-(--color-surface-1) px-2 py-1.5 text-sm text-(--color-foreground)"
 						/>
@@ -191,7 +231,8 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 						截至日期
 						<input
 							type="date"
-							value={endDate}
+							max={clockAsOfDate}
+							value={effectiveEndDate}
 							onChange={(event) => setEndDate(event.currentTarget.value)}
 							className="rounded-md border border-(--color-border-primary) bg-(--color-surface-1) px-2 py-1.5 text-sm text-(--color-foreground)"
 						/>
@@ -200,8 +241,49 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 
 				{notApplicable && (
 					<p className="p-3 text-xs text-(--color-foreground-tertiary)" data-testid="capital-not-applicable">
-						资金画像适用于沪深个股。
+						资金画像适用于沪深个股及 ETF。
 					</p>
+				)}
+				{isEtf && !query.isLoading && (
+					<div
+						data-testid="capital-etf-flow-panel"
+						className="border-b border-(--color-border-subtle) bg-(--surface-strip) px-3 py-2.5 text-xs"
+					>
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<span className="font-medium text-(--text-primary)">
+								ETF 申赎份额与资金净流摘要（
+								{detail.data ? formatInstrumentDisplayCode(detail.data.ticker, detail.data.exchange) : id}{" "}
+								{detail.data?.name ?? ""}）
+							</span>
+							<span className="font-data text-(--text-tertiary)">
+								窗口 {effectiveStartDate} ~ {effectiveEndDate} · 严格遵守 QueryClock PIT 截断
+							</span>
+						</div>
+						<div className="mt-2 grid gap-3 sm:grid-cols-3 font-data tabular-nums">
+							<div className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2.5 py-1.5">
+								<div className="text-(--text-tertiary)">窗口净申购/资金净流</div>
+								<div className="mt-0.5 text-sm font-semibold text-(--text-primary)">
+									{etfFlowStats && etfFlowStats.sampleDays > 0
+										? `${etfFlowStats.totalNetWan >= 0 ? "+" : ""}${etfFlowStats.totalNetWan.toFixed(1)} 万元`
+										: "暂无日度申赎流样本"}
+								</div>
+							</div>
+							<div className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2.5 py-1.5">
+								<div className="text-(--text-tertiary)">净流入交易日占比</div>
+								<div className="mt-0.5 text-sm font-semibold text-(--text-primary)">
+									{etfFlowStats && etfFlowStats.sampleDays > 0
+										? `${etfFlowStats.positiveDays} / ${etfFlowStats.sampleDays} 日`
+										: "—"}
+								</div>
+							</div>
+							<div className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2.5 py-1.5">
+								<div className="text-(--text-tertiary)">最近数据截止日</div>
+								<div className="mt-0.5 text-sm font-semibold text-(--text-primary)">
+									{etfFlowStats?.latestDate ?? effectiveEndDate}
+								</div>
+							</div>
+						</div>
+					</div>
 				)}
 				{!notApplicable && !includeExperimental && (
 					<p className="p-3 text-xs text-(--color-foreground-tertiary)" data-testid="capital-experimental-required">

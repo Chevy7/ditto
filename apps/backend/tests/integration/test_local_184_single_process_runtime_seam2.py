@@ -246,7 +246,7 @@ def _assert_restored_state_matches(state_root: Path) -> None:
             assert row is not None
             assert row[0] == "ledger-truth-v1"
         assert reopened_state.is_trading_day(date(2026, 6, 12)) is True
-        assert reopened_state.user_version() == 2
+        assert reopened_state.user_version() == 3
         with reopened_meta.get_connection() as conn:
             row = conn.execute("SELECT v FROM seam2_meta WHERE k='strategy'").fetchone()
             assert row is not None
@@ -408,7 +408,7 @@ def test_seam2_part2_sqlite_sequential_migrations_upgrade_and_atomic_rollback(
     try:
         assert meta_pool.user_version() >= 0
         assert trading_pool.user_version() == 4
-        assert state_store.user_version() == 2
+        assert state_store.user_version() == 3
     finally:
         meta_pool.close_all()
         trading_pool.close_all()
@@ -513,7 +513,7 @@ def test_seam2_part3_tiered_backup_cli_guardrails_and_locked_restore(
     runner = CliRunner()
     monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
 
-    # 3a. Active read connection + CLI `--profile core` -> trading only
+    # 3a. Active read connection + CLI `--profile core` -> all 3 active workstation DBs
     reader = sqlite3.connect(
         f"file:{(state_root / 'trading' / 'trading.sqlite').as_posix()}?mode=ro",
         uri=True,
@@ -539,12 +539,13 @@ def test_seam2_part3_tiered_backup_cli_guardrails_and_locked_restore(
     assert res_core.exit_code == 0, res_core.output
     core_payload = json.loads(res_core.output)
     assert core_payload["status"] == "completed"
-    assert core_payload["included_dbs"] == ["trading"]
+    assert core_payload["included_dbs"] == ["trading", "ditto", "metadata"]
     assert core_payload["compression"] == "gzip"
     core_archive = Path(core_payload["archive_path"])
     with tarfile.open(core_archive, "r:gz") as tar:
         assert "dbs/trading.sqlite" in tar.getnames()
-        assert "dbs/ditto.sqlite" not in tar.getnames()
+        assert "dbs/ditto.sqlite" in tar.getnames()
+        assert "dbs/metadata.sqlite" in tar.getnames()
 
     # 3b. Unchanged repeat CLI call skips disk write (0 incremental bytes)
     res_skip = runner.invoke(
@@ -779,7 +780,7 @@ async def _assert_live_lifespan_readyz_v1() -> None:
             expected_details = {
                 "metadata_db": "ok (v3)",
                 "trading_db": "ok (v4)",
-                "state_db": "ok (v2)",
+                "state_db": "ok (v3)",
             }
             for key, expected_detail in expected_details.items():
                 assert checks[key]["ok"] is True

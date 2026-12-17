@@ -36,6 +36,8 @@ describe("useUIPreferences store (V15 v3)", () => {
 		expect(normalizeTheme("dark")).toBe("carbon");
 		expect(normalizeTheme("unknown")).toBe("mist");
 
+		expect(normalizeDensity("ultra-compact")).toBe("ultra-compact");
+		expect(normalizeDensity("ultra")).toBe("ultra-compact");
 		expect(normalizeDensity("compact")).toBe("compact");
 		expect(normalizeDensity("standard")).toBe("standard");
 		expect(normalizeDensity("relaxed")).toBe("relaxed");

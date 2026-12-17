@@ -107,7 +107,13 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		await expect(recomputePanel).toContainText("VaR：未重算");
 		await expect(recomputePanel).toContainText("压力测试：未重算");
 
-		await page.getByLabel("拟交易标的 ID").fill("1");
+		const scenarioAutocomplete = page.getByTestId("risk-scenario-instrument-autocomplete");
+		const scenarioInput = scenarioAutocomplete.getByRole("combobox");
+		await scenarioInput.click();
+		await scenarioInput.fill("600101");
+		const scenarioOpt = scenarioAutocomplete.getByRole("option", { name: /600101/ }).first();
+		await expect(scenarioOpt).toBeVisible();
+		await scenarioOpt.click();
 		await page.getByLabel("拟变动金额").fill("100000");
 		await page.getByTestId("risk-recompute-scenario-btn").click();
 
@@ -213,7 +219,13 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		await page.getByLabel("追踪止损模式").selectOption("atr_multiple");
 		await page.getByLabel(/追踪止损阈值/).fill("2.5");
 		await page.getByLabel(/目标波动率/).fill("0.15");
-		await page.getByLabel(/防御替代资产/).fill("511010");
+		const defensiveAutocomplete = page.getByTestId("strategy-v3-defensive-asset-autocomplete");
+		const defensiveInput = defensiveAutocomplete.getByRole("combobox");
+		await defensiveInput.click();
+		await defensiveInput.fill("511010");
+		const defensiveOpt = defensiveAutocomplete.getByRole("option", { name: /511010/ }).first();
+		await expect(defensiveOpt).toBeVisible();
+		await defensiveOpt.click();
 
 		await page.getByLabel("配权算法").selectOption("cvxpy_turnover_penalized");
 		await page.getByLabel(/换手惩罚系数/).fill("0.02");
@@ -223,7 +235,7 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		await page.reload({ waitUntil: "networkidle" });
 		await expect(page.getByLabel("追踪止损模式")).toHaveValue("atr_multiple");
 		await expect(page.getByLabel("配权算法")).toHaveValue("cvxpy_turnover_penalized");
-		await expect(page.getByLabel(/防御替代资产/)).toHaveValue("511010");
+		await expect(page.getByLabel(/防御替代资产/)).toHaveValue(/511010/);
 
 		await page.getByLabel("回测开始日").fill(EVAL_START);
 		await page.getByLabel("回测结束日").fill(EVAL_END);

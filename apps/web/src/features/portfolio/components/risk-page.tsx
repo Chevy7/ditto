@@ -604,7 +604,7 @@ export function RiskPage({
 											模拟样本 {sim.sample_days} / {sim.window_days} 日
 										</span>
 									</div>
-									<div className="mt-2.5 grid gap-2 sm:grid-cols-3">
+									<div className="mt-2.5 grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
 										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
 											<div className="text-(--color-foreground-secondary)">现仓模拟最大回撤</div>
 											<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
@@ -618,12 +618,69 @@ export function RiskPage({
 											</div>
 										</div>
 										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
-											<div className="text-(--color-foreground-secondary)">现仓模拟 95% 日 VaR</div>
-											<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-												{fmtPctOrDash(sim.var_95_daily_pct, 2)}
+											<div className="text-(--color-foreground-secondary)">95% 日 VaR / CVaR (ES)</div>
+											<div
+												data-testid="risk-fat-tail-cvar95"
+												className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)"
+											>
+												{fmtPctOrDash(sim.var_95_daily_pct, 2)} / {fmtPctOrDash(sim.cvar_95_daily_pct, 2)}
+											</div>
+										</div>
+										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
+											<div className="text-(--color-foreground-secondary)">99% 极端 VaR / CVaR</div>
+											<div
+												data-testid="risk-fat-tail-cvar99"
+												className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)"
+											>
+												{fmtPctOrDash(sim.var_99_daily_pct, 2)} / {fmtPctOrDash(sim.cvar_99_daily_pct, 2)}
+											</div>
+										</div>
+										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
+											<div className="text-(--color-foreground-secondary)">Cornish-Fisher 肥尾 VaR</div>
+											<div
+												data-testid="risk-fat-tail-cf-var"
+												className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)"
+											>
+												{fmtPctOrDash(sim.cornish_fisher_var_95_pct, 2)}
+											</div>
+										</div>
+										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
+											<div className="text-(--color-foreground-secondary)">收益偏度 / 超额峰度</div>
+											<div
+												data-testid="risk-fat-tail-moments"
+												className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)"
+											>
+												{sim.return_skewness != null ? sim.return_skewness.toFixed(2) : "—"} /{" "}
+												{sim.return_excess_kurtosis != null ? sim.return_excess_kurtosis.toFixed(2) : "—"}
 											</div>
 										</div>
 									</div>
+
+									{(overview.crowding_alerts?.length ?? 0) > 0 && (
+										<div
+											data-testid="risk-crowding-alerts"
+											className="mt-3 space-y-1.5 border-t border-(--color-border-subtle) pt-2.5"
+										>
+											<div className="text-xs font-semibold text-(--color-foreground)">
+												肥尾与因子拥挤度预警 ({overview.crowding_alerts?.length ?? 0})
+											</div>
+											<ul className="space-y-1">
+												{(overview.crowding_alerts ?? []).map((alert) => (
+													<li
+														key={`${alert.code}-${alert.title}`}
+														className={`rounded-(--radius-sm) border px-2.5 py-1.5 text-xs ${
+															alert.severity === "critical"
+																? "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
+																: "border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) text-(--risk-medium-fg)"
+														}`}
+													>
+														<span className="font-semibold">{alert.title}：</span>
+														<span>{alert.detail}</span>
+													</li>
+												))}
+											</ul>
+										</div>
+									)}
 								</section>
 							</>
 						);

@@ -813,6 +813,21 @@ class StrategyV3Service:
                     )
         return archived
 
+    def delete_draft(self, strategy_id: str) -> bool:
+        """Delete a draft-only StrategySpecV3; reject active or archived strategies."""
+        deleter = getattr(self._store, "delete_draft_strategy", None)
+        if not callable(deleter):
+            raise AppCommandError(
+                "configured strategy store does not support draft deletion"
+            )
+        try:
+            deleted = bool(deleter(strategy_id))
+        except StrategyLifecycleError as exc:
+            raise AppCommandError(str(exc), code="STRATEGY_NOT_DRAFT") from exc
+        if not deleted:
+            raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
+        return True
+
     def clone(
         self,
         strategy_id: str,
@@ -1297,6 +1312,18 @@ class ScreenerV2Service:
     ) -> ScreenerSpec:
         """Save or update a watched screener from application input."""
         return self.upsert_watched_filter(to_screener_spec(data), enabled=enabled)
+
+    def delete_watched_filter(self, screener_id: str) -> bool:
+        """Delete a daily watched screener definition by id."""
+        deleter = getattr(self._screener_store, "delete_watched_filter", None)
+        if not callable(deleter):
+            raise AppCommandError(
+                "configured screener store does not support watched screener deletion"
+            )
+        deleted = bool(deleter(screener_id))
+        if not deleted:
+            raise AppNotFoundError(f"watched screener not found: {screener_id}")
+        return True
 
     def run_screener_from_input(
         self,

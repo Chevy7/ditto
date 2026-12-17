@@ -29,6 +29,9 @@ __all__ = ["ASharePaperReality"]
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
+_ONE_WORD_PRICE_TOL = 1e-6
+
+
 class ASharePaperReality:
     """Apply point-in-time A-share constraints and a versioned fill assumption."""
 
@@ -51,7 +54,7 @@ class ASharePaperReality:
         )
         if order_outcome is not None:
             return order_outcome
-        market_outcome = self._market_outcome(paper_order, lineage)
+        market_outcome = self._market_outcome(paper_order, lineage, assumption)
         if market_outcome is not None:
             return market_outcome
         return self._fill(
@@ -118,8 +121,9 @@ class ASharePaperReality:
     def _market_outcome(
         paper_order: PaperOrder,
         lineage: MarketSnapshotLineage,
+        assumption: FillAssumption,
     ) -> PaperRealityResult | None:
-        """Apply suspension and directional price-limit constraints."""
+        """Apply suspension and directional price-limit constraints causally."""
         order = paper_order.order
         snapshot = lineage.snapshot
         if snapshot.is_suspended or snapshot.volume <= 0:
@@ -128,10 +132,25 @@ class ASharePaperReality:
                 order=paper_order,
                 reason="suspended" if snapshot.is_suspended else "zero_volume",
             )
+        # For next_open execution, evaluate limit blocking against open price
+        # (never EOD close, which would be look-ahead for stocks opening flat
+        # and closing limit-up).
+        check_price = (
+            snapshot.open
+            if assumption.reference_price_field == "open" and snapshot.open > 0
+            else snapshot.close
+        )
+        is_one_word = (
+            snapshot.high > 0
+            and abs(snapshot.high - snapshot.low) <= _ONE_WORD_PRICE_TOL
+        )
         if (
             order.direction is OrderSide.BUY
             and snapshot.limit_up is not None
-            and snapshot.close >= snapshot.limit_up
+            and (
+                check_price >= snapshot.limit_up
+                or (is_one_word and snapshot.close >= snapshot.limit_up)
+            )
         ):
             return PaperRealityResult(
                 status=PaperRealityStatus.DEFERRED,
@@ -141,7 +160,10 @@ class ASharePaperReality:
         if (
             order.direction is OrderSide.SELL
             and snapshot.limit_down is not None
-            and snapshot.close <= snapshot.limit_down
+            and (
+                check_price <= snapshot.limit_down
+                or (is_one_word and snapshot.close <= snapshot.limit_down)
+            )
         ):
             return PaperRealityResult(
                 status=PaperRealityStatus.DEFERRED,

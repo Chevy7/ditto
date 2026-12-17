@@ -49,7 +49,13 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 							sample_days: 120,
 							max_drawdown_pct: -5.4,
 							annualized_volatility_pct: consolidated ? 15.2 : 17.4,
-							var_95_daily_pct: consolidated ? 1.55 : 1.85,
+							var_95_daily_pct: consolidated ? -1.55 : -1.85,
+							cvar_95_daily_pct: consolidated ? -2.42 : -2.88,
+							var_99_daily_pct: -3.65,
+							cvar_99_daily_pct: -4.95,
+							cornish_fisher_var_95_pct: -2.61,
+							return_skewness: -1.15,
+							return_excess_kurtosis: 4.2,
 						},
 						correlation_matrix_120d: {
 							window_days: 120,
@@ -107,6 +113,16 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 						market_cap_exposures: [],
 						factor_health: [],
 						scenario_var_status: "uncomputed",
+						crowding_alerts: [
+							{
+								code: "FAT_TAIL_KURTOSIS_WARNING",
+								severity: "warning",
+								title: "收益分布显著肥尾警示",
+								detail: "组合超额峰度 4.20",
+								metric_value: 4.2,
+								threshold: 3.0,
+							},
+						],
 					},
 				});
 			}),
@@ -125,7 +141,10 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 		expect(await screen.findByText(/¥410,000/)).toBeInTheDocument();
 		expect(screen.getByText("25.5%")).toBeInTheDocument();
 		expect(screen.getByText(/医药生物（2 只）/)).toBeInTheDocument();
-		expect(screen.getByTestId("risk-simulated-120d")).toHaveTextContent("1.55%");
+		expect(screen.getByTestId("risk-simulated-120d")).toHaveTextContent("-1.55%");
+		expect(screen.getByTestId("risk-fat-tail-cvar95")).toHaveTextContent("-2.42%");
+		expect(screen.getByTestId("risk-fat-tail-cf-var")).toHaveTextContent("-2.61%");
+		expect(screen.getByTestId("risk-crowding-alerts")).toHaveTextContent("收益分布显著肥尾警示");
 
 		const lastUrl = seenUrls.at(-1) ?? "";
 		expect(lastUrl).toContain("consolidated_manual=true");
@@ -313,9 +332,32 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 		fireEvent.change(screen.getByLabelText("协方差估计模型"), { target: { value: "ledoit_wolf" } });
 		expect(screen.getByTestId("risk-scenario-recompute-panel")).toHaveTextContent("VaR：未重算");
 
-		// Edit custom draft inputs (window, instrument, side, amount) & handle insufficient_history response
+		// Edit custom draft inputs (window, instrument autocomplete, side, amount) & handle insufficient_history response
+		server.use(
+			http.get("/api/v1/metadata/instruments", () =>
+				HttpResponse.json({
+					data: [
+						{
+							instrument_id: 1000002,
+							ticker: "000858",
+							exchange: "SZSE",
+							name: "五粮液",
+							asset_class: "EQUITY",
+							is_active: true,
+						},
+					],
+				}),
+			),
+		);
 		fireEvent.change(screen.getByLabelText("协方差历史窗口"), { target: { value: "60" } });
-		fireEvent.change(screen.getByLabelText("拟交易标的 ID"), { target: { value: "1000002" } });
+		const autocompleteContainer = screen.getByTestId("risk-scenario-instrument-autocomplete");
+		const instrumentInput = within(autocompleteContainer).getByRole("combobox", {
+			name: "拟交易标的（可选，代码/名称/拼音）",
+		});
+		fireEvent.focus(instrumentInput);
+		fireEvent.change(instrumentInput, { target: { value: "000858" } });
+		const optionBtn = await within(autocompleteContainer).findByRole("option", { name: /五粮液/ });
+		fireEvent.mouseDown(optionBtn);
 		fireEvent.change(screen.getByLabelText("拟交易方向"), { target: { value: "sell" } });
 		fireEvent.change(screen.getByLabelText("拟变动金额"), { target: { value: "15000" } });
 
@@ -426,6 +468,16 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 						market_cap_exposures: [],
 						factor_health: [],
 						scenario_var_status: "uncomputed",
+						crowding_alerts: [
+							{
+								code: "FAT_TAIL_KURTOSIS_WARNING",
+								severity: "warning",
+								title: "收益分布显著肥尾警示",
+								detail: "组合超额峰度 4.20",
+								metric_value: 4.2,
+								threshold: 3.0,
+							},
+						],
 					},
 				}),
 			),

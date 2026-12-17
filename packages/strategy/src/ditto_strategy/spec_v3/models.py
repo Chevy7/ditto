@@ -49,6 +49,8 @@ type AllocationMethodV3 = Literal[
     "score_weight",
     "risk_parity",
     "cvxpy_turnover_penalized",
+    "cvxpy_cvar",
+    "cvxpy_risk_parity",
 ]
 type RebalanceFreqV3 = Literal["daily", "weekly", "monthly"]
 type PriceModeV3 = Literal["next_open", "next_vwap", "close"]
@@ -451,6 +453,8 @@ class AllocationRebalanceBlock:
             "score_weight",
             "risk_parity",
             "cvxpy_turnover_penalized",
+            "cvxpy_cvar",
+            "cvxpy_risk_parity",
         ):
             raise StrategySpecV3Error(
                 f"unsupported allocation_method: {self.allocation_method!r}"

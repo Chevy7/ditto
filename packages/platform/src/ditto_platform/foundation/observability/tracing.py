@@ -162,18 +162,13 @@ def configure_tracing(config: ObservabilityConfig) -> trace.Tracer:
     resource = Resource.create({"service.name": config.service_name})
 
     if not effective.tracing_enabled:
-        provider = _attach_sampler(
-            TracerProvider(resource=resource),
-            ParentBased(TraceIdRatioBased(0.0)),
-        )
-        if not (config.environment.is_testing or effective.pytest_running):
-            trace.set_tracer_provider(provider)
-        _state.tracer = provider.get_tracer(config.service_name)
-        return _state.tracer
+        # Zero-overhead production no-op: do not allocate TracerProvider or spans.
+        _state.tracer = None
+        return trace.NoOpTracer()
 
     if effective.pytest_running and not effective.assertions_enabled:
-        _state.tracer = trace.get_tracer(__name__)
-        return _state.tracer
+        _state.tracer = None
+        return trace.NoOpTracer()
 
     if effective.pytest_running and effective.assertions_enabled:
         _state.in_memory_exporter = InMemorySpanExporter()
@@ -208,12 +203,16 @@ def span(
 
 
 def traced(operation: str) -> Callable[[Callable[P, T]], Callable[P, T]]:
-    """为函数添加 tracing 装饰器。"""
+    """为函数添加 tracing 装饰器（未启用时零 SpanContext 分配直通）。"""
 
     def decorator(func: Callable[P, T]) -> Callable[P, T]:
+        fn_name = getattr(func, "__name__", "<callable>")
+
         @functools.wraps(func)
         def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
-            with span(operation, function=getattr(func, "__name__", "<callable>")):
+            if _state.tracer is None:
+                return func(*args, **kwargs)
+            with span(operation, function=fn_name):
                 return func(*args, **kwargs)
 
         return wrapper

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, time
+from datetime import date, time, timedelta
 from statistics import median
 from typing import Final, Literal
 
@@ -63,6 +63,8 @@ _T_1130: Final = time(11, 30, 0)
 _T_1300: Final = time(13, 0, 0)
 _T_1430: Final = time(14, 30, 0)
 _T_1500: Final = time(15, 0, 0)
+_BAR_5M_DURATION: Final = timedelta(minutes=5)
+_MIN_CI_SAMPLES: Final = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,10 +249,14 @@ def _compute_t0_lockin_excursion(
 ) -> tuple[float | None, float | None, float | None, float | None]:
     if side != "buy" or parsed_time is None or fill_price <= 0.0:
         return None, None, None, None
+    # Strictly post-fill 5m bars only (bar_start >= parsed_time) so pre-fill
+    # price action inside the fill's own bar never contaminates T+0 MAE/MFE.
     same_day_after = [
         b
         for b in bars_5m
-        if b.trade_date == trade_date and parsed_time <= b.bar_end.time() <= _T_1500
+        if b.trade_date == trade_date
+        and (b.bar_end - _BAR_5M_DURATION).time() >= parsed_time
+        and b.bar_end.time() <= _T_1500
     ]
     if not same_day_after:
         return None, None, None, None
@@ -398,22 +404,38 @@ def _bootstrap_mean_ci95(
     *,
     bootstrap_iters: int,
     seed: int,
+    cluster_keys: Sequence[date] | None = None,
 ) -> BootstrapCi95 | None:
     n = len(values)
-    if n == 0:
+    if n < _MIN_CI_SAMPLES:
         return None
     point = sum(values) / n
-    if n == 1:
-        return BootstrapCi95(
-            lower=point,
-            upper=point,
-            point_estimate=point,
-            sample_size=1,
-            bootstrap_iters=bootstrap_iters,
-            seed=seed,
-        )
-    arr = np.asarray(values, dtype=np.float64)
     rng = np.random.default_rng(seed)
+    if cluster_keys is not None and len(cluster_keys) == n:
+        by_day: dict[date, list[float]] = {}
+        for day_k, val in zip(cluster_keys, values, strict=True):
+            by_day.setdefault(day_k, []).append(val)
+        if len(by_day) >= _MIN_CI_SAMPLES:
+            ordered_days = sorted(by_day)
+            day_sums = np.asarray(
+                [sum(by_day[d]) for d in ordered_days], dtype=np.float64
+            )
+            day_cnts = np.asarray(
+                [len(by_day[d]) for d in ordered_days], dtype=np.float64
+            )
+            c_n = len(ordered_days)
+            c_idx = rng.integers(0, c_n, size=(bootstrap_iters, c_n))
+            means = day_sums[c_idx].sum(axis=1) / day_cnts[c_idx].sum(axis=1)
+            lo, hi = np.quantile(means, [0.025, 0.975])
+            return BootstrapCi95(
+                lower=float(lo),
+                upper=float(hi),
+                point_estimate=point,
+                sample_size=n,
+                bootstrap_iters=bootstrap_iters,
+                seed=seed,
+            )
+    arr = np.asarray(values, dtype=np.float64)
     idx = rng.integers(0, n, size=(bootstrap_iters, n))
     means = arr[idx].mean(axis=1)
     lo, hi = np.quantile(means, [0.025, 0.975])
@@ -432,25 +454,55 @@ def _bootstrap_weighted_ratio_bps_ci95(
     *,
     bootstrap_iters: int,
     seed: int,
+    cluster_keys: Sequence[date] | None = None,
 ) -> BootstrapCi95 | None:
     """Bootstrap 95% CI for value-weighted excess bps = sum(num)/sum(den)*1e4."""
-    valid = [(num, den) for num, den in pairs if den > 0.0]
-    n = len(valid)
-    if n == 0:
+    valid_items = [
+        (num, den, cluster_keys[i] if cluster_keys is not None else None)
+        for i, (num, den) in enumerate(pairs)
+        if den > 0.0
+    ]
+    n = len(valid_items)
+    if n < _MIN_CI_SAMPLES:
         return None
-    point = (sum(num for num, _ in valid) / sum(den for _, den in valid)) * 10_000.0
-    if n == 1:
-        return BootstrapCi95(
-            lower=point,
-            upper=point,
-            point_estimate=point,
-            sample_size=1,
-            bootstrap_iters=bootstrap_iters,
-            seed=seed,
-        )
-    nums = np.asarray([num for num, _ in valid], dtype=np.float64)
-    dens = np.asarray([den for _, den in valid], dtype=np.float64)
+    point = (
+        sum(num for num, _, _ in valid_items) / sum(den for _, den, _ in valid_items)
+    ) * 10_000.0
     rng = np.random.default_rng(seed)
+    if cluster_keys is not None:
+        by_day: dict[date, list[tuple[float, float]]] = {}
+        for num, den, day_k in valid_items:
+            if day_k is not None:
+                by_day.setdefault(day_k, []).append((num, den))
+        if len(by_day) >= _MIN_CI_SAMPLES:
+            ordered_days = sorted(by_day)
+            day_nums = np.asarray(
+                [sum(num for num, _ in by_day[d]) for d in ordered_days],
+                dtype=np.float64,
+            )
+            day_dens = np.asarray(
+                [sum(den for _, den in by_day[d]) for d in ordered_days],
+                dtype=np.float64,
+            )
+            c_n = len(ordered_days)
+            c_idx = rng.integers(0, c_n, size=(bootstrap_iters, c_n))
+            num_sums = day_nums[c_idx].sum(axis=1)
+            den_sums = day_dens[c_idx].sum(axis=1)
+            valid_mask = den_sums > 0.0
+            if not np.any(valid_mask):
+                return None
+            ratios = (num_sums[valid_mask] / den_sums[valid_mask]) * 10_000.0
+            lo, hi = np.quantile(ratios, [0.025, 0.975])
+            return BootstrapCi95(
+                lower=float(lo),
+                upper=float(hi),
+                point_estimate=point,
+                sample_size=n,
+                bootstrap_iters=bootstrap_iters,
+                seed=seed,
+            )
+    nums = np.asarray([num for num, _, _ in valid_items], dtype=np.float64)
+    dens = np.asarray([den for _, den, _ in valid_items], dtype=np.float64)
     idx = rng.integers(0, n, size=(bootstrap_iters, n))
     num_sums = nums[idx].sum(axis=1)
     den_sums = dens[idx].sum(axis=1)
@@ -537,15 +589,23 @@ def aggregate_period_intraday_tca(
         else None
     )
 
+    ew_dates = [t.trade_date for t in vwap_trades if t.timing_vs_vwap_bps is not None]
+    vw_dates = [
+        t.trade_date
+        for t in vwap_trades
+        if t.price_diff_cny is not None and t.vwap_notional_cny is not None
+    ]
     ew_ci95 = _bootstrap_mean_ci95(
         ew_bps_vals,
         bootstrap_iters=bootstrap_iters,
         seed=seed,
+        cluster_keys=ew_dates,
     )
     vw_ci95 = _bootstrap_weighted_ratio_bps_ci95(
         vw_pairs,
         bootstrap_iters=bootstrap_iters,
         seed=seed,
+        cluster_keys=vw_dates,
     )
     med_vs_vwap = float(median(ew_bps_vals)) if ew_bps_vals else None
 
@@ -602,6 +662,9 @@ def aggregate_period_intraday_tca(
                     b_ew_vals,
                     bootstrap_iters=bootstrap_iters,
                     seed=seed + idx + 1,
+                    cluster_keys=[
+                        t.trade_date for t in b_vwap if t.timing_vs_vwap_bps is not None
+                    ],
                 ),
                 avg_t0_lockin_mae_r=_mean_opt(b_mae_r),
                 expectancy_r=_mean_opt(b_real_r),

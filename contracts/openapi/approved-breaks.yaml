@@ -1,2 +1,82 @@
 schema: ditto.approved-breaks.v1
-breaks: []
+breaks:
+  - fingerprint: 1684a4a31c44
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/markets/screener/to-strategy-draft data.allocation.allocation_method adds Batch A1C cvxpy_cvar"
+  - fingerprint: 4ee5dff5a564
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/markets/screener/to-strategy-draft data.allocation.allocation_method adds Batch A1C cvxpy_risk_parity"
+  - fingerprint: dee69916affd
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/strategies/v3/specs data.strategies[].allocation.allocation_method adds Batch A1C cvxpy_cvar"
+  - fingerprint: cc44d9cc0b17
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/strategies/v3/specs data.strategies[].allocation.allocation_method adds Batch A1C cvxpy_risk_parity"
+  - fingerprint: 29ba34536f77
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/strategies/v3/specs data.allocation.allocation_method adds Batch A1C cvxpy_cvar"
+  - fingerprint: 9b40b3b08dfa
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/strategies/v3/specs data.allocation.allocation_method adds Batch A1C cvxpy_risk_parity"
+  - fingerprint: eb015c1421f3
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/strategies/v3/specs/{strategy_id} data.allocation.allocation_method adds Batch A1C cvxpy_cvar"
+  - fingerprint: f34905dcb3de
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "GET /api/v1/strategies/v3/specs/{strategy_id} data.allocation.allocation_method adds Batch A1C cvxpy_risk_parity"
+  - fingerprint: 47c0e5b321f4
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "PUT /api/v1/strategies/v3/specs/{strategy_id} data.allocation.allocation_method adds Batch A1C cvxpy_cvar"
+  - fingerprint: e184c7e70143
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "PUT /api/v1/strategies/v3/specs/{strategy_id} data.allocation.allocation_method adds Batch A1C cvxpy_risk_parity"
+  - fingerprint: 4156bc3c4fd3
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/strategies/v3/specs/{strategy_id}/activate data.allocation.allocation_method adds Batch A1C cvxpy_cvar"
+  - fingerprint: 31f21a0c1464
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/strategies/v3/specs/{strategy_id}/activate data.allocation.allocation_method adds Batch A1C cvxpy_risk_parity"
+  - fingerprint: 905d7a06f6ac
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/strategies/v3/specs/{strategy_id}/archive data.allocation.allocation_method adds Batch A1C cvxpy_cvar"
+  - fingerprint: 0e08e4a02f3a
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/strategies/v3/specs/{strategy_id}/archive data.allocation.allocation_method adds Batch A1C cvxpy_risk_parity"
+  - fingerprint: 24337da53bae
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/strategies/v3/specs/{strategy_id}/clone data.allocation.allocation_method adds Batch A1C cvxpy_cvar"
+  - fingerprint: bd200ef47be6
+    id: response-property-enum-value-added
+    approved-by: "local-197 Batch A1C (prelaunch workstation scope approved 2026-12-03, docs/evidence/734-local-handoff/local-tickets/local-197.md)"
+    added: "2026-12-17"
+    note: "POST /api/v1/strategies/v3/specs/{strategy_id}/clone data.allocation.allocation_method adds Batch A1C cvxpy_risk_parity"

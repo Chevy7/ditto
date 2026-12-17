@@ -1,14 +1,18 @@
 """
 Process-local Arrow/Polars read-through hot cache anchored on ``lake_generation_id``.
 
-Historical year partitions stay resident in memory; when a new write increments
-``lake_generation_id`` for one partition (typically the current year), only
-that partition is re-read from Parquet.
+Historical year partitions stay resident in memory up to a configurable byte
+budget (default 512 MiB) using strict LRU eviction; when a new write increments
+``lake_generation_id`` for one partition, only that partition is re-read from
+Parquet. Assembled multi-partition views use zero-copy ``rechunk=False`` concat
+so cached partitions are never duplicated in RAM.
 """
 
 from __future__ import annotations
 
+import os
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 
 import polars as pl
@@ -19,9 +23,23 @@ from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.state.control_store import StateControlStore
 
 __all__ = [
+    "DEFAULT_LAKE_CACHE_MAX_BYTES",
     "CachedPartition",
     "LakeHotCache",
 ]
+
+DEFAULT_LAKE_CACHE_MAX_BYTES = 512 * 1024 * 1024  # 512 MiB
+
+
+def _configured_max_cache_bytes() -> int:
+    raw = os.getenv("DITTO_LAKE_CACHE_MAX_BYTES", "").strip()
+    if not raw:
+        return DEFAULT_LAKE_CACHE_MAX_BYTES
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return DEFAULT_LAKE_CACHE_MAX_BYTES
+    return max(1024 * 1024, parsed)
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,24 +49,46 @@ class CachedPartition:
     partition_key: str
     generation_id: int
     frame: pl.DataFrame
+    estimated_bytes: int = 0
 
 
 class LakeHotCache:
-    """Thread-safe generation-anchored hot cache over :class:`LakePartitionReader`."""
+    """Thread-safe generation-anchored LRU cache over :class:`LakePartitionReader`."""
 
     def __init__(
         self,
         *,
         reader: LakePartitionReader,
         control_store: StateControlStore,
+        max_memory_bytes: int | None = None,
     ) -> None:
         self._reader = reader
         self._control_store = control_store
+        self._max_memory_bytes = (
+            max(1, int(max_memory_bytes))
+            if max_memory_bytes is not None
+            else _configured_max_cache_bytes()
+        )
         self._lock = threading.RLock()
-        self._partitions: dict[str, dict[str, CachedPartition]] = {}
-        self._assembled: dict[
-            str, tuple[tuple[tuple[str, int], ...], pl.DataFrame]
-        ] = {}
+        self._lru: OrderedDict[tuple[str, str], CachedPartition] = OrderedDict()
+        self._resident_bytes = 0
+
+    def _pop_entry(self, key: tuple[str, str]) -> None:
+        removed = self._lru.pop(key, None)
+        if removed is not None:
+            self._resident_bytes = max(
+                0, self._resident_bytes - removed.estimated_bytes
+            )
+
+    def _evict_over_budget(self, protected: set[tuple[str, str]]) -> None:
+        if self._resident_bytes <= self._max_memory_bytes:
+            return
+        for key in list(self._lru):
+            if self._resident_bytes <= self._max_memory_bytes:
+                break
+            if key in protected:
+                continue
+            self._pop_entry(key)
 
     def _sync_cached_partitions(
         self,
@@ -56,29 +96,40 @@ class LakeHotCache:
         disk_partitions: tuple[str, ...],
         target_partitions: tuple[str, ...],
         latest_gens: dict[str, int],
-    ) -> tuple[tuple[tuple[str, int], ...], list[pl.DataFrame]]:
-        cached_map = self._partitions.setdefault(dataset_key, {})
-        stale_keys = set(cached_map) - set(disk_partitions)
+    ) -> list[pl.DataFrame]:
+        disk_set = set(disk_partitions)
+        stale_keys = [
+            key for key in self._lru if key[0] == dataset_key and key[1] not in disk_set
+        ]
         for key in stale_keys:
-            cached_map.pop(key, None)
+            self._pop_entry(key)
 
-        signature_items: list[tuple[str, int]] = []
+        protected = {(dataset_key, pk) for pk in target_partitions}
         frames: list[pl.DataFrame] = []
         for part_key in target_partitions:
+            cache_key = (dataset_key, part_key)
             expected_gen = latest_gens.get(part_key, 0)
-            existing = cached_map.get(part_key)
+            existing = self._lru.get(cache_key)
             if existing is None or existing.generation_id != expected_gen:
+                if existing is not None:
+                    self._pop_entry(cache_key)
                 loaded = self._reader.read_partition(dataset_key, part_key)
+                est_bytes = int(loaded.estimated_size())
                 existing = CachedPartition(
                     partition_key=part_key,
                     generation_id=expected_gen,
                     frame=loaded,
+                    estimated_bytes=est_bytes,
                 )
-                cached_map[part_key] = existing
-            signature_items.append((part_key, existing.generation_id))
+                self._lru[cache_key] = existing
+                self._resident_bytes += est_bytes
+            else:
+                self._lru.move_to_end(cache_key)
             if existing.frame.height > 0:
                 frames.append(existing.frame)
-        return tuple(signature_items), frames
+
+        self._evict_over_budget(protected)
+        return frames
 
     def get_dataset(
         self,
@@ -100,42 +151,36 @@ class LakeHotCache:
                 return empty_lake_frame(dataset_key)
 
             latest_gens = self._control_store.partition_generations(dataset_key)
-            signature, frames = self._sync_cached_partitions(
+            frames = self._sync_cached_partitions(
                 dataset_key=dataset_key,
                 disk_partitions=disk_partitions,
                 target_partitions=target_partitions,
                 latest_gens=latest_gens,
             )
-            cached_assembled = self._assembled.get(dataset_key)
-            if (
-                years is None
-                and cached_assembled is not None
-                and cached_assembled[0] == signature
-            ):
-                return cached_assembled[1]
-
             if not frames:
-                combined = empty_lake_frame(dataset_key)
-            elif len(frames) == 1:
-                combined = frames[0]
-            else:
-                combined = pl.concat(frames)
-
-            if years is None:
-                self._assembled[dataset_key] = (signature, combined)
-            return combined
+                return empty_lake_frame(dataset_key)
+            if len(frames) == 1:
+                return frames[0]
+            # Zero-copy chunked concat avoids doubling RAM for assembled views.
+            return pl.concat(frames, rechunk=False)
 
     def invalidate(self, dataset_key: str | None = None) -> None:
         """Clear cached frames for one dataset or all datasets."""
         with self._lock:
             if dataset_key is None:
-                self._partitions.clear()
-                self._assembled.clear()
+                self._lru.clear()
+                self._resident_bytes = 0
             else:
-                self._partitions.pop(dataset_key, None)
-                self._assembled.pop(dataset_key, None)
+                to_drop = [key for key in self._lru if key[0] == dataset_key]
+                for key in to_drop:
+                    self._pop_entry(key)
 
     def cached_partition_count(self) -> int:
         """Return total number of currently resident Parquet partitions."""
         with self._lock:
-            return sum(len(parts) for parts in self._partitions.values())
+            return len(self._lru)
+
+    def resident_bytes(self) -> int:
+        """Return estimated total resident Polars/Arrow bytes in the hot cache."""
+        with self._lock:
+            return self._resident_bytes

@@ -1,10 +1,12 @@
 """
 Tiered storage-budget workstation hot backup & fail-closed restore service.
 
-Implements ADR 0022 / local-184 T3.4:
-- ``core`` profile (default): backs up ``trading.sqlite`` only by default;
-  additional DBs (``ditto``, ``metadata``) can be enabled via ``--dbs`` or
-  ``DITTO_BACKUP_ENABLED_DBS``.
+Implements ADR 0022 / local-184 T3.4 & local-197 A1D:
+- ``core`` profile (default): backs up all active workstation SQLite DBs
+  (``trading.sqlite``, ``ditto.sqlite``, and ``metadata.sqlite``) with
+  ``trading.sqlite`` mandatory fail-closed and ``ditto``/``metadata``
+  automatically included whenever present; subset overrides remain supported via
+  ``--dbs`` or ``DITTO_BACKUP_ENABLED_DBS``.
 - ``full`` profile (manual on-demand): backs up all 3 active SQLite DBs +
   ``state/attachments/`` + optional ``--include-artifacts`` (``strategy-artifacts/``),
   and supports ``--dest <external_path>``.
@@ -85,7 +87,11 @@ ALL_WORKSTATION_DBS: Final[tuple[WorkstationDbName, ...]] = (
     "ditto",
     "metadata",
 )
-DEFAULT_CORE_DBS: Final[tuple[WorkstationDbName, ...]] = ("trading",)
+DEFAULT_CORE_DBS: Final[tuple[WorkstationDbName, ...]] = (
+    "trading",
+    "ditto",
+    "metadata",
+)
 DEFAULT_GFS_DAILY_KEEP: Final[int] = 7
 DEFAULT_GFS_WEEKLY_KEEP: Final[int] = 4
 DEFAULT_MAX_DIR_BYTES: Final[int] = 500 * 1024 * 1024  # 500 MiB
@@ -556,10 +562,13 @@ class WorkstationBackupService:
                 FileLockManager(target_dir).acquire(target_lock_name, timeout=30.0)
             )
 
+            explicit_db_selection = dbs is not None or bool(
+                os.getenv("DITTO_BACKUP_ENABLED_DBS", "").strip()
+            )
             db_sources, missing_dbs = self._resolve_source_dbs(
                 profile=profile,
                 selected_dbs=selected_dbs,
-                explicit_dbs=dbs is not None,
+                explicit_dbs=explicit_db_selection,
                 target_dir=target_dir,
                 now_iso=now_iso,
             )
@@ -854,9 +863,16 @@ class WorkstationBackupService:
             else:
                 missing_dbs.append(db_name)
 
-        if missing_dbs and (profile == "core" or explicit_dbs):
+        required_missing: list[WorkstationDbName] = (
+            missing_dbs
+            if explicit_dbs
+            else [
+                name for name in missing_dbs if profile == "core" and name == "trading"
+            ]
+        )
+        if required_missing:
             detail = "Required SQLite database(s) missing for backup: " + ", ".join(
-                f"{name} ({self._db_paths[name]})" for name in missing_dbs
+                f"{name} ({self._db_paths[name]})" for name in required_missing
             )
             self._record_failure(
                 target_dir=target_dir,
@@ -1147,6 +1163,8 @@ class WorkstationBackupService:
         )
         dst_conn = sqlite3.connect(staged, timeout=30.0)
         try:
+            src_conn.execute("PRAGMA busy_timeout = 15000")
+            dst_conn.execute("PRAGMA busy_timeout = 15000")
             src_conn.backup(dst_conn)
             dst_conn.commit()
             integrity, row_counts = _integrity_and_row_counts(dst_conn)

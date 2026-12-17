@@ -47,9 +47,53 @@ export interface DittoTableProps<T> {
 }
 
 const DEFAULT_VIRTUALIZE_THRESHOLD = 80;
-const ESTIMATED_ROW_HEIGHT_PX = 36;
+const FALLBACK_ROW_HEIGHT_PX = 42;
+const DEFAULT_EXPANDED_ROW_HEIGHT_PX = 120;
 const VIRTUAL_VIEWPORT_HEIGHT_PX = 540;
 const VIRTUAL_OVERSCAN = 10;
+
+function parseCssLengthToPx(raw: string, rootFontPx: number): number | null {
+	const trimmed = raw.trim();
+	if (!trimmed) return null;
+	if (trimmed.endsWith("rem")) {
+		const num = Number.parseFloat(trimmed.slice(0, -3));
+		return Number.isFinite(num) && num > 0 ? Math.round(num * rootFontPx) : null;
+	}
+	if (trimmed.endsWith("px")) {
+		const num = Number.parseFloat(trimmed.slice(0, -2));
+		return Number.isFinite(num) && num > 0 ? Math.round(num) : null;
+	}
+	return null;
+}
+
+function readLiveDensityRowHeightPx(el: HTMLElement | null): number {
+	if (typeof window === "undefined" || typeof document === "undefined") return FALLBACK_ROW_HEIGHT_PX;
+	const root = document.documentElement;
+	const rootFontPx = Number.parseFloat(window.getComputedStyle(root).fontSize) || 16;
+	const target = el ?? root;
+	const rawVar = window.getComputedStyle(target).getPropertyValue("--density-row-height");
+	const parsed = parseCssLengthToPx(rawVar, rootFontPx);
+	if (parsed !== null) return parsed;
+	const density = root.getAttribute("data-density");
+	if (density === "ultra-compact") return 28;
+	if (density === "compact") return 35;
+	if (density === "relaxed") return 50;
+	return FALLBACK_ROW_HEIGHT_PX;
+}
+
+function findOffsetIndex(offsets: readonly number[], targetPx: number): number {
+	let lo = 0;
+	let hi = Math.max(0, offsets.length - 2);
+	while (lo < hi) {
+		const mid = (lo + hi + 1) >> 1;
+		if ((offsets[mid] ?? 0) <= targetPx) {
+			lo = mid;
+		} else {
+			hi = mid - 1;
+		}
+	}
+	return lo;
+}
 
 const TABLE_VIEW_STATE_PREFIX = "ditto.table-view.v1.";
 
@@ -119,7 +163,7 @@ export function DittoTable<T>({
 	renderExpandedRow,
 	enableGlobalKeys = false,
 	virtualizeThreshold = DEFAULT_VIRTUALIZE_THRESHOLD,
-	maxHeightClass = "max-h-[34rem]",
+	maxHeightClass = "min-h-0 flex-1 max-h-[75vh]",
 	toolbarExtra,
 	className,
 	tableTestId,
@@ -128,7 +172,7 @@ export function DittoTable<T>({
 	getRowClassName,
 	tbodyClassName,
 }: DittoTableProps<T>) {
-	const { prefs, setPreset, toggleColumn, moveColumn, setSort, resetToPreset } = useTableColumnPrefs(
+	const { prefs, setPreset, toggleColumn, moveColumn, setSort, setColumnWidth, resetToPreset } = useTableColumnPrefs(
 		tableId,
 		defaultPreset,
 		defaultSort,
@@ -138,6 +182,10 @@ export function DittoTable<T>({
 	const [internalActiveKey, setInternalActiveKey] = useState<string | null>(() => initialViewState.activeKey);
 	const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
 	const [scrollTop, setScrollTop] = useState(() => initialViewState.scrollTop);
+	const [liveRowHeightPx, setLiveRowHeightPx] = useState<number>(() => readLiveDensityRowHeightPx(null));
+	const [viewportHeightPx, setViewportHeightPx] = useState<number>(VIRTUAL_VIEWPORT_HEIGHT_PX);
+	const expandedHeightsRef = useRef(new Map<string, number>());
+	const [expandedHeightsVersion, setExpandedHeightsVersion] = useState(0);
 	const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 	const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
 
@@ -158,30 +206,39 @@ export function DittoTable<T>({
 	);
 
 	const sortedRows = useMemo(() => {
-		const sort = prefs.sort;
-		if (!sort) return rows;
-		const sortCol = columnMap.get(sort.columnId);
-		if (!sortCol?.accessor && sortCol?.sortKey === undefined) return rows;
-		const accessor = sortCol.accessor;
-		const sortKey = sortCol.sortKey;
-		const readSortValue = (row: T): number | string | null | undefined => {
-			if (accessor) return accessor(row);
-			const raw = sortKey !== undefined ? row[sortKey] : null;
+		const activeSorts = prefs.sorts.length > 0 ? prefs.sorts : prefs.sort ? [prefs.sort] : [];
+		if (activeSorts.length === 0) return rows;
+		const resolvedSorts = activeSorts
+			.map((entry) => {
+				const col = columnMap.get(entry.columnId);
+				if (!col || (!col.accessor && col.sortKey === undefined)) return null;
+				return { col, dir: entry.direction === "asc" ? 1 : -1 };
+			})
+			.filter((item): item is { col: DittoTableColumn<T>; dir: 1 | -1 } => item !== null);
+		if (resolvedSorts.length === 0) return rows;
+
+		const readSortValue = (col: DittoTableColumn<T>, row: T): number | string | null | undefined => {
+			if (col.accessor) return col.accessor(row);
+			const raw = col.sortKey !== undefined ? row[col.sortKey] : null;
 			return typeof raw === "number" || typeof raw === "string" ? raw : null;
 		};
-		const dir = sort.direction === "asc" ? 1 : -1;
+
 		return [...rows].sort((left, right) => {
-			const a = readSortValue(left);
-			const b = readSortValue(right);
-			const aNull = a === null || a === undefined || (typeof a === "number" && !Number.isFinite(a));
-			const bNull = b === null || b === undefined || (typeof b === "number" && !Number.isFinite(b));
-			if (aNull && bNull) return 0;
-			// Null/missing values always sort last in both asc and desc so real values stay visible first.
-			if (aNull) return 1;
-			if (bNull) return -1;
-			return compareNonNullValues(a, b) * dir;
+			for (const { col, dir } of resolvedSorts) {
+				const a = readSortValue(col, left);
+				const b = readSortValue(col, right);
+				const aNull = a === null || a === undefined || (typeof a === "number" && !Number.isFinite(a));
+				const bNull = b === null || b === undefined || (typeof b === "number" && !Number.isFinite(b));
+				if (aNull && bNull) continue;
+				// Null/missing values always sort last in both asc and desc so real values stay visible first.
+				if (aNull) return 1;
+				if (bNull) return -1;
+				const cmp = compareNonNullValues(a, b) * dir;
+				if (cmp !== 0) return cmp;
+			}
+			return 0;
 		});
-	}, [rows, prefs.sort, columnMap]);
+	}, [rows, prefs.sort, prefs.sorts, columnMap]);
 
 	const effectiveActiveKey = useMemo(() => {
 		if (activeRowKey !== undefined) return activeRowKey;
@@ -207,7 +264,55 @@ export function DittoTable<T>({
 		return sortedRows.findIndex((row) => getRowKey(row) === effectiveActiveKey);
 	}, [effectiveActiveKey, sortedRows, getRowKey]);
 
-	const shouldVirtualize = sortedRows.length > virtualizeThreshold && expandedKeys.size === 0;
+	// Keep virtualization active even when rows are expanded (variable prefix-sum heights prevent 5000-row DOM freeze).
+	const shouldVirtualize = sortedRows.length > virtualizeThreshold;
+
+	// Track live `--density-row-height` and scroll container viewport height dynamically.
+	useEffect(() => {
+		const syncRowHeight = () => {
+			setLiveRowHeightPx(readLiveDensityRowHeightPx(scrollContainerRef.current));
+		};
+		syncRowHeight();
+		const observer = new MutationObserver(syncRowHeight);
+		observer.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["data-density", "style"],
+		});
+		const container = scrollContainerRef.current;
+		let resizeObserver: ResizeObserver | null = null;
+		if (container && typeof ResizeObserver !== "undefined") {
+			const syncViewport = () => {
+				if (container.clientHeight > 0) setViewportHeightPx(container.clientHeight);
+			};
+			syncViewport();
+			resizeObserver = new ResizeObserver(syncViewport);
+			resizeObserver.observe(container);
+		}
+		return () => {
+			observer.disconnect();
+			resizeObserver?.disconnect();
+		};
+	}, []);
+
+	// Prefix-sum vertical offsets (row i occupies [rowOffsets[i], rowOffsets[i+1])).
+	const rowOffsets = useMemo(() => {
+		void expandedHeightsVersion;
+		const offsets = new Array<number>(sortedRows.length + 1);
+		offsets[0] = 0;
+		let acc = 0;
+		for (let i = 0; i < sortedRows.length; i += 1) {
+			const key = getRowKey(sortedRows[i]!);
+			const extra =
+				renderExpandedRow && expandedKeys.has(key)
+					? (expandedHeightsRef.current.get(key) ?? DEFAULT_EXPANDED_ROW_HEIGHT_PX)
+					: 0;
+			acc += liveRowHeightPx + extra;
+			offsets[i + 1] = acc;
+		}
+		return offsets;
+	}, [sortedRows, getRowKey, expandedKeys, liveRowHeightPx, renderExpandedRow, expandedHeightsVersion]);
+
+	const totalVirtualHeight = rowOffsets[sortedRows.length] ?? 0;
 
 	// Restore persisted scroll offset on mount/tableId change, and clamp/reset whenever row set shrinks or virtualization toggles.
 	useEffect(() => {
@@ -217,8 +322,8 @@ export function DittoTable<T>({
 			if (container && container.scrollTop !== 0) container.scrollTop = 0;
 			return;
 		}
-		const viewportHeight = container?.clientHeight || VIRTUAL_VIEWPORT_HEIGHT_PX;
-		const maxScrollTop = Math.max(0, sortedRows.length * ESTIMATED_ROW_HEIGHT_PX - viewportHeight);
+		const viewportHeight = container?.clientHeight || viewportHeightPx;
+		const maxScrollTop = Math.max(0, totalVirtualHeight - viewportHeight);
 		const clampedScroll = Math.min(scrollTop, maxScrollTop);
 		if (clampedScroll !== scrollTop) {
 			setScrollTop(clampedScroll);
@@ -226,7 +331,7 @@ export function DittoTable<T>({
 		if (container && Math.abs(container.scrollTop - clampedScroll) > 1) {
 			container.scrollTop = clampedScroll;
 		}
-	}, [shouldVirtualize, sortedRows.length, scrollTop]);
+	}, [shouldVirtualize, totalVirtualHeight, viewportHeightPx, scrollTop]);
 
 	// Persist active row and scroll position per tableId for Back-navigation restoration.
 	useEffect(() => {
@@ -244,9 +349,9 @@ export function DittoTable<T>({
 			onActiveRowChange?.(row, clamped);
 			if (shouldVirtualize) {
 				const container = scrollContainerRef.current;
-				const viewportHeight = container?.clientHeight || VIRTUAL_VIEWPORT_HEIGHT_PX;
-				const rowTop = clamped * ESTIMATED_ROW_HEIGHT_PX;
-				const rowBottom = rowTop + ESTIMATED_ROW_HEIGHT_PX;
+				const viewportHeight = container?.clientHeight || viewportHeightPx;
+				const rowTop = rowOffsets[clamped] ?? clamped * liveRowHeightPx;
+				const rowBottom = rowOffsets[clamped + 1] ?? rowTop + liveRowHeightPx;
 				const currentTop = container ? container.scrollTop : scrollTop;
 				let nextTop = currentTop;
 				if (rowTop < currentTop) {
@@ -264,7 +369,16 @@ export function DittoTable<T>({
 				el?.focus({ preventScroll: false });
 			});
 		},
-		[sortedRows, getRowKey, onActiveRowChange, shouldVirtualize, scrollTop],
+		[
+			sortedRows,
+			getRowKey,
+			onActiveRowChange,
+			shouldVirtualize,
+			scrollTop,
+			rowOffsets,
+			liveRowHeightPx,
+			viewportHeightPx,
+		],
 	);
 
 	const toggleExpand = useCallback((rowKey: string) => {
@@ -347,7 +461,7 @@ export function DittoTable<T>({
 	};
 
 	const { startIdx, endIdx, topSpacerHeight, bottomSpacerHeight } = useMemo(() => {
-		if (!shouldVirtualize) {
+		if (!shouldVirtualize || sortedRows.length === 0) {
 			return {
 				startIdx: 0,
 				endIdx: sortedRows.length,
@@ -355,19 +469,41 @@ export function DittoTable<T>({
 				bottomSpacerHeight: 0,
 			};
 		}
-		const viewportHeight = scrollContainerRef.current?.clientHeight || VIRTUAL_VIEWPORT_HEIGHT_PX;
-		const visibleCount = Math.ceil(viewportHeight / ESTIMATED_ROW_HEIGHT_PX);
-		const maxStart = Math.max(0, sortedRows.length - visibleCount);
-		const rawStart = Math.floor(scrollTop / ESTIMATED_ROW_HEIGHT_PX) - VIRTUAL_OVERSCAN;
-		const start = Math.max(0, Math.min(maxStart, rawStart));
-		const end = Math.min(sortedRows.length, start + visibleCount + VIRTUAL_OVERSCAN * 2);
+		const viewportHeight = scrollContainerRef.current?.clientHeight || viewportHeightPx;
+		const firstVisible = findOffsetIndex(rowOffsets, scrollTop);
+		const lastVisible = findOffsetIndex(rowOffsets, scrollTop + viewportHeight);
+		const start = Math.max(0, firstVisible - VIRTUAL_OVERSCAN);
+		const end = Math.min(sortedRows.length, lastVisible + 1 + VIRTUAL_OVERSCAN);
+		const topH = rowOffsets[start] ?? 0;
+		const endOffset = rowOffsets[end] ?? totalVirtualHeight;
 		return {
 			startIdx: start,
 			endIdx: end,
-			topSpacerHeight: start * ESTIMATED_ROW_HEIGHT_PX,
-			bottomSpacerHeight: Math.max(0, (sortedRows.length - end) * ESTIMATED_ROW_HEIGHT_PX),
+			topSpacerHeight: topH,
+			bottomSpacerHeight: Math.max(0, totalVirtualHeight - endOffset),
 		};
-	}, [shouldVirtualize, sortedRows.length, scrollTop]);
+	}, [shouldVirtualize, sortedRows.length, scrollTop, rowOffsets, totalVirtualHeight, viewportHeightPx]);
+
+	const beginColumnResize = useCallback(
+		(event: React.MouseEvent<HTMLElement>, columnId: string) => {
+			event.preventDefault();
+			event.stopPropagation();
+			const th = event.currentTarget.closest("th");
+			const startX = event.clientX;
+			const startWidth = prefs.columnWidths[columnId] ?? (th ? th.getBoundingClientRect().width : 120);
+			const handleMove = (moveEvent: MouseEvent) => {
+				const delta = moveEvent.clientX - startX;
+				setColumnWidth(columnId, startWidth + delta);
+			};
+			const handleUp = () => {
+				window.removeEventListener("mousemove", handleMove);
+				window.removeEventListener("mouseup", handleUp);
+			};
+			window.addEventListener("mousemove", handleMove);
+			window.addEventListener("mouseup", handleUp);
+		},
+		[prefs.columnWidths, setColumnWidth],
+	);
 
 	const renderedRows = useMemo(() => sortedRows.slice(startIdx, endIdx), [sortedRows, startIdx, endIdx]);
 	const presetsToShow = useMemo(
@@ -496,19 +632,22 @@ export function DittoTable<T>({
 							{visibleColumns.map((column, colIdx) => {
 								const isStickyFirst = Boolean(column.sticky || colIdx === 0);
 								const canSort = column.sortable !== false && (Boolean(column.accessor) || column.sortKey !== undefined);
-								const isSorted = prefs.sort?.columnId === column.id;
-								const ariaSort: "ascending" | "descending" | "none" = !isSorted
+								const sortRank = prefs.sorts.findIndex((entry) => entry.columnId === column.id);
+								const sortEntry = sortRank >= 0 ? prefs.sorts[sortRank] : null;
+								const ariaSort: "ascending" | "descending" | "none" = !sortEntry
 									? "none"
-									: prefs.sort?.direction === "asc"
+									: sortEntry.direction === "asc"
 										? "ascending"
 										: "descending";
+								const customWidth = prefs.columnWidths[column.id];
 								return (
 									<th
 										key={column.id}
 										scope="col"
 										aria-sort={canSort ? ariaSort : undefined}
+										style={customWidth ? { width: `${customWidth}px`, minWidth: `${customWidth}px` } : undefined}
 										className={cn(
-											"sticky top-0 whitespace-nowrap bg-(--color-surface-strip) px-(--density-cell-padding-x) font-medium text-(--color-foreground-secondary)",
+											"sticky top-0 relative whitespace-nowrap bg-(--color-surface-strip) px-(--density-cell-padding-x) font-medium text-(--color-foreground-secondary)",
 											isStickyFirst ? "left-0 z-20 border-r border-(--color-border-subtle)" : "z-10",
 											column.numeric ? "text-right" : "text-left",
 											column.widthClass,
@@ -517,7 +656,8 @@ export function DittoTable<T>({
 										{canSort ? (
 											<button
 												type="button"
-												onClick={() => setSort(column.id)}
+												title="点击排序；Shift+点击多列组合排序"
+												onClick={(event) => setSort(column.id, event.shiftKey)}
 												className={cn(
 													"inline-flex items-center gap-1 rounded-(--radius-sm) py-0.5 text-xs font-medium text-(--color-foreground-secondary) hover:text-(--color-foreground)",
 													column.numeric && "flex-row-reverse",
@@ -525,12 +665,32 @@ export function DittoTable<T>({
 											>
 												<span>{column.header}</span>
 												<span aria-hidden="true" className="font-data text-(--color-foreground-tertiary)">
+													{prefs.sorts.length > 1 && sortRank >= 0 ? `${sortRank + 1}` : ""}
 													{ariaSort === "ascending" ? "▲" : ariaSort === "descending" ? "▼" : "↕"}
 												</span>
 											</button>
 										) : (
 											column.header
 										)}
+										<hr
+											tabIndex={0}
+											aria-orientation="vertical"
+											aria-label={`拖拽调整列 ${colIdx + 1} 宽度`}
+											aria-valuenow={customWidth ?? 120}
+											aria-valuemin={64}
+											aria-valuemax={560}
+											data-testid={`ditto-table-resize-${column.id}`}
+											onMouseDown={(event) => beginColumnResize(event, column.id)}
+											onKeyDown={(event) => {
+												if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+													event.preventDefault();
+													const th = event.currentTarget.closest("th");
+													const base = prefs.columnWidths[column.id] ?? (th ? th.getBoundingClientRect().width : 120);
+													setColumnWidth(column.id, base + (event.key === "ArrowRight" ? 16 : -16));
+												}
+											}}
+											className="m-0 absolute top-0 right-0 bottom-0 h-full w-1.5 cursor-col-resize border-0 bg-transparent hover:bg-(--brand-accent) focus-visible:bg-(--brand-accent)"
+										/>
 									</th>
 								);
 							})}
@@ -582,19 +742,25 @@ export function DittoTable<T>({
 												}}
 												onKeyDown={(event) => handleRowKeyDown(event, row, rowIdx)}
 												className={cn(
-													"h-(--density-row-height) border-b border-(--color-border-subtle) transition-colors hover:bg-(--color-interaction-hover-subtle-bg)",
+													"group h-(--density-row-height) border-b border-(--color-border-subtle) transition-colors hover:bg-(--color-interaction-hover-subtle-bg)",
 													rowExtraClass,
 												)}
 											>
 												{visibleColumns.map((column, colIdx) => {
 													const isStickyFirst = Boolean(column.sticky || colIdx === 0);
+													const customWidth = prefs.columnWidths[column.id];
 													return (
 														<td
 															key={column.id}
+															style={
+																customWidth ? { width: `${customWidth}px`, minWidth: `${customWidth}px` } : undefined
+															}
 															className={cn(
 																"whitespace-nowrap px-(--density-cell-padding-x) py-(--density-cell-padding-y)",
 																isStickyFirst &&
-																	"sticky left-0 z-[1] border-r border-(--color-border-subtle) bg-(--color-surface-1)",
+																	(isSelected
+																		? "sticky left-0 z-[1] border-r border-(--color-border-subtle) bg-(--interaction-selected-bg) shadow-[inset_2px_0_var(--brand-accent)]"
+																		: "sticky left-0 z-[1] border-r border-(--color-border-subtle) bg-(--color-surface-1) group-hover:bg-(--color-interaction-hover-subtle-bg)"),
 																column.numeric
 																	? "font-data text-right text-(--color-foreground)"
 																	: "text-left text-(--color-foreground)",
@@ -608,6 +774,14 @@ export function DittoTable<T>({
 											</tr>
 											{isExpanded && renderExpandedRow && (
 												<tr
+													ref={(el) => {
+														if (!el) return;
+														const measured = Math.round(el.getBoundingClientRect().height);
+														if (measured > 0 && expandedHeightsRef.current.get(key) !== measured) {
+															expandedHeightsRef.current.set(key, measured);
+															setExpandedHeightsVersion((v) => v + 1);
+														}
+													}}
 													data-testid="ditto-table-expanded-row"
 													className="border-b border-(--color-border-subtle) bg-(--color-surface-muted)"
 												>

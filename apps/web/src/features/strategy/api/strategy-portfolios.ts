@@ -138,3 +138,19 @@ export async function generateStrategyPortfolioNettedSignals(
 		...(signal ? { signal } : {}),
 	});
 }
+
+export type JointCashSimulationBody = components["schemas"]["SimulateJointCashBody"];
+export type JointCashSimulationResponse = components["schemas"]["JointCashSimulationResponse"];
+
+export async function simulateStrategyPortfolioJointCash(
+	portfolioId: string,
+	body: JointCashSimulationBody,
+	signal?: AbortSignal,
+): Promise<JointCashSimulationResponse> {
+	return apiClient.post("/api/v1/strategies/v3/portfolios/{portfolio_id}/simulate-joint", {
+		params: { path: { portfolio_id: portfolioId } },
+		body,
+		timeoutMs: LONG_API_TIMEOUT_MS,
+		...(signal ? { signal } : {}),
+	});
+}

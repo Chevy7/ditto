@@ -13,6 +13,8 @@ export interface TableColumnPrefs {
 	readonly customVisibleColumns: readonly string[] | null;
 	readonly columnOrder: readonly string[];
 	readonly sort: DittoTableSortState | null;
+	readonly sorts: readonly DittoTableSortState[];
+	readonly columnWidths: Readonly<Record<string, number>>;
 }
 
 const STORAGE_PREFIX = "ditto.table-prefs.v1.";
@@ -31,12 +33,35 @@ export function cycleSortState(current: DittoTableSortState | null, columnId: st
 	return null;
 }
 
+export function cycleMultiSortState(
+	current: readonly DittoTableSortState[],
+	columnId: string,
+	multi: boolean,
+): readonly DittoTableSortState[] {
+	if (!multi) {
+		const primary = current.length === 1 ? (current[0] ?? null) : null;
+		const next = cycleSortState(primary, columnId);
+		return next ? [next] : [];
+	}
+	const existingIdx = current.findIndex((item) => item.columnId === columnId);
+	if (existingIdx < 0) {
+		return [...current, { columnId, direction: "asc" }];
+	}
+	const existing = current[existingIdx]!;
+	if (existing.direction === "asc") {
+		return current.map((item, idx) => (idx === existingIdx ? { columnId, direction: "desc" } : item));
+	}
+	return current.filter((_, idx) => idx !== existingIdx);
+}
+
 function defaultPrefs(defaultPreset: DittoTablePresetId, defaultSort: DittoTableSortState | null): TableColumnPrefs {
 	return {
 		presetId: defaultPreset,
 		customVisibleColumns: null,
 		columnOrder: [],
 		sort: defaultSort,
+		sorts: defaultSort ? [defaultSort] : [],
+		columnWidths: {},
 	};
 }
 
@@ -83,7 +108,36 @@ export function loadTableColumnPrefs(
 				direction: (sortRaw as Record<string, unknown>)["direction"] as SortDirection,
 			};
 		}
-		return { presetId, customVisibleColumns, columnOrder, sort };
+		const sortsRaw = record["sorts"];
+		const sorts: DittoTableSortState[] = Array.isArray(sortsRaw)
+			? sortsRaw.filter(
+					(item): item is DittoTableSortState =>
+						Boolean(item) &&
+						typeof item === "object" &&
+						typeof (item as Record<string, unknown>)["columnId"] === "string" &&
+						((item as Record<string, unknown>)["direction"] === "asc" ||
+							(item as Record<string, unknown>)["direction"] === "desc"),
+				)
+			: sort
+				? [sort]
+				: [];
+		const widthsRaw = record["columnWidths"];
+		const columnWidths: Record<string, number> = {};
+		if (widthsRaw && typeof widthsRaw === "object" && !Array.isArray(widthsRaw)) {
+			for (const [colId, val] of Object.entries(widthsRaw as Record<string, unknown>)) {
+				if (typeof val === "number" && Number.isFinite(val) && val >= 48 && val <= 800) {
+					columnWidths[colId] = Math.round(val);
+				}
+			}
+		}
+		return {
+			presetId,
+			customVisibleColumns,
+			columnOrder,
+			sort: sorts[0] ?? null,
+			sorts,
+			columnWidths,
+		};
 	} catch {
 		return defaultPrefs(defaultPreset, defaultSort);
 	}
@@ -220,10 +274,28 @@ export function useTableColumnPrefs(
 	);
 
 	const setSort = useCallback(
-		(columnId: string) => {
+		(columnId: string, multi = false) => {
+			updatePrefs((prev) => {
+				const nextSorts = cycleMultiSortState(prev.sorts, columnId, multi);
+				return {
+					...prev,
+					sorts: nextSorts,
+					sort: nextSorts[0] ?? null,
+				};
+			});
+		},
+		[updatePrefs],
+	);
+
+	const setColumnWidth = useCallback(
+		(columnId: string, widthPx: number) => {
+			const clamped = Math.max(64, Math.min(560, Math.round(widthPx)));
 			updatePrefs((prev) => ({
 				...prev,
-				sort: cycleSortState(prev.sort, columnId),
+				columnWidths: {
+					...prev.columnWidths,
+					[columnId]: clamped,
+				},
 			}));
 		},
 		[updatePrefs],
@@ -234,6 +306,7 @@ export function useTableColumnPrefs(
 			...prev,
 			customVisibleColumns: null,
 			columnOrder: [],
+			columnWidths: {},
 		}));
 	}, [updatePrefs]);
 
@@ -243,6 +316,7 @@ export function useTableColumnPrefs(
 		toggleColumn,
 		moveColumn,
 		setSort,
+		setColumnWidth,
 		resetToPreset,
 	};
 }

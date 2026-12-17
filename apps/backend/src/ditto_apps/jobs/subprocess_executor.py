@@ -16,15 +16,18 @@ from typing import Any, Final
 from ditto_platform.foundation import logger
 
 __all__ = [
+    "DEFAULT_SUBPROCESS_MAX_TASKS_PER_CHILD",
     "DEFAULT_SUBPROCESS_MAX_WORKERS",
     "MAX_SUBPROCESS_WORKERS",
     "BoundedSubprocessExecutor",
     "get_subprocess_executor",
+    "get_wave_subprocess_executor",
     "shutdown_subprocess_executor",
 ]
 
 DEFAULT_SUBPROCESS_MAX_WORKERS: Final[int] = 2
 MAX_SUBPROCESS_WORKERS: Final[int] = 4
+DEFAULT_SUBPROCESS_MAX_TASKS_PER_CHILD: Final[int] = 10
 
 
 def _configured_max_workers() -> int:
@@ -36,6 +39,17 @@ def _configured_max_workers() -> int:
     except ValueError:
         return DEFAULT_SUBPROCESS_MAX_WORKERS
     return max(1, min(parsed, MAX_SUBPROCESS_WORKERS))
+
+
+def _configured_max_tasks_per_child() -> int:
+    raw = os.getenv("DITTO_SUBPROCESS_MAX_TASKS_PER_CHILD", "").strip()
+    if not raw:
+        return DEFAULT_SUBPROCESS_MAX_TASKS_PER_CHILD
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return DEFAULT_SUBPROCESS_MAX_TASKS_PER_CHILD
+    return max(1, parsed)
 
 
 def _snapshot_pool_processes(pool: object) -> list[Any]:
@@ -71,12 +85,26 @@ def _terminate_pool_processes(pool: object) -> None:
 class BoundedSubprocessExecutor:
     """Lazy, bounded ``spawn`` process pool for backtests and ingestion waves."""
 
-    def __init__(self, *, max_workers: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        max_workers: int | None = None,
+        max_tasks_per_child: int | None = None,
+    ) -> None:
         resolved = _configured_max_workers() if max_workers is None else max_workers
         if not 1 <= resolved <= MAX_SUBPROCESS_WORKERS:
             msg = f"max_workers must be between 1 and {MAX_SUBPROCESS_WORKERS}"
             raise ValueError(msg)
+        resolved_tasks = (
+            _configured_max_tasks_per_child()
+            if max_tasks_per_child is None
+            else max_tasks_per_child
+        )
+        if resolved_tasks < 1:
+            msg = f"max_tasks_per_child must be >= 1, got {resolved_tasks}"
+            raise ValueError(msg)
         self._max_workers = resolved
+        self._max_tasks_per_child = resolved_tasks
         self._lock = threading.Lock()
         self._pool: ProcessPoolExecutor | None = None
 
@@ -84,6 +112,11 @@ class BoundedSubprocessExecutor:
     def max_workers(self) -> int:
         """Return configured maximum worker processes."""
         return self._max_workers
+
+    @property
+    def max_tasks_per_child(self) -> int:
+        """Return worker recycle threshold to release Polars/Arrow memory arenas."""
+        return self._max_tasks_per_child
 
     @property
     def active(self) -> bool:
@@ -128,11 +161,13 @@ class BoundedSubprocessExecutor:
                 self._pool = ProcessPoolExecutor(
                     max_workers=self._max_workers,
                     mp_context=ctx,
+                    max_tasks_per_child=self._max_tasks_per_child,
                 )
                 logger.info(
                     "Started bounded subprocess executor",
                     event="subprocess_executor_started",
                     max_workers=self._max_workers,
+                    max_tasks_per_child=self._max_tasks_per_child,
                 )
             pool = self._pool
         if broken_pool is not None:
@@ -230,10 +265,11 @@ class BoundedSubprocessExecutor:
 
 _SHARED_LOCK = threading.Lock()
 _SHARED_EXECUTOR: BoundedSubprocessExecutor | None = None
+_WAVE_EXECUTOR: BoundedSubprocessExecutor | None = None
 
 
 def get_subprocess_executor() -> BoundedSubprocessExecutor:
-    """Return the process-wide bounded subprocess executor."""
+    """Return the process-wide bounded subprocess executor for research/backtests."""
     global _SHARED_EXECUTOR  # noqa: PLW0603 - process-wide bounded worker pool
     with _SHARED_LOCK:
         if _SHARED_EXECUTOR is None:
@@ -241,15 +277,25 @@ def get_subprocess_executor() -> BoundedSubprocessExecutor:
         return _SHARED_EXECUTOR
 
 
+def get_wave_subprocess_executor() -> BoundedSubprocessExecutor:
+    """Return a dedicated 1-worker subprocess pool isolated for scheduled waves."""
+    global _WAVE_EXECUTOR  # noqa: PLW0603 - dedicated single-worker wave pool
+    with _SHARED_LOCK:
+        if _WAVE_EXECUTOR is None:
+            _WAVE_EXECUTOR = BoundedSubprocessExecutor(max_workers=1)
+        return _WAVE_EXECUTOR
+
+
 def shutdown_subprocess_executor(
     *,
     wait: bool = False,
     timeout: float | None = None,
 ) -> None:
-    """Shut down and clear the process-wide bounded subprocess executor."""
-    global _SHARED_EXECUTOR  # noqa: PLW0603 - process-wide bounded worker pool
+    """Shut down and clear both research and wave bounded subprocess executors."""
+    global _SHARED_EXECUTOR, _WAVE_EXECUTOR  # noqa: PLW0603 - process-wide pools
     with _SHARED_LOCK:
-        executor = _SHARED_EXECUTOR
+        executors = [ex for ex in (_SHARED_EXECUTOR, _WAVE_EXECUTOR) if ex is not None]
         _SHARED_EXECUTOR = None
-    if executor is not None:
+        _WAVE_EXECUTOR = None
+    for executor in executors:
         executor.shutdown(wait=wait, cancel_futures=True, timeout=timeout)

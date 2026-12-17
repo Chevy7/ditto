@@ -1,7 +1,13 @@
 import { useMemo, useState } from "react";
-import { DittoTable, type DittoTableColumn } from "@/components/data";
+import {
+	DittoTable,
+	type DittoTableColumn,
+	InstrumentAutocomplete,
+	type InstrumentAutocompleteOption,
+} from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
 import type { FactorCatalogItem } from "../api/factor-catalog";
 import type { UniverseDefinition } from "../api/universes";
 import { useFactorCatalog } from "../hooks/use-factor-catalog";
@@ -27,8 +33,64 @@ export function FactorUniverseDrawer({
 	const commands = useUniverseCommands();
 	const [newId, setNewId] = useState("");
 	const [newName, setNewName] = useState("");
+	const [memberPick, setMemberPick] = useState<InstrumentAutocompleteOption | null>(null);
+	const [memberFeedback, setMemberFeedback] = useState<string | null>(null);
+	const instrumentSearch = useInstrumentSearchOptions(memberPick ? [memberPick] : [], open);
 
 	const rows = universesQuery.data ?? [];
+	const selectedUniverse = useMemo(
+		() => rows.find((r) => r.universeId === selectedUniverseId) ?? null,
+		[rows, selectedUniverseId],
+	);
+	const isSelectedCustom = selectedUniverse !== null && selectedUniverse.universeType === "custom";
+
+	const handleAddMember = () => {
+		if (!selectedUniverse || !memberPick) return;
+		const existing = (membersQuery.data ?? []).map((m) => String(m.instrumentId));
+		const nextCode = String(memberPick.instrumentId);
+		if (existing.includes(nextCode)) {
+			setMemberFeedback(`${memberPick.tsCode} 已在当前资产池中`);
+			return;
+		}
+		commands.update.mutate(
+			{
+				universeId: selectedUniverse.universeId,
+				name: selectedUniverse.name,
+				description: selectedUniverse.description,
+				effectiveDate: asOfDate,
+				members: [...existing, nextCode],
+			},
+			{
+				onSuccess: () => {
+					setMemberFeedback(`已添加 ${memberPick.tsCode} ${memberPick.name}（生效日 ${asOfDate}）`);
+					setMemberPick(null);
+					void membersQuery.refetch();
+				},
+			},
+		);
+	};
+
+	const handleRemoveMember = (instrumentId: number) => {
+		if (!selectedUniverse) return;
+		const nextMembers = (membersQuery.data ?? [])
+			.filter((m) => m.instrumentId !== instrumentId)
+			.map((m) => String(m.instrumentId));
+		commands.update.mutate(
+			{
+				universeId: selectedUniverse.universeId,
+				name: selectedUniverse.name,
+				description: selectedUniverse.description,
+				effectiveDate: asOfDate,
+				members: nextMembers,
+			},
+			{
+				onSuccess: () => {
+					setMemberFeedback(`已从 ${selectedUniverse.name} 移除标的 #${instrumentId}`);
+					void membersQuery.refetch();
+				},
+			},
+		);
+	};
 
 	const columns = useMemo<readonly DittoTableColumn<UniverseDefinition>[]>(
 		() => [
@@ -91,22 +153,100 @@ export function FactorUniverseDrawer({
 
 				<div className="mt-4 space-y-4">
 					{selectedUniverseId && (
-						<div className="flex items-center justify-between rounded-(--radius-sm) border border-(--brand-accent) bg-(--color-surface-1) px-3 py-2 text-xs">
-							<span>
-								当前池 <strong className="font-mono">{selectedUniverseId}</strong>
-								{membersQuery.isLoading
-									? " · 正在按 PIT 截止日解析成员…"
-									: membersQuery.isError
-										? " · 成员读取失败"
-										: membersQuery.data
-											? ` · 成员 ${membersQuery.data.length} 只（截至 ${asOfDate}）`
-											: ""}
-							</span>
-							<div className="flex items-center gap-2">
-								<Button type="button" size="xs" variant="outline" onClick={() => onSelectUniverse(null)}>
-									清除过滤
-								</Button>
+						<div className="space-y-2 rounded-(--radius-sm) border border-(--brand-accent) bg-(--color-surface-1) px-3 py-2 text-xs">
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<span>
+									当前池 <strong className="font-mono">{selectedUniverseId}</strong>
+									{membersQuery.isLoading
+										? " · 正在按 PIT 截止日解析成员…"
+										: membersQuery.isError
+											? " · 成员读取失败"
+											: membersQuery.data
+												? ` · 成员 ${membersQuery.data.length} 只（截至 ${asOfDate}）`
+												: ""}
+								</span>
+								<div className="flex items-center gap-1.5">
+									{isSelectedCustom && (
+										<Button
+											type="button"
+											size="xs"
+											variant="destructive"
+											data-testid="factor-universe-delete-btn"
+											disabled={commands.remove.isPending}
+											onClick={() => {
+												commands.remove.mutate(selectedUniverseId, {
+													onSuccess: () => {
+														onSelectUniverse(null);
+														setMemberFeedback(`已删除自定义资产池 ${selectedUniverseId}`);
+													},
+												});
+											}}
+										>
+											删除此池
+										</Button>
+									)}
+									<Button type="button" size="xs" variant="outline" onClick={() => onSelectUniverse(null)}>
+										清除过滤
+									</Button>
+								</div>
 							</div>
+
+							{isSelectedCustom && (
+								<div
+									data-testid="factor-universe-member-editor"
+									className="space-y-2 border-t border-(--border-subtle) pt-2"
+								>
+									<div className="flex flex-wrap items-end gap-1.5">
+										<div className="min-w-48 flex-1">
+											<InstrumentAutocomplete
+												label="添加池成员（代码/名称/拼音）"
+												placeholder="搜索 600519 / 茅台 / gzmt"
+												options={instrumentSearch.options}
+												value={memberPick}
+												isLoading={instrumentSearch.isLoading}
+												onQueryChange={instrumentSearch.setQuery}
+												onSelect={setMemberPick}
+												testId="factor-universe-member-autocomplete"
+											/>
+										</div>
+										<Button
+											type="button"
+											size="xs"
+											data-testid="factor-universe-add-member-btn"
+											disabled={!memberPick || commands.update.isPending}
+											onClick={handleAddMember}
+										>
+											加入成员
+										</Button>
+									</div>
+									{membersQuery.data && membersQuery.data.length > 0 && (
+										<div className="flex flex-wrap gap-1">
+											{membersQuery.data.slice(0, 24).map((m) => (
+												<span
+													key={m.instrumentId}
+													className="inline-flex items-center gap-1 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 font-data"
+												>
+													#{m.instrumentId}
+													<button
+														type="button"
+														aria-label={`移除成员 ${m.instrumentId}`}
+														data-testid={`factor-universe-remove-member-${m.instrumentId}`}
+														onClick={() => handleRemoveMember(m.instrumentId)}
+														className="text-(--text-tertiary) hover:text-(--status-danger-fg)"
+													>
+														×
+													</button>
+												</span>
+											))}
+										</div>
+									)}
+									{memberFeedback && (
+										<p role="status" className="text-(--status-ok-fg)">
+											{memberFeedback}
+										</p>
+									)}
+								</div>
+							)}
 						</div>
 					)}
 
