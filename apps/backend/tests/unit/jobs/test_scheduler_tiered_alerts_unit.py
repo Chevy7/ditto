@@ -10,6 +10,7 @@ from unittest.mock import patch
 import ditto_platform.services.notification.channels.email as email_module
 import pytest
 from ditto_application.data_lake_waves import WaveName
+from ditto_application.exceptions import IntradayQuotesUnavailableError
 from ditto_application.processes.alerts import (
     AlertManagerTransport,
     IntradayStopBreachCandidate,
@@ -317,6 +318,42 @@ async def test_scheduled_intraday_alert_check_strictly_gated_to_a_share_session(
         clock[0] = live_dt
         await scheduler._run_scheduled_intraday_alert_check()
     assert len(invocations) == 2
+
+
+@pytest.mark.asyncio
+async def test_blind_intraday_quotes_fire_a_p0_alert_instead_of_a_quiet_empty_run(
+    tmp_path: Path,
+) -> None:
+    clock = [datetime(2026, 6, 12, 10, 15, tzinfo=SHANGHAI_TZ)]
+    service, manager, store, macos_calls = _make_alert_stack(tmp_path, clock)
+    probe = WaveCatchupProbe(store)
+
+    def blind(_trade_date: date) -> tuple[IntradayStopBreachCandidate, ...]:
+        raise IntradayQuotesUnavailableError(
+            "live quotes unavailable for intraday alerts: eltdx circuit open"
+        )
+
+    scheduler = EmbeddedWaveScheduler(
+        state_root=tmp_path,
+        catchup_probe=probe,
+        alert_manager=manager,
+        clock=lambda: clock[0],
+        options=SchedulerOptions(
+            auto_catchup=False,
+            run_in_subprocess=False,
+            alert_service=service,
+            alert_evaluators=SchedulerAlertEvaluators(
+                intraday_stop_breaches=blind,
+                watchlist_breakouts=lambda _d: (),
+            ),
+        ),
+    )
+
+    # An empty result would read as "nothing breached" while nobody could see.
+    assert await scheduler._run_scheduled_intraday_alert_check() == ()
+    assert any(
+        "盘中行情不可用: intraday_stop" in " ".join(call) for call in macos_calls
+    )
 
 
 @pytest.mark.asyncio

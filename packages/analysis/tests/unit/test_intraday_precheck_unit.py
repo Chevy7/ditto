@@ -93,6 +93,24 @@ def test_quote_without_a_book_is_not_proof_of_liquidity() -> None:
     assert assessment.verdict == "tight_liquidity"
 
 
+def test_evaluation_without_any_live_price_is_never_executable() -> None:
+    # No quote and no auction is unknown liquidity, not a green light.
+    assessment = evaluate_pre_open_and_liquidity(
+        PreOpenEvaluationInput(
+            side="buy",
+            depth_quote=None,
+            prev_close=10.00,
+            atr_20=0.25,
+            adv_20_shares=2_000_000.0,
+            is_suspended=False,
+            is_st=False,
+        )
+    )
+
+    assert assessment.verdict == "tight_liquidity"
+    assert assessment.reasons == ("Live quote unavailable; liquidity not assessed",)
+
+
 def test_precheck_four_verdict_levels_and_0920_0925_trend() -> None:
     liquid_quote = OrderBookSnapshotInput(
         last_price=10.10,

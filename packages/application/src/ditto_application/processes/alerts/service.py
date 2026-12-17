@@ -258,6 +258,9 @@ class PreopenAuctionAnomaly:
     is_suspended: bool = False
     gap_atr: float | None = None
     reason: str = ""
+    # Set when the quotes came from the HTTP fallback, not eltdx.
+    degraded_source: str | None = None
+    degraded_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,7 +272,6 @@ class IntradayStopBreachCandidate:
     last_price: float
     stop_price: float
     account_id: str | None = None
-    # Set when the triggering quote came from the HTTP fallback, not eltdx.
     degraded_source: str | None = None
     degraded_reason: str | None = None
 
@@ -290,11 +292,11 @@ class WatchlistBreakoutCandidate:
 _DEGRADED_SUBTITLE_SUFFIX: Final = " · 降级行情(腾讯兜底)"
 
 
-def _degraded_quote_note(source: str | None, reason: str | None) -> str:
-    """Body note for a fallback-served quote; empty for the primary source."""
+def _degraded_marks(source: str | None, reason: str | None) -> tuple[str, str]:
+    """``(subtitle suffix, body note)`` for a fallback quote; empty for eltdx."""
     if source is None:
-        return ""
-    return (
+        return "", ""
+    return _DEGRADED_SUBTITLE_SUFFIX, (
         "行情来源降级: 主源 eltdx 不可用, 价格来自腾讯 HTTP 兜底, 请复核"
         f" ({reason or source})。"
     )
@@ -782,14 +784,40 @@ class TieredAlertService:
             if len(qualifying) > _MAX_PREOPEN_PREVIEW_ITEMS
             else ""
         )
+        degraded = next((item for item in qualifying if item.degraded_source), None)
+        degraded_suffix, degraded_note = _degraded_marks(
+            degraded.degraded_source if degraded is not None else None,
+            degraded.degraded_reason if degraded is not None else None,
+        )
         return self.dispatch(
             AlertEvent(
                 rule_key="decision_preopen_auction_anomaly",
                 subject_key="preopen_batch",
                 trade_date=day_iso,
                 title=f"Ditto 盘前竞价异常 ({day_iso})",
-                subtitle=f"{len(qualifying)} 只待执行信号触发拦截",
-                body="; ".join(parts) + overflow,
+                subtitle=f"{len(qualifying)} 只待执行信号触发拦截" + degraded_suffix,
+                body="; ".join(parts) + overflow + degraded_note,
+                now=now,
+            )
+        )
+
+    def notify_intraday_quotes_unavailable(
+        self,
+        *,
+        check: str,
+        detail: str,
+        target_date: str,
+        now: datetime | None = None,
+    ) -> AlertDispatchOutcome:
+        """Dispatch P0 alert when eltdx and the fallback are both blind."""
+        return self.dispatch(
+            AlertEvent(
+                rule_key="ops_intraday_quotes_unavailable",
+                subject_key=check,
+                trade_date=target_date,
+                title=f"[Ditto P0] 盘中行情不可用: {check} ({target_date})",
+                subtitle="ops_intraday_quotes_unavailable",
+                body=detail,
                 now=now,
             )
         )
@@ -806,12 +834,12 @@ class TieredAlertService:
             return None
         day_iso = trade_date.isoformat()
         acct_note = f" [{candidate.account_id}]" if candidate.account_id else ""
-        degraded_note = _degraded_quote_note(
+        degraded_suffix, degraded_note = _degraded_marks(
             candidate.degraded_source, candidate.degraded_reason
         )
         subtitle = (
             f"现价 {candidate.last_price:.2f} <= 止损 {candidate.stop_price:.2f}"
-            + (_DEGRADED_SUBTITLE_SUFFIX if degraded_note else "")
+            + degraded_suffix
         )
         return self.dispatch(
             AlertEvent(
@@ -853,12 +881,12 @@ class TieredAlertService:
         title_prefix = "Ditto 自选入场提醒" if is_above else "Ditto 自选止损提醒"
         base_subject = candidate.ts_code.strip().upper()
         subject_key = base_subject if is_above else f"{base_subject}:below"
-        degraded_note = _degraded_quote_note(
+        degraded_suffix, degraded_note = _degraded_marks(
             candidate.degraded_source, candidate.degraded_reason
         )
         subtitle = (
             f"现价 {candidate.last_price:.2f} {op_label} {candidate.entry_price:.2f}"
-            + (_DEGRADED_SUBTITLE_SUFFIX if degraded_note else "")
+            + degraded_suffix
         )
         return self.dispatch(
             AlertEvent(

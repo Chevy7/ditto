@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date
 
@@ -13,9 +13,7 @@ from ditto_application.processes.alerts import (
     IntradayStopBreachCandidate,
     PreopenAuctionAnomaly,
     SchedulerAlertEvaluators,
-    UpcomingCorporateEvent,
     WatchlistBreakoutCandidate,
-    Wave2SignalSummary,
     evaluate_upcoming_corporate_events_3d,
     summarize_wave2_signals,
 )
@@ -303,17 +301,8 @@ def _load_watchlist_targets(
 
 
 @dataclass(frozen=True, slots=True)
-class SignalAlertEvaluators:
-    """Evaluators over last session's signals, the lake and live quotes."""
-
-    wave2_summary: Callable[[date], Wave2SignalSummary | None]
-    preopen_auction: Callable[[date], tuple[PreopenAuctionAnomaly, ...]]
-    corporate_events_3d: Callable[[date], Sequence[UpcomingCorporateEvent]]
-
-
-@dataclass(frozen=True, slots=True)
 class LiveQuoteAlertEvaluators:
-    """Quote-driven alert evaluators served by eltdx, else the Tencent fallback."""
+    """Quote-driven evaluators served by eltdx, else the Tencent fallback."""
 
     stop_breaches: Callable[[date], tuple[IntradayStopBreachCandidate, ...]]
     watchlist_breakouts: Callable[[date], tuple[WatchlistBreakoutCandidate, ...]]
@@ -688,7 +677,7 @@ class IntradayCompositionProvider(Provider):
         )
 
     @provide
-    def signal_alert_evaluators(
+    def scheduler_alert_evaluators(
         self,
         signal_store: EodSignalV3StorePort,
         control_store: StateControlStore,
@@ -696,8 +685,9 @@ class IntradayCompositionProvider(Provider):
         account_journal: AccountEventJournalPort,
         live_store: EphemeralLiveStore,
         fallback: TencentIfzqFallbackSource,
-    ) -> SignalAlertEvaluators:
-        """Wire the wave summary, pre-open auction and corporate-event evaluators."""
+        quote_evaluators: LiveQuoteAlertEvaluators,
+    ) -> SchedulerAlertEvaluators:
+        """Wire the evaluators ``EmbeddedWaveScheduler`` runs."""
 
         def _preopen(trade_date: date) -> tuple[PreopenAuctionAnomaly, ...]:
             findings = evaluate_live_preopen_anomalies(
@@ -716,11 +706,13 @@ class IntradayCompositionProvider(Provider):
                     is_suspended=f.is_suspended,
                     gap_atr=f.gap_atr,
                     reason=f.reason,
+                    degraded_source=f.degraded_source,
+                    degraded_reason=f.degraded_reason,
                 )
                 for f in findings
             )
 
-        return SignalAlertEvaluators(
+        return SchedulerAlertEvaluators(
             wave2_summary=lambda d: summarize_wave2_signals(
                 signal_store=signal_store,
                 signal_date=d,
@@ -732,19 +724,6 @@ class IntradayCompositionProvider(Provider):
                 account_journal=account_journal,
                 trade_date=d,
             ),
-        )
-
-    @provide
-    def scheduler_alert_evaluators(
-        self,
-        signal_evaluators: SignalAlertEvaluators,
-        quote_evaluators: LiveQuoteAlertEvaluators,
-    ) -> SchedulerAlertEvaluators:
-        """Bundle the evaluators wired into ``EmbeddedWaveScheduler``."""
-        return SchedulerAlertEvaluators(
-            wave2_summary=signal_evaluators.wave2_summary,
-            preopen_auction=signal_evaluators.preopen_auction,
-            corporate_events_3d=signal_evaluators.corporate_events_3d,
             intraday_stop_breaches=quote_evaluators.stop_breaches,
             watchlist_breakouts=quote_evaluators.watchlist_breakouts,
         )

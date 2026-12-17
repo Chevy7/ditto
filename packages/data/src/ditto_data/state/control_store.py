@@ -478,6 +478,13 @@ DEFAULT_ALERT_PREFERENCES: Final[dict[str, AlertPreferenceInput]] = {
         email_enabled=True,
         cooldown_minutes=60,
     ),
+    "ops_intraday_quotes_unavailable": AlertPreferenceInput(
+        rule_key="ops_intraday_quotes_unavailable",
+        enabled=True,
+        macos_enabled=True,
+        email_enabled=True,
+        cooldown_minutes=60,
+    ),
     "decision_wave2_signals_ready": AlertPreferenceInput(
         rule_key="decision_wave2_signals_ready",
         enabled=True,

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -38,6 +37,7 @@ from ditto_portfolio.account_projection import (
 )
 from ditto_strategy.spec_v3.store import EodSignalV3StorePort
 
+from ditto_application.exceptions import IntradayQuotesUnavailableError
 from ditto_application.queries.intraday.market_queries import (
     fetch_live_batch_quotes,
     fetch_live_full_quotes,
@@ -54,8 +54,6 @@ __all__ = [
     "evaluate_live_watchlist_breakouts",
 ]
 
-_LOGGER: Final = logging.getLogger(__name__)
-
 _QTY_EPS: Final[float] = 1e-9
 
 _PREOPEN_GAP_ATR_ALERT_THRESHOLD: Final = 1.5
@@ -71,6 +69,9 @@ class LivePreopenAnomalyFinding:
     is_suspended: bool = False
     gap_atr: float | None = None
     reason: str = ""
+    # Set when the quotes came from the HTTP fallback instead of eltdx.
+    degraded_source: str | None = None
+    degraded_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,21 +128,74 @@ def _quotes_with_fallback(
         live_store, fallback_quote_source, symbols
     )
     if quotes is None or (degraded_reason is not None and not quotes):
-        raise SourceFetchError(
+        raise IntradayQuotesUnavailableError(
             f"live quotes unavailable for intraday alerts: "
-            f"{degraded_reason or 'fallback returned no quotes'}",
-            source="eltdx",
+            f"{degraded_reason or 'fallback returned no quotes'}"
         )
     if degraded_reason is None:
         return quotes, None
+    # Symbols the fallback could not quote stay unassessed: name them in the note.
     missing = [symbol for symbol in symbols if symbol not in quotes]
     if missing:
-        _LOGGER.warning(
-            "Intraday alert fallback quotes missing %d symbol(s): %s",
-            len(missing),
-            missing,
-        )
+        degraded_reason = f"{degraded_reason}; no quote for {', '.join(missing)}"
     return quotes, (freshness, degraded_reason)
+
+
+def _full_quotes_with_fallback(
+    live_store: EphemeralLiveStore,
+    fallback_quote_source: LiveQuoteFallbackSourcePort | None,
+    symbols: Sequence[str],
+) -> tuple[dict[str, LiveFullQuote], str | None, str | None]:
+    """
+    Fallback-served full quotes as ``(quotes, degraded source, reason)``.
+
+    Fallback quotes carry no depth, so the assessment says so in its reasons.
+    Raises when neither source can quote, like ``_quotes_with_fallback``.
+    """
+    quotes, freshness, degraded_reason = fetch_live_full_quotes(
+        live_store, fallback_quote_source, symbols
+    )
+    if quotes is None or (degraded_reason is not None and not quotes):
+        raise IntradayQuotesUnavailableError(
+            f"live quotes unavailable for the pre-open check: {degraded_reason}"
+        )
+    return quotes or {}, (freshness if degraded_reason else None), degraded_reason
+
+
+def _primary_codes(
+    live_store: EphemeralLiveStore | None,
+) -> tuple[frozenset[str], frozenset[str]]:
+    """``(suspended, ST)`` codes from eltdx; a down source reads as none known."""
+    if live_store is None:
+        return frozenset(), frozenset()
+    try:
+        suspended: frozenset[str] = live_store.get_suspended_codes()
+    except SourceFetchError:
+        suspended = frozenset()
+    try:
+        st: frozenset[str] = live_store.get_st_codes()
+    except SourceFetchError:
+        st = frozenset()
+    return suspended, st
+
+
+def _primary_auction(
+    live_store: EphemeralLiveStore | None,
+    symbol: str,
+    *,
+    trade_date: date,
+    asset_class: str,
+    ref_price: float | None,
+) -> LiveAuctionData | None:
+    """Auction data from eltdx; ``None`` when the fallback serves the prices."""
+    if live_store is None:
+        return None
+    try:
+        return live_store.get_auction_data(
+            symbol, trade_date=trade_date, asset_class=asset_class, ref_price=ref_price
+        )
+    except (SourceFetchError, ValueError):
+        return None
 
 
 def _effective_type(event: AccountEvent) -> AccountEventType:
@@ -224,22 +278,12 @@ def evaluate_live_preopen_anomalies(
         return ()
 
     symbols = list(dict.fromkeys(item.ts_code.upper() for item in target_items))
-    # Fallback quotes carry no depth; the assessment then says so in its reasons.
-    full_quotes, _freshness, _quote_degraded = fetch_live_full_quotes(
+    full_quotes, degraded_source, degraded_reason = _full_quotes_with_fallback(
         live_store, fallback_quote_source, symbols
     )
-    if full_quotes is None:
-        full_quotes = {}
-    suspended_codes: frozenset[str] = frozenset()
-    st_codes: frozenset[str] = frozenset()
-    try:
-        suspended_codes = live_store.get_suspended_codes()
-    except SourceFetchError:
-        pass
-    try:
-        st_codes = live_store.get_st_codes()
-    except SourceFetchError:
-        pass
+    # Asking a dead primary source again would only add one failure per symbol.
+    primary = live_store if degraded_reason is None else None
+    suspended_codes, st_codes = _primary_codes(primary)
 
     findings: list[LivePreopenAnomalyFinding] = []
     seen_codes: set[str] = set()
@@ -258,16 +302,13 @@ def evaluate_live_preopen_anomalies(
             as_of_date=trade_date,
         )
         quote = full_quotes.get(sym)
-        auction: LiveAuctionData | None = None
-        try:
-            auction = live_store.get_auction_data(
-                sym,
-                trade_date=trade_date,
-                asset_class=asset_class,
-                ref_price=ref.pre_close or item.reference_price,
-            )
-        except (SourceFetchError, ValueError):
-            auction = None
+        auction = _primary_auction(
+            primary,
+            sym,
+            trade_date=trade_date,
+            asset_class=asset_class,
+            ref_price=ref.pre_close or item.reference_price,
+        )
 
         is_suspended = item.is_suspended or (sym in suspended_codes)
         is_st = (sym in st_codes) or ("ST" in item.name.upper())
@@ -305,6 +346,8 @@ def evaluate_live_preopen_anomalies(
                     is_suspended=is_suspended,
                     gap_atr=gap_atr,
                     reason="; ".join(assessment.reasons),
+                    degraded_source=degraded_source,
+                    degraded_reason=degraded_reason,
                 )
             )
     return tuple(findings)

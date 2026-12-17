@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Final, Literal
 
@@ -46,7 +46,6 @@ __all__ = [
 ]
 
 _MAX_PREOPEN_ITEMS: Final = 50
-_NO_LIVE_DATA_REASON: Final = "Live quote unavailable; liquidity not assessed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -309,13 +308,6 @@ class PreOpenCheckQueryService:
                     limit_pct=meta.limit_pct,
                 )
             )
-            if quote is None and auction is None and assessment.verdict == "executable":
-                # Without any live price a green light would be a blind guess.
-                assessment = replace(
-                    assessment,
-                    verdict="tight_liquidity",
-                    reasons=(*assessment.reasons, _NO_LIVE_DATA_REASON),
-                )
             results.append(
                 PreOpenCheckItemView(
                     instrument_id=meta.instrument_id,

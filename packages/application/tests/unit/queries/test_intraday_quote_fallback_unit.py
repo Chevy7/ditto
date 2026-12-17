@@ -10,6 +10,7 @@ from typing import Any, NoReturn, cast
 from zoneinfo import ZoneInfo
 
 import pytest
+from ditto_application.exceptions import IntradayQuotesUnavailableError
 from ditto_application.queries.intraday.alert_evaluators import (
     LivePreopenAnomalyFinding,
     LiveStopBreachFinding,
@@ -271,7 +272,7 @@ def test_watchlist_breakouts_raise_instead_of_reporting_nothing_when_blind(
     fallback: _Fallback | None,
 ) -> None:
     # No findings would read as "nothing triggered" while no quote was seen.
-    with pytest.raises(SourceFetchError, match="live quotes unavailable"):
+    with pytest.raises(IntradayQuotesUnavailableError, match="live quotes unavailable"):
         evaluate_live_watchlist_breakouts(
             live_store=cast(EphemeralLiveStore, _DeadPrimary()),
             targets=_TARGETS,
@@ -280,7 +281,7 @@ def test_watchlist_breakouts_raise_instead_of_reporting_nothing_when_blind(
 
 
 def test_fallback_that_quotes_nothing_counts_as_blind() -> None:
-    with pytest.raises(SourceFetchError, match="live quotes unavailable"):
+    with pytest.raises(IntradayQuotesUnavailableError, match="live quotes unavailable"):
         evaluate_live_watchlist_breakouts(
             live_store=cast(EphemeralLiveStore, _DeadPrimary()),
             targets=_TARGETS,
@@ -451,25 +452,42 @@ class _SignalStore:
         )
 
 
-def _preopen_findings(fallback: _Fallback) -> tuple[LivePreopenAnomalyFinding, ...]:
+def _preopen_findings(
+    fallback: _Fallback | None, dead: _DeadPrimary | None = None
+) -> tuple[LivePreopenAnomalyFinding, ...]:
     return evaluate_live_preopen_anomalies(
         signal_store=cast(EodSignalV3StorePort, _SignalStore()),
         control_store=cast(StateControlStore, _Store()),
         lake_query=cast(LakeQueryService, _NoLake()),
-        live_store=cast(EphemeralLiveStore, _DeadPrimary()),
+        live_store=cast(EphemeralLiveStore, dead or _DeadPrimary()),
         trade_date=TRADE_DATE,
         fallback_quote_source=_port(fallback),
     )
 
 
 def test_preopen_alert_flags_a_limit_lock_from_fallback_prices() -> None:
-    findings = _preopen_findings(_Fallback({"600519.SH": _quote(1650.0)}))
+    dead = _DeadPrimary()
+    findings = _preopen_findings(_Fallback({"600519.SH": _quote(1650.0)}), dead)
 
     assert len(findings) == 1
     assert findings[0].ts_code == "600519.SH"
     assert findings[0].is_one_word_limit is True
     assert any(DEPTH_UNAVAILABLE in part for part in findings[0].reason.split("; "))
+    # The finding is marked degraded, and the dead primary is not asked again.
+    assert findings[0].degraded_source == "degraded_tencent_fallback"
+    assert "circuit open" in (findings[0].degraded_reason or "")
+    assert dead.calls == ["full"]
 
 
 def test_preopen_alert_stays_quiet_when_fallback_prices_show_no_anomaly() -> None:
     assert _preopen_findings(_Fallback({"600519.SH": _quote(1505.0)})) == ()
+
+
+@pytest.mark.parametrize("fallback", [None, _Fallback(error="qt.gtimg.cn timeout")])
+def test_preopen_alert_raises_instead_of_assessing_blind(
+    fallback: _Fallback | None,
+) -> None:
+    # An alert built without any price would pass on last night's flags as if
+    # they had been checked against this morning's market.
+    with pytest.raises(IntradayQuotesUnavailableError, match="live quotes unavailable"):
+        _preopen_findings(fallback)

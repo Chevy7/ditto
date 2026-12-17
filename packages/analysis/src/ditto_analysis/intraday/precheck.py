@@ -420,6 +420,10 @@ def evaluate_pre_open_and_liquidity(
         verdict: PrecheckVerdict = "halted_or_limit_blocked"
     elif is_chase:
         verdict = "chase_warning"
+    elif resolved_open is None:
+        # Without any live price a green light would be a blind guess.
+        reasons.append("Live quote unavailable; liquidity not assessed")
+        verdict = "tight_liquidity"
     elif book.liquidity_warning:
         verdict = "tight_liquidity"
     else:
