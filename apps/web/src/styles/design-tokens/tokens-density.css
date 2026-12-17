@@ -1,8 +1,8 @@
 /* ─────────────────────────────────────────────
  * Ditto Design Tokens — Density Layer (V15)
- * Layer 8: Three density presets
+ * Layer 8: Four density presets
  * Default (:root): standard (42px row height)
- * Overrides: compact (35px) | relaxed (50px)
+ * Overrides: ultra-compact (28px) | compact (35px) | relaxed (50px)
  * ───────────────────────────────────────────── */
 
 :root {
@@ -28,6 +28,24 @@
 	--density-chart-padding: var(--space-12);
 
 	/* ── Font delta ── */
+	--density-font-delta: 0;
+}
+
+/* ── Ultra-Compact preset (28px row height — high-density quant terminal) ── */
+[data-density="ultra-compact"] {
+	--density-panel-padding: var(--space-8);
+	--density-section-gap: var(--space-6);
+	--density-gutter: var(--space-10);
+	--density-strip-height: 1.875rem;
+	--density-toolbar-height: 2rem;
+	--density-row-height: 1.75rem;
+	--density-cell-padding-x: var(--space-8);
+	--density-cell-padding-y: var(--space-2);
+	--density-header-height: 1.625rem;
+	--density-input-height: 1.625rem;
+	--density-action-height: 1.625rem;
+	--density-chart-header: 1.75rem;
+	--density-chart-padding: var(--space-6);
 	--density-font-delta: 0;
 }
 

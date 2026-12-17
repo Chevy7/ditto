@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { devtools, persist } from "zustand/middleware";
 
 export type Theme = "mist" | "carbon";
-export type Density = "compact" | "standard" | "relaxed";
+export type Density = "ultra-compact" | "compact" | "standard" | "relaxed";
 export type MarketRegion = "cn" | "intl";
 export type AccountScopeMode = "all" | "model" | "paper" | "manual";
 
@@ -19,9 +19,10 @@ export function normalizeTheme(raw: unknown): Theme {
 
 /** Normalize density values, migrating legacy `"dense"` → `"compact"`, `"comfortable"` → `"relaxed"`, `"default"` → `"standard"`. */
 export function normalizeDensity(raw: unknown): Density {
-	if (raw === "compact" || raw === "standard" || raw === "relaxed") {
+	if (raw === "ultra-compact" || raw === "compact" || raw === "standard" || raw === "relaxed") {
 		return raw;
 	}
+	if (raw === "ultra" || raw === "ultra_compact") return "ultra-compact";
 	if (raw === "dense") return "compact";
 	if (raw === "comfortable") return "relaxed";
 	return "standard";

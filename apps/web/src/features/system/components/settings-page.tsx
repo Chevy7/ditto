@@ -71,6 +71,7 @@ const REGION_OPTIONS: ReadonlyArray<{ readonly value: MarketRegion; readonly lab
 ];
 
 const DENSITY_OPTIONS: ReadonlyArray<{ readonly value: Density; readonly label: string }> = [
+	{ value: "ultra-compact", label: "极密 (28px)" },
 	{ value: "compact", label: "紧凑 (35px)" },
 	{ value: "standard", label: "标准 (42px)" },
 	{ value: "relaxed", label: "宽松 (50px)" },
@@ -153,11 +154,13 @@ export function SystemSettingsPage({
 	const fallbackNotice = computeHomeAccountFallbackNotice(defaultHomeAccount, availableAccounts);
 
 	const densityMeta =
-		density === "compact"
-			? { label: "紧凑 (35px)", rowPad: "py-1", visibleRows: 6 }
-			: density === "relaxed"
-				? { label: "宽松 (50px)", rowPad: "py-2.5", visibleRows: 4 }
-				: { label: "标准 (42px)", rowPad: "py-1.5", visibleRows: 5 };
+		density === "ultra-compact"
+			? { label: "极密 (28px)", rowPad: "py-0.5", visibleRows: 8 }
+			: density === "compact"
+				? { label: "紧凑 (35px)", rowPad: "py-1", visibleRows: 6 }
+				: density === "relaxed"
+					? { label: "宽松 (50px)", rowPad: "py-2.5", visibleRows: 4 }
+					: { label: "标准 (42px)", rowPad: "py-1.5", visibleRows: 5 };
 
 	const handleToggleAlertRule = (rule: AlertRulePreference, field: "enabled" | "macos_enabled" | "email_enabled") => {
 		setAlertFeedback(null);
@@ -203,7 +206,10 @@ export function SystemSettingsPage({
 			}
 			main={
 				<section aria-label="系统设置" className="h-full overflow-y-auto p-(--density-panel-padding)">
-					<div className="grid grid-cols-1 items-start gap-(--section-gap) lg:grid-cols-2">
+					<div
+						data-reading-container="settings"
+						className="mx-auto grid w-full max-w-6xl grid-cols-1 items-start gap-(--section-gap) lg:grid-cols-2"
+					>
 						{/* 1. 工作台偏好 */}
 						<Panel data-info-level="l1" data-info-unit="workbench-preferences" className="lg:col-span-2">
 							<PanelHeader title="工作台外观与交互偏好" subtitle="持久化至本地浏览器，即时切换零闪烁" />

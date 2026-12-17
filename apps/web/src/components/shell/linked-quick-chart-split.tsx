@@ -4,11 +4,15 @@ import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 
 const MIN_WIDTH_PCT = 30;
 const MAX_WIDTH_PCT = 65;
+const MAX_MULTI_WIDTH_PCT = 80;
 const DEFAULT_WIDTH_PCT = 45;
 const DEFAULT_STORAGE_KEY = "ditto.quick-chart-width-pct";
 
-function clampWidthPct(value: number): number {
-	return Math.min(MAX_WIDTH_PCT, Math.max(MIN_WIDTH_PCT, Math.round(value)));
+export type QuickChartLayoutMode = "single" | "dual" | "quad";
+export type QuickChartSyncGroup = "A" | "B" | "none";
+
+function clampWidthPct(value: number, maxPct: number = MAX_WIDTH_PCT): number {
+	return Math.min(maxPct, Math.max(MIN_WIDTH_PCT, Math.round(value)));
 }
 
 function readStoredWidth(storageKey: string): number {
@@ -46,6 +50,12 @@ export interface LinkedQuickChartSplitProps {
 	/** Element to restore focus to when closed via Esc or close button. */
 	readonly returnFocusEl?: HTMLElement | null;
 	readonly storageKey?: string;
+	/** Multi-pane grid mode: 1-pane, 1×2 dual split, or 2×2 linked quad grid. */
+	readonly layoutMode?: QuickChartLayoutMode;
+	readonly onLayoutModeChange?: (mode: QuickChartLayoutMode) => void;
+	/** Crosshair / visible-range sync channel (Group A, Group B, or independent). */
+	readonly syncGroup?: QuickChartSyncGroup;
+	readonly onSyncGroupChange?: (group: QuickChartSyncGroup) => void;
 }
 
 export function LinkedQuickChartSplit({
@@ -58,18 +68,25 @@ export function LinkedQuickChartSplit({
 	chartContent,
 	returnFocusEl,
 	storageKey = DEFAULT_STORAGE_KEY,
+	layoutMode = "single",
+	onLayoutModeChange,
+	syncGroup = "A",
+	onSyncGroupChange,
 }: LinkedQuickChartSplitProps) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
+	const maxAllowedPct = layoutMode === "single" ? MAX_WIDTH_PCT : MAX_MULTI_WIDTH_PCT;
 	const [widthPct, setWidthPct] = useState<number>(() => readStoredWidth(storageKey));
 	const draggingRef = useRef(false);
 
+	const effectiveWidthPct = layoutMode === "quad" ? Math.max(widthPct, 65) : clampWidthPct(widthPct, maxAllowedPct);
+
 	const updateWidth = useCallback(
 		(next: number) => {
-			const clamped = clampWidthPct(next);
+			const clamped = clampWidthPct(next, maxAllowedPct);
 			setWidthPct(clamped);
 			writeStoredWidth(storageKey, clamped);
 		},
-		[storageKey],
+		[maxAllowedPct, storageKey],
 	);
 
 	const handleClose = useCallback(() => {
@@ -124,7 +141,7 @@ export function LinkedQuickChartSplit({
 			updateWidth(MIN_WIDTH_PCT);
 		} else if (event.key === "End") {
 			event.preventDefault();
-			updateWidth(MAX_WIDTH_PCT);
+			updateWidth(maxAllowedPct);
 		}
 	};
 
@@ -145,7 +162,7 @@ export function LinkedQuickChartSplit({
 				<>
 					<button
 						type="button"
-						aria-label={`调整联动 K 线分屏宽度（当前 ${widthPct}%）`}
+						aria-label={`调整联动 K 线分屏宽度（当前 ${effectiveWidthPct}%）`}
 						data-testid="quick-chart-resizer"
 						onPointerDown={() => {
 							draggingRef.current = true;
@@ -156,18 +173,78 @@ export function LinkedQuickChartSplit({
 					<aside
 						aria-label="联动 K 线快查分屏"
 						data-testid="linked-quick-chart-pane"
-						data-width-pct={widthPct}
-						style={{ "--shell-quick-chart-width": `${widthPct}%` } as CSSProperties}
+						data-width-pct={effectiveWidthPct}
+						data-layout-mode={layoutMode}
+						data-sync-group={syncGroup}
+						style={{ "--shell-quick-chart-width": `${effectiveWidthPct}%` } as CSSProperties}
 						className="flex min-h-0 w-full shrink-0 flex-col border-t border-(--color-border) bg-(--color-surface-1) lg:w-(--shell-quick-chart-width) lg:border-t-0 lg:border-l"
 					>
-						<div className="flex items-center justify-between gap-2 border-b border-(--color-border) px-3 py-2">
+						<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border) px-3 py-2">
 							<div className="min-w-0">
 								<h2 className="truncate text-sm font-semibold text-(--color-foreground)">{title ?? "联动 K 线快查"}</h2>
 								{subtitle && (
 									<p className="truncate font-data text-xs text-(--color-foreground-tertiary)">{subtitle}</p>
 								)}
 							</div>
-							<div className="flex shrink-0 items-center gap-1.5">
+							<div className="flex flex-wrap shrink-0 items-center gap-1.5">
+								{onLayoutModeChange && (
+									<fieldset
+										aria-label="多图布局模式"
+										className="inline-flex overflow-hidden rounded-(--radius-3) border border-(--border-subtle) p-0"
+									>
+										{(
+											[
+												{ value: "single", label: "单图" },
+												{ value: "dual", label: "双屏" },
+												{ value: "quad", label: "2×2" },
+											] as const
+										).map((opt) => (
+											<button
+												key={opt.value}
+												type="button"
+												aria-pressed={layoutMode === opt.value}
+												data-testid={`quick-chart-layout-${opt.value}`}
+												onClick={() => onLayoutModeChange(opt.value)}
+												className={`px-2 py-1 text-xs transition-colors ${
+													layoutMode === opt.value
+														? "bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
+														: "bg-(--surface-panel-base) text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg)"
+												}`}
+											>
+												{opt.label}
+											</button>
+										))}
+									</fieldset>
+								)}
+								{onSyncGroupChange && layoutMode !== "single" && (
+									<fieldset
+										aria-label="跨窗联动分组"
+										className="inline-flex overflow-hidden rounded-(--radius-3) border border-(--border-subtle) p-0"
+									>
+										{(
+											[
+												{ value: "A", label: "A 组" },
+												{ value: "B", label: "B 组" },
+												{ value: "none", label: "独立" },
+											] as const
+										).map((opt) => (
+											<button
+												key={opt.value}
+												type="button"
+												aria-pressed={syncGroup === opt.value}
+												data-testid={`quick-chart-sync-${opt.value}`}
+												onClick={() => onSyncGroupChange(opt.value)}
+												className={`px-2 py-1 text-xs transition-colors ${
+													syncGroup === opt.value
+														? "bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
+														: "bg-(--surface-panel-base) text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg)"
+												}`}
+											>
+												{opt.label}
+											</button>
+										))}
+									</fieldset>
+								)}
 								{onExpandFullScreen && (
 									<button
 										type="button"

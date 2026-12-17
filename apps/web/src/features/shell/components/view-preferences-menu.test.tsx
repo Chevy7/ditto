@@ -25,6 +25,7 @@ describe("ViewPreferencesMenu", () => {
 		await user.click(screen.getByRole("button", { name: "账户与视图偏好" }));
 
 		expect(screen.getByRole("menu", { name: "账户与视图偏好" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "极密" })).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: "紧凑" })).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: "标准" })).toHaveAttribute("aria-checked", "true");
 		expect(screen.getByRole("menuitemradio", { name: "冰川银雾" })).toHaveAttribute("aria-checked", "true");
