@@ -14,7 +14,7 @@ from ditto_data.state.control_store import (
     ExternalAlphaSignalRow,
     StateControlStore,
 )
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.query_clock import PRE_OPEN, QueryClock
 
 from ditto_application.exceptions import AppValidationError
 
@@ -243,14 +243,24 @@ class ExternalSignalRegistryService:
             if end_date is not None
             else clock.as_of_date
         )
-        cond = pl.col("trade_date") <= pl.lit(effective_end)
+        # Strict PIT phase ordering: PRE_OPEN(D) < POST_CLOSE(D).
+        # Signals for trade_date == D are generated from D's close and therefore
+        # are not yet visible at PRE_OPEN(D).
+        if clock.phase == PRE_OPEN:
+            cond = (pl.col("trade_date") < pl.lit(clock.as_of_date)) & (
+                pl.col("trade_date") <= pl.lit(effective_end)
+            )
+            avail_cond = pl.col("available_at") < pl.lit(clock.as_of_date)
+        else:
+            cond = pl.col("trade_date") <= pl.lit(effective_end)
+            avail_cond = pl.col("available_at") <= pl.lit(clock.as_of_date)
         if start_date is not None:
             cond = cond & (pl.col("trade_date") >= pl.lit(start_date))
         if "available_at" in norm.columns:
             cond = (
                 cond
                 & pl.col("available_at").is_not_null()
-                & (pl.col("available_at") <= pl.lit(clock.as_of_date))
+                & avail_cond
                 & (pl.col("available_at") <= pl.col("trade_date"))
             )
         filtered = norm.filter(cond)

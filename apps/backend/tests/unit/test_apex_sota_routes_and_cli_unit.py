@@ -41,8 +41,10 @@ from ditto_apps.api.routes.strategy_portfolios import (
 from ditto_apps.api.routes.strategy_v3_routes import delete_draft_strategy_v3
 from ditto_apps.api.routes.system_v2 import action_start_bootstrap, get_bootstrap_status
 from ditto_apps.cli.commands.setup import (
+    TUSHARE_TIER_MATRIX,
     probe_tushare_points,
     run_setup_diagnosis,
+    save_local_tushare_token,
 )
 from ditto_apps.cli.commands.setup import (
     setup as setup_cmd,
@@ -58,6 +60,11 @@ from ditto_apps.models.factor_lab import (
 )
 from ditto_apps.models.strategy_portfolios import SimulateJointCashBody
 from ditto_apps.models.system_v2 import BootstrapActionRequest
+from ditto_apps.registry.infra.config import (
+    ConfigProvider,
+    read_local_tushare_env_token,
+    resolve_runtime_secret,
+)
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.errors import SourceFetchError
 from ditto_data.lake.cache import (
@@ -65,6 +72,7 @@ from ditto_data.lake.cache import (
     LakeHotCache,
     _configured_max_cache_bytes,
 )
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.sources.tencent.intraday_fallback import TencentIfzqFallbackSource
 from fastapi import HTTPException
 
@@ -505,3 +513,73 @@ def test_tencent_fallback_error_paths_subprocess_env_and_lake_cache(
     # Trigger eviction of older partition when a second dataset exceeds byte budget
     cache.get_dataset("etf_daily", years=(2026,))
     assert cache.resident_bytes() <= 1024
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_setup_tier_matrix_tushare_env_load_and_shanghai_bootstrap_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify 26-table tier matrix, tushare.env loading & Shanghai default end_date."""
+    # 1) TUSHARE_TIER_MATRIX keys match LAKE_DATASET_SPECS 1:1 (index_weights).
+    assert set(TUSHARE_TIER_MATRIX.keys()) == set(LAKE_DATASET_SPECS.keys())
+    assert "index_weights" in TUSHARE_TIER_MATRIX
+    assert "ref_index_weight" not in TUSHARE_TIER_MATRIX
+
+    # 2) save_local_tushare_token -> resolve_runtime_secret -> ConfigProvider.
+    data_root = tmp_path / "workstation_data"
+    save_local_tushare_token(data_root, "ts_local_saved_token_999")
+    assert read_local_tushare_env_token(data_root) == "ts_local_saved_token_999"
+
+    monkeypatch.delenv("TUSHARE_TOKEN", raising=False)
+    monkeypatch.delenv("DITTO_TUSHARE_TOKEN", raising=False)
+    monkeypatch.setenv("DITTO_DATA_ROOT", str(data_root))
+    with (
+        patch(
+            "ditto_apps.registry.infra.config._load_keyring_secret", return_value=None
+        ),
+        patch("ditto_apps.registry.infra.config.load_env_file", return_value={}),
+    ):
+        assert (
+            resolve_runtime_secret(
+                "TUSHARE_TOKEN", "ditto.tushare", "token", data_root=data_root
+            )
+            == "ts_local_saved_token_999"
+        )
+        cfg = ConfigProvider().data_source_settings(cast(Any, object()))
+        assert cfg.tushare_token == "ts_local_saved_token_999"
+
+    # 3) action_start_bootstrap defaults end_date to Asia/Shanghai date (not UTC date!)
+    # 2026-12-16T20:00:00Z == 2026-12-17 04:00:00 Asia/Shanghai
+    fake_now_utc = datetime(2026, 12, 16, 20, 0, 0, tzinfo=UTC)
+
+    class _FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fake_now_utc.astimezone(tz) if tz is not None else fake_now_utc
+
+    sys_actions = MagicMock()
+    sys_actions.start_bootstrap.return_value = SimpleNamespace(
+        status="running",
+        started_at="2026-12-17T04:00:00+08:00",
+        finished_at=None,
+        start_date="2023-01-01",
+        end_date="2026-12-17",
+        total_datasets=26,
+        completed_datasets=0,
+        degraded_datasets=0,
+        failed_datasets=0,
+        current_dataset=None,
+        progress_pct=0.0,
+        error_message=None,
+        datasets=(),
+    )
+    with patch("ditto_apps.api.routes.system_v2.datetime", _FrozenDatetime):
+        await _unwrap(action_start_bootstrap)(
+            body=BootstrapActionRequest(start_date=date(2023, 1, 1), end_date=None),
+            actions=sys_actions,
+        )
+    assert sys_actions.start_bootstrap.call_args.kwargs["end_date"] == date(
+        2026, 12, 17
+    )

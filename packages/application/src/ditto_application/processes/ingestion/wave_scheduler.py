@@ -711,6 +711,32 @@ class DataLakeWaveScheduler:
             )
         return outcome
 
+    def _is_open_or_unseeded_day(self, day: date) -> bool:
+        """Return False only when the trading calendar explicitly marks day closed."""
+        is_open = self._store.is_trading_day(day)
+        if is_open:
+            return True
+        # When trading_calendar is completely unseeded, fall back to weekday check
+        # so weekends are still skipped without dropping weekday runs.
+        open_days = self._store.list_trading_days(
+            day - timedelta(days=30),
+            day + timedelta(days=30),
+        )
+        if not open_days:
+            return day.weekday() < _WEEKDAY_SATURDAY
+        return False
+
+    @staticmethod
+    def _merge_range_status(
+        worst_status: TaskOutcomeStatus,
+        day_status: TaskOutcomeStatus,
+    ) -> TaskOutcomeStatus:
+        if day_status in {"failed", "empty_suspect"}:
+            return day_status
+        if day_status == "degraded" and worst_status == "success":
+            return "degraded"
+        return worst_status
+
     def run_date_range(
         self,
         dataset_key: str,
@@ -730,24 +756,32 @@ class DataLakeWaveScheduler:
         last_gen: int | None = None
         last_error: str | None = None
         worst_status: TaskOutcomeStatus = "success"
+        succeeded_days = 0
+        skipped_days = 0
         current = start_date
         while current <= end_date:
+            # Skip known market holidays/weekends so multi-year range backfills
+            # do not waste thousands of upstream calls or latch status='skipped'.
+            if not self._is_open_or_unseeded_day(current):
+                skipped_days += 1
+                current += timedelta(days=1)
+                continue
             outcome = self.run_single_dataset(
                 dataset_key, target_date=current, wave=wave
             )
             total_fetched += outcome.rows_fetched
             total_written += outcome.rows_written
-            if outcome.generation_id is not None:
-                last_gen = outcome.generation_id
-            if outcome.error_message:
-                last_error = outcome.error_message
-            if outcome.status in {"failed", "empty_suspect"}:
-                worst_status = outcome.status
-            elif outcome.status == "degraded" and worst_status == "success":
-                worst_status = "degraded"
-            elif outcome.status == "skipped" and worst_status == "success":
-                worst_status = "skipped"
+            last_gen = outcome.generation_id or last_gen
+            last_error = outcome.error_message or last_error
+            if outcome.status == "success":
+                succeeded_days += 1
+            elif outcome.status == "skipped":
+                skipped_days += 1
+            else:
+                worst_status = self._merge_range_status(worst_status, outcome.status)
             current += timedelta(days=1)
+        if worst_status == "success" and succeeded_days == 0 and skipped_days > 0:
+            worst_status = "skipped"
         return WaveTaskOutcome(
             dataset_key=dataset_key,
             status=worst_status,

@@ -863,6 +863,51 @@ def fetch_etf_daily_dates(
     ).frame
 
 
+def _load_prior_qdii_navs(
+    lake_reader: LakePartitionReader | None,
+    *,
+    before_date: date,
+) -> pl.DataFrame:
+    """Load persisted QDII NAVs whose nav_available_date <= recent window."""
+    empty = pl.DataFrame(
+        schema={
+            "instrument_id": pl.Int64,
+            "_known_nav_date": pl.Date,
+            "_known_unit_nav": pl.Float64,
+        }
+    )
+    if lake_reader is None:
+        return empty
+    parts: list[pl.DataFrame] = []
+    available = set(lake_reader.list_partitions("etf_daily"))
+    for yr in (before_date.year - 1, before_date.year):
+        key = str(yr)
+        if key not in available:
+            continue
+        part = lake_reader.read_partition("etf_daily", key)
+        if not part.is_empty() and {
+            "instrument_id",
+            "trade_date",
+            "nav_available_date",
+            "unit_nav",
+        }.issubset(part.columns):
+            filtered = part.filter(
+                (pl.col("trade_date") < before_date)
+                & pl.col("nav_available_date").is_not_null()
+                & pl.col("unit_nav").is_not_null()
+                & (pl.col("unit_nav") > 0.0)
+            ).select(
+                pl.col("instrument_id").cast(pl.Int64),
+                pl.col("nav_available_date").cast(pl.Date).alias("_known_nav_date"),
+                pl.col("unit_nav").cast(pl.Float64).alias("_known_unit_nav"),
+            )
+            if not filtered.is_empty():
+                parts.append(filtered)
+    if not parts:
+        return empty
+    return pl.concat(parts, how="vertical")
+
+
 def _normalize_etf_daily(
     joined: pl.DataFrame,
     *,
@@ -918,18 +963,32 @@ def _normalize_etf_daily(
     )
     # Causal QDII lagged_premium_rate: join only NAVs whose
     # nav_available_date <= trade_date so day D never peeks at D's QDII NAV.
+    # Include persisted prior QDII NAVs so single-day Wave 2 runs resolve
+    # causal lagged premiums consistently with multi-day bootstrap.
+    batch_avail_navs = base.filter(
+        (pl.col("_nav_lag_days") > 0)
+        & pl.col("nav_available_date").is_not_null()
+        & pl.col("unit_nav").is_not_null()
+        & (pl.col("unit_nav") > 0.0)
+    ).select(
+        pl.col("instrument_id"),
+        pl.col("nav_available_date").alias("_known_nav_date"),
+        pl.col("unit_nav").alias("_known_unit_nav"),
+    )
+    prior_avail_navs = (
+        _load_prior_qdii_navs(lake_reader, before_date=min_trade_date)
+        if min_trade_date is not None
+        else pl.DataFrame(
+            schema={
+                "instrument_id": pl.Int64,
+                "_known_nav_date": pl.Date,
+                "_known_unit_nav": pl.Float64,
+            }
+        )
+    )
     avail_navs = (
-        base.filter(
-            (pl.col("_nav_lag_days") > 0)
-            & pl.col("nav_available_date").is_not_null()
-            & pl.col("unit_nav").is_not_null()
-            & (pl.col("unit_nav") > 0.0)
-        )
-        .select(
-            pl.col("instrument_id"),
-            pl.col("nav_available_date").alias("_known_nav_date"),
-            pl.col("unit_nav").alias("_known_unit_nav"),
-        )
+        pl.concat([prior_avail_navs, batch_avail_navs], how="vertical")
+        .unique(subset=["instrument_id", "_known_nav_date"], keep="last")
         .sort(["_known_nav_date", "instrument_id"])
     )
     if not avail_navs.is_empty():
@@ -957,13 +1016,14 @@ def _normalize_etf_daily(
                 .cast(pl.Float64)
                 .alias("lagged_premium_rate")
             )
-            .drop(["_nav_lag_days", "_known_nav_date", "_known_unit_nav"])
+            .drop("_known_nav_date")
             .sort(["instrument_id", "trade_date"])
         )
     else:
         base = base.with_columns(
-            pl.lit(None, dtype=pl.Float64).alias("lagged_premium_rate")
-        ).drop("_nav_lag_days")
+            pl.lit(None, dtype=pl.Float64).alias("lagged_premium_rate"),
+            pl.lit(None, dtype=pl.Float64).alias("_known_unit_nav"),
+        )
 
     prior_shares = (
         _load_prior_etf_shares(lake_reader, before_date=min_trade_date)
@@ -976,9 +1036,17 @@ def _normalize_etf_daily(
         base = base.join(prior_shares, on="instrument_id", how="left")
     else:
         base = base.with_columns(pl.lit(None, dtype=pl.Float64).alias("_prior_share"))
-    prev_share = pl.coalesce(
-        pl.col("fund_share").shift(1).over("instrument_id"),
-        pl.col("_prior_share"),
+    # Only use persisted _prior_share on the first row per instrument so internal
+    # missing sessions never fall back to a stale pre-batch snapshot.
+    prev_share = (
+        pl.when(pl.int_range(pl.len()).over("instrument_id") == 0)
+        .then(pl.col("_prior_share"))
+        .otherwise(pl.col("fund_share").shift(1).over("instrument_id"))
+    )
+    causal_flow_nav = (
+        pl.when(pl.col("_nav_lag_days") > 0)
+        .then(pl.col("_known_unit_nav"))
+        .otherwise(pl.col("unit_nav"))
     )
     with_delta = (
         base.with_columns(
@@ -988,18 +1056,18 @@ def _normalize_etf_daily(
             .cast(pl.Float64)
             .alias("share_change_1d")
         )
-        .drop("_prior_share")
         .with_columns(
             pl.when(
                 pl.col("share_change_1d").is_not_null()
-                & pl.col("unit_nav").is_not_null()
-                & (pl.col("unit_nav") > 0.0)
+                & causal_flow_nav.is_not_null()
+                & (causal_flow_nav > 0.0)
             )
-            .then(pl.col("share_change_1d") * pl.col("unit_nav"))
+            .then(pl.col("share_change_1d") * causal_flow_nav)
             .otherwise(None)
             .cast(pl.Float64)
             .alias("est_net_flow_cny")
         )
+        .drop(["_prior_share", "_nav_lag_days", "_known_unit_nav"])
     )
     return with_delta.select(
         "instrument_id",
@@ -1525,10 +1593,9 @@ def _fetch_pledge_stat_rows(
     )
     if merged.is_empty():
         return empty_lake_frame("smart_pledge_margin")
+    # Tushare pledge_stat.pledge_ratio is always in percentage points (0..100),
+    # matching PledgeProfileResponse and InstrumentCapitalView ("%").
     raw_ratio = _opt_float(merged, "pledge_ratio")
-    norm_ratio = (
-        pl.when(raw_ratio.abs() > 1.0).then(raw_ratio / 100.0).otherwise(raw_ratio)
-    )
     return merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
@@ -1538,7 +1605,7 @@ def _fetch_pledge_stat_rows(
         pl.lit(None, dtype=pl.Float64).alias("short_sell_balance"),
         pl.lit(None, dtype=pl.Float64).alias("margin_buy_amount"),
         pl.lit(None, dtype=pl.Float64).alias("short_sell_volume"),
-        norm_ratio.alias("pledge_ratio"),
+        raw_ratio.alias("pledge_ratio"),
         _opt_float(merged, "total_share", 10_000.0).alias("total_shares"),
     ).unique(subset=["instrument_id", "trade_date", "record_type"], keep="last")
 

@@ -258,3 +258,37 @@ def test_sqlite_v3_custom_factor_library_and_sdk_factor_eval(tmp_path: Path) -> 
     )
     assert "ext.csv_alpha" in eval_out.dependencies
     assert eval_out.diagnostics.n_dates > 0
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_external_signal_pre_open_strictly_excludes_same_day_d(tmp_path: Path) -> None:
+    """PRE_OPEN(D) must exclude trade_date == D and available_at == D signals."""
+    store = StateControlStore(tmp_path / "state")
+    svc = ExternalSignalRegistryService(store)
+    sig_path = tmp_path / "ext_preopen.parquet"
+    pl.DataFrame(
+        {
+            "trade_date": [date(2026, 6, 1), date(2026, 6, 2)],
+            "instrument_id": [101, 101],
+            "alpha_score": [0.25, 0.99],
+            "available_at": [date(2026, 6, 1), date(2026, 6, 2)],
+        }
+    ).write_parquet(sig_path)
+    svc.register_file(
+        signal_name="preopen_pit",
+        file_path=sig_path,
+        asset_class="stock",
+    )
+
+    pre = svc.load_pit_signal(
+        "preopen_pit",
+        clock=QueryClock.pre_open(date(2026, 6, 2)),
+    )
+    assert pre["trade_date"].to_list() == [date(2026, 6, 1)]
+
+    post = svc.load_pit_signal(
+        "preopen_pit",
+        clock=QueryClock.post_close(date(2026, 6, 2)),
+    )
+    assert post["trade_date"].to_list() == [date(2026, 6, 1), date(2026, 6, 2)]

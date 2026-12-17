@@ -11,6 +11,7 @@ from ditto_features.risk_estimation.cne6_lite import (
     CNE6_STYLE_COLUMNS,
     CNE6_STYLE_NAMES,
     CNE6LiteConfig,
+    _estimate_ewma_bayesian_specific_variance,
     compute_cne6_lite_exposures,
     estimate_cne6_lite_model,
     neutralize_factor_cne6_lite,
@@ -407,3 +408,35 @@ def test_cne6_lite_pit_future_sentinel_invariance() -> None:
             rtol=0.0,
             atol=1e-12,
         )
+
+
+def test_cne6_lite_empirical_bayes_shrinks_outlier_more_than_median() -> None:
+    """Outlier specific risk shrinks proportionally harder toward prior median."""
+    rng = np.random.default_rng(99)
+    days = _trading_days(date(2025, 1, 2), 40)
+    rows: list[dict[str, object]] = []
+    # 18 typical stocks with std ~0.015, 1 mild stock ~0.025, 1 extreme outlier ~0.18
+    for iid in range(1, 21):
+        vol = 0.18 if iid == 20 else (0.025 if iid == 19 else 0.015)
+        series = rng.normal(0.0, vol, size=len(days))
+        for td, u in zip(days, series.tolist(), strict=True):
+            rows.append(
+                {"trade_date": td, "instrument_id": iid, "specific_return": float(u)}
+            )
+    residuals_df = pl.DataFrame(rows)
+    raw = _estimate_ewma_bayesian_specific_variance(
+        residuals_df, lookback=40, halflife=20.0, shrinkage_q=0.0
+    )
+    shrunk = _estimate_ewma_bayesian_specific_variance(
+        residuals_df, lookback=40, halflife=20.0, shrinkage_q=1.0
+    )
+    prior_std = float(np.median([np.sqrt(v) for v in raw.values()]))
+    raw_mild = float(np.sqrt(raw[19]))
+    post_mild = float(np.sqrt(shrunk[19]))
+    raw_out = float(np.sqrt(raw[20]))
+    post_out = float(np.sqrt(shrunk[20]))
+
+    frac_mild = (raw_mild - post_mild) / max(raw_mild - prior_std, 1e-12)
+    frac_out = (raw_out - post_out) / max(raw_out - prior_std, 1e-12)
+    assert post_out < raw_out
+    assert frac_out > frac_mild > 0.0

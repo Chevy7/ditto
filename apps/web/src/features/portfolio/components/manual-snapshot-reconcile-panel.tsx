@@ -80,6 +80,13 @@ export function ManualSnapshotReconcilePanel({
 	}
 
 	async function commitDraft(draft: ReconciliationAdjustmentDraftResponse): Promise<void> {
+		if (committedDraftIds.includes(draft.draft_id)) return;
+		if (
+			draft.category === "cash" &&
+			result?.adjustment_drafts.some((item) => item.category === "cash" && committedDraftIds.includes(item.draft_id))
+		) {
+			return;
+		}
 		setCommittingDraftId(draft.draft_id);
 		setError(null);
 		setFeedback(null);
@@ -278,6 +285,10 @@ export function ManualSnapshotReconcilePanel({
 								<ul className="space-y-1.5">
 									{result.adjustment_drafts.map((draft) => {
 										const committed = committedDraftIds.includes(draft.draft_id);
+										const hasCommittedCashDraft = result.adjustment_drafts.some(
+											(item) => item.category === "cash" && committedDraftIds.includes(item.draft_id),
+										);
+										const supersededByCashDraft = !committed && draft.category === "cash" && hasCommittedCashDraft;
 										return (
 											<li
 												key={draft.draft_id}
@@ -292,12 +303,18 @@ export function ManualSnapshotReconcilePanel({
 												<Button
 													type="button"
 													size="xs"
-													variant={committed ? "outline" : "default"}
+													variant={committed || supersededByCashDraft ? "outline" : "default"}
 													data-testid={`reconcile-commit-draft-${draft.draft_id}`}
-													disabled={committed || committingDraftId !== null}
+													disabled={committed || supersededByCashDraft || committingDraftId !== null}
 													onClick={() => void commitDraft(draft)}
 												>
-													{committed ? "已入账" : committingDraftId === draft.draft_id ? "入账中…" : "一键入账调账草稿"}
+													{committed
+														? "已入账"
+														: supersededByCashDraft
+															? "已由同组现金草稿覆盖"
+															: committingDraftId === draft.draft_id
+																? "入账中…"
+																: "一键入账调账草稿"}
 												</Button>
 											</li>
 										);

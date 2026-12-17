@@ -904,9 +904,17 @@ export function ScreenerV2Page({
 										variant="destructive"
 										data-testid="screener-delete-watched-btn"
 										onClick={() => {
-											void deleteWatchedScreener(screenerId).then(() => {
-												void queryClient.invalidateQueries({ queryKey: screenerV2Keys.all });
-											});
+											void deleteWatchedScreener(screenerId)
+												.then(() => {
+													setFeedback({ kind: "ok", text: `已删除跟踪筛选「${screenerName || screenerId}」。` });
+													void queryClient.invalidateQueries({ queryKey: screenerV2Keys.all });
+												})
+												.catch((err: unknown) => {
+													setFeedback({
+														kind: "error",
+														text: `删除跟踪筛选失败：${err instanceof Error ? err.message : String(err)}`,
+													});
+												});
 										}}
 									>
 										删除此跟踪筛选

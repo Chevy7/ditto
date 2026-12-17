@@ -3,6 +3,7 @@ import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { ContextSection } from "@/components/domain";
 import { IdentityText } from "@/components/ui/identity-text";
 import { useQueryClockStore } from "@/features/shell";
+import { shanghaiTodayIso } from "@/lib/format-market";
 import type { CapitalProfile as CapitalProfileResponse } from "../api/capital-profile";
 import { useCapitalProfile, useInstrumentDetail } from "../hooks/use-instrument-workspace";
 
@@ -147,7 +148,7 @@ function formatInstrumentDisplayCode(ticker: string, exchange?: string | null): 
 
 export function InstrumentCapitalView({ id }: { readonly id: string }) {
 	const rawClockAsOfDate = useQueryClockStore((s) => s.asOfDate);
-	const clockAsOfDate = rawClockAsOfDate ?? new Date().toISOString().slice(0, 10);
+	const clockAsOfDate = rawClockAsOfDate ?? shanghaiTodayIso();
 	const clockPhase = useQueryClockStore((s) => s.phase);
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const [startDate, setStartDate] = useState(() => shiftIsoDays(clockAsOfDate, -30));

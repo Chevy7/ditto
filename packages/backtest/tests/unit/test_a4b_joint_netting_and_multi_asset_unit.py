@@ -222,3 +222,99 @@ def test_index_futures_beta_neutral_hedge_reduces_beta_and_tracks_rolls() -> Non
     assert abs(hedge.realized_hedged_beta) < 0.25
     assert math.isfinite(hedge.hedged_sharpe)
     assert hedge.hedged_max_drawdown > -0.15
+
+
+@pytest.mark.unit
+def test_joint_cash_staggered_rebalance_carries_forward_resting_sleeve() -> None:
+    """Monthly sleeve stays invested on dates when only a weekly sleeve rebalances."""
+    dates = ["2026-06-01", "2026-06-02", "2026-06-03"]
+    prices_by_date = {
+        "2026-06-01": {101: 10.0, 202: 20.0},
+        "2026-06-02": {101: 11.0, 202: 20.0},  # +10% on monthly sleeve asset 101
+        "2026-06-03": {101: 12.1, 202: 20.0},  # +10% again on 101
+    }
+    # Monthly sleeve s_month submits target ONLY on day 1; weekly sleeve s_week
+    # updates on days 1, 2, 3. s_month must NOT be liquidated on day 2!
+    sleeve_targets_by_date = {
+        "2026-06-01": {"s_month": {101: 1.0}, "s_week": {202: 1.0}},
+        "2026-06-02": {"s_week": {202: 1.0}},
+        "2026-06-03": {"s_week": {202: 1.0}},
+    }
+    res = simulate_joint_cash_multi_strategy(
+        dates=dates,
+        member_weights={"s_month": 0.5, "s_week": 0.5},
+        sleeve_targets_by_date=sleeve_targets_by_date,
+        prices_by_date=prices_by_date,
+        config=JointCashBacktestConfig(
+            initial_cash_cny=1_000_000.0,
+            commission_rate=0.0,
+            slippage_bps=0.0,
+            stamp_duty_override=0.0,
+        ),
+    )
+    # Holding 50% in 101 (+21% over 2d) and 50% in flat 202 yields ~+10.5% NAV.
+    # If s_month were liquidated on day 2, day-3 gain would be lost (~1.05 NAV).
+    assert res.netted_nav_series[-1][1] > 1.095
+    assert res.net_turnover < 1.15
+
+
+@pytest.mark.unit
+def test_gc001_sse_t_plus_1_thursday_3_day_and_friday_1_day_occupancy() -> None:
+    """SSE T+1 GC001: Thursday earns 3 days (Fri-Sun), Friday earns 1 day (Mon)."""
+    # 2026-06-04 is Thursday, 2026-06-05 is Friday, 2026-06-08 is Monday.
+    res = simulate_joint_cash_multi_strategy(
+        dates=["2026-06-04", "2026-06-05", "2026-06-08"],
+        member_weights={"s1": 1.0},
+        sleeve_targets_by_date={},
+        prices_by_date={},
+        config=JointCashBacktestConfig(
+            initial_cash_cny=365_000.0,
+            gc001=Gc001RepoConfig(
+                enabled=True,
+                default_annual_rate=0.0,
+                commission_rate=0.0,
+            ),
+        ),
+        gc001_rates_by_date={"2026-06-04": 0.06, "2026-06-05": 0.02},
+    )
+    # 300,000 eligible principal (3x 100k lots):
+    # Thu 6% * 3 / 365 * 300,000 = 147.9452...; Fri 2% * 1 / 365 * 300,000 = 16.4383...
+    expected = (300_000.0 * 0.06 * 3.0 / 365.0) + (300_000.0 * 0.02 * 1.0 / 365.0)
+    assert res.gc001_repo_income_cny == pytest.approx(expected, rel=1e-4)
+
+
+@pytest.mark.unit
+def test_futures_hedge_reports_negative_realized_hedged_beta_honestly() -> None:
+    """Over-hedged portfolio with negative covariance reports negative hedged Beta."""
+    rng = np.random.default_rng(7)
+    n_days = 70
+    start = date(2025, 3, 3)
+    dates = [(start + timedelta(days=i)).isoformat() for i in range(n_days)]
+    spot_rets = rng.normal(loc=0.0, scale=0.015, size=n_days)
+    # Regime shift: high Beta (1.5) in first 35 days so rolling hedge shorts ~1.5x,
+    # then portfolio goes flat (0.0 Beta) -> over-hedged -> negative realized Beta!
+    port_rets = np.where(np.arange(n_days) < 35, 1.5 * spot_rets, 0.0)
+
+    spot_px = 5000.0
+    nav = 1.0
+    unhedged_nav: list[tuple[str, float]] = []
+    futures_bars: dict[str, FuturesBarPoint] = {}
+    for i, d in enumerate(dates):
+        if i > 0:
+            spot_px *= 1.0 + float(spot_rets[i])
+            nav *= 1.0 + float(port_rets[i])
+        unhedged_nav.append((d, nav))
+        futures_bars[d] = FuturesBarPoint(
+            trade_date=d,
+            contract_code="IC2506.CFX",
+            futures_close=spot_px,
+            spot_close=spot_px,
+        )
+
+    hedge = simulate_beta_neutral_futures_hedge(
+        unhedged_nav_series=unhedged_nav,
+        futures_bars=futures_bars,
+        config=FuturesHedgeConfig(product="IC", target_beta=0.0, lookback_days=20),
+        initial_capital_cny=1_000_000.0,
+    )
+    assert hedge.realized_hedged_beta < -0.10

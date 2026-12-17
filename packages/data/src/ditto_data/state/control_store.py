@@ -800,14 +800,23 @@ class StateControlStore:
         self,
     ) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
         """Return lightweight ``(mtime_ns, size)`` signature for DB + WAL files."""
-        sig: list[tuple[int, int] | None] = []
-        for candidate in (self._db_path, Path(f"{self._db_path}-wal")):
-            try:
-                st = candidate.stat()
-                sig.append((st.st_mtime_ns, st.st_size))
-            except OSError:
-                sig.append(None)
-        return (sig[0], sig[1])
+        try:
+            db_st = self._db_path.stat()
+            db_sig: tuple[int, int] | None = (db_st.st_mtime_ns, db_st.st_size)
+        except OSError:
+            db_sig = None
+        wal_path = Path(f"{self._db_path}-wal")
+        try:
+            wal_st = wal_path.stat()
+            # A 0-byte WAL created when opening a readonly connection holds zero
+            # committed frames; treat it as equivalent to no WAL so readonly opens
+            # do not spuriously invalidate the snapshot signature.
+            wal_sig: tuple[int, int] | None = (
+                (wal_st.st_mtime_ns, wal_st.st_size) if wal_st.st_size > 0 else None
+            )
+        except OSError:
+            wal_sig = None
+        return (db_sig, wal_sig)
 
     def _get_calendar_snapshot(
         self,
@@ -821,8 +830,8 @@ class StateControlStore:
         external WAL commits.
         """
         with self._calendar_lock:
-            sig = (self._calendar_file_signature(), self._calendar_local_writes)
-            if self._calendar_cache_sig == sig:
+            sig_before = (self._calendar_file_signature(), self._calendar_local_writes)
+            if self._calendar_cache_sig == sig_before:
                 return (
                     self._calendar_all_by_exchange,
                     self._calendar_open_by_exchange,
@@ -845,15 +854,12 @@ class StateControlStore:
                 if is_open:
                     open_lists.setdefault(ex, []).append(d)
             open_by_ex = {ex: tuple(days) for ex, days in open_lists.items()}
+            sig_after = (self._calendar_file_signature(), self._calendar_local_writes)
             self._calendar_all_by_exchange = all_by_ex
             self._calendar_open_by_exchange = open_by_ex
-            # Re-read file signature AFTER closing the readonly connection so
-            # any SQLite WAL/SHM touch during initial read is absorbed into the
-            # cached signature instead of triggering a second load.
-            self._calendar_cache_sig = (
-                self._calendar_file_signature(),
-                self._calendar_local_writes,
-            )
+            # Only stamp the cache if no concurrent WAL/local write happened
+            # during the read; otherwise leave sig invalidated so next call reloads.
+            self._calendar_cache_sig = sig_before if sig_after == sig_before else None
             return all_by_ex, open_by_ex
 
     @staticmethod
@@ -2516,14 +2522,37 @@ class StateControlStore:
         )
         tags_json = json.dumps([t.strip() for t in entry.tags if t.strip()])
         with self._connect() as conn:
-            existing = conn.execute(
-                """
-                SELECT factor_id, created_at
-                FROM custom_factors
-                WHERE factor_id = ? OR name = ?
-                """,
-                (factor_id, cleaned_name),
-            ).fetchone()
+            has_explicit_id = bool(entry.factor_id and entry.factor_id.strip())
+            if has_explicit_id:
+                existing = conn.execute(
+                    """
+                    SELECT factor_id, created_at
+                    FROM custom_factors
+                    WHERE factor_id = ?
+                    """,
+                    (factor_id,),
+                ).fetchone()
+                name_conflict = conn.execute(
+                    """
+                    SELECT factor_id
+                    FROM custom_factors
+                    WHERE name = ? AND factor_id != ?
+                    """,
+                    (cleaned_name, factor_id),
+                ).fetchone()
+                if name_conflict is not None:
+                    raise ValueError(
+                        f"custom factor name already exists: {cleaned_name}"
+                    )
+            else:
+                existing = conn.execute(
+                    """
+                    SELECT factor_id, created_at
+                    FROM custom_factors
+                    WHERE name = ?
+                    """,
+                    (cleaned_name,),
+                ).fetchone()
             resolved_id = (
                 str(existing["factor_id"]) if existing is not None else factor_id
             )

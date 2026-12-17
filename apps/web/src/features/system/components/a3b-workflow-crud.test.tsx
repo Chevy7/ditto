@@ -331,4 +331,52 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 
 		await waitFor(() => expect(putPayload?.members).toEqual(["101", "102"]));
 	});
+
+	it("defaults InstrumentCapitalView endDate to Asia/Shanghai UTC+8 date during early CST morning", async () => {
+		// 2026-12-16T20:00:00Z == 2026-12-17 04:00:00 Asia/Shanghai
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		vi.setSystemTime(new Date("2026-12-16T20:00:00Z"));
+		try {
+			let capturedEnd: string | null = null;
+			server.use(
+				http.get("/api/v1/metadata/instruments/600519", () =>
+					HttpResponse.json({
+						data: {
+							instrument_id: 600519,
+							ticker: "600519",
+							name: "贵州茅台",
+							asset_class: "stock",
+							exchange: "SSE",
+							is_active: true,
+						},
+					}),
+				),
+				http.post("/api/v1/capital/profile", async ({ request }) => {
+					const body = (await request.json()) as { end_date?: string };
+					capturedEnd = body.end_date ?? null;
+					return HttpResponse.json({
+						data: {
+							window: { start: "2026-11-17", end: "2026-12-17" },
+							moneyflow: { rows: [], latest_trade_date: null, data_coverage: null },
+							top_list: { rows: [], latest_trade_date: null, data_coverage: null },
+							top_inst: { rows: [], latest_trade_date: null, data_coverage: null },
+							margin_trading: {
+								rows: [],
+								latest_trade_date: null,
+								pending_trade_dates: [],
+								freshness_promise: "T+1",
+								read_error: null,
+								data_coverage: null,
+							},
+						},
+					});
+				}),
+			);
+
+			render(<InstrumentCapitalView id="600519" />, { wrapper: createWrapper() });
+			await waitFor(() => expect(capturedEnd).toBe("2026-12-17"));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

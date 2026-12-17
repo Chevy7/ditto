@@ -101,6 +101,26 @@ export function FactorOpenResearchPanel({
 		setFeedback(`已迁移 ${imported} 条历史 Scratchpad 配方至 SQLite 因子库`);
 	};
 
+	const handleDeleteFactor = async (factorId: string, name: string) => {
+		setFeedback(null);
+		try {
+			await deleteFactorMutation.mutateAsync(factorId);
+			setFeedback(`已删除自定义因子「${name}」`);
+		} catch (err) {
+			setFeedback(err instanceof Error ? err.message : "删除自定义因子失败");
+		}
+	};
+
+	const handleDeleteSignal = async (name: string) => {
+		setFeedback(null);
+		try {
+			await deleteSignalMutation.mutateAsync(name);
+			setFeedback(`已移除外部 Alpha 信号 ext.${name}`);
+		} catch (err) {
+			setFeedback(err instanceof Error ? err.message : "移除外部 Alpha 信号失败");
+		}
+	};
+
 	const handleRegisterSignal = async () => {
 		const name = signalName.trim();
 		const filePath = signalPath.trim();
@@ -218,7 +238,7 @@ export function FactorOpenResearchPanel({
 										size="xs"
 										variant="ghost"
 										data-testid={`factor-library-delete-${item.factor_id}`}
-										onClick={() => void deleteFactorMutation.mutateAsync(item.factor_id)}
+										onClick={() => void handleDeleteFactor(item.factor_id, item.name)}
 									>
 										删除
 									</Button>
@@ -323,7 +343,7 @@ export function FactorOpenResearchPanel({
 										size="xs"
 										variant="ghost"
 										data-testid={`ext-signal-delete-${sig.signal_name}`}
-										onClick={() => void deleteSignalMutation.mutateAsync(sig.signal_name)}
+										onClick={() => void handleDeleteSignal(sig.signal_name)}
 									>
 										移除
 									</Button>

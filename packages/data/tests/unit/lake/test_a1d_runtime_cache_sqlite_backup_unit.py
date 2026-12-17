@@ -25,7 +25,7 @@ from ditto_data.intraday_cache.protocols import (
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.state.control_store import CustomFactorInput, StateControlStore
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_backup import backup_database
 from ditto_platform.foundation.storage.workstation_backup import (
@@ -352,3 +352,99 @@ def test_workstation_backup_core_defaults_to_three_dbs_and_requires_trading(
     (tmp_path / "trading" / "trading.sqlite").unlink()
     with pytest.raises(WorkstationBackupError, match="trading"):
         svc.backup(profile="core")
+
+
+def test_calendar_cache_does_not_stamp_stale_snapshot_on_concurrent_wal_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent external WAL commit during snapshot load must not be stamped stale."""
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_trading_calendar("SSE", [(date(2026, 6, 1), True)])
+    orig_connect = store._connect
+    injected = False
+
+    class _InjectOnExit:
+        def __init__(self, cm):
+            self._cm = cm
+
+        def __enter__(self):
+            return self._cm.__enter__()
+
+        def __exit__(self, exc_type, exc, tb):
+            nonlocal injected
+            res = self._cm.__exit__(exc_type, exc, tb)
+            if not injected:
+                injected = True
+                with sqlite3.connect(store.db_path) as ext:
+                    ext.execute(
+                        """
+                        INSERT INTO trading_calendar (
+                            exchange, trade_date, is_open, session_ordinal,
+                            prev_open_date, next_open_date
+                        ) VALUES ('SSE', '2026-06-09', 1, 2, '2026-06-01', NULL)
+                        """
+                    )
+                    ext.commit()
+            return res
+
+    def _racy_connect(*, readonly: bool = False):
+        return _InjectOnExit(orig_connect(readonly=readonly))
+
+    monkeypatch.setattr(store, "_connect", _racy_connect)
+
+    # First read returns pre-commit snapshot, detects sig_after != sig_before,
+    # and leaves _calendar_cache_sig invalidated so the next read reloads.
+    assert store.is_trading_day(date(2026, 6, 1)) is True
+    assert store._calendar_cache_sig is None
+    assert store.is_trading_day(date(2026, 6, 9)) is True
+
+
+def test_upsert_custom_factor_explicit_id_and_sibling_name_conflict_raises(
+    tmp_path: Path,
+) -> None:
+    """Explicit factor_id updates in place and rejects colliding with sibling name."""
+    store = StateControlStore(tmp_path / "state")
+    fa = store.upsert_custom_factor(
+        CustomFactorInput(
+            name="alpha_a",
+            expression="cs_zscore(eq.close)",
+            asset_class="stock",
+            category="momentum",
+        )
+    )
+    fb = store.upsert_custom_factor(
+        CustomFactorInput(
+            name="alpha_b",
+            expression="cs_rank(eq.volume)",
+            asset_class="stock",
+            category="liquidity",
+        )
+    )
+
+    renamed = store.upsert_custom_factor(
+        CustomFactorInput(
+            factor_id=fa.factor_id,
+            name="alpha_a_v2",
+            expression="cs_zscore(eq.adj_close)",
+            asset_class="stock",
+            category="momentum",
+        )
+    )
+    assert renamed.factor_id == fa.factor_id
+    assert renamed.name == "alpha_a_v2"
+
+    with pytest.raises(ValueError, match="already exists"):
+        store.upsert_custom_factor(
+            CustomFactorInput(
+                factor_id=fa.factor_id,
+                name="alpha_b",
+                expression="cs_zscore(eq.close)",
+                asset_class="stock",
+                category="momentum",
+            )
+        )
+    # Sibling alpha_b and renamed alpha_a_v2 remain untouched.
+    by_id = {row.factor_id: row for row in store.list_custom_factors()}
+    assert by_id[fa.factor_id].name == "alpha_a_v2"
+    assert by_id[fb.factor_id].name == "alpha_b"

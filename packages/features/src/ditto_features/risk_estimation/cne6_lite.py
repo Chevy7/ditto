@@ -827,7 +827,11 @@ def _estimate_ewma_bayesian_specific_variance(
         if valid_stds
         else math.sqrt(_DEFAULT_SPECIFIC_VARIANCE)
     )
-    cross_var = float(np.var(valid_stds)) if len(valid_stds) >= _MIN_COV_ROWS else 0.0
+    cross_std = (
+        math.sqrt(max(float(np.var(valid_stds)), 0.0))
+        if len(valid_stds) >= _MIN_COV_ROWS
+        else 0.0
+    )
     q_val = max(0.0, float(shrinkage_q))
     shrunk: dict[int, float] = {}
     for iid, (raw_v, cnt) in raw_var_by_iid.items():
@@ -835,13 +839,13 @@ def _estimate_ewma_bayesian_specific_variance(
             shrunk[iid] = max(prior_std**2, _MIN_SPECIFIC_VARIANCE)
             continue
         s_i = math.sqrt(raw_v)
-        diff_sq = (s_i - prior_std) ** 2
-        if q_val > 0.0 and (cross_var > _ZERO_TOL or diff_sq > _ZERO_TOL):
-            # Sample-size scaled empirical-Bayes intensity
+        abs_diff = abs(s_i - prior_std)
+        if q_val > 0.0 and (cross_std > _ZERO_TOL or abs_diff > _ZERO_TOL):
+            # Barra CNE6/USE4 empirical-Bayes shrinkage: extreme noisy outliers
+            # (larger |s_i - prior_std|) shrink MORE strongly toward prior_std.
             sample_scale = math.sqrt(max(1.0, float(lookback)) / float(max(cnt, 1)))
-            nu = (q_val * cross_var * sample_scale) / (
-                q_val * cross_var * sample_scale + diff_sq + _ZERO_TOL
-            )
+            numer = q_val * abs_diff * sample_scale
+            nu = numer / (numer + cross_std + _ZERO_TOL)
             nu = max(0.0, min(0.5, nu))
             s_post = (1.0 - nu) * s_i + nu * prior_std
         else:

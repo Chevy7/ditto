@@ -1319,11 +1319,12 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	const hasSignals = !isSignalsError && signals.length > 0;
 
 	const exportableBasketRows = useMemo<readonly OrderBasketRowInput[]>(() => {
+		const actionableRows = signals.filter((row) => row.direction !== "hold" && !row.is_vetoed);
 		const targetRows =
 			batchSelectedIds.length > 0
-				? signals.filter((row) => batchSelectedIds.includes(row.signal_id))
-				: signals.filter((row) => row.direction !== "hold" && !row.is_vetoed);
-		return targetRows.map((row) => {
+				? actionableRows.filter((row) => batchSelectedIds.includes(row.signal_id))
+				: actionableRows;
+		return targetRows.flatMap((row) => {
 			const plan = getPlanForSignal(row);
 			const planPrice = plan ? Number(plan.plan_price) : Number(getPlanForRow(row).entry);
 			const price = Number.isFinite(planPrice) && planPrice > 0 ? planPrice : row.reference_price;
@@ -1332,16 +1333,19 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				plan?.progress.planned_shares ??
 				buildBatchItemForRow(row).planned_shares ??
 				100;
+			if (!Number.isFinite(shares) || shares <= 0) return [];
 			const side: "buy" | "sell" =
 				row.direction === "sell" || (row.direction !== "buy" && row.weight_delta_vs_manual < 0) ? "sell" : "buy";
-			return {
-				tsCode: row.ts_code,
-				name: row.name,
-				side,
-				quantity: shares,
-				price,
-				strategyName: row.strategy_name,
-			};
+			return [
+				{
+					tsCode: row.ts_code,
+					name: row.name,
+					side,
+					quantity: shares,
+					price,
+					strategyName: row.strategy_name,
+				},
+			];
 		});
 	}, [batchSelectedIds, buildBatchItemForRow, getPlanForRow, getPlanForSignal, signals]);
 

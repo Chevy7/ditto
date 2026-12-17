@@ -228,4 +228,74 @@ describe("Stage A4A FactorOpenResearchPanel (SQLite Custom Factors, External Alp
 		await user.click(screen.getByTestId("factor-library-migrate-btn"));
 		expect(await screen.findByRole("status")).toHaveTextContent("已迁移 1 条历史 Scratchpad 配方至 SQLite 因子库");
 	});
+
+	it("handles custom factor and external signal delete rejections without unhandled promises", async () => {
+		const user = userEvent.setup();
+		server.use(
+			http.get("/api/v1/research/custom-factors", () =>
+				HttpResponse.json({
+					data: [
+						{
+							factor_id: "cf_err_1",
+							name: "locked_factor",
+							expression: "cs_rank(eq.close)",
+							asset_class: "stock",
+							category: "custom",
+							description: "",
+							tags: [],
+							last_ic: null,
+							last_icir: null,
+							created_at: "2026-10-15T00:00:00Z",
+							updated_at: "2026-10-15T00:00:00Z",
+						},
+					],
+				}),
+			),
+			http.delete("/api/v1/research/custom-factors/cf_err_1", () =>
+				HttpResponse.json({ detail: "因子被策略引用无法删除" }, { status: 409 }),
+			),
+			http.get("/api/v1/research/external-signals", () =>
+				HttpResponse.json({
+					data: [
+						{
+							signal_name: "locked_sig",
+							storage_path: "/tmp/locked.parquet",
+							file_format: "parquet",
+							asset_class: "stock",
+							description: "",
+							row_count: 100,
+							instrument_count: 10,
+							min_trade_date: "2026-01-02",
+							max_trade_date: "2026-10-15",
+							has_available_at: true,
+							checksum_sha256: "abc",
+							registered_at: "2026-10-15T00:00:00Z",
+							updated_at: "2026-10-15T00:00:00Z",
+						},
+					],
+				}),
+			),
+			http.delete("/api/v1/research/external-signals/locked_sig", () =>
+				HttpResponse.json({ detail: "外部信号移除失败" }, { status: 500 }),
+			),
+		);
+
+		render(
+			<FactorOpenResearchPanel
+				currentExpression="cs_rank(eq.close)"
+				assetClass="stock"
+				evalResult={null}
+				legacyScratchpad={[]}
+				onLoadExpression={vi.fn()}
+				onInsertSnippet={vi.fn()}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+
+		await user.click(await screen.findByTestId("factor-library-delete-cf_err_1"));
+		expect(await screen.findByTestId("factor-open-research-feedback")).toHaveTextContent(/因子被策略引用|失败/);
+
+		await user.click(await screen.findByTestId("ext-signal-delete-locked_sig"));
+		expect(await screen.findByTestId("factor-open-research-feedback")).toHaveTextContent(/外部信号移除失败|失败/);
+	});
 });

@@ -28,8 +28,8 @@ _ETF_SHARE_COLUMNS = (
     "fund_share",
     "share_as_of_date",
     "share_change_1d",
-    "est_net_flow_cny",
 )
+_ETF_SHARE_AND_NAV_COLUMNS = ("est_net_flow_cny",)
 _ETF_NAV_COLUMNS = (
     "unit_nav",
     "accum_nav",
@@ -279,6 +279,11 @@ class LakeQueryService:
             *[
                 pl.when(share_ok).then(pl.col(col)).otherwise(None).alias(col)
                 for col in _ETF_SHARE_COLUMNS
+                if col in visible.columns
+            ],
+            *[
+                pl.when(share_ok & nav_ok).then(pl.col(col)).otherwise(None).alias(col)
+                for col in _ETF_SHARE_AND_NAV_COLUMNS
                 if col in visible.columns
             ],
             *[

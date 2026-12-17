@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated
 
 from dishka import FromComponent
@@ -561,7 +561,7 @@ async def action_start_bootstrap(
     actions: Annotated[SystemV2OperatorActions, FromComponent()],
 ) -> APIResponse[BootstrapStatusResponse]:
     """Trigger background or synchronous 26-table historical lake bootstrap."""
-    resolved_end = body.end_date or datetime.now(UTC).date()
+    resolved_end = body.end_date or datetime.now(SHANGHAI_TZ).date()
     try:
         snapshot = await asyncio.to_thread(
             actions.start_bootstrap,

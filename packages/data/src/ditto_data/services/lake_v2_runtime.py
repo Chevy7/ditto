@@ -963,6 +963,12 @@ def _fetch_ttm_bootstrap(
     )
 
 
+def _concat_or_empty(dataset_key: str, frames: list[pl.DataFrame]) -> pl.DataFrame:
+    if not frames:
+        return empty_lake_frame(dataset_key)
+    return pl.concat(frames, how="diagonal_relaxed")
+
+
 def _build_bootstrap_dispatch(
     *,
     control_store: StateControlStore,
@@ -1132,21 +1138,17 @@ def _build_bootstrap_dispatch(
             )
         ),
         "smart_industry_flow": lambda y: _ts(
-            lambda c: (
-                pl.concat(
-                    [
-                        df
-                        for d in _open_days(y)
-                        if not (
-                            df := fetch_smart_industry_flow_day(
-                                settings=source_settings, client=c, target_date=d
-                            )
-                        ).is_empty()
-                    ],
-                    how="diagonal_relaxed",
-                )
-                if _open_days(y)
-                else empty_lake_frame("smart_industry_flow")
+            lambda c: _concat_or_empty(
+                "smart_industry_flow",
+                [
+                    df
+                    for d in _open_days(y)
+                    if not (
+                        df := fetch_smart_industry_flow_day(
+                            settings=source_settings, client=c, target_date=d
+                        )
+                    ).is_empty()
+                ],
             )
         ),
         "smart_holder_number": lambda _y: _ts(

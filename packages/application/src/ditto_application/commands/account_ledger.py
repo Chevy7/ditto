@@ -35,6 +35,7 @@ from ditto_application.commands.account_reconciliation import (
     AccountSnapshotReconciliationResult,
     BrokerPositionSnapshotInput,
     InstrumentLabelLookup,
+    ReconciliationLookups,
     reconcile_account_snapshot,
 )
 from ditto_application.commands.statement_parsers import (
@@ -508,8 +509,10 @@ class ManualAccountCommandHandler:
             broker_cash=broker_cash,
             broker_positions=broker_positions,
             snapshot_text=snapshot_text,
-            symbol_resolver=self._symbol_resolver,
-            label_lookup=self._instrument_label_lookup,
+            lookups=ReconciliationLookups(
+                symbol_resolver=self._symbol_resolver,
+                label_lookup=self._instrument_label_lookup,
+            ),
         )
 
     def rename_account(self, *, account_id: str, name: str) -> AccountDefinition:

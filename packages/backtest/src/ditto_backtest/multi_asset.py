@@ -269,12 +269,13 @@ class FuturesHedgeResult:
     roll_count: int
 
 
-def _estimate_causal_beta(
+def _estimate_ols_beta(
     port_rets: Sequence[float],
     spot_rets: Sequence[float],
     *,
-    default_beta: float = 1.0,
+    default_beta: float = 0.0,
 ) -> float:
+    """Unclamped OLS Beta Cov(r_p, r_m) / Var(r_m) for honest reporting."""
     n = min(len(port_rets), len(spot_rets))
     if n < _MIN_BETA_OBS:
         return default_beta
@@ -290,9 +291,18 @@ def _estimate_causal_beta(
         return default_beta
     cov = float(np.cov(p_v, s_v, ddof=1)[0, 1])
     beta = cov / s_var
-    if not math.isfinite(beta):
-        return default_beta
-    return float(max(0.0, min(2.5, beta)))
+    return float(beta) if math.isfinite(beta) else default_beta
+
+
+def _estimate_causal_beta(
+    port_rets: Sequence[float],
+    spot_rets: Sequence[float],
+    *,
+    default_beta: float = 1.0,
+) -> float:
+    """Clamped [0.0, 2.5] causal OLS Beta used strictly for hedge-ratio sizing."""
+    raw = _estimate_ols_beta(port_rets, spot_rets, default_beta=default_beta)
+    return float(max(0.0, min(2.5, raw)))
 
 
 def _compute_sharpe_and_mdd(
@@ -426,10 +436,10 @@ def simulate_beta_neutral_futures_hedge(
         hedge_ratios=tuple(zip(dates, hedge_ratios, strict=True)),
         total_futures_pnl_cny=total_fut_pnl_cny,
         total_roll_and_fee_cost_cny=total_cost_cny,
-        realized_unhedged_beta=_estimate_causal_beta(
+        realized_unhedged_beta=_estimate_ols_beta(
             port_rets_hist, spot_rets_hist, default_beta=0.0
         ),
-        realized_hedged_beta=_estimate_causal_beta(
+        realized_hedged_beta=_estimate_ols_beta(
             hedged_rets_hist, spot_rets_hist, default_beta=0.0
         ),
         hedged_total_return=hedged_navs[-1] / max(hedged_navs[0], _ZERO_TOL) - 1.0,

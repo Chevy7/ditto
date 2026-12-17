@@ -210,4 +210,258 @@ describe("Stage A3A Execution Bridge UI", () => {
 		expect(fileInput.accept).toContain(".xlsx");
 		expect(fileInput.accept).toContain(".xls");
 	});
+
+	it("excludes vetoed, hold, and 0-remaining-share rows from SignalsPage order basket even when selected", async () => {
+		const user = userEvent.setup();
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText },
+		});
+
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 1,
+						signals: [
+							{
+								signal_id: "sig-ok-buy",
+								strategy_id: "strat-1",
+								strategy_name: "核心动量",
+								signal_date: "2026-10-15",
+								intended_trade_date: "2026-10-15",
+								instrument_id: 1000001,
+								ts_code: "600519.SH",
+								name: "贵州茅台",
+								industry: "食品饮料",
+								direction: "buy",
+								rank: 1,
+								score: 0.95,
+								target_weight: 0.25,
+								paper_current_weight: 0,
+								manual_current_weight: 0,
+								weight_delta_vs_manual: 0.25,
+								reference_price: 1700.0,
+								is_suspended: false,
+								is_one_word_limit: false,
+								has_recent_unlock_30d: false,
+								is_vetoed: false,
+								veto_reason_code: null,
+							},
+							{
+								signal_id: "sig-vetoed",
+								strategy_id: "strat-1",
+								strategy_name: "核心动量",
+								signal_date: "2026-10-15",
+								intended_trade_date: "2026-10-15",
+								instrument_id: 1000002,
+								ts_code: "000001.SZ",
+								name: "平安银行",
+								industry: "银行",
+								direction: "buy",
+								rank: 2,
+								score: 0.85,
+								target_weight: 0.2,
+								paper_current_weight: 0,
+								manual_current_weight: 0,
+								weight_delta_vs_manual: 0.2,
+								reference_price: 12.0,
+								is_suspended: false,
+								is_one_word_limit: false,
+								has_recent_unlock_30d: false,
+								is_vetoed: true,
+								veto_reason_code: "THESIS_INVALIDATED",
+							},
+							{
+								signal_id: "sig-hold",
+								strategy_id: "strat-1",
+								strategy_name: "核心动量",
+								signal_date: "2026-10-15",
+								intended_trade_date: "2026-10-15",
+								instrument_id: 1000003,
+								ts_code: "300750.SZ",
+								name: "宁德时代",
+								industry: "电力设备",
+								direction: "hold",
+								rank: 3,
+								score: 0.75,
+								target_weight: 0.2,
+								paper_current_weight: 0.2,
+								manual_current_weight: 0.2,
+								weight_delta_vs_manual: 0.0,
+								reference_price: 210.0,
+								is_suspended: false,
+								is_one_word_limit: false,
+								has_recent_unlock_30d: false,
+								is_vetoed: false,
+								veto_reason_code: null,
+							},
+							{
+								signal_id: "sig-fully-booked",
+								strategy_id: "strat-1",
+								strategy_name: "核心动量",
+								signal_date: "2026-10-15",
+								intended_trade_date: "2026-10-15",
+								instrument_id: 1000004,
+								ts_code: "601318.SH",
+								name: "中国平安",
+								industry: "非银金融",
+								direction: "buy",
+								rank: 4,
+								score: 0.7,
+								target_weight: 0.15,
+								paper_current_weight: 0,
+								manual_current_weight: 0,
+								weight_delta_vs_manual: 0.15,
+								reference_price: 55.0,
+								is_suspended: false,
+								is_one_word_limit: false,
+								has_recent_unlock_30d: false,
+								is_vetoed: false,
+								veto_reason_code: null,
+							},
+						],
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({
+					data: {
+						plans: [
+							{
+								plan_id: "plan-booked-1",
+								signal_id: "sig-fully-booked",
+								strategy_id: "strat-1",
+								instrument_id: 1000004,
+								signal_date: "2026-10-15",
+								direction: "buy",
+								plan_price: "55.00",
+								stop_price: null,
+								target_price: null,
+								note: "",
+								account_id: "manual-a",
+								progress: {
+									status: "fully_booked",
+									planned_shares: 300,
+									booked_shares: 300,
+									confirmed_pending_shares: 0,
+									remaining_shares: 0,
+									fill_ratio: 1,
+									progress_label: "已全额登记 300 / 300 股",
+									linked_event_ids: ["ev-1"],
+								},
+								created_at: "2026-10-15T09:00:00Z",
+								updated_at: "2026-10-15T09:30:00Z",
+							},
+						],
+					},
+				}),
+			),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+
+		await screen.findByTestId("signals-order-basket-bar");
+		// Select all checkboxes (even if vetoed/hold/fully_booked are checked)
+		for (const cb of screen.queryAllByRole("checkbox")) {
+			if ((cb as HTMLInputElement).getAttribute("data-testid") !== "signals-netted-only-toggle") {
+				await user.click(cb);
+			}
+		}
+
+		await user.click(screen.getByTestId("signals-basket-copy-btn"));
+		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+		const payload = String(writeText.mock.calls[0]?.[0]);
+		expect(payload).toContain("600519.SH");
+		expect(payload).not.toContain("000001.SZ");
+		expect(payload).not.toContain("300750.SZ");
+		expect(payload).not.toContain("601318.SH");
+	});
+
+	it("disables mutually exclusive sibling cash drafts after committing one cash adjustment", async () => {
+		const user = userEvent.setup();
+		const postedEvents: unknown[] = [];
+
+		server.use(
+			http.post("/api/v1/portfolio/accounts/manual-a/reconcile-snapshot", async () =>
+				HttpResponse.json({
+					data: {
+						account_id: "manual-a",
+						as_of: "2026-08-31",
+						reconciled: false,
+						ditto_cash_total: "80000.00",
+						broker_cash: "80100.00",
+						cash_delta: "100.00",
+						matched_count: 0,
+						mismatch_count: 0,
+						unresolved_count: 0,
+						position_diffs: [],
+						adjustment_drafts: [
+							{
+								draft_id: "cash-interest-in",
+								category: "cash",
+								event_type: "interest",
+								trade_date: "2026-08-31",
+								settlement_date: "2026-08-31",
+								idempotency_key: "reconcile:2026-08-31:cash-int:1",
+								instrument_id: null,
+								symbol: null,
+								quantity: "0",
+								price: "0",
+								gross_amount: "100.00",
+								flow_position: null,
+								note: "漏记利息 +100.00",
+								reason: "券商多出 +100.00",
+							},
+							{
+								draft_id: "cash-deposit-alt",
+								category: "cash",
+								event_type: "deposit",
+								trade_date: "2026-08-31",
+								settlement_date: "2026-08-31",
+								idempotency_key: "reconcile:2026-08-31:cash-dep:1",
+								instrument_id: null,
+								symbol: null,
+								quantity: "0",
+								price: "0",
+								gross_amount: "100.00",
+								flow_position: "end_of_day",
+								note: "漏记转入 +100.00",
+								reason: "备选分类：银证转入",
+							},
+						],
+						warnings: [],
+					},
+				}),
+			),
+			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
+				postedEvents.push(await request.json());
+				return HttpResponse.json({ data: { status: "created" } }, { status: 201 });
+			}),
+		);
+
+		render(
+			<ManualSnapshotReconcilePanel
+				accountId="manual-a"
+				asOf="2026-08-31"
+				currentCash="80000.00"
+				onReconciled={vi.fn()}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+
+		await user.click(screen.getByTestId("reconcile-run-btn"));
+		const intBtn = await screen.findByTestId("reconcile-commit-draft-cash-interest-in");
+		const depBtn = screen.getByTestId("reconcile-commit-draft-cash-deposit-alt");
+		expect(depBtn).toBeEnabled();
+
+		await user.click(intBtn);
+		await waitFor(() => expect(postedEvents).toHaveLength(1));
+		expect(intBtn).toBeDisabled();
+		expect(depBtn).toBeDisabled();
+		expect(depBtn).toHaveTextContent("已由同组现金草稿覆盖");
+	});
 });

@@ -740,7 +740,13 @@ class StrategyPortfolioService:
             for pkg in pkgs:
                 if pkg.signal_date > cutoff:
                     continue
-                d_iso = pkg.signal_date.isoformat()
+                # Execute POST_CLOSE(D) signal on intended_trade_date (D+1),
+                # never at day D's own close (prevents same-day EOD look-ahead).
+                intended = getattr(pkg, "intended_trade_date", None)
+                exec_date = intended if isinstance(intended, date) else pkg.signal_date
+                if exec_date > cutoff or exec_date < start_date:
+                    continue
+                d_iso = exec_date.isoformat()
                 by_iid = {
                     int(item.instrument_id): float(item.target_weight)
                     for item in pkg.items
@@ -772,14 +778,22 @@ class StrategyPortfolioService:
             )
             if px_df.is_empty():
                 continue
+            adj_col = "adj_factor" if dataset_key == "equity_daily" else "fund_adj"
+            has_adj = adj_col in px_df.columns
             for row in px_df.iter_rows(named=True):
                 td = row.get("trade_date")
                 close = row.get("close")
                 iid = row.get("instrument_id")
                 if td is None or close is None or iid is None:
                     continue
+                px_val = float(close)
+                if has_adj:
+                    adj_raw = row.get(adj_col)
+                    if adj_raw is None or float(adj_raw) <= 0.0:
+                        continue  # fail closed on missing/non-positive split factor
+                    px_val *= float(adj_raw)
                 iso = td.isoformat() if isinstance(td, date) else str(td)[:10]
-                prices_by_date.setdefault(iso, {})[int(iid)] = float(close)
+                prices_by_date.setdefault(iso, {})[int(iid)] = px_val
         return prices_by_date
 
     def simulate_joint_cash_backtest(

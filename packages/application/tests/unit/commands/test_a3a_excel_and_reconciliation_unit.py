@@ -19,6 +19,7 @@ from ditto_application.commands.account_ledger import (
 )
 from ditto_application.commands.account_reconciliation import (
     BrokerPositionSnapshotInput,
+    ReconciliationLookups,
     parse_broker_snapshot_text,
     reconcile_account_snapshot,
 )
@@ -34,8 +35,12 @@ from ditto_application.commands.statement_parsers import (
 from ditto_application.exceptions import AppCommandError
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
-from ditto_portfolio.account_ledger import AccountEventType, AccountKind
+from ditto_portfolio.account_ledger import (
+    AccountEventType,
+    AccountKind,
+)
 from ditto_portfolio.account_projection import (
+    AccountLedgerRebuilder,
     CashSnapshot,
     PortfolioPositionSnapshot,
     PortfolioSnapshot,
@@ -278,7 +283,7 @@ def test_five_cn_broker_templates_and_special_asset_events() -> None:
     assert "可转债" in cb_sell.tags
 
     cb_conv = res.items[3].event
-    assert cb_conv.event_type is AccountEventType.OTHER_CORPORATE_ACTION
+    assert cb_conv.event_type is AccountEventType.TRANSFER_OUT
     assert "可转债转股" in cb_conv.tags
 
     ipo_buy = res.items[4].event
@@ -402,8 +407,10 @@ def test_reconcile_account_snapshot_diffs_and_idempotent_drafts(tmp_path) -> Non
             ),
             BrokerPositionSnapshotInput("000001.SZ", Decimal("500"), Decimal("10.00")),
         ),
-        symbol_resolver=_resolver,
-        label_lookup=_label_lookup,
+        lookups=ReconciliationLookups(
+            symbol_resolver=_resolver,
+            label_lookup=_label_lookup,
+        ),
     )
     assert matched.reconciled is True
     assert matched.matched_count == 2
@@ -422,8 +429,10 @@ def test_reconcile_account_snapshot_diffs_and_idempotent_drafts(tmp_path) -> Non
             ),
         ),
         snapshot_text="510300.SH,1000,4.10,沪深300ETF\n999999.SH,100,10.00,未知股",
-        symbol_resolver=_resolver,
-        label_lookup=_label_lookup,
+        lookups=ReconciliationLookups(
+            symbol_resolver=_resolver,
+            label_lookup=_label_lookup,
+        ),
     )
     assert res_pos.reconciled is False
     assert res_pos.mismatch_count == 3
@@ -450,7 +459,6 @@ def test_reconcile_account_snapshot_diffs_and_idempotent_drafts(tmp_path) -> Non
             BrokerPositionSnapshotInput("101", Decimal("100")),
             BrokerPositionSnapshotInput("102", Decimal("500")),
         ),
-        symbol_resolver=None,
     )
     assert res_neg.cash_delta == Decimal("-50.00")
     neg_types = {d.draft_id: d.event_type for d in res_neg.adjustment_drafts}
@@ -510,3 +518,194 @@ def test_reconcile_account_snapshot_diffs_and_idempotent_drafts(tmp_path) -> Non
     assert e2e.reconciled is False
     assert e2e.cash_delta == Decimal("88.50")
     journal.close()
+
+
+@pytest.mark.unit
+def test_reconcile_missing_price_warns_and_stripped_zero_szse_resolves() -> None:
+    """Missing price warns instead of price=0 draft; stripped-zero SZSE resolves."""
+    snapshot = PortfolioSnapshot(
+        account_id="manual-p",
+        account_kind=AccountKind.MANUAL,
+        as_of="2026-08-31",
+        currency="CNY",
+        cash=CashSnapshot(
+            available=Decimal("50000"),
+            frozen=Decimal("0"),
+            settled=Decimal("50000"),
+        ),
+        positions=(),
+        total_value=Decimal("50000.00"),
+        unrealized_pnl=Decimal("0.00"),
+        realized_pnl=Decimal("0.00"),
+        total_fees=Decimal("0.00"),
+        valuation_complete=True,
+        event_count=1,
+        ledger_hash="hash-p",
+    )
+
+    def _sz_resolver(sym: str, _td: date | None) -> int | None:
+        return {
+            "000001.SZ": 1_000_001,
+            "002594.SZ": 1_002_594,
+            "000001": 1_000_001,
+            "002594": 1_002_594,
+        }.get(sym)
+
+    # 1) Stripped-zero SZSE tickers ("1" -> 000001, "2594" -> 002594) resolve via
+    # symbol_resolver instead of being treated as raw instrument_id 1 / 2594;
+    # and missing avg_cost without market_price_lookup emits warning (no price=0 draft).
+    res_no_px = reconcile_account_snapshot(
+        as_of="2026-08-31",
+        snapshot=snapshot,
+        broker_cash=Decimal("50000"),
+        broker_positions=(
+            BrokerPositionSnapshotInput(symbol_or_id="1", quantity=Decimal("100")),
+            BrokerPositionSnapshotInput(symbol_or_id="2594", quantity=Decimal("200")),
+        ),
+        lookups=ReconciliationLookups(symbol_resolver=_sz_resolver),
+    )
+    by_id = {d.instrument_id: d for d in res_no_px.position_diffs}
+    assert 1_000_001 in by_id
+    assert 1_002_594 in by_id
+    assert 1 not in by_id
+    assert 2594 not in by_id
+    assert not [d for d in res_no_px.adjustment_drafts if d.category == "position"]
+    assert len(res_no_px.warnings) == 2
+    assert all("缺少成本价与参考市价" in w for w in res_no_px.warnings)
+
+    # 2) Valid market_price_lookup (> 0) enables committable position drafts.
+    res_with_px = reconcile_account_snapshot(
+        as_of="2026-08-31",
+        snapshot=snapshot,
+        broker_cash=Decimal("50000"),
+        broker_positions=(
+            BrokerPositionSnapshotInput(symbol_or_id="1", quantity=Decimal("100")),
+        ),
+        lookups=ReconciliationLookups(
+            symbol_resolver=_sz_resolver,
+            market_price_lookup=lambda iid, _as_of: (
+                Decimal("12.50") if iid == 1_000_001 else None
+            ),
+        ),
+    )
+    pos_drafts = [d for d in res_with_px.adjustment_drafts if d.category == "position"]
+    assert len(pos_drafts) == 1
+    assert pos_drafts[0].price == Decimal("12.5000")
+    assert pos_drafts[0].gross_amount == Decimal("1250.00")
+
+
+@pytest.mark.unit
+def test_gc001_principal_return_not_booked_as_interest_and_cb_conversion_replays(
+    tmp_path,
+) -> None:
+    """GC001 principal rows never book as INTEREST; 2-leg CB conversion replays."""
+    # 1) GC001 maturity edge cases
+    gc_csv = "\n".join(
+        [
+            "发生日期,证券代码,证券名称,业务名称,成交数量,成交均价,成交总金额,发生金额,资金余额,佣金,印花税,过户费",
+            # Blank principal with >= 10k settle_amt -> skipped, not INTEREST!
+            "2026-06-02,204001,GC001,拆出质押购回,1000,2.50,,100006.85,150006.85,0,0,0",
+            # Pure principal return (settle_amt == trade_amt) -> skipped!
+            "2026-06-03,204001,GC001,拆出质押购回,1000,2.50,100000.00,100000.00,150000.00,0,0,0",
+            # Valid maturity with alias column 成交总金额 -> net interest 5.50!
+            "2026-06-04,204001,GC001,拆出质押购回,1000,2.50,100000.00,100005.50,150005.50,0,0,0",
+        ]
+    )
+    gc_res = parse_statement(
+        gc_csv,
+        parser_format="eastmoney",
+        actor="user",
+        batch_key="gc-edge",
+        symbol_resolver=_resolver,
+    )
+    assert gc_res.errors == ()
+    assert len(gc_res.items) == 1
+    assert gc_res.items[0].event.event_type is AccountEventType.INTEREST
+    assert gc_res.items[0].event.gross_amount == Decimal("5.50")
+    assert len(gc_res.warnings) >= 2
+
+    # 2) Two-leg CB conversion: bond -100 (TRANSFER_OUT) + stock +850 (TRANSFER_IN)
+    def _cb_resolver(sym: str, _td: date | None) -> int | None:
+        return {"113050": 301, "601009": 601}.get(sym.split(".", maxsplit=1)[0])
+
+    cb_csv = "\n".join(
+        [
+            "发生日期,证券代码,证券名称,业务名称,成交数量,成交均价,成交金额,发生金额,资金余额,佣金,印花税,过户费",
+            "2026-06-01,113050,南银转债,可转债买入,100,100.00,10000.00,-10000.00,90000.00,0,0,0",
+            "2026-06-05,113050,南银转债,可转债转股,-100,100.00,10000.00,0.00,90000.00,0,0,0",
+            "2026-06-05,601009,南京银行,可转债转股,850,11.7647,10000.00,0.00,90000.00,0,0,0",
+        ]
+    )
+    cb_res = parse_statement(
+        cb_csv,
+        parser_format="eastmoney",
+        actor="user",
+        batch_key="cb-conv-2leg",
+        symbol_resolver=_cb_resolver,
+    )
+    assert cb_res.errors == ()
+    assert cb_res.items[0].event.event_type is AccountEventType.BUY
+    assert {
+        int(it.event.instrument_id): it.event.event_type
+        for it in cb_res.items[1:]
+        if it.event.instrument_id is not None
+    } == {
+        301: AccountEventType.TRANSFER_OUT,
+        601: AccountEventType.TRANSFER_IN,
+    }
+    now = datetime(2026, 6, 5, 15, 0, tzinfo=UTC)
+    journal = SqliteAccountEventJournal(str(tmp_path / "cb_conv.sqlite"))
+    try:
+        account = CreateAccountHandler(journal=journal).handle(
+            CreateAccountCommand.manual(
+                account_id="manual-cb",
+                name="转债账户",
+                opened_at=now,
+            )
+        )
+        handler = ManualAccountCommandHandler(journal=journal, clock=lambda: now)
+        handler.record(
+            RecordManualEventCommand(
+                account_id="manual-cb",
+                event=ManualEventInput.cash(
+                    event_type="opening_cash",
+                    trade_date="2026-06-01",
+                    settlement_date="2026-06-01",
+                    idempotency_key="open-cb-1",
+                    actor="user",
+                    amount=Decimal("100000.00"),
+                ),
+            )
+        )
+        for parsed in cb_res.items:
+            ev = parsed.event
+            handler.record(
+                RecordManualEventCommand(
+                    account_id="manual-cb",
+                    event=ManualEventInput(
+                        event_type=ev.event_type,
+                        trade_date=ev.trade_date,
+                        settlement_date=ev.settlement_date,
+                        idempotency_key=ev.idempotency_key,
+                        actor=ev.actor,
+                        instrument_id=ev.instrument_id,
+                        quantity=ev.quantity,
+                        price=ev.price,
+                        gross_amount=ev.gross_amount,
+                        fees=ev.fees,
+                        tax=ev.tax,
+                        net_cash=ev.net_cash,
+                    ),
+                )
+            )
+        rebuilt = AccountLedgerRebuilder().rebuild(
+            account=account.account,
+            events=tuple(journal.list_events("manual-cb")),
+            as_of="2026-06-05",
+        )
+        pos_by_id = {int(p.instrument_id): p.quantity for p in rebuilt.positions}
+        # Bond 301 fully exited (0 shares); converted equity 601 holds 850 shares!
+        assert pos_by_id.get(301, Decimal("0")) == Decimal("0")
+        assert pos_by_id[601] == Decimal("850")
+    finally:
+        journal.close()

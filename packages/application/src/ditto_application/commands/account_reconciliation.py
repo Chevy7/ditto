@@ -26,13 +26,27 @@ __all__ = [
     "AccountSnapshotReconciliationResult",
     "BrokerPositionSnapshotInput",
     "InstrumentLabelLookup",
+    "MarketPriceLookup",
     "PositionReconciliationDiff",
     "ReconciliationAdjustmentDraft",
+    "ReconciliationLookups",
     "parse_broker_snapshot_text",
     "reconcile_account_snapshot",
 ]
 
 type InstrumentLabelLookup = Callable[[int], tuple[str, str] | None]
+type MarketPriceLookup = Callable[[int, date], Decimal | None]
+
+
+@dataclass(frozen=True, slots=True)
+class ReconciliationLookups:
+    """Optional resolver & price callbacks for broker snapshot reconciliation."""
+
+    symbol_resolver: SymbolResolver | None = None
+    label_lookup: InstrumentLabelLookup | None = None
+    market_price_lookup: MarketPriceLookup | None = None
+
+
 type PositionDiffStatus = Literal[
     "matched",
     "qty_mismatch",
@@ -244,6 +258,9 @@ def parse_broker_snapshot_text(
     return tuple(positions), tuple(warnings)
 
 
+_LAKE_ID_MIN_DIGITS: Final[int] = 7
+
+
 def _parse_positive_int(raw: str) -> int | None:
     try:
         parsed = int(raw)
@@ -259,18 +276,24 @@ def _resolve_symbol_or_id(
     symbol_resolver: SymbolResolver | None,
 ) -> int | None:
     cleaned = raw_symbol.strip()
-    if cleaned.isdigit() and len(cleaned) != _CN_TICKER_DIGITS:
-        parsed = _parse_positive_int(cleaned)
-        if parsed is not None:
-            return parsed
     if symbol_resolver is not None:
         resolved = symbol_resolver(cleaned, as_of_day)
         if resolved is not None:
             return resolved
-    if cleaned.isdigit() and symbol_resolver is None:
-        parsed = _parse_positive_int(cleaned)
-        if parsed is not None:
-            return parsed
+        # Broker Excel exports frequently strip leading zeros from SZSE tickers
+        # (e.g., '000001' -> '1', '002594' -> '2594'). Zero-pad before giving up
+        # so stripped tickers are never mis-cast to bogus internal IDs.
+        if cleaned.isdigit() and 1 <= len(cleaned) < _CN_TICKER_DIGITS:
+            padded = cleaned.zfill(_CN_TICKER_DIGITS)
+            resolved_padded = symbol_resolver(padded, as_of_day)
+            if resolved_padded is not None:
+                return resolved_padded
+        # Only accept raw numeric internal IDs when length >= 7 (Lake v2 1_000_001+).
+        if cleaned.isdigit() and len(cleaned) >= _LAKE_ID_MIN_DIGITS:
+            return _parse_positive_int(cleaned)
+        return None
+    if cleaned.isdigit():
+        return _parse_positive_int(cleaned)
     return None
 
 
@@ -298,7 +321,8 @@ def _build_position_draft(
     account_id: str,
     as_of: str,
     diff: PositionReconciliationDiff,
-) -> ReconciliationAdjustmentDraft:
+    fallback_market_price: Decimal | None = None,
+) -> ReconciliationAdjustmentDraft | None:
     if diff.instrument_id is None:
         raise AppCommandError("cannot build position draft without instrument_id")
     abs_qty = abs(diff.delta_quantity)
@@ -308,9 +332,15 @@ def _build_position_draft(
         else (
             diff.ditto_avg_cost
             if diff.ditto_avg_cost is not None and diff.ditto_avg_cost > _ZERO
-            else _ZERO
+            else (
+                fallback_market_price
+                if fallback_market_price is not None and fallback_market_price > _ZERO
+                else _ZERO
+            )
         )
     )
+    if ref_price <= _ZERO:
+        return None
     event_type: Literal["transfer_in", "transfer_out"] = (
         "transfer_in" if diff.delta_quantity > _ZERO else "transfer_out"
     )
@@ -491,20 +521,25 @@ def _diff_positions(
     *,
     account_id: str,
     as_of: str,
+    as_of_day: date,
     ditto_by_id: dict[int, PortfolioPositionSnapshot],
     broker_agg_qty: dict[int, Decimal],
     broker_meta: dict[int, tuple[str, str | None, Decimal | None]],
-    label_lookup: InstrumentLabelLookup | None,
+    lookups: ReconciliationLookups,
 ) -> tuple[
     list[PositionReconciliationDiff],
     list[ReconciliationAdjustmentDraft],
+    list[str],
     int,
     int,
 ]:
     diffs: list[PositionReconciliationDiff] = []
     drafts: list[ReconciliationAdjustmentDraft] = []
+    price_warnings: list[str] = []
     matched = 0
     mismatched = 0
+    label_lookup = lookups.label_lookup
+    market_price_lookup = lookups.market_price_lookup
 
     for iid in sorted(set(ditto_by_id.keys()) | set(broker_agg_qty.keys())):
         d_pos = ditto_by_id.get(iid)
@@ -538,10 +573,27 @@ def _diff_positions(
         )
         diffs.append(diff)
         if abs(diff.delta_quantity) > _QTY_TOLERANCE:
-            drafts.append(
-                _build_position_draft(account_id=account_id, as_of=as_of, diff=diff)
+            fallback_px = (
+                market_price_lookup(iid, as_of_day)
+                if market_price_lookup is not None
+                and (broker_cost is None or broker_cost <= _ZERO)
+                and (ditto_cost is None or ditto_cost <= _ZERO)
+                else None
             )
-    return diffs, drafts, matched, mismatched
+            draft = _build_position_draft(
+                account_id=account_id,
+                as_of=as_of,
+                diff=diff,
+                fallback_market_price=fallback_px,
+            )
+            if draft is not None:
+                drafts.append(draft)
+            else:
+                price_warnings.append(
+                    f"持仓 {symbol} 缺少成本价与参考市价, "
+                    "需人工补充正数参考价后再入账调账"
+                )
+    return diffs, drafts, price_warnings, matched, mismatched
 
 
 def reconcile_account_snapshot(
@@ -551,10 +603,10 @@ def reconcile_account_snapshot(
     broker_positions: Sequence[BrokerPositionSnapshotInput],
     as_of: str | None = None,
     snapshot_text: str | None = None,
-    symbol_resolver: SymbolResolver | None = None,
-    label_lookup: InstrumentLabelLookup | None = None,
+    lookups: ReconciliationLookups | None = None,
 ) -> AccountSnapshotReconciliationResult:
     """Compare Ditto's rebuilt ledger snapshot against broker holdings & cash."""
+    resolved_lookups = lookups if lookups is not None else ReconciliationLookups()
     account_id = snapshot.account_id
     effective_as_of = as_of or snapshot.as_of
     try:
@@ -577,7 +629,7 @@ def reconcile_account_snapshot(
         _resolve_broker_positions(
             combined_positions,
             as_of_day=as_of_day,
-            symbol_resolver=symbol_resolver,
+            symbol_resolver=resolved_lookups.symbol_resolver,
         )
     )
     warnings.extend(resolve_warns)
@@ -585,14 +637,22 @@ def reconcile_account_snapshot(
     ditto_by_id: dict[int, PortfolioPositionSnapshot] = {
         pos.instrument_id: pos for pos in snapshot.positions
     }
-    position_diffs, adjustment_drafts, matched_count, mismatch_count = _diff_positions(
+    (
+        position_diffs,
+        adjustment_drafts,
+        price_warnings,
+        matched_count,
+        mismatch_count,
+    ) = _diff_positions(
         account_id=account_id,
         as_of=effective_as_of,
+        as_of_day=as_of_day,
         ditto_by_id=ditto_by_id,
         broker_agg_qty=broker_agg_qty,
         broker_meta=broker_meta,
-        label_lookup=label_lookup,
+        lookups=resolved_lookups,
     )
+    warnings.extend(price_warnings)
     position_diffs.extend(unresolved_diffs)
 
     ditto_cash_total = snapshot.cash.total.quantize(_MONEY_Q, rounding=ROUND_HALF_UP)

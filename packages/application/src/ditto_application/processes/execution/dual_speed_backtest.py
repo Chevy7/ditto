@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import math
+import os
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -547,12 +551,28 @@ def _slice_panel(
                 def_col = panel.instrument_ids.index(defensive_asset_instrument_id)
                 finite = finite.copy()
                 finite[:, def_col] = False
-            cnt = np.sum(finite, axis=1)
-            in_panel_prefix = np.where(
-                cnt > 0,
-                np.sum(np.where(finite, pre_close, 0.0), axis=1) / np.maximum(cnt, 1),
-                np.nan,
-            )
+            # Compound equal-weight daily simple returns from pre_window anchor
+            # so fold boundaries never suffer raw-price vs return-index scale jumps.
+            anchor = 100.0
+            if pre_parts and pre_parts[-1].size > 0:
+                last_pre = float(pre_parts[-1][-1])
+                if math.isfinite(last_pre) and last_pre > 0.0:
+                    anchor = last_pre
+            in_panel_prefix = np.empty(first_i, dtype=np.float64)
+            level = anchor
+            in_panel_prefix[0] = level
+            for t in range(1, first_i):
+                valid_pair = finite[t] & finite[t - 1]
+                if np.any(valid_pair):
+                    ew_ret = float(
+                        np.mean(
+                            pre_close[t, valid_pair] / pre_close[t - 1, valid_pair]
+                            - 1.0
+                        )
+                    )
+                    if math.isfinite(ew_ret):
+                        level *= max(1.0 + ew_ret, 1e-6)
+                in_panel_prefix[t] = level
             pre_parts.append(in_panel_prefix)
     sliced_pre_idx = (
         np.ascontiguousarray(np.concatenate(pre_parts)) if pre_parts else None
@@ -1101,9 +1121,26 @@ class DualSpeedBacktestService:
             return
         try:
             self._trial_dedup_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._trial_dedup_path.with_suffix(".json.tmp")
-            tmp.write_bytes(orjson.dumps(sorted(self._recorded_trial_keys)))
-            tmp.replace(self._trial_dedup_path)
+            lock_path = self._trial_dedup_path.with_suffix(".lock")
+            with lock_path.open("a+b") as lock_fh:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+                try:
+                    merged = set(self._recorded_trial_keys)
+                    if self._trial_dedup_path.exists():
+                        with contextlib.suppress(OSError, ValueError):
+                            raw = orjson.loads(self._trial_dedup_path.read_bytes())
+                            if isinstance(raw, list):
+                                merged.update(
+                                    str(item) for item in raw if isinstance(item, str)
+                                )
+                    self._recorded_trial_keys.update(merged)
+                    tmp = self._trial_dedup_path.with_name(
+                        f".{self._trial_dedup_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+                    )
+                    tmp.write_bytes(orjson.dumps(sorted(merged)))
+                    tmp.replace(self._trial_dedup_path)
+                finally:
+                    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
         except OSError:
             pass
 

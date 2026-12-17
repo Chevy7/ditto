@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Final
 
@@ -39,6 +39,8 @@ _ZERO_TOL: Final[float] = 1e-12
 _TRADING_DAYS_PER_YEAR: Final[float] = 244.0
 _STAMP_CUTOFF_DATE: Final[str] = "2023-08-28"
 _MIN_SERIES_LEN: Final[int] = 2
+_THURSDAY_WEEKDAY: Final[int] = 3
+_THURSDAY_OCCUPANCY_DAYS: Final[int] = 3
 
 
 def historical_a_share_stamp_duty_rate(trade_date: str) -> float:
@@ -309,6 +311,29 @@ class _JointSimState:
     unnetted_total_cost: float = 0.0
     gross_turnover_sum: float = 0.0
     unnetted_order_count: int = 0
+    active_sleeve_targets: dict[str, Mapping[int, float]] = field(default_factory=dict)
+
+
+def _sse_gc001_occupancy_days(
+    *,
+    prev_date: str,
+    cur_date: str,
+    next_date: str | None,
+) -> int:
+    """
+    SSE GC001 T+1 occupancy days paired with ``prev_date``'s lending rate.
+
+    Under SSE T+1 settlement rules, lending on day ``t-1`` (``prev_date``) settles
+    on day ``t`` (``cur_date``) and earns interest through day ``t+1`` (``next_date``):
+    Thursday's rate occupies Fri-Sun (3 days), Friday's rate occupies Mon (1 day).
+    """
+    if next_date is not None:
+        return _calendar_days_between(cur_date, next_date)
+    return (
+        _THURSDAY_OCCUPANCY_DAYS
+        if date.fromisoformat(prev_date).weekday() == _THURSDAY_WEEKDAY
+        else 1
+    )
 
 
 def _credit_gc001_interest(
@@ -317,12 +342,15 @@ def _credit_gc001_interest(
     sids: tuple[str, ...],
     prev_date: str | None,
     cur_date: str,
+    next_date: str | None,
     prev_rate: float | None,
     cfg: JointCashBacktestConfig,
 ) -> None:
     if prev_date is None or cfg.gc001 is None or not cfg.gc001.enabled:
         return
-    cal_days = _calendar_days_between(prev_date, cur_date)
+    cal_days = _sse_gc001_occupancy_days(
+        prev_date=prev_date, cur_date=cur_date, next_date=next_date
+    )
     repo_inc = compute_gc001_daily_repo_income(
         state.net_cash,
         prev_day_annual_rate=prev_rate,
@@ -350,7 +378,15 @@ def _step_rebalance_day(
     trade_date: str,
     cfg: JointCashBacktestConfig,
 ) -> None:
-    combined = _combine_net_target_weights(sids, norm_weights, day_targets)
+    # Carry forward non-rebalancing sleeves' last active targets so staggered
+    # rebalance schedules (e.g. weekly + monthly) retain non-rebalancing holdings
+    # identically to the separate-sleeve baseline instead of liquidating them.
+    for s, s_tgt in day_targets.items():
+        if s in norm_weights:
+            state.active_sleeve_targets[s] = s_tgt
+    combined = _combine_net_target_weights(
+        sids, norm_weights, state.active_sleeve_targets
+    )
     state.net_cash, net_to, net_cost, net_orders = _rebalance_single_pool(
         cash=state.net_cash,
         shares=state.net_shares,
@@ -424,16 +460,18 @@ def simulate_joint_cash_multi_strategy(
     prev_date: str | None = None
     prev_gc001_rate: float | None = None
 
-    for d in ordered_dates:
+    for idx, d in enumerate(ordered_dates):
         for iid, px in prices_by_date.get(d, {}).items():
             if math.isfinite(px) and px > _ZERO_TOL:
                 last_prices[int(iid)] = float(px)
 
+        next_date = ordered_dates[idx + 1] if idx + 1 < len(ordered_dates) else None
         _credit_gc001_interest(
             state,
             sids=sids,
             prev_date=prev_date,
             cur_date=d,
+            next_date=next_date,
             prev_rate=prev_gc001_rate,
             cfg=cfg,
         )

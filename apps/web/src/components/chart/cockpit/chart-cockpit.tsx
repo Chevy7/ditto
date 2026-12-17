@@ -1313,6 +1313,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	useEffect(() => {
 		if (prevChartIdRef.current !== chartId) {
 			prevChartIdRef.current = chartId;
+			setDrawings([]);
+			setDrawingTool("pointer");
+			pendingAnchorRef.current = null;
 			if (!isControlledPinned && pinnedTime !== null) {
 				updatePinnedTime(null);
 			}

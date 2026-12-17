@@ -995,10 +995,30 @@ _SPECIAL_CN_OP_RULES: Final[
 )
 
 
+_GC001_TRADE_AMT_COLS: Final[tuple[str, ...]] = (
+    "成交金额",
+    "成交额",
+    "成交总金额",
+    "本金",
+    "发生本金",
+)
+_GC001_PRINCIPAL_FLOOR_CNY: Final[Decimal] = Decimal("10000")
+
+
+def _is_cb_symbol(raw_symbol: str | None) -> bool:
+    if not raw_symbol:
+        return False
+    digits = _clean_cell(raw_symbol).split(".", 1)[0]
+    if _is_repo_symbol(raw_symbol):
+        return False
+    return digits.startswith(("11", "12", "13"))
+
+
 def _match_special_cn_operation(
     cleaned: str,
     lowered: str,
     raw_symbol: str | None,
+    signed_qty: Decimal | None = None,
 ) -> tuple[bool, AccountEventType | None, tuple[str, ...], str | None]:
     if any(kw in lowered for kw in _GC001_MATURE_KEYWORDS) or (
         _is_repo_symbol(raw_symbol)
@@ -1016,11 +1036,27 @@ def _match_special_cn_operation(
             f"已跳过非成交/本金拆出行 ({cleaned}), 避免重复计入外部现金流",
         )
     if any(kw in lowered for kw in _CB_CONVERT_KEYWORDS):
+        # Map outgoing convertible bond leg -> TRANSFER_OUT (reduces bond holding)
+        # and incoming converted stock leg -> TRANSFER_IN (creates/increases equity)
+        # so AccountLedgerRebuilder preserves exact share conservation without
+        # doubling bonds or crashing on newly converted equity positions.
+        is_outgoing = (signed_qty is not None and signed_qty < _ZERO) or (
+            _is_cb_symbol(raw_symbol)
+            and (signed_qty is None or signed_qty <= _ZERO or "入" not in lowered)
+        )
+        ev = (
+            AccountEventType.TRANSFER_OUT
+            if is_outgoing
+            else AccountEventType.TRANSFER_IN
+        )
         return (
             True,
-            AccountEventType.OTHER_CORPORATE_ACTION,
+            ev,
             ("可转债转股",),
-            f"可转债转股 ({cleaned}) 已归类为公司行动, 请核对转股后股数与成本基数",
+            (
+                f"可转债转股 ({cleaned}) 已按方向映射为 {ev.value}, "
+                "请核对转股后股数与成本基数"
+            ),
         )
     for keywords, ev_type, tags in _SPECIAL_CN_OP_RULES:
         if any(kw in lowered for kw in keywords):
@@ -1032,6 +1068,7 @@ def _classify_cn_operation(
     raw_op: str,
     *,
     raw_symbol: str | None = None,
+    signed_qty: Decimal | None = None,
 ) -> tuple[AccountEventType | None, tuple[str, ...], str | None]:
     """Classify Chinese broker operations including GC001, CBs, and IPOs."""
     cleaned = _clean_cell(raw_op)
@@ -1039,7 +1076,7 @@ def _classify_cn_operation(
     if not cleaned:
         raise AppCommandError("missing 业务名称/买卖标志/操作")
     matched, special_type, special_tags, special_warn = _match_special_cn_operation(
-        cleaned, lowered, raw_symbol
+        cleaned, lowered, raw_symbol, signed_qty=signed_qty
     )
     if matched:
         return special_type, special_tags, special_warn
@@ -1261,7 +1298,12 @@ class TonghuashunStatementParser:
         fees: Decimal,
         tax: Decimal,
     ) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal, FlowPosition | None]:
-        if ev_type in {AccountEventType.BUY, AccountEventType.SELL}:
+        if ev_type in {
+            AccountEventType.BUY,
+            AccountEventType.SELL,
+            AccountEventType.TRANSFER_IN,
+            AccountEventType.TRANSFER_OUT,
+        }:
             return cls._normalize_ths_trade_amounts(
                 ev_type=ev_type,
                 qty=qty,
@@ -1315,8 +1357,11 @@ class TonghuashunStatementParser:
         raw_symbol = _first_col(row_map, _THS_SYMBOL_COLS) or None
         raw_name = _first_col(row_map, _THS_NAME_COLS) or None
         raw_op = _first_col(row_map, _THS_OP_COLS)
+        signed_qty = _parse_decimal(
+            _first_col(row_map, _THS_QTY_COLS), field_name="quantity"
+        )
         ev_type, extra_tags, op_warning = _classify_cn_operation(
-            raw_op, raw_symbol=raw_symbol
+            raw_op, raw_symbol=raw_symbol, signed_qty=signed_qty
         )
         if ev_type is None:
             return None, op_warning
@@ -1330,21 +1375,24 @@ class TonghuashunStatementParser:
             trade_day=trade_day,
             symbol_resolver=symbol_resolver,
         )
-        raw_qty = abs(
-            _parse_decimal(_first_col(row_map, _THS_QTY_COLS), field_name="quantity")
-        )
+        raw_qty = abs(signed_qty)
         raw_price = abs(
             _parse_decimal(_first_col(row_map, _THS_PRICE_COLS), field_name="price")
         )
-        if ev_type in {AccountEventType.BUY, AccountEventType.SELL}:
+        if ev_type in {
+            AccountEventType.BUY,
+            AccountEventType.SELL,
+            AccountEventType.TRANSFER_IN,
+            AccountEventType.TRANSFER_OUT,
+        }:
             raw_gross = abs(
                 _parse_decimal(
                     _first_col(row_map, _THS_GROSS_COLS), field_name="gross_amount"
                 )
             )
         elif "GC001逆回购" in extra_tags:
-            trade_amt = abs(
-                _parse_decimal(row_map.get("成交金额", ""), field_name="成交金额")
+            trade_amt = _first_nonzero_decimal_col(
+                row_map, _GC001_TRADE_AMT_COLS, field_name="成交金额"
             )
             settle_amt = _first_nonzero_decimal_col(
                 row_map,
@@ -1353,14 +1401,24 @@ class TonghuashunStatementParser:
             )
             if settle_amt > trade_amt > _ZERO:
                 raw_gross = settle_amt - trade_amt
-            else:
-                raw_gross = (
-                    settle_amt
-                    if settle_amt > _ZERO
-                    else _first_nonzero_decimal_col(
-                        row_map, _THS_GROSS_COLS, field_name="gross_amount"
-                    )
+            elif trade_amt > _ZERO and settle_amt <= trade_amt:
+                return (
+                    None,
+                    (
+                        f"已跳过逆回购本金归还行 (成交本金={trade_amt}, "
+                        f"发生金额={settle_amt}), 净利息为 0"
+                    ),
                 )
+            elif trade_amt <= _ZERO and settle_amt >= _GC001_PRINCIPAL_FLOOR_CNY:
+                return (
+                    None,
+                    (
+                        f"逆回购到期行缺少成交本金金额 (发生金额={settle_amt}), "
+                        "已跳过以避免将本金误记为利息"
+                    ),
+                )
+            else:
+                raw_gross = settle_amt
         else:
             # Non-trade cash/dividend/tax/fee rows often put "0.00" in 成交金额
             # and the actual amount in 发生金额 / 清算金额.

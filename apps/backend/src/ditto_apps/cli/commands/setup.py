@@ -86,7 +86,7 @@ TUSHARE_TIER_MATRIX: Final[dict[str, tuple[int, str]]] = {
     "smart_pledge_margin": (2000, "股权质押与两融余额"),
     "ref_dividend": (2000, "分红送转参考表"),
     "ref_industry_member": (2000, "申万行业 PIT 历史归属"),
-    "ref_index_weight": (2000, "指数成分股权重"),
+    "index_weights": (2000, "指数成分股权重"),
     "macro_cn_macro": (2000, "中国宏观利率与社融/PMI"),
     "macro_us_fred": (0, "FRED 海外宏观 (无需 Tushare 积分)"),
     "macro_fx_commodity": (0, "汇率与大宗商品 (无需 Tushare 积分)"),

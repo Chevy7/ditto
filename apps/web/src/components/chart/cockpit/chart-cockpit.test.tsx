@@ -1503,4 +1503,46 @@ describe("ChartCockpit 导出", () => {
 		await user.click(screen.getByTestId("chart-draw-clear-a2b-draw-scale"));
 		expect(screen.queryByTestId("chart-draw-clear-a2b-draw-scale")).not.toBeInTheDocument();
 	});
+
+	it("resets drawings and active drawing tool when chartId switches to another instrument", async () => {
+		const user = userEvent.setup();
+		const t1 = Date.UTC(2026, 9, 13) / 1000;
+		const t2 = Date.UTC(2026, 9, 14) / 1000;
+		const barsA = [
+			{ time: t1, open: 100, high: 102, low: 99, close: 101, volume: 1000 },
+			{ time: t2, open: 101, high: 103, low: 100, close: 102, volume: 1200 },
+		];
+		const barsB = [
+			{ time: t1, open: 10, high: 11, low: 9.8, close: 10.5, volume: 5000 },
+			{ time: t2, open: 10.5, high: 11.2, low: 10.2, close: 11.0, volume: 6000 },
+		];
+		const { rerender } = render(
+			<ChartCockpit
+				chartId="inst-600519"
+				rangeId="inst-600519"
+				ariaLabel="标的A画线隔离"
+				series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-up)", bars: barsA }]}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+
+		await user.click(screen.getByTestId("chart-draw-horizontal-inst-600519"));
+		act(() => {
+			for (const h of clickHandlers) {
+				h({ time: t2 as Time, point: { x: 100 as Coordinate, y: 80 as Coordinate } } as MouseEventParams<Time>);
+			}
+		});
+		expect(screen.getByTestId("chart-draw-clear-inst-600519")).toHaveTextContent("清除(1)");
+
+		rerender(
+			<ChartCockpit
+				chartId="inst-000001"
+				rangeId="inst-000001"
+				ariaLabel="标的B画线隔离"
+				series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-up)", bars: barsB }]}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+		expect(screen.queryByTestId("chart-draw-clear-inst-000001")).not.toBeInTheDocument();
+	});
 });

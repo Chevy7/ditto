@@ -2037,7 +2037,7 @@ def _load_peak_and_latest_closes(
                     pl.col("close").cast(pl.Float64, strict=False)
                     * pl.col(adj_col).cast(pl.Float64, strict=False)
                 )
-                .otherwise(pl.col("close").cast(pl.Float64, strict=False))
+                .otherwise(pl.lit(None, dtype=pl.Float64))
                 .alias("_adj_px")
             )
         else:
