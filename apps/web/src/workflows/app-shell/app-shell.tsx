@@ -29,6 +29,7 @@ export function AppShell({ children }: AppShellProps) {
 	const [hasOpenedCheatsheet, setHasOpenedCheatsheet] = useState(false);
 	const [isClockPopoverOpen, setIsClockPopoverOpen] = useState(false);
 	const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+	const [pendingChord, setPendingChord] = useState<"g" | null>(null);
 
 	const openCommand = useCallback(() => {
 		setHasOpenedCommand(true);
@@ -115,6 +116,7 @@ export function AppShell({ children }: AppShellProps) {
 				if (useBlindReplayCanvasStore.getState().active) return;
 				stepTradingDay(delta);
 			},
+			onChordChange: setPendingChord,
 		});
 	}, [
 		isCheatsheetOpen,
@@ -159,6 +161,21 @@ export function AppShell({ children }: AppShellProps) {
 						<Suspense fallback={null}>
 							<LazyShortcutCheatsheetDialog open={isCheatsheetOpen} onOpenChange={setIsCheatsheetOpen} />
 						</Suspense>
+					)}
+					{pendingChord === "g" && (
+						<div
+							role="status"
+							aria-live="polite"
+							data-testid="keyboard-chord-hud"
+							className="fixed right-4 bottom-9 z-(--z-toast) flex items-center gap-2 rounded-(--radius-4) border border-(--border-strong) bg-(--surface-overlay) px-3 py-1.5 text-xs text-(--text-secondary) shadow-(--interaction-popover-shadow)"
+						>
+							<kbd className="rounded-(--radius-2) border border-(--border-strong) bg-(--surface-panel-elevated) px-1.5 py-0.5 font-data font-semibold text-(--text-primary)">
+								G
+							</kbd>
+							<span className="font-data text-(--text-tertiary)">
+								T 今日 · M 市场 · F 因子 · S 策略 · B 回测 · P 组合 · R 系统
+							</span>
+						</div>
 					)}
 					{actionFeedback && (
 						<div

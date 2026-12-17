@@ -59,24 +59,24 @@
 	--chart-ob-bid: oklch(from var(--market-up-fg) l c h / 0.2);
 	--chart-ob-ask: oklch(from var(--market-down-fg) l c h / 0.2);
 
-	/* ── Scale 2: 9-Step Statistical Diverging (Steel <-> Neutral <-> Ochre; NEVER flips on CN/Intl) ── */
+	/* ── Scale 2: 9-Step Statistical Diverging (strictly monotonic Steel <-> Neutral <-> Ochre; NEVER flips on CN/Intl) ── */
 	--st-n4: oklch(0.38676 0.06692 247.236);
 	--st-n4-fg: oklch(1 0 0);
-	--st-n3: oklch(0.47769 0.07385 245.344);
+	--st-n3: oklch(0.495 0.072 245.5);
 	--st-n3-fg: oklch(1 0 0);
-	--st-n2: oklch(0.53411 0.06954 241.907);
-	--st-n2-fg: oklch(1 0 0);
-	--st-n1: oklch(0.93258 0.01453 244.723);
-	--st-n1-fg: oklch(0.33067 0.05467 246.287);
+	--st-n2: oklch(0.77 0.044 244.8);
+	--st-n2-fg: oklch(0.24 0.052 247);
+	--st-n1: oklch(0.915 0.018 244.7);
+	--st-n1-fg: oklch(0.32 0.056 246.3);
 	--st-0: oklch(0.95747 0.00456 258.325);
 	--st-0-fg: oklch(0.33909 0.01942 260.657);
-	--st-p1: oklch(0.93413 0.03027 83.633);
-	--st-p1-fg: oklch(0.36594 0.07369 67.382);
-	--st-p2: oklch(0.82784 0.07381 80.144);
-	--st-p2-fg: oklch(0.28998 0.05812 68.009);
+	--st-p1: oklch(0.928 0.028 82);
+	--st-p1-fg: oklch(0.35 0.074 67.4);
+	--st-p2: oklch(0.815 0.072 78.5);
+	--st-p2-fg: oklch(0.27 0.06 68);
 	--st-p3: oklch(0.53006 0.10288 70.43);
 	--st-p3-fg: oklch(1 0 0);
-	--st-p4: oklch(0.45902 0.09456 67.621);
+	--st-p4: oklch(0.44 0.095 67.5);
 	--st-p4-fg: oklch(1 0 0);
 
 	/* 11-bucket aliases mapped onto V15 9-step statistical ramp */
@@ -93,10 +93,10 @@
 	--stat-pos-5: var(--st-p4);
 	--stat-missing-stripe: var(--chart-gap-hatch);
 
-	/* ── Scale 3: Locked Account Identity Colors (Mist Light — independent aliases) ── */
+	/* ── Scale 3: Locked Account Identity Colors (Mist Light — Burnished Copper Manual H~42° != Amber Warn H~66°) ── */
 	--chart-combo-model: oklch(0.43275 0.0762 246.584);
 	--chart-combo-paper: oklch(0.4638 0.07748 294.682);
-	--chart-combo-manual: oklch(0.52364 0.10977 65.867);
+	--chart-combo-manual: oklch(0.475 0.128 42);
 
 	/* ── Scale 4: Research Run Comparison Palette (8 slots — Mist Light) ── */
 	--chart-run-1: oklch(0.38676 0.06692 247.236);
@@ -148,8 +148,6 @@
 	--status-connected-color: var(--brand-accent);
 	--status-degraded-color: var(--status-warn-fg);
 	--status-error-color: var(--status-danger-fg);
-	--status-pulse-duration: 2s;
-	--status-pulse-easing: ease-in-out;
 	--status-led-healthy: oklch(0.471 0.09142 165.92);
 	--status-led-degraded: oklch(0.52364 0.10977 65.867);
 	--status-led-warning: oklch(0.52364 0.10977 65.867);
@@ -186,15 +184,15 @@
 	--chart-ob-bid: oklch(from var(--market-up-fg) l c h / 0.34);
 	--chart-ob-ask: oklch(from var(--market-down-fg) l c h / 0.34);
 
-	/* Scale 2 Carbon (Steel <-> Neutral <-> Ochre; NEVER flips on CN/Intl) */
-	--st-n4: oklch(0.34807 0.05183 249.519);
-	--st-n4-fg: oklch(0.9636 0.01099 243.653);
-	--st-n3: oklch(0.39976 0.06243 249.636);
-	--st-n3-fg: oklch(0.94453 0.01724 248.01);
-	--st-n2: oklch(0.33317 0.04391 249.265);
-	--st-n2-fg: oklch(0.85155 0.04155 243.78);
-	--st-n1: oklch(0.26013 0.02516 251.197);
-	--st-n1-fg: oklch(0.76272 0.04977 244.661);
+	/* Scale 2 Carbon (strictly monotonic Steel <-> Neutral <-> Ochre; NEVER flips on CN/Intl) */
+	--st-n4: oklch(0.505 0.084 248);
+	--st-n4-fg: oklch(1 0 0);
+	--st-n3: oklch(0.425 0.068 248.6);
+	--st-n3-fg: oklch(0.965 0.014 245);
+	--st-n2: oklch(0.35 0.048 249.2);
+	--st-n2-fg: oklch(0.9 0.032 244);
+	--st-n1: oklch(0.285 0.028 249.5);
+	--st-n1-fg: oklch(0.82 0.045 244.5);
 	--st-0: oklch(0.24565 0.00941 285.686);
 	--st-0-fg: oklch(0.81113 0.01531 286.054);
 	--st-p1: oklch(0.29114 0.03319 81.513);
@@ -206,10 +204,10 @@
 	--st-p4: oklch(0.56979 0.0998 79.981);
 	--st-p4-fg: oklch(1 0 0);
 
-	/* Scale 3 Carbon: Locked Account Identities */
+	/* Scale 3 Carbon: Locked Account Identities (Burnished Copper Manual H~42° != Amber Warn H~80°) */
 	--chart-combo-model: oklch(0.70494 0.06813 244.737);
 	--chart-combo-paper: oklch(0.71211 0.0686 295.336);
-	--chart-combo-manual: oklch(0.76897 0.11317 80.749);
+	--chart-combo-manual: oklch(0.755 0.132 42);
 
 	/* Scale 4 Carbon: Research Runs */
 	--chart-run-1: oklch(0.82 0.062 244);

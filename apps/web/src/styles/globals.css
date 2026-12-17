@@ -137,9 +137,6 @@
 	--opacity-active: 0.12;
 	--opacity-selected: 0.16;
 
-	/* ── 毛玻璃 ── */
-	--blur-frosted: 12px;
-
 	/* ── 市场域 ── */
 	--color-market-up: var(--market-up-fg);
 	--color-market-up-fg: var(--market-up-fg);
@@ -303,12 +300,12 @@
 	--spacing-10: 40px;
 	--spacing-12: 48px;
 
-	/* ── 圆角 ── */
+	/* ── 圆角（V15 2/3/4px 精密仪表几何对齐） ── */
 	--radius-xs: var(--radius-2);
-	--radius-sm: 6px;
-	--radius-md: 8px;
-	--radius-lg: 12px;
-	--radius-xl: 16px;
+	--radius-sm: var(--radius-2);
+	--radius-md: var(--radius-3);
+	--radius-lg: var(--radius-4);
+	--radius-xl: var(--radius-6);
 	--radius-full: 9999px;
 
 	/* ── 动效（V15 90/150/190ms 棘轮缓动） ── */
@@ -331,6 +328,7 @@
 	--font-body: var(--font-family-ui);
 	--font-heading: var(--font-family-heading);
 	--font-data: var(--font-family-numeric);
+	--font-mono: var(--font-family-numeric);
 	--font-code: var(--font-family-code);
 
 	/* ── 行高 ── */
@@ -356,19 +354,19 @@
 	--width-ops-detail: var(--shell-ops-detail-width);
 	--width-signals-detail: var(--shell-signals-detail-width);
 
-	/* ── 组件结构 ── */
+	/* ── 组件结构（对齐 V15 3px 按钮 / 4px 面板） ── */
 	--height-btn-sm: 28px;
 	--height-btn-md: 34px;
 	--height-btn-lg: 40px;
-	--radius-btn: var(--radius-md);
+	--radius-btn: var(--radius-3);
 	--height-badge: 20px;
 	--radius-badge: var(--radius-full);
-	--radius-card: var(--radius-lg);
+	--radius-card: var(--radius-4);
 	--padding-card: var(--spacing-4);
 	--height-input: 34px;
-	--radius-input: var(--radius-md);
+	--radius-input: var(--radius-3);
 	--height-tab: 36px;
-	--radius-tab: var(--radius-sm);
+	--radius-tab: var(--radius-3);
 	--size-checkbox: 16px;
 }
 

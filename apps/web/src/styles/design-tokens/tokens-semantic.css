@@ -6,15 +6,15 @@
  * ───────────────────────────────────────────── */
 
 :root {
-	/* ── Surface Elevation (V15 Mist Glacier Silver default; cascades via Tier-1 neutral scale) ── */
+	/* ── Surface Elevation (V15 Mist Glacier Silver 4-tier distinct elevation) ── */
 	--surface-app: var(--neutral-0);
 	--surface-chrome: var(--neutral-0);
 	--surface-canvas: var(--neutral-50);
 	--surface-strip: var(--neutral-50);
 	--surface-panel-base: var(--neutral-75);
-	--surface-panel-elevated: var(--neutral-75);
-	--surface-overlay: var(--neutral-75);
-	--surface-modal: var(--neutral-75);
+	--surface-panel-elevated: var(--neutral-25);
+	--surface-overlay: oklch(0.996 0.001 286);
+	--surface-modal: oklch(1 0 0);
 	--surface-modal-backdrop: oklch(0.16342 0.00906 264.284 / 0.54);
 
 	/* ── Surface Semantic Aliases ── */
@@ -40,10 +40,10 @@
 	--text-warning: var(--amber-500);
 	--text-success: var(--green-500);
 
-	/* ── Border Hierarchy (V15 1px hairline + strong + high-contrast solid focus) ── */
+	/* ── Border Hierarchy (V15 1px hairline + default + distinct strong + high-contrast focus) ── */
 	--border-subtle: var(--neutral-150);
 	--border-default: var(--neutral-200);
-	--border-strong: var(--neutral-200);
+	--border-strong: var(--neutral-300);
 
 	/* ── Border Semantic (solid high-contrast keyboard focus >=13.9:1) ── */
 	--border-focus: var(--neutral-900);
@@ -114,16 +114,22 @@
  * Only Carbon-divergent roles are declared explicitly below.
  */
 [data-theme="carbon"] {
+	/* Surface Elevation (Carbon 4-tier strictly monotonic elevation: 0.206 -> 0.232 -> 0.256 -> 0.274) */
+	--surface-panel-base: var(--neutral-75);
+	--surface-panel-elevated: oklch(0.232 0.0085 285.7);
+	--surface-overlay: oklch(0.256 0.0105 285.6);
+	--surface-modal: oklch(0.274 0.0115 285.5);
+
 	/* Text Hierarchy (Carbon-calibrated shades beyond Tier-1 scale) */
-	--text-quaternary: oklch(0.66 0.017 280);
+	--text-quaternary: oklch(0.68 0.017 280);
 	--text-disabled: oklch(0.46 0.012 285);
 	--text-inverse: oklch(0.17394 0.00409 285.966);
-	--text-data-stale: oklch(0.78 0.06 80);
+	--text-data-stale: oklch(0.8 0.06 80);
 
-	/* Text Semantic (Carbon >=4.5:1 on all Carbon surfaces including danger-subtle-bg) */
+	/* Text Semantic (Carbon >=4.5:1 on all Carbon surfaces including modal & danger-subtle-bg) */
 	--text-link: var(--brand-400);
 	--text-link-hover: oklch(0.85 0.05 245);
-	--text-error: oklch(0.745 0.14 26);
+	--text-error: oklch(0.765 0.14 26);
 
 	/* High-contrast solid keyboard focus ring (Carbon) */
 	--border-focus: oklch(0.92002 0.00538 286.293);

@@ -132,6 +132,7 @@ export interface GlobalShortcutHandlers {
 	readonly onStepClock?: (delta: -1 | 1) => void;
 	readonly onConfirm?: () => void;
 	readonly onListKey?: (key: "j" | "k" | "space" | "enter" | "w" | "p") => void;
+	readonly onChordChange?: (prefix: "g" | null) => void;
 }
 
 export interface ShortcutRegistryOptions {
@@ -177,11 +178,21 @@ function getOrCreateDispatcher(target: EventTarget): TargetDispatcher {
 		listener: () => {},
 	};
 
+	const notifyChordChange = (prefix: "g" | null) => {
+		for (const sub of state.subscribers) {
+			sub.handlers.onChordChange?.(prefix);
+		}
+	};
+
 	const clearChord = () => {
+		const hadPrefix = state.pendingPrefix !== null;
 		state.pendingPrefix = null;
 		if (state.chordTimer !== null) {
 			clearTimeout(state.chordTimer);
 			state.chordTimer = null;
+		}
+		if (hadPrefix) {
+			notifyChordChange(null);
 		}
 	};
 
@@ -252,6 +263,7 @@ function getOrCreateDispatcher(target: EventTarget): TargetDispatcher {
 
 		if (lower === "g" && !event.shiftKey && navigate) {
 			state.pendingPrefix = "g";
+			notifyChordChange("g");
 			if (state.chordTimer !== null) clearTimeout(state.chordTimer);
 			const windowMs = state.subscribers.findLast((s) => Boolean(s.handlers.onNavigate))?.chordWindowMs ?? 800;
 			state.chordTimer = setTimeout(clearChord, windowMs);

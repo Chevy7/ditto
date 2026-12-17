@@ -323,7 +323,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 								data-testid="backtest-detail-identity"
 								className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-1.5 text-xs"
 							>
-								<h1 className="shrink-0 font-semibold text-(--color-foreground)">
+								<h1 className="shrink-0 font-heading text-base font-semibold text-(--color-foreground)">
 									{run.strategyId}{" "}
 									<span className="font-data font-normal text-(--color-foreground-secondary)">
 										v{run.strategyVersion || "—"}

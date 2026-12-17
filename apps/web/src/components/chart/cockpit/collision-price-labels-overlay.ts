@@ -209,7 +209,7 @@ export class CollisionPriceLabelsOverlay implements ISeriesPrimitive<Time> {
 
 					ctx.save();
 					// Strict >= 12px floor typography
-					ctx.font = '500 12px "Geist Mono", "JetBrains Mono", ui-monospace, monospace';
+					ctx.font = '500 12px "Geist Mono", ui-monospace, monospace';
 					ctx.textBaseline = "middle";
 					ctx.textAlign = "left";
 

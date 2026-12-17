@@ -210,11 +210,19 @@ export function HomePage({
 
 	const mainCanvas = (
 		<div className="flex min-h-full flex-col">
-			<div className="grid min-h-0 flex-1 grid-cols-1 min-[900px]:grid-cols-[minmax(0,1fr)_clamp(244px,23vw,308px)]">
-				{/* Narrow (<900px): Continue-research collapses into top single-row strip */}
-				<div className="order-1 min-[900px]:order-2">
-					<TodayContinueRail snapshot={recentResearch ?? null} studyDrafts={studyDraftsQuery.data?.drafts} />
-				</div>
+			<div
+				className={
+					quickChartOpen
+						? "grid min-h-0 flex-1 grid-cols-1"
+						: "grid min-h-0 flex-1 grid-cols-1 min-[900px]:grid-cols-[minmax(0,1fr)_clamp(244px,23vw,308px)]"
+				}
+			>
+				{/* Narrow (<900px) or QuickChart split active: collapse Continue rail to protect 1366px main canvas */}
+				{!quickChartOpen && (
+					<div className="order-1 min-[900px]:order-2">
+						<TodayContinueRail snapshot={recentResearch ?? null} studyDrafts={studyDraftsQuery.data?.drafts} />
+					</div>
+				)}
 
 				{/* Today A Continuous Canvas (.day-sheet) */}
 				<div

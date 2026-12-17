@@ -61,7 +61,7 @@ export function ViewPreferencesMenu() {
 				aria-label="账户与视图偏好"
 				data-shell-utility="account"
 				onClick={() => setOpen((current) => !current)}
-				className="flex h-7 w-7 items-center justify-center rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) text-xs font-medium text-(--color-foreground-secondary) transition-colors hover:border-(--color-border) hover:text-(--color-foreground)"
+				className="inline-flex h-7 shrink-0 items-center justify-center rounded-(--radius-btn) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 text-xs font-medium whitespace-nowrap text-(--color-foreground-secondary) transition-colors hover:border-(--color-border-strong) hover:text-(--color-foreground)"
 			>
 				偏好
 			</button>
@@ -70,7 +70,7 @@ export function ViewPreferencesMenu() {
 					role="menu"
 					aria-label="账户与视图偏好"
 					data-view-preferences-menu=""
-					className="absolute right-0 top-[calc(100%+var(--spacing-2))] z-30 min-w-52 rounded-(--radius-md) border border-(--color-border) bg-(--color-surface-overlay) p-(--spacing-2) shadow-(--interaction-dragging-shadow)"
+					className="absolute right-0 top-[calc(100%+var(--spacing-2))] z-(--z-popover) min-w-52 rounded-(--radius-card) border border-(--color-border-strong) bg-(--color-surface-overlay) p-(--spacing-2) shadow-(--interaction-popover-shadow)"
 				>
 					<div className="space-y-1">
 						<p className="px-1 text-xs font-medium text-(--color-foreground-tertiary)">密度</p>
