@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -181,6 +181,36 @@ def test_window_starts_the_natural_day_after_the_last_success(
     _seed_watermark(store, latest=date(2026, 12, 11))
     # Friday succeeded, Monday runs: Saturday and Sunday announcements count.
     assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 12, 12)
+
+
+def test_window_rereads_the_previous_sessions_not_the_previous_natural_days(
+    tmp_path: Path,
+) -> None:
+    """Friday's late announcements are still re-read on Monday and after holidays."""
+    cur = date(2026, 11, 30)
+    days: list[tuple[date, bool]] = []
+    while cur <= date(2026, 12, 31):
+        days.append((cur, cur.weekday() < 5))
+        cur += timedelta(days=1)
+    store = _store(tmp_path)
+    store.upsert_trading_calendar("SSE", days)
+    # Friday evening stored Friday's announcements: Monday still goes back to
+    # the two sessions before it, Thursday and Friday, not just to Saturday.
+    _seed_watermark(store, latest=date(2026, 12, 11))
+    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 12, 10)
+    # A same-day rerun on Wednesday still starts on Monday.
+    _seed_watermark(store, latest=date(2026, 12, 16))
+    assert ref_dividend_window_start(store, date(2026, 12, 16)) == date(2026, 12, 14)
+
+    holiday_store = _store(tmp_path / "holiday")
+    holiday_store.upsert_trading_calendar(
+        "SSE", [(day, is_open and day != date(2026, 12, 11)) for day, is_open in days]
+    )
+    # Friday 12-11 closed: the sessions before Monday are Wednesday and Thursday.
+    _seed_watermark(holiday_store, latest=date(2026, 12, 10))
+    assert ref_dividend_window_start(holiday_store, date(2026, 12, 14)) == date(
+        2026, 12, 9
+    )
 
 
 def test_window_without_watermark_looks_back_one_week(tmp_path: Path) -> None:
