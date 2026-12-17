@@ -47,6 +47,10 @@ from ditto_portfolio.accounting.conversions import (
 )
 from ditto_portfolio.accounting.dividends import Distribution
 
+from ditto_application.etf_price_limits import (
+    DEFAULT_ETF_LIMIT_PCT,
+    etf_limit_expr,
+)
 from ditto_application.exceptions import AppBuilderError, AppProcessError
 from ditto_application.lake_market import LakeMarketReader
 from ditto_application.published_history import open_trading_schedule
@@ -1382,15 +1386,14 @@ def _asset_bar_expressions(
     if "is_suspended" not in cols:
         exprs.append(pl.lit(False).alias("is_suspended"))
     if "limit_pct" in cols:
-        limit = pl.col("limit_pct").fill_null(0.10)
+        # The exchange rule Wave 2 and published Paper inputs derive limits with.
+        limit_up, limit_down = etf_limit_expr(
+            pl.col("pre_close"), pl.col("limit_pct").fill_null(DEFAULT_ETF_LIMIT_PCT)
+        )
         if "limit_up" not in cols:
-            exprs.append(
-                (pl.col("pre_close") * (1.0 + limit)).round(3).alias("limit_up")
-            )
+            exprs.append(limit_up.alias("limit_up"))
         if "limit_down" not in cols:
-            exprs.append(
-                (pl.col("pre_close") * (1.0 - limit)).round(3).alias("limit_down")
-            )
+            exprs.append(limit_down.alias("limit_down"))
     return exprs
 
 

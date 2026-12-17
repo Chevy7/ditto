@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,10 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_application.etf_price_limits import etf_limit_expr, etf_price_limits
+from ditto_application.processes.execution._lake_backtest_provider import (
+    _asset_bar_expressions,
+)
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
@@ -78,6 +83,61 @@ def test_execution_bars_default_a_missing_etf_limit_pct_to_ten_percent() -> None
     # A missing ratio must not silently switch limit interception off.
     bars = _load({"etf_daily": _frame(instrument_id=2, pre_close=2.0)}, [2])
     assert (bars[2].limit_up, bars[2].limit_down) == (2.2, 1.8)
+
+
+def test_etf_limits_round_half_up_to_the_exchange_tick() -> None:
+    # 0.205 * 0.9 = 0.1845: the exchange limit-down is 0.185. A binary-float
+    # round gives 0.184, so a locked limit-down bar never matches its own limit.
+    assert etf_price_limits(0.205, 0.10) == (0.226, 0.185)
+    assert etf_price_limits(0.235, 0.10) == (0.259, 0.212)
+    assert etf_price_limits(0.475, 0.10) == (0.523, 0.428)
+    assert math.isnan(etf_price_limits(math.nan, 0.10)[0])
+
+
+@pytest.mark.parametrize("ratio", [0.10, 0.20, 0.30])
+def test_etf_limit_expression_matches_the_rule_on_every_tick(ratio: float) -> None:
+    prices = [tick / 1000.0 for tick in range(1, 20_001)]
+    frame = pl.DataFrame({"pre_close": prices, "limit_pct": ratio})
+    up, down = etf_limit_expr(pl.col("pre_close"), pl.col("limit_pct"))
+
+    derived = frame.select(up.alias("limit_up"), down.alias("limit_down")).rows()
+
+    assert derived == [etf_price_limits(price, ratio) for price in prices]
+
+
+def test_execution_bars_recognise_a_limit_down_on_a_rounding_tie() -> None:
+    bars = _load(
+        {
+            "etf_daily": _frame(
+                instrument_id=2,
+                open=0.185,
+                high=0.185,
+                low=0.185,
+                close=0.185,
+                pre_close=0.205,
+                limit_pct=0.10,
+            )
+        },
+        [2],
+    )
+    # The one-word bar sits on its own limit-down, so the matcher defers a sell.
+    assert bars[2].limit_down == bars[2].close
+    # One tick below the real limit-up (0.523 after 0.475) is not at the limit.
+    bars = _load(
+        {"etf_daily": _frame(instrument_id=2, pre_close=0.475, limit_pct=0.10)},
+        [2],
+    )
+    assert bars[2].limit_up == 0.523
+
+
+def test_backtest_etf_bars_carry_the_same_exchange_limits() -> None:
+    frame = pl.DataFrame({"pre_close": [0.205, 0.475], "limit_pct": [0.10, 0.10]})
+
+    limits = frame.with_columns(
+        _asset_bar_expressions(frame, asset_class="etf")
+    ).select("limit_up", "limit_down")
+
+    assert limits.rows() == [(0.226, 0.185), (0.523, 0.428)]
 
 
 def test_execution_bars_without_equity_limits_stay_unset_and_are_logged(
