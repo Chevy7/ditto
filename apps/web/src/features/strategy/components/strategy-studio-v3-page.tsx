@@ -4,6 +4,7 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { ChartCockpit } from "@/components/chart";
+import { type DittoDslCompletionOption, DittoDslEditor } from "@/components/code";
 import { BACKTEST_EXECUTION_STAGES, StageProgressBar } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
@@ -110,6 +111,27 @@ function extractRebindConflict(error: unknown, fallbackAccountId: string): Rebin
 		detail: error.detail ?? error.message,
 	};
 }
+
+const STUDIO_DSL_COMPLETIONS: readonly DittoDslCompletionOption[] = [
+	{ kind: "operator", insertText: "cs_rank()", label: "cs_rank(x)", detail: "截面百分比排序", meta: "截面算子" },
+	{ kind: "operator", insertText: "cs_zscore()", label: "cs_zscore(x)", detail: "截面标准化", meta: "截面算子" },
+	{ kind: "operator", insertText: "ts_delay()", label: "ts_delay(x, d)", detail: "时序滞后 d 日", meta: "时序算子" },
+	{ kind: "operator", insertText: "ts_mean()", label: "ts_mean(x, d)", detail: "滚动均值", meta: "时序算子" },
+	{ kind: "operator", insertText: "ts_std()", label: "ts_std(x, d)", detail: "滚动波动率", meta: "时序算子" },
+	{
+		kind: "operator",
+		insertText: "ts_pct_change()",
+		label: "ts_pct_change(x, d)",
+		detail: "d 日收益率",
+		meta: "时序算子",
+	},
+	{ kind: "operator", insertText: "ts_slope()", label: "ts_slope(x, d)", detail: "滚动斜率", meta: "时序算子" },
+	{ kind: "field", insertText: "eq.close", label: "eq.close", detail: "复权收盘价", meta: "个股日频" },
+	{ kind: "field", insertText: "eq.amount", label: "eq.amount", detail: "成交额", meta: "个股日频" },
+	{ kind: "field", insertText: "fin.roe_ttm", label: "fin.roe_ttm", detail: "ROE(TTM)", meta: "PIT 财报" },
+	{ kind: "field", insertText: "etf.close", label: "etf.close", detail: "ETF 复权收盘", meta: "ETF 日频" },
+	{ kind: "field", insertText: "macro.cn_10y", label: "macro.cn_10y", detail: "中国10Y国债收益率", meta: "宏观" },
+];
 
 const INPUT_CLASS =
 	"w-full rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-(--border-focus)";
@@ -928,13 +950,18 @@ export function StrategyStudioV3Page({
 						)}
 					</div>
 					<div className="grid gap-2 text-xs">
-						<label className="grid gap-1 text-(--color-foreground-secondary)">
-							复合打分公式（DSL）
-							<input
+						<div className="grid gap-1 text-(--color-foreground-secondary)">
+							<span>复合打分公式（DSL）</span>
+							<DittoDslEditor
+								id="strategy-v3-alpha-dsl"
+								testId="strategy-v3-alpha-codemirror"
+								ariaLabel="复合打分公式（DSL）"
 								disabled={!isDraft}
 								value={draft.alpha.composite_expression}
-								onChange={(e) => {
-									const expr = e.currentTarget.value;
+								completions={STUDIO_DSL_COMPLETIONS}
+								minHeightPx={68}
+								placeholderText="示例：cs_zscore(ts_pct_change(eq.close, 20)) + cs_rank(fin.roe_ttm)"
+								onChange={(expr) => {
 									patchDraft((p) => ({
 										...p,
 										alpha: {
@@ -947,9 +974,8 @@ export function StrategyStudioV3Page({
 										},
 									}));
 								}}
-								className={INPUT_CLASS}
 							/>
-						</label>
+						</div>
 						<div className="grid gap-2 sm:grid-cols-3">
 							<label className="grid gap-1 text-(--color-foreground-secondary)">
 								合成方式

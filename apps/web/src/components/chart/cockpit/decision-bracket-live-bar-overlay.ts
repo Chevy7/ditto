@@ -152,7 +152,14 @@ export class DecisionBracketLiveBarOverlay implements ISeriesPrimitive<Time> {
 							const strokeColor = liveBar.close >= liveBar.open ? upColor : downColor;
 							const bodyTop = Math.min(yOpen, yClose);
 							const bodyHeight = Math.max(3, Math.abs(yClose - yOpen));
-							const bodyWidth = 8;
+							const timeScale = chart.timeScale() as {
+								options?: () => { readonly barSpacing?: number };
+							};
+							const barSpacing = typeof timeScale.options === "function" ? timeScale.options().barSpacing : undefined;
+							const bodyWidth =
+								typeof barSpacing === "number" && Number.isFinite(barSpacing) && barSpacing > 0
+									? Math.max(4, Math.min(18, Math.round(barSpacing * 0.72)))
+									: 8;
 							const left = Math.round(x - bodyWidth / 2);
 
 							// Wick
@@ -212,7 +219,7 @@ export class DecisionBracketLiveBarOverlay implements ISeriesPrimitive<Time> {
 								// Midpoint brass label pill (e.g. "偏离 +2.10%") drawn directly on canvas
 								const labelText = bracket.label.trim();
 								if (labelText.length > 0) {
-									ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+									ctx.font = '600 12px "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 									const textWidth = Math.ceil(ctx.measureText(labelText).width);
 									const padX = 5;
 									const pillHeight = 20;

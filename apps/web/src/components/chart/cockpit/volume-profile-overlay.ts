@@ -37,6 +37,12 @@ export interface VolumeProfileOverlayOptions {
 	readonly vpocLineColor: string;
 	/** Resolved muted hairline color for VAH/VAL (`--chart-axis-text`). */
 	readonly valueAreaLineColor: string;
+	/** Optional right channel inset (px) keeping profile clear of collision price labels & offset bracket. */
+	readonly rightInsetPx?: number | undefined;
+	/** Optional buy-volume delta bar tint (Market up alpha) when buyVolumeEst/sellVolumeEst are populated. */
+	readonly buyColor?: string | undefined;
+	/** Optional sell-volume delta bar tint (Market down alpha) when buyVolumeEst/sellVolumeEst are populated. */
+	readonly sellColor?: string | undefined;
 }
 
 export interface ComputedVolumeProfileBar {
@@ -45,10 +51,13 @@ export interface ComputedVolumeProfileBar {
 	readonly width: number;
 	readonly height: number;
 	readonly isVpoc: boolean;
+	/** Buy-side share in [0, 1] when buyVolumeEst & sellVolumeEst are provided; null otherwise. */
+	readonly buyRatio: number | null;
 }
 
 export interface ComputedVolumeProfileGeometry {
 	readonly maxBarWidth: number;
+	readonly rightEdgeX: number;
 	readonly rects: readonly ComputedVolumeProfileBar[];
 	readonly vpocY: number | null;
 	readonly vahY: number | null;
@@ -58,16 +67,21 @@ export interface ComputedVolumeProfileGeometry {
 const VOLUME_PROFILE_WIDTH_RATIO = 0.14;
 
 /**
- * Pure geometry solver for right-anchored 14%-width 32-bin Volume Profile (VPOC/VAH/VAL).
+ * Pure geometry solver for right-anchored 14%-width 32-bin Volume Profile (VPOC/VAH/VAL),
+ * supporting a dedicated non-overlapping right channel (`rightInsetPx`) and Buy/Sell delta split.
  */
 export function computeVolumeProfileBars(
 	profile: VolumeProfileSpec | null,
 	priceToCoordinate: (price: number) => number | null,
 	paneWidth: number,
+	rightInsetPx = 0,
 ): ComputedVolumeProfileGeometry {
-	const maxBarWidth = Math.max(0, Math.round(paneWidth * VOLUME_PROFILE_WIDTH_RATIO));
+	const safeInset = Math.max(0, Math.min(Math.round(rightInsetPx), Math.max(0, Math.round(paneWidth * 0.4))));
+	const availableWidth = Math.max(0, paneWidth - safeInset);
+	const maxBarWidth = Math.max(0, Math.round(availableWidth * VOLUME_PROFILE_WIDTH_RATIO));
+	const rightEdgeX = paneWidth - safeInset;
 	if (!profile || profile.bins.length === 0 || maxBarWidth <= 0) {
-		return { maxBarWidth, rects: [], vpocY: null, vahY: null, valY: null };
+		return { maxBarWidth, rightEdgeX, rects: [], vpocY: null, vahY: null, valY: null };
 	}
 
 	let maxVolume = 0;
@@ -80,7 +94,7 @@ export function computeVolumeProfileBars(
 		}
 	}
 	if (maxVolume <= 0) {
-		return { maxBarWidth, rects: [], vpocY: null, vahY: null, valY: null };
+		return { maxBarWidth, rightEdgeX, rects: [], vpocY: null, vahY: null, valY: null };
 	}
 
 	let vpocBinIdx = maxIdx;
@@ -105,12 +119,23 @@ export function computeVolumeProfileBars(
 		const height = Math.max(1.5, Math.abs(yLow - yHigh) - 0.8);
 		const barWidth = Math.max(1, Math.round((bin.totalVolume / maxVolume) * maxBarWidth));
 		const isVpoc = i === vpocBinIdx;
+		const buyVol = bin.buyVolumeEst;
+		const sellVol = bin.sellVolumeEst;
+		const hasDelta =
+			buyVol != null &&
+			sellVol != null &&
+			Number.isFinite(buyVol) &&
+			Number.isFinite(sellVol) &&
+			buyVol >= 0 &&
+			sellVol >= 0 &&
+			buyVol + sellVol > 0;
 		rects.push({
-			x: paneWidth - barWidth,
+			x: rightEdgeX - barWidth,
 			y: top,
 			width: barWidth,
 			height,
 			isVpoc,
+			buyRatio: hasDelta ? buyVol / (buyVol + sellVol) : null,
 		});
 	}
 
@@ -122,6 +147,7 @@ export function computeVolumeProfileBars(
 
 	return {
 		maxBarWidth,
+		rightEdgeX,
 		rects,
 		vpocY: project(profile.vpocPrice),
 		vahY: project(profile.vahPrice),
@@ -178,20 +204,42 @@ export class VolumeProfileOverlay implements ISeriesPrimitive<Time> {
 
 	private renderer(): IPrimitivePaneRenderer {
 		const series = this.series;
-		const { profile, barColor, vpocColor, vpocLineColor, valueAreaLineColor } = this.options;
+		const {
+			profile,
+			barColor,
+			vpocColor,
+			vpocLineColor,
+			valueAreaLineColor,
+			rightInsetPx = 0,
+			buyColor,
+			sellColor,
+		} = this.options;
 		return {
 			draw: (target: DrawTarget) => {
 				target.useMediaCoordinateSpace((scope: MediaScope) => {
 					if (!series || !profile) return;
 					const ctx = scope.context;
 					const { width } = scope.mediaSize;
-					const geom = computeVolumeProfileBars(profile, (p) => series.priceToCoordinate(p), width);
+					const geom = computeVolumeProfileBars(profile, (p) => series.priceToCoordinate(p), width, rightInsetPx);
 					if (geom.rects.length === 0) return;
 
 					ctx.save();
 					for (const rect of geom.rects) {
-						ctx.fillStyle = rect.isVpoc ? vpocColor : barColor;
-						ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+						if (!rect.isVpoc && rect.buyRatio !== null && buyColor && sellColor) {
+							const buyWidth = Math.round(rect.width * rect.buyRatio);
+							const sellWidth = Math.max(0, rect.width - buyWidth);
+							if (sellWidth > 0) {
+								ctx.fillStyle = sellColor;
+								ctx.fillRect(rect.x, rect.y, sellWidth, rect.height);
+							}
+							if (buyWidth > 0) {
+								ctx.fillStyle = buyColor;
+								ctx.fillRect(rect.x + sellWidth, rect.y, buyWidth, rect.height);
+							}
+						} else {
+							ctx.fillStyle = rect.isVpoc ? vpocColor : barColor;
+							ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+						}
 					}
 					if (geom.vpocY !== null) {
 						ctx.strokeStyle = vpocLineColor;
@@ -200,7 +248,7 @@ export class VolumeProfileOverlay implements ISeriesPrimitive<Time> {
 						ctx.beginPath();
 						const y = Math.round(geom.vpocY) + 0.5;
 						ctx.moveTo(0, y);
-						ctx.lineTo(width, y);
+						ctx.lineTo(geom.rightEdgeX, y);
 						ctx.stroke();
 					}
 					ctx.strokeStyle = valueAreaLineColor;
@@ -210,8 +258,8 @@ export class VolumeProfileOverlay implements ISeriesPrimitive<Time> {
 						if (vaY === null) continue;
 						ctx.beginPath();
 						const y = Math.round(vaY) + 0.5;
-						ctx.moveTo(width - geom.maxBarWidth, y);
-						ctx.lineTo(width, y);
+						ctx.moveTo(geom.rightEdgeX - geom.maxBarWidth, y);
+						ctx.lineTo(geom.rightEdgeX, y);
 						ctx.stroke();
 					}
 					ctx.restore();

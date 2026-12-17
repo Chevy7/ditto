@@ -34,10 +34,14 @@
 		"test:scripts": "vitest run scripts"
 	},
 	"dependencies": {
+		"@codemirror/autocomplete": "^6.20.4",
+		"@codemirror/commands": "^6.11.2",
+		"@codemirror/language": "^6.13.1",
+		"@codemirror/state": "^6.7.6",
+		"@codemirror/view": "^6.44.3",
 		"@fontsource-variable/geist": "^5.2.8",
 		"@fontsource-variable/inter": "^5.2.8",
 		"@fontsource/geist-mono": "^5.2.7",
-		"@fontsource/jetbrains-mono": "^5.2.8",
 		"@tanstack/react-query": "^5.95.2",
 		"@tanstack/react-router": "1.169.0",
 		"class-variance-authority": "^0.7.1",

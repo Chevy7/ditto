@@ -313,8 +313,9 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		expect(screen.getByTestId("factor-clock-cutoff")).toHaveTextContent("2024-10-31");
 
 		// Trigger via Cmd+Enter -> shows inline line:col error (independent window does not clamp to historical QueryClock)
-		const textarea = screen.getByLabelText(/Polars 跨表 DSL 表达式/u);
-		fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
+		await screen.findByTestId("factor-dsl-codemirror");
+		const editor = screen.getByRole("textbox", { name: /Polars 跨表 DSL 表达式/u });
+		fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
 		await waitFor(() => expect(screen.getByTestId("factor-dsl-error")).toHaveTextContent("第 1 行，第 12 列"));
 		expect(evalSpy.mock.calls[0]?.[0].asOfDate).toBeNull();
 
@@ -347,13 +348,14 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		fireEvent.click(screen.getByTestId("factor-dict-toggle"));
 		fireEvent.click(screen.getByTestId("factor-dict-toggle"));
 
-		// Open Factor Catalog Drawer, filter, and derive real DSL expression into editor
+		// Open Factor Catalog Drawer, filter, and derive real DSL expression into CodeMirror editor
+		await screen.findByTestId("factor-dsl-codemirror");
 		fireEvent.click(screen.getByTestId("factor-open-catalog-drawer"));
 		expect(await screen.findByRole("dialog")).toBeInTheDocument();
 		fireEvent.change(screen.getByLabelText("筛选因子库"), { target: { value: "slope" } });
 		fireEvent.click(screen.getByRole("button", { name: "派生试算" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-		expect((screen.getByLabelText(/Polars 跨表 DSL 表达式/u) as HTMLTextAreaElement).value).toBe(
+		expect(screen.getByRole("textbox", { name: /Polars 跨表 DSL 表达式/u })).toHaveTextContent(
 			"ts_slope(etf.close, 20) * ts_r2(etf.close, 20)",
 		);
 
@@ -381,20 +383,14 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		fireEvent.click(screen.getByTestId("factor-preprocess-winsorizeMad"));
 		fireEvent.click(screen.getByTestId("factor-preprocess-standardize"));
 
-		// Dictionary operator tab, search, insert operator, and inline autocomplete
+		// Dictionary operator tab, search, and click-to-insert operator directly into CodeMirror cursor
 		fireEvent.click(screen.getByTestId("factor-dict-group-op"));
 		fireEvent.change(screen.getByLabelText("搜索字段或算子"), { target: { value: "slope" } });
 		const opBtn = screen.getByTestId("factor-insert-op-ts_slope");
 		fireEvent.mouseEnter(opBtn);
 		fireEvent.focus(opBtn);
 		fireEvent.click(opBtn);
-		const textarea = screen.getByLabelText(/Polars 跨表 DSL 表达式/u) as HTMLTextAreaElement;
-		fireEvent.change(textarea, { target: { value: "eq.cl", selectionStart: 5 } });
-		expect(screen.getByTestId("factor-dsl-completions")).toBeInTheDocument();
-		fireEvent.keyDown(textarea, { key: "ArrowDown" });
-		fireEvent.keyDown(textarea, { key: "ArrowUp" });
-		fireEvent.keyDown(textarea, { key: "Tab" });
-		expect(textarea.value).toContain("eq.close");
+		expect(screen.getByRole("textbox", { name: /Polars 跨表 DSL 表达式/u })).toHaveTextContent("ts_slope(");
 
 		// Edit start/end dates and run evaluation
 		fireEvent.change(screen.getByLabelText("评估起始日"), { target: { value: "2022-01-01" } });

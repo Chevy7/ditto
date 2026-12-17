@@ -12,6 +12,7 @@ import {
 	LineStyle,
 	type LogicalRange,
 	type MouseEventParams,
+	PriceScaleMode,
 	type SeriesType,
 	type Time,
 } from "lightweight-charts";
@@ -50,6 +51,7 @@ import {
 	type LiveInFlightBarSpec,
 	type OffsetBracketSpec,
 } from "./decision-bracket-live-bar-overlay";
+import { type ChartDrawingItem, DrawingToolsOverlay } from "./drawing-tools-overlay";
 import { PaneBands } from "./pane-bands";
 import { PriceZones } from "./price-zones";
 import { type ReferenceLineSpec, ReferenceLinesOverlay } from "./reference-lines-overlay";
@@ -182,6 +184,8 @@ export type ChartCockpitProps = {
 	readonly identity: ChartCockpitIdentity;
 	readonly showVolumePane?: boolean;
 	readonly overlays?: readonly CockpitOverlay[];
+	/** 可选基准/标的对比叠加序列（如沪深300），开启时自动切百分比刻度同起点对比。 */
+	readonly comparisonSeries?: readonly CockpitSeriesSpec[];
 	readonly subPanes?: readonly CockpitSubPane[];
 	readonly bands?: readonly CockpitBand[];
 	/** 主图价格区间矩形（支撑/阻力/箱体）。 */
@@ -240,6 +244,16 @@ const EMPTY_PRICE_ZONES: readonly CockpitPriceZone[] = [];
 const EMPTY_MARKERS: readonly CockpitMarker[] = [];
 const EMPTY_REFERENCE_LINES: readonly ReferenceLineSpec[] = [];
 const EMPTY_PRICE_LABELS: readonly CollisionPriceLabelSpec[] = [];
+const EMPTY_COMPARISON_SERIES: readonly CockpitSeriesSpec[] = [];
+
+export type ChartScaleMode = "normal" | "log" | "percent";
+export type ChartDrawingTool = "pointer" | "horizontal" | "trendline" | "ruler";
+
+function toLwcPriceScaleMode(mode: ChartScaleMode): PriceScaleMode {
+	if (mode === "log") return PriceScaleMode.Logarithmic;
+	if (mode === "percent") return PriceScaleMode.Percentage;
+	return PriceScaleMode.Normal;
+}
 
 function toLwcLineStyle(style?: CockpitLineStyle): LineStyle {
 	if (style === "dashed") return LineStyle.Dashed;
@@ -398,6 +412,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		identity,
 		showVolumePane = false,
 		overlays = EMPTY_OVERLAYS,
+		comparisonSeries = EMPTY_COMPARISON_SERIES,
 		subPanes = EMPTY_SUBPANES,
 		bands = EMPTY_BANDS,
 		priceZones = EMPTY_PRICE_ZONES,
@@ -422,6 +437,8 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		beforeExport,
 	} = props;
 	const theme = useChartTheme();
+	const themeRef = useRef(theme);
+	themeRef.current = theme;
 	const hostRef = useRef<HTMLDivElement | null>(null);
 	const chartRef = useRef<IChartApi | null>(null);
 	const watermarkRef = useRef<AsOfWatermark | null>(null);
@@ -432,6 +449,25 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	const rightEndLabelsRef = useRef<RightEndLabels | null>(null);
 	const primarySeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
 	const contentSeriesRef = useRef<ISeriesApi<SeriesType, Time>[]>([]);
+	const lastVisibleRangeRef = useRef<LogicalRange | null>(null);
+	const prevDatasetKeyRef = useRef<string | null>(null);
+	const [scaleMode, setScaleMode] = useState<ChartScaleMode>("normal");
+	const [showComparison, setShowComparison] = useState(false);
+	const [drawingTool, setDrawingTool] = useState<ChartDrawingTool>("pointer");
+	const [drawings, setDrawings] = useState<readonly ChartDrawingItem[]>([]);
+	const pendingAnchorRef = useRef<{ readonly time: number; readonly price: number } | null>(null);
+	const drawingToolRef = useRef<ChartDrawingTool>("pointer");
+	drawingToolRef.current = drawingTool;
+	const effectiveScaleMode: ChartScaleMode = showComparison && comparisonSeries.length > 0 ? "percent" : scaleMode;
+	const effectiveSeries = useMemo(
+		() => (showComparison && comparisonSeries.length > 0 ? [...series, ...comparisonSeries] : series),
+		[series, comparisonSeries, showComparison],
+	);
+	const seriesDatasetKey = useMemo(
+		() =>
+			`${chartId}|${series.map((spec) => `${spec.id}:${spec.bars.length}:${spec.bars[0]?.time ?? ""}:${spec.bars.at(-1)?.time ?? ""}`).join("|")}`,
+		[chartId, series],
+	);
 	const attachedSeriesPrimitivesRef = useRef<{
 		readonly series: ISeriesApi<SeriesType, Time>;
 		readonly primitives: readonly ISeriesPrimitive<Time>[];
@@ -465,12 +501,15 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		);
 	}, []);
 	// 读数索引随数据重建一次；mousemove 联动回调经 ref 取最新索引，O(1) 查值。
-	const readoutIndex = useMemo(() => buildReadoutIndex(series, overlays, subPanes), [series, overlays, subPanes]);
+	const readoutIndex = useMemo(
+		() => buildReadoutIndex(effectiveSeries, overlays, subPanes),
+		[effectiveSeries, overlays, subPanes],
+	);
 	const readoutIndexRef = useRef(readoutIndex);
 	readoutIndexRef.current = readoutIndex;
 	const initialReadout = useMemo(
-		() => readoutAtIndex(readoutIndex, lastReadoutTime(series, subPanes) ?? 0),
-		[readoutIndex, series, subPanes],
+		() => readoutAtIndex(readoutIndex, lastReadoutTime(effectiveSeries, subPanes) ?? 0),
+		[readoutIndex, effectiveSeries, subPanes],
 	);
 	// 十字线分离“悬停预览”与“点击/Enter 钉住日”：移出悬停回到钉住日（无钉住则回最新有效点）。
 	const isControlledPinned = controlledPinnedTime !== undefined;
@@ -553,28 +592,34 @@ export function ChartCockpit(props: ChartCockpitProps) {
 
 	const hasLeftPriceScale = series.some((spec) => spec.priceScaleId === "left");
 
-	// 图表实例生命周期：主题/rangeId 变化时整体重建；序列数据由下方内容 effect 填充。
+	// 图表实例生命周期：仅在 rangeId/chartId/结构性轴选项变化时重建；主题切换原地 applyOptions 不销毁缩放状态。
 	useEffect(() => {
 		const host = hostRef.current;
 		if (!host) return;
+		const initialTheme = themeRef.current;
+		const crosshairLabelBg = initialTheme.resolve("var(--action-primary-bg)");
 		const chart = createChart(host, {
 			autoSize: true,
 			layout: {
-				background: { type: ColorType.Solid, color: theme.background },
-				textColor: theme.axisText,
-				panes: { separatorColor: theme.axisLine, separatorHoverColor: theme.crosshair, enableResize: false },
+				background: { type: ColorType.Solid, color: initialTheme.background },
+				textColor: initialTheme.axisText,
+				panes: {
+					separatorColor: initialTheme.axisLine,
+					separatorHoverColor: initialTheme.crosshair,
+					enableResize: true,
+				},
 				attributionLogo: false,
 			},
-			grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
+			grid: { vertLines: { color: initialTheme.grid }, horzLines: { color: initialTheme.grid } },
 			crosshair: {
 				mode: CrosshairMode.Normal,
-				vertLine: { color: theme.crosshair, style: LineStyle.Dashed, labelBackgroundColor: theme.axisLine },
-				horzLine: { color: theme.crosshair, style: LineStyle.Dashed, labelBackgroundColor: theme.axisLine },
+				vertLine: { color: initialTheme.crosshair, style: LineStyle.Dashed, labelBackgroundColor: crosshairLabelBg },
+				horzLine: { color: initialTheme.crosshair, style: LineStyle.Dashed, labelBackgroundColor: crosshairLabelBg },
 			},
 			// 左轴默认不可见（LWC 把显式 left 序列当 overlay 渲染、无刻度）；
 			// 有序列声明左轴时启用，保证数值参照系（12_ditto_data_views_spec §15.3）。
-			...(hasLeftPriceScale ? { leftPriceScale: { borderColor: theme.axisLine, visible: true } } : {}),
-			rightPriceScale: { borderColor: theme.axisLine },
+			...(hasLeftPriceScale ? { leftPriceScale: { borderColor: initialTheme.axisLine, visible: true } } : {}),
+			rightPriceScale: { borderColor: initialTheme.axisLine },
 			...(timeVisible
 				? {
 						localization: {
@@ -583,7 +628,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					}
 				: {}),
 			timeScale: {
-				borderColor: theme.axisLine,
+				borderColor: initialTheme.axisLine,
 				timeVisible,
 				secondsVisible: false,
 				rightOffset: showRightEndLabels ? 18 : 4,
@@ -593,8 +638,8 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		const watermark = new AsOfWatermark({
 			time: 0 as Time,
 			label: "",
-			lineColor: theme.crosshair,
-			labelColor: theme.axisText,
+			lineColor: initialTheme.crosshair,
+			labelColor: initialTheme.axisText,
 		});
 		watermarkRef.current = watermark;
 		chart.panes()[0]?.attachPrimitive(watermark);
@@ -610,9 +655,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		const rightEndLabelsPrimitive = new RightEndLabels({
 			items: [],
 			priceToCoordinate: () => null,
-			backgroundColor: theme.background,
-			borderColor: theme.axisLine,
-			textColor: theme.axisText,
+			backgroundColor: initialTheme.background,
+			borderColor: initialTheme.axisLine,
+			textColor: initialTheme.axisText,
 		});
 		rightEndLabelsRef.current = rightEndLabelsPrimitive;
 		chart.panes()[0]?.attachPrimitive(rightEndLabelsPrimitive);
@@ -628,6 +673,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		const timeScale = chart.timeScale();
 		timeScale.subscribeVisibleLogicalRangeChange((range) => {
 			if (range) {
+				lastVisibleRangeRef.current = range;
 				setVisibleRangeLabel(`${range.from.toFixed(1)},${range.to.toFixed(1)}`);
 			}
 			publishPaneHeights();
@@ -646,10 +692,60 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			setHoverTime(seconds);
 			broadcastCrosshairTime(rangeId, chartId, param.time ?? null);
 		});
-		// 点击时点：优先命中事件标记（买卖点）；否则切换钉住交易日（点击同一日取消钉住）。
+		// 点击时点：画线模式优先落点；否则优先命中事件标记（买卖点）或切换钉住交易日。
 		chart.subscribeClick((param: MouseEventParams<Time>) => {
 			const seconds = typeof param.time === "number" ? param.time : null;
 			if (seconds === null || !param.point) return;
+			const activeTool = drawingToolRef.current;
+			if (activeTool !== "pointer") {
+				const primary = primarySeriesRef.current;
+				const coordToPrice =
+					primary && typeof primary.coordinateToPrice === "function" ? primary.coordinateToPrice(param.point.y) : null;
+				const fallbackPrice = readoutAtIndex(readoutIndexRef.current, seconds)?.values[0] ?? null;
+				const price = coordToPrice !== null && Number.isFinite(coordToPrice) ? coordToPrice : fallbackPrice;
+				if (price !== null && Number.isFinite(price)) {
+					if (activeTool === "horizontal") {
+						setDrawings((prev) => [
+							...prev,
+							{ id: `h-${Date.now()}-${prev.length}`, kind: "horizontal", price, label: "水平线" },
+						]);
+						setDrawingTool("pointer");
+						return;
+					}
+					const pending = pendingAnchorRef.current;
+					if (!pending) {
+						pendingAnchorRef.current = { time: seconds, price };
+						return;
+					}
+					const timeline = readoutIndexRef.current.sortedTimes;
+					const i1 = timeline.indexOf(pending.time);
+					const i2 = timeline.indexOf(seconds);
+					const barsCount = i1 >= 0 && i2 >= 0 ? Math.abs(i2 - i1) : 1;
+					const nextItem: ChartDrawingItem =
+						activeTool === "trendline"
+							? {
+									id: `t-${Date.now()}`,
+									kind: "trendline",
+									startTime: pending.time,
+									startPrice: pending.price,
+									endTime: seconds,
+									endPrice: price,
+								}
+							: {
+									id: `r-${Date.now()}`,
+									kind: "ruler",
+									startTime: pending.time,
+									startPrice: pending.price,
+									endTime: seconds,
+									endPrice: price,
+									barsCount,
+								};
+					pendingAnchorRef.current = null;
+					setDrawings((prev) => [...prev, nextItem]);
+					setDrawingTool("pointer");
+					return;
+				}
+			}
 			const hit = propsRef.current.markers?.find((marker) => marker.time === seconds);
 			if (hit) {
 				propsRef.current.onMarkerClick?.(hit);
@@ -688,9 +784,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			selectionBandRef.current = null;
 			priceZonesRef.current = null;
 			rightEndLabelsRef.current = null;
+			prevDatasetKeyRef.current = null;
 		};
 	}, [
-		theme,
 		rangeId,
 		chartId,
 		applyLinkedCrosshair,
@@ -700,6 +796,32 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		hasLeftPriceScale,
 		detachSeriesPrimitives,
 	]);
+
+	// 零销毁原地主题与刻度切换：保留当前缩放区间、十字星与拖拽状态。
+	useEffect(() => {
+		const chart = chartRef.current;
+		if (!chart || typeof chart.applyOptions !== "function") return;
+		const crosshairLabelBg = theme.resolve("var(--action-primary-bg)");
+		chart.applyOptions({
+			layout: {
+				background: { type: ColorType.Solid, color: theme.background },
+				textColor: theme.axisText,
+				panes: { separatorColor: theme.axisLine, separatorHoverColor: theme.crosshair, enableResize: true },
+			},
+			grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
+			crosshair: {
+				mode: CrosshairMode.Normal,
+				vertLine: { color: theme.crosshair, style: LineStyle.Dashed, labelBackgroundColor: crosshairLabelBg },
+				horzLine: { color: theme.crosshair, style: LineStyle.Dashed, labelBackgroundColor: crosshairLabelBg },
+			},
+			...(hasLeftPriceScale ? { leftPriceScale: { borderColor: theme.axisLine, visible: true } } : {}),
+			rightPriceScale: { borderColor: theme.axisLine, mode: toLwcPriceScaleMode(effectiveScaleMode) },
+			timeScale: { borderColor: theme.axisLine },
+		});
+		if (typeof chart.priceScale === "function") {
+			chart.priceScale("right").applyOptions({ mode: toLwcPriceScaleMode(effectiveScaleMode) });
+		}
+	}, [theme, effectiveScaleMode, hasLeftPriceScale]);
 
 	const attachDecisionPrimitives = useCallback(() => {
 		const primaryForPrimitives = primarySeriesRef.current;
@@ -731,6 +853,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				vpocColor: theme.resolve("var(--chart-vpoc)"),
 				vpocLineColor: theme.resolve("var(--brand-accent)"),
 				valueAreaLineColor: theme.axisText,
+				rightInsetPx: priceLabels.length > 0 || offsetBracket !== null ? 112 : 0,
+				buyColor: withAlpha(theme.up, 0.3),
+				sellColor: withAlpha(theme.down, 0.3),
 			});
 			primaryForPrimitives.attachPrimitive(vpOverlay);
 			nextPrimitives.push(vpOverlay);
@@ -777,11 +902,26 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			primaryForPrimitives.attachPrimitive(decisionOverlay);
 			nextPrimitives.push(decisionOverlay);
 		}
+		if (drawings.length > 0) {
+			const drawingOverlay = new DrawingToolsOverlay({
+				drawings,
+				accentColor: theme.resolve("var(--brand-accent)"),
+				upColor: theme.up,
+				downColor: theme.down,
+				backgroundColor: theme.background,
+				textColor: theme.resolve("var(--text-primary)"),
+				fillUpColor: withAlpha(theme.up, 0.1),
+				fillDownColor: withAlpha(theme.down, 0.1),
+			});
+			primaryForPrimitives.attachPrimitive(drawingOverlay);
+			nextPrimitives.push(drawingOverlay);
+		}
 		if (nextPrimitives.length > 0) {
 			attachedSeriesPrimitivesRef.current = { series: primaryForPrimitives, primitives: nextPrimitives };
 		}
 	}, [
 		detachSeriesPrimitives,
+		drawings,
 		offsetBracket,
 		priceLabels,
 		referenceLines,
@@ -795,10 +935,16 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	attachDecisionPrimitivesRef.current = attachDecisionPrimitives;
 	const skipNextPrimitiveAttachRef = useRef(false);
 
-	// 内容 effect：序列/水位线/成交量随数据、新鲜度或主题更新。
+	// 内容 effect：序列/水位线/成交量随数据、新鲜度或主题更新；同主数据集内切换指标/主题保留缩放区间。
 	useEffect(() => {
 		const chart = chartRef.current;
 		if (!chart) return;
+		const isSameDataset = prevDatasetKeyRef.current === seriesDatasetKey;
+		const preservedRange = isSameDataset
+			? (chart.timeScale().getVisibleLogicalRange() ?? lastVisibleRangeRef.current)
+			: null;
+		prevDatasetKeyRef.current = seriesDatasetKey;
+
 		detachSeriesPrimitives();
 		for (const existing of contentSeriesRef.current) {
 			chart.removeSeries(existing);
@@ -846,7 +992,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			return lastSeries;
 		};
 
-		for (const spec of series) {
+		for (const spec of effectiveSeries) {
 			if (spec.kind === "candle") {
 				// 蜡烛为 EOD 语义：不做 freshness 分段（时变透明度仅用于实时线序列）。
 				const candle = chart.addSeries(
@@ -1001,7 +1147,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		// 右端直接标注：每条非蜡烛主序列使用各自 ISeriesApi.priceToCoordinate，双轴图表各自精准投影。
 		if (showRightEndLabels && activeSeriesForZones) {
 			const labelItems: RightEndLabelItem[] = [];
-			for (const spec of series) {
+			for (const spec of effectiveSeries) {
 				if (spec.kind === "candle") continue;
 				const last = lastNonNullClose(spec.bars);
 				if (!last || last.close === null) continue;
@@ -1102,7 +1248,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 
 		if (!freshnessFade) {
 			const timeScale = chart.timeScale();
-			if (initialFocusTime !== null) {
+			if (preservedRange) {
+				timeScale.setVisibleLogicalRange(preservedRange);
+			} else if (initialFocusTime !== null) {
 				// 下钻定位：把目标时点滚到可视区中心（约 60 根可见），优先于 fitContent。
 				const bars = series[0]?.bars ?? [];
 				const index = bars.findIndex((bar) => bar.time === initialFocusTime);
@@ -1123,6 +1271,8 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		window.requestAnimationFrame(publishPaneHeights);
 	}, [
 		series,
+		effectiveSeries,
+		seriesDatasetKey,
 		overlays,
 		subPanes,
 		bands,
@@ -1329,12 +1479,18 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		const canvas = document.createElement("canvas");
 		const ctx = canvas.getContext("2d");
 		if (!ctx) return;
-		ctx.font = "12px sans-serif";
+		const hostWidth = hostRef.current?.clientWidth ?? 0;
+		const dpr = hostWidth > 0 ? Math.max(1, Math.min(3, Math.round(shot.width / hostWidth))) : 1;
+		const fontPx = 12 * dpr;
+		const lineHeight = 16 * dpr;
+		const padX = 6 * dpr;
+		const footerFont = `${fontPx}px "Geist Mono", sans-serif`;
+		ctx.font = footerFont;
 		// footer 行按画布宽换行：多 run 身份可达数百字符，单行绘制会被右缘裁掉
 		const wrapped = footerLines.flatMap((line) =>
-			wrapFooterLine((text) => ctx.measureText(text).width, line, shot.width - 12),
+			wrapFooterLine((text) => ctx.measureText(text).width, line, shot.width - padX * 2),
 		);
-		const footerHeight = 12 + wrapped.length * 16;
+		const footerHeight = 12 * dpr + wrapped.length * lineHeight;
 		canvas.width = shot.width;
 		canvas.height = shot.height + footerHeight;
 		ctx.fillStyle = theme.background;
@@ -1342,9 +1498,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		ctx.drawImage(shot, 0, 0);
 		ctx.fillStyle = theme.axisText;
 		// 重设 canvas 尺寸会重置 2D 状态（字体/填充），换行测量后须重设
-		ctx.font = "12px sans-serif";
+		ctx.font = footerFont;
 		wrapped.forEach((line, index) => {
-			ctx.fillText(line, 6, shot.height + 14 + index * 16);
+			ctx.fillText(line, padX, shot.height + 14 * dpr + index * lineHeight);
 		});
 		canvas.toBlob((blob) => {
 			if (blob) {
@@ -1440,7 +1596,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 						</button>
 					</span>
 				)}
-				{series.map((spec, index) => (
+				{effectiveSeries.map((spec, index) => (
 					<span key={spec.id} className="inline-flex items-center gap-1.5">
 						<span
 							aria-hidden="true"
@@ -1503,7 +1659,100 @@ export function ChartCockpit(props: ChartCockpitProps) {
 						{formatReadoutTime(gaps[0]!.from)} → {formatReadoutTime(gaps[0]!.to)}
 					</span>
 				)}
-				<span className="ml-auto inline-flex items-center gap-1.5">
+				<span className="ml-auto inline-flex flex-wrap items-center gap-1.5">
+					<fieldset
+						aria-label="价格刻度模式"
+						data-testid={`chart-scale-mode-${chartId}`}
+						className="m-0 inline-flex items-center rounded-(--radius-3) border border-(--color-border-subtle) bg-(--color-surface-0) p-0.5"
+					>
+						{(
+							[
+								{ value: "normal", label: "线性" },
+								{ value: "log", label: "对数" },
+								{ value: "percent", label: "%" },
+							] as const
+						).map((opt) => (
+							<button
+								key={opt.value}
+								type="button"
+								aria-pressed={effectiveScaleMode === opt.value}
+								data-testid={`chart-scale-${opt.value}-${chartId}`}
+								onClick={() => {
+									setScaleMode(opt.value);
+									if (opt.value !== "percent" && showComparison) setShowComparison(false);
+								}}
+								className={[
+									"h-5 rounded-(--radius-2) px-1.5 font-data text-xs transition-colors",
+									effectiveScaleMode === opt.value
+										? "bg-(--surface-panel-elevated) font-semibold text-(--color-foreground)"
+										: "text-(--color-foreground-tertiary) hover:text-(--color-foreground)",
+								].join(" ")}
+							>
+								{opt.label}
+							</button>
+						))}
+					</fieldset>
+					{comparisonSeries.length > 0 && (
+						<Button
+							variant={showComparison ? "default" : "outline"}
+							size="xs"
+							type="button"
+							aria-pressed={showComparison}
+							data-testid={`chart-compare-toggle-${chartId}`}
+							onClick={() => setShowComparison((prev) => !prev)}
+						>
+							{showComparison ? "已叠加基准" : "对比基准"}
+						</Button>
+					)}
+					<fieldset
+						aria-label="画线工具"
+						data-testid={`chart-drawing-toolbar-${chartId}`}
+						className="m-0 inline-flex items-center rounded-(--radius-3) border border-(--color-border-subtle) bg-(--color-surface-0) p-0.5"
+					>
+						{(
+							[
+								{ value: "horizontal", label: "水平线" },
+								{ value: "trendline", label: "趋势线" },
+								{ value: "ruler", label: "测距" },
+							] as const
+						).map((tool) => {
+							const active = drawingTool === tool.value;
+							return (
+								<button
+									key={tool.value}
+									type="button"
+									aria-pressed={active}
+									data-testid={`chart-draw-${tool.value}-${chartId}`}
+									onClick={() => {
+										pendingAnchorRef.current = null;
+										setDrawingTool(active ? "pointer" : tool.value);
+									}}
+									className={[
+										"h-5 rounded-(--radius-2) px-1.5 text-xs transition-colors",
+										active
+											? "bg-(--brand-accent) font-medium text-(--brand-accent-fg)"
+											: "text-(--color-foreground-tertiary) hover:text-(--color-foreground)",
+									].join(" ")}
+								>
+									{tool.label}
+								</button>
+							);
+						})}
+						{drawings.length > 0 && (
+							<button
+								type="button"
+								data-testid={`chart-draw-clear-${chartId}`}
+								onClick={() => {
+									pendingAnchorRef.current = null;
+									setDrawings([]);
+									setDrawingTool("pointer");
+								}}
+								className="h-5 rounded-(--radius-2) px-1.5 text-xs text-(--color-risk-critical-fg) hover:bg-(--color-interaction-hover-subtle-bg)"
+							>
+								清除({drawings.length})
+							</button>
+						)}
+					</fieldset>
 					{onRangeSelect && (
 						<>
 							<Button
