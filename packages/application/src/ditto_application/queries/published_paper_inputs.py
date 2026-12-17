@@ -13,6 +13,7 @@ from ditto_data.state.control_store import InstrumentMasterRow
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 
+from ditto_application.etf_price_limits import etf_limit_pct, etf_price_limits
 from ditto_application.exceptions import AppProcessError
 from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_application.paper_contracts import (
@@ -26,7 +27,6 @@ _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _DEFAULT_ETF_COMMISSION_RATE = 0.0001
 _DEFAULT_ETF_TICK_SIZE = 0.001
 _DEFAULT_ETF_LOT_SIZE = 100
-_DEFAULT_ETF_LIMIT_PCT = 0.10
 _DEFAULT_ETF_SETTLEMENT_CYCLE = 1
 _LAKE_VERSION_PARTS = 3
 _EXCHANGE_MIC_MAP: dict[str, str] = {
@@ -202,11 +202,7 @@ class PublishedPaperInputs:
             if master.settlement_cycle is not None
             else _DEFAULT_ETF_SETTLEMENT_CYCLE
         )
-        limit_pct = (
-            master.limit_pct
-            if master.limit_pct is not None and isfinite(master.limit_pct)
-            else _DEFAULT_ETF_LIMIT_PCT
-        )
+        limit_pct = etf_limit_pct(None, master.limit_pct)
         closing_auction = exchange_mic == "XSHE" or self.day.isoformat() >= "2026-07-06"
         category = master.etf_category or "broad_equity"
         return PaperInstrumentRulesInput(
@@ -240,9 +236,9 @@ class PublishedPaperInputs:
             raise AppProcessError("Lake v2 lacks the requested ETF bar")
 
         pre_close = _number(row.get("pre_close"), "pre_close")
-        limit_pct = _optional_limit_pct(row.get("limit_pct"), master.limit_pct)
-        limit_up = round(pre_close * (1.0 + limit_pct), 3)
-        limit_down = round(pre_close * (1.0 - limit_pct), 3)
+        limit_up, limit_down = etf_price_limits(
+            pre_close, row.get("limit_pct"), master.limit_pct
+        )
         volume = _number(row.get("volume"), "volume")
         source = str(row.get("source") or "tushare")
         return PaperMarketSnapshotInput(
@@ -262,16 +258,6 @@ class PublishedPaperInputs:
             limit_up=limit_up,
             limit_down=limit_down,
         )
-
-
-def _optional_limit_pct(row_value: object, master_value: float | None) -> float:
-    if isinstance(row_value, (int, float)) and not isinstance(row_value, bool):
-        val = float(row_value)
-        if isfinite(val) and 0 < val < 1:
-            return val
-    if master_value is not None and isfinite(master_value) and 0 < master_value < 1:
-        return master_value
-    return _DEFAULT_ETF_LIMIT_PCT
 
 
 def _number(value: object, name: str) -> float:
