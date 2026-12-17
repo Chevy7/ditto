@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import shutil
 from datetime import datetime
 from typing import Annotated
 
@@ -147,15 +146,10 @@ def _build_storage_outlook(
 ) -> tuple[int | None, int | None, int | None]:
     """Estimated core hot-backup size, the free space it needs, and what is free."""
     try:
-        estimated, required = backup_service.core_backup_outlook()
-    except WorkstationBackupError:
+        return backup_service.core_backup_outlook()
+    except (WorkstationBackupError, OSError):
         # An unusable DITTO_BACKUP_ENABLED_DBS fails the nightly backup itself.
         return None, None, None
-    try:
-        free = shutil.disk_usage(backup_service.state_root).free
-    except OSError:
-        return estimated, required, None
-    return estimated, required, free
 
 
 async def _build_intraday_health(

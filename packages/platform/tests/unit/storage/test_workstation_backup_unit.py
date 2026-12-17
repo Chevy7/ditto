@@ -97,12 +97,13 @@ def test_core_backup_outlook_follows_enabled_dbs_and_the_space_breaker(
             if candidate.is_file()
         )
 
-    estimated, required = svc.core_backup_outlook()
+    estimated, required, free = svc.core_backup_outlook()
     assert estimated == family_bytes("trading", "ditto", "metadata")
     assert required == max(wb_mod.DEFAULT_MIN_FREE_BYTES, estimated * 2)
+    assert free == shutil.disk_usage(tmp_path).free
 
     monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "trading")
-    assert svc.core_backup_outlook() == (
+    assert svc.core_backup_outlook()[:2] == (
         family_bytes("trading"),
         wb_mod.DEFAULT_MIN_FREE_BYTES,
     )

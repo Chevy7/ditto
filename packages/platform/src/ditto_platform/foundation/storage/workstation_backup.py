@@ -458,8 +458,8 @@ class WorkstationBackupService:
         """Return resolved filesystem path for a managed workstation SQLite DB."""
         return self._db_paths[name]
 
-    def core_backup_outlook(self) -> tuple[int, int]:
-        """Pre-compression size of a ``core`` backup now and the free space it needs."""
+    def core_backup_outlook(self) -> tuple[int, int, int]:
+        """Size, required free space and free space of a ``core`` backup now."""
         sources = [
             (name, path)
             for name in resolve_enabled_dbs("core")
@@ -468,7 +468,14 @@ class WorkstationBackupService:
         estimated = self._estimate_source_bytes(
             db_sources=sources, profile="core", include_artifacts=False
         )
-        return estimated, _required_free_bytes(estimated, self._min_free_bytes)
+        volume = self._default_backup_dir
+        if not volume.is_dir():
+            volume = self._state_root
+        return (
+            estimated,
+            _required_free_bytes(estimated, self._min_free_bytes),
+            int(self._disk_usage_fn(volume).free),
+        )
 
     def list_archives(
         self,
