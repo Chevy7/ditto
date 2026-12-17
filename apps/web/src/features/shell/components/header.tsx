@@ -7,7 +7,7 @@ import { SHELL_HEADER_EXTENSION_ID } from "./shell-header-extension";
 interface ShellHeaderProps {
 	readonly activeDomain?: DomainId;
 	readonly onOpenCommand?: (() => void) | undefined;
-	readonly clockPill?: ReactNode;
+	readonly statusSlot?: ReactNode;
 	readonly onPopTrail?: (() => void) | undefined;
 }
 
@@ -16,7 +16,7 @@ interface ShellHeaderProps {
  * Merges domain sub-tabs (or Today label), optional trail back chip, route extension portal,
  * and right-side utility controls into one compact row saving 40px vertical space on 1366×768.
  */
-export function ShellHeader({ activeDomain = "home", onOpenCommand, clockPill, onPopTrail }: ShellHeaderProps) {
+export function ShellHeader({ activeDomain = "home", onOpenCommand, statusSlot, onPopTrail }: ShellHeaderProps) {
 	const topTrailFrame = useNavigationTrailStore((state) => state.frames.at(-1) ?? null);
 
 	return (
@@ -53,7 +53,7 @@ export function ShellHeader({ activeDomain = "home", onOpenCommand, clockPill, o
 
 			<div id={SHELL_HEADER_EXTENSION_ID} className="flex min-w-0 flex-1 items-center justify-end gap-2" />
 
-			<HeaderUtilityBar onOpenCommand={onOpenCommand} clockPill={clockPill} />
+			<HeaderUtilityBar onOpenCommand={onOpenCommand} statusSlot={statusSlot} />
 		</header>
 	);
 }

@@ -54,7 +54,7 @@ describe("V15 DomainNavRail & ShellHeader", () => {
 			<ShellHeader
 				activeDomain="portfolio"
 				onOpenCommand={onOpenCommand}
-				clockPill={<button type="button">POST_CLOSE 2026-12-10</button>}
+				statusSlot={<button type="button">POST_CLOSE 2026-12-10</button>}
 			/>,
 		);
 		const header = container.firstChild as HTMLElement;

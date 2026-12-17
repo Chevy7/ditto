@@ -4,15 +4,6 @@ export type ApiValidationIssue = {
 	readonly type: string;
 };
 
-/** The failure in the reader's language, with the HTTP status and code kept as detail. */
-export function describeApiError(error: unknown, fallback = "未知错误"): string {
-	if (error instanceof ApiError) {
-		const code = error.errorCode ? ` · ${error.errorCode}` : "";
-		return `读取失败（HTTP ${error.status}${code}）：${error.message}`;
-	}
-	return error instanceof Error ? `读取失败：${error.message}` : fallback;
-}
-
 export class ApiError extends Error {
 	readonly status: number;
 	readonly errorCode: string | undefined;

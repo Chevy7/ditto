@@ -13,3 +13,10 @@ export function instrumentFallbackLabels(
 ): InstrumentFallbackLabels {
 	return tsCode ? { tsCode, name: "名称缺失" } : { tsCode: `#${instrumentId}`, name: "未登记标的" };
 }
+
+/** One readable label: the code when it is known, else the unmapped name beside its id. */
+export function instrumentDisplayLabel(instrumentId: number, tsCode?: string | null | undefined): string {
+	if (tsCode) return tsCode;
+	const labels = instrumentFallbackLabels(instrumentId);
+	return `${labels.name} ${labels.tsCode}`;
+}

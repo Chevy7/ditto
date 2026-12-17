@@ -58,11 +58,11 @@ export function InstrumentPageOverlays({
 		<PageActionOverlay {...details} open onClose={onClose} actions={actions}>
 			<OverlayFactList
 				facts={[
-					["Instrument ID", instrumentId || "未报告"],
-					["Observation Date", observeDate ?? "QueryClock 锚定"],
-					["Bar granularity", "daily"],
-					["Snapshot identity", technicalSnapshotId ?? "未报告"],
-					["写入范围", active === "add-watchlist" ? "localStorage" : "无"],
+					["标的编号", instrumentId || "未报告"],
+					["观测日期", observeDate ?? "按查询时钟"],
+					["K 线周期", "日线"],
+					["快照身份", technicalSnapshotId ?? "未报告"],
+					["写入范围", active === "add-watchlist" ? "本机存储" : "无"],
 				]}
 			/>
 			{active === "send-research" && !canOpenResearch && (

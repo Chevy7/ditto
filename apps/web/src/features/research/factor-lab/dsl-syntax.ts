@@ -1,3 +1,4 @@
+import { DSL_TOKEN_SOURCE, type DslTokenKind, dslTokenKind } from "@/lib/dsl-lexicon";
 import type { FactorOperatorDoc, FactorSchemaDictionary, FactorSchemaField } from "../api/factor-lab";
 
 export interface DslErrorLocation {
@@ -23,8 +24,15 @@ export interface DslHighlightToken {
 	readonly kind: DslHighlightKind;
 }
 
-const DSL_TOKEN_PATTERN =
-	/\b(?:eq|fin|etf|macro|ext)\.[A-Za-z_][A-Za-z0-9_]*|\b(?:ts|cs|group)_[A-Za-z0-9_]+|\b\d+(?:\.\d+)?\b|[=;,()+\-*/^]/gu;
+const DSL_TOKEN_PATTERN = new RegExp(DSL_TOKEN_SOURCE, "gu");
+
+const HIGHLIGHT_KIND: Record<DslTokenKind, DslHighlightKind> = {
+	comment: "plain",
+	field: "field",
+	operator: "operator",
+	number: "number",
+	punct: "keyword",
+};
 
 /**
  * 轻量化 Polars DSL 词法高亮切分器（零外部依赖）：
@@ -40,17 +48,7 @@ export function tokenizeDslExpression(source: string): readonly DslHighlightToke
 		if (idx > lastIndex) {
 			tokens.push({ start: lastIndex, text: source.slice(lastIndex, idx), kind: "plain" });
 		}
-		let kind: DslHighlightKind = "plain";
-		if (/^(?:eq|fin|etf|macro|ext)\./u.test(text)) {
-			kind = "field";
-		} else if (/^(?:ts|cs|group)_/u.test(text)) {
-			kind = "operator";
-		} else if (/^\d/u.test(text)) {
-			kind = "number";
-		} else {
-			kind = "keyword";
-		}
-		tokens.push({ start: idx, text, kind });
+		tokens.push({ start: idx, text, kind: HIGHLIGHT_KIND[dslTokenKind(text)] });
 		lastIndex = idx + text.length;
 	}
 	if (lastIndex < source.length) {

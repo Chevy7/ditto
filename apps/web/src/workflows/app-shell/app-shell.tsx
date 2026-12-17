@@ -144,7 +144,7 @@ export function AppShell({ children }: AppShellProps) {
 			onPopTrail={() => {
 				popTrail();
 			}}
-			clockPill={
+			statusSlot={
 				<>
 					<SystemAlertCapsule />
 					<QueryClockPillWorkflow open={isClockPopoverOpen} onOpenChange={setIsClockPopoverOpen} />

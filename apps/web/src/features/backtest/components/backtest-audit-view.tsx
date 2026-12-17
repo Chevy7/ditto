@@ -1,14 +1,15 @@
-import { describeApiError } from "@/api/errors";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
+import { describeApiError } from "@/lib/api-error-text";
+import { instrumentDisplayLabel } from "@/lib/instrument-label";
 import { useBacktestAudit } from "../hooks";
 import type { BacktestAuditRecord } from "../types";
 
 const AUDIT_COLUMNS: readonly DittoTableColumn<BacktestAuditRecord>[] = [
 	{
 		id: "id",
-		header: "ID",
+		header: "编号",
 		sticky: true,
 		alwaysVisible: true,
 		sortable: true,
@@ -17,7 +18,7 @@ const AUDIT_COLUMNS: readonly DittoTableColumn<BacktestAuditRecord>[] = [
 	},
 	{
 		id: "recordType",
-		header: "Record type",
+		header: "记录类型",
 		alwaysVisible: true,
 		sortable: true,
 		sortKey: "recordType",
@@ -37,7 +38,7 @@ const AUDIT_COLUMNS: readonly DittoTableColumn<BacktestAuditRecord>[] = [
 		sortKey: "instrumentId",
 		render: (row) => (
 			<span className="font-data text-(--color-foreground-secondary)">
-				{row.instrumentId === null ? "—" : `标的 #${row.instrumentId}`}
+				{row.instrumentId === null ? "—" : instrumentDisplayLabel(row.instrumentId)}
 			</span>
 		),
 	},

@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useSystemDataHealth } from "@/features/system";
+import { readDataHealthOutlook, useSystemDataHealth } from "@/features/system";
 
 /**
  * "N 条警示" capsule of the V15 top bar: every data-readiness use the system reports as
@@ -10,10 +10,16 @@ import { useSystemDataHealth } from "@/features/system";
  */
 export function SystemAlertCapsule() {
 	const health = useSystemDataHealth();
-	if (health.isPending || (health.isSuccess && health.data.overall_status === "healthy")) return null;
-	const critical = health.isError || health.data?.overall_status === "critical";
-	const issues = (health.data?.use_readiness ?? []).filter((use) => use.status !== "ready").length;
-	const label = health.isError ? "系统状态读取失败" : issues > 0 ? `${issues} 条警示` : "系统状态异常";
+	const outlook = health.data ? readDataHealthOutlook(health.data) : undefined;
+	if (health.isPending || (health.isSuccess && outlook?.tone === "healthy")) return null;
+	const critical = health.isError || outlook?.tone === "critical";
+	const label = health.isError
+		? "系统状态读取失败"
+		: outlook && outlook.issueCount > 0
+			? `${outlook.issueCount} 条警示`
+			: outlook?.intradaySourceOpen
+				? "盘中主源熔断"
+				: "系统状态异常";
 	return (
 		<Link
 			to="/system"

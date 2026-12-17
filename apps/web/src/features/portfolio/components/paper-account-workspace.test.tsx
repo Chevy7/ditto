@@ -279,8 +279,8 @@ describe("PaperAccountWorkspace", () => {
 		});
 		await screen.findByText("模拟订单");
 		await user.selectOptions(screen.getByLabelText("Paper 资产类型"), "etf");
-		await user.clear(screen.getByLabelText("Paper Instrument ID"));
-		await user.type(screen.getByLabelText("Paper Instrument ID"), "510300");
+		await user.clear(screen.getByLabelText("模拟标的编号"));
+		await user.type(screen.getByLabelText("模拟标的编号"), "510300");
 		await user.click(screen.getByRole("button", { name: "提交模拟订单" }));
 
 		await waitFor(() =>
@@ -905,7 +905,7 @@ describe("PaperAccountWorkspace", () => {
 			screen.getAllByRole("button", { name: "确认并填入草稿" }).find((button) => !button.hasAttribute("disabled")) ??
 				screen.getByRole("button", { name: "确认并填入草稿" }),
 		);
-		expect((screen.getByLabelText("Paper Instrument ID") as HTMLInputElement).value).toBe("3");
+		expect((screen.getByLabelText("模拟标的编号") as HTMLInputElement).value).toBe("3");
 		expect((screen.getByLabelText("Paper 方向") as HTMLSelectElement).value).toBe("sell");
 		expect((screen.getByLabelText("Paper 数量") as HTMLInputElement).value).toBe("2000");
 		expect((screen.getByLabelText("Paper 收盘价") as HTMLInputElement).value).toBe("10");

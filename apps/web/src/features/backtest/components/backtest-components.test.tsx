@@ -94,13 +94,13 @@ describe("BacktestTrades", () => {
 	it("渲染受控成交列", async () => {
 		render(<BacktestTrades jobId="bt-001" />, { wrapper: createWrapper() });
 		await expect(screen.findByText("标的")).resolves.toBeInTheDocument();
-		expect(screen.getByText("PnL")).toBeInTheDocument();
+		expect(screen.getByText("盈亏")).toBeInTheDocument();
 	});
 
 	it("仅显示契约提供的 instrument identity", async () => {
 		render(<BacktestTrades jobId="bt-001" />, { wrapper: createWrapper() });
-		await expect(screen.findByText("标的 #600519")).resolves.toBeInTheDocument();
-		expect(screen.getByText("标的 #300750")).toBeInTheDocument();
+		await expect(screen.findByText("未登记标的 #600519")).resolves.toBeInTheDocument();
+		expect(screen.getByText("未登记标的 #300750")).toBeInTheDocument();
 		expect(screen.queryByText("贵州茅台")).not.toBeInTheDocument();
 	});
 
@@ -274,7 +274,7 @@ describe("BacktestOverview", () => {
 describe("BacktestReturnsView", () => {
 	it("渲染已发布的 performance report", async () => {
 		render(<BacktestReturnsView jobId="bt-001" />, { wrapper: createWrapper() });
-		await expect(screen.findByText("Performance report")).resolves.toBeInTheDocument();
+		await expect(screen.findByText("绩效报告")).resolves.toBeInTheDocument();
 	});
 
 	it("显示报告资金与成交统计", async () => {
@@ -285,7 +285,7 @@ describe("BacktestReturnsView", () => {
 
 	it("不伪造月度收益", async () => {
 		render(<BacktestReturnsView jobId="bt-001" />, { wrapper: createWrapper() });
-		await screen.findByText("Performance report");
+		await screen.findByText("绩效报告");
 		expect(screen.queryByText("月度收益")).not.toBeInTheDocument();
 	});
 });

@@ -17,6 +17,7 @@ import type {
 	TriggerWaveActionRequest,
 	WaveHealthSummary,
 } from "../api/system-v2";
+import { readDataHealthOutlook } from "../api/system-v2";
 import {
 	usePruneIntradayCacheMutation,
 	useSystemBackupSqliteMutation,
@@ -137,7 +138,7 @@ function buildBusinessStatusHero(health: SystemDataHealth): {
 	const intradayOpen = health.intraday?.primary_source.circuit_open === true;
 	const planDate = health.latest_available_date ?? health.current_clock.as_of_date;
 
-	if (health.overall_status === "healthy" && !intradayOpen) {
+	if (readDataHealthOutlook(health).tone === "healthy") {
 		return {
 			headline: "看盘、选股、核对信号与深度复盘全链路就绪",
 			detail: `计划基准交易日 ${planDate} · 盘中源 ${health.intraday?.primary_source.provider ?? "待命"} 正常 · 收盘后 4 波次自动同步。`,

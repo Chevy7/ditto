@@ -208,11 +208,11 @@ describe("BacktestPage governed workspace", () => {
 		expect(screen.queryByText("当前持仓")).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("tab", { name: "收益报告" }));
-		expect(screen.getByText("Performance report")).toBeInTheDocument();
+		expect(screen.getByText("绩效报告")).toBeInTheDocument();
 		expect(screen.getByText(/1,000,000/)).toBeInTheDocument();
 
 		await user.click(screen.getByRole("tab", { name: "成交" }));
-		expect(screen.getByText("标的 #600519")).toBeInTheDocument();
+		expect(screen.getByText("未登记标的 #600519")).toBeInTheDocument();
 		expect(screen.getByText(/12,500/)).toBeInTheDocument();
 
 		await user.click(screen.getByRole("tab", { name: "审计证据" }));

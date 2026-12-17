@@ -1,7 +1,7 @@
-import { describeApiError } from "@/api/errors";
 import { Metric } from "@/components/data/metric";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
+import { describeApiError } from "@/lib/api-error-text";
 import { useBacktestReport } from "../hooks";
 
 const LOADING_METRIC_IDS = [

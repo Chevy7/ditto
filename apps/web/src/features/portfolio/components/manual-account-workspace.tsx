@@ -409,7 +409,7 @@ function CreateAccountForm({
 
 	return (
 		<section className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5">
-			<p className="text-xs font-semibold tracking-[0.16em] text-(--color-status-healthy-fg)">MANUAL ACCOUNT</p>
+			<p className="text-xs font-semibold tracking-[0.16em] text-(--color-status-healthy-fg)">实盘账户</p>
 			<h2 className="mt-2 text-xl font-semibold text-(--color-foreground)">创建我的实际账户记录</h2>
 			<p className="mt-2 max-w-2xl text-sm leading-6 text-(--color-foreground-secondary)">
 				这里只保存你确认的实际账户事实。Ditto 不连接券商，不会把 Manual 记录当成 Paper 成交，也不会替你下单。

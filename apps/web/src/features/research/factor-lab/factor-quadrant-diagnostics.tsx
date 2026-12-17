@@ -888,7 +888,7 @@ export function FactorQuadrantDiagnostics({
 
 					{/* Quadrant ③: Real 4-Quadrant Macro Regime IC Selector + StatHeatmapGrid */}
 					<section
-						aria-label="宏观四象限 Regime IC 分段诊断"
+						aria-label="宏观四象限市场状态 IC 分段诊断"
 						data-testid="factor-macro-regime-section"
 						className="space-y-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
 					>

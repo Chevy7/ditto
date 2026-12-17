@@ -4,26 +4,26 @@ import { GlobalCommandButton } from "./global-command-button";
 
 interface HeaderUtilityBarProps {
 	readonly onOpenCommand?: (() => void) | undefined;
-	readonly clockPill?: ReactNode;
+	readonly statusSlot?: ReactNode;
 }
 
 /**
  * V15 right-side 44px topbar utility cluster, four elements only:
  * 1) executable ⌘K search box
- * 2) alert capsule and 3) QueryClock / 4-Wave health pill (both injected via `clockPill`
+ * 2) alert capsule and 3) QueryClock / 4-Wave health pill (both injected via the `statusSlot`
  *    from workflows/app-shell)
  * 4) inline Mist / Carbon theme pair (T shortcut)
  *
  * Density and market colour live on /system/settings; nothing here is a second copy of them.
  */
-export function HeaderUtilityBar({ onOpenCommand, clockPill }: HeaderUtilityBarProps) {
+export function HeaderUtilityBar({ onOpenCommand, statusSlot }: HeaderUtilityBarProps) {
 	const theme = useUIPreferences((state) => state.theme);
 	const setTheme = useUIPreferences((state) => state.setTheme);
 
 	return (
 		<div className="flex shrink-0 items-center gap-2" data-slot="header-utility-bar">
 			<GlobalCommandButton onOpenCommand={onOpenCommand} />
-			{clockPill}
+			{statusSlot}
 			<fieldset
 				aria-label="主题切换"
 				data-testid="shell-theme-pair"

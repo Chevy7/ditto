@@ -1,18 +1,5 @@
 import { useId, useMemo } from "react";
 
-const BENCHMARK_FALLBACK_LABEL: Record<string, string> = {
-	no_pit_visible_index_weights: "该时段没有当时可见的指数成分权重",
-	no_active_portfolio_periods: "这些时段没有持仓",
-};
-
-/** The backend reason is ``<code>(<fallen>/<total> periods)``; known codes read in Chinese. */
-export function benchmarkFallbackLabel(reason: string): string {
-	const match = /^([a-z_]+)(?:\((\d+)\/(\d+) periods\))?$/u.exec(reason);
-	if (!match?.[1]) return reason;
-	const label = BENCHMARK_FALLBACK_LABEL[match[1]] ?? match[1];
-	return match[2] && match[3] ? `${label}（${match[2]}/${match[3]} 个时段）` : label;
-}
-
 export interface BrinsonBucketItem {
 	readonly bucket: string;
 	readonly avgPortfolioWeight: number;
@@ -121,7 +108,7 @@ export function BrinsonAttributionChart({
 						组合 {formatSignedPct(portfolioReturn)} vs 基准 {formatSignedPct(benchmarkReturn)} · 超额{" "}
 						<span className="font-data tabular-nums text-(--color-foreground)">{formatSignedPct(excessReturn)}</span>
 						{benchmarkCaliber === "equal_weight_fallback" && benchmarkFallbackReason
-							? ` · 降级原因：${benchmarkFallbackLabel(benchmarkFallbackReason)}`
+							? ` · 降级原因：${benchmarkFallbackReason}`
 							: ""}
 					</p>
 				</div>

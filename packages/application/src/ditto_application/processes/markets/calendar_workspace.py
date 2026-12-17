@@ -254,9 +254,16 @@ class MarketsCalendarService:
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
 
     def _resolve_clock(self, *, clock: QueryClock | None) -> QueryClock:
-        # Without an explicit clock the calendar is anchored at now (Shanghai):
-        # a countdown is relative to today, never to the latest data watermark
-        # or to the first day of the requested window.
+        """
+        The clock one calendar request runs under.
+
+        An explicit clock always wins. Without one the calendar is anchored at
+        the live business clock (``clock_fn`` in Shanghai, the clock every live
+        read uses): a countdown is relative to today, never to the latest data
+        watermark or to the first day of the requested window. That live anchor
+        is the sanctioned default of the calendar workspace (local-201 S1C-2);
+        the reads it bounds are live reads whose knowledge date is now.
+        """
         if clock is not None:
             return clock
         return clock_from_cutoff(self._clock_fn())

@@ -10,7 +10,7 @@ interface WorkspaceShellProps {
 	readonly children: ReactNode;
 	readonly onOpenCommand?: (() => void) | undefined;
 	readonly onPopTrail?: (() => void) | undefined;
-	readonly clockPill?: ReactNode;
+	readonly statusSlot?: ReactNode;
 	readonly timeTravelBanner?: ReactNode;
 	readonly overlays?: ReactNode;
 }
@@ -26,7 +26,7 @@ export function WorkspaceShell({
 	children,
 	onOpenCommand,
 	onPopTrail,
-	clockPill,
+	statusSlot,
 	timeTravelBanner,
 	overlays,
 }: WorkspaceShellProps) {
@@ -52,7 +52,7 @@ export function WorkspaceShell({
 				<ShellHeader
 					activeDomain={activeDomain}
 					onOpenCommand={onOpenCommand}
-					clockPill={clockPill}
+					statusSlot={statusSlot}
 					onPopTrail={onPopTrail}
 				/>
 			)}

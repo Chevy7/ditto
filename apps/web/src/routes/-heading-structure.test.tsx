@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it } from "vitest";
 import { server } from "@/mocks/server";
 import { routeTree } from "@/routeTree.gen";
@@ -81,8 +82,6 @@ async function renderPageHeadings(path: string) {
 }
 
 describe.each(PAGES)("%s", (route, path) => {
-	afterEach(cleanup);
-
 	it("has exactly one visible h1 and no skipped heading level", async () => {
 		const headings = await renderPageHeadings(path);
 		const levels = headings.map((heading) => Number(heading.tagName[1]));
@@ -95,5 +94,21 @@ describe.each(PAGES)("%s", (route, path) => {
 			expect(level, `heading levels on ${route}: ${levels.join(",")}`).toBeLessThanOrEqual(previous + 1);
 			previous = level;
 		}
+	});
+});
+
+// A page whose own data fails must still say what it is: the title survives failure.
+describe.each([
+	["/", "/", "/api/v1/today/summary"],
+	["/instruments/$id", "/instruments/600519", "/api/v1/metadata/instruments/:id"],
+] as const)("%s (data failed)", (_route, path, endpoint) => {
+	afterEach(() => {
+		server.resetHandlers();
+	});
+
+	it("keeps exactly one visible h1", async () => {
+		server.use(http.get(endpoint, () => HttpResponse.json({ message: "unavailable" }, { status: 500 })));
+		const headings = await renderPageHeadings(path);
+		expect(headings.filter((heading) => heading.tagName === "H1")).toHaveLength(1);
 	});
 });

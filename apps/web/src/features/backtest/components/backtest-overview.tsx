@@ -1,9 +1,10 @@
 import { useMemo } from "react";
-import { ApiError, describeApiError } from "@/api/errors";
+import { ApiError } from "@/api/errors";
 import { ChartCockpit } from "@/components/chart";
 import { DittoTable, type DittoTableColumn, MonthlyReturnMatrix } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
+import { describeApiError } from "@/lib/api-error-text";
 import { useBacktestBenchmark, useBacktestNav, useBacktestReport, useBacktestRun } from "../hooks";
 import { backtestExportContext } from "../lib/export-context";
 import {
@@ -419,7 +420,7 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 					className="flex flex-col gap-4 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3"
 				>
 					<div>
-						<h3 className="text-sm font-semibold text-(--color-foreground)">Series evidence</h3>
+						<h3 className="text-sm font-semibold text-(--color-foreground)">序列证据</h3>
 						<dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2.5 text-xs">
 							<dt className="text-(--color-foreground-secondary)">策略末值</dt>
 							<dd className="font-data text-(--color-foreground) tabular-nums">{lastNav?.toFixed(4) ?? "未发布"}</dd>
@@ -551,7 +552,7 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 
 					{tearsheet.regimePerformance.length > 0 && (
 						<section className="space-y-2">
-							<h4 className="text-xs font-semibold text-(--color-foreground)">宏观 / 市场 Regime 分段绩效</h4>
+							<h4 className="text-xs font-semibold text-(--color-foreground)">宏观 / 市场状态分段绩效</h4>
 							<DittoTable
 								tableId={`backtest-regime-${jobId}`}
 								tableTestId="backtest-regime-performance"

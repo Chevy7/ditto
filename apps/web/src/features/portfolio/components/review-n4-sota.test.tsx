@@ -165,6 +165,24 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 			),
 		);
 
+		// While the strategy catalog is still loading, "not in the catalog" is not a conclusion yet.
+		const pendingCatalog = render(
+			<ReviewCockpitPage
+				initialAccountId="manual-a"
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-15"
+				strategyOptions={undefined}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		await pendingCatalog.findByTestId("review-cash-identity");
+		fireEvent.change(pendingCatalog.getByLabelText("对照 Paper 账户"), { target: { value: "paper-stale" } });
+		// The drift area only renders once the cockpit has loaded, so absence needs a bounded wait.
+		await expect(pendingCatalog.findByTestId("review-drift-needs-strategy", {}, { timeout: 800 })).rejects.toThrow(
+			"Unable to find",
+		);
+		pendingCatalog.unmount();
+
 		render(
 			<ReviewCockpitPage
 				initialAccountId="manual-a"

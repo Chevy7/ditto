@@ -111,6 +111,19 @@ export function InstrumentHubPage({
 		});
 	}, [identityKnown, instrumentId, instrumentLabel]);
 
+	// Esc goes back like the button says; stopPropagation keeps the shell's trail fallback out.
+	useEffect(() => {
+		if (!unknownInstrument) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			event.stopPropagation();
+			window.history.back();
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [unknownInstrument]);
+
 	if (unknownInstrument) {
 		return (
 			<section
@@ -136,14 +149,24 @@ export function InstrumentHubPage({
 			</section>
 		);
 	}
+	// Loading and failure keep the page title: every state has exactly one h1.
+	const pageTitle = <h1 className="text-base font-semibold text-(--color-foreground)">标的详情</h1>;
 	if (detailQuery.error) {
-		return <ErrorState title="标的身份读取失败" onRetry={() => void detailQuery.refetch()} />;
+		return (
+			<section className="flex h-full flex-col gap-3 p-6">
+				{pageTitle}
+				<ErrorState title="标的身份读取失败" onRetry={() => void detailQuery.refetch()} />
+			</section>
+		);
 	}
 	if (!detailQuery.data) {
 		return (
-			<p role="status" className="p-6 text-sm text-(--color-foreground-tertiary)">
-				正在读取标的…
-			</p>
+			<section className="p-6">
+				{pageTitle}
+				<p role="status" className="mt-2 text-sm text-(--color-foreground-tertiary)">
+					正在读取标的…
+				</p>
+			</section>
 		);
 	}
 
@@ -202,7 +225,7 @@ export function InstrumentHubPage({
 										})
 									) : (
 										<p className="p-6 text-sm text-(--color-foreground-tertiary)">
-											技术证据需要由 app workflow 注入精确观察日与 Data Layer v2 evidence。
+											技术证据需要由页面工作流注入精确观察日与数据湖证据。
 										</p>
 									)}
 								</div>
@@ -212,7 +235,7 @@ export function InstrumentHubPage({
 					bottom={
 						<div className="flex h-9 items-center gap-3 overflow-hidden border-t border-(--color-border-subtle) bg-(--color-surface-0) px-3">
 							<span className="min-w-0 flex-1 truncate text-xs text-(--color-foreground-tertiary)">
-								{feedback ?? "Data Layer v2 · QueryClock 严格截断 · 按 W 快速加入/移出自选"}
+								{feedback ?? "按查询时钟严格截断 · 按 W 快速加入/移出自选"}
 							</span>
 							<PageActionBar ariaLabel="标的页面操作" actions={instrumentActions} onOpen={setActiveOverlay} />
 						</div>

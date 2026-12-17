@@ -60,6 +60,8 @@ const ALERT_FLAG_LABELS: Readonly<Record<string, string>> = {
 	DQ_ANOMALY: "DQ 异常",
 };
 
+const PAGE_TITLE = <h1 className="text-sm font-semibold text-(--color-foreground)">今日工作台</h1>;
+
 export function HomePage({
 	availableAccounts = [],
 	accountsDegraded = false,
@@ -226,11 +228,14 @@ export function HomePage({
 				>
 					{summaryQuery.isLoading ? (
 						<div className="space-y-4 p-(--density-panel-padding)">
+							{/* Loading and failure keep the page title: every state has exactly one h1. */}
+							{PAGE_TITLE}
 							<LoadingSkeleton variant="panel" rows={4} />
 							<LoadingSkeleton variant="table" rows={5} />
 						</div>
 					) : summaryQuery.isError ? (
-						<div className="p-(--density-panel-padding)">
+						<div className="space-y-3 p-(--density-panel-padding)">
+							{PAGE_TITLE}
 							<ErrorState
 								title="今日驾驶舱数据加载失败"
 								description={summaryQuery.error instanceof Error ? summaryQuery.error.message : "未知错误"}

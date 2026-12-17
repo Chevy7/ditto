@@ -507,11 +507,11 @@ export function WatchlistPage({
 			>
 				<Panel className="m-(--density-panel-padding)" data-info-unit="watchlist-main">
 					<PanelHeader
-						title="SQLite 混合自选清单"
+						title="自选清单"
 						subtitle={
 							mode === "common_date" && commonTradeDate
-								? `${ids.length} symbols · 共同交易日 ${commonTradeDate}（缺报价显式标注，不填0不充数）`
-								: `${ids.length} symbols · J/K 选行 · Space 联动 K 线 · Enter 展开详情 · 含价位标尺与关注逻辑`
+								? `${ids.length} 个标的 · 共同交易日 ${commonTradeDate}（缺报价显式标注，不填0不充数）`
+								: `${ids.length} 个标的 · J/K 选行 · Space 联动 K 线 · Enter 展开详情 · 含价位标尺与关注逻辑`
 						}
 					/>
 					{migratedNote && (
@@ -607,12 +607,12 @@ export function WatchlistPage({
 						data-info-unit="watchlist-toolbar"
 						className="flex min-h-9 flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-1"
 					>
-						<h1 className="truncate text-xs font-medium">
-							自选监控{" "}
-							<span className="font-normal text-(--color-foreground-tertiary)">
+						<div className="flex min-w-0 items-baseline gap-1 text-xs font-medium">
+							<h1 className="truncate">自选监控</h1>
+							<span className="truncate font-normal text-(--color-foreground-tertiary)">
 								· 区分 A 股 / ETF 真实行情日 · 共同日缺报价显式提示，不填 0 不臆测停牌
 							</span>
-						</h1>
+						</div>
 						<PageActionBar ariaLabel="自选页面操作" actions={watchlistActions} onOpen={setActiveOverlay} />
 					</div>
 				}

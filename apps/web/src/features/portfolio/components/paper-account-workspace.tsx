@@ -601,9 +601,9 @@ function OrderComposer({
 					</select>
 				</label>
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					Instrument ID
+					标的编号
 					<input
-						aria-label="Paper Instrument ID"
+						aria-label="模拟标的编号"
 						className={INPUT_CLASS}
 						value={instrumentId}
 						onChange={(event) => {
@@ -1449,7 +1449,7 @@ export function PaperAccountWorkspace({
 									<table className="w-full border-collapse text-left text-xs">
 										<thead>
 											<tr className="border-b border-(--color-border-subtle) text-(--color-foreground-tertiary)">
-												<th className="py-1.5 pr-3 font-medium">Instrument ID</th>
+												<th className="py-1.5 pr-3 font-medium">标的编号</th>
 												<th className="py-1.5 pr-3 text-right font-medium">数量 / 可用</th>
 												<th className="py-1.5 pr-3 text-right font-medium">成本 / 估值</th>
 												<th className="py-1.5 text-right font-medium">市值</th>

@@ -76,7 +76,7 @@ describe("BacktestPage info-level annotations", () => {
 
 		await screen.findByText("净值 vs 基准");
 		await user.click(screen.getByRole("tab", { name: "成交" }));
-		await screen.findByText("标的 #600519");
+		await screen.findByText("未登记标的 #600519");
 
 		const tradeUnits = document.querySelectorAll("[data-info-unit='trade-record']");
 

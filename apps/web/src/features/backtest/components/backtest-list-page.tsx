@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { describeApiError } from "@/api/errors";
 import {
 	DittoTable,
 	type DittoTableColumn,
@@ -13,6 +12,7 @@ import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { CatalogLayout, Panel, PanelBody, PanelHeader, useQueryClockStore } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref } from "@/lib/recent-research";
@@ -619,7 +619,7 @@ export function BacktestListPage({
 						className="h-full border-l border-(--color-border-subtle) bg-(--color-surface-1) max-[899px]:hidden"
 					>
 						<div className="flex h-10 items-center justify-between border-b border-(--color-border-subtle) px-4">
-							<p className="text-xs font-medium text-(--color-foreground)">Run Detail</p>
+							<p className="text-xs font-medium text-(--color-foreground)">运行详情</p>
 						</div>
 						<div className="h-[calc(100%-2.5rem)] overflow-y-auto p-(--density-panel-padding)">
 							{selected ? (

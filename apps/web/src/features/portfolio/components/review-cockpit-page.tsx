@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { shanghaiTodayIso, splitCurrencyParts } from "@/lib/format-market";
+import { benchmarkFallbackLabel } from "../api/benchmark-fallback-label";
 import { fetchManualAccounts } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";
 import { tradingKeys } from "../api/query-keys";
@@ -250,9 +251,13 @@ export function ReviewCockpitPage({
 	initialStartDate,
 	initialEndDate,
 	initialExpandedPlanId,
-	strategyOptions = [],
+	strategyOptions: catalogStrategyOptions,
 	instrumentLabelsById = {},
 }: ReviewCockpitPageProps = {}) {
+	// ``undefined`` means the strategy catalog is still loading or failed: "not in the catalog" is
+	// then a guess, so nothing may conclude it yet.
+	const strategyCatalogReady = catalogStrategyOptions !== undefined;
+	const strategyOptions = catalogStrategyOptions ?? [];
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
@@ -470,8 +475,20 @@ export function ReviewCockpitPage({
 	// may no longer be in the strategy catalog: relying on it made every page open a 404.
 	const driftAccount = paperAccountsQuery.data?.find((acc) => acc.account_id === driftPaperAccountId);
 	const driftBoundStrategyId = driftAccount?.bound_strategy_id || undefined;
-	const boundStrategyInCatalog = strategyOptions.some((opt) => opt.strategyId === driftBoundStrategyId);
-	const driftStrategyId = compareStrategyId || (boundStrategyInCatalog ? driftBoundStrategyId : undefined);
+	// The chosen comparator or the account's bound strategy, each only while it is in the catalog.
+	const driftStrategyId = [compareStrategyId, driftBoundStrategyId].find(
+		(id) => id !== undefined && id !== "" && strategyOptions.some((opt) => opt.strategyId === id),
+	);
+	// A comparator that left the catalog is cleared instead of staying as a dead selection.
+	useEffect(() => {
+		if (
+			strategyCatalogReady &&
+			compareStrategyId &&
+			!strategyOptions.some((opt) => opt.strategyId === compareStrategyId)
+		) {
+			setCompareStrategyId("");
+		}
+	}, [compareStrategyId, strategyCatalogReady, strategyOptions]);
 	const liveBacktestDriftQuery = useQuery({
 		queryKey: [
 			...reviewCockpitKeys.liveBacktestDrift({
@@ -1393,7 +1410,11 @@ export function ReviewCockpitPage({
 							residualError={cockpit.brinson.residual_error}
 							benchmarkIndexCode={cockpit.brinson.benchmark_index_code}
 							benchmarkCaliber={cockpit.brinson.benchmark_caliber}
-							benchmarkFallbackReason={cockpit.brinson.benchmark_fallback_reason}
+							benchmarkFallbackReason={
+								cockpit.brinson.benchmark_fallback_reason == null
+									? null
+									: benchmarkFallbackLabel(cockpit.brinson.benchmark_fallback_reason)
+							}
 							buckets={cockpit.brinson.buckets.map((b) => ({
 								bucket: b.bucket,
 								avgPortfolioWeight: b.avg_portfolio_weight,
@@ -1464,7 +1485,7 @@ export function ReviewCockpitPage({
 					)}
 
 					{/* Stage N4 Live/Paper vs Backtest Daily Drift Reconciliation Panel (lazy-loaded) */}
-					{driftPaperAccountId && !driftStrategyId && (
+					{driftPaperAccountId && strategyCatalogReady && !driftStrategyId && (
 						<p
 							role="status"
 							data-testid="review-drift-needs-strategy"

@@ -18,7 +18,7 @@ describe("Batch A2A V15 Shell & Token Ergonomics", () => {
 	});
 
 	it("keeps the top bar to search, the injected clock/alert slot and the theme pair", () => {
-		render(<HeaderUtilityBar clockPill={<span data-testid="injected-pill" />} />);
+		render(<HeaderUtilityBar statusSlot={<span data-testid="injected-pill" />} />);
 
 		expect(screen.getByRole("button", { name: "打开全局命令" })).toHaveAttribute("data-shell-utility", "command");
 		expect(screen.getByTestId("injected-pill")).toBeInTheDocument();

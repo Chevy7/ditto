@@ -130,7 +130,7 @@ export function MarketsPage({
 			{/* Top Context Bar: Observation Anchor, Coverage, Regime, and Status */}
 			<ContextBar>
 				<ContextBarItem
-					label="市场上下文"
+					label="数据状态"
 					value={contextQuery.isError ? "加载失败" : statusLabel(context?.status)}
 					color="muted"
 					className={

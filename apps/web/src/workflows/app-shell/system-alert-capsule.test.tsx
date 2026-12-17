@@ -29,13 +29,14 @@ const readiness = (useKey: string, status: string) => ({
 	recovery_action: null,
 });
 
-const healthPayload = (overallStatus: string, uses: ReturnType<typeof readiness>[]) => ({
+const healthPayload = (overallStatus: string, uses: ReturnType<typeof readiness>[], circuitOpen = false) => ({
 	data: {
 		overall_status: overallStatus,
 		use_readiness: uses,
 		waves: [],
 		affected_uses: [],
 		current_clock: { as_of_date: "2026-12-18", phase: "PRE_OPEN" },
+		intraday: { primary_source: { provider: "eltdx", circuit_open: circuitOpen } },
 	},
 });
 
@@ -82,6 +83,18 @@ describe("SystemAlertCapsule", () => {
 		expect(screen.queryByTestId("system-alert-capsule")).toBeNull();
 		await healthy.settled();
 		expect(screen.queryByTestId("system-alert-capsule")).toBeNull();
+	});
+
+	it("reads a healthy system with its intraday primary source down the way the system page does", async () => {
+		server.use(
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json(healthPayload("healthy", [readiness("review", "ready")], true)),
+			),
+		);
+		renderCapsule();
+		const capsule = await screen.findByTestId("system-alert-capsule");
+		expect(capsule).toHaveTextContent("盘中主源熔断");
+		expect(capsule.className).toContain("bg-(--color-risk-warning-bg)");
 	});
 
 	it("reports a failed health read instead of hiding it", async () => {

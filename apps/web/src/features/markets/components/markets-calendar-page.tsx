@@ -565,7 +565,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 						className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-3 text-xs space-y-2.5"
 					>
 						<h2 className="text-sm font-semibold text-(--text-primary)">
-							{editingEventId ? "编辑个人备忘事件" : "添加个人备忘事件（入库 SQLite 热备）"}
+							{editingEventId ? "编辑个人备忘事件" : "添加个人备忘事件（保存在本机）"}
 						</h2>
 						<div className="grid gap-2 sm:grid-cols-2">
 							<label className="grid gap-1 text-(--text-secondary)">

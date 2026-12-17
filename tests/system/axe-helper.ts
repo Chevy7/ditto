@@ -137,3 +137,71 @@ export async function expectNoSeriousA11yFourWay(page: Page): Promise<void> {
 		await restoreAttributes(page, originalTheme, originalRegion);
 	}
 }
+
+/**
+ * Placeholder text is invisible to axe: measure it directly, in both V15 themes, against WCAG AA
+ * 4.5:1 on whatever surface the field sits on. Fails naming every placeholder that falls short.
+ */
+export async function expectReadablePlaceholdersBothThemes(page: Page): Promise<void> {
+	const { originalTheme, originalRegion } = await page.evaluate(() => ({
+		originalTheme: document.documentElement.getAttribute("data-theme"),
+		originalRegion: document.documentElement.getAttribute("data-market-region"),
+	}));
+	const activeRegion: V15MarketRegion = originalRegion === "intl" ? "intl" : "cn";
+	const lowContrast = (): Promise<string[]> =>
+		page.evaluate(() => {
+			// Canvas resolves any CSS colour (oklch included) to sRGB bytes, alpha included.
+			const context = document.createElement("canvas").getContext("2d");
+			const rgba = (color: string): [number, number, number, number] | null => {
+				if (!context) return null;
+				context.clearRect(0, 0, 1, 1);
+				context.fillStyle = "rgba(0, 0, 0, 0)";
+				context.fillStyle = color;
+				context.fillRect(0, 0, 1, 1);
+				const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+				return [r ?? 0, g ?? 0, b ?? 0, (a ?? 255) / 255];
+			};
+			const luminance = (rgb: readonly [number, number, number]): number => {
+				const [rs, gs, bs] = rgb.map((channel) => {
+					const s = channel / 255;
+					return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+				}) as [number, number, number];
+				return 0.2126 * rs + 0.7152 * gs + 0.0722 * bs;
+			};
+			const surfaceOf = (element: Element): [number, number, number] => {
+				for (let node: Element | null = element; node; node = node.parentElement) {
+					const painted = rgba(getComputedStyle(node).backgroundColor);
+					if (painted && painted[3] > 0) return [painted[0], painted[1], painted[2]];
+				}
+				return [255, 255, 255];
+			};
+			const low: string[] = [];
+			for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+				"input[placeholder], textarea[placeholder]",
+			)) {
+				const box = field.getBoundingClientRect();
+				const style = getComputedStyle(field);
+				if (box.width <= 1 || box.height <= 1 || style.visibility === "hidden") continue;
+				const surface = surfaceOf(field);
+				const text = rgba(getComputedStyle(field, "::placeholder").color);
+				if (!text) continue;
+				const blended = [0, 1, 2].map(
+					(index) => (text[3] ?? 1) * (text[index] ?? 0) + (1 - (text[3] ?? 1)) * (surface[index] ?? 0),
+				) as [number, number, number];
+				const textLuminance = luminance(blended);
+				const surfaceLuminance = luminance(surface);
+				const ratio =
+					(Math.max(textLuminance, surfaceLuminance) + 0.05) / (Math.min(textLuminance, surfaceLuminance) + 0.05);
+				if (ratio < 4.5) low.push(`"${field.getAttribute("placeholder")}" ${ratio.toFixed(2)}:1`);
+			}
+			return low;
+		});
+	try {
+		for (const theme of ["mist", "carbon"] as const) {
+			await applyVariant(page, theme, activeRegion);
+			expect(await lowContrast(), `${theme} placeholder contrast`).toEqual([]);
+		}
+	} finally {
+		await restoreAttributes(page, originalTheme, originalRegion);
+	}
+}

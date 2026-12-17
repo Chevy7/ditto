@@ -158,7 +158,7 @@ export function InstrumentTechnicalView({
 							data-info-level="l2"
 							data-info-unit="technical-missing-inputs"
 						>
-							<h3 className="text-xs font-semibold text-(--color-risk-warning-fg)">MISSING INPUTS</h3>
+							<h3 className="text-xs font-semibold text-(--color-risk-warning-fg)">缺失输入</h3>
 							<ul className="mt-2 space-y-1 font-mono text-xs text-(--color-foreground-tertiary)">
 								{snapshot.missing_inputs.map((item) => (
 									<li key={item} className="break-all">

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectNoSeriousA11yBothThemes } from "./axe-helper";
+import { expectNoSeriousA11yBothThemes, expectReadablePlaceholdersBothThemes } from "./axe-helper";
 import { captureBrowserErrors, requiredEnvironment } from "./test-helpers";
 
 const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
@@ -72,14 +72,9 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			expect(headingAudit.h1s, `route ${route.id} visible h1 count`).toBe(1);
 			expect(headingAudit.skipped, `route ${route.id} heading levels ${headingAudit.levels.join(",")}`).toBe(false);
 			await expectNoSeriousA11yBothThemes(page);
+			await expectReadablePlaceholdersBothThemes(page);
 		}
-		// The fixture prices 600519.SH synthetically (~57) while the intraday source answers at its real
-		// scale (~1300); the L1 calibration guard must reject that, so this one 422 is the fixture, not a page.
-		const KNOWN_FIXTURE_FAILURES = ["/api/v1/portfolio/review/intraday-tca"];
-		expect(
-			httpFailures.filter((line) => !KNOWN_FIXTURE_FAILURES.some((path) => line.endsWith(` ${path}`))),
-			"no HTTP response >= 400 across the 17 routes",
-		).toEqual([]);
+		expect(httpFailures, "no HTTP response >= 400 across the 17 routes").toEqual([]);
 
 		// Verify 17-route zero expansion: retired routes remain Not Found
 		for (const retired of ["/showcase", "/markets/a-shares", "/research/factors/fx-1", "/portfolio/manual"]) {
@@ -101,7 +96,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			document.documentElement.style.filter = "";
 		});
 
-		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
+		expect(browserErrors).toEqual([]);
 	});
 
 	test("2. Stage N3A (T01-T03 + T11): Multi-fill conservation & immutable reversal undo, 7-view sync, batch what-if leave-one-out, 3-mode veto preview, 4dp 1R 0px price input stability & Accounts 4 independent drafts", async ({

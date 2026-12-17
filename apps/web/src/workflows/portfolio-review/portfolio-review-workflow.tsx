@@ -57,5 +57,7 @@ export function PortfolioReviewWorkflow(props: PortfolioReviewWorkflowProps) {
 		return record;
 	}, [catalogQuery.data]);
 
-	return <ReviewCockpitPage {...props} strategyOptions={strategyOptions} instrumentLabelsById={instrumentLabelsById} />;
+	// ``undefined`` while the catalog loads or fails: the page must not read an empty list as "no strategy".
+	const readyOptions = strategiesQuery.isSuccess ? strategyOptions : undefined;
+	return <ReviewCockpitPage {...props} strategyOptions={readyOptions} instrumentLabelsById={instrumentLabelsById} />;
 }

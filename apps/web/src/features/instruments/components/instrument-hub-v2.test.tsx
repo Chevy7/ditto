@@ -156,6 +156,11 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 			expect(screen.queryAllByTestId("error-state-icon")).toHaveLength(0);
 			expect(screen.queryByTestId("cockpit-stub")).toBeNull();
 			expect(screen.getByRole("button", { name: "返回上一页（Esc）" })).toBeInTheDocument();
+			// The label promises Esc: the key goes back, and the shell's trail fallback is not reached.
+			const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+			fireEvent.keyDown(window, { key: "Escape" });
+			expect(back).toHaveBeenCalledOnce();
+			back.mockRestore();
 			expect(screen.getByRole("link", { name: "前往系统页" })).toHaveAttribute("href", "/system");
 
 			// The watchlist shortcut is a dead control for an unknown instrument.

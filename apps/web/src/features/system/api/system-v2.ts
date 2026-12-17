@@ -22,6 +22,28 @@ export type DoctorCheckItem = components["schemas"]["DoctorCheckItemResponse"];
 export type BackupSqliteReceipt = components["schemas"]["BackupSqliteReceiptResponse"];
 export type FallbackSourceActionRequest = components["schemas"]["FallbackSourceActionRequest"];
 export type FallbackSourceReceipt = components["schemas"]["FallbackSourceReceiptResponse"];
+
+export interface DataHealthOutlook {
+	readonly tone: "healthy" | "warning" | "critical";
+	/** Data uses the system reports as anything but ready. */
+	readonly issueCount: number;
+	/** The intraday primary source has its circuit open; quotes fall back or degrade. */
+	readonly intradaySourceOpen: boolean;
+}
+
+/** One reading of data health, shared by the system page headline and the top-bar capsule. */
+export function readDataHealthOutlook(health: SystemDataHealth): DataHealthOutlook {
+	const issueCount = (health.use_readiness ?? []).filter((use) => use.status !== "ready").length;
+	const intradaySourceOpen = health.intraday?.primary_source.circuit_open === true;
+	if (health.overall_status === "healthy" && !intradaySourceOpen) {
+		return { tone: "healthy", issueCount, intradaySourceOpen };
+	}
+	return {
+		tone: health.overall_status === "critical" ? "critical" : "warning",
+		issueCount,
+		intradaySourceOpen,
+	};
+}
 export type BootstrapActionRequest = components["schemas"]["BootstrapActionRequest"];
 export type BootstrapDatasetProgress = components["schemas"]["BootstrapDatasetProgressResponse"];
 export type BootstrapStatus = components["schemas"]["BootstrapStatusResponse"];
