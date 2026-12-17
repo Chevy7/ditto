@@ -564,15 +564,20 @@ export function ReviewCockpitPage({
 		};
 	}, [allTrades, selectedTradeId, tcaTradeById]);
 
-	const activeTradeExecutedAt = useMemo(() => {
+	const activeTradeTca = useMemo(() => {
 		if (!activeTrade) return null;
 		const byId = tcaTradeById.get(activeTrade.trade_id);
-		if (byId?.executed_at) return byId.executed_at;
-		const byInstrumentAndDate = (intradayTcaQuery.data?.trades ?? []).find(
-			(item) => item.instrument_id === activeTrade.instrument_id && item.trade_date === activeTrade.entry_date,
+		if (byId) return byId;
+		return (
+			(intradayTcaQuery.data?.trades ?? []).find(
+				(item) => item.instrument_id === activeTrade.instrument_id && item.trade_date === activeTrade.entry_date,
+			) ?? null
 		);
-		return byInstrumentAndDate?.executed_at ?? null;
 	}, [activeTrade, intradayTcaQuery.data?.trades, tcaTradeById]);
+
+	const activeTradeExecutedAt = activeTradeTca?.executed_at ?? null;
+	const activeTradeReferencePrice =
+		activeTradeTca?.day_vwap ?? activeTradeTca?.open_price ?? activeTradeTca?.prev_close ?? null;
 
 	const activeOverlayBundle = useMemo(() => {
 		if (!activeTrade || !tradesQuery.data) return null;
@@ -1602,14 +1607,18 @@ export function ReviewCockpitPage({
 												>
 													{(() => {
 														const resolved = instrumentLabelMap.get(item.instrument_id);
+														const displayName = item.instrument_name ?? resolved?.name ?? null;
+														const displayCode = item.ts_code ?? resolved?.tsCode ?? null;
 														return (
 															<span className="text-(--color-foreground)" title={`内部标的编号 ${item.instrument_id}`}>
-																{resolved ? (
+																{displayName || displayCode ? (
 																	<>
-																		<span className="font-medium">{resolved.name}</span>{" "}
-																		<span className="font-data text-(--color-foreground-secondary)">
-																			{resolved.tsCode}
-																		</span>
+																		{displayName && <span className="font-medium">{displayName}</span>}{" "}
+																		{displayCode && (
+																			<span className="font-data text-(--color-foreground-secondary)">
+																				{displayCode}
+																			</span>
+																		)}
 																	</>
 																) : (
 																	<span className="font-medium">标的 {item.instrument_id}</span>
@@ -1664,6 +1673,7 @@ export function ReviewCockpitPage({
 								overlayBundle={activeOverlayBundle}
 								initialPeriod={selectedTradeInitialPeriod}
 								executedAt={activeTradeExecutedAt}
+								referencePrice={activeTradeReferencePrice}
 								onClose={() => {
 									setSelectedTradeId(null);
 									setSelectedTradeInitialPeriod("daily");

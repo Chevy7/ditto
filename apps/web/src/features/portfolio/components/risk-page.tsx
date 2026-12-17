@@ -376,17 +376,18 @@ export function RiskPage({
 		queryFn: () => {
 			if (!focusedPlan) return null;
 			const planPrice = Number(focusedPlan.plan_price) || 10;
+			const remainingShares = focusedPlan.progress.remaining_shares;
 			const draftShares =
-				focusedPlan.plan_id === initialPlanId && initialDraftShares != null && initialDraftShares > 0
-					? initialDraftShares
-					: focusedPlan.progress.confirmed_pending_shares > 0
-						? focusedPlan.progress.confirmed_pending_shares
-						: Math.max(100, Math.min(focusedPlan.progress.remaining_shares, focusedPlan.progress.planned_shares));
+				focusedPlan.progress.confirmed_pending_shares > 0 || remainingShares <= 0
+					? null
+					: focusedPlan.plan_id === initialPlanId && initialDraftShares != null && initialDraftShares > 0
+						? Math.min(initialDraftShares, remainingShares)
+						: remainingShares;
 			const draftPrice =
-				focusedPlan.plan_id === initialPlanId && initialDraftPrice != null && initialDraftPrice > 0
-					? initialDraftPrice
-					: focusedPlan.confirmed_pending
-						? Number(focusedPlan.confirmed_pending.price)
+				draftShares === null
+					? null
+					: focusedPlan.plan_id === initialPlanId && initialDraftPrice != null && initialDraftPrice > 0
+						? initialDraftPrice
 						: planPrice;
 			return batchSimulateSignals({
 				account_id: effectiveAccountId ?? null,

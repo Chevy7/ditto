@@ -14,6 +14,7 @@ import {
 	type CockpitPriceZone,
 	type CockpitSubPane,
 	type CollisionPriceLabelSpec,
+	type OffsetBracketSpec,
 } from "@/components/chart";
 import { Button } from "@/components/ui/button";
 import { useBarReplay } from "@/hooks/use-bar-replay";
@@ -45,6 +46,8 @@ export interface TradeReplayDrawerProps {
 	readonly overlayBundle: TradeOverlayBundleResponse | null;
 	/** Optional exact HH:MM:SS fill timestamp (Asia/Shanghai) for minute-bar drill-down anchoring. */
 	readonly executedAt?: string | null | undefined;
+	/** Optional planned / benchmark reference price (e.g. signal plan price, day VWAP, or open) for fill offset bracket. */
+	readonly referencePrice?: number | null | undefined;
 	/** Optional initial timeframe (defaults to daily; set "5m" when drilling from Intraday TCA). */
 	readonly initialPeriod?: BarPeriod | undefined;
 	readonly onClose: () => void;
@@ -54,6 +57,7 @@ export function TradeReplayDrawer({
 	trade,
 	overlayBundle,
 	executedAt = null,
+	referencePrice = null,
 	initialPeriod = "daily",
 	onClose,
 }: TradeReplayDrawerProps) {
@@ -336,6 +340,35 @@ export function TradeReplayDrawer({
 		return labels;
 	}, [mappedIntraday?.priceLabels, trade.entry_price, trade.planned_stop]);
 
+	const tradeOffsetBracket = useMemo<OffsetBracketSpec | null>(() => {
+		const entryBarOpen =
+			overlayBundle?.bars.find((b) => b.trade_date === trade.entry_date)?.open ?? mappedIntraday?.bars[0]?.open ?? null;
+		const anchorPrice =
+			referencePrice !== null && Number.isFinite(referencePrice) && referencePrice > 0
+				? referencePrice
+				: entryBarOpen !== null && Number.isFinite(entryBarOpen) && entryBarOpen > 0
+					? entryBarOpen
+					: null;
+		if (
+			anchorPrice === null ||
+			!Number.isFinite(trade.entry_price) ||
+			trade.entry_price <= 0 ||
+			Math.abs(trade.entry_price - anchorPrice) <= 1e-6
+		) {
+			return null;
+		}
+		const diffPct = ((trade.entry_price - anchorPrice) / anchorPrice) * 100;
+		const sign = diffPct > 0 ? "+" : diffPct < 0 ? "−" : "";
+		return {
+			planPrice: anchorPrice,
+			measurePrice: trade.entry_price,
+			label: `成交偏离 ${sign}${Math.abs(diffPct).toFixed(2)}%`,
+			color: "var(--status-warn-fg)",
+			planColor: "var(--brand-accent)",
+			kind: "fill",
+		};
+	}, [mappedIntraday?.bars, overlayBundle?.bars, referencePrice, trade.entry_date, trade.entry_price]);
+
 	const replay = useBarReplay({
 		bars: rawBars,
 		overlays: mappedIntraday?.overlays ?? [],
@@ -532,6 +565,7 @@ export function TradeReplayDrawer({
 					referenceLines={replay.visibleReferenceLines}
 					volumeProfile={replay.visibleVolumeProfile}
 					priceLabels={tradePriceLabels}
+					offsetBracket={tradeOffsetBracket}
 					timeVisible={usingIntraday}
 					initialFocusTime={usingIntraday ? anchoredFillBarTime : null}
 					showVolumePane

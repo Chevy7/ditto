@@ -11,10 +11,12 @@ vi.mock("@/components/chart", () => ({
 		ariaLabel,
 		series = [],
 		initialFocusTime,
+		offsetBracket,
 	}: {
 		readonly ariaLabel?: string;
 		readonly series?: readonly { readonly bars?: readonly { readonly time: number | string }[] }[];
 		readonly initialFocusTime?: number | string | null;
+		readonly offsetBracket?: { readonly label?: string; readonly kind?: string } | null;
 	}) => {
 		const count = series[0]?.bars?.length ?? 0;
 		return (
@@ -23,6 +25,8 @@ vi.mock("@/components/chart", () => ({
 				aria-label={ariaLabel}
 				data-bar-count={count}
 				data-focus-time={initialFocusTime != null ? String(initialFocusTime) : ""}
+				data-bracket-label={offsetBracket?.label ?? ""}
+				data-bracket-kind={offsetBracket?.kind ?? ""}
 			>
 				bars={count}
 			</section>
@@ -130,6 +134,7 @@ describe("TradeReplayDrawer intraday minute drill-down", () => {
 				overlayBundle={null}
 				initialPeriod="5m"
 				executedAt="10:15:20"
+				referencePrice={1500}
 				onClose={onClose}
 			/>,
 			{ wrapper: createWrapper() },
@@ -141,6 +146,8 @@ describe("TradeReplayDrawer intraday minute drill-down", () => {
 			"data-focus-time",
 			String(Math.floor(Date.parse("2026-10-14T10:20:00+08:00") / 1000)),
 		);
+		expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bracket-kind", "fill");
+		expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bracket-label", "成交偏离 +0.67%");
 
 		// Toggle intraday checkboxes and switch to daily
 		fireEvent.click(screen.getByLabelText("VWAP"));

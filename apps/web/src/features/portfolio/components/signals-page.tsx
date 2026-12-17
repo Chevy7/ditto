@@ -1166,7 +1166,6 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 									isLimitUpBlocked={precheck.is_limit_up_blocked}
 									isLimitDownBlocked={precheck.is_limit_down_blocked}
 									reasons={precheck.reasons}
-									compact
 								/>
 							)}
 							{row.is_one_word_limit && (
@@ -1264,12 +1263,19 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	);
 
 	const quickChartTarget = selectedSignal
-		? {
-				instrumentId: selectedSignal.instrument_id,
-				ticker: selectedSignal.ts_code,
-				name: selectedSignal.name,
-				observeDate: signalDate,
-			}
+		? (() => {
+				const matchedPlan = getPlanForSignal(selectedSignal);
+				const planPriceNum = matchedPlan ? Number(matchedPlan.plan_price) : selectedSignal.reference_price;
+				const stopPriceNum = matchedPlan?.stop_price != null ? Number(matchedPlan.stop_price) : null;
+				return {
+					instrumentId: selectedSignal.instrument_id,
+					ticker: selectedSignal.ts_code,
+					name: selectedSignal.name,
+					observeDate: signalDate,
+					planPrice: Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : null,
+					stopPrice: stopPriceNum !== null && Number.isFinite(stopPriceNum) && stopPriceNum > 0 ? stopPriceNum : null,
+				};
+			})()
 		: null;
 
 	const minefieldCount = signals.filter((s) => s.is_one_word_limit || s.is_suspended || s.has_recent_unlock_30d).length;
@@ -1680,6 +1686,13 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 							defaultPlannedShares={buildBatchItemForRow(selectedSignal).planned_shares ?? 100}
 							defaultStopPrice={Number(activePlan.stop) || null}
 							defaultTargetPrice={activePlan.target.trim() ? Number(activePlan.target) : null}
+							existingIndustryWeightPct={
+								serverSizeResult && serverSizeResult.instrumentIndustry === selectedSignal.industry
+									? serverSizeResult.preBuyIndustryWeightPct
+									: signals
+											.filter((s) => s.industry && s.industry === selectedSignal.industry)
+											.reduce((acc, s) => acc + s.manual_current_weight * 100, 0)
+							}
 							isHistoricalReadOnly={isHistoricalReadOnly}
 							onOpenVeto={() => openVetoForRow(selectedSignal)}
 							onOpen1RResize={() => calcSectionRef.current?.scrollIntoView({ behavior: "auto", block: "nearest" })}

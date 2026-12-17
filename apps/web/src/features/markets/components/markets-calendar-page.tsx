@@ -36,8 +36,14 @@ const CATEGORY_TABS: readonly { readonly id: CategoryFilter; readonly label: str
 
 const CATEGORY_LABELS: Readonly<Record<string, string>> = {
 	macro: "宏观日程",
+	macro_holiday: "休市日程",
+	macro_lpr: "LPR 公布",
+	macro_cpi_ppi: "CPI/PPI",
+	macro_pmi: "PMI 公布",
+	macro_fomc: "FOMC 议息",
 	dividend: "现金分红",
 	unlock: "限售解禁",
+	share_unlock: "限售解禁",
 	earnings: "业绩窗",
 	repurchase: "股份回购",
 	holder_trade: "大股东增减持",
@@ -500,14 +506,16 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 															{ev.current_shares > 0 ? `（按当前 ${ev.current_shares} 股估算）` : ""}
 														</span>
 													)}
-												{ev.category === "unlock" && ev.float_ratio !== null && ev.float_ratio !== undefined && (
-													<span>
-														解禁占比 {(ev.float_ratio * 100).toFixed(2)}%
-														{ev.estimated_unlock_value_cny
-															? ` · 约 ${formatCnyCompact(ev.estimated_unlock_value_cny)}`
-															: ""}
-													</span>
-												)}
+												{(ev.category === "share_unlock" || ev.category === "unlock") &&
+													ev.float_ratio !== null &&
+													ev.float_ratio !== undefined && (
+														<span>
+															解禁占比 {(ev.float_ratio * 100).toFixed(2)}%
+															{ev.estimated_unlock_value_cny
+																? ` · 约 ${formatCnyCompact(ev.estimated_unlock_value_cny)}`
+																: ""}
+														</span>
+													)}
 												{progress && (
 													<span
 														data-testid={`calendar-plan-progress-${ev.instrument_id}`}

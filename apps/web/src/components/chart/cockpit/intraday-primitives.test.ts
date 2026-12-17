@@ -331,5 +331,6 @@ describe("DecisionBracketLiveBarOverlay (ISeriesPrimitive)", () => {
 		expect(ctx.strokeRect).toHaveBeenCalled(); // hollow 1.7px stroke
 		expect(ctx.arc).toHaveBeenCalled(); // hollow plan circle ○
 		expect(ctx.stroke).toHaveBeenCalled(); // brass bracket
+		expect(ctx.fillText).toHaveBeenCalledWith("偏离 +2.00", expect.any(Number), expect.any(Number));
 	});
 });

@@ -59,7 +59,9 @@ export function RankCrossingPlot({
 	instrumentName = "标的",
 	stayDays,
 }: RankCrossingPlotProps) {
-	const effectiveMax = Math.max(maxRank, k2 + 10, rank ?? 1, prevRank ?? 1);
+	// Lock effectiveMax strictly to the shared maxRank & k2 so K1/K2 vertical
+	// guide hairlines remain pixel-aligned across EVERY row (PF-4 invariant).
+	const effectiveMax = Math.max(maxRank, k2 + 10);
 	const k1X = rankToX(k1, effectiveMax);
 	const k2X = rankToX(k2, effectiveMax);
 

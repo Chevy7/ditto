@@ -303,6 +303,15 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(eventList).toContainText("宁德时代");
 		await expect(eventList).toContainText("已退出 · 警示已解除");
 
+		// N3-3: category filters ("解禁" / "宏观") map to real backend categories (never return 0 on valid data)
+		const categoryGroup = page.getByRole("group", { name: "事件类别筛选" });
+		await categoryGroup.getByRole("button", { name: "解禁", exact: true }).click();
+		await expect(eventList).toContainText("宁德时代");
+		await expect(eventList).toContainText("解禁占比");
+		await categoryGroup.getByRole("button", { name: "宏观", exact: true }).click();
+		await expect(eventList).toContainText(/LPR|CPI|PMI|FOMC|休市|宏观/);
+		await categoryGroup.getByRole("button", { name: "全部", exact: true }).click();
+
 		// Personal event Create -> Reload -> Edit -> Reload -> Delete -> Reload
 		await page.getByLabel("个人事件日期").fill("2026-06-25");
 		await page.getByLabel("事件标题").fill("N3B 调仓复查日");
@@ -616,12 +625,13 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		const initCount = Number((await barsBox.getAttribute("data-visible-count")) ?? "0");
 		expect(initCount).toBeGreaterThanOrEqual(1);
 
-		// Draft on initial bar -> step forward with ']' -> type step draft -> measure radio bounding box BEFORE '[' rewind
+		// Draft on initial bar -> step forward with ']' -> N3-7: target step MUST NOT inherit outgoing step's draft!
 		await page.getByTestId("blind-replay-action-trim_half").click();
 		await page.getByTestId("blind-replay-draft-note").fill("初始柱减仓推演草稿");
 		await page.locator("body").click({ position: { x: 40, y: 40 } });
 		await page.keyboard.press("]");
 		await expect(barsBox).toHaveAttribute("data-visible-count", String(initCount + 1));
+		await expect(page.getByTestId("blind-replay-draft-note")).toHaveValue("");
 
 		const trimRadio = page.getByTestId("blind-replay-action-trim_half");
 		const radioBoxBefore = await trimRadio.boundingBox();

@@ -24,6 +24,7 @@ export interface SignalPlanExecutionPanelProps {
 	readonly defaultPlannedShares: number;
 	readonly defaultStopPrice: number | null;
 	readonly defaultTargetPrice: number | null;
+	readonly existingIndustryWeightPct?: number | undefined;
 	readonly isHistoricalReadOnly: boolean;
 	readonly onOpenVeto: () => void;
 	readonly onOpen1RResize: () => void;
@@ -53,6 +54,7 @@ export function SignalPlanExecutionPanel({
 	defaultPlannedShares,
 	defaultStopPrice,
 	defaultTargetPrice,
+	existingIndustryWeightPct = 0,
 	isHistoricalReadOnly,
 	onOpenVeto,
 	onOpen1RResize,
@@ -152,13 +154,20 @@ export function SignalPlanExecutionPanel({
 				: plannedShares;
 		const effectiveEquity = totalEquity > 0 ? totalEquity : 250_000;
 		const budgetCny = effectiveEquity * 0.01;
+		const orderWeightPct = ((sharesFor1R * Math.max(draftPriceNum, 0)) / effectiveEquity) * 100;
+		const projectedIndustryWeightPct = Number(
+			Math.max(
+				0,
+				side === "sell" ? existingIndustryWeightPct - orderWeightPct : existingIndustryWeightPct + orderWeightPct,
+			).toFixed(2),
+		);
 		if (stopPriceNum === null || !Number.isFinite(stopPriceNum) || draftPriceNum <= stopPriceNum || sharesFor1R <= 0) {
 			return {
 				risk1rCny: null as number | null,
 				riskPct4dp: null as number | null,
 				exceedsBudget: false,
 				excessCny: 0,
-				industryWeightPct: Number((((sharesFor1R * Math.max(draftPriceNum, 0)) / effectiveEquity) * 100).toFixed(2)),
+				industryWeightPct: projectedIndustryWeightPct,
 			};
 		}
 		const risk1rCny = sharesFor1R * (draftPriceNum - stopPriceNum);
@@ -169,14 +178,16 @@ export function SignalPlanExecutionPanel({
 			riskPct4dp,
 			exceedsBudget,
 			excessCny: Math.max(0, risk1rCny - budgetCny),
-			industryWeightPct: Number((((sharesFor1R * draftPriceNum) / effectiveEquity) * 100).toFixed(2)),
+			industryWeightPct: projectedIndustryWeightPct,
 		};
 	}, [
 		confirmedPendingShares,
 		draftPriceNum,
 		draftSharesNum,
+		existingIndustryWeightPct,
 		hasConfirmedPending,
 		plannedShares,
+		side,
 		stopPriceNum,
 		totalEquity,
 	]);
@@ -270,21 +281,19 @@ export function SignalPlanExecutionPanel({
 		mutationFn: async () => {
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可登记成交");
 			if (!plan?.confirmed_pending) throw new Error("请先勾选「已成交」确认本笔后再登记");
-			// If user edited executed_at after confirming, sync the time before booking
+			// Pass edited executed_at directly into /book so backend atomically overrides confirmed_pending without 409
 			const rawTime = executedAtStr.trim();
 			const normalizedTime = /^\d{2}:\d{2}$/.test(rawTime) ? `${rawTime}:00` : rawTime;
-			if (/^\d{2}:\d{2}:\d{2}$/.test(normalizedTime) && normalizedTime !== plan.confirmed_pending.executed_at) {
-				await confirmSignalPlanLeg(plan.plan_id, {
-					shares: plan.confirmed_pending.shares,
-					price: Number(plan.confirmed_pending.price),
-					executed_at: normalizedTime,
-				});
-			}
+			const editedExecutedAt =
+				/^\d{2}:\d{2}:\d{2}$/.test(normalizedTime) && normalizedTime !== plan.confirmed_pending.executed_at
+					? normalizedTime
+					: undefined;
 			return bookSignalPlanLeg(plan.plan_id, {
 				actor: "trader",
 				signal_id: signal.signal_id,
 				trade_date: signal.intended_trade_date || signal.signal_date,
 				settlement_date: signal.intended_trade_date || signal.signal_date,
+				...(editedExecutedAt ? { executed_at: editedExecutedAt } : {}),
 				note: `分批执行 ${signal.ts_code} ${sideLabel}`,
 			});
 		},

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
 	type QueryClockKey,
 	type QueryClockPhase,
@@ -128,12 +128,16 @@ export const instrumentKeys = {
 export function useInstrumentDetail(id: string) {
 	return useQuery({
 		queryKey: instrumentKeys.detail(id),
-		queryFn: () => fetchInstrumentIdentity(id),
+		queryFn: ({ signal }) => fetchInstrumentIdentity(id, signal),
 		enabled: hasValidId(id),
 	});
 }
 
-export function useInstrumentChart(id: string, range: InstrumentBarRange) {
+export function useInstrumentChart(
+	id: string,
+	range: InstrumentBarRange,
+	options?: { readonly keepPrevious?: boolean | undefined },
+) {
 	const clock = useActiveQueryClockKey();
 	const clockParams = toQueryClockParams(clock);
 	const effectiveRange: InstrumentBarRange =
@@ -144,6 +148,7 @@ export function useInstrumentChart(id: string, range: InstrumentBarRange) {
 		queryKey: instrumentKeys.bars(id, effectiveRange, clock),
 		queryFn: ({ signal }) => fetchInstrumentBars(id, effectiveRange, signal),
 		enabled: hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
+		...(options?.keepPrevious ? { placeholderData: keepPreviousData } : {}),
 	});
 }
 

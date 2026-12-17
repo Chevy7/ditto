@@ -22,6 +22,12 @@ from ditto_analysis.research.plans import (
 )
 from ditto_analysis.storage.sqlite.research import SQLiteNextDayPlanStore
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
+from ditto_data.intraday_cache.protocols import (
+    LiveAuctionData,
+    LiveAuctionPoint,
+    LiveFullQuote,
+    OrderBookLevel,
+)
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.state.control_store import (
     InstrumentMasterRow,
@@ -68,6 +74,14 @@ from ditto_strategy.spec_v3.store import (
     SQLiteEodSignalV3Store,
     SQLiteScreenerV2Store,
     SQLiteStrategySpecV3Store,
+)
+
+from tests.system.fixtures.intraday_stub_provider import (
+    SHANGHAI_TZ,
+    StubIntradaySource,
+    generate_day_ticks,
+    generate_session_5m_bars,
+    install_fixture_intraday_provider,
 )
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
@@ -825,6 +839,7 @@ def _make_event(
     risk_1r: Decimal | None = None,
     tags: tuple[str, ...] = (),
     signal_id: str | None = None,
+    executed_at: str | None = None,
     note: str = "",
 ) -> AccountEvent:
     return create_account_event(
@@ -857,6 +872,7 @@ def _make_event(
             risk_1r=risk_1r,
             tags=tags,
             signal_id=signal_id,
+            executed_at=executed_at,
             note=note,
         ),
     )
@@ -903,6 +919,7 @@ def _seed_accounts(state_root: Path) -> None:
                 risk_1r=Decimal("1000.00"),
                 tags=("ICT_FVG",),
                 signal_id="sig-2026-06-01-100001",
+                executed_at="10:15:20",
                 note="按 FVG 结构建仓平安银行",
             ),
             _make_event(
@@ -929,6 +946,7 @@ def _seed_accounts(state_root: Path) -> None:
                 planned_target=Decimal("24.00"),
                 risk_1r=Decimal("2000.00"),
                 tags=("违纪_追高",),
+                executed_at="10:30:00",
                 note="盘中冲动追高茅台",
             ),
             _make_event(
@@ -943,6 +961,7 @@ def _seed_accounts(state_root: Path) -> None:
                 net_cash=Decimal("12000.00"),
                 tags=("ICT_FVG",),
                 signal_id="sig-2026-06-01-100001",
+                executed_at="14:15:00",
                 note="达成 +2R 止盈平安银行",
             ),
             _make_event(
@@ -956,6 +975,7 @@ def _seed_accounts(state_root: Path) -> None:
                 gross_amount=Decimal("16000.00"),
                 net_cash=Decimal("16000.00"),
                 tags=("违纪_追高", "违纪_提前止盈"),
+                executed_at="14:30:00",
                 note="违纪追高后止损离场 -2R",
             ),
             _make_event(
@@ -973,6 +993,7 @@ def _seed_accounts(state_root: Path) -> None:
                 planned_target=Decimal("15.00"),
                 risk_1r=Decimal("500.00"),
                 tags=("PA_BOS_Retest",),
+                executed_at="14:45:00",
                 note="尾盘留仓 500 股平安银行 (收盘价 12.00, MV=6,000)",
             ),
         ):
@@ -1096,3 +1117,165 @@ def _seed(root: Path) -> None:
 _seed(_root)
 
 app = importlib.import_module("ditto_apps.main").app
+_p3_now = datetime(2026, 6, 5, 9, 24, 30, tzinfo=SHANGHAI_TZ)
+_p3_trade_days = (D_START, D_DAY2, D_DAY3, D_DAY4, D_END)
+_p3_pingan_bars = generate_session_5m_bars(_p3_trade_days, base_price=10.0)
+_p3_maotai_bars = generate_session_5m_bars(_p3_trade_days, base_price=19.8)
+_p3_star_bars = generate_session_5m_bars(_p3_trade_days, base_price=32.5)
+install_fixture_intraday_provider(
+    app,
+    stub=StubIntradaySource(
+        now_cst=_p3_now,
+        bars_by_symbol={
+            "000001.SZ": _p3_pingan_bars,
+            "600519.SH": _p3_maotai_bars,
+            "688001.SH": _p3_star_bars,
+        },
+        ticks_by_key={
+            ("000001.SZ", td): generate_day_ticks(td, base_price=10.5)
+            for td in _p3_trade_days
+        }
+        | {
+            ("600519.SH", td): generate_day_ticks(td, base_price=19.8)
+            for td in _p3_trade_days
+        },
+        default_price_by_symbol={
+            "000001.SZ": 12.0,
+            "600519.SH": 19.5,
+            "688001.SH": 32.5,
+            "600036.SH": 35.0,
+        },
+        quotes_by_symbol={
+            "000001.SZ": LiveFullQuote(
+                symbol="000001.SZ",
+                last_price=12.06,
+                pre_close=12.00,
+                open_price=12.06,
+                high_price=12.10,
+                low_price=11.98,
+                change_pct=0.50,
+                volume_shares=600_000.0,
+                amount_cny=7_236_000.0,
+                inside_dish_shares=260_000.0,
+                outer_disc_shares=340_000.0,
+                buy_levels=(
+                    OrderBookLevel(
+                        price=12.05, volume_shares=50_000.0, amount_cny=602_500.0
+                    ),
+                    OrderBookLevel(
+                        price=12.04, volume_shares=40_000.0, amount_cny=481_600.0
+                    ),
+                    OrderBookLevel(
+                        price=12.03, volume_shares=40_000.0, amount_cny=481_200.0
+                    ),
+                ),
+                sell_levels=(
+                    OrderBookLevel(
+                        price=12.07, volume_shares=50_000.0, amount_cny=603_500.0
+                    ),
+                    OrderBookLevel(
+                        price=12.08, volume_shares=40_000.0, amount_cny=483_200.0
+                    ),
+                    OrderBookLevel(
+                        price=12.09, volume_shares=40_000.0, amount_cny=483_600.0
+                    ),
+                ),
+                fetched_at=_p3_now,
+            ),
+            "688001.SH": LiveFullQuote(
+                symbol="688001.SH",
+                last_price=33.80,
+                pre_close=32.50,
+                open_price=33.80,
+                high_price=33.90,
+                low_price=33.50,
+                change_pct=4.00,
+                volume_shares=420_000.0,
+                amount_cny=14_196_000.0,
+                inside_dish_shares=150_000.0,
+                outer_disc_shares=270_000.0,
+                buy_levels=(
+                    OrderBookLevel(
+                        price=33.78, volume_shares=25_000.0, amount_cny=844_500.0
+                    ),
+                    OrderBookLevel(
+                        price=33.75, volume_shares=20_000.0, amount_cny=675_000.0
+                    ),
+                ),
+                sell_levels=(
+                    OrderBookLevel(
+                        price=33.82, volume_shares=25_000.0, amount_cny=845_500.0
+                    ),
+                    OrderBookLevel(
+                        price=33.85, volume_shares=20_000.0, amount_cny=677_000.0
+                    ),
+                ),
+                fetched_at=_p3_now,
+            ),
+        },
+        auctions_by_symbol={
+            "000001.SZ": LiveAuctionData(
+                symbol="000001.SZ",
+                trade_date=D_END,
+                pre_close=12.00,
+                open_price=12.06,
+                open_volume_shares=180_000.0,
+                open_amount_cny=2_170_800.0,
+                open_change_pct=0.005,
+                series=(
+                    LiveAuctionPoint(
+                        time_label="09:20:00",
+                        time_seconds=9 * 3600 + 20 * 60,
+                        price=12.03,
+                        matched_volume_shares=80_000.0,
+                        unmatched_volume_shares=5_000.0,
+                        unmatched_direction=1,
+                    ),
+                    LiveAuctionPoint(
+                        time_label="09:25:00",
+                        time_seconds=9 * 3600 + 25 * 60,
+                        price=12.06,
+                        matched_volume_shares=180_000.0,
+                        unmatched_volume_shares=6_000.0,
+                        unmatched_direction=1,
+                    ),
+                ),
+                scale_normalized=1.0,
+                frozen=True,
+                fetched_at=_p3_now,
+            ),
+            "688001.SH": LiveAuctionData(
+                symbol="688001.SH",
+                trade_date=D_END,
+                pre_close=32.50,
+                open_price=33.80,
+                open_volume_shares=260_000.0,
+                open_amount_cny=8_788_000.0,
+                open_change_pct=0.04,
+                series=(
+                    LiveAuctionPoint(
+                        time_label="09:20:00",
+                        time_seconds=9 * 3600 + 20 * 60,
+                        price=33.20,
+                        matched_volume_shares=110_000.0,
+                        unmatched_volume_shares=15_000.0,
+                        unmatched_direction=1,
+                    ),
+                    LiveAuctionPoint(
+                        time_label="09:25:00",
+                        time_seconds=9 * 3600 + 25 * 60,
+                        price=33.80,
+                        matched_volume_shares=260_000.0,
+                        unmatched_volume_shares=32_000.0,
+                        unmatched_direction=1,
+                    ),
+                ),
+                scale_normalized=1.0,
+                frozen=True,
+                fetched_at=_p3_now,
+            ),
+        },
+    ),
+    now_cst=_p3_now,
+    cache_dir=_root / "cache",
+)

@@ -95,16 +95,22 @@ describe("css-parser", () => {
 			expect(upSym!.value).toBe('"\\25B2"');
 		});
 
-		it("extracts semantic layer tokens with pure Mist V15 oklch values and focus token", () => {
+		it("extracts semantic layer tokens cascading via Tier-1 Mist V15 primitives and focus token", () => {
 			const tokens = parseAllTokenFiles(TOKENS_DIR);
 			const surfaceApp = tokens.find((t) => t.name === "surface-app" && t.selector === ":root");
 			expect(surfaceApp).toBeDefined();
-			expect(surfaceApp!.value).toBe("oklch(0.94241 0.00457 258.325)");
+			expect(surfaceApp!.value).toBe("var(--neutral-0)");
 			expect(surfaceApp!.layer).toBe("semantic");
+
+			const neutral0 = tokens.find((t) => t.name === "neutral-0" && t.selector === ":root");
+			expect(neutral0?.value).toBe("oklch(0.94241 0.00457 258.325)");
 
 			const borderFocus = tokens.find((t) => t.name === "border-focus" && t.selector === ":root");
 			expect(borderFocus).toBeDefined();
-			expect(borderFocus!.value).toBe("oklch(0.2042 0.01287 264.235)");
+			expect(borderFocus!.value).toBe("var(--neutral-900)");
+
+			const neutral900 = tokens.find((t) => t.name === "neutral-900" && t.selector === ":root");
+			expect(neutral900?.value).toBe("oklch(0.2042 0.01287 264.235)");
 		});
 
 		it("extracts interaction layer solid focus ring tokens", () => {

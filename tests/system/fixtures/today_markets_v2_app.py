@@ -33,6 +33,12 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
 )
 
+from tests.system.fixtures.intraday_stub_provider import (
+    SHANGHAI_TZ,
+    StubIntradaySource,
+    install_fixture_intraday_provider,
+)
+
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("today_markets_v2 fixture requires testing mode")
 _root = Path(os.environ["DITTO_ACCEPTANCE_DATA_ROOT"]).resolve()
@@ -979,3 +985,19 @@ def _seed(root: Path) -> None:
 _seed(_root)
 
 app = importlib.import_module("ditto_apps.main").app
+_live_now = datetime(2026, 6, 4, 10, 15, 0, tzinfo=SHANGHAI_TZ)
+install_fixture_intraday_provider(
+    app,
+    stub=StubIntradaySource(
+        now_cst=_live_now,
+        default_price_by_symbol={
+            "000001.SZ": 102.50,
+            "600519.SH": 1520.00,
+            "920627.BJ": 18.40,
+            "510300.SH": 3.92,
+            "513100.SH": 1.48,
+            "518880.SH": 5.22,
+        },
+    ),
+    now_cst=_live_now,
+)

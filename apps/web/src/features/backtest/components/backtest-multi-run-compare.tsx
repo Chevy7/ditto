@@ -1187,10 +1187,20 @@ export function BacktestMultiRunCompare({
 								zoomEnd={commonEnd}
 								benchmarkPoints={
 									benchmarkQuery.data
-										? benchmarkQuery.data.dates.map((d, i) => ({
-												tradeDate: d,
-												value: benchmarkQuery.data?.navs[i] ?? null,
-											}))
+										? (() => {
+												const navs = benchmarkQuery.data.navs;
+												const baseVal = navs.find(
+													(v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0,
+												);
+												return benchmarkQuery.data.dates.map((d, i) => {
+													const raw = navs[i] ?? null;
+													const rebased =
+														raw !== null && Number.isFinite(raw) && baseVal !== undefined
+															? Number(((raw / baseVal) * 100).toFixed(4))
+															: null;
+													return { tradeDate: d, value: rebased };
+												});
+											})()
 										: undefined
 								}
 								onJumpToDate={(iso) => setPinnedDate(iso)}

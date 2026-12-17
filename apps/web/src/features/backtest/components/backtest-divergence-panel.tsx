@@ -158,17 +158,20 @@ function RealCalendarDualSvg({
 		dates.map((d, i) => ({ date: d, x: toX(d), y: toY(benchmarkVals[i] ?? null) })),
 	);
 
-	// Detect missing-benchmark calendar regions for diagonal hatch overlay
+	// Detect missing-benchmark calendar regions ONLY when benchmark data is actually present
+	const hasAnyBenchmark = benchmarkVals.some((v) => v !== null && Number.isFinite(v));
 	const missingBenchBands: { readonly date: string; readonly x: number; readonly width: number }[] = [];
-	for (let i = 0; i < dates.length; i += 1) {
-		if (benchmarkVals[i] === null) {
-			const dateIso = dates[i]!;
-			const cx = toX(dateIso);
-			const prevX = i > 0 ? toX(dates[i - 1]!) : Math.max(PAD_X, cx - 10);
-			const nextX = i < dates.length - 1 ? toX(dates[i + 1]!) : Math.min(SVG_W - PAD_X, cx + 10);
-			const left = (prevX + cx) / 2;
-			const right = (cx + nextX) / 2;
-			missingBenchBands.push({ date: dateIso, x: left, width: Math.max(6, right - left) });
+	if (hasAnyBenchmark) {
+		for (let i = 0; i < dates.length; i += 1) {
+			if (benchmarkVals[i] === null) {
+				const dateIso = dates[i]!;
+				const cx = toX(dateIso);
+				const prevX = i > 0 ? toX(dates[i - 1]!) : Math.max(PAD_X, cx - 10);
+				const nextX = i < dates.length - 1 ? toX(dates[i + 1]!) : Math.min(SVG_W - PAD_X, cx + 10);
+				const left = (prevX + cx) / 2;
+				const right = (cx + nextX) / 2;
+				missingBenchBands.push({ date: dateIso, x: left, width: Math.max(6, right - left) });
+			}
 		}
 	}
 

@@ -61,6 +61,7 @@ export interface FactorQuadrantDiagnosticsProps {
 	readonly onSendBlock2Draft: (draft: StrategyBlock2Draft) => void;
 	readonly onOpenQuickChart?: (selection: FactorQuickChartSelection) => void;
 	readonly presetKey?: string | undefined;
+	readonly assetClass?: "stock" | "etf" | undefined;
 	readonly universeScope?: string | undefined;
 	readonly startDate?: string | undefined;
 	readonly endDate?: string | undefined;
@@ -132,6 +133,7 @@ export function FactorQuadrantDiagnostics({
 	onSendBlock2Draft,
 	onOpenQuickChart,
 	presetKey = "custom-factor",
+	assetClass = "stock",
 	universeScope = "csi800",
 	startDate = "2024-01-01",
 	endDate = "2026-10-15",
@@ -706,6 +708,7 @@ export function FactorQuadrantDiagnostics({
 					<FactorResearchQuestionsPanel
 						result={result}
 						presetKey={presetKey}
+						assetClass={assetClass}
 						universeScope={universeScope}
 						startDate={startDate}
 						endDate={endDate}

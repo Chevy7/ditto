@@ -425,10 +425,11 @@ export function ScreenerV2Page({
 	}, [changeFilter, changeItems]);
 	const runCandidates = latestRun?.candidates ?? [];
 
-	// Fixed K1 / K2 rank thresholds across ALL filter states (PF-4 coordinate stability)
+	// Fixed K1 / K2 rank thresholds & shared maxRank across ALL rows/filters (PF-4 coordinate stability)
 	const fixedCrossingThresholds = useMemo(() => {
 		let k1 = 10;
 		let k2 = 30;
+		let observedMaxRank = 50;
 		for (const item of changeItems) {
 			for (const src of item.sources) {
 				if (typeof src.entry_rank_threshold === "number" && src.entry_rank_threshold > 0) {
@@ -437,6 +438,20 @@ export function ScreenerV2Page({
 				if (typeof src.exit_rank_threshold === "number" && src.exit_rank_threshold > 0) {
 					k2 = src.exit_rank_threshold;
 				}
+				if (typeof src.rank === "number" && src.rank > observedMaxRank) {
+					observedMaxRank = src.rank;
+				}
+				if (typeof src.prev_rank === "number" && src.prev_rank > observedMaxRank) {
+					observedMaxRank = src.prev_rank;
+				}
+			}
+		}
+		for (const cand of runCandidates) {
+			if (typeof cand.rank === "number" && cand.rank > observedMaxRank) {
+				observedMaxRank = cand.rank;
+			}
+			if (typeof cand.prev_rank === "number" && cand.prev_rank > observedMaxRank) {
+				observedMaxRank = cand.prev_rank;
 			}
 		}
 		if (typeof latestRun?.entry_rank_threshold === "number" && latestRun.entry_rank_threshold > 0) {
@@ -445,8 +460,8 @@ export function ScreenerV2Page({
 		if (typeof latestRun?.exit_rank_threshold === "number" && latestRun.exit_rank_threshold > 0) {
 			k2 = latestRun.exit_rank_threshold;
 		}
-		return { k1, k2, maxRank: Math.max(50, k2 + 15) };
-	}, [changeItems, latestRun?.entry_rank_threshold, latestRun?.exit_rank_threshold]);
+		return { k1, k2, maxRank: Math.max(observedMaxRank, k2 + 15) };
+	}, [changeItems, latestRun?.entry_rank_threshold, latestRun?.exit_rank_threshold, runCandidates]);
 
 	const temporalContext = activeTab === "run" ? latestRun?.temporal_context : changesQuery.data?.temporal_context;
 	const activeTodayPlansCount = useMemo(

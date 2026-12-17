@@ -20,15 +20,9 @@ function AlertRow({ severity, title, time, onClick, className, ...props }: Alert
 		<>
 			<StatusDot variant={dotVariant} />
 
-			<span className="min-w-0 flex-1 truncate text-[var(--font-size-12)] text-(--color-foreground-primary)">
-				{title}
-			</span>
+			<span className="min-w-0 flex-1 truncate text-xs text-(--color-foreground-primary)">{title}</span>
 
-			{time && (
-				<span className="shrink-0 tabular-nums text-[var(--font-size-12)] text-(--color-foreground-tertiary)">
-					{time}
-				</span>
-			)}
+			{time && <span className="shrink-0 tabular-nums text-xs text-(--color-foreground-tertiary)">{time}</span>}
 		</>
 	);
 	const rowClassName = cn(

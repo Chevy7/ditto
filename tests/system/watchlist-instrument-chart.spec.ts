@@ -263,168 +263,16 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 
 	test("Stage N2D: 5-tier intraday switcher (日→60m→15m→5m), overlays, [/] replay non-leakage, and source failure fallback + retry", async ({
 		page,
+		request,
 	}) => {
 		const browserErrors = captureBrowserErrors(page);
-		let shouldFailIntraday = false;
-
-		await page.route("**/api/v1/market/intraday/bars", async (route) => {
-			if (shouldFailIntraday) {
-				await route.fulfill({
-					status: 503,
-					contentType: "application/json",
-					body: JSON.stringify({ detail: "eltdx & tencent intraday source offline" }),
-				});
-				return;
-			}
-			const reqBody = route.request().postDataJSON() as { period?: string };
-			const period = reqBody?.period ?? "5m";
-			await route.fulfill({
-				status: 200,
-				contentType: "application/json",
-				body: JSON.stringify({
-					data: {
-						instrument_id: STOCK_ID,
-						ts_code: "600519.SH",
-						name: "样本股",
-						period,
-						adjustment: "none",
-						as_of_date: "2026-05-15",
-						freshness_semantics: "intraday_live_overlay",
-						source: "eltdx",
-						fallback_to_daily: false,
-						cache_hit: true,
-						is_partial_depth: false,
-						degraded_reason: null,
-						fetched_at: "2026-05-15T09:45:00+08:00",
-						bars: [
-							{
-								trade_date: "2026-05-15",
-								bar_end: "2026-05-15T09:35:00+08:00",
-								open: 100.0,
-								high: 101.2,
-								low: 99.6,
-								close: 100.9,
-								volume: 120_000,
-								amount: 12_100_000,
-								is_complete: true,
-							},
-							{
-								trade_date: "2026-05-15",
-								bar_end: "2026-05-15T09:40:00+08:00",
-								open: 100.9,
-								high: 102.0,
-								low: 100.5,
-								close: 101.8,
-								volume: 150_000,
-								amount: 15_250_000,
-								is_complete: true,
-							},
-							{
-								trade_date: "2026-05-15",
-								bar_end: "2026-05-15T09:45:00+08:00",
-								open: 101.8,
-								high: 103.5,
-								low: 101.5,
-								close: 103.1,
-								volume: 180_000,
-								amount: 18_540_000,
-								is_complete: false,
-							},
-						],
-						session_reference_levels: [
-							{
-								trade_date: "2026-05-15",
-								pdh: 102.5,
-								pdl: 98.4,
-								pdc: 99.8,
-								orb15_high: 102.0,
-								orb15_low: 99.6,
-								orb15_confirmed_at: "2026-05-15T09:45:00+08:00",
-							},
-						],
-						vwap_bands: [
-							{
-								trade_date: "2026-05-15",
-								bar_end: "2026-05-15T09:35:00+08:00",
-								vwap: 100.83,
-								std: 0.3,
-								upper_1s: 101.4,
-								lower_1s: 100.2,
-								upper_2s: 102.0,
-								lower_2s: 99.6,
-								cumulative_volume: 120_000,
-								caliber: "bar_5m_typical",
-							},
-							{
-								trade_date: "2026-05-15",
-								bar_end: "2026-05-15T09:40:00+08:00",
-								vwap: 101.3,
-								std: 0.35,
-								upper_1s: 102.0,
-								lower_1s: 100.6,
-								upper_2s: 102.7,
-								lower_2s: 99.9,
-								cumulative_volume: 270_000,
-								caliber: "bar_5m_typical",
-							},
-							{
-								trade_date: "2026-05-15",
-								bar_end: "2026-05-15T09:45:00+08:00",
-								vwap: 102.0,
-								std: 0.4,
-								upper_1s: 102.8,
-								lower_1s: 101.2,
-								upper_2s: 103.6,
-								lower_2s: 100.4,
-								cumulative_volume: 450_000,
-								caliber: "bar_5m_typical",
-							},
-						],
-						structure_events: { fvgs: [], sweeps: [], wyckoff_events: [] },
-					},
-				}),
-			});
-		});
-
-		await page.route("**/api/v1/market/intraday/volume-profile", async (route) => {
-			await route.fulfill({
-				status: 200,
-				contentType: "application/json",
-				body: JSON.stringify({
-					data: {
-						instrument_id: STOCK_ID,
-						ts_code: "600519.SH",
-						name: "样本股",
-						trade_date: "2026-05-15",
-						freshness_semantics: "intraday_cached_non_pit",
-						degraded_reason: null,
-						fetched_at: "2026-05-15T09:45:00+08:00",
-						profile: {
-							trade_date: "2026-05-15",
-							num_bins: 3,
-							tick_count: 150,
-							total_volume: 450_000,
-							total_amount: 45_720_000,
-							tick_vwap: 101.6,
-							vpoc_price: 101.5,
-							vah_price: 102.8,
-							val_price: 100.1,
-							value_area_pct: 0.7,
-							bins: [
-								{ bin_index: 0, price_low: 99.5, price_high: 101.0, price_mid: 100.25, total_volume: 120_000, buy_volume_est: 60_000, sell_volume_est: 60_000, volume_share: 0.27 },
-								{ bin_index: 1, price_low: 101.0, price_high: 102.5, price_mid: 101.75, total_volume: 210_000, buy_volume_est: 130_000, sell_volume_est: 80_000, volume_share: 0.46 },
-								{ bin_index: 2, price_low: 102.5, price_high: 104.0, price_mid: 103.25, total_volume: 120_000, buy_volume_est: 70_000, sell_volume_est: 50_000, volume_share: 0.27 },
-							],
-						},
-					},
-				}),
-			});
-		});
 
 		await page.setViewportSize({ width: 1366, height: 768 });
-		await page.goto(`${webOrigin}/instruments/${STOCK_ID}?tab=chart`, { waitUntil: "networkidle" });
+		await page.goto(`${webOrigin}/instruments/${STOCK_ID}?tab=chart&observeDate=2026-05-15`, {
+			waitUntil: "networkidle",
+		});
 
-		// Switch 日 → 60m → 15m → 5m
+		// Switch 日 → 60m → 15m → 5m against REAL FastAPI /api/v1/market/intraday/bars & Parquet cache (zero page.route mocks)
 		await page.getByRole("button", { name: "60m", exact: true }).click();
 		await expect(page.getByRole("button", { name: "60m", exact: true })).toHaveAttribute("aria-pressed", "true");
 		await page.getByRole("button", { name: "15m", exact: true }).click();
@@ -435,6 +283,13 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		// Asia/Shanghai MM-DD HH:mm readout in ChartCockpit Data Window
 		const mainRegion = page.getByRole("main");
 		await expect(mainRegion).toContainText("05-15 09:45");
+
+		// Toggle real backend VPOC distribution (/api/v1/market/intraday/volume-profile)
+		const vpRespPromise = page.waitForResponse(
+			(res) => res.url().endsWith("/api/v1/market/intraday/volume-profile") && res.request().method() === "POST",
+		);
+		await page.getByTestId("intraday-toggle-vpoc").check();
+		expect((await vpRespPromise).status()).toBe(200);
 
 		// [/] minute replay strictly truncates future bars (non-leakage!)
 		const replayBtn = page.getByTestId("instrument-bar-replay-toggle");
@@ -448,20 +303,26 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		await expect(mainRegion).not.toContainText("05-15 09:45");
 		await replayBtn.click();
 
-		// Source failure degrades gracefully to daily while keeping 5m selected, then one-click retry recovers
-		shouldFailIntraday = true;
+		// Real backend upstream failure degrades gracefully to daily while keeping 5m selected, then one-click retry recovers
+		const failToggle = await request.post(`${apiOrigin}/__fixture__/intraday-outage`, {
+			data: { fail_bars: true, clear_cache: true },
+		});
+		expect(failToggle.status()).toBe(200);
 		await page.reload({ waitUntil: "networkidle" });
 		await page.getByRole("button", { name: "5m", exact: true }).click();
 		const fallbackBanner = page.getByTestId("intraday-fallback-banner");
 		await expect(fallbackBanner).toBeVisible();
 		await expect(page.getByRole("button", { name: "5m", exact: true })).toHaveAttribute("aria-pressed", "true");
 
-		shouldFailIntraday = false;
+		const recoverToggle = await request.post(`${apiOrigin}/__fixture__/intraday-outage`, {
+			data: { fail_bars: false, clear_cache: false },
+		});
+		expect(recoverToggle.status()).toBe(200);
 		await page.getByTestId("intraday-retry-button").click();
 		await expect(fallbackBanner).toHaveCount(0);
 		await expect(mainRegion).toContainText("05-15 09:45");
 
 		await expectNoSeriousA11yFourWay(page);
-		expect(browserErrors.filter((line) => !line.includes("status of 503"))).toEqual([]);
+		expect(browserErrors).toEqual([]);
 	});
 });
