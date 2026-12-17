@@ -796,6 +796,35 @@ def _rolling_below_ma(
     return (valid & np.isfinite(w_ma) & (full_idx < w_ma))[prefix_len:]
 
 
+def _equal_weight_return_index(
+    close: FloatArray2D,
+    finite: BoolArray2D,
+) -> FloatArray1D:
+    """Build a scale-invariant equal-weighted return index (base 1.0)."""
+    t_len = close.shape[0]
+    if t_len == 0:
+        return np.empty(0, dtype=np.float64)
+    idx = np.full(t_len, np.nan, dtype=np.float64)
+    level = 1.0
+    started = False
+    for t in range(t_len):
+        if t == 0:
+            if np.any(finite[0]):
+                idx[0] = level
+                started = True
+            continue
+        pair_ok = finite[t] & finite[t - 1]
+        if np.any(pair_ok):
+            rets = (close[t, pair_ok] - close[t - 1, pair_ok]) / close[t - 1, pair_ok]
+            mean_ret = float(np.mean(rets))
+            if np.isfinite(mean_ret):
+                level *= max(1e-6, 1.0 + mean_ret)
+                started = True
+        if started and np.any(finite[t]):
+            idx[t] = level
+    return idx
+
+
 def _compute_causal_regime(
     panel: VectorizedMarketPanel,
     cfg: VectorizedBacktestConfig,
@@ -810,23 +839,31 @@ def _compute_causal_regime(
         cfg.benchmark_ma_window is not None or cfg.macro_regime_filter == "risk_on_only"
     )
     if need_idx and t_len > 0:
-        close = panel.close
-        finite = np.isfinite(close) & (close > _ZERO_TOL)
-        if exclude_col is not None and 0 <= exclude_col < close.shape[1]:
-            finite = finite.copy()
-            finite[:, exclude_col] = False
-        cnt = np.sum(finite, axis=1)
-        idx_close = np.where(
-            cnt > 0,
-            np.sum(np.where(finite, close, 0.0), axis=1) / np.maximum(cnt, 1),
-            np.nan,
-        )
+        if panel.benchmark_close is not None and np.any(
+            np.isfinite(panel.benchmark_close) & (panel.benchmark_close > _ZERO_TOL)
+        ):
+            idx_close = panel.benchmark_close.astype(np.float64, copy=False)
+        else:
+            close = panel.close
+            finite = np.isfinite(close) & (close > _ZERO_TOL)
+            if exclude_col is not None and 0 <= exclude_col < close.shape[1]:
+                finite = finite.copy()
+                finite[:, exclude_col] = False
+            idx_close = _equal_weight_return_index(close, finite)
         prefix_len = 0
         if (
             panel.pre_window_index_close is not None
             and panel.pre_window_index_close.size > 0
         ):
             prefix = panel.pre_window_index_close.astype(np.float64, copy=False)
+            if panel.benchmark_close is None:
+                valid_pre = prefix[np.isfinite(prefix) & (prefix > _ZERO_TOL)]
+                if (
+                    valid_pre.size > 0
+                    and idx_close.size > 0
+                    and np.isfinite(idx_close[0])
+                ):
+                    idx_close = idx_close * (float(valid_pre[-1]) / float(idx_close[0]))
             full_idx = np.concatenate([prefix, idx_close])
             prefix_len = prefix.size
         else:
@@ -920,6 +957,11 @@ def _init_sim_state(
         if panel.is_etf_mask is not None
         else np.full(n_len, bool(cfg.is_etf), dtype=np.bool_)
     )
+    t_plus_1_vec = (
+        panel.t_plus_1_mask & bool(cfg.enforce_t_plus_1)
+        if panel.t_plus_1_mask is not None
+        else np.where(etf_cols, False, bool(cfg.enforce_t_plus_1))
+    )
     return _SimState(
         shares=np.zeros(n_len, dtype=np.float64),
         bought_today=np.zeros(n_len, dtype=np.float64),
@@ -929,7 +971,7 @@ def _init_sim_state(
         comm_rate=max(0.0, cfg.commission_rate),
         stamp_rate_vec=np.where(etf_cols, 0.0, max(0.0, cfg.stamp_duty_rate)),
         transfer_rate_vec=np.where(etf_cols, 0.0, max(0.0, cfg.transfer_fee_rate)),
-        t_plus_1_vec=np.where(etf_cols, False, bool(cfg.enforce_t_plus_1)),
+        t_plus_1_vec=t_plus_1_vec,
     )
 
 
@@ -1615,6 +1657,7 @@ def build_panel_from_dataframe(
     vol_mat = _fill_float("volatility_20d")
     vol_mat = np.where(np.isfinite(vol_mat), vol_mat, 0.02)
     industries_by_date = _extract_pit_industries_by_date(ordered, dates, inst_ids)
+    t_plus_1_mask = _extract_t_plus_1_mask(ordered, inst_ids)
 
     panel = VectorizedMarketPanel(
         dates=dates,
@@ -1631,6 +1674,7 @@ def build_panel_from_dataframe(
         high=high_mat,
         low=low_mat,
         industries_by_date=industries_by_date,
+        t_plus_1_mask=t_plus_1_mask,
     )
     sig_mat = _fill_float(signal_col) if signal_col is not None else None
     return panel, sig_mat
@@ -1660,6 +1704,28 @@ def _resolve_panel_columns(
         (c for c in ("eq.low", "etf.low", "market.low", "low") if c in col_set), None
     )
     return close_col, open_col, vwap_col, adv_col, high_col, low_col
+
+
+def _extract_t_plus_1_mask(
+    ordered: pl.DataFrame,
+    inst_ids: tuple[int, ...],
+) -> BoolArray1D | None:
+    """Resolve per-instrument T+1 settlement mask from ``settlement_cycle``."""
+    if "settlement_cycle" not in ordered.columns or not inst_ids:
+        return None
+    agg = (
+        ordered.select(
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.col("settlement_cycle").cast(pl.Int64, strict=False),
+        )
+        .drop_nulls("settlement_cycle")
+        .group_by("instrument_id")
+        .agg(pl.col("settlement_cycle").last().alias("sc"))
+    )
+    if agg.is_empty():
+        return None
+    sc_map = {int(r["instrument_id"]): int(r["sc"]) for r in agg.iter_rows(named=True)}
+    return np.asarray([sc_map.get(iid, 1) > 0 for iid in inst_ids], dtype=np.bool_)
 
 
 def _extract_pit_industries_by_date(

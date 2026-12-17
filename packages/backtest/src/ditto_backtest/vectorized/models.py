@@ -67,6 +67,8 @@ class VectorizedMarketPanel:
     industries: tuple[str, ...] | None = None
     industries_by_date: tuple[tuple[str, ...], ...] | None = None
     is_etf_mask: BoolArray1D | None = None
+    t_plus_1_mask: BoolArray1D | None = None
+    benchmark_close: FloatArray1D | None = None
 
     def __post_init__(self) -> None:
         """Validate all panel matrices share shape ``(len(dates), len(ids))``."""
@@ -110,6 +112,18 @@ class VectorizedMarketPanel:
             msg = (
                 f"VectorizedMarketPanel.is_etf_mask shape {self.is_etf_mask.shape} "
                 f"does not match expected {(n_len,)}"
+            )
+            raise ValueError(msg)
+        if self.t_plus_1_mask is not None and self.t_plus_1_mask.shape != (n_len,):
+            msg = (
+                f"VectorizedMarketPanel.t_plus_1_mask shape {self.t_plus_1_mask.shape} "
+                f"does not match expected {(n_len,)}"
+            )
+            raise ValueError(msg)
+        if self.benchmark_close is not None and self.benchmark_close.shape != (t_len,):
+            msg = (
+                "VectorizedMarketPanel.benchmark_close shape "
+                f"{self.benchmark_close.shape} does not match expected {(t_len,)}"
             )
             raise ValueError(msg)
 

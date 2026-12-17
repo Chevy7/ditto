@@ -133,6 +133,8 @@ __all__ = [
 ]
 
 _ZERO_TOL = 1e-12
+_DEFAULT_STAMP_DUTY = 0.0005
+_DEFAULT_TRANSFER_FEE = 0.00001
 _ONE_WORD_TOL = 1e-9
 _MIN_VOL_FLOOR = 1e-6
 _SHA256_HEX_LEN = 64
@@ -417,11 +419,29 @@ def _build_causal_context(
     atr20_by_date = _extract_atr20_map(hist, close_col=close_col, start_date=start_date)
     industry_by_date = _extract_industry_by_date(in_win)
     breadth_by_date = _extract_breadth_map(hist, close_col=close_col)
+    lb_days = _required_lookback(spec, compiled.analysis.lookback)
+    bench_start = start_date - timedelta(days=int(lb_days * 1.6) + 30)
+    bench_map = dual_speed.panel_builder.load_benchmark_close_series(
+        clock=clock,
+        start_date=bench_start,
+        end_date=cutoff,
+    )
+    bench_series = (
+        pl.DataFrame(
+            {
+                "trade_date": list(bench_map.keys()),
+                "close": list(bench_map.values()),
+            }
+        )
+        if bench_map
+        else None
+    )
     bench_below, macro_off = _extract_index_regime_maps(
         hist,
         close_col=close_col,
         benchmark_ma_window=spec.regime.benchmark_ma_window,
         macro_regime_filter=spec.regime.macro_regime_filter,
+        benchmark_series=bench_series,
     )
     return _CausalContextData(
         scores_by_date=scores_by_date,
@@ -666,24 +686,71 @@ def _rolling_below_ma_map(
     }
 
 
+def _equal_weight_return_series(
+    hist: pl.DataFrame,
+    *,
+    close_col: str,
+) -> tuple[list[str], np.ndarray]:
+    """Build a scale-invariant equal-weighted adjusted return index (base 1.0)."""
+    rets = (
+        hist.select(
+            "instrument_id",
+            "trade_date",
+            pl.col(close_col).cast(pl.Float64, strict=False).alias("_px"),
+        )
+        .filter(pl.col("_px").is_not_null() & (pl.col("_px") > _ZERO_TOL))
+        .sort(["instrument_id", "trade_date"])
+        .with_columns(
+            (pl.col("_px") / pl.col("_px").shift(1).over("instrument_id") - 1.0).alias(
+                "_ret"
+            )
+        )
+        .group_by("trade_date")
+        .agg(pl.col("_ret").mean().alias("_mean_ret"))
+        .sort("trade_date")
+    )
+    if rets.is_empty():
+        return [], np.empty(0, dtype=np.float64)
+    dates = [str(d) for d in rets["trade_date"].to_list()]
+    vals = np.empty(len(dates), dtype=np.float64)
+    level = 1.0
+    for i, r in enumerate(rets["_mean_ret"].to_list()):
+        if r is not None and math.isfinite(float(r)):
+            level *= max(1e-6, 1.0 + float(r))
+        vals[i] = level
+    return dates, vals
+
+
 def _extract_index_regime_maps(
     hist: pl.DataFrame,
     *,
     close_col: str,
     benchmark_ma_window: int | None,
     macro_regime_filter: str,
+    benchmark_series: pl.DataFrame | None = None,
 ) -> tuple[dict[str, bool], dict[str, bool]]:
     if hist.is_empty() or close_col not in hist.columns:
         return {}, {}
-    idx_df = (
-        hist.group_by("trade_date")
-        .agg(pl.col(close_col).cast(pl.Float64, strict=False).mean().alias("__idx"))
-        .sort("trade_date")
-    )
-    if idx_df.is_empty():
+    if (
+        benchmark_series is not None
+        and not benchmark_series.is_empty()
+        and {"trade_date", "close"}.issubset(benchmark_series.columns)
+    ):
+        bsorted = (
+            benchmark_series.select(
+                "trade_date",
+                pl.col("close").cast(pl.Float64, strict=False).alias("__idx"),
+            )
+            .drop_nulls("__idx")
+            .sort("trade_date")
+            .unique(subset=["trade_date"], keep="last")
+        )
+        idx_dates = [str(d) for d in bsorted["trade_date"].to_list()]
+        idx_vals = bsorted["__idx"].to_numpy().astype(np.float64)
+    else:
+        idx_dates, idx_vals = _equal_weight_return_series(hist, close_col=close_col)
+    if not idx_dates:
         return {}, {}
-    idx_dates = [str(d) for d in idx_df["trade_date"].to_list()]
-    idx_vals = idx_df["__idx"].fill_null(float("nan")).to_numpy().astype(np.float64)
     bench_below: dict[str, bool] = {}
     if benchmark_ma_window is not None:
         bwin = max(2, int(benchmark_ma_window))
@@ -1493,12 +1560,33 @@ def _build_track2_env(
         return rules[iid]
 
     is_etf = asset_class == "etf"
+    # Preserve AShareFeeModel's historical date-segmented stamp duty (0.10% pre
+    # 2023-08-28 -> 0.05% post) and transfer fee when spec keeps modern defaults.
+    custom_stamp = (
+        0.0
+        if is_etf
+        else (
+            None
+            if abs(spec.execution.stamp_duty_rate - _DEFAULT_STAMP_DUTY) <= _ZERO_TOL
+            else spec.execution.stamp_duty_rate
+        )
+    )
+    custom_transfer = (
+        0.0
+        if is_etf
+        else (
+            None
+            if abs(spec.execution.transfer_fee_rate - _DEFAULT_TRANSFER_FEE)
+            <= _ZERO_TOL
+            else spec.execution.transfer_fee_rate
+        )
+    )
     fee_model = OverrideFeeModel(
         _inner=AShareFeeModel(),
         _commission_rate=spec.execution.commission_rate,
         _min_commission=_ETF_MIN_COMMISSION if is_etf else _STOCK_MIN_COMMISSION,
-        _stamp_duty_rate=0.0 if is_etf else spec.execution.stamp_duty_rate,
-        _transfer_fee_rate=0.0 if is_etf else spec.execution.transfer_fee_rate,
+        _stamp_duty_rate=custom_stamp,
+        _transfer_fee_rate=custom_transfer,
         _etf_instrument_ids=frozenset(etf_ids),
     )
     slippage_model = build_slippage_model(

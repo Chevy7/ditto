@@ -7,7 +7,7 @@ import math
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal, Protocol
 
 import numpy as np
@@ -533,22 +533,27 @@ def _slice_panel(
     ):
         pre_parts.append(panel.pre_window_index_close.astype(np.float64, copy=False))
     if first_i > 0:
-        pre_close = panel.close[:first_i]
-        finite = np.isfinite(pre_close) & (pre_close > 0.0)
-        if (
-            defensive_asset_instrument_id is not None
-            and defensive_asset_instrument_id in panel.instrument_ids
-        ):
-            def_col = panel.instrument_ids.index(defensive_asset_instrument_id)
-            finite = finite.copy()
-            finite[:, def_col] = False
-        cnt = np.sum(finite, axis=1)
-        in_panel_prefix = np.where(
-            cnt > 0,
-            np.sum(np.where(finite, pre_close, 0.0), axis=1) / np.maximum(cnt, 1),
-            np.nan,
-        )
-        pre_parts.append(in_panel_prefix)
+        if panel.benchmark_close is not None:
+            pre_parts.append(
+                panel.benchmark_close[:first_i].astype(np.float64, copy=False)
+            )
+        else:
+            pre_close = panel.close[:first_i]
+            finite = np.isfinite(pre_close) & (pre_close > 0.0)
+            if (
+                defensive_asset_instrument_id is not None
+                and defensive_asset_instrument_id in panel.instrument_ids
+            ):
+                def_col = panel.instrument_ids.index(defensive_asset_instrument_id)
+                finite = finite.copy()
+                finite[:, def_col] = False
+            cnt = np.sum(finite, axis=1)
+            in_panel_prefix = np.where(
+                cnt > 0,
+                np.sum(np.where(finite, pre_close, 0.0), axis=1) / np.maximum(cnt, 1),
+                np.nan,
+            )
+            pre_parts.append(in_panel_prefix)
     sliced_pre_idx = (
         np.ascontiguousarray(np.concatenate(pre_parts)) if pre_parts else None
     )
@@ -586,6 +591,12 @@ def _slice_panel(
             else None
         ),
         is_etf_mask=panel.is_etf_mask,
+        t_plus_1_mask=panel.t_plus_1_mask,
+        benchmark_close=(
+            np.ascontiguousarray(panel.benchmark_close[idx])
+            if panel.benchmark_close is not None
+            else None
+        ),
     )
 
 
@@ -796,6 +807,11 @@ def _append_defensive_etf_column(
         if vec_panel.industries_by_date is not None
         else None
     )
+    new_t_plus_1 = (
+        np.append(vec_panel.t_plus_1_mask, False)
+        if vec_panel.t_plus_1_mask is not None
+        else None
+    )
     return VectorizedMarketPanel(
         dates=vec_panel.dates,
         instrument_ids=(*vec_panel.instrument_ids, defensive_id),
@@ -824,6 +840,8 @@ def _append_defensive_etf_column(
         industries=new_ind,
         industries_by_date=new_ind_by_date,
         is_etf_mask=new_etf_mask,
+        t_plus_1_mask=new_t_plus_1,
+        benchmark_close=vec_panel.benchmark_close,
     )
 
 
@@ -884,13 +902,28 @@ def _compute_panel_warmup_regime(
 
     pre_df = (
         hist.filter(pl.col("trade_date") < start_date)
+        .sort(["instrument_id", "trade_date"])
+        .with_columns(
+            pl.col(close_col)
+            .cast(pl.Float64, strict=False)
+            .pct_change()
+            .over("instrument_id")
+            .alias("__ret__")
+        )
         .group_by("trade_date")
-        .agg(pl.col(close_col).cast(pl.Float64, strict=False).mean().alias("__idx"))
+        .agg(pl.col("__ret__").mean().alias("__ew_ret__"))
         .sort("trade_date")
     )
     pre_idx: npt.NDArray[np.float64] | None = None
     if not pre_df.is_empty():
-        pre_idx = pre_df["__idx"].fill_null(float("nan")).to_numpy().astype(np.float64)
+        ew_rets = pre_df["__ew_ret__"].fill_null(0.0).to_numpy().astype(np.float64)
+        pre_levels = np.empty(ew_rets.size, dtype=np.float64)
+        level = 100.0
+        for i, r in enumerate(ew_rets):
+            if i > 0 and math.isfinite(float(r)):
+                level *= max(1.0 + float(r), 1e-6)
+            pre_levels[i] = level
+        pre_idx = pre_levels
     return breadth_arr, pre_idx
 
 
@@ -1180,18 +1213,50 @@ class DualSpeedBacktestService:
             start_date=spec.start_date,
             cutoff=cutoff,
         )
+        bench_close_arr: npt.NDArray[np.float64] | None = None
+        if vec_panel.dates:
+            pad_days = max(max_lb, spec.extra_lookback)
+            bench_start = spec.start_date - timedelta(days=int(pad_days * 1.6) + 30)
+            bench_map = self._panel_builder.load_benchmark_close_series(
+                clock=spec.clock,
+                start_date=bench_start,
+                end_date=cutoff,
+            )
+            if bench_map:
+                bench_dates = sorted(bench_map)
+                pre_bench = [bench_map[d] for d in bench_dates if d < spec.start_date]
+                win_bench = np.full(len(vec_panel.dates), np.nan, dtype=np.float64)
+                last_b = pre_bench[-1] if pre_bench else float("nan")
+                has_win = False
+                for i, d_str in enumerate(vec_panel.dates):
+                    d_obj = date.fromisoformat(d_str)
+                    if d_obj in bench_map:
+                        last_b = bench_map[d_obj]
+                        has_win = True
+                    win_bench[i] = last_b
+                if has_win:
+                    bench_close_arr = win_bench
+                    pre_idx = (
+                        np.asarray(pre_bench, dtype=np.float64) if pre_bench else None
+                    )
         atr20_arr = _compute_panel_warmup_atr20(
             masked_panel,
             vec_panel=vec_panel,
             start_date=spec.start_date,
             cutoff=cutoff,
         )
-        if breadth_arr is not None or pre_idx is not None or atr20_arr is not None:
+        if (
+            breadth_arr is not None
+            or pre_idx is not None
+            or atr20_arr is not None
+            or bench_close_arr is not None
+        ):
             vec_panel = replace(
                 vec_panel,
                 breadth_pct=breadth_arr,
                 pre_window_index_close=pre_idx,
                 atr_20=atr20_arr,
+                benchmark_close=bench_close_arr,
             )
         if (
             spec.defensive_asset_instrument_id is not None

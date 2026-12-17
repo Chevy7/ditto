@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -800,9 +800,21 @@ class Wave2EodSignalAutomation:
             return self._signal_store.save_package(pkg)
 
         masked, _ = apply_tradable_mask(panel, mask_cfg)
+        bench_vals: tuple[float, ...] | None = None
+        if (
+            spec.regime.benchmark_ma_window is not None
+            or spec.regime.macro_regime_filter == "risk_on_only"
+        ):
+            bench_vals = self._load_benchmark_regime_series(
+                signal_date=signal_date,
+                window=max(60, int(spec.regime.benchmark_ma_window or 60)),
+            )
         # Block 3 · Market breadth & benchmark MA overlays (strictly PIT <= signal_date)
         regime_off_note = _evaluate_regime_overlay(
-            masked, spec=spec, signal_date=signal_date
+            masked,
+            spec=spec,
+            signal_date=signal_date,
+            benchmark_vals=bench_vals,
         )
         if regime_off_note is not None:
             pkg = self._defensive_or_empty_package(
@@ -1719,7 +1731,11 @@ class Wave2EodSignalAutomation:
                         tick_size=0.001 if is_etf else 0.01,
                         lot_size=lot,
                         board_segment="star" if is_star else "main",
-                        settlement_cycle=0 if is_etf else 1,
+                        settlement_cycle=(
+                            int(meta.settlement_cycle)
+                            if (meta is not None and meta.settlement_cycle is not None)
+                            else 1
+                        ),
                         commission_rate=0.0003,
                         min_commission=0.0 if is_etf else 5.0,
                         stamp_duty_rate=0.0 if is_etf else 0.0005,
@@ -1741,6 +1757,40 @@ class Wave2EodSignalAutomation:
                 else:
                     rejected += 1
         return filled, deferred, rejected
+
+    def _load_benchmark_regime_series(
+        self,
+        *,
+        signal_date: date,
+        window: int,
+    ) -> tuple[float, ...] | None:
+        try:
+            idx_df = self._lake_query.query(
+                "index_daily",
+                clock=QueryClock.post_close(signal_date),
+                start_date=signal_date - timedelta(days=int(window * 2) + 30),
+                end_date=signal_date,
+            )
+        except Exception:
+            return None
+        if idx_df.is_empty() or not {"index_code", "trade_date", "close"}.issubset(
+            idx_df.columns
+        ):
+            return None
+        sub = (
+            idx_df.filter(pl.col("index_code") == "000300.SH")
+            .sort("trade_date")
+            .unique(subset=["trade_date"], keep="last")
+            .sort("trade_date")
+        )
+        if sub.is_empty():
+            return None
+        vals = [
+            float(v)
+            for v in sub["close"].to_list()
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0.0
+        ]
+        return tuple(vals) if vals else None
 
     def _next_session_date(self, day: date) -> date:
         try:
@@ -1943,6 +1993,14 @@ def _extract_open_entry_dates(
     return entry_date_by_iid
 
 
+def _adj_price_col(frame: pl.DataFrame) -> str | None:
+    """Prefer split/dividend-adjusted close over raw close for signal & risk math."""
+    for col in ("adj_close", "market.close", "eq.close", "etf.close", "close"):
+        if col in frame.columns:
+            return col
+    return None
+
+
 def _load_peak_and_latest_closes(
     lake_query: LakeQueryService,
     *,
@@ -1967,8 +2025,24 @@ def _load_peak_and_latest_closes(
             continue
         if hist_df.is_empty() or "close" not in hist_df.columns:
             continue
+        adj_col = "adj_factor" if ds == "equity_daily" else "fund_adj"
+        if adj_col in hist_df.columns:
+            px_expr = (
+                pl.when(
+                    pl.col(adj_col).cast(pl.Float64, strict=False).is_not_null()
+                    & (pl.col(adj_col).cast(pl.Float64, strict=False) > 0.0)
+                )
+                .then(
+                    pl.col("close").cast(pl.Float64, strict=False)
+                    * pl.col(adj_col).cast(pl.Float64, strict=False)
+                )
+                .otherwise(pl.col("close").cast(pl.Float64, strict=False))
+                .alias("_adj_px")
+            )
+        else:
+            px_expr = pl.col("close").cast(pl.Float64, strict=False).alias("_adj_px")
         for row in (
-            hist_df.select("instrument_id", "trade_date", "close")
+            hist_df.select("instrument_id", "trade_date", px_expr)
             .sort("trade_date")
             .iter_rows(named=True)
         ):
@@ -1978,7 +2052,7 @@ def _load_peak_and_latest_closes(
             td_d = (
                 td_raw if isinstance(td_raw, date) else date.fromisoformat(str(td_raw))
             )
-            px = row.get("close")
+            px = row.get("_adj_px")
             if (
                 ed is None
                 or td_d < ed
@@ -2000,7 +2074,15 @@ def _compute_atr20_by_iid(
     instrument_ids: list[int],
     signal_date: date,
 ) -> dict[int, float]:
-    if not {"high", "low", "close"}.issubset(set(masked_panel.columns)):
+    cols = set(masked_panel.columns)
+    close_c = _adj_price_col(masked_panel)
+    high_c = next(
+        (c for c in ("eq.high", "etf.high", "market.high", "high") if c in cols), None
+    )
+    low_c = next(
+        (c for c in ("eq.low", "etf.low", "market.low", "low") if c in cols), None
+    )
+    if close_c is None or high_c is None or low_c is None:
         return {}
     sub_atr = (
         masked_panel.filter(
@@ -2009,13 +2091,13 @@ def _compute_atr20_by_iid(
         )
         .sort(["instrument_id", "trade_date"])
         .with_columns(
-            pl.col("close").shift(1).over("instrument_id").alias("__prev_c__")
+            pl.col(close_c).shift(1).over("instrument_id").alias("__prev_c__")
         )
         .with_columns(
             pl.max_horizontal(
-                pl.col("high") - pl.col("low"),
-                (pl.col("high") - pl.col("__prev_c__")).abs(),
-                (pl.col("low") - pl.col("__prev_c__")).abs(),
+                pl.col(high_c) - pl.col(low_c),
+                (pl.col(high_c) - pl.col("__prev_c__")).abs(),
+                (pl.col(low_c) - pl.col("__prev_c__")).abs(),
             ).alias("__tr__")
         )
         .with_columns(
@@ -2140,8 +2222,11 @@ def _check_breadth_overlay(
     breadth_min_pct: float,
     signal_date: date,
 ) -> str | None:
+    pcol = _adj_price_col(hist)
+    if pcol is None:
+        return None
     with_ma = hist.sort(["instrument_id", "trade_date"]).with_columns(
-        pl.col("close")
+        pl.col(pcol)
         .rolling_mean(window_size=20, min_samples=5)
         .over("instrument_id")
         .alias("__ma20__")
@@ -2150,11 +2235,11 @@ def _check_breadth_overlay(
         (pl.col("trade_date") == signal_date)
         & pl.col(TRADABLE_MASK_COL).fill_null(False)
         & pl.col("__ma20__").is_not_null()
-        & pl.col("close").is_not_null()
+        & pl.col(pcol).is_not_null()
     )
     if day_b.is_empty():
         return None
-    above = int(day_b.filter(pl.col("close") > pl.col("__ma20__")).height)
+    above = int(day_b.filter(pl.col(pcol) > pl.col("__ma20__")).height)
     breadth_pct = (above / day_b.height) * 100.0
     if breadth_pct < breadth_min_pct:
         return f"breadth_below_min:{breadth_pct:.1f}<{breadth_min_pct:.1f}"
@@ -2167,14 +2252,42 @@ def _check_index_below_ma(
     window: int,
     min_samples: int,
     reason: str,
+    benchmark_vals: Sequence[float] | None = None,
 ) -> str | None:
-    idx_df = (
-        hist.group_by("trade_date")
-        .agg(pl.col("close").mean().alias("idx_close"))
+    if benchmark_vals is not None and len(benchmark_vals) >= min_samples:
+        vals = [float(v) for v in benchmark_vals[-window:] if math.isfinite(float(v))]
+        if len(vals) >= min_samples and vals[-1] < (sum(vals) / len(vals)):
+            return reason
+        return None
+    pcol = _adj_price_col(hist)
+    if pcol is None:
+        return None
+    rets = (
+        hist.select(
+            "instrument_id",
+            "trade_date",
+            pl.col(pcol).cast(pl.Float64, strict=False).alias("_px"),
+        )
+        .filter(pl.col("_px").is_not_null() & (pl.col("_px") > _EPS))
+        .sort(["instrument_id", "trade_date"])
+        .with_columns(
+            (pl.col("_px") / pl.col("_px").shift(1).over("instrument_id") - 1.0).alias(
+                "_ret"
+            )
+        )
+        .group_by("trade_date")
+        .agg(pl.col("_ret").mean().alias("_mean_ret"))
         .sort("trade_date")
-        .tail(window)
     )
-    vals = [float(v) for v in idx_df["idx_close"].to_list() if v is not None]
+    if rets.is_empty():
+        return None
+    levels: list[float] = []
+    lvl = 1.0
+    for r in rets["_mean_ret"].to_list():
+        if r is not None and math.isfinite(float(r)):
+            lvl *= max(1e-6, 1.0 + float(r))
+        levels.append(lvl)
+    vals = levels[-window:]
     if len(vals) >= min_samples and vals[-1] < (sum(vals) / len(vals)):
         return reason
     return None
@@ -2185,12 +2298,14 @@ def _evaluate_regime_overlay(
     *,
     spec: StrategySpecV3,
     signal_date: date,
+    benchmark_vals: Sequence[float] | None = None,
 ) -> str | None:
+    pcol = _adj_price_col(panel)
     if (
         spec.regime.breadth_min_pct is None
         and spec.regime.benchmark_ma_window is None
         and spec.regime.macro_regime_filter != "risk_on_only"
-    ) or "close" not in panel.columns:
+    ) or (pcol is None and benchmark_vals is None):
         return None
     hist = panel.filter(pl.col("trade_date") <= signal_date)
     if hist.is_empty():
@@ -2206,7 +2321,11 @@ def _evaluate_regime_overlay(
     if spec.regime.benchmark_ma_window is not None:
         win = spec.regime.benchmark_ma_window
         note = _check_index_below_ma(
-            hist, window=win, min_samples=win, reason=f"benchmark_below_ma{win}"
+            hist,
+            window=win,
+            min_samples=win,
+            reason=f"benchmark_below_ma{win}",
+            benchmark_vals=benchmark_vals,
         )
         if note is not None:
             return note
@@ -2216,6 +2335,7 @@ def _evaluate_regime_overlay(
             window=60,
             min_samples=_RISK_ON_MIN_SAMPLES,
             reason="macro_risk_on_only_below_ma60",
+            benchmark_vals=benchmark_vals,
         )
     return None
 
@@ -2271,14 +2391,15 @@ def _compute_target_weights(
             prior_weights=prior_weights or {},
             industry_map=industry_map or {},
         )
-    if method == "risk_parity" and "close" in panel.columns:
+    has_px = _adj_price_col(panel) is not None
+    if method == "risk_parity" and has_px:
         raw_weights = _compute_risk_parity_weights(
             selected=selected,
             panel=panel,
             signal_date=signal_date,
             cash_target=spec.allocation.cash_target,
         )
-    elif method == "inverse_vol" and "close" in panel.columns:
+    elif method == "inverse_vol" and has_px:
         raw_weights = _compute_inverse_vol_weights(
             selected=selected,
             panel=panel,
@@ -2323,18 +2444,19 @@ def _compute_cvxpy_turnover_weights(
     investable = max(0.0, 1.0 - spec.allocation.cash_target)
     n = len(selected)
     close_mat = np.empty((0, n), dtype=np.float64)
-    if "close" in panel.columns:
+    pcol = _adj_price_col(panel)
+    if pcol is not None:
         sub = (
             panel.filter(
                 (pl.col("trade_date") <= signal_date)
                 & pl.col("instrument_id").is_in(list(selected))
             )
-            .select("trade_date", "instrument_id", "close")
+            .select("trade_date", "instrument_id", pl.col(pcol).alias("_px"))
             .sort("trade_date")
         )
         if not sub.is_empty():
             pivoted = (
-                sub.pivot(values="close", index="trade_date", on="instrument_id")
+                sub.pivot(values="_px", index="trade_date", on="instrument_id")
                 .sort("trade_date")
                 .tail(61)
             )
@@ -2384,7 +2506,8 @@ def _compute_realized_portfolio_vol_annual(
     signal_date: date,
 ) -> float:
     active_ids = [iid for iid, w in weights_by_id.items() if w > _EPS]
-    if not active_ids or "close" not in panel.columns:
+    pcol = _adj_price_col(panel)
+    if not active_ids or pcol is None:
         return 0.0
     w_vec = np.asarray([weights_by_id[iid] for iid in active_ids], dtype=np.float64)
     sub = (
@@ -2392,13 +2515,13 @@ def _compute_realized_portfolio_vol_annual(
             (pl.col("trade_date") <= signal_date)
             & pl.col("instrument_id").is_in(active_ids)
         )
-        .select("trade_date", "instrument_id", "close")
+        .select("trade_date", "instrument_id", pl.col(pcol).alias("_px"))
         .sort("trade_date")
     )
     if sub.is_empty():
         return 0.0
     pivoted = (
-        sub.pivot(values="close", index="trade_date", on="instrument_id")
+        sub.pivot(values="_px", index="trade_date", on="instrument_id")
         .sort("trade_date")
         .tail(21)
     )
@@ -2437,17 +2560,18 @@ def _compute_risk_parity_weights(
     signal_date: date,
     cash_target: float,
 ) -> dict[int, float]:
+    pcol = _adj_price_col(panel) or "close"
     sub = (
         panel.filter(
             (pl.col("trade_date") <= signal_date)
             & pl.col("instrument_id").is_in(list(selected))
         )
-        .select("trade_date", "instrument_id", "close")
+        .select("trade_date", "instrument_id", pl.col(pcol).alias("_px"))
         .sort(["instrument_id", "trade_date"])
         .with_columns(
-            (
-                pl.col("close") / pl.col("close").shift(1).over("instrument_id") - 1.0
-            ).alias("ret")
+            (pl.col("_px") / pl.col("_px").shift(1).over("instrument_id") - 1.0).alias(
+                "ret"
+            )
         )
         .drop_nulls("ret")
     )
@@ -2481,17 +2605,18 @@ def _compute_inverse_vol_weights(
     signal_date: date,
     cash_target: float,
 ) -> dict[int, float]:
+    pcol = _adj_price_col(panel) or "close"
     sub = (
         panel.filter(
             (pl.col("trade_date") <= signal_date)
             & pl.col("instrument_id").is_in(list(selected))
         )
-        .select("trade_date", "instrument_id", "close")
+        .select("trade_date", "instrument_id", pl.col(pcol).alias("_px"))
         .sort(["instrument_id", "trade_date"])
         .with_columns(
-            (
-                pl.col("close") / pl.col("close").shift(1).over("instrument_id") - 1.0
-            ).alias("ret")
+            (pl.col("_px") / pl.col("_px").shift(1).over("instrument_id") - 1.0).alias(
+                "ret"
+            )
         )
         .drop_nulls("ret")
         .group_by("instrument_id")

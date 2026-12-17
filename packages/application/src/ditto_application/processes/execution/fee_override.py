@@ -33,7 +33,7 @@ class OverrideFeeModel:
     _inner: AShareFeeModel
     _commission_rate: float
     _min_commission: float
-    _stamp_duty_rate: float
+    _stamp_duty_rate: float | None = None
     _transfer_fee_rate: float | None = None
     _etf_instrument_ids: frozenset[int] = frozenset()
 
@@ -83,20 +83,27 @@ class OverrideFeeModel:
                 min_commission=0.0,
                 stamp_duty_rate=0.0,
                 transfer_fee_rate=0.0,
+                transfer_fee_per_share=0.0,
             )
+        effective_stamp = (
+            self._stamp_duty_rate
+            if self._stamp_duty_rate is not None
+            else fee_schedule.stamp_duty_rate
+        )
         if self._transfer_fee_rate is not None:
             return dataclasses.replace(
                 fee_schedule,
                 commission_rate=self._commission_rate,
                 min_commission=self._min_commission,
-                stamp_duty_rate=self._stamp_duty_rate,
+                stamp_duty_rate=effective_stamp,
                 transfer_fee_rate=self._transfer_fee_rate,
+                transfer_fee_per_share=0.0,
             )
         return dataclasses.replace(
             fee_schedule,
             commission_rate=self._commission_rate,
             min_commission=self._min_commission,
-            stamp_duty_rate=self._stamp_duty_rate,
+            stamp_duty_rate=effective_stamp,
         )
 
 

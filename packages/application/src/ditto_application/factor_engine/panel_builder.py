@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -165,6 +166,46 @@ class FactorPanelBuilder:
                     .alias("market_return"),
                 )
         return pl.DataFrame(schema={"trade_date": pl.Date, "market_return": pl.Float64})
+
+    def load_benchmark_close_series(
+        self,
+        *,
+        clock: QueryClock,
+        benchmark_code: str = "000300.SH",
+        start_date: date,
+        end_date: date,
+    ) -> dict[date, float]:
+        """Load PIT-safe benchmark daily close map bounded by QueryClock."""
+        effective_end = min(end_date, clock.as_of_date)
+        idx_df = self._lake.query(
+            "index_daily",
+            clock=clock,
+            start_date=start_date,
+            end_date=effective_end,
+        )
+        if (
+            idx_df.is_empty()
+            or "index_code" not in idx_df.columns
+            or "close" not in idx_df.columns
+        ):
+            return {}
+        sub = (
+            idx_df.filter(pl.col("index_code") == benchmark_code)
+            .sort("trade_date")
+            .select("trade_date", pl.col("close").cast(pl.Float64, strict=False))
+        )
+        out: dict[date, float] = {}
+        for row in sub.iter_rows(named=True):
+            td = row["trade_date"]
+            val = row["close"]
+            if (
+                isinstance(td, date)
+                and val is not None
+                and math.isfinite(float(val))
+                and float(val) > 0.0
+            ):
+                out[td] = float(val)
+        return out
 
     def load_benchmark_returns(
         self,
