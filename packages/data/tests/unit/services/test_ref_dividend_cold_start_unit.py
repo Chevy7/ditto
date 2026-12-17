@@ -1,0 +1,237 @@
+"""Stock dividend cold start and daily announcement window (local-201 S1A)."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from datetime import date
+from pathlib import Path
+from typing import Any, cast
+
+import polars as pl
+from ditto_data.config import DataSourceSettings
+from ditto_data.lake.schemas import empty_lake_frame
+from ditto_data.services import lake_v2_runtime
+from ditto_data.services._lake_v2_fetchers import (
+    fetch_ref_dividend_history,
+    fetch_ref_dividend_range,
+    ref_dividend_window_start,
+)
+from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
+from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+
+_PENDING = {
+    "ts_code": ["000001.SZ"],
+    "ann_date": ["20261217"],
+    "ex_date": [None],
+    "record_date": [None],
+    "pay_date": [None],
+    "div_proc": ["预案"],
+}
+_IMPLEMENTED = {
+    "ts_code": ["000001.SZ"],
+    "ann_date": ["20261217"],
+    "ex_date": ["20261225"],
+    "record_date": ["20261224"],
+    "pay_date": ["20261226"],
+    "cash_div_tax": [1.5],
+    "stk_div": [0.0],
+    "div_proc": ["实施"],
+}
+
+
+class _RecordingClient:
+    """Tushare stub returning whatever ``handler`` says and recording every call."""
+
+    def __init__(self, handler: Callable[[dict[str, Any]], pl.DataFrame]) -> None:
+        self._handler = handler
+        self.calls: list[dict[str, Any]] = []
+
+    def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+        _ = fields
+        self.calls.append({"api": api_name, **params})
+        return self._handler(params)
+
+
+class _NullClient:
+    """Stand-in for the TushareClient context the dispatch wrappers open."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        _ = args, kwargs
+
+    def __enter__(self) -> _NullClient:
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        _ = exc
+
+
+def _store(tmp_path: Path) -> StateControlStore:
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="甲",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=2,
+                ts_code="000002.SZ",
+                ticker="000002",
+                name="乙",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=3,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="丙ETF",
+                asset_class="etf",
+                exchange="SSE",
+                etf_category="broad_index",
+                settlement_cycle=1,
+                limit_pct=0.10,
+                nav_lag_days=0,
+                is_active=True,
+            ),
+        ]
+    )
+    return store
+
+
+def _seed_watermark(store: StateControlStore, *, latest: date) -> None:
+    with sqlite3.connect(store.db_path) as con:
+        con.execute(
+            "INSERT OR REPLACE INTO dataset_watermarks (dataset_key, wave, "
+            "latest_business_date, status, updated_at) "
+            "VALUES ('ref_dividend', 'wave2', ?, 'ready', ?)",
+            (latest.isoformat(), "2026-12-14T00:00:00+00:00"),
+        )
+
+
+def test_history_walks_every_stock_once_and_keeps_only_dated_events(
+    tmp_path: Path,
+) -> None:
+    def handler(params: dict[str, Any]) -> pl.DataFrame:
+        if params.get("ts_code") != "000001.SZ":
+            return pl.DataFrame()
+        return pl.concat(
+            [pl.DataFrame(_PENDING), pl.DataFrame(_IMPLEMENTED)],
+            how="diagonal_relaxed",
+        )
+
+    client = _RecordingClient(handler)
+    out = fetch_ref_dividend_history(
+        client=cast(TushareClient, client), control_store=_store(tmp_path)
+    )
+
+    # Tushare ``dividend`` has no date range: one call per stock, ETFs excluded.
+    assert [call["ts_code"] for call in client.calls] == ["000001.SZ", "000002.SZ"]
+    assert "ann_date" not in client.calls[0]
+    assert out["ts_code"].to_list() == ["000001.SZ"]
+    assert out["instrument_id"].to_list() == [1]
+    assert out["ex_date"].to_list() == [date(2026, 12, 25)]
+    assert out["cash_div_tax"].to_list() == [1.5]
+
+
+def test_single_day_drops_announcements_without_ex_date(tmp_path: Path) -> None:
+    client = _RecordingClient(lambda _params: pl.DataFrame(_PENDING))
+    out = fetch_ref_dividend_range(
+        client=cast(TushareClient, client),
+        control_store=_store(tmp_path),
+        target_date=date(2026, 12, 17),
+    )
+    # The lake key is (instrument_id, ann_date, ex_date): pending rows must not
+    # reach the L1 gate.
+    assert out.is_empty()
+
+
+def test_single_day_with_since_queries_every_natural_day(tmp_path: Path) -> None:
+    client = _RecordingClient(lambda _params: pl.DataFrame())
+    fetch_ref_dividend_range(
+        client=cast(TushareClient, client),
+        control_store=_store(tmp_path),
+        target_date=date(2026, 12, 14),
+        since=date(2026, 12, 12),
+    )
+    assert [call["ann_date"] for call in client.calls] == [
+        "20261212",
+        "20261213",
+        "20261214",
+    ]
+
+
+def test_window_starts_the_natural_day_after_the_last_success(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    _seed_watermark(store, latest=date(2026, 12, 11))
+    # Friday succeeded, Monday runs: Saturday and Sunday announcements count.
+    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 12, 12)
+
+
+def test_window_without_watermark_looks_back_one_week(tmp_path: Path) -> None:
+    assert ref_dividend_window_start(_store(tmp_path), date(2026, 12, 14)) == date(
+        2026, 12, 8
+    )
+
+
+def test_window_is_bounded_for_reruns_and_stale_watermarks(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    _seed_watermark(store, latest=date(2026, 12, 14))
+    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 12, 14)
+    _seed_watermark(store, latest=date(2026, 1, 5))
+    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 11, 14)
+
+
+def test_cold_start_dispatch_fetches_full_history(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(lake_v2_runtime, "TushareClient", _NullClient)
+    monkeypatch.setattr(
+        lake_v2_runtime,
+        "fetch_ref_dividend_history",
+        lambda **kwargs: seen.append(kwargs) or empty_lake_frame("ref_dividend"),
+    )
+    fetchers = lake_v2_runtime.build_lake_v2_bootstrap_fetchers(
+        control_store=_store(tmp_path),
+        cn_bond_provider=cast(CnBondYieldProvider, object()),
+        source_settings=DataSourceSettings(tushare_token="tok"),
+        start_year=2026,
+        end_year=2026,
+    )
+    fetchers.yearly_dataset_fetcher("ref_dividend", 2026)
+    assert set(seen[0]) == {"client", "control_store"}
+
+
+def test_daily_wave_passes_the_window_start(tmp_path: Path, monkeypatch: Any) -> None:
+    store = _store(tmp_path)
+    _seed_watermark(store, latest=date(2026, 12, 11))
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(lake_v2_runtime, "TushareClient", _NullClient)
+    monkeypatch.setattr(
+        lake_v2_runtime,
+        "fetch_ref_dividend_range",
+        lambda **kwargs: seen.append(kwargs) or empty_lake_frame("ref_dividend"),
+    )
+    handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
+        control_store=store,
+        cn_bond_provider=cast(CnBondYieldProvider, object()),
+        source_settings=DataSourceSettings(tushare_token="tok"),
+    )
+    handlers["ref_dividend"](date(2026, 12, 14))
+    assert seen[0]["target_date"] == date(2026, 12, 14)
+    assert seen[0]["since"] == date(2026, 12, 12)

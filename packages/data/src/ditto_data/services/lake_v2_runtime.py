@@ -49,6 +49,7 @@ from ditto_data.services._lake_v2_fetchers import (
     fetch_index_daily_range,
     fetch_index_futures_basis_range,
     fetch_index_valuation_range,
+    fetch_ref_dividend_history,
     fetch_ref_dividend_range,
     fetch_ref_industry_member,
     fetch_smart_holder_window,
@@ -57,6 +58,7 @@ from ditto_data.services._lake_v2_fetchers import (
     fetch_smart_pledge_margin_dates,
     fetch_smart_repurchase_range,
     fetch_smart_share_float_range,
+    ref_dividend_window_start,
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
@@ -456,7 +458,10 @@ def _build_tushare_wave_handlers(
         "ref_dividend": lambda d: _run_batch(
             "ref_dividend",
             lambda c: fetch_ref_dividend_range(
-                client=c, control_store=control_store, target_date=d
+                client=c,
+                control_store=control_store,
+                target_date=d,
+                since=ref_dividend_window_start(control_store, d),
             ),
             partition_key="all",
         ),
@@ -1107,9 +1112,7 @@ def _build_bootstrap_dispatch(
             )
         ),
         "ref_dividend": lambda _y: _ts(
-            lambda c: fetch_ref_dividend_range(
-                client=c, control_store=control_store, target_date=full_end
-            )
+            lambda c: fetch_ref_dividend_history(client=c, control_store=control_store)
         ),
         "etf_dividend": lambda _y: _ts(
             lambda c: fetch_etf_dividend_range(
