@@ -211,6 +211,9 @@ export type FactorEvaluateResult = {
 	readonly longOnlyExcessNav: readonly (number | null)[];
 	readonly longOnlyNetExcessNav: readonly (number | null)[];
 	readonly horizonDecay: readonly FactorHorizonDecayPoint[];
+	/** Horizons the numbers were computed over (a 1-day open-entry request is 2 sessions). */
+	readonly holdingPeriod: number;
+	readonly decayHorizons: readonly number[];
 	readonly rankAutocorrelation: readonly FactorRankAutocorrPoint[];
 	readonly regimeIc: readonly FactorRegimeIcPoint[];
 	readonly regimeDimension: string | null;
@@ -448,6 +451,8 @@ export async function evaluateFactorExpression(
 			icIr: h.ic_ir,
 			longOnlyExcessAnnual: h.long_only_excess_annual,
 		})),
+		holdingPeriod: dto.holding_period,
+		decayHorizons: dto.decay_horizons,
 		rankAutocorrelation: dto.rank_autocorrelation.map((r) => ({
 			lag: r.lag,
 			autocorr: r.autocorr,

@@ -654,7 +654,6 @@ export function FactorLabPage({
 			{evalResult ? (
 				<FactorQuadrantDiagnostics
 					result={evalResult}
-					activeHorizon={holdingPeriod}
 					onSelectHorizon={(h) => {
 						setHoldingPeriod(h);
 						runEvaluation({ holdingPeriod: h });

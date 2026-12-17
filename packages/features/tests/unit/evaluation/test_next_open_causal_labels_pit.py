@@ -6,9 +6,11 @@ from datetime import date, timedelta
 
 import polars as pl
 import pytest
+from ditto_features.errors import EvaluationError
 from ditto_features.evaluation.practical_diagnostics import (
     PracticalDiagnosticsConfig,
     compute_practical_factor_diagnostics,
+    effective_holding_horizons,
 )
 from ditto_features.evaluation.research_labels import build_forward_return_labels
 
@@ -188,3 +190,90 @@ def test_five_day_forward_returns_match_the_verified_research_labels() -> None:
         )
         expected = members["label_value"].mean()
         assert quantile.mean_period_return == pytest.approx(expected)
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_open_entry_without_the_open_limit_flag_fails_closed() -> None:
+    """Without is_open_at_limit_up no open can be rejected: refuse, never admit all."""
+    panel = _panel([_FLAT] * 10).drop("is_open_at_limit_up")
+
+    with pytest.raises(EvaluationError, match="is_open_at_limit_up"):
+        compute_practical_factor_diagnostics(
+            panel, config=PracticalDiagnosticsConfig(holding_period=5, n_quantiles=2)
+        )
+
+    # A close entry needs no open flag at all.
+    compute_practical_factor_diagnostics(
+        panel,
+        config=PracticalDiagnosticsConfig(
+            holding_period=5, n_quantiles=2, entry_price_mode="close"
+        ),
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_result_reports_the_horizons_it_was_computed_over() -> None:
+    """A 1d open-entry request is answered as 2 sessions and says so."""
+    config = PracticalDiagnosticsConfig(
+        holding_period=1, decay_horizons=(1, 5, 20), n_quantiles=2
+    )
+    panel = _panel([(10.0, 10.0 * (1.0 + 0.02 * i), 30.0) for i in range(1, 11)])
+
+    diag = compute_practical_factor_diagnostics(panel, config=config)
+
+    assert (diag.holding_period, diag.decay_horizons) == (2, (2, 5, 20))
+    assert effective_holding_horizons(config, has_open_col=True) == (2, (2, 5, 20))
+    assert effective_holding_horizons(config, has_open_col=False) == (1, (1, 5, 20))
+    empty = compute_practical_factor_diagnostics(
+        panel.filter(pl.col("instrument_id") < 0), config=config
+    )
+    assert (empty.holding_period, empty.decay_horizons) == (2, (2, 5, 20))
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_benchmark_is_the_only_excess_base_once_given() -> None:
+    """No horizon silently falls back to the universe base, and no day does either."""
+    panel = _panel([(10.0, 10.0 * (1.0 + 0.02 * i), 30.0) for i in range(1, 11)])
+    config = PracticalDiagnosticsConfig(
+        holding_period=2, decay_horizons=(2, 5), n_quantiles=2
+    )
+    dates = panel["trade_date"].unique().sort().to_list()
+    full = pl.DataFrame(
+        {
+            "trade_date": dates,
+            "benchmark_return": [0.01] * len(dates),
+            "bench_2": [0.02] * len(dates),
+            "bench_5": [0.05] * len(dates),
+        }
+    )
+
+    with pytest.raises(EvaluationError, match=r"\[5\]"):
+        compute_practical_factor_diagnostics(
+            panel, config=config, benchmark_returns=full.drop("bench_5")
+        )
+
+    # Excess against a real benchmark is not the universe-relative excess.
+    against_bench = compute_practical_factor_diagnostics(
+        panel, config=config, benchmark_returns=full
+    )
+    against_universe = compute_practical_factor_diagnostics(panel, config=config)
+    assert against_bench.long_only_excess_annual != pytest.approx(
+        against_universe.long_only_excess_annual
+    )
+
+    # A benchmark that carries no values leaves no excess to report.
+    blank = full.with_columns(
+        pl.lit(None, dtype=pl.Float64).alias(name)
+        for name in ("benchmark_return", "bench_2", "bench_5")
+    )
+    unpriced = compute_practical_factor_diagnostics(
+        panel, config=config, benchmark_returns=blank
+    )
+    assert unpriced.long_only_excess_annual == 0.0
+    assert [point.long_only_excess_annual for point in unpriced.horizon_decay] == [
+        0.0,
+        0.0,
+    ]

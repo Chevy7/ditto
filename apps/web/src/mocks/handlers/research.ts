@@ -221,6 +221,7 @@ export const researchHandlers: RequestHandler[] = [
 			readonly expression?: string;
 			readonly regime_dimension?: string;
 			readonly preprocess?: { readonly neutralization_mode?: string };
+			readonly holding_period?: number;
 		};
 		const dimension = body.regime_dimension ?? "erp";
 		const isCne6 = body.preprocess?.neutralization_mode === "cne6_lite";
@@ -315,6 +316,8 @@ export const researchHandlers: RequestHandler[] = [
 				quantile_nav: { Q1: [1, 0.99], Q5: [1, 1.03] },
 				long_only_excess_nav: [1, 1.02],
 				long_only_net_excess_nav: [1, 1.015],
+				holding_period: body.holding_period ?? 5,
+				decay_horizons: [1, 5, 10],
 				horizon_decay: [
 					{ horizon: 1, mean_ic: 0.029, ic_ir: 0.43, long_only_excess_annual: 0.072 },
 					{ horizon: 5, mean_ic: 0.046, ic_ir: 0.68, long_only_excess_annual: 0.118 },

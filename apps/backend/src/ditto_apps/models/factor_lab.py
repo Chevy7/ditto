@@ -328,6 +328,10 @@ class FactorEvaluateResponse(BaseModel):
     bottom_holdings: tuple[CrossSectionEntryResponse, ...]
     industry_deviations: tuple[DeviationBarItemResponse, ...]
     mcap_deviations: tuple[DeviationBarItemResponse, ...]
+    # Horizons the numbers were computed over: under a next_open entry a 1-day
+    # request is a 2-session holding (T+1), and the response says so.
+    holding_period: int
+    decay_horizons: tuple[int, ...]
     fama_macbeth: FamaMacBethSummaryResponse | None = None
     annual_ic_matrix: tuple[AnnualIcRowResponse, ...] = ()
     regime_source: Literal["macro_quadrant", "return_20d_fallback"] = (

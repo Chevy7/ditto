@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 44fdffbb0d79c32b39cef81b8fd33ce507b083de42a61fd2baade5dffb7e1f4b
+ * Schema SHA-256: 004ee16c357b41dc824bb7bc5ad2e1feb1fc1f4659d439e5e63d15408650833a
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -14887,6 +14887,8 @@ export interface components {
             bottom_holdings: components["schemas"]["CrossSectionEntryResponse"][];
             /** Dates */
             dates: string[];
+            /** Decay Horizons */
+            decay_horizons: number[];
             /** Dependencies */
             dependencies: string[];
             /** Elapsed Ms */
@@ -14894,6 +14896,8 @@ export interface components {
             /** Expression */
             expression: string;
             fama_macbeth?: components["schemas"]["FamaMacBethSummaryResponse"] | null;
+            /** Holding Period */
+            holding_period: number;
             /** Horizon Decay */
             horizon_decay: components["schemas"]["HorizonDecayPointResponse"][];
             /** Ic Ir */

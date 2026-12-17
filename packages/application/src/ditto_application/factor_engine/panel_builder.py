@@ -256,25 +256,40 @@ class FactorPanelBuilder:
         end_date: date,
         holding_period: int = 5,
         horizons: Sequence[int] = (),
+        entry_at_next_open: bool = False,
     ) -> pl.DataFrame:
-        """Load PIT-safe forward benchmark return series across all horizons."""
+        """
+        Load PIT-safe forward benchmark return series across all horizons.
+
+        ``entry_at_next_open`` measures each return from the next session's open to
+        the exit close, the same window as a factor bought at that open; otherwise
+        both ends are closes.
+        """
         effective_end = min(end_date, clock.as_of_date)
         all_horizons = sorted({holding_period, *(h for h in horizons if h >= 1)})
 
-        def _build_ret_frame(df: pl.DataFrame, price_col: str) -> pl.DataFrame:
+        def _build_ret_frame(
+            df: pl.DataFrame, price_col: str, open_col: str
+        ) -> pl.DataFrame:
             p = pl.col(price_col).cast(pl.Float64, strict=False)
-            exprs: list[pl.Expr] = [
-                pl.when(p > 0)
-                .then(p.shift(-holding_period) / p - 1.0)
-                .otherwise(None)
-                .alias("benchmark_return"),
-                *[
-                    pl.when(p > 0)
-                    .then(p.shift(-h) / p - 1.0)
+            if entry_at_next_open and open_col not in df.columns:
+                msg = f"benchmark has no {open_col} column to align an open entry"
+                raise ValueError(msg)
+
+            def forward(h: int) -> pl.Expr:
+                exit_price = p.shift(-h)
+                if not entry_at_next_open:
+                    return pl.when(p > 0).then(exit_price / p - 1.0).otherwise(None)
+                entry_price = pl.col(open_col).cast(pl.Float64, strict=False).shift(-1)
+                return (
+                    pl.when((entry_price > 0) & (exit_price > 0))
+                    .then(exit_price / entry_price - 1.0)
                     .otherwise(None)
-                    .alias(f"bench_{h}")
-                    for h in all_horizons
-                ],
+                )
+
+            exprs: list[pl.Expr] = [
+                forward(holding_period).alias("benchmark_return"),
+                *[forward(h).alias(f"bench_{h}") for h in all_horizons],
             ]
             return df.select("trade_date", *exprs)
 
@@ -289,7 +304,7 @@ class FactorPanelBuilder:
                 "trade_date"
             )
             if not sub.is_empty():
-                return _build_ret_frame(sub, "close")
+                return _build_ret_frame(sub, "close", "open")
         etf_df = self._lake.query(
             "etf_daily",
             clock=clock,
@@ -309,7 +324,16 @@ class FactorPanelBuilder:
                         .is_in(["MISSING", "SUSPECT_JUMP"])
                     )
                 adj = pl.when(adj_ok).then(pl.col("close") * raw_adj).otherwise(None)
-                return _build_ret_frame(sub.with_columns(adj.alias("_adj")), "_adj")
+                adj_open = (
+                    pl.when(adj_ok)
+                    .then(pl.col("open").cast(pl.Float64, strict=False) * raw_adj)
+                    .otherwise(None)
+                )
+                return _build_ret_frame(
+                    sub.with_columns(adj.alias("_adj"), adj_open.alias("_adj_open")),
+                    "_adj",
+                    "_adj_open",
+                )
         return pl.DataFrame(
             schema={
                 "trade_date": pl.Date,

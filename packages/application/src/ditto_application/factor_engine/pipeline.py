@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Literal
 
@@ -25,6 +25,8 @@ from ditto_features.evaluation.practical_diagnostics import (
     PracticalFactorDiagnostics,
     compute_factor_correlation_matrix,
     compute_practical_factor_diagnostics,
+    effective_holding_horizons,
+    uses_open_entry,
 )
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.diagnostics import ExpressionCompileError
@@ -525,6 +527,16 @@ class FactorLabService:
             regime_dimension=request.regime_dimension,
             regime_fallback_reason=macro_regimes.fallback_reason,
         )
+        # The benchmark must span the sessions of the factor's own forward returns, so
+        # the entry mode and the T+1-clamped horizons are resolved before it is loaded.
+        has_open_col = "adj_open" in in_window.columns or "open" in in_window.columns
+        entry_at_open = uses_open_entry(diag_cfg, has_open_col=has_open_col)
+        holding_period, decay_horizons = effective_holding_horizons(
+            diag_cfg, has_open_col=has_open_col
+        )
+        diag_cfg = replace(
+            diag_cfg, holding_period=holding_period, decay_horizons=decay_horizons
+        )
         benchmark_df: pl.DataFrame | None = None
         if request.benchmark_code:
             benchmark_df = self._panel_builder.load_benchmark_returns(
@@ -532,8 +544,9 @@ class FactorLabService:
                 benchmark_code=request.benchmark_code,
                 start_date=request.start_date,
                 end_date=request.end_date,
-                holding_period=request.holding_period,
-                horizons=diag_cfg.decay_horizons,
+                holding_period=holding_period,
+                horizons=decay_horizons,
+                entry_at_next_open=entry_at_open,
             )
 
         diagnostics = compute_practical_factor_diagnostics(

@@ -40,7 +40,6 @@ export interface FactorQuickChartSelection {
 
 export interface FactorQuadrantDiagnosticsProps {
 	readonly result: FactorEvaluateResult;
-	readonly activeHorizon: number;
 	readonly onSelectHorizon: (horizon: number) => void;
 	readonly scratchpad: readonly ScratchpadEntry[];
 	readonly onRestoreScratchpad: (entry: ScratchpadEntry) => void;
@@ -115,7 +114,6 @@ function formatSigned(value: number, digits = 3): string {
 
 export function FactorQuadrantDiagnostics({
 	result,
-	activeHorizon,
 	onSelectHorizon,
 	scratchpad,
 	onRestoreScratchpad,
@@ -590,7 +588,7 @@ export function FactorQuadrantDiagnostics({
 					{
 						label: "真实分组换手",
 						value: `${(result.avgTopTurnover * 100).toFixed(1)}%`,
-						sub: `持有期 ${activeHorizon}d · 样本 ${result.nDates}日`,
+						sub: `持有期 ${result.holdingPeriod}d · 样本 ${result.nDates}日`,
 					},
 					{
 						label: "Q1–Q5 单调性",
@@ -740,7 +738,7 @@ export function FactorQuadrantDiagnostics({
 						identity={{
 							dataSourceName: `factor-lab · ${result.dependencies.join(",") || "lake-v2"}`,
 							asOfIso: result.latestDate,
-							period: `H=${activeHorizon}d`,
+							period: `H=${result.holdingPeriod}d`,
 						}}
 					/>
 
@@ -759,7 +757,7 @@ export function FactorQuadrantDiagnostics({
 						</div>
 						<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
 							{result.horizonDecay.map((pt) => {
-								const active = pt.horizon === activeHorizon;
+								const active = pt.horizon === result.holdingPeriod;
 								return (
 									<button
 										key={pt.horizon}
@@ -804,15 +802,15 @@ export function FactorQuadrantDiagnostics({
 
 					<HoldingDecayZeroBars
 						title="多期持有 IC 衰减（共用零基线）"
-						subtitle={`当前 H=${activeHorizon}d`}
+						subtitle={`当前 H=${result.holdingPeriod}d`}
 						items={result.horizonDecay.map((pt) => ({
 							key: String(pt.horizon),
 							label: `${pt.horizon}d`,
 							value: pt.meanIc,
 							formattedValue: formatSigned(pt.meanIc, 3),
-							emphasis: pt.horizon === activeHorizon ? "accent" : "default",
+							emphasis: pt.horizon === result.holdingPeriod ? "accent" : "default",
 						}))}
-						activeKey={String(activeHorizon)}
+						activeKey={String(result.holdingPeriod)}
 						onSelect={(key) => onSelectHorizon(Number(key))}
 						testId="factor-horizon-decay-zero-bars"
 					/>
@@ -838,7 +836,7 @@ export function FactorQuadrantDiagnostics({
 						height={280}
 						showRightEndLabels
 						identity={{
-							dataSourceName: `factor-lab-quantiles · H=${activeHorizon}d`,
+							dataSourceName: `factor-lab-quantiles · H=${result.holdingPeriod}d`,
 							asOfIso: result.latestDate,
 							period: `${result.nDates} 交易日`,
 						}}
