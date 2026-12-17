@@ -595,3 +595,231 @@ def test_workstation_backup_di_wiring_triggers_p0_space_breaker_alert(
     logs = store.list_alert_dispatch_log(rule_key="ops_disk_low_circuit_breaker")
     assert len(logs) == 2
     assert {row.channel for row in logs} == {"macos", "email"}
+
+
+def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
+    tmp_path: Path,
+) -> None:
+    """Exercise Wave 2 summary, preopen anomalies, and corporate event helpers."""
+    from ditto_application.processes.alerts.evaluators import (
+        _extract_dividend_rows,
+        _extract_earnings_rows,
+        _extract_share_float_rows,
+        _parse_date_value,
+        evaluate_lake_preopen_signal_anomalies,
+        summarize_wave2_signals,
+    )
+    from ditto_platform.foundation.db import SQLitePool
+    from ditto_strategy.spec_v3.store import (
+        EodSignalItemV3,
+        EodSignalPackageV3,
+        SQLiteEodSignalV3Store,
+    )
+
+    pool = SQLitePool(str(tmp_path / "alerts.sqlite"))
+    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store.init_schema()
+    journal = SqliteAccountEventJournal(SQLiteClient(pool))
+    store = StateControlStore(tmp_path / "state")
+    reader = LakePartitionReader(lake_root=tmp_path / "lake")
+    lake_query = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+    try:
+        # 1. summarize_wave2_signals: empty -> None, populated -> counts
+        assert (
+            summarize_wave2_signals(
+                signal_store=sig_store, signal_date=date(2026, 6, 11)
+            )
+            is None
+        )
+        sig_store.save_package(
+            EodSignalPackageV3(
+                package_id="pkg-w2",
+                strategy_id="strat-1",
+                strategy_version=1,
+                strategy_name="Mom",
+                signal_date=date(2026, 6, 11),
+                intended_trade_date=date(2026, 6, 12),
+                spec_hash="h1",
+                created_at=datetime(2026, 6, 11, 16, 0, tzinfo=UTC),
+                items=(
+                    EodSignalItemV3(
+                        signal_id="s1",
+                        instrument_id=1001,
+                        ts_code="600519.SH",
+                        name="茅台",
+                        direction="buy",
+                        target_weight=0.5,
+                        score=1.0,
+                        rank=1,
+                        reference_price=1500.0,
+                        is_one_word_limit=True,
+                    ),
+                    EodSignalItemV3(
+                        signal_id="s2",
+                        instrument_id=1002,
+                        ts_code="000001.SZ",
+                        name="平安",
+                        direction="sell",
+                        target_weight=0.0,
+                        score=-0.5,
+                        rank=2,
+                        reference_price=12.0,
+                        is_suspended=True,
+                    ),
+                ),
+            )
+        )
+        # Second package targets another trade_date (skipped by preopen check)
+        sig_store.save_package(
+            EodSignalPackageV3(
+                package_id="pkg-other",
+                strategy_id="strat-2",
+                strategy_version=1,
+                strategy_name="Other",
+                signal_date=date(2026, 6, 11),
+                intended_trade_date=date(2026, 6, 15),
+                spec_hash="h2",
+                created_at=datetime(2026, 6, 11, 16, 5, tzinfo=UTC),
+                items=(),
+            )
+        )
+        summary = summarize_wave2_signals(
+            signal_store=sig_store, signal_date=date(2026, 6, 11)
+        )
+        assert summary is not None
+        assert (
+            summary.buy_count,
+            summary.sell_count,
+            summary.screened_count,
+            summary.strategy_count,
+        ) == (1, 1, 2, 2)
+
+        # 2. Preopen signal anomalies (calendar LookupError -> -1 day fallback)
+        anomalies = evaluate_lake_preopen_signal_anomalies(
+            signal_store=sig_store,
+            control_store=store,
+            trade_date=date(2026, 6, 12),
+        )
+        assert len(anomalies) == 2
+        assert {a.ts_code for a in anomalies} == {"600519.SH", "000001.SZ"}
+
+        # 3. Corporate event evaluators: non-manual & empty accounts -> empty
+        journal.create_account(
+            AccountDefinition(
+                account_id="paper-skip",
+                name="Paper",
+                kind=AccountKind.PAPER,
+                opened_at=datetime(2026, 6, 1, tzinfo=UTC),
+                currency="CNY",
+            )
+        )
+        manual_acct = journal.create_account(
+            AccountDefinition(
+                account_id="manual-empty",
+                name="Empty Manual",
+                kind=AccountKind.MANUAL,
+                opened_at=datetime(2026, 6, 1, tzinfo=UTC),
+                currency="CNY",
+            )
+        )
+        assert (
+            evaluate_upcoming_corporate_events_3d(
+                control_store=store,
+                lake_query=lake_query,
+                account_journal=journal,
+                trade_date=date(2026, 6, 12),
+            )
+            == ()
+        )
+
+        # 4. Date parsing & row extractor edge cases (missing cols, bad dates)
+        assert _parse_date_value("2026-06-15") == date(2026, 6, 15)
+        assert _parse_date_value("bad-date") is None
+        assert _parse_date_value(None) is None
+
+        assert _extract_share_float_rows(pl.DataFrame()) == []
+        assert (
+            _extract_share_float_rows(
+                pl.DataFrame({"instrument_id": [1], "float_date": ["bad"]})
+            )
+            == []
+        )
+        assert _extract_dividend_rows(pl.DataFrame()) == []
+        div_rows = _extract_dividend_rows(
+            pl.DataFrame(
+                {
+                    "instrument_id": [1, 2],
+                    "ex_date": ["bad", "2026-06-15"],
+                    "cash_div_tax": [None, None],
+                    "cash_div": [None, 0.5],
+                }
+            )
+        )
+        assert len(div_rows) == 1
+        assert "0.50" in div_rows[0][3]
+
+        assert _extract_earnings_rows(pl.DataFrame({"instrument_id": [1]})) == []
+        earn_rows = _extract_earnings_rows(
+            pl.DataFrame(
+                {
+                    "instrument_id": [1, 2],
+                    "end_date": ["bad", "2026-06-15"],
+                    "event_type": ["q2", "q2_report"],
+                }
+            )
+        )
+        assert len(earn_rows) == 1
+        assert earn_rows[0][3] == "q2_report"
+
+        # Active holding without calendar/lake exercises missing dataset fallbacks
+        journal.append(
+            create_account_event(
+                account=manual_acct,
+                draft=AccountEventDraft(
+                    event_id="m-open",
+                    event_type=AccountEventType.OPENING_CASH,
+                    trade_date="2026-06-09",
+                    settlement_date="2026-06-09",
+                    recorded_at=datetime(2026, 6, 9, tzinfo=UTC),
+                    idempotency_key="m-open-1",
+                    actor="user",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    gross_amount=Decimal("50000"),
+                    net_cash=Decimal("50000"),
+                ),
+            )
+        )
+        journal.append(
+            create_account_event(
+                account=manual_acct,
+                draft=AccountEventDraft(
+                    event_id="m-buy",
+                    event_type=AccountEventType.BUY,
+                    trade_date="2026-06-10",
+                    settlement_date="2026-06-10",
+                    recorded_at=datetime(2026, 6, 10, tzinfo=UTC),
+                    idempotency_key="m-buy-1",
+                    actor="user",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=InstrumentId(1001),
+                    quantity=Decimal("100"),
+                    price=Decimal("10"),
+                    gross_amount=Decimal("1000"),
+                    net_cash=Decimal("-1000"),
+                ),
+            )
+        )
+        assert (
+            evaluate_upcoming_corporate_events_3d(
+                control_store=store,
+                lake_query=lake_query,
+                account_journal=journal,
+                trade_date=date(2026, 6, 12),
+            )
+            == ()
+        )
+    finally:
+        pool.close_all()

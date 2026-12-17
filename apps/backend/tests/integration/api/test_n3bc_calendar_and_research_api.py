@@ -1012,3 +1012,319 @@ def test_blind_replay_http_zero_future_bytes_proof(
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+def test_n3bc_market_research_and_blind_replay_crud_and_error_branches(
+    tmp_path: Path,
+) -> None:
+    """Exercise remaining CRUD, 404/409/422 error branches across N3B & N3C routes."""
+    client, ctx = _make_client(tmp_path)
+    try:
+        # 1. Market workspace routes: batch/single upsert, 404/422 error handlers
+        r_batch = client.put(
+            "/api/v1/market/watchlist/items",
+            json={
+                "items": [{"instrument_id": 603501, "sort_order": 0, "thesis": "ok"}]
+            },
+        )
+        assert r_batch.status_code == 200
+        r_single = client.put(
+            "/api/v1/market/watchlist/items/688981",
+            json={"sort_order": 1, "thesis": "single"},
+        )
+        assert r_single.status_code == 200
+        assert client.delete("/api/v1/market/watchlist/items/999999").status_code == 404
+        assert (
+            client.post(
+                "/api/v1/market/observations",
+                json={
+                    "instrument_id": 603501,
+                    "basis_close_date": "bad-date",
+                    "earliest_executable_date": "2026-12-16",
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.delete("/api/v1/market/observations/missing-obs").status_code == 404
+        )
+
+        # 2. Research workspace routes: study drafts, hypotheses, evidences, notes
+        assert client.get("/api/v1/research/study-drafts/missing").status_code == 404
+        assert (
+            client.put(
+                "/api/v1/research/study-drafts/missing",
+                json={"formula": "ts_pct_change(close, 5)"},
+            ).status_code
+            == 404
+        )
+        assert client.delete("/api/v1/research/study-drafts/missing").status_code == 404
+        assert (
+            client.post(
+                "/api/v1/research/study-drafts",
+                json={
+                    "preset_key": "k",
+                    "formula": "   ",
+                    "universe_scope": "all",
+                    "date_start": "2026-01-01",
+                    "date_end": "2026-12-01",
+                },
+            ).status_code
+            == 422
+        )
+        st = client.post(
+            "/api/v1/research/study-drafts",
+            json={
+                "preset_key": "k1",
+                "formula": "ts_pct_change(close, 5)",
+                "universe_scope": "all",
+                "date_start": "2026-01-01",
+                "date_end": "2026-12-01",
+            },
+        )
+        assert st.status_code == 201
+        st_id = st.json()["data"]["study_id"]
+        assert client.get(f"/api/v1/research/study-drafts/{st_id}").status_code == 200
+        assert (
+            client.delete(f"/api/v1/research/study-drafts/{st_id}").status_code == 200
+        )
+
+        assert (
+            client.post(
+                "/api/v1/research/falsified-hypotheses",
+                json={
+                    "formula": "   ",
+                    "universe_scope": "all",
+                    "evidence_summary": "   ",
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.delete("/api/v1/research/falsified-hypotheses/missing").status_code
+            == 404
+        )
+        hyp = client.post(
+            "/api/v1/research/falsified-hypotheses",
+            json={
+                "formula": "f1",
+                "universe_scope": "all",
+                "evidence_summary": "failed",
+            },
+        )
+        assert hyp.status_code == 201
+        hyp_id = hyp.json()["data"]["hypothesis_id"]
+        assert (
+            client.delete(f"/api/v1/research/falsified-hypotheses/{hyp_id}").status_code
+            == 200
+        )
+
+        assert (
+            client.post(
+                "/api/v1/research/comparison-evidences",
+                json={"baseline_run_id": "   ", "variant_run_id": "v1"},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.delete("/api/v1/research/comparison-evidences/missing").status_code
+            == 404
+        )
+        evi = client.post(
+            "/api/v1/research/comparison-evidences",
+            json={"baseline_run_id": "b1", "variant_run_id": "v1"},
+        )
+        assert evi.status_code == 201
+        evi_id = evi.json()["data"]["evidence_id"]
+        assert (
+            client.delete(f"/api/v1/research/comparison-evidences/{evi_id}").status_code
+            == 200
+        )
+
+        # Ablation invalid (neither monthly_points nor expression+dates)
+        assert (
+            client.post(
+                "/api/v1/research/factors/concentration-ablation", json={}
+            ).status_code
+            == 422
+        )
+
+        # Private notes error & delete paths
+        assert (
+            client.post(
+                "/api/v1/research/private-notes",
+                json={
+                    "snapshot_as_of_date": "bad-date-10",
+                    "subject_type": "backtest",
+                    "subject_id": "r1",
+                    "content": "hi",
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/research/private-notes",
+                json={
+                    "snapshot_as_of_date": "2026-12-15",
+                    "subject_type": "backtest",
+                    "subject_id": "r1",
+                    "content": "   ",
+                },
+            ).status_code
+            == 422
+        )
+        note = client.post(
+            "/api/v1/research/private-notes",
+            json={
+                "snapshot_as_of_date": "2026-12-15",
+                "subject_type": "backtest",
+                "subject_id": "r1",
+                "content": "initial",
+            },
+        )
+        assert note.status_code == 201
+        note_id = note.json()["data"]["note_id"]
+        assert (
+            client.put(
+                "/api/v1/research/private-notes/missing",
+                json={"content": "x"},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.put(
+                f"/api/v1/research/private-notes/{note_id}",
+                json={"content": "   "},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.put(
+                f"/api/v1/research/private-notes/{note_id}",
+                json={"content": "ok", "snapshot_as_of_date": "9999-99-99"},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.delete("/api/v1/research/private-notes/missing").status_code == 404
+        )
+        assert (
+            client.delete(f"/api/v1/research/private-notes/{note_id}").status_code
+            == 200
+        )
+
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+def test_n3c_blind_replay_error_and_conflict_branches(tmp_path: Path) -> None:
+    """Exercise blind-replay 404/409/422 error & conflict branches over HTTP."""
+    client, ctx = _make_client(tmp_path)
+    try:
+        # 3. Blind replay error & conflict branches
+        deck = [
+            {
+                "bar_index": i,
+                "timestamp": f"2026-12-15 09:{35 + i * 5:02d}:00",
+                "open": 100.0 + i,
+                "high": 101.0 + i,
+                "low": 99.0 + i,
+                "close": 100.5 + i,
+                "volume": 1000.0,
+            }
+            for i in range(4)
+        ]
+        assert (
+            client.post(
+                "/api/v1/portfolio/review/blind-replay/sessions",
+                json={
+                    "account_id": "manual-1",
+                    "trade_ref": "t0",
+                    "instrument_id": 603501,
+                    "entry_bar_index": 0,
+                    "bars": [],
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/portfolio/review/blind-replay/sessions",
+                json={
+                    "account_id": "manual-1",
+                    "trade_ref": "t0",
+                    "instrument_id": 603501,
+                    "entry_bar_index": 99,
+                    "bars": deck,
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/portfolio/review/blind-replay/sessions/missing/step",
+                json={"requested_step": 0},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                "/api/v1/portfolio/review/blind-replay/sessions/missing/lock",
+                json={"decision_step": 0, "action": "hold", "rationale": "x"},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                "/api/v1/portfolio/review/blind-replay/sessions/missing/retry"
+            ).status_code
+            == 404
+        )
+        br = client.post(
+            "/api/v1/portfolio/review/blind-replay/sessions",
+            json={
+                "account_id": "manual-1",
+                "trade_ref": "t1",
+                "instrument_id": 603501,
+                "entry_bar_index": 1,
+                "bars": deck,
+            },
+        )
+        assert br.status_code == 201
+        sid = br.json()["data"]["session_id"]
+        assert (
+            client.post(
+                f"/api/v1/portfolio/review/blind-replay/sessions/{sid}/step",
+                json={"requested_step": 99},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                f"/api/v1/portfolio/review/blind-replay/sessions/{sid}/lock",
+                json={"decision_step": 99, "action": "hold", "rationale": "bad"},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                f"/api/v1/portfolio/review/blind-replay/sessions/{sid}/lock",
+                json={"decision_step": 1, "action": "hold", "rationale": "ok"},
+            ).status_code
+            == 200
+        )
+        # Double lock -> 409 conflict
+        assert (
+            client.post(
+                f"/api/v1/portfolio/review/blind-replay/sessions/{sid}/lock",
+                json={"decision_step": 1, "action": "hold", "rationale": "dup"},
+            ).status_code
+            == 409
+        )
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()

@@ -12,13 +12,17 @@ export const watchlistItemsKeys = {
 	list: (accountId?: string | undefined) => [...watchlistItemsKeys.all, "list", accountId ?? ""] as const,
 };
 
-export async function listWatchlistItems(accountId?: string | undefined): Promise<readonly WatchlistItemResponse[]> {
+export async function listWatchlistItems(
+	accountId?: string | undefined,
+	signal?: AbortSignal | undefined,
+): Promise<readonly WatchlistItemResponse[]> {
 	const data = await apiClient.get("/api/v1/market/watchlist/items", {
 		params: {
 			query: {
 				...(accountId ? { account_id: accountId } : {}),
 			},
 		},
+		...(signal ? { signal } : {}),
 	});
 	return data.items;
 }

@@ -3,8 +3,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/api/errors";
 import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/api/signal-plans";
-import { listWatchlistItems } from "@/api/watchlist-items";
+import * as watchlistItemsApi from "@/api/watchlist-items";
+import { listWatchlistItems, upsertWatchlistItem } from "@/api/watchlist-items";
 import { LOCAL_WATCHLIST_STORAGE_KEY } from "@/lib/local-watchlist";
 import { WatchlistPage } from "./watchlist-page";
 
@@ -149,5 +151,74 @@ describe("WatchlistPage Stage N3B — SQLite Persistence, Legacy Migration, Pric
 		// PriceRuler SVG rendered with proportional stop/entry/target
 		const ruler = screen.getByRole("img", { name: /止损 55\.00.*入场 60\.00.*目标 72\.00/ });
 		expect(ruler).toBeInTheDocument();
+	});
+
+	it("preserves unknown and delisted rows migrated from localStorage without racing initial GET /watchlist/items", async () => {
+		const callOrder: string[] = [];
+		const originalList = watchlistItemsApi.listWatchlistItems;
+		const listSpy = vi.spyOn(watchlistItemsApi, "listWatchlistItems").mockImplementation(async (accountId, signal) => {
+			callOrder.push("list");
+			return originalList(accountId, signal);
+		});
+		const originalImport = watchlistItemsApi.importLegacyWatchlist;
+		const importSpy = vi.spyOn(watchlistItemsApi, "importLegacyWatchlist").mockImplementation(async (items) => {
+			callOrder.push("import-start");
+			// Delay slightly to prove initial GET is gated until import settles
+			await new Promise((resolve) => setTimeout(resolve, 25));
+			const res = await originalImport(items);
+			callOrder.push("import-end");
+			return res;
+		});
+
+		try {
+			await upsertWatchlistItem(1000001, { sort_order: 0 });
+			localStorage.setItem(LOCAL_WATCHLIST_STORAGE_KEY, JSON.stringify([9999999, 3000121]));
+
+			const { container } = render(
+				<WatchlistPage
+					resolveEntry={async (id) => {
+						if (id === 9999999) {
+							throw new ApiError({ status: 404, message: "not found", payload: null });
+						}
+						if (id === 3000121) {
+							return {
+								instrument_id: 3000121,
+								ticker: "600121",
+								name: "已退市样本",
+								exchange: "SSE",
+								asset_class: "stock",
+								is_active: false,
+							};
+						}
+						return MOCK_ENTRIES[id]!;
+					}}
+					searchCatalog={async () => ({ items: Object.values(MOCK_ENTRIES), total: 2 })}
+					observationQuery={{
+						data: { stock: "2026-10-15", etf: "2026-10-14", commonDate: "2026-10-14" },
+						isLoading: false,
+						isError: false,
+						refetch: vi.fn(),
+					}}
+				/>,
+				{ wrapper: createWrapper() },
+			);
+
+			await waitFor(() => {
+				expect(localStorage.getItem(LOCAL_WATCHLIST_STORAGE_KEY)).toBeNull();
+			});
+			await waitFor(() => {
+				const unknownRow = container.querySelector('[data-info-unit="watchlist-row"][data-row-state="unknown"]');
+				expect(unknownRow).not.toBeNull();
+				expect(unknownRow?.textContent).toContain("目录中未找到");
+				const delistedRow = container.querySelector('[data-info-unit="watchlist-row"][data-row-state="delisted"]');
+				expect(delistedRow).not.toBeNull();
+				expect(delistedRow?.textContent).toContain("已退市样本");
+			});
+			// Initial GET must never run before import-legacy completes
+			expect(callOrder.slice(0, 2)).toEqual(["import-start", "import-end"]);
+		} finally {
+			listSpy.mockRestore();
+			importSpy.mockRestore();
+		}
 	});
 });

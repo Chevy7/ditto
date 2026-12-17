@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from ditto_portfolio.rebalancing.optimization_models import (
+    PortfolioOptimizationRequest,
+    PortfolioOptimizationResult,
+)
+from ditto_portfolio.rebalancing.optimizer import CVXPYPortfolioOptimizer
 from ditto_portfolio.rebalancing.turnover_optimizer import (
     TurnoverOptimizationInput,
+    estimate_causal_covariance,
     solve_turnover_penalized_weights,
 )
 
@@ -144,3 +150,111 @@ def test_cvxpy_optimizer_min_weight_feasible_under_budget_and_industry_cap() -> 
     elec_sum = sum(out_ind.weights[:4])
     assert elec_sum <= 0.25 + 1e-4
     assert sum(out_ind.weights) == pytest.approx(0.41, abs=1e-4)
+
+
+class _FailingOptimizer(CVXPYPortfolioOptimizer):
+    def optimize(
+        self, request: PortfolioOptimizationRequest
+    ) -> PortfolioOptimizationResult:
+        return PortfolioOptimizationResult(
+            weights=(),
+            solver="OSQP",
+            solver_version="0.6.0",
+            solver_status="infeasible",
+            policy_digest="mock-digest",
+            source_snapshot_ids=request.source_snapshot_ids,
+            success=False,
+            failure_code="MOCK_INFEASIBLE",
+        )
+
+
+def test_estimate_causal_covariance_and_solver_edge_and_fallback_branches() -> None:
+    """Cover covariance fallbacks, empty/zero budget, bad shapes, and QP fallback."""
+    assert estimate_causal_covariance(np.zeros((0, 0), dtype=np.float64)).shape == (
+        0,
+        0,
+    )
+    assert estimate_causal_covariance(np.array([1.0, 2.0])).shape == (0, 0)
+
+    short_win = np.array([[10.0, 20.0], [10.5, 19.5]], dtype=np.float64)
+    cov_fb = estimate_causal_covariance(
+        short_win, fallback_vol=np.array([0.03, float("nan")], dtype=np.float64)
+    )
+    assert cov_fb[0, 0] == pytest.approx(0.0009)
+    assert cov_fb[1, 1] == pytest.approx(0.0004)
+
+    # Enough rows, but too few valid return pairs (< 5) -> fallback diagonal
+    nan_win = np.full((10, 2), np.nan, dtype=np.float64)
+    nan_win[:3, :] = 10.0
+    cov_nan_fb = estimate_causal_covariance(nan_win)
+    assert np.allclose(cov_nan_fb, np.eye(2) * 0.0004)
+
+    # Empty universe
+    empty_out = solve_turnover_penalized_weights(
+        TurnoverOptimizationInput(
+            instrument_ids=(),
+            scores=(),
+            covariance=np.zeros((0, 0), dtype=np.float64),
+            current_weights=(),
+        )
+    )
+    assert empty_out.weights == ()
+    assert empty_out.solver_status == "empty"
+
+    # Zero investable (cash_target=1.0)
+    zero_out = solve_turnover_penalized_weights(
+        TurnoverOptimizationInput(
+            instrument_ids=(1, 2),
+            scores=(1.0, 2.0),
+            covariance=_sample_covariance(2),
+            current_weights=(0.5, 0.5),
+            cash_target=1.0,
+        )
+    )
+    assert zero_out.weights == (0.0, 0.0)
+    assert zero_out.solver_status == "zero_investable"
+
+    # Non-finite scores + mismatched covariance shape & current_weights length
+    const_out = solve_turnover_penalized_weights(
+        TurnoverOptimizationInput(
+            instrument_ids=(1, 2, 3),
+            scores=(float("nan"), float("inf"), float("-inf")),
+            covariance=np.eye(1, dtype=np.float64),
+            current_weights=(0.5,),
+            cash_target=0.1,
+            max_single_weight=0.5,
+        )
+    )
+    assert const_out.used_cvxpy is True
+    assert sum(const_out.weights) == pytest.approx(0.9, abs=1e-4)
+
+    flat_out = solve_turnover_penalized_weights(
+        TurnoverOptimizationInput(
+            instrument_ids=(1, 2),
+            scores=(1.0, 1.0),
+            covariance=_sample_covariance(2),
+            current_weights=(0.5, 0.5),
+            max_single_weight=0.6,
+        )
+    )
+    assert flat_out.used_cvxpy is True
+
+    # Explicit solver failure triggers constrained industry-capped fallback weights
+    fb_out = solve_turnover_penalized_weights(
+        TurnoverOptimizationInput(
+            instrument_ids=(1, 2, 3, 4),
+            scores=(4.0, 3.0, 2.0, 1.0),
+            covariance=_sample_covariance(4),
+            current_weights=(0.25, 0.25, 0.25, 0.25),
+            industries=("电子", "电子", "电子", "银行"),
+            cash_target=0.0,
+            max_single_weight=0.40,
+            max_industry_weight=0.50,
+            min_weight=0.20,
+        ),
+        optimizer=_FailingOptimizer(),
+    )
+    assert fb_out.used_cvxpy is False
+    assert fb_out.failure_code == "MOCK_INFEASIBLE"
+    assert sum(fb_out.weights[:3]) <= 0.50 + 1e-6
+    assert all(w <= 0.40 + 1e-6 for w in fb_out.weights)

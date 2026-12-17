@@ -127,6 +127,7 @@ export function WatchlistPage({
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const [pendingLegacyIds, setPendingLegacyIds] = useState<readonly number[]>(readLocalWatchlist);
+	const [isMigratingLegacy, setIsMigratingLegacy] = useState<boolean>(() => readLocalWatchlist().length > 0);
 	const [migratedNote, setMigratedNote] = useState<string | null>(null);
 	const migrationAttemptedRef = useRef(false);
 	const [mode, setMode] = useState<WatchlistQuotesMode>(readStoredMode);
@@ -147,10 +148,14 @@ export function WatchlistPage({
 		livePhase: clockLivePhase,
 	});
 
-	// SQLite-backed mixed Watchlist query (Tier-1 persistence + hot backup)
+	// SQLite-backed mixed Watchlist query (Tier-1 persistence + hot backup).
+	// Wait for one-time legacy localStorage migration before issuing the initial GET
+	// so a pre-import GET cannot finish after POST /import-legacy and overwrite cache
+	// (TanStack Query v5 skips cancelRefetch when initial query data is still undefined).
 	const sqliteItemsQuery = useQuery({
 		queryKey: watchlistItemsKeys.list(),
-		queryFn: () => listWatchlistItems(),
+		queryFn: ({ signal }) => listWatchlistItems(undefined, signal),
+		enabled: !isMigratingLegacy,
 		retry: false,
 	});
 	const signalPlansProgress = useSignalPlansProgress();
@@ -161,6 +166,7 @@ export function WatchlistPage({
 		const legacy = readLocalWatchlist();
 		if (legacy.length === 0) {
 			migrationAttemptedRef.current = true;
+			setIsMigratingLegacy(false);
 			return;
 		}
 		migrationAttemptedRef.current = true;
@@ -170,7 +176,9 @@ export function WatchlistPage({
 				sort_order: idx,
 			})),
 		)
-			.then((res) => {
+			.then(async (res) => {
+				await queryClient.cancelQueries({ queryKey: watchlistItemsKeys.all });
+				queryClient.setQueryData(watchlistItemsKeys.list(), res.items);
 				try {
 					localStorage.removeItem(LOCAL_WATCHLIST_STORAGE_KEY);
 				} catch {
@@ -180,10 +188,12 @@ export function WatchlistPage({
 				if (res.imported_count > 0) {
 					setMigratedNote(`已自动迁移 ${res.imported_count} 只旧版浏览器自选至 SQLite 持久化表。`);
 				}
+				setIsMigratingLegacy(false);
 				void queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
 			})
 			.catch(() => {
-				// Keep pendingLegacyIds visible on transient network failure; retry next mount
+				// Keep pendingLegacyIds visible on transient network failure; still load SQLite items
+				setIsMigratingLegacy(false);
 			});
 	}, [queryClient]);
 
