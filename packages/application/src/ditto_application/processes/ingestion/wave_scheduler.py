@@ -733,8 +733,10 @@ class DataLakeWaveScheduler:
     ) -> TaskOutcomeStatus:
         if day_status in {"failed", "empty_suspect"}:
             return day_status
-        if day_status == "degraded" and worst_status == "success":
+        if day_status == "degraded" and worst_status in {"success", "skipped"}:
             return "degraded"
+        if day_status == "skipped" and worst_status == "success":
+            return "skipped"
         return worst_status
 
     def run_date_range(
@@ -756,31 +758,31 @@ class DataLakeWaveScheduler:
         last_gen: int | None = None
         last_error: str | None = None
         worst_status: TaskOutcomeStatus = "success"
-        succeeded_days = 0
-        skipped_days = 0
+        executed_days = 0
+        calendar_skipped_days = 0
         current = start_date
         while current <= end_date:
             # Skip known market holidays/weekends so multi-year range backfills
             # do not waste thousands of upstream calls or latch status='skipped'.
             if not self._is_open_or_unseeded_day(current):
-                skipped_days += 1
+                calendar_skipped_days += 1
                 current += timedelta(days=1)
                 continue
             outcome = self.run_single_dataset(
                 dataset_key, target_date=current, wave=wave
             )
+            executed_days += 1
             total_fetched += outcome.rows_fetched
             total_written += outcome.rows_written
             last_gen = outcome.generation_id or last_gen
             last_error = outcome.error_message or last_error
-            if outcome.status == "success":
-                succeeded_days += 1
-            elif outcome.status == "skipped":
-                skipped_days += 1
-            else:
-                worst_status = self._merge_range_status(worst_status, outcome.status)
+            worst_status = self._merge_range_status(worst_status, outcome.status)
             current += timedelta(days=1)
-        if worst_status == "success" and succeeded_days == 0 and skipped_days > 0:
+        if (
+            worst_status == "success"
+            and executed_days == 0
+            and calendar_skipped_days > 0
+        ):
             worst_status = "skipped"
         return WaveTaskOutcome(
             dataset_key=dataset_key,
