@@ -466,11 +466,17 @@ export function ReviewCockpitPage({
 	});
 
 	const driftPaperAccountId = activeAccountKind === "paper" ? effectiveAccountId : comparePaperAccountId;
+	// The drift endpoint otherwise falls back to the Paper session's historical strategy id, which
+	// may no longer be in the strategy catalog: relying on it made every page open a 404.
+	const driftAccount = paperAccountsQuery.data?.find((acc) => acc.account_id === driftPaperAccountId);
+	const driftBoundStrategyId = driftAccount?.bound_strategy_id || undefined;
+	const boundStrategyInCatalog = strategyOptions.some((opt) => opt.strategyId === driftBoundStrategyId);
+	const driftStrategyId = compareStrategyId || (boundStrategyInCatalog ? driftBoundStrategyId : undefined);
 	const liveBacktestDriftQuery = useQuery({
 		queryKey: [
 			...reviewCockpitKeys.liveBacktestDrift({
 				paperAccountId: driftPaperAccountId,
-				strategyId: compareStrategyId || undefined,
+				strategyId: driftStrategyId,
 				startDate,
 				endDate,
 			}),
@@ -481,13 +487,13 @@ export function ReviewCockpitPage({
 			fetchLiveBacktestDrift(
 				{
 					paperAccountId: driftPaperAccountId,
-					strategyId: compareStrategyId || undefined,
+					strategyId: driftStrategyId,
 					startDate,
 					endDate,
 				},
 				signal,
 			),
-		enabled: Boolean(driftPaperAccountId && startDate && endDate),
+		enabled: Boolean(driftPaperAccountId && driftStrategyId && startDate && endDate),
 		retry: false,
 	});
 
@@ -1458,6 +1464,18 @@ export function ReviewCockpitPage({
 					)}
 
 					{/* Stage N4 Live/Paper vs Backtest Daily Drift Reconciliation Panel (lazy-loaded) */}
+					{driftPaperAccountId && !driftStrategyId && (
+						<p
+							role="status"
+							data-testid="review-drift-needs-strategy"
+							className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) px-3 py-2 text-xs text-(--color-foreground-secondary)"
+						>
+							{driftBoundStrategyId
+								? `该 Paper 账户绑定的策略「${driftAccount?.bound_strategy_name ?? driftBoundStrategyId}」已不在策略目录中，`
+								: "该 Paper 账户没有绑定可用的对照策略，"}
+							在「三轨对照」中选择对照策略后，才会对账 Paper 与同窗回测的逐日漂移。
+						</p>
+					)}
 					{driftPaperAccountId && liveBacktestDriftQuery.data && (
 						<Suspense
 							fallback={

@@ -137,6 +137,73 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		expect(screen.getByTestId("risk-pills-clear")).toBeInTheDocument();
 	});
 
+	it("collapses an instrument missing from the master table into one recovery state and starts no secondary request", async () => {
+		mockRouteId = "1000009";
+		const paths: string[] = [];
+		const onRequest = ({ request }: { request: Request }) => {
+			paths.push(new URL(request.url).pathname);
+		};
+		server.events.on("request:start", onRequest);
+		try {
+			render(<InstrumentHubPage search={{ tab: "chart" }} />, { wrapper: createWrapper() });
+
+			const missing = await screen.findByTestId("instrument-missing");
+			expect(missing).toHaveTextContent("标的主表里没有这只标的");
+			expect(missing).toHaveTextContent("#1000009");
+			// Every dependent view would have fetched on mount, before identity resolved.
+			expect(paths).toEqual(["/api/v1/metadata/instruments/1000009"]);
+			expect(screen.getAllByTestId("instrument-missing")).toHaveLength(1);
+			expect(screen.queryAllByTestId("error-state-icon")).toHaveLength(0);
+			expect(screen.queryByTestId("cockpit-stub")).toBeNull();
+			expect(screen.getByRole("button", { name: "返回上一页（Esc）" })).toBeInTheDocument();
+			expect(screen.getByRole("link", { name: "前往系统页" })).toHaveAttribute("href", "/system");
+
+			// The watchlist shortcut is a dead control for an unknown instrument.
+			fireEvent.keyDown(window, { key: "w" });
+			expect(window.localStorage.getItem("ditto.market-watchlist.v1")).toBeNull();
+		} finally {
+			server.events.removeListener("request:start", onRequest);
+		}
+	});
+
+	it("shows one retryable error while the identity lookup itself fails", async () => {
+		let failIdentity = true;
+		const paths: string[] = [];
+		const onRequest = ({ request }: { request: Request }) => {
+			paths.push(new URL(request.url).pathname);
+		};
+		server.events.on("request:start", onRequest);
+		server.use(
+			http.get("/api/v1/metadata/instruments/:id", ({ params }) => {
+				if (failIdentity) return HttpResponse.json({ detail: "database is locked" }, { status: 500 });
+				return HttpResponse.json({
+					data: {
+						asset_class: "stock",
+						exchange: "SSE",
+						instrument_id: Number(params["id"]),
+						is_active: true,
+						list_date: "2001-08-27",
+						name: "贵州茅台",
+						ticker: "600519",
+					},
+				});
+			}),
+		);
+		try {
+			render(<InstrumentHubPage search={{ tab: "chart" }} />, { wrapper: createWrapper() });
+
+			expect(await screen.findByText("标的身份读取失败")).toBeInTheDocument();
+			expect(screen.getAllByTestId("error-state-icon")).toHaveLength(1);
+			expect(paths).toEqual(["/api/v1/metadata/instruments/1000001"]);
+
+			failIdentity = false;
+			fireEvent.click(screen.getByRole("button", { name: "重试" }));
+			expect(await screen.findByTestId("cockpit-stub")).toBeInTheDocument();
+		} finally {
+			server.events.removeListener("request:start", onRequest);
+		}
+	});
+
 	it("handles fundamentals error retry and empty state cleanly", async () => {
 		let failFirst = true;
 		server.use(

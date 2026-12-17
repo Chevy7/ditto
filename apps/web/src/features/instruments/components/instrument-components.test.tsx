@@ -455,17 +455,22 @@ describe("InstrumentHubPage overlays", () => {
 		);
 	});
 
-	it("constrains the technical tab to the object-hub viewport so its evidence remains scrollable", () => {
+	it("constrains the technical tab to the object-hub viewport so its evidence remains scrollable", async () => {
 		render(<InstrumentHubPage search={{ observeDate: "2026-06-05", tab: "technical" }} />, {
 			wrapper: createWrapper(),
 		});
-		expect(screen.getByRole("tabpanel", { name: "技术证据" })).toHaveClass("h-full", "min-h-0", "overflow-hidden");
+		// The hub waits for identity before mounting any view, so the panel arrives asynchronously.
+		expect(await screen.findByRole("tabpanel", { name: "技术证据" })).toHaveClass(
+			"h-full",
+			"min-h-0",
+			"overflow-hidden",
+		);
 	});
 
 	it("can add the exact instrument identity to the local watchlist", async () => {
 		const user = userEvent.setup();
 		render(<InstrumentHubPage />, { wrapper: createWrapper() });
-		await user.click(screen.getByRole("button", { name: "加入自选" }));
+		await user.click(await screen.findByRole("button", { name: "加入自选" }));
 		expect(screen.getByRole("dialog", { name: "加入自选" })).toHaveTextContent("1000001");
 		await user.click(screen.getByRole("button", { name: "确认加入本机自选" }));
 		expect(localStorage.getItem("ditto.market-watchlist.v1")).toBe("[1000001]");

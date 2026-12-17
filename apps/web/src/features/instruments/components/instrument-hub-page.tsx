@@ -1,12 +1,15 @@
-import { useParams } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
+import { ApiError } from "@/api/errors";
 import { deleteWatchlistItem, upsertWatchlistItem } from "@/api/watchlist-items";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ObjectHubLayout } from "@/features/shell";
+import { ErrorState } from "@/lib/error-boundary";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { addToLocalWatchlist, toggleLocalWatchlist } from "@/lib/local-watchlist";
-import { useInstrumentDetail } from "../hooks/use-instrument-workspace";
+import { hasValidId, useInstrumentDetail } from "../hooks/use-instrument-workspace";
 import type { InstrumentDrillContext } from "../types";
 import { InstrumentCapitalView } from "./instrument-capital-view";
 import { InstrumentChartView } from "./instrument-chart-view";
@@ -51,6 +54,11 @@ export function InstrumentHubPage({
 	const { id } = useParams({ strict: false }) as { id: string };
 	const instrumentId = id ?? "";
 	const detailQuery = useInstrumentDetail(instrumentId);
+	// Identity is the gate for the whole page: an id missing from the master table
+	// must never fan out into six more 404s from the views below.
+	const unknownInstrument =
+		!hasValidId(instrumentId) || (detailQuery.error instanceof ApiError && detailQuery.error.status === 404);
+	const identityKnown = detailQuery.data !== undefined;
 	const instrumentLabel = detailQuery.data
 		? `${detailQuery.data.ticker}${detailQuery.data.exchange === "SSE" ? ".SH" : detailQuery.data.exchange === "SZSE" ? ".SZ" : detailQuery.data.exchange === "BSE" ? ".BJ" : ""} ${detailQuery.data.name}`
 		: `标的 #${instrumentId}`;
@@ -86,6 +94,7 @@ export function InstrumentHubPage({
 	}
 
 	useEffect(() => {
+		if (!identityKnown) return;
 		const numericId = Number(instrumentId);
 		if (!Number.isInteger(numericId) || numericId <= 0) return;
 		return attachGlobalShortcuts({
@@ -100,7 +109,43 @@ export function InstrumentHubPage({
 				setFeedback(added ? `${instrumentLabel} 已加入自选股` : `${instrumentLabel} 已移出自选股`);
 			},
 		});
-	}, [instrumentId, instrumentLabel]);
+	}, [identityKnown, instrumentId, instrumentLabel]);
+
+	if (unknownInstrument) {
+		return (
+			<section
+				data-testid="instrument-missing"
+				data-info-level="l1"
+				data-info-unit="instrument-missing"
+				className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center"
+			>
+				<h1 className="text-base font-semibold leading-tight text-(--color-foreground)">标的主表里没有这只标的</h1>
+				<p className="max-w-xl text-sm text-(--color-foreground-secondary)">
+					标的 <span className="font-mono">#{instrumentId}</span>{" "}
+					不在当前的标的主表里，行情、财务与风险数据都无从读取。常见原因：数据还没有初始化，或者这条引用来自旧账户的历史持仓。
+					数据初始化完成后回到本页即可。
+				</p>
+				<div className="flex items-center gap-2">
+					<Button variant="outline" onClick={() => window.history.back()}>
+						返回上一页（Esc）
+					</Button>
+					<Button asChild variant="secondary">
+						<Link to="/system">前往系统页</Link>
+					</Button>
+				</div>
+			</section>
+		);
+	}
+	if (detailQuery.error) {
+		return <ErrorState title="标的身份读取失败" onRetry={() => void detailQuery.refetch()} />;
+	}
+	if (!detailQuery.data) {
+		return (
+			<p role="status" className="p-6 text-sm text-(--color-foreground-tertiary)">
+				正在读取标的…
+			</p>
+		);
+	}
 
 	return (
 		<>

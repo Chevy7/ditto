@@ -55,7 +55,8 @@ function resolveEffectiveRiskClock(
 	return undefined;
 }
 
-function hasValidId(id: string): boolean {
+/** True when the route segment is a positive integer id; anything else can never resolve. */
+export function hasValidId(id: string): boolean {
 	try {
 		parseInstrumentId(id);
 		return true;

@@ -32,7 +32,8 @@ const EXPECTED_PRODUCT_ROUTES = [
 	"/system/settings",
 ];
 
-const ALLOWED_NON_PRODUCT_ROUTES = ["/instruments", "/portfolio", "/research"];
+// Redirect-only aliases: never a page of their own.
+const ALLOWED_NON_PRODUCT_ROUTES = ["/instruments", "/portfolio", "/research", "/settings"];
 
 const RETIRED_ROUTES = [
 	"/showcase",
