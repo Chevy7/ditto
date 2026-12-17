@@ -19,6 +19,9 @@ from ditto_application.commands.account_ledger import (
     RecordManualEventCommand,
     ReverseManualEventCommand,
 )
+from ditto_application.commands.account_reconciliation import (
+    BrokerPositionSnapshotInput,
+)
 from ditto_application.commands.manual_attachments import (
     ManualAttachmentCommandHandler,
     UploadManualAttachmentCommand,
@@ -45,6 +48,7 @@ from ditto_apps.api.errors import (
 from ditto_apps.models.account_ledger import (
     AccountCommandReceiptResponse,
     AccountLedgerResponse,
+    AccountSnapshotReconciliationResponse,
     CorrectManualEventBody,
     CreateManualAccountBody,
     CsvImportResponse,
@@ -56,6 +60,7 @@ from ditto_apps.models.account_ledger import (
     ManualHistoryResponse,
     PreviewReversalBody,
     PreviewStatementImportBody,
+    ReconcileAccountSnapshotBody,
     ReversalPreviewResponse,
     ReverseManualEventBody,
     StatementImportPreviewResponse,
@@ -65,6 +70,7 @@ from ditto_apps.models.common import APIResponse
 
 router = APIRouter(prefix="/manual/accounts", tags=["manual"])
 statement_router = APIRouter(prefix="/portfolio/manual-accounts", tags=["portfolio"])
+reconcile_router = APIRouter(prefix="/portfolio/accounts", tags=["portfolio"])
 
 
 def _decode_statement_payload(
@@ -357,6 +363,43 @@ async def preview_manual_statement_import(
     except AppCommandError as exc:
         _raise_command_error(exc)
     return APIResponse(data=StatementImportPreviewResponse.model_validate(preview))
+
+
+@reconcile_router.post(
+    "/{account_id}/reconcile-snapshot",
+    response_model=APIResponse[AccountSnapshotReconciliationResponse],
+    operation_id="portfolio_reconcile_account_snapshot",
+)
+@inject
+async def reconcile_account_snapshot_route(
+    body: ReconcileAccountSnapshotBody,
+    handler: Annotated[ManualAccountCommandHandler, FromComponent()],
+    account_id: Annotated[str, Path(min_length=1)],
+) -> APIResponse[AccountSnapshotReconciliationResponse]:
+    """Diff broker holdings & cash snapshot vs Ditto ledger and propose drafts."""
+    positions = tuple(
+        BrokerPositionSnapshotInput(
+            symbol_or_id=item.symbol_or_id,
+            quantity=item.quantity,
+            avg_cost=item.avg_cost,
+            name=item.name,
+        )
+        for item in body.broker_positions
+    )
+    try:
+        result = await asyncio.to_thread(
+            handler.reconcile_snapshot,
+            account_id=account_id,
+            as_of=body.as_of.isoformat(),
+            broker_cash=body.broker_cash,
+            broker_positions=positions,
+            snapshot_text=body.snapshot_text,
+        )
+    except AppCommandError as exc:
+        _raise_command_error(exc)
+    return APIResponse(
+        data=AccountSnapshotReconciliationResponse.model_validate(result)
+    )
 
 
 @router.post(

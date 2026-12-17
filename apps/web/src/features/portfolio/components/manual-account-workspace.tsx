@@ -32,6 +32,7 @@ import { AccountIdentityStrip } from "./account-identity-strip";
 import { ManualAccountEventComposer } from "./manual-account-event-composer";
 import { ManualCashFlowPanel } from "./manual-cash-flow-panel";
 import { ManualHistoryPanel } from "./manual-history-panel";
+import { ManualSnapshotReconcilePanel } from "./manual-snapshot-reconcile-panel";
 import { ManualStatementImportPanel } from "./manual-statement-import-panel";
 
 const INPUT_CLASS =
@@ -1281,12 +1282,20 @@ export function ManualAccountWorkspace({
 									onSubmit={submitEvent}
 									onCancelCorrection={() => setCorrectionTarget(undefined)}
 								/>
-								{/* 对账单流水导入（Stage N4D：同花顺/Ditto 可插拔预览与幂等入账）。 */}
+								{/* 对账单流水导入（Stage A3A：.xlsx/.xls 五大券商 + Ditto 可插拔预览与幂等入账）。 */}
 								<ManualStatementImportPanel
 									key={account.account_id}
 									accountId={account.account_id}
 									events={events}
 									onImported={refresh}
+								/>
+								{/* 券商持仓与资金快照差异对账 + 一键调账草稿（Stage A3A / local-199）。 */}
+								<ManualSnapshotReconcilePanel
+									key={`reconcile-${account.account_id}`}
+									accountId={account.account_id}
+									asOf={effectiveAsOf}
+									currentCash={snapshot.cash.total}
+									onReconciled={refresh}
 								/>
 							</>
 						)}

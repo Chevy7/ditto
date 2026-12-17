@@ -41,8 +41,12 @@ const EVENT_LABELS: Readonly<Record<string, string>> = {
 	other_corporate_action: "其他公司行动",
 };
 
-const PARSER_FORMAT_LABELS: Readonly<Record<StatementImportPreviewResponse["parser_format_used"], string>> = {
+const PARSER_FORMAT_LABELS: Readonly<Record<string, string>> = {
 	tonghuashun: "同花顺交割单",
+	eastmoney: "东方财富交割单",
+	huatai: "华泰证券交割单",
+	citic: "中信证券交割单",
+	cms: "招商证券交割单",
 	ditto_csv: "Ditto 标准 CSV",
 };
 
@@ -192,8 +196,8 @@ export function ManualStatementImportPanel({
 				<div>
 					<h2 className="text-sm font-semibold text-(--color-foreground)">对账单流水导入</h2>
 					<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
-						支持同花顺交割单（GBK / UTF-8 自动探测与同委托分拆合并）及 Ditto 标准
-						CSV；先干跑预览核对业务指纹，确认后幂等入账。
+						支持真二进制 Excel（.xlsx / .xls）与五大券商模板（华泰 / 中信 / 招商 / 同花顺 / 东方财富）及 Ditto 标准
+						CSV，自动归类 GC001 逆回购、可转债与新股中签；先干跑预览核对业务指纹，确认后幂等入账。
 					</p>
 				</div>
 				<Button
@@ -219,8 +223,12 @@ export function ManualStatementImportPanel({
 								onChange={(event) => setParserFormat(event.currentTarget.value as StatementParserFormat)}
 								className={INPUT_CLASS}
 							>
-								<option value="auto">自动识别（同花顺 / Ditto CSV）</option>
+								<option value="auto">自动识别（华泰 / 中信 / 招商 / 同花顺 / 东财 / Ditto CSV）</option>
 								<option value="tonghuashun">同花顺交割单</option>
+								<option value="eastmoney">东方财富交割单</option>
+								<option value="huatai">华泰证券交割单</option>
+								<option value="citic">中信证券交割单</option>
+								<option value="cms">招商证券交割单</option>
 								<option value="ditto_csv">Ditto 标准 CSV</option>
 							</select>
 						</label>
@@ -238,16 +246,16 @@ export function ManualStatementImportPanel({
 					</div>
 
 					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-						选择对账单 CSV 文件
+						选择对账单 CSV / Excel 文件
 						<input
 							aria-label="选择对账单 CSV 文件"
 							type="file"
-							accept=".csv,.tsv,.txt,.xls,text/csv,text/tab-separated-values,text/plain"
+							accept=".xlsx,.xls,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/tab-separated-values,text/plain"
 							className="font-data text-xs text-(--color-foreground-secondary)"
 							onChange={(event) => setFile(event.currentTarget.files?.[0] ?? null)}
 						/>
 						<span className="text-(--color-foreground-tertiary)">
-							文件将以原始字节 Base64 无损传输，完整保留同花顺 GBK / GB18030 或 UTF-8 编码。
+							文件将以原始字节 Base64 无损传输，原生支持二进制 .xlsx / .xls 工作簿与 GBK / GB18030 / UTF-8 编码。
 						</span>
 					</label>
 
@@ -283,7 +291,8 @@ export function ManualStatementImportPanel({
 					>
 						<div className="flex flex-wrap items-center gap-2">
 							<span className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-1.5 py-0.5 font-medium text-(--color-foreground)">
-								{PARSER_FORMAT_LABELS[preview.parser_format_used]}
+								{PARSER_FORMAT_LABELS[preview.broker_template ?? preview.parser_format_used] ??
+									preview.parser_format_used}
 							</span>
 							<span className="font-data">编码 {preview.detected_encoding}</span>
 							{preview.merged_order_groups > 0 && (
@@ -492,7 +501,8 @@ export function ManualStatementImportPanel({
 					<p>
 						导入完成：新入账 {outcome.imported_count} 条、重放 {outcome.replayed_count} 条
 						{outcome.failed_count > 0 ? `、失败 ${outcome.failed_count} 条` : ""}（
-						{PARSER_FORMAT_LABELS[outcome.parser_format_used]} · {outcome.detected_encoding}
+						{PARSER_FORMAT_LABELS[outcome.broker_template ?? outcome.parser_format_used] ?? outcome.parser_format_used}{" "}
+						· {outcome.detected_encoding}
 						{outcome.merged_order_groups > 0 ? ` · 合并同委托 ${outcome.merged_order_groups} 组` : ""}）。
 					</p>
 					{outcome.warnings && outcome.warnings.length > 0 && (

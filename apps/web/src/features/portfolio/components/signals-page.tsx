@@ -48,6 +48,13 @@ import {
 	sizePreTrade1R,
 	type TodaySignalRowResponse,
 } from "../api/signals-v2";
+import { downloadTextBlob } from "../lib/download";
+import {
+	formatOrderBasketCsv,
+	ORDER_BASKET_FORMAT_OPTIONS,
+	type OrderBasketFormat,
+	type OrderBasketRowInput,
+} from "../lib/order-basket-export";
 import { SignalBatchSimulationPanel } from "./signal-batch-simulation-panel";
 import { SignalPlanExecutionPanel } from "./signal-plan-execution-panel";
 
@@ -203,6 +210,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	const [preOpenResult, setPreOpenResult] = useState<PreOpenCheckResponse | null>(null);
 	const [checkedMicrostructure, setCheckedMicrostructure] = useState<LiveMicrostructureItemResponse | null>(null);
 	const [layoutPreset, setLayoutPreset] = useState<SignalsLayoutPreset>("62/38");
+	const [basketFormat, setBasketFormat] = useState<OrderBasketFormat>("qmt");
 	const [batchSelectedIds, setBatchSelectedIds] = useState<readonly string[]>([]);
 	const [batchRevision, setBatchRevision] = useState(0);
 	const [batchSimResult, setBatchSimResult] = useState<BatchSimulateResponse | null>(null);
@@ -1282,6 +1290,65 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	const isSignalsError = signalsQuery.isError;
 	const hasSignals = !isSignalsError && signals.length > 0;
 
+	const exportableBasketRows = useMemo<readonly OrderBasketRowInput[]>(() => {
+		const targetRows =
+			batchSelectedIds.length > 0
+				? signals.filter((row) => batchSelectedIds.includes(row.signal_id))
+				: signals.filter((row) => row.direction !== "hold" && !row.is_vetoed);
+		return targetRows.map((row) => {
+			const plan = getPlanForSignal(row);
+			const planPrice = plan ? Number(plan.plan_price) : Number(getPlanForRow(row).entry);
+			const price = Number.isFinite(planPrice) && planPrice > 0 ? planPrice : row.reference_price;
+			const shares =
+				plan?.progress.remaining_shares ??
+				plan?.progress.planned_shares ??
+				buildBatchItemForRow(row).planned_shares ??
+				100;
+			const side: "buy" | "sell" =
+				row.direction === "sell" || (row.direction !== "buy" && row.weight_delta_vs_manual < 0) ? "sell" : "buy";
+			return {
+				tsCode: row.ts_code,
+				name: row.name,
+				side,
+				quantity: shares,
+				price,
+				strategyName: row.strategy_name,
+			};
+		});
+	}, [batchSelectedIds, buildBatchItemForRow, getPlanForRow, getPlanForSignal, signals]);
+
+	const handleDownloadBasketCsv = () => {
+		if (exportableBasketRows.length === 0) return;
+		const csv = formatOrderBasketCsv(basketFormat, exportableBasketRows, { includeBom: true });
+		const meta = ORDER_BASKET_FORMAT_OPTIONS.find((opt) => opt.id === basketFormat);
+		const filename = `ditto-order-basket-${meta?.fileSuffix ?? basketFormat}-${signalDate}.csv`;
+		downloadTextBlob(csv, filename);
+		setFeedback({
+			kind: "ok",
+			text: `已导出 ${meta?.label ?? basketFormat} 指令篮子（${exportableBasketRows.length} 条，纯离线文件，不触发自动下单）。`,
+		});
+	};
+
+	const handleCopyBasketClipboard = async () => {
+		if (exportableBasketRows.length === 0) return;
+		const text = formatOrderBasketCsv(basketFormat, exportableBasketRows, { includeBom: false });
+		try {
+			if (navigator.clipboard?.writeText) {
+				await navigator.clipboard.writeText(text);
+			}
+			const meta = ORDER_BASKET_FORMAT_OPTIONS.find((opt) => opt.id === basketFormat);
+			setFeedback({
+				kind: "ok",
+				text: `已复制 ${meta?.label ?? basketFormat} 指令篮子（${exportableBasketRows.length} 条）至剪贴板，请至券商终端核对后手动导入。`,
+			});
+		} catch (err) {
+			setFeedback({
+				kind: "error",
+				text: `复制指令篮子失败：${err instanceof Error ? err.message : String(err)}`,
+			});
+		}
+	};
+
 	const fillDeviation = useMemo(() => {
 		if (!fillDraft) return null;
 		const actualQty = Number(fillDraft.quantity);
@@ -1415,6 +1482,58 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					</Button>
 				</div>
 			</header>
+
+			{/* Semi-automated Order Basket Export Strip (QMT / PTrade / THS / EastMoney — strictly offline CSV/clipboard) */}
+			{hasSignals && (
+				<div
+					data-testid="signals-order-basket-bar"
+					className="hairline-band flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+				>
+					<div className="flex flex-wrap items-center gap-2">
+						<span className="font-medium text-(--text-primary)">离线指令篮子导出（不直连券商下单）</span>
+						<span className="font-data text-(--text-tertiary)">
+							{batchSelectedIds.length > 0
+								? `已勾选 ${exportableBasketRows.length} 条`
+								: `全部可执行信号 ${exportableBasketRows.length} 条`}
+						</span>
+					</div>
+					<div className="flex flex-wrap items-center gap-1.5">
+						<select
+							aria-label="指令篮子终端格式"
+							data-testid="signals-basket-format-select"
+							value={basketFormat}
+							onChange={(e) => setBasketFormat(e.currentTarget.value as OrderBasketFormat)}
+							className={INPUT_CLASS}
+						>
+							{ORDER_BASKET_FORMAT_OPTIONS.map((opt) => (
+								<option key={opt.id} value={opt.id}>
+									{opt.label}
+								</option>
+							))}
+						</select>
+						<Button
+							type="button"
+							size="xs"
+							variant="secondary"
+							data-testid="signals-basket-export-csv-btn"
+							disabled={exportableBasketRows.length === 0}
+							onClick={handleDownloadBasketCsv}
+						>
+							导出篮子 CSV
+						</Button>
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="signals-basket-copy-btn"
+							disabled={exportableBasketRows.length === 0}
+							onClick={() => void handleCopyBasketClipboard()}
+						>
+							复制指令篮子
+						</Button>
+					</div>
+				</div>
+			)}
 
 			{preOpenResult && (
 				<section

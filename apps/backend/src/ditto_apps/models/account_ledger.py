@@ -16,6 +16,8 @@ __all__ = [
     "AccountResponse",
     "AccountRiskResponse",
     "AccountRiskSegmentResponse",
+    "AccountSnapshotReconciliationResponse",
+    "BrokerPositionSnapshotItem",
     "CashFlowDecompositionResponse",
     "CashSnapshotResponse",
     "CorrectManualEventBody",
@@ -35,8 +37,11 @@ __all__ = [
     "ManualHistoryResponse",
     "PortfolioPositionSnapshotResponse",
     "PortfolioSnapshotResponse",
+    "PositionReconciliationDiffResponse",
     "PreviewReversalBody",
     "PreviewStatementImportBody",
+    "ReconcileAccountSnapshotBody",
+    "ReconciliationAdjustmentDraftResponse",
     "ReversalPositionDeltaResponse",
     "ReversalPreviewResponse",
     "ReverseManualEventBody",
@@ -505,7 +510,15 @@ class ImportManualCsvBody(BaseModel):
     content_base64: str | None = Field(default=None, min_length=1, max_length=3_000_000)
     actor: str = Field(default="csv-import", min_length=1, max_length=256)
     batch_id: str | None = Field(default=None, min_length=1, max_length=128)
-    parser_format: Literal["auto", "ditto_csv", "tonghuashun"] = "auto"
+    parser_format: Literal[
+        "auto",
+        "ditto_csv",
+        "tonghuashun",
+        "eastmoney",
+        "huatai",
+        "citic",
+        "cms",
+    ] = "auto"
     merge_same_order: bool = True
 
     @model_validator(mode="after")
@@ -524,7 +537,15 @@ class PreviewStatementImportBody(BaseModel):
     content_base64: str | None = Field(default=None, min_length=1, max_length=3_000_000)
     actor: str = Field(default="csv-import", min_length=1, max_length=256)
     batch_id: str | None = Field(default=None, min_length=1, max_length=128)
-    parser_format: Literal["auto", "ditto_csv", "tonghuashun"] = "auto"
+    parser_format: Literal[
+        "auto",
+        "ditto_csv",
+        "tonghuashun",
+        "eastmoney",
+        "huatai",
+        "citic",
+        "cms",
+    ] = "auto"
     merge_same_order: bool = True
 
     @model_validator(mode="after")
@@ -555,6 +576,14 @@ class CsvImportResponse(BaseModel):
     event_ids: tuple[str, ...]
     errors: tuple[CsvImportErrorRowResponse, ...]
     parser_format_used: Literal["ditto_csv", "tonghuashun"] = "ditto_csv"
+    broker_template: Literal[
+        "ditto_csv",
+        "tonghuashun",
+        "eastmoney",
+        "huatai",
+        "citic",
+        "cms",
+    ] = "ditto_csv"
     detected_encoding: str = "utf-8"
     merged_order_groups: int = 0
     warnings: tuple[str, ...] = ()
@@ -593,6 +622,14 @@ class StatementImportPreviewResponse(BaseModel):
 
     account_id: str
     parser_format_used: Literal["ditto_csv", "tonghuashun"]
+    broker_template: Literal[
+        "ditto_csv",
+        "tonghuashun",
+        "eastmoney",
+        "huatai",
+        "citic",
+        "cms",
+    ] = "ditto_csv"
     detected_encoding: str
     delimiter: str
     total_rows: int
@@ -631,3 +668,97 @@ class ManualAttachmentResponse(BaseModel):
     size_bytes: int
     sha256: str
     created_at: datetime
+
+
+class BrokerPositionSnapshotItem(BaseModel):
+    """One broker-reported holding line submitted for reconciliation."""
+
+    model_config = _REQUEST_CONFIG
+
+    symbol_or_id: str = Field(min_length=1, max_length=64)
+    quantity: Decimal = Field(ge=0, strict=False)
+    avg_cost: Decimal | None = Field(default=None, ge=0, strict=False)
+    name: str | None = Field(default=None, max_length=128)
+
+
+class ReconcileAccountSnapshotBody(BaseModel):
+    """Broker holdings & cash snapshot submitted for diffing against Ditto ledger."""
+
+    model_config = _REQUEST_CONFIG
+
+    as_of: date = Field(strict=False)
+    broker_cash: Decimal = Field(ge=0, strict=False)
+    broker_positions: tuple[BrokerPositionSnapshotItem, ...] = Field(
+        default=(), strict=False
+    )
+    snapshot_text: str | None = Field(default=None, max_length=500_000)
+
+
+class PositionReconciliationDiffResponse(BaseModel):
+    """Per-security reconciliation result between Ditto ledger and broker snapshot."""
+
+    model_config = _RESPONSE_CONFIG
+
+    status: Literal[
+        "matched",
+        "qty_mismatch",
+        "missing_in_ditto",
+        "extra_in_ditto",
+        "unresolved_symbol",
+    ]
+    instrument_id: int | None
+    symbol: str
+    name: str
+    ditto_quantity: Decimal
+    broker_quantity: Decimal
+    delta_quantity: Decimal
+    ditto_avg_cost: Decimal | None
+    broker_avg_cost: Decimal | None
+
+
+class ReconciliationAdjustmentDraftResponse(BaseModel):
+    """One ready-to-commit adjustment event draft to close a reconciliation gap."""
+
+    model_config = _RESPONSE_CONFIG
+
+    draft_id: str
+    category: Literal["cash", "position"]
+    event_type: Literal[
+        "deposit",
+        "withdrawal",
+        "dividend",
+        "interest",
+        "fee",
+        "transfer_in",
+        "transfer_out",
+    ]
+    trade_date: str
+    settlement_date: str
+    idempotency_key: str
+    instrument_id: int | None
+    symbol: str | None
+    quantity: Decimal
+    price: Decimal
+    gross_amount: Decimal
+    flow_position: Literal["start_of_day", "end_of_day", "intraday"] | None
+    note: str
+    reason: str
+
+
+class AccountSnapshotReconciliationResponse(BaseModel):
+    """Structured reconciliation report between Ditto ledger and broker snapshot."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    as_of: str
+    reconciled: bool
+    ditto_cash_total: Decimal
+    broker_cash: Decimal
+    cash_delta: Decimal
+    matched_count: int
+    mismatch_count: int
+    unresolved_count: int
+    position_diffs: tuple[PositionReconciliationDiffResponse, ...]
+    adjustment_drafts: tuple[ReconciliationAdjustmentDraftResponse, ...]
+    warnings: tuple[str, ...]

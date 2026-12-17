@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: a9029655de249db9dddc1eaec57bd3460452143379d556c61487ed5395004609
+ * Schema SHA-256: 8111533c8c6d787af935d74805a8348afb0ab09facd217f704853b6f9444a649
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -1786,6 +1786,16 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "post /api/v1/portfolio/accounts/{account_id}/reconcile-snapshot": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "post /api/v1/portfolio/manual-accounts/{account_id}/import-statement/preview": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -3448,6 +3458,12 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["session_id"],
+    },
+  },
+  "post /api/v1/portfolio/accounts/{account_id}/reconcile-snapshot": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["account_id"],
     },
   },
   "post /api/v1/portfolio/manual-accounts/{account_id}/import-statement/preview": {

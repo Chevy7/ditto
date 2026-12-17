@@ -44,6 +44,10 @@ export type StatementParserFormat = components["schemas"]["PreviewStatementImpor
 export type PreviewStatementImportBody = components["schemas"]["PreviewStatementImportBody"];
 export type StatementImportPreviewResponse = components["schemas"]["StatementImportPreviewResponse"];
 export type StatementPreviewRowResponse = components["schemas"]["StatementPreviewRowResponse"];
+export type ReconcileAccountSnapshotBody = components["schemas"]["ReconcileAccountSnapshotBody"];
+export type AccountSnapshotReconciliationResponse = components["schemas"]["AccountSnapshotReconciliationResponse"];
+export type PositionReconciliationDiffResponse = components["schemas"]["PositionReconciliationDiffResponse"];
+export type ReconciliationAdjustmentDraftResponse = components["schemas"]["ReconciliationAdjustmentDraftResponse"];
 
 export interface ManualStatementImportBody {
 	readonly csv_text?: string | null;
@@ -231,5 +235,15 @@ export async function uploadManualAttachment(
 			content_base64: body.content_base64,
 			existing_refs: [...(body.existing_refs ?? [])],
 		},
+	});
+}
+
+export async function reconcileManualAccountSnapshot(
+	accountId: string,
+	body: ReconcileAccountSnapshotBody,
+): Promise<AccountSnapshotReconciliationResponse> {
+	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/reconcile-snapshot", {
+		params: { path: { account_id: accountId } },
+		body,
 	});
 }

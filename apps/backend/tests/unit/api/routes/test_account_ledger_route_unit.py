@@ -692,3 +692,75 @@ def test_manual_history_openapi_declares_flow_position_and_revision() -> None:
     assert "external_inflows" in schemas["CashFlowDecompositionResponse"]["properties"]
     assert "reconciles" in schemas["CashFlowDecompositionResponse"]["properties"]
     assert "ManualHistoryResponse" in schemas
+
+
+def test_reconcile_account_snapshot_route_diffs_and_errors(tmp_path) -> None:
+    """Stage A3A: HTTP route diffs broker snapshot vs Ditto ledger and maps errors."""
+    from ditto_apps.api.routes.account_ledger import (
+        reconcile_account_snapshot_route,
+    )
+    from ditto_apps.models.account_ledger import (
+        BrokerPositionSnapshotItem,
+        ReconcileAccountSnapshotBody,
+    )
+
+    journal = SqliteAccountEventJournal(str(tmp_path / "reconcile-route.sqlite"))
+    create_handler = CreateAccountHandler(journal=journal)
+    manual_handler = ManualAccountCommandHandler(journal=journal, clock=lambda: NOW)
+
+    with patch(
+        "ditto_apps.api.routes.account_ledger.asyncio.to_thread",
+        side_effect=_inline,
+    ):
+        asyncio.run(
+            _original(create_manual_account)(
+                body=CreateManualAccountBody(
+                    account_id="manual-rec",
+                    name="对账账户",
+                    opened_at=NOW,
+                ),
+                handler=create_handler,
+            )
+        )
+        asyncio.run(
+            _original(record_manual_event)(
+                account_id="manual-rec",
+                body=_opening_body(idempotency_key="rec-open"),
+                handler=manual_handler,
+            )
+        )
+        ok_resp = asyncio.run(
+            _original(reconcile_account_snapshot_route)(
+                account_id="manual-rec",
+                body=ReconcileAccountSnapshotBody(
+                    as_of=date(2026, 8, 31),
+                    broker_cash=Decimal("100050.00"),
+                    broker_positions=(
+                        BrokerPositionSnapshotItem(
+                            symbol_or_id="42",
+                            quantity=Decimal("100"),
+                            avg_cost=Decimal("12.00"),
+                            name="示例股",
+                        ),
+                    ),
+                ),
+                handler=manual_handler,
+            )
+        )
+        assert ok_resp.data.reconciled is False
+        assert ok_resp.data.cash_delta == Decimal("50.00")
+        assert ok_resp.data.mismatch_count == 1
+        assert len(ok_resp.data.adjustment_drafts) >= 2
+
+        with pytest.raises(NotFoundError, match="account not found"):
+            asyncio.run(
+                _original(reconcile_account_snapshot_route)(
+                    account_id="missing-account",
+                    body=ReconcileAccountSnapshotBody(
+                        as_of=date(2026, 8, 31),
+                        broker_cash=Decimal("0"),
+                    ),
+                    handler=manual_handler,
+                )
+            )
+    journal.close()

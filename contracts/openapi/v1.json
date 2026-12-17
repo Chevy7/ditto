@@ -124,6 +124,47 @@
         "title": "APIResponse[AccountReviewResponse]",
         "type": "object"
       },
+      "APIResponse_AccountSnapshotReconciliationResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AccountSnapshotReconciliationResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[AccountSnapshotReconciliationResponse]",
+        "type": "object"
+      },
       "APIResponse_AlertPreferencesResponse_": {
         "properties": {
           "data": {
@@ -8830,6 +8871,87 @@
         "title": "AccountRiskSegmentResponse",
         "type": "object"
       },
+      "AccountSnapshotReconciliationResponse": {
+        "description": "Structured reconciliation report between Ditto ledger and broker snapshot.",
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "adjustment_drafts": {
+            "items": {
+              "$ref": "#/components/schemas/ReconciliationAdjustmentDraftResponse"
+            },
+            "title": "Adjustment Drafts",
+            "type": "array"
+          },
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "broker_cash": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Broker Cash",
+            "type": "string"
+          },
+          "cash_delta": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cash Delta",
+            "type": "string"
+          },
+          "ditto_cash_total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Ditto Cash Total",
+            "type": "string"
+          },
+          "matched_count": {
+            "title": "Matched Count",
+            "type": "integer"
+          },
+          "mismatch_count": {
+            "title": "Mismatch Count",
+            "type": "integer"
+          },
+          "position_diffs": {
+            "items": {
+              "$ref": "#/components/schemas/PositionReconciliationDiffResponse"
+            },
+            "title": "Position Diffs",
+            "type": "array"
+          },
+          "reconciled": {
+            "title": "Reconciled",
+            "type": "boolean"
+          },
+          "unresolved_count": {
+            "title": "Unresolved Count",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "account_id",
+          "as_of",
+          "reconciled",
+          "ditto_cash_total",
+          "broker_cash",
+          "cash_delta",
+          "matched_count",
+          "mismatch_count",
+          "unresolved_count",
+          "position_diffs",
+          "adjustment_drafts",
+          "warnings"
+        ],
+        "title": "AccountSnapshotReconciliationResponse",
+        "type": "object"
+      },
       "AccountStateComparisonResponse": {
         "description": "Replay 账户状态对比响应.",
         "properties": {
@@ -13196,6 +13318,65 @@
           "total_effect"
         ],
         "title": "BrinsonBucketResponse",
+        "type": "object"
+      },
+      "BrokerPositionSnapshotItem": {
+        "additionalProperties": false,
+        "description": "One broker-reported holding line submitted for reconciliation.",
+        "properties": {
+          "avg_cost": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Cost"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "symbol_or_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Symbol Or Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol_or_id",
+          "quantity"
+        ],
+        "title": "BrokerPositionSnapshotItem",
         "type": "object"
       },
       "CalendarCustomEventResponse": {
@@ -19078,6 +19259,19 @@
         "properties": {
           "account_id": {
             "title": "Account Id",
+            "type": "string"
+          },
+          "broker_template": {
+            "default": "ditto_csv",
+            "enum": [
+              "ditto_csv",
+              "tonghuashun",
+              "eastmoney",
+              "huatai",
+              "citic",
+              "cms"
+            ],
+            "title": "Broker Template",
             "type": "string"
           },
           "detected_encoding": {
@@ -28386,7 +28580,11 @@
             "enum": [
               "auto",
               "ditto_csv",
-              "tonghuashun"
+              "tonghuashun",
+              "eastmoney",
+              "huatai",
+              "citic",
+              "cms"
             ],
             "title": "Parser Format",
             "type": "string"
@@ -39078,6 +39276,93 @@
         ],
         "type": "string"
       },
+      "PositionReconciliationDiffResponse": {
+        "description": "Per-security reconciliation result between Ditto ledger and broker snapshot.",
+        "properties": {
+          "broker_avg_cost": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker Avg Cost"
+          },
+          "broker_quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Broker Quantity",
+            "type": "string"
+          },
+          "delta_quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Delta Quantity",
+            "type": "string"
+          },
+          "ditto_avg_cost": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ditto Avg Cost"
+          },
+          "ditto_quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Ditto Quantity",
+            "type": "string"
+          },
+          "instrument_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "matched",
+              "qty_mismatch",
+              "missing_in_ditto",
+              "extra_in_ditto",
+              "unresolved_symbol"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "instrument_id",
+          "symbol",
+          "name",
+          "ditto_quantity",
+          "broker_quantity",
+          "delta_quantity",
+          "ditto_avg_cost",
+          "broker_avg_cost"
+        ],
+        "title": "PositionReconciliationDiffResponse",
+        "type": "object"
+      },
       "Post5dImpactContributorResponse": {
         "description": "Per-instrument post-5d impact strictly excluding divergence day.",
         "properties": {
@@ -39935,7 +40220,11 @@
             "enum": [
               "auto",
               "ditto_csv",
-              "tonghuashun"
+              "tonghuashun",
+              "eastmoney",
+              "huatai",
+              "citic",
+              "cms"
             ],
             "title": "Parser Format",
             "type": "string"
@@ -40635,6 +40924,56 @@
         "title": "RebalanceTimingSlotResponse",
         "type": "object"
       },
+      "ReconcileAccountSnapshotBody": {
+        "additionalProperties": false,
+        "description": "Broker holdings & cash snapshot submitted for diffing against Ditto ledger.",
+        "properties": {
+          "as_of": {
+            "format": "date",
+            "title": "As Of",
+            "type": "string"
+          },
+          "broker_cash": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Broker Cash"
+          },
+          "broker_positions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BrokerPositionSnapshotItem"
+            },
+            "title": "Broker Positions",
+            "type": "array"
+          },
+          "snapshot_text": {
+            "anyOf": [
+              {
+                "maxLength": 500000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Text"
+          }
+        },
+        "required": [
+          "as_of",
+          "broker_cash"
+        ],
+        "title": "ReconcileAccountSnapshotBody",
+        "type": "object"
+      },
       "ReconcilePaperSessionBody": {
         "additionalProperties": false,
         "description": "Request one exact EOD reconciliation.",
@@ -40650,6 +40989,127 @@
           "idempotency_key"
         ],
         "title": "ReconcilePaperSessionBody",
+        "type": "object"
+      },
+      "ReconciliationAdjustmentDraftResponse": {
+        "description": "One ready-to-commit adjustment event draft to close a reconciliation gap.",
+        "properties": {
+          "category": {
+            "enum": [
+              "cash",
+              "position"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "draft_id": {
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "event_type": {
+            "enum": [
+              "deposit",
+              "withdrawal",
+              "dividend",
+              "interest",
+              "fee",
+              "transfer_in",
+              "transfer_out"
+            ],
+            "title": "Event Type",
+            "type": "string"
+          },
+          "flow_position": {
+            "anyOf": [
+              {
+                "enum": [
+                  "start_of_day",
+                  "end_of_day",
+                  "intraday"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Position"
+          },
+          "gross_amount": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Gross Amount",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "instrument_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Id"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "price": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Price",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "settlement_date": {
+            "title": "Settlement Date",
+            "type": "string"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_id",
+          "category",
+          "event_type",
+          "trade_date",
+          "settlement_date",
+          "idempotency_key",
+          "instrument_id",
+          "symbol",
+          "quantity",
+          "price",
+          "gross_amount",
+          "flow_position",
+          "note",
+          "reason"
+        ],
+        "title": "ReconciliationAdjustmentDraftResponse",
         "type": "object"
       },
       "RecordSignalVetoBody": {
@@ -45555,6 +46015,19 @@
           "before_cash_available": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Before Cash Available",
+            "type": "string"
+          },
+          "broker_template": {
+            "default": "ditto_csv",
+            "enum": [
+              "ditto_csv",
+              "tonghuashun",
+              "eastmoney",
+              "huatai",
+              "citic",
+              "cms"
+            ],
+            "title": "Broker Template",
             "type": "string"
           },
           "can_commit": {
@@ -69647,6 +70120,133 @@
         "summary": "Get Paper Session Signal Suggestions",
         "tags": [
           "paper"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/portfolio/accounts/{account_id}/reconcile-snapshot": {
+      "post": {
+        "description": "Diff broker holdings & cash snapshot vs Ditto ledger and propose drafts.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "portfolio_reconcile_account_snapshot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconcileAccountSnapshotBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_AccountSnapshotReconciliationResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Reconcile Account Snapshot Route",
+        "tags": [
+          "portfolio"
         ],
         "x-ditto-maturity": "initial-focus"
       }

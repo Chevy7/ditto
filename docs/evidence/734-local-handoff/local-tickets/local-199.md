@@ -1,8 +1,8 @@
 # local-199 · Stage A3：实盘最后一公里、冷启动闭环与 4K 高频多窗格
 
 - 本地 ID：`local-199`
-- 状态：`ready-for-agent`
-- 标签：`ready-for-agent`
+- 状态：`in-progress`
+- 标签：`in-progress`
 - 负责人：antigravity
 - 父票：无（Apex SOTA 总纲 Stage A3，见 [总纲蓝图](../../../plans/2026-12-17-ditto-apex-sota-closure-roadmap.md)）
 - 关联：[local-198](local-198.md) · [local-200](local-200.md)

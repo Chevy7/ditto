@@ -128,6 +128,7 @@ def _include_contract_router(
 _V1_ROUTERS = (
     account_ledger.router,
     account_ledger.statement_router,
+    account_ledger.reconcile_router,
     account_review_routes.router,
     backtest_dual_speed_routes.router,
     backtest_robustness.router,

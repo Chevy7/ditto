@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: a9029655de249db9dddc1eaec57bd3460452143379d556c61487ed5395004609
+ * Schema SHA-256: 8111533c8c6d787af935d74805a8348afb0ab09facd217f704853b6f9444a649
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -2712,6 +2712,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/portfolio/accounts/{account_id}/reconcile-snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reconcile Account Snapshot Route
+         * @description Diff broker holdings & cash snapshot vs Ditto ledger and propose drafts.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["portfolio_reconcile_account_snapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/portfolio/comparison": {
         parameters: {
             query?: never;
@@ -4993,6 +5015,18 @@ export interface components {
         APIResponse_AccountReviewResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["AccountReviewResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[AccountSnapshotReconciliationResponse] */
+        APIResponse_AccountSnapshotReconciliationResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["AccountSnapshotReconciliationResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -7658,6 +7692,36 @@ export interface components {
             window_return: string | null;
         };
         /**
+         * AccountSnapshotReconciliationResponse
+         * @description Structured reconciliation report between Ditto ledger and broker snapshot.
+         */
+        AccountSnapshotReconciliationResponse: {
+            /** Account Id */
+            account_id: string;
+            /** Adjustment Drafts */
+            adjustment_drafts: components["schemas"]["ReconciliationAdjustmentDraftResponse"][];
+            /** As Of */
+            as_of: string;
+            /** Broker Cash */
+            broker_cash: string;
+            /** Cash Delta */
+            cash_delta: string;
+            /** Ditto Cash Total */
+            ditto_cash_total: string;
+            /** Matched Count */
+            matched_count: number;
+            /** Mismatch Count */
+            mismatch_count: number;
+            /** Position Diffs */
+            position_diffs: components["schemas"]["PositionReconciliationDiffResponse"][];
+            /** Reconciled */
+            reconciled: boolean;
+            /** Unresolved Count */
+            unresolved_count: number;
+            /** Warnings */
+            warnings: string[];
+        };
+        /**
          * AccountStateComparisonResponse
          * @description Replay 账户状态对比响应.
          */
@@ -9549,6 +9613,20 @@ export interface components {
             selection_effect: number;
             /** Total Effect */
             total_effect: number;
+        };
+        /**
+         * BrokerPositionSnapshotItem
+         * @description One broker-reported holding line submitted for reconciliation.
+         */
+        BrokerPositionSnapshotItem: {
+            /** Avg Cost */
+            avg_cost?: number | string | null;
+            /** Name */
+            name?: string | null;
+            /** Quantity */
+            quantity: number | string;
+            /** Symbol Or Id */
+            symbol_or_id: string;
         };
         /**
          * CalendarCustomEventResponse
@@ -12044,6 +12122,12 @@ export interface components {
         CsvImportResponse: {
             /** Account Id */
             account_id: string;
+            /**
+             * Broker Template
+             * @default ditto_csv
+             * @enum {string}
+             */
+            broker_template: "ditto_csv" | "tonghuashun" | "eastmoney" | "huatai" | "citic" | "cms";
             /**
              * Detected Encoding
              * @default utf-8
@@ -15996,7 +16080,7 @@ export interface components {
              * @default auto
              * @enum {string}
              */
-            parser_format: "auto" | "ditto_csv" | "tonghuashun";
+            parser_format: "auto" | "ditto_csv" | "tonghuashun" | "eastmoney" | "huatai" | "citic" | "cms";
         };
         /**
          * Indicator
@@ -20274,6 +20358,33 @@ export interface components {
         /** @enum {string} */
         PortfolioStatusDTO: "active" | "paused" | "archived";
         /**
+         * PositionReconciliationDiffResponse
+         * @description Per-security reconciliation result between Ditto ledger and broker snapshot.
+         */
+        PositionReconciliationDiffResponse: {
+            /** Broker Avg Cost */
+            broker_avg_cost: string | null;
+            /** Broker Quantity */
+            broker_quantity: string;
+            /** Delta Quantity */
+            delta_quantity: string;
+            /** Ditto Avg Cost */
+            ditto_avg_cost: string | null;
+            /** Ditto Quantity */
+            ditto_quantity: string;
+            /** Instrument Id */
+            instrument_id: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "matched" | "qty_mismatch" | "missing_in_ditto" | "extra_in_ditto" | "unresolved_symbol";
+            /** Symbol */
+            symbol: string;
+        };
+        /**
          * Post5dImpactContributorResponse
          * @description Per-instrument post-5d impact strictly excluding divergence day.
          */
@@ -20547,7 +20658,7 @@ export interface components {
              * @default auto
              * @enum {string}
              */
-            parser_format: "auto" | "ditto_csv" | "tonghuashun";
+            parser_format: "auto" | "ditto_csv" | "tonghuashun" | "eastmoney" | "huatai" | "citic" | "cms";
         };
         /** @enum {string} */
         PriceModeParam: "next_open" | "next_vwap" | "close";
@@ -20844,12 +20955,72 @@ export interface components {
             weekday_label: string;
         };
         /**
+         * ReconcileAccountSnapshotBody
+         * @description Broker holdings & cash snapshot submitted for diffing against Ditto ledger.
+         */
+        ReconcileAccountSnapshotBody: {
+            /**
+             * As Of
+             * Format: date
+             */
+            as_of: string;
+            /** Broker Cash */
+            broker_cash: number | string;
+            /**
+             * Broker Positions
+             * @default []
+             */
+            broker_positions: components["schemas"]["BrokerPositionSnapshotItem"][];
+            /** Snapshot Text */
+            snapshot_text?: string | null;
+        };
+        /**
          * ReconcilePaperSessionBody
          * @description Request one exact EOD reconciliation.
          */
         ReconcilePaperSessionBody: {
             /** Idempotency Key */
             idempotency_key: string;
+        };
+        /**
+         * ReconciliationAdjustmentDraftResponse
+         * @description One ready-to-commit adjustment event draft to close a reconciliation gap.
+         */
+        ReconciliationAdjustmentDraftResponse: {
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "cash" | "position";
+            /** Draft Id */
+            draft_id: string;
+            /**
+             * Event Type
+             * @enum {string}
+             */
+            event_type: "deposit" | "withdrawal" | "dividend" | "interest" | "fee" | "transfer_in" | "transfer_out";
+            /** Flow Position */
+            flow_position: ("start_of_day" | "end_of_day" | "intraday") | null;
+            /** Gross Amount */
+            gross_amount: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Instrument Id */
+            instrument_id: number | null;
+            /** Note */
+            note: string;
+            /** Price */
+            price: string;
+            /** Quantity */
+            quantity: string;
+            /** Reason */
+            reason: string;
+            /** Settlement Date */
+            settlement_date: string;
+            /** Symbol */
+            symbol: string | null;
+            /** Trade Date */
+            trade_date: string;
         };
         /**
          * RecordSignalVetoBody
@@ -22874,6 +23045,12 @@ export interface components {
             after_cash_available: string;
             /** Before Cash Available */
             before_cash_available: string;
+            /**
+             * Broker Template
+             * @default ditto_csv
+             * @enum {string}
+             */
+            broker_template: "ditto_csv" | "tonghuashun" | "eastmoney" | "huatai" | "citic" | "cms";
             /** Can Commit */
             can_commit: boolean;
             /** Cash Delta */
@@ -36771,6 +36948,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_PaperSignalSuggestionsResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    portfolio_reconcile_account_snapshot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconcileAccountSnapshotBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_AccountSnapshotReconciliationResponse_"];
                 };
             };
             /** @description Bad request */

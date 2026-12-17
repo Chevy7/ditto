@@ -383,6 +383,7 @@ export const portfolioHandlers: RequestHandler[] = [
 			data: {
 				account_id: accountId,
 				parser_format_used: isThs ? "tonghuashun" : "ditto_csv",
+				broker_template: isThs ? "tonghuashun" : "ditto_csv",
 				detected_encoding: body.content_base64 ? "gb18030" : "utf-8",
 				delimiter: isThs ? "\t" : ",",
 				total_rows: isThs ? 3 : 1,
@@ -489,6 +490,7 @@ export const portfolioHandlers: RequestHandler[] = [
 					errors: [],
 					event_ids: ["manual-csv-evt-1"],
 					parser_format_used: isThs ? "tonghuashun" : "ditto_csv",
+					broker_template: isThs ? "tonghuashun" : "ditto_csv",
 					detected_encoding: body.content_base64 ? "gb18030" : "utf-8",
 					merged_order_groups: isThs && (body.merge_same_order ?? true) ? 1 : 0,
 					warnings: [],

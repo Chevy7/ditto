@@ -59,10 +59,18 @@ class ManualAccountAttachmentWiringProvider(Provider):
         attachment_store: AttachmentStorePort,
         store: StateControlStore,
     ) -> ManualAccountCommandHandler:
-        """Bind attachment validator & symbol resolver into MANUAL ledger handler."""
+        """Bind attachment validator, symbol resolver, and label lookup."""
+
+        def _label_lookup(instrument_id: int) -> tuple[str, str] | None:
+            record = store.get_instrument(instrument_id)
+            if record is None:
+                return None
+            return (record.ts_code, record.name)
+
         return ManualAccountCommandHandler(
             journal=journal,
             clock=lambda: datetime.now(UTC),
             attachment_store=attachment_store,
             symbol_resolver=build_control_store_symbol_resolver(store),
+            instrument_label_lookup=_label_lookup,
         )
