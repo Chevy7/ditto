@@ -38,6 +38,7 @@ from ditto_application.exceptions import (
     AppNotFoundError,
     AppQueryError,
 )
+from ditto_application.lake_market import clock_from_cutoff
 
 __all__ = [
     "CalendarEventItemView",
@@ -252,19 +253,13 @@ class MarketsCalendarService:
         self._rebuilder = AccountLedgerRebuilder()
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
 
-    def _resolve_clock(
-        self,
-        *,
-        clock: QueryClock | None,
-        fallback_date: date,
-    ) -> QueryClock:
+    def _resolve_clock(self, *, clock: QueryClock | None) -> QueryClock:
+        # Without an explicit clock the calendar is anchored at now (Shanghai):
+        # a countdown is relative to today, never to the latest data watermark
+        # or to the first day of the requested window.
         if clock is not None:
             return clock
-        for key in ("equity_daily", "ref_dividend", "smart_share_float"):
-            wm = self._control.get_watermark(key)
-            if wm is not None and wm.latest_business_date is not None:
-                return QueryClock.post_close(wm.latest_business_date)
-        return QueryClock.post_close(fallback_date)
+        return clock_from_cutoff(self._clock_fn())
 
     def _collect_holding_positions(
         self,
@@ -748,7 +743,7 @@ class MarketsCalendarService:
                 "end_date must be >= start_date",
                 code="CALENDAR_RANGE_INVALID",
             )
-        resolved_clock = self._resolve_clock(clock=clock, fallback_date=start_date)
+        resolved_clock = self._resolve_clock(clock=clock)
         ref_date = resolved_clock.as_of_date
         meta_by_id = {
             row.instrument_id: row for row in self._control.list_instruments()

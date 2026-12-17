@@ -124,6 +124,80 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		expect(within(list).getByText("美联储 FOMC 利率决议")).toBeInTheDocument();
 	});
 
+	it("sends the live anchor explicitly, counts down from today and names every backend category in Chinese", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
+		const calendarQueries: string[] = [];
+		const onRequest = ({ request }: { request: Request }) => {
+			const url = new URL(request.url);
+			if (url.pathname === "/api/v1/markets/calendar") calendarQueries.push(url.search);
+		};
+		server.events.on("request:start", onRequest);
+		server.use(
+			http.get("/api/v1/markets/calendar", ({ request }) => {
+				const params = new URL(request.url).searchParams;
+				const asOfDate = params.get("as_of_date") ?? "2026-10-15";
+				const row = (eventId: string, category: string, eventDate: string, title: string): Record<string, unknown> => ({
+					event_id: eventId,
+					source: category === "share_unlock" ? "lake_corporate" : "macro_calendar",
+					category,
+					event_date: eventDate,
+					days_remaining: Math.round(
+						(Date.parse(`${eventDate}T00:00:00Z`) - Date.parse(`${asOfDate}T00:00:00Z`)) / 86_400_000,
+					),
+					title,
+					summary: title,
+					importance: "medium",
+					holding_alert_active: false,
+					holding_alert_status: "none",
+					current_shares: 0,
+					editable: false,
+					notes: "",
+				});
+				return HttpResponse.json({
+					data: {
+						start_date: params.get("start_date"),
+						end_date: params.get("end_date"),
+						clock: { as_of_date: asOfDate, phase: params.get("phase") ?? "POST_CLOSE" },
+						events: [
+							row("past-fomc", "fomc", "2026-10-12", "美联储 10 月议息"),
+							row("today-lpr", "lpr", "2026-10-15", "中国 10 月 LPR 报价"),
+							row("soon-cpi", "cpi_ppi", "2026-10-19", "中国 9 月 CPI / PPI"),
+							row("far-pmi", "pmi", "2026-10-31", "中国 10 月官方 PMI"),
+							row("unlock", "share_unlock", "2026-10-20", "宁德时代 限售股解禁"),
+						],
+						active_holding_alert_count: 0,
+						exited_holding_event_count: 0,
+					},
+				});
+			}),
+		);
+		try {
+			render(<MarketsCalendarPage initialMonth="2026-10" />, { wrapper: createWrapper() });
+			const list = screen.getByRole("region", { name: "即将到来事件倒计时清单" });
+			await within(list).findAllByText("中国 10 月 LPR 报价");
+
+			// Live mode pins the countdown anchor to the live boundary instead of a server default.
+			const query = new URLSearchParams(calendarQueries.at(-1));
+			expect(query.get("as_of_date")).toBe("2026-10-15");
+			expect(query.get("phase")).toBe("POST_CLOSE");
+
+			expect(within(list).getByText("3 天前")).toBeInTheDocument();
+			expect(within(list).getByText("今天")).toBeInTheDocument();
+			expect(within(list).getByText("T-4 天")).toBeInTheDocument();
+			for (const label of ["美联储议息", "LPR 报价", "通胀 CPI/PPI", "PMI", "限售解禁"]) {
+				expect(within(list).getByText(label)).toBeInTheDocument();
+			}
+			expect(list).not.toHaveTextContent(/\b(fomc|lpr|cpi_ppi|pmi|share_unlock)\b/);
+
+			const today = screen.getByTestId("calendar-grid-day-2026-10-15");
+			expect(today).toHaveAttribute("aria-current", "date");
+			expect(today).toHaveTextContent("今天");
+			expect(screen.getByTestId("calendar-grid-day-2026-10-16")).not.toHaveAttribute("aria-current");
+		} finally {
+			server.events.removeListener("request:start", onRequest);
+		}
+	});
+
 	it("shows role=alert with retry on calendar query error and recovers on retry (V-07)", async () => {
 		let failOnce = true;
 		server.use(
@@ -137,6 +211,7 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 						month: "2026-10",
 						start_date: "2026-10-01",
 						end_date: "2026-10-31",
+						clock: { as_of_date: "2026-10-15", phase: "POST_CLOSE" },
 						active_holding_alert_count: 0,
 						exited_holding_event_count: 0,
 						events: [],

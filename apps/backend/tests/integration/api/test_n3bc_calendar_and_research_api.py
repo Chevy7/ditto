@@ -769,6 +769,30 @@ def test_n3b_calendar_watchlist_observations_and_dual_context_http(
 
 
 @pytest.mark.integration
+def test_calendar_without_a_clock_counts_down_from_now(tmp_path: Path) -> None:
+    """No clock in the request: the countdown is anchored at now (Shanghai)."""
+    client, ctx = _make_client(tmp_path)
+    try:
+        data = client.get(
+            "/api/v1/markets/calendar",
+            params={"start_date": "2026-12-01", "end_date": "2026-12-31"},
+        ).json()["data"]
+        # ``_NOW`` is 15:00 CST on the 16th, i.e. POST_CLOSE of that day.
+        assert data["clock"] == {"as_of_date": "2026-12-16", "phase": "POST_CLOSE"}
+        countdown = {e["event_id"]: e["days_remaining"] for e in data["events"]}
+        assert (
+            countdown.items()
+            >= {
+                "macro:fomc:2026-12-09": -7,
+                "macro:lpr:2026-12-21": 5,
+            }.items()
+        )
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
 def test_n3c_research_workspace_and_divergence_http(
     tmp_path: Path,
 ) -> None:
