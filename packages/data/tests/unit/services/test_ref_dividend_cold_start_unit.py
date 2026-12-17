@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Any, cast
 
 import polars as pl
+import pytest
 from ditto_data.config import DataSourceSettings
+from ditto_data.errors import SourceFetchError
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.services import lake_v2_runtime
 from ditto_data.services._lake_v2_fetchers import (
@@ -186,14 +188,39 @@ def test_window_without_watermark_looks_back_one_week(tmp_path: Path) -> None:
     )
 
 
-def test_window_is_bounded_for_reruns_and_stale_watermarks(
+def test_window_is_unbounded_for_reruns_and_stale_watermarks(
     tmp_path: Path,
 ) -> None:
     store = _store(tmp_path)
     _seed_watermark(store, latest=date(2026, 12, 14))
     assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 12, 14)
+    # A workstation idle for months still recovers every missed announcement.
     _seed_watermark(store, latest=date(2026, 1, 5))
-    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 11, 14)
+    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 1, 6)
+
+
+def test_failed_stock_or_day_raises_instead_of_committing_partial_coverage(
+    tmp_path: Path,
+) -> None:
+    def handler(params: dict[str, Any]) -> pl.DataFrame:
+        # One stock and one announcement day are unavailable upstream.
+        if params.get("ts_code") == "000002.SZ" or params.get("ann_date") == "20261213":
+            raise SourceFetchError("upstream dropped the request", source="tushare")
+        return pl.DataFrame(_IMPLEMENTED)
+
+    client = _RecordingClient(handler)
+    store = _store(tmp_path)
+    with pytest.raises(SourceFetchError, match="upstream dropped the request"):
+        fetch_ref_dividend_history(
+            client=cast(TushareClient, client), control_store=store
+        )
+    with pytest.raises(SourceFetchError, match="upstream dropped the request"):
+        fetch_ref_dividend_range(
+            client=cast(TushareClient, client),
+            control_store=store,
+            target_date=date(2026, 12, 14),
+            since=date(2026, 12, 12),
+        )
 
 
 def test_cold_start_dispatch_fetches_full_history(

@@ -59,6 +59,7 @@ __all__ = [
     "fetch_index_daily_range",
     "fetch_index_futures_basis_range",
     "fetch_index_valuation_range",
+    "fetch_ref_dividend_history",
     "fetch_ref_dividend_range",
     "fetch_ref_industry_member",
     "fetch_smart_holder_window",
@@ -67,6 +68,7 @@ __all__ = [
     "fetch_smart_pledge_margin_dates",
     "fetch_smart_repurchase_range",
     "fetch_smart_share_float_range",
+    "ref_dividend_window_start",
 ]
 
 CORE_CN_INDICES: Final[tuple[str, ...]] = (
@@ -1763,10 +1765,9 @@ _REF_DIVIDEND_FIELDS: Final[str] = (
     "ts_code,ann_date,ex_date,record_date,pay_date,cash_div_tax,stk_div,div_proc"
 )
 # Waves only run on trading days, so announcements published on weekends and
-# holidays are caught up from the last successful day; the cap keeps a stale
-# watermark from replaying months one call per day.
+# holidays are caught up from the last successful day, however far back it is:
+# a skipped day is a permanently missed announcement.
 _DIVIDEND_LOOKBACK_DAYS: Final[int] = 7
-_DIVIDEND_WINDOW_CAP_DAYS: Final[int] = 31
 
 
 def _shape_ref_dividend(raw: pl.DataFrame, inst_df: pl.DataFrame) -> pl.DataFrame:
@@ -1812,12 +1813,10 @@ def ref_dividend_window_start(
     watermark = control_store.get_watermark("ref_dividend")
     latest = watermark.latest_business_date if watermark is not None else None
     if latest is None:
-        start = target_date - timedelta(days=_DIVIDEND_LOOKBACK_DAYS - 1)
-    elif latest >= target_date:
-        start = target_date
-    else:
-        start = latest + timedelta(days=1)
-    return max(start, target_date - timedelta(days=_DIVIDEND_WINDOW_CAP_DAYS - 1))
+        return target_date - timedelta(days=_DIVIDEND_LOOKBACK_DAYS - 1)
+    if latest >= target_date:
+        return target_date
+    return latest + timedelta(days=1)
 
 
 def fetch_ref_dividend_range(
@@ -1831,7 +1830,8 @@ def fetch_ref_dividend_range(
     Fetch dividend events announced on each natural day of ``[since, target_date]``.
 
     Tushare ``dividend`` answers one ``ann_date`` per call, so the gap left by
-    non-trading days is walked day by day.
+    non-trading days is walked day by day. Any failed day raises: a skipped day
+    would advance the watermark past announcements that never come back.
     """
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
@@ -1849,7 +1849,7 @@ def fetch_ref_dividend_range(
         _REF_DIVIDEND_FIELDS,
         days,
         date_param="ann_date",
-        propagate_permission=True,
+        fail_closed=True,
     )
     return _shape_ref_dividend(raw, inst_df)
 
@@ -1861,24 +1861,23 @@ def fetch_ref_dividend_history(
     Fetch every stock's full dividend history for cold start.
 
     Tushare ``dividend`` ignores date ranges, so the whole window is only
-    reachable with one call per stock.
+    reachable with one call per stock. A failed stock raises instead of being
+    dropped, so the dataset never checkpoints with partial coverage.
     """
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
         return empty_lake_frame("ref_dividend")
-    parts: list[pl.DataFrame] = []
-    for ts_code in sorted(inst_df["ts_code"].to_list()):
-        raw = _safe_query(
-            client,
-            "dividend",
-            _REF_DIVIDEND_FIELDS,
-            propagate_permission=True,
+    parts = [
+        client.query(
+            api_name="dividend",
+            fields=_REF_DIVIDEND_FIELDS,
             ts_code=ts_code,
         )
-        if not raw.is_empty():
-            parts.append(raw)
+        for ts_code in sorted(inst_df["ts_code"].to_list())
+    ]
+    parts = [part for part in parts if not part.is_empty()]
     if not parts:
         return empty_lake_frame("ref_dividend")
     return _shape_ref_dividend(pl.concat(parts, how="diagonal_relaxed"), inst_df)
