@@ -7,6 +7,7 @@ import { useQueryClockStore } from "@/features/shell";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import {
 	configurePaperAutoFollow,
+	fetchActiveStrategyPortfoliosForPaper,
 	fetchPaperAccounts,
 	fetchPaperAutoFollow,
 	runPaperAutoFollow,
@@ -103,6 +104,12 @@ function PaperAutoFollowCard({
 		queryFn: () => fetchPaperAutoFollow(accountId),
 		enabled: Boolean(accountId),
 	});
+	const portfoliosQuery = useQuery({
+		queryKey: ["paper-strategy-portfolios-active"],
+		queryFn: fetchActiveStrategyPortfoliosForPaper,
+		staleTime: 60_000,
+	});
+	const portfolioOptions = portfoliosQuery.data ?? [];
 
 	const [strategyId, setStrategyId] = useState("");
 	const [enabled, setEnabled] = useState(false);
@@ -126,8 +133,10 @@ function PaperAutoFollowCard({
 			const parsedSlippage = Number(slippageBps);
 			const validSlippage =
 				slippageBps.trim() !== "" && Number.isFinite(parsedSlippage) && parsedSlippage >= 0 ? parsedSlippage : 2;
+			const isPortfolioBinding = strategyId.startsWith("portfolio:");
 			return configurePaperAutoFollow(accountId, {
-				strategy_id: strategyId,
+				strategy_id: isPortfolioBinding ? null : strategyId,
+				strategy_portfolio_id: isPortfolioBinding ? strategyId.slice("portfolio:".length) : null,
 				auto_follow: enabled,
 				price_mode: priceMode,
 				slippage_bps: validSlippage,
@@ -176,6 +185,7 @@ function PaperAutoFollowCard({
 				<div className="flex flex-wrap items-center gap-2">
 					<select
 						aria-label="绑定策略"
+						data-testid="paper-auto-follow-target-select"
 						value={strategyId}
 						onChange={(e) => {
 							setStrategyId(e.currentTarget.value);
@@ -183,12 +193,25 @@ function PaperAutoFollowCard({
 						}}
 						className={INPUT_CLASS}
 					>
-						<option value="">选择 Active 策略</option>
-						{strategyOptions.map((opt) => (
-							<option key={opt.strategyId} value={opt.strategyId}>
-								{opt.name} ({opt.strategyId})
-							</option>
-						))}
+						<option value="">选择 Active 策略或策略组合</option>
+						{strategyOptions.length > 0 && (
+							<optgroup label="单策略">
+								{strategyOptions.map((opt) => (
+									<option key={opt.strategyId} value={opt.strategyId}>
+										{opt.name} ({opt.strategyId})
+									</option>
+								))}
+							</optgroup>
+						)}
+						{portfolioOptions.length > 0 && (
+							<optgroup label="多策略组合（净头寸）">
+								{portfolioOptions.map((p) => (
+									<option key={`portfolio:${p.portfolioId}`} value={`portfolio:${p.portfolioId}`}>
+										组合 · {p.name} ({p.portfolioId})
+									</option>
+								))}
+							</optgroup>
+						)}
 					</select>
 					<select
 						aria-label="模拟成交价口径"

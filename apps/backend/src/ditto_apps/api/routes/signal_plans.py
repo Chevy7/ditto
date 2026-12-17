@@ -395,6 +395,24 @@ async def unveto_signal_plan(
     return APIResponse(data=_serialize_plan_view(view))
 
 
+@router.delete(
+    "/signal-plans/{plan_id}",
+    response_model=APIResponse[bool],
+    operation_id="portfolio_delete_signal_plan",
+)
+@inject
+async def delete_signal_plan(
+    service: Annotated[SignalExecutionPlanService, FromComponent()],
+    plan_id: Annotated[str, Path(min_length=1)],
+) -> APIResponse[bool]:
+    """Delete an unbooked signal execution plan (refuses plans with booked legs)."""
+    try:
+        deleted = await asyncio.to_thread(service.delete_plan, plan_id)
+    except (AppError, ValueError) as exc:
+        _raise_plan_http_error(exc)
+    return APIResponse(data=deleted)
+
+
 @router.get(
     "/order-draft-batches",
     response_model=APIResponse[OrderDraftBatchListResponse],

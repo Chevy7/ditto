@@ -296,6 +296,12 @@ export async function archiveStrategyV3(strategyId: string): Promise<StrategyV3R
 	});
 }
 
+export async function deleteDraftStrategyV3(strategyId: string): Promise<boolean> {
+	return apiClient.delete("/api/v1/strategies/v3/specs/{strategy_id}", {
+		params: { path: { strategy_id: strategyId } },
+	});
+}
+
 export async function cloneStrategyV3(strategyId: string, body: CloneStrategyV3Body = {}): Promise<StrategyV3Response> {
 	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/clone", {
 		params: { path: { strategy_id: strategyId } },

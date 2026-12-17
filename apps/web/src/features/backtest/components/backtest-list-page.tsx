@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import {
@@ -15,6 +15,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { CatalogLayout, Panel, PanelBody, PanelHeader, useQueryClockStore } from "@/features/shell";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref } from "@/lib/recent-research";
+import { deleteBacktestRun } from "../api/backtests";
 import { type FastScreenResult, fetchClassicBacktestRecipes, runFastScreen } from "../api/dual-speed";
 import { useBacktestRuns } from "../hooks";
 import { comparisonLifetime, useBacktestComparison } from "../hooks/use-backtest-comparison";
@@ -101,6 +102,7 @@ export function BacktestListPage({
 }) {
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const queryClient = useQueryClient();
 	const effectiveAsOf =
 		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate) ? clockAsOfDate : null;
 
@@ -308,8 +310,32 @@ export function BacktestListPage({
 					</span>
 				),
 			},
+			{
+				id: "actions",
+				header: "操作",
+				render: (run) => {
+					const st = run.status.toLowerCase();
+					if (st !== "failed" && st !== "cancelled") return null;
+					return (
+						<Button
+							type="button"
+							size="xs"
+							variant="destructive"
+							data-testid={`backtest-delete-run-${run.runId}`}
+							onClick={(e) => {
+								e.stopPropagation();
+								void deleteBacktestRun(run.runId).then(() => {
+									void queryClient.invalidateQueries({ queryKey: ["backtests"] });
+								});
+							}}
+						>
+							删除
+						</Button>
+					);
+				},
+			},
 		],
-		[compareAtCapacity, compareIds, selected?.runId, setIncluded],
+		[compareAtCapacity, compareIds, queryClient, selected?.runId, setIncluded],
 	);
 
 	return (

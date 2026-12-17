@@ -102,6 +102,14 @@ class CreateManualAccountBody(BaseModel):
     currency: Literal["CNY"] = "CNY"
 
 
+class RenameManualAccountBody(BaseModel):
+    """Update the display name of an existing MANUAL account."""
+
+    model_config = _REQUEST_CONFIG
+
+    name: str = Field(min_length=1, max_length=128)
+
+
 class ManualEventBody(BaseModel):
     """One business event; control events use dedicated endpoints."""
 

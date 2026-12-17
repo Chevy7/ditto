@@ -247,3 +247,13 @@ export async function reconcileManualAccountSnapshot(
 		body,
 	});
 }
+
+export async function renameManualAccount(
+	accountId: string,
+	name: string,
+): Promise<components["schemas"]["AccountResponse"]> {
+	return apiClient.patch("/api/v1/manual/accounts/{account_id}", {
+		params: { path: { account_id: accountId } },
+		body: { name },
+	});
+}

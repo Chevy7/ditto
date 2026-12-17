@@ -1,10 +1,20 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 8111533c8c6d787af935d74805a8348afb0ab09facd217f704853b6f9444a649
+ * Schema SHA-256: 769b264075c503d6f36c9a35766756a0a38fb402362a23c0a97a6d7e856616be
  * Generator: ditto-operation-response-contracts 4
  */
 
 export const operationResponseContracts = {
+  "delete /api/v1/backtests/runs/{run_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "delete /api/v1/market/observations/{observation_id}": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -26,6 +36,26 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "delete /api/v1/markets/calendar/events/{event_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "delete /api/v1/markets/screener/watched/{screener_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "delete /api/v1/portfolio/signal-plans/{plan_id}": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -76,6 +106,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "delete /api/v1/strategies/v3/portfolios/{portfolio_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "delete /api/v1/strategies/v3/specs/{strategy_id}": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -1245,6 +1285,16 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "get /api/v1/system/bootstrap-status": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "get /api/v1/system/data-health": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -1324,6 +1374,16 @@ export const operationResponseContracts = {
     "422": ["application/json"],
     "500": ["application/json"],
     "503": ["application/json"],
+    "default": ["application/json"],
+  },
+  "patch /api/v1/manual/accounts/{account_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
     "default": ["application/json"],
   },
   "post /api/v1/backtests/block-bootstrap": {
@@ -2216,6 +2276,16 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "post /api/v1/system/actions/bootstrap": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "post /api/v1/system/actions/doctor": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -2419,6 +2489,12 @@ export const operationResponseContracts = {
 } as const;
 
 export const operationRequestContracts = {
+  "delete /api/v1/backtests/runs/{run_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["run_id"],
+    },
+  },
   "delete /api/v1/market/observations/{observation_id}": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -2435,6 +2511,18 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["event_id"],
+    },
+  },
+  "delete /api/v1/markets/screener/watched/{screener_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["screener_id"],
+    },
+  },
+  "delete /api/v1/portfolio/signal-plans/{plan_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["plan_id"],
     },
   },
   "delete /api/v1/research/comparison-evidences/{evidence_id}": {
@@ -2465,6 +2553,12 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["portfolio_id"],
+    },
+  },
+  "delete /api/v1/strategies/v3/specs/{strategy_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["strategy_id"],
     },
   },
   "delete /api/v1/universes/{universe_id}": {
@@ -3169,6 +3263,11 @@ export const operationRequestContracts = {
       "header": ["X-Ditto-API-Contract-Version"],
     },
   },
+  "get /api/v1/system/bootstrap-status": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
   "get /api/v1/system/data-health": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -3213,6 +3312,12 @@ export const operationRequestContracts = {
   "get /readyz": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "patch /api/v1/manual/accounts/{account_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["account_id"],
     },
   },
   "post /api/v1/backtests/block-bootstrap": {
@@ -3690,6 +3795,11 @@ export const operationRequestContracts = {
     },
   },
   "post /api/v1/system/actions/backup-sqlite": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/system/actions/bootstrap": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
     },

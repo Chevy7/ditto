@@ -48,6 +48,7 @@ from ditto_apps.api.errors import (
 from ditto_apps.models.account_ledger import (
     AccountCommandReceiptResponse,
     AccountLedgerResponse,
+    AccountResponse,
     AccountSnapshotReconciliationResponse,
     CorrectManualEventBody,
     CreateManualAccountBody,
@@ -61,6 +62,7 @@ from ditto_apps.models.account_ledger import (
     PreviewReversalBody,
     PreviewStatementImportBody,
     ReconcileAccountSnapshotBody,
+    RenameManualAccountBody,
     ReversalPreviewResponse,
     ReverseManualEventBody,
     StatementImportPreviewResponse,
@@ -170,6 +172,29 @@ async def create_manual_account(
     except AppCommandError as exc:
         _raise_command_error(exc)
     return APIResponse(data=AccountCommandReceiptResponse.model_validate(receipt))
+
+
+@router.patch(
+    "/{account_id}",
+    response_model=APIResponse[AccountResponse],
+    operation_id="manual_rename_account",
+)
+@inject
+async def rename_manual_account(
+    body: RenameManualAccountBody,
+    handler: Annotated[ManualAccountCommandHandler, FromComponent()],
+    account_id: Annotated[str, Path(min_length=1)],
+) -> APIResponse[AccountResponse]:
+    """Rename display name of an existing MANUAL account without altering events."""
+    try:
+        updated = await asyncio.to_thread(
+            handler.rename_account,
+            account_id=account_id,
+            name=body.name,
+        )
+    except AppCommandError as exc:
+        _raise_command_error(exc)
+    return APIResponse(data=AccountResponse.model_validate(updated))
 
 
 @router.get(

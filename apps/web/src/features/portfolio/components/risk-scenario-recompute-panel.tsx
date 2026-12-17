@@ -1,6 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
 import {
 	type PortfolioRiskScenarioRecomputeRequest,
 	type PortfolioRiskScenarioRecomputeResponse,
@@ -53,17 +55,32 @@ export function RiskScenarioRecomputePanel({
 	const defaultSide = defaultDraftTrade?.side ?? "buy";
 	const defaultAmountCny = defaultDraftTrade?.amount_cny;
 
-	const [instrumentIdText, setInstrumentIdText] = useState<string>(
-		defaultInstrumentId !== undefined ? String(defaultInstrumentId) : "",
+	const [selectedInstrument, setSelectedInstrument] = useState<InstrumentAutocompleteOption | null>(() =>
+		defaultInstrumentId !== undefined
+			? { instrumentId: defaultInstrumentId, tsCode: `#${defaultInstrumentId}`, name: `标的 #${defaultInstrumentId}` }
+			: null,
 	);
 	const [side, setSide] = useState<"buy" | "sell">(defaultSide);
 	const [amountCnyText, setAmountCnyText] = useState<string>(
 		defaultAmountCny !== null && defaultAmountCny !== undefined ? String(defaultAmountCny) : "",
 	);
+	const [basketLegs, setBasketLegs] = useState<
+		readonly {
+			readonly id: string;
+			readonly instrument: InstrumentAutocompleteOption;
+			readonly side: "buy" | "sell";
+			readonly amountCny: number;
+		}[]
+	>([]);
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
+	const instrumentSearch = useInstrumentSearchOptions(selectedInstrument ? [selectedInstrument] : []);
 
 	useEffect(() => {
-		setInstrumentIdText(defaultInstrumentId !== undefined ? String(defaultInstrumentId) : "");
+		setSelectedInstrument(
+			defaultInstrumentId !== undefined
+				? { instrumentId: defaultInstrumentId, tsCode: `#${defaultInstrumentId}`, name: `标的 #${defaultInstrumentId}` }
+				: null,
+		);
 		setSide(defaultSide);
 		setAmountCnyText(defaultAmountCny !== null && defaultAmountCny !== undefined ? String(defaultAmountCny) : "");
 	}, [defaultAmountCny, defaultInstrumentId, defaultSide]);
@@ -80,21 +97,43 @@ export function RiskScenarioRecomputePanel({
 		},
 	});
 
+	function handleAddBasketLeg(): void {
+		const parsedAmount = Number(amountCnyText.trim());
+		if (!selectedInstrument || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+			setErrorMsg("请先选择标的并填写正数拟变动金额，再加入试算篮子。");
+			return;
+		}
+		setErrorMsg(null);
+		setBasketLegs((prev) => [
+			...prev,
+			{
+				id: `${selectedInstrument.instrumentId}-${side}-${Date.now()}`,
+				instrument: selectedInstrument,
+				side,
+				amountCny: parsedAmount,
+			},
+		]);
+		setSelectedInstrument(null);
+		setAmountCnyText("");
+		onResultChange(null);
+	}
+
 	function handleRecompute(): void {
 		setErrorMsg(null);
-		const trades: ScenarioTradeDraftRequest[] = [];
-		const parsedId = Number(instrumentIdText.trim());
+		const trades: ScenarioTradeDraftRequest[] = basketLegs.map((leg) => ({
+			instrument_id: leg.instrument.instrumentId,
+			side: leg.side,
+			amount_cny: leg.amountCny,
+		}));
 		const parsedAmount = Number(amountCnyText.trim());
 		if (
-			instrumentIdText.trim() !== "" &&
-			Number.isInteger(parsedId) &&
-			parsedId > 0 &&
+			selectedInstrument !== null &&
 			amountCnyText.trim() !== "" &&
 			Number.isFinite(parsedAmount) &&
 			parsedAmount > 0
 		) {
 			trades.push({
-				instrument_id: parsedId,
+				instrument_id: selectedInstrument.instrumentId,
 				side,
 				amount_cny: parsedAmount,
 			});
@@ -180,20 +219,21 @@ export function RiskScenarioRecomputePanel({
 						<option value={252}>252 交易日</option>
 					</select>
 				</label>
-				<label className="flex flex-col gap-1 text-(--color-foreground-secondary)">
-					拟交易标的 ID（可选）
-					<input
-						aria-label="拟交易标的 ID"
-						inputMode="numeric"
-						placeholder="如 1000001"
-						value={instrumentIdText}
-						onChange={(e) => {
-							setInstrumentIdText(e.currentTarget.value);
+				<div className="min-w-56">
+					<InstrumentAutocomplete
+						label="拟交易标的（可选，代码/名称/拼音）"
+						placeholder="搜索 600519 / 茅台 / gzmt"
+						options={instrumentSearch.options}
+						value={selectedInstrument}
+						isLoading={instrumentSearch.isLoading}
+						onQueryChange={instrumentSearch.setQuery}
+						onSelect={(opt) => {
+							setSelectedInstrument(opt);
 							onResultChange(null);
 						}}
-						className={`${INPUT_CLASS} w-28`}
+						testId="risk-scenario-instrument-autocomplete"
 					/>
-				</label>
+				</div>
 				<label className="flex flex-col gap-1 text-(--color-foreground-secondary)">
 					方向
 					<select
@@ -226,6 +266,15 @@ export function RiskScenarioRecomputePanel({
 				<Button
 					type="button"
 					size="sm"
+					variant="outline"
+					data-testid="risk-add-basket-leg-btn"
+					onClick={handleAddBasketLeg}
+				>
+					+ 加入多标的试算篮子
+				</Button>
+				<Button
+					type="button"
+					size="sm"
 					variant="default"
 					data-testid="risk-recompute-scenario-btn"
 					disabled={mutation.isPending || !asOfDate}
@@ -234,6 +283,35 @@ export function RiskScenarioRecomputePanel({
 					{mutation.isPending ? "正在重算协方差 VaR…" : "重算协方差 VaR 与压力测试"}
 				</Button>
 			</div>
+
+			{basketLegs.length > 0 && (
+				<div
+					data-testid="risk-scenario-basket-legs"
+					className="flex flex-wrap items-center gap-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-2.5 py-2"
+				>
+					<span className="font-medium text-(--text-secondary)">待试算多标的篮子（{basketLegs.length} 笔）：</span>
+					{basketLegs.map((leg) => (
+						<span
+							key={leg.id}
+							className="inline-flex items-center gap-1 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-0.5 font-data text-(--text-primary)"
+						>
+							{leg.side === "buy" ? "买" : "卖"} {leg.instrument.tsCode} ¥
+							{new Intl.NumberFormat("zh-CN").format(leg.amountCny)}
+							<button
+								type="button"
+								aria-label={`移除 ${leg.instrument.tsCode}`}
+								onClick={() => {
+									setBasketLegs((prev) => prev.filter((item) => item.id !== leg.id));
+									onResultChange(null);
+								}}
+								className="ml-0.5 text-(--text-tertiary) hover:text-(--text-primary)"
+							>
+								×
+							</button>
+						</span>
+					))}
+				</div>
+			)}
 
 			{errorMsg && (
 				<p

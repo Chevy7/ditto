@@ -15,6 +15,7 @@ import { shanghaiTodayIso } from "@/lib/format-market";
 import { shortIdentity } from "@/lib/short-identity";
 import {
 	convertScreenerToStrategyDraft,
+	deleteWatchedScreener,
 	fetchScreenerDailyChanges,
 	listWatchedScreeners,
 	runScreenerV2,
@@ -854,47 +855,64 @@ export function ScreenerV2Page({
 					<div className="flex items-center justify-between">
 						<h2 className="text-xs font-semibold text-(--color-foreground)">Block 1 · 资产池与排雷掩码</h2>
 						{watchedQuery.data && watchedQuery.data.length > 0 && (
-							<select
-								aria-label="载入已关注筛选器"
-								value=""
-								onChange={(e) => {
-									const picked = watchedQuery.data?.find((item) => item.screener_id === e.currentTarget.value);
-									if (!picked) return;
-									setScreenerId(picked.screener_id);
-									setScreenerName(picked.name);
-									setAssetClass(picked.universe.asset_class);
-									setExcludeSt(picked.universe.exclude_st);
-									setExcludeSuspended(picked.universe.exclude_suspended);
-									setExcludeOneWordLimit(picked.universe.exclude_one_word_limit);
-									setExcludeUnlock30d(picked.universe.exclude_recent_unlock_30d);
-									setExcludeReduce30d(picked.universe.exclude_recent_holder_reduce_30d);
-									setMinListingDays(picked.universe.min_listing_days);
-									setMinAdv20d(picked.universe.min_adv_20d);
-									setTopK(picked.alpha.top_k);
-									const f0 = picked.alpha.factors[0];
-									if (f0) {
-										setFactorName(f0.name);
-										setFactorExpression(f0.expression);
-										setFactorDirection(f0.direction);
-									}
-									const r0 = picked.alpha.filter_rules?.[0];
-									if (r0) {
-										setRuleOperator(r0.operator === "lte" || r0.operator === "lt" ? "lte" : "gte");
-										setRuleThreshold(String(r0.threshold));
-									} else {
-										setRuleOperator("gte");
-										setRuleThreshold("");
-									}
-								}}
-								className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-1 text-xs text-(--color-foreground)"
-							>
-								<option value="">载入已跟踪筛选（{watchedQuery.data.length}）</option>
-								{watchedQuery.data.map((spec) => (
-									<option key={spec.screener_id} value={spec.screener_id}>
-										{spec.name}
-									</option>
-								))}
-							</select>
+							<div className="flex flex-wrap items-center gap-1.5">
+								<select
+									aria-label="载入已关注筛选器"
+									value=""
+									onChange={(e) => {
+										const picked = watchedQuery.data?.find((item) => item.screener_id === e.currentTarget.value);
+										if (!picked) return;
+										setScreenerId(picked.screener_id);
+										setScreenerName(picked.name);
+										setAssetClass(picked.universe.asset_class);
+										setExcludeSt(picked.universe.exclude_st);
+										setExcludeSuspended(picked.universe.exclude_suspended);
+										setExcludeOneWordLimit(picked.universe.exclude_one_word_limit);
+										setExcludeUnlock30d(picked.universe.exclude_recent_unlock_30d);
+										setExcludeReduce30d(picked.universe.exclude_recent_holder_reduce_30d);
+										setMinListingDays(picked.universe.min_listing_days);
+										setMinAdv20d(picked.universe.min_adv_20d);
+										setTopK(picked.alpha.top_k);
+										const f0 = picked.alpha.factors[0];
+										if (f0) {
+											setFactorName(f0.name);
+											setFactorExpression(f0.expression);
+											setFactorDirection(f0.direction);
+										}
+										const r0 = picked.alpha.filter_rules?.[0];
+										if (r0) {
+											setRuleOperator(r0.operator === "lte" || r0.operator === "lt" ? "lte" : "gte");
+											setRuleThreshold(String(r0.threshold));
+										} else {
+											setRuleOperator("gte");
+											setRuleThreshold("");
+										}
+									}}
+									className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-1 text-xs text-(--color-foreground)"
+								>
+									<option value="">载入已跟踪筛选（{watchedQuery.data.length}）</option>
+									{watchedQuery.data.map((spec) => (
+										<option key={spec.screener_id} value={spec.screener_id}>
+											{spec.name}
+										</option>
+									))}
+								</select>
+								{watchedQuery.data.some((s) => s.screener_id === screenerId) && (
+									<Button
+										type="button"
+										size="xs"
+										variant="destructive"
+										data-testid="screener-delete-watched-btn"
+										onClick={() => {
+											void deleteWatchedScreener(screenerId).then(() => {
+												void queryClient.invalidateQueries({ queryKey: screenerV2Keys.all });
+											});
+										}}
+									>
+										删除此跟踪筛选
+									</Button>
+								)}
+							</div>
 						)}
 					</div>
 					<div className="grid gap-2 sm:grid-cols-3">

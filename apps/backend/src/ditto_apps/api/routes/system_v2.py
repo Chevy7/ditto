@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
 from dishka import FromComponent
@@ -32,6 +32,8 @@ from ditto_apps.models.intraday import (
 )
 from ditto_apps.models.system_v2 import (
     BackupSqliteReceiptResponse,
+    BootstrapActionRequest,
+    BootstrapStatusResponse,
     DatabaseHealthSummaryResponse,
     DatasetHealthEntryResponse,
     DoctorActionReceiptResponse,
@@ -546,3 +548,44 @@ async def action_toggle_fallback_source(
             duration_ms=round(receipt.duration_ms, 2),
         )
     )
+
+
+@router.post(
+    "/actions/bootstrap",
+    response_model=APIResponse[BootstrapStatusResponse],
+    operation_id="system_action_bootstrap",
+)
+@inject
+async def action_start_bootstrap(
+    body: BootstrapActionRequest,
+    actions: Annotated[SystemV2OperatorActions, FromComponent()],
+) -> APIResponse[BootstrapStatusResponse]:
+    """Trigger background or synchronous 26-table historical lake bootstrap."""
+    resolved_end = body.end_date or datetime.now(UTC).date()
+    try:
+        snapshot = await asyncio.to_thread(
+            actions.start_bootstrap,
+            start_date=body.start_date,
+            end_date=resolved_end,
+            datasets=body.datasets,
+            run_async=body.run_async,
+        )
+    except AppProcessError as exc:
+        raise APIError(
+            str(exc), status_code=422, error_code="SYSTEM_BOOTSTRAP_INVALID"
+        ) from exc
+    return APIResponse(data=BootstrapStatusResponse.model_validate(snapshot))
+
+
+@router.get(
+    "/bootstrap-status",
+    response_model=APIResponse[BootstrapStatusResponse],
+    operation_id="system_get_bootstrap_status",
+)
+@inject
+async def get_bootstrap_status(
+    actions: Annotated[SystemV2OperatorActions, FromComponent()],
+) -> APIResponse[BootstrapStatusResponse]:
+    """Return live progress for the 26-table historical lake bootstrap."""
+    snapshot = await asyncio.to_thread(actions.get_bootstrap_status)
+    return APIResponse(data=BootstrapStatusResponse.model_validate(snapshot))

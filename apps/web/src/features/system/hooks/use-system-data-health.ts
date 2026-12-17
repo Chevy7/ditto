@@ -3,15 +3,18 @@ import { useEffect } from "react";
 import { useQueryClockStore } from "@/features/shell";
 import {
 	type AlertPreferencesUpdateRequest,
+	type BootstrapActionRequest,
 	backupSystemSqlite,
 	type FallbackSourceActionRequest,
 	fetchAlertPreferences,
+	fetchSystemBootstrapStatus,
 	fetchSystemDataHealth,
 	type IntradayCachePruneRequest,
 	pruneIntradayCache,
 	type RefetchActionRequest,
 	runSystemDoctor,
 	sendTestAlert,
+	startSystemBootstrap,
 	type TestAlertRequest,
 	type TriggerWaveActionRequest,
 	toggleFallbackSource,
@@ -23,6 +26,7 @@ import {
 export const systemDataHealthKeys = {
 	all: ["system", "data-health"] as const,
 	alertPreferences: ["system", "alerts", "preferences"] as const,
+	bootstrapStatus: ["system", "bootstrap-status"] as const,
 };
 
 export function useSystemDataHealth() {
@@ -124,5 +128,25 @@ export function useUpdateAlertPreferencesMutation() {
 export function useSendTestAlertMutation() {
 	return useMutation({
 		mutationFn: (request: TestAlertRequest) => sendTestAlert(request),
+	});
+}
+
+export function useSystemBootstrapStatus() {
+	return useQuery({
+		queryKey: systemDataHealthKeys.bootstrapStatus,
+		queryFn: fetchSystemBootstrapStatus,
+		refetchInterval: (query) => (query.state.data?.status === "running" ? 2_000 : false),
+		staleTime: 10_000,
+	});
+}
+
+export function useSystemBootstrapMutation() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (request: BootstrapActionRequest) => startSystemBootstrap(request),
+		onSuccess: (status) => {
+			queryClient.setQueryData(systemDataHealthKeys.bootstrapStatus, status);
+			void queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.all });
+		},
 	});
 }

@@ -149,6 +149,23 @@ export async function runPaperAutoFollow(accountId: string, tradeDate: string): 
 	});
 }
 
+export interface PaperStrategyPortfolioOption {
+	readonly portfolioId: string;
+	readonly name: string;
+	readonly status: string;
+}
+
+export async function fetchActiveStrategyPortfoliosForPaper(): Promise<readonly PaperStrategyPortfolioOption[]> {
+	const data = await apiClient.get("/api/v1/strategies/v3/portfolios", {
+		params: { query: { status: "active" } },
+	});
+	return (data.portfolios ?? []).map((p) => ({
+		portfolioId: p.portfolio_id,
+		name: p.name,
+		status: p.status,
+	}));
+}
+
 export async function createPaperSession(body: CreatePaperSessionBody): Promise<PaperSessionCommandReceipt> {
 	return (await apiClient.post("/api/v1/paper/sessions", { body })) as unknown as PaperSessionCommandReceipt;
 }

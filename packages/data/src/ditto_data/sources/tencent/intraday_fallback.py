@@ -21,11 +21,32 @@ from ditto_data.intraday_cache.protocols import (
     BARS_5M_SCHEMA,
     IntradayBarFetchResult,
     IntradayFallbackPeriod,
+    LiveBatchQuote,
 )
 
-__all__ = ["TENCENT_IFZQ_SOURCE_NAME", "TencentIfzqFallbackSource"]
+__all__ = [
+    "TENCENT_IFZQ_SOURCE_NAME",
+    "TENCENT_QT_LIVE_SOURCE_NAME",
+    "TencentIfzqFallbackSource",
+]
 
 TENCENT_IFZQ_SOURCE_NAME: Final = "tencent_ifzq"
+TENCENT_QT_LIVE_SOURCE_NAME: Final = "degraded_tencent_live"
+_QT_BASE_URL: Final = "https://qt.gtimg.cn"
+_QT_LINE_RE: Final = re.compile(r'v_((?:sh|sz|bj)\d{6})="([^"]*)";')
+_QT_MIN_FIELDS: Final = 38
+_WAN_TO_CNY: Final = 10_000.0
+_QT_IDX_LAST: Final = 3
+_QT_IDX_PRE_CLOSE: Final = 4
+_QT_IDX_OPEN: Final = 5
+_QT_IDX_VOLUME_LOTS: Final = 6
+_QT_IDX_OUTER_LOTS: Final = 7
+_QT_IDX_INSIDE_LOTS: Final = 8
+_QT_IDX_CHANGE_PCT: Final = 32
+_QT_IDX_HIGH: Final = 33
+_QT_IDX_LOW: Final = 34
+_QT_IDX_AMOUNT_WAN: Final = 37
+_QT_MAX_SHARD: Final = 60
 _SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
 _MKLINE_PATH: Final = "/appstock/app/kline/mkline"
 _MAX_FALLBACK_BARS: Final = 320
@@ -169,6 +190,63 @@ def _extract_raw_rows(
     return rows
 
 
+def _parse_qt_float(raw: str) -> float:
+    try:
+        val = float(raw.strip())
+    except ValueError:
+        return 0.0
+    return val if math.isfinite(val) else 0.0
+
+
+def _parse_qt_quote(
+    *,
+    canonical: str,
+    payload: str,
+    fetched_at: datetime,
+) -> LiveBatchQuote | None:
+    fields = payload.split("~")
+    if len(fields) < _QT_MIN_FIELDS:
+        return None
+    last_price = _parse_qt_float(fields[_QT_IDX_LAST])
+    pre_close = _parse_qt_float(fields[_QT_IDX_PRE_CLOSE])
+    if last_price <= 0.0 and pre_close <= 0.0:
+        return None
+    open_price = _parse_qt_float(fields[_QT_IDX_OPEN])
+    high_price = _parse_qt_float(fields[_QT_IDX_HIGH])
+    low_price = _parse_qt_float(fields[_QT_IDX_LOW])
+    volume_shares = max(
+        0.0, _parse_qt_float(fields[_QT_IDX_VOLUME_LOTS]) * _LOTS_TO_SHARES
+    )
+    outer_shares = max(
+        0.0, _parse_qt_float(fields[_QT_IDX_OUTER_LOTS]) * _LOTS_TO_SHARES
+    )
+    inside_shares = max(
+        0.0, _parse_qt_float(fields[_QT_IDX_INSIDE_LOTS]) * _LOTS_TO_SHARES
+    )
+    amount_cny = max(0.0, _parse_qt_float(fields[_QT_IDX_AMOUNT_WAN]) * _WAN_TO_CNY)
+    raw_chg = fields[_QT_IDX_CHANGE_PCT].strip()
+    if raw_chg:
+        chg_pct: float | None = _parse_qt_float(raw_chg)
+    elif pre_close > 0.0 and last_price > 0.0:
+        chg_pct = round((last_price - pre_close) / pre_close * 100.0, 2)
+    else:
+        chg_pct = None
+    return LiveBatchQuote(
+        symbol=canonical,
+        last_price=last_price,
+        pre_close=pre_close,
+        open_price=open_price,
+        high_price=high_price,
+        low_price=low_price,
+        change_pct=chg_pct,
+        volume_shares=volume_shares,
+        amount_cny=amount_cny,
+        inside_dish_shares=inside_shares,
+        outer_disc_shares=outer_shares,
+        fetched_at=fetched_at,
+    )
+
+
 class TencentIfzqFallbackSource:
     """Emergency HTTP fallback fetching recent 15m/60m bars from ``ifzq.gtimg.cn``."""
 
@@ -189,6 +267,11 @@ class TencentIfzqFallbackSource:
         self._last_error: str | None = None
         self._client = httpx.Client(
             base_url=settings.tencent_ifzq_base_url.rstrip("/"),
+            timeout=settings.tencent_ifzq_timeout_seconds,
+            transport=transport,
+        )
+        self._qt_client = httpx.Client(
+            base_url=_QT_BASE_URL,
             timeout=settings.tencent_ifzq_timeout_seconds,
             transport=transport,
         )
@@ -257,6 +340,89 @@ class TencentIfzqFallbackSource:
             fetched_at=cutoff,
         )
 
+    def fetch_live_quotes(
+        self,
+        symbols: Sequence[str],
+        *,
+        now_cst: datetime | None = None,
+    ) -> dict[str, LiveBatchQuote]:
+        """Fetch emergency HTTP live quotes from ``qt.gtimg.cn`` when eltdx fails."""
+        if not self._settings.tencent_intraday_fallback_enabled:
+            raise SourceFetchError(
+                "tencent live quote HTTP fallback is disabled",
+                source=TENCENT_QT_LIVE_SOURCE_NAME,
+            )
+        canonical_by_tx: dict[str, str] = {}
+        for raw in symbols:
+            sym = raw.strip().upper()
+            if not sym:
+                continue
+            try:
+                tx_code = _to_tencent_symbol(sym)
+            except DataValidationError:
+                continue
+            canonical_by_tx[tx_code] = sym
+        if not canonical_by_tx:
+            return {}
+
+        resolved_now = now_cst or self._cst_clock()
+        fetched_at = (
+            resolved_now.replace(tzinfo=_SHANGHAI_TZ)
+            if resolved_now.tzinfo is None
+            else resolved_now.astimezone(_SHANGHAI_TZ)
+        )
+        tx_codes = list(canonical_by_tx.keys())
+        quotes: dict[str, LiveBatchQuote] = {}
+        for idx in range(0, len(tx_codes), _QT_MAX_SHARD):
+            shard = tx_codes[idx : idx + _QT_MAX_SHARD]
+            raw_text = self._request_qt_text(shard)
+            for match in _QT_LINE_RE.finditer(raw_text):
+                tx_code = match.group(1).lower()
+                canonical = canonical_by_tx.get(tx_code)
+                if canonical is None:
+                    continue
+                parsed = _parse_qt_quote(
+                    canonical=canonical,
+                    payload=match.group(2),
+                    fetched_at=fetched_at,
+                )
+                if parsed is not None:
+                    quotes[canonical] = parsed
+        return quotes
+
+    def _request_qt_text(self, tx_codes: Sequence[str]) -> str:
+        started = self._mono()
+        query = ",".join(tx_codes)
+        try:
+            response = self._qt_client.get(f"/q={query}")
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            self._record_failure(f"QT HTTP {status}")
+            raise SourceFetchError(
+                f"tencent qt http error {status}",
+                source=TENCENT_QT_LIVE_SOURCE_NAME,
+                cause=exc,
+            ) from exc
+        except httpx.RequestError as exc:
+            self._record_failure(str(exc))
+            raise SourceFetchError(
+                f"tencent qt network error: {exc}",
+                source=TENCENT_QT_LIVE_SOURCE_NAME,
+                cause=exc,
+            ) from exc
+        elapsed_ms = max(0.0, (self._mono() - started) * 1000.0)
+        with self._health_lock:
+            self._consecutive_failures = 0
+            self._last_error = None
+            self._last_latency_ms = round(elapsed_ms, 2)
+        for enc in ("gb18030", "gbk", "utf-8"):
+            try:
+                return response.content.decode(enc)
+            except UnicodeDecodeError:
+                continue
+        return response.text
+
     def _request_json(
         self,
         tencent_code: str,
@@ -321,8 +487,9 @@ class TencentIfzqFallbackSource:
             }
 
     def close(self) -> None:
-        """Close the underlying httpx client idempotently."""
+        """Close the underlying httpx clients idempotently."""
         self._client.close()
+        self._qt_client.close()
 
     def __enter__(self) -> TencentIfzqFallbackSource:
         """Enter managed lifecycle."""

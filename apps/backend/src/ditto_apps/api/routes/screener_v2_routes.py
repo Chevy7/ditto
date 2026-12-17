@@ -200,3 +200,21 @@ async def upsert_watched_screener(
     except (AppError, ValueError) as exc:
         _raise_screener_error(exc)
     return APIResponse(data=ScreenerSpecResponse.model_validate(saved))
+
+
+@router.delete(
+    "/watched/{screener_id}",
+    response_model=APIResponse[bool],
+    operation_id="markets_screener_delete_watched",
+)
+@inject
+async def delete_watched_screener(
+    screener_id: str,
+    service: Annotated[ScreenerV2Service, FromComponent()],
+) -> APIResponse[bool]:
+    """Delete a daily post-close watched screener by id."""
+    try:
+        deleted = await asyncio.to_thread(service.delete_watched_filter, screener_id)
+    except (AppError, ValueError) as exc:
+        _raise_screener_error(exc)
+    return APIResponse(data=deleted)

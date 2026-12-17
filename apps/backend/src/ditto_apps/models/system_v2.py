@@ -373,3 +373,64 @@ class FallbackSourceReceiptResponse(BaseModel):
     reason: str | None = None
     updated_at: str
     duration_ms: float
+
+
+class BootstrapActionRequest(BaseModel):
+    """Request body for ``POST /api/v1/system/actions/bootstrap``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_date: date = Field(description="Historical backfill start date (YYYY-MM-DD)")
+    end_date: date | None = Field(
+        default=None, description="Backfill end date (defaults to today)"
+    )
+    datasets: list[str] | None = Field(
+        default=None,
+        description="Optional subset of lake datasets (defaults to all 26 tables)",
+    )
+    run_async: bool = Field(
+        default=True,
+        description="Run in a background thread and return immediately when True",
+    )
+
+    @model_validator(mode="after")
+    def validate_bootstrap_range(self) -> Self:
+        """Reject inverted date ranges fail-closed."""
+        if self.end_date is not None and self.end_date < self.start_date:
+            msg = (
+                f"end_date ({self.end_date.isoformat()}) must be >= "
+                f"start_date ({self.start_date.isoformat()})"
+            )
+            raise ValueError(msg)
+        return self
+
+
+class BootstrapDatasetProgressResponse(BaseModel):
+    """Single dataset status inside a 26-table historical bootstrap run."""
+
+    model_config = ConfigDict(strict=True, from_attributes=True)
+
+    dataset_key: str
+    status: Literal["pending", "running", "succeeded", "skipped", "failed"]
+    rows_written: int = 0
+    detail: str | None = None
+
+
+class BootstrapStatusResponse(BaseModel):
+    """Live progress payload for ``GET /api/v1/system/bootstrap-status`` & action."""
+
+    model_config = ConfigDict(strict=True, from_attributes=True)
+
+    job_id: str | None = None
+    status: Literal["idle", "running", "completed", "failed"]
+    start_date: str | None = None
+    end_date: str | None = None
+    total_datasets: int
+    completed_datasets: int
+    failed_datasets: int
+    progress_pct: float
+    current_dataset: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    error: str | None = None
+    datasets: tuple[BootstrapDatasetProgressResponse, ...] = ()

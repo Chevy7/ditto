@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
 	bookSignalPlanLeg,
 	confirmSignalPlanLeg,
+	deleteSignalPlan,
 	formatPlanProgressShort,
 	type SignalPlanDetailResponse,
 	signalPlanKeys,
@@ -339,6 +340,21 @@ export function SignalPlanExecutionPanel({
 		},
 	});
 
+	const deletePlanMutation = useMutation({
+		mutationFn: async () => {
+			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可删除计划");
+			if (!plan) throw new Error("当前无已保存计划可删除");
+			return deleteSignalPlan(plan.plan_id);
+		},
+		onSuccess: () => {
+			onFeedback({ kind: "ok", text: `已删除未入账执行计划 ${plan?.plan_id ?? ""}` });
+			void invalidateAll();
+		},
+		onError: (err) => {
+			onFeedback({ kind: "error", text: `删除计划失败：${err instanceof Error ? err.message : String(err)}` });
+		},
+	});
+
 	const glyphState =
 		bookedShares >= plannedShares && plannedShares > 0
 			? "booked"
@@ -567,6 +583,18 @@ export function SignalPlanExecutionPanel({
 								>
 									1R 改量
 								</Button>
+								{plan && (plan.legs?.length ?? 0) === 0 && (
+									<Button
+										type="button"
+										size="sm"
+										variant="destructive"
+										data-testid="plan-delete-pending-btn"
+										disabled={isHistoricalReadOnly || busy || deletePlanMutation.isPending}
+										onClick={() => deletePlanMutation.mutate()}
+									>
+										{deletePlanMutation.isPending ? "删除中…" : "删除待执行计划"}
+									</Button>
+								)}
 							</>
 						)}
 					</div>

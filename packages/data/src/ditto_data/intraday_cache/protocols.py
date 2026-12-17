@@ -38,6 +38,7 @@ __all__ = [
     "LiveFullQuote",
     "LiveMarketStat",
     "LiveMarketStatusFlags",
+    "LiveQuoteFallbackSourcePort",
     "LiveVolumeComparison",
     "LiveVolumeComparisonPoint",
     "OrderBookLevel",
@@ -367,6 +368,20 @@ class EphemeralLiveSourcePort(Protocol):
 
     def fetch_st_codes(self) -> frozenset[str]:
         """Fetch current ST/*ST canonical A-share symbols."""
+        ...
+
+
+@runtime_checkable
+class LiveQuoteFallbackSourcePort(Protocol):
+    """Emergency HTTP fallback source for live batch quotes when eltdx drops."""
+
+    def fetch_live_quotes(
+        self,
+        symbols: Sequence[str],
+        *,
+        now_cst: datetime | None = None,
+    ) -> dict[str, LiveBatchQuote]:
+        """Fetch live batch quotes marked with degraded provenance."""
         ...
 
 

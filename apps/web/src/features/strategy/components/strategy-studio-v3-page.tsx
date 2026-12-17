@@ -5,16 +5,23 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { ChartCockpit } from "@/components/chart";
 import { type DittoDslCompletionOption, DittoDslEditor } from "@/components/code";
-import { BACKTEST_EXECUTION_STAGES, StageProgressBar } from "@/components/data";
+import {
+	BACKTEST_EXECUTION_STAGES,
+	InstrumentAutocomplete,
+	type InstrumentAutocompleteOption,
+	StageProgressBar,
+} from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { useQueryClockStore } from "@/features/shell";
+import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { shortIdentity } from "@/lib/short-identity";
 import {
 	activateStrategyV3,
 	archiveStrategyV3,
 	cloneStrategyV3,
+	deleteDraftStrategyV3,
 	diffStrategyV3,
 	type FastScreenResponse,
 	getStrategyV3,
@@ -391,6 +398,27 @@ export function StrategyStudioV3Page({
 		},
 	});
 
+	const deleteDraftMutation = useMutation({
+		mutationFn: () => deleteDraftStrategyV3(strategyId),
+		onSuccess: () => {
+			clearStoredDraft(strategyId);
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
+			setFeedback({ kind: "ok", text: `已永久删除草稿策略 ${strategyId}` });
+			void navigate({ to: "/research/strategies" });
+		},
+		onError: (err) => {
+			setFeedback({ kind: "error", text: `删除草稿失败：${err instanceof Error ? err.message : String(err)}` });
+		},
+	});
+	const defensiveAssetId = draft?.regime.defensive_asset_instrument_id ?? null;
+	const defensiveSelectedOption: InstrumentAutocompleteOption | null = defensiveAssetId
+		? { instrumentId: defensiveAssetId, tsCode: `#${defensiveAssetId}`, name: `防御 ETF #${defensiveAssetId}` }
+		: null;
+	const defensiveInstrumentSearch = useInstrumentSearchOptions(
+		defensiveSelectedOption ? [defensiveSelectedOption] : [],
+		isDraft,
+	);
+
 	const handleRunBacktest = async (kind: "fast" | "full") => {
 		abortRef.current?.abort();
 		const controller = new AbortController();
@@ -707,6 +735,17 @@ export function StrategyStudioV3Page({
 					>
 						克隆为新草稿
 					</Button>
+					{isDraft && draft.version === 1 && (
+						<Button
+							size="sm"
+							variant="destructive"
+							disabled={deleteDraftMutation.isPending}
+							onClick={() => deleteDraftMutation.mutate()}
+							data-testid="strategy-v3-delete-draft"
+						>
+							{deleteDraftMutation.isPending ? "删除中…" : "删除草稿"}
+						</Button>
+					)}
 				</div>
 			</header>
 
@@ -1209,31 +1248,32 @@ export function StrategyStudioV3Page({
 								className={INPUT_CLASS}
 							/>
 						</label>
-						<label className="grid gap-1 text-(--color-foreground-secondary)">
-							防御替代资产（国债/短融/黄金 ETF ID）
-							<input
+						<div className="min-w-48">
+							<InstrumentAutocomplete
+								label="防御替代资产（国债/短融/黄金 ETF，留空切现金）"
+								placeholder="搜索 511010 / 黄金ETF / hjetf"
 								disabled={!isDraft}
-								data-testid="strategy-v3-defensive-asset-id"
-								type="number"
-								step="1"
-								min="1"
-								placeholder="留空切现金，如国债/短融/黄金 ETF ID"
-								value={draft.regime.defensive_asset_instrument_id ?? ""}
-								onChange={(e) => {
-									const raw = e.currentTarget.value.trim();
-									const parsed = Number.parseInt(raw, 10);
+								options={defensiveInstrumentSearch.options}
+								value={
+									defensiveAssetId
+										? (defensiveInstrumentSearch.options.find((o) => o.instrumentId === defensiveAssetId) ??
+											defensiveSelectedOption)
+										: null
+								}
+								isLoading={defensiveInstrumentSearch.isLoading}
+								onQueryChange={defensiveInstrumentSearch.setQuery}
+								onSelect={(opt) => {
 									patchDraft((p) => ({
 										...p,
 										regime: {
 											...p.regime,
-											defensive_asset_instrument_id:
-												raw === "" || !Number.isInteger(parsed) || parsed < 1 ? null : parsed,
+											defensive_asset_instrument_id: opt ? opt.instrumentId : null,
 										},
 									}));
 								}}
-								className={INPUT_CLASS}
+								testId="strategy-v3-defensive-asset-autocomplete"
 							/>
-						</label>
+						</div>
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
 							移动止损（比例，如 0.1 = 10%）
 							<input

@@ -581,6 +581,30 @@ class SqliteSignalExecutionPlanStore:
             return None
         return _row_to_batch(tuple(row))
 
+    def delete_plan(self, plan_id: str) -> bool:
+        """Delete an unbooked signal plan (rejecting any plan with booked fill legs)."""
+        with self._write_tx():
+            conn = self._client.conn
+            exists = conn.execute(
+                "SELECT 1 FROM signal_execution_plans WHERE plan_id = ?",
+                (plan_id,),
+            ).fetchone()
+            if exists is None:
+                return False
+            legs = conn.execute(
+                "SELECT COUNT(*) FROM signal_plan_fill_legs WHERE plan_id = ?",
+                (plan_id,),
+            ).fetchone()
+            if legs is not None and int(legs[0]) > 0:
+                raise SignalPlanConflictError(
+                    f"cannot delete signal plan {plan_id} with booked fill legs"
+                )
+            conn.execute(
+                "DELETE FROM signal_execution_plans WHERE plan_id = ?",
+                (plan_id,),
+            )
+        return True
+
     def save_draft_batch(
         self,
         batch: OrderDraftBatchRecord,

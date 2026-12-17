@@ -512,6 +512,21 @@ class ManualAccountCommandHandler:
             label_lookup=self._instrument_label_lookup,
         )
 
+    def rename_account(self, *, account_id: str, name: str) -> AccountDefinition:
+        """Rename a MANUAL account display label without mutating immutable events."""
+        _reject_consolidated_write(account_id)
+        _ = self._manual_account(account_id)
+        cleaned = name.strip()
+        if not cleaned:
+            raise AppCommandError("account name must be non-empty")
+        renamer = getattr(self._journal, "rename_account", None)
+        if not callable(renamer):
+            raise AppCommandError("configured account journal does not support rename")
+        updated = renamer(account_id, cleaned)
+        if not isinstance(updated, AccountDefinition):
+            raise AppCommandError("unexpected rename_account return value")
+        return updated
+
     def record(self, command: RecordManualEventCommand) -> AccountCommandReceipt:
         """Append one normal business event with exact idempotency."""
         if command.event.event_type in {

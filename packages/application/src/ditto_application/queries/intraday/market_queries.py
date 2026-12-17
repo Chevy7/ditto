@@ -30,6 +30,8 @@ from ditto_data.intraday_cache import (
     IntradayPeriod,
     IntradayTickCacheStore,
     LiveAuctionData,
+    LiveBatchQuote,
+    LiveQuoteFallbackSourcePort,
     LiveVolumeComparison,
 )
 from ditto_data.lake.query_service import LakeQueryService
@@ -248,6 +250,7 @@ class IntradayMarketQueryService:
         live_store: EphemeralLiveStore,
         control_store: StateControlStore,
         lake_query: LakeQueryService,
+        fallback_quote_source: LiveQuoteFallbackSourcePort | None = None,
         cst_clock: Callable[[], datetime] = default_cst_now,
     ) -> None:
         self._bar_store = bar_store
@@ -255,7 +258,40 @@ class IntradayMarketQueryService:
         self._live_store = live_store
         self._store = control_store
         self._lake = lake_query
+        self._fallback_quote_source = fallback_quote_source
         self._cst_clock = cst_clock
+
+    def _fetch_quotes_with_fallback(
+        self,
+        ordered_symbols: Sequence[str],
+        *,
+        now_cst: datetime,
+    ) -> tuple[dict[str, LiveBatchQuote] | None, ApiIntradayFreshness, str | None]:
+        try:
+            return (
+                self._live_store.get_batch_quotes(ordered_symbols),
+                "intraday_live_ephemeral",
+                None,
+            )
+        except SourceFetchError as primary_exc:
+            if self._fallback_quote_source is None:
+                return None, "degraded_daily_fallback", str(primary_exc)
+            try:
+                fallback_quotes = self._fallback_quote_source.fetch_live_quotes(
+                    ordered_symbols, now_cst=now_cst
+                )
+            except SourceFetchError as fb_exc:
+                return (
+                    None,
+                    "degraded_daily_fallback",
+                    f"eltdx={primary_exc}; fallback={fb_exc}",
+                )
+            return (
+                fallback_quotes,
+                "degraded_tencent_fallback",
+                f"eltdx unavailable ({primary_exc}); "
+                "served via degraded_tencent_live HTTP fallback",
+            )
 
     def get_live_quotes(
         self,
@@ -321,16 +357,18 @@ class IntradayMarketQueryService:
                 items=(),
             )
 
-        try:
-            fetched = self._live_store.get_batch_quotes(ordered_symbols)
-        except SourceFetchError as exc:
+        fetched, freshness, degraded_reason = self._fetch_quotes_with_fallback(
+            ordered_symbols,
+            now_cst=now_cst,
+        )
+        if fetched is None:
             return LiveQuotesView(
-                freshness_semantics="degraded_daily_fallback",
+                freshness_semantics=freshness,
                 market_session=gate.market_session,
                 short_circuited=False,
                 short_circuit_reason=None,
                 fetched_at=now_cst,
-                degraded_reason=str(exc),
+                degraded_reason=degraded_reason,
                 items=(),
             )
 
@@ -372,12 +410,12 @@ class IntradayMarketQueryService:
             )
 
         return LiveQuotesView(
-            freshness_semantics="intraday_live_ephemeral",
+            freshness_semantics=freshness,
             market_session=gate.market_session,
             short_circuited=False,
             short_circuit_reason=None,
             fetched_at=now_cst,
-            degraded_reason=None,
+            degraded_reason=degraded_reason,
             items=tuple(items),
         )
 

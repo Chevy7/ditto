@@ -54,3 +54,9 @@ export async function listWatchedScreeners(enabledOnly = true): Promise<readonly
 export async function upsertWatchedScreener(body: UpsertWatchedScreenerBody): Promise<ScreenerSpecResponse> {
 	return apiClient.post("/api/v1/markets/screener/watched", { body });
 }
+
+export async function deleteWatchedScreener(screenerId: string): Promise<boolean> {
+	return apiClient.delete("/api/v1/markets/screener/watched/{screener_id}", {
+		params: { path: { screener_id: screenerId } },
+	});
+}

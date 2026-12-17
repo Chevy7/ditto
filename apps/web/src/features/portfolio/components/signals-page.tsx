@@ -343,13 +343,41 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 		enabled: Boolean(signalDate),
 	});
 
-	const signals = useMemo(() => {
+	const [strategyFilter, setStrategyFilter] = useState<string>("");
+	const [nettedPortfolioOnly, setNettedPortfolioOnly] = useState<boolean>(false);
+
+	const strategyFilterOptions = useMemo(() => {
 		const raw = signalsQuery.data?.signals ?? [];
-		if (clockMode === "historical" && clockAsOfDate) {
-			return raw.filter((s) => s.signal_date <= clockAsOfDate);
+		const map = new Map<string, { readonly id: string; readonly name: string; readonly isPortfolio: boolean }>();
+		for (const row of raw) {
+			if (!map.has(row.strategy_id)) {
+				map.set(row.strategy_id, {
+					id: row.strategy_id,
+					name: row.strategy_name,
+					isPortfolio: row.strategy_id.startsWith("portfolio:"),
+				});
+			}
 		}
-		return raw;
-	}, [clockAsOfDate, clockMode, signalsQuery.data?.signals]);
+		return Array.from(map.values());
+	}, [signalsQuery.data?.signals]);
+
+	const hasNettedPortfolioSignals = useMemo(
+		() => strategyFilterOptions.some((o) => o.isPortfolio),
+		[strategyFilterOptions],
+	);
+
+	const signals = useMemo(() => {
+		let rows = signalsQuery.data?.signals ?? [];
+		if (clockMode === "historical" && clockAsOfDate) {
+			rows = rows.filter((s) => s.signal_date <= clockAsOfDate);
+		}
+		if (nettedPortfolioOnly) {
+			rows = rows.filter((s) => s.strategy_id.startsWith("portfolio:"));
+		} else if (strategyFilter) {
+			rows = rows.filter((s) => s.strategy_id === strategyFilter);
+		}
+		return rows;
+	}, [clockAsOfDate, clockMode, nettedPortfolioOnly, signalsQuery.data?.signals, strategyFilter]);
 
 	const plansProgress = useSignalPlansProgress({
 		accountId: effectiveManualId || undefined,
@@ -1448,6 +1476,32 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 							</option>
 						))}
 					</select>
+					<select
+						aria-label="筛选策略或策略组合"
+						data-testid="signals-strategy-filter"
+						value={strategyFilter}
+						disabled={nettedPortfolioOnly}
+						onChange={(e) => setStrategyFilter(e.currentTarget.value)}
+						className={INPUT_CLASS}
+					>
+						<option value="">全部策略与组合</option>
+						{strategyFilterOptions.map((opt) => (
+							<option key={opt.id} value={opt.id}>
+								{opt.isPortfolio ? `组合净头寸 · ${opt.name}` : `策略 · ${opt.name}`}
+							</option>
+						))}
+					</select>
+					{hasNettedPortfolioSignals && (
+						<label className="inline-flex items-center gap-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-1 text-(--text-primary)">
+							<input
+								type="checkbox"
+								data-testid="signals-netted-only-toggle"
+								checked={nettedPortfolioOnly}
+								onChange={(e) => setNettedPortfolioOnly(e.currentTarget.checked)}
+							/>
+							仅看组合净头寸
+						</label>
+					)}
 					<fieldset
 						className="m-0 inline-flex overflow-hidden rounded-(--radius-3) border border-(--border-subtle) p-0"
 						aria-label="信号页三档分屏预设"

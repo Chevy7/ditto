@@ -20,6 +20,8 @@ import type {
 import {
 	usePruneIntradayCacheMutation,
 	useSystemBackupSqliteMutation,
+	useSystemBootstrapMutation,
+	useSystemBootstrapStatus,
 	useSystemDataHealth,
 	useSystemDoctorMutation,
 	useSystemFallbackSourceMutation,
@@ -461,6 +463,10 @@ export function SystemPage() {
 	const backupMutation = useSystemBackupSqliteMutation();
 	const fallbackMutation = useSystemFallbackSourceMutation();
 	const pruneCacheMutation = usePruneIntradayCacheMutation();
+	const bootstrapStatusQuery = useSystemBootstrapStatus();
+	const bootstrapMutation = useSystemBootstrapMutation();
+	const [bootstrapStartDate, setBootstrapStartDate] = useState("2025-01-01");
+	const [bootstrapEndDate, setBootstrapEndDate] = useState("");
 
 	const [targetDate, setTargetDate] = useState("");
 	const [receipt, setReceipt] = useState<ActionReceipt | null>(null);
@@ -1027,6 +1033,92 @@ export function SystemPage() {
 									onPrune={handlePruneIntradayCache}
 								/>
 							)}
+
+							{/* 26 表冷启动一键历史回补与实时进度面板 (Stage A3B / local-199) */}
+							<Panel data-testid="system-bootstrap-panel" className="shrink-0">
+								<PanelHeader
+									title="冷启动 26 表全量历史回补"
+									subtitle="按注册的 26 张 Parquet 黄金湖表逐表回补历史区间，并实时汇报完成进度与单表状态"
+								/>
+								<PanelBody scrollable={false} className="space-y-3 p-3 text-xs">
+									<div className="flex flex-wrap items-end gap-2">
+										<label className="grid gap-1 text-(--text-secondary)">
+											回补起始日
+											<input
+												aria-label="回补起始日"
+												data-testid="system-bootstrap-start-date"
+												type="date"
+												value={bootstrapStartDate}
+												onChange={(e) => setBootstrapStartDate(e.currentTarget.value)}
+												className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-2 py-1 font-data text-xs text-(--text-primary)"
+											/>
+										</label>
+										<label className="grid gap-1 text-(--text-secondary)">
+											回补截至日（留空至今日）
+											<input
+												aria-label="回补截至日"
+												data-testid="system-bootstrap-end-date"
+												type="date"
+												value={bootstrapEndDate}
+												onChange={(e) => setBootstrapEndDate(e.currentTarget.value)}
+												className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-2 py-1 font-data text-xs text-(--text-primary)"
+											/>
+										</label>
+										<Button
+											type="button"
+											size="sm"
+											data-testid="system-bootstrap-start-btn"
+											disabled={
+												bootstrapMutation.isPending ||
+												bootstrapStatusQuery.data?.status === "running" ||
+												!bootstrapStartDate
+											}
+											onClick={() => {
+												bootstrapMutation.mutate({
+													start_date: bootstrapStartDate,
+													end_date: bootstrapEndDate || null,
+													run_async: true,
+												});
+											}}
+										>
+											{bootstrapStatusQuery.data?.status === "running"
+												? "回补运行中…"
+												: bootstrapMutation.isPending
+													? "启动中…"
+													: "启动 26 表历史回补"}
+										</Button>
+										{bootstrapStatusQuery.data && (
+											<span
+												data-testid="system-bootstrap-summary"
+												className="font-data tabular-nums text-(--text-secondary)"
+											>
+												状态：{bootstrapStatusQuery.data.status} · {bootstrapStatusQuery.data.completed_datasets}/
+												{bootstrapStatusQuery.data.total_datasets} 表完成（
+												{bootstrapStatusQuery.data.progress_pct.toFixed(1)}%）
+												{bootstrapStatusQuery.data.current_dataset
+													? ` · 当前：${bootstrapStatusQuery.data.current_dataset}`
+													: ""}
+											</span>
+										)}
+									</div>
+									{bootstrapStatusQuery.data && bootstrapStatusQuery.data.status !== "idle" && (
+										<div className="space-y-1.5">
+											<progress
+												aria-label="26 表历史回补进度"
+												data-testid="system-bootstrap-progress"
+												max={100}
+												value={Math.max(0, Math.min(100, bootstrapStatusQuery.data.progress_pct))}
+												className="h-2 w-full accent-(--brand-accent)"
+											/>
+											{bootstrapStatusQuery.data.error && (
+												<p role="alert" className="text-(--status-warn-fg)">
+													{bootstrapStatusQuery.data.error}
+												</p>
+											)}
+										</div>
+									)}
+								</PanelBody>
+							</Panel>
 
 							{/* 第 3 层：黄金湖表水位矩阵 + 真·定点重拉 */}
 							<Panel data-info-level="l1" data-info-unit="lake-watermarks" className="shrink-0">

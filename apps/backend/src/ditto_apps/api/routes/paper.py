@@ -286,13 +286,29 @@ async def get_paper_auto_follow(
             data=PaperAutoFollowResponse(
                 account_id=account_id,
                 strategy_id=None,
+                strategy_portfolio_id=None,
                 auto_follow=False,
                 price_mode="next_open",
                 slippage_bps=2.0,
                 updated_at=None,
             )
         )
-    return APIResponse(data=PaperAutoFollowResponse.model_validate(binding))
+    portfolio_id = (
+        binding.strategy_id.removeprefix("portfolio:")
+        if binding.strategy_id.startswith("portfolio:")
+        else None
+    )
+    return APIResponse(
+        data=PaperAutoFollowResponse(
+            account_id=binding.account_id,
+            strategy_id=binding.strategy_id,
+            strategy_portfolio_id=portfolio_id,
+            auto_follow=binding.auto_follow,
+            price_mode=binding.price_mode,
+            slippage_bps=binding.slippage_bps,
+            updated_at=binding.updated_at,
+        )
+    )
 
 
 @router.put(
@@ -307,18 +323,38 @@ async def configure_paper_auto_follow(
     automation: Annotated[Wave2EodSignalAutomation, FromComponent()],
 ) -> APIResponse[PaperAutoFollowResponse]:
     """Bind or toggle mechanical Wave 2 auto-follow for one PAPER account."""
+    resolved_strategy_id = (
+        f"portfolio:{body.strategy_portfolio_id}"
+        if body.strategy_portfolio_id
+        else (body.strategy_id or "")
+    )
     try:
         binding = await asyncio.to_thread(
             automation.configure_paper_auto_follow,
             account_id=account_id,
-            strategy_id=body.strategy_id,
+            strategy_id=resolved_strategy_id,
             auto_follow=body.auto_follow,
             price_mode=body.price_mode,
             slippage_bps=body.slippage_bps,
         )
     except (AppCommandError, AppConflictError, AppNotFoundError, ValueError) as exc:
         _raise_error(exc)
-    return APIResponse(data=PaperAutoFollowResponse.model_validate(binding))
+    portfolio_id = (
+        binding.strategy_id.removeprefix("portfolio:")
+        if binding.strategy_id.startswith("portfolio:")
+        else None
+    )
+    return APIResponse(
+        data=PaperAutoFollowResponse(
+            account_id=binding.account_id,
+            strategy_id=binding.strategy_id,
+            strategy_portfolio_id=portfolio_id,
+            auto_follow=binding.auto_follow,
+            price_mode=binding.price_mode,
+            slippage_bps=binding.slippage_bps,
+            updated_at=binding.updated_at,
+        )
+    )
 
 
 @router.post(

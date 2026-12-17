@@ -206,6 +206,26 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
         rows = self._db.execute(_LIST_ACCOUNTS).fetchall()
         return tuple(_account_from_row(row) for row in rows)
 
+    def rename_account(self, account_id: str, new_name: str) -> AccountDefinition:
+        """Update account display name without mutating immutable ledger events."""
+        cleaned = new_name.strip()
+        if not cleaned:
+            raise AccountLedgerError("account display name must be non-empty")
+        existing = self.get_account(account_id)
+        if existing is None:
+            raise AccountJournalConflictError(f"account not found: {account_id}")
+        self._db.execute(
+            "UPDATE account_journal_accounts SET account_name = ? WHERE account_id = ?",
+            (cleaned, account_id),
+        )
+        self._db.commit()
+        updated = self.get_account(account_id)
+        if updated is None:
+            raise AccountJournalIntegrityError(
+                f"account vanished after rename: {account_id}"
+            )
+        return updated
+
     def append(self, event: AccountEvent) -> AccountEvent:
         """Append exactly one immutable event."""
         return self.append_many((event,))[0]

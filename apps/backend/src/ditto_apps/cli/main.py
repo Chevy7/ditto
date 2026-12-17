@@ -11,6 +11,7 @@ from ditto_apps.cli.commands.init import app as init_app
 from ditto_apps.cli.commands.ops import app as ops_app
 from ditto_apps.cli.commands.query import app as query_app
 from ditto_apps.cli.commands.serve import serve as serve_command
+from ditto_apps.cli.commands.setup import setup as setup_command
 from ditto_apps.cli.commands.strategy import app as strategy_app
 
 app = typer.Typer(
@@ -27,6 +28,7 @@ app.add_typer(query_app, name="query")
 app.add_typer(strategy_app, name="strategy")
 app.add_typer(ops_app, name="ops")
 app.command("serve")(serve_command)
+app.command("setup")(setup_command)
 
 
 @app.callback()

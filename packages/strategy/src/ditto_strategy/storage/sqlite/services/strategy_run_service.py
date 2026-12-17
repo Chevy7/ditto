@@ -273,6 +273,13 @@ class StrategyRunLifecycleStore:
         """标记为已取消."""
         return self._writer.update_status(run_id, RunStatus.CANCELLED)
 
+    def delete_terminal_run(self, run_id: str) -> bool:
+        """Delete a failed or cancelled run record if supported by writer."""
+        deleter = getattr(self._writer, "delete_terminal_run", None)
+        if not callable(deleter):
+            return False
+        return bool(deleter(run_id))
+
     def update_progress(
         self,
         run_id: str,
