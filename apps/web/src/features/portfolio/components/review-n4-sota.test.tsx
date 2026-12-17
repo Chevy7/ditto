@@ -219,6 +219,62 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		}
 	});
 
+	it("keeps reconciling a Paper account bound to an archived strategy without offering it as a comparator", async () => {
+		server.use(
+			http.get("/api/v1/paper/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "paper-archived",
+								account_kind: "paper",
+								account_name: "归档策略模拟盘",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+								bound_strategy_id: "strat-old",
+								bound_strategy_name: "旧版动量",
+							},
+						],
+					},
+				}),
+			),
+		);
+		render(
+			<ReviewCockpitPage
+				initialAccountId="manual-a"
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-15"
+				strategyOptions={[
+					{ strategyId: "strat-v3-1", name: "趋势动量 v3" },
+					{ strategyId: "strat-old", name: "旧版动量", archived: true },
+				]}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+
+		const driftRequests: string[] = [];
+		const onRequest = ({ request }: { request: Request }) => {
+			const url = new URL(request.url);
+			if (url.pathname === "/api/v1/portfolio/review/live-backtest-drift") {
+				driftRequests.push(`${url.searchParams.get("paper_account_id")}:${url.searchParams.get("strategy_id")}`);
+			}
+		};
+		server.events.on("request:start", onRequest);
+		try {
+			await screen.findByTestId("review-cash-identity");
+			// Archived is still in the catalog: the bound strategy reconciles and is not a dead selection.
+			fireEvent.change(screen.getByLabelText("对照 Paper 账户"), { target: { value: "paper-archived" } });
+			expect(await screen.findByTestId("review-live-backtest-drift-panel")).toBeInTheDocument();
+			expect(driftRequests).toEqual(["paper-archived:strat-old"]);
+			expect(screen.queryByTestId("review-drift-needs-strategy")).toBeNull();
+			const modelSelect = screen.getByLabelText("对照 Model 策略");
+			expect(within(modelSelect).queryByRole("option", { name: /旧版动量/ })).toBeNull();
+			expect(within(modelSelect).getByRole("option", { name: /趋势动量 v3/ })).toBeInTheDocument();
+		} finally {
+			server.events.removeListener("request:start", onRequest);
+		}
+	});
+
 	it("fetches GET /api/v1/portfolio/review/report-markdown on click, opens preview modal with copy-to-clipboard and .md download", async () => {
 		const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report-md");
 		const revokeUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});

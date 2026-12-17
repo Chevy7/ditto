@@ -42,6 +42,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		test.setTimeout(120_000);
 		const browserErrors = captureBrowserErrors(page);
 		const httpFailures: string[] = [];
+		let measuredPlaceholders = 0;
 		page.on("response", (response) => {
 			if (response.status() >= 400) {
 				httpFailures.push(`${response.status()} ${new URL(response.url()).pathname}`);
@@ -72,8 +73,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			expect(headingAudit.h1s, `route ${route.id} visible h1 count`).toBe(1);
 			expect(headingAudit.skipped, `route ${route.id} heading levels ${headingAudit.levels.join(",")}`).toBe(false);
 			await expectNoSeriousA11yBothThemes(page);
-			await expectReadablePlaceholdersBothThemes(page);
+			measuredPlaceholders += await expectReadablePlaceholdersBothThemes(page);
 		}
+		// A scan that measured nothing proves nothing: the 17 routes carry placeholder fields.
+		expect(measuredPlaceholders, "placeholder fields measured across the 17 routes").toBeGreaterThanOrEqual(6);
 		expect(httpFailures, "no HTTP response >= 400 across the 17 routes").toEqual([]);
 
 		// Verify 17-route zero expansion: retired routes remain Not Found

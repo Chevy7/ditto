@@ -5,18 +5,21 @@ export interface InstrumentFallbackLabels {
 
 /**
  * Labels for an instrument whose master row is missing from the caller's data.
- * The id shows once, as the code, and never again as the name.
+ * A `null` code means the caller looked the id up and the master has no row; an
+ * omitted code means the caller has no code column and asserts nothing. The id
+ * shows once, as the code, and never again as the name.
  */
 export function instrumentFallbackLabels(
 	instrumentId: number,
 	tsCode?: string | null | undefined,
 ): InstrumentFallbackLabels {
-	return tsCode ? { tsCode, name: "名称缺失" } : { tsCode: `#${instrumentId}`, name: "未登记标的" };
+	if (tsCode) return { tsCode, name: "名称缺失" };
+	return tsCode === null
+		? { tsCode: `#${instrumentId}`, name: "未登记标的" }
+		: { tsCode: `#${instrumentId}`, name: "标的" };
 }
 
-/** One readable label: the code when it is known, else the unmapped name beside its id. */
+/** One readable label: the code when it is known, else the bare id (asserting nothing about registration). */
 export function instrumentDisplayLabel(instrumentId: number, tsCode?: string | null | undefined): string {
-	if (tsCode) return tsCode;
-	const labels = instrumentFallbackLabels(instrumentId);
-	return `${labels.name} ${labels.tsCode}`;
+	return tsCode ?? `标的 #${instrumentId}`;
 }

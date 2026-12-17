@@ -43,9 +43,11 @@ export function PortfolioReviewWorkflow(props: PortfolioReviewWorkflowProps) {
 
 	const strategyOptions = useMemo<readonly ReviewStrategyOption[]>(
 		() =>
-			(strategiesQuery.data ?? [])
-				.filter((spec) => spec.state !== "archived")
-				.map((spec) => ({ strategyId: spec.strategy_id, name: spec.name })),
+			(strategiesQuery.data ?? []).map((spec) => ({
+				strategyId: spec.strategy_id,
+				name: spec.name,
+				archived: spec.state === "archived",
+			})),
 		[strategiesQuery.data],
 	);
 

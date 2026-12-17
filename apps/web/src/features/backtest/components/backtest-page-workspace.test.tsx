@@ -212,7 +212,7 @@ describe("BacktestPage governed workspace", () => {
 		expect(screen.getByText(/1,000,000/)).toBeInTheDocument();
 
 		await user.click(screen.getByRole("tab", { name: "成交" }));
-		expect(screen.getByText("未登记标的 #600519")).toBeInTheDocument();
+		expect(screen.getByText("标的 #600519")).toBeInTheDocument();
 		expect(screen.getByText(/12,500/)).toBeInTheDocument();
 
 		await user.click(screen.getByRole("tab", { name: "审计证据" }));

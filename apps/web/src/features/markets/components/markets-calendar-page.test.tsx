@@ -124,8 +124,16 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		expect(within(list).getByText("美联储 FOMC 利率决议")).toBeInTheDocument();
 	});
 
-	it("sends the live anchor explicitly, counts down from today and names every backend category in Chinese", async () => {
-		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
+	it.each([
+		{ label: "a stale live boundary", boundary: ["2026-10-13", "PRE_OPEN"] as const },
+		{ label: "no live boundary", boundary: null },
+	])("lets the server anchor the live calendar when the store has $label", async ({ boundary }) => {
+		if (boundary) {
+			useQueryClockStore.getState().setLiveBoundary(boundary[0], boundary[1]);
+		} else {
+			useQueryClockStore.getState().reset();
+		}
+		const serverToday = "2026-10-15";
 		const calendarQueries: string[] = [];
 		const onRequest = ({ request }: { request: Request }) => {
 			const url = new URL(request.url);
@@ -135,7 +143,7 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		server.use(
 			http.get("/api/v1/markets/calendar", ({ request }) => {
 				const params = new URL(request.url).searchParams;
-				const asOfDate = params.get("as_of_date") ?? "2026-10-15";
+				const asOfDate = params.get("as_of_date") ?? serverToday;
 				const row = (eventId: string, category: string, eventDate: string, title: string): Record<string, unknown> => ({
 					event_id: eventId,
 					source: category === "share_unlock" ? "lake_corporate" : "macro_calendar",
@@ -176,10 +184,10 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 			const list = screen.getByRole("region", { name: "即将到来事件倒计时清单" });
 			await within(list).findAllByText("中国 10 月 LPR 报价");
 
-			// Live mode pins the countdown anchor to the live boundary instead of a server default.
+			// Live mode sends no clock pair; the server's clock decides which day is "today".
 			const query = new URLSearchParams(calendarQueries.at(-1));
-			expect(query.get("as_of_date")).toBe("2026-10-15");
-			expect(query.get("phase")).toBe("POST_CLOSE");
+			expect(query.has("as_of_date")).toBe(false);
+			expect(query.has("phase")).toBe(false);
 
 			expect(within(list).getByText("3 天前")).toBeInTheDocument();
 			expect(within(list).getByText("今天")).toBeInTheDocument();

@@ -2,13 +2,16 @@ import { describe, expect, it } from "vitest";
 import { instrumentDisplayLabel, instrumentFallbackLabels } from "./instrument-label";
 
 describe("instrumentFallbackLabels", () => {
-	it("names an instrument outside the master once, by its id", () => {
-		expect(instrumentFallbackLabels(42)).toEqual({ tsCode: "#42", name: "未登记标的" });
+	it("calls an instrument unregistered only when a lookup found no master row", () => {
+		expect(instrumentFallbackLabels(42, null)).toEqual({ tsCode: "#42", name: "未登记标的" });
+		// No code column: the caller cannot know, so the label asserts nothing.
+		expect(instrumentFallbackLabels(42)).toEqual({ tsCode: "#42", name: "标的" });
 	});
 
-	it("reads as one label: the code, or the unmapped name beside its id", () => {
+	it("reads as one label: the code, or the bare id", () => {
 		expect(instrumentDisplayLabel(42, "600519.SH")).toBe("600519.SH");
-		expect(instrumentDisplayLabel(42)).toBe("未登记标的 #42");
+		expect(instrumentDisplayLabel(42)).toBe("标的 #42");
+		expect(instrumentDisplayLabel(42, null)).toBe("标的 #42");
 	});
 
 	it("keeps a known code and flags only the missing name", () => {

@@ -62,6 +62,8 @@ const LazyMarkdownReportModal = lazy(() =>
 export interface ReviewStrategyOption {
 	readonly strategyId: string;
 	readonly name: string;
+	/** Still served by the backend, but no longer offered as a comparator. */
+	readonly archived?: boolean | undefined;
 }
 
 export interface ReviewInstrumentLabel {
@@ -258,6 +260,8 @@ export function ReviewCockpitPage({
 	// then a guess, so nothing may conclude it yet.
 	const strategyCatalogReady = catalogStrategyOptions !== undefined;
 	const strategyOptions = catalogStrategyOptions ?? [];
+	// An account bound to an archived strategy keeps its drift panel; the select just stops offering it.
+	const selectableStrategyOptions = strategyOptions.filter((opt) => !opt.archived);
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
@@ -980,7 +984,7 @@ export function ReviewCockpitPage({
 							className={INPUT_CLASS}
 						>
 							<option value="">对照策略：未指定</option>
-							{strategyOptions.map((opt) => (
+							{selectableStrategyOptions.map((opt) => (
 								<option key={opt.strategyId} value={opt.strategyId}>
 									Model · {opt.name}
 								</option>
@@ -1387,7 +1391,7 @@ export function ReviewCockpitPage({
 										className={INPUT_CLASS}
 									>
 										<option value="">选择 Model 策略</option>
-										{strategyOptions.map((opt) => (
+										{selectableStrategyOptions.map((opt) => (
 											<option key={opt.strategyId} value={opt.strategyId}>
 												Model · {opt.name}
 											</option>
@@ -1485,7 +1489,7 @@ export function ReviewCockpitPage({
 					)}
 
 					{/* Stage N4 Live/Paper vs Backtest Daily Drift Reconciliation Panel (lazy-loaded) */}
-					{driftPaperAccountId && strategyCatalogReady && !driftStrategyId && (
+					{driftPaperAccountId && paperAccountsQuery.isSuccess && strategyCatalogReady && !driftStrategyId && (
 						<p
 							role="status"
 							data-testid="review-drift-needs-strategy"

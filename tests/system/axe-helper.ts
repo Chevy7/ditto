@@ -140,20 +140,22 @@ export async function expectNoSeriousA11yFourWay(page: Page): Promise<void> {
 
 /**
  * Placeholder text is invisible to axe: measure it directly, in both V15 themes, against WCAG AA
- * 4.5:1 on whatever surface the field sits on. Fails naming every placeholder that falls short.
+ * 4.5:1 on whatever surface the field sits on. Fails naming every placeholder that falls short, and
+ * returns how many placeholders the first theme measured so a caller can tell a pass with nothing
+ * to check from a real one.
  */
-export async function expectReadablePlaceholdersBothThemes(page: Page): Promise<void> {
+export async function expectReadablePlaceholdersBothThemes(page: Page): Promise<number> {
 	const { originalTheme, originalRegion } = await page.evaluate(() => ({
 		originalTheme: document.documentElement.getAttribute("data-theme"),
 		originalRegion: document.documentElement.getAttribute("data-market-region"),
 	}));
 	const activeRegion: V15MarketRegion = originalRegion === "intl" ? "intl" : "cn";
-	const lowContrast = (): Promise<string[]> =>
+	const lowContrast = (): Promise<{ low: string[]; measured: number }> =>
 		page.evaluate(() => {
 			// Canvas resolves any CSS colour (oklch included) to sRGB bytes, alpha included.
 			const context = document.createElement("canvas").getContext("2d");
+			if (!context) throw new Error("No canvas 2D context: placeholder contrast cannot be measured");
 			const rgba = (color: string): [number, number, number, number] | null => {
-				if (!context) return null;
 				context.clearRect(0, 0, 1, 1);
 				context.fillStyle = "rgba(0, 0, 0, 0)";
 				context.fillStyle = color;
@@ -176,15 +178,17 @@ export async function expectReadablePlaceholdersBothThemes(page: Page): Promise<
 				return [255, 255, 255];
 			};
 			const low: string[] = [];
+			let measured = 0;
 			for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
 				"input[placeholder], textarea[placeholder]",
 			)) {
 				const box = field.getBoundingClientRect();
 				const style = getComputedStyle(field);
 				if (box.width <= 1 || box.height <= 1 || style.visibility === "hidden") continue;
-				const surface = surfaceOf(field);
 				const text = rgba(getComputedStyle(field, "::placeholder").color);
-				if (!text) continue;
+				if (!text) throw new Error(`Placeholder colour of "${field.getAttribute("placeholder")}" did not resolve`);
+				measured += 1;
+				const surface = surfaceOf(field);
 				const blended = [0, 1, 2].map(
 					(index) => (text[3] ?? 1) * (text[index] ?? 0) + (1 - (text[3] ?? 1)) * (surface[index] ?? 0),
 				) as [number, number, number];
@@ -194,13 +198,17 @@ export async function expectReadablePlaceholdersBothThemes(page: Page): Promise<
 					(Math.max(textLuminance, surfaceLuminance) + 0.05) / (Math.min(textLuminance, surfaceLuminance) + 0.05);
 				if (ratio < 4.5) low.push(`"${field.getAttribute("placeholder")}" ${ratio.toFixed(2)}:1`);
 			}
-			return low;
+			return { low, measured };
 		});
 	try {
+		let measured = 0;
 		for (const theme of ["mist", "carbon"] as const) {
 			await applyVariant(page, theme, activeRegion);
-			expect(await lowContrast(), `${theme} placeholder contrast`).toEqual([]);
+			const pass = await lowContrast();
+			expect(pass.low, `${theme} placeholder contrast`).toEqual([]);
+			if (theme === "mist") measured = pass.measured;
 		}
+		return measured;
 	} finally {
 		await restoreAttributes(page, originalTheme, originalRegion);
 	}

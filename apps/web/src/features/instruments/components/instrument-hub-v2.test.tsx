@@ -5,6 +5,7 @@ import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
 import { server } from "@/mocks/server";
 import { InstrumentHubPage } from "./instrument-hub-page";
@@ -156,11 +157,25 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 			expect(screen.queryAllByTestId("error-state-icon")).toHaveLength(0);
 			expect(screen.queryByTestId("cockpit-stub")).toBeNull();
 			expect(screen.getByRole("button", { name: "返回上一页（Esc）" })).toBeInTheDocument();
-			// The label promises Esc: the key goes back, and the shell's trail fallback is not reached.
+			// The label promises Esc: exactly one back, and the shell's trail fallback (mounted first) is not reached.
+			const fallbackTrailPop = vi.fn(() => true);
+			const detachFallback = attachGlobalShortcuts({ priority: "fallback", onEscape: fallbackTrailPop });
 			const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
-			fireEvent.keyDown(window, { key: "Escape" });
-			expect(back).toHaveBeenCalledOnce();
-			back.mockRestore();
+			try {
+				fireEvent.keyDown(window, { key: "Escape" });
+				expect(back).toHaveBeenCalledOnce();
+				expect(fallbackTrailPop).not.toHaveBeenCalled();
+				// A modal (the command palette) unwinds first and leaves the page in place.
+				const closePalette = vi.fn(() => true);
+				const detachModal = attachGlobalShortcuts({ priority: "modal", onEscape: closePalette });
+				fireEvent.keyDown(window, { key: "Escape" });
+				expect(closePalette).toHaveBeenCalledOnce();
+				expect(back).toHaveBeenCalledOnce();
+				detachModal();
+			} finally {
+				back.mockRestore();
+				detachFallback();
+			}
 			expect(screen.getByRole("link", { name: "前往系统页" })).toHaveAttribute("href", "/system");
 
 			// The watchlist shortcut is a dead control for an unknown instrument.
@@ -207,6 +222,36 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		} finally {
 			server.events.removeListener("request:start", onRequest);
 		}
+	});
+
+	it("keeps a known instrument on the page when a background identity refetch fails", async () => {
+		let failRefetch = false;
+		server.use(
+			http.get("/api/v1/metadata/instruments/:id", () => {
+				if (failRefetch) return HttpResponse.json({ detail: "database is locked" }, { status: 500 });
+				return HttpResponse.json({
+					data: {
+						asset_class: "stock",
+						exchange: "SSE",
+						instrument_id: 1000001,
+						is_active: true,
+						list_date: "2001-08-27",
+						name: "贵州茅台",
+						ticker: "600519",
+					},
+				});
+			}),
+		);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<InstrumentHubPage search={{ tab: "chart" }} />, {
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		expect(await screen.findByTestId("cockpit-stub")).toBeInTheDocument();
+
+		failRefetch = true;
+		await act(() => queryClient.refetchQueries());
+		expect(screen.getByTestId("cockpit-stub")).toBeInTheDocument();
+		expect(screen.queryByText("标的身份读取失败")).toBeNull();
 	});
 
 	it("handles fundamentals error retry and empty state cleanly", async () => {

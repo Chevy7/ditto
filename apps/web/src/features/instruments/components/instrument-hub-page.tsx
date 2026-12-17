@@ -111,17 +111,16 @@ export function InstrumentHubPage({
 		});
 	}, [identityKnown, instrumentId, instrumentLabel]);
 
-	// Esc goes back like the button says; stopPropagation keeps the shell's trail fallback out.
+	// Esc goes back like the button says. Registered at default priority so it joins
+	// the layered unwind: a modal (⌘K) still wins and the shell's trail fallback never runs with it.
 	useEffect(() => {
 		if (!unknownInstrument) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
-			event.preventDefault();
-			event.stopPropagation();
-			window.history.back();
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
+		return attachGlobalShortcuts({
+			onEscape: () => {
+				window.history.back();
+				return true;
+			},
+		});
 	}, [unknownInstrument]);
 
 	if (unknownInstrument) {
@@ -151,7 +150,8 @@ export function InstrumentHubPage({
 	}
 	// Loading and failure keep the page title: every state has exactly one h1.
 	const pageTitle = <h1 className="text-base font-semibold text-(--color-foreground)">标的详情</h1>;
-	if (detailQuery.error) {
+	// A failed background refetch must not replace a working page: only a missing identity is an error state.
+	if (detailQuery.error && !detailQuery.data) {
 		return (
 			<section className="flex h-full flex-col gap-3 p-6">
 				{pageTitle}

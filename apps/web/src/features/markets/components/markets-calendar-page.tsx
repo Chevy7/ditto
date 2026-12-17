@@ -6,7 +6,7 @@ import { InstrumentAutocomplete, type InstrumentAutocompleteOption, ShareConserv
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
 import { useNavigationTrailStore } from "@/features/navigation";
-import { useQueryClockStore } from "@/features/shell";
+import { toQueryClockParams, useQueryClockStore } from "@/features/shell";
 import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
@@ -117,11 +117,12 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockPhase = useQueryClockStore((s) => s.phase);
-	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
-	const clockLivePhase = useQueryClockStore((s) => s.livePhase);
 	const isHistorical = clockMode === "historical";
+	// Live mode sends no clock: the server's live clock is the anchor, so a stale
+	// or unknown client boundary can never decide which day is "today".
+	const snapshotClock = toQueryClockParams({ mode: clockMode, asOfDate: clockAsOfDate, phase: clockPhase });
 
-	const anchorDate = isHistorical && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso());
+	const anchorDate = (isHistorical && clockAsOfDate) || shanghaiTodayIso();
 	const [monthIso, setMonthIso] = useState<string>(() => initialMonth ?? anchorDate.slice(0, 7));
 	const [category, setCategory] = useState<CategoryFilter>("all");
 	const [holdingsOnly, setHoldingsOnly] = useState(false);
@@ -142,25 +143,20 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 		() => ({
 			startDate: bounds.startDate,
 			endDate: bounds.endDate,
-			// The anchor is always sent. In live mode it is the live boundary (else Shanghai today),
-			// so a lagging data watermark never relabels a past event as an upcoming one.
-			asOfDate: anchorDate,
-			phase: isHistorical && clockAsOfDate ? clockPhase : clockLivePhase,
+			asOfDate: snapshotClock?.as_of_date,
+			phase: snapshotClock?.phase,
 			accountId,
 			category: category === "all" ? undefined : category,
 			holdingsOnly,
 		}),
 		[
 			accountId,
-			anchorDate,
 			bounds.endDate,
 			bounds.startDate,
 			category,
-			clockAsOfDate,
-			clockLivePhase,
-			clockPhase,
 			holdingsOnly,
-			isHistorical,
+			snapshotClock?.as_of_date,
+			snapshotClock?.phase,
 		],
 	);
 

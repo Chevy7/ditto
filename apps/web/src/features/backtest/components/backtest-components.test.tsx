@@ -99,8 +99,8 @@ describe("BacktestTrades", () => {
 
 	it("仅显示契约提供的 instrument identity", async () => {
 		render(<BacktestTrades jobId="bt-001" />, { wrapper: createWrapper() });
-		await expect(screen.findByText("未登记标的 #600519")).resolves.toBeInTheDocument();
-		expect(screen.getByText("未登记标的 #300750")).toBeInTheDocument();
+		await expect(screen.findByText("标的 #600519")).resolves.toBeInTheDocument();
+		expect(screen.getByText("标的 #300750")).toBeInTheDocument();
 		expect(screen.queryByText("贵州茅台")).not.toBeInTheDocument();
 	});
 

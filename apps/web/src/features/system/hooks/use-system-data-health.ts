@@ -34,6 +34,9 @@ export function useSystemDataHealth() {
 		queryKey: systemDataHealthKeys.all,
 		queryFn: fetchSystemDataHealth,
 		staleTime: 30_000,
+		// The shell's alert capsule and live clock boundary sit on this query with no
+		// navigation to refresh them: poll so a wave failing or a day rolling over is seen.
+		refetchInterval: 60_000,
 	});
 
 	const asOfDate = query.data?.current_clock.as_of_date;
