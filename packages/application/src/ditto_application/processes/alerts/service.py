@@ -269,6 +269,9 @@ class IntradayStopBreachCandidate:
     last_price: float
     stop_price: float
     account_id: str | None = None
+    # Set when the triggering quote came from the HTTP fallback, not eltdx.
+    degraded_source: str | None = None
+    degraded_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,6 +283,21 @@ class WatchlistBreakoutCandidate:
     last_price: float
     entry_price: float
     direction: Literal["above", "below"] = "above"
+    degraded_source: str | None = None
+    degraded_reason: str | None = None
+
+
+_DEGRADED_SUBTITLE_SUFFIX: Final = " · 降级行情(腾讯兜底)"
+
+
+def _degraded_quote_note(source: str | None, reason: str | None) -> str:
+    """Body note for a fallback-served quote; empty for the primary source."""
+    if source is None:
+        return ""
+    return (
+        "行情来源降级: 主源 eltdx 不可用, 价格来自腾讯 HTTP 兜底, 请复核"
+        f" ({reason or source})。"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -788,7 +806,13 @@ class TieredAlertService:
             return None
         day_iso = trade_date.isoformat()
         acct_note = f" [{candidate.account_id}]" if candidate.account_id else ""
-        subtitle = f"现价 {candidate.last_price:.2f} <= 止损 {candidate.stop_price:.2f}"
+        degraded_note = _degraded_quote_note(
+            candidate.degraded_source, candidate.degraded_reason
+        )
+        subtitle = (
+            f"现价 {candidate.last_price:.2f} <= 止损 {candidate.stop_price:.2f}"
+            + (_DEGRADED_SUBTITLE_SUFFIX if degraded_note else "")
+        )
         return self.dispatch(
             AlertEvent(
                 rule_key="decision_intraday_1r_stop_breach",
@@ -799,7 +823,7 @@ class TieredAlertService:
                 body=(
                     f"{candidate.ts_code} {candidate.name}{acct_note} "
                     f"现价 {candidate.last_price:.2f} 已跌破预设 1R 止损价 "
-                    f"{candidate.stop_price:.2f}。"
+                    f"{candidate.stop_price:.2f}。{degraded_note}"
                 ),
                 now=now,
             )
@@ -829,8 +853,12 @@ class TieredAlertService:
         title_prefix = "Ditto 自选入场提醒" if is_above else "Ditto 自选止损提醒"
         base_subject = candidate.ts_code.strip().upper()
         subject_key = base_subject if is_above else f"{base_subject}:below"
+        degraded_note = _degraded_quote_note(
+            candidate.degraded_source, candidate.degraded_reason
+        )
         subtitle = (
             f"现价 {candidate.last_price:.2f} {op_label} {candidate.entry_price:.2f}"
+            + (_DEGRADED_SUBTITLE_SUFFIX if degraded_note else "")
         )
         return self.dispatch(
             AlertEvent(
@@ -842,7 +870,7 @@ class TieredAlertService:
                 body=(
                     f"自选股 {candidate.ts_code} {candidate.name} 现价 "
                     f"{candidate.last_price:.2f} 已{op_label}{level_label} "
-                    f"{candidate.entry_price:.2f}。"
+                    f"{candidate.entry_price:.2f}。{degraded_note}"
                 ),
                 now=now,
             )

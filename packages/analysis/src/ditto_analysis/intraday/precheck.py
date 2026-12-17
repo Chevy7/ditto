@@ -230,6 +230,9 @@ def compute_order_book_metrics(
     planned = _positive_finite(planned_order_cny)
     order_to_depth: float | None = None
     warnings: list[str] = []
+    if not buys and not sells:
+        # A quote without a book (HTTP fallback) is no proof of liquidity.
+        warnings.append("5-level depth unavailable; liquidity cannot be assessed")
     if planned is not None:
         if exec_depth > 0.0:
             order_to_depth = planned / exec_depth

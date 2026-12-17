@@ -1617,6 +1617,11 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					<span className="font-data text-(--text-tertiary)">
 						口径：{preOpenResult.freshness_semantics} · 会话 {preOpenResult.market_session}
 					</span>
+					{preOpenResult.degraded_reason && (
+						<span data-testid="signals-pre-open-degraded" className="basis-full text-(--status-warn-fg)">
+							降级行情，缺五档时不判为可执行：{preOpenResult.degraded_reason}
+						</span>
+					)}
 				</section>
 			)}
 

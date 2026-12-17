@@ -31,6 +31,7 @@ from ditto_data.intraday_cache import (
     IntradayTickCacheStore,
     LiveAuctionData,
     LiveBatchQuote,
+    LiveFullQuote,
     LiveQuoteFallbackSourcePort,
     LiveVolumeComparison,
 )
@@ -64,6 +65,9 @@ __all__ = [
     "LiveMicrostructureView",
     "LiveQuoteItemView",
     "LiveQuotesView",
+    "fetch_live_batch_quotes",
+    "fetch_live_full_quotes",
+    "quote_only_full_quote",
 ]
 
 type IntradayOverlayName = Literal["reference_lines", "vwap", "structure_events"]
@@ -122,6 +126,96 @@ class IntradayBarsQueryRequest:
     lookback_days: int = 10
     overlays: tuple[IntradayOverlayName, ...] = ()
     refresh: bool = True
+
+
+def _live_quotes_with_fallback[QuoteT](
+    primary: Callable[[Sequence[str]], dict[str, QuoteT]],
+    fallback_quote_source: LiveQuoteFallbackSourcePort | None,
+    symbols: Sequence[str],
+    *,
+    now_cst: datetime | None,
+    convert: Callable[[LiveBatchQuote], QuoteT],
+    note: str,
+) -> tuple[dict[str, QuoteT] | None, ApiIntradayFreshness, str | None]:
+    """``primary`` quotes, else the fallback mapped by ``convert``, else ``None``."""
+    try:
+        return primary(symbols), "intraday_live_ephemeral", None
+    except SourceFetchError as primary_exc:
+        if fallback_quote_source is None:
+            return None, "degraded_daily_fallback", str(primary_exc)
+        try:
+            fallback_quotes = fallback_quote_source.fetch_live_quotes(
+                symbols, now_cst=now_cst
+            )
+        except SourceFetchError as fb_exc:
+            return (
+                None,
+                "degraded_daily_fallback",
+                f"eltdx={primary_exc}; fallback={fb_exc}",
+            )
+        return (
+            {symbol: convert(quote) for symbol, quote in fallback_quotes.items()},
+            "degraded_tencent_fallback",
+            f"eltdx unavailable ({primary_exc}); {note}",
+        )
+
+
+def fetch_live_batch_quotes(
+    live_store: EphemeralLiveStore,
+    fallback_quote_source: LiveQuoteFallbackSourcePort | None,
+    ordered_symbols: Sequence[str],
+    *,
+    now_cst: datetime | None = None,
+) -> tuple[dict[str, LiveBatchQuote] | None, ApiIntradayFreshness, str | None]:
+    """Tier-3 live quotes, else the HTTP fallback, else ``None`` with a reason."""
+    return _live_quotes_with_fallback(
+        live_store.get_batch_quotes,
+        fallback_quote_source,
+        ordered_symbols,
+        now_cst=now_cst,
+        convert=lambda quote: quote,
+        note="served via degraded_tencent_live HTTP fallback",
+    )
+
+
+def quote_only_full_quote(quote: LiveBatchQuote) -> LiveFullQuote:
+    """The quote's prices without depth: the HTTP fallback carries no order book."""
+    return LiveFullQuote(
+        symbol=quote.symbol,
+        last_price=quote.last_price,
+        pre_close=quote.pre_close,
+        open_price=quote.open_price,
+        high_price=quote.high_price,
+        low_price=quote.low_price,
+        change_pct=quote.change_pct,
+        volume_shares=quote.volume_shares,
+        amount_cny=quote.amount_cny,
+        inside_dish_shares=quote.inside_dish_shares,
+        outer_disc_shares=quote.outer_disc_shares,
+        buy_levels=(),
+        sell_levels=(),
+        fetched_at=quote.fetched_at,
+    )
+
+
+def fetch_live_full_quotes(
+    live_store: EphemeralLiveStore,
+    fallback_quote_source: LiveQuoteFallbackSourcePort | None,
+    ordered_symbols: Sequence[str],
+    *,
+    now_cst: datetime | None = None,
+) -> tuple[dict[str, LiveFullQuote] | None, ApiIntradayFreshness, str | None]:
+    """5-level quotes, else quote-only prices from the HTTP fallback, else ``None``."""
+    return _live_quotes_with_fallback(
+        live_store.get_full_quotes,
+        fallback_quote_source,
+        ordered_symbols,
+        now_cst=now_cst,
+        convert=quote_only_full_quote,
+        note=(
+            "5-level depth unavailable; prices via degraded_tencent_live HTTP fallback"
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,31 +361,12 @@ class IntradayMarketQueryService:
         *,
         now_cst: datetime,
     ) -> tuple[dict[str, LiveBatchQuote] | None, ApiIntradayFreshness, str | None]:
-        try:
-            return (
-                self._live_store.get_batch_quotes(ordered_symbols),
-                "intraday_live_ephemeral",
-                None,
-            )
-        except SourceFetchError as primary_exc:
-            if self._fallback_quote_source is None:
-                return None, "degraded_daily_fallback", str(primary_exc)
-            try:
-                fallback_quotes = self._fallback_quote_source.fetch_live_quotes(
-                    ordered_symbols, now_cst=now_cst
-                )
-            except SourceFetchError as fb_exc:
-                return (
-                    None,
-                    "degraded_daily_fallback",
-                    f"eltdx={primary_exc}; fallback={fb_exc}",
-                )
-            return (
-                fallback_quotes,
-                "degraded_tencent_fallback",
-                f"eltdx unavailable ({primary_exc}); "
-                "served via degraded_tencent_live HTTP fallback",
-            )
+        return fetch_live_batch_quotes(
+            self._live_store,
+            self._fallback_quote_source,
+            ordered_symbols,
+            now_cst=now_cst,
+        )
 
     def get_live_quotes(
         self,
@@ -637,6 +712,35 @@ class IntradayMarketQueryService:
             profile=profile,
         )
 
+    def _volume_and_auction(
+        self,
+        *,
+        symbol: str,
+        asset_class: str,
+        pre_close: float,
+        last_price: float,
+        trade_date: date,
+    ) -> tuple[LiveVolumeComparison | None, LiveAuctionData | None, list[str]]:
+        """Volume pacing and auction data; eltdx-only, so a failure is only noted."""
+        errors: list[str] = []
+        vol_cmp: LiveVolumeComparison | None = None
+        auction_data: LiveAuctionData | None = None
+        try:
+            vol_cmp = self._live_store.get_volume_comparison(symbol)
+        except SourceFetchError as exc:
+            errors.append(f"volume_comparison({symbol}): {exc}")
+        try:
+            ref_px = pre_close if pre_close > 0.0 else last_price
+            auction_data = self._live_store.get_auction_data(
+                symbol,
+                trade_date=trade_date,
+                asset_class=asset_class,
+                ref_price=ref_px if ref_px > 0.0 else None,
+            )
+        except (SourceFetchError, ValueError) as exc:
+            errors.append(f"auction({symbol}): {exc}")
+        return vol_cmp, auction_data, errors
+
     def get_live_microstructure(
         self,
         *,
@@ -692,21 +796,24 @@ class IntradayMarketQueryService:
             )
 
         symbols = [m.ts_code.upper() for m in metas]
-        try:
-            full_quotes = self._live_store.get_full_quotes(symbols)
-        except SourceFetchError as exc:
+        full_quotes, freshness, quote_degraded = fetch_live_full_quotes(
+            self._live_store, self._fallback_quote_source, symbols, now_cst=now_cst
+        )
+        if full_quotes is None:
             return LiveMicrostructureView(
                 freshness_semantics="degraded_daily_fallback",
                 market_session=gate.market_session,
                 short_circuited=False,
                 short_circuit_reason=None,
                 fetched_at=now_cst,
-                degraded_reason=str(exc),
+                degraded_reason=quote_degraded,
                 items=(),
             )
 
         items: list[LiveMicrostructureItemView] = []
         partial_errors: list[str] = []
+        if quote_degraded is not None:
+            partial_errors.append(quote_degraded)
         for meta in metas:
             sym = meta.ts_code.upper()
             quote = full_quotes.get(sym)
@@ -741,23 +848,18 @@ class IntradayMarketQueryService:
                 planned_order_cny=planned,
             )
 
+            # Quote-only fallback prices come without volume pacing or auction.
             vol_cmp: LiveVolumeComparison | None = None
-            try:
-                vol_cmp = self._live_store.get_volume_comparison(sym)
-            except SourceFetchError as exc:
-                partial_errors.append(f"volume_comparison({sym}): {exc}")
-
             auction_data: LiveAuctionData | None = None
-            try:
-                ref_px = quote.pre_close if quote.pre_close > 0.0 else quote.last_price
-                auction_data = self._live_store.get_auction_data(
-                    sym,
-                    trade_date=now_cst.date(),
+            if quote_degraded is None:
+                vol_cmp, auction_data, item_errors = self._volume_and_auction(
+                    symbol=sym,
                     asset_class=meta.asset_class,
-                    ref_price=ref_px if ref_px > 0.0 else None,
+                    pre_close=quote.pre_close,
+                    last_price=quote.last_price,
+                    trade_date=now_cst.date(),
                 )
-            except (SourceFetchError, ValueError) as exc:
-                partial_errors.append(f"auction({sym}): {exc}")
+                partial_errors.extend(item_errors)
 
             auction_summary = (
                 LiveMicrostructureAuctionSummary(
@@ -810,13 +912,12 @@ class IntradayMarketQueryService:
                 )
             )
 
-        degraded = "; ".join(partial_errors) if partial_errors else None
         return LiveMicrostructureView(
-            freshness_semantics="intraday_live_ephemeral",
+            freshness_semantics=freshness,
             market_session=gate.market_session,
             short_circuited=False,
             short_circuit_reason=None,
             fetched_at=now_cst,
-            degraded_reason=degraded,
+            degraded_reason="; ".join(partial_errors) or None,
             items=tuple(items),
         )

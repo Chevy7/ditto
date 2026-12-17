@@ -70,6 +70,7 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 
 		const postedFills: Array<Record<string, unknown>> = [];
 		const preOpenBodies: Array<Record<string, unknown>> = [];
+		let preOpenDegraded = false;
 
 		server.use(
 			http.get("/api/v1/portfolio/signals/today", () =>
@@ -114,10 +115,10 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 						as_of_date: "2026-10-16",
 						account_id: "manual-a",
 						market_session: "LIVE",
-						freshness_semantics: "intraday_live_ephemeral",
+						freshness_semantics: preOpenDegraded ? "degraded_tencent_fallback" : "intraday_live_ephemeral",
 						short_circuited: false,
 						short_circuit_reason: null,
-						degraded_reason: null,
+						degraded_reason: preOpenDegraded ? "full_quotes: eltdx unavailable (circuit open)" : null,
 						fetched_at: "2026-10-16T09:24:30+08:00",
 						executable_count: 0,
 						chase_warning_count: 1,
@@ -182,6 +183,14 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 		expect(precheckBadge).toHaveTextContent("追高警示");
 		expect(precheckBadge).toHaveTextContent("+1.72%");
 		expect(precheckBadge).toHaveTextContent("+0.85%");
+		expect(screen.queryByTestId("signals-pre-open-degraded")).not.toBeInTheDocument();
+
+		// With eltdx down the degraded reason is shown instead of hiding behind the counts
+		preOpenDegraded = true;
+		fireEvent.click(screen.getByTestId("signals-pre-open-check-btn"));
+		await waitFor(() => expect(preOpenBodies).toHaveLength(2));
+		expect(await screen.findByTestId("signals-pre-open-degraded")).toHaveTextContent("降级行情");
+		expect(screen.getByTestId("signals-pre-open-degraded")).toHaveTextContent("circuit open");
 
 		// Open manual fill drawer and record fill with executed_at HH:MM:SS
 		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-intraday-1"));
