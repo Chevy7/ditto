@@ -432,3 +432,35 @@ def test_non_rebalance_day_trailing_stop_rotates_freed_cash_into_defensive_etf()
     assert cash_stop.trailing_stop_exits >= 1
     assert etf_stop.trailing_stop_exits >= 1
     assert etf_stop.nav[-1] > cash_stop.nav[-1] * 1.10
+
+
+def test_industry_cap_helpers_cover_panel_modes_and_zero_weights() -> None:
+    """Cover _resolve_chosen_industries panel modes and zero-weight cap rows."""
+    from ditto_backtest.vectorized.engine import (
+        _apply_row_industry_cap,
+        _resolve_chosen_industries,
+    )
+
+    chosen = np.array([0, 1, 2], dtype=np.intp)
+    assert _resolve_chosen_industries(None, 0, chosen) is None
+
+    dates = _trading_dates(date(2025, 1, 2), 2)
+    close = np.full((2, 3), 10.0, dtype=np.float64)
+    panel_no_ind = _panel_from_ohlc(dates, (1, 2, 3), close)
+    assert _resolve_chosen_industries(panel_no_ind, 0, chosen) is None
+
+    panel_by_date = replace(
+        panel_no_ind,
+        industries_by_date=(("电子", "银行", "医药"), ("银行", "银行", "电子")),
+    )
+    assert _resolve_chosen_industries(panel_by_date, 1, chosen) == (
+        "银行",
+        "银行",
+        "电子",
+    )
+
+    weights = np.array([0.0, 0.45, 0.45], dtype=np.float64)
+    clips = _apply_row_industry_cap(weights, ("电子", "电子", "电子"), 0.50)
+    assert clips >= 1
+    assert weights[0] == 0.0
+    assert float(weights[1] + weights[2]) == pytest.approx(0.50, abs=1e-9)

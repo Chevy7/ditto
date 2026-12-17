@@ -1118,3 +1118,935 @@ def test_d2_wave2_trailing_stops_and_industry_precheck_gate(tmp_path: Path) -> N
         assert precheck.max_industry_name == "食品饮料"
     finally:
         pool.close_all()
+
+
+def test_wave2_defensive_helpers_overlays_and_industry_cap() -> None:
+    """Cover Wave2 trailing-stop, ATR, overlays, and industry weight cap."""
+    from datetime import timedelta
+
+    from ditto_application.factor_engine.tradable_mask import TRADABLE_MASK_COL
+    from ditto_application.processes.execution.wave2_signal_automation import (
+        _accumulate_external_flows,
+        _apply_defensive_and_vol_target,
+        _apply_industry_weight_cap,
+        _check_breadth_overlay,
+        _check_index_below_ma,
+        _compute_atr20_by_iid,
+        _evaluate_regime_overlay,
+        _extract_open_entry_dates,
+        _is_trailing_stop_breached,
+        _resolve_signal_lookback_and_deps,
+    )
+
+    now = datetime(2026, 6, 15, 8, 0, tzinfo=UTC)
+    acct = AccountDefinition(
+        account_id="paper-cap",
+        name="Paper Cap",
+        kind=AccountKind.PAPER,
+        opened_at=now,
+    )
+    ev_open = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_id="ev-open-1",
+            event_type=AccountEventType.OPENING_CASH,
+            trade_date="2026-06-01",
+            settlement_date="2026-06-01",
+            recorded_at=now,
+            idempotency_key="cap-open",
+            actor="system",
+            source=AccountEventSource.PAPER_ENGINE,
+            gross_amount=Decimal("250000"),
+            net_cash=Decimal("250000"),
+        ),
+    )
+    ev_withdraw = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_id="ev-wd-1",
+            event_type=AccountEventType.WITHDRAWAL,
+            trade_date="2026-06-02",
+            settlement_date="2026-06-02",
+            recorded_at=now,
+            idempotency_key="cap-wd",
+            actor="system",
+            source=AccountEventSource.PAPER_ENGINE,
+            gross_amount=Decimal("10000"),
+            net_cash=Decimal("-10000"),
+        ),
+    )
+    ev_buy1 = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_id="ev-b1",
+            event_type=AccountEventType.BUY,
+            trade_date="2026-06-02",
+            settlement_date="2026-06-03",
+            recorded_at=now,
+            idempotency_key="b1",
+            actor="system",
+            source=AccountEventSource.PAPER_ENGINE,
+            instrument_id=InstrumentId(600519),
+            quantity=Decimal("200"),
+            price=Decimal("100"),
+            gross_amount=Decimal("20000"),
+            net_cash=Decimal("-20000"),
+        ),
+    )
+    ev_sell_part = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_id="ev-s1",
+            event_type=AccountEventType.SELL,
+            trade_date="2026-06-03",
+            settlement_date="2026-06-04",
+            recorded_at=now,
+            idempotency_key="s1",
+            actor="system",
+            source=AccountEventSource.PAPER_ENGINE,
+            instrument_id=InstrumentId(600519),
+            quantity=Decimal("100"),
+            price=Decimal("105"),
+            gross_amount=Decimal("10500"),
+            net_cash=Decimal("10500"),
+        ),
+    )
+    ev_sell_all = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_id="ev-s2",
+            event_type=AccountEventType.SELL,
+            trade_date="2026-06-04",
+            settlement_date="2026-06-05",
+            recorded_at=now,
+            idempotency_key="s2",
+            actor="system",
+            source=AccountEventSource.PAPER_ENGINE,
+            instrument_id=InstrumentId(600519),
+            quantity=Decimal("100"),
+            price=Decimal("106"),
+            gross_amount=Decimal("10600"),
+            net_cash=Decimal("10600"),
+        ),
+    )
+    ev_buy2 = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_id="ev-b2",
+            event_type=AccountEventType.BUY,
+            trade_date="2026-06-08",
+            settlement_date="2026-06-09",
+            recorded_at=now,
+            idempotency_key="b2",
+            actor="system",
+            source=AccountEventSource.PAPER_ENGINE,
+            instrument_id=InstrumentId(600519),
+            quantity=Decimal("100"),
+            price=Decimal("110"),
+            gross_amount=Decimal("11000"),
+            net_cash=Decimal("-11000"),
+        ),
+    )
+    ev_other = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_id="ev-b3",
+            event_type=AccountEventType.BUY,
+            trade_date="2026-06-08",
+            settlement_date="2026-06-09",
+            recorded_at=now,
+            idempotency_key="b3",
+            actor="system",
+            source=AccountEventSource.PAPER_ENGINE,
+            instrument_id=InstrumentId(1),
+            quantity=Decimal("100"),
+            price=Decimal("10"),
+            gross_amount=Decimal("1000"),
+            net_cash=Decimal("-1000"),
+        ),
+    )
+
+    flows = _accumulate_external_flows((ev_open, ev_withdraw))
+    assert flows == {"2026-06-01": 250_000.0, "2026-06-02": -10_000.0}
+
+    entries = _extract_open_entry_dates(
+        (ev_open, ev_buy1, ev_sell_part, ev_sell_all, ev_buy2, ev_other),
+        {600519},
+    )
+    assert entries == {600519: date(2026, 6, 8)}
+
+    # ATR20 helper (missing columns & valid OHLC)
+    assert (
+        _compute_atr20_by_iid(
+            pl.DataFrame(
+                {
+                    "instrument_id": [1],
+                    "trade_date": [date(2026, 6, 10)],
+                    "close": [10.0],
+                }
+            ),
+            instrument_ids=[1],
+            signal_date=date(2026, 6, 10),
+        )
+        == {}
+    )
+    dates_10 = [date(2026, 6, 1) + timedelta(days=i) for i in range(10)]
+    panel_atr = pl.DataFrame(
+        {
+            "instrument_id": [600519] * 10,
+            "trade_date": dates_10,
+            "high": [105.0 - i * 1.0 for i in range(10)],
+            "low": [95.0 - i * 1.0 for i in range(10)],
+            "close": [100.0 - i * 2.0 for i in range(10)],
+            TRADABLE_MASK_COL: [True] * 10,
+        }
+    )
+    atr_map = _compute_atr20_by_iid(
+        panel_atr, instrument_ids=[600519], signal_date=dates_10[-1]
+    )
+    assert atr_map[600519] > 0.0
+
+    spec_atr = StrategySpecV3(
+        strategy_id="strat-atr",
+        version=1,
+        name="ATR",
+        universe=UniverseMaskBlock(asset_class="stock"),
+        alpha=AlphaRankingBlock(composite_expression="cs_zscore(ret_20d)"),
+        allocation=AllocationRebalanceBlock(rebalance_freq="monthly", cash_target=0.05),
+        regime=RegimeExitBlock(
+            trailing_stop_mode="atr_multiple",
+            trailing_stop_value=1.5,
+            defensive_asset_instrument_id=511010,
+            breadth_min_pct=50.0,
+            benchmark_ma_window=5,
+            macro_regime_filter="risk_on_only",
+        ),
+        created_at=now,
+        updated_at=now,
+    )
+    assert (
+        _is_trailing_stop_breached(spec=spec_atr, peak_px=0.0, cur_px=10.0, atr_v=2.0)
+        is False
+    )
+    assert (
+        _is_trailing_stop_breached(spec=spec_atr, peak_px=100.0, cur_px=93.0, atr_v=4.0)
+        is True
+    )
+    assert (
+        _is_trailing_stop_breached(spec=spec_atr, peak_px=100.0, cur_px=99.0, atr_v=4.0)
+        is False
+    )
+
+    # Lookback helper for atr_multiple & risk_on_only
+    lb, _ = _resolve_signal_lookback_and_deps(spec_atr, expr_lookback=10, expr_deps=())
+    assert lb >= 65
+
+    # Defensive rotation + industry cap
+    adj_w, def_alloc = _apply_defensive_and_vol_target(
+        weights_by_id={600000: 0.90},
+        spec=spec_atr,
+        masked_panel=panel_atr,
+        signal_date=dates_10[-1],
+        stopped_set={600519},
+        prior_weights={600519: 0.40, 600000: 0.50},
+    )
+    assert def_alloc == pytest.approx(0.40, abs=1e-6)
+    assert adj_w[600000] == pytest.approx(0.55, abs=1e-6)
+
+    capped_ind = _apply_industry_weight_cap(
+        {1: 0.35, 2: 0.35, 3: 0.20, 4: 0.0},
+        ind_cap=0.40,
+        industry_map={1: "电子", 2: "电子", 3: "Unclassified", 4: "银行"},
+    )
+    assert capped_ind[1] + capped_ind[2] == pytest.approx(0.40, abs=1e-9)
+    assert capped_ind[3] == pytest.approx(0.20, abs=1e-9)
+
+    # Regime overlays: breadth, benchmark MA, macro risk_on_only
+    assert (
+        _check_breadth_overlay(
+            panel_atr, breadth_min_pct=50.0, signal_date=dates_10[-1]
+        )
+        is not None
+    )
+    assert (
+        _check_breadth_overlay(
+            panel_atr, breadth_min_pct=50.0, signal_date=date(2026, 7, 1)
+        )
+        is None
+    )
+    assert (
+        _check_index_below_ma(panel_atr, window=5, min_samples=5, reason="below_ma5")
+        == "below_ma5"
+    )
+    assert (
+        _evaluate_regime_overlay(panel_atr, spec=spec_atr, signal_date=dates_10[-1])
+        is not None
+    )
+    spec_bench = StrategySpecV3(
+        strategy_id="strat-bench",
+        version=1,
+        name="Bench",
+        universe=UniverseMaskBlock(asset_class="stock"),
+        alpha=AlphaRankingBlock(composite_expression="cs_zscore(ret_20d)"),
+        regime=RegimeExitBlock(benchmark_ma_window=5),
+        created_at=now,
+        updated_at=now,
+    )
+    assert (
+        _evaluate_regime_overlay(panel_atr, spec=spec_bench, signal_date=dates_10[-1])
+        == "benchmark_below_ma5"
+    )
+    spec_macro = StrategySpecV3(
+        strategy_id="strat-macro",
+        version=1,
+        name="Macro",
+        universe=UniverseMaskBlock(asset_class="stock"),
+        alpha=AlphaRankingBlock(composite_expression="cs_zscore(ret_20d)"),
+        regime=RegimeExitBlock(macro_regime_filter="risk_on_only"),
+        created_at=now,
+        updated_at=now,
+    )
+    assert (
+        _evaluate_regime_overlay(panel_atr, spec=spec_macro, signal_date=dates_10[-1])
+        == "macro_risk_on_only_below_ma60"
+    )
+
+
+def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
+    tmp_path: Path,
+) -> None:
+    """Cover Wave2 rebalance frequency, peak-close lookup & bound Paper capital."""
+    from ditto_application.processes.execution.wave2_signal_automation import (
+        _load_peak_and_latest_closes,
+    )
+    from ditto_strategy.spec_v3.portfolio_store import (
+        StrategyPortfolio,
+        StrategyPortfolioMember,
+    )
+
+    now = datetime(2026, 6, 15, 8, 0, tzinfo=UTC)
+    acct = AccountDefinition(
+        account_id="paper-cap",
+        name="Paper Cap",
+        kind=AccountKind.PAPER,
+        opened_at=now,
+    )
+    ev_open = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_id="ev-open-1",
+            event_type=AccountEventType.OPENING_CASH,
+            trade_date="2026-06-01",
+            settlement_date="2026-06-01",
+            recorded_at=now,
+            idempotency_key="cap-open",
+            actor="system",
+            source=AccountEventSource.PAPER_ENGINE,
+            gross_amount=Decimal("250000"),
+            net_cash=Decimal("250000"),
+        ),
+    )
+    spec_atr = StrategySpecV3(
+        strategy_id="strat-atr",
+        version=1,
+        name="ATR",
+        universe=UniverseMaskBlock(asset_class="stock"),
+        alpha=AlphaRankingBlock(composite_expression="cs_zscore(ret_20d)"),
+        allocation=AllocationRebalanceBlock(rebalance_freq="monthly", cash_target=0.05),
+        regime=RegimeExitBlock(
+            trailing_stop_mode="atr_multiple",
+            trailing_stop_value=1.5,
+            defensive_asset_instrument_id=511010,
+        ),
+        created_at=now,
+        updated_at=now,
+    )
+    panel_atr = pl.DataFrame()
+
+    # Rebalance due frequency branches
+    assert (
+        is_strategy_rebalance_due(
+            "daily", signal_date=date(2026, 6, 10), prior_signal_date=date(2026, 6, 9)
+        )
+        is True
+    )
+    assert (
+        is_strategy_rebalance_due(
+            "biweekly",
+            signal_date=date(2026, 6, 15),
+            prior_signal_date=date(2026, 6, 10),
+        )
+        is False
+    )
+    assert (
+        is_strategy_rebalance_due(
+            "biweekly",
+            signal_date=date(2026, 6, 25),
+            prior_signal_date=date(2026, 6, 10),
+        )
+        is True
+    )
+    assert (
+        is_strategy_rebalance_due(
+            "monthly",
+            signal_date=date(2026, 6, 15),
+            prior_signal_date=date(2026, 6, 10),
+        )
+        is False
+    )
+    assert (
+        is_strategy_rebalance_due(
+            "monthly", signal_date=date(2026, 7, 1), prior_signal_date=date(2026, 6, 10)
+        )
+        is True
+    )
+    assert (
+        is_strategy_rebalance_due(
+            "custom", signal_date=date(2026, 6, 15), prior_signal_date=date(2026, 6, 10)
+        )
+        is True
+    )
+
+    # _load_peak_and_latest_closes skips failing dataset & dates < entry_date
+    lake_err = MagicMock()
+    lake_err.query.side_effect = [
+        RuntimeError("missing eq"),
+        pl.DataFrame(
+            {
+                "instrument_id": [600519, 600519],
+                "trade_date": [date(2026, 6, 1), date(2026, 6, 10)],
+                "close": [150.0, 90.0],
+            }
+        ),
+    ]
+    peaks, latest = _load_peak_and_latest_closes(
+        lake_err,
+        entry_date_by_iid={600519: date(2026, 6, 8)},
+        signal_date=date(2026, 6, 10),
+    )
+    assert peaks == {600519: 90.0}
+    assert latest == {600519: 90.0}
+
+    # Bound paper capital + independent rebalance sync + member_returns_loader
+    pool = _make_trading_pool(tmp_path)
+    try:
+        strategy_store = SQLiteStrategySpecV3Store(pool)
+        paper_store = SqlitePaperSessionStore(SQLiteClient(pool), ensure_schema=False)
+        journal = SqliteAccountEventJournal(SQLiteClient(pool), ensure_schema=False)
+        strategy_store.save(spec_atr)
+        journal.create_account(acct)
+        journal.append(ev_open)
+        paper_store.upsert_auto_follow_binding(
+            PaperAutoFollowBinding(
+                account_id="paper-cap",
+                strategy_id="strat-atr",
+                auto_follow=True,
+                price_mode="next_open",
+                slippage_bps=1.0,
+                updated_at=now,
+            )
+        )
+        prior_pkg = EodSignalPackageV3(
+            package_id="pkg-prior",
+            strategy_id="strat-atr",
+            strategy_version=1,
+            strategy_name="ATR",
+            signal_date=date(2026, 6, 5),
+            intended_trade_date=date(2026, 6, 8),
+            spec_hash="h",
+            created_at=now,
+            items=(),
+            regime_active=False,
+            regime_note="",
+        )
+        signal_store = MagicMock()
+        signal_store.latest_for_strategy.return_value = prior_pkg
+        lake_ok = MagicMock()
+        lake_ok.query.return_value = pl.DataFrame()
+        wave2 = Wave2EodSignalAutomation(
+            stores=Wave2AutomationStores(
+                strategy_store=strategy_store,
+                signal_store=signal_store,
+                control_store=MagicMock(),
+                paper_store=paper_store,
+                account_journal=journal,
+                member_returns_loader=lambda sids, _d, _lb: {
+                    sid: [0.01, -0.005] for sid in sids
+                },
+            ),
+            panel_builder=MagicMock(),
+            lake_query=lake_ok,
+            operate_paper=MagicMock(),
+            clock_fn=lambda: now,
+        )
+        assert wave2._resolve_portfolio_capital_cny(
+            ("strat-atr",), as_of_date=date(2026, 6, 10)
+        ) == pytest.approx(250_000.0)
+        assert (
+            wave2._resolve_bound_paper_open_entries(
+                spec=spec_atr, signal_date=date(2026, 6, 10)
+            )
+            == {}
+        )
+        assert (
+            wave2._evaluate_bound_paper_trailing_stops(
+                spec=spec_atr, signal_date=date(2026, 6, 10), masked_panel=panel_atr
+            )
+            == set()
+        )
+        assert wave2._estimate_member_return_series(
+            ("strat-atr",), as_of_date=date(2026, 6, 10)
+        ) == {"strat-atr": [0.01, -0.005]}
+
+        port = StrategyPortfolio(
+            portfolio_id="sp-indep",
+            name="Indep",
+            weighting_mode="fixed",
+            rebalance_sync_mode="independent",
+            status="active",
+            created_at=now,
+            updated_at=now,
+            members=(
+                StrategyPortfolioMember(strategy_id="strat-atr", fixed_weight=0.5),
+                StrategyPortfolioMember(strategy_id="strat-b", fixed_weight=0.5),
+            ),
+        )
+        m_pkgs, _ = wave2._collect_portfolio_member_packages(
+            portfolio=port,
+            enabled_sids=("strat-atr",),
+            target_date=date(2026, 6, 10),
+            intended_date=date(2026, 6, 11),
+            now=now,
+            pkg_by_strategy={},
+        )
+        assert m_pkgs["strat-atr"].signal_date == date(2026, 6, 10)
+    finally:
+        pool.close_all()
+
+
+def test_providers_lake_v2_track1_member_returns_loader() -> None:
+    """Cover AppLakeV2Provider track-1 member returns loader paths."""
+    from types import SimpleNamespace
+
+    from ditto_application.providers_lake_v2 import AppLakeV2Provider
+
+    provider = AppLakeV2Provider()
+    default_store = MagicMock()
+    assert provider.alert_preferences_store(default_store) is default_store
+    strategy_store = MagicMock()
+    strategy_store.get_active.return_value = SimpleNamespace(version=2)
+    stores = Wave2AutomationStores(
+        strategy_store=strategy_store,
+        signal_store=MagicMock(),
+        control_store=MagicMock(),
+        paper_store=MagicMock(),
+        account_journal=MagicMock(),
+    )
+    svc = MagicMock()
+    svc.run_fast_screen.side_effect = [
+        SimpleNamespace(
+            result=SimpleNamespace(
+                dates=("2026-06-08", "2026-06-09", "2026-06-10"),
+                daily_returns=(0.01, -0.02, 0.03),
+            )
+        ),
+        SimpleNamespace(
+            result=SimpleNamespace(
+                dates=("2026-06-09", "2026-06-10"),
+                daily_returns=(0.005, 0.015),
+            )
+        ),
+    ]
+    automation = provider.wave2_eod_signal_automation(
+        stores=stores,
+        panel_builder=MagicMock(),
+        lake_query=MagicMock(),
+        operate_paper=MagicMock(),
+        strategy_v3_service=svc,
+    )
+    loader = automation._member_returns_loader
+    assert loader is not None
+    res = loader(("s1", "s2"), date(2026, 6, 10), 10)
+    assert res == {"s1": [-0.02, 0.03], "s2": [0.005, 0.015]}
+
+    # Disjoint dates -> empty
+    svc.run_fast_screen.side_effect = [
+        SimpleNamespace(
+            result=SimpleNamespace(dates=("2026-06-01",), daily_returns=(0.01,))
+        ),
+        SimpleNamespace(
+            result=SimpleNamespace(dates=("2026-06-02",), daily_returns=(0.02,))
+        ),
+    ]
+    assert loader(("s1", "s2"), date(2026, 6, 10), 10) == {}
+
+    # Empty result series -> empty
+    svc.run_fast_screen.side_effect = [
+        SimpleNamespace(result=SimpleNamespace(dates=(), daily_returns=())),
+    ]
+    assert loader(("s1",), date(2026, 6, 10), 10) == {}
+
+    # Exception -> empty
+    svc.run_fast_screen.side_effect = RuntimeError("track1 error")
+    assert loader(("s1",), date(2026, 6, 10), 10) == {}
+
+
+def test_alert_preference_store_edges_on_trading_pool(tmp_path: Path) -> None:
+    """Cover SQLiteAlertPreferencesStore default fallback, errors & custom keys."""
+    from ditto_data.state.control_store import (
+        AlertPreferenceInput,
+        SQLiteAlertPreferencesStore,
+    )
+
+    pool = _make_trading_pool(tmp_path)
+    try:
+        store = SQLiteAlertPreferencesStore(pool)
+        store.init_schema()
+        assert store.get_alert_preference("   ") is None
+        assert store.get_alert_preference("non_existent_rule_xyz") is None
+        default_row = store.get_alert_preference("ops_wave_failure")
+        assert default_row is not None
+        assert default_row.updated_at is None
+
+        assert store.upsert_alert_preferences([]) == []
+        with pytest.raises(ValueError, match="non-empty"):
+            store.upsert_alert_preferences(
+                [
+                    AlertPreferenceInput(
+                        rule_key="  ",
+                        enabled=True,
+                        macos_enabled=True,
+                        email_enabled=False,
+                        cooldown_minutes=5,
+                    )
+                ]
+            )
+        with pytest.raises(ValueError, match="cooldown_minutes"):
+            store.upsert_alert_preferences(
+                [
+                    AlertPreferenceInput(
+                        rule_key="ops_wave_failure",
+                        enabled=True,
+                        macos_enabled=True,
+                        email_enabled=False,
+                        cooldown_minutes=-1,
+                    )
+                ]
+            )
+
+        store.upsert_alert_preferences(
+            [
+                AlertPreferenceInput(
+                    rule_key="ops_wave_failure",
+                    enabled=True,
+                    macos_enabled=True,
+                    email_enabled=True,
+                    cooldown_minutes=30,
+                ),
+                AlertPreferenceInput(
+                    rule_key="z_custom_rule",
+                    enabled=False,
+                    macos_enabled=False,
+                    email_enabled=False,
+                    cooldown_minutes=0,
+                ),
+            ]
+        )
+        all_rows = store.list_alert_preferences()
+        by_key = {r.rule_key: r for r in all_rows}
+        assert by_key["ops_wave_failure"].cooldown_minutes == 30
+        assert all_rows[-1].rule_key == "z_custom_rule"
+    finally:
+        pool.close_all()
+
+
+def test_backtest_divergence_holding_impact_edge_cases() -> None:
+    """Cover edge branches of backtest_divergence holding impact reconstruction."""
+    from ditto_application.queries.backtest_divergence import (
+        _apply_trades_to_qty,
+        _load_daily_close_map,
+        _reconstruct_holdings_by_date,
+    )
+
+    qty = {600519: 100.0}
+    _apply_trades_to_qty(
+        qty,
+        [
+            AppTradeCostInput(
+                trade_date="2026-06-02",
+                instrument_id=600519,
+                symbol="600519.SH",
+                direction="sell",
+                quantity=100,
+                price=100.0,
+                pnl=0.0,
+            )
+        ],
+    )
+    assert qty == {}
+
+    hold, _ = _reconstruct_holdings_by_date(
+        ["2026-06-05", "2026-06-06"],
+        (
+            AppTradeCostInput(
+                trade_date="2026-06-01",
+                instrument_id=0,
+                symbol="BAD",
+                direction="buy",
+                quantity=100,
+                price=10.0,
+                pnl=0.0,
+            ),
+            AppTradeCostInput(
+                trade_date="2026-06-01",
+                instrument_id=600519,
+                symbol="600519.SH",
+                direction="buy",
+                quantity=100,
+                price=100.0,
+                pnl=0.0,
+            ),
+        ),
+    )
+    assert hold["2026-06-05"] == {600519: 100.0}
+
+    lake_fail = MagicMock()
+    lake_fail.query.side_effect = RuntimeError("lake offline")
+    assert (
+        _load_daily_close_map(
+            lake_fail,
+            instrument_ids=[],
+            start_date=date(2026, 6, 1),
+            end_date=date(2026, 6, 5),
+        )
+        == {}
+    )
+    assert (
+        _load_daily_close_map(
+            lake_fail,
+            instrument_ids=[600519],
+            start_date=date(2026, 6, 1),
+            end_date=date(2026, 6, 5),
+        )
+        == {}
+    )
+
+    svc = BacktestDivergenceQueryService(
+        backtest_query=MagicMock(),
+        math_port=AnalysisResearchMathAdapter(),
+        lake_query=lake_fail,
+    )
+    nav_1 = (AppNavPointInput(trade_date="2026-06-05", nav=1.0),)
+    trade_ok = (
+        AppTradeCostInput(
+            trade_date="2026-06-01",
+            instrument_id=600519,
+            symbol="600519.SH",
+            direction="buy",
+            quantity=100,
+            price=100.0,
+            pnl=0.0,
+        ),
+    )
+    assert (
+        svc._compute_holding_impacts(
+            baseline_nav=nav_1,
+            variant_nav=nav_1,
+            baseline_trades=trade_ok,
+            variant_trades=(),
+        )
+        == ()
+    )
+    nav_2 = (
+        AppNavPointInput(trade_date="2026-06-05", nav=100000.0),
+        AppNavPointInput(trade_date="2026-06-06", nav=101000.0),
+    )
+    # No held iids (invalid trade)
+    bad_trade = (
+        AppTradeCostInput(
+            trade_date="2026-06-01",
+            instrument_id=0,
+            symbol="BAD",
+            direction="buy",
+            quantity=0,
+            price=0.0,
+            pnl=0.0,
+        ),
+    )
+    assert (
+        svc._compute_holding_impacts(
+            baseline_nav=nav_2,
+            variant_nav=nav_2,
+            baseline_trades=bad_trade,
+            variant_trades=(),
+        )
+        == ()
+    )
+    # Empty closes
+    assert (
+        svc._compute_holding_impacts(
+            baseline_nav=nav_2,
+            variant_nav=nav_2,
+            baseline_trades=trade_ok,
+            variant_trades=(),
+        )
+        == ()
+    )
+
+    # Equal weights (w_diff == 0) + missing close on 1 symbol skipped
+    lake_eq = MagicMock()
+    lake_eq.query.side_effect = lambda ds, **_: (
+        pl.DataFrame(
+            {
+                "instrument_id": [600519, 600519],
+                "trade_date": [date(2026, 6, 5), date(2026, 6, 6)],
+                "close": [100.0, 110.0],
+            }
+        )
+        if ds == "equity_daily"
+        else pl.DataFrame()
+    )
+    svc_eq = BacktestDivergenceQueryService(
+        backtest_query=MagicMock(),
+        math_port=AnalysisResearchMathAdapter(),
+        lake_query=lake_eq,
+    )
+    trade_missing_px = (
+        *trade_ok,
+        AppTradeCostInput(
+            trade_date="2026-06-01",
+            instrument_id=1,
+            symbol="000001.SZ",
+            direction="buy",
+            quantity=100,
+            price=10.0,
+            pnl=0.0,
+        ),
+    )
+    assert (
+        svc_eq._compute_holding_impacts(
+            baseline_nav=nav_2,
+            variant_nav=nav_2,
+            baseline_trades=trade_missing_px,
+            variant_trades=trade_ok,
+        )
+        == ()
+    )
+
+
+def test_intraday_market_queries_30m_orb_atomic_5m_and_fallback() -> None:
+    """Cover 30m ORB atomic 5m lookup & SourceFetchError graceful fallback."""
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from ditto_application.queries.intraday.market_queries import (
+        IntradayBarsQueryRequest,
+        IntradayMarketQueryService,
+    )
+    from ditto_data.errors import SourceFetchError
+
+    sh = ZoneInfo("Asia/Shanghai")
+    meta = InstrumentMasterRow(
+        instrument_id=600519,
+        ts_code="600519.SH",
+        ticker="600519",
+        name="贵州茅台",
+        asset_class="stock",
+        exchange="SSE",
+        list_date=date(2001, 8, 27),
+        delist_date=None,
+    )
+    control_store = MagicMock()
+    control_store.get_instrument.return_value = meta
+    lake_query = MagicMock()
+    lake_query.query.return_value = pl.DataFrame()
+
+    bars_30m = pl.DataFrame(
+        {
+            "bar_start": [
+                datetime(2026, 6, 10, 9, 30, tzinfo=sh),
+                datetime(2026, 6, 10, 10, 0, tzinfo=sh),
+            ],
+            "bar_end": [
+                datetime(2026, 6, 10, 10, 0, tzinfo=sh),
+                datetime(2026, 6, 10, 10, 30, tzinfo=sh),
+            ],
+            "trade_date": [date(2026, 6, 10), date(2026, 6, 10)],
+            "open": [100.0, 102.0],
+            "high": [104.0, 105.0],
+            "low": [99.0, 101.0],
+            "close": [102.0, 104.0],
+            "volume": [1000.0, 1200.0],
+            "amount": [102000.0, 124800.0],
+            "is_complete": [True, True],
+        }
+    )
+    bars_5m = pl.DataFrame(
+        {
+            "bar_start": [
+                datetime(2026, 6, 10, 9, 30, tzinfo=sh),
+                datetime(2026, 6, 10, 9, 35, tzinfo=sh),
+                datetime(2026, 6, 10, 9, 40, tzinfo=sh),
+            ],
+            "bar_end": [
+                datetime(2026, 6, 10, 9, 35, tzinfo=sh),
+                datetime(2026, 6, 10, 9, 40, tzinfo=sh),
+                datetime(2026, 6, 10, 9, 45, tzinfo=sh),
+            ],
+            "trade_date": [date(2026, 6, 10)] * 3,
+            "open": [100.0, 101.0, 101.5],
+            "high": [101.5, 102.0, 102.5],
+            "low": [99.5, 100.5, 101.0],
+            "close": [101.0, 101.5, 102.0],
+            "volume": [300.0, 300.0, 400.0],
+            "amount": [30300.0, 30450.0, 40800.0],
+            "is_complete": [True, True, True],
+        }
+    )
+
+    def _resp(df: pl.DataFrame) -> SimpleNamespace:
+        return SimpleNamespace(
+            bars=df,
+            freshness_semantics="intraday_cached_non_pit",
+            source="stub",
+            fetched_at=datetime(2026, 6, 10, 15, 5, tzinfo=sh),
+            cache_hit=True,
+            degraded_source=None,
+            degraded_reason=None,
+            fallback_to_daily=False,
+            is_partial_depth=False,
+        )
+
+    bar_store = MagicMock()
+    bar_store.get_bars.side_effect = [_resp(bars_30m), _resp(bars_5m)]
+    svc = IntradayMarketQueryService(
+        bar_store=bar_store,
+        tick_store=MagicMock(),
+        live_store=MagicMock(),
+        control_store=control_store,
+        lake_query=lake_query,
+        cst_clock=lambda: datetime(2026, 6, 10, 15, 10, tzinfo=sh),
+    )
+    view = svc.get_intraday_bars(
+        IntradayBarsQueryRequest(
+            instrument_id=600519,
+            period="30m",
+            overlays=("reference_lines",),
+        )
+    )
+    assert len(view.session_reference_levels) == 1
+    assert view.session_reference_levels[0].orb15_high == pytest.approx(102.5)
+
+    # 5m fetch error falls back gracefully
+    bar_store.get_bars.side_effect = [
+        _resp(bars_30m),
+        SourceFetchError("5m unavailable", source="stub"),
+    ]
+    view_fb = svc.get_intraday_bars(
+        IntradayBarsQueryRequest(
+            instrument_id=600519,
+            period="30m",
+            overlays=("reference_lines",),
+        )
+    )
+    assert len(view_fb.session_reference_levels) == 1

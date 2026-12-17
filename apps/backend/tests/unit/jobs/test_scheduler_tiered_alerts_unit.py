@@ -317,3 +317,67 @@ async def test_scheduled_intraday_alert_check_strictly_gated_to_a_share_session(
         clock[0] = live_dt
         await scheduler._run_scheduled_intraday_alert_check()
     assert len(invocations) == 2
+
+
+@pytest.mark.asyncio
+async def test_scheduler_disk_space_patrol_fires_p0_below_threshold_and_handles_edges(
+    tmp_path: Path,
+) -> None:
+    """N4/D3: Disk space patrol walks parent dir, ignores OSError, fires P0 < 2 GiB."""
+    import shutil
+    from collections import namedtuple
+
+    disk_usage_tuple = namedtuple("usage", ["total", "used", "free"])
+    clock = [datetime(2026, 6, 12, 18, 0, tzinfo=SHANGHAI_TZ)]
+    service, manager, store, macos_calls = _make_alert_stack(tmp_path, clock)
+    probe = WaveCatchupProbe(store)
+
+    # 1. Without alert_service -> short-circuits None
+    sched_no_alert = EmbeddedWaveScheduler(
+        state_root=tmp_path / "missing" / "nested",
+        catchup_probe=probe,
+        alert_manager=manager,
+        clock=lambda: clock[0],
+        options=SchedulerOptions(auto_catchup=False, run_in_subprocess=False),
+    )
+    assert await sched_no_alert.run_disk_space_patrol() is None
+
+    # 2. With alert_service and non-existent nested state_root
+    scheduler = EmbeddedWaveScheduler(
+        state_root=tmp_path / "not_yet_created" / "state",
+        catchup_probe=probe,
+        alert_manager=manager,
+        clock=lambda: clock[0],
+        options=SchedulerOptions(
+            auto_catchup=False,
+            run_in_subprocess=False,
+            alert_service=service,
+        ),
+    )
+
+    with patch.object(shutil, "disk_usage", side_effect=OSError("statvfs failed")):
+        assert await scheduler.run_disk_space_patrol() is None
+
+    with patch.object(
+        shutil,
+        "disk_usage",
+        return_value=disk_usage_tuple(100 * 1024**3, 90 * 1024**3, 10 * 1024**3),
+    ):
+        assert await scheduler.run_disk_space_patrol() is None
+
+    with (
+        patch.object(
+            shutil,
+            "disk_usage",
+            return_value=disk_usage_tuple(100 * 1024**3, 99 * 1024**3, 1024**3),
+        ),
+        patch.object(email_module.smtplib, "SMTP") as smtp,
+    ):
+        server = smtp.return_value.__enter__.return_value
+        server.send_message.return_value = {}
+        outcome = await scheduler.run_disk_space_patrol(min_free_bytes=2 * 1024**3)
+        assert outcome is not None
+        assert outcome.dispatched is True
+        assert len(macos_calls) == 1
+        assert server.send_message.call_count == 1
+        assert "low disk free space" in macos_calls[0][4]
