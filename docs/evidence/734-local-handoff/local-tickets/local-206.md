@@ -34,6 +34,10 @@ local-201 的 S1A 走完三轴评审（两轴 + 对抗性正确性），S1B 走�
 
 - 沿自 local-201：`core` 是否回到 ADR 0022（只备 `trading` 与 `ditto`），还是维持三库。瘦身后 `metadata.sqlite` 约 1 GiB，热备熔断要求空闲不低于其 2 倍。定下来后同步 `docs/runbooks/backup-restore.md`。
 
+### A4. Web 覆盖率阈值是否提高
+
+- [local-201](local-201.md) 票面写 S1C 的退场门是「全 4 项 90% 覆盖率」，仓库 `apps/web/vitest.config.ts` 的阈值是语句 82%、分支 80%、函数 82%、行 85%；当前实测 90.31% / 80.54% / 88.74% / 92.18%。两条路：把阈值提到票面数字（要补约 10 个百分点的分支用例），或把票面改成仓库口径。默认按不动处理。
+
 ## B. 已定位、未排期
 
 ### B1. 瘦身工具的两条 info
@@ -61,6 +65,37 @@ local-201 的 S1A 走完三轴评审（两轴 + 对抗性正确性），S1B 走�
 ### B6. 瘦身工具的引用扫描会误认同名列
 
 - `sqlite_table_compaction._retained_references` 用词边界正则在保留的视图与触发器 SQL 里找被删表名，SQL 里出现同名的**列**（如 `dividend`、`pledge_ratio`、`index_weight`）也会被报成悬空引用，瘦身随之被挡住。方向是 fail-closed，只会挡、不会误删；正式库上是否真有这种视图/触发器未核对（A2 执行前盘点时会暴露）。修法：按 `FROM`/`JOIN`/`UPDATE`/`INTO` 后的表名匹配，或改成解析后的引用集合。来源：[local-201](local-201.md) S1B 第三轴提示。
+
+### B7. 页面直接渲染后端英文报错
+
+- S1C 把回测模块的 API 报错统一成 `describeApiError`（`lib/api-error-text.ts`），其余约 30 处页面仍直接渲染 `String(error)` 或 `error.message`，用户看到的是后端英文原文（如 `markets-calendar-page.tsx`、`account-review-return-strip.tsx`、`factor-falsified-archive.tsx`）。修法：逐处换成 `apiErrorDetail` / `describeApiError`，并补中文兜底。
+
+### B8. 三份末端标签防碰撞求解器
+
+- 图表驾驶舱的 `resolveLabelPositions`（`components/chart/cockpit/right-end-labels.ts`）、`collision-price-labels-overlay.ts` 的同类求解器、宏观迷你图的 `spreadEndLabels` 是同一规则的三份实现（排序、钳位、前向推开、溢出回推），边界与「放不下」时的处理各不相同。修法：抽一个纯函数（传入上下边界与最小间距）给三处共用。
+
+### B9. 17 路由清单三份
+
+- `apps/web/scripts/audit-route-coverage.mjs`（路由模式）、`tests/system/n3-v15-decision-workbench.spec.ts` 与 `apps/web/src/routes/-heading-structure.test.tsx`（各带自己环境里的 id 参数）各维护一份 17 路由清单。新增路由时要三处同步；目前靠脚本审计与两套实屏 / jsdom 门各自保证。
+### B10. 选择器的种子标签不经标的主表解析
+
+- `useInstrumentSearchOptions`（`hooks/use-instrument-search.ts`）里调用方传入的种子优先于目录搜索结果。策略工作台的防御资产、风险情景的默认标的、日历事件编辑与手工账户事件起草都只拿 id 当种子，所以已登记的标的也要等搜索命中才显示真实名称；没有代码列时现在显示中性的「标的 #id」（第三轴修掉了「未登记标的」的误断言）。修法：种子按 id 向主表取一次标签（`fetchReviewInstrumentLabels` 或 `useInstrumentDetail` 可复用），或让目录搜索结果覆盖同 id 的种子。来源：[local-201](local-201.md) S1C 第三轴警告。
+
+### B11. 两处「缓存数据仍在显示」没有陈旧标记
+
+- 顶栏警示胶囊所在的数据健康查询改为 60 秒轮询（窗口隐藏时暂停，TanStack 默认），轮询失败时显示「系统状态读取失败」；但成功之后没有「上次核对时间」。标的页的身份查询在后台刷新失败时同样继续显示缓存身份而不作提示（此前会把可用页面整页换成错误态）。修法：胶囊的 `title` / 描述里带上 `dataUpdatedAt`；标的页在 `isError && data` 时给一行「身份信息可能已过期」。来源：[local-201](local-201.md) S1C 第三轴警告、新增 delta 复评的规格轴。
+
+### B12. n3 夹具的日内时钟与数据健康时钟不同源
+
+- `n3_v15_workbench_app` 用 `install_fixture_intraday_provider(now_cst=2026-06-05 15:00)` 冻结日内「现在」（为的是生成确定的 bars 与 ticks），而 `/api/v1/system/data-health` 的 `current_clock` 是夹具进程的真实时钟。日内报价已改为跟随 `default_price_by_symbol` 的量级（不再是全体 102.50）；两套时钟目前没有 spec 同时断言，需要时再统一。来源：[local-201](local-201.md) S1C 第三轴提示。
+
+### B13. `X-Request-ID` / `X-Trace-ID` 不在 OpenAPI 契约快照里
+
+- 中间件给每个响应带这两个关联头（`apps/backend/src/ditto_apps/middleware.py`），`tests/system/cohort.spec.ts` 断言它们，但 `contracts/openapi/v1.json` 没有声明；改契约要经 integrator lease 并重新生成，本次没动。来源：[local-201](local-201.md) 新增 delta 复评的标准轴（非阻断）。
+
+### B14. 三处页面把实时边界日期用作日期输入框的默认值
+
+- `risk-page.tsx`、`signals-page.tsx`、`review-cockpit-page.tsx` 用 `(clockLiveDate ?? shanghaiTodayIso())` 作日期输入框的默认值。这些是用户可改的查询日期（默认落在最新可得数据日），不是固定查询时钟，已核对不属于日历那一类问题；记在这里备查。来源：[local-201](local-201.md) 新增 delta 复评的标准轴（需核实项，核实后不改）。
 
 ## 退场门
 
