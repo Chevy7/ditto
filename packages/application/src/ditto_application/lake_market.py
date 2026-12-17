@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date, datetime
-from typing import Literal
+from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -86,17 +86,43 @@ def lake_version_id(
     return f"lake-v2:{dataset_key}:gen-{gen}"
 
 
+_SKIPPED_BAR_INSTRUMENTS_SHOWN: Final = 8
+
+
 def adjusted_closes(
     frame: pl.DataFrame, *, adj: AdjType, asof: date | None = None
 ) -> tuple[pl.DataFrame | None, str | None]:
     """
-    ``frame`` with OHLC adjusted by the lake factors, or ``(None, reason)``.
+    ``frame`` with OHLC adjusted by the lake factors, plus a note.
 
-    A missing or non-positive factor never degrades to raw prices; the caller
-    decides what having no adjusted prices means for it.
+    Bars without a usable factor (suspended valuations, renamed codes) are
+    dropped and named in the note instead of blanking every other bar. The
+    note is a failure reason when the adjusted frame is ``None``: a missing
+    factor column never degrades to raw prices.
     """
+    factor_col = next(
+        (name for name in ("adj_factor", "fund_adj") if name in frame.columns), None
+    )
+    usable, note = frame, None
+    if factor_col is not None:
+        factor = pl.col(factor_col).cast(pl.Float64, strict=False)
+        # ``fill_null`` keeps a null factor out of the usable set as well.
+        usable = frame.filter((factor.is_finite() & (factor > 0)).fill_null(False))
+        skipped = frame.height - usable.height
+        if skipped:
+            unusable = frame.join(usable, on=list(frame.columns), how="anti")
+            affected = (
+                sorted(str(iid) for iid in unusable["instrument_id"].unique())
+                if "instrument_id" in unusable.columns
+                else []
+            )
+            note = f"{skipped} {factor_col} bar(s) skipped" + (
+                f", instruments {affected[:_SKIPPED_BAR_INSTRUMENTS_SHOWN]}"
+                if affected
+                else ""
+            )
     try:
-        return apply_lake_adjustment(frame, adj=adj, asof=asof), None
+        return apply_lake_adjustment(usable, adj=adj, asof=asof), note
     except AdjustmentFactorMissingError as exc:
         return None, str(exc)
 

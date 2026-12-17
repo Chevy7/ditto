@@ -1013,6 +1013,57 @@ def test_etf_fund_adj_applied_in_load_adjusted_close_series(tmp_path: Path) -> N
         fx.close()
 
 
+@pytest.mark.integration
+def test_adjusted_close_series_leaves_out_a_bar_without_a_usable_factor(
+    tmp_path: Path,
+) -> None:
+    """A raw price inside an adjusted series would read as a one-day crash."""
+    from ditto_application.lake_market_lookup import load_adjusted_close_series
+
+    fx = _seed_cross_asset_lake(tmp_path)
+    try:
+        d1, d2, d3 = fx.days[5], fx.days[6], fx.days[7]
+        raw_etf = fx.lake_query.query(
+            "etf_daily",
+            clock=QueryClock.post_close(fx.days[-1]),
+            start_date=fx.days[0],
+            end_date=fx.days[-1],
+        )
+        rows = raw_etf.to_dicts()
+        for row in rows:
+            if row["trade_date"] == d1:
+                row["open"] = row["high"] = row["low"] = row["close"] = 4.0
+                row["pre_close"] = 4.0
+                row["fund_adj"] = 1.0
+            elif row["trade_date"] in {d2, d3}:
+                row["open"] = row["high"] = row["low"] = row["close"] = 2.0
+                row["pre_close"] = 2.0
+                row["fund_adj"] = 2.0
+            if row["trade_date"] == d2:
+                # A suspended valuation the supplier gave no factor for.
+                row["fund_adj"] = None
+        writer = LakePartitionWriter(
+            lake_root=tmp_path / "lake", control_store=fx.store
+        )
+        writer.write_partition(
+            "etf_daily",
+            pl.DataFrame(rows, schema=raw_etf.schema),
+            partition_key=str(d1.year),
+        )
+
+        pts = load_adjusted_close_series(
+            fx.lake_query,
+            instrument_ids=[_DEF_ETF_ID],
+            start_date=d1,
+            end_date=d3,
+        )[_DEF_ETF_ID]
+
+        assert [day for day, _ in pts] == [d1, d3]
+        assert [px for _, px in pts] == pytest.approx([4.0, 4.0], rel=1 - 1e-9)
+    finally:
+        fx.close()
+
+
 def test_walk_forward_slice_panel_preserves_pre_window_index_for_benchmark_ma() -> None:
     """Regression (#19): _slice_panel preserves causal pre-window index close."""
     import numpy as np

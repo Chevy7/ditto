@@ -1046,14 +1046,17 @@ class Wave2EodSignalAutomation:
             if df.is_empty() or "close" not in df.columns:
                 continue
             # Raw closes read a split or dividend as a crash; adjusted ones do not.
-            adjusted, reason = adjusted_closes(df, adj=AdjType.HFQ)
+            adjusted, note = adjusted_closes(df, adj=AdjType.HFQ)
             if adjusted is None:
                 _LOGGER.warning(
                     "Wave 2 member proxy returns unavailable for %s: %s",
                     dataset,
-                    reason,
+                    note,
                 )
                 return None
+            if note:
+                # A skipped bar leaves a gap in its member's return series.
+                _LOGGER.warning("Wave 2 member proxy returns: %s %s", dataset, note)
             frames.append(adjusted.select("trade_date", "instrument_id", "close"))
         if not frames:
             return None
@@ -1989,11 +1992,17 @@ def _load_daily_closes_by_date(
             continue
         if df.is_empty() or "close" not in df.columns:
             continue
-        # On the latest price scale a split or dividend is not a loss of value.
-        adjusted, reason = adjusted_closes(df, adj=AdjType.QFQ, asof=end_date)
+        # The Paper ledger books no splits or dividends, so a raw close turns an
+        # ex-date into a loss of value; on the end-date price scale it does not.
+        # shortcut: positions held before an ex-date are scaled against cash,
+        # until the Paper ledger books corporate actions itself.
+        adjusted, note = adjusted_closes(df, adj=AdjType.QFQ, asof=end_date)
         if adjusted is None:
-            _LOGGER.warning("Skipping %s close lookup in drawdown scan: %s", ds, reason)
+            _LOGGER.warning("Skipping %s close lookup in drawdown scan: %s", ds, note)
             continue
+        if note:
+            # Those instruments keep their last mark on the skipped day.
+            _LOGGER.warning("Drawdown scan marks: %s %s", ds, note)
         for row in adjusted.select("instrument_id", "trade_date", "close").iter_rows(
             named=True
         ):
