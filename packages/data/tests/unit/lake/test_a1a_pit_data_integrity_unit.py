@@ -650,9 +650,9 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
     assert out["lagged_premium_rate"][0] == pytest.approx(0.04)
     assert out["est_net_flow_cny"][0] == pytest.approx(200_000.0)
 
-    # Write combined partition with a later nav_available_date (2025-01-08) so that
-    # at PRE_OPEN(2025-01-06) share_ok is True while nav_ok is still False ->
-    # fund_share is visible yet est_net_flow_cny MUST remain masked until 2025-01-08!
+    # Give the row a later nav_available_date (2025-01-08). The flow and the lagged
+    # premium only use the NAV that was already published on 2025-01-03, so they
+    # must follow the bar and the shares, not the day's own NAV.
     out_delayed_nav = out.with_columns(
         pl.lit(date(2025, 1, 8)).alias("nav_available_date")
     )
@@ -665,6 +665,18 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
         cache=LakeHotCache(reader=reader, control_store=store),
         control_store=store,
     )
+    bar_day = query_svc.query(
+        "etf_daily",
+        clock=QueryClock.post_close(date(2025, 1, 3)),
+        start_date=date(2025, 1, 3),
+        end_date=date(2025, 1, 3),
+    )
+    assert bar_day["unit_nav"][0] is None
+    assert bar_day["fund_share"][0] is None
+    assert bar_day["est_net_flow_cny"][0] is None
+    assert bar_day["lagged_premium_rate"][0] == pytest.approx(0.04)
+
+    # PRE_OPEN(2025-01-06): shares visible, the day's own NAV still masked.
     masked = query_svc.query(
         "etf_daily",
         clock=QueryClock.pre_open(date(2025, 1, 6)),
@@ -674,13 +686,14 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
     assert masked.height == 1
     assert masked["fund_share"][0] == pytest.approx(1_200_000.0)
     assert masked["unit_nav"][0] is None
-    assert masked["est_net_flow_cny"][0] is None
+    assert masked["est_net_flow_cny"][0] == pytest.approx(200_000.0)
     visible = query_svc.query(
         "etf_daily",
         clock=QueryClock.post_close(date(2025, 1, 8)),
         start_date=date(2025, 1, 3),
         end_date=date(2025, 1, 3),
     )
+    assert visible["unit_nav"][0] == pytest.approx(1.5)
     assert visible["est_net_flow_cny"][0] == pytest.approx(200_000.0)
 
 

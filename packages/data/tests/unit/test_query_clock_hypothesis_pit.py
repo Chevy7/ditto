@@ -43,7 +43,6 @@ _ETF_NAV_COLUMNS = (
     "nav_as_of_date",
     "nav_available_date",
     "nav_premium_rate",
-    "lagged_premium_rate",
 )
 
 # Fuzz query domain: 4 weeks in June 2026 including weekends + Fri Jun 19 holiday
