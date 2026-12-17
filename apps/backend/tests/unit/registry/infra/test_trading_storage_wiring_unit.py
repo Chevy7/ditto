@@ -115,7 +115,8 @@ def test_app_container_workstation_backup_honors_custom_trading_path(
         # 1. /system operator action delegates to WorkstationBackupService (core)
         receipt = actions.backup_sqlite()
         assert receipt.status == "completed"
-        assert receipt.included_dbs == ("trading",)
+        assert "trading" in receipt.included_dbs
+        assert "ditto" in receipt.included_dbs
         assert receipt.archive_path is not None
         assert receipt.archive_path.is_file()
         assert latest_workstation_backup_receipt(state_root) is not None
@@ -397,7 +398,7 @@ def test_d1_user_authored_tables_live_in_trading_sqlite_and_survive_core_backup_
         _assert_d1_physical_sqlite_placement(state_root)
         receipt = container.get(WorkstationBackupService).backup(profile="core")
         assert receipt.status == "completed"
-        assert receipt.included_dbs == ("trading",)
+        assert receipt.included_dbs == ("trading", "ditto", "metadata")
         assert receipt.archive_path is not None
     finally:
         container.close()
@@ -407,7 +408,7 @@ def test_d1_user_authored_tables_live_in_trading_sqlite_and_survive_core_backup_
     restore_receipt = WorkstationBackupService(sandbox_root).restore(
         receipt.archive_path
     )
-    assert restore_receipt.restored_dbs == ("trading",)
+    assert restore_receipt.restored_dbs == ("trading", "ditto", "metadata")
     _assert_d1_restored_trading_db(sandbox_root / "trading" / "trading.sqlite")
 
 

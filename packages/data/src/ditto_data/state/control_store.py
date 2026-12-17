@@ -13,6 +13,7 @@ import math
 import os
 import sqlite3
 import tempfile
+import threading
 import uuid
 from bisect import bisect_left, bisect_right
 from collections.abc import Generator, Iterable, Mapping, Sequence
@@ -514,6 +515,13 @@ class StateControlStore:
         self._state_root = resolved
         self._state_root.mkdir(parents=True, exist_ok=True)
         self._db_path = self._state_root / db_filename
+        self._calendar_lock = threading.Lock()
+        self._calendar_local_writes = 0
+        self._calendar_cache_sig: (
+            tuple[tuple[tuple[int, int] | None, tuple[int, int] | None], int] | None
+        ) = None
+        self._calendar_all_by_exchange: dict[str, dict[date, bool]] = {}
+        self._calendar_open_by_exchange: dict[str, tuple[date, ...]] = {}
         self._ensure_initialized()
 
     @property
@@ -535,7 +543,7 @@ class StateControlStore:
             conn = sqlite3.connect(self._db_path, timeout=30.0)
         conn.row_factory = sqlite3.Row
         try:
-            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA busy_timeout = 15000")
             if not readonly:
                 conn.execute("PRAGMA foreign_keys = ON")
             yield conn
@@ -668,7 +676,79 @@ class StateControlStore:
                     """,
                     payload,
                 )
+        with self._calendar_lock:
+            self._calendar_local_writes += 1
+            self._calendar_cache_sig = None
         return len(incoming)
+
+    def _calendar_file_signature(
+        self,
+    ) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
+        """Return lightweight ``(mtime_ns, size)`` signature for DB + WAL files."""
+        sig: list[tuple[int, int] | None] = []
+        for candidate in (self._db_path, Path(f"{self._db_path}-wal")):
+            try:
+                st = candidate.stat()
+                sig.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                sig.append(None)
+        return (sig[0], sig[1])
+
+    def _get_calendar_snapshot(
+        self,
+    ) -> tuple[dict[str, dict[date, bool]], dict[str, tuple[date, ...]]]:
+        """
+        Return an mtime-validated in-memory snapshot of ``trading_calendar``.
+
+        Avoids opening/closing thousands of short-lived SQLite connections
+        during multi-year PIT queries and backtests while immediately
+        observing both in-process ``upsert_trading_calendar`` calls and
+        external WAL commits.
+        """
+        with self._calendar_lock:
+            sig = (self._calendar_file_signature(), self._calendar_local_writes)
+            if self._calendar_cache_sig == sig:
+                return (
+                    self._calendar_all_by_exchange,
+                    self._calendar_open_by_exchange,
+                )
+            with self._connect(readonly=True) as conn:
+                rows = conn.execute(
+                    """
+                    SELECT exchange, trade_date, is_open
+                    FROM trading_calendar
+                    ORDER BY exchange ASC, trade_date ASC
+                    """
+                ).fetchall()
+            all_by_ex: dict[str, dict[date, bool]] = {}
+            open_lists: dict[str, list[date]] = {}
+            for row in rows:
+                ex = str(row["exchange"])
+                d = date.fromisoformat(str(row["trade_date"]))
+                is_open = bool(row["is_open"])
+                all_by_ex.setdefault(ex, {})[d] = is_open
+                if is_open:
+                    open_lists.setdefault(ex, []).append(d)
+            open_by_ex = {ex: tuple(days) for ex, days in open_lists.items()}
+            self._calendar_all_by_exchange = all_by_ex
+            self._calendar_open_by_exchange = open_by_ex
+            # Re-read file signature AFTER closing the readonly connection so
+            # any SQLite WAL/SHM touch during initial read is absorbed into the
+            # cached signature instead of triggering a second load.
+            self._calendar_cache_sig = (
+                self._calendar_file_signature(),
+                self._calendar_local_writes,
+            )
+            return all_by_ex, open_by_ex
+
+    @staticmethod
+    def _resolve_cached_exchange(
+        all_by_ex: Mapping[str, Mapping[date, bool]],
+        exchange: str,
+    ) -> str:
+        if exchange not in _CN_SHARED_CALENDAR_EXCHANGES:
+            return exchange
+        return exchange if all_by_ex.get(exchange) else "SSE"
 
     @staticmethod
     def _resolve_calendar_exchange(conn: sqlite3.Connection, exchange: str) -> str:
@@ -689,96 +769,64 @@ class StateControlStore:
         return exchange if row is not None else "SSE"
 
     def _load_open_days(self, exchange: str = "SSE") -> list[date]:
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            rows = conn.execute(
-                """
-                SELECT trade_date FROM trading_calendar
-                WHERE exchange = ? AND is_open = 1
-                ORDER BY trade_date ASC
-                """,
-                (effective_exchange,),
-            ).fetchall()
-        return [date.fromisoformat(str(row["trade_date"])) for row in rows]
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        return list(open_by_ex.get(effective_exchange, ()))
 
     def is_trading_day(self, day: date, *, exchange: str = "SSE") -> bool:
         """Return whether ``day`` is open (fail-closed if unrecorded)."""
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            row = conn.execute(
-                """
-                SELECT is_open FROM trading_calendar
-                WHERE exchange = ? AND trade_date = ?
-                """,
-                (effective_exchange, day.isoformat()),
-            ).fetchone()
-        if row is None:
+        all_by_ex, _ = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        exchange_days = all_by_ex.get(effective_exchange)
+        if exchange_days is None or day not in exchange_days:
             msg = (
                 f"Trading calendar has no record for {day.isoformat()} "
                 f"(exchange={exchange})"
             )
             raise LookupError(msg)
-        return bool(row["is_open"])
+        return exchange_days[day]
 
     def next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return the first open trading day strictly after ``day``."""
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            row = conn.execute(
-                """
-                SELECT trade_date FROM trading_calendar
-                WHERE exchange = ? AND is_open = 1 AND trade_date > ?
-                ORDER BY trade_date ASC LIMIT 1
-                """,
-                (effective_exchange, day.isoformat()),
-            ).fetchone()
-        if row is None:
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        open_days = open_by_ex.get(effective_exchange, ())
+        idx = bisect_right(open_days, day)
+        if idx >= len(open_days):
             msg = (
                 f"No open trading day strictly after {day.isoformat()} "
                 f"(exchange={exchange})"
             )
             raise LookupError(msg)
-        return date.fromisoformat(str(row["trade_date"]))
+        return open_days[idx]
 
     def on_or_next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return ``day`` if open, else the first open trading day after ``day``."""
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            row = conn.execute(
-                """
-                SELECT trade_date FROM trading_calendar
-                WHERE exchange = ? AND is_open = 1 AND trade_date >= ?
-                ORDER BY trade_date ASC LIMIT 1
-                """,
-                (effective_exchange, day.isoformat()),
-            ).fetchone()
-        if row is None:
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        open_days = open_by_ex.get(effective_exchange, ())
+        idx = bisect_left(open_days, day)
+        if idx >= len(open_days):
             msg = (
                 f"No open trading day on or after {day.isoformat()} "
                 f"(exchange={exchange})"
             )
             raise LookupError(msg)
-        return date.fromisoformat(str(row["trade_date"]))
+        return open_days[idx]
 
     def prev_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return the latest open trading day strictly before ``day``."""
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            row = conn.execute(
-                """
-                SELECT trade_date FROM trading_calendar
-                WHERE exchange = ? AND is_open = 1 AND trade_date < ?
-                ORDER BY trade_date DESC LIMIT 1
-                """,
-                (effective_exchange, day.isoformat()),
-            ).fetchone()
-        if row is None:
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        open_days = open_by_ex.get(effective_exchange, ())
+        idx = bisect_left(open_days, day) - 1
+        if idx < 0:
             msg = (
                 f"No open trading day strictly before {day.isoformat()} "
                 f"(exchange={exchange})"
             )
             raise LookupError(msg)
-        return date.fromisoformat(str(row["trade_date"]))
+        return open_days[idx]
 
     def offset_trading_days(
         self,
@@ -788,12 +836,21 @@ class StateControlStore:
         exchange: str = "SSE",
     ) -> date:
         """Advance or step back by ``offset`` open trading sessions from ``day``."""
-        open_days = self._load_open_days(exchange)
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        open_days = open_by_ex.get(effective_exchange, ())
         if not open_days:
             msg = f"Trading calendar is empty for exchange={exchange}"
             raise LookupError(msg)
         if offset == 0:
-            return self.on_or_next_trading_day(day, exchange=exchange)
+            idx = bisect_left(open_days, day)
+            if idx >= len(open_days):
+                msg = (
+                    f"No open trading day on or after {day.isoformat()} "
+                    f"(exchange={exchange})"
+                )
+                raise LookupError(msg)
+            return open_days[idx]
         if offset > 0:
             idx = bisect_left(open_days, day)
             # If day is open, +1 is next open session; if closed, first open > day.
@@ -817,19 +874,12 @@ class StateControlStore:
         self, *, exchange: str = "SSE"
     ) -> tuple[date | None, date | None]:
         """Return ``(min_open_date, max_open_date)`` recorded in the calendar."""
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            row = conn.execute(
-                """
-                SELECT MIN(trade_date) AS min_d, MAX(trade_date) AS max_d
-                FROM trading_calendar
-                WHERE exchange = ? AND is_open = 1
-                """,
-                (effective_exchange,),
-            ).fetchone()
-        if row is None:
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        open_days = open_by_ex.get(effective_exchange, ())
+        if not open_days:
             return None, None
-        return _parse_optional_date(row["min_d"]), _parse_optional_date(row["max_d"])
+        return open_days[0], open_days[-1]
 
     def list_trading_days(
         self,
@@ -839,20 +889,16 @@ class StateControlStore:
         exchange: str = "SSE",
     ) -> list[date]:
         """Return all open trading dates in ``[start, end]`` sorted ascending."""
-        start_s = start.isoformat() if isinstance(start, date) else str(start)
-        end_s = end.isoformat() if isinstance(end, date) else str(end)
-        with self._connect(readonly=True) as conn:
-            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
-            rows = conn.execute(
-                """
-                SELECT trade_date FROM trading_calendar
-                WHERE exchange = ? AND is_open = 1
-                  AND trade_date >= ? AND trade_date <= ?
-                ORDER BY trade_date ASC
-                """,
-                (effective_exchange, start_s, end_s),
-            ).fetchall()
-        return [date.fromisoformat(str(row["trade_date"])) for row in rows]
+        start_d = start if isinstance(start, date) else date.fromisoformat(str(start))
+        end_d = end if isinstance(end, date) else date.fromisoformat(str(end))
+        if end_d < start_d:
+            return []
+        all_by_ex, open_by_ex = self._get_calendar_snapshot()
+        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
+        open_days = open_by_ex.get(effective_exchange, ())
+        lo = bisect_left(open_days, start_d)
+        hi = bisect_right(open_days, end_d)
+        return list(open_days[lo:hi])
 
     def list_calendar_range(
         self,

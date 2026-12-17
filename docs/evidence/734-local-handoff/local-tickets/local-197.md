@@ -1,8 +1,8 @@
 # local-197 · Stage A1：P0 信任止血、PIT/数学封洞与运行时灾备硬化
 
 - 本地 ID：`local-197`
-- 状态：`in-progress`
-- 标签：`in-progress`
+- 状态：`done`
+- 标签：`done`
 - 负责人：antigravity
 - 父票：无（Apex SOTA 总纲 Stage A1，见 [总纲蓝图](../../../plans/2026-12-17-ditto-apex-sota-closure-roadmap.md)）
 - 关联：[local-196](local-196.md) · [local-198](local-198.md) · [ADR 0020](../../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)

@@ -426,7 +426,9 @@ class DataLakeWaveScheduler:
         only_datasets: tuple[str, ...] | None,
     ) -> list[str]:
         spec = WAVE_DEFINITIONS[wave]
-        target_datasets = list(only_datasets or spec.datasets)
+        target_datasets = (
+            list(spec.datasets) if only_datasets is None else list(only_datasets)
+        )
         if spec.retries_failed_daily and only_datasets is None:
             for wm in self._store.list_watermarks():
                 if (

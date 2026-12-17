@@ -84,6 +84,7 @@ class SQLitePool:
         self._validate_schema_shape_enabled = validate_schema_shape
         self._schema_drift_allowlist = schema_drift_allowlist
         self._local = threading.local()
+        self._generation = 0
         self._connection_count = 0  # 连接数计数器（仅用于告警）
         self._count_lock = threading.Lock()
         self._all_connections: list[sqlite3.Connection] = []  # 追踪所有连接
@@ -117,17 +118,17 @@ class SQLitePool:
 
         """
         need_new_conn = False
+        local_conn = getattr(self._local, "conn", None)
+        local_gen = getattr(self._local, "conn_gen", -1)
 
-        if not hasattr(self._local, "conn") or self._local.conn is None:
+        if local_conn is None or local_gen != self._generation:
             need_new_conn = True
         else:
-            # 检查连接是否已被 close_all() 关闭
+            # 零 SQL 轻量 C 属性探针：捕获被外部 close() 的连接，避免 SELECT 1 往返
             try:
-                # 使用轻量级检查判断连接是否有效
-                self._local.conn.execute("SELECT 1")
+                _ = local_conn.in_transaction
             except sqlite3.ProgrammingError:
-                # 连接已关闭，清理遗留引用并创建新连接
-                stale = self._local.conn
+                stale = local_conn
                 with self._all_connections_lock:
                     before_len = len(self._all_connections)
                     self._all_connections = [
@@ -158,8 +159,9 @@ class SQLitePool:
             else:
                 conn.execute("PRAGMA journal_mode=WAL;")
                 conn.execute("PRAGMA synchronous=NORMAL;")
-            conn.execute("PRAGMA busy_timeout=5000;")
+            conn.execute("PRAGMA busy_timeout=15000;")
             self._local.conn = conn
+            self._local.conn_gen = self._generation
 
             # 追踪所有连接（用于 close_all）
             with self._all_connections_lock:
@@ -428,6 +430,7 @@ class SQLitePool:
 
         """
         with self._all_connections_lock:
+            self._generation += 1
             closed_count = 0
             for conn in self._all_connections:
                 try:

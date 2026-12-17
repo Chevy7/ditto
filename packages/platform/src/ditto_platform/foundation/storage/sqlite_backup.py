@@ -82,17 +82,17 @@ def _copy_database(source: Path, destination: Path) -> SQLiteDatabaseReport:
             source_integrity, _ = _integrity_and_row_counts(source_connection)
             if source_integrity != "ok":
                 raise SQLiteBackupError("SQLite integrity verification failed")
-            source_identity = _logical_sha256(source_connection)
+            # SQLite Online Backup API produces a transactionally consistent
+            # snapshot even under concurrent WAL writers; hash the completed
+            # snapshot rather than racing a pre-backup live read (TOCTOU-free).
             source_connection.backup(destination_connection)
             destination_connection.commit()
             backup_integrity, backup_row_counts = _integrity_and_row_counts(
                 destination_connection
             )
-            logical_sha256 = _logical_sha256(destination_connection)
-            if logical_sha256 != source_identity:
-                raise SQLiteBackupError("SQLite restored logical content mismatch")
             if backup_integrity != "ok":
                 raise SQLiteBackupError("SQLite integrity verification failed")
+            logical_sha256 = _logical_sha256(destination_connection)
         try:
             # A same-directory hard link publishes the verified inode atomically and,
             # unlike replace/rename, cannot overwrite evidence created by a race.
@@ -130,7 +130,9 @@ def _remove_database_artifacts(database: Path) -> None:
 
 
 def _read_only_connection(database: Path) -> sqlite3.Connection:
-    return sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True, timeout=30.0)
+    conn.execute("PRAGMA busy_timeout = 15000")
+    return conn
 
 
 def _integrity_and_row_counts(

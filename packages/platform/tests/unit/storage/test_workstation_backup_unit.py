@@ -64,7 +64,11 @@ def _seed_workstation(state_root: Path) -> dict[str, Path]:
 
 
 def test_resolve_enabled_dbs_defaults_env_and_validation() -> None:
-    assert resolve_enabled_dbs("core", env_enabled_dbs="") == ("trading",)
+    assert resolve_enabled_dbs("core", env_enabled_dbs="") == (
+        "trading",
+        "ditto",
+        "metadata",
+    )
     assert resolve_enabled_dbs("core", env_enabled_dbs="ditto,trading") == (
         "trading",
         "ditto",
@@ -74,7 +78,7 @@ def test_resolve_enabled_dbs_defaults_env_and_validation() -> None:
         resolve_enabled_dbs("core", env_enabled_dbs="trading,bogus")
 
 
-def test_core_profile_defaults_to_trading_only_under_active_reader_and_env_opt_in(
+def test_core_profile_defaults_to_all_present_dbs_under_active_reader_and_env_override(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -95,7 +99,7 @@ def test_core_profile_defaults_to_trading_only_under_active_reader_and_env_opt_i
 
     assert receipt.status == "completed"
     assert receipt.compression == "gzip"
-    assert receipt.included_dbs == ("trading",)
+    assert receipt.included_dbs == ("trading", "ditto", "metadata")
     assert receipt.attachments_count == 0
     assert receipt.artifacts_count == 0
     assert receipt.archive_path is not None
@@ -105,8 +109,8 @@ def test_core_profile_defaults_to_trading_only_under_active_reader_and_env_opt_i
     with tarfile.open(receipt.archive_path, "r:gz") as tar:
         names = tar.getnames()
         assert "dbs/trading.sqlite" in names
-        assert "dbs/ditto.sqlite" not in names
-        assert "dbs/metadata.sqlite" not in names
+        assert "dbs/ditto.sqlite" in names
+        assert "dbs/metadata.sqlite" in names
 
     # Second call with unchanged logical content skips disk write (0 incremental).
     skipped = svc.backup(profile="core")
@@ -115,7 +119,7 @@ def test_core_profile_defaults_to_trading_only_under_active_reader_and_env_opt_i
     assert skipped.archive_path == receipt.archive_path
     assert skipped.retained_archives == 1
 
-    # Opt in to ditto.sqlite via DITTO_BACKUP_ENABLED_DBS=trading,ditto.
+    # Explicit subset via DITTO_BACKUP_ENABLED_DBS=trading,ditto excludes metadata.
     monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "trading,ditto")
     both = svc.backup(profile="core")
     assert both.status == "completed"
@@ -379,7 +383,7 @@ def test_backup_full_stages_extra_files_preflight_enospc_alert_and_skip_integrit
     assert att_file.read_text(encoding="utf-8") == "broker receipt #1\n"
 
     # 2. Missing requested DB on --dbs restore fails closed.
-    core_receipt = svc.backup(profile="core")
+    core_receipt = svc.backup(profile="core", dbs=["trading"])
     assert core_receipt.archive_path is not None
     with pytest.raises(WorkstationBackupError, match="not found in archive: ditto"):
         svc.restore(core_receipt.archive_path, dbs=["trading", "ditto"])
@@ -466,7 +470,11 @@ def test_workstation_backup_validation_env_overrides_and_failure_paths(
     """Cover env parsing, corrupt receipts, db overrides & staging failures."""
     import json
 
-    assert resolve_enabled_dbs("core", env_enabled_dbs="   ") == ("trading",)
+    assert resolve_enabled_dbs("core", env_enabled_dbs="   ") == (
+        "trading",
+        "ditto",
+        "metadata",
+    )
     with pytest.raises(WorkstationBackupError, match="At least one database"):
         resolve_enabled_dbs("core", dbs=[])
 

@@ -26,6 +26,7 @@ __all__ = ["EphemeralLiveStore"]
 
 _SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
 _AUCTION_FREEZE_TIME: Final = dt_time(9, 30, 0)
+_SWEEP_SIZE_THRESHOLD: Final[int] = 512
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +98,38 @@ class EphemeralLiveStore:
         self._suspended: _CacheEntry[frozenset[str]] | None = None
         self._st: _CacheEntry[frozenset[str]] | None = None
         self._sf: SingleflightGroup[object, object] = SingleflightGroup()
+        self._last_sweep_day: date | None = None
+
+    def _sweep_expired_locked(self, now: float, today: date) -> int:
+        """Evict expired TTL entries and prior-session frozen auction rows."""
+        removed = 0
+        for cache_map in (self._batch_quotes, self._full_quotes, self._volume_cmp):
+            expired_keys = [
+                k
+                for k, entry in cache_map.items()
+                if entry.expires_at is not None and now >= entry.expires_at
+            ]
+            for k in expired_keys:
+                cache_map.pop(k, None)
+            removed += len(expired_keys)
+        stale_auctions = [
+            k
+            for k, entry in self._auctions.items()
+            if k[1] < today
+            or (entry.expires_at is not None and now >= entry.expires_at)
+        ]
+        for k in stale_auctions:
+            self._auctions.pop(k, None)
+        removed += len(stale_auctions)
+        self._last_sweep_day = today
+        return removed
+
+    def sweep_expired(self) -> int:
+        """Explicitly evict expired quotes and previous-day auction snapshots."""
+        now = self._mono()
+        today = _to_cst(self._cst()).date()
+        with self._lock:
+            return self._sweep_expired_locked(now, today)
 
     def _is_fresh[V](self, entry: _CacheEntry[V] | None, now: float) -> bool:
         if entry is None:
@@ -147,7 +180,13 @@ class EphemeralLiveStore:
                 )
                 fetched = fetched_obj if isinstance(fetched_obj, dict) else {}
                 exp = self._mono() + ttl
+                today = _to_cst(self._cst()).date()
                 with self._lock:
+                    if (
+                        self._last_sweep_day != today
+                        or len(self._batch_quotes) > _SWEEP_SIZE_THRESHOLD
+                    ):
+                        self._sweep_expired_locked(self._mono(), today)
                     for sym, quote in fetched.items():
                         if isinstance(sym, str) and isinstance(quote, LiveBatchQuote):
                             self._batch_quotes[sym] = _CacheEntry(quote, exp)
@@ -186,7 +225,13 @@ class EphemeralLiveStore:
                 )
                 fetched = fetched_obj if isinstance(fetched_obj, dict) else {}
                 exp = self._mono() + ttl
+                today = _to_cst(self._cst()).date()
                 with self._lock:
+                    if (
+                        self._last_sweep_day != today
+                        or len(self._full_quotes) > _SWEEP_SIZE_THRESHOLD
+                    ):
+                        self._sweep_expired_locked(self._mono(), today)
                     for sym, quote in fetched.items():
                         if isinstance(sym, str) and isinstance(quote, LiveFullQuote):
                             self._full_quotes[sym] = _CacheEntry(quote, exp)
@@ -231,7 +276,10 @@ class EphemeralLiveStore:
         expires_at = (
             None if should_freeze else self._mono() + self._settings.auction_ttl_seconds
         )
+        today = now_cst.date()
         with self._lock:
+            if self._last_sweep_day != today:
+                self._sweep_expired_locked(self._mono(), today)
             self._auctions[key] = _CacheEntry(fetched_obj, expires_at)
         return fetched_obj
 

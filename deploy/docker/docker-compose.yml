@@ -47,7 +47,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 2G
+          memory: 4G
     stop_grace_period: 15s
     # 容器内监听 bridge interface；host publication 仍只绑定 loopback；单进程避免 SQLite 与定时任务竞争。
     command: ["serve", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
