@@ -18,6 +18,7 @@ from .tracing import (
     get_span_id,
     get_trace_id,
     span,
+    spans_are_recorded,
     traced,
 )
 
@@ -39,5 +40,6 @@ __all__ = [
     "reset_for_testing",
     "shutdown",
     "span",
+    "spans_are_recorded",
     "traced",
 ]

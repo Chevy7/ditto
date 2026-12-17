@@ -59,6 +59,7 @@ from ditto_platform.foundation.storage.workstation_backup import (
 from ditto_platform.services import AlertManager, NotificationLevel
 
 from ditto_apps.cli.utils.output import output_json_dict, output_json_dicts
+from ditto_apps.cli.utils.validation import shanghai_today
 from ditto_apps.config import load_runtime_paths
 from ditto_apps.registry.container import Container, make_app_container
 
@@ -428,9 +429,7 @@ def _reconcile_primary(
         # as-of 取当日与辅源同基线；DATE 参数仅作报告标签）
         financial_context = container.get(FinancialReconcileContextProtocol)
         return (
-            financial_context.latest_statements(
-                dataset, datetime.date.today().isoformat()
-            ),
+            financial_context.latest_statements(dataset, shanghai_today().isoformat()),
             data_root,
         )
     market_query = container.get(MarketQueryFacade)

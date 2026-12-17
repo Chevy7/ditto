@@ -18,6 +18,7 @@ from ditto_application.processes.ingestion.v2_cli_facade import (
     run_v2_cli_core_backup,
 )
 
+from ditto_apps.cli.utils.validation import shanghai_today
 from ditto_apps.registry.infra.config import resolve_runtime_secret
 
 __all__ = ["app"]
@@ -100,7 +101,7 @@ def probe_proxy_cmd(
             err=True,
         )
         raise typer.Exit(code=2)
-    target_date = date.fromisoformat(probe_date) if probe_date else date.today()
+    target_date = date.fromisoformat(probe_date) if probe_date else shanghai_today()
     summary = run_readonly_proxy_probe(
         base_url=base_url,
         token=token,
@@ -217,7 +218,9 @@ def wave_cmd(
     )
     report = scheduler.run_wave(
         wave,
-        target_date=date.fromisoformat(target_date) if target_date else date.today(),
+        target_date=date.fromisoformat(target_date)
+        if target_date
+        else shanghai_today(),
     )
     payload = {
         "wave": report.wave,
@@ -246,7 +249,7 @@ def bootstrap_cmd(
         2020, "--start-year", help="First year to bootstrap"
     ),
     end_year: int = typer.Option(
-        date.today().year, "--end-year", help="Last year to bootstrap"
+        shanghai_today().year, "--end-year", help="Last year to bootstrap"
     ),
     data_root: Path = typer.Option(
         ..., "--data-root", help="Explicit absolute data root"

@@ -181,15 +181,10 @@ def configure_tracing(config: ObservabilityConfig) -> trace.Tracer:
         _state.tracer = tracer
         return tracer
 
-    provider = _attach_sampler(
-        TracerProvider(resource=resource),
-        ParentBased(TraceIdRatioBased(effective.tracing_sample_rate)),
-    )
-
-    trace.set_tracer_provider(provider)
-    _state.tracer = trace.get_tracer(config.service_name)
-
-    return _state.tracer
+    # OTLP was removed (ADR 0022) and no exporter is left: outside the pytest
+    # in-memory path, spans would only be built and dropped, so stay no-op.
+    _state.tracer = None
+    return trace.NoOpTracer()
 
 
 def span(
@@ -254,6 +249,11 @@ def get_in_memory_exporter() -> InMemorySpanExporter | None:
     return _state.in_memory_exporter
 
 
+def spans_are_recorded() -> bool:
+    """``@traced``/``span`` currently build recorded spans (not the no-op path)."""
+    return _state.tracer is not None
+
+
 __all__ = [
     "SpanKind",
     "StatusCode",
@@ -263,5 +263,6 @@ __all__ = [
     "get_trace_id",
     "reset_tracing",
     "span",
+    "spans_are_recorded",
     "traced",
 ]

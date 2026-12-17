@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Final
+from zoneinfo import ZoneInfo
 
 import polars as pl
 
@@ -72,6 +73,14 @@ from ditto_data.sources.tushare.proxy_probe import (
     is_permission_denied_error,
 )
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+
+_SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
+
+
+def _today() -> date:
+    """Business ``today`` on the Shanghai wall clock, not the host timezone."""
+    return datetime.now(_SHANGHAI_TZ).date()
+
 
 __all__ = [
     "AUXILIARY_PERMISSION_DATASETS",
@@ -881,7 +890,7 @@ def _load_bootstrap_index_spot(
                 spot_frames.append(part)
                 continue
         uncovered_years.append(year)
-    today = date.today()
+    today = _today()
     for year in uncovered_years:
         y_start = date(year, 1, 1)
         y_end = min(date(year, 12, 31), today)
@@ -984,7 +993,7 @@ def _build_bootstrap_dispatch(
     lake_reader: LakePartitionReader | None = None,
 ) -> dict[str, Callable[[int], pl.DataFrame]]:
     full_start = date(start_year, 1, 1)
-    full_end = min(date(end_year, 12, 31), date.today())
+    full_end = min(date(end_year, 12, 31), _today())
     expected_years = tuple(range(start_year, end_year + 1))
     acc_index_by_year: dict[int, pl.DataFrame] = {}
     fetched_index_years: set[int] = set()
@@ -997,7 +1006,7 @@ def _build_bootstrap_dispatch(
 
     def _open_days(year: int) -> list[date]:
         y_start = date(year, 1, 1)
-        y_end = min(date(year, 12, 31), date.today())
+        y_end = min(date(year, 12, 31), _today())
         return (
             control_store.list_trading_days(y_start, y_end) if y_start <= y_end else []
         )
@@ -1010,7 +1019,7 @@ def _build_bootstrap_dispatch(
 
     def _fetch_idx_year(year: int) -> pl.DataFrame:
         y_start = date(year, 1, 1)
-        y_end = min(date(year, 12, 31), date.today())
+        y_end = min(date(year, 12, 31), _today())
         frame = _ts(
             lambda c: fetch_index_daily_range(
                 client=c, start_date=y_start, end_date=y_end
@@ -1284,7 +1293,5 @@ def run_readonly_proxy_probe(
             base_url=base_url,
             redact_secrets=(token,),
         )
-        report: ProxyProbeReport = probe.run(
-            probe_trade_date=probe_date or date.today()
-        )
+        report: ProxyProbeReport = probe.run(probe_trade_date=probe_date or _today())
     return report.to_dict()

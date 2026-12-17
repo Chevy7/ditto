@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date as date_type
+from datetime import datetime
 from typing import Annotated, TypedDict
+from zoneinfo import ZoneInfo
 
 import polars as pl
 from dishka import FromComponent
@@ -42,10 +44,12 @@ from ditto_apps.models.fundamental import (
 
 router = APIRouter(prefix="/fundamental", tags=["fundamental"])
 
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+
 
 def _reject_future_date(value: date_type | None, field_name: str) -> None:
     """如果日期为未来日期则抛出 FutureDateError."""
-    if value is not None and value > date_type.today():
+    if value is not None and value > datetime.now(_SHANGHAI_TZ).date():
         raise FutureDateError(field_name=field_name, date_value=value.isoformat())
 
 

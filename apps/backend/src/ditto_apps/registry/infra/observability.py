@@ -24,6 +24,7 @@ from ditto_platform.foundation.observability import (
     init,
     register_metric_definitions,
     shutdown,
+    spans_are_recorded,
 )
 from ditto_platform.foundation.observability import (
     traced as infra_traced,
@@ -97,7 +98,10 @@ class ObservabilityProvider(Provider):
         """初始化并在生命周期结束时关闭观测系统。"""
         register_app_metric_definitions()
         init(config)
-        install_trace_handler(_make_kernel_bridge())
+        # The bridge re-wraps the function on every @traced call; only pay for it
+        # when spans are actually recorded.
+        if spans_are_recorded():
+            install_trace_handler(_make_kernel_bridge())
         yield ObservabilityLifecycle()
         reset_trace_handler()
         shutdown()

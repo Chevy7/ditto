@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
@@ -16,6 +16,7 @@ from ditto_application.processes.ingestion.system_v2_actions import (
     REGISTERED_LAKE_DATASETS,
 )
 
+from ditto_apps.cli.utils.validation import shanghai_today
 from ditto_apps.registry.infra.config import load_data_store_settings
 
 __all__ = [
@@ -285,7 +286,7 @@ def setup(
     )
     suggested_start = (
         start_date
-        or (date.today() - timedelta(days=_DEFAULT_BOOTSTRAP_DAYS)).isoformat()
+        or (shanghai_today() - timedelta(days=_DEFAULT_BOOTSTRAP_DAYS)).isoformat()
     )
 
     if json_output:
