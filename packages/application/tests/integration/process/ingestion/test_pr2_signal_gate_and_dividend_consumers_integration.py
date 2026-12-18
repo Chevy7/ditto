@@ -17,6 +17,7 @@ from ditto_application.processes.execution._lake_backtest_provider import (
     load_lake_cash_dividends,
 )
 from ditto_application.processes.ingestion.signal_gate import (
+    evaluate_cross_wave_signal_gate,
     extract_strategy_dsl_datasets,
 )
 from ditto_application.processes.ingestion.wave_scheduler import (
@@ -611,3 +612,191 @@ def test_d7_unified_dividend_consumers_and_raw_annotated_inspection(
     assert "is_stage_row" in raw_view.columns
     assert "is_duplicate_ex_date" in raw_view.columns
     assert raw_view.filter(pl.col("is_stage_row")).height == 1
+
+
+@pytest.mark.integration
+def test_correctness_wave4_preopen_etf_refresh_cannot_bypass_tier1_eod_gate(
+    tmp_path: Path,
+) -> None:
+    """Correctness #2: Wave 4 morning etf_daily refresh does not satisfy day-D gate."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
+    _seed_stock(store, 1, "000001.SZ")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                etf_category="broad_index",
+                is_active=True,
+            )
+        ]
+    )
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    reader = LakePartitionReader(lake_root=tmp_path / "lake")
+
+    emitted: list[date] = []
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={
+            "equity_daily": lambda d: WaveTaskPayload(
+                frame=_equity_daily_frame(d), partition_key=str(d.year)
+            ),
+            "etf_daily": lambda d: WaveTaskPayload(
+                frame=_etf_daily_frame(d), partition_key=str(d.year)
+            ),
+            "smart_limit_list": lambda d: WaveTaskPayload(
+                frame=_limit_list_frame(d), partition_key=str(d.year)
+            ),
+        },
+        on_eod_signal_ready=lambda d, **_kw: emitted.append(d),
+    )
+
+    day_d = date(2026, 6, 10)
+    # 08:45 Wave 4 writes prior-session etf_daily bars (latest_business_date = 06-09).
+    w4 = scheduler.run_wave("wave4", target_date=day_d)
+    assert w4.failed_datasets == ()
+
+    # Wave 1 runs ONLY equity_daily (etf_daily missed!).
+    scheduler.run_wave("wave1", target_date=day_d, only_datasets=("equity_daily",))
+
+    # 20:15 Wave 2 MUST block because day-D post-close etf_daily was NOT ingested!
+    w2 = scheduler.run_wave("wave2", target_date=day_d)
+    assert w2.triggered_downstream_signal is False
+    assert "etf_daily" in w2.blocked_tier1_datasets
+    assert emitted == []
+
+
+@pytest.mark.integration
+def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
+    tmp_path: Path,
+) -> None:
+    """Correctness #3/#8: weekly DSL dep does not deadlock; partial signal recovers."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
+    _seed_stock(store, 1, "000001.SZ")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+
+    # Seed healthy Saturday weekly smart_holder_number + Monday daily equity_daily.
+    writer.write_partition(
+        "smart_holder_number",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ts_code": ["000001.SZ"],
+                "ann_date": [date(2026, 6, 6)],
+                "end_date": [date(2026, 5, 31)],
+                "holder_num": [50000],
+            }
+        ),
+        partition_key="all",
+    )
+    writer.write_partition(
+        "equity_daily",
+        _equity_daily_frame(date(2026, 6, 8)),
+        partition_key="2026",
+    )
+
+    # Monday 2026-06-08 with active strategy referencing holder_num (weekly dataset):
+    decision_ok = evaluate_cross_wave_signal_gate(
+        target_date=date(2026, 6, 8),
+        control_store=store,
+        registered_datasets=frozenset({"equity_daily", "smart_holder_number"}),
+        current_wave_statuses={},
+        active_strategy_datasets=frozenset({"smart_holder_number"}),
+    )
+    assert decision_ok.can_trigger is True
+
+    # If weekly smart_holder_number watermark is failed -> MUST block!
+    from ditto_data.state.control_store import IngestionRunInput
+
+    store.record_ingestion_run(
+        IngestionRunInput(
+            run_id="weekly-fail-1",
+            wave="weekly",
+            dataset_key="smart_holder_number",
+            source="tushare",
+            target_date=date(2026, 6, 6),
+            status="failed",
+            rows_fetched=0,
+            rows_written=0,
+            duration_ms=1.0,
+            error_message="upstream error",
+        )
+    )
+    decision_blocked = evaluate_cross_wave_signal_gate(
+        target_date=date(2026, 6, 8),
+        control_store=store,
+        registered_datasets=frozenset({"equity_daily", "smart_holder_number"}),
+        current_wave_statuses={},
+        active_strategy_datasets=frozenset({"smart_holder_number"}),
+    )
+    assert decision_blocked.can_trigger is False
+    assert "smart_holder_number" in decision_blocked.blocked_tier1_datasets
+
+    # Correctness #8: Partial emission across 2 active strategies S1 & S2.
+    from ditto_strategy.spec_v3.store import SQLiteStrategySpecV3Store
+
+    now = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
+    pool = SQLitePool(str(tmp_path / "ws_partial.sqlite"))
+    strat_store = SQLiteStrategySpecV3Store(pool)
+    strat_store.init_schema()
+    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store.init_schema()
+    for sid in ("strat-s1", "strat-s2"):
+        spec = StrategySpecV3(
+            strategy_id=sid,
+            version=1,
+            name=sid,
+            universe=UniverseMaskBlock(),
+            alpha=AlphaRankingBlock(
+                factors=(AlphaFactorTerm(name="mom", expression="close", weight=1.0),),
+                top_k=5,
+            ),
+            state="active",
+            created_at=now,
+            updated_at=now,
+        )
+        strat_store.save(spec)
+    # Only S1 emitted before Wave 2 crashed mid-loop.
+    sig_store.save_package(
+        EodSignalPackageV3(
+            package_id="pkg-s1",
+            strategy_id="strat-s1",
+            strategy_version=1,
+            strategy_name="strat-s1",
+            signal_date=date(2026, 6, 8),
+            intended_trade_date=date(2026, 6, 9),
+            spec_hash="h1",
+            created_at=now,
+            items=(),
+        )
+    )
+
+    def _all_active_emitted(d: date) -> bool:
+        emitted_ids = {p.strategy_id for p in sig_store.list_by_date(d)}
+        active = strat_store.list_active()
+        return all(s.strategy_id in emitted_ids for s in active) if active else False
+
+    assert _all_active_emitted(date(2026, 6, 8)) is False
+    recovered: list[date] = []
+    fresh_sched = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=LakePartitionReader(lake_root=tmp_path / "lake"),
+        task_handlers={
+            "equity_daily": lambda d: WaveTaskPayload(
+                frame=_equity_daily_frame(d), partition_key=str(d.year)
+            ),
+        },
+        on_eod_signal_ready=lambda d, **_kw: recovered.append(d),
+    ).with_hooks(WaveSchedulerHooks(is_eod_signal_emitted=_all_active_emitted))
+    w3 = fresh_sched.run_wave("wave3", target_date=date(2026, 6, 8))
+    assert w3.triggered_downstream_signal is True
+    assert recovered == [date(2026, 6, 8)]

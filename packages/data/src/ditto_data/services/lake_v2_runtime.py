@@ -67,7 +67,10 @@ from ditto_data.services._lake_v2_fetchers import (
     fetch_smart_share_float_range,
     ref_dividend_window_start,
 )
-from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
+from ditto_data.sources.bond.cn_bond_yield import (
+    CnBondYieldProvider,
+    EmptyLakeBondCurveUnavailableError,
+)
 from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
 from ditto_data.sources.fred.indicators import FRED_INDICATORS
 from ditto_data.sources.fuyao.client import FuyaoClient
@@ -95,6 +98,7 @@ __all__ = [
     "WaveFetchBatch",
     "build_lake_v2_bootstrap_fetchers",
     "build_lake_v2_runtime",
+    "build_lake_v2_wave3_handlers",
     "build_lake_v2_wave4_handlers",
     "build_lake_v2_wave_handlers",
     "build_weekly_dividend_reconciler",
@@ -597,6 +601,7 @@ def _build_cn_macro_wave_handler(
     cn_bond_provider: CnBondYieldProvider,
     source_settings: DataSourceSettings | None,
     lake_reader: LakePartitionReader | None,
+    allow_empty_lake_skip: bool = True,
 ) -> Callable[[date], WaveFetchBatch]:
     def _fetch_cn_macro_day(target_date: date) -> WaveFetchBatch:
         prior_frame = _load_cn_macro_prior_frame(lake_reader)
@@ -612,10 +617,11 @@ def _build_cn_macro_wave_handler(
                     start_date=target_date,
                     end_date=target_date,
                 )
-        except RuntimeError as exc:
-            # local-206 B24: empty lake first evening before ChinaBond curve
-            # publishes degrades to optional_skip; Wave 3 (22:15) catches up.
-            if prior_frame is None and "no prior_frame" in str(exc):
+        except EmptyLakeBondCurveUnavailableError as exc:
+            # local-206 B24: empty lake first evening in Wave 1 before ChinaBond
+            # curve publishes degrades to optional_skip; Wave 3 (22:15) runs
+            # strictly with allow_empty_lake_skip=False to catch up or fail.
+            if allow_empty_lake_skip and prior_frame is None:
                 _LOGGER.debug(
                     "CN bond curve unavailable on empty lake (%s); degrading "
                     "macro_cn_macro to optional_skip for Wave 3 catch-up: %s",
@@ -644,6 +650,23 @@ def _build_cn_macro_wave_handler(
         )
 
     return _fetch_cn_macro_day
+
+
+def build_lake_v2_wave3_handlers(
+    *,
+    cn_bond_provider: CnBondYieldProvider,
+    source_settings: DataSourceSettings | None = None,
+    lake_reader: LakePartitionReader | None = None,
+) -> dict[str, Callable[[date], WaveFetchBatch]]:
+    """Build Wave 3 strict dataset overrides (B24: no empty-lake skip in Wave 3)."""
+    return {
+        "macro_cn_macro": _build_cn_macro_wave_handler(
+            cn_bond_provider=cn_bond_provider,
+            source_settings=source_settings,
+            lake_reader=lake_reader,
+            allow_empty_lake_skip=False,
+        )
+    }
 
 
 def _build_fred_wave_handler(fred_key: str) -> Callable[[date], WaveFetchBatch]:
@@ -989,9 +1012,20 @@ def _fetch_bootstrap_instruments(
             )
         )
 
+    _exch_alias = {
+        "SH": "SSE",
+        "SZ": "SZSE",
+        "BJ": "BSE",
+        "SSE": "SSE",
+        "SZSE": "SZSE",
+        "BSE": "BSE",
+        "CSI": "CSI",
+    }
     etfs = classify_etf_rules(funds) if not funds.is_empty() else pl.DataFrame()
     for row in etfs.iter_rows(named=True):
         ts_code = str(row["ts_code"])
+        raw_exch = str(row.get("exchange") or "").strip().upper()
+        norm_exch = _exch_alias.get(raw_exch) or _exchange_from_ts_code(ts_code)
         rows.append(
             InstrumentMasterRow(
                 instrument_id=allocator.allocate("etf", ts_code),
@@ -999,7 +1033,7 @@ def _fetch_bootstrap_instruments(
                 ticker=ts_code.split(".", maxsplit=1)[0],
                 name=str(row.get("name") or ts_code),
                 asset_class="etf",
-                exchange=str(row.get("exchange") or _exchange_from_ts_code(ts_code)),
+                exchange=norm_exch,
                 list_date=_parse_yyyymmdd(row.get("list_date")),
                 delist_date=_parse_yyyymmdd(row.get("delist_date")),
                 is_active=str(row.get("status") or "L") == "L",
@@ -1112,19 +1146,22 @@ def build_weekly_dividend_reconciler(
         primary = lake_reader.read_dataset("ref_dividend")
         if primary.is_empty():
             return None
-        stock_codes = [
-            row.ts_code
-            for row in control_store.list_instruments(asset_class="stock")
-            if row.ts_code
-        ]
+        stocks = control_store.list_instruments(asset_class="stock")
+        stock_codes = [row.ts_code for row in stocks if row.ts_code]
         if not stock_codes:
             return None
+        lifecycles = {
+            row.ts_code.strip().upper(): (row.list_date, row.delist_date)
+            for row in stocks
+            if row.ts_code
+        }
         records = capital_change_fetcher.fetch_capital_changes(stock_codes)
         return reconcile_dividends_with_eltdx(
             primary_frame=primary,
             eltdx_records=records,
             control_store=control_store,
             max_ex_date=target_date,
+            instrument_lifecycles=lifecycles,
         )
 
     return _reconcile

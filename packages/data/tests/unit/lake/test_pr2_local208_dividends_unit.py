@@ -304,6 +304,7 @@ def test_d8_21_stk_div_rulings_and_unruled_conflict_fail_closed() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.pit
 def test_d3_pit_uses_imp_ann_date_not_proposal_ann_date_and_hides_stage_rows(
     tmp_path: Path,
 ) -> None:
@@ -521,3 +522,181 @@ def test_d6_eltdx_fetch_capital_changes_and_reconciliation_dq_anomalies(
     anomalies = store.list_dq_anomalies(dataset_key="ref_dividend", limit=20)
     assert len(anomalies) == 2
     assert {a.rule_code for a in anomalies} == {"DIVIDEND_ELTDX_RECONCILE_DIFF"}
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_correctness_ruling_visibility_fails_closed_on_missing_calendar_and_none_clock(
+    tmp_path: Path,
+) -> None:
+    """Correctness #5: inject_missing fails closed on LookupError or clock=None."""
+    store = StateControlStore(tmp_path / "cal_state")
+    # Calendar ends Friday 2025-06-06; Saturday 2025-06-07 is uncovered.
+    _seed_calendar(store, date(2025, 6, 1), date(2025, 6, 6))
+    _seed_stock(store, 1323, "001323.SZ")
+
+    # 1. clock=None must fail closed (never inject without explicit QueryClock).
+    res_no_clock = resolve_implemented_dividends(
+        pl.DataFrame(),
+        clock=None,
+        control_store=store,
+        instrument_ids=[1323],
+    )
+    assert res_no_clock.frame.is_empty()
+
+    # 2. Missing calendar coverage for a weekend ruling must fail closed.
+    from ditto_data.lake.dividends import DividendRuling
+
+    weekend_ruling = {
+        ("001323.SZ", date(2025, 6, 9)): DividendRuling(
+            ts_code="001323.SZ",
+            ex_date=date(2025, 6, 9),
+            action="inject_missing",
+            cash_div_tax=1.0,
+            imp_ann_date=date(2025, 6, 7),
+            basis="weekend ruling beyond calendar",
+        )
+    }
+    res_uncovered = resolve_implemented_dividends(
+        pl.DataFrame(),
+        clock=QueryClock.post_close(date(2025, 6, 7)),
+        control_store=store,
+        instrument_ids=[1323],
+        rulings=weekend_ruling,
+    )
+    assert res_uncovered.frame.is_empty()
+
+
+@pytest.mark.unit
+def test_correctness_writer_upgrades_legacy_12_col_ref_dividend_parquet(
+    tmp_path: Path,
+) -> None:
+    """Correctness #1: write_partition aligns legacy 12-col parquet before drift."""
+    store = StateControlStore(tmp_path / "state")
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+
+    # Write a legacy pre-PR-2 12-column ref_dividend parquet directly to disk.
+    target = lake_root / "reference" / "dividend.parquet"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    legacy = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "ts_code": ["000001.SZ"],
+            "ann_date": [date(2025, 4, 1)],
+            "ex_date": [date(2025, 5, 20)],
+            "record_date": [date(2025, 5, 19)],
+            "pay_date": [date(2025, 5, 20)],
+            "cash_div_tax": [0.5],
+            "stk_div": [0.0],
+            "stk_bo_rate": [0.0],
+            "stk_co_rate": [0.0],
+            "share_listing_date": [None],
+            "div_proc": ["实施"],
+        },
+        schema_overrides={"share_listing_date": pl.Date},
+    )
+    legacy.write_parquet(target)
+
+    incoming = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "ts_code": ["000001.SZ"],
+            "ann_date": [date(2026, 4, 1)],
+            "imp_ann_date": [date(2026, 5, 10)],
+            "ex_date": [date(2026, 5, 20)],
+            "record_date": [date(2026, 5, 19)],
+            "pay_date": [date(2026, 5, 20)],
+            "cash_div_tax": [0.8],
+            "stk_div": [0.0],
+            "div_proc": ["实施"],
+        }
+    )
+    # Merge + replace_window must succeed without ColumnNotFoundError on drift.
+    r1 = writer.write_partition(
+        "ref_dividend",
+        incoming,
+        partition_key="all",
+        options=LakeWriteOptions(
+            merge_existing=True,
+            replace_window=("imp_ann_date", date(2026, 4, 20), date(2026, 5, 20)),
+        ),
+    )
+    assert r1.row_count == 2
+    assert reader.read_partition("ref_dividend", "all").height == 2
+
+    # Full overwrite (merge_existing=False) against legacy parquet also succeeds!
+    legacy.write_parquet(target)
+    r2 = writer.write_partition(
+        "ref_dividend", incoming, partition_key="all", merge_existing=False
+    )
+    assert r2.row_count == 1
+
+
+@pytest.mark.unit
+def test_spec_v1_nonholder_migration_pure_transfer_fail_closed_and_lifecycle_reconcile(
+    tmp_path: Path,
+) -> None:
+    """Spec (a)2, (c)1, (c)2 & Correctness #9: v1 rulings, pure transfer, lifecycle."""
+    # 53 nonholder_distributions.json + local-033 exclusions are loaded.
+    assert ("000410.SZ", date(2019, 12, 23)) in DIVIDEND_RULINGS
+    assert ("000430.SZ", date(2025, 12, 29)) in DIVIDEND_RULINGS
+    assert ("300362.SZ", date(2021, 6, 15)) in DIVIDEND_RULINGS
+    assert ("000155.SZ", date(2016, 12, 14)) in DIVIDEND_RULINGS
+    assert DIVIDEND_RULINGS[("000410.SZ", date(2019, 12, 23))].action == (
+        "exclude_non_dividend"
+    )
+
+    # Unruled multi-row pure stock transfer (cash==0, stk>0) fails closed even with
+    # distinct end_date values.
+    pure_transfer = pl.DataFrame(
+        {
+            "instrument_id": [77, 77],
+            "ts_code": ["600888.SH", "600888.SH"],
+            "ann_date": [date(2026, 5, 1), date(2026, 5, 2)],
+            "imp_ann_date": [date(2026, 5, 10), date(2026, 5, 10)],
+            "ex_date": [date(2026, 5, 20), date(2026, 5, 20)],
+            "end_date": [date(2025, 12, 31), date(2026, 3, 31)],
+            "cash_div_tax": [0.0, 0.0],
+            "stk_div": [0.5, 1.0],
+            "div_proc": ["实施", "实施"],
+        }
+    )
+    pt_res = resolve_implemented_dividends(pure_transfer)
+    assert pt_res.frame.is_empty()
+    assert len(pt_res.unresolved_conflicts) == 1
+    assert "pure_stock_transfer" in pt_res.unresolved_conflicts[0].reason
+
+    # Reconciler skips TDX events outside [list_date, delist_date] (pre-IPO NEEQ
+    # and post-delist old transfer/relist codes like 000765.SZ).
+    primary = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "ts_code": ["001267.SZ"],
+            "ex_date": [date(2022, 5, 10)],
+            "cash_div_tax": [0.5],
+            "div_proc": ["实施"],
+        }
+    )
+    tdx = (
+        EldtxCapitalChangeRecord("001267.SZ", date(2022, 5, 10), 5.0),
+        EldtxCapitalChangeRecord("000765.SZ", date(2022, 5, 10), 5.0),  # post-delist
+        EldtxCapitalChangeRecord("920799.BJ", date(2018, 6, 1), 2.0),  # pre-IPO NEEQ
+    )
+    lifecycles = {
+        "000765.SZ": (date(1997, 5, 20), date(2019, 11, 1)),
+        "001267.SZ": (date(2021, 11, 17), None),
+        "920799.BJ": (date(2020, 7, 27), None),
+    }
+    store = StateControlStore(tmp_path / "life_state")
+    rep = reconcile_dividends_with_eltdx(
+        primary_frame=primary,
+        eltdx_records=tdx,
+        control_store=store,
+        min_ex_date=date(2015, 1, 1),
+        max_ex_date=date(2025, 12, 31),
+        instrument_lifecycles=lifecycles,
+    )
+    assert rep.passed is True
+    assert rep.discrepancies == ()

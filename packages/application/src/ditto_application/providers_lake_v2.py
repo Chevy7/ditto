@@ -14,6 +14,7 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.services.lake_v2_runtime import (
     WaveFetchBatch,
+    build_lake_v2_wave3_handlers,
     build_lake_v2_wave4_handlers,
     build_lake_v2_wave_handlers,
     build_weekly_dividend_reconciler,
@@ -428,7 +429,14 @@ class AppLakeV2Provider(Provider):
             )
 
         def _is_signal_emitted(target_date: date) -> bool:
-            return len(signal_context.signal_store.list_by_date(target_date)) > 0
+            emitted_ids = {
+                pkg.strategy_id
+                for pkg in signal_context.signal_store.list_by_date(target_date)
+            }
+            active_specs = signal_context.strategy_store.list_active()
+            if active_specs:
+                return all(spec.strategy_id in emitted_ids for spec in active_specs)
+            return len(emitted_ids) > 0
 
         def _on_tier2_degraded_alert(
             target_date: date, degraded_datasets: tuple[str, ...]
@@ -461,6 +469,11 @@ class AppLakeV2Provider(Provider):
             control_store=store,
             capital_change_fetcher=wave_sources.capital_change_fetcher,
         )
+        raw_wave3_handlers = build_lake_v2_wave3_handlers(
+            cn_bond_provider=wave_sources.cn_bond_provider,
+            source_settings=wave_sources.source_settings,
+            lake_reader=lake_reader,
+        )
         raw_wave4_handlers = build_lake_v2_wave4_handlers(
             control_store=store,
             source_settings=wave_sources.source_settings,
@@ -479,8 +492,14 @@ class AppLakeV2Provider(Provider):
         ).with_hooks(
             WaveSchedulerHooks(
                 wave_dataset_handlers={
-                    ("wave4", key): _adapt_wave_handler(fn)
-                    for key, fn in raw_wave4_handlers.items()
+                    **{
+                        ("wave3", key): _adapt_wave_handler(fn)
+                        for key, fn in raw_wave3_handlers.items()
+                    },
+                    **{
+                        ("wave4", key): _adapt_wave_handler(fn)
+                        for key, fn in raw_wave4_handlers.items()
+                    },
                 },
                 on_refresh_master=on_refresh_master,
                 on_weekly_dividend_reconcile=weekly_reconciler,

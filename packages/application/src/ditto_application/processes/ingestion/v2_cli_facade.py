@@ -13,7 +13,10 @@ from ditto_data.services.lake_v2_runtime import (
     WaveFetchBatch,
     build_lake_v2_bootstrap_fetchers,
     build_lake_v2_runtime,
+    build_lake_v2_wave3_handlers,
+    build_lake_v2_wave4_handlers,
     build_lake_v2_wave_handlers,
+    refresh_instrument_master_and_aliases,
 )
 from ditto_data.services.lake_v2_runtime import (
     run_readonly_proxy_probe as _run_data_proxy_probe,
@@ -32,6 +35,7 @@ from ditto_application.processes.ingestion.bootstrap_v2 import (
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
 from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
+    WaveSchedulerHooks,
     WaveTaskPayload,
 )
 
@@ -182,6 +186,26 @@ def build_v2_cli_services(
         lake_reader=bundle.partition_reader,
         fallback_guard=bundle.fallback_guard,
     )
+    raw_wave3_handlers = build_lake_v2_wave3_handlers(
+        cn_bond_provider=bundle.cn_bond_provider,
+        source_settings=source_settings,
+        lake_reader=bundle.partition_reader,
+    )
+    raw_wave4_handlers = build_lake_v2_wave4_handlers(
+        control_store=bundle.control_store,
+        source_settings=source_settings,
+        lake_reader=bundle.partition_reader,
+    )
+    on_refresh_master = (
+        (
+            lambda _d: refresh_instrument_master_and_aliases(
+                control_store=bundle.control_store,
+                source_settings=source_settings,
+            )
+        )
+        if source_settings is not None and source_settings.tushare_token
+        else None
+    )
     explicit_workstation = resolved_ws_override is not None
     scheduler = DataLakeWaveScheduler(
         control_store=bundle.control_store,
@@ -195,6 +219,20 @@ def build_v2_cli_services(
         task_handlers={
             key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
         },
+    ).with_hooks(
+        WaveSchedulerHooks(
+            wave_dataset_handlers={
+                **{
+                    ("wave3", key): _adapt_wave_handler(fn)
+                    for key, fn in raw_wave3_handlers.items()
+                },
+                **{
+                    ("wave4", key): _adapt_wave_handler(fn)
+                    for key, fn in raw_wave4_handlers.items()
+                },
+            },
+            on_refresh_master=on_refresh_master,
+        )
     )
     return (
         bundle.control_store.reference_db_path,

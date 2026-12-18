@@ -25,16 +25,24 @@ calendar) share :func:`resolve_implemented_dividends`:
 
 from __future__ import annotations
 
+import json
+import logging
 import math
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Final, Literal, Protocol
 
 import polars as pl
 
 from ditto_data.state.control_store import StateControlStore
+
+_LOGGER: Final = logging.getLogger(__name__)
+_NONHOLDER_JSON_PATH: Final[Path] = Path(__file__).with_name(
+    "nonholder_distributions.json"
+)
 
 __all__ = [
     "AMOUNT_DEDUP_TOLERANCE",
@@ -633,8 +641,77 @@ def _build_ruling_table() -> dict[tuple[str, date], DividendRuling]:
             action="exclude_non_dividend",
             basis="v1 迁移: 霞客环保重整全数转增至管理人, 原股东股数不变",
         ),
+        # --- 8. local-033 v1 non-holder exclusions & verified overrides ---
+        DividendRuling(
+            ts_code="000912.SZ",
+            ex_date=date(2018, 7, 30),
+            action="exclude_non_dividend",
+            basis="v1 local-033: 泸天化重整转增不向原股东分配, 非分红",
+        ),
+        DividendRuling(
+            ts_code="002219.SZ",
+            ex_date=date(2022, 6, 23),
+            action="exclude_non_dividend",
+            basis="v1 local-033: 恒康医疗重整转增原股东分配为 0, 非分红",
+        ),
+        DividendRuling(
+            ts_code="002260.SZ",
+            ex_date=date(2020, 9, 25),
+            action="exclude_non_dividend",
+            basis="v1 local-033: 德奥通航重整转增不向原股东分配, 非分红",
+        ),
+        DividendRuling(
+            ts_code="002309.SZ",
+            ex_date=date(2024, 12, 24),
+            action="exclude_non_dividend",
+            basis="v1 local-033: 中利集团重整转增不向原股东分配, 非分红",
+        ),
+        DividendRuling(
+            ts_code="300116.SZ",
+            ex_date=date(2020, 4, 1),
+            action="exclude_non_dividend",
+            basis="v1 local-033: 坚瑞沃能重整转增不向原股东分配, 非分红",
+        ),
+        DividendRuling(
+            ts_code="300362.SZ",
+            ex_date=date(2021, 6, 15),
+            action="exclude_non_dividend",
+            basis="v1 local-033: 天翔环境重整转增不向原股东分配, 非分红",
+        ),
+        DividendRuling(
+            ts_code="000155.SZ",
+            ex_date=date(2016, 12, 14),
+            action="exclude_non_dividend",
+            basis="v1 local-033: 川化股份重整转增不向原股东分配, 非分红",
+        ),
+        DividendRuling(
+            ts_code="603883.SH",
+            ex_date=date(2024, 6, 27),
+            action="override",
+            cash_div_tax=0.66,
+            stk_div=0.3,
+            stk_bo_rate=0.0,
+            stk_co_rate=0.3,
+            basis="v1 local-033: 老百姓 0.50 基础 + 0.16 特别 = 0.66 + 转增 0.3",
+        ),
     )
-    return {(r.ts_code, r.ex_date): r for r in entries}
+    table: dict[tuple[str, date], DividendRuling] = {}
+    if _NONHOLDER_JSON_PATH.is_file():
+        raw_items = json.loads(_NONHOLDER_JSON_PATH.read_text(encoding="utf-8"))
+        for item in raw_items:
+            ts_code = str(item["source_ticker"]).strip().upper()
+            ex_d = date.fromisoformat(str(item["ex_date"]))
+            meta = item.get("nonholder_distribution") or {}
+            table[(ts_code, ex_d)] = DividendRuling(
+                ts_code=ts_code,
+                ex_date=ex_d,
+                action="exclude_non_dividend",
+                basis=f"v1 nonholder_distributions: {item.get('basis', '')}",
+                notice_url=str(meta.get("notice_url") or ""),
+            )
+    for ruling in entries:
+        table[(ruling.ts_code, ruling.ex_date)] = ruling
+    return table
 
 
 DIVIDEND_RULINGS: Final[dict[tuple[str, date], DividendRuling]] = _build_ruling_table()
@@ -788,8 +865,9 @@ def _is_ruling_visible(
     clock: _ClockLike | None,
     control_store: StateControlStore | None,
 ) -> bool:
+    """Fail-closed PIT visibility check for ``inject_missing`` rulings."""
     if clock is None:
-        return True
+        return False
     know_date = ruling.imp_ann_date or ruling.ex_date
     clock_key = _clock_slot(clock.as_of_date, clock.phase)
     if control_store is not None:
@@ -800,9 +878,9 @@ def _is_ruling_visible(
                 if is_open
                 else _clock_slot(control_store.next_trading_day(know_date), "PRE_OPEN")
             )
-            return slot <= clock_key
         except LookupError:
-            pass
+            return False
+        return slot <= clock_key
     return _clock_slot(know_date, "POST_CLOSE") <= clock_key
 
 
@@ -887,15 +965,25 @@ def _resolve_unruled_group(
         )
 
     # Rule 3 allows summing ONLY when distinct-amount rows carry distinct non-null
-    # end_date periods and have no special-dividend ambiguity; else Rule 4 fails closed.
+    # end_date periods with no special-dividend or pure-stock-transfer ambiguity;
+    # otherwise Rule 4 fails closed (exclude & mark, never guess).
     end_dates = [_as_date(r.get("end_date")) for r in deduped]
     special_shape = _has_special_dividend_shape(rows)
+    pure_transfer = all(
+        _amount_tuple(r)[0] == 0.0 and _amount_tuple(r)[1] > 0.0 for r in deduped
+    )
     if (
         any(d is None for d in end_dates)
         or len(set(end_dates)) != len(end_dates)
         or special_shape
+        or pure_transfer
     ):
-        suffix = ":special_shape" if special_shape else ":same_or_missing_end_date"
+        if pure_transfer:
+            suffix = ":pure_stock_transfer"
+        elif special_shape:
+            suffix = ":special_shape"
+        else:
+            suffix = ":same_or_missing_end_date"
         return None, DividendUnresolvedConflict(
             instrument_id=iid,
             ts_code=ts_code,
@@ -1040,6 +1128,12 @@ def resolve_implemented_dividends(
         )
     )
 
+    if conflicts:
+        _LOGGER.warning(
+            "Excluded %d unresolved multi-row dividend event(s) pending ruling: %s",
+            len(conflicts),
+            [(c.ts_code, c.ex_date.isoformat(), c.reason) for c in conflicts[:10]],
+        )
     if not resolved_rows:
         return ResolvedDividendsResult(
             frame=pl.DataFrame(schema=_RESOLVED_SCHEMA),

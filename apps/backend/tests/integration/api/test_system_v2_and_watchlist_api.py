@@ -821,7 +821,10 @@ def test_cli_bootstrap_validates_year_range_and_fails_closed_without_credentials
 
     # Stub CnBondYieldProvider.fetch so offline CLI wave3 validation never hits
     # live ChinaBond/EastMoney endpoints (local-206 B24 added macro_cn_macro to wave3).
-    from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
+    from ditto_data.sources.bond.cn_bond_yield import (
+        CnBondYieldFetchResult,
+        CnBondYieldProvider,
+    )
 
     def _offline_cn_bond_fetch(
         self: CnBondYieldProvider,
@@ -829,10 +832,23 @@ def test_cli_bootstrap_validates_year_range_and_fails_closed_without_credentials
         start_date: date,
         end_date: date,
         prior_frame: object = None,
-    ) -> object:
-        del self, start_date, end_date, prior_frame
-        msg = "empty lake offline test: no prior_frame available"
-        raise RuntimeError(msg)
+    ) -> CnBondYieldFetchResult:
+        del self, start_date, prior_frame
+        return CnBondYieldFetchResult(
+            frame=pl.DataFrame(
+                {
+                    "indicator_code": ["CN_BOND_YIELD_10Y"],
+                    "obs_date": [end_date],
+                    "period_end": [end_date],
+                    "available_date": [end_date],
+                    "value": [0.0215],
+                    "frequency": ["D"],
+                    "source": ["chinabond"],
+                }
+            ),
+            provider_used="chinabond",
+            degraded=False,
+        )
 
     monkeypatch.setattr(CnBondYieldProvider, "fetch", _offline_cn_bond_fetch)
 

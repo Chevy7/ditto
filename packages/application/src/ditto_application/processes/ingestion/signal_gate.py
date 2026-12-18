@@ -5,9 +5,10 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Final
 
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.state.control_store import StateControlStore
 from ditto_strategy.spec_v3.models import StrategySpecV3
 
@@ -136,11 +137,17 @@ def extract_strategy_dsl_datasets(
         for rule in spec.alpha.filter_rules:
             deps.update(_infer_datasets_from_text(rule.column))
 
-        if getattr(spec.regime, "macro_gate_enabled", False):
+        if spec.regime.macro_regime_filter != "none":
             deps.add("macro_cn_macro")
-        if getattr(spec.regime, "benchmark_index", None):
+        if spec.regime.benchmark_ma_window is not None:
             deps.add("index_daily")
     return frozenset(deps)
+
+
+_CADENCE_FRESHNESS_DAYS: Final[dict[str, int]] = {
+    "weekly": 14,
+    "monthly": 45,
+}
 
 
 def _is_dataset_ready_on_date(
@@ -153,24 +160,52 @@ def _is_dataset_ready_on_date(
     """
     Determine whether a Tier 1 dataset succeeded for ``target_date``.
 
-    Both transient failures (``failed``, ``empty_suspect``) AND permission
-    denials / skips (``skipped``, ``optional_skip``) return False (hard block).
+    - Both transient failures (``failed``, ``empty_suspect``) AND permission
+      denials / skips (``skipped``, ``optional_skip``) return False (hard block).
+    - Morning Wave 4 pre-open refresh runs (``run.wave == "wave4"``) never
+      satisfy post-close day-D readiness for non-Wave-4 datasets.
+    - Weekly/monthly datasets (e.g. ``smart_holder_number``) check watermark
+      health within their cadence window instead of requiring a daily run.
     """
     current_status = current_wave_statuses.get(dataset_key)
     if current_status is not None:
         return current_status in {"success", "degraded"}
 
+    spec = LAKE_DATASET_SPECS.get(dataset_key)
+    wm = control_store.get_watermark(dataset_key)
+
+    if spec is not None and spec.wave in _CADENCE_FRESHNESS_DAYS:
+        recent_runs = control_store.list_ingestion_runs(
+            dataset_key=dataset_key, limit=1
+        )
+        if recent_runs and recent_runs[0].status in {
+            "failed",
+            "empty_suspect",
+            "skipped",
+        }:
+            return False
+        max_age = timedelta(days=_CADENCE_FRESHNESS_DAYS[spec.wave])
+        return (
+            wm is not None
+            and wm.status in {"ready", "degraded"}
+            and not wm.optional_skip
+            and wm.latest_business_date is not None
+            and wm.latest_business_date >= target_date - max_age
+        )
+
+    is_post_close_dataset = spec is not None and spec.wave != "wave4"
     # Check latest persisted ingestion run for target_date first.
     for run in control_store.list_ingestion_runs(
         dataset_key=dataset_key, limit=_DAILY_RUN_SCAN_LIMIT
     ):
         if run.target_date != target_date:
             continue
+        if is_post_close_dataset and run.wave == "wave4":
+            continue
         return run.status in {"success", "degraded"}
 
     # Fall back to watermark when prior writes did not pass target_date to
     # ingestion_runs (e.g. direct partition writes / bootstrap).
-    wm = control_store.get_watermark(dataset_key)
     return (
         wm is not None
         and wm.status in {"ready", "degraded"}

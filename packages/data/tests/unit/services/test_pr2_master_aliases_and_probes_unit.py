@@ -27,7 +27,10 @@ from ditto_data.services._lake_v2_fetchers import (
     fetch_smart_pledge_margin_dates,
     fetch_smart_share_float_range,
 )
-from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
+from ditto_data.sources.bond.cn_bond_yield import (
+    CnBondYieldProvider,
+    EmptyLakeBondCurveUnavailableError,
+)
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 
@@ -98,13 +101,14 @@ def test_local209_etf_basic_upsert_preserves_reits_and_b22_fails_closed(
         if api == "etf_basic" and params.get("list_status") == "L":
             return pl.DataFrame(
                 {
-                    "ts_code": ["510300.SH", "163406.SZ"],
-                    "csname": ["沪深300ETF", "兴全合润LOF"],
-                    "extname": ["沪深300ETF", "兴全合润LOF"],
-                    "exchange": ["SSE", "SZSE"],
-                    "list_status": ["L", "L"],
-                    "list_date": ["20120528", "20100422"],
-                    "delist_date": [None, None],
+                    "ts_code": ["510300.SH", "159915.SZ", "163406.SZ"],
+                    "csname": ["沪深300ETF", "创业板ETF", "兴全合润LOF"],
+                    "extname": ["沪深300ETF", "创业板ETF", "兴全合润LOF"],
+                    # Live etf_basic returns "SH"/"SZ", NOT "SSE"/"SZSE"!
+                    "exchange": ["SH", "SZ", "SZ"],
+                    "list_status": ["L", "L", "L"],
+                    "list_date": ["20120528", "20111209", "20100422"],
+                    "delist_date": [None, None, None],
                 }
             )
         return pl.DataFrame()
@@ -117,11 +121,13 @@ def test_local209_etf_basic_upsert_preserves_reits_and_b22_fails_closed(
     )
     store.upsert_instruments(rows)
 
-    codes = {r.ts_code for r in store.list_instruments()}
-    assert "920799.BJ" in codes
-    assert "510300.SH" in codes
-    assert "508000.SH" in codes  # REIT preserved!
-    assert "163406.SZ" not in codes  # LOF filtered out!
+    by_code = {r.ts_code: r for r in store.list_instruments()}
+    assert "920799.BJ" in by_code
+    assert "510300.SH" in by_code
+    assert by_code["510300.SH"].exchange == "SSE"  # Correctness #6: SH -> SSE
+    assert by_code["159915.SZ"].exchange == "SZSE"  # Correctness #6: SZ -> SZSE
+    assert "508000.SH" in by_code  # REIT preserved!
+    assert "163406.SZ" not in by_code  # LOF filtered out!
     assert all(api != "fund_basic" for api, _ in client.calls)
 
     # B22: upstream error in etf_basic must raise (never silently swallowed).
@@ -418,7 +424,7 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
             self.saw_prior.append(prior_frame is not None)
             if prior_frame is None:
                 msg = "ChinaBond curve not published and no prior_frame available"
-                raise RuntimeError(msg)
+                raise EmptyLakeBondCurveUnavailableError(msg)
             return type(
                 "_Res",
                 (),
@@ -444,6 +450,14 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
         batch_empty.degraded_reason == "macro_cn_macro_empty_lake_curve_not_published"
     )
 
+    # Spec (c)3: Wave 3 override does NOT skip on empty lake (fails closed).
+    w3 = lake_v2_runtime.build_lake_v2_wave3_handlers(
+        cn_bond_provider=cast(CnBondYieldProvider, bond),
+        lake_reader=reader,
+    )
+    with pytest.raises(EmptyLakeBondCurveUnavailableError):
+        w3["macro_cn_macro"](date(2026, 6, 10))
+
     # Once lake has a prior partition, prior_frame IS passed to cn_bond_provider.fetch!
     writer.write_partition(
         "macro_cn_macro",
@@ -462,4 +476,100 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
     )
     batch_prior = handlers["macro_cn_macro"](date(2026, 6, 10))
     assert batch_prior.optional_skip is False
-    assert bond.saw_prior == [False, True]
+    assert bond.saw_prior == [False, False, True]
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_correctness_stock_st_never_leaks_live_master_name_into_history(
+    tmp_path: Path,
+) -> None:
+    """Correctness #4: empty stock_st on pre-2016 date must NOT copy live *ST name."""
+    store = StateControlStore(tmp_path / "st_state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="*ST未来",  # Live 2026 name!
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+                is_active=True,
+            )
+        ]
+    )
+
+    def _hist_handler(api: str, params: dict[str, Any]) -> pl.DataFrame:
+        if api == "daily":
+            td = str(params["trade_date"])
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"],
+                    "trade_date": [td],
+                    "open": [10.0],
+                    "high": [10.5],
+                    "low": [9.8],
+                    "close": [10.2],
+                    "pre_close": [10.0],
+                    "vol": [1000.0],
+                    "amount": [10200.0],
+                }
+            )
+        if api == "adj_factor":
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"],
+                    "trade_date": [str(params["trade_date"])],
+                    "adj_factor": [1.0],
+                }
+            )
+        return pl.DataFrame()  # stock_st returns empty for 2015-06-01
+
+    df = fetch_equity_daily_dates(
+        client=cast(TushareClient, _StubClient(_hist_handler)),
+        control_store=store,
+        trade_dates=(date(2015, 6, 1),),
+    )
+    assert df.height == 1
+    assert df["is_st"].to_list() == [False]
+
+
+@pytest.mark.unit
+def test_correctness_ref_dividend_window_ignores_older_historical_refetch(
+    tmp_path: Path,
+) -> None:
+    """Correctness #7: historical refetch must not regress ref_dividend cursor."""
+    from ditto_data.services._lake_v2_fetchers import ref_dividend_window_start
+    from ditto_data.state.control_store import IngestionRunInput
+
+    store = StateControlStore(tmp_path / "cursor_state")
+    store.record_ingestion_run(
+        IngestionRunInput(
+            run_id="daily-2026",
+            wave="wave2",
+            dataset_key="ref_dividend",
+            source="tushare",
+            target_date=date(2026, 6, 15),
+            status="success",
+            rows_fetched=1,
+            rows_written=1,
+            duration_ms=5.0,
+        )
+    )
+    # Later operator historical refetch for 2020-06-01 (newer started_at!).
+    store.record_ingestion_run(
+        IngestionRunInput(
+            run_id="backfill-2020",
+            wave="wave2",
+            dataset_key="ref_dividend",
+            source="tushare",
+            target_date=date(2020, 6, 1),
+            status="success",
+            rows_fetched=1,
+            rows_written=1,
+            duration_ms=5.0,
+        )
+    )
+    assert ref_dividend_window_start(store, date(2026, 6, 16)) == date(2026, 5, 18)

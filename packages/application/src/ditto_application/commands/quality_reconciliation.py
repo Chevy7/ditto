@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 
@@ -9,6 +10,11 @@ import polars as pl
 from ditto_data.quality.checkers.adjustment_events import (
     derive_event_adjustment_ratios,
     derive_factor_ratios,
+)
+from ditto_data.quality.dividend_reconciliation import (
+    CapitalChangeRecordLike,
+    DividendReconciliationReport,
+    reconcile_dividends_with_eltdx,
 )
 from ditto_data.quality.golden import GoldenDatasetSpec
 from ditto_data.quality.protocols import (
@@ -25,6 +31,7 @@ from ditto_data.quality.protocols import (
     SecondaryIndexBarsSourceProtocol,
 )
 from ditto_data.quality.quality_types import DQResult
+from ditto_data.state.control_store import StateControlStore
 from ditto_platform.foundation import logger
 
 from ditto_application.exceptions import AppCommandError
@@ -1007,3 +1014,21 @@ class ReconcileSourcesHandler:
                 for i in result.issues
             ],
         )
+
+
+def reconcile_lake_dividends(
+    *,
+    primary_frame: pl.DataFrame,
+    eltdx_records: Sequence[CapitalChangeRecordLike],
+    control_store: StateControlStore | None = None,
+    max_ex_date: date | None = None,
+    instrument_lifecycles: Mapping[str, tuple[date | None, date | None]] | None = None,
+) -> DividendReconciliationReport:
+    """Reconcile Lake v2 ``ref_dividend`` against ``eltdx`` via unified entry point."""
+    return reconcile_dividends_with_eltdx(
+        primary_frame=primary_frame,
+        eltdx_records=eltdx_records,
+        control_store=control_store,
+        max_ex_date=max_ex_date,
+        instrument_lifecycles=instrument_lifecycles,
+    )

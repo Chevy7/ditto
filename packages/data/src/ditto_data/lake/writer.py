@@ -219,19 +219,28 @@ class LakePartitionWriter:
             existing: pl.DataFrame | None = (
                 pl.read_parquet(target_path) if target_path.is_file() else None
             )
-            if eff_merge and existing is not None and existing.height > 0:
+            existing_aligned: pl.DataFrame | None = (
+                validate_and_align_frame(dataset_key, existing)
+                if existing is not None and existing.height > 0
+                else existing
+            )
+            if (
+                eff_merge
+                and existing_aligned is not None
+                and existing_aligned.height > 0
+            ):
                 pk_cols = list(spec.primary_key_columns)
-                existing_aligned = validate_and_align_frame(dataset_key, existing)
+                merged_existing = existing_aligned
                 if opts.replace_window is not None:
                     win_col, win_start, win_end = opts.replace_window
-                    if win_col in existing_aligned.columns:
-                        existing_aligned = existing_aligned.filter(
+                    if win_col in merged_existing.columns:
+                        merged_existing = merged_existing.filter(
                             ~(
                                 pl.col(win_col).is_not_null()
                                 & pl.col(win_col).is_between(win_start, win_end)
                             )
                         )
-                kept_existing = existing_aligned.join(
+                kept_existing = merged_existing.join(
                     validated_incoming.select(pk_cols),
                     on=pk_cols,
                     how="anti",
@@ -243,7 +252,7 @@ class LakePartitionWriter:
                 final_frame = validated_incoming
 
             added, removed, modified, date_range, sample_keys = _compute_drift(
-                spec, existing, final_frame
+                spec, existing_aligned, final_frame
             )
 
             fd, tmp_name = tempfile.mkstemp(

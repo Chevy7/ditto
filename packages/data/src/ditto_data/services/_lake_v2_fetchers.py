@@ -500,22 +500,15 @@ def _attach_stock_st_flags(
     st_keys: pl.DataFrame,
     covered_dates: set[date],
 ) -> pl.DataFrame:
-    """Attach authoritative ``_is_st_flag`` from ``stock_st`` with name fallback."""
-    name_is_st = (
-        pl.col("name")
-        .cast(pl.String)
-        .fill_null("")
-        .str.to_uppercase()
-        .str.contains("ST")
-    )
+    """Attach PIT ``_is_st_flag`` from ``stock_st`` without live-name lookahead."""
     if st_keys.is_empty() or not covered_dates:
-        return joined.with_columns(name_is_st.alias("_is_st_flag"))
+        return joined.with_columns(pl.lit(False, dtype=pl.Boolean).alias("_is_st_flag"))
     merged = joined.join(st_keys, on=["ts_code", "trade_date"], how="left")
     in_covered = pl.col("trade_date").is_in(list(covered_dates))
     return merged.with_columns(
         pl.when(in_covered)
         .then(pl.col("_is_st_listed").fill_null(False))
-        .otherwise(name_is_st)
+        .otherwise(pl.lit(False, dtype=pl.Boolean))
         .alias("_is_st_flag")
     ).drop("_is_st_listed")
 
@@ -2344,9 +2337,13 @@ def ref_dividend_window_start(
     rolling_start = target_date - timedelta(days=_DIVIDEND_IMP_LOOKBACK_DAYS - 1)
     last_success_target: date | None = None
     for run in control_store.list_ingestion_runs(dataset_key="ref_dividend", limit=50):
-        if run.status in {"success", "degraded"} and run.target_date is not None:
+        if (
+            run.status in {"success", "degraded"}
+            and run.target_date is not None
+            and run.target_date < target_date
+            and (last_success_target is None or run.target_date > last_success_target)
+        ):
             last_success_target = run.target_date
-            break
     if last_success_target is not None:
         catchup_start = last_success_target + timedelta(days=1)
         return min(rolling_start, catchup_start)

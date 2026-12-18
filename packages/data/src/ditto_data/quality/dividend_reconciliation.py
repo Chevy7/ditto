@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Final, Protocol
@@ -15,6 +15,7 @@ from ditto_data.lake.dividends import (
     AMOUNT_DEDUP_TOLERANCE,
     DIVIDEND_RULINGS,
     IMPLEMENTED_DIV_PROCS,
+    resolve_implemented_dividends,
 )
 from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
 
@@ -24,6 +25,7 @@ __all__ = [
     "CapitalChangeFetcherProtocol",
     "CapitalChangeRecordLike",
     "DividendReconciliationDiscrepancy",
+    "DividendReconciliationOptions",
     "DividendReconciliationReport",
     "reconcile_dividends_with_eltdx",
 ]
@@ -77,6 +79,14 @@ class CapitalChangeFetcherProtocol(Protocol):
     ) -> Sequence[CapitalChangeRecordLike]:
         """Return category-1 capital change records for ``symbols``."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class DividendReconciliationOptions:
+    """Optional tolerance and exemption overrides for dividend reconciliation."""
+
+    tolerance_per_10_shares: float = DEFAULT_CASH_PER_10_TOLERANCE
+    exemptions: frozenset[tuple[str, date]] = KNOWN_DIFFERENTIAL_DIVIDEND_EXEMPTIONS
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +214,19 @@ def _compare_primary_events(
     return checked, matched, exempted, discrepancies
 
 
+def _is_within_instrument_lifecycle(
+    ts_code: str,
+    ex_date: date,
+    instrument_lifecycles: Mapping[str, tuple[date | None, date | None]] | None,
+) -> bool:
+    if instrument_lifecycles is None or ts_code not in instrument_lifecycles:
+        return True
+    list_date, delist_date = instrument_lifecycles[ts_code]
+    if list_date is not None and ex_date < list_date:
+        return False
+    return not (delist_date is not None and ex_date > delist_date)
+
+
 def _compare_missing_in_primary(
     *,
     primary_by_key: dict[tuple[str, date], list[float]],
@@ -212,6 +235,7 @@ def _compare_missing_in_primary(
     exemptions: frozenset[tuple[str, date]],
     min_ex_date: date | None,
     max_ex_date: date | None,
+    instrument_lifecycles: Mapping[str, tuple[date | None, date | None]] | None = None,
 ) -> tuple[int, int, list[DividendReconciliationDiscrepancy]]:
     span_min = min_ex_date or (
         min(ex_d for _, ex_d in primary_by_key) if primary_by_key else None
@@ -230,6 +254,7 @@ def _compare_missing_in_primary(
             tdx_cash <= tolerance
             or key in primary_by_key
             or not (span_min <= ex_d <= span_max)
+            or not _is_within_instrument_lifecycle(ts_code, ex_d, instrument_lifecycles)
         ):
             continue
         checked += 1
@@ -272,15 +297,38 @@ def _record_reconcile_anomalies(
         )
 
 
+def _record_unresolved_conflict_anomalies(
+    control_store: StateControlStore | None,
+    primary_frame: pl.DataFrame,
+) -> None:
+    if control_store is None or primary_frame.is_empty():
+        return
+    if "instrument_id" not in primary_frame.columns:
+        return
+    resolved = resolve_implemented_dividends(primary_frame)
+    for conflict in resolved.unresolved_conflicts:
+        control_store.record_dq_anomaly(
+            DQAnomalyInput(
+                dataset_key="ref_dividend",
+                trade_date=conflict.ex_date,
+                ts_code=conflict.ts_code,
+                severity="L3_DEGRADE_WITH_BADGE",
+                rule_code="DIVIDEND_UNRESOLVED_CONFLICT",
+                reason=f"{conflict.reason} (rows={conflict.row_count})",
+                disposition="open",
+            )
+        )
+
+
 def reconcile_dividends_with_eltdx(
     *,
     primary_frame: pl.DataFrame,
     eltdx_records: Sequence[CapitalChangeRecordLike],
     control_store: StateControlStore | None = None,
-    tolerance_per_10_shares: float = DEFAULT_CASH_PER_10_TOLERANCE,
-    exemptions: frozenset[tuple[str, date]] = KNOWN_DIFFERENTIAL_DIVIDEND_EXEMPTIONS,
     min_ex_date: date | None = None,
     max_ex_date: date | None = None,
+    instrument_lifecycles: Mapping[str, tuple[date | None, date | None]] | None = None,
+    options: DividendReconciliationOptions | None = None,
 ) -> DividendReconciliationReport:
     """
     Reconcile Tushare ``ref_dividend`` against TDX ``eltdx`` category-1 records.
@@ -292,9 +340,12 @@ def reconcile_dividends_with_eltdx(
       or any individual row (e.g. component + total).
     - Known share-class differential exemptions and already-ruled events in
       :data:`DIVIDEND_RULINGS` are counted as exempted.
-    - Unexempt discrepancies are recorded as L3 DQ anomalies in
-      ``control_store`` so they appear in System Data Health.
+    - TDX events outside ``[list_date, delist_date]`` (e.g. pre-IPO NEEQ or
+      post-transfer delisted successor history) are excluded from reverse check.
+    - Unexempt discrepancies and unruled D2 conflicts are recorded as L3 DQ
+      anomalies in ``control_store`` so they appear in System Data Health.
     """
+    opts = options or DividendReconciliationOptions()
     tdx_by_key: dict[tuple[str, date], float] = {
         (rec.ts_code.strip().upper(), rec.ex_date): float(rec.cash_per_10_shares)
         for rec in eltdx_records
@@ -305,19 +356,21 @@ def reconcile_dividends_with_eltdx(
     checked, matched, exempted, discrepancies = _compare_primary_events(
         primary_by_key=primary_by_key,
         tdx_by_key=tdx_by_key,
-        tolerance=tolerance_per_10_shares,
-        exemptions=exemptions,
+        tolerance=opts.tolerance_per_10_shares,
+        exemptions=opts.exemptions,
     )
     rev_checked, rev_exempted, rev_diffs = _compare_missing_in_primary(
         primary_by_key=primary_by_key,
         tdx_by_key=tdx_by_key,
-        tolerance=tolerance_per_10_shares,
-        exemptions=exemptions,
+        tolerance=opts.tolerance_per_10_shares,
+        exemptions=opts.exemptions,
         min_ex_date=min_ex_date,
         max_ex_date=max_ex_date,
+        instrument_lifecycles=instrument_lifecycles,
     )
     all_diffs = [*discrepancies, *rev_diffs]
     _record_reconcile_anomalies(control_store, all_diffs)
+    _record_unresolved_conflict_anomalies(control_store, primary_frame)
     return DividendReconciliationReport(
         events_checked=checked + rev_checked,
         matched_count=matched,

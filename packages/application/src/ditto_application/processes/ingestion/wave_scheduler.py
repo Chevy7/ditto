@@ -940,7 +940,9 @@ class DataLakeWaveScheduler:
             )
 
         effective_wave = wave or LAKE_DATASET_SPECS[dataset_key].wave
-        handler = self._handlers.get(dataset_key)
+        handler = self._wave_dataset_handlers.get(
+            (effective_wave, dataset_key)
+        ) or self._handlers.get(dataset_key)
         if handler is None:
             return WaveTaskOutcome(
                 dataset_key=dataset_key,
