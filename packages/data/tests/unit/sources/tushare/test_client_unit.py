@@ -1,5 +1,7 @@
 """Tests for TushareClient."""
 
+import contextvars
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
@@ -16,7 +18,11 @@ from ditto_data.sources.base import (
     SourceFetchError,
     SourceRateLimitError,
 )
-from ditto_data.sources.tushare.client import _MAX_INFLIGHT_REQUESTS, TushareClient
+from ditto_data.sources.tushare.client import (
+    _FETCH_LANES,
+    _MAX_INFLIGHT_REQUESTS,
+    TushareClient,
+)
 from ditto_data.sources.tushare.utils import pagination
 from ditto_data.sources.tushare.utils.pagination import resolve_page_size
 from ditto_data.sources.tushare.utils.rate_limiter import (
@@ -112,6 +118,125 @@ def test_transport_quota_errors_do_not_use_network_retry(respx_mock, message):
     with pytest.raises(SourceRateLimitError, match=message):
         TushareClient(settings=_settings()).query("fund_nav", "ts_code")
     assert route.call_count == 1
+
+
+def _dated_response(request) -> httpx.Response:
+    ex_date = orjson.loads(request.content)["params"]["ex_date"]
+    return httpx.Response(
+        200, json={"code": 0, "data": {"fields": ["ex_date"], "items": [[ex_date]]}}
+    )
+
+
+def test_query_each_runs_items_on_two_lanes_in_order(respx_mock) -> None:
+    """The proxy rejects the 11th concurrent request: two lanes, never more."""
+    both_inside = threading.Event()
+    lock = Lock()
+    inflight = 0
+    peak = 0
+
+    def respond(request):
+        nonlocal inflight, peak
+        with lock:
+            inflight += 1
+            peak = max(peak, inflight)
+            if inflight >= _FETCH_LANES:
+                both_inside.set()
+        both_inside.wait(timeout=5)
+        with lock:
+            inflight -= 1
+        return _dated_response(request)
+
+    respx_mock.post("http://api.tushare.pro").mock(side_effect=respond)
+    lanes: set[int] = set()
+
+    def query_one(client: TushareClient, day: str):
+        lanes.add(id(client))
+        return client.query("dividend", "ts_code", ex_date=day)
+
+    with TushareClient(settings=_settings()) as client:
+        out = client.query_each(
+            ["20261214", "20261215", "20261216", "20261217"], query_one
+        )
+    assert [frame["ex_date"][0] for frame in out] == [
+        "20261214",
+        "20261215",
+        "20261216",
+        "20261217",
+    ]
+    assert peak == _FETCH_LANES
+    # A lane is never the caller: the rate limiter counts per instance.
+    assert len(lanes) == _FETCH_LANES
+    assert id(client) not in lanes
+
+
+def test_query_each_runs_a_single_item_on_the_caller(respx_mock) -> None:
+    respx_mock.post("http://api.tushare.pro").mock(side_effect=_dated_response)
+    seen: list[int] = []
+
+    def query_one(client: TushareClient, day: str):
+        seen.append(id(client))
+        return client.query("dividend", "ts_code", ex_date=day)
+
+    with TushareClient(settings=_settings()) as client:
+        out = client.query_each(["20261214"], query_one)
+    assert seen == [id(client)]
+    assert out[0]["ex_date"][0] == "20261214"
+
+
+def test_query_each_closes_its_lanes_after_a_failure(respx_mock) -> None:
+    respx_mock.post("http://api.tushare.pro").mock(side_effect=_dated_response)
+    workers: list[TushareClient] = []
+
+    def query_one(client: TushareClient, day: str):
+        workers.append(client)
+        if day == "20261215":
+            raise SourceFetchError("upstream dropped the request", source="tushare")
+        return client.query("dividend", "ts_code", ex_date=day)
+
+    with TushareClient(settings=_settings()) as client:
+        with pytest.raises(SourceFetchError, match="upstream dropped the request"):
+            client.query_each(["20261214", "20261215", "20261216"], query_one)
+        assert len(set(map(id, workers))) == _FETCH_LANES
+        # The lanes are closed while the caller stays open for its next call.
+        assert all(worker._client.is_closed for worker in workers)
+        assert not client._client.is_closed
+
+
+def test_query_each_runs_items_under_the_callers_context(respx_mock) -> None:
+    """Observation identity travels in contextvars; a thread starts with none."""
+    respx_mock.post("http://api.tushare.pro").mock(side_effect=_dated_response)
+    marker = contextvars.ContextVar("marker", default="unset")
+    marker.set("set-by-caller")
+    seen: list[str] = []
+
+    def query_one(client: TushareClient, day: str):
+        seen.append(marker.get())
+        return client.query("dividend", "ts_code", ex_date=day)
+
+    with TushareClient(settings=_settings()) as client:
+        out = client.query_each(["20261214", "20261215", "20261216"], query_one)
+    assert seen == ["set-by-caller"] * 3
+    assert len(out) == 3
+
+
+def test_query_each_cancels_queued_items_after_a_failure(respx_mock) -> None:
+    respx_mock.post("http://api.tushare.pro").mock(side_effect=_dated_response)
+    ran: list[str] = []
+
+    def query_one(client: TushareClient, day: str):
+        ran.append(day)
+        if day == "20261214":
+            raise SourceFetchError("upstream dropped the request", source="tushare")
+        return client.query("dividend", "ts_code", ex_date=day)
+
+    days = [f"202612{index:02d}" for index in range(1, 29)]
+    with (
+        TushareClient(settings=_settings()) as client,
+        pytest.raises(SourceFetchError, match="upstream dropped the request"),
+    ):
+        client.query_each(["20261214", *days], query_one)
+    # Only the items already picked up by a lane run; the queue is cancelled.
+    assert len(ran) <= _FETCH_LANES + 1
 
 
 @pytest.mark.slow
