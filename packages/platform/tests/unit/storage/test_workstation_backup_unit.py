@@ -64,11 +64,8 @@ def _seed_workstation(state_root: Path) -> dict[str, Path]:
 
 
 def test_resolve_enabled_dbs_defaults_env_and_validation() -> None:
-    assert resolve_enabled_dbs("core", env_enabled_dbs="") == (
-        "trading",
-        "ditto",
-        "metadata",
-    )
+    # The daily hot backup covers the ledger only; the other databases are opt-in.
+    assert resolve_enabled_dbs("core", env_enabled_dbs="") == ("trading",)
     assert resolve_enabled_dbs("core", env_enabled_dbs="ditto,trading") == (
         "trading",
         "ditto",
@@ -83,7 +80,11 @@ def test_core_backup_outlook_follows_enabled_dbs_and_the_space_breaker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     dbs = _seed_workstation(tmp_path)
-    svc = WorkstationBackupService(tmp_path)
+    # Free space is injected: reading the real volume twice races other writers.
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+    )
 
     def family_bytes(*names: str) -> int:
         return sum(
@@ -98,18 +99,18 @@ def test_core_backup_outlook_follows_enabled_dbs_and_the_space_breaker(
         )
 
     estimated, required, free = svc.core_backup_outlook()
+    assert estimated == family_bytes("trading")
+    assert required == wb_mod.DEFAULT_MIN_FREE_BYTES
+    assert free == 50 * 1024**3
+
+    # Opting the two large databases in is where the space breaker starts to bind.
+    monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "trading,ditto,metadata")
+    estimated, required, _ = svc.core_backup_outlook()
     assert estimated == family_bytes("trading", "ditto", "metadata")
     assert required == max(wb_mod.DEFAULT_MIN_FREE_BYTES, estimated * 2)
-    assert free == shutil.disk_usage(tmp_path).free
-
-    monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "trading")
-    assert svc.core_backup_outlook()[:2] == (
-        family_bytes("trading"),
-        wb_mod.DEFAULT_MIN_FREE_BYTES,
-    )
 
 
-def test_core_profile_defaults_to_all_present_dbs_under_active_reader_and_env_override(
+def test_core_profile_defaults_to_the_ledger_under_an_active_reader_and_env_opts_in_dbs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -130,7 +131,7 @@ def test_core_profile_defaults_to_all_present_dbs_under_active_reader_and_env_ov
 
     assert receipt.status == "completed"
     assert receipt.compression == "gzip"
-    assert receipt.included_dbs == ("trading", "ditto", "metadata")
+    assert receipt.included_dbs == ("trading",)
     assert receipt.attachments_count == 0
     assert receipt.artifacts_count == 0
     assert receipt.archive_path is not None
@@ -140,8 +141,8 @@ def test_core_profile_defaults_to_all_present_dbs_under_active_reader_and_env_ov
     with tarfile.open(receipt.archive_path, "r:gz") as tar:
         names = tar.getnames()
         assert "dbs/trading.sqlite" in names
-        assert "dbs/ditto.sqlite" in names
-        assert "dbs/metadata.sqlite" in names
+        assert "dbs/ditto.sqlite" not in names
+        assert "dbs/metadata.sqlite" not in names
 
     # Second call with unchanged logical content skips disk write (0 incremental).
     skipped = svc.backup(profile="core")
@@ -150,7 +151,7 @@ def test_core_profile_defaults_to_all_present_dbs_under_active_reader_and_env_ov
     assert skipped.archive_path == receipt.archive_path
     assert skipped.retained_archives == 1
 
-    # Explicit subset via DITTO_BACKUP_ENABLED_DBS=trading,ditto excludes metadata.
+    # Opting ditto in through the env still excludes metadata.
     monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "trading,ditto")
     both = svc.backup(profile="core")
     assert both.status == "completed"
@@ -501,11 +502,7 @@ def test_workstation_backup_validation_env_overrides_and_failure_paths(
     """Cover env parsing, corrupt receipts, db overrides & staging failures."""
     import json
 
-    assert resolve_enabled_dbs("core", env_enabled_dbs="   ") == (
-        "trading",
-        "ditto",
-        "metadata",
-    )
+    assert resolve_enabled_dbs("core", env_enabled_dbs="   ") == ("trading",)
     with pytest.raises(WorkstationBackupError, match="At least one database"):
         resolve_enabled_dbs("core", dbs=[])
 

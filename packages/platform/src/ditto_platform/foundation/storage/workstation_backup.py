@@ -2,11 +2,10 @@
 Tiered storage-budget workstation hot backup & fail-closed restore service.
 
 Implements ADR 0022 / local-184 T3.4 & local-197 A1D:
-- ``core`` profile (default): backs up all active workstation SQLite DBs
-  (``trading.sqlite``, ``ditto.sqlite``, and ``metadata.sqlite``) with
-  ``trading.sqlite`` mandatory fail-closed and ``ditto``/``metadata``
-  automatically included whenever present; subset overrides remain supported via
-  ``--dbs`` or ``DITTO_BACKUP_ENABLED_DBS``.
+- ``core`` profile (default): backs up the one database that cannot be
+  re-fetched, the ``trading.sqlite`` ledger (mandatory, fail-closed). The
+  re-buildable ``ditto`` and ``metadata`` databases are opt-in through ``--dbs``
+  or ``DITTO_BACKUP_ENABLED_DBS``; an explicit selection is required in full.
 - ``full`` profile (manual on-demand): backs up all 3 active SQLite DBs +
   ``state/attachments/`` + optional ``--include-artifacts`` (``strategy-artifacts/``),
   and supports ``--dest <external_path>``.
@@ -87,11 +86,7 @@ ALL_WORKSTATION_DBS: Final[tuple[WorkstationDbName, ...]] = (
     "ditto",
     "metadata",
 )
-DEFAULT_CORE_DBS: Final[tuple[WorkstationDbName, ...]] = (
-    "trading",
-    "ditto",
-    "metadata",
-)
+DEFAULT_CORE_DBS: Final[tuple[WorkstationDbName, ...]] = ("trading",)
 DEFAULT_GFS_DAILY_KEEP: Final[int] = 7
 DEFAULT_GFS_WEEKLY_KEEP: Final[int] = 4
 DEFAULT_MAX_DIR_BYTES: Final[int] = 500 * 1024 * 1024  # 500 MiB
