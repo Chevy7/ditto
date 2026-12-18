@@ -72,7 +72,7 @@ async def test_nav_api_reads_lake_unit_nav(
     facade = MarketQueryFacade(market_service, lake_market=fx.lake_market)
     if mode == "missing_cumulative":
         nav_df = facade.get_etf_nav(instrument_id=1)
-        # 累计净值不再取（local-207 P1-5）：the display carries unit NAV only.
+        # 累计净值不再取：the display carries unit NAV only.
         assert "accum_nav" not in nav_df.columns
 
     class TestProvider(Provider):
