@@ -6,8 +6,8 @@
 - 负责人：未认领
 - 父票：无（全量清零总纲 Stage S4，见 [总纲蓝图](../../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 关联：[local-197](local-197.md) · [local-199](local-199.md) · [local-200](local-200.md) · [local-201](local-201.md) · [ADR 0020](../../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
-- Blocked by：[local-201](local-201.md)（可与 `local-202`、`local-203` 并行）
-- 创建：2026-12-17 · 更新：2026-12-17
+- Blocked by：[local-201](local-201.md)（已完成）；2026-12-18 排期裁决：暂不开工，且要排在数据侧实施之后——S4B 的冷启动主档引导与 [local-209](local-209.md) D3、[local-206](local-206.md) B22 改同一段代码，Track 2 消费的分红、送转与配股要走 [local-208](local-208.md) D2 的统一规则（含 D7、D8），先做会返工
+- 创建：2026-12-17 · 更新：2026-12-18
 - GitHub 同步：无
 
 ## Problem Statement
