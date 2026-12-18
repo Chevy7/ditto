@@ -1,0 +1,1750 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Ditto V15 · 设计复评与验收</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        font:
+          16px/1.75 -apple-system,
+          BlinkMacSystemFont,
+          "PingFang SC",
+          "Microsoft YaHei",
+          sans-serif;
+        --paper: #fcfcfd;
+        --pale: #e9eff5;
+        --line: #d8dfe5;
+        --body: #253344;
+        --ink: #131b26;
+        --blue: #215278;
+        --muted: #536273;
+        --bg: #f5f6f8;
+        --warm: #8a500c;
+        font-variant-numeric: tabular-nums;
+        color: var(--body);
+        background: var(--bg);
+        scroll-padding-top: 22px;
+      }
+      body {
+        margin: 0;
+      }
+      a {
+        color: var(--blue);
+        text-underline-offset: 4px;
+      }
+      a:hover {
+        color: var(--warm);
+      }
+      button,
+      input,
+      select,
+      textarea {
+        color: inherit;
+        font: inherit;
+        font-size: 14px;
+        background: white;
+        border: 1px solid #c8d0db;
+        padding: 7px 10px;
+        border-radius: 4px;
+        max-width: 100%;
+        min-width: 0;
+      }
+      button,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: #577996;
+      }
+      button[aria-pressed="true"],
+      button.primary,
+      .jump {
+        background: var(--ink);
+        color: #fff;
+        border-color: var(--ink);
+        font-weight: 560;
+      }
+      button.primary:hover,
+      .jump:hover {
+        background: var(--blue);
+        color: white;
+      }
+      :focus-visible {
+        outline: 3px solid #276ea8;
+        outline-offset: 2px;
+      }
+      textarea {
+        display: block;
+        resize: vertical;
+        width: 100%;
+        line-height: 1.55;
+        min-height: 55px;
+      }
+      input[type="number"] {
+        width: 85px;
+        text-align: right;
+      }
+      .shell {
+        max-width: 1480px;
+        margin: auto;
+        display: grid;
+        grid-template-columns: 212px minmax(0, 1fr);
+        gap: 4%;
+        padding: 0 4%;
+      }
+      aside {
+        position: sticky;
+        top: 0;
+        padding: 36px 0 20px;
+        align-self: start;
+        max-height: 100vh;
+        overflow: auto;
+      }
+      main {
+        min-width: 0;
+        padding: 36px 0 110px;
+      }
+      .word {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        font-size: 22px;
+        line-height: 31px;
+        font-weight: 690;
+        text-decoration: none;
+        color: var(--ink);
+      }
+      .word b {
+        display: inline-grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        background: var(--ink);
+        color: white;
+        border-radius: 3px;
+        font:
+          600 17px/1 -apple-system,
+          sans-serif;
+      }
+      .word small {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      nav {
+        margin: 31px 0 25px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      nav a {
+        padding: 9px 9px;
+        font-size: 14px;
+        color: var(--muted);
+        font-weight: 480;
+        border-left: 2px solid transparent;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      nav a span {
+        font:
+          12px/1.3 ui-monospace,
+          monospace;
+        display: inline-block;
+        width: 30px;
+        color: var(--blue);
+      }
+      nav a:hover {
+        background: #edf0f4;
+      }
+      nav a.sel {
+        background: #e4ebf3;
+        color: var(--blue);
+        border-color: var(--blue);
+        font-weight: 640;
+      }
+      aside footer {
+        border-top: 1px solid var(--line);
+        padding: 17px 0 0;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 2;
+      }
+      strong,
+      h1,
+      h2,
+      h3 {
+        color: var(--ink);
+      }
+      h1 {
+        font-size: clamp(32px, 3vw, 48px);
+        letter-spacing: -0.04em;
+        line-height: 1.24;
+        margin: 14px 0 12px;
+      }
+      h2 {
+        display: flex;
+        align-items: baseline;
+        gap: 15px;
+        font-size: clamp(22px, 2vw, 31px);
+        line-height: 1.35;
+        letter-spacing: -0.02em;
+        margin: 0 0 17px;
+      }
+      h2 span {
+        color: var(--blue);
+        font:
+          500 15px ui-monospace,
+          monospace;
+      }
+      h3 {
+        font-size: 20px;
+        line-height: 1.4;
+        margin: 30px 0 12px;
+      }
+      header {
+        border-top: 3px solid var(--ink);
+        padding-top: 14px;
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px;
+        flex-wrap: wrap;
+      }
+      .kicker {
+        font-weight: 570;
+        color: var(--muted);
+        font-size: 13px;
+        letter-spacing: 0.04em;
+      }
+      .lead {
+        max-width: 48em;
+        font-size: 17px;
+        color: #33465c;
+        margin-bottom: 20px;
+      }
+      .jump {
+        padding: 8px 14px;
+        text-decoration: none;
+        font-size: 14px;
+        border-radius: 3px;
+      }
+      .choices {
+        border: 1px solid var(--line);
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        background: var(--paper);
+        margin: 22px 0 12px;
+      }
+      .choices a {
+        border-right: 1px solid var(--line);
+        padding: 18px 19px;
+        display: flex;
+        flex-direction: column;
+        color: var(--ink);
+        text-decoration: none;
+      }
+      .choices a:last-child {
+        border: 0;
+      }
+      .choices a:hover {
+        background: #edf4fa;
+      }
+      .choices b {
+        font:
+          610 30px/1.2 -apple-system,
+          BlinkMacSystemFont,
+          sans-serif;
+        letter-spacing: -0.9px;
+        margin: 7px 0;
+      }
+      .choices small,
+      .caption,
+      .summary {
+        color: var(--muted);
+        font-size: 14px;
+        line-height: 1.6;
+      }
+      .choices a > span {
+        color: var(--blue);
+        font-size: 14px;
+        font-weight: 600;
+      }
+      section {
+        border-top: 1px solid #bac5d0;
+        padding-top: 26px;
+        margin-top: 48px;
+      }
+      #s01 {
+        margin-top: 30px;
+      }
+      p,
+      li {
+        max-width: 64em;
+        margin: 11px 0;
+      }
+      ol,
+      ul {
+        padding-left: 24px;
+      }
+      li {
+        padding-left: 3px;
+      }
+      li::marker {
+        color: #346080;
+      }
+      table {
+        background: white;
+        border-collapse: separate;
+        border-spacing: 0;
+        width: 100%;
+        border: 1px solid var(--line);
+        font-size: 14.5px;
+        line-height: 1.58;
+        margin: 16px 0 21px;
+      }
+      td,
+      th {
+        padding: 11px 13px;
+        text-align: left;
+        vertical-align: top;
+        border-bottom: 1px solid #e1e5e9;
+      }
+      th {
+        background: #eaf0f5;
+        color: #25394d;
+        font-weight: 600;
+        font-size: 14px;
+      }
+      td:first-child {
+        font-weight: 570;
+        color: var(--ink);
+        width: 20%;
+      }
+      tr:last-child td {
+        border: 0;
+      }
+      tbody tr:hover td {
+        background: #f9fafb;
+      }
+      #s01 td:nth-child(2) {
+        width: 20%;
+      }
+      #s02 table:nth-of-type(2) td:first-child {
+        width: 42%;
+      }
+      #s07 td:first-child {
+        width: 16%;
+      }
+      #s07 td:nth-child(2) {
+        width: 45%;
+      }
+      #s09 td:nth-child(-n + 4),
+      #s09 th:nth-child(-n + 4) {
+        white-space: nowrap;
+      }
+      #s09 tbody tr:last-child td {
+        font-weight: 600;
+        background: #f0f4f8;
+      }
+      .proof {
+        margin: 18px 0 26px;
+        border: 1px solid #cdd6de;
+        background: white;
+      }
+      .proof .top {
+        padding: 10px 12px;
+        gap: 6px;
+        border-bottom: 1px solid var(--line);
+      }
+      .proof .top b {
+        color: var(--ink);
+        font-size: 14px;
+      }
+      .variants {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      .variants button {
+        padding: 5px 9px;
+        font-size: 13px;
+        border: 1px solid transparent;
+      }
+      button[aria-pressed="false"]:hover {
+        border-color: #56758b;
+      }
+      .show {
+        display: block;
+        border: none;
+        padding: 0;
+        width: 100%;
+        border-radius: 0;
+        cursor: zoom-in;
+        background: #e7eaf0;
+      }
+      .show img {
+        display: block;
+        width: 100%;
+        height: auto;
+        max-height: 540px;
+        object-fit: contain;
+      }
+      .caption {
+        padding: 10px 15px;
+        border-top: 1px solid var(--line);
+        margin: 0;
+        max-width: none;
+      }
+      dialog {
+        width: min(96%, 1500px);
+        max-width: none;
+        max-height: 96dvh;
+        padding: 0;
+        border-radius: 5px;
+        border: 0;
+      }
+      dialog .top {
+        font-size: 15px;
+        padding: 9px 16px;
+        gap: 8px;
+      }
+      dialog::backdrop {
+        background: #0d1723b8;
+      }
+      #area {
+        max-height: calc(96dvh - 82px);
+        overflow: auto;
+        background: #edf0f3;
+      }
+      #area img {
+        display: block;
+        width: 100%;
+        max-height: calc(96dvh - 82px);
+        object-fit: contain;
+        margin: auto;
+      }
+      #area.large img {
+        width: auto;
+        max-height: none;
+      }
+      .case {
+        border-top: 1px solid var(--line);
+        background: var(--paper);
+        padding: 14px 15px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 128px;
+        align-items: start;
+        gap: 10px 18px;
+      }
+      .case label {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        font-weight: 600;
+        font-size: 15px;
+        color: var(--ink);
+      }
+      .case label b {
+        font:
+          540 14px/1.4 ui-monospace,
+          monospace;
+        color: var(--blue);
+      }
+      .case p {
+        margin: 4px 0 0 38px;
+        font-size: 14px;
+        line-height: 1.55;
+        color: #46576a;
+      }
+      .case select {
+        width: 100%;
+      }
+      .case input {
+        grid-column: 1/-1;
+        margin-left: 38px;
+        background: #f6f8fa;
+      }
+      .case.pass {
+        box-shadow: inset 3px 0 #23705b;
+      }
+      .case.fail {
+        box-shadow: inset 3px 0 #9f5718;
+      }
+      .case.pass select {
+        color: #115d45;
+      }
+      .case.fail select {
+        color: var(--warm);
+      }
+      .count {
+        border-bottom: 2px solid var(--ink);
+        padding: 8px 0;
+        background: var(--bg);
+        margin: 16px 0 0;
+      }
+      .count span {
+        color: var(--blue);
+        font-weight: 590;
+        font-size: 15px;
+      }
+      #s10 td,
+      #s10 th {
+        padding: 10px 11px;
+        vertical-align: middle;
+      }
+      #s10 td select {
+        width: 100%;
+      }
+      #s10 td:first-child {
+        width: 14%;
+      }
+      .people td:nth-child(2) {
+        width: 17%;
+      }
+      .people td:nth-child(3),
+      .people td:nth-child(4) {
+        width: 18%;
+      }
+      .scores td:first-child {
+        min-width: 160px;
+        width: 25% !important;
+      }
+      .scores td:nth-child(2),
+      .scores td:nth-child(3) {
+        width: 11%;
+      }
+      .rline {
+        background: var(--pale);
+        display: flex;
+        padding: 15px;
+        justify-content: space-between;
+        gap: 14px;
+        flex-wrap: wrap;
+        line-height: 1.6;
+        color: #163e61;
+        font-size: 15px;
+      }
+      .result {
+        background: var(--ink);
+        color: white;
+        padding: 20px 22px;
+        margin-top: 20px;
+      }
+      .result b {
+        font-size: 20px;
+        display: block;
+        font-weight: 600;
+      }
+      .result p {
+        color: #e6ebf1;
+        font-size: 14px;
+        margin: 6px 0 0;
+      }
+      .controls {
+        margin: 18px 0;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .controls small,
+      summary {
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .pnote {
+        padding: 10px 13px;
+        border-left: 2px solid #507997;
+        background: #eaf0f5;
+        color: #314b63;
+        font-size: 14px;
+      }
+      details {
+        margin: 12px 0;
+      }
+      summary {
+        color: var(--blue);
+      }
+      .darknote {
+        font-size: 14px;
+        color: #475770;
+      }
+      #s10 label.long {
+        display: block;
+        margin: 18px 0 7px;
+        font-weight: 620;
+      }
+      @media (max-width: 1180px) {
+        .shell {
+          grid-template-columns: 170px minmax(0, 1fr);
+          gap: 3%;
+          padding: 0 2.7%;
+        }
+        td,
+        th {
+          padding: 10px;
+        }
+        #s10 td,
+        #s10 th {
+          padding: 9px 6px;
+        }
+        .choices a {
+          padding: 15px 12px;
+        }
+      }
+      @media (max-width: 980px) {
+        .shell {
+          display: block;
+          padding: 0 4%;
+        }
+        :root {
+          scroll-padding-top: 61px;
+        }
+        aside {
+          padding: 5px 0;
+          z-index: 4;
+          background: var(--bg);
+          border-bottom: 1px solid var(--line);
+        }
+        aside .word,
+        aside footer {
+          display: none;
+        }
+        nav {
+          margin: 0;
+          overflow: auto;
+          flex-direction: row;
+          gap: 5px;
+        }
+        nav a {
+          padding: 6px 9px;
+          border: none;
+        }
+        nav a span {
+          width: 22px;
+        }
+        main {
+          padding-top: 19px;
+        }
+        .choices b {
+          font-size: 24px;
+        }
+      }
+      @media (max-width: 750px) {
+        .choices {
+          display: flex;
+          flex-direction: column;
+        }
+        .choices a {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          align-items: center;
+          border: 0;
+          border-bottom: 1px solid var(--line);
+          padding: 11px 14px;
+          column-gap: 8px;
+        }
+        .choices small {
+          grid-column: 1/-1;
+        }
+        .choices b {
+          font-size: 21px;
+          text-align: right;
+          margin: 1px 0;
+        }
+        h1 {
+          font-size: 28px;
+        }
+        .top {
+          gap: 10px;
+        }
+        .lead {
+          font-size: 16px;
+        }
+        h2 {
+          gap: 10px;
+          font-size: 22px;
+        }
+        .case {
+          grid-template-columns: minmax(0, 1fr) 96px;
+          gap: 7px;
+        }
+        .case p,
+        .case input {
+          margin-left: 0;
+        }
+        .case label {
+          gap: 5px;
+          flex-direction: column;
+        }
+        .case select {
+          padding: 5px;
+        }
+        table,
+        tbody,
+        tr,
+        td,
+        th {
+          display: block;
+          width: 100%;
+        }
+        table {
+          background: none;
+          border: 0;
+        }
+        thead {
+          display: none;
+        }
+        body section table tr {
+          background: white;
+          border: 1px solid var(--line);
+          margin-bottom: 10px;
+        }
+        body section table td:nth-child(n) {
+          display: grid;
+          grid-template-columns: 29% minmax(0, 1fr);
+          padding: 9px 11px !important;
+          width: 100% !important;
+          gap: 10px;
+          white-space: normal !important;
+        }
+        body section table td:first-child {
+          background: #eaf0f5;
+        }
+        td:before {
+          content: attr(data-title);
+          font-size: 12px;
+          color: #50627a;
+          white-space: normal;
+          font-weight: 460;
+          padding-top: 2px;
+        }
+        td > div {
+          overflow-wrap: anywhere;
+        }
+        #s09 td:before {
+          display: block;
+        }
+        #s10 td input {
+          width: 100%;
+        }
+        .rline {
+          display: grid;
+          gap: 7px;
+        }
+        .variants button {
+          padding: 5px 7px;
+        }
+        .caption {
+          font-size: 13px;
+        }
+        dialog .top {
+          display: grid;
+        }
+        #area,
+        #area img {
+          max-height: calc(96dvh - 124px);
+        }
+      }
+      @media print {
+        aside,
+        .controls,
+        .jump,
+        dialog,
+        .variants {
+          display: none !important;
+        }
+        .shell {
+          display: block;
+          padding: 0;
+        }
+        section,
+        tr,
+        .case,
+        .proof {
+          break-inside: avoid;
+        }
+        section {
+          break-inside: auto;
+        }
+        .show img {
+          max-height: 330px;
+        }
+        main {
+          padding: 0;
+        }
+        td,
+        th {
+          padding: 6px;
+        }
+        body {
+          background: white;
+        }
+        .case {
+          display: block;
+        }
+        * {
+          print-color-adjust: exact;
+        }
+      }
+      #round {
+        width: min(440px, 100%);
+      }
+      .case a {
+        font-size: 13px;
+        margin-left: 38px;
+        text-decoration: none;
+      }
+      .case a:hover {
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <aside>
+        <a href="#top" class="word"><b>D</b>Ditto <small>V15</small></a>
+        <nav aria-label="验收章节">
+          <a href="#s08"><span>08</span>12 项复验</a><a href="#s09"><span>09</span>判定依据</a
+          ><a href="#s10"><span>10</span>记录与导出</a>
+        </nav>
+        <footer>
+          2026.12.16　/　设计候选<br />仅评桌面 UI 与交互<br /><br /><a href="review.html">画面对照 ↗</a
+          ><br /><a href="index.html" target="_blank" rel="noopener">试用工作站 ↗</a><br /><a
+            href="first-look.html"
+            target="_blank"
+            rel="noopener"
+            >匿名首见试看 ↗</a
+          >
+        </footer>
+      </aside>
+      <main id="top">
+        <header>
+          <div class="top kicker">
+            <span>DITTO　/　DESIGN REVIEW　2026.12.16</span><span>V14 → V15　·　桌面交互稿</span>
+          </div>
+          <h1>Ditto V15 设计复评</h1>
+          <div class="top">
+            <span class="lead"
+              >已填入原型实测和独立设计评审。<br />五位试用者的首次回答与负责人判断均待填写。</span
+            ><a class="jump" href="#s10">记录首次回答 ↓</a>
+          </div>
+        </header>
+        <section id="s08">
+          <h2><span>08</span>交接验收表</h2>
+          <p>以下结论仅覆盖模拟稿。点击编号旁的画面查看任务证据。若需退回，请在证据栏记下最先误读的文字。</p>
+          <p class="pnote">表单仅在当前页面填写，刷新会清空。请先导出记录。填写状态不等于完成复评。</p>
+          <div class="top count">
+            <span id="passed" aria-live="polite"></span><button class="export">导出记录</button>
+          </div>
+          <div class="case">
+            <div>
+              <label for="T01"><b>T01</b>700 计划先选 300 不确认，再确认，切风险、四笔比较、返回</label>
+              <p>拟填与已确认分明，确认后只移除余 400，回到本笔 300 与原时刻</p>
+            </div>
+            <select id="T01" aria-label="T01 验收结果">
+              <option value="0">待验证</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option></select
+            ><input aria-label="T01 证据" id="T01-note" placeholder="画面编号、原话或证据位置" />
+          </div>
+          <div class="case">
+            <div>
+              <label for="T02"><b>T02</b>未确认、确认 300、确认 700 三种状态看同一行</label>
+              <p>分别读到缺口 ¥2,310、可用 ¥29,760、无可移除余量。登记前后均无重复回笼</p>
+            </div>
+            <select id="T02" aria-label="T02 验收结果">
+              <option value="0">待验证</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option></select
+            ><input aria-label="T02 证据" id="T02-note" placeholder="画面编号、原话或证据位置" />
+          </div>
+          <div class="case">
+            <div>
+              <label for="T03"><b>T03</b>登记 400 后填 200，再登记并撤销最后一笔。另看中芯缩量</label>
+              <p>始终分清当前与预计，撤销后仍为 400。中芯同屏可读到单票限内和行业超限</p>
+            </div>
+            <select id="T03" aria-label="T03 验收结果">
+              <option value="0">待验证</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option></select
+            ><input aria-label="T03 证据" id="T03-note" placeholder="画面编号、原话或证据位置" />
+          </div>
+          <div class="case">
+            <div>
+              <label for="T04"><b>T04</b>同一标的分别从选股器、信号队列进图</label>
+              <p>默认动作匹配来源，能说出计划依据和适用日。显式切换后图表周期和位置不变</p>
+            </div>
+            <select id="T04" aria-label="T04 验收结果">
+              <option value="0">待验证</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option></select
+            ><input aria-label="T04 证据" id="T04-note" placeholder="画面编号、原话或证据位置" />
+          </div>
+          <div class="case">
+            <div>
+              <label for="T05"><b>T05</b>无已有计划、盘后、停牌、历史四种情形</label>
+              <p>不出现过期的等待语、无对象的入口或可写的历史计划操作</p>
+            </div>
+            <select id="T05" aria-label="T05 验收结果">
+              <option value="0">待验证</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option></select
+            ><input aria-label="T05 证据" id="T05-note" placeholder="画面编号、原话或证据位置" />
+          </div>
+          <div class="case">
+            <div>
+              <label for="T06"><b>T06</b>定位 2026-09，核对全部急跌月，再选两个失效月</label>
+              <p>正例始终在场，3 / 3 和 2 / 3 的用途、结论范围与未纳入原因可读</p>
+            </div>
+            <select id="T06" aria-label="T06 验收结果">
+              <option value="0">待验证</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option></select
+            ><input aria-label="T06 证据" id="T06-note" placeholder="画面编号、原话或证据位置" />
+          </div>
+          <div class="case">
+            <div>
+              <label for="T07"><b>T07</b>切换高亮、观察月份、剔除条件，再从库和搜索重开</label>
+              <p>能分别说明哪个操作改变样本。重开后仍可辨当前观察与验证范围</p>
+            </div>
+            <select id="T07" aria-label="T07 验收结果">
+              <option value="0">待验证</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option></select
+            ><input aria-label="T07 证据" id="T07-note" placeholder="画面编号、原话或证据位置" />
+          </div>
+          <div class="case">
+            <div>
+              <label for="T08"><b>T08</b>月度 IC → ⌘K → Esc → 方向键。再走无结果、选中结果两条路</label>
+              <p>取消回原月，可继续一格。无结果不会误开，选中后去正确对象</p>
+            </div>
+            <select id="T08" aria-label="T08 验收结果">
+              <option value="0">待验证</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option></select
+            ><input aria-label="T08 证据" id="T08-note" placeholder="画面编号、原话或证据位置" />
+          </div>
+          <div class="case">
+            <div>
+              <label for="T09"><b>T09</b>只用键盘切归因并返回。核对时刻再到登记</label>
+              <p>归因、读数、证据同步，返回不丢行。确认后一次 Tab 到时刻、两次到登记</p>
+            </div>
+            <select id="T09" aria-label="T09 验收结果">
+              <option value="0">待验证</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option></select
+            ><input aria-label="T09 证据" id="T09-note" placeholder="画面编号、原话或证据位置" />
+          </div>
+          <div class="case">
+            <div>
+              <label for="T10"><b>T10</b>在 05-20 快照读 03-02，再看市场、回看手记和实时保存</label>
+              <p>能区分 05-20、05-06、03-02。阶段不冒充同窗，保存对象可辨认</p>
+            </div>
+            <select id="T10" aria-label="T10 验收结果">
+              <option value="0">待验证</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option></select
+            ><input aria-label="T10 证据" id="T10-note" placeholder="画面编号、原话或证据位置" />
+          </div>
+          <div class="case">
+            <div>
+              <label for="T11"><b>T11</b>两主题、两宽度、紧凑与舒展抽查、去色、长公式切换</label>
+              <p>重要结论不截断，去色能读出结果，主动作不跳行，数值、图形、比例不互相矛盾</p>
+            </div>
+            <select id="T11" aria-label="T11 验收结果">
+              <option value="0">待验证</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option></select
+            ><input aria-label="T11 证据" id="T11-note" placeholder="画面编号、原话或证据位置" />
+          </div>
+          <div class="case">
+            <div>
+              <label for="T12"><b>T12</b>V14 同任务对照，复查 17 视图及原 16 项</label>
+              <p>无已解决问题重现。能从比较刻度、判断依据、证据接续说出改动价值，未新增无关常驻层</p>
+            </div>
+            <select id="T12" aria-label="T12 验收结果">
+              <option value="0">待验证</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option></select
+            ><input aria-label="T12 证据" id="T12-note" placeholder="画面编号、原话或证据位置" />
+          </div>
+          <p><a href="#s10">记录试用结果和六维复评 ↓</a></p>
+        </section>
+        <section id="s09">
+          <h2><span>09</span>如何决定能否给 100 分</h2>
+          <h3>独立首见试用</h3>
+          <p>
+            找 5
+            位熟悉量化工作站、没有看过本计划的人。先只给一张没有标注答案的中途画面，让对方说出第一判断并指给你看。三题换序。首次回答后再让其操作，最后才给
+            V14 对照。每人每题保留第一句话、是否找对依据、回退点和改口原因，不能用解释后的答对覆盖首次误读。
+          </p>
+          <ol>
+            <li>
+              <strong>数量</strong
+              >　已确认多少股？现在可从比较里拿掉多少？如果不做余下这部分，现金方向是什么？
+            </li>
+            <li>
+              <strong>日期</strong
+              >　现在看的是哪天的任务？哪次收盘已发生，哪次还在等待？点主按钮会进入什么对象？
+            </li>
+            <li><strong>范围</strong>　当前选中的月份是否参与验证？为什么？还缺哪些对照？</li>
+          </ol>
+          <p>
+            预先给每幅题图写好答案。五人交错看到 B2、B3 及
+            C3、C4，不能连续展示两种状态再把第二次算作首见。数量统一使用 A4 已确认 300 股的状态。B2 是 12-16
+            候选，仍待 12-15 收盘，B3 是依据 12-14 收盘的 12-15 计划。C3 计入正例，C4
+            只保留其读数。<strong>沿用上轮建议的基本定稿线</strong>，每题至少 4 / 5 首次答对，无人将 700
+            股误报为已确认。冲刺满分的建议目标是 15 / 15
+            首次答对且能指出依据。该小样本仅用于找到误读，不外推整体用户正确率。若要给修改后同一题重新记首见成绩，换未见过该题的人。
+          </p>
+          <h3>评分沿用原口径</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>维度</th>
+                <th style="text-align: right">权重</th>
+                <th style="text-align: right">V14</th>
+                <th style="text-align: right">距满分的加权差</th>
+                <th>复评时要求的证据</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>艺术方向与双主题</td>
+                <td style="text-align: right">20%</td>
+                <td style="text-align: right">96</td>
+                <td style="text-align: right">0.80</td>
+                <td>两主题缩看主次相同，原尺寸和去色后仍能区分选择、事实与限制，密集页有明确的第一落点</td>
+              </tr>
+              <tr>
+                <td>中文、数字与可读性</td>
+                <td style="text-align: right">15%</td>
+                <td style="text-align: right">96</td>
+                <td style="text-align: right">0.60</td>
+                <td>随机抽取数量、日期、样本和风险行，无需上下文猜单位、时态或分母</td>
+              </tr>
+              <tr>
+                <td>构图与信息层级</td>
+                <td style="text-align: right">20%</td>
+                <td style="text-align: right">96</td>
+                <td style="text-align: right">0.80</td>
+                <td>1366 下关键判断与行动同屏。调整公式长度、切换状态和更正时位置稳定</td>
+              </tr>
+              <tr>
+                <td>交互与任务连续性</td>
+                <td style="text-align: right">20%</td>
+                <td style="text-align: right">95</td>
+                <td style="text-align: right">1.00</td>
+                <td>正向、取消、返回、纠错、换标的和键盘路径都有清楚落点。操作后可继续原任务</td>
+              </tr>
+              <tr>
+                <td>图表与数据表达</td>
+                <td style="text-align: right">15%</td>
+                <td style="text-align: right">96</td>
+                <td style="text-align: right">0.60</td>
+                <td>比较物共用正确的起点和量纲，刻度可复核，样本与时间范围不靠回忆</td>
+              </tr>
+              <tr>
+                <td>品牌与原创性</td>
+                <td style="text-align: right">10%</td>
+                <td style="text-align: right">97</td>
+                <td style="text-align: right">0.30</td>
+                <td>隐去标志仍能从界面指认比较对象、差异及追溯证据的路径，三张代表画面各有独立价值</td>
+              </tr>
+              <tr>
+                <td>合计</td>
+                <td style="text-align: right">100%</td>
+                <td style="text-align: right">95.9</td>
+                <td style="text-align: right">4.10</td>
+                <td>用独立复评分数乘原权重求和，保留未取整值判断满分</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            4.10
+            是当前差距的算术分解。每项修改完成后重新判断各维度，不按完成项数加分。艺术与原创性由设计负责人结合原尺寸画面单独说明理由，首见题只判断是否读懂。
+          </p>
+          <h3>收口规则</h3>
+          <ul>
+            <li>
+              <strong>退回局部修改</strong
+              >　任一画面把假设说成已发生、把另一日计划当成当前动作、把未纳入样本写成已验证，直接退回对应路径。其他已通过的版式保持不动。
+            </li>
+            <li>
+              <strong>可定稿</strong>　12
+              项通过，原回归通过，首见基本线达标，设计负责人认可视觉取舍。此时允许以实际复评分数收口，避免为小数点重新做全站设计。
+            </li>
+            <li>
+              <strong>本轮满分条件</strong>　达到上述条件、满分首见目标和六维各 100
+              分，并有独立评审依据。首见记录缺失、关键画面缺失或仍有解释性补丁时保留待验证。设计评分不构成对市场领先程度的统计证明。
+            </li>
+          </ul>
+          <p>
+            最终移交保留 12 个核心画面的双主题双尺寸对照、必要的返回和反例、17 页巡检表、12
+            项证据、匿名首见记录与六维分数。由产品负责人据此决定视觉定稿和剩余风险。
+          </p>
+        </section>
+        <section id="s10">
+          <h2><span>10</span>填写复评记录</h2>
+          <div class="top">
+            <span class="summary">独立评审分数可复核。记录保留在当前页面，请在关闭前导出。</span
+            ><button class="export primary">导出记录</button>
+          </div>
+          <div class="controls">
+            <label for="round">评审版本与日期　</label><input id="round" placeholder="填写候选版本和日期" />
+          </div>
+          <h3>首见结果</h3>
+          <p>
+            请另开<a href="first-look.html" target="_blank" rel="noopener">首见题图</a
+            >，选定对应编号，参与者只看题图。不要提前展示此页。选择「正确」表示首次答对且可以指出依据。只记录匿名编号和原话。
+          </p>
+          <table class="people">
+            <thead>
+              <tr>
+                <th>参与者</th>
+                <th>数量 A4</th>
+                <th>日期 B2 / B3</th>
+                <th>范围 C3 / C4</th>
+                <th>首句、所指依据、回退点和改口原因</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>试用者 1<br /><small>A4 / B2 / C3</small></td>
+                <td>
+                  <select id="A1" aria-label="1 数量">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                    <option value="3">误认 700</option>
+                  </select>
+                </td>
+                <td>
+                  <select id="B1" aria-label="1 日期">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                  </select>
+                </td>
+                <td>
+                  <select id="C1" aria-label="1 范围">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                  </select>
+                </td>
+                <td>
+                  <textarea
+                    aria-label="试用者 1 的原话"
+                    id="rec1"
+                    rows="2"
+                    placeholder="记录请记录原话、依据、回退点与改口原因"
+                  ></textarea>
+                </td>
+              </tr>
+              <tr>
+                <td>试用者 2<br /><small>B3 / C4 / A4</small></td>
+                <td>
+                  <select id="A2" aria-label="2 数量">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                    <option value="3">误认 700</option>
+                  </select>
+                </td>
+                <td>
+                  <select id="B2" aria-label="2 日期">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                  </select>
+                </td>
+                <td>
+                  <select id="C2" aria-label="2 范围">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                  </select>
+                </td>
+                <td>
+                  <textarea
+                    aria-label="试用者 2 的原话"
+                    id="rec2"
+                    rows="2"
+                    placeholder="记录请记录原话、依据、回退点与改口原因"
+                  ></textarea>
+                </td>
+              </tr>
+              <tr>
+                <td>试用者 3<br /><small>C4 / A4 / B2</small></td>
+                <td>
+                  <select id="A3" aria-label="3 数量">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                    <option value="3">误认 700</option>
+                  </select>
+                </td>
+                <td>
+                  <select id="B3" aria-label="3 日期">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                  </select>
+                </td>
+                <td>
+                  <select id="C3" aria-label="3 范围">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                  </select>
+                </td>
+                <td>
+                  <textarea
+                    aria-label="试用者 3 的原话"
+                    id="rec3"
+                    rows="2"
+                    placeholder="记录请记录原话、依据、回退点与改口原因"
+                  ></textarea>
+                </td>
+              </tr>
+              <tr>
+                <td>试用者 4<br /><small>B3 / A4 / C3</small></td>
+                <td>
+                  <select id="A4" aria-label="4 数量">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                    <option value="3">误认 700</option>
+                  </select>
+                </td>
+                <td>
+                  <select id="B4" aria-label="4 日期">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                  </select>
+                </td>
+                <td>
+                  <select id="C4" aria-label="4 范围">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                  </select>
+                </td>
+                <td>
+                  <textarea
+                    aria-label="试用者 4 的原话"
+                    id="rec4"
+                    rows="2"
+                    placeholder="记录请记录原话、依据、回退点与改口原因"
+                  ></textarea>
+                </td>
+              </tr>
+              <tr>
+                <td>试用者 5<br /><small>C3 / B2 / A4</small></td>
+                <td>
+                  <select id="A5" aria-label="5 数量">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                    <option value="3">误认 700</option>
+                  </select>
+                </td>
+                <td>
+                  <select id="B5" aria-label="5 日期">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                  </select>
+                </td>
+                <td>
+                  <select id="C5" aria-label="5 范围">
+                    <option value="0">待测</option>
+                    <option value="1">正确</option>
+                    <option value="2">误读</option>
+                  </select>
+                </td>
+                <td>
+                  <textarea
+                    aria-label="试用者 5 的原话"
+                    id="rec5"
+                    rows="2"
+                    placeholder="记录请记录原话、依据、回退点与改口原因"
+                  ></textarea>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div id="trial" class="rline" aria-live="polite"></div>
+          <h3>六维评分</h3>
+          <p>用 0 至 100 分独立打分，允许一位小数。未填满六项前不显示总分。清单进度不会改变评分。</p>
+          <table class="scores">
+            <thead>
+              <tr>
+                <th>评价维度</th>
+                <th>权重</th>
+                <th>V14</th>
+                <th>新评分</th>
+                <th>评分依据</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>艺术方向与双主题</td>
+                <td>20%</td>
+                <td>96</td>
+                <td>
+                  <input
+                    aria-label="艺术方向与双主题 新评分"
+                    type="number"
+                    required
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    id="x0"
+                  />
+                </td>
+                <td>
+                  <textarea
+                    aria-label="艺术方向与双主题 评分依据"
+                    id="reason0"
+                    rows="2"
+                    placeholder="写出具体画面与判断"
+                  ></textarea>
+                </td>
+              </tr>
+              <tr>
+                <td>中文、数字与可读性</td>
+                <td>15%</td>
+                <td>96</td>
+                <td>
+                  <input
+                    aria-label="中文、数字与可读性 新评分"
+                    type="number"
+                    required
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    id="x1"
+                  />
+                </td>
+                <td>
+                  <textarea
+                    aria-label="中文、数字与可读性 评分依据"
+                    id="reason1"
+                    rows="2"
+                    placeholder="写出具体画面与判断"
+                  ></textarea>
+                </td>
+              </tr>
+              <tr>
+                <td>构图与信息层级</td>
+                <td>20%</td>
+                <td>96</td>
+                <td>
+                  <input
+                    aria-label="构图与信息层级 新评分"
+                    type="number"
+                    required
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    id="x2"
+                  />
+                </td>
+                <td>
+                  <textarea
+                    aria-label="构图与信息层级 评分依据"
+                    id="reason2"
+                    rows="2"
+                    placeholder="写出具体画面与判断"
+                  ></textarea>
+                </td>
+              </tr>
+              <tr>
+                <td>交互与任务连续性</td>
+                <td>20%</td>
+                <td>95</td>
+                <td>
+                  <input
+                    aria-label="交互与任务连续性 新评分"
+                    type="number"
+                    required
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    id="x3"
+                  />
+                </td>
+                <td>
+                  <textarea
+                    aria-label="交互与任务连续性 评分依据"
+                    id="reason3"
+                    rows="2"
+                    placeholder="写出具体画面与判断"
+                  ></textarea>
+                </td>
+              </tr>
+              <tr>
+                <td>图表与数据表达</td>
+                <td>15%</td>
+                <td>96</td>
+                <td>
+                  <input
+                    aria-label="图表与数据表达 新评分"
+                    type="number"
+                    required
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    id="x4"
+                  />
+                </td>
+                <td>
+                  <textarea
+                    aria-label="图表与数据表达 评分依据"
+                    id="reason4"
+                    rows="2"
+                    placeholder="写出具体画面与判断"
+                  ></textarea>
+                </td>
+              </tr>
+              <tr>
+                <td>品牌与原创性</td>
+                <td>10%</td>
+                <td>97</td>
+                <td>
+                  <input
+                    aria-label="品牌与原创性 新评分"
+                    type="number"
+                    required
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    id="x5"
+                  />
+                </td>
+                <td>
+                  <textarea
+                    aria-label="品牌与原创性 评分依据"
+                    id="reason5"
+                    rows="2"
+                    placeholder="写出具体画面与判断"
+                  ></textarea>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="rline" aria-live="polite"><span>V14　95.9 / 100</span><b id="score"></b></div>
+          <label for="owner" class="long">视觉取舍与开放问题</label
+          ><select id="owner" aria-label="视觉取舍">
+            <option value="0">负责人待判断</option>
+            <option value="1">认可视觉方向</option>
+            <option value="2">仍需调整</option></select
+          ><textarea
+            id="open"
+            rows="3"
+            aria-label="取舍理由"
+            placeholder="记录尚未解决的问题，或写明如何取舍"
+          ></textarea>
+          <div aria-live="polite" class="result">
+            <b id="result"></b>
+            <p id="comment"></p>
+          </div>
+          <div class="controls">
+            <button class="export primary">导出 Markdown 记录</button
+            ><small>当前表单无网络请求，不自动保存。导出文件不含原图。</small>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script>
+      const tasks = [
+          [
+            "T01",
+            "700 计划先选 300 不确认，再确认，切风险、四笔比较、返回",
+            "拟填与已确认分明，确认后只移除余 400，回到本笔 300 与原时刻",
+          ],
+          [
+            "T02",
+            "未确认、确认 300、确认 700 三种状态看同一行",
+            "分别读到缺口 ¥2,310、可用 ¥29,760、无可移除余量。登记前后均无重复回笼",
+          ],
+          [
+            "T03",
+            "登记 400 后填 200，再登记并撤销最后一笔。另看中芯缩量",
+            "始终分清当前与预计，撤销后仍为 400。中芯同屏可读到单票限内和行业超限",
+          ],
+          [
+            "T04",
+            "同一标的分别从选股器、信号队列进图",
+            "默认动作匹配来源，能说出计划依据和适用日。显式切换后图表周期和位置不变",
+          ],
+          [
+            "T05",
+            "无已有计划、盘后、停牌、历史四种情形",
+            "不出现过期的等待语、无对象的入口或可写的历史计划操作",
+          ],
+          [
+            "T06",
+            "定位 2026-09，核对全部急跌月，再选两个失效月",
+            "正例始终在场，3 / 3 和 2 / 3 的用途、结论范围与未纳入原因可读",
+          ],
+          [
+            "T07",
+            "切换高亮、观察月份、剔除条件，再从库和搜索重开",
+            "能分别说明哪个操作改变样本。重开后仍可辨当前观察与验证范围",
+          ],
+          [
+            "T08",
+            "月度 IC → ⌘K → Esc → 方向键。再走无结果、选中结果两条路",
+            "取消回原月，可继续一格。无结果不会误开，选中后去正确对象",
+          ],
+          [
+            "T09",
+            "只用键盘切归因并返回。核对时刻再到登记",
+            "归因、读数、证据同步，返回不丢行。确认后一次 Tab 到时刻、两次到登记",
+          ],
+          [
+            "T10",
+            "在 05-20 快照读 03-02，再看市场、回看手记和实时保存",
+            "能区分 05-20、05-06、03-02。阶段不冒充同窗，保存对象可辨认",
+          ],
+          [
+            "T11",
+            "两主题、两宽度、紧凑与舒展抽查、去色、长公式切换",
+            "重要结论不截断，去色能读出结果，主动作不跳行，数值、图形、比例不互相矛盾",
+          ],
+          [
+            "T12",
+            "V14 同任务对照，复查 17 视图及原 16 项",
+            "无已解决问题重现。能从比较刻度、判断依据、证据接续说出改动价值，未新增无关常驻层",
+          ],
+        ],
+        axes = [
+          [
+            "艺术方向与双主题",
+            "20%",
+            "96",
+            "0.80",
+            "两主题缩看主次相同，原尺寸和去色后仍能区分选择、事实与限制，密集页有明确的第一落点",
+          ],
+          [
+            "中文、数字与可读性",
+            "15%",
+            "96",
+            "0.60",
+            "随机抽取数量、日期、样本和风险行，无需上下文猜单位、时态或分母",
+          ],
+          [
+            "构图与信息层级",
+            "20%",
+            "96",
+            "0.80",
+            "1366 下关键判断与行动同屏。调整公式长度、切换状态和更正时位置稳定",
+          ],
+          [
+            "交互与任务连续性",
+            "20%",
+            "95",
+            "1.00",
+            "正向、取消、返回、纠错、换标的和键盘路径都有清楚落点。操作后可继续原任务",
+          ],
+          [
+            "图表与数据表达",
+            "15%",
+            "96",
+            "0.60",
+            "比较物共用正确的起点和量纲，刻度可复核，样本与时间范围不靠回忆",
+          ],
+          [
+            "品牌与原创性",
+            "10%",
+            "97",
+            "0.30",
+            "隐去标志仍能从界面指认比较对象、差异及追溯证据的路径，三张代表画面各有独立价值",
+          ],
+        ];
+      const one = (id) => document.getElementById(id),
+        many = (q) => [...document.querySelectorAll(q)],
+        val = (id) => one(id).value.trim(),
+        idx = (id) => one(id).selectedIndex,
+        cho = (id) => one(id).selectedOptions[0].textContent;
+      many("table").forEach((el) => {
+        let heads = [...el.tHead.rows[0].cells].map((e) => e.textContent);
+        for (let r of el.tBodies[0].rows)
+          for (let td of r.cells) {
+            td.dataset.title = heads[td.cellIndex];
+            let div = document.createElement("div");
+            while (td.firstChild) div.appendChild(td.firstChild);
+            td.appendChild(div);
+          }
+      });
+      const sec = many("section"),
+        links = many("nav a");
+      let cur = -1;
+      function tag() {
+        let n = sec.findLastIndex((el) => el.getBoundingClientRect().top < 116);
+        if (n === cur) return;
+        cur = n;
+        links.forEach((a, i) => a.classList.toggle("sel", i === n));
+        if (innerWidth < 981 && n >= 0) document.querySelector("nav").scrollLeft = links[n].offsetLeft - 38;
+      }
+      window.addEventListener("scroll", tag, { passive: true });
+      tag();
+      let users = [1, 2, 3, 4, 5],
+        topics = ["A", "B", "C"];
+      function update() {
+        let n = 0,
+          m = 0,
+          proof = 0;
+        for (let [i] of tasks) {
+          let r = idx(i),
+            el = one(i).closest(".case");
+          el.classList.toggle("pass", r == 1);
+          el.classList.toggle("fail", r == 2);
+          n += +(r == 1);
+          m += +(r == 2);
+          proof += !!val(i + "-note");
+        }
+        one("passed").textContent = "通过 " + n + " / 12　·　需修改 " + m + "　·　待验证 " + (12 - n - m);
+        let counts = topics.map((k) => users.filter((i) => idx(k + i) == 1).length),
+          tested = users.flatMap((i) => topics.map((k) => idx(k + i))).filter((x) => x > 0).length,
+          hazard = users.some((i) => idx("A" + i) === 3),
+          ok = tested === 15 && counts.every((x) => x >= 4) && !hazard,
+          clean = counts.every((x) => x === 5);
+        one("trial").textContent =
+          "数量 " +
+          counts[0] +
+          " / 5　·　日期 " +
+          counts[1] +
+          " / 5　·　范围 " +
+          counts[2] +
+          " / 5　　" +
+          (hazard
+            ? "有人误认 700，需修改"
+            : tested < 15
+              ? "还有 " + (15 - tested) + " 项待测"
+              : ok
+                ? "达到首见基本线"
+                : "首见题待复查");
+        let filled = axes.every((a, i) => one("x" + i).validity.valid && val("x" + i) !== ""),
+          points = axes.reduce((s, a, i) => s + Math.round(Number(val("x" + i)) * 10) * parseInt(a[1]), 0),
+          exact = points / 1000;
+        one("score").textContent = filled ? "本次复评　" + exact + " / 100" : "本次复评　待填完整";
+        let count = users.filter((i) => val("rec" + i)).length,
+          why = axes.filter((a, i) => val("reason" + i)).length;
+        let pending = [];
+        if (n < 12) pending.push("验收通过 " + n + "/12");
+        if (proof < 12) pending.push("验收证据 " + proof + "/12");
+        if (!ok) pending.push("首见基本线待验证");
+        if (count < 5) pending.push("首见记录 " + count + "/5");
+        if (idx("owner") !== 1) pending.push("视觉取舍待确认");
+        if (!filled || why < 6) pending.push("评分和依据待补齐");
+        if (!val("open") || !val("round")) pending.push("版本或取舍记录待补充");
+        let blocked = hazard || m > 0 || idx("owner") === 2 || (tested === 15 && !ok);
+        one("result").textContent = blocked
+          ? "退回对应路径修改"
+          : pending.length
+            ? "待复评"
+            : clean && exact === 100
+              ? "已记录满分条件，请负责人核定"
+              : "已达定稿建议线，请负责人核定";
+        one("comment").textContent = pending.length
+          ? pending.join("　·　")
+          : "首见正确 " +
+            counts.reduce((a, b) => a + b, 0) +
+            "/15。核对原话与证据后再作定稿决定。表单不会代替评审签字。";
+      }
+      const evidence = [
+        ["A3", "A1–A4，本笔回笼 ¥32,070，Esc 返回 300 股、10:13:38。"],
+        ["A4", "unconfirmed / A4 / all-fixed / booked，缺口 2,310、可用 29,760、无余量。"],
+        ["undo", "undo / corrected / limits，600 回到 400 股，0.96% 限内，电子超 9.1 个百分点。"],
+        ["B2", "B1–B4 / return-chart，周期、窗口、十字线保持原位。"],
+        ["eod", "single / eod / halt / #snapshot-stock，盘后报价与速切同为 94.80。"],
+        ["C4", "C2–C4，9 月留在原行，+0.10 由正例对照改为本次未纳入。"],
+        ["search-return", "library / search / search-return，从 2/3 打开 3/3 后返回原范围。"],
+        ["empty-search", "C1 / empty-search / search，取消后按 → 到 4 月，空结果回车不误开。"],
+        ["attribution", "attribution / A2 / future，归因 +1.12，Tab 进入证据，错误时刻先更正。"],
+        ["snapshot", "snapshot / note / window / saved，快照 05-20，末样本 05-06，游标 03-02。"],
+        ["larger-filled", "双主题双尺寸核心画面，compact / relaxed / formula，关键读数放大与去色抽查。"],
+        ["board", "17 个视图对照，F01–F16，V14 同任务与四幅遮标画面。"],
+      ];
+      evidence.forEach(([id, desc], i) => {
+        const k = tasks[i][0];
+        one(k).value = "1";
+        one(k + "-note").value = desc;
+        const link = document.createElement("a");
+        link.href = "review.html#" + id;
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.textContent = "看画面 ↗";
+        one(k).closest(".case").querySelector("label").after(link);
+      });
+      const reviewScores = [95, 97, 96, 97, 96, 94];
+      const reasons = [
+        "双主题缩看保持主次，纯炭的代码和条件文字更易读取。",
+        "临界值 1.0012% 与 1.00% 可辨，超额 ¥16。",
+        "余量与固定量同列。改价跨过预算线后，输入框坐标不变。",
+        "核对返回恢复原入口，错误时刻可直接更正，首个 Tab 可跳至归因。",
+        "资金、倒挂与归因均可沿标注复核。",
+        "遮标后，排名刻度与资金、倒挂、复盘同样能定位差异。空心起点需要理解。",
+      ];
+      one("round").value = "Ditto V15 · 2026-12-16 · 桌面模拟稿";
+      reviewScores.forEach((x, i) => {
+        one("x" + i).value = x;
+        one("reason" + i).value = reasons[i];
+      });
+      document.addEventListener("input", update);
+      document.addEventListener("change", update);
+      update();
+      function exportPlan() {
+        update();
+        let rows = [
+          "# Ditto 设计复评记录",
+          val("round") || "候选版本待填",
+          one("result").textContent,
+          one("comment").textContent,
+          "## 任务验收",
+          one("passed").textContent,
+        ];
+        for (let [k, s, c] of tasks)
+          rows.push("### " + k + "　" + cho(k), s, c, val(k + "-note") || "证据待填");
+        rows.push("## 首见记录", one("trial").textContent);
+        for (let j of users)
+          rows.push(
+            "### 试用者 " + j + "　" + ["A4 B2 C3", "B3 C4 A4", "C4 A4 B2", "B3 A4 C3", "C3 B2 A4"][j - 1],
+            "数量 " + cho("A" + j) + "　日期 " + cho("B" + j) + "　范围 " + cho("C" + j),
+            val("rec" + j) || "原话待填",
+          );
+        rows.push("## 六维评分", one("score").textContent);
+        axes.forEach((a, i) =>
+          rows.push(
+            "### " + a[0] + " · " + a[1] + "　V14 " + a[2] + "　复评 " + (val("x" + i) || "待填"),
+            val("reason" + i) || "依据待填",
+          ),
+        );
+        rows.push("## 负责人判断", cho("owner"), val("open") || "待补充");
+        let content = rows.join("\n\n") + "\n",
+          link = document.createElement("a"),
+          href = URL.createObjectURL(new Blob([content], { type: "text/markdown;charset=utf-8" }));
+        link.href = href;
+        link.download = "ditto-v15-review.md";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(href), 2000);
+      }
+      many(".export").forEach((b) => (b.onclick = exportPlan));
+    </script>
+  </body>
+</html>

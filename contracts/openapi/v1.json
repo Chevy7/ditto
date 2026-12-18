@@ -19895,7 +19895,7 @@
       },
       "CustomFactorLibraryItemResponse": {
         "additionalProperties": false,
-        "description": "Persisted custom factor entry stored in ditto.sqlite.",
+        "description": "Persisted custom factor entry stored in workstation.sqlite.",
         "properties": {
           "asset_class": {
             "$ref": "#/components/schemas/AssetClassParam"
@@ -19974,7 +19974,7 @@
       },
       "CustomFactorUpsertRequestBody": {
         "additionalProperties": false,
-        "description": "Create or update a persistent custom factor expression in ditto.sqlite.",
+        "description": "Create or update a persistent custom factor expression in workstation.sqlite.",
         "properties": {
           "asset_class": {
             "$ref": "#/components/schemas/AssetClassParam",
@@ -44770,7 +44770,7 @@
       },
       "SaveOrderDraftBatchBody": {
         "additionalProperties": false,
-        "description": "Persist one non-ledger batch draft receipt in ``trading.sqlite``.",
+        "description": "Persist one non-ledger batch draft receipt in ``workstation.sqlite``.",
         "properties": {
           "account_id": {
             "maxLength": 128,
@@ -65940,7 +65940,7 @@
     },
     "/api/v1/market/observations": {
       "get": {
-        "description": "List independent instrument observations persisted in trading.sqlite.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "List independent instrument observations persisted in workstation.sqlite.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "market_list_observations",
         "parameters": [
           {
@@ -66781,7 +66781,7 @@
     },
     "/api/v1/market/watchlist/items/{instrument_id}": {
       "delete": {
-        "description": "Delete one watchlist item from trading.sqlite.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Delete one watchlist item from workstation.sqlite.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "market_delete_watchlist_item",
         "parameters": [
           {
@@ -66896,7 +66896,7 @@
         "x-ditto-maturity": "initial-focus"
       },
       "put": {
-        "description": "Insert or update one watchlist item in trading.sqlite.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Insert or update one watchlist item in workstation.sqlite.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "market_upsert_watchlist_item",
         "parameters": [
           {
@@ -67237,7 +67237,7 @@
     },
     "/api/v1/markets/calendar/events": {
       "post": {
-        "description": "Create a user-authored personal calendar event persisted in trading.sqlite.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Create a user-authored personal calendar event in workstation.sqlite.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "markets_create_calendar_event",
         "parameters": [
           {
@@ -73015,7 +73015,7 @@
         "x-ditto-maturity": "initial-focus"
       },
       "post": {
-        "description": "Persist one non-ledger order draft batch snapshot in ``trading.sqlite``.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Persist one non-ledger order draft batch snapshot in ``workstation.sqlite``.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "portfolio_save_order_draft_batch",
         "parameters": [
           {
@@ -78155,7 +78155,7 @@
     },
     "/api/v1/research/custom-factors": {
       "get": {
-        "description": "List persistent custom factors stored in ditto.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "description": "List persistent custom factors stored in workstation.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
         "operationId": "research_list_custom_factors",
         "parameters": [
           {
@@ -78276,7 +78276,7 @@
         "x-ditto-maturity": "experimental"
       },
       "post": {
-        "description": "Validate and persist a custom factor expression into ditto.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "description": "Validate and persist a custom factor expression into workstation.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
         "operationId": "research_upsert_custom_factor",
         "parameters": [
           {
@@ -78509,7 +78509,7 @@
     },
     "/api/v1/research/external-signals": {
       "get": {
-        "description": "List PIT-validated external alpha signal tables registered in ditto.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "description": "List PIT-validated external alpha signals registered in workstation.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
         "operationId": "research_list_external_signals",
         "parameters": [
           {
@@ -80375,7 +80375,7 @@
         "x-ditto-maturity": "experimental"
       },
       "post": {
-        "description": "Archive a falsified factor hypothesis in trading.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "description": "Archive a falsified factor hypothesis in workstation.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
         "operationId": "research_create_falsified_hypothesis",
         "parameters": [
           {
@@ -81615,7 +81615,7 @@
         "x-ditto-maturity": "experimental"
       },
       "post": {
-        "description": "Create a research study draft persisted in trading.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "description": "Create a research study draft persisted in workstation.sqlite.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
         "operationId": "research_create_study_draft",
         "parameters": [
           {
@@ -86715,7 +86715,7 @@
         "x-ditto-maturity": "infrastructure"
       },
       "put": {
-        "description": "Persist per-rule macOS/email toggle and cooldown overrides in ditto.sqlite.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "description": "Persist per-rule macOS/email toggles and cooldowns in workstation.sqlite.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
         "operationId": "system_update_alert_preferences",
         "parameters": [
           {

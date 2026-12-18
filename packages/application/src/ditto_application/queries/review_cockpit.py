@@ -9,7 +9,12 @@ from decimal import Decimal
 from typing import Final, Literal
 
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.state.control_store import (
+    InstrumentMasterRow,
+    StateControlStore,
+    WorkstationResearchStatePort,
+    workstation_research_state_for_root,
+)
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_portfolio.account_ledger import (
@@ -239,10 +244,11 @@ class ReviewTradesView:
 
 @dataclass(frozen=True, slots=True)
 class ReviewCockpitReaders:
-    """Bundled research plan and period review readers for Review Cockpit."""
+    """Bundled research plan, period review, and workstation state readers."""
 
     plan_reader: NextDayPlanReader
     review_reader: AccountPeriodReviewReader | None = None
+    workstation_state: WorkstationResearchStatePort | None = None
 
 
 class _ConsolidatedManualRebuilder(AccountLedgerRebuilder):
@@ -303,6 +309,11 @@ class ReviewCockpitQueryService:
         self._journal = journal
         self._lake_query = lake_query
         self._control_store = control_store
+        self._workstation_state: WorkstationResearchStatePort = (
+            readers.workstation_state
+            if readers.workstation_state is not None
+            else workstation_research_state_for_root(control_store.state_root)
+        )
         self._signal_store = signal_store
         self._plan_reader = readers.plan_reader
         self._math = math_port
@@ -934,7 +945,7 @@ class ReviewCockpitQueryService:
         veto_policy = resolve_veto_policy(ctx.strategy_spec)
         if is_consolidated_manual_account_id(ctx.account_id):
             target_ids = self._resolve_target_account_ids(ctx.account_id)
-            all_vetoes = self._control_store.list_signal_vetoes(
+            all_vetoes = self._workstation_state.list_signal_vetoes(
                 start_date=ctx.start_date,
                 end_date=ctx.end_date,
                 strategy_id=ctx.strategy_id,
@@ -948,7 +959,7 @@ class ReviewCockpitQueryService:
                 if row.account_id is None or row.account_id in target_ids
             ]
         else:
-            veto_rows = self._control_store.list_signal_vetoes(
+            veto_rows = self._workstation_state.list_signal_vetoes(
                 start_date=ctx.start_date,
                 end_date=ctx.end_date,
                 strategy_id=ctx.strategy_id,

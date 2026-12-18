@@ -655,6 +655,19 @@ class ManualAccountCommandHandler:
                     now=now,
                     event_type=manual_inp.event_type,
                 )
+            resolved_ts_code: str | None = None
+            if (
+                existing is not None
+                and existing.instrument_id == manual_inp.instrument_id
+            ):
+                resolved_ts_code = existing.ts_code
+            elif (
+                manual_inp.instrument_id is not None
+                and self._instrument_label_lookup is not None
+            ):
+                label = self._instrument_label_lookup(manual_inp.instrument_id)
+                if label is not None and label[0].strip():
+                    resolved_ts_code = label[0].strip().upper()
             ev = create_account_event(
                 account=account,
                 draft=_event_draft(
@@ -662,9 +675,8 @@ class ManualAccountCommandHandler:
                     event_type=manual_inp.event_type,
                     event_id=event_id,
                     recorded_at=recorded_at,
-                    reverses_event_id=None,
-                    corrects_event_id=None,
-                    replacement_event_type=None,
+                    control_refs=(None, None, None),
+                    ts_code=resolved_ts_code,
                 ),
             )
         except (AppCommandError, AccountLedgerError, ValueError) as exc:
@@ -1079,6 +1091,16 @@ class ManualAccountCommandHandler:
             else _event_id(account.account_id, input_.idempotency_key)
         )
         try:
+            resolved_ts_code: str | None = None
+            if existing is not None and existing.instrument_id == input_.instrument_id:
+                resolved_ts_code = existing.ts_code
+            elif (
+                input_.instrument_id is not None
+                and self._instrument_label_lookup is not None
+            ):
+                label = self._instrument_label_lookup(input_.instrument_id)
+                if label is not None and label[0].strip():
+                    resolved_ts_code = label[0].strip().upper()
             event = create_account_event(
                 account=account,
                 draft=_event_draft(
@@ -1086,9 +1108,12 @@ class ManualAccountCommandHandler:
                     event_type=event_type,
                     event_id=event_id,
                     recorded_at=recorded_at,
-                    reverses_event_id=reverses_event_id,
-                    corrects_event_id=corrects_event_id,
-                    replacement_event_type=replacement_event_type,
+                    control_refs=(
+                        reverses_event_id,
+                        corrects_event_id,
+                        replacement_event_type,
+                    ),
+                    ts_code=resolved_ts_code,
                 ),
             )
             if existing is not None:
@@ -1120,10 +1145,10 @@ def _event_draft(
     event_type: AccountEventType,
     event_id: str,
     recorded_at: datetime,
-    reverses_event_id: str | None,
-    corrects_event_id: str | None,
-    replacement_event_type: AccountEventType | None,
+    control_refs: tuple[str | None, str | None, AccountEventType | None],
+    ts_code: str | None = None,
 ) -> AccountEventDraft:
+    reverses_event_id, corrects_event_id, replacement_event_type = control_refs
     return AccountEventDraft(
         event_type=event_type,
         event_id=event_id,
@@ -1134,6 +1159,7 @@ def _event_draft(
         actor=input_.actor,
         source=input_.source,
         instrument_id=input_.instrument_id,
+        ts_code=ts_code,
         quantity=input_.quantity,
         price=input_.price,
         gross_amount=input_.gross_amount,

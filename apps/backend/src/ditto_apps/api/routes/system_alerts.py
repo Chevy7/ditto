@@ -83,7 +83,7 @@ async def update_alert_preferences(
     body: AlertPreferencesUpdateRequest,
     alert_service: Annotated[TieredAlertService, FromComponent()],
 ) -> APIResponse[AlertPreferencesResponse]:
-    """Persist per-rule macOS/email toggle and cooldown overrides in ditto.sqlite."""
+    """Persist per-rule macOS/email toggles and cooldowns in workstation.sqlite."""
     updates = [
         AlertPreferenceUpdateItem(
             rule_key=item.rule_key,

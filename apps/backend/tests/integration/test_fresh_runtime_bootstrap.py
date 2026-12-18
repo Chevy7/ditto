@@ -31,12 +31,14 @@ def test_fresh_runtime_creates_all_isolated_current_schemas(tmp_path: Path) -> N
     assert manifest.data_root == data_root.resolve()
     assert manifest.schema_version == 1
     assert {item.relative_path for item in manifest.schemas} == {
-        "metadata/metadata.sqlite",
-        "state/ditto.sqlite",
-        "trading/trading.sqlite",
+        "workstation/workstation.sqlite",
+        "reference/reference.sqlite",
+        "catalog/lake_catalog.sqlite",
     }
     assert all(item.user_version >= 1 for item in manifest.schemas)
-    with sqlite3.connect(data_root / "trading" / "trading.sqlite") as connection:
+    with sqlite3.connect(
+        data_root / "workstation" / "workstation.sqlite"
+    ) as connection:
         tables = {
             str(row[0])
             for row in connection.execute(
@@ -88,8 +90,8 @@ def test_fresh_runtime_can_enter_and_exit_the_real_app_lifespan(
         data_root,
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
-    ditto_backup = backup_svc.backup(profile="core", dbs=("ditto",))
-    archive_path = ditto_backup.archive_path
+    ref_backup = backup_svc.backup(profile="core", dbs=("reference",))
+    archive_path = ref_backup.archive_path
     assert archive_path is not None
 
     async def probe() -> None:
@@ -116,8 +118,8 @@ def test_fresh_runtime_handles_hash_and_question_paths(tmp_path: Path) -> None:
     tricky_root = tmp_path / "fresh#1?v=2"
     manifest = create_fresh_runtime(tricky_root)
     assert {item.relative_path for item in manifest.schemas} == {
-        "metadata/metadata.sqlite",
-        "state/ditto.sqlite",
-        "trading/trading.sqlite",
+        "workstation/workstation.sqlite",
+        "reference/reference.sqlite",
+        "catalog/lake_catalog.sqlite",
     }
     assert not (tmp_path / "fresh").exists()

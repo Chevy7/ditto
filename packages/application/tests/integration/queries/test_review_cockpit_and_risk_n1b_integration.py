@@ -29,6 +29,7 @@ from ditto_data.state.control_store import (
     InstrumentMasterRow,
     SignalVetoInput,
     StateControlStore,
+    workstation_research_state_for_root,
 )
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
@@ -609,7 +610,8 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
         )
 
         # Veto 1 on Mar 3 (days[1]): T+5 = days[6] (Mar 8 close=16.0, not Mar 10=18.0)
-        control.record_signal_veto(
+        workstation_state = workstation_research_state_for_root(control.state_root)
+        workstation_state.record_signal_veto(
             SignalVetoInput(
                 signal_id="sig-veto-1",
                 strategy_id="s-rebal",
@@ -624,7 +626,7 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
             )
         )
         # Veto 2 on Mar 10 (end_date, days[8]): no post-signal day yet -> unevaluable!
-        control.record_signal_veto(
+        workstation_state.record_signal_veto(
             SignalVetoInput(
                 signal_id="sig-veto-2",
                 strategy_id="s-rebal",

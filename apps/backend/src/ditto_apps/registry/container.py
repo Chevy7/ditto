@@ -45,7 +45,9 @@ def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, 
         *get_features_providers(),  # Features 存储层
         *get_analysis_providers(),  # Analysis 存储层
         *get_execution_providers(),  # Execution 存储层
-        TradingStorageProvider(),  # 将 execution 绑定到独立 trading 恢复单元
+        TradingStorageProvider(
+            read_only=read_only_metadata
+        ),  # 将业务控制面与交易账本统一绑定到 RPO=0 workstation.sqlite
         IntradayProvider(),  # 绑定隔离的 eltdx/Tencent 源与 Tier-2.5/3 日内缓存
         NextDayPlanCompositionProvider(),  # Analysis→Application 计划记录适配
         ResearchJudgmentCompositionProvider(),  # Analysis→Application 研究判断适配

@@ -89,7 +89,7 @@ def _sample_cn_bond(day: date) -> pl.DataFrame:
 def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
     store.upsert_trading_calendar(
         "SSE", [(date(2026, 6, 4), True), (date(2026, 6, 5), True)]
     )
@@ -101,7 +101,7 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
     )
 
     def _run_core_ditto_backup():
-        return backup.backup(profile="core", dbs=("ditto",))
+        return backup.backup(profile="core", dbs=("reference",))
 
     eod_signals: list[date] = []
     fail_basic = True
@@ -266,7 +266,7 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
 def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
     store.upsert_trading_calendar(
         "SSE", [(date(2026, 6, 4), True), (date(2026, 6, 5), True)]
     )
@@ -277,11 +277,11 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
         tmp_path,
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
-    fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
+    fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path)
     scheduler = DataLakeWaveScheduler(
         control_store=store,
         lake_writer=writer,
-        backup_service=lambda: backup.backup(profile="core", dbs=("ditto",)),
+        backup_service=lambda: backup.backup(profile="core", dbs=("reference",)),
         task_handlers={
             "equity_daily": lambda d: WaveTaskPayload(
                 frame=_sample_equity_daily(d), partition_key=str(d.year)
@@ -303,7 +303,7 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
 
     # Seed bond file + backup + range refetch equity_daily across 2 days
     scheduler.run_single_dataset("macro_cn_macro", target_date=date(2026, 6, 5))
-    backup.backup(profile="core", dbs=("ditto",))
+    backup.backup(profile="core", dbs=("reference",))
     range_outcome = actions.refetch_dataset(
         dataset_key="equity_daily",
         target_date=date(2026, 6, 5),
@@ -421,9 +421,10 @@ def test_di_provider_state_paths_match_cli_layout(tmp_path: Path) -> None:
     )
     fallback = provider.fallback_guard(data_root)
 
-    assert store.db_path == data_root / "state" / "ditto.sqlite"
+    assert store.reference_db_path == data_root / "reference" / "reference.sqlite"
+    assert store.catalog_db_path == data_root / "catalog" / "lake_catalog.sqlite"
     assert backup.backup_dir == data_root / "backups" / "workstation"
-    assert fallback.state_path == data_root / "state" / "fallback_source_state.json"
+    assert fallback.state_path == data_root / "runtime" / "fallback_source_state.json"
 
 
 @pytest.mark.integration
@@ -442,14 +443,14 @@ def test_doctor_v2_fails_closed_when_latest_workstation_backup_receipt_failed(
         used: int
         free: int
 
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
     reader = LakePartitionReader(lake_root=tmp_path / "data" / "lake")
     backup = WorkstationBackupService(
         tmp_path,
         disk_usage_fn=lambda _: _LowDisk(100 * 1024**3, 99 * 1024**3, 512 * 1024**2),
     )
     with pytest.raises(WorkstationBackupSpaceError):
-        backup.backup(profile="core", dbs=("ditto",))
+        backup.backup(profile="core", dbs=("reference",))
 
     doctor = DataLakeDoctorV2(
         lake_reader=reader, control_store=store, backup_service=backup

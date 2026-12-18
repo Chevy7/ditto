@@ -46,7 +46,11 @@ from ditto_backtest.vectorized.parameter_sweep import (
     apply_named_param,
     run_parameter_sweep_2d,
 )
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.state.control_store import (
+    StateControlStore,
+    WorkstationResearchStatePort,
+    workstation_research_state_for_root,
+)
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -1092,14 +1096,22 @@ class DualSpeedBacktestService:
         control_store: StateControlStore,
         validation: ValidationToolsPort,
         compiler: ExpressionCompiler | None = None,
+        workstation_state: WorkstationResearchStatePort | None = None,
     ) -> None:
         self._panel_builder = panel_builder
         self._control_store = control_store
+        self._workstation_state: WorkstationResearchStatePort = (
+            workstation_state
+            if workstation_state is not None
+            else workstation_research_state_for_root(control_store.state_root)
+            if hasattr(control_store, "state_root")
+            else panel_builder.workstation_state
+        )
         self._validation = validation
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
         self._engine = VectorizedBacktestEngine()
         self._trial_dedup_path = (
-            control_store.state_root / "trial_dedup_keys.json"
+            control_store.state_root / "workstation" / "trial_dedup_keys.json"
             if hasattr(control_store, "state_root")
             else None
         )
@@ -1505,12 +1517,12 @@ class DualSpeedBacktestService:
         min_count: int = 1,
     ) -> tuple[int, tuple[float, ...]]:
         if record:
-            counter = self._control_store.record_strategy_trials(
+            counter = self._workstation_state.record_strategy_trials(
                 strategy_family,
                 sharpes,
             )
             return max(min_count, counter.trial_count), counter.sharpe_samples
-        existing = self._control_store.get_strategy_trial_counter(strategy_family)
+        existing = self._workstation_state.get_strategy_trial_counter(strategy_family)
         if existing is not None:
             return max(min_count, existing.trial_count), existing.sharpe_samples
         return max(min_count, len(sharpes)), tuple(sharpes)

@@ -80,7 +80,7 @@ _state = _root / "state"
 os.environ.update(
     {
         "DITTO_STATE_ROOT": str(_state),
-        "SQLITE_PATH": str(_state / "metadata/metadata.sqlite"),
+        "DITTO_WORKSTATION_SQLITE_PATH": str(_state / "workstation/workstation.sqlite"),
         "ENVIRONMENT": "testing",
     }
 )
@@ -435,7 +435,7 @@ def _make_event(
 def _seed_strategies_and_backtest(
     state_root: Path, days: list[date], artifacts_root: Path
 ) -> None:
-    meta_pool = SQLitePool(str(state_root / "metadata/metadata.sqlite"))
+    meta_pool = SQLitePool(str(state_root / "workstation/workstation.sqlite"))
     try:
         now = datetime(2025, 2, 11, 8, 0, tzinfo=UTC)
         strat_store = SQLiteStrategySpecV3Store(meta_pool)
@@ -668,7 +668,7 @@ def _seed_strategies_and_backtest(
 
 
 def _seed_accounts(state_root: Path, days: list[date]) -> None:
-    trading_db = state_root / "trading/trading.sqlite"
+    trading_db = state_root / "workstation/workstation.sqlite"
     trading_db.parent.mkdir(parents=True, exist_ok=True)
     pool = SQLitePool(str(trading_db))
     initialize_execution_storage(pool)
@@ -825,7 +825,7 @@ def _seed_accounts(state_root: Path, days: list[date]) -> None:
 def _seed(root: Path) -> None:
     state = root / "state"
     create_fresh_runtime(state)
-    store = StateControlStore(state / "state")
+    store = StateControlStore(state)
     writer = LakePartitionWriter(lake_root=state / "lake", control_store=store)
     days = _seed_lake(store, writer)
     _seed_strategies_and_backtest(state, days, root / "artifacts")

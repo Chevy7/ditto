@@ -872,6 +872,381 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
     assert missing_adj["adj_status"] == "SUSPECT_JUMP"
 
 
+class _EtfZoneClient:
+    """
+    ETF zone published 2026-06-11 and 2026-06-12; 2026-06-15 is the unpublished day.
+
+    510300.SH is a plain ETF whose zone share is missing on 06-11; 180101.SZ a
+    REIT the zone never covers; 513100.SH a cross-border ETF whose zone ``nav`` is
+    null on 06-12 only. The by-code fund answers disagree with the zone wherever
+    the zone has a value, to prove the zone wins.
+    """
+
+    _CODES = ("510300.SH", "180101.SZ", "513100.SH")
+    _ZONE = (  # (trade_date, ts_code, nav, total_share)
+        ("20260611", "510300.SH", 3.9, None),
+        ("20260611", "513100.SH", 1.19, 490.0),
+        ("20260612", "510300.SH", 4.0, 1000.0),
+        ("20260612", "513100.SH", None, 500.0),
+    )
+    _NAV_BY_CODE = (  # (nav_date, ts_code, unit_nav)
+        ("20260611", "510300.SH", 3.5),
+        ("20260612", "510300.SH", 4.05),
+        ("20260611", "513100.SH", 1.18),
+        ("20260612", "513100.SH", 1.2),
+        ("20260615", "513100.SH", 1.25),
+    )
+    _SHARE_BY_CODE = (  # (trade_date, ts_code, fd_share 万份)
+        ("20260611", "510300.SH", 995.0),
+        ("20260612", "510300.SH", 1001.0),
+        ("20260611", "513100.SH", 999.0),
+        ("20260611", "180101.SZ", 295.0),
+        ("20260612", "180101.SZ", 300.0),
+    )
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def query_each(
+        self, items: list[Any], query_one: Callable[[Any, Any], pl.DataFrame]
+    ) -> list[pl.DataFrame]:
+        return [query_one(self, item) for item in items]
+
+    def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+        del fields
+        self.calls.append((api_name, dict(params)))
+        if "ts_code" in params:
+            return self._by_code(api_name, params)
+        if api_name == "etf_share_size":
+            rows = [r for r in self._ZONE if r[0] == params["trade_date"]]
+            return pl.DataFrame(
+                {
+                    "trade_date": [r[0] for r in rows],
+                    "ts_code": [r[1] for r in rows],
+                    "nav": [r[2] for r in rows],
+                    "total_share": [r[3] for r in rows],
+                },
+                schema={
+                    "trade_date": pl.String,
+                    "ts_code": pl.String,
+                    "nav": pl.Float64,
+                    "total_share": pl.Float64,
+                },
+            )
+        day = str(params.get("trade_date") or params.get("nav_date") or "")
+        if day == "20260615":
+            return self._unpublished(api_name, day)
+        return self._bars_and_adj(api_name, day)
+
+    def _bars_and_adj(self, api_name: str, day: str) -> pl.DataFrame:
+        if api_name == "fund_daily":
+            return pl.DataFrame(
+                {
+                    "ts_code": self._CODES,
+                    "trade_date": [day] * 3,
+                    "open": [4.0, 1.3, 1.1],
+                    "high": [4.1, 1.3, 1.1],
+                    "low": [3.9, 1.3, 1.1],
+                    "close": [4.0, 1.3, 1.1],
+                    "pre_close": [4.0, 1.3, 1.1],
+                    "vol": [100.0] * 3,
+                    "amount": [400.0] * 3,
+                }
+            )
+        assert api_name == "fund_adj", f"unexpected call {api_name}"
+        return pl.DataFrame(
+            {
+                "ts_code": self._CODES,
+                "trade_date": [day] * 3,
+                "adj_factor": [1.0] * 3,
+            }
+        )
+
+    def _unpublished(self, api_name: str, day: str) -> pl.DataFrame:
+        # No zone rows yet; the by-date fund answers exist for this day only.
+        if api_name == "fund_nav":
+            return pl.DataFrame(
+                {
+                    "ts_code": ["510300.SH"],
+                    "nav_date": [day],
+                    "ann_date": [day],
+                    "unit_nav": [4.1],
+                }
+            )
+        if api_name == "fund_share":
+            return pl.DataFrame(
+                {
+                    "ts_code": self._CODES,
+                    "trade_date": [day] * 3,
+                    "fd_share": [1010.0, 300.0, 505.0],
+                }
+            )
+        return self._bars_and_adj(api_name, day)
+
+    def _by_code(self, api_name: str, params: dict[str, Any]) -> pl.DataFrame:
+        assert params["ts_code"] == "180101.SZ,510300.SH,513100.SH"
+        assert (params["start_date"], params["end_date"]) == (
+            "20260611",
+            "20260615",
+        )
+        assert api_name in {"fund_nav", "fund_share"}, f"unexpected call {api_name}"
+        day_col, value_col, rows = (
+            ("nav_date", "unit_nav", self._NAV_BY_CODE)
+            if api_name == "fund_nav"
+            else ("trade_date", "fd_share", self._SHARE_BY_CODE)
+        )
+        return pl.DataFrame(
+            {
+                "ts_code": [r[1] for r in rows],
+                day_col: [r[0] for r in rows],
+                value_col: [r[2] for r in rows],
+            },
+            schema={"ts_code": pl.String, day_col: pl.String, value_col: pl.Float64},
+        )
+
+
+def _etf_zone_store(tmp_path: Path) -> StateControlStore:
+    store = StateControlStore(tmp_path / "state")
+    rows = []
+    for instrument_id, ts_code, lag in (
+        (2001, "510300.SH", 0),
+        (2002, "180101.SZ", 0),
+        (2003, "513100.SH", 1),
+    ):
+        rows.append(
+            InstrumentMasterRow(
+                instrument_id=instrument_id,
+                ts_code=ts_code,
+                ticker=ts_code[:6],
+                name=ts_code,
+                asset_class="etf",
+                exchange="SZ" if ts_code.endswith("SZ") else "SSE",
+                etf_category="sector_theme",
+                settlement_cycle=1,
+                limit_pct=0.10,
+                nav_lag_days=lag,
+            )
+        )
+    store.upsert_instruments(rows)
+    return store
+
+
+@pytest.mark.unit
+def test_fetch_etf_daily_takes_nav_and_shares_from_etf_zone_with_fund_fallback(
+    tmp_path: Path,
+) -> None:
+    """NAV/shares come from etf_share_size; fund interfaces fill the gaps only."""
+    from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
+    from ditto_data.sources.tushare.client import TushareClient
+
+    client = _EtfZoneClient()
+    frame = fetch_etf_daily_dates(
+        client=cast(TushareClient, client),
+        control_store=_etf_zone_store(tmp_path),
+        trade_dates=(date(2026, 6, 11), date(2026, 6, 12), date(2026, 6, 15)),
+    )
+    by_key = {(r["ts_code"], r["trade_date"]): r for r in frame.to_dicts()}
+    assert len(by_key) == 9
+
+    # Zone wins wherever it has a value, even where the fallback disagrees.
+    plain_11 = by_key[("510300.SH", date(2026, 6, 11))]
+    assert plain_11["unit_nav"] == pytest.approx(3.9)
+    assert plain_11["accum_nav"] is None
+    assert plain_11["nav_as_of_date"] == date(2026, 6, 11)
+    # The zone share is null on 06-11, so the by-code share fills in.
+    assert plain_11["fund_share"] == pytest.approx(995 * 10_000.0)
+    assert plain_11["share_as_of_date"] == date(2026, 6, 11)
+    plain_12 = by_key[("510300.SH", date(2026, 6, 12))]
+    assert plain_12["unit_nav"] == pytest.approx(4.0)
+    assert plain_12["fund_share"] == pytest.approx(1000 * 10_000.0)
+
+    cross_11 = by_key[("513100.SH", date(2026, 6, 11))]
+    assert cross_11["unit_nav"] == pytest.approx(1.19)
+    assert cross_11["fund_share"] == pytest.approx(490 * 10_000.0)
+    # Zone nav null on 06-12: filled per code from fund_nav, zone share kept.
+    cross_12 = by_key[("513100.SH", date(2026, 6, 12))]
+    assert cross_12["unit_nav"] == pytest.approx(1.2)
+    assert cross_12["nav_as_of_date"] == date(2026, 6, 12)
+    assert cross_12["fund_share"] == pytest.approx(500 * 10_000.0)
+
+    # REIT is not in the zone at all: share filled per code, NAV stays unknown.
+    reit_11 = by_key[("180101.SZ", date(2026, 6, 11))]
+    assert reit_11["unit_nav"] is None
+    assert reit_11["fund_share"] == pytest.approx(295 * 10_000.0)
+    assert by_key[("180101.SZ", date(2026, 6, 12))]["fund_share"] == pytest.approx(
+        300 * 10_000.0
+    )
+
+    # Unpublished day (the evening wave fetching today): by-date fund path.
+    evening = by_key[("510300.SH", date(2026, 6, 15))]
+    assert evening["unit_nav"] == pytest.approx(4.1)
+    assert evening["accum_nav"] is None
+    assert evening["fund_share"] == pytest.approx(1010 * 10_000.0)
+    assert by_key[("180101.SZ", date(2026, 6, 15))]["fund_share"] == pytest.approx(
+        300 * 10_000.0
+    )
+    # By-code rows only count for days the zone published.
+    assert by_key[("513100.SH", date(2026, 6, 15))]["unit_nav"] is None
+
+    zone_days = sorted(
+        str(p["trade_date"]) for a, p in client.calls if a == "etf_share_size"
+    )
+    assert zone_days == ["20260611", "20260612", "20260615"]
+    by_code = sorted(
+        (a, p["ts_code"])
+        for a, p in client.calls
+        if a in {"fund_nav", "fund_share"} and "ts_code" in p
+    )
+    assert by_code == [
+        ("fund_nav", "180101.SZ,510300.SH,513100.SH"),
+        ("fund_share", "180101.SZ,510300.SH,513100.SH"),
+    ]
+    by_date = sorted(
+        (a, p.get("nav_date") or p.get("trade_date"))
+        for a, p in client.calls
+        if a in {"fund_nav", "fund_share"} and "ts_code" not in p
+    )
+    assert by_date == [("fund_nav", "20260615"), ("fund_share", "20260615")]
+
+
+@pytest.mark.unit
+def test_fetch_etf_daily_keeps_bars_when_etf_zone_fails(tmp_path: Path) -> None:
+    """A failing etf_share_size degrades to the by-date fund path, like other calls."""
+    from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
+    from ditto_data.sources.tushare.client import TushareClient
+
+    class _BrokenZoneClient(_EtfZoneClient):
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            if api_name == "etf_share_size":
+                raise RuntimeError("zone down")
+            return super().query(api_name, fields, **params)
+
+    client = _BrokenZoneClient()
+    frame = fetch_etf_daily_dates(
+        client=cast(TushareClient, client),
+        control_store=_etf_zone_store(tmp_path),
+        trade_dates=(date(2026, 6, 15),),
+    )
+    by_code = {r["ts_code"]: r for r in frame.to_dicts()}
+    assert set(by_code) == set(_EtfZoneClient._CODES)
+    row = by_code["510300.SH"]
+    assert row["close"] == pytest.approx(4.0)
+    assert row["unit_nav"] == pytest.approx(4.1)
+    assert row["accum_nav"] is None
+    assert row["fund_share"] == pytest.approx(1010 * 10_000.0)
+    assert not any("ts_code" in p for _, p in client.calls)
+
+
+@pytest.mark.unit
+def test_fetch_etf_daily_propagates_etf_zone_permission_denied(tmp_path: Path) -> None:
+    """A permission denial on etf_share_size is not hidden behind the slow path."""
+    from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
+    from ditto_data.sources.tushare.client import TushareClient
+
+    class _DeniedZoneClient(_EtfZoneClient):
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            if api_name == "etf_share_size":
+                raise RuntimeError("HTTP 403 Forbidden")
+            return super().query(api_name, fields, **params)
+
+    with pytest.raises(RuntimeError, match="403"):
+        fetch_etf_daily_dates(
+            client=cast(TushareClient, _DeniedZoneClient()),
+            control_store=_etf_zone_store(tmp_path),
+            trade_dates=(date(2026, 6, 12),),
+        )
+
+
+@pytest.mark.unit
+def test_fetch_etf_daily_f7_null_nav_ann_date_off_date_and_pending_permission(
+    tmp_path: Path,
+) -> None:
+    """F7: Null NAV/shares omit PIT dates; ann_date orders ties; 403 propagates."""
+    from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
+    from ditto_data.sources.tushare.client import TushareClient
+
+    class _EdgeFallbackClient(_EtfZoneClient):
+        def _unpublished(self, api_name: str, day: str) -> pl.DataFrame:
+            if api_name == "fund_nav":
+                return pl.DataFrame(
+                    {
+                        "ts_code": [
+                            "510300.SH",  # null unit_nav -> no phantom PIT date
+                            "513100.SH",  # newer ann_date arrives first
+                            "513100.SH",  # older ann_date arrives second
+                            "510300.SH",  # off-date row trying to clobber 06-12 zone
+                        ],
+                        "nav_date": [day, day, day, "20260612"],
+                        "ann_date": [day, "20260616", "20260615", "20260616"],
+                        "unit_nav": [None, 1.35, 1.30, 9.99],
+                    },
+                    schema={
+                        "ts_code": pl.String,
+                        "nav_date": pl.String,
+                        "ann_date": pl.String,
+                        "unit_nav": pl.Float64,
+                    },
+                )
+            if api_name == "fund_share":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH", "510300.SH"],
+                        "trade_date": [day, "20260612"],
+                        "fd_share": [None, 9999.0],
+                    },
+                    schema={
+                        "ts_code": pl.String,
+                        "trade_date": pl.String,
+                        "fd_share": pl.Float64,
+                    },
+                )
+            return self._bars_and_adj(api_name, day)
+
+    frame = fetch_etf_daily_dates(
+        client=cast(TushareClient, _EdgeFallbackClient()),
+        control_store=_etf_zone_store(tmp_path),
+        trade_dates=(date(2026, 6, 11), date(2026, 6, 12), date(2026, 6, 15)),
+    )
+    by_key = {(r["ts_code"], r["trade_date"]): r for r in frame.to_dicts()}
+
+    # 1. Null unit_nav / fd_share must NOT stamp phantom PIT as-of/available dates.
+    pending_plain = by_key[("510300.SH", date(2026, 6, 15))]
+    assert pending_plain["unit_nav"] is None
+    assert pending_plain["nav_as_of_date"] is None
+    assert pending_plain["nav_available_date"] is None
+    assert pending_plain["fund_share"] is None
+    assert pending_plain["share_as_of_date"] is None
+
+    # 2. Duplicate fund_nav rows deterministically select the latest ann_date.
+    pending_qdii = by_key[("513100.SH", date(2026, 6, 15))]
+    assert pending_qdii["unit_nav"] == pytest.approx(1.35)
+    assert pending_qdii["nav_as_of_date"] == date(2026, 6, 15)
+
+    # 3. Off-date pending rows must NEVER overwrite published zone values.
+    published_plain = by_key[("510300.SH", date(2026, 6, 12))]
+    assert published_plain["unit_nav"] == pytest.approx(4.0)
+    assert published_plain["fund_share"] == pytest.approx(1000 * 10_000.0)
+
+    # 4. Permission denial on pending-day fund_nav or fund_share must propagate.
+    class _DeniedPendingClient(_EtfZoneClient):
+        def __init__(self, target_api: str) -> None:
+            super().__init__()
+            self._target_api = target_api
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            if api_name == self._target_api and "ts_code" not in params:
+                raise RuntimeError("HTTP 403 Forbidden")
+            return super().query(api_name, fields, **params)
+
+    for blocked_api in ("fund_nav", "fund_share"):
+        with pytest.raises(RuntimeError, match="403"):
+            fetch_etf_daily_dates(
+                client=cast(TushareClient, _DeniedPendingClient(blocked_api)),
+                control_store=_etf_zone_store(tmp_path / blocked_api),
+                trade_dates=(date(2026, 6, 15),),
+            )
+
+
 @pytest.mark.unit
 def test_smart_share_float_units_and_empty_smart_holder_schema(
     tmp_path: Path,

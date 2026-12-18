@@ -13,6 +13,8 @@ from ditto_data.state.control_store import (
     ExternalAlphaSignalInput,
     ExternalAlphaSignalRow,
     StateControlStore,
+    WorkstationResearchStatePort,
+    workstation_research_state_for_root,
 )
 from ditto_kernel.query_clock import PRE_OPEN, QueryClock
 
@@ -132,8 +134,15 @@ def _file_sha256(path: Path) -> str:
 class ExternalSignalRegistryService:
     """Register and PIT-load external ML/custom alpha signal tables."""
 
-    def __init__(self, control_store: StateControlStore) -> None:
-        self._store = control_store
+    def __init__(
+        self,
+        store: WorkstationResearchStatePort | StateControlStore,
+    ) -> None:
+        self._store: WorkstationResearchStatePort = (
+            workstation_research_state_for_root(store.state_root)
+            if isinstance(store, StateControlStore)
+            else store
+        )
 
     def register_file(
         self,
@@ -143,7 +152,7 @@ class ExternalSignalRegistryService:
         asset_class: Literal["stock", "etf"] = "stock",
         description: str = "",
     ) -> ExternalAlphaSignalRow:
-        """Validate a Parquet/CSV signal file on disk and register in ditto.sqlite."""
+        """Validate a Parquet/CSV signal file and register it in workstation.sqlite."""
         clean_name = validate_external_signal_name(signal_name)
         resolved = Path(file_path).expanduser().resolve(strict=False)
         if not resolved.exists() or not resolved.is_file():

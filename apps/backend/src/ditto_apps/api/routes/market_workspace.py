@@ -127,7 +127,7 @@ async def upsert_watchlist_item(
     body: UpsertWatchlistItemBody,
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[WatchlistItemResponse]:
-    """Insert or update one watchlist item in trading.sqlite."""
+    """Insert or update one watchlist item in workstation.sqlite."""
     try:
         item = await asyncio.to_thread(
             service.upsert_watchlist_item,
@@ -156,7 +156,7 @@ async def delete_watchlist_item(
     instrument_id: Annotated[int, Path(gt=0)],
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[DeleteWatchlistItemResponse]:
-    """Delete one watchlist item from trading.sqlite."""
+    """Delete one watchlist item from workstation.sqlite."""
     try:
         deleted = await asyncio.to_thread(service.delete_watchlist_item, instrument_id)
     except (AppError, ValueError) as exc:
@@ -217,7 +217,7 @@ async def list_instrument_observations(
     instrument_id: Annotated[int | None, Query(gt=0)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> APIResponse[InstrumentObservationListResponse]:
-    """List independent instrument observations persisted in trading.sqlite."""
+    """List independent instrument observations persisted in workstation.sqlite."""
     rows = await asyncio.to_thread(
         service.list_observations,
         instrument_id=instrument_id,

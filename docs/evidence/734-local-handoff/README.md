@@ -11,12 +11,16 @@
 | 本地记录 | 阶段与依赖 | 标签与当前状态 |
 | --- | --- | --- |
 | [local-201 · Stage S1：实盘信任 P0 封洞、PIT/数学一致性与旧库 9.7 GiB 瘦身止血](local-tickets/local-201.md) | Stage S1 · Blocked by 无 | `done` · PR #69 已于 2026-12-18 合并，正式环境在 `2f6b55ece`；停服窗口内已清空遗留 Paper 账本并把 `metadata.sqlite` 从 10.37 GB 瘦到 0.82 GB；A1 裁决与留档见 [local-206](local-tickets/local-206.md) |
-| [local-202 · Stage S2：V15 空间建筑与排印大重构 — 6 大高频核心工作台](local-tickets/local-202.md) | Stage S2 · Blocked by local-201 | `ready-for-agent` · `local-201` 已收官，阻塞解除（`S2A → S2B → S2C`） |
+| [local-202 · Stage S2：V15 空间建筑与排印大重构 — 6 大高频核心工作台](local-tickets/local-202.md) | Stage S2 · Blocked by local-201 | `ready-for-agent` · `local-201` 已收官，阻塞解除（`S2A → S2B → S2C`）；2026-12-18 排期裁决暂不开工，等数据侧实施之后再排 |
 | [local-203 · Stage S3：V15 其余 11 页全覆盖收口与真实视觉像素门禁](local-tickets/local-203.md) | Stage S3 · Blocked by local-202 | `ready-for-agent` · 等待 `local-202`（`S3A → S3B → S3C`） |
-| [local-204 · Stage S4：真多资产（28 表数据湖）、策略同源核心与冷启动架构终局闭环](local-tickets/local-204.md) | Stage S4 · Blocked by local-201 | `ready-for-agent` · `local-201` 已收官，可与 `S2/S3` 并行（`S4A → S4B → S4C`） |
-| [local-205 · P0：Lake v2 主表播种不延续遗留 instrument_id，历史账本持仓被静默错配](local-tickets/local-205.md) | 独立 P0 · 实施 `local-201` S1A-4 时发现 · Blocked by 无 | `done` · 2026-12-18 停服窗口内已清空遗留 Paper 账本（不改代码、不重播种） |
-| [local-206 · local-201 评审留档收口：待裁决项与未修工程项](local-tickets/local-206.md) | `local-201` S1A/S1B/S1C 三轴评审的留档 · Blocked by A1 裁决 | `ready-for-human` · A2 已执行（10.37 GB → 0.82 GB）；A3、A4 已落地；A1 已给说明与推荐、待裁决；B1–B19 未排期 |
-| [local-207 · Lake v2 取数方式核对：分红并非只能逐股，另有三处与官方用法不符](local-tickets/local-207.md) | 维护者 2026-12-18 提问 · Blocked by 无 | `ready-for-human` · 四个 P1 等裁决：分红冷启动逐股、分红日常补拉漏实施行、`share_float` 整年区间在代理上必败、wave4 融资融券取当天日期 |
+| [local-204 · Stage S4：真多资产（28 表数据湖）、策略同源核心与冷启动架构终局闭环](local-tickets/local-204.md) | Stage S4 · Blocked by local-201 | `ready-for-agent` · `local-201` 已收官；2026-12-18 排期裁决暂不开工，且要排在数据侧实施之后（冷启动主档引导、Track 2 消费分红与 local-209 D3、local-206 B22、local-208 D2 改同一段代码） |
+| [local-205 · P0：Lake v2 主表播种不延续遗留 instrument_id，历史账本持仓被静默错配](local-tickets/local-205.md) | 独立 P0 · 实施 `local-201` S1A-4 时发现 · Blocked by 无 | `done` · 2026-12-18 停服窗口内已清空遗留 Paper 账本（不改代码、不重播种）；同日 17:05 按裁决清掉旧回测的审计行 138,594＋9 行，`trading.sqlite` 72.5 MB → 0.47 MB |
+| [local-206 · local-201 评审留档收口：待裁决项与未修工程项](local-tickets/local-206.md) | `local-201` S1A/S1B/S1C 三轴评审的留档 · Blocked by 无 | `ready-for-agent` · A2 已执行；A3/B21 由 ADR 0024 覆盖关闭；B1/B6/B15/B18 随 `metadata.sqlite` 退役关闭；B16/B17/B23 并入 [local-211](local-tickets/local-211.md) PR-1；A1 升级为跨波次 Tier 1/2 门禁（含 B20/B24）排入 PR-2 |
+| [local-207 · Lake v2 取数方式核对：分红并非只能逐股，另有四处与官方用法不符](local-tickets/local-207.md) | 维护者 2026-12-18 提问 · Blocked by 无 | `in-progress` · P1-1..4 已随 PR #71 发布；P1-5（`etf_share_size` + 缺口按代码回落）已合流进 [local-211](local-tickets/local-211.md) PR-1 |
+| [local-208 · Tushare 分红同除息日多行：入库身份、消费规则与知识日期待裁决](local-tickets/local-208.md) | 维护者 2026-12-18 裁定原始数据重复须全量分析 · 证据 [local-208-dividend-variants](../local-208-dividend-variants/README.md) | `ready-for-agent` · 全量四源取证完成；D1–D3、**D4=(a)**、D6–D8 全部已裁，随 PR-2 实施 |
+| [local-209 · 历史回补前要解决股票身份：北交所老代码的分红被入库丢掉，新上市股票也进不了主档](local-tickets/local-209.md) | 做 local-208 跨源对账时查出 · Blocked by 无 | `ready-for-agent` · D1（`bse_mapping` → `instrument_alias`）、D2（横扫完成）、D3（每日 `stock_basic` + `etf_basic` upsert + B22）已裁，随 PR-2 实施 |
+| [local-210 · 开放票全量核实：约 110 张旧票的状态已经过期](local-tickets/local-210.md) | 维护者 2026-12-18 复查未定事项时裁决 · Blocked by 2026 回填收尾与文档 PR | `ready-for-agent` · 只读出表后签收：逐张核实分成可关／需改写／仍待决策，签收后才改票 |
+| [local-211 · ADR 0024 五域存储布局、三纯净 SQLite、`metadata.sqlite` 彻底退役与前置加固](local-tickets/local-211.md) | ADR 0024 底座总收口（PR-1）· Blocked by 无 | `in-progress` · 合流 ZCode `P1-5`/`local-208..210`，退役 `data/state/` 与 `metadata.sqlite`，确立 `workstation`/`reference`/`catalog`/`lake`/`runtime` 五域与三纯净 SQLite、账本固化 `ts_code`、热备加固（B16）、`migrate-storage-v2` 与单测网络隔离（B17） |
 
 ### 2026-12-17 冲刺个人量化业界顶尖主线（Apex SOTA Closure · `local-197..200`）
 

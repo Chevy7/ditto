@@ -1,0 +1,137 @@
+{
+ "_note": "Real Tushare responses captured 2026-12-18 through TushareClient against the proxy; values unmodified. etf_share_size is the full by-date answer filtered to four codes; the by-code answers are complete.",
+ "etf_share_size": [
+  {
+   "trade_date": "20260612",
+   "ts_code": "159501.SZ",
+   "etf_name": "纳指ETF嘉实",
+   "total_share": 631498.6575,
+   "total_size": null,
+   "nav": null,
+   "close": 2.036,
+   "exchange": "SZSE"
+  },
+  {
+   "trade_date": "20260612",
+   "ts_code": "510300.SH",
+   "etf_name": "沪深300ETF华泰柏瑞",
+   "total_share": 2862408.77,
+   "total_size": 13761602.6435,
+   "nav": 4.8077,
+   "close": 4.818,
+   "exchange": "SSE"
+  },
+  {
+   "trade_date": "20260612",
+   "ts_code": "513010.SH",
+   "etf_name": "恒生科技ETF易方达",
+   "total_share": 4668030.7,
+   "total_size": 2889511.0033,
+   "nav": 0.619,
+   "close": 0.614,
+   "exchange": "SSE"
+  }
+ ],
+ "fund_daily": [
+  {
+   "ts_code": "159501.SZ",
+   "trade_date": "20260612",
+   "open": 2.06,
+   "high": 2.074,
+   "low": 2.032,
+   "close": 2.036,
+   "pre_close": 2.01,
+   "vol": 919779.0,
+   "amount": 188804.1389
+  },
+  {
+   "ts_code": "180101.SZ",
+   "trade_date": "20260612",
+   "open": 1.641,
+   "high": 1.666,
+   "low": 1.622,
+   "close": 1.661,
+   "pre_close": 1.641,
+   "vol": 15483.41,
+   "amount": 2556.5885
+  },
+  {
+   "ts_code": "510300.SH",
+   "trade_date": "20260612",
+   "open": 4.81,
+   "high": 4.846,
+   "low": 4.789,
+   "close": 4.818,
+   "pre_close": 4.751,
+   "vol": 7808858.96,
+   "amount": 3761995.011
+  },
+  {
+   "ts_code": "513010.SH",
+   "trade_date": "20260612",
+   "open": 0.615,
+   "high": 0.62,
+   "low": 0.612,
+   "close": 0.614,
+   "pre_close": 0.608,
+   "vol": 16256986.11,
+   "amount": 1001918.337
+  }
+ ],
+ "fund_adj": [
+  {
+   "ts_code": "159501.SZ",
+   "trade_date": "20260612",
+   "adj_factor": 1.0
+  },
+  {
+   "ts_code": "180101.SZ",
+   "trade_date": "20260612",
+   "adj_factor": 1.199
+  },
+  {
+   "ts_code": "510300.SH",
+   "trade_date": "20260612",
+   "adj_factor": 1.2671
+  },
+  {
+   "ts_code": "513010.SH",
+   "trade_date": "20260612",
+   "adj_factor": 1.0
+  }
+ ],
+ "fund_nav_by_code": [
+  {
+   "ts_code": "159501.SZ",
+   "nav_date": "20260612",
+   "ann_date": "20260615",
+   "unit_nav": 1.8919
+  }
+ ],
+ "fund_share_by_code": [
+  {
+   "ts_code": "159501.SZ",
+   "trade_date": "20260612",
+   "fd_share": 631498.6575
+  },
+  {
+   "ts_code": "180101.SZ",
+   "trade_date": "20260612",
+   "fd_share": 142113.0866
+  }
+ ],
+ "fund_nav_by_date": [
+  {
+   "ts_code": "513010.SH",
+   "nav_date": "20260612",
+   "ann_date": "20260612",
+   "unit_nav": 0.619
+  },
+  {
+   "ts_code": "510300.SH",
+   "nav_date": "20260612",
+   "ann_date": "20260612",
+   "unit_nav": 4.8077
+  }
+ ]
+}

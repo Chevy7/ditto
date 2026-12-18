@@ -22,7 +22,7 @@ __all__ = [
 
 
 class ManualAttachmentStorageProvider(Provider):
-    """Bind SafeAttachmentStore (<state_root>/attachments) to AttachmentStorePort."""
+    """Bind SafeAttachmentStore (<state_root>/workstation/attachments) to port."""
 
     scope = Scope.APP
 
@@ -31,8 +31,8 @@ class ManualAttachmentStorageProvider(Provider):
         self,
         store: StateControlStore,
     ) -> AttachmentStorePort:
-        """Provide safe local attachment store (<state_root>/attachments)."""
-        return SafeAttachmentStore(state_root=store.state_root)
+        """Provide safe local attachment store under ``workstation/attachments``."""
+        return SafeAttachmentStore(state_root=store.state_root / "workstation")
 
     @provide
     def manual_attachment_handler(

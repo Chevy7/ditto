@@ -344,3 +344,49 @@ def test_generic_order_fails_closed_on_an_overdrawn_ledger(tmp_path: Path) -> No
         process = OperatePaperSession(store=store, account_journal=journal)
         with pytest.raises(AppProcessError, match="negative available cash"):
             process.execute(_command())
+
+
+def test_operate_paper_session_embeds_ts_code_and_replays_legacy_fills(
+    tmp_path: Path,
+) -> None:
+    """ADR 0024: paper fills embed uppercase ts_code; legacy replays stay valid."""
+    database = tmp_path / "paper-ts-code.db"
+    _seed(database)
+    legacy_cmd = _command()
+    modern_cmd = replace(
+        legacy_cmd,
+        idempotency_key="paper-order-ts-2",
+        order_id="paper-ord-ts-2",
+    )
+
+    with (
+        SqlitePaperSessionStore(str(database)) as store,
+        SqliteAccountEventJournal(str(database)) as journal,
+    ):
+        # 1. Pre-ADR-0024 execution (no ts_code_lookup) appends event with ts_code=None.
+        legacy_receipt = OperatePaperSession(
+            store=store,
+            account_journal=journal,
+        ).execute(legacy_cmd)
+        assert legacy_receipt.status == "created"
+        legacy_ev = journal.list_events("paper-account-1")[-1]
+        assert legacy_ev.ts_code is None
+
+        # 2. Modern OperatePaperSession WITH ts_code_lookup:
+        #    - Replaying legacy_cmd preserves ts_code=None (no hash conflict!).
+        #    - Executing modern_cmd embeds normalized uppercase ts_code.
+        modern_proc = OperatePaperSession(
+            store=store,
+            account_journal=journal,
+            ts_code_lookup=lambda iid: (
+                " 000001.sz " if iid == legacy_cmd.instrument_id else None
+            ),
+        )
+        replayed = modern_proc.execute(legacy_cmd)
+        assert replayed.status == "replayed"
+        assert journal.list_events("paper-account-1")[1].ts_code is None
+
+        created = modern_proc.execute(modern_cmd)
+        assert created.status == "created"
+        modern_ev = journal.list_events("paper-account-1")[-1]
+        assert modern_ev.ts_code == "000001.SZ"

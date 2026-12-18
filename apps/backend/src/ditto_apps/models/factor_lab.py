@@ -469,7 +469,7 @@ class FactorCombineResponse(BaseModel):
 
 
 class CustomFactorUpsertRequestBody(BaseModel):
-    """Create or update a persistent custom factor expression in ditto.sqlite."""
+    """Create or update a persistent custom factor expression in workstation.sqlite."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -485,7 +485,7 @@ class CustomFactorUpsertRequestBody(BaseModel):
 
 
 class CustomFactorLibraryItemResponse(BaseModel):
-    """Persisted custom factor entry stored in ditto.sqlite."""
+    """Persisted custom factor entry stored in workstation.sqlite."""
 
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 

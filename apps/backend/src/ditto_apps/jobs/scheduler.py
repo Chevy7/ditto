@@ -163,7 +163,7 @@ def execute_wave_in_subprocess(
     started_at = datetime.now(SHANGHAI_TZ).isoformat()
     started_mono = time.monotonic()
 
-    locks = FileLockManager(Path(state_root) / "state")
+    locks = FileLockManager(Path(state_root) / "runtime")
     try:
         with (
             override_state_root(state_root),
@@ -334,7 +334,7 @@ class EmbeddedWaveScheduler:
         )
 
         self._state_file = _SchedulerStateFile(
-            self._state_root / "state" / "scheduler_state.json"
+            self._state_root / "runtime" / "scheduler_state.json"
         )
         self._state_lock = threading.Lock()
         self._run_lock = asyncio.Lock()

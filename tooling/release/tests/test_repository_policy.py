@@ -741,7 +741,12 @@ def test_single_package_manifest_and_offline_wheel_contents(tmp_path: Path) -> N
         "features kernel platform portfolio risk strategy"
     )
     assert all(f"ditto_{p}/py.typed" in names for p in p_s.split())
-    assert {"ditto_data/scripts/schema.sql", "ditto_data/state/schema_v2.sql"} <= names
+    assert {
+        "ditto_data/scripts/schema.sql",
+        "ditto_data/state/reference_schema.sql",
+        "ditto_data/state/catalog_schema.sql",
+        "ditto_execution/di/workstation_v5_schema.sql",
+    } <= names
     tdir = ROOT / "apps/backend/src/ditto_apps/registry/infra/notification_templates"
     j2 = {
         p.relative_to(ROOT / "apps/backend/src").as_posix() for p in tdir.glob("*.j2")

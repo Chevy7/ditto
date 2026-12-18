@@ -870,3 +870,112 @@ def test_pledge_ratio_preserves_monotonic_percentage_points_and_concat_empty(
     empty_ind = _concat_or_empty("smart_industry_flow", [])
     assert empty_ind.is_empty()
     assert "trade_date" in empty_ind.columns
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_etf_zone_nav_keeps_qdii_visibility_lag_pit(tmp_path: Path) -> None:
+    """A zone-sourced NAV still becomes visible only at trade_date + nav_lag_days."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_cal(store, date(2026, 6, 1), date(2026, 6, 30))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2_000_001,
+                ts_code="513010.SH",
+                ticker="513010",
+                name="恒生科技ETF易方达",
+                asset_class="etf",
+                exchange="SSE",
+                is_active=True,
+                etf_category="cross_border",
+                settlement_cycle=0,
+                limit_pct=0.10,
+                nav_lag_days=2,
+            )
+        ]
+    )
+
+    class _ZoneClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            day = str(params.get("trade_date") or "")
+            if api_name == "fund_daily":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513010.SH"],
+                        "trade_date": [day],
+                        "open": [0.615],
+                        "high": [0.62],
+                        "low": [0.61],
+                        "close": [0.614],
+                        "pre_close": [0.611],
+                        "vol": [100.0],
+                        "amount": [100.0],
+                    }
+                )
+            if api_name == "fund_adj":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513010.SH"],
+                        "trade_date": [day],
+                        "adj_factor": [1.0],
+                    }
+                )
+            if api_name == "etf_share_size":
+                # The real 2026-06-12 answer for 513010.SH; 06-11 differs in nav only.
+                return pl.DataFrame(
+                    {
+                        "trade_date": [day],
+                        "ts_code": ["513010.SH"],
+                        "total_share": [4_668_030.7],
+                        "nav": [0.618 if day == "20260611" else 0.619],
+                    }
+                )
+            return pl.DataFrame()
+
+        def query_each(
+            self, items: list[Any], query_one: Callable[[Any, Any], pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [query_one(self, item) for item in items]
+
+    out = fetch_etf_daily_dates(
+        client=cast(TushareClient, _ZoneClient()),
+        control_store=store,
+        trade_dates=(date(2026, 6, 11), date(2026, 6, 12)),
+    ).sort("trade_date")
+    assert out["unit_nav"].to_list() == pytest.approx([0.618, 0.619])
+    assert out["nav_as_of_date"].to_list() == [date(2026, 6, 11), date(2026, 6, 12)]
+    assert out["nav_available_date"].to_list() == [
+        date(2026, 6, 13),
+        date(2026, 6, 14),
+    ]
+
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer.write_partition("etf_daily", out, partition_key="2026")
+    query_svc = LakeQueryService(
+        cache=LakeHotCache(
+            reader=LakePartitionReader(tmp_path / "lake"), control_store=store
+        ),
+        control_store=store,
+    )
+
+    def unit_nav(clock: QueryClock, day: date) -> list[float | None]:
+        rows = query_svc.query("etf_daily", clock=clock, start_date=day, end_date=day)
+        return rows["unit_nav"].to_list()
+
+    # Future sentinel: at PRE_OPEN(06-12) the 06-12 bar is not out yet and 06-11's
+    # NAV is still masked; neither NAV is knowable on 06-12, both are on 06-15.
+    assert unit_nav(QueryClock.pre_open(date(2026, 6, 12)), date(2026, 6, 11)) == [None]
+    assert unit_nav(QueryClock.pre_open(date(2026, 6, 12)), date(2026, 6, 12)) == []
+    assert unit_nav(QueryClock.post_close(date(2026, 6, 12)), date(2026, 6, 11)) == [
+        None
+    ]
+    assert unit_nav(QueryClock.post_close(date(2026, 6, 12)), date(2026, 6, 12)) == [
+        None
+    ]
+    for clock in (
+        QueryClock.pre_open(date(2026, 6, 15)),
+        QueryClock.post_close(date(2026, 6, 15)),
+    ):
+        assert unit_nav(clock, date(2026, 6, 11)) == [0.618]
+        assert unit_nav(clock, date(2026, 6, 12)) == [0.619]

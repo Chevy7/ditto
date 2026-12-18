@@ -48,7 +48,7 @@ _state = _root / "state"
 os.environ.update(
     {
         "DITTO_STATE_ROOT": str(_state),
-        "SQLITE_PATH": str(_state / "metadata/metadata.sqlite"),
+        "DITTO_WORKSTATION_SQLITE_PATH": str(_state / "workstation/workstation.sqlite"),
         "ENVIRONMENT": "testing",
     }
 )
@@ -127,7 +127,7 @@ def _eq_row(
 
 
 def _seed_accounts(state_root: Path) -> None:
-    trading_db = state_root / "trading/trading.sqlite"
+    trading_db = state_root / "workstation/workstation.sqlite"
     trading_db.parent.mkdir(parents=True, exist_ok=True)
     with SqliteAccountEventJournal(str(trading_db)) as journal:
         manual = AccountDefinition(
@@ -972,7 +972,7 @@ def _seed_risk_and_fundamentals(
 def _seed(root: Path) -> None:
     state = root / "state"
     create_fresh_runtime(state)
-    store = StateControlStore(state / "state")
+    store = StateControlStore(state)
     writer = LakePartitionWriter(lake_root=state / "lake", control_store=store)
     open_days = _seed_calendar(store)
     _seed_instruments_and_equity(store, writer, open_days)

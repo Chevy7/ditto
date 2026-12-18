@@ -110,7 +110,7 @@ _state = _root / "state"
 os.environ.update(
     {
         "DITTO_STATE_ROOT": str(_state),
-        "SQLITE_PATH": str(_state / "metadata/metadata.sqlite"),
+        "DITTO_WORKSTATION_SQLITE_PATH": str(_state / "workstation/workstation.sqlite"),
         "ENVIRONMENT": "testing",
     }
 )
@@ -319,7 +319,7 @@ def _run_engine(run_id: str, provider: _SeededStoreProvider) -> BacktestReport:
 
 def _seed_market() -> dict[InstrumentId, pl.DataFrame]:
     create_fresh_runtime(_state)
-    pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
+    pool = SQLitePool(str(_state / "workstation/workstation.sqlite"))
     client = SQLiteClient(pool)
     try:
         registrations = [

@@ -156,13 +156,10 @@ def _event(
 
 def _seed(root: Path, *, gap: bool = False, manual_start: str = "2026-03-02") -> str:
     """Retain prices and persist every leg's real inputs."""
-    metadata = root / "metadata" / "metadata.sqlite"
-    metadata.parent.mkdir(parents=True, exist_ok=True)
-    pool = SQLitePool(str(metadata))
+    workstation = root / "workstation" / "workstation.sqlite"
+    workstation.parent.mkdir(parents=True, exist_ok=True)
+    pool = SQLitePool(str(workstation))
     client = SQLiteClient(pool)
-    trading = root / "trading" / "trading.sqlite"
-    trading.parent.mkdir(parents=True, exist_ok=True)
-    trading_client = SQLiteClient(SQLitePool(str(trading)))
     try:
         closes = _closes(gap)
         payload = pl.DataFrame(
@@ -205,8 +202,8 @@ def _seed(root: Path, *, gap: bool = False, manual_start: str = "2026-03-02") ->
             _package_record("cmp-live-b", "2026-03-03", {600519: 1.0}, data_version)
         )
 
-        journal = SqliteAccountEventJournal(trading_client)
-        store = SqlitePaperSessionStore(trading_client)
+        journal = SqliteAccountEventJournal(client)
+        store = SqlitePaperSessionStore(client)
         account_handler = CreatePaperAccountHandler(journal=journal, clock=lambda: NOW)
         session_handler = PaperSessionCommandHandler(
             store=store,
@@ -291,7 +288,6 @@ def _seed(root: Path, *, gap: bool = False, manual_start: str = "2026-03-02") ->
         return data_version
     finally:
         client.close()
-        trading_client.close()
 
 
 def _request(
@@ -342,19 +338,20 @@ def _store_state(root: Path) -> tuple[tuple[str, ...], ...]:
             else ()
         )
 
+    ws_db = root / "workstation/workstation.sqlite"
     trading = (
-        table_rows(root / "trading/trading.sqlite", "SELECT * FROM paper_sessions"),
+        table_rows(ws_db, "SELECT * FROM paper_sessions"),
         table_rows(
-            root / "trading/trading.sqlite",
+            ws_db,
             "SELECT event_id FROM account_journal_events",
         ),
         table_rows(
-            root / "trading/trading.sqlite",
+            ws_db,
             "SELECT account_id FROM account_journal_accounts",
         ),
     )
     metadata = table_rows(
-        root / "metadata/metadata.sqlite",
+        ws_db,
         "SELECT artifact_id, status FROM strategy_artifact",
     )
     return (*trading, metadata, payload_files(root / "payloads"))
@@ -366,15 +363,16 @@ def _container_env(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
         "DITTO_CONFIG_ROOT": root / "config",
         "DITTO_CACHE_ROOT": root / "cache",
         "DITTO_LOG_DIR": root / "logs",
-        "SQLITE_PATH": root / "metadata/metadata.sqlite",
-        "DITTO_TRADING_SQLITE_PATH": root / "trading/trading.sqlite",
+        "DITTO_WORKSTATION_SQLITE_PATH": root / "workstation/workstation.sqlite",
     }.items():
         monkeypatch.setenv(name, str(path))
+    monkeypatch.delenv("SQLITE_PATH", raising=False)
+    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.setenv("ENVIRONMENT", "testing")
 
 
 def _revisions(root: Path) -> dict[str, tuple[int, str]]:
-    client = SQLiteClient(SQLitePool(str(root / "trading/trading.sqlite")))
+    client = SQLiteClient(SQLitePool(str(root / "workstation/workstation.sqlite")))
     try:
         journal = SqliteAccountEventJournal(client)
         return {
@@ -471,7 +469,7 @@ def test_history_comparison_live_fixture_pinned_revisions_replay_after_correctio
             container.close()
 
         # A future correction lands on both ledgers after the compared range.
-        client = SQLiteClient(SQLitePool(str(root / "trading/trading.sqlite")))
+        client = SQLiteClient(SQLitePool(str(root / "workstation/workstation.sqlite")))
         try:
             journal = SqliteAccountEventJournal(client)
             for account_id, source in (

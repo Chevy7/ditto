@@ -113,7 +113,7 @@ export const systemHandlers: RequestHandler[] = [
 				last_backup_at: "2026-10-15T22:16:00+08:00",
 				checked_at: "2026-10-15T22:16:00+08:00",
 				compressed_bytes: 524_288,
-				included_dbs: ["trading"],
+				included_dbs: ["workstation", "reference"],
 				error: null,
 			},
 			status: "running",
@@ -473,7 +473,7 @@ export const systemHandlers: RequestHandler[] = [
 				latest_backup: {
 					status: "completed",
 					profile: "core",
-					included_dbs: ["trading"],
+					included_dbs: ["workstation", "reference"],
 					archive_path: "backups/workstation/ditto-core-20261015T141600Z.tar.gz",
 					compressed_bytes: 524_288,
 					combined_logical_sha256: "sha256:0123456789abcdef",
@@ -485,9 +485,9 @@ export const systemHandlers: RequestHandler[] = [
 					error: null,
 				},
 				databases: [
-					{ name: "metadata", ok: true, user_version: 1, size_bytes: 6_291_456, detail: "ok (v1)" },
-					{ name: "trading", ok: true, user_version: 1, size_bytes: 1_048_576, detail: "ok (v1)" },
-					{ name: "ditto", ok: true, user_version: 2, size_bytes: 18_874_368, detail: "ok (v2)" },
+					{ name: "workstation", ok: true, user_version: 5, size_bytes: 1_048_576, detail: "ok (v5)" },
+					{ name: "reference", ok: true, user_version: 1, size_bytes: 1_572_864, detail: "ok (v1)" },
+					{ name: "lake_catalog", ok: true, user_version: 1, size_bytes: 12_582_912, detail: "ok (v1)" },
 				],
 				intraday: {
 					freshness_semantics: "intraday_cached_non_pit",

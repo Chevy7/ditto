@@ -10,7 +10,11 @@ from typing import Literal
 
 import polars as pl
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.state.control_store import (
+    StateControlStore,
+    WorkstationResearchStatePort,
+    workstation_research_state_for_root,
+)
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.etf_price_limits import etf_limit_expr
@@ -93,14 +97,25 @@ class FactorPanelBuilder:
         *,
         lake_query: LakeQueryService,
         control_store: StateControlStore,
+        workstation_state: WorkstationResearchStatePort | None = None,
     ) -> None:
         self._lake = lake_query
         self._store = control_store
+        self._workstation_state: WorkstationResearchStatePort = (
+            workstation_state
+            if workstation_state is not None
+            else workstation_research_state_for_root(control_store.state_root)
+        )
 
     @property
     def control_store(self) -> StateControlStore:
-        """Return the underlying Tier 2 SQLite control store."""
+        """Return the underlying reference + lake_catalog SQLite facade."""
         return self._store
+
+    @property
+    def workstation_state(self) -> WorkstationResearchStatePort:
+        """Return the RPO=0 ``workstation.sqlite`` research state store."""
+        return self._workstation_state
 
     def build_panel(self, request: PanelBuildRequest) -> pl.DataFrame:
         """Build a PIT-safe wide Polars panel covering eq/fin/etf/macro fields."""
@@ -145,7 +160,7 @@ class FactorPanelBuilder:
         end_date: date,
         ext_deps: Sequence[str],
     ) -> pl.DataFrame:
-        registry = ExternalSignalRegistryService(self._store)
+        registry = ExternalSignalRegistryService(self._workstation_state)
         out = panel
         for dep in ext_deps:
             signal_name = dep.removeprefix("ext.")

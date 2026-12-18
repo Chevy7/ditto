@@ -30,8 +30,8 @@ class LakeV2DataProvider(Provider):
 
     @provide
     def state_control_store(self, data_root: Path) -> StateControlStore:
-        """Provide the WAL-mode Tier 2 SQLite control store under ``data/state/``."""
-        return StateControlStore(data_root / "state")
+        """Provide the split reference + lake_catalog SQLite facade at ``data_root``."""
+        return StateControlStore(data_root)
 
     @provide
     def lake_partition_reader(self, data_root: Path) -> LakePartitionReader:
@@ -73,8 +73,8 @@ class LakeV2DataProvider(Provider):
 
     @provide
     def fallback_guard(self, data_root: Path) -> FuyaoEmergencyFallbackGuard:
-        """Provide persisted manual toggle for ``fuyao_fallback`` source."""
-        return FuyaoEmergencyFallbackGuard(state_root=data_root / "state")
+        """Provide persisted manual toggle for ``fuyao_fallback`` under ``runtime/``."""
+        return FuyaoEmergencyFallbackGuard(state_root=data_root / "runtime")
 
     @provide
     def cn_bond_yield_provider(self) -> CnBondYieldProvider:

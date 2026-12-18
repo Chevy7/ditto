@@ -727,3 +727,138 @@ def test_import_csv_reverse_chronological_ths_atomic_and_reordered_reimport() ->
     assert res_bad.failed_count >= 1
     assert res_bad.imported_count == 0
     assert len(journal.list_events("manual-ths")) == before_count
+
+
+def test_manual_handler_embeds_ts_code_and_replays_legacy_without_conflict() -> None:
+    """ADR 0024: new instrument events embed ts_code; legacy replays stay valid."""
+    journal = _MemoryJournal()
+    CreateAccountHandler(journal=journal).handle(
+        CreateAccountCommand.manual(
+            account_id="manual-ts",
+            name="TS Replay",
+            opened_at=NOW,
+        )
+    )
+    opening_cmd = RecordManualEventCommand(
+        account_id="manual-ts",
+        event=ManualEventInput.cash(
+            event_type="opening_cash",
+            trade_date="2026-08-30",
+            settlement_date="2026-08-30",
+            idempotency_key="open-ts",
+            actor="user:chevy",
+            amount=Decimal("200000"),
+        ),
+    )
+    legacy_buy_cmd = RecordManualEventCommand(
+        account_id="manual-ts",
+        event=ManualEventInput.buy_or_sell(
+            side="buy",
+            trade_date="2026-08-31",
+            settlement_date="2026-09-01",
+            idempotency_key="buy-legacy",
+            actor="user:chevy",
+            instrument_id=InstrumentId(600519),
+            terms=TradeEventTerms(
+                quantity=Decimal("100"),
+                price=Decimal("100.00"),
+                fees=Decimal("5.00"),
+            ),
+        ),
+    )
+    # 1. Pre-ADR-0024 handler (no lookup) writes event with ts_code=None.
+    legacy_handler = ManualAccountCommandHandler(journal=journal, clock=lambda: NOW)
+    legacy_handler.record(opening_cmd)
+    legacy_receipt = legacy_handler.record(legacy_buy_cmd)
+    assert legacy_receipt.event is not None
+    assert legacy_receipt.event.ts_code is None
+
+    # 2. ADR-0024 handler WITH instrument_label_lookup:
+    #    - Replaying legacy_buy_cmd keeps ts_code=None (zero payload conflict!).
+    #    - Recording a brand-new buy embeds normalized uppercase ts_code.
+    #    - Cash-only events keep ts_code=None.
+    def _resolver(symbol: str, trade_date: object) -> int | None:
+        del trade_date
+        return 600519 if symbol in {"600519", "600519.SH"} else None
+
+    modern_handler = ManualAccountCommandHandler(
+        journal=journal,
+        clock=lambda: NOW,
+        symbol_resolver=_resolver,
+        instrument_label_lookup=lambda iid: (
+            (" 600519.sh ", "贵州茅台") if iid == 600519 else None
+        ),
+    )
+    replayed = modern_handler.record(legacy_buy_cmd)
+    assert replayed.status == "replayed"
+    assert replayed.event is not None
+    assert replayed.event.ts_code is None
+    assert replayed.event.event_hash == legacy_receipt.event.event_hash
+
+    new_buy = modern_handler.record(
+        RecordManualEventCommand(
+            account_id="manual-ts",
+            event=ManualEventInput.buy_or_sell(
+                side="buy",
+                trade_date="2026-08-31",
+                settlement_date="2026-09-01",
+                idempotency_key="buy-modern",
+                actor="user:chevy",
+                instrument_id=InstrumentId(600519),
+                terms=TradeEventTerms(
+                    quantity=Decimal("100"),
+                    price=Decimal("101.00"),
+                    fees=Decimal("5.00"),
+                ),
+            ),
+        )
+    )
+    assert new_buy.status == "created"
+    assert new_buy.event is not None
+    assert new_buy.event.ts_code == "600519.SH"
+
+    # 3. CSV import embeds ts_code on new trade rows & replays legacy CSV rows cleanly.
+    ths_csv = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t发生金额\t佣金\t印花税",
+            "20260831\t10:01:00\t600519\t贵州茅台\t证券买入\t100\t100.00\t10000.00\t-10005.00\t5.00\t0",
+        ]
+    )
+    legacy_csv = ManualAccountCommandHandler(
+        journal=journal,
+        clock=lambda: NOW,
+        symbol_resolver=_resolver,
+    ).import_csv(
+        account_id="manual-ts",
+        csv_text=ths_csv,
+        actor="user:chevy",
+        parser_format="tonghuashun",
+    )
+    assert legacy_csv.imported_count == 1
+    assert journal.list_events("manual-ts")[-1].ts_code is None
+
+    replayed_csv = modern_handler.import_csv(
+        account_id="manual-ts",
+        csv_text=ths_csv,
+        actor="user:chevy",
+        parser_format="tonghuashun",
+    )
+    assert replayed_csv.failed_count == 0
+    assert replayed_csv.replayed_count == 1
+    assert replayed_csv.imported_count == 0
+
+    new_ths_csv = "\n".join(
+        [
+            "成交日期\t成交时间\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t发生金额\t佣金\t印花税",
+            "20260831\t10:05:00\t600519\t贵州茅台\t证券买入\t100\t102.00\t10200.00\t-10205.00\t5.00\t0",
+        ]
+    )
+    modern_csv = modern_handler.import_csv(
+        account_id="manual-ts",
+        csv_text=new_ths_csv,
+        actor="user:chevy",
+        parser_format="tonghuashun",
+    )
+    assert modern_csv.failed_count == 0
+    assert modern_csv.imported_count == 1
+    assert journal.list_events("manual-ts")[-1].ts_code == "600519.SH"

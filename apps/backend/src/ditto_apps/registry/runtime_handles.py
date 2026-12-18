@@ -15,7 +15,9 @@ from ditto_application.processes.ingestion.wave_catchup import WaveCatchupProbe
 from ditto_data.state.control_store import (
     AlertPreferencesStorePort,
     SQLiteAlertPreferencesStore,
+    SQLiteWorkstationResearchStateStore,
     StateControlStore,
+    WorkstationResearchStatePort,
 )
 from ditto_execution.di import ExecutionDatabase
 from ditto_platform.foundation import (
@@ -130,8 +132,7 @@ def read_latest_backup_summary(state_root: Path | None) -> BackupReceiptSummary:
 class RuntimeDatabaseHandles:
     """App-lifetime handles exposed to ``/readyz`` and ``/system/data-health``."""
 
-    metadata_pool: SQLitePool
-    trading_pool: SQLitePool
+    workstation_pool: SQLitePool
     state_store: StateControlStore
     catchup_probe: WaveCatchupProbe
     alert_manager: AlertManager
@@ -139,19 +140,19 @@ class RuntimeDatabaseHandles:
     alert_evaluators: SchedulerAlertEvaluators | None = None
 
     def ping_all(self) -> dict[str, tuple[bool, str]]:
-        """Probe connectivity of all 3 active SQLite databases."""
+        """Probe connectivity of all 3 active SQLite databases (ADR 0024)."""
         return {
-            "metadata_db": _probe_target(self.metadata_pool)[:2],
-            "trading_db": _probe_target(self.trading_pool)[:2],
-            "state_db": _probe_target(self.state_store)[:2],
+            "workstation_db": _probe_target(self.workstation_pool)[:2],
+            "reference_db": _probe_target(self.state_store.reference_db)[:2],
+            "lake_catalog_db": _probe_target(self.state_store.catalog_db)[:2],
         }
 
     def database_summaries(self) -> tuple[DatabaseRuntimeSummary, ...]:
         """Return connectivity, ``PRAGMA user_version``, and size for all 3 DBs."""
         return (
-            _summarize_target("metadata", self.metadata_pool),
-            _summarize_target("trading", self.trading_pool),
-            _summarize_target("ditto", self.state_store),
+            _summarize_target("workstation", self.workstation_pool),
+            _summarize_target("reference", self.state_store.reference_db),
+            _summarize_target("lake_catalog", self.state_store.catalog_db),
         )
 
 
@@ -201,15 +202,24 @@ class RuntimeHandlesProvider(Provider):
         self,
         execution_db: ExecutionDatabase,
     ) -> AlertPreferencesStorePort:
-        """Bind user-authored Q11 alert preferences to RPO=0 ``trading.sqlite``."""
+        """Bind user-authored Q11 alert preferences to RPO=0 ``workstation.sqlite``."""
         store = SQLiteAlertPreferencesStore(execution_db.pool)
+        store.init_schema()
+        return store
+
+    @provide
+    def workstation_research_state_store(
+        self,
+        execution_db: ExecutionDatabase,
+    ) -> WorkstationResearchStatePort:
+        """Bind repatriated research/veto tables to RPO=0 ``workstation.sqlite``."""
+        store = SQLiteWorkstationResearchStateStore(execution_db.pool)
         store.init_schema()
         return store
 
     @provide
     def runtime_database_handles(
         self,
-        metadata_pool: SQLitePool,
         execution_db: ExecutionDatabase,
         state_store: StateControlStore,
         catchup_probe: WaveCatchupProbe,
@@ -219,8 +229,7 @@ class RuntimeHandlesProvider(Provider):
     ) -> RuntimeDatabaseHandles:
         """Build the composite runtime probe handles for all 3 SQLite databases."""
         return RuntimeDatabaseHandles(
-            metadata_pool=metadata_pool,
-            trading_pool=execution_db.pool,
+            workstation_pool=execution_db.pool,
             state_store=state_store,
             catchup_probe=catchup_probe,
             alert_manager=alert_manager,

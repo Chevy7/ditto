@@ -132,7 +132,12 @@ async def _assert_non_blocking_readyz_during_subprocess() -> None:
                 assert body["status"] == "ready"
                 assert all(
                     body["checks"][key]["ok"] is True
-                    for key in ("metadata_db", "trading_db", "state_db", "scheduler")
+                    for key in (
+                        "workstation_db",
+                        "reference_db",
+                        "lake_catalog_db",
+                        "scheduler",
+                    )
                 )
                 latencies.append(elapsed)
                 await asyncio.sleep(0.03)
@@ -151,31 +156,24 @@ async def _assert_non_blocking_readyz_during_subprocess() -> None:
 
 
 def _seed_three_workstation_dbs(state_root: Path) -> None:
-    for sub in ("trading", "state", "metadata", "state/attachments/acc1"):
+    for sub in ("workstation", "reference", "catalog", "workstation/attachments/acc1"):
         (state_root / sub).mkdir(parents=True, exist_ok=True)
 
-    trading_pool = SQLitePool(str(state_root / "trading" / "trading.sqlite"))
-    initialize_execution_storage(trading_pool)
-    with trading_pool.get_connection() as conn:
+    ws_pool = SQLitePool(str(state_root / "workstation" / "workstation.sqlite"))
+    initialize_execution_storage(ws_pool)
+    with ws_pool.get_connection() as conn:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS seam2_marker ("
             "id INTEGER PRIMARY KEY, note TEXT NOT NULL)"
         )
         conn.execute("INSERT INTO seam2_marker VALUES (1, 'ledger-truth-v1')")
         conn.commit()
-    trading_pool.close_all()
+    ws_pool.close_all()
 
-    state_store = StateControlStore(state_root / "state")
+    state_store = StateControlStore(state_root)
     state_store.upsert_trading_calendar("SSE", [(date(2026, 6, 12), True)])
 
-    meta_pool = SQLitePool(str(state_root / "metadata" / "metadata.sqlite"))
-    with meta_pool.get_connection() as conn:
-        conn.execute("CREATE TABLE seam2_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)")
-        conn.execute("INSERT INTO seam2_meta VALUES ('strategy', 'momentum_v3')")
-        conn.commit()
-    meta_pool.close_all()
-
-    (state_root / "state" / "attachments" / "acc1" / "slip.txt").write_text(
+    (state_root / "workstation" / "attachments" / "acc1" / "slip.txt").write_text(
         "order-fill-slip-001\n", encoding="utf-8"
     )
 
@@ -221,12 +219,12 @@ def _verify_gfs_cap_and_low_space_breaker(state_root: Path, tmp_path: Path) -> N
             fake_now[0] = datetime(2026, 5, 1, 22, 15, tzinfo=UTC) + timedelta(
                 days=day_i
             )
-            gfs_svc.backup(profile="core", dbs=["trading"], force=True)
+            gfs_svc.backup(profile="core", dbs=["workstation"], force=True)
         retained_gfs = list(gfs_dir.glob("ditto-core-*.tar.gz"))
         assert 7 <= len(retained_gfs) <= 11
 
         capped = gfs_svc.backup(
-            profile="core", dbs=["trading"], force=True, max_dir_bytes=1
+            profile="core", dbs=["workstation"], force=True, max_dir_bytes=1
         )
         assert capped.retained_archives == 2
     finally:
@@ -235,29 +233,23 @@ def _verify_gfs_cap_and_low_space_breaker(state_root: Path, tmp_path: Path) -> N
 
 
 def _assert_restored_state_matches(state_root: Path) -> None:
-    reopened_trading = SQLitePool(str(state_root / "trading" / "trading.sqlite"))
-    reopened_meta = SQLitePool(str(state_root / "metadata" / "metadata.sqlite"))
-    reopened_state = StateControlStore(state_root / "state")
+    reopened_ws = SQLitePool(str(state_root / "workstation" / "workstation.sqlite"))
+    reopened_state = StateControlStore(state_root)
     try:
-        assert reopened_trading.ping() is True
-        assert reopened_trading.user_version() == 4
-        with reopened_trading.get_connection() as conn:
+        assert reopened_ws.ping() is True
+        assert reopened_ws.user_version() == 5
+        with reopened_ws.get_connection() as conn:
             row = conn.execute("SELECT note FROM seam2_marker").fetchone()
             assert row is not None
             assert row[0] == "ledger-truth-v1"
         assert reopened_state.is_trading_day(date(2026, 6, 12)) is True
-        assert reopened_state.user_version() == 3
-        with reopened_meta.get_connection() as conn:
-            row = conn.execute("SELECT v FROM seam2_meta WHERE k='strategy'").fetchone()
-            assert row is not None
-            assert row[0] == "momentum_v3"
-        slip = (state_root / "state" / "attachments" / "acc1" / "slip.txt").read_text(
-            encoding="utf-8"
-        )
+        assert reopened_state.user_version() == 1
+        slip = (
+            state_root / "workstation" / "attachments" / "acc1" / "slip.txt"
+        ).read_text(encoding="utf-8")
         assert slip == "order-fill-slip-001\n"
     finally:
-        reopened_trading.close_all()
-        reopened_meta.close_all()
+        reopened_ws.close_all()
 
 
 def _make_catchup_runner(
@@ -304,15 +296,17 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
         config_root,
         state_root,
         cache_root,
-        state_root / "metadata",
-        state_root / "trading",
+        state_root / "workstation",
+        state_root / "reference",
+        state_root / "catalog",
     ):
         folder.mkdir(parents=True, exist_ok=True)
 
-    metadata_pool = SQLitePool(str(state_root / "metadata" / "metadata.sqlite"))
-    trading_pool = SQLitePool(str(state_root / "trading" / "trading.sqlite"))
-    initialize_execution_storage(trading_pool)
-    state_store = StateControlStore(state_root / "state")
+    workstation_pool = SQLitePool(
+        str(state_root / "workstation" / "workstation.sqlite")
+    )
+    initialize_execution_storage(workstation_pool)
+    state_store = StateControlStore(state_root)
     state_store.upsert_trading_calendar(
         "SSE",
         [
@@ -329,8 +323,7 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
         [WebhookSender(NotificationSettings(webhook_url=webhook_url))],
     )
     handles = RuntimeDatabaseHandles(
-        metadata_pool=metadata_pool,
-        trading_pool=trading_pool,
+        workstation_pool=workstation_pool,
         state_store=state_store,
         catchup_probe=probe,
         alert_manager=alert_manager,
@@ -384,8 +377,7 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
         scheduler.shutdown(wait=False)
         webhook_server.shutdown()
         webhook_server.server_close()
-        metadata_pool.close_all()
-        trading_pool.close_all()
+        workstation_pool.close_all()
         fastapi_app.state.wave_scheduler = None
         fastapi_app.state.runtime_handles = None
         fastapi_app.state.runtime_initialized = False
@@ -395,23 +387,19 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
 def test_seam2_part2_sqlite_sequential_migrations_upgrade_and_atomic_rollback(
     tmp_path: Path,
 ) -> None:
-    """Seam 2.2: 3 DBs enroll at v1, auto-upgrade sequentially, and roll back."""
-    meta_db = tmp_path / "metadata" / "metadata.sqlite"
-    trading_db = tmp_path / "trading" / "trading.sqlite"
-    meta_db.parent.mkdir(parents=True, exist_ok=True)
-    trading_db.parent.mkdir(parents=True, exist_ok=True)
+    """Seam 2.2: 3 ADR 0024 DBs enroll cleanly, auto-upgrade & roll back."""
+    ws_db = tmp_path / "workstation" / "workstation.sqlite"
+    ws_db.parent.mkdir(parents=True, exist_ok=True)
 
-    meta_pool = SQLitePool(str(meta_db))
-    trading_pool = SQLitePool(str(trading_db))
-    initialize_execution_storage(trading_pool)
-    state_store = StateControlStore(tmp_path / "state")
+    ws_pool = SQLitePool(str(ws_db))
+    initialize_execution_storage(ws_pool)
+    state_store = StateControlStore(tmp_path)
     try:
-        assert meta_pool.user_version() >= 0
-        assert trading_pool.user_version() == 4
-        assert state_store.user_version() == 3
+        assert ws_pool.user_version() == 5
+        assert state_store.reference_db.user_version() == 1
+        assert state_store.catalog_db.user_version() == 1
     finally:
-        meta_pool.close_all()
-        trading_pool.close_all()
+        ws_pool.close_all()
 
     evolve_db = tmp_path / "evolve.sqlite"
     with sqlite3.connect(evolve_db) as conn:
@@ -476,7 +464,7 @@ def _assert_locked_restore_fails_closed(
     state_root: Path,
 ) -> None:
     live_writer = sqlite3.connect(
-        state_root / "trading" / "trading.sqlite", isolation_level=None
+        state_root / "workstation" / "workstation.sqlite", isolation_level=None
     )
     try:
         live_writer.execute("BEGIN IMMEDIATE")
@@ -513,9 +501,10 @@ def test_seam2_part3_tiered_backup_cli_guardrails_and_locked_restore(
     runner = CliRunner()
     monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
 
-    # 3a. Active read connection + CLI `--profile core` -> the ledger alone
+    # 3a. Active read connection + CLI `--profile core` -> workstation + reference
+    ws_db_posix = (state_root / "workstation" / "workstation.sqlite").as_posix()
     reader = sqlite3.connect(
-        f"file:{(state_root / 'trading' / 'trading.sqlite').as_posix()}?mode=ro",
+        f"file:{ws_db_posix}?mode=ro",
         uri=True,
     )
     try:
@@ -539,13 +528,13 @@ def test_seam2_part3_tiered_backup_cli_guardrails_and_locked_restore(
     assert res_core.exit_code == 0, res_core.output
     core_payload = json.loads(res_core.output)
     assert core_payload["status"] == "completed"
-    assert core_payload["included_dbs"] == ["trading"]
+    assert core_payload["included_dbs"] == ["workstation", "reference"]
     assert core_payload["compression"] == "gzip"
     core_archive = Path(core_payload["archive_path"])
     with tarfile.open(core_archive, "r:gz") as tar:
-        assert "dbs/trading.sqlite" in tar.getnames()
-        assert "dbs/ditto.sqlite" not in tar.getnames()
-        assert "dbs/metadata.sqlite" not in tar.getnames()
+        assert "dbs/workstation.sqlite" in tar.getnames()
+        assert "dbs/reference.sqlite" in tar.getnames()
+        assert "dbs/lake_catalog.sqlite" not in tar.getnames()
 
     # 3b. Unchanged repeat CLI call skips disk write (0 incremental bytes)
     res_skip = runner.invoke(
@@ -562,8 +551,8 @@ def test_seam2_part3_tiered_backup_cli_guardrails_and_locked_restore(
     assert res_skip.exit_code == 0, res_skip.output
     assert json.loads(res_skip.output)["status"] == "skipped_unchanged"
 
-    # 3c. Explicit DITTO_BACKUP_ENABLED_DBS=trading,ditto includes ditto.sqlite
-    monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "trading,ditto")
+    # 3c. Explicit DITTO_BACKUP_ENABLED_DBS adds lake_catalog.sqlite
+    monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "workstation,reference,lake_catalog")
     res_two = runner.invoke(
         cli_app,
         [
@@ -576,7 +565,11 @@ def test_seam2_part3_tiered_backup_cli_guardrails_and_locked_restore(
         ],
     )
     assert res_two.exit_code == 0, res_two.output
-    assert json.loads(res_two.output)["included_dbs"] == ["trading", "ditto"]
+    assert json.loads(res_two.output)["included_dbs"] == [
+        "workstation",
+        "reference",
+        "lake_catalog",
+    ]
 
     # 3d. Manual `--profile full --dest <ext>` exports all 3 DBs + attachments
     res_full = runner.invoke(
@@ -594,7 +587,7 @@ def test_seam2_part3_tiered_backup_cli_guardrails_and_locked_restore(
     )
     assert res_full.exit_code == 0, res_full.output
     full_payload = json.loads(res_full.output)
-    assert full_payload["included_dbs"] == ["trading", "ditto", "metadata"]
+    assert full_payload["included_dbs"] == ["workstation", "reference", "lake_catalog"]
     assert full_payload["attachments_count"] == 1
     full_archive = Path(full_payload["archive_path"])
     assert full_archive.parent == ext_dest
@@ -620,9 +613,9 @@ def test_seam2_part3_tiered_backup_cli_guardrails_and_locked_restore(
     )
     assert res_restore.exit_code == 0, res_restore.output
     assert json.loads(res_restore.output)["restored_dbs"] == [
-        "trading",
-        "ditto",
-        "metadata",
+        "workstation",
+        "reference",
+        "lake_catalog",
     ]
     _assert_restored_state_matches(state_root)
 
@@ -664,7 +657,7 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
     legacy_pool = SQLitePool(str(legacy_trading))
     try:
         initialize_execution_storage(legacy_pool)
-        assert legacy_pool.user_version() == 4
+        assert legacy_pool.user_version() == 5
         cols = {
             str(row[1])
             for row in legacy_pool.get_connection().execute(
@@ -679,11 +672,11 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
     #    records wave="wave3" and fails completeness when backup fails.
     ws_root = tmp_path / "wave_ws"
     lake_root = ws_root / "lake"
-    (ws_root / "trading").mkdir(parents=True, exist_ok=True)
-    store = StateControlStore(ws_root / "state")
-    trading_pool = SQLitePool(str(ws_root / "trading" / "trading.sqlite"))
-    initialize_execution_storage(trading_pool)
-    trading_pool.close_all()
+    (ws_root / "workstation").mkdir(parents=True, exist_ok=True)
+    store = StateControlStore(ws_root)
+    ws_pool = SQLitePool(str(ws_root / "workstation" / "workstation.sqlite"))
+    initialize_execution_storage(ws_pool)
+    ws_pool.close_all()
 
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
@@ -778,9 +771,9 @@ async def _assert_live_lifespan_readyz_v1() -> None:
             assert body["status"] == "ready"
             checks = body["checks"]
             expected_details = {
-                "metadata_db": "ok (v3)",
-                "trading_db": "ok (v4)",
-                "state_db": "ok (v3)",
+                "workstation_db": "ok (v5)",
+                "reference_db": "ok (v1)",
+                "lake_catalog_db": "ok (v1)",
             }
             for key, expected_detail in expected_details.items():
                 assert checks[key]["ok"] is True
@@ -806,6 +799,9 @@ async def test_seam2_real_lifespan_boot_all_three_dbs_and_post_restore_boot(
     monkeypatch.setenv("DITTO_ENV", "testing")
     monkeypatch.setenv("DITTO_SCHEDULER_AUTO_CATCHUP", "0")
     monkeypatch.setenv("TUSHARE_TOKEN", "seam2-lifespan-test-token")
+    monkeypatch.delenv("SQLITE_PATH", raising=False)
+    monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
+    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
 
     prior_container = getattr(fastapi_app.state, "dishka_container", None)
     reset_for_testing()
@@ -813,13 +809,13 @@ async def test_seam2_real_lifespan_boot_all_three_dbs_and_post_restore_boot(
         # 1. Boot real lifespan against empty state_root
         await _assert_live_lifespan_readyz_v1()
 
-        # Verify R4 risk tables are enrolled in metadata.sqlite current baseline!
-        meta_conn = sqlite3.connect(state_root / "metadata" / "metadata.sqlite")
+        # Verify R4 risk tables are enrolled in workstation.sqlite v5 baseline!
+        ws_conn = sqlite3.connect(state_root / "workstation" / "workstation.sqlite")
         try:
-            assert read_sqlite_user_version(meta_conn) == 3
+            assert read_sqlite_user_version(ws_conn) == 5
             tables = {
                 str(row[0])
-                for row in meta_conn.execute(
+                for row in ws_conn.execute(
                     "SELECT name FROM sqlite_master WHERE type = 'table'"
                 )
             }
@@ -829,7 +825,8 @@ async def test_seam2_real_lifespan_boot_all_three_dbs_and_post_restore_boot(
                 "daily_risk_reports",
             }.issubset(tables)
         finally:
-            meta_conn.close()
+            ws_conn.close()
+        assert not (state_root / "metadata" / "metadata.sqlite").exists()
 
         # 2. Full backup -> wipe state_root -> CLI restore -> re-boot real lifespan!
         runner = CliRunner()

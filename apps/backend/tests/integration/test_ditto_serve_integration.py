@@ -136,7 +136,9 @@ def _assert_hosted_endpoints(port: int, env: dict[str, str]) -> None:
     ready = json.loads(body)
     assert ready["status"] == "ready"
     assert ready["checks"]["scheduler"]["ok"] is True
-    assert ready["checks"]["trading_db"]["ok"] is True
+    assert ready["checks"]["workstation_db"]["ok"] is True
+    assert ready["checks"]["reference_db"]["ok"] is True
+    assert ready["checks"]["lake_catalog_db"]["ok"] is True
 
     status, _, body = _http_request(port, "GET", "/api/v1/status")
     assert status == 200

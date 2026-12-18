@@ -453,7 +453,7 @@ async def save_order_draft_batch(
     body: SaveOrderDraftBatchBody,
     service: Annotated[SignalExecutionPlanService, FromComponent()],
 ) -> APIResponse[OrderDraftBatchResponse]:
-    """Persist one non-ledger order draft batch snapshot in ``trading.sqlite``."""
+    """Persist one non-ledger order draft batch snapshot in ``workstation.sqlite``."""
     try:
         saved = await asyncio.to_thread(
             service.save_draft_batch,

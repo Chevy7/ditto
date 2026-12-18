@@ -265,7 +265,7 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
     store.upsert_trading_calendar(
         "SSE",
         [(date(2026, 6, 8), True), (date(2026, 6, 9), True), (date(2026, 6, 10), True)],
@@ -273,19 +273,19 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
-    trading_db = tmp_path / "trading" / "trading.sqlite"
-    trading_db.parent.mkdir(parents=True, exist_ok=True)
+    ws_db = tmp_path / "workstation" / "workstation.sqlite"
+    ws_db.parent.mkdir(parents=True, exist_ok=True)
     import sqlite3
     from contextlib import closing
 
-    with closing(sqlite3.connect(trading_db)) as conn:
+    with closing(sqlite3.connect(ws_db)) as conn:
         conn.execute("CREATE TABLE account_events (id INTEGER PRIMARY KEY)")
         conn.commit()
     backup = WorkstationBackupService(
         tmp_path,
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
-    fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
+    fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path)
     doctor = DataLakeDoctorV2(
         lake_reader=reader, control_store=store, backup_service=backup
     )
@@ -723,6 +723,9 @@ def test_cli_bootstrap_validates_year_range_and_fails_closed_without_credentials
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """ditto data bootstrap must reject inverted years and never silently no-op."""
+    monkeypatch.delenv("SQLITE_PATH", raising=False)
+    monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
+    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     runner = CliRunner()
     data_root = str(tmp_path / "data")
     state_root = str(tmp_path / "state")

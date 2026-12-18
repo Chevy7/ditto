@@ -71,7 +71,7 @@ export function FactorOpenResearchPanel({
 				last_icir: evalResult?.icIr ?? null,
 			});
 			setFactorName("");
-			setFeedback(`已持久化因子「${saved.name}」至 ditto.sqlite`);
+			setFeedback(`已持久化因子「${saved.name}」至 workstation.sqlite`);
 		} catch (err) {
 			setFeedback(err instanceof Error ? err.message : "保存自定义因子失败");
 		}
@@ -156,9 +156,7 @@ export function FactorOpenResearchPanel({
 				<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-1.5">
 					<div>
 						<h2 className="text-xs font-semibold text-(--text-primary)">SQLite 持久化因子库</h2>
-						<p className="text-xs text-(--text-tertiary)">
-							存储于本机 ditto.sqlite；不在每日热备范围内，换机或重装前请先做完整导出
-						</p>
+						<p className="text-xs text-(--text-tertiary)">存储于本机 workstation.sqlite（纳入每日 core 热备，RPO=0）</p>
 					</div>
 					{legacyScratchpad.length > 0 && (
 						<Button

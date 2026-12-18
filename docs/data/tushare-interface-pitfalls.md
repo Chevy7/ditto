@@ -66,7 +66,7 @@
 
 | 坑 | 要点与处置 | 票 |
 | --- | --- | --- |
-| `index_valuation` 单位=万元 | 非元（doc_id=128） | #658 4c |
+| `index_valuation` 单位=元 | `index_dailybasic`（doc_id=128）的 `total_mv`/`float_mv` 官方与代理实测单位为**元**（旧注「万元」为文档笔误） | #658 4c / local-211 |
 | 深成指口径分歧 | 已文档化 dq_rules/index_daily.yml | #473-#475 |
 | 三申万指数间歇断供 | 代理断供自愈 | #630 |
 | 指数 2dp tick 0.006 | 精度容差常查点 | #473-#475 |

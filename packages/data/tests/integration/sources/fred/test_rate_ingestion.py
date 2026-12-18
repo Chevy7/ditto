@@ -7,6 +7,7 @@ import pytest
 from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
 
 
+@pytest.mark.allow_network
 @pytest.mark.skipif(not os.environ.get("FRED_API_KEY"), reason="FRED_API_KEY not set")
 class TestFredRateIngestion:
     """FRED 利率数据摄取集成测试."""

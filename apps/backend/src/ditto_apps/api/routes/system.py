@@ -116,9 +116,9 @@ async def readiness_check(request: Request) -> JSONResponse:
         unavailable = ReadinessCheck(
             ok=False, detail="database handles not initialized"
         )
-        checks["metadata_db"] = unavailable
-        checks["trading_db"] = unavailable
-        checks["state_db"] = unavailable
+        checks["workstation_db"] = unavailable
+        checks["reference_db"] = unavailable
+        checks["lake_catalog_db"] = unavailable
 
     scheduler = getattr(request.app.state, "wave_scheduler", None)
     if isinstance(scheduler, EmbeddedWaveScheduler):

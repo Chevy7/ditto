@@ -176,7 +176,7 @@ async def create_study_draft(
     body: CreateStudyDraftBody,
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[ResearchStudyDraftResponse]:
-    """Create a research study draft persisted in trading.sqlite."""
+    """Create a research study draft persisted in workstation.sqlite."""
     try:
         draft = await asyncio.to_thread(
             service.create_study_draft,
@@ -301,7 +301,7 @@ async def create_falsified_hypothesis(
     body: CreateFalsifiedHypothesisBody,
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[FalsifiedHypothesisResponse]:
-    """Archive a falsified factor hypothesis in trading.sqlite."""
+    """Archive a falsified factor hypothesis in workstation.sqlite."""
     try:
         saved = await asyncio.to_thread(
             service.create_falsified_hypothesis,

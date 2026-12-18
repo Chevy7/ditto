@@ -233,7 +233,7 @@ class UndoLastSignalPlanLegResponse(BaseModel):
 
 
 class SaveOrderDraftBatchBody(BaseModel):
-    """Persist one non-ledger batch draft receipt in ``trading.sqlite``."""
+    """Persist one non-ledger batch draft receipt in ``workstation.sqlite``."""
 
     model_config = _REQUEST_CONFIG
 

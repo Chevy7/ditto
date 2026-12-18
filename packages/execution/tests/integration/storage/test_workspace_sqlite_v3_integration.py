@@ -125,15 +125,15 @@ def test_trading_sqlite_v1_to_v2_to_v3_upgrade_preserves_data_and_creates_all_11
         )
         conn.commit()
 
-    # 3. Upgrade v2 -> v3 via initialize_execution_storage.
+    # 3. Upgrade v2 -> v5 via initialize_execution_storage.
     pool = SQLitePool(str(db_path))
     try:
         initialize_execution_storage(pool)
-        assert pool.user_version() == 4
+        assert pool.user_version() == 5
 
         # Idempotent re-run.
         initialize_execution_storage(pool)
-        assert pool.user_version() == 4
+        assert pool.user_version() == 5
 
         conn = pool.get_connection()
         tables = {
@@ -482,9 +482,9 @@ def _seed_all_11_n3_tables(trading_path: Path) -> None:
 
 
 def _assert_all_11_restored_tables(sandbox_root: Path) -> None:
-    restored_pool = SQLitePool(str(sandbox_root / "trading" / "trading.sqlite"))
+    restored_pool = SQLitePool(str(sandbox_root / "workstation" / "workstation.sqlite"))
     try:
-        assert restored_pool.user_version() == 4
+        assert restored_pool.user_version() == 5
         r_client = SQLiteClient(restored_pool)
         r_plans = SqliteSignalExecutionPlanStore(r_client, ensure_schema=False)
         r_market = SqliteMarketWorkspaceStore(r_client, ensure_schema=False)
@@ -539,30 +539,30 @@ def test_tier1_core_backup_and_sandbox_restore_preserves_all_11_n3_tables(
     tmp_path: Path,
 ) -> None:
     """Tier-1 `--profile core` backup & sandbox restore preserves all 11 N3 tables."""
-    state_root = tmp_path / "workstation"
-    trading_path = state_root / "trading" / "trading.sqlite"
-    trading_path.parent.mkdir(parents=True, exist_ok=True)
-    _seed_all_11_n3_tables(trading_path)
+    state_root = tmp_path / "state_root"
+    workstation_path = state_root / "workstation" / "workstation.sqlite"
+    workstation_path.parent.mkdir(parents=True, exist_ok=True)
+    _seed_all_11_n3_tables(workstation_path)
 
     # Run Tier-1 `--profile core` hot backup.
     backup_svc = WorkstationBackupService(
         state_root=state_root,
-        db_paths={"trading": trading_path},
+        db_paths={"workstation": workstation_path},
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
-    receipt = backup_svc.backup(profile="core")
+    receipt = backup_svc.backup(profile="core", dbs=("workstation",))
     assert receipt.status == "completed"
-    assert receipt.included_dbs == ("trading",)
+    assert receipt.included_dbs == ("workstation",)
     assert receipt.archive_path is not None
 
-    # Wipe trading.sqlite and restore into fresh sandbox.
+    # Wipe workstation.sqlite and restore into fresh sandbox.
     sandbox_root = tmp_path / "sandbox_restore"
     sandbox_root.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(state_root / "trading")
+    shutil.rmtree(state_root / "workstation")
     restore_svc = WorkstationBackupService(
         sandbox_root,
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     restore_receipt = restore_svc.restore(Path(receipt.archive_path))
-    assert restore_receipt.restored_dbs == ("trading",)
+    assert restore_receipt.restored_dbs == ("workstation",)
     _assert_all_11_restored_tables(sandbox_root)

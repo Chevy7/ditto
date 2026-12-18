@@ -18,7 +18,7 @@ _FRIDAY = 5
 
 def open_fixture_lake_market(root: Path) -> LakeMarketReader:
     """Open a read-only LakeMarketReader over an isolated fixture root."""
-    store = StateControlStore(root / "state")
+    store = StateControlStore(root)
     reader = LakePartitionReader(root / "lake")
     cache = LakeHotCache(reader=reader, control_store=store)
     lake_query = LakeQueryService(cache=cache, control_store=store)
@@ -135,7 +135,7 @@ def publish_fixture_prices(
 ) -> str:
     """Seed isolated Lake v2 bars, instrument master, and calendar."""
     _ = (source_id, cutoff)
-    store = StateControlStore(root / "state")
+    store = StateControlStore(root)
     writer = LakePartitionWriter(lake_root=root / "lake", control_store=store)
     clean = _normalize_fixture_bars(payload)
 

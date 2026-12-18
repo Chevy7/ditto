@@ -3,16 +3,11 @@
 当前已实施架构以各包 `AGENTS.md`、机器边界和[架构文档](../architecture/README.md)为准。
 目标设计不等于实现完成；任务状态在[本地记录](../evidence/734-local-handoff/README.md)，旧架构材料在 `archive/`。
 
+交互稿的截图、录像和字体不入库（合计约 73 MB），2026-12-18 起放在维护者本机 `~/.local/share/ditto/design/` 下与仓库同名的相对路径里；仓库里的 `review.html`、`first-look.html` 等对照页引用的 `screens/` 目录因此只在本机存在。仓库内仅保留现行 [V15 交互稿](2026-12-16-ditto-workstation-v15/index.html) 源文件、12 月实施计划与 UX 评审报告；已被 V15 取代的 V9–V14 交互原型、`2026-12-15-ditto-visual-directions/`、`2026-12-15-ditto-workstation-final/` 及调研目录的 `ditto-review.html`/`ditto-evidence.json`（gitleaks 误报）均仅归档在维护者本机 `~/.local/share/ditto/design/`。
+
 ## 评审与探索（未定稿）
 
 - [Ditto V15 工作站交互稿](2026-12-16-ditto-workstation-v15/index.html) · [V14 与 V15 实屏对照](2026-12-16-ditto-workstation-v15/review.html) · [复验记录](2026-12-16-ditto-workstation-v15/README.md) · [最终修改计划](2026-12-16-ditto-workstation-v15-design-plan.md)　可演练分笔退出、候选与已有计划、急跌样本切换。桌面模拟稿，待五人首见和负责人确认。
-- [Ditto V14 工作站交互稿](2026-12-16-ditto-workstation-v14/index.html) · [16 项复验与实屏](2026-12-16-ditto-workstation-v14/README.md)　成交确认后切换到登记，买卖草稿分开保存，历史判断关联快照。按比例绘制持有期衰减，局部回测点选保持取景。仅用模拟数据。
-- [Ditto V13 工作站交互稿](2026-12-16-ditto-workstation-v13/index.html) · [12 项复验与实屏](2026-12-16-ditto-workstation-v13/README.md)　同批四笔共用资金刻度，全期回测与局部图按日期联动，专注看图常驻停牌状态，同一研究下保留多个观察月。仅用模拟数据。
-- [Ditto V12 工作站交互稿](2026-12-16-ditto-workstation-v12/index.html) · [14 项复验与实屏](2026-12-16-ditto-workstation-v12/README.md)　否决前预览组合，区分立即撤销与后续改量，盲测回退保持手位，跨日接续同题不同样本。保留 V11 双主题与 17 个视图。仅用模拟数据。
-- [Ditto V11 工作站交互稿](2026-12-16-ditto-workstation-v11/index.html) · [十项复验与实屏](2026-12-16-ditto-workstation-v11/README.md)　从四笔核对、回放判断到隔日接续研究，核对操作对象、比较基准与证据时刻。保留 V10 双主题与 17 个视图。仅用模拟数据。
-- [Ditto V10 工作站交互稿](2026-12-16-ditto-workstation-v10/index.html) · [三条复审路径与实屏](2026-12-16-ditto-workstation-v10/README.md)　并列单笔与合计试算，保护图表价签，区分成交日决策和周归因，保留因子研究来源。仅用模拟数据。
-- [Ditto V9 工作站交互稿](2026-12-16-ditto-workstation-v9/index.html) · [复审清单与实屏](2026-12-16-ditto-workstation-v9/README.md)　V8 的 17 个视图与 18 项复审建议，覆盖持仓快览、信号核对、因子压力检验与成交日回看。仅用模拟数据。
-- [Ditto 盘后研究交互样稿与设计取舍](2026-12-15-ditto-visual-directions/README.md)　市场全景、行业轮动与逐股看图，含浏览器录像和过往对标复查。仅用于选择方向。
 - [日用能力与界面设计评审](../research/workstation-ux-2026-12-15/README.md)　2026-12-15 的实屏、验证范围、49 项问题和建议，注明正式入口与隔离构建的差异。
 
 ## 当前设计

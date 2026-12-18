@@ -132,8 +132,9 @@ class TestFastAPIEndpoints:
             config_root,
             state_root,
             cache_root,
-            state_root / "metadata",
-            state_root / "trading",
+            state_root / "workstation",
+            state_root / "reference",
+            state_root / "catalog",
         ):
             root_path.mkdir(parents=True, exist_ok=True)
         app.state.runtime_paths = RuntimePaths(
@@ -141,14 +142,14 @@ class TestFastAPIEndpoints:
             state_root=state_root,
             cache_root=cache_root,
         )
-        metadata_pool = SQLitePool(str(state_root / "metadata" / "metadata.sqlite"))
-        trading_pool = SQLitePool(str(state_root / "trading" / "trading.sqlite"))
-        state_store = StateControlStore(state_root / "state")
+        workstation_pool = SQLitePool(
+            str(state_root / "workstation" / "workstation.sqlite")
+        )
+        state_store = StateControlStore(state_root)
         probe = WaveCatchupProbe(state_store)
         alert_manager = AlertManager(TemplateEngine([tmp_path]), [])
         handles = RuntimeDatabaseHandles(
-            metadata_pool=metadata_pool,
-            trading_pool=trading_pool,
+            workstation_pool=workstation_pool,
             state_store=state_store,
             catchup_probe=probe,
             alert_manager=alert_manager,
@@ -173,9 +174,9 @@ class TestFastAPIEndpoints:
                 for k in (
                     "config_root",
                     "state_root",
-                    "metadata_db",
-                    "trading_db",
-                    "state_db",
+                    "workstation_db",
+                    "reference_db",
+                    "lake_catalog_db",
                     "scheduler",
                 )
             )
@@ -200,8 +201,7 @@ class TestFastAPIEndpoints:
             assert json.loads(res_init.body)["checks"]["startup"]["ok"] is False
         finally:
             scheduler.shutdown(wait=False)
-            metadata_pool.close_all()
-            trading_pool.close_all()
+            workstation_pool.close_all()
             app.state.wave_scheduler = None
             app.state.runtime_handles = None
 

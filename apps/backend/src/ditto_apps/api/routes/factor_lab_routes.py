@@ -339,7 +339,7 @@ async def list_custom_factors(
     service: Annotated[FactorLabService, FromComponent()],
     asset_class: Annotated[AssetClassParam | None, Query()] = None,
 ) -> APIResponse[tuple[CustomFactorLibraryItemResponse, ...]]:
-    """List persistent custom factors stored in ditto.sqlite."""
+    """List persistent custom factors stored in workstation.sqlite."""
     rows = await asyncio.to_thread(service.list_custom_factors, asset_class=asset_class)
     return APIResponse(
         data=tuple(CustomFactorLibraryItemResponse.model_validate(r) for r in rows)
@@ -356,7 +356,7 @@ async def upsert_custom_factor(
     body: CustomFactorUpsertRequestBody,
     service: Annotated[FactorLabService, FromComponent()],
 ) -> APIResponse[CustomFactorLibraryItemResponse]:
-    """Validate and persist a custom factor expression into ditto.sqlite."""
+    """Validate and persist a custom factor expression into workstation.sqlite."""
     try:
         row = await asyncio.to_thread(
             service.upsert_custom_factor,
@@ -407,7 +407,7 @@ async def delete_custom_factor(
 async def list_external_signals(
     service: Annotated[FactorLabService, FromComponent()],
 ) -> APIResponse[tuple[ExternalAlphaSignalResponse, ...]]:
-    """List PIT-validated external alpha signal tables registered in ditto.sqlite."""
+    """List PIT-validated external alpha signals registered in workstation.sqlite."""
     rows = await asyncio.to_thread(service.list_external_signals)
     return APIResponse(
         data=tuple(ExternalAlphaSignalResponse.model_validate(r) for r in rows)

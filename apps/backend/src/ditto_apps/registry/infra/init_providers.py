@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from importlib.resources import files
 from pathlib import Path
 
-from ditto_data.di.runtime import metadata_sqlite_migrations
+from ditto_execution.di import initialize_workstation_storage
 from ditto_platform.foundation import (
     InitResult,
     InitScope,
@@ -20,18 +19,26 @@ _R4_RISK_TABLES = frozenset(
 )
 
 
-class MetadataDbInitProvider:
+class WorkstationDbInitProvider:
     """
-    元数据库 Schema 初始化.
+    工作站主库 Schema 初始化（ADR 0024，替代已退役的 metadata.sqlite）.
 
-    职责：创建 metadata.sqlite 并初始化 schema。
-    注意：如果数据库已存在且 schema 匹配，则跳过。
+    职责：创建 ``workstation/workstation.sqlite``（或覆盖路径）并执行 v1..v5 迁移。
+    注意：如果数据库已存在则由启动阶段迁移逻辑接管，此处跳过重复建库。
     """
+
+    def __init__(self, *, db_path: Path | None = None) -> None:
+        self._db_path = db_path
+
+    def _resolve_db_path(self, data_root: Path) -> Path:
+        if self._db_path is not None:
+            return self._db_path.expanduser()
+        return data_root / "workstation" / "workstation.sqlite"
 
     @property
     def name(self) -> str:
         """返回初始化提供者名称."""
-        return "metadata_db"
+        return "workstation_db"
 
     @property
     def scope(self) -> InitScope:
@@ -39,34 +46,25 @@ class MetadataDbInitProvider:
         return InitScope.STARTUP
 
     def check(self, data_root: Path) -> bool:
-        """检查数据库是否需要初始化."""
-        db_path = data_root / "metadata" / "metadata.sqlite"
+        """检查工作站主库是否需要初始化."""
+        db_path = self._resolve_db_path(data_root)
         return not db_path.exists()
 
     def initialize(self, data_root: Path) -> InitResult:
-        """初始化数据库 schema."""
+        """初始化 ``workstation/workstation.sqlite`` 完整 schema (v1..v5)."""
         try:
-            db_path = data_root / "metadata" / "metadata.sqlite"
+            db_path = self._resolve_db_path(data_root)
             db_path.parent.mkdir(parents=True, exist_ok=True)
 
-            # 获取 schema.sql 路径并复用权威 metadata.sqlite 迁移序列
-            schema_traversable = files("ditto_data.scripts") / "schema.sql"
-            schema_path = Path(str(schema_traversable))
-            metadata_migrations = metadata_sqlite_migrations(schema_path)
-
-            pool = SQLitePool(
-                str(db_path),
-                schema_path=schema_path,
-                migrations=metadata_migrations,
-            )
+            pool = SQLitePool(str(db_path))
             try:
-                pool.init_schema()
+                initialize_workstation_storage(pool)
             finally:
                 pool.close_all()
 
             logger.info(
-                "Metadata database initialized",
-                event="metadata_db_init",
+                "Workstation database initialized",
+                event="workstation_db_init",
                 db_path=str(db_path),
             )
 
@@ -77,7 +75,7 @@ class MetadataDbInitProvider:
             )
 
         except Exception as e:
-            logger.exception("Failed to initialize metadata database")
+            logger.exception("Failed to initialize workstation database")
             return InitResult(
                 provider=self.name,
                 success=False,
@@ -86,7 +84,15 @@ class MetadataDbInitProvider:
 
 
 class R4RiskSchemaInitProvider:
-    """Create the development-stage R4 risk tables during startup init."""
+    """Ensure R4 risk tables exist in ``workstation/workstation.sqlite``."""
+
+    def __init__(self, *, db_path: Path | None = None) -> None:
+        self._db_path = db_path
+
+    def _resolve_db_path(self, data_root: Path) -> Path:
+        if self._db_path is not None:
+            return self._db_path.expanduser()
+        return data_root / "workstation" / "workstation.sqlite"
 
     @property
     def name(self) -> str:
@@ -95,12 +101,12 @@ class R4RiskSchemaInitProvider:
 
     @property
     def scope(self) -> InitScope:
-        """Initialize alongside the metadata database at startup."""
+        """Initialize alongside the workstation database at startup."""
         return InitScope.STARTUP
 
     def check(self, data_root: Path) -> bool:
         """Return whether any required R4 table is absent."""
-        database = data_root / "metadata" / "metadata.sqlite"
+        database = self._resolve_db_path(data_root)
         if not database.exists():
             return True
         pool = SQLitePool(str(database), read_only=True)
@@ -116,8 +122,8 @@ class R4RiskSchemaInitProvider:
         return not existing >= _R4_RISK_TABLES
 
     def initialize(self, data_root: Path) -> InitResult:
-        """Create R4 tables directly; no migration path is required in dev."""
-        database = data_root / "metadata" / "metadata.sqlite"
+        """Create R4 tables on ``workstation/workstation.sqlite`` when missing."""
+        database = self._resolve_db_path(data_root)
         try:
             database.parent.mkdir(parents=True, exist_ok=True)
             pool = SQLitePool(str(database))

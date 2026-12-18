@@ -25,7 +25,6 @@ _NAV_COLUMNS: tuple[str, ...] = (
     "ts_code",
     "etf_category",
     "unit_nav",
-    "accum_nav",
     "nav_as_of_date",
     "nav_available_date",
     "nav_premium_rate",
@@ -99,23 +98,19 @@ def read_etf_nav_display(
         end=end,
     )
     version_id = lake_market.version_id("etf_daily")
-    measured_start: str | None = None
-    measured_end: str | None = None
-    missing_acc = 0
     if not rows.is_empty():
         min_d = rows["trade_date"].min()
         max_d = rows["trade_date"].max()
         measured_start = min_d.isoformat() if isinstance(min_d, date) else None
         measured_end = max_d.isoformat() if isinstance(max_d, date) else None
-        if "accum_nav" in rows.columns:
-            missing_acc = int(rows["accum_nav"].null_count())
     else:
         wm_day = lake_market.latest_business_date("etf_daily")
+        measured_start = None
         measured_end = wm_day.isoformat() if wm_day is not None else None
 
     gaps: tuple[str, ...] = (
         "覆盖期为当前 QueryClock 可见的单位净值范围。QDII 跨境 ETF 保持滞后遮罩。",
-    ) + ((f"累计净值缺失 {missing_acc} 条。",) if missing_acc > 0 else ())
+    )
     return EtfNavDisplay(
         rows=rows,
         coverage=DatasetCoverageView(

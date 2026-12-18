@@ -19,7 +19,10 @@ from ditto_application.processes.ingestion.v2_cli_facade import (
 )
 
 from ditto_apps.cli.utils.validation import shanghai_today
-from ditto_apps.registry.infra.config import resolve_runtime_secret
+from ditto_apps.registry.infra.config import (
+    resolve_runtime_secret,
+    resolve_workstation_sqlite_override_from_env,
+)
 
 __all__ = ["app"]
 
@@ -46,14 +49,11 @@ def _resolve_cli_credentials(*, data_root: Path | None = None) -> V2CliCredentia
 
 @dataclass(frozen=True, slots=True)
 class _CliStorageEnv:
-    trading_sqlite_path: Path | None
-    metadata_sqlite_path: Path | None
+    workstation_sqlite_path: Path | None
     enabled_dbs: tuple[str, ...] | None
 
 
 def _resolve_cli_storage_env() -> _CliStorageEnv:
-    raw_trading = os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip()
-    raw_metadata = os.getenv("SQLITE_PATH", "").strip()
     raw_dbs = os.getenv("DITTO_BACKUP_ENABLED_DBS", "").strip()
     enabled_dbs = (
         tuple(token.strip() for token in raw_dbs.split(",") if token.strip())
@@ -61,8 +61,7 @@ def _resolve_cli_storage_env() -> _CliStorageEnv:
         else None
     )
     return _CliStorageEnv(
-        trading_sqlite_path=Path(raw_trading).expanduser() if raw_trading else None,
-        metadata_sqlite_path=Path(raw_metadata).expanduser() if raw_metadata else None,
+        workstation_sqlite_path=resolve_workstation_sqlite_override_from_env(),
         enabled_dbs=enabled_dbs,
     )
 
@@ -125,8 +124,7 @@ def doctor_cmd(
     _, _, doctor, _ = build_v2_cli_services(
         data_root=d_root,
         state_root=s_root,
-        trading_sqlite_path=storage_env.trading_sqlite_path,
-        metadata_sqlite_path=storage_env.metadata_sqlite_path,
+        workstation_sqlite_path=storage_env.workstation_sqlite_path,
         enabled_dbs=storage_env.enabled_dbs,
     )
     report = doctor.run()
@@ -170,14 +168,13 @@ def backup_cmd(
     _, backup, _, _ = build_v2_cli_services(
         data_root=d_root,
         state_root=s_root,
-        trading_sqlite_path=storage_env.trading_sqlite_path,
-        metadata_sqlite_path=storage_env.metadata_sqlite_path,
+        workstation_sqlite_path=storage_env.workstation_sqlite_path,
         enabled_dbs=storage_env.enabled_dbs,
     )
     receipt = run_v2_cli_core_backup(
         backup,
         enabled_dbs=storage_env.enabled_dbs,
-        explicit_trading_path=storage_env.trading_sqlite_path is not None,
+        explicit_workstation_path=storage_env.workstation_sqlite_path is not None,
     )
     typer.echo(json.dumps(receipt.to_dict(), ensure_ascii=False, indent=2))
 
@@ -212,8 +209,7 @@ def wave_cmd(
         data_root=d_root,
         state_root=s_root,
         credentials=_resolve_cli_credentials(data_root=d_root),
-        trading_sqlite_path=storage_env.trading_sqlite_path,
-        metadata_sqlite_path=storage_env.metadata_sqlite_path,
+        workstation_sqlite_path=storage_env.workstation_sqlite_path,
         enabled_dbs=storage_env.enabled_dbs,
     )
     report = scheduler.run_wave(
@@ -276,14 +272,13 @@ def bootstrap_cmd(
         sqlite_path, backup, doctor, _ = build_v2_cli_services(
             data_root=d_root,
             state_root=s_root,
-            trading_sqlite_path=storage_env.trading_sqlite_path,
-            metadata_sqlite_path=storage_env.metadata_sqlite_path,
+            workstation_sqlite_path=storage_env.workstation_sqlite_path,
             enabled_dbs=storage_env.enabled_dbs,
         )
         backup_receipt = run_v2_cli_core_backup(
             backup,
             enabled_dbs=storage_env.enabled_dbs,
-            explicit_trading_path=storage_env.trading_sqlite_path is not None,
+            explicit_workstation_path=storage_env.workstation_sqlite_path is not None,
         )
         doc_report = doctor.run()
         typer.echo(
@@ -311,8 +306,7 @@ def bootstrap_cmd(
             start_year=start_year,
             end_year=end_year,
             credentials=_resolve_cli_credentials(data_root=d_root),
-            trading_sqlite_path=storage_env.trading_sqlite_path,
-            metadata_sqlite_path=storage_env.metadata_sqlite_path,
+            workstation_sqlite_path=storage_env.workstation_sqlite_path,
         )
     except AppProcessError as exc:
         typer.echo(f"Error: {exc}", err=True)

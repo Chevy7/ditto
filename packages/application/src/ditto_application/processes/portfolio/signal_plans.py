@@ -11,7 +11,11 @@ from typing import Literal, Protocol
 from uuid import uuid4
 
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.state.control_store import (
+    StateControlStore,
+    WorkstationResearchStatePort,
+    workstation_research_state_for_root,
+)
 from ditto_execution.contracts import (
     ConfirmedPendingLegRecord,
     OrderDraftBatchRecord,
@@ -400,11 +404,19 @@ class SignalExecutionPlanService:
         manual_ledger: ManualLedgerMutationPort,
         clock: Callable[[], datetime],
         control_store: StateControlStore | None = None,
+        workstation_state: WorkstationResearchStatePort | None = None,
     ) -> None:
         self._store = store
         self._manual_ledger = manual_ledger
         self._clock = clock
         self._control_store = control_store
+        self._workstation_state: WorkstationResearchStatePort | None = (
+            workstation_state
+            if workstation_state is not None
+            else workstation_research_state_for_root(control_store.state_root)
+            if control_store is not None
+            else None
+        )
 
     def _load_plan(self, plan_id: str) -> SignalExecutionPlan:
         rec = self._store.get_plan(plan_id)
@@ -723,8 +735,8 @@ class SignalExecutionPlanService:
             _raise_plan_error(exc)
             raise
         view = self._save_and_view(updated, expected_version=plan.plan_version)
-        if self._control_store is not None:
-            self._control_store.delete_signal_vetoes(
+        if self._workstation_state is not None:
+            self._workstation_state.delete_signal_vetoes(
                 signal_date=date.fromisoformat(plan.signal_date),
                 instrument_id=plan.instrument_id,
                 account_id=plan.account_id,

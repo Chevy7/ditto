@@ -77,7 +77,7 @@
 | `logs/` | 后端日志默认目录 | 可删（空态） |
 | `.tmp/` | 本地临时工作区 | 删除前甄别个人 scratch |
 | `.pixi/` | 无（工具链已统一 uv） | 已退役；忽略规则保留防旧 worktree 残留进 untracked |
-| `data/` | 行情 Parquet 可重拉；**`state/` 与 `state/attachments/` 不可再生** | **不可随手删**：含账本 SQLite、本地盘面快照与签名密钥 |
+| `data/` | `lake/` 与 `catalog/` 可重拉重建；`runtime/` 停服可删；**`workstation/`（含 `attachments/`）与 `reference/` 为 RPO=0 不可再生** | **不可随手删**：详见 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) |
 | `node_modules/`、`.venv/` | `task web-install` / `task python-install` | 可再生，重装耗时 |
 
 ## 已退役记录

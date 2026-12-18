@@ -39,11 +39,21 @@ class TestDataStoreSettingsAllDirectories:
         dirs = settings.all_directories()
         assert "fundamental/financial" in dirs
 
-    def test_includes_metadata(self) -> None:
-        """应包含 metadata."""
+    def test_includes_five_domain_dirs_and_retires_metadata(self) -> None:
+        """应包含 ADR 0024 五域目录，不再包含已退役的 metadata/ 与 state/."""
         settings = DataStoreSettings()
         dirs = settings.all_directories()
-        assert "metadata" in dirs
+        for d in (
+            "workstation",
+            "workstation/attachments",
+            "reference",
+            "catalog",
+            "lake",
+            "runtime",
+        ):
+            assert d in dirs, f"Missing five-domain directory: {d}"
+        assert "metadata" not in dirs
+        assert "state" not in dirs
 
     def test_includes_generic_dirs(self) -> None:
         """应包含 logs, backups, temp, locks."""
@@ -96,10 +106,10 @@ class TestDataStoreSettingsAllDirectories:
             assert directory not in dirs
 
     def test_count_includes_provider_payload_archive(self) -> None:
-        """目录清单应包含全球指数和不可变 provider payload 归档（26 个）."""
+        """目录清单应包含全球指数、不可变 provider payload 与五域目录（31 个）."""
         settings = DataStoreSettings()
         dirs = settings.all_directories()
-        assert len(dirs) == 26, f"Expected 26 directories, got {len(dirs)}"
+        assert len(dirs) == 31, f"Expected 31 directories, got {len(dirs)}"
         assert "market/index/global_bars" in dirs
         assert "provider_payloads" in dirs
 
@@ -178,12 +188,17 @@ class TestPathGroupsStructure:
         """PathGroups.all_directories() 应返回完整的目录清单."""
         pg = PathGroups(Path("/data"))
         dirs = pg.all_directories()
-        assert len(dirs) == 26
+        assert len(dirs) == 31
         assert "market/stock/bars/daily" in dirs
         assert "capital/moneyflow" in dirs
         assert "fundamental/financial" in dirs
         assert "macro/indicators" in dirs
-        assert "metadata" in dirs
+        assert "workstation" in dirs
+        assert "reference" in dirs
+        assert "catalog" in dirs
+        assert "lake" in dirs
+        assert "runtime" in dirs
+        assert "metadata" not in dirs
         assert "locks" in dirs
         for retired in (
             "capital/hk_hold",
@@ -227,12 +242,31 @@ class TestBackwardCompatibility:
 
         assert settings.paths.utility.logs == override
 
-    def test_database_paths_unchanged(self) -> None:
-        """数据库路径（resolved_sqlite）应保持不变."""
+    def test_database_paths_follow_adr_0024(self) -> None:
+        """三库默认路径应严格遵循 ADR 0024 五域布局."""
         root = Path("/data")
         settings = DataStoreSettings(data_root=root)
 
-        assert settings.resolved_sqlite_path == root / "metadata" / "metadata.sqlite"
+        assert (
+            settings.resolved_workstation_sqlite_path
+            == root / "workstation" / "workstation.sqlite"
+        )
+        assert (
+            settings.resolved_sqlite_path == root / "workstation" / "workstation.sqlite"
+        )
+        assert (
+            settings.resolved_reference_sqlite_path
+            == root / "reference" / "reference.sqlite"
+        )
+        assert (
+            settings.resolved_catalog_sqlite_path
+            == root / "catalog" / "lake_catalog.sqlite"
+        )
+        assert settings.resolved_runtime_dir == root / "runtime"
+        assert (
+            settings.resolved_workstation_attachments_dir
+            == root / "workstation" / "attachments"
+        )
 
     def test_sqlite_path_override(self) -> None:
         """sqlite_path 覆盖时应正确传播到 resolved_sqlite_path."""

@@ -30,6 +30,7 @@ def fred_adapter() -> MacroFredAdapter:
 
 
 @pytest.mark.integration
+@pytest.mark.allow_network
 @pytest.mark.skipif(
     not _has_fred_api_key(), reason="FRED_API_KEY not set (env or keyring)"
 )

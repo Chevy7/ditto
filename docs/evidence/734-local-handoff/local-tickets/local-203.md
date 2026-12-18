@@ -6,8 +6,8 @@
 - 负责人：未认领
 - 父票：无（全量清零总纲 Stage S3，见 [总纲蓝图](../../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 关联：[local-198](local-198.md) · [local-202](local-202.md) · [DESIGN.md](../../../../apps/web/DESIGN.md) · [V15 原型说明](../../../design/2026-12-16-ditto-workstation-v15/README.md)
-- Blocked by：[local-202](local-202.md)
-- 创建：2026-12-17 · 更新：2026-12-17
+- Blocked by：[local-202](local-202.md)；2026-12-18 排期裁决：随 local-202 暂不开工
+- 创建：2026-12-17 · 更新：2026-12-18
 - GitHub 同步：无
 
 ## Problem Statement

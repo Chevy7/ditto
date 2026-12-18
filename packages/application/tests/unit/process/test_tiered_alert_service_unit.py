@@ -648,8 +648,8 @@ def test_workstation_backup_di_wiring_triggers_p0_space_breaker_alert(
         used: int
         free: int
 
-    data_root = tmp_path / "workstation"
-    store = StateControlStore(data_root / "state")
+    data_root = tmp_path / "workstation_root"
+    store = StateControlStore(data_root)
     macos_calls: list[list[str]] = []
     settings = NotificationSettings(
         macos_notification_enabled=True,
@@ -675,7 +675,8 @@ def test_workstation_backup_di_wiring_triggers_p0_space_breaker_alert(
     process_provider = AppProcessProvider()
     lake_provider = AppLakeV2Provider()
     transport = process_provider.alert_channel_transport(manager)
-    alert_service = lake_provider.tiered_alert_service(store, store, transport)
+    prefs_store = lake_provider.alert_preferences_store(store)
+    alert_service = lake_provider.tiered_alert_service(store, prefs_store, transport)
     backup_service = lake_provider.workstation_backup_service(
         store,
         DataStoreSettings(data_root=data_root),
@@ -690,7 +691,7 @@ def test_workstation_backup_di_wiring_triggers_p0_space_breaker_alert(
         server = smtp.return_value.__enter__.return_value
         server.send_message.return_value = {}
         with pytest.raises(WorkstationBackupSpaceError):
-            backup_service.backup(profile="core", dbs=("ditto",))
+            backup_service.backup(profile="core", dbs=("reference",))
 
     assert len(macos_calls) == 1
     assert server.send_message.call_count == 1

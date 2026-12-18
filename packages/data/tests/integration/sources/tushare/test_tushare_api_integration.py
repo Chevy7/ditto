@@ -27,6 +27,7 @@ def _settings_from_env() -> DataSourceSettings:
 
 
 @pytest.mark.integration
+@pytest.mark.allow_network
 class TestTushareEndToEnd:
     """端到端集成测试：验证完整的 Tushare API 调用流程."""
 

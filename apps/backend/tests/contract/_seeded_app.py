@@ -260,7 +260,7 @@ def _seed_isolated_runtime(state: Path) -> None:
         open_days=open_days,
     )
 
-    pool = SQLitePool(str(state / "metadata" / "metadata.sqlite"))
+    pool = SQLitePool(str(state / "workstation" / "workstation.sqlite"))
     try:
         writer = UniverseWriter(SQLiteClient(pool), DataCache())
         writer.create_universe(
@@ -312,8 +312,9 @@ def open_seeded_contract_env(root: Path) -> Iterator[SeededContractEnv]:
         "DITTO_STATE_ROOT": str(state),
         "DITTO_CACHE_ROOT": str(cache),
         "DITTO_LOG_DIR": str(logs),
-        "SQLITE_PATH": str(state / "metadata" / "metadata.sqlite"),
-        "DITTO_TRADING_SQLITE_PATH": str(state / "trading" / "trading.sqlite"),
+        "DITTO_WORKSTATION_SQLITE_PATH": str(
+            state / "workstation" / "workstation.sqlite"
+        ),
         "DITTO_GIT_SHA": fake_sha,
         "DITTO_RESEARCH_CODE_VERSION": fake_sha,
         "DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH": hashlib.sha256(
