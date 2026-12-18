@@ -1317,12 +1317,12 @@ window.VIEWS_PORTFOLIO = (function () {
                   .join("")}
               </fieldset>
               <label for="judgment-note">判断理由 <span class="c-3">（可选）</span></label>
-              <textarea id="judgment-note" class="field" rows="3" placeholder="哪条证据影响了你的判断？" data-blind-note>${D.escape(S.blindNote)}</textarea>
+              <textarea id="judgment-note" class="field" rows="3" placeholder="哪条证据影响了你的判断？" data-blind-note></textarea>
               <button class="btn btn-primary btn-lg" ${!dec ? "disabled" : ""} data-action="revealBlind">锁定 ${time} 的${seen > step ? "回看" : "判断"}，${retry ? "再看后续行情" : "揭示后续行情"}</button>
               <p class="c-3">${older.length > 3 ? `另有 ${older.length} 个时刻的草稿，回到对应时刻可继续。` : older.length ? `草稿保留在 ${older.map(([i]) => DECISION.replayTime(+i)).join("、")}。` : "切换时刻会分别保留本轮草稿。"}</p>`
                   : `<div class="locked-choice">
                 <h3>${dec}</h3>
-                <p>${D.escape(lock.note) || "未填写判断理由"}</p>
+                <p data-locked-note></p>
               </div>
               <div class="replay-consequence">
                 <div class="duo"><b>原始记录</b><b>冲高提前止盈</b></div>

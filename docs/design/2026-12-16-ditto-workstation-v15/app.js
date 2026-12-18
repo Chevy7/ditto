@@ -1328,6 +1328,10 @@
       </div>
       ${renderOverlays()}
     `;
+    const blindNoteEl = document.getElementById("judgment-note");
+    if (blindNoteEl) blindNoteEl.value = S.blindNote;
+    const lockedNoteEl = document.querySelector("[data-locked-note]");
+    if (lockedNoteEl) lockedNoteEl.textContent = S.blindLock?.note || "未填写判断理由";
     if (positions.has(rendered))
       surfaces().forEach((el, i) => (el.scrollTop = positions.get(rendered)[i] || 0));
     if (S.cmdOpen) initSearch();

@@ -57,6 +57,7 @@ def tushare_adapter() -> BondYieldTushareAdapter:
 
 
 @pytest.mark.integration
+@pytest.mark.allow_network
 class TestTushareBondYieldIngestion:
     """Tushare 中国国债收益率数据摄取集成测试."""
 

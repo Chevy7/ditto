@@ -1744,10 +1744,11 @@ window.DITTO_DATA = (function () {
   return {
     escape: (value) =>
       String(value)
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;"),
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;"),
     EQUITY_LIVE,
     CASH_LIVE,
     EQUITY_PREV,
