@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -404,6 +405,11 @@ class TestLakeV2RuntimeCoverage:
 
             def __exit__(self, *_args: Any) -> None:
                 return None
+
+            def query_each(
+                self, items: list[Any], query_one: Callable[[Any, Any], pl.DataFrame]
+            ) -> list[pl.DataFrame]:
+                return [query_one(self, item) for item in items]
 
             def query(
                 self, api_name: str, fields: str = "", **params: Any

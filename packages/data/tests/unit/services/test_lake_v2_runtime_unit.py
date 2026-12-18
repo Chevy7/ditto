@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, date, datetime, tzinfo
 from pathlib import Path
 from typing import Any, cast
@@ -54,6 +55,11 @@ class _StubTushareClient:
 
     def __exit__(self, *_args: Any) -> None:
         return None
+
+    def query_each(
+        self, items: list[Any], query_one: Callable[[Any, Any], pl.DataFrame]
+    ) -> list[pl.DataFrame]:
+        return [query_one(self, item) for item in items]
 
     def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
         del fields, params
@@ -330,6 +336,11 @@ def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump
     refetched_codes: list[str] = []
 
     class _AdjClient:
+        def query_each(
+            self, items: list[Any], query_one: Callable[[Any, Any], pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [query_one(self, item) for item in items]
+
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
             del fields
             if api_name == "daily":
@@ -689,6 +700,11 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
     )
 
     class _PitClient:
+        def query_each(
+            self, items: list[Any], query_one: Callable[[Any, Any], pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [query_one(self, item) for item in items]
+
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
             del fields
             if api_name == "namechange":
@@ -781,6 +797,11 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
     )
 
     class _EtfClient:
+        def query_each(
+            self, items: list[Any], query_one: Callable[[Any, Any], pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [query_one(self, item) for item in items]
+
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
             del fields
             if api_name == "fund_daily":
@@ -879,6 +900,11 @@ def test_smart_share_float_units_and_empty_smart_holder_schema(
     )
 
     class _SmartClient:
+        def query_each(
+            self, items: list[Any], query_one: Callable[[Any, Any], pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [query_one(self, item) for item in items]
+
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
             del fields, params
             if api_name == "share_float":

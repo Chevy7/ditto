@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -757,6 +758,11 @@ def test_etf_prior_share_fallback_restricted_to_first_row_only(tmp_path: Path) -
     reader = LakePartitionReader(tmp_path / "lake")
 
     class _GapShareClient:
+        def query_each(
+            self, items: list[Any], query_one: Callable[[Any, Any], pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [query_one(self, item) for item in items]
+
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
             _ = fields
             d_str = str(params.get("trade_date") or params.get("nav_date") or "")

@@ -52,6 +52,11 @@ class _DispatchTushareClient:
         _ = fields
         return self._handler(api_name, params)
 
+    def query_each(
+        self, items: list[Any], query_one: Callable[[Any, Any], pl.DataFrame]
+    ) -> list[pl.DataFrame]:
+        return [query_one(self, item) for item in items]
+
 
 def _as_client(stub: _DispatchTushareClient) -> TushareClient:
     return cast(TushareClient, stub)
