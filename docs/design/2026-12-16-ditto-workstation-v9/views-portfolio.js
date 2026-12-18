@@ -1,0 +1,693 @@
+window.VIEWS_PORTFOLIO = (function () {
+  const D = window.DITTO_DATA;
+  const fmtP = (v) => (v >= 10 ? v.toFixed(2) : v.toFixed(3));
+  const fmtY = (v) => `¥${Math.round(v).toLocaleString()}`;
+
+  function renderSignals(S) {
+    const live = S.sessionMode === "live",
+      hist = S.sessionMode === "hist";
+    const sigIdx = S.selectedSignal;
+    const sig = D.signals[sigIdx] || D.signals[0];
+    const overrideSh = S.signalShares[sigIdx] != null ? S.signalShares[sigIdx] : sig.shares;
+    const risk = D.computeSignalRisk(sig, live, overrideSh);
+    const singleScen = D.computeScenario([sigIdx], live, S.signalShares);
+    const batchScen = D.computeScenario(S.batchSelected, live, S.signalShares);
+    const committed = S.committedSignals[sigIdx];
+    const vetoed = S.vetoedSignals[sigIdx];
+    const isSell = sig.side === "sell";
+    const isBlocked = sig.auctionVerdict === "blocked_limit_or_halt";
+    const recordExecuted = !!S.signalExecutedFact[sigIdx];
+
+    const pendingCnt = DECISION.pending(S);
+    const doneCnt = 12 + Object.keys(S.committedSignals).length;
+    const vetoCnt = 4 + Object.keys(S.vetoedSignals).length;
+
+    const ratioCols = S.sigLayout === "browse" ? "62fr 38fr" : S.sigLayout === "batch" ? "59fr 41fr" : "48fr 52fr";
+
+    return `
+      <div class="dyn-split inbox" style="grid-template-columns:${ratioCols}">
+        <section class="hair-r" style="display:flex;flex-direction:column;min-height:0;overflow-y:auto">
+          <div class="hair-b" style="padding:13px 20px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:10px">
+              ${S.returnRoute ? `<button class="btn-link" data-action="returnBack">← 返回${S.returnLabel || ""}</button>` : ""}
+              <h1 class="disp" style="font-size:19px;font-weight:600">次日信号</h1>
+              <span class="sec-meta num">待复核 ${pendingCnt} · 已录 ${doneCnt} · 否决 ${vetoCnt}</span>
+            </div>
+            <div class="seg" title="信号处理方式">
+              <button class="${S.sigLayout === "browse" ? "active" : ""}" data-sig-layout="browse">浏览 </button>
+              <button class="${S.sigLayout === "audit" ? "active" : ""}" data-sig-layout="audit">核对 </button>
+              <button class="${S.sigLayout === "batch" ? "active" : ""}" data-sig-layout="batch">批量 </button>
+            </div>
+          </div>
+
+          ${
+            hist
+              ? `
+            <div class="alert-ribbon">
+              <div><b class="c-warn">历史只读（2026-05-20 收盘）</b>：仅展示当日信号快照，禁止登记或否决。</div>
+              <button class="btn btn-subtle btn-sm" data-set-session="live">切回实时</button>
+            </div>
+          `
+              : ""
+          }
+
+          <div style="padding:4px 8px">
+            <table class="dt">
+              <thead>
+                <tr>
+                  <th style="width:32px">选择</th>
+                  <th>标的与权重变化</th>
+                  <th>建议</th>
+                  <th class="r">${live ? "现价 / 跳空" : "收盘 / 涨跌"}</th>
+                  ${S.sigLayout === "audit" ? "" : `<th>${S.sigLayout === "batch" ? "试算金额" : "预检"}</th>`}
+                </tr>
+              </thead>
+              <tbody>
+                ${D.signals
+                  .map((r, i) => {
+                    const chk = S.batchSelected.includes(i);
+                    const disabled =
+                      hist ||
+                      r.auctionVerdict === "blocked_limit_or_halt" ||
+                      !!S.committedSignals[i] ||
+                      !!S.vetoedSignals[i];
+                    return `
+                    <tr class="${(S.sigLayout === "batch" ? chk : i === sigIdx) ? "sel" : ""}" aria-current="${S.sigLayout === "batch" && i === sigIdx}" data-select-signal="${i}" style="${hist ? "opacity:0.75" : ""}">
+                      <td><input type="checkbox" aria-label="勾选 ${r.name}" ${chk && !disabled ? "checked" : ""} ${disabled ? "disabled" : ""} data-batch-idx="${i}" style="accent-color:var(--cta-bg);cursor:pointer;width:14px;height:14px"></td>
+                      <td>
+                        <div style="font-weight:500">${r.name} <span class="num c-3">${r.id.slice(0, 6)}</span>
+                          ${S.committedSignals[i] ? `<span class="c-ok" style="margin-left:5px;font-size:12px">● 已录</span>` : S.vetoedSignals[i] ? `<span class="c-3" style="margin-left:5px;font-size:12px">已否决</span>` : ""}
+                        </div>
+                        <div class="c-3 num" style="font-size:12px">${r.wManual} → ${r.wModel}</div>
+                      </td>
+                      <td><span class="stamp stamp-${r.actType === "neutral" ? "neutral" : "steel"}">${r.action}</span></td>
+                      <td class="r num">
+                        <span style="font-weight:500">${fmtP(live ? r.live : r.close)}</span>
+                        <div class="${r.chg >= 0 ? "c-up" : "c-down"}" style="font-size:12px">${live ? r.gapAtr : `${r.chg >= 0 ? "+" : "−"}${Math.abs(r.chg).toFixed(2)}%`}</div>
+                      </td>
+                      ${S.sigLayout === "audit" ? "" : `<td><span class="${r.auctionVerdict === "blocked_limit_or_halt" ? "c-danger" : r.auctionVerdict !== "executable" ? "c-warn" : "c-3"}" style="font-size:12px">${hist ? r.histCompliance : S.sigLayout === "batch" && !disabled ? fmtY((S.signalShares[i] ?? r.shares) * (live ? r.live : r.planPrice)) : r.auctionLabel}</span></td>`}
+                    </tr>
+                  `;
+                  })
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+
+        </section>
+        <aside class="pane-sub sig-panel" aria-live="polite">
+          ${S.sigLayout === "batch" ? batchPanel(S, batchScen) : S.sigLayout === "browse" ? browsePanel(S) : audit()}
+        </aside>
+      </div>`;
+
+    function audit() {
+      const sector = singleScen.sectorLimits.find((r) => r.sector === sig.sector);
+      const cut = overrideSh !== sig.shares;
+      const delta = (x, y, n = 0) =>
+        x === y
+          ? "—"
+          : (y > x ? "+" : "−") +
+            Math.abs(y - x).toLocaleString("en-US", { minimumFractionDigits: n, maximumFractionDigits: n });
+      const px = sig.live < 10 ? 3 : 2;
+      const row = (title, a, b, n = 0, unit = "") =>
+        `<tr><th>${title}</th>${[a, b].map((v) => `<td>${v.toLocaleString("en-US", { minimumFractionDigits: n, maximumFractionDigits: n })}${unit}</td>`).join("")}<td>${delta(a, b, n)}${a === b ? "" : unit}</td></tr>`;
+      const heading = `<div class="duo"><h2>${sig.name} <small>${sig.id}　${sig.action}</small></h2>
+        <button class="btn-link" data-open-inst="${sig.id}" data-open-tf="15m">看图 ↗</button></div>`;
+      if (hist || isBlocked) return heading + `<p>${hist ? sig.histCompliance : sig.auctionTrend}</p>`;
+      if (committed || vetoed)
+        return (
+          heading +
+          `<div class="reading"><h3>${committed ? "登记完成" : "已否决信号"}</h3>
+        <p>${committed ? `<span class="tri tri-fact">${committed.time}　${committed.sideLabel} ${committed.shares} 股 × ${fmtP(committed.price)} 元</span>　${committed.entryId}` : vetoed.reason}</p></div>
+        <div class="duo"><button class="btn-link" data-action="${committed ? "undoCommitSignal" : "undoVetoSignal"}" data-idx="${sigIdx}">撤销${committed ? "登记" : "否决"}</button>
+        <button class="btn btn-primary" data-action="nextPendingSignal">下一笔 →</button></div>`
+        );
+      const risks = `<div class="paired">
+        <div><small>${isSell ? "可卖数量" : "单笔风险 · 上限 1%"}</small>
+          <b class="${risk.overBudget ? "c-warn" : ""}">${isSell ? "700 股可卖" : risk.draftPct.toFixed(2) + "%　" + (risk.overBudget ? "超出 " + fmtY(risk.overYuan) : "预算内")}</b></div>
+        <div><small>${sector.sector}行业 · 上限 ${sector.lim}%</small>
+          <b class="${sector.breached ? "c-warn" : ""}">${sector.postPct}%　${sector.breached ? "超出 " + (sector.postPct - sector.lim).toFixed(1) + " 个百分点" : "限额内"}</b></div>
+        </div>`;
+      if (S.vetoOpen)
+        return (
+          heading +
+          `<div class="reading"><h3>否决这笔${isSell ? "退出" : "买入"}计划的原因</h3><p>选择一项写入复盘手记，原计划保留作对照。</p>
+        <div class="reasons">${["竞价跳空追高", "行业仓位超限", "临近解禁", "流动性偏紧", "等待价格回到计划区间", "已有替代计划"].map((r) => `<button class="btn btn-subtle" aria-pressed="${S.vetoReason === r}" data-reason="${r}">${r}</button>`).join("")}</div></div>
+        ${risks}<div class="actions"><button class="btn btn-subtle" data-action="cancelVeto">取消并返回核对</button>
+        <button class="btn btn-primary" data-confirm-veto="${S.vetoReason}" ${S.vetoReason ? "" : "disabled"}>确认否决</button></div>`
+        );
+      return (
+        heading +
+        `<p class="c-3">${sig.source}　·　${sig.auctionTrend}</p>
+        <table class="audit-table num"><thead><tr><th>核对项目</th><th><span class="tri tri-plan">原计划</span></th>
+          <th><span class="tri tri-draft">当前试算</span></th><th>差额</th></tr></thead>
+          <tbody>${row("价格（元）", sig.planPrice, risk.draftPx, px)}
+          ${row("数量（股）", sig.shares, overrideSh)}
+          ${row(isSell ? "回笼金额（元）" : "买入金额（元）", Math.round(sig.planPrice * sig.shares), Math.round(risk.draftPx * overrideSh))}
+          ${isSell ? row("卖出后持有（股）", 0, 0) : row("止损风险（元）", risk.planRisk, risk.draftRisk)}
+          </tbody></table>
+        <div class="duo adjust"><span class="c-3">${isSell ? "卖出后预计现金 " + fmtY(singleScen.postCash) : "计划止损 " + fmtP(sig.stop) + "　·　单笔预算 " + fmtY(risk.budgetYuan)}</span>
+          ${risk.overBudget || cut ? `<button class="btn btn-subtle btn-sm" data-action="resizeSignal1R" data-idx="${sigIdx}">${cut ? "恢复原计划数量" : "试算缩至 " + sig.resized1RShares.toLocaleString() + " 股"}</button>` : ""}</div>
+        <button class="acc-btn" data-toggle-acc="auction">竞价与盘口　<span class="c-3">点差 ${sig.spreadBps} bp　·　占深度 ${sig.orderToDepthPct}%</span><span>${S.sigAccAuction ? "收起" : "展开"}</span></button>
+        ${S.sigAccAuction ? `<p>量比 ${sig.auctionVolRatio}　·　五档买盘深度 ¥${sig.depth5Wan} 万　·　OBI ${sig.obi5}</p>` : ""}
+        <div class="duo hair-t adjust"><span>${sector.sector}仓位　${sector.basePct}% → ${sector.postPct}%</span><button class="btn-link" data-action="openRiskFromSignal">查看组合风险 →</button></div>
+        ${risks}
+        <div class="duo fact-check"><label><input type="checkbox" data-action="toggleExecutedFact" data-idx="${sigIdx}" ${recordExecuted ? "checked" : ""}> 已实际${isSell ? "卖出" : "买入"} ${overrideSh.toLocaleString()} 股，按成交记录登记</label>
+        ${recordExecuted ? `<input class="field" type="time" step="1" data-time="${sigIdx}" aria-label="成交时刻" value="${S.times[sigIdx] || sig.executedAtDefault}">` : "<small>尚未登记</small>"}</div>
+        <div class="actions"><button class="btn btn-subtle" data-action="openVeto">否决信号 (V)</button>
+        <button class="btn btn-primary" data-action="commitSignal" ${recordExecuted ? "" : "disabled"}>登记已成交的${isSell ? "卖出" : "买入"}</button></div>`
+      );
+    }
+  }
+
+  function browsePanel(S) {
+    const i = S.selectedSignal,
+      s = D.signals[i],
+      r = D.computeSignalRisk(s, S.sessionMode === "live", S.signalShares[i]);
+    const reason = DECISION.done(S, i)
+      ? "已处理"
+      : r.overBudget
+        ? "单笔风险超出预算 " + fmtY(r.overYuan)
+        : s.auctionLabel;
+    return `<h2>${s.name} <small>${s.action}</small></h2><div class="reading">
+      <h3 class="c-warn">${reason}</h3><p>${S.sessionMode === "hist" ? s.histCompliance : s.auctionTrend}</p>
+      <div class="duo"><span>计划价 ${fmtP(s.planPrice)} → 试算价 ${fmtP(r.draftPx)}</span><b>${s.gapAtr}</b></div></div>
+      <button class="btn btn-primary" data-sig-layout="audit">核对${s.name} →</button>
+      <div class="reading"><h3>其他待关注信号</h3>
+      ${D.signals.map((a, j) => (i === j || DECISION.done(S, j) ? "" : `<button class="duo hair-b" data-select-signal="${j}">${a.name}<span>${D.computeSignalRisk(a, S.sessionMode === "live", S.signalShares[j]).overBudget ? "单笔风险超出预算" : a.auctionLabel}　→</span></button>`)).join("")}</div>`;
+  }
+
+  function batchPanel(S, b) {
+    const selected = S.batchSelected,
+      n = selected.length;
+    if (!n || S.sessionMode === "hist")
+      return `<h2>批量试算</h2><p>${S.sessionMode === "hist" ? "历史快照仅供查看。" : "勾选左侧信号，合并查看可用现金和行业占比。停牌和已处理的信号无法加入。"}</p>`;
+    const over = selected.filter(
+      (i) => D.computeSignalRisk(D.signals[i], S.sessionMode === "live", S.signalShares[i]).overBudget,
+    );
+    return `<div class="duo"><h2>已选 ${n} 笔</h2><button class="btn-link" data-action="clearBatch">清空选择</button></div>
+      <div class="batch-lines">${selected
+        .map((i) => {
+          const s = D.signals[i],
+            r = D.computeSignalRisk(s, S.sessionMode === "live", S.signalShares[i]);
+          return `<button data-audit="${i}" class="duo hair-b"><b>${s.name}　<small>${s.side === "sell" ? "退出" : "买入"} ${r.shares.toLocaleString()} 股</small></b>
+          <b>${s.side === "sell" ? "+" : "−"}${fmtY(r.draftPx * r.shares)}　<span class="c-steel">↗</span></b></button>`;
+        })
+        .join("")}</div>
+      <div class="batch-cash"><span class="tri tri-draft">预计可用现金</span><strong class="figure">${fmtY(b.postCash)}</strong>
+      <span class="c-3">原有 ${fmtY(b.baseCash)} − 买入 ${fmtY(b.buyAmt)} + 卖出 ${fmtY(b.sellAmt)}</span></div>
+      ${b.sectorLimits
+        .filter((row) => selected.some((i) => D.signals[i].sector === row.sector))
+        .map(
+          (row) => `<div class="sector-read">
+        <div class="duo"><b>${row.sector}占比</b><b>${row.basePct}% → ${row.postPct}%</b></div>
+        ${limitBar(row)}
+        <div class="duo"><small>行业上限 ${row.lim}%</small><b class="${row.breached ? "c-warn" : ""}">${row.breached ? "超出 " + (row.postPct - row.lim).toFixed(1) + " 个百分点" : "限额内"}</b></div>
+      </div>`,
+        )
+        .join("")}
+      ${over.map((i) => `<button class="duo check-link" data-audit="${i}">${D.signals[i].name}单笔风险仍超预算<span>单笔调整 →</span></button>`).join("")}
+      <button class="btn btn-primary" data-action="generateBatchDrafts">生成 ${n} 笔草稿</button>
+      <p class="c-3">${S.batchDraftNotice || "仅生成待确认草稿，不写入实盘账本。"}</p>`;
+  }
+
+  function limitBar(row) {
+    const scale = (value) => (value / 50) * 100;
+    const edge = Math.min(row.lim, row.postPct);
+    return `<div class="limit-bar" aria-hidden="true"><span style="width:${scale(Math.min(edge, row.basePct))}%"></span>
+      <span style="width:${scale(Math.max(0, edge - row.basePct))}%;background:var(--steel)"></span>
+      <span style="width:${scale(row.postPct - edge)}%;background:var(--warn)"></span>
+      <i style="left:${scale(row.lim)}%"></i></div>`;
+  }
+
+  function cashChange(d) {
+    const amount = d.side === "cash" ? Number(d.amount || 0) : Math.round(Number(d.price) * Number(d.shares));
+    return Number.isFinite(amount) ? amount * (d.side === "buy" ? -1 : 1) : null;
+  }
+  function cashEquation(d) {
+    const change = cashChange(d);
+    if (change === null) return "请检查金额";
+    const result = D.CASH_LIVE + change;
+    return `${fmtY(D.CASH_LIVE)} ${change < 0 ? "−" : "+"} ${fmtY(Math.abs(change))} = <b class="${result < 0 ? "c-danger" : ""}">${fmtY(result)}</b>`;
+  }
+  function renderAccounts(S) {
+    const live = S.sessionMode === "live",
+      hist = S.sessionMode === "hist";
+    const tab = S.accTab,
+      acc = D.accounts[tab] || D.accounts.manual;
+    const d = S.manualDraft;
+    const nextCash = D.CASH_LIVE + cashChange(d);
+
+    return `
+      <div class="dyn-split" style="grid-template-columns:1fr 428px">
+        <section class="hair-r" style="display:grid;grid-template-rows:auto 184px 1fr;min-height:0">
+          <div class="hair-b" style="padding:14px 22px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap">
+              <span class="figure c-1" style="font-size:28px"><span class="f-sym">¥</span>${acc.equity.toLocaleString()}<span class="f-dec">.00</span></span>
+              <span class="num c-up" style="font-size:14px;font-weight:600">${acc.twrPeriod} ${acc.twr1y}</span>
+              <span class="c-3" style="font-size:12px">${acc.writable && !hist ? "可登记实盘" : "只读核对"}</span>
+            </div>
+            <div class="seg">
+              <button class="${tab === "model" ? "active" : ""}" data-acc-tab="model">Model 目标</button>
+              <button class="${tab === "paper" ? "active" : ""}" data-acc-tab="paper">Paper 模拟</button>
+              <button class="${tab === "manual" ? "active" : ""}" data-acc-tab="manual">Manual 实盘</button>
+            </div>
+          </div>
+
+          <div class="hair-b" style="padding:10px 22px;display:flex;flex-direction:column;gap:4px">
+            <div class="sec-head"><span class="sec-title">三账户近 1 年同窗 TWR</span><span class="sec-meta num">Model +21.40% · Paper +19.10% · Manual +18.42%</span></div>
+            <div style="flex:1;position:relative;overflow:hidden"><canvas id="acc-twr" style="position:absolute;inset:0;width:100%;height:100%;display:block"></canvas></div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;min-height:0;padding:10px 10px 4px">
+            <div style="padding:0 12px 6px;display:flex;justify-content:space-between"><span class="sec-title">${acc.label} 持仓</span><span class="sec-meta num">可用现金 ${fmtY(acc.cash)}</span></div>
+            <div style="flex:1;overflow-y:auto">
+              <table class="dt">
+                <thead><tr><th>标的</th><th class="r">股数</th><th class="r">成本 / 现价</th><th class="r">市值</th><th class="r">距止损</th></tr></thead>
+                <tbody>
+                  ${D.holdings
+                    .slice(0, 6)
+                    .map((r) => {
+                      const px = hist ? +(r.close * 0.91).toFixed(r.close >= 10 ? 2 : 3) : live ? r.live : r.close;
+                      const buf = (((px - r.stop) / px) * 100).toFixed(1);
+                      return `<tr data-open-inst="${r.id}"><td><b>${r.name}</b> <span class="num c-3">${r.id.slice(0, 6)}</span></td><td class="r num">${r.shares.toLocaleString()}</td><td class="r num c-2">${fmtP(r.cost)} / <b class="c-1">${fmtP(px)}</b></td><td class="r num">${fmtY(r.shares * px)}</td><td class="r num ${Number(buf) < 4.5 ? "c-warn" : "c-2"}">+${buf}%</td></tr>`;
+                    })
+                    .join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <aside class="pane-sub" style="padding:18px 22px;display:flex;flex-direction:column;gap:14px;overflow-y:auto">
+          ${
+            tab === "model"
+              ? `
+            <div class="sec-head"><span class="sec-title">Model 目标偏差核对（只读）</span><span class="c-steel" style="font-size:12px">不可录单</span></div>
+            <table class="dt" style="font-size:12.5px">
+              <thead><tr><th>标的</th><th class="r">模型计划</th><th class="r">实盘持仓</th><th class="r">偏离</th></tr></thead>
+              <tbody>
+                <tr><td>中芯国际</td><td class="r num">11.7%</td><td class="r num c-3">0.0%</td><td class="r num c-warn">−11.7pp</td></tr>
+                <tr><td>中际旭创</td><td class="r num">17.3%</td><td class="r num">13.7%</td><td class="r num c-warn">−3.6pp</td></tr>
+                <tr><td>韦尔股份</td><td class="r num">0.0%</td><td class="r num">5.7%</td><td class="r num c-danger">+5.7pp 应清</td></tr>
+                <tr><td>黄金ETF</td><td class="r num">15.5%</td><td class="r num">11.3%</td><td class="r num c-2">−4.2pp</td></tr>
+              </tbody>
+            </table>
+            <div style="display:flex;gap:8px;padding-top:6px">
+              <button class="btn btn-subtle" style="flex:1" data-acc-tab="manual">切换实盘主账本</button>
+              <button class="btn btn-ghost" data-nav="signals">次日信号</button>
+            </div>
+          `
+              : tab === "paper"
+                ? `
+            <div class="sec-head"><span class="sec-title">Paper 自动跟跑审计（只读）</span><span class="c-paper" style="font-size:12px">策略 v3.4</span></div>
+            <table class="dt" style="font-size:12.5px">
+              <thead><tr><th>日期 / 标的</th><th>撮合结果</th><th class="r">成交价</th></tr></thead>
+              <tbody>
+                <tr><td>12-15 黄金ETF</td><td class="c-ok">● 开盘成交</td><td class="r num">6.188</td></tr>
+                <tr><td>12-15 中际旭创</td><td class="c-ok">● 开盘成交</td><td class="r num">148.20</td></tr>
+                <tr><td>12-15 海光信息</td><td class="c-warn">跳过（停牌）</td><td class="r num c-3">—</td></tr>
+              </tbody>
+            </table>
+          `
+                : hist
+                  ? `
+            <div class="sec-head"><span class="sec-title">历史账本分录（2026-05-20 只读）</span><span class="stamp stamp-warn">写入已锁</span></div>
+            <div class="c-2" style="font-size:12.5px">历史模式仅查历史分录，恢复实时方可登记新交易。</div>
+            <button class="btn btn-primary" data-set-session="live">切回 2026-12-15 实时模式</button>
+          `
+                  : `
+            <div class="sec-head">
+              <span class="sec-title">实盘登记单</span>
+              <div class="seg">
+                <button class="${d.side === "buy" ? "active" : ""}" data-draft-side="buy">买入</button>
+                <button class="${d.side === "sell" ? "active" : ""}" data-draft-side="sell">卖出</button>
+                <button class="${d.side === "cash" ? "active" : ""}" data-draft-side="cash">出入金</button>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px;font-size:12.5px">
+              ${
+                d.side === "cash"
+                  ? `<label>出入金额（转出填负数）<input class="field num" data-draft-field="amount" type="number" value="${D.escape(d.amount || "")}"></label>`
+                  : `
+              <div><div class="c-3" style="margin-bottom:3px">标的</div><input class="field" data-draft-field="symbol" value="${D.escape(d.symbol)}"></div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                <div><div class="c-3" style="margin-bottom:3px">成交日期</div><input class="field num" data-draft-field="date" value="${D.escape(d.date)}"></div>
+                <div><div class="c-3" style="margin-bottom:3px">成交时刻</div><input class="field num" data-draft-field="time" value="${D.escape(d.time)}"></div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+                <div><div class="c-3" style="margin-bottom:3px">成交价</div><input class="field num" data-draft-field="price" value="${D.escape(d.price)}"></div>
+                <div><div class="c-3" style="margin-bottom:3px">股数</div><input class="field num" data-draft-field="shares" value="${D.escape(d.shares)}"></div>
+                <div><div class="c-3" style="margin-bottom:3px">1R 止损</div><input class="field num" data-draft-field="stop" value="${D.escape(d.stop)}"></div>
+              </div>
+              `
+              }
+              <div class="hair-t hair-b cash-sum">
+                <div class="duo"><span>现金变化</span><span class="c-3">按填入金额试算</span></div>
+                <div id="cash-sum">${cashEquation(d)}</div>
+              </div>
+              <div><div class="c-3" style="margin-bottom:3px">复盘手记</div><textarea class="field" data-draft-field="note" style="height:74px;resize:none;line-height:1.5">${D.escape(d.note)}</textarea></div>
+              <button class="btn btn-primary btn-lg" ${nextCash < 0 || !cashChange(d) ? "disabled" : ""} data-action="commitManualLedger">登记${d.side === "buy" ? "买入" : d.side === "sell" ? "卖出" : "出入金"}至实盘主账本</button>
+            </div>
+          `
+          }
+        </aside>
+      </div>
+    `;
+  }
+
+  function renderRisk(S) {
+    const empty = S.riskEmptyDemo,
+      live = S.sessionMode === "live";
+    const mode = S.riskScenario;
+    const indices =
+      mode === "selected"
+        ? [S.selectedSignal]
+        : mode === "smic_only"
+          ? [0]
+          : mode === "swap_weir_smic"
+            ? [0, 3]
+            : mode === "batch"
+              ? S.batchSelected
+              : [];
+    const scen = D.computeScenario(indices, live, S.signalShares);
+
+    const corrLabels = ["旭创", "华创", "300E", "黄金", "茅台", "比亚", "韦尔"];
+    const corr = [
+      [1.0, 0.72, 0.44, -0.18, 0.21, 0.36, 0.68],
+      [0.72, 1.0, 0.48, -0.12, 0.19, 0.33, 0.74],
+      [0.44, 0.48, 1.0, -0.05, 0.62, 0.51, 0.49],
+      [-0.18, -0.12, -0.05, 1.0, -0.09, -0.11, -0.14],
+      [0.21, 0.19, 0.62, -0.09, 1.0, 0.41, 0.28],
+      [0.36, 0.33, 0.51, -0.11, 0.41, 1.0, 0.35],
+      [0.68, 0.74, 0.49, -0.14, 0.28, 0.35, 1.0],
+    ];
+    const stOf = (v) => (v >= 0.7 ? "p4" : v >= 0.45 ? "p2" : v >= 0.2 ? "p1" : v >= -0.05 ? "0" : "n2");
+
+    if (empty)
+      return `
+      <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:36px">
+        <span class="stamp stamp-warn">无持仓样本</span>
+        <div class="disp" style="font-size:21px;font-weight:600">暂无持仓，风险指标不可计算</div>
+        <div class="c-2" style="max-width:460px">当前账户权益为 ¥0，波动率、最大回撤与 VaR 统一显示「—」。</div>
+        <button class="btn btn-primary btn-sm" data-action="toggleRiskEmpty">切回实盘主账本</button>
+      </div>
+    `;
+
+    return `
+      <div class="dyn-split" style="grid-template-columns:1.38fr 0.92fr">
+        <section class="hair-r" style="display:flex;flex-direction:column;min-height:0;overflow-y:auto">
+          <div class="hair-b" style="padding:14px 24px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <div>
+              <h1 class="disp" style="font-size:20px;font-weight:600">组合风险与增量约束</h1>
+              <div class="c-3" style="font-size:12px">${mode === "selected" ? D.signals[S.selectedSignal].name + "单笔试算　·　" : ""}灰色为原有占用，钢蓝为新增，黄铜为超限部分</div>
+            </div>
+            <div class="seg">
+              <button class="${mode === "base" ? "active" : ""}" data-risk-scen="base">当前实盘</button>
+              <button class="${mode === "smic_only" ? "active" : ""}" data-risk-scen="smic_only">单买中芯</button>
+              <button class="${mode === "swap_weir_smic" ? "active" : ""}" data-risk-scen="swap_weir_smic">清韦尔+买中芯</button>
+            </div>
+          </div>
+
+          <div class="hair-b" style="padding:14px 24px">
+            <table class="dt" style="font-size:13px">
+              <thead><tr><th>约束指标</th><th class="r">● 当前</th><th class="r">◇ 试算后</th><th class="r">硬上限</th><th class="r">结论</th></tr></thead>
+              <tbody>
+                <tr><td style="font-weight:500">电子行业暴露（申万一级）</td><td class="r num">28.9%</td><td class="r num ${scen.elecBreached ? "c-danger" : "c-ok"}" style="font-weight:600">${scen.postElecPct}%</td><td class="r num c-3">30.0%</td><td class="r num ${scen.elecBreached ? "c-danger" : "c-ok"}" style="font-weight:600">${scen.elecBreached ? `超出 +${(scen.postElecPct - 30).toFixed(1)}pp` : "余量安全"}</td></tr>
+                <tr><td style="font-weight:500">可用现金储备</td><td class="r num">${fmtY(D.CASH_LIVE)}</td><td class="r num" style="font-weight:600">${fmtY(scen.postCash)}</td><td class="r num c-3">≥ ¥0</td><td class="r num c-2">${scen.postCash === D.CASH_LIVE ? "无变化" : `−${fmtY(D.CASH_LIVE - scen.postCash)}`}</td></tr>
+                <tr><td style="font-weight:500">120 日情景 95% VaR</td><td class="r num">−2.12%</td><td class="r num ${mode !== "base" ? "c-warn" : "c-1"}" style="font-weight:600">${mode === "smic_only" ? "−2.54%" : mode === "swap_weir_smic" ? "−2.31%" : "−2.12%"}</td><td class="r num c-3">−3.00%</td><td class="r num c-3">实绩回撤 −8.64%</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="hair-b" style="padding:16px 24px;display:flex;flex-direction:column;gap:11px">
+            <div class="sec-head">
+              <span class="sec-title">行业暴露标尺（0% — 50%）</span>
+              <button class="btn-link" data-action="toggleElecBreakdown">${S.riskExpandElec ? "收起电子构成" : "展开电子构成"}</button>
+            </div>
+            ${scen.sectorLimits
+              .map((x) => {
+                return `
+                <div style="display:grid;grid-template-columns:136px 1fr 116px 68px;align-items:center;gap:12px;font-size:12.5px">
+                  <span class="${x.breached ? "c-1" : "c-2"}" style="font-weight:${x.breached ? 600 : 400}">${x.label}</span>
+                  ${limitBar(x)}
+                  <span class="num ${x.breached ? "c-danger" : "c-1"}" style="text-align:right;font-weight:600">${x.basePct}%${x.postPct !== x.basePct ? ` → ${x.postPct}%` : ""}</span>
+                  <span class="num c-3" style="text-align:right;font-size:12px">${x.days}</span>
+                </div>
+              `;
+              })
+              .join("")}
+            ${
+              S.riskExpandElec
+                ? `
+              <div class="well num" style="padding:10px 12px;font-size:12px;display:flex;flex-direction:column;gap:4px">
+                <div style="display:flex;justify-content:space-between"><span>● 中际旭创 (1,200股) + 北方华创 (300股) + 韦尔股份 (700股)</span><span>¥380,170 (28.9%)</span></div>
+                ${indices
+                  .filter((i) => D.signals[i].sector === "电子")
+                  .map((i) => {
+                    const sig = D.signals[i],
+                      q = D.computeSignalRisk(sig, live, S.signalShares[i]);
+                    return `<div class="duo"><span class="tri tri-draft">${sig.side === "buy" ? "买入" : "卖出"}${sig.name}　${q.shares.toLocaleString()} 股 × ${fmtP(q.draftPx)}</span><b>${sig.side === "buy" ? "+" : "−"}${fmtY(q.shares * q.draftPx)}</b></div>`;
+                  })
+                  .join("")}
+              </div>
+            `
+                : ""
+            }
+          </div>
+
+          <div class="band" style="grid-template-columns:repeat(3,1fr);border-bottom:none">
+            <div class="band-cell"><span class="c-3" style="font-size:12px">压力 · 沪深300 −5%</span><span class="num c-down" style="font-size:18px;font-weight:600">${mode !== "base" ? "−4.62%" : "−3.84%"}</span></div>
+            <div class="band-cell"><span class="c-3" style="font-size:12px">压力 · 电子 −10%</span><span class="num c-down" style="font-size:18px;font-weight:600">${mode === "smic_only" ? "−4.06%" : mode === "swap_weir_smic" ? "−3.49%" : "−2.89%"}</span></div>
+            <div class="band-cell"><span class="c-3" style="font-size:12px">外盘跌 + 黄金 +3%</span><span class="num c-warn" style="font-size:18px;font-weight:600">−1.45%</span></div>
+          </div>
+        </section>
+
+        <aside class="pane-sub" style="padding:16px 20px;display:flex;flex-direction:column;gap:16px;overflow-y:auto">
+          <div style="display:flex;flex-direction:column;gap:6px;font-size:12.5px">
+            <div class="sec-head"><span class="sec-title">最高隐性同押持仓（Top 3）</span><span class="sec-meta">120 日相关</span></div>
+            <div class="hair-t num" style="padding:8px 0;display:flex;justify-content:space-between"><span>北方华创 ↔ 韦尔股份（电子）</span><b class="c-warn">0.74</b></div>
+            <div class="hair-t num" style="padding:8px 0;display:flex;justify-content:space-between"><span>中际旭创 ↔ 北方华创（电子）</span><b class="c-warn">0.72</b></div>
+            <div class="hair-t num" style="padding:8px 0;display:flex;justify-content:space-between"><span>黄金ETF ↔ 电子组合（对冲）</span><b class="c-steel">−0.18</b></div>
+          </div>
+
+          <div class="hair-t" style="padding-top:14px;display:flex;flex-direction:column;gap:8px">
+            <div class="sec-head"><span class="sec-title">持仓相关性矩阵</span><span class="sec-meta">对角已降噪</span></div>
+            <table class="num" style="width:100%;border-collapse:separate;border-spacing:3px;font-size:12px">
+              <thead><tr class="c-3"><th></th>${corrLabels.map((l) => `<th>${l}</th>`).join("")}</tr></thead>
+              <tbody>
+                ${corr
+                  .map(
+                    (row, ri) => `
+                  <tr><th class="c-3" style="text-align:right;padding-right:4px">${corrLabels[ri]}</th>${row
+                    .map((v, ci) =>
+                      ri === ci
+                        ? `<td style="text-align:center;border-radius:2px;padding:4px 1px;background:var(--bg-well);color:var(--ink-3)">—</td>`
+                        : `<td style="text-align:center;border-radius:2px;padding:4px 1px;font-weight:500;background:var(--st-${stOf(v)});color:var(--st-${stOf(v)}-fg)">${v.toFixed(2)}</td>`,
+                    )
+                    .join("")}</tr>
+                `,
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="hair-t" style="padding-top:14px;display:flex;flex-direction:column;gap:7px;font-size:12.5px">
+            <div class="sec-title">激活因子健康</div>
+            <div style="display:flex;justify-content:space-between"><span><span class="code">Mom_20d</span> <span class="c-3 num">252/252</span></span><span class="c-ok num">IC 0.084</span></div>
+            <div style="display:flex;justify-content:space-between"><span><span class="code">ETF_Slope_10d</span> <span class="c-warn num">105/252</span></span><span class="c-warn">样本不足 · 暂不评长期</span></div>
+          </div>
+        </aside>
+      </div>
+    `;
+  }
+
+  function renderReview(S) {
+    const blindMode = S.revSubTab === "blind";
+    const wfSel = D.waterfallSteps[S.wfSelected] || D.waterfallSteps[5];
+    const noComp = S.revNoComparator,
+      tca = D.intradayTca;
+
+    /* FULL-CANVAS ISOLATED BLIND REPLAY MODE */
+    if (blindMode) {
+      const dec = S.blindDecision;
+      return `
+        <div style="display:grid;grid-template-rows:auto 1fr;flex:1;min-height:0">
+          <div class="hair-b" style="padding:11px 24px;display:flex;justify-content:space-between;align-items:center">
+            <div style="display:flex;align-items:center;gap:12px">
+              <span class="stamp stamp-steel">独立盲测复盘</span>
+              <span style="font-weight:600">中芯国际 688981.SH · 还原至 2026-12-11 10:15 买入</span>
+              <span class="c-3" style="font-size:12px">独立样本</span>
+            </div>
+            <button class="btn btn-subtle btn-sm" data-rev-tab="alpha">退出盲测，返回研究手记</button>
+          </div>
+          <div class="dyn-split" style="grid-template-columns:1.5fr 380px">
+            <div class="hair-r" style="display:flex;flex-direction:column;min-height:0;background:var(--chart-bg)">
+              <div class="hair-b" style="padding:9px 20px;display:flex;justify-content:space-between;align-items:center;background:var(--bg-panel)">
+                <span class="sec-title">5 分钟回放</span>
+                <div style="display:flex;gap:8px">
+                  <button ${S.blindRevealed ? "disabled" : ""} class="btn btn-ghost btn-sm" data-action="replayPrev">后退 [</button>
+                  <button ${S.blindRevealed ? "disabled" : ""} class="btn btn-subtle btn-sm" data-action="replayNext">推进 1 根 ]</button>
+                </div>
+              </div>
+              <div style="flex:1;position:relative;overflow:hidden"><canvas id="rev-replay" style="position:absolute;inset:0;width:100%;height:100%;display:block"></canvas></div>
+            </div>
+            <aside class="pane-sub" style="padding:20px 22px;display:flex;flex-direction:column;gap:14px">
+              <div class="sec-head"><span class="sec-title">当时截面证据（10:15）</span><span class="c-3">${S.blindRevealed ? "已揭示" : "等待判断"}</span></div>
+              <div class="num" style="display:flex;flex-direction:column;gap:6px;font-size:12.5px">
+                <div style="display:flex;justify-content:space-between"><span class="c-3">○ 原计划（入/止/目）</span><span>94.80 / 87.40 / 113.30</span></div>
+                <div style="display:flex;justify-content:space-between"><span class="c-3">● 实盘买入</span><span>10:15 @ 94.12</span></div>
+                <div style="display:flex;justify-content:space-between"><span class="c-3">规则状态</span><span class="c-ok">未破止损 · 宽度 64%</span></div>
+              </div>
+              ${
+                !S.blindRevealed
+                  ? `
+                <div class="hair-t" style="padding-top:14px;display:flex;flex-direction:column;gap:10px">
+                  <div style="font-weight:600">如果重回此刻，你的决定是？</div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
+                    ${["继续持有按计划", "提前减半止盈", "反手止损退出"].map((opt) => `<button class="btn btn-subtle" aria-pressed="${dec === opt}" style="justify-content:center;height:32px" data-blind-choice="${opt}">${opt}</button>`).join("")}
+                  </div>
+                  <textarea class="field" style="height:76px;resize:none" placeholder="写下此刻的判断理由，揭示后与原始记录对照..." data-blind-note>${D.escape(S.blindNote)}</textarea>
+                  <button class="btn btn-primary btn-lg" ${!dec ? "disabled" : ""} data-action="revealBlind">锁定判断并揭示后续行情</button>
+                </div>
+              `
+                  : `
+                <div style="padding:14px;background:var(--ok-soft);border-left:3px solid var(--ok);display:flex;flex-direction:column;gap:8px;font-size:12.5px">
+                  <div style="font-weight:600">后续已揭示 · 盲测复盘结论</div>
+                  <div class="duo"><span>当时的决定</span><b>冲高提前止盈</b></div>
+                  <div class="duo"><span>这次盲选</span><b>${dec}</b></div><p>${D.escape(S.blindNote) || "本次没有填写理由。"}</p>
+                  <div class="${dec === "继续持有按计划" ? "c-ok" : "c-warn"}" style="font-weight:600">${dec === "继续持有按计划" ? "✓ 本次盲测守住计划，多保留 +0.64pp 超额。" : "本次仍倾向提前退出，可回看当时的止盈条件。"}</div>
+                  <button class="btn btn-ghost btn-sm" data-action="resetBlind">重新盲测</button>
+                </div>
+              `
+              }
+            </aside>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div style="display:grid;grid-template-rows:auto 1fr;flex:1;min-height:0">
+        <div class="hair-b" style="padding:18px 28px 16px;display:flex;justify-content:space-between;align-items:flex-end;gap:20px;flex-wrap:wrap">
+          <div class="editorial">
+            <h1>本周盈利 4.14%${noComp ? "" : "，落后模型 1.62 个百分点"}</h1>
+            ${noComp ? "" : `<p>两次提前止盈拖累 <b>1.60</b> 个百分点，三次主动否决贡献 <b>1.12</b> 个百分点。</p>`}
+            <div class="c-3 num">12 月 9 日至 15 日　·　实盘收益 +¥52,380　·　外部净入金 +¥10,000</div>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center">
+            <div class="seg">
+              <button class="${S.revSubTab === "alpha" ? "active" : ""}" data-rev-tab="alpha">三账户归因</button>
+              <button class="${S.revSubTab === "tca" ? "active" : ""}" data-rev-tab="tca">日内成本 TCA</button>
+              <button class="${S.revSubTab === "tags" ? "active" : ""}" data-rev-tab="tags">纪律标签</button>
+              <button data-rev-tab="blind">独立盲测</button>
+            </div>
+            <button class="btn btn-primary btn-sm" data-toast="已导出本周研究复盘归档">导出手记</button>
+          </div>
+        </div>
+
+        <div class="dyn-split" style="grid-template-columns:1.42fr 1fr">
+          <section class="hair-r" style="padding:18px 28px;display:flex;flex-direction:column;gap:12px;min-height:0">
+            ${
+              S.revSubTab === "tca"
+                ? `
+              <div class="sec-head">
+                <span class="sec-title">A 股 T+1 日内执行成本（TCA）</span>
+                <span class="sec-meta num">18/25 笔含时刻 · 缺时刻 7 笔不计入</span>
+              </div>
+              <div class="band" style="grid-template-columns:repeat(4,1fr);margin:0">
+                <div class="band-cell"><span class="c-3" style="font-size:12px">隔夜跳空成本</span><span class="num c-manual" style="font-size:19px;font-weight:600">+${tca.overnightGapBps} bp</span></div>
+                <div class="band-cell"><span class="c-3" style="font-size:12px">VWAP 超额（额权）</span><span class="num c-up" style="font-size:19px;font-weight:600">+${tca.vsVwapAmountWeighted} bp</span></div>
+                <div class="band-cell"><span class="c-3" style="font-size:12px">VWAP 超额（等权）</span><span class="num c-up" style="font-size:19px;font-weight:600">+${tca.vsVwapEqualWeighted} bp</span></div>
+                <div class="band-cell"><span class="c-3" style="font-size:12px">T+0 锁仓 MAE</span><span class="num c-down" style="font-size:19px;font-weight:600">${tca.t0MaePct}%</span></div>
+              </div>
+              <table class="dt" style="font-size:13px">
+                <thead><tr><th>时段桶（样本均 N&lt;20 仅个案观察）</th><th class="r">N / 额占</th><th class="r">胜率</th><th class="r">VWAP 超额</th><th class="r">期望 R</th></tr></thead>
+                <tbody>
+                  ${tca.buckets.map((b) => `<tr><td style="font-weight:500">${b.slot}</td><td class="r num c-2">${b.n} · ${b.amtShare}</td><td class="r num">${b.win}</td><td class="r num ${b.vwapBps >= 0 ? "c-up" : "c-down"}" style="font-weight:600">${b.vwapBps >= 0 ? "+" : "−"}${Math.abs(b.vwapBps).toFixed(1)} bp</td><td class="r num ${b.expR >= 0 ? "c-up" : "c-down"}" style="font-weight:600">${b.expR >= 0 ? "+" : "−"}${Math.abs(b.expR).toFixed(2)}R</td></tr>`).join("")}
+                </tbody>
+              </table>
+            `
+                : S.revSubTab === "tags"
+                  ? `
+              <div class="sec-head"><span class="sec-title">交易纪律标签 1R 期望</span><span class="sec-meta num">分母：risk_1r &gt; 0</span></div>
+              <table class="dt" style="font-size:13px">
+                <thead><tr><th>标签</th><th class="r">笔数</th><th class="r">胜率</th><th class="r">平均 R</th><th class="r">净影响</th></tr></thead>
+                <tbody>
+                  <tr><td><b>回踩 FVG + 缩量</b></td><td class="r num">9</td><td class="r num">78%</td><td class="r num c-up">+1.42R</td><td class="r num c-up">+¥41,800</td></tr>
+                  <tr><td><b>主动否决高位解禁</b></td><td class="r num">3</td><td class="r num">100%</td><td class="r num c-up">+0.88R</td><td class="r num c-up">+¥14,200</td></tr>
+                  <tr><td class="c-warn"><b>09:30 早盘追高</b></td><td class="r num">5</td><td class="r num">40%</td><td class="r num c-down">−0.38R</td><td class="r num c-down">−¥11,420</td></tr>
+                  <tr><td class="c-warn"><b>未达目标提前止盈</b></td><td class="r num">2</td><td class="r num">100%</td><td class="r num c-down">−0.65R</td><td class="r num c-down">−¥16,800</td></tr>
+                </tbody>
+              </table>
+            `
+                  : noComp
+                    ? `
+              <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center">
+                <span class="stamp stamp-warn">独立比较对象不足</span>
+                <div class="disp" style="font-size:19px;font-weight:600">未指定独立 Model 与 Paper 基准</div>
+                <div class="c-2" style="max-width:420px">上方净损益仍可核对，绑定独立比较对象后方展示归因瀑布。</div>
+                <button class="btn btn-subtle btn-sm" data-action="toggleNoComp">绑定 Model v3.4 与 Paper 主验证</button>
+              </div>
+            `
+                    : `
+              <div class="sec-head">
+                <span class="sec-title">模型 → 模拟 → 实盘</span>
+                <span class="sec-meta">选择一项查看证据</span>
+              </div>
+              <div style="flex:1;min-height:0;position:relative;overflow:hidden"><canvas id="rev-wf" style="position:absolute;inset:0;width:100%;height:100%;display:block;cursor:pointer"></canvas></div>
+              <div class="hair-t" style="padding-top:8px;display:flex;justify-content:space-between;font-size:12px;color:var(--ink-3)">
+                <span>算术对平：Model 5.76% − 0.62 − 0.94 = Paper 4.20% + 1.12 − 1.60 + 0.42 = Manual 4.14%</span>
+                <span>Brinson 98.4%</span>
+              </div>
+            `
+            }
+          </section>
+
+          <aside class="pane-sub" style="padding:18px 24px;display:flex;flex-direction:column;gap:16px;overflow-y:auto">
+            ${
+              noComp
+                ? "尚未选择比较账户。"
+                : `
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <div class="sec-head">
+                <span class="sec-title">${wfSel.full}</span>
+                <span class="num ${wfSel.val >= 0 ? "c-up" : "c-down"}" style="font-size:16px;font-weight:600">${wfSel.isTotal ? `+${wfSel.val.toFixed(2)}%` : `${wfSel.val >= 0 ? "+" : "−"}${Math.abs(wfSel.val).toFixed(2)} pp`}</span>
+              </div>
+              <p class="c-2" style="font-size:13px;line-height:1.55">${wfSel.desc}</p>
+            </div>
+
+            <div style="display:flex;flex-direction:column">
+              <div class="sec-meta" style="padding-bottom:8px;font-weight:600;color:var(--ink-1)">逐笔证据</div>
+              ${wfSel.trades
+                .map(
+                  (t) => `
+                <div class="hair-t" style="padding:11px 0;display:flex;flex-direction:column;gap:4px;font-size:13px">
+                  <div style="display:flex;justify-content:space-between"><b>${t.sym}</b><span class="num" style="font-weight:600">${t.impact}</span></div>
+                  <div class="c-3"><span class="tri tri-plan">原计划</span> ${t.plan}</div>
+                  <div class="duo"><span><span class="tri tri-fact">实绩</span> ${t.actual}</span>
+                    ${t.id ? `<button class="btn-link" data-open-inst="${t.id}" data-open-tf="日线">回看 ${t.date} ↗</button>` : ""}
+                  </div>
+                </div>
+              `,
+                )
+                .join("")}
+            </div>
+
+            <div class="memo">
+              <h3>下周复查</h3>
+              <p>${["模型在期初选择了哪些标的？", "哪些成本来自同一笔交易的多次拆分？", "开盘后推迟成交，依据是什么？", "模拟账户的跟跑差距来自哪几笔成交？", "否决时依据的是解禁日期，还是跳空幅度？", "两次提前退出时，价格走势支持这个决定吗？", "现金时点和取整能否解释这部分差额？", "实盘相对模拟账户的差距来自哪些决定？"][S.wfSelected]}</p>
+              <small>${S.wfSelected === 5 ? "先重看当时的判断，再对照原定止盈条件。" : "复核当时的记录，再决定是否修改规则。"}</small>
+            </div>
+            `
+            }
+            <button class="btn btn-primary" style="margin-top:auto;min-height:38px" data-rev-tab="blind">独立样本盲测 →</button>
+          </aside>
+        </div>
+      </div>
+    `;
+  }
+
+  return { cashEquation, cashChange, renderSignals, renderAccounts, renderRisk, renderReview };
+})();
