@@ -17,7 +17,7 @@
 | [local-205 · P0：Lake v2 主表播种不延续遗留 instrument_id，历史账本持仓被静默错配](local-tickets/local-205.md) | 独立 P0 · 实施 `local-201` S1A-4 时发现 · Blocked by 无 | `done` · 2026-12-18 停服窗口内已清空遗留 Paper 账本（不改代码、不重播种） |
 | [local-206 · local-201 评审留档收口：待裁决项与未修工程项](local-tickets/local-206.md) | `local-201` S1A/S1B/S1C 三轴评审的留档 · Blocked by A1 裁决 | `ready-for-human` · A2 已执行（10.37 GB → 0.82 GB）；A3、A4 已落地；A1 已给说明与推荐、待裁决；B19 已随 local-207 修掉，B20 新增（取数为空记成功），B1–B18、B20 未排期 |
 | [local-207 · Lake v2 取数方式核对：分红并非只能逐股，另有四处与官方用法不符](local-tickets/local-207.md) | 维护者 2026-12-18 提问 · Blocked by 无 | `ready-for-agent` · P1 四项已随 PR #71 修复并发布（main `41e879cb6`）；余项＝按 `ts_code` 逐股与按 `ex_date` 的行数对账 |
-| [local-208 · Tushare 分红同除息日多行：入库身份、消费规则与知识日期待裁决](local-tickets/local-208.md) | 维护者 2026-12-18 裁定原始数据重复须全量分析、策略由维护者裁决 · 证据 [local-208-dividend-variants](../local-208-dividend-variants/README.md) | `ready-for-human` · 全量取证完成（1,248 组 / 912 只，19 组金额不同已读原始公告）；正式库 2026 年有 3 笔分红被主键碰撞顶掉、4 个同日两笔事件只剩一笔；D1–D5 逐项待裁决 |
+| [local-208 · Tushare 分红同除息日多行：入库身份、消费规则与知识日期待裁决](local-tickets/local-208.md) | 维护者 2026-12-18 裁定原始数据重复须全量分析、策略由维护者裁决 · 证据 [local-208-dividend-variants](../local-208-dividend-variants/README.md) | `ready-for-human` · 全量取证完成（1,248 组 / 912 只，19 组金额不同已读原始公告；东财与 Fuyao 复权因子 dump 当第二、第三来源对过全部 45,331 个事件）；正式库 2026 年有 3 笔分红被主键碰撞顶掉、4 个同日两笔事件只剩一笔；D1–D6 逐项待裁决 |
 
 ### 2026-12-17 冲刺个人量化业界顶尖主线（Apex SOTA Closure · `local-197..200`）
 
