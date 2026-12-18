@@ -8,12 +8,6 @@ ticker,name,exchange,ex_date,list_date,in_scope,tdx_cash,tdx_stk,known,in_fuyao
 000686,东北证券,SZSE,20160415,19970227,true,0.0,0.0,false,false
 000728,国元证券,SZSE,20201022,19970616,true,0.0,0.0,false,false
 000750,国海证券,SZSE,20200114,19970709,true,0.0,0.0,false,false
-000765,*ST华信(退),SZSE,20220525,19971103,true,0.06999999880790711,0.0,false,false
-000765,*ST华信(退),SZSE,20230525,19971103,true,0.05967479944229126,0.0,false,false
-000765,*ST华信(退),SZSE,20240530,19971103,true,0.04000000059604645,0.0,false,false
-000765,*ST华信(退),SZSE,20250530,19971103,true,0.05,0.0,false,false
-000765,*ST华信(退),SZSE,20260515,19971103,true,0.06299999952316285,0.0,false,false
-000765,*ST华信(退),SZSE,20260911,19971103,true,0.020000000298023225,0.0,false,false
 000797,中国武夷,SZSE,20160205,19970715,true,0.0,0.0,false,false
 000885,城发环境,SZSE,20200813,19990319,true,0.0,0.0,false,false
 000901,航天科技,SZSE,20141024,19990401,true,0.0,0.0,false,false
@@ -69,7 +63,6 @@ ticker,name,exchange,ex_date,list_date,in_scope,tdx_cash,tdx_stk,known,in_fuyao
 600057,厦门象屿,SSE,20171228,19970604,true,0.0,0.0,false,false
 600059,古越龙山,SSE,20140612,19970516,true,0.0,0.0,false,false
 600081,东风科技,SSE,20230810,19970703,true,0.0,0.0,false,false
-600087,退长油(退),SSE,20260527,19970612,true,0.027000001072883608,0.0,false,false
 600089,特变电工,SSE,20140127,19970618,true,0.0,0.0,false,false
 600089,特变电工,SSE,20170609,19970618,true,0.0,0.0,false,false
 600113,浙江东日,SSE,20190306,19971021,true,0.0,0.0,false,false
@@ -109,12 +102,3 @@ ticker,name,exchange,ex_date,list_date,in_scope,tdx_cash,tdx_stk,known,in_fuyao
 603269,海鸥股份,SSE,20200728,20170517,true,0.0,0.0,false,false
 603633,徕木股份,SSE,20200721,20161117,true,0.0,0.0,false,false
 603636,南威软件,SSE,20180321,20141230,true,0.0,0.0,false,false
-832317,观典防务(退),BSE,20220804,20200727,true,0.05,0.30000000000000004,false,false
-832317,观典防务(退),BSE,20230718,20200727,true,0.06000000238418579,0.2,false,false
-832317,观典防务(退),BSE,20240710,20200727,true,0.06000000238418579,0.0,false,false
-833874,泰祥股份(退),BSE,20230529,20200727,true,0.2,0.0,false,false
-833874,泰祥股份(退),BSE,20240531,20200727,true,0.2,0.0,false,false
-833874,泰祥股份(退),BSE,20250509,20200727,true,0.25,0.0,false,false
-833874,泰祥股份(退),BSE,20260622,20200727,true,0.14801169633865358,0.0,false,false
-833994,翰博高新(退),BSE,20220926,20200727,true,0.22999999523162842,0.0,false,false
-833994,翰博高新(退),BSE,20230531,20200727,true,0.0,0.5,false,false
