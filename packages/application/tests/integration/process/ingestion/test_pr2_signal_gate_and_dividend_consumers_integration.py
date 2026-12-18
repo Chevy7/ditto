@@ -702,6 +702,11 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
         _equity_daily_frame(date(2026, 6, 8)),
         partition_key="2026",
     )
+    writer.write_partition(
+        "etf_daily",
+        _etf_daily_frame(date(2026, 6, 8)),
+        partition_key="2026",
+    )
 
     # Monday 2026-06-08 with active strategy referencing holder_num (weekly dataset):
     decision_ok = evaluate_cross_wave_signal_gate(
@@ -800,3 +805,185 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
     w3 = fresh_sched.run_wave("wave3", target_date=date(2026, 6, 8))
     assert w3.triggered_downstream_signal is True
     assert recovered == [date(2026, 6, 8)]
+
+
+@pytest.mark.integration
+def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
+    tmp_path: Path,
+) -> None:
+    """Cover DSL extraction, Wave 4 fallbacks, alert guard, and reconcile command."""
+    from ditto_application.commands.quality_reconciliation import (
+        reconcile_lake_dividends,
+    )
+    from ditto_application.processes.ingestion.wave_scheduler import (
+        WaveSchedulerHooks,
+    )
+    from ditto_application.providers_lake_v2 import AppLakeV2Provider
+    from ditto_data.sources.eltdx.adapter import EldtxCapitalChangeRecord
+    from ditto_strategy.spec_v3.models import RegimeExitBlock, ScreenerFilterRule
+
+    now = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
+    etf_spec = StrategySpecV3(
+        strategy_id="strat-etf-full",
+        version=1,
+        name="ETF Full Deps",
+        universe=UniverseMaskBlock(
+            asset_class="etf",
+            exclude_recent_unlock_30d=True,
+            exclude_recent_holder_reduce_30d=True,
+            exclude_recent_earnings_loss_30d=True,
+        ),
+        alpha=AlphaRankingBlock(
+            factors=(AlphaFactorTerm(name="mom", expression="close", weight=1.0),),
+            filter_rules=(
+                ScreenerFilterRule(
+                    column="moneyflow_net_inflow", operator="gt", threshold=0.0
+                ),
+            ),
+            top_k=5,
+        ),
+        regime=RegimeExitBlock(
+            macro_regime_filter="risk_on_only",
+            benchmark_ma_window=20,
+        ),
+        state="active",
+        created_at=now,
+        updated_at=now,
+    )
+    deps = extract_strategy_dsl_datasets([etf_spec])
+    assert {
+        "etf_daily",
+        "smart_share_float",
+        "smart_holder_trade",
+        "equity_earnings_events",
+        "equity_moneyflow",
+        "macro_cn_macro",
+        "index_daily",
+    }.issubset(deps)
+
+    # Older run on a prior date is skipped by _is_dataset_ready_on_date.
+    from ditto_data.state.control_store import IngestionRunInput
+
+    store = StateControlStore(tmp_path / "cov_state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "cov_lake", control_store=store)
+    reader = LakePartitionReader(lake_root=tmp_path / "cov_lake")
+    store.record_ingestion_run(
+        IngestionRunInput(
+            run_id="older-eq-1",
+            wave="wave1",
+            dataset_key="equity_daily",
+            source="tushare",
+            target_date=date(2026, 6, 5),
+            status="success",
+            rows_fetched=10,
+            rows_written=10,
+            duration_ms=1.0,
+        )
+    )
+    writer.write_partition(
+        "equity_daily",
+        _equity_daily_frame(date(2026, 6, 8)),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "etf_daily",
+        _etf_daily_frame(date(2026, 6, 8)),
+        partition_key="2026",
+    )
+    gate = evaluate_cross_wave_signal_gate(
+        target_date=date(2026, 6, 8),
+        control_store=store,
+        registered_datasets=frozenset({"equity_daily"}),
+        current_wave_statuses={},
+    )
+    assert gate.can_trigger is True
+
+    # Wave 4 custom override handler & empty-calendar fallback + hook exception guards.
+    override_seen: list[date] = []
+    etf_empty = pl.DataFrame(
+        schema={
+            "instrument_id": pl.Int64,
+            "ts_code": pl.Utf8,
+            "trade_date": pl.Date,
+            "open": pl.Float64,
+            "high": pl.Float64,
+            "low": pl.Float64,
+            "close": pl.Float64,
+            "vol": pl.Float64,
+            "amount": pl.Float64,
+        }
+    )
+
+    def _boom_emitted(_d: date) -> bool:
+        raise RuntimeError("emitted check failed")
+
+    def _boom_alert(_d: date, _degraded: tuple[str, ...]) -> None:
+        raise RuntimeError("alert failed")
+
+    sched_override = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={
+            "etf_daily": lambda d: WaveTaskPayload(
+                frame=etf_empty, partition_key=str(d.year)
+            ),
+            "equity_daily": lambda d: WaveTaskPayload(
+                frame=_equity_daily_frame(d), partition_key=str(d.year)
+            ),
+            "ref_dividend": lambda _d: (_ for _ in ()).throw(
+                RuntimeError("tier2 transient failure")
+            ),
+        },
+        on_eod_signal_ready=lambda _d, **_kw: None,
+    ).with_hooks(
+        WaveSchedulerHooks(
+            is_eod_signal_emitted=_boom_emitted,
+            on_tier2_degraded_alert=_boom_alert,
+            wave_dataset_handlers={
+                ("wave4", "etf_daily"): lambda d: (
+                    override_seen.append(d)
+                    or WaveTaskPayload(
+                        frame=etf_empty, partition_key=str(d.year), optional_skip=True
+                    )
+                )
+            },
+        )
+    )
+    sched_override.run_wave("wave4", target_date=date(2026, 6, 8))
+    assert override_seen == [date(2026, 6, 8)]
+    w2 = sched_override.run_wave("wave2", target_date=date(2026, 6, 8))
+    assert w2.triggered_downstream_signal is True
+    assert "ref_dividend" in w2.degraded_signal_datasets
+
+    # Wave 4 fallback when trading calendar has no sessions at all.
+    fallback_seen: list[date] = []
+    sched_no_cal = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={
+            "etf_daily": lambda d: (
+                fallback_seen.append(d)
+                or WaveTaskPayload(frame=etf_empty, partition_key=str(d.year))
+            )
+        },
+    )
+    sched_no_cal.run_wave("wave4", target_date=date(2026, 6, 8))
+    assert fallback_seen == [date(2026, 6, 8)]
+
+    # Command reconcile_lake_dividends + default optional_capital_change_fetcher.
+    rep = reconcile_lake_dividends(
+        primary_frame=pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ts_code": ["600519.SH"],
+                "ex_date": [date(2026, 5, 20)],
+                "cash_div_tax": [2.0],
+                "div_proc": ["实施"],
+            }
+        ),
+        eltdx_records=(EldtxCapitalChangeRecord("600519.SH", date(2026, 5, 20), 20.0),),
+    )
+    assert rep.passed is True
+    assert AppLakeV2Provider().optional_capital_change_fetcher() is None

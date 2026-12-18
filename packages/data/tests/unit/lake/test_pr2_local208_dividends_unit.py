@@ -700,3 +700,87 @@ def test_spec_v1_nonholder_migration_pure_transfer_fail_closed_and_lifecycle_rec
     )
     assert rep.passed is True
     assert rep.discrepancies == ()
+
+
+@pytest.mark.unit
+def test_query_raw_dividends_edge_cases_and_dividend_helpers(
+    tmp_path: Path,
+) -> None:
+    """Cover query_raw_dividends empty/legacy/future paths and dividend helpers."""
+    from ditto_data.lake.dividends import (
+        _as_date,
+        _as_float,
+        _has_special_dividend_shape,
+    )
+
+    # Helper parsing & special dividend shape detection.
+    assert _as_float("1.25") == pytest.approx(1.25)
+    assert _as_float("not-a-number") == 0.0
+    assert _as_float("nan") == 0.0
+    assert _as_date("20260515") == date(2026, 5, 15)
+    assert _as_date("2026-99-99") is None
+    assert _has_special_dividend_shape([{"div_proc": "特别分红实施"}]) is True
+    assert (
+        _has_special_dividend_shape(
+            [{"div_proc": "实施", "end_date": "20260510", "ann_date": "20260510"}]
+        )
+        is True
+    )
+
+    lake_root = tmp_path / "raw_div_lake"
+    store = StateControlStore(tmp_path / "raw_div_state")
+    _seed_calendar(store, date(2026, 5, 1), date(2026, 5, 31))
+
+    def _svc() -> LakeQueryService:
+        return LakeQueryService(
+            cache=LakeHotCache(
+                reader=LakePartitionReader(lake_root=lake_root),
+                control_store=store,
+            ),
+            control_store=store,
+        )
+
+    clock = QueryClock.post_close(date(2026, 5, 11))
+
+    # Empty ref_dividend returns empty frame.
+    assert _svc().query_raw_dividends(clock=clock).is_empty()
+
+    # Legacy 12-col parquet without imp_ann_date falls back to ann_date.
+    target = lake_root / "reference" / "dividend.parquet"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "ts_code": ["600519.SH"],
+            "ann_date": [date(2026, 5, 12)],
+            "ex_date": [date(2026, 5, 20)],
+            "cash_div_tax": [1.0],
+            "div_proc": ["实施"],
+        }
+    ).write_parquet(target)
+    svc_legacy = _svc()
+    # Non-matching instrument_ids -> empty.
+    assert svc_legacy.query_raw_dividends(clock=clock, instrument_ids=[999]).is_empty()
+    # All rows in future relative to clock -> empty.
+    assert svc_legacy.query_raw_dividends(clock=clock).is_empty()
+    # Visible at 2026-05-12 post_close.
+    assert (
+        svc_legacy.query_raw_dividends(
+            clock=QueryClock.post_close(date(2026, 5, 12))
+        ).height
+        == 1
+    )
+
+    # All-null dates -> empty.
+    pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "ts_code": ["600519.SH"],
+            "ann_date": pl.Series([None], dtype=pl.Date),
+            "imp_ann_date": pl.Series([None], dtype=pl.Date),
+            "ex_date": [date(2026, 5, 20)],
+            "cash_div_tax": [1.0],
+            "div_proc": ["实施"],
+        }
+    ).write_parquet(target)
+    assert _svc().query_raw_dividends(clock=clock).is_empty()
